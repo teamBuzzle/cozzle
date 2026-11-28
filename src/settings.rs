@@ -83,6 +83,8 @@ pub struct Settings {
     pub keep_awake: bool,
     /// 앱 안 알림을 운영체제 알림으로도 띄운다.
     pub system_notifications: bool,
+    /// 상태 줄 값이 없을 때 Claude Code 로그인 정보(macOS 키체인)로 요금제 한도를 묻는다. 실험 기능, 기본 끔.
+    pub claude_plan_keychain: bool,
     /// 처음 켤 때 보이는 권한 안내를 닫았다.
     pub permissions_intro_seen: bool,
     /// 새 Cozzle 버전을 켤 때와 몇 시간마다 확인한다.
@@ -653,6 +655,7 @@ impl Settings {
             bypass_permissions: flag("bypassPermissions", true),
             keep_awake: flag("keepAwake", true),
             system_notifications: flag("systemNotifications", true),
+            claude_plan_keychain: flag("claudePlanKeychain", false),
             permissions_intro_seen: flag("permissionsIntroSeen", false),
             update_check: flag("updateCheck", true),
             update_later: text(&value["updateLater"]),
@@ -690,6 +693,7 @@ impl Settings {
             "bypassPermissions": self.bypass_permissions,
             "keepAwake": self.keep_awake,
             "systemNotifications": self.system_notifications,
+            "claudePlanKeychain": self.claude_plan_keychain,
             "permissionsIntroSeen": self.permissions_intro_seen,
             "updateCheck": self.update_check,
             "updateLater": self.update_later,

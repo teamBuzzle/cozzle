@@ -227,6 +227,16 @@ pub fn claude_managed_settings() -> Vec<PathBuf> {
         .collect()
 }
 
+/// `cozzle statusline`이 Claude Code 상태 값을 세션마다 남기는 폴더.
+/// `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<세션 id>.json`
+pub fn statusline_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_STATE_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".local/state")))
+        .map(|d| d.join("cozzle/agents"))
+}
+
 /// Codex 설정·기록 폴더. Codex처럼 `CODEX_HOME`이 있으면 그것을 쓴다.
 pub fn codex_dir(home: &Path) -> PathBuf {
     std::env::var_os("CODEX_HOME")

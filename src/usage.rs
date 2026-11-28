@@ -2,7 +2,10 @@
 //!
 //! - 컨텍스트와 Codex 한도: 그 터미널의 세션 기록 끝부분만 읽는다. Claude Code는 터미널 앞 프로세스가
 //!   남긴 세션 정보로 기록을 고르고, 없으면 그 폴더의 최신 대화형 기록을 쓴다.
-//! - Claude 요금제 한도: Claude Code가 저장한 OAuth 토큰으로 사용량 API에 묻는다(5분 캐시).
+//! - Claude Code 상태 값: Cozzle 터미널의 `claude`는 상태 줄 명령으로 `cozzle statusline`을 받아
+//!   모델·컨텍스트 창·요금제 한도를 세션마다 파일에 남긴다. 있으면 이것이 먼저다.
+//! - Claude 요금제 한도: 위 파일에서 읽는다. 사용자가 설정에서 켠 경우에만, 파일이 없을 때
+//!   Claude Code가 저장한 OAuth 토큰으로 사용량 API에 묻는다(5분 캐시).
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -18,6 +21,10 @@ use crate::sessions::{self, Agent};
 /// Claude 기록은 도구 결과 한 줄이 수 MB일 때가 있다.
 const TAIL_STEPS: [u64; 3] = [256 << 10, 4 << 20, 32 << 20];
 const PLAN_TTL: Duration = Duration::from_secs(5 * 60);
+/// 상태 파일이 기록 파일보다 이만큼 넘게 오래되면 기록 쪽 계산을 쓴다.
+const STATUS_LAG: Duration = Duration::from_secs(2 * 60);
+/// 요금제 한도는 어느 세션의 상태 파일이든 이 안에 쓴 것만 쓴다.
+const STATUS_LIMITS_TTL: Duration = Duration::from_secs(60 * 60);
 const CLAUDE_WINDOW: u64 = 200_000;
 const CLAUDE_WINDOW_1M: u64 = 1_000_000;
 /// Claude 모델별 컨텍스트 창. 모델 ID에 앞 글자가 들어 있으면 그 창이다. 위에서부터 본다.
@@ -58,11 +65,23 @@ pub fn load(claude: Option<(Option<u32>, &Path)>, codex_cwd: Option<&Path>) -> U
                 Some(pid) => crate::subagents::session_file(pid, cwd),
                 None => sessions::latest_file(Agent::Claude, cwd),
             };
-            let one_m = !one_m_disabled(cwd);
-            let mut usage = session
-                .and_then(|path| from_tail(&path, |text| claude_usage(text, one_m)))
+            let dir = sessions::statusline_dir();
+            let status = session
+                .as_deref()
+                .zip(dir.as_deref())
+                .and_then(|(session, dir)| session_status(session, dir));
+            let mut usage = status
+                .as_ref()
+                .and_then(status_usage)
+                .or_else(|| {
+                    let one_m = !one_m_disabled(cwd);
+                    session.and_then(|path| from_tail(&path, |text| claude_usage(text, one_m)))
+                })
                 .unwrap_or_default();
-            usage.limits = claude_plan();
+            usage.limits = dir.as_deref().map(status_limits).unwrap_or_default();
+            if usage.limits.is_empty() && crate::settings::Settings::load().claude_plan_keychain {
+                usage.limits = claude_plan();
+            }
             usage
         }),
         codex: codex_cwd
@@ -189,6 +208,74 @@ fn codex_usage(text: &str) -> Option<AgentUsage> {
     found.then_some(usage)
 }
 
+/// 이 세션(기록 파일 이름이 세션 id)의 상태 파일. 기록보다 `STATUS_LAG` 넘게 뒤처졌으면 버린다.
+fn session_status(session: &Path, dir: &Path) -> Option<Value> {
+    let path = dir.join(session.file_stem()?).with_extension("json");
+    let status_at = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+    let log_at = std::fs::metadata(session).and_then(|m| m.modified()).ok();
+    if log_at.is_some_and(|at| at.duration_since(status_at).unwrap_or_default() > STATUS_LAG) {
+        return None;
+    }
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+/// 상태 JSON의 모델과 남은 컨텍스트. 첫 응답 전처럼 컨텍스트 값이 없으면 `None`.
+fn status_usage(status: &Value) -> Option<AgentUsage> {
+    let window = &status["context_window"];
+    let left = window["remaining_percentage"]
+        .as_f64()
+        .or_else(|| window["used_percentage"].as_f64().map(|used| 100.0 - used))
+        .or_else(|| {
+            let size = number(window, "/context_window_size");
+            let usage = &window["current_usage"];
+            (size > 0 && usage.is_object()).then(|| {
+                let used = number(usage, "/input_tokens")
+                    + number(usage, "/cache_read_input_tokens")
+                    + number(usage, "/cache_creation_input_tokens");
+                100.0 - used as f64 * 100.0 / size as f64
+            })
+        })?;
+    Some(AgentUsage {
+        model: status["model"]["id"].as_str().map(str::to_owned),
+        context_left: Some(left.clamp(0.0, 100.0)),
+        limits: Vec::new(),
+    })
+}
+
+/// 가장 최근 상태 파일의 5시간·주간 남은 한도. 요금제 한도는 계정 전체라 어느 세션 것이든 같다.
+fn status_limits(dir: &Path) -> Vec<(u64, f64)> {
+    let now = SystemTime::now();
+    let newest = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .filter(|(at, _)| now.duration_since(*at).unwrap_or_default() < STATUS_LIMITS_TTL)
+        .max_by_key(|(at, _)| *at);
+    newest
+        .and_then(|(_, path)| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .map(|status| parse_status_limits(&status, now))
+        .unwrap_or_default()
+}
+
+fn parse_status_limits(status: &Value, now: SystemTime) -> Vec<(u64, f64)> {
+    let now = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    [("five_hour", 300), ("seven_day", 10_080)]
+        .into_iter()
+        .filter_map(|(key, minutes)| {
+            let limit = &status["rate_limits"][key];
+            let used = limit["used_percentage"].as_f64()?;
+            // 초기화 시각이 지났으면 그 값은 이미 틀렸다.
+            if limit["resets_at"].as_u64().is_some_and(|at| at <= now) {
+                return None;
+            }
+            Some((minutes, (100.0 - used).clamp(0.0, 100.0)))
+        })
+        .collect()
+}
+
 fn claude_window(model: &str) -> Option<u64> {
     CLAUDE_WINDOWS
         .iter()
@@ -240,7 +327,7 @@ fn left(used: u64, window: u64) -> f64 {
     (100.0 - used as f64 * 100.0 / window as f64).clamp(0.0, 100.0)
 }
 
-/// Claude 요금제의 5시간·주간 남은 한도. 실패하면 조용히 비운다.
+/// Claude 요금제의 5시간·주간 남은 한도(키체인·사용량 API, 사용자가 켰을 때만). 실패하면 조용히 비운다.
 /// 이 API는 호출 한도가 낮아서 실패도 함께 5분 동안 기억한다.
 fn claude_plan() -> Vec<(u64, f64)> {
     type Cached = Option<(Instant, Vec<(u64, f64)>)>;
@@ -538,6 +625,61 @@ mod tests {
         let usage = from_tail(&path, |t| claude_usage(t, true)).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(usage.model.as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn status_line_values() {
+        let status = serde_json::json!({
+            "session_id": "s1",
+            "model": {"id": "claude-opus-5-5", "display_name": "Opus 5.5"},
+            "context_window": {"context_window_size": 1_000_000, "used_percentage": 12.5, "remaining_percentage": 87.5},
+            "rate_limits": {
+                "five_hour": {"used_percentage": 23.0, "resets_at": 4_102_444_800u64},
+                "seven_day": {"used_percentage": 7.0, "resets_at": 1_000u64},
+            },
+        });
+        let usage = status_usage(&status).unwrap();
+        assert_eq!(usage.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(usage.context_left, Some(87.5));
+        // 초기화 시각이 지난 주간 한도는 버린다.
+        assert_eq!(
+            parse_status_limits(&status, SystemTime::now()),
+            vec![(300, 77.0)]
+        );
+        // 비율이 없으면 현재 사용 토큰과 창 크기로 계산한다.
+        let tokens = serde_json::json!({"context_window": {"context_window_size": 200_000, "used_percentage": null,
+            "current_usage": {"input_tokens": 50_000, "cache_read_input_tokens": 50_000, "cache_creation_input_tokens": 0}}});
+        assert_eq!(status_usage(&tokens).unwrap().context_left, Some(50.0));
+        // 첫 응답 전에는 값이 없다.
+        let empty = serde_json::json!({"context_window": {"context_window_size": 200_000, "used_percentage": null, "current_usage": null}});
+        assert_eq!(status_usage(&empty), None);
+    }
+
+    #[test]
+    fn status_file_by_session() {
+        let dir = std::env::temp_dir().join(format!("cozzle-status-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = dir.join("abc.jsonl");
+        std::fs::write(&session, "").unwrap();
+        assert_eq!(session_status(&session, &dir), None);
+        std::fs::write(
+            dir.join("abc.json"),
+            r#"{"context_window":{"remaining_percentage":40},"rate_limits":{"five_hour":{"used_percentage":50}}}"#,
+        )
+        .unwrap();
+        let status = session_status(&session, &dir).unwrap();
+        assert_eq!(status_usage(&status).unwrap().context_left, Some(40.0));
+        assert_eq!(status_limits(&dir), vec![(300, 50.0)]);
+        // 기록이 상태 파일보다 한참 뒤에 바뀌었으면(상태 줄이 멈춤) 기록 쪽을 쓴다.
+        let later = SystemTime::now() + Duration::from_secs(10 * 60);
+        File::options()
+            .write(true)
+            .open(&session)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert_eq!(session_status(&session, &dir), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

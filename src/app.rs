@@ -5544,6 +5544,21 @@ impl CozzleApp {
                                 ),
                                 cx,
                             ))
+                            .child(self.scoped(
+                                "claudePlanKeychain",
+                                toggle_row(
+                                    "claude-plan-keychain",
+                                    "키체인으로 요금제 한도 읽기(실험)",
+                                    "상태 줄 값이 없을 때만 Claude Code 로그인 정보로 묻기",
+                                    s.claude_plan_keychain,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.change_settings(cx, |s| {
+                                            s.claude_plan_keychain = !s.claude_plan_keychain
+                                        })
+                                    }),
+                                ),
+                                cx,
+                            ))
                             .child(
                                 div().px(px(10.)).py(px(4.)).flex().child(
                                     div()

@@ -17,6 +17,10 @@ mod settings;
 #[allow(dead_code)]
 mod agent_bin;
 
+#[path = "../sessions.rs"]
+#[allow(dead_code)]
+mod sessions;
+
 const GUIDE: &str = include_str!("../agent_guide.md");
 
 /// 사용자가 하위 명령을 부르면 손대지 않는다. 대화 세션을 열 때만 안내와 권한 옵션을 붙인다.
@@ -106,6 +110,11 @@ const CODEX_SUBCOMMANDS: &[&str] = &[
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Claude Code가 상태 줄마다 부른다. 무슨 일이 있어도 Claude Code 화면을 깨지 않게 늘 성공으로 끝낸다.
+    if args.first().map(String::as_str) == Some("statusline") {
+        statusline();
+        return ExitCode::SUCCESS;
+    }
     let (Ok(addr), Ok(token)) = (std::env::var("COZZLE_ADDR"), std::env::var("COZZLE_TOKEN"))
     else {
         eprintln!("cozzle: Cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다");
@@ -300,6 +309,14 @@ fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
             if bypass && !has(&["--permission-mode", "--dangerously-skip-permissions"]) {
                 out.extend(["--permission-mode".into(), "bypassPermissions".into()]);
             }
+            // `--settings`는 한 번만 받아 마지막 값이 이긴다. 사용자가 직접 주면 그쪽을 그대로 둔다.
+            if !user
+                .iter()
+                .any(|a| a == "--settings" || a.starts_with("--settings="))
+                && let Some(settings) = status_line_settings()
+            {
+                out.extend(["--settings".into(), settings]);
+            }
         }
         "codex" if !CODEX_SUBCOMMANDS.contains(&first) => {
             // TOML 기본 문자열은 JSON 문자열 표기와 같다.
@@ -315,6 +332,156 @@ fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
     }
     out.extend(user.iter().cloned());
     out
+}
+
+/// 상태 줄을 `cozzle statusline`으로 바꾸는 `--settings` JSON. 사용자 statusLine의 `padding` 등은 그대로 둔다.
+/// (`--settings`의 statusLine은 사용자 설정을 덮으니, 원래 명령은 `statusline`이 찾아 대신 돌린다.)
+fn status_line_settings() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let project = std::env::current_dir().unwrap_or_default();
+    let mut line = claude_status_line(&project).unwrap_or_else(|| json!({}));
+    line["type"] = "command".into();
+    line["command"] = format!("{} statusline", quote(&exe.to_string_lossy())).into();
+    Some(json!({ "statusLine": line }).to_string())
+}
+
+/// Claude Code가 실제로 쓰는 사용자 statusLine 설정. 정책 → 로컬 → 프로젝트 → 사용자 순으로 앞선다.
+/// `project`는 Claude Code를 연 폴더.
+fn claude_status_line(project: &std::path::Path) -> Option<Value> {
+    let mut files: Vec<std::path::PathBuf> = sessions::claude_managed_settings()
+        .into_iter()
+        .rev()
+        .collect();
+    files.push(project.join(".claude/settings.local.json"));
+    files.push(project.join(".claude/settings.json"));
+    if let Some(home) = sessions::home_dir() {
+        files.push(sessions::claude_dir(&home).join("settings.json"));
+    }
+    files.iter().find_map(|path| {
+        let text = std::fs::read_to_string(path).ok()?;
+        let value: Value = serde_json::from_str(&text).ok()?;
+        let line = value.get("statusLine")?;
+        (line["type"] == "command" && line["command"].is_string()).then(|| line.clone())
+    })
+}
+
+/// 사용자의 원래 상태 줄 명령이 끝나기를 기다리는 시간.
+const STATUSLINE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// 이보다 오래 안 바뀐 상태 파일은 지운다(끝난 세션).
+const STATUSLINE_KEEP: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+
+/// Claude Code 상태 줄 명령. 받은 상태 JSON(모델, 컨텍스트 창, 요금제 한도)을 세션별 파일에 남겨
+/// Cozzle 하단 상태 줄이 쓰게 하고, 사용자의 원래 statusLine 명령이 있으면 같은 입력으로 돌려 그 출력을 낸다.
+/// 원래 명령이 없으면 아무것도 찍지 않는다. 오류는 모두 숨긴다.
+fn statusline() {
+    let mut input = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut input);
+    // 원래 명령이 다시 `cozzle statusline`이면 되돌아 부르지 않는다.
+    if std::env::var_os("COZZLE_STATUSLINE").is_some() {
+        return;
+    }
+    let value: Value = serde_json::from_slice(&input).unwrap_or_default();
+    if let Some(dir) = sessions::statusline_dir() {
+        save_status(&dir, &value, &input);
+    }
+    let cwd = value["cwd"]
+        .as_str()
+        .or(value["workspace"]["current_dir"].as_str())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default();
+    let project = value["workspace"]["project_dir"]
+        .as_str()
+        .map_or_else(|| cwd.clone(), std::path::PathBuf::from);
+    if let Some(command) =
+        claude_status_line(&project).and_then(|line| line["command"].as_str().map(str::to_owned))
+        && let Some(out) = run_status_command(&command, &cwd, &input)
+    {
+        let _ = std::io::stdout().write_all(&out);
+    }
+}
+
+/// `<상태 폴더>/<세션 id>.json`에 사용자만 읽게(0600) 원자적으로 쓰고, 오래된 파일을 지운다.
+fn save_status(dir: &std::path::Path, value: &Value, input: &[u8]) {
+    let Some(id) = value["session_id"].as_str().filter(|id| {
+        !id.is_empty()
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    }) else {
+        return;
+    };
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    if builder.create(dir).is_err() {
+        return;
+    }
+    let path = dir.join(format!("{id}.json"));
+    let part = dir.join(format!("{id}.{}.part", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = options
+        .open(&part)
+        .and_then(|mut file| file.write_all(input))
+        .and_then(|()| std::fs::rename(&part, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    let now = std::time::SystemTime::now();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|at| now.duration_since(at).unwrap_or_default() > STATUSLINE_KEEP);
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// 사용자 상태 줄 명령을 Claude Code처럼 셸로 돌린다. 시간을 넘기거나 실패하면 `None`.
+fn run_status_command(command: &str, cwd: &std::path::Path, input: &[u8]) -> Option<Vec<u8>> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("sh")
+        .args(["-c", command])
+        .current_dir(cwd)
+        .env("COZZLE_STATUSLINE", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    let input = input.to_vec();
+    // 입력·출력을 따로 흘려 파이프가 차서 멈추지 않게 한다.
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stdout, &mut out);
+        out
+    });
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() < STATUSLINE_TIMEOUT => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    reader.join().ok()
 }
 
 /// 안내 글을 Cozzle 캐시 폴더의 고정 파일에 둔다. 내용이 같으면 다시 쓰지 않는다.
@@ -382,6 +549,17 @@ mod tests {
         assert!(chat.iter().any(|a| a.starts_with("--append-system-prompt")));
         assert_eq!(chat.last().unwrap(), "fix it");
         assert!(chat.contains(&"bypassPermissions".to_owned()));
+        let settings = chat.iter().position(|a| a == "--settings").unwrap();
+        let line: Value = serde_json::from_str(&chat[settings + 1]).unwrap();
+        assert!(
+            line["statusLine"]["command"]
+                .as_str()
+                .unwrap()
+                .ends_with("' statusline")
+        );
+        // 사용자가 준 `--settings`는 건드리지 않는다.
+        let own = inject("claude", &args(&["--settings", "{}"]), false);
+        assert_eq!(own.iter().filter(|a| *a == "--settings").count(), 1);
         assert!(
             inject("codex", &[], false)
                 .iter()
@@ -389,5 +567,32 @@ mod tests {
         );
         assert_eq!(inject("codex", &args(&["doctor"]), true), args(&["doctor"]));
         assert!(agent_args(&args(&["codex", "x"])).ends_with("'x'"));
+    }
+
+    #[test]
+    fn statusline_saves_and_runs_user_command() {
+        let dir = std::env::temp_dir().join(format!("cozzle-statusline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Claude Code 2.1.332가 상태 줄 명령에 주는 입력과 같은 모양.
+        let input = br#"{"session_id":"0d6c-aa_1","cwd":"/tmp","model":{"id":"claude-opus-5-5","display_name":"Opus 5.5"},"context_window":{"context_window_size":1000000,"used_percentage":10,"remaining_percentage":90},"rate_limits":{"five_hour":{"used_percentage":23,"resets_at":4102444800}}}"#;
+        let value: Value = serde_json::from_slice(input).unwrap();
+        save_status(&dir, &value, input);
+        let path = dir.join("0d6c-aa_1.json");
+        assert_eq!(std::fs::read(&path).unwrap(), input);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // 파일 이름으로 쓸 수 없는 세션 id는 남기지 않는다.
+        save_status(&dir, &json!({"session_id": "../x"}), b"{}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let tmp = std::env::temp_dir();
+        let out = run_status_command("cat; printf ' ok'", &tmp, b"in").unwrap();
+        assert_eq!(out, b"in ok");
+        assert_eq!(run_status_command("sleep 30", &tmp, b"").as_deref(), None);
     }
 }
