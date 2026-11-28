@@ -914,7 +914,7 @@ impl CozzleApp {
         self.apply_settings(cx);
     }
 
-    /// 터미널 색: Ghostty 색을 따르면 그 색, 아니면 Cozzle 테마.
+    /// 터미널 색: Ghostty 색을 따르면 그 색, 아니면 cozzle 테마.
     fn terminal_colors(s: &Settings) -> gpui_cn::terminal::TerminalColors {
         s.ghostty_colors()
             .cloned()
@@ -6270,7 +6270,7 @@ impl CozzleApp {
                     .child(self.scoped(
                         "terminalTheme",
                         match s.ghostty_colors() {
-                            // Ghostty 색을 따르면 Ghostty 테마 이름을 보인다. 고르면 Cozzle 테마가 앞선다.
+                            // Ghostty 색을 따르면 Ghostty 테마 이름을 보인다. 고르면 cozzle 테마가 앞선다.
                             Some(_) => {
                                 let name = s
                                     .ghostty
@@ -7734,7 +7734,7 @@ impl CozzleApp {
             .settings_notice
             .as_ref()
             .is_some_and(|n| n.key.as_deref() == Some(key));
-        // Ghostty 값으로 채운 줄. Cozzle에서 정한 값(이 프로젝트 포함)이 있으면 이 표시는 없다.
+        // Ghostty 값으로 채운 줄. cozzle에서 정한 값(이 프로젝트 포함)이 있으면 이 표시는 없다.
         if self.shown().from_ghostty.contains(key) && !notice_here {
             return base.child(
                 line()

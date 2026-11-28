@@ -119,15 +119,15 @@ pub struct Settings {
     pub browser: BrowserSettings,
     /// Ghostty 설정을 따른다. `None`이면 Ghostty 설정 파일이 있을 때 따른다.
     pub follow_ghostty: Option<bool>,
-    /// Cozzle 파일(모든 프로젝트·이 프로젝트)이 정한 `GHOSTTY_KEYS`. Ghostty 값은 여기 없는 키만 채운다.
+    /// cozzle 파일(모든 프로젝트·이 프로젝트)이 정한 `GHOSTTY_KEYS`. Ghostty 값은 여기 없는 키만 채운다.
     pub explicit: BTreeSet<&'static str>,
     /// Ghostty 값으로 채운 키. 설정 줄에 "Ghostty" 표시를 붙인다.
     pub from_ghostty: BTreeSet<&'static str>,
-    /// 따르고 있는 Ghostty 설정. 색·대체 글꼴·여백처럼 Cozzle 줄이 없는 값도 여기서 쓴다.
+    /// 따르고 있는 Ghostty 설정. 색·대체 글꼴·여백처럼 cozzle 줄이 없는 값도 여기서 쓴다.
     pub ghostty: Option<Arc<Ghostty>>,
 }
 
-/// Ghostty 설정이 채울 수 있는 키. 사용자가 Cozzle에서 정한 값이 늘 앞선다.
+/// Ghostty 설정이 채울 수 있는 키. 사용자가 cozzle에서 정한 값이 늘 앞선다.
 pub const GHOSTTY_KEYS: &[&str] = &[
     "terminalFont",
     "terminalFontSize",
@@ -705,7 +705,7 @@ impl Settings {
     }
 
     /// `self`에서 `other`로 바뀐 키와 새 값.
-    /// 값이 같아도 새로 정한 키(`explicit`에 더한 키)는 바뀐 것으로 본다. Ghostty 값을 Cozzle 값으로 굳힐 때다.
+    /// 값이 같아도 새로 정한 키(`explicit`에 더한 키)는 바뀐 것으로 본다. Ghostty 값을 cozzle 값으로 굳힐 때다.
     pub fn changes(&self, other: &Settings) -> BTreeMap<String, Value> {
         let old = flat(&self.to_json());
         flat(&other.to_json())
@@ -1064,7 +1064,7 @@ mod tests {
         assert!(s.from_ghostty.contains("terminalTheme") && s.ghostty_colors().is_some());
         assert_eq!(s.appearance().font_fallbacks(), ["Monaco"]);
         assert_eq!(s.appearance().padding(), Some(px(7.)));
-        // Cozzle에서 정한 값이 앞선다. 이 프로젝트 값도 정한 값이다.
+        // cozzle에서 정한 값이 앞선다. 이 프로젝트 값도 정한 값이다.
         let user = Settings::from_json(&json!({FOLLOW_KEY: null, "terminalFontSize": 13}));
         let overlay = Overlay::parse(r#"{"terminalTheme": "light"}"#);
         let s = user.with_overlay(&overlay).with_ghostty(Some(&g));
