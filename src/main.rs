@@ -42,6 +42,7 @@ fn main() {
                 .into_iter()
                 .filter(|binding| !binding.action().name().contains("ResetFontSize"));
             cx.bind_keys(terminal_keys);
+            cx.bind_keys(shortcuts::terminal_key_bindings());
             let bindings = shortcuts::bindings(cx);
             cx.bind_keys(bindings);
             let options = WindowOptions {
@@ -50,6 +51,9 @@ fn main() {
                     appears_transparent: cfg!(target_os = "macos"),
                     traffic_light_position: Some(point(px(14.), px(13.))),
                 }),
+                // 제목 표시줄 높이의 탭을 끌 때 창이 딸려오지 않게 운영체제 창 끌기를 끈다.
+                // 창 이동은 빈 영역에서 Cozzle이 직접 한다(app::window_drag).
+                is_movable: !cfg!(target_os = "macos"),
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
                     size(px(1440.), px(900.)),
