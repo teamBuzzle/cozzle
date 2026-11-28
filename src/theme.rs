@@ -33,6 +33,44 @@ pub fn segment_on() -> Rgba {
 pub fn control_off() -> Rgba {
     rgba(0x78788052)
 }
+/// 보조 단추·고르기 단추·−+ 단추의 바탕. 마우스를 올리면 `control_hover`.
+pub fn control() -> Rgba {
+    rgba(0xFFFFFF17)
+}
+pub fn control_hover() -> Rgba {
+    rgba(0xFFFFFF26)
+}
+/// 줄에 마우스를 올렸을 때 차오르는 바탕.
+pub fn row_hover() -> Rgba {
+    rgba(0xFFFFFF0F)
+}
+/// 설정 묶음(둥근 카드)의 바탕.
+pub fn group() -> Rgba {
+    rgba(0xFFFFFF0A)
+}
+/// 메뉴·팝오버 바탕. 창 위에 떠 있는 층이라 바탕보다 밝다.
+pub fn popover() -> Rgba {
+    rgb(0x2C2C2E)
+}
+
+// 크기. 뜻과 쓰는 곳은 레포 루트 DESIGN.md에 적는다. 간격은 4의 배수만 쓴다.
+
+/// 본문 글자.
+pub const TEXT: f32 = 13.;
+/// 컨트롤 안 글자, 조밀한 목록.
+pub const TEXT_SMALL: f32 = 12.;
+/// 설명·표시·묶음 제목. 이보다 작게 쓰지 않는다(배지 숫자만 예외).
+pub const TEXT_CAPTION: f32 = 11.;
+/// 단추·고르기 단추·분절 컨트롤의 높이.
+pub const CONTROL_H: f32 = 22.;
+/// 설정·목록 한 줄의 최소 높이.
+pub const ROW_H: f32 = 32.;
+/// 단추·입력 칸의 모서리.
+pub const RADIUS_CONTROL: f32 = 6.;
+/// 메뉴·팝오버의 모서리.
+pub const RADIUS_MENU: f32 = 8.;
+/// 설정 묶음 카드의 모서리.
+pub const RADIUS_GROUP: f32 = 10.;
 
 pub fn text() -> Rgba {
     rgb(0xF2F2F7)

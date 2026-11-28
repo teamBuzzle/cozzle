@@ -2757,7 +2757,7 @@ impl Render for CozzleApp {
             .bg(theme::background())
             .text_color(theme::text())
             .font_family(theme::UI_FONT)
-            .text_size(px(13.))
+            .text_size(px(theme::TEXT))
             .child(
                 div()
                     .flex_1()
@@ -2908,7 +2908,7 @@ fn agent_state_badge(state: &crate::agent_state::State) -> impl IntoElement {
         .flex()
         .items_center()
         .gap(px(4.))
-        .text_size(px(10.5))
+        .text_size(px(theme::TEXT_CAPTION))
         .text_color(color)
         .child(div().size(px(6.)).rounded_full().bg(color))
         .child(state.label())
@@ -3268,15 +3268,17 @@ impl SettingsTab {
 fn settings_tabs(current: SettingsTab, cx: &Context<CozzleApp>) -> Div {
     div()
         .flex()
-        .gap(px(12.))
+        .gap(px(10.))
         .px(px(10.))
         .mb(px(8.))
         .border_b_1()
         .border_color(theme::border())
+        .text_size(px(theme::TEXT_SMALL))
         .children(SettingsTab::ALL.into_iter().map(|tab| {
             let on = tab == current;
             div()
                 .id(tab.label())
+                .flex_shrink_0()
                 .py(px(8.))
                 .border_b_2()
                 .border_color(if on {
@@ -3309,14 +3311,18 @@ fn toggle_row(
 ) -> Stateful<Div> {
     div()
         .id(id)
+        .min_h(px(theme::ROW_H))
         .px(px(10.))
-        .py(px(8.))
+        .py(px(6.))
         .flex()
-        .items_start()
+        .items_center()
         .gap(px(12.))
-        .rounded(px(6.))
+        .rounded(px(theme::RADIUS_CONTROL))
         .relative()
-        .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
+        .child(crate::motion::hover_fill(
+            theme::row_hover(),
+            theme::RADIUS_CONTROL,
+        ))
         .on_click(toggle)
         .child(
             div()
@@ -3329,13 +3335,13 @@ fn toggle_row(
                 .when(!detail.is_empty(), |d| {
                     d.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(px(theme::TEXT_CAPTION))
                             .text_color(theme::text_muted())
                             .child(detail),
                     )
                 }),
         )
-        .child(div().mt(px(1.)).child(crate::motion::switch(on)))
+        .child(crate::motion::switch(on))
 }
 
 /// 설정 한 줄: 제목과 오른쪽 값. 누르면 고르는 메뉴를 연다.
@@ -3350,14 +3356,17 @@ fn choice_row(
 ) -> Stateful<Div> {
     div()
         .id(id)
-        .h(px(32.))
+        .h(px(theme::ROW_H))
         .px(px(10.))
         .flex()
         .items_center()
         .gap(px(8.))
-        .rounded(px(6.))
+        .rounded(px(theme::RADIUS_CONTROL))
         .relative()
-        .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
+        .child(crate::motion::hover_fill(
+            theme::row_hover(),
+            theme::RADIUS_CONTROL,
+        ))
         .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
             let list = entries(this, cx);
             this.open_menu(event.position(), list, cx);
@@ -3365,19 +3374,25 @@ fn choice_row(
         .child(title)
         .children(note.map(|note| {
             div()
-                .text_size(px(11.))
+                .text_size(px(theme::TEXT_CAPTION))
                 .text_color(theme::text_muted())
                 .child(note)
         }))
         .child(div().flex_1())
         .child(
             div()
-                .max_w(px(150.))
-                .truncate()
-                .text_color(theme::text_secondary())
-                .child(value.into()),
+                .h(px(theme::CONTROL_H))
+                .pl(px(8.))
+                .pr(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(theme::RADIUS_CONTROL))
+                .bg(theme::control())
+                .text_size(px(theme::TEXT_SMALL))
+                .child(div().max_w(px(150.)).truncate().child(value.into()))
+                .child(icon("chevrons-up-down", 12., theme::text_secondary())),
         )
-        .child(icon("chevron-down", 12., theme::text_muted()))
 }
 
 /// 목록에서 하나를 고르는 설정 줄. `row`는 (id, 제목, 짧은 말).
@@ -3423,19 +3438,19 @@ fn stepper_row(
     let button = |part: usize, label: &'static str, delta: f32| {
         div()
             .id((id, part))
-            .size(px(26.))
+            .size(px(theme::CONTROL_H))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.))
-            .bg(theme::selection())
-            .font_weight(FontWeight::SEMIBOLD)
-            .hover(|s| s.bg(theme::segment_on()))
+            .rounded(px(theme::RADIUS_CONTROL))
+            .bg(theme::control())
+            .font_weight(FontWeight::MEDIUM)
+            .hover(|s| s.bg(theme::control_hover()))
             .on_click(cx.listener(move |this, _, _, cx| step(this, delta, cx)))
             .child(label)
     };
     div()
-        .h(px(36.))
+        .h(px(theme::ROW_H))
         .px(px(10.))
         .flex()
         .items_center()
@@ -3445,7 +3460,7 @@ fn stepper_row(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(4.))
                 .child(button(0, "−", -1.))
                 .child(
                     div()
@@ -3624,6 +3639,23 @@ fn section_label(text: &'static str) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
         .child(text)
+}
+
+/// 설정 묶음: 둥근 카드에 줄을 담는다. 줄 사이에 선을 긋지 않고 간격으로 가른다.
+fn group() -> Div {
+    div()
+        .mx(px(8.))
+        .mb(px(8.))
+        .p(px(2.))
+        .flex()
+        .flex_col()
+        .rounded(px(theme::RADIUS_GROUP))
+        .bg(theme::group())
+}
+
+/// 묶음 카드 위의 제목. 카드 안 글자와 왼쪽 끝을 맞춘다.
+fn group_label(text: &'static str) -> Div {
+    section_label(text).px(px(20.))
 }
 
 fn note(text: &'static str) -> Div {
@@ -5495,91 +5527,96 @@ impl CozzleApp {
                     .flex_col()
                     .map(|panel| match self.settings_tab {
                         SettingsTab::Agent => panel
-                            .child(self.scoped(
-                                "bypassPermissions",
-                                toggle_row(
-                                    "bypass-permissions",
-                                    "권한 확인 없이 실행",
-                                    "새로 여는 Claude Code·Codex부터 적용",
-                                    s.bypass_permissions,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.change_settings(cx, |s| {
-                                            s.bypass_permissions = !s.bypass_permissions
-                                        })
-                                    }),
-                                ),
-                                cx,
-                            ))
-                            .child(self.scoped(
-                                "keepAwake",
-                                toggle_row(
-                                    "keep-awake",
-                                    "작업 중 잠자기 막기",
-                                    "Claude Code·Codex가 도는 동안",
-                                    s.keep_awake,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.change_settings(cx, |s| s.keep_awake = !s.keep_awake)
-                                    }),
-                                ),
-                                cx,
-                            ))
-                            .child(self.scoped(
-                                "systemNotifications",
-                                toggle_row(
-                                    "system-notifications",
-                                    "시스템 알림",
-                                    "알림을 운영체제 알림 센터에도 띄우기",
-                                    s.system_notifications,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.change_settings(cx, |s| {
-                                            s.system_notifications = !s.system_notifications
-                                        })
-                                    }),
-                                ),
-                                cx,
-                            ))
-                            .child(self.scoped(
-                                "updateCheck",
-                                toggle_row(
-                                    "update-check",
-                                    "업데이트 자동 확인",
-                                    "켤 때와 6시간마다 GitHub에서 새 버전 확인",
-                                    s.update_check,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.change_settings(cx, |s| {
-                                            s.update_check = !s.update_check
-                                        })
-                                    }),
-                                ),
-                                cx,
-                            ))
-                            .child(self.scoped(
-                                "claudePlanKeychain",
-                                toggle_row(
-                                    "claude-plan-keychain",
-                                    "키체인으로 요금제 한도 읽기(실험)",
-                                    "상태 줄 값이 없을 때만 Claude Code 로그인 정보로 묻기",
-                                    s.claude_plan_keychain,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.change_settings(cx, |s| {
-                                            s.claude_plan_keychain = !s.claude_plan_keychain
-                                        })
-                                    }),
-                                ),
-                                cx,
-                            ))
                             .child(
-                                div().px(px(10.)).py(px(4.)).flex().child(
+                                group()
+                                    .child(self.scoped(
+                                        "bypassPermissions",
+                                        toggle_row(
+                                            "bypass-permissions",
+                                            "권한 확인 없이 실행",
+                                            "새로 여는 Claude Code·Codex부터 적용",
+                                            s.bypass_permissions,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.change_settings(cx, |s| {
+                                                    s.bypass_permissions = !s.bypass_permissions
+                                                })
+                                            }),
+                                        ),
+                                        cx,
+                                    ))
+                                    .child(self.scoped(
+                                        "keepAwake",
+                                        toggle_row(
+                                            "keep-awake",
+                                            "작업 중 잠자기 막기",
+                                            "Claude Code·Codex가 도는 동안",
+                                            s.keep_awake,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.change_settings(cx, |s| {
+                                                    s.keep_awake = !s.keep_awake
+                                                })
+                                            }),
+                                        ),
+                                        cx,
+                                    ))
+                                    .child(self.scoped(
+                                        "systemNotifications",
+                                        toggle_row(
+                                            "system-notifications",
+                                            "시스템 알림",
+                                            "알림을 운영체제 알림 센터에도 띄우기",
+                                            s.system_notifications,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.change_settings(cx, |s| {
+                                                    s.system_notifications = !s.system_notifications
+                                                })
+                                            }),
+                                        ),
+                                        cx,
+                                    ))
+                                    .child(self.scoped(
+                                        "updateCheck",
+                                        toggle_row(
+                                            "update-check",
+                                            "업데이트 자동 확인",
+                                            "켤 때와 6시간마다 GitHub에서 새 버전 확인",
+                                            s.update_check,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.change_settings(cx, |s| {
+                                                    s.update_check = !s.update_check
+                                                })
+                                            }),
+                                        ),
+                                        cx,
+                                    ))
+                                    .child(self.scoped(
+                                        "claudePlanKeychain",
+                                        toggle_row(
+                                            "claude-plan-keychain",
+                                            "키체인으로 요금제 한도 읽기(실험)",
+                                            "상태 줄 값이 없을 때만 Claude Code 로그인 정보로 묻기",
+                                            s.claude_plan_keychain,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.change_settings(cx, |s| {
+                                                    s.claude_plan_keychain = !s.claude_plan_keychain
+                                                })
+                                            }),
+                                        ),
+                                        cx,
+                                    )),
+                            )
+                            .child(
+                                div().px(px(18.)).flex().child(
                                     div()
                                         .id("notify-test")
-                                        .h(px(26.))
+                                        .h(px(theme::CONTROL_H))
                                         .px(px(10.))
                                         .flex()
                                         .items_center()
-                                        .rounded(px(6.))
-                                        .text_size(px(12.))
-                                        .bg(theme::selection())
-                                        .hover(|s| s.bg(theme::segment_on()))
+                                        .rounded(px(theme::RADIUS_CONTROL))
+                                        .text_size(px(theme::TEXT_SMALL))
+                                        .bg(theme::control())
+                                        .hover(|s| s.bg(theme::control_hover()))
                                         .child("알림 테스트")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.alert(
@@ -5655,201 +5692,217 @@ impl CozzleApp {
         div()
             .flex()
             .flex_col()
-            .child(section_label("글꼴"))
-            .child(self.scoped(
-                "terminalFont",
-                choice_row("terminal-font", "글꼴", None, font, cx, |this, cx| {
-                    let current = this.shown().font_family.clone();
-                    let mut entries = vec![check_item("기본", current.is_none(), |s| {
-                        s.font_family = None
-                    })];
-                    entries.extend(mono_fonts(cx).iter().map(|name| {
-                        let family = name.clone();
-                        check_item(name.clone(), current.as_ref() == Some(name), move |s| {
-                            s.font_family = Some(family.clone())
-                        })
-                    }));
-                    entries
-                }),
-                cx,
-            ))
-            .child(self.scoped(
-                "terminalFontSize",
-                stepper_row(
-                    "font-size",
-                    "글자 크기",
-                    format!("{:.0}", s.terminal_font_size),
-                    cx,
-                    |this, delta, cx| {
-                        this.set_font_size(this.shown().terminal_font_size + delta, cx)
-                    },
-                ),
-                cx,
-            ))
-            .child(self.scoped(
-                "terminalFontWeight",
-                choices_row(
-                    ("font-weight", "굵기", None),
-                    settings::WEIGHTS,
-                    s.font_weight,
-                    cx,
-                    |s, v| s.font_weight = v,
-                ),
-                cx,
-            ))
-            .child(self.scoped(
-                "terminalLineHeight",
-                stepper_row(
-                    "line-height",
-                    "줄 간격",
-                    format!("{:.1}", s.line_height),
-                    cx,
-                    |this, delta, cx| {
-                        this.change_settings(cx, |s| {
-                            // 0.1씩 움직인다. 부동소수 오차가 쌓이지 않게 반올림한다.
-                            let next = ((s.line_height + delta * 0.1) * 10.).round() / 10.;
-                            s.line_height =
-                                next.clamp(settings::MIN_LINE_HEIGHT, settings::MAX_LINE_HEIGHT);
-                        })
-                    },
-                ),
-                cx,
-            ))
-            .child(section_label("모양"))
-            .child(self.scoped(
-                "terminalTheme",
-                choices_row(
-                    ("terminal-theme", "색 테마", None),
-                    settings::THEMES,
-                    s.theme,
-                    cx,
-                    |s, v| s.theme = v,
-                ),
-                cx,
-            ))
-            .child(self.scoped(
-                "terminalCursor",
-                choices_row(
-                    ("cursor-shape", "커서 모양", None),
-                    settings::CURSORS,
-                    s.cursor,
-                    cx,
-                    |s, v| s.cursor = v,
-                ),
-                cx,
-            ))
-            .child(self.scoped(
-                "terminalCursorBlink",
-                toggle("cursor-blink", "커서 깜빡임", s.cursor_blink, |s| {
-                    s.cursor_blink = !s.cursor_blink
-                }),
-                cx,
-            ))
-            .child(section_label("동작"))
-            .child(self.scoped(
-                "terminalCopyOnSelect",
-                toggle(
-                    "copy-on-select",
-                    "선택하면 복사",
-                    s.copy_on_select,
-                    |s| s.copy_on_select = !s.copy_on_select,
-                ),
-                cx,
-            ))
-            .child(self.scoped(
-                "terminalPasteWarning",
-                toggle(
-                    "paste-warning",
-                    "여러 줄 붙여넣기 확인",
-                    s.paste_warning,
-                    |s| s.paste_warning = !s.paste_warning,
-                ),
-                cx,
-            ))
-            .child(self.scoped(
-                "terminalConfirmClose",
-                toggle(
-                    "confirm-close",
-                    "실행 중이면 닫기 확인",
-                    s.confirm_close,
-                    |s| s.confirm_close = !s.confirm_close,
-                ),
-                cx,
-            ))
-            .child(self.scoped(
-                "terminalBell",
-                choices_row(
-                    ("bell", "벨", None),
-                    settings::BELLS,
-                    s.bell,
-                    cx,
-                    |s, v| s.bell = v,
-                ),
-                cx,
-            ))
-            .child(section_label("셸"))
-            .child(self.scoped(
-                "terminalShell",
-                choice_row(
-                    "shell",
-                    "셸",
-                    Some("새 탭부터"),
-                    shell,
-                    cx,
-                    |this, _| {
-                        let current = this.shown().shell.clone();
-                        let mut entries =
-                            vec![check_item("로그인 셸", current.is_none(), |s| {
-                                s.shell = None
+            .child(group_label("글꼴"))
+            .child(
+                group()
+                    .child(self.scoped(
+                        "terminalFont",
+                        choice_row("terminal-font", "글꼴", None, font, cx, |this, cx| {
+                            let current = this.shown().font_family.clone();
+                            let mut entries = vec![check_item("기본", current.is_none(), |s| {
+                                s.font_family = None
                             })];
-                        entries.extend(system_shells().into_iter().map(|path| {
-                            let on = current.as_ref() == Some(&path);
-                            let chosen = path.clone();
-                            check_item(path, on, move |s| s.shell = Some(chosen.clone()))
-                        }));
-                        entries
-                    },
-                ),
-                cx,
-            ))
-            .when(s.shell.is_some(), |d| {
-                d.child(
-                    self.scoped(
-                        "terminalShellArgs",
-                        div()
-                            .px(px(10.))
-                            .py(px(4.))
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .child(div().flex_shrink_0().child("셸 인자"))
-                            .child(div().flex_1().child(Input::new(&self.shell_args_input))),
+                            entries.extend(mono_fonts(cx).iter().map(|name| {
+                                let family = name.clone();
+                                check_item(name.clone(), current.as_ref() == Some(name), move |s| {
+                                    s.font_family = Some(family.clone())
+                                })
+                            }));
+                            entries
+                        }),
                         cx,
-                    ),
-                )
-            })
-            .child(self.scoped(
-                "terminalStartDir",
-                choices_row(
-                    ("start-dir", "새 탭 폴더", None),
-                    settings::START_DIRS,
-                    s.start_dir,
-                    cx,
-                    |s, v| s.start_dir = v,
-                ),
-                cx,
-            ))
-            .child(self.scoped(
-                "terminalScrollback",
-                choices_row(
-                    ("scrollback", "스크롤백", Some("새 탭부터")),
-                    settings::SCROLLBACK,
-                    s.scrollback,
-                    cx,
-                    |s, v| s.scrollback = v,
-                ),
-                cx,
-            ))
+                    ))
+                    .child(self.scoped(
+                        "terminalFontSize",
+                        stepper_row(
+                            "font-size",
+                            "글자 크기",
+                            format!("{:.0}", s.terminal_font_size),
+                            cx,
+                            |this, delta, cx| {
+                                this.set_font_size(this.shown().terminal_font_size + delta, cx)
+                            },
+                        ),
+                        cx,
+                    ))
+                    .child(self.scoped(
+                        "terminalFontWeight",
+                        choices_row(
+                            ("font-weight", "굵기", None),
+                            settings::WEIGHTS,
+                            s.font_weight,
+                            cx,
+                            |s, v| s.font_weight = v,
+                        ),
+                        cx,
+                    ))
+                    .child(self.scoped(
+                        "terminalLineHeight",
+                        stepper_row(
+                            "line-height",
+                            "줄 간격",
+                            format!("{:.1}", s.line_height),
+                            cx,
+                            |this, delta, cx| {
+                                this.change_settings(cx, |s| {
+                                    // 0.1씩 움직인다. 부동소수 오차가 쌓이지 않게 반올림한다.
+                                    let next = ((s.line_height + delta * 0.1) * 10.).round() / 10.;
+                                    s.line_height = next.clamp(
+                                        settings::MIN_LINE_HEIGHT,
+                                        settings::MAX_LINE_HEIGHT,
+                                    );
+                                })
+                            },
+                        ),
+                        cx,
+                    )),
+            )
+            .child(group_label("모양"))
+            .child(
+                group()
+                    .child(self.scoped(
+                        "terminalTheme",
+                        choices_row(
+                            ("terminal-theme", "색 테마", None),
+                            settings::THEMES,
+                            s.theme,
+                            cx,
+                            |s, v| s.theme = v,
+                        ),
+                        cx,
+                    ))
+                    .child(self.scoped(
+                        "terminalCursor",
+                        choices_row(
+                            ("cursor-shape", "커서 모양", None),
+                            settings::CURSORS,
+                            s.cursor,
+                            cx,
+                            |s, v| s.cursor = v,
+                        ),
+                        cx,
+                    ))
+                    .child(self.scoped(
+                        "terminalCursorBlink",
+                        toggle("cursor-blink", "커서 깜빡임", s.cursor_blink, |s| {
+                            s.cursor_blink = !s.cursor_blink
+                        }),
+                        cx,
+                    )),
+            )
+            .child(group_label("동작"))
+            .child(
+                group()
+                    .child(self.scoped(
+                        "terminalCopyOnSelect",
+                        toggle(
+                            "copy-on-select",
+                            "선택하면 복사",
+                            s.copy_on_select,
+                            |s| s.copy_on_select = !s.copy_on_select,
+                        ),
+                        cx,
+                    ))
+                    .child(self.scoped(
+                        "terminalPasteWarning",
+                        toggle(
+                            "paste-warning",
+                            "여러 줄 붙여넣기 확인",
+                            s.paste_warning,
+                            |s| s.paste_warning = !s.paste_warning,
+                        ),
+                        cx,
+                    ))
+                    .child(self.scoped(
+                        "terminalConfirmClose",
+                        toggle(
+                            "confirm-close",
+                            "실행 중이면 닫기 확인",
+                            s.confirm_close,
+                            |s| s.confirm_close = !s.confirm_close,
+                        ),
+                        cx,
+                    ))
+                    .child(self.scoped(
+                        "terminalBell",
+                        choices_row(
+                            ("bell", "벨", None),
+                            settings::BELLS,
+                            s.bell,
+                            cx,
+                            |s, v| s.bell = v,
+                        ),
+                        cx,
+                    )),
+            )
+            .child(group_label("셸"))
+            .child(
+                group()
+                    .child(self.scoped(
+                        "terminalShell",
+                        choice_row(
+                            "shell",
+                            "셸",
+                            Some("새 탭부터"),
+                            shell,
+                            cx,
+                            |this, _| {
+                                let current = this.shown().shell.clone();
+                                let mut entries =
+                                    vec![check_item("로그인 셸", current.is_none(), |s| {
+                                        s.shell = None
+                                    })];
+                                entries.extend(system_shells().into_iter().map(|path| {
+                                    let on = current.as_ref() == Some(&path);
+                                    let chosen = path.clone();
+                                    check_item(path, on, move |s| s.shell = Some(chosen.clone()))
+                                }));
+                                entries
+                            },
+                        ),
+                        cx,
+                    ))
+                    .when(s.shell.is_some(), |d| {
+                        d.child(
+                            self.scoped(
+                                "terminalShellArgs",
+                                div()
+                                    .px(px(10.))
+                                    .py(px(4.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(12.))
+                                    .child(div().flex_shrink_0().child("셸 인자"))
+                                    .child(
+                                        div().flex_1().child(Input::new(&self.shell_args_input)),
+                                    ),
+                                cx,
+                            ),
+                        )
+                    })
+                    .child(self.scoped(
+                        "terminalStartDir",
+                        choices_row(
+                            ("start-dir", "새 탭 폴더", None),
+                            settings::START_DIRS,
+                            s.start_dir,
+                            cx,
+                            |s, v| s.start_dir = v,
+                        ),
+                        cx,
+                    ))
+                    .child(self.scoped(
+                        "terminalScrollback",
+                        choices_row(
+                            ("scrollback", "스크롤백", Some("새 탭부터")),
+                            settings::SCROLLBACK,
+                            s.scrollback,
+                            cx,
+                            |s, v| s.scrollback = v,
+                        ),
+                        cx,
+                    )),
+            )
     }
 
     fn render_search(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -6821,7 +6874,7 @@ impl CozzleApp {
                 })
                 .flex_1()
                 .min_w(px(0.))
-                .h(px(22.))
+                .h(px(theme::CONTROL_H))
                 .px(px(8.))
                 .flex()
                 .items_center()

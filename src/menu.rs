@@ -79,7 +79,7 @@ pub fn render<T: 'static>(
                 let close = close.clone();
                 div()
                     .id(("menu-item", i))
-                    .h(px(26.))
+                    .h(px(24.))
                     .px(px(10.))
                     .flex()
                     .items_center()
@@ -123,12 +123,12 @@ pub fn render<T: 'static>(
         .p(px(4.))
         .flex()
         .flex_col()
-        .rounded(px(8.))
-        .bg(theme::sidebar())
+        .rounded(px(theme::RADIUS_MENU))
+        .bg(theme::popover())
         .border_1()
         .border_color(theme::border())
         .shadow_lg()
-        .text_size(px(13.))
+        .text_size(px(theme::TEXT))
         .when(!leaving, |d| {
             d.on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 // 다른 곳을 우클릭하면 그쪽이 새 메뉴를 연다.
