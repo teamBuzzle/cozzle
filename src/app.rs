@@ -2298,7 +2298,7 @@ impl CozzleApp {
                 cx.subscribe(
                     &browser,
                     |this, _, filled: &crate::browser::LoginFilled, cx| {
-                        this.note_login_filled(&filled.0, cx)
+                        this.note_login_filled(&filled.origin, filled.error.as_deref(), cx)
                     },
                 )
                 .detach();

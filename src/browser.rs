@@ -31,6 +31,8 @@ enum Notice {
     /// (페이지 origin, PNG 바이트)
     Favicon(String, Vec<u8>),
     PageFocused,
+    /// 맨 위 문서가 새 페이지를 열기 시작했다.
+    PageStarted,
     Key(PageKey),
     /// 문서를 다 읽은 페이지 주소. 맞는 사용자 스크립트를 넣는다.
     UserScripts(String),
@@ -48,7 +50,11 @@ pub struct Popup(pub String);
 impl EventEmitter<Popup> for Browser {}
 
 /// 사용자가 열쇠 단추로 저장한 로그인 정보를 채웠다(그 사이트 origin). 앱이 알림 목록에 남긴다.
-pub struct LoginFilled(pub String);
+pub struct LoginFilled {
+    pub origin: String,
+    /// 채우지 못했으면 그 까닭.
+    pub error: Option<String>,
+}
 
 impl EventEmitter<LoginFilled> for Browser {}
 
@@ -284,6 +290,10 @@ pub struct Browser {
     logins: Vec<crate::logins::Login>,
     /// 로그인이 여럿이라 고를 아이디를 주소 줄에 펼쳤는지.
     login_menu: bool,
+    /// 에이전트가 지금 페이지에서 `browser eval`을 썼는지. 새 페이지를 열기 시작하면 지운다.
+    scripted: bool,
+    /// 로그인 정보를 채운 뒤 `eval`·`html`을 막는 끝 시각.
+    secret_until: Option<std::time::Instant>,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -299,6 +309,7 @@ impl Browser {
         let titles = notices.clone();
         let clicks = notices.clone();
         let opener = notices.clone();
+        let loads = notices.clone();
         let secret = crate::ipc::token();
         let external_links = Arc::new(AtomicBool::new(settings.external_links));
         let external = external_links.clone();
@@ -346,6 +357,11 @@ impl Browser {
                         }
                         notices.try_send(Notice::Url(url)).ok();
                         true
+                    })
+                    .with_on_page_load_handler(move |event, _| {
+                        if matches!(event, wry::PageLoadEvent::Started) {
+                            loads.try_send(Notice::PageStarted).ok();
+                        }
                     })
                     .with_document_title_changed_handler(move |title| {
                         titles.try_send(Notice::Title(title)).ok();
@@ -496,6 +512,7 @@ impl Browser {
                             };
                             this.login_menu = false;
                         }
+                        Notice::PageStarted => this.scripted = false,
                         Notice::PageFocused => {
                             this.device_menu = false;
                             this.focus.focus(window, cx);
@@ -529,6 +546,8 @@ impl Browser {
             hints: None,
             logins: Vec::new(),
             login_menu: false,
+            scripted: false,
+            secret_until: None,
             _pump: pump,
             _address: address_sub,
         }
@@ -615,30 +634,147 @@ impl Browser {
         self.zoom
     }
 
+    /// 페이지가 열리는(이동 중인) 동안인지.
+    pub fn loading(&self, cx: &App) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            use wry::WebViewExtMacOS as _;
+            let webview = self.view.read(cx).raw().webview();
+            // SAFETY: WKWebView의 isLoading 속성이다.
+            let loading: objc2::runtime::Bool = unsafe { objc2::msg_send![&*webview, isLoading] };
+            loading.as_bool()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = cx;
+            false
+        }
+    }
+
+    /// 에이전트가 지금 페이지에서 `browser eval`을 썼다고 적는다. 페이지 스크립트에 손을 댄 페이지에는
+    /// 로그인 정보를 채우지 않는다(입력 칸을 엿보는 코드를 심어 둘 수 있어서). 새 페이지를 열면 지워진다.
+    pub fn mark_scripted(&mut self) {
+        self.scripted = true;
+    }
+
+    /// 로그인 정보를 채운 지 얼마 안 되어 `eval`·`html`을 막는 중인지.
+    pub fn secret_locked(&self) -> bool {
+        self.secret_until
+            .is_some_and(|until| std::time::Instant::now() < until)
+    }
+
+    /// 저장한 로그인 정보를 채운다. 채우기 직전에 탭 주소를 다시 확인하고, 페이지 스크립트와 떨어진
+    /// 별도 스크립트 세계에서 맨 위 문서에만 넣는다. 답(JSON 글)에는 비밀값이 없다.
+    pub fn fill_saved(
+        &mut self,
+        origin: &str,
+        fill: &Fill,
+        submit: bool,
+        cx: &App,
+    ) -> Result<smol::channel::Receiver<String>, String> {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (origin, fill, submit, cx);
+            Err("로그인 정보 채우기는 macOS에서만 지원합니다".into())
+        }
+        #[cfg(target_os = "macos")]
+        {
+            fill_target_ok(&self.url(cx), self.loading(cx), origin)?;
+            if self.scripted {
+                return Err("에이전트가 `browser eval`로 손댄 페이지라 로그인 정보를 채우지 않았습니다. `cozzle browser reload`로 페이지를 다시 연 뒤 하세요".into());
+            }
+            self.secret_until = Some(std::time::Instant::now() + SECRET_LOCK);
+            Ok(self.eval_isolated(&fill_script(origin, fill, submit), cx))
+        }
+    }
+
+    /// 페이지 스크립트와 떨어진 스크립트 세계(WKContentWorld)의 맨 위 문서에서 돌린다.
+    /// 그 세계의 전역·함수는 페이지나 `browser eval`이 보거나 바꿀 수 없다. 스크립트는 글을 돌려줘야 한다.
+    #[cfg(target_os = "macos")]
+    fn eval_isolated(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyClass, AnyObject};
+        use objc2_foundation::NSString;
+        use wry::WebViewExtMacOS as _;
+        let (sender, receiver) = smol::channel::bounded(1);
+        let fail = |e: &str| serde_json::json!({ "ok": false, "error": e }).to_string();
+        let Some(class) = AnyClass::get(c"WKContentWorld") else {
+            sender
+                .try_send(fail(
+                    "이 macOS는 따로 떨어진 스크립트 세계를 지원하지 않습니다",
+                ))
+                .ok();
+            return receiver;
+        };
+        let webview = self.view.read(cx).raw().webview();
+        // SAFETY: WKContentWorld·WKWebView 공개 API(macOS 11+)이고 메인 스레드에서 부른다.
+        unsafe {
+            let world: Retained<AnyObject> =
+                objc2::msg_send![class, worldWithName: &*NSString::from_str("cozzle-login")];
+            let block =
+                block2::RcBlock::new(move |result: *mut AnyObject, error: *mut AnyObject| {
+                    let text = match (result.as_ref(), error.as_ref()) {
+                        (Some(result), _) => {
+                            let text: Retained<NSString> = objc2::msg_send![result, description];
+                            text.to_string()
+                        }
+                        (None, Some(error)) => {
+                            let text: Retained<NSString> =
+                                objc2::msg_send![error, localizedDescription];
+                            fail(&format!("채우기 스크립트가 실패했습니다: {text}"))
+                        }
+                        (None, None) => fail("채우기 스크립트가 답하지 않았습니다"),
+                    };
+                    sender.try_send(text).ok();
+                });
+            let frame: Option<&AnyObject> = None;
+            let _: () = objc2::msg_send![
+                &*webview,
+                evaluateJavaScript: &*NSString::from_str(js),
+                inFrame: frame,
+                inContentWorld: &*world,
+                completionHandler: &*block
+            ];
+        }
+        receiver
+    }
+
     /// 사용자가 열쇠 단추로 고른 로그인을 이 페이지 폼에 채운다(제출은 사용자가 한다).
     fn fill_login(&mut self, login: &crate::logins::Login, cx: &mut Context<Self>) {
         self.login_menu = false;
-        let url = self.url(cx);
-        if crate::logins::origin_of(&url).as_deref() != Some(login.origin.as_str()) {
-            return;
-        }
-        if let Ok(secret) = crate::logins::secret(&login.origin, &login.username) {
-            let js = login_script(&login.origin, &login.username, &secret.password, false);
-            let answer = self.eval(&js, cx);
-            let origin = login.origin.clone();
-            // 채웠으면 앱 알림 목록에 남긴다(누가 언제 채웠는지 사용자가 볼 수 있게).
-            cx.spawn(async move |this, cx| {
-                let filled = answer
-                    .recv()
-                    .await
-                    .ok()
-                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-                    .is_some_and(|v| v["ok"] == true);
-                if filled {
-                    this.update(cx, |_, cx| cx.emit(LoginFilled(origin))).ok();
-                }
-            })
-            .detach();
+        let secret = crate::logins::secret(&login.origin, &login.username);
+        let answer = secret.and_then(|secret| {
+            let fill = Fill::Login {
+                username: &login.username,
+                password: &secret.password,
+            };
+            self.fill_saved(&login.origin, &fill, false, cx)
+        });
+        let origin = login.origin.clone();
+        // 채웠거나 못 채웠으면 앱 알림 목록에 남긴다(누가 언제 채웠는지 사용자가 볼 수 있게).
+        match answer {
+            Ok(answer) => cx
+                .spawn(async move |this, cx| {
+                    let value = answer
+                        .recv()
+                        .await
+                        .ok()
+                        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                        .unwrap_or_default();
+                    let error = (value["ok"] != true).then(|| {
+                        value["error"]
+                            .as_str()
+                            .unwrap_or("채우지 못했습니다")
+                            .to_owned()
+                    });
+                    this.update(cx, |_, cx| cx.emit(LoginFilled { origin, error }))
+                        .ok();
+                })
+                .detach(),
+            Err(error) => cx.emit(LoginFilled {
+                origin,
+                error: Some(error),
+            }),
         }
         cx.notify();
     }
@@ -1026,26 +1162,48 @@ fn build_view(
     })
 }
 
-/// 로그인 폼을 채우는 스크립트. 페이지 안에서 origin을 한 번 더 확인한다(그사이 다른 사이트로 옮겼을 수 있다).
-/// 비밀값은 이 스크립트로만 페이지에 가고, 결과에는 담기지 않는다.
-pub fn login_script(origin: &str, username: &str, password: &str, submit: bool) -> String {
-    let s = |v: &str| serde_json::Value::from(v).to_string();
-    format!(
-        "(window.__cozzle ? window.__cozzle.login({}, {}, {}, {submit}) : {{ok:false,error:'Cozzle 런타임이 없는 페이지입니다'}})",
-        s(origin),
-        s(username),
-        s(password)
-    )
+/// 저장한 로그인 정보를 채울 무엇.
+pub enum Fill<'a> {
+    Login {
+        username: &'a str,
+        password: &'a str,
+    },
+    Otp {
+        code: &'a str,
+    },
 }
 
-pub fn otp_script(origin: &str, code: &str, submit: bool) -> String {
-    let s = |v: &str| serde_json::Value::from(v).to_string();
-    format!(
-        "(window.__cozzle ? window.__cozzle.otp({}, {}, {submit}) : {{ok:false,error:'Cozzle 런타임이 없는 페이지입니다'}})",
-        s(origin),
-        s(code)
-    )
+/// 채우기 직전에 탭이 그 사이트인지 다시 본다. 다 읽은(이동 중이 아닌) 맨 위 문서 주소의 origin이
+/// 저장한 origin과 정확히 같아야 한다. 이동 중이면 주소가 곧 바뀔 수 있어 채우지 않는다.
+pub fn fill_target_ok(url: &str, loading: bool, origin: &str) -> Result<(), String> {
+    if loading {
+        return Err(
+            "페이지가 아직 열리는 중이라 채우지 않았습니다. `cozzle browser wait`로 다 열린 뒤 다시 하세요".into(),
+        );
+    }
+    match crate::logins::origin_of(url).filter(|_| url.contains("://")) {
+        Some(now) if now == origin => Ok(()),
+        _ => Err(format!(
+            "지금 탭 주소가 {origin}이 아니라 채우지 않았습니다(사이트가 정확히 같을 때만 채웁니다)"
+        )),
+    }
 }
+
+/// 채우기 스크립트. 인자는 JSON 값으로만 넣는다.
+fn fill_script(origin: &str, fill: &Fill, submit: bool) -> String {
+    let args = match fill {
+        Fill::Login { username, password } => serde_json::json!({
+            "origin": origin, "mode": "login", "username": username, "password": password, "submit": submit,
+        }),
+        Fill::Otp { code } => {
+            serde_json::json!({ "origin": origin, "mode": "otp", "code": code, "submit": submit })
+        }
+    };
+    include_str!("login_fill.js").replace("__ARGS__", &args.to_string())
+}
+
+/// 로그인 정보를 채운 뒤 그 탭에서 `eval`·`html`을 막는 시간.
+pub const SECRET_LOCK: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn is_browsable(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
@@ -1138,6 +1296,37 @@ mod tests {
         assert_eq!(fit((390., 844.), (1000., 1000.)), (1., 390., 844.));
         let (scale, w, h) = fit((1920., 1080.), (960., 1080.));
         assert_eq!((scale, w, h), (0.5, 960., 540.));
+    }
+
+    #[test]
+    fn fills_only_the_committed_exact_origin() {
+        use super::fill_target_ok;
+        let site = "https://bank.test";
+        assert!(fill_target_ok("https://bank.test/login", false, site).is_ok());
+        // 이동 중이면 주소가 곧 바뀔 수 있어 채우지 않는다.
+        assert!(fill_target_ok("https://bank.test/login", true, site).is_err());
+        // 하위 도메인·스킴·포트·다른 사이트·빈 페이지는 다른 origin이다.
+        for url in [
+            "https://evil.bank.test/login",
+            "http://bank.test/login",
+            "https://bank.test:8443/login",
+            "https://bank.test.evil.com/",
+            "about:blank",
+            "",
+        ] {
+            assert!(fill_target_ok(url, false, site).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn fill_script_carries_values_only_as_json() {
+        let fill = super::Fill::Login {
+            username: "u\"); alert(1); (\"",
+            password: "p",
+        };
+        let js = super::fill_script("https://a.test", &fill, true);
+        assert!(!js.contains("__ARGS__"));
+        assert!(js.contains(r#""username":"u\"); alert(1); (\"""#));
     }
 
     #[test]

@@ -27,8 +27,6 @@ pub struct Login {
     pub note: String,
     /// 2단계 인증 비밀값도 키체인에 있는지.
     pub totp: bool,
-    /// 에이전트가 쓰도록 사용자가 한 번 허락했는지.
-    pub agent_allowed: bool,
 }
 
 /// 키체인에 넣는 비밀값.
@@ -76,10 +74,14 @@ pub fn origin_of(url: &str) -> Option<String> {
 }
 
 pub fn load() -> Vec<Login> {
-    let Some(text) = path().and_then(|p| fs::read_to_string(p).ok()) else {
-        return Vec::new();
-    };
-    let value: Value = serde_json::from_str(&text).unwrap_or_default();
+    path()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .map_or_else(Vec::new, |text| parse(&text))
+}
+
+/// 목록 파일을 읽는다. 아는 칸만 받는다(에이전트 허락 같은 값이 적혀 있어도 버린다).
+fn parse(text: &str) -> Vec<Login> {
+    let value: Value = serde_json::from_str(text).unwrap_or_default();
     value
         .as_array()
         .into_iter()
@@ -90,7 +92,6 @@ pub fn load() -> Vec<Login> {
                 username: item["username"].as_str()?.to_owned(),
                 note: item["note"].as_str().unwrap_or_default().to_owned(),
                 totp: item["totp"].as_bool().unwrap_or(false),
-                agent_allowed: item["agentAllowed"].as_bool().unwrap_or(false),
             })
         })
         .collect()
@@ -109,7 +110,6 @@ fn save(list: &[Login]) -> Result<(), String> {
                 "username": l.username,
                 "note": l.note,
                 "totp": l.totp,
-                "agentAllowed": l.agent_allowed,
             })
         })
         .collect();
@@ -157,13 +157,7 @@ pub fn upsert(
         keychain::delete(&service(), &account(o, u)).ok();
     }
     match old.and_then(|(o, u)| list.iter().position(|l| l.origin == o && l.username == u)) {
-        Some(i) => {
-            // 사이트가 바뀌면 에이전트 허락도 다시 받는다.
-            if list[i].origin != login.origin {
-                login.agent_allowed = false;
-            }
-            list[i] = login;
-        }
+        Some(i) => list[i] = login,
         None => list.push(login),
     }
     save(&list)
@@ -176,15 +170,23 @@ pub fn remove(origin: &str, username: &str) -> Result<(), String> {
     save(&list)
 }
 
-/// 에이전트가 이 로그인을 쓰도록 허락했다고 적는다.
-pub fn allow_agent(origin: &str, username: &str) -> Result<(), String> {
-    let mut list = load();
-    for l in &mut list {
-        if l.origin == origin && l.username == username {
-            l.agent_allowed = true;
-        }
-    }
-    save(&list)
+/// 이번 실행 동안 사용자가 에이전트에게 쓰도록 허락한 (origin, 아이디).
+/// 파일에 두지 않는다. 목록 파일은 에이전트도 고칠 수 있어 허락을 꾸며 넣을 수 있기 때문이다.
+/// 그래서 앱 시트로 받은 허락만 메모리에 두고, 파일에 적힌 값은 읽지 않는다.
+static AGENT_ALLOWED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// 사용자가 앱 안 확인 시트에서 허락했을 때만 부른다.
+pub fn allow_agent(origin: &str, username: &str) {
+    let mut allowed = AGENT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner());
+    allowed.push((origin.to_owned(), username.to_owned()));
+}
+
+pub fn agent_allowed(origin: &str, username: &str) -> bool {
+    AGENT_ALLOWED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|(o, u)| o == origin && u == username)
 }
 
 /// 키체인에서 비밀값을 읽는다. 처음 읽을 때 macOS가 허락을 물을 수 있다.
@@ -391,7 +393,20 @@ fn hmac_sha1(key: &[u8], message: &[u8]) -> [u8; 20] {
 
 #[cfg(test)]
 mod tests {
-    use super::{base32_decode, origin_of, totp_at};
+    use super::{agent_allowed, allow_agent, base32_decode, origin_of, parse, totp_at};
+
+    #[test]
+    fn file_cannot_forge_agent_consent() {
+        // 목록 파일에 허락을 적어 넣어도(에이전트가 고칠 수 있는 파일) 허락으로 보지 않는다.
+        let forged = r#"[{"origin":"https://forge.test","username":"u","agentAllowed":true}]"#;
+        let list = parse(forged);
+        assert_eq!(list.len(), 1);
+        assert!(!agent_allowed("https://forge.test", "u"));
+        // 앱 시트에서 허락했을 때만 허락이다.
+        allow_agent("https://forge.test", "u");
+        assert!(agent_allowed("https://forge.test", "u"));
+        assert!(!agent_allowed("https://forge.test", "other"));
+    }
 
     #[test]
     fn normalizes_origins() {

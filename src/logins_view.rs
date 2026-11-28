@@ -19,7 +19,6 @@ struct Form {
     note: Entity<InputState>,
     /// 고칠 때 키체인에서 비밀값을 읽어 칸에 채웠는지. 못 읽었으면 비워 둔 칸은 그대로 둔다는 뜻이다.
     loaded: bool,
-    agent_allowed: bool,
 }
 
 #[derive(Default)]
@@ -50,7 +49,6 @@ impl LoginsPanel {
             totp: input("2단계 인증 비밀값(선택, base32 또는 otpauth://)", true, cx),
             note: input("메모(선택). 비밀값은 적지 마세요", false, cx),
             loaded: false,
-            agent_allowed: login.is_some_and(|l| l.agent_allowed),
         };
         self.error = None;
         if let Some(login) = login {
@@ -109,7 +107,6 @@ impl LoginsPanel {
                 username,
                 note,
                 totp: !totp.is_empty(),
-                agent_allowed: form.agent_allowed,
             };
             let old = form.old.as_ref().map(|(o, u)| (o.as_str(), u.as_str()));
             logins::upsert(old, login, secret)

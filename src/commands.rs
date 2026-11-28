@@ -827,6 +827,13 @@ impl CozzleApp {
             this.eval_reply(&browser, js, timeout, reply.clone(), cx);
             Answer::Later
         };
+        // 로그인 정보를 채운 직후에는 입력 칸 값을 읽을 수 있는 명령을 막는다.
+        if matches!(op, "eval" | "html" | "storage") && browser.read(cx).secret_locked() {
+            return Answer::Now(Err(format!(
+                "방금 저장한 로그인 정보를 채운 탭이라 {}초 동안 eval·html·storage를 막습니다. snapshot·text·wait를 쓰세요",
+                crate::browser::SECRET_LOCK.as_secs()
+            )));
+        }
         match op {
             "open" | "goto" => {
                 let url = args.rest(2);
@@ -987,7 +994,25 @@ impl CozzleApp {
             "network" => eval(call("net", &[json!(args.has("--clear"))]), self, cx),
             "storage" => eval(call("storage", &[]), self, cx),
             "perf" => eval(call("perf", &[]), self, cx),
-            "eval" => eval(args.rest(2), self, cx),
+            "eval" => {
+                // 이 페이지에 에이전트 코드가 들어갔다고 적어 로그인 정보를 채우지 않게 한다.
+                // 페이지가 바뀌는 중에 돌았을 수 있어 답이 온 뒤에도 한 번 더 적는다.
+                browser.update(cx, |b, _| b.mark_scripted());
+                let marked = browser.clone();
+                self.eval_then(
+                    &browser,
+                    args.rest(2),
+                    timeout,
+                    0,
+                    reply,
+                    cx,
+                    move |result, _, cx| {
+                        marked.update(cx, |b, _| b.mark_scripted());
+                        result
+                    },
+                );
+                Answer::Later
+            }
             "draw" => match draw_spec(args) {
                 Ok(spec) => eval(call("draw", &[spec]), self, cx),
                 Err(error) => Answer::Now(Err(error)),
@@ -1040,8 +1065,26 @@ impl CozzleApp {
         + 'static,
     ) {
         let answer = browser.read(cx).eval(&js, cx);
+        self.answer_then(browser, answer, timeout, settle, reply, cx, then);
+    }
+
+    /// 이미 보낸 스크립트의 답을 기다려 `then`으로 고쳐 답한다.
+    #[allow(clippy::too_many_arguments)]
+    fn answer_then(
+        &self,
+        browser: &Entity<Browser>,
+        answer: smol::channel::Receiver<String>,
+        timeout: u64,
+        settle: u64,
+        reply: Reply,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(Result<Value, String>, &mut Self, &mut Context<Self>) -> Result<Value, String>
+        + 'static,
+    ) {
         #[cfg(target_os = "macos")]
         let webview = browser.read(cx).webview_ptr(cx);
+        #[cfg(not(target_os = "macos"))]
+        let _ = browser;
         cx.spawn(async move |this, cx| {
             // 스크립트가 띄운 대화상자는 답할 때까지 스크립트를 멈춘다. 그동안 기다리지 않고 알려 준다.
             let started = std::time::Instant::now();
@@ -1114,13 +1157,23 @@ impl CozzleApp {
     }
 
     /// 저장한 로그인 정보를 채웠다고 앱 알림 목록에만 남긴다(운영체제 알림은 띄우지 않는다).
-    pub(super) fn note_login_filled(&mut self, origin: &str, cx: &mut Context<Self>) {
+    /// 채우지 못했으면 그 까닭을 남긴다.
+    pub(super) fn note_login_filled(
+        &mut self,
+        origin: &str,
+        error: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let title = match error {
+            None => format!("{origin}에 로그인 정보를 채웠습니다"),
+            Some(_) => format!("{origin}에 로그인 정보를 채우지 못했습니다"),
+        };
         self.alerts.insert(
             0,
             Alert {
-                title: format!("{origin}에 로그인 정보를 채웠습니다"),
-                body: String::new(),
-                failed: false,
+                title,
+                body: error.unwrap_or_default().to_owned(),
+                failed: error.is_some(),
                 at: std::time::SystemTime::now(),
             },
         );
@@ -1331,39 +1384,55 @@ impl CozzleApp {
         let target = browser.clone();
         #[cfg(target_os = "macos")]
         let refusal = reply.clone();
+        let ask = self.settings_for(w).browser.agent_login_confirm
+            && !crate::logins::agent_allowed(&login.origin, &login.username);
         let run = move |this: &mut Self, cx: &mut Context<Self>| {
-            let secret = match crate::logins::secret(&login.origin, &login.username) {
+            // 허락을 기다리는 사이 탭이 옮겨 갔을 수 있어, 비밀값을 꺼내기 전에 탭 주소를 다시 본다.
+            let checked = {
+                let b = target.read(cx);
+                crate::browser::fill_target_ok(&b.url(cx), b.loading(cx), &login.origin)
+            };
+            let secret =
+                checked.and_then(|_| crate::logins::secret(&login.origin, &login.username));
+            let secret = match secret {
                 Ok(secret) => secret,
                 Err(error) => {
                     reply.try_send(Err(error)).ok();
                     return;
                 }
             };
-            let (js, code) = if otp {
+            let code = if otp {
                 match crate::logins::totp_now(&secret.totp) {
-                    Ok(code) => (
-                        crate::browser::otp_script(&login.origin, &code, submit),
-                        code,
-                    ),
+                    Ok(code) => code,
                     Err(error) => {
                         reply.try_send(Err(error)).ok();
                         return;
                     }
                 }
             } else {
-                let js = crate::browser::login_script(
-                    &login.origin,
-                    &login.username,
-                    &secret.password,
-                    submit,
-                );
-                (js, String::new())
+                String::new()
             };
-            let secrets = [secret.password, secret.totp, code];
+            let fill = if otp {
+                crate::browser::Fill::Otp { code: &code }
+            } else {
+                crate::browser::Fill::Login {
+                    username: &login.username,
+                    password: &secret.password,
+                }
+            };
+            let answer = target.update(cx, |b, cx| b.fill_saved(&login.origin, &fill, submit, cx));
+            let answer = match answer {
+                Ok(answer) => answer,
+                Err(error) => {
+                    reply.try_send(Err(error)).ok();
+                    return;
+                }
+            };
+            let secrets = [secret.password.clone(), secret.totp.clone(), code.clone()];
             let site = login.origin.clone();
-            this.eval_then(
+            this.answer_then(
                 &target,
-                js,
+                answer,
                 timeout,
                 0,
                 reply,
@@ -1371,14 +1440,14 @@ impl CozzleApp {
                 move |result, this, cx| {
                     let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
                     let result = scrub(result, &secrets);
-                    if result.as_ref().is_ok_and(|v| !v["filled"].is_null()) {
-                        this.note_login_filled(&site, cx);
+                    match &result {
+                        Ok(_) => this.note_login_filled(&site, None, cx),
+                        Err(error) => this.note_login_filled(&site, Some(error), cx),
                     }
                     result
                 },
             );
         };
-        let ask = self.settings_for(w).browser.agent_login_confirm && !login.agent_allowed;
         if !ask {
             run(self, cx);
             return Answer::Later;
@@ -1394,7 +1463,7 @@ impl CozzleApp {
             browser.read(cx).ask(
                 "에이전트가 저장한 로그인 정보를 쓰려고 합니다",
                 &format!(
-                    "{origin}에 {username}(으)로 {}. 에이전트는 비밀번호를 보지 못하고, 허락하면 이 계정은 다시 묻지 않습니다.",
+                    "{origin}에 {username}(으)로 {}. 에이전트는 비밀번호를 보지 못하고, 허락하면 Cozzle을 끌 때까지 이 계정은 다시 묻지 않습니다.",
                     if otp { "2단계 인증 코드를 채웁니다" } else { "로그인합니다" }
                 ),
                 &["허락", "거절"],
@@ -1407,7 +1476,7 @@ impl CozzleApp {
                 let ok = answer.recv().await.unwrap_or(false);
                 this.update(cx, |this, cx| {
                     if ok {
-                        crate::logins::allow_agent(&origin, &username).ok();
+                        crate::logins::allow_agent(&origin, &username);
                         run(this, cx);
                     } else {
                         refusal

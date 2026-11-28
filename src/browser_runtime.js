@@ -280,7 +280,7 @@
       new (viewOf(el).KeyboardEvent)(type, { key, code: codeOf(key), keyCode, which: keyCode, charCode: type === "keypress" ? key.charCodeAt(0) : 0, bubbles: true, cancelable: true, composed: true, ...mods })
     );
   };
-  // 로그인 폼 칸. 맨 위 문서만 본다(iframe에는 비밀번호를 넣지 않는다 — 다른 사이트일 수 있다).
+  // 로그인 폼 칸(열쇠 단추를 띄울지 볼 때만 쓴다). 채우기는 앱이 따로 떨어진 스크립트 세계에서 한다.
   const loginFields = () => {
     const inputs = [...document.querySelectorAll("input")].filter((i) => visible(i) && !i.disabled && !i.readOnly);
     const password = inputs.find((i) => i.type === "password" && !/new-password/.test(i.autocomplete));
@@ -292,19 +292,6 @@
       before.filter(userish).filter((i) => /user|login|email|mail|id|account|아이디|이메일/i.test(i.name + " " + i.id + " " + nameOf(i))).pop() ||
       before.filter(userish).pop();
     return { password, username };
-  };
-  const submitForm = (el) => {
-    const form = el.form;
-    if (!form) {
-      keyEvent(el, "keydown", "Enter");
-      keyEvent(el, "keyup", "Enter");
-      return "enter";
-    }
-    const button = form.querySelector("button[type=submit],input[type=submit],button:not([type])");
-    if (button) button.click();
-    else if (form.requestSubmit) form.requestSubmit();
-    else form.submit();
-    return "submit";
   };
   // 로그인 폼이 보이면 앱에 알려 주소 줄에 열쇠 단추를 띄운다. 바뀔 때만 보낸다.
   let loginShown = false;
@@ -669,52 +656,6 @@
     },
     // 문서 전체 크기. 스크린샷 --full이 쓴다.
     pageSize: () => ({ w: Math.max(document.documentElement.scrollWidth, innerWidth), h: Math.max(document.documentElement.scrollHeight, innerHeight), vw: innerWidth, vh: innerHeight, y: scrollY }),
-    // 로그인 폼을 채운다. 앱이 이 탭 주소의 origin과 저장한 origin이 같을 때만 부른다.
-    // 결과에는 비밀값을 넣지 않는다.
-    login: (origin, username, password, submit) => {
-      if (location.origin !== origin) return fail("페이지가 다른 사이트로 바뀌어 채우지 않았습니다");
-      const { username: user, password: pass } = loginFields();
-      if (!user && !pass) return fail("이 페이지에서 아이디·비밀번호 칸을 찾지 못했습니다. 로그인 단추를 눌러 폼을 연 뒤 다시 하세요");
-      const filled = [];
-      if (user) {
-        user.focus();
-        setValue(user, username);
-        filled.push("username");
-      }
-      if (pass) {
-        pass.focus();
-        setValue(pass, password);
-        filled.push("password");
-      }
-      const out = { ok: true, filled };
-      if (!pass) out.next = "아이디만 채웠습니다. 다음 단추를 누른 뒤 `cozzle browser login`을 다시 부르면 비밀번호를 채웁니다";
-      if (submit) out.submitted = submitForm(pass || user);
-      return out;
-    },
-    // 2단계 인증 코드 칸을 채운다. 한 칸짜리와 숫자마다 칸이 나뉜 폼 모두.
-    otp: (origin, code, submit) => {
-      if (location.origin !== origin) return fail("페이지가 다른 사이트로 바뀌어 채우지 않았습니다");
-      const inputs = [...document.querySelectorAll("input")].filter((i) => visible(i) && !i.disabled && !i.readOnly && /^(text|tel|number|password|)$/.test(i.type));
-      const single =
-        inputs.find((i) => i.autocomplete === "one-time-code") ||
-        inputs.find((i) => /otp|totp|2fa|mfa|one.?time|verification|auth.?code|security.?code|인증/i.test(i.name + " " + i.id + " " + nameOf(i)) && i.maxLength !== 1);
-      const boxes = inputs.filter((i) => i.maxLength === 1);
-      let last;
-      if (single) {
-        single.focus();
-        setValue(single, code);
-        last = single;
-      } else if (boxes.length >= code.length) {
-        boxes.slice(0, code.length).forEach((box, i) => {
-          box.focus();
-          setValue(box, code[i]);
-        });
-        last = boxes[code.length - 1];
-      } else return fail("2단계 인증 코드 칸을 찾지 못했습니다. 코드 입력 화면인지 snapshot으로 확인하세요");
-      const out = { ok: true, filled: single ? "single" : "boxes" };
-      if (submit) out.submitted = submitForm(last);
-      return out;
-    },
     storage: () => {
       const dump = (store) => {
         const out = {};
