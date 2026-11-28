@@ -1,8 +1,11 @@
 #!/bin/sh
-# cozzle 설치 스크립트(macOS).
+# cozzle 설치 스크립트(macOS·Linux).
 #   curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
-# 최신 릴리스의 유니버설 zip을 받아 SHA256SUMS.txt로 확인하고 /Applications(쓸 수 없으면 ~/Applications)에 넣는다.
-# 앱이 "지금 업데이트"로 같은 방식의 업데이트를 하도록 ~/.config/cozzle/install.json에 설치 방식과 위치를 적는다.
+# 최신 릴리스 파일을 받아 SHA256SUMS.txt로 확인하고 넣는다.
+# - macOS: 유니버설 zip의 앱을 /Applications(쓸 수 없으면 ~/Applications)에 넣는다.
+#   앱이 "지금 업데이트"로 같은 방식의 업데이트를 하도록 ~/.config/cozzle/install.json에 설치 방식과 위치를 적는다.
+# - Linux(x86_64·aarch64): tar.gz의 cozzle·cozzle-cli를 ~/.local/bin에, 메뉴 항목(.desktop)과 아이콘을 ~/.local/share에 넣는다.
+#   새 버전은 이 스크립트를 다시 돌려 받는다.
 set -eu
 
 REPO=teamBuzzle/cozzle
@@ -10,8 +13,20 @@ API="https://api.github.com/repos/$REPO/releases/latest"
 
 fail() { echo "cozzle 설치: $*" >&2; exit 1; }
 
-[ "$(uname -s)" = Darwin ] || fail "지금은 macOS만 지원합니다"
-for tool in curl shasum ditto; do
+os=$(uname -s)
+case "$os" in
+  Darwin) suffix='-macos-universal\.zip'; tools="curl shasum ditto" ;;
+  Linux)
+    case "$(uname -m)" in
+      x86_64 | amd64) suffix='-linux-x86_64\.tar\.gz' ;;
+      aarch64 | arm64) suffix='-linux-aarch64\.tar\.gz' ;;
+      *) fail "Linux는 x86_64와 aarch64만 지원합니다" ;;
+    esac
+    tools="curl sha256sum tar"
+    ;;
+  *) fail "macOS와 Linux만 지원합니다(Windows는 릴리스 페이지의 zip을 받으세요)" ;;
+esac
+for tool in $tools; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool 이(가) 필요합니다"
 done
 
@@ -23,18 +38,47 @@ curl -fsSL --proto '=https' -H 'Accept: application/vnd.github+json' "$API" -o "
 # jq 없이 asset 주소만 뽑는다. 이 저장소의 릴리스 주소만 받는다.
 urls=$(grep -o '"browser_download_url": *"[^"]*"' "$work/latest.json" | sed 's/.*"\(https:[^"]*\)"$/\1/' \
   | grep "^https://github.com/$REPO/releases/download/")
-zip_url=$(printf '%s\n' "$urls" | grep -- '-macos-universal\.zip$' | head -n 1)
-sums_url=$(printf '%s\n' "$urls" | grep '/SHA256SUMS\.txt$' | head -n 1)
-[ -n "$zip_url" ] && [ -n "$sums_url" ] || fail "릴리스에 zip이나 SHA256SUMS.txt가 없습니다"
-zip_name=${zip_url##*/}
+file_url=$(printf '%s\n' "$urls" | grep -- "$suffix\$" | head -n 1 || true)
+sums_url=$(printf '%s\n' "$urls" | grep '/SHA256SUMS\.txt$' | head -n 1 || true)
+[ -n "$file_url" ] && [ -n "$sums_url" ] || fail "릴리스에 이 운영체제용 파일이나 SHA256SUMS.txt가 없습니다"
+asset=${file_url##*/}
 
-echo "받는 중: $zip_name"
-curl -fL --proto '=https' --proto-redir '=https' --progress-bar "$zip_url" -o "$work/$zip_name"
+echo "받는 중: $asset"
+curl -fL --proto '=https' --proto-redir '=https' --progress-bar "$file_url" -o "$work/$asset"
 curl -fsSL --proto '=https' --proto-redir '=https' "$sums_url" -o "$work/SHA256SUMS.txt"
-(cd "$work" && grep " $zip_name\$" SHA256SUMS.txt | shasum -a 256 -c -) >/dev/null \
+if [ "$os" = Darwin ]; then
+  check="shasum -a 256 -c -"
+else
+  check="sha256sum -c -"
+fi
+(cd "$work" && grep " $asset\$" SHA256SUMS.txt | $check) >/dev/null \
   || fail "체크섬이 맞지 않습니다"
 
-ditto -x -k "$work/$zip_name" "$work/unpacked"
+if [ "$os" = Linux ]; then
+  mkdir "$work/unpacked"
+  tar -xzf "$work/$asset" -C "$work/unpacked"
+  src="$work/unpacked/${asset%.tar.gz}"
+  [ -x "$src/cozzle" ] && [ -x "$src/cozzle-cli" ] || fail "tar.gz 안에 cozzle 실행 파일이 없습니다"
+  bin="$HOME/.local/bin"
+  share="${XDG_DATA_HOME:-$HOME/.local/share}"
+  mkdir -p "$bin" "$share/applications" "$share/icons/hicolor/512x512/apps"
+  # 옆에 복사한 뒤 이름 바꾸기로 바꿔, 실행 중인 cozzle도 그대로 둔 채 새 파일로 바꾼다.
+  for exe in cozzle cozzle-cli; do
+    cp "$src/$exe" "$bin/.$exe.new"
+    mv -f "$bin/.$exe.new" "$bin/$exe"
+  done
+  cp "$src/cozzle.png" "$share/icons/hicolor/512x512/apps/cozzle.png"
+  # 데스크톱 세션의 PATH에 ~/.local/bin이 없을 수 있어 실행 파일을 절대 경로로 적는다.
+  sed "s|^Exec=cozzle|Exec=$bin/cozzle|" "$src/cozzle.desktop" > "$share/applications/cozzle.desktop"
+  echo "설치했습니다: $bin/cozzle"
+  case ":$PATH:" in
+    *":$bin:"*) ;;
+    *) echo "터미널에서 cozzle 명령을 쓰려면 $bin 을 PATH에 넣으세요" ;;
+  esac
+  exit 0
+fi
+
+ditto -x -k "$work/$asset" "$work/unpacked"
 # v0.2.0까지의 zip에는 Cozzle.app이 들어 있다.
 new=
 for name in cozzle.app Cozzle.app; do

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=cozzle
+GenericName=Agentic Development Environment
+Comment=Terminals, a browser, Git and files shared with Claude Code and Codex
+Exec=cozzle %F
+Icon=cozzle
+Terminal=false
+Categories=Development;IDE;
