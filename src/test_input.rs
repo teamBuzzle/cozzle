@@ -10,7 +10,8 @@
 //! - `key cmd-\` 키 누르기
 //! - `type 글` 글자를 차례로 입력하기
 //! - `wait ms` 쉬기
-//! - `sh 명령` 셸 명령 실행(화면 찍기용)
+//! - `sh 명령` 셸 명령 실행
+//! - `dump 파일` 화면 상태를 JSON으로 파일에 쓰기(화면을 찍지 않고 확인하려고)
 
 use std::time::Duration;
 
@@ -51,6 +52,12 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                         cx.background_executor()
                             .timer(Duration::from_millis(num(1) as u64))
                             .await;
+                    }
+                    Some("dump") => {
+                        let target = line[4..].trim().to_owned();
+                        let state = this.update(cx, |app, cx| app.test_dump(cx));
+                        let Ok(state) = state else { return };
+                        let _ = std::fs::write(target, state.to_string());
                     }
                     Some("sh") => {
                         let command = line[2..].trim().to_owned();

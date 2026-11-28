@@ -2,6 +2,7 @@
 
 ## 2026-11-28
 
+* **Update**: Documented the **AI Editing** (AI 편집 중) list below the file tree in Right panel: files Claude Code or Codex edited in the last 5 seconds, read from session records.
 * **Update**: Wrote the product name in lowercase (`cozzle`, app bundle `cozzle.app`) on every page. Page file names such as `Cozzle-CLI.md` and the Korean page name `Cozzle 명령` stay, so wiki links keep working.
 * **Update**: Documented **Use Ghostty settings** (Ghostty 설정 따르기) on the Terminal pages: which Ghostty files and keys are read, the **Ghostty** row tag, cozzle values winning over Ghostty, **Reload** and missing fonts.
 * **Update**: Documented the Language setting (언어 / Language) on the Settings pages: Use System Setting or one of eight languages, applied without a restart, all projects only.

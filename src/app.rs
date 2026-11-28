@@ -31,6 +31,8 @@ use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
 use crate::workspace::{self as ws_git, Hit, TabKind, Workspace};
 
+#[path = "ai_edits_view.rs"]
+mod ai_edits_view;
 #[path = "commands.rs"]
 mod commands;
 #[path = "graph_view.rs"]
@@ -216,6 +218,8 @@ pub struct CozzleApp {
     shell_args_input: Entity<InputState>,
     /// 탭마다 띄운 서브에이전트와 진행 보기.
     sub: subagent_view::Subagents,
+    /// 파일 패널 아래 "AI 편집 중" 목록.
+    ai: ai_edits_view::AiEdits,
     /// 움직이는 중인 화면 조각.
     anim: Anim,
     /// 탭 끌기와 탭 자리 움직임.
@@ -427,6 +431,7 @@ impl CozzleApp {
             bell_flash: None,
             shell_args_input,
             sub: Default::default(),
+            ai: Default::default(),
             anim: Anim::default(),
             motion: Default::default(),
             updater,
@@ -531,6 +536,7 @@ impl CozzleApp {
         })
         .detach();
         Self::watch_subagents(cx);
+        Self::watch_ai_edits(cx);
         Self::watch_agent_config(cx);
         app
     }
@@ -5449,6 +5455,9 @@ impl CozzleApp {
                         crate::motion::FADE,
                     )),
             )
+            .when(self.panel == Panel::Files, |d| {
+                d.children(self.render_ai_edits(cx))
+            })
             .child(self.resize_handle(false, cx))
     }
 

@@ -1,5 +1,6 @@
 mod agent_config;
 mod agent_state;
+mod ai_edits;
 mod app;
 mod avatar;
 mod browser;

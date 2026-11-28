@@ -73,6 +73,8 @@
   "app.close.save_failed": "ファイルを保存できなかったため、閉じませんでした",
   "app.close.save_many": "{n} 個のファイルへの変更を保存しますか？",
   "app.close.save_one": "“{name}”への変更を保存しますか？",
+  "app.files.ai_edit_deleted": "削除済み",
+  "app.files.ai_edits": "AI が編集中",
   "app.git.commit_placeholder": "コミットメッセージ",
   "app.git.done": "Git 完了",
   "app.git.failed": "Git 失敗",

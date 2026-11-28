@@ -73,6 +73,8 @@
   "app.close.save_failed": "No se pudo guardar el archivo, por lo que no se cerró",
   "app.close.save_many": "¿Guardar los cambios en {n} archivos?",
   "app.close.save_one": "¿Guardar los cambios en “{name}”?",
+  "app.files.ai_edit_deleted": "Eliminado",
+  "app.files.ai_edits": "Editando la IA",
   "app.git.commit_placeholder": "Mensaje del commit",
   "app.git.done": "Git completado",
   "app.git.failed": "Error de Git",

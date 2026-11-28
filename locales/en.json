@@ -73,6 +73,8 @@
   "app.close.save_failed": "Couldn't save the file, so it wasn't closed",
   "app.close.save_many": "Save changes to {n} files?",
   "app.close.save_one": "Save changes to “{name}”?",
+  "app.files.ai_edit_deleted": "Deleted",
+  "app.files.ai_edits": "AI Editing",
   "app.git.commit_placeholder": "Commit message",
   "app.git.done": "Git done",
   "app.git.failed": "Git failed",

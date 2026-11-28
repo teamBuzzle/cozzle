@@ -86,7 +86,7 @@ pub fn list(session: &Path) -> Vec<Subagent> {
     agents
 }
 
-fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
+pub fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(read) = fs::read_dir(dir) else { return };
     for entry in read.flatten() {
         let path = entry.path();

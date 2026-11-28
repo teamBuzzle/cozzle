@@ -73,6 +73,8 @@
   "app.close.save_failed": "Die Datei konnte nicht gesichert werden und wurde daher nicht geschlossen",
   "app.close.save_many": "Änderungen an {n} Dateien sichern?",
   "app.close.save_one": "Änderungen an „{name}“ sichern?",
+  "app.files.ai_edit_deleted": "Gelöscht",
+  "app.files.ai_edits": "KI bearbeitet",
   "app.git.commit_placeholder": "Commit-Nachricht",
   "app.git.done": "Git abgeschlossen",
   "app.git.failed": "Git fehlgeschlagen",

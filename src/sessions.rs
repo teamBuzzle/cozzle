@@ -27,7 +27,7 @@ const TITLE_TAIL: u64 = 256 << 10;
 /// Claude Code가 프로젝트 폴더 이름을 자르는 길이. 넘으면 뒤에 해시를 붙인다.
 const PROJECT_NAME_MAX: usize = 200;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Agent {
     Claude,
     Codex,

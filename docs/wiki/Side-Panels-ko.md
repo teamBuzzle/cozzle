@@ -17,6 +17,9 @@ sources:
   - id: sessions
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/sessions.rs
     title: "src/sessions.rs"
+  - id: ai-edits
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ai_edits.rs
+    title: "src/ai_edits.rs"
   - id: notify
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/notify.rs
     title: "src/notify.rs"
@@ -55,6 +58,20 @@ sources:
   - 폴더: **여기서 터미널 열기**
   - 파일: **기본 앱으로 열기**
   - 공통: **경로 복사**, **상대 경로 복사**, **Finder에서 보기**
+
+### AI 편집 중
+
+나무 아래 **AI 편집 중** 묶음은 이 워크스페이스의 터미널 탭에서 도는 Claude Code나 Codex가 지난 5초 안에 고친 파일을 보여 줍니다.[^ai-edits]
+
+- 가장 최근에 고친 파일이 맨 위에 옵니다. 마지막으로 고친 뒤 5초가 지나면 줄이 사라집니다. 같은 파일을 다시 고치면 맨 위로 올라가고 5초를 새로 셉니다.
+- 줄마다 파일 이름, 워크스페이스 안의 폴더, 고친 에이전트(**Claude** 또는 **Codex**)를 그 에이전트 색으로 보입니다.
+- 줄을 누르면 미리보기 탭으로 엽니다. 지워진 파일은 취소선으로 보입니다.
+- 머리 줄을 누르면 접힙니다. 목록이 비면 묶음이 보이지 않습니다.
+- 워크스페이스 폴더 안의 파일만 보입니다.
+
+디스크의 파일 변경이 아니라 에이전트의 세션 기록을 읽으므로 사용자가 직접 고친 파일은 나오지 않습니다.
+- Claude Code: `Edit`, `MultiEdit`, `Write`, `NotebookEdit` 도구. 서브에이전트가 쓴 것도 포함합니다.
+- Codex: `apply_patch`로 바꾼 파일.
 
 ## 소스 제어
 
@@ -137,6 +154,7 @@ cozzle 안 알림을 모으고, 운영체제 알림으로도 띄웁니다.[^noti
 
 [^app]: [src/app.rs](../../src/app.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
+[^ai-edits]: [src/ai_edits.rs](../../src/ai_edits.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^sessions]: [src/sessions.rs](../../src/sessions.rs)
 [^notify]: [src/notify.rs](../../src/notify.rs)

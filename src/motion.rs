@@ -16,6 +16,8 @@ pub const MOVE: Duration = Duration::from_millis(200);
 pub const FADE: Duration = Duration::from_millis(120);
 /// 마우스를 올리고 뗄 때 배경색이 바뀌는 시간.
 pub const HOVER: Duration = Duration::from_millis(90);
+/// 방금 바뀐 것을 알리는 점이 한 번 숨 쉬는 시간. 투명도만 바꾼다.
+pub const PULSE: Duration = Duration::from_millis(1200);
 /// 메뉴가 위에서 내려오는 거리.
 const DROP: f32 = 4.;
 

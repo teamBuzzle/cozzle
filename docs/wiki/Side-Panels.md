@@ -17,6 +17,9 @@ sources:
   - id: sessions
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/sessions.rs
     title: "src/sessions.rs"
+  - id: ai-edits
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ai_edits.rs
+    title: "src/ai_edits.rs"
   - id: notify
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/notify.rs
     title: "src/notify.rs"
@@ -55,6 +58,20 @@ The right panel works on the current workspace. Choose a section with the icon t
   - Folder: **Open terminal here** (여기서 터미널 열기)
   - File: **Open with default app** (기본 앱으로 열기)
   - Both: **Copy path** (경로 복사), **Copy relative path** (상대 경로 복사), **Show in Finder** (Finder에서 보기)
+
+### AI Editing
+
+Below the tree, **AI Editing** (AI 편집 중) lists the files that Claude Code or Codex in this workspace's terminal tabs edited in the last 5 seconds.[^ai-edits]
+
+- The newest edit is at the top. A row leaves 5 seconds after the file's last edit. Another edit to the same file moves it back to the top and restarts the 5 seconds.
+- Each row shows the file name, its folder in the workspace, and the agent (**Claude** or **Codex**) in the agent's color.
+- Click a row to open the file in a preview tab. A deleted file is struck through.
+- Click the header to collapse the list. The section is hidden when the list is empty.
+- Only files inside the workspace folder appear.
+
+cozzle reads the agent's session record, not file changes on disk, so your own edits do not appear:
+- Claude Code: the `Edit`, `MultiEdit`, `Write` and `NotebookEdit` tools, including those of subagents.
+- Codex: file changes from `apply_patch`.
 
 ## Source Control
 
@@ -137,6 +154,7 @@ Notifications that arrive while you are not viewing this section add to the unre
 
 [^app]: [src/app.rs](../../src/app.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
+[^ai-edits]: [src/ai_edits.rs](../../src/ai_edits.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^sessions]: [src/sessions.rs](../../src/sessions.rs)
 [^notify]: [src/notify.rs](../../src/notify.rs)

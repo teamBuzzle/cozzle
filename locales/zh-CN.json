@@ -73,6 +73,8 @@
   "app.close.save_failed": "无法存储文件，因此未关闭",
   "app.close.save_many": "要存储对 {n} 个文件的更改吗？",
   "app.close.save_one": "要存储对“{name}”的更改吗？",
+  "app.files.ai_edit_deleted": "已删除",
+  "app.files.ai_edits": "AI 正在编辑",
   "app.git.commit_placeholder": "提交信息",
   "app.git.done": "Git 已完成",
   "app.git.failed": "Git 失败",
