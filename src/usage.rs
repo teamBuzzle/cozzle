@@ -419,6 +419,12 @@ fn left(used: u64, window: u64) -> f64 {
     (100.0 - used as f64 * 100.0 / window as f64).clamp(0.0, 100.0)
 }
 
+/// 사용량 막대에 보일 값(%). `used`면 사용한 양, 아니면 남은 양. 채움도 이 값만큼 찬다.
+pub fn shown(left: f64, used: bool) -> f64 {
+    let left = left.clamp(0.0, 100.0);
+    if used { 100.0 - left } else { left }
+}
+
 /// 한도 기간을 사람이 읽는 말로.
 pub fn window_label(minutes: u64) -> String {
     match minutes {
@@ -432,6 +438,16 @@ pub fn window_label(minutes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shown_follows_display_mode() {
+        assert_eq!(shown(70.0, false), 70.0);
+        assert_eq!(shown(70.0, true), 30.0);
+        assert_eq!(shown(0.0, true), 100.0);
+        // 범위를 벗어난 값은 0~100 안으로.
+        assert_eq!(shown(120.0, false), 100.0);
+        assert_eq!(shown(-5.0, true), 100.0);
+    }
 
     #[test]
     fn claude_context_from_last_assistant() {

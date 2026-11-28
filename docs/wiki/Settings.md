@@ -51,7 +51,7 @@ A project file comes with the repository, so someone else can write it. cozzle l
 
 | Kind | Settings |
 |---|---|
-| Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, new tab folder, scrollback; browser search engine, new tab viewport size, zoom |
+| Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, new tab folder, scrollback; browser search engine, new tab viewport size, zoom; usage gauge |
 | Safer value only | Skip permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing them the other way while saving to **This project** saves to all projects, removes the project value, and shows **모든 프로젝트에 저장함** (saved to all projects) |
 | All projects only | Language, shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications, check for updates automatically, shortcuts, extensions |
 
@@ -65,6 +65,7 @@ Agents only read values, with `cozzle settings`. See [cozzle CLI](Cozzle-CLI.md#
 | Setting | Default | Description |
 |---|---|---|
 | Language (언어 / Language) | Use System Setting (시스템 설정 따르기) | The language of the cozzle window and menu bar: Use System Setting, 한국어, English, 日本語, 简体中文, Español, Português (Brasil), Deutsch or Français. Use System Setting picks the first of these in the macOS language order (System Settings > General > Language & Region), or English if none match. The change applies at once, without a restart. The title always contains "Language", so you can find the row in any language. All projects only |
+| Usage gauge (사용량 표시) | Remaining (남은 양) | What the usage batteries in the status bar show: **Remaining** fills by the part left, **Used** (사용한 양) fills by the part used. The tooltip says which one is shown. See [AI agents](AI-Agents.md#usage-and-context-display) |
 | Skip permission prompts (권한 확인 없이 실행) | On | Runs Claude Code and Codex started in cozzle terminals without permission prompts. Applies to sessions started afterwards. See [AI agents](AI-Agents.md#skip-permission-prompts) |
 | Prevent sleep while working (작업 중 잠자기 막기) | On | Keeps the screen on and the computer awake while Claude Code or Codex runs. macOS and Linux only. See [AI agents](AI-Agents.md#prevent-sleep-while-working) |
 | System notifications (시스템 알림) | On | Also shows notifications in the operating system's notification center. Check it with the **Test notification** (알림 테스트) button below. See [Notifications](Side-Panels.md#notifications) |
@@ -148,6 +149,7 @@ User settings are in `~/.config/cozzle/settings.json` (`%USERPROFILE%\.config\co
   "keepAwake": true,
   "systemNotifications": true,
   "language": "system",
+  "usageDisplay": "remaining",
   "browser": {
     "searchEngine": "google",
     "startPage": null,

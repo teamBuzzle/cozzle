@@ -68,6 +68,11 @@ pub const LANGUAGES: Choices = &[
     ("de", "Deutsch"),
     ("fr", "Français"),
 ];
+/// 상태 줄 사용량 막대가 보여 주는 양. 남은 양이면 남은 만큼, 사용한 양이면 쓴 만큼 찬다.
+pub const USAGE_DISPLAYS: Choices = &[
+    ("remaining", "settings.usage.remaining"),
+    ("used", "settings.usage.used"),
+];
 pub const BELLS: Choices = &[
     ("off", "settings.bell.off"),
     ("sound", "settings.bell.sound"),
@@ -123,6 +128,8 @@ pub struct Settings {
     pub update_later: Option<String>,
     /// 화면 언어(`LANGUAGES`의 저장 값).
     pub language: &'static str,
+    /// 상태 줄 사용량 막대가 보여 주는 양(`USAGE_DISPLAYS`의 저장 값).
+    pub usage_display: &'static str,
     pub browser: BrowserSettings,
     /// Ghostty 설정을 따른다. `None`이면 Ghostty 설정 파일이 있을 때 따른다.
     pub follow_ghostty: Option<bool>,
@@ -410,6 +417,7 @@ const WORKSPACE_KEYS: &[&str] = &[
     "browser.searchEngine",
     "browser.device",
     "browser.zoom",
+    "usageDisplay",
 ];
 
 /// 보호 항목과 워크스페이스 파일이 고를 수 있는 단 하나의(더 안전한) 값.
@@ -769,6 +777,7 @@ impl Settings {
             update_check: flag("updateCheck", true),
             update_later: text(&value["updateLater"]),
             language: pick(&value["language"], LANGUAGES),
+            usage_display: pick(&value["usageDisplay"], USAGE_DISPLAYS),
             browser: BrowserSettings::from_json(&value["browser"]),
             follow_ghostty: value[FOLLOW_KEY].as_bool(),
             explicit: explicit_keys(value),
@@ -877,6 +886,7 @@ impl Settings {
             "updateCheck": self.update_check,
             "updateLater": self.update_later,
             "language": self.language,
+            "usageDisplay": self.usage_display,
             "browser": self.browser.to_json(),
             FOLLOW_KEY: self.follow_ghostty,
         })
@@ -982,6 +992,13 @@ mod tests {
         assert_eq!(s.scroll_multiplier, MAX_SCROLL);
         assert_eq!(Settings::default().scroll_multiplier, 1.);
         assert!(allowed("terminalScrollMultiplier", &json!(2)));
+        // 사용량 표시는 기본이 남은 양이고, 모르는 값도 남은 양. 겉모습이라 프로젝트 파일도 받는다.
+        assert_eq!(Settings::default().usage_display, "remaining");
+        let used = Settings::from_json(&json!({"usageDisplay": "used"}));
+        assert_eq!(used.usage_display, "used");
+        let odd = Settings::from_json(&json!({"usageDisplay": "both"}));
+        assert_eq!(odd.usage_display, "remaining");
+        assert!(allowed("usageDisplay", &json!("used")));
         assert_eq!(label(BELLS, "flash"), "화면 깜빡임");
         let changed = Settings {
             font_family: Some("Menlo".into()),

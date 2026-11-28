@@ -6373,6 +6373,17 @@ impl CozzleApp {
                                 language_row(s.language, cx),
                                 cx,
                             )))
+                            .child(group().child(self.scoped(
+                                "usageDisplay",
+                                choices_row(
+                                    ("usage-display", tr("app.settings.usage_display"), None),
+                                    settings::USAGE_DISPLAYS,
+                                    s.usage_display,
+                                    cx,
+                                    |s, v| s.usage_display = v,
+                                ),
+                                cx,
+                            )))
                             .child(
                                 group()
                                     .child(self.scoped(
@@ -7748,6 +7759,7 @@ impl CozzleApp {
         let (claude, codex) = self.running_agents(cx);
         let (claude_on, codex_on) = (claude.is_some(), codex.is_some());
         let now = unix_now();
+        let used = self.settings.usage_display == "used";
         let agent = |name: &'static str, color: Rgba, usage: &AgentUsage| {
             let model = usage.model.as_deref().map(display_model);
             let hint = usage::missing_model_window(usage).map(|family| {
@@ -7776,7 +7788,7 @@ impl CozzleApp {
                             d.tooltip(move |_, cx| cx.new(|_| Tip(hint.clone().into())).into())
                         })
                 }))
-                .children(gauges(usage, now).into_iter().map(|g| {
+                .children(gauges(usage, now, used).into_iter().map(|g| {
                     let tip = g.tip.clone();
                     div()
                         .id(SharedString::from(format!("usage-{name}-{}", g.label)))
@@ -7784,13 +7796,11 @@ impl CozzleApp {
                         .items_center()
                         .gap(px(4.))
                         .child(div().text_color(theme::text_muted()).child(g.label))
-                        .child(div().text_color(theme::text_secondary()).child(tr_args(
-                            "app.usage.percent",
-                            &[("left", &format!("{:.0}", g.left))],
-                        )))
+                        // 숫자는 배터리 안에. 색은 모드와 상관없이 남은 양으로 정한다.
                         .child(crate::motion::battery(
-                            (g.left / 100.) as f32,
+                            (g.value / 100.) as f32,
                             theme::gauge(g.left),
+                            format!("{:.0}", g.value),
                         ))
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
                 }))
@@ -7838,40 +7848,48 @@ impl CozzleApp {
     }
 }
 
-/// 상태 줄의 남은 양 하나: 짧은 이름, 남은 비율(%), 도움말(이름·남은 비율·초기화까지).
+/// 상태 줄의 사용량 하나: 짧은 이름, 남은 비율(%), 보일 값(%, 남은 양 또는 사용한 양),
+/// 도움말(이름·보일 값·초기화까지). 도움말은 어느 쪽 값인지 밝힌다.
 struct Gauge {
     label: String,
     left: f64,
+    value: f64,
     tip: String,
 }
 
-/// 한도 순서대로, 끝에 컨텍스트.
-fn gauges(usage: &AgentUsage, now: u64) -> Vec<Gauge> {
-    let percent = |left: f64| format!("{left:.0}");
+/// 한도 순서대로, 끝에 컨텍스트. `used`면 사용한 양을 보인다.
+fn gauges(usage: &AgentUsage, now: u64, used: bool) -> Vec<Gauge> {
+    let (window_key, context_key, arg) = if used {
+        ("app.usage.window_used", "app.usage.context_used", "used")
+    } else {
+        ("app.usage.window_left", "app.usage.context_left", "left")
+    };
+    let percent = |value: f64| format!("{value:.0}");
     let mut out: Vec<Gauge> = usage
         .limits
         .iter()
         .map(|limit| {
             let label = limit.label();
-            let mut tip = tr_args(
-                "app.usage.window_left",
-                &[("window", &label), ("left", &percent(limit.left))],
-            );
+            let value = usage::shown(limit.left, used);
+            let mut tip = tr_args(window_key, &[("window", &label), (arg, &percent(value))]);
             if let Some(at) = limit.resets_at {
                 tip = format!("{tip} · {}", usage::resets_in(at, now));
             }
             Gauge {
                 label,
                 left: limit.left,
+                value,
                 tip,
             }
         })
         .collect();
     if let Some(left) = usage.context_left {
+        let value = usage::shown(left, used);
         out.push(Gauge {
             label: tr("app.usage.context").into(),
             left,
-            tip: tr_args("app.usage.context_left", &[("left", &percent(left))]),
+            value,
+            tip: tr_args(context_key, &[(arg, &percent(value))]),
         });
     }
     out
@@ -7893,6 +7911,7 @@ impl CozzleApp {
     pub(crate) fn dump_status_bar(&self, cx: &App) -> serde_json::Value {
         let (claude, codex) = self.running_agents(cx);
         let now = unix_now();
+        let used = self.settings.usage_display == "used";
         let hex = |c: Rgba| {
             format!(
                 "#{:02X}{:02X}{:02X}",
@@ -7907,10 +7926,10 @@ impl CozzleApp {
                 "visible": on,
                 "model": usage.model.as_deref().map(display_model),
                 "model_hint": usage::missing_model_window(usage),
-                "gauges": gauges(usage, now).iter().map(|g| serde_json::json!({
+                "gauges": gauges(usage, now, used).iter().map(|g| serde_json::json!({
                     "label": g.label,
-                    "percent": tr_args("app.usage.percent", &[("left", &format!("{:.0}", g.left))]),
-                    "fill": (g.left / 100.).clamp(0., 1.),
+                    "percent": format!("{:.0}", g.value),
+                    "fill": (g.value / 100.).clamp(0., 1.),
                     "color": hex(theme::gauge(g.left)),
                     "tip": g.tip,
                 })).collect::<Vec<_>>(),

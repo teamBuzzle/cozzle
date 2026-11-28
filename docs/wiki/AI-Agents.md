@@ -133,7 +133,7 @@ The status bar shows this only while an agent runs in a cozzle terminal. It refr
 ● Claude  opus-5-5   5h 77% [■■■■□]   Weekly 93% [■■■■■]   Context 50% [■■■□□]
 ```
 
-Each limit and the context get a short name, the percent left and a small battery. The battery fill is the part left: green, orange at 20% or less, red at 10% or less. Hold the pointer on one to see its full name, the percent left and when it resets, such as `Resets in 3h 12m`. The fill moves to a new value in 200 ms, or at once when the system reduce motion setting is on.
+Each limit and the context get a short name and a small battery with the percent inside it. The **Usage gauge** (사용량 표시) setting chooses what the battery shows: **Remaining** (남은 양, the default) fills by the part left, and **Used** (사용한 양) fills by the part used. The fill color always follows the part left: green, orange at 20% or less left, red at 10% or less left. Hold the pointer on one to see its full name, the percent with the shown mode (`5h 40% left` or `5h 60% used`) and when it resets, such as `Resets in 3h 12m`. The fill moves to a new value in 200 ms, or at once when the system reduce motion setting is on.
 
 Claude shows every limit the status line has: 5-hour, weekly, a weekly limit per model (`seven_day_opus` becomes **Opus weekly**), and extra usage (`spend_limit`, shown as **Extra usage $used/$limit**). Model keys cozzle does not know are left out. Some models, such as Fable, have a weekly limit that the status line does not include yet. cozzle then shows only the model name, and its tooltip says to check the limit with `/usage` in Claude Code.
 

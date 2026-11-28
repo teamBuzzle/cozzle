@@ -428,27 +428,33 @@ impl Element for Switch {
     }
 }
 
-/// 남은 양 배터리 크기. 몸통 25×12, 꼭지 1.5×4(몸통과 0.5 띄움), 채움은 테두리 안쪽 1.5 여백.
-const BODY_W: f32 = 25.;
-const BATTERY_H: f32 = 12.;
+/// 사용량 배터리 크기. 몸통 28×13, 꼭지 1.5×4(몸통과 0.5 띄움), 채움은 테두리 안쪽 1 여백.
+/// 안에 숫자(최대 "100")가 들어가도록 넓혔다.
+const BODY_W: f32 = 28.;
+const BATTERY_H: f32 = 13.;
 const NUB_GAP: f32 = 0.5;
 const NUB_W: f32 = 1.5;
 const NUB_H: f32 = 4.;
-const INSET: f32 = 1.5;
+const INSET: f32 = 1.;
 const BATTERY_W: f32 = BODY_W + NUB_GAP + NUB_W;
+/// 배터리 안 숫자 크기.
+const BATTERY_TEXT: f32 = 9.;
 
-/// 가로 배터리 모양 남은 양 막대. `fraction`(0~1)이 바뀌면 지금 자리에서 `MOVE` 동안 새 값으로 간다.
+/// 가로 배터리 모양 사용량 막대. 안에 `label`(숫자)을 그린다.
+/// `fraction`(0~1)이 바뀌면 지금 자리에서 `MOVE` 동안 새 값으로 간다.
 /// 같은 부모 안에 둘 이상 두려면 부모마다 `id`를 따로 준다.
-pub fn battery(fraction: f32, color: Rgba) -> Battery {
+pub fn battery(fraction: f32, color: Rgba, label: impl Into<SharedString>) -> Battery {
     Battery {
         fraction: fraction.clamp(0., 1.),
         color,
+        label: label.into(),
     }
 }
 
 pub struct Battery {
     fraction: f32,
     color: Rgba,
+    label: SharedString,
 }
 
 #[derive(Clone, Copy)]
@@ -575,11 +581,11 @@ impl Element for Battery {
             )
             .corner_radii(px(0.75)),
         );
-        // 채움은 테두리 안쪽에서 왼쪽부터. 남은 만큼만 차고 쓸수록 오른쪽에서 줄어든다.
-        let inner_w = BODY_W - 2. * (1. + INSET);
+        // 채움은 테두리 안쪽에서 왼쪽부터 `shown`만큼.
+        let edge = 1. + INSET;
+        let inner_w = BODY_W - 2. * edge;
         let width = inner_w * shown;
         if width > 0.25 {
-            let edge = 1. + INSET;
             window.paint_quad(
                 fill(
                     Bounds::new(
@@ -590,6 +596,47 @@ impl Element for Battery {
                 )
                 .corner_radii(px(1.5)),
             );
+        }
+        // 숫자는 몸통 가운데. 채움 위는 어두운 글자, 빈 곳은 보통 글자로 나눠 그려 어느 쪽이든 읽힌다.
+        let split = body.origin.x + px(edge + width);
+        let font = Font {
+            weight: FontWeight::BOLD,
+            ..window.text_style().font()
+        };
+        let shape = |color: Rgba, window: &mut Window| {
+            window.text_system().shape_line(
+                self.label.clone(),
+                px(BATTERY_TEXT),
+                &[TextRun {
+                    len: self.label.len(),
+                    font: font.clone(),
+                    color: color.into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }],
+                None,
+            )
+        };
+        let parts = [
+            (
+                rgba(0x000000D9),
+                Bounds::from_corners(body.origin, point(split, body.bottom_right().y)),
+            ),
+            (
+                crate::theme::text(),
+                Bounds::from_corners(point(split, body.origin.y), body.bottom_right()),
+            ),
+        ];
+        for (color, clip) in parts {
+            let line = shape(color, window);
+            let origin = point(
+                body.origin.x + (px(BODY_W) - line.width()) / 2.,
+                body.origin.y,
+            );
+            window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                let _ = line.paint(origin, px(BATTERY_H), TextAlign::Left, None, window, cx);
+            });
         }
     }
 }
