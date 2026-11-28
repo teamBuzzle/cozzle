@@ -106,7 +106,7 @@ On Linux and Windows, `⌘` becomes `Ctrl`, and letter keys get an extra modifie
 
 **The CLI is local and scoped.** On launch Cozzle listens on `127.0.0.1` only, on a random free port, and creates a random 48-character token from the OS random source. The address and token are given only to terminals that Cozzle opens, through environment variables. Requests without the right token are rejected, and request size is capped. The `cozzle` link lives in a per-user directory with `0700` permissions, not a shared temp folder.
 
-**No secrets stored in plain text.** Cozzle stores only `~/.config/cozzle/settings.json` (font size and two on/off switches) and `~/.config/cozzle/session.json` (workspace paths, tabs, browser addresses and agent session ids for restore). No tokens, passwords or keys are written by Cozzle.
+**What Cozzle keeps on disk.** Settings and the restore state live in `~/.config/cozzle/` (`settings.json`, `session.json`, installed extensions and user scripts). Cozzle never writes your Claude or Codex tokens, passwords or keys. Like any browser, the browser tab keeps site cookies and data so you stay signed in: in the operating system's web view store, plus session-only cookies in `~/.config/cozzle/browser-session-cookies.plist` (readable only by you, mode 600). Settings → Browser → "Clear cookies and site data" removes both. Avatar images are cached in `~/.cache/cozzle/avatars`.
 
 **You control agent permissions.** Skipping permission prompts is on by default for speed. To require approvals, turn off the switch in Settings, or set `"bypassPermissions": false` in `~/.config/cozzle/settings.json`. It applies to every Claude Code and Codex session started afterwards. Flags you pass yourself always win.
 

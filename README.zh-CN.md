@@ -106,7 +106,7 @@ cozzle notify "完成" "测试通过"
 
 **CLI 仅限本地，范围受控。** Cozzle 启动时只在 `127.0.0.1` 的一个随机空闲端口上监听，并用操作系统随机源生成 48 个字符的 token。地址和 token 只通过环境变量传给 Cozzle 打开的终端。token 不对的请求会被拒绝，请求大小也有上限。`cozzle` 链接放在权限为 `0700` 的用户专属目录，而不是共享的临时目录。
 
-**不以明文保存机密。** Cozzle 只写入 `~/.config/cozzle/settings.json`（字号和两个开关）和 `~/.config/cozzle/session.json`（用于恢复的工作区路径、标签页、浏览器地址和智能体会话 ID）。Cozzle 不会写入任何 token、密码或密钥。
+**Cozzle 在磁盘上保存的内容。** 设置和恢复状态保存在 `~/.config/cozzle/`（`settings.json`、`session.json`、已安装的扩展和用户脚本）。Cozzle 不会写入 Claude 或 Codex 的令牌、密码或密钥。和普通浏览器一样，浏览器标签页会保留网站 Cookie 和数据以保持登录：保存在操作系统 WebView 的存储中，会话 Cookie 另存于 `~/.config/cozzle/browser-session-cookies.plist`（仅本人可读，权限 600）。在 设置 → 浏览器 →“清除 Cookie 和网站数据”可同时清除两者。头像缓存在 `~/.cache/cozzle/avatars`。
 
 **智能体权限由你决定。** 为了效率，跳过权限确认默认开启。如果需要审批，可以在设置中关闭开关，或在 `~/.config/cozzle/settings.json` 中设置 `"bypassPermissions": false`。此后启动的所有 Claude Code 和 Codex 会话都会生效。你自己传入的参数始终优先。
 
