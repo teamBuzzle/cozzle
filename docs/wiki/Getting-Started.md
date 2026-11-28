@@ -3,7 +3,7 @@ type: Guide
 title: "Getting started"
 description: "How to install or build cozzle, open the first workspace, and how session restore works."
 tags: [install, setup]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T12:00:00Z" }
 sources:
   - id: release
     resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/release.yml
@@ -14,6 +14,9 @@ sources:
   - id: install
     resource: https://github.com/teamBuzzle/cozzle/blob/main/scripts/install.sh
     title: "scripts/install.sh"
+  - id: update
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/update.rs
+    title: "src/update.rs"
   - id: session
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/session.rs
     title: "src/session.rs"
@@ -136,7 +139,21 @@ cozzle saves its state to `~/.config/cozzle/session.json` every 10 seconds and w
 - The width and visibility of both sidebars
 - Claude Code and Codex sessions that were running in terminals. cozzle runs `claude --resume <id>` or `codex resume <id>` in the same tab.
 
-cozzle skips workspaces whose folder was deleted and editor tabs whose file was deleted. It does not restore terminal screen contents or shell history. To learn how browser sign-ins are kept, see [Browser](Browser.md#staying-signed-in).
+cozzle skips workspaces whose folder was deleted and editor tabs whose file was deleted. Terminals reattach to the terminal host when it still runs them; otherwise cozzle starts a new shell. Shell history is not restored. To learn how browser sign-ins are kept, see [Browser](Browser.md#staying-signed-in).
+
+## Updating cozzle
+
+When a new version is out, the update card shows **Update Now** (지금 업데이트). The update does not interrupt your work:[^update]
+
+1. Click **Update Now**. cozzle downloads the release, checks it against `SHA256SUMS.txt` and its signature, and replaces the app in place while you keep working.
+2. The card then shows **Update ready · Restart** (업데이트 준비됨 · 다시 시작). Click **Restart** (다시 시작) now, or **Apply on Quit** (끌 때 적용) to get the new version the next time you start cozzle.
+3. On restart, cozzle opens the new version where you were: everything in [Session restore](#session-restore), plus unsaved editor text, the editor cursor, the right panel and settings tab, and the last 1,000 lines of each terminal, shown dimmed above the new prompt.
+
+Terminals keep running through the restart. Shells, dev servers and Claude Code or Codex sessions stay alive in a terminal host, and the new version reattaches to them. See [Terminal → Terminals survive restarts](Terminal.md#terminals-survive-restarts).
+
+If you turned the terminal host off, cozzle lists the programs that will stop before it restarts. Checked commands, such as `npm run dev`, run again in the same tab, and Claude Code and Codex sessions resume.
+
+A source build (`target/…`) does not update itself. Its card offers **Open Installed App** (설치된 앱 열기) when cozzle is installed, or **Install** (설치하기), which runs the install script in a new terminal tab.
 
 Next: [Workspaces and tabs](Workspaces-and-Tabs.md)
 
@@ -144,3 +161,4 @@ Next: [Workspaces and tabs](Workspaces-and-Tabs.md)
 [^readme]: [README.md](../../README.md)
 [^install]: [scripts/install.sh](../../scripts/install.sh)
 [^session]: [src/session.rs](../../src/session.rs)
+[^update]: [src/update.rs](../../src/update.rs)

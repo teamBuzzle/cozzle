@@ -3,7 +3,7 @@ type: Guide
 title: "Terminal"
 description: "How to use terminal tabs: keys, find in the terminal, and terminal settings."
 tags: [terminal]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T12:00:00Z" }
 sources:
   - id: readme
     resource: https://github.com/teamBuzzle/cozzle/blob/main/README.md
@@ -20,6 +20,9 @@ sources:
   - id: workspace
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/workspace.rs
     title: "src/workspace.rs"
+  - id: host
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/pty_host.rs
+    title: "src/pty_host.rs"
   - id: ghostty
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ghostty.rs
     title: "src/ghostty.rs"
@@ -130,6 +133,16 @@ cozzle reads, in Ghostty's order, `config.ghostty` and `config` in `$XDG_CONFIG_
 - If the Ghostty font is not installed, cozzle uses the next installed Ghostty font or the default font, and shows the missing font name.
 - `font-thicken` and `background-opacity` are not used.
 
+## Terminals survive restarts
+
+cozzle runs terminal shells in a terminal host, a small background process (`cozzle-cli pty-host`). When cozzle restarts for an update or after a crash, the shells and the programs in them keep running, and cozzle reattaches each tab to its terminal. The screen comes back from the output the host kept, and full-screen programs redraw.[^host]
+
+- The host keeps the last 2 MB of each terminal's output in memory only. It never writes terminal output to disk.
+- When you quit cozzle normally, it closes all terminals and the host ends. The host also ends when its last terminal closes.
+- The host listens on a socket in a folder only you can open (`$XDG_RUNTIME_DIR/cozzle` or `~/Library/Caches/cozzle/pty`, mode 0700) and accepts only connections that present the token in that folder (mode 0600). It uses no network.
+- If a terminal ended while cozzle was closed, cozzle opens a new shell in that tab with the last lines of the old screen and the restore steps from [Getting started → Updating cozzle](Getting-Started.md#updating-cozzle).
+- To run terminals inside the app instead, set `"persistentTerminals": false` in `~/.config/cozzle/settings.json`.
+
 ## What cozzle adds to its terminals
 
 Only cozzle terminals get:
@@ -145,3 +158,4 @@ When the shell starts, cozzle types these function definitions and clears the sc
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
 [^ghostty]: [src/ghostty.rs](../../src/ghostty.rs)
+[^host]: [src/pty_host.rs](../../src/pty_host.rs)

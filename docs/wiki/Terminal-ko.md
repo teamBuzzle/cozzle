@@ -3,7 +3,7 @@ type: Guide
 title: "터미널"
 description: "터미널 탭의 키, 터미널 안 찾기, 터미널 설정을 다룹니다."
 tags: [terminal]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T12:00:00Z" }
 sources:
   - id: readme
     resource: https://github.com/teamBuzzle/cozzle/blob/main/README.md
@@ -20,6 +20,9 @@ sources:
   - id: workspace
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/workspace.rs
     title: "src/workspace.rs"
+  - id: host
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/pty_host.rs
+    title: "src/pty_host.rs"
   - id: ghostty
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ghostty.rs
     title: "src/ghostty.rs"
@@ -130,6 +133,16 @@ cozzle은 Ghostty와 같은 순서로 `$XDG_CONFIG_HOME/ghostty/`(기본 `~/.con
 - Ghostty 글꼴이 설치되어 있지 않으면 설치된 다음 Ghostty 글꼴이나 기본 글꼴을 쓰고, 없는 글꼴 이름을 보입니다.
 - `font-thicken`과 `background-opacity`는 쓰지 않습니다.
 
+## 다시 켜도 살아 있는 터미널
+
+cozzle은 터미널의 셸을 뒤에서 도는 작은 프로세스인 터미널 호스트(`cozzle-cli pty-host`)에서 돌립니다. 업데이트나 충돌로 cozzle을 다시 켜도 셸과 그 안의 프로그램은 계속 돌고, cozzle이 탭마다 제 터미널에 다시 붙습니다. 화면은 호스트가 쌓아 둔 출력으로 되살아나고 전체 화면 프로그램은 다시 그립니다.[^host]
+
+- 호스트는 터미널마다 마지막 출력 2MB를 메모리에만 둡니다. 터미널 출력을 디스크에 쓰지 않습니다.
+- cozzle을 보통으로 끄면 터미널을 모두 닫고 호스트도 끝납니다. 마지막 터미널이 닫혀도 호스트는 끝납니다.
+- 호스트는 나만 열 수 있는 폴더(`$XDG_RUNTIME_DIR/cozzle` 또는 `~/Library/Caches/cozzle/pty`, 권한 0700)의 소켓에서만 듣고, 그 폴더의 토큰(권한 0600)을 내는 연결만 받습니다. 네트워크는 쓰지 않습니다.
+- cozzle이 꺼진 동안 끝난 터미널은 그 탭에 새 셸을 띄우고, 옛 화면의 마지막 줄과 [시작하기 → cozzle 업데이트](Getting-Started-ko.md#cozzle-업데이트)의 복원을 이어 합니다.
+- 터미널을 앱 안에서 돌리려면 `~/.config/cozzle/settings.json`에 `"persistentTerminals": false`를 넣습니다.
+
 ## cozzle이 터미널에 넣는 것
 
 cozzle 터미널 안에서만 아래가 준비됩니다.
@@ -145,3 +158,4 @@ cozzle 터미널 안에서만 아래가 준비됩니다.
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
 [^ghostty]: [src/ghostty.rs](../../src/ghostty.rs)
+[^host]: [src/pty_host.rs](../../src/pty_host.rs)

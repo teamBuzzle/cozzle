@@ -3,7 +3,7 @@ type: Guide
 title: "시작하기"
 description: "cozzle을 설치하거나 빌드하고, 첫 워크스페이스를 열고, 세션 복원이 동작하는 방식을 다룹니다."
 tags: [install, setup]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T12:00:00Z" }
 sources:
   - id: release
     resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/release.yml
@@ -14,6 +14,9 @@ sources:
   - id: install
     resource: https://github.com/teamBuzzle/cozzle/blob/main/scripts/install.sh
     title: "scripts/install.sh"
+  - id: update
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/update.rs
+    title: "src/update.rs"
   - id: session
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/session.rs
     title: "src/session.rs"
@@ -136,7 +139,21 @@ cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/sess
 - 좌우 사이드바의 넓이와 접힘
 - 터미널에서 돌던 Claude Code·Codex 세션. 그 탭에서 `claude --resume <번호>` 또는 `codex resume <번호>`가 자동으로 실행됩니다.
 
-그새 지워진 폴더의 워크스페이스와 지워진 파일의 편집 탭은 되살리지 않습니다. 터미널 화면 글자와 셸 기록은 복원하지 않습니다. 브라우저 로그인이 남는 방식은 [브라우저](Browser-ko.md#로그인-유지)에 있습니다.
+그새 지워진 폴더의 워크스페이스와 지워진 파일의 편집 탭은 되살리지 않습니다. 터미널은 터미널 호스트에 아직 살아 있으면 다시 붙고, 아니면 새 셸을 띄웁니다. 셸 기록은 복원하지 않습니다. 브라우저 로그인이 남는 방식은 [브라우저](Browser-ko.md#로그인-유지)에 있습니다.
+
+## cozzle 업데이트
+
+새 버전이 나오면 업데이트 카드에 **지금 업데이트**가 보입니다. 업데이트해도 하던 작업은 끊기지 않습니다.[^update]
+
+1. **지금 업데이트**를 누릅니다. cozzle은 릴리스를 받아 `SHA256SUMS.txt`와 서명으로 확인하고, 계속 쓰는 동안 앱을 그 자리에서 바꿔 넣습니다.
+2. 카드가 **업데이트 준비됨 · 다시 시작**으로 바뀝니다. 지금 **다시 시작**하거나, **끌 때 적용**을 눌러 다음에 켤 때 새 버전으로 엽니다.
+3. 다시 켜면 새 버전이 하던 자리에서 열립니다. [세션 복원](#세션-복원)의 모든 것에 더해, 저장하지 않은 편집 글과 커서, 우측 패널과 설정 탭, 터미널마다 마지막 1,000줄(새 프롬프트 위에 흐리게)을 되살립니다.
+
+터미널은 다시 시작하는 동안에도 계속 돕니다. 셸, 개발 서버, Claude Code·Codex 세션이 터미널 호스트에서 살아 있고, 새 버전이 그대로 다시 붙습니다. [터미널 → 다시 켜도 살아 있는 터미널](Terminal-ko.md#다시-켜도-살아-있는-터미널)을 보세요.
+
+터미널 호스트를 껐다면 다시 시작하기 전에 멈출 프로그램을 보여 줍니다. 고른 명령(`npm run dev` 등)은 같은 탭에서 다시 돌고, Claude Code·Codex 세션은 이어서 열립니다.
+
+소스 빌드(`target/…`)는 스스로 업데이트하지 않습니다. 카드에 설치된 cozzle이 있으면 **설치된 앱 열기**, 없으면 설치 스크립트를 새 터미널 탭에서 돌리는 **설치하기**가 보입니다.
 
 다음: [워크스페이스와 탭](Workspaces-and-Tabs-ko.md)
 
@@ -144,3 +161,4 @@ cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/sess
 [^readme]: [README.md](../../README.md)
 [^install]: [scripts/install.sh](../../scripts/install.sh)
 [^session]: [src/session.rs](../../src/session.rs)
+[^update]: [src/update.rs](../../src/update.rs)
