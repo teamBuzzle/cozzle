@@ -35,6 +35,17 @@ mod split;
 
 const SIDEBAR_WIDTH: f32 = 240.;
 const INSPECTOR_WIDTH: f32 = 304.;
+/// 끌어서 바꾸는 사이드바 넓이의 범위.
+const SIDE_MIN: f32 = 180.;
+/// 우측 패널은 구역 버튼 줄이 들어갈 만큼은 남긴다.
+const INSPECTOR_MIN: f32 = 280.;
+const SIDE_MAX: f32 = 600.;
+/// 이보다 좁게 끌면 사이드바를 닫는다.
+const SIDE_SNAP: f32 = 120.;
+/// 사이드바를 넓혀도 가운데에 남기는 폭.
+const CENTER_MIN: f32 = 320.;
+/// 사이드바 가장자리의 끌기 손잡이 폭.
+const HANDLE_WIDTH: f32 = 5.;
 const BAR_HEIGHT: f32 = 38.;
 const ROW_HEIGHT: f32 = 26.;
 const STATUS_HEIGHT: f32 = 26.;
@@ -118,6 +129,8 @@ pub struct CozzleApp {
     rename_input: Entity<InputState>,
     sidebar_hidden: bool,
     inspector_hidden: bool,
+    sidebar_width: f32,
+    inspector_width: f32,
     /// ⌘(다른 운영체제는 Ctrl)를 누르고 있어 버튼 위에 단축키를 보일지.
     /// 오래 누르고 있는 보조 키(⌘ 또는 ⌥). 그 키를 쓰는 버튼 위에 단축키를 보인다.
     show_hints: Option<&'static str>,
@@ -192,6 +205,27 @@ impl Render for DragPreview {
     }
 }
 
+/// 끌고 있는 사이드바 가장자리. `left`면 좌측, 아니면 우측 패널.
+#[derive(Clone, Copy)]
+struct SideResize {
+    left: bool,
+}
+
+/// 가장자리를 끄는 동안에는 포인터를 따라다니는 것이 없다.
+struct NoPreview;
+
+impl Render for NoPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// 끌어서 정한 넓이. `room`은 다른 쪽과 가운데 최소 폭을 빼고 남은 폭이다.
+/// 너무 좁게 끌면 `None`(닫기).
+fn side_width(raw: f32, min: f32, room: f32) -> Option<f32> {
+    (raw >= SIDE_SNAP).then(|| raw.clamp(min, SIDE_MAX.min(room).max(min)))
+}
+
 /// 알림 한 건. 터미널 프로그램의 알림, 비정상 종료, 커밋·올리기 결과.
 struct Alert {
     title: String,
@@ -259,6 +293,8 @@ impl CozzleApp {
             rename_input,
             sidebar_hidden: false,
             inspector_hidden: false,
+            sidebar_width: SIDEBAR_WIDTH,
+            inspector_width: INSPECTOR_WIDTH,
             show_hints: None,
             hint_press: 0,
             palette: None,
@@ -1508,8 +1544,9 @@ impl CozzleApp {
         cx.notify();
     }
 
-    /// 단축키로 패널을 연다. 이미 열려 있어도 닫지 않는다.
+    /// 단축키로 패널을 연다. 이미 열려 있어도 닫지 않고, 우측 패널이 닫혀 있으면 편다.
     fn jump_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.inspector_hidden = false;
         self.show_panel(panel);
         cx.notify();
     }
@@ -1613,6 +1650,7 @@ impl Render for CozzleApp {
                     cx.notify();
                 }
             }))
+            .on_drag_move(cx.listener(Self::drag_side))
             .size_full()
             .flex()
             .flex_col()
@@ -2237,6 +2275,99 @@ fn display_path(path: &Path) -> String {
     }
 }
 
+// ── 사이드바 넓이와 접기 ─────────────────────────────────────
+
+/// 사이드바 접기·펴기 단축키 표의 이름.
+const SIDEBAR_TOGGLE: &str = "왼쪽 사이드바 접기·펴기";
+const INSPECTOR_TOGGLE: &str = "오른쪽 패널 접기·펴기";
+
+impl CozzleApp {
+    /// 가장자리를 끄는 동안 넓이를 따라 바꾼다. 창 전체에 걸려 있어 포인터가 어디 있든 받는다.
+    fn drag_side(
+        &mut self,
+        event: &DragMoveEvent<SideResize>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let left = event.drag(cx).left;
+        let total = f32::from(event.bounds.size.width);
+        let x = f32::from(event.event.position.x - event.bounds.origin.x);
+        let other = |hidden: bool, width: f32| if hidden { 0. } else { width };
+        let (raw, room) = if left {
+            let other = other(self.inspector_hidden, self.inspector_width);
+            (x, total - other - CENTER_MIN)
+        } else {
+            let other = other(self.sidebar_hidden, self.sidebar_width);
+            (total - x, total - other - CENTER_MIN)
+        };
+        let min = if left { SIDE_MIN } else { INSPECTOR_MIN };
+        let width = side_width(raw, min, room);
+        let (hidden, current) = if left {
+            (&mut self.sidebar_hidden, &mut self.sidebar_width)
+        } else {
+            (&mut self.inspector_hidden, &mut self.inspector_width)
+        };
+        *hidden = width.is_none();
+        if let Some(width) = width {
+            *current = width;
+        }
+        cx.notify();
+    }
+
+    /// 사이드바 가장자리의 끌기 손잡이. 올리면 얇은 강조선이 보이고, 두 번 누르면 기본 넓이로.
+    fn resize_handle(&self, left: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let group = if left {
+            "sidebar-resize"
+        } else {
+            "inspector-resize"
+        };
+        div()
+            .id(group)
+            .group(group)
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(px(HANDLE_WIDTH))
+            .map(|d| if left { d.right_0() } else { d.left_0() })
+            .flex()
+            .when(left, |d| d.justify_end())
+            .cursor_col_resize()
+            .child(
+                div()
+                    .w(px(2.))
+                    .h_full()
+                    .group_hover(group, |s| s.bg(theme::accent())),
+            )
+            .on_drag(SideResize { left }, |_, _, _, cx| cx.new(|_| NoPreview))
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    if left {
+                        this.sidebar_width = SIDEBAR_WIDTH;
+                    } else {
+                        this.inspector_width = INSPECTOR_WIDTH;
+                    }
+                    cx.notify();
+                }
+            }))
+    }
+
+    /// 사이드바를 접고 펴는 아이콘 버튼.
+    fn side_toggle(&self, left: bool) -> Stateful<Div> {
+        let (id, name, label) = if left {
+            ("toggle-sidebar", "panel-left", SIDEBAR_TOGGLE)
+        } else {
+            ("toggle-inspector", "panel-right", INSPECTOR_TOGGLE)
+        };
+        keyed(icon_button(id, name), label, self.show_hints).on_click(move |_, window, cx| {
+            if left {
+                window.dispatch_action(Box::new(ToggleSidebar), cx);
+            } else {
+                window.dispatch_action(Box::new(ToggleInspector), cx);
+            }
+        })
+    }
+}
+
 // ── 좌측: 워크스페이스와 탭 목록 ─────────────────────────────
 
 impl CozzleApp {
@@ -2251,8 +2382,9 @@ impl CozzleApp {
             workspaces.push(self.render_workspace(index, ws, cx));
         }
         div()
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(self.sidebar_width))
             .flex_shrink_0()
+            .relative()
             .flex()
             .flex_col()
             .bg(theme::sidebar())
@@ -2275,7 +2407,8 @@ impl CozzleApp {
                             self.show_hints,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.add_workspace(cx))),
-                    ),
+                    )
+                    .child(self.side_toggle(true)),
             )
             .child(
                 div()
@@ -2290,6 +2423,7 @@ impl CozzleApp {
                     .pb(px(8.))
                     .children(workspaces),
             )
+            .child(self.resize_handle(true, cx))
     }
 
     fn render_workspace(
@@ -2495,10 +2629,24 @@ impl CozzleApp {
                 .h(px(BAR_HEIGHT))
                 .flex_shrink_0()
                 .flex()
-                .when(self.sidebar_hidden && cfg!(target_os = "macos"), |s| {
-                    s.pl(px(TRAFFIC_LIGHT_INSET))
-                })
                 .bg(theme::tab_strip())
+                // 좌측을 접으면 신호등 버튼 자리를 창 끌기 영역으로 비우고 펴기 버튼을 둔다.
+                .when(self.sidebar_hidden, |s| {
+                    s.child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .pr(px(4.))
+                            .border_b_1()
+                            .border_color(theme::border())
+                            .when(cfg!(target_os = "macos"), |d| {
+                                d.child(drag_area().flex_none().w(px(TRAFFIC_LIGHT_INSET)))
+                            })
+                            .when(!cfg!(target_os = "macos"), |d| d.pl(px(4.)))
+                            .child(self.side_toggle(true)),
+                    )
+                })
                 .child(div().flex_1().min_w(px(0.)).flex().children(
                     ws.tabs.iter().enumerate().map(|(index, tab)| {
                         let current = index == self.active_tab;
@@ -2618,6 +2766,19 @@ impl CozzleApp {
                         }))
                         .child(icon("plus", 14., theme::text_muted())),
                 )
+                .when(self.inspector_hidden, |s| {
+                    s.child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .px(px(5.))
+                            .border_l_1()
+                            .border_b_1()
+                            .border_color(theme::border())
+                            .child(self.side_toggle(false)),
+                    )
+                })
                 .group("tab-strip");
 
         // 탭 줄 + 버튼 아래로 펼치는 탭 종류 메뉴.
@@ -2874,8 +3035,9 @@ impl CozzleApp {
         };
 
         div()
-            .w(px(INSPECTOR_WIDTH))
+            .w(px(self.inspector_width))
             .flex_shrink_0()
+            .relative()
             .flex()
             .flex_col()
             .bg(theme::inspector())
@@ -2893,7 +3055,8 @@ impl CozzleApp {
                     .child(segments)
                     .child(div().w(px(4.)))
                     .child(bell)
-                    .child(gear),
+                    .child(gear)
+                    .child(self.side_toggle(false)),
             )
             .child(
                 div()
@@ -2905,6 +3068,7 @@ impl CozzleApp {
                     .pb(px(8.))
                     .child(body),
             )
+            .child(self.resize_handle(false, cx))
     }
 
     fn render_files(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -3559,10 +3723,26 @@ impl CozzleApp {
             active_workspace: self.active_workspace,
             active_tab: self.active_tab,
             split: self.saved_split(),
+            sidebar: Some(crate::session::Side {
+                width: self.sidebar_width,
+                hidden: self.sidebar_hidden,
+            }),
+            inspector: Some(crate::session::Side {
+                width: self.inspector_width,
+                hidden: self.inspector_hidden,
+            }),
         });
     }
 
     fn restore_session(&mut self, saved: &crate::session::Saved) {
+        if let Some(side) = saved.sidebar {
+            self.sidebar_width = side.width.clamp(SIDE_MIN, SIDE_MAX);
+            self.sidebar_hidden = side.hidden;
+        }
+        if let Some(side) = saved.inspector {
+            self.inspector_width = side.width.clamp(INSPECTOR_MIN, SIDE_MAX);
+            self.inspector_hidden = side.hidden;
+        }
         let saved_split = saved.split.as_ref();
         let mut split_ids = [None, None];
         for (w, ws) in saved.workspaces.iter().enumerate() {
@@ -3768,5 +3948,23 @@ impl CozzleApp {
                             .child(self.active_cwd().map(display_path).unwrap_or_default()),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // `gpui_kit::*`의 `test`와 겹치지 않게 필요한 것만 가져온다.
+    use super::{INSPECTOR_MIN, SIDE_MAX, SIDE_MIN, SIDE_SNAP, side_width};
+
+    #[test]
+    fn side_width_clamps_and_snaps() {
+        assert_eq!(side_width(300., SIDE_MIN, 1000.), Some(300.));
+        assert_eq!(side_width(150., SIDE_MIN, 1000.), Some(SIDE_MIN));
+        assert_eq!(side_width(150., INSPECTOR_MIN, 1000.), Some(INSPECTOR_MIN));
+        assert_eq!(side_width(900., SIDE_MIN, 1000.), Some(SIDE_MAX));
+        // 창이 좁으면 가운데 자리를 남긴다. 그래도 최소 넓이 밑으로는 줄이지 않는다.
+        assert_eq!(side_width(500., SIDE_MIN, 400.), Some(400.));
+        assert_eq!(side_width(500., SIDE_MIN, 100.), Some(SIDE_MIN));
+        assert_eq!(side_width(SIDE_SNAP - 1., SIDE_MIN, 1000.), None);
     }
 }

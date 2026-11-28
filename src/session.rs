@@ -13,6 +13,16 @@ pub struct Saved {
     pub active_workspace: usize,
     pub active_tab: usize,
     pub split: Option<SavedSplit>,
+    /// 좌측 사이드바와 우측 패널. 예전 파일에는 없다.
+    pub sidebar: Option<Side>,
+    pub inspector: Option<Side>,
+}
+
+/// 사이드바 하나의 넓이와 접힘.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Side {
+    pub width: f32,
+    pub hidden: bool,
 }
 
 /// 나눠 보던 두 칸. 탭은 워크스페이스 안의 순서로 적는다.
@@ -86,6 +96,8 @@ fn to_json(saved: &Saved) -> Value {
             "down": s.down,
             "ratio": s.ratio,
         })),
+        "sidebar": saved.sidebar.map(side_json),
+        "inspector": saved.inspector.map(side_json),
         "workspaces": saved.workspaces.iter().map(|ws| json!({
             "root": ws.root,
             "open": ws.open,
@@ -98,6 +110,17 @@ fn to_json(saved: &Saved) -> Value {
                 "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
+    })
+}
+
+fn side_json(side: Side) -> Value {
+    json!({ "width": side.width, "hidden": side.hidden })
+}
+
+fn side_from(value: &Value) -> Option<Side> {
+    Some(Side {
+        width: value["width"].as_f64()? as f32,
+        hidden: value["hidden"].as_bool().unwrap_or(false),
     })
 }
 
@@ -148,6 +171,8 @@ fn from_json(value: &Value) -> Option<Saved> {
         active_workspace: value["activeWorkspace"].as_u64().unwrap_or(0) as usize,
         active_tab: value["activeTab"].as_u64().unwrap_or(0) as usize,
         split: split_from_json(&value["split"]),
+        sidebar: side_from(&value["sidebar"]),
+        inspector: side_from(&value["inspector"]),
     })
 }
 
@@ -227,12 +252,25 @@ mod tests {
                 down: true,
                 ratio: 0.3,
             }),
+            sidebar: Some(Side {
+                width: 312.,
+                hidden: true,
+            }),
+            inspector: None,
         };
         let back = from_json(&to_json(&saved)).unwrap();
         assert_eq!(back.active_tab, 1);
         let split = back.split.as_ref().unwrap();
         assert_eq!((split.panes, split.active, split.down), ([1, 0], 1, true));
         assert!((split.ratio - 0.3).abs() < 1e-6);
+        assert_eq!(
+            back.sidebar,
+            Some(Side {
+                width: 312.,
+                hidden: true
+            })
+        );
+        assert_eq!(back.inspector, None);
         let tabs = &back.workspaces[0].tabs;
         assert_eq!(tabs[0].resume.as_ref().unwrap().1, "abc-123");
         assert_eq!(tabs[1].url.as_deref(), Some("http://localhost:3000"));
