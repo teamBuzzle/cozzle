@@ -4,7 +4,7 @@
 
 # Cozzle
 
-Cozzle 是一个智能体开发环境（ADE，Agentic Development Environment）：在同一个原生窗口里，你和编码智能体（Claude Code、Codex）共享终端、浏览器、Git 历史和文件。由 Buzzle 团队使用 Rust 和 [gpui](https://www.gpui.rs/) 开发，名字来自 code + puzzle。
+Cozzle 是一个智能体开发环境（ADE，Agentic Development Environment）：在同一个原生窗口里，你和编码智能体（Claude Code、Codex）共享终端、浏览器、Git 历史和文件。由 Buzzle 团队使用 Rust 和 [gpui](https://www.gpui.rs/) 开发。
 
 ## 功能
 

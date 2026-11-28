@@ -44,3 +44,8 @@ The Korean page says the same thing as the English page. Write natural Korean, n
 2. Check that every internal link points to a page that exists.
 3. Commit to the wiki repository with a short message, and push only when the user has asked for the wiki to be published.
 4. After you push, open the wiki in a browser and check that the frontmatter, the language line, and the sidebar look right.
+
+## Expected validator warnings
+
+- `W120` for `_Sidebar.md` and `_Footer.md`: these are GitHub wiki layout files, not concepts.
+- `W115` for links such as `[Getting Started](Getting-Started)`: GitHub wiki links omit `.md`, and a link with `.md` opens the raw file instead of the page. Keep the wiki form.

@@ -4,7 +4,7 @@
 
 # Cozzle
 
-Cozzle ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environment): ein einziges natives Fenster, in dem du und deine Coding-Agenten (Claude Code und Codex) Terminals, einen Browser, die Git-Historie und Dateien gemeinsam nutzen. Entwickelt wird es vom Team Buzzle in Rust mit [gpui](https://www.gpui.rs/). Der Name setzt sich aus code + puzzle zusammen.
+Cozzle ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environment): ein einziges natives Fenster, in dem du und deine Coding-Agenten (Claude Code und Codex) Terminals, einen Browser, die Git-Historie und Dateien gemeinsam nutzen. Entwickelt wird es vom Team Buzzle in Rust mit [gpui](https://www.gpui.rs/).
 
 ## Funktionen
 
