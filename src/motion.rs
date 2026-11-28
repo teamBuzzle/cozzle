@@ -418,6 +418,172 @@ impl Element for Switch {
     }
 }
 
+/// 남은 양 배터리 크기. 몸통 25×12, 꼭지 1.5×4(몸통과 0.5 띄움), 채움은 테두리 안쪽 1.5 여백.
+const BODY_W: f32 = 25.;
+const BATTERY_H: f32 = 12.;
+const NUB_GAP: f32 = 0.5;
+const NUB_W: f32 = 1.5;
+const NUB_H: f32 = 4.;
+const INSET: f32 = 1.5;
+const BATTERY_W: f32 = BODY_W + NUB_GAP + NUB_W;
+
+/// 가로 배터리 모양 남은 양 막대. `fraction`(0~1)이 바뀌면 지금 자리에서 `MOVE` 동안 새 값으로 간다.
+/// 같은 부모 안에 둘 이상 두려면 부모마다 `id`를 따로 준다.
+pub fn battery(fraction: f32, color: Rgba) -> Battery {
+    Battery {
+        fraction: fraction.clamp(0., 1.),
+        color,
+    }
+}
+
+pub struct Battery {
+    fraction: f32,
+    color: Rgba,
+}
+
+#[derive(Clone, Copy)]
+struct BatteryState {
+    from: f32,
+    to: f32,
+    since: Option<Instant>,
+}
+
+impl BatteryState {
+    fn at(&self, now: Instant, reduce: bool) -> (f32, bool) {
+        match self.since {
+            Some(since) if !reduce => {
+                let t = (now.saturating_duration_since(since).as_secs_f32() / MOVE.as_secs_f32())
+                    .min(1.);
+                (self.from + (self.to - self.from) * ease_in_out(t), t < 1.)
+            }
+            _ => (self.to, false),
+        }
+    }
+}
+
+impl IntoElement for Battery {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Battery {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some("battery".into())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.size.width = px(BATTERY_W).into();
+        style.size.height = px(BATTERY_H).into();
+        style.flex_shrink = 0.;
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let to = self.fraction;
+        let reduce = cx.reduce_motion();
+        let now = Instant::now();
+        // 처음 그릴 때는 그 값 그대로. 바뀐 뒤에만 움직인다.
+        let (shown, moving) = match id {
+            Some(id) => window.with_element_state(id, |state: Option<BatteryState>, _| {
+                let mut state = state.unwrap_or(BatteryState {
+                    from: to,
+                    to,
+                    since: None,
+                });
+                if state.to != to {
+                    state = BatteryState {
+                        from: state.at(now, reduce).0,
+                        to,
+                        since: Some(now),
+                    };
+                }
+                (state.at(now, reduce), state)
+            }),
+            None => (to, false),
+        };
+        if moving {
+            window.request_animation_frame();
+        }
+        // macOS 메뉴 막대 배터리처럼: 둥근 몸통(얇은 테두리) + 오른쪽 꼭지 + 안쪽 채움.
+        let body = Bounds::new(bounds.origin, size(px(BODY_W), px(BATTERY_H)));
+        let line = crate::theme::text_secondary();
+        window.paint_quad(quad(
+            body,
+            px(3.5),
+            transparent_black(),
+            px(1.),
+            line,
+            BorderStyle::Solid,
+        ));
+        window.paint_quad(
+            fill(
+                Bounds::new(
+                    point(
+                        body.origin.x + px(BODY_W + NUB_GAP),
+                        bounds.origin.y + px((BATTERY_H - NUB_H) / 2.),
+                    ),
+                    size(px(NUB_W), px(NUB_H)),
+                ),
+                line,
+            )
+            .corner_radii(px(0.75)),
+        );
+        // 채움은 테두리 안쪽에서 왼쪽부터. 남은 만큼만 차고 쓸수록 오른쪽에서 줄어든다.
+        let inner_w = BODY_W - 2. * (1. + INSET);
+        let width = inner_w * shown;
+        if width > 0.25 {
+            let edge = 1. + INSET;
+            window.paint_quad(
+                fill(
+                    Bounds::new(
+                        body.origin + point(px(edge), px(edge)),
+                        size(px(width), px(BATTERY_H - 2. * edge)),
+                    ),
+                    self.color,
+                )
+                .corner_radii(px(1.5)),
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ease_in, ease_in_out, ease_out};

@@ -323,6 +323,7 @@ impl CozzleApp {
                 "folded": self.ai.folded,
                 "rows": rows,
             },
+            "status_bar": self.dump_status_bar(cx),
             "workspace": self.workspaces.get(self.active_workspace).map(|w| w.root.display().to_string()),
             "agents": self.ai_edit_targets(cx).iter().map(|t| serde_json::json!({
                 "agent": t.agent.label(),

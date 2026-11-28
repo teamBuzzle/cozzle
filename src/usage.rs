@@ -45,9 +45,52 @@ pub struct AgentUsage {
     pub model: Option<String>,
     /// 컨텍스트 창에서 남은 비율(%).
     pub context_left: Option<f64>,
-    /// 요금제 한도: (기간(분), 남은 비율(%)).
-    pub limits: Vec<(u64, f64)>,
+    /// 요금제 한도. 상태 줄 순서대로.
+    pub limits: Vec<Limit>,
 }
+
+/// 요금제 한도 하나.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Limit {
+    pub kind: LimitKind,
+    /// 남은 비율(%).
+    pub left: f64,
+    /// 초기화 시각(유닉스 초).
+    pub resets_at: Option<u64>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum LimitKind {
+    /// 기간(분)으로 도는 한도.
+    Window(u64),
+    /// 한 모델 계열의 주간 한도. 계열 이름은 첫 글자만 대문자.
+    ModelWeekly(String),
+    /// 요금제 밖 추가 사용(달러).
+    Spend { used: f64, limit: f64 },
+}
+
+impl Limit {
+    pub fn label(&self) -> String {
+        match &self.kind {
+            LimitKind::Window(minutes) => window_label(*minutes),
+            LimitKind::ModelWeekly(model) => {
+                tr_args("usage.window.model_weekly", &[("model", model)])
+            }
+            LimitKind::Spend { used, limit } => tr_args(
+                "usage.window.spend",
+                &[
+                    ("used", &format!("{used:.2}")),
+                    ("limit", &format!("{limit:.0}")),
+                ],
+            ),
+        }
+    }
+}
+
+/// `seven_day_<계열>` 중 이름을 믿고 보일 수 있는 모델 계열. 여기 없는 코드명(예: omelette)은 숨긴다.
+const MODEL_FAMILIES: &[&str] = &["opus", "sonnet", "haiku", "fable", "mythos"];
+/// 자기 주간 한도가 따로 있는데 상태 줄에는 아직 안 나올 수 있는 계열.
+const OWN_WEEKLY: &[&str] = &["fable", "mythos"];
 
 #[derive(Clone, Default, PartialEq)]
 pub struct Usage {
@@ -185,13 +228,15 @@ fn codex_usage(text: &str) -> Option<AgentUsage> {
         if usage.limits.is_empty() {
             for key in ["primary", "secondary"] {
                 let limit = &payload["rate_limits"][key];
-                let resets = number(limit, "/resets_at");
+                let resets = limit["resets_at"].as_u64().filter(|at| *at > 0);
                 if let Some(percent) = limit["used_percent"].as_f64()
-                    && (resets == 0 || resets > now)
+                    && resets.is_none_or(|at| at > now)
                 {
-                    usage
-                        .limits
-                        .push((number(limit, "/window_minutes"), 100.0 - percent));
+                    usage.limits.push(Limit {
+                        kind: LimitKind::Window(number(limit, "/window_minutes")),
+                        left: (100.0 - percent).clamp(0.0, 100.0),
+                        resets_at: resets,
+                    });
                     found = true;
                 }
             }
@@ -237,8 +282,8 @@ fn status_usage(status: &Value) -> Option<AgentUsage> {
     })
 }
 
-/// 가장 최근 상태 파일의 5시간·주간 남은 한도. 요금제 한도는 계정 전체라 어느 세션 것이든 같다.
-fn status_limits(dir: &Path) -> Vec<(u64, f64)> {
+/// 가장 최근 상태 파일의 남은 한도. 요금제 한도는 계정 전체라 어느 세션 것이든 같다.
+fn status_limits(dir: &Path) -> Vec<Limit> {
     let now = SystemTime::now();
     let newest = std::fs::read_dir(dir)
         .into_iter()
@@ -255,20 +300,72 @@ fn status_limits(dir: &Path) -> Vec<(u64, f64)> {
         .unwrap_or_default()
 }
 
-fn parse_status_limits(status: &Value, now: SystemTime) -> Vec<(u64, f64)> {
+/// `rate_limits` 아래 한도를 모두: 5시간, 주간, 모델별 주간(`seven_day_<계열>`), 추가 사용(`spend_limit`).
+fn parse_status_limits(status: &Value, now: SystemTime) -> Vec<Limit> {
     let now = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    [("five_hour", 300), ("seven_day", 10_080)]
-        .into_iter()
-        .filter_map(|(key, minutes)| {
-            let limit = &status["rate_limits"][key];
-            let used = limit["used_percentage"].as_f64()?;
+    let Some(limits) = status["rate_limits"].as_object() else {
+        return Vec::new();
+    };
+    let mut keys: Vec<(&str, LimitKind)> = vec![
+        ("five_hour", LimitKind::Window(300)),
+        ("seven_day", LimitKind::Window(10_080)),
+    ];
+    for key in limits.keys() {
+        if let Some(family) = key.strip_prefix("seven_day_")
+            && MODEL_FAMILIES.contains(&family)
+        {
+            let mut name = family.to_owned();
+            name[..1].make_ascii_uppercase();
+            keys.push((key, LimitKind::ModelWeekly(name)));
+        }
+    }
+    if let Some(spend) = limits.get("spend_limit")
+        && let (Some(used), Some(limit)) = (spend["used_usd"].as_f64(), spend["limit_usd"].as_f64())
+    {
+        keys.push(("spend_limit", LimitKind::Spend { used, limit }));
+    }
+    keys.into_iter()
+        .filter_map(|(key, kind)| {
+            let limit = limits.get(key)?;
+            let used = limit["used_percentage"].as_f64().or(match kind {
+                LimitKind::Spend { used, limit } if limit > 0.0 => Some(used * 100.0 / limit),
+                _ => None,
+            })?;
+            let resets_at = limit["resets_at"].as_u64();
             // 초기화 시각이 지났으면 그 값은 이미 틀렸다.
-            if limit["resets_at"].as_u64().is_some_and(|at| at <= now) {
+            if resets_at.is_some_and(|at| at <= now) {
                 return None;
             }
-            Some((minutes, (100.0 - used).clamp(0.0, 100.0)))
+            Some(Limit {
+                kind,
+                left: (100.0 - used).clamp(0.0, 100.0),
+                resets_at,
+            })
         })
         .collect()
+}
+
+/// 지금 모델이 자기 주간 한도를 따로 갖는데(Fable 등) 상태 줄에 그 한도가 없으면 그 계열 이름.
+pub fn missing_model_window(usage: &AgentUsage) -> Option<&'static str> {
+    let model = usage.model.as_deref()?.to_ascii_lowercase();
+    let family = OWN_WEEKLY.iter().find(|f| model.contains(*f))?;
+    let shown = usage.limits.iter().any(
+        |l| matches!(&l.kind, LimitKind::ModelWeekly(name) if name.eq_ignore_ascii_case(family)),
+    );
+    (!shown).then_some(*family)
+}
+
+/// 초기화까지 남은 시간. "3시간 12분 후 초기화".
+pub fn resets_in(at: u64, now: u64) -> String {
+    let mins = at.saturating_sub(now).div_ceil(60);
+    let (d, h, m) = (mins / 1440, mins / 60 % 24, mins % 60);
+    if d > 0 {
+        tr_args("usage.resets.days", &[("d", &d), ("h", &h)])
+    } else if h > 0 {
+        tr_args("usage.resets.hours", &[("h", &h), ("m", &m)])
+    } else {
+        tr_args("usage.resets.mins", &[("m", &m)])
+    }
 }
 
 fn claude_window(model: &str) -> Option<u64> {
@@ -421,7 +518,7 @@ mod tests {
         let usage = codex_usage(log).unwrap();
         assert_eq!(usage.model.as_deref(), Some("gpt-5.5"));
         assert_eq!(usage.context_left, Some(60.0));
-        assert_eq!(usage.limits, vec![(300, 77.0), (10_080, 90.0)]);
+        assert_eq!(short(&usage.limits), ["5시간 77", "주간 90"]);
         assert_eq!(codex_usage("{}\n"), None);
     }
 
@@ -462,8 +559,8 @@ mod tests {
         assert_eq!(usage.context_left, Some(87.5));
         // 초기화 시각이 지난 주간 한도는 버린다.
         assert_eq!(
-            parse_status_limits(&status, SystemTime::now()),
-            vec![(300, 77.0)]
+            short(&parse_status_limits(&status, SystemTime::now())),
+            ["5시간 77"]
         );
         // 비율이 없으면 현재 사용 토큰과 창 크기로 계산한다.
         let tokens = serde_json::json!({"context_window": {"context_window_size": 200_000, "used_percentage": null,
@@ -488,7 +585,7 @@ mod tests {
         .unwrap();
         let status = session_status(&session, &dir).unwrap();
         assert_eq!(status_usage(&status).unwrap().context_left, Some(40.0));
-        assert_eq!(status_limits(&dir), vec![(300, 50.0)]);
+        assert_eq!(short(&status_limits(&dir)), ["5시간 50"]);
         // 기록이 상태 파일보다 한참 뒤에 바뀌었으면(상태 줄이 멈춤) 기록 쪽을 쓴다.
         let later = SystemTime::now() + Duration::from_secs(10 * 60);
         File::options()
@@ -501,9 +598,70 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    fn short(limits: &[Limit]) -> Vec<String> {
+        limits
+            .iter()
+            .map(|l| format!("{} {}", l.label(), l.left))
+            .collect()
+    }
+
+    #[test]
+    fn status_line_every_window() {
+        let status = serde_json::json!({
+            "model": {"id": "claude-fable-5"},
+            "rate_limits": {
+                "five_hour": {"used_percentage": 23.0, "resets_at": 4_102_444_800u64},
+                "seven_day": {"used_percentage": 7.0},
+                "seven_day_opus": {"used_percentage": 40.0},
+                "seven_day_fable": {"used_percentage": 85.0, "resets_at": 4_102_444_800u64},
+                "seven_day_omelette": {"used_percentage": 1.0},
+                "seven_day_sonnet": null,
+                "spend_limit": {"used_usd": 3.2, "limit_usd": 50.0, "used_percentage": 6.4},
+            },
+        });
+        let limits = parse_status_limits(&status, SystemTime::now());
+        assert_eq!(
+            short(&limits),
+            [
+                "5시간 77",
+                "주간 93",
+                "Opus 주간 60",
+                "Fable 주간 15",
+                "추가 사용 $3.20/$50 93.6",
+            ]
+        );
+        assert_eq!(limits[0].resets_at, Some(4_102_444_800));
+        let mut usage = AgentUsage {
+            model: Some("claude-fable-5".into()),
+            limits,
+            ..Default::default()
+        };
+        assert_eq!(missing_model_window(&usage), None);
+        usage
+            .limits
+            .retain(|l| !matches!(l.kind, LimitKind::ModelWeekly(_)));
+        assert_eq!(missing_model_window(&usage), Some("fable"));
+        usage.model = Some("claude-opus-5-5".into());
+        assert_eq!(missing_model_window(&usage), None);
+        // 비율이 없는 추가 사용은 금액으로 계산한다.
+        let spend = serde_json::json!({"rate_limits": {"spend_limit": {"used_usd": 25.0, "limit_usd": 100.0}}});
+        assert_eq!(parse_status_limits(&spend, SystemTime::now())[0].left, 75.0);
+        assert!(parse_status_limits(&serde_json::json!({}), SystemTime::now()).is_empty());
+    }
+
     #[test]
     fn formats() {
         assert_eq!(window_label(300), "5시간");
         assert_eq!(window_label(10_080), "주간");
+        assert_eq!(window_label(43_200), "월간");
+        assert_eq!(
+            resets_in(1_000 + 3 * 3600 + 12 * 60, 1_000),
+            "3시간 12분 후 초기화"
+        );
+        assert_eq!(
+            resets_in(1_000 + 2 * 86_400 + 3600, 1_000),
+            "2일 1시간 후 초기화"
+        );
+        assert_eq!(resets_in(1_030, 1_000), "1분 후 초기화");
     }
 }

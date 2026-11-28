@@ -7146,30 +7146,18 @@ impl CozzleApp {
     fn render_status_bar(&self, cx: &App) -> impl IntoElement {
         let (claude, codex) = self.running_agents(cx);
         let (claude_on, codex_on) = (claude.is_some(), codex.is_some());
+        let now = unix_now();
         let agent = |name: &'static str, color: Rgba, usage: &AgentUsage| {
-            let mut detail: Vec<String> = Vec::new();
-            if let Some(model) = &usage.model {
-                detail.push(model.trim_start_matches("claude-").to_owned());
-            }
-            for (minutes, left) in &usage.limits {
-                detail.push(tr_args(
-                    "app.usage.window_left",
-                    &[
-                        ("window", &usage::window_label(*minutes)),
-                        ("left", &format!("{left:.0}")),
-                    ],
-                ));
-            }
-            if let Some(left) = usage.context_left {
-                detail.push(tr_args(
-                    "app.usage.context_left",
-                    &[("left", &format!("{left:.0}"))],
-                ));
-            }
+            let model = usage.model.as_deref().map(display_model);
+            let hint = usage::missing_model_window(usage).map(|family| {
+                let mut family = family.to_owned();
+                family[..1].make_ascii_uppercase();
+                tr_args("app.usage.model_hint", &[("model", &family)])
+            });
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(8.))
                 .child(div().size(px(7.)).rounded_full().bg(color))
                 .child(
                     div()
@@ -7177,15 +7165,34 @@ impl CozzleApp {
                         .text_color(theme::text())
                         .child(name),
                 )
-                .child({
-                    // 값이 바뀔 때마다 새 값이 떠오른다.
-                    let detail = detail.join(" · ");
-                    crate::motion::appear(
-                        div().text_color(theme::text_muted()).child(detail.clone()),
-                        SharedString::from(format!("usage-{name}-{detail}")),
-                        crate::motion::FADE,
-                    )
-                })
+                .children(model.map(|model| {
+                    // 자기 한도를 상태 줄에서 못 읽는 모델(Fable 등)은 확인할 곳만 도움말로 알린다.
+                    div()
+                        .id(SharedString::from(format!("usage-model-{name}")))
+                        .text_color(theme::text_muted())
+                        .child(model)
+                        .when_some(hint, |d, hint| {
+                            d.tooltip(move |_, cx| cx.new(|_| Tip(hint.clone().into())).into())
+                        })
+                }))
+                .children(gauges(usage, now).into_iter().map(|g| {
+                    let tip = g.tip.clone();
+                    div()
+                        .id(SharedString::from(format!("usage-{name}-{}", g.label)))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(div().text_color(theme::text_muted()).child(g.label))
+                        .child(div().text_color(theme::text_secondary()).child(tr_args(
+                            "app.usage.percent",
+                            &[("left", &format!("{:.0}", g.left))],
+                        )))
+                        .child(crate::motion::battery(
+                            (g.left / 100.) as f32,
+                            theme::gauge(g.left),
+                        ))
+                        .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
+                }))
         };
         div()
             .h(px(STATUS_HEIGHT))
@@ -7227,6 +7234,91 @@ impl CozzleApp {
                             .child(self.active_cwd().map(display_path).unwrap_or_default()),
                     ),
             )
+    }
+}
+
+/// 상태 줄의 남은 양 하나: 짧은 이름, 남은 비율(%), 도움말(이름·남은 비율·초기화까지).
+struct Gauge {
+    label: String,
+    left: f64,
+    tip: String,
+}
+
+/// 한도 순서대로, 끝에 컨텍스트.
+fn gauges(usage: &AgentUsage, now: u64) -> Vec<Gauge> {
+    let percent = |left: f64| format!("{left:.0}");
+    let mut out: Vec<Gauge> = usage
+        .limits
+        .iter()
+        .map(|limit| {
+            let label = limit.label();
+            let mut tip = tr_args(
+                "app.usage.window_left",
+                &[("window", &label), ("left", &percent(limit.left))],
+            );
+            if let Some(at) = limit.resets_at {
+                tip = format!("{tip} · {}", usage::resets_in(at, now));
+            }
+            Gauge {
+                label,
+                left: limit.left,
+                tip,
+            }
+        })
+        .collect();
+    if let Some(left) = usage.context_left {
+        out.push(Gauge {
+            label: tr("app.usage.context").into(),
+            left,
+            tip: tr_args("app.usage.context_left", &[("left", &percent(left))]),
+        });
+    }
+    out
+}
+
+fn display_model(model: &str) -> String {
+    model.trim_start_matches("claude-").to_owned()
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+impl CozzleApp {
+    /// `COZZLE_TEST_INPUT`의 `dump`: 상태 줄 왼쪽에 그리는 에이전트와 남은 양 막대.
+    #[cfg(debug_assertions)]
+    pub(crate) fn dump_status_bar(&self, cx: &App) -> serde_json::Value {
+        let (claude, codex) = self.running_agents(cx);
+        let now = unix_now();
+        let hex = |c: Rgba| {
+            format!(
+                "#{:02X}{:02X}{:02X}",
+                (c.r * 255.).round() as u8,
+                (c.g * 255.).round() as u8,
+                (c.b * 255.).round() as u8
+            )
+        };
+        let agent = |name: &str, on: bool, usage: &AgentUsage| {
+            serde_json::json!({
+                "agent": name,
+                "visible": on,
+                "model": usage.model.as_deref().map(display_model),
+                "model_hint": usage::missing_model_window(usage),
+                "gauges": gauges(usage, now).iter().map(|g| serde_json::json!({
+                    "label": g.label,
+                    "percent": tr_args("app.usage.percent", &[("left", &format!("{:.0}", g.left))]),
+                    "fill": (g.left / 100.).clamp(0., 1.),
+                    "color": hex(theme::gauge(g.left)),
+                    "tip": g.tip,
+                })).collect::<Vec<_>>(),
+            })
+        };
+        serde_json::json!([
+            agent("Claude", claude.is_some(), &self.usage.claude),
+            agent("Codex", codex.is_some(), &self.usage.codex),
+        ])
     }
 }
 

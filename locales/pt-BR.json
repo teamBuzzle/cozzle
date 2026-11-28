@@ -568,5 +568,13 @@
   "ws.tab.editor": "Editor",
   "ws.tab.graph": "Gráfico do Git",
   "ws.tab.shell": "Terminal",
-  "ws.tab.subagent": "Subagente"
+  "ws.tab.subagent": "Subagente",
+  "app.usage.context": "Contexto",
+  "app.usage.percent": "{left}%",
+  "app.usage.model_hint": "Veja o limite do {model} com /usage no Claude Code",
+  "usage.window.model_weekly": "{model} semanal",
+  "usage.window.spend": "Uso extra ${used}/${limit}",
+  "usage.resets.days": "Reinicia em {d} d {h} h",
+  "usage.resets.hours": "Reinicia em {h} h {m} min",
+  "usage.resets.mins": "Reinicia em {m} min"
 }

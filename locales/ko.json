@@ -568,5 +568,13 @@
   "ws.tab.editor": "편집기",
   "ws.tab.graph": "Git 그래프",
   "ws.tab.shell": "터미널",
-  "ws.tab.subagent": "서브에이전트"
+  "ws.tab.subagent": "서브에이전트",
+  "app.usage.context": "컨텍스트",
+  "app.usage.percent": "{left}%",
+  "app.usage.model_hint": "{model} 한도는 Claude Code에서 /usage로 확인",
+  "usage.window.model_weekly": "{model} 주간",
+  "usage.window.spend": "추가 사용 ${used}/${limit}",
+  "usage.resets.days": "{d}일 {h}시간 후 초기화",
+  "usage.resets.hours": "{h}시간 {m}분 후 초기화",
+  "usage.resets.mins": "{m}분 후 초기화"
 }

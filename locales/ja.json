@@ -568,5 +568,13 @@
   "ws.tab.editor": "エディタ",
   "ws.tab.graph": "Git グラフ",
   "ws.tab.shell": "ターミナル",
-  "ws.tab.subagent": "サブエージェント"
+  "ws.tab.subagent": "サブエージェント",
+  "app.usage.context": "コンテキスト",
+  "app.usage.percent": "{left}%",
+  "app.usage.model_hint": "{model} の上限は Claude Code の /usage で確認",
+  "usage.window.model_weekly": "{model} 週間",
+  "usage.window.spend": "追加利用 ${used}/${limit}",
+  "usage.resets.days": "{d}日{h}時間後にリセット",
+  "usage.resets.hours": "{h}時間{m}分後にリセット",
+  "usage.resets.mins": "{m}分後にリセット"
 }

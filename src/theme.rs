@@ -106,6 +106,16 @@ pub fn deleted() -> Rgba {
 pub fn badge() -> Rgba {
     rgb(0xFF453A)
 }
+/// 남은 양 막대(상태 줄 한도·컨텍스트) 채움. 넉넉함 / 20% 이하 / 10% 이하.
+pub fn gauge(left: f64) -> Rgba {
+    if left <= 10. {
+        badge()
+    } else if left <= 20. {
+        rgb(0xFF9F0A)
+    } else {
+        added()
+    }
+}
 
 pub const UI_FONT: &str = ".SystemUIFont";
 
