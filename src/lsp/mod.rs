@@ -523,26 +523,125 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     )]
 }
 
-fn section(title: &'static str) -> Div {
-    div()
-        .px(px(10.))
-        .pt(px(8.))
-        .pb(px(4.))
-        .text_size(px(11.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(crate::theme::text_muted())
-        .child(title)
+/// 설정에서 [설치]를 누른 서버의 진행.
+enum Install {
+    /// `tab` 터미널 탭에서 설치한다. `started`는 설치 프로그램이 돌기 시작했는지.
+    Running { tab: usize, started: bool },
+    /// 설치 프로그램이 끝났는데 서버를 찾지 못했다.
+    Failed,
 }
 
-fn muted(text: impl Into<SharedString>) -> Div {
+thread_local! {
+    static INSTALLS: RefCell<HashMap<&'static str, Install>> = RefCell::new(HashMap::new());
+}
+
+/// [설치]가 돌릴 셸 한 줄과 (서버 id, 언어 이름). Cozzle에 박아 둔 표(`servers::SERVERS`)에서만 만든다.
+pub fn install_line(id: &str) -> Option<(&'static str, &'static str, String)> {
+    let server = servers::SERVERS.iter().find(|s| s.id == id)?;
+    Some((
+        server.id,
+        server.label,
+        servers::install_plan(server)?.ok()?.1,
+    ))
+}
+
+/// `tab` 터미널 탭에서 `id` 서버 설치를 시작했다.
+pub fn install_started(id: &'static str, tab: usize) {
+    INSTALLS.with_borrow_mut(|m| {
+        m.insert(
+            id,
+            Install::Running {
+                tab,
+                started: false,
+            },
+        )
+    });
+}
+
+/// 터미널 탭의 앞 프로그램이 바뀌면 부른다. `busy`는 셸이 아닌 프로그램이 도는지.
+/// 설치 탭에서 설치 프로그램이 돌다 셸로 돌아오면 서버를 다시 찾는다.
+pub fn install_progress(tab: usize, busy: bool) {
+    let done = INSTALLS.with_borrow_mut(|m| {
+        let (id, state) = m
+            .iter_mut()
+            .find(|(_, s)| matches!(s, Install::Running { tab: t, .. } if *t == tab))?;
+        let Install::Running { started, .. } = state else {
+            return None;
+        };
+        if busy {
+            *started = true;
+            None
+        } else {
+            started.then_some(*id)
+        }
+    });
+    if let Some(id) = done {
+        install_finished(id);
+    }
+}
+
+/// 설치가 끝났다. 서버를 찾으면 진행을 지우고, 못 찾으면 실패로 둔다.
+fn install_finished(id: &'static str) {
+    let Some(server) = servers::SERVERS.iter().find(|s| s.id == id) else {
+        return;
+    };
+    let found = servers::find(server, None, None, &trust::get()).is_some();
+    if found {
+        with_registry(|reg| reg.failures.remove(id));
+    }
+    INSTALLS.with_borrow_mut(|m| {
+        if found {
+            m.remove(id);
+        } else {
+            m.insert(id, Install::Failed);
+        }
+    });
+}
+
+/// [설치]를 눌렀을 때 서버 id를 받아 설치 탭을 연다.
+pub type InstallAction = Rc<dyn Fn(&'static str, &mut Window, &mut App)>;
+
+/// 설정 묶음 안의 보조 단추. 끄면 흐리게 두고 누를 수 없다.
+fn control_button(id: SharedString, label: &'static str, enabled: bool) -> Stateful<Div> {
     div()
-        .text_size(px(11.))
+        .id(id)
+        .flex_shrink_0()
+        .h(px(crate::theme::CONTROL_H))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .rounded(px(crate::theme::RADIUS_CONTROL))
+        .text_size(px(crate::theme::TEXT_SMALL))
+        .bg(crate::theme::control())
+        .when(enabled, |b| {
+            b.hover(|b| b.bg(crate::theme::control_hover()))
+        })
+        .when(!enabled, |b| b.opacity(0.4))
+        .child(label)
+}
+
+fn caption(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(crate::theme::TEXT_CAPTION))
         .text_color(crate::theme::text_muted())
+        .truncate()
         .child(text.into())
 }
 
-/// 설정 > 언어: 신뢰한 폴더(취소), 워크스페이스 안 서버 허용, 언어별 서버 상태와 설치 명령.
-pub fn settings_panel() -> Div {
+/// 설정 > 언어 서버: 언어별 서버(설치), 신뢰한 폴더(취소), 워크스페이스 안 서버 허용.
+///
+/// `open_tabs`는 지금 열린 탭 id. 설치 탭을 닫았으면 그 설치를 끝난 것으로 본다.
+/// `install`은 [설치]를 눌렀을 때 터미널 탭을 열어 `install_line`을 돌린다.
+pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
+    let closed: Vec<&'static str> = INSTALLS.with_borrow(|m| {
+        m.iter()
+            .filter(|(_, s)| matches!(s, Install::Running { tab, .. } if !open_tabs.contains(tab)))
+            .map(|(id, _)| *id)
+            .collect()
+    });
+    for id in closed {
+        install_finished(id);
+    }
     let store = trust::get();
     let failures = with_registry(|reg| reg.failures.clone());
     let running: Vec<&'static str> = with_registry(|reg| {
@@ -552,120 +651,191 @@ pub fn settings_panel() -> Div {
             .map(|((id, _), _)| *id)
             .collect()
     });
-    let mut panel = div().flex().flex_col().child(section("신뢰한 폴더"));
-    if store.trusted.is_empty() {
-        panel = panel.child(
-            muted("편집기 위 띠에서 [신뢰]를 고른 폴더에서만 언어 서버를 띄웁니다").px(px(10.)),
-        );
-    }
-    for (ix, folder) in store.trusted.iter().enumerate() {
-        let target = folder.clone();
-        panel = panel.child(
+    let mut servers_group = crate::app::group();
+    for server in servers::SERVERS {
+        let found = servers::find(server, None, None, &store);
+        let progress = INSTALLS.with_borrow(|m| match m.get(server.id) {
+            Some(Install::Running { .. }) => Some(true),
+            Some(Install::Failed) => Some(false),
+            None => None,
+        });
+        let id = server.id;
+        let install_button = |label: &'static str| {
+            let install = install.clone();
+            control_button(SharedString::from(format!("lsp-install-{id}")), label, true)
+                .on_click(move |_, window, cx| install(id, window, cx))
+        };
+        // (점 색, 아래 설명, 설명이 실패인지, 오른쪽)
+        let (dot, detail, failed, action): (Rgba, SharedString, bool, Option<AnyElement>) =
+            match (&found, progress) {
+                (_, Some(true)) => (
+                    crate::theme::text_muted(),
+                    "터미널 탭에서 설치하고 있습니다".into(),
+                    false,
+                    Some(caption("설치 중…").into_any_element()),
+                ),
+                (None, Some(false)) => (
+                    crate::theme::deleted(),
+                    "설치하지 못했습니다".into(),
+                    true,
+                    Some(install_button("다시 시도").into_any_element()),
+                ),
+                (Some((path, _)), _) => {
+                    let path: SharedString = path.display().to_string().into();
+                    match failures.get(server.id) {
+                        _ if running.contains(&server.id) => (
+                            crate::theme::added(),
+                            path,
+                            false,
+                            Some(caption("실행 중").into_any_element()),
+                        ),
+                        Some(error) => (crate::theme::deleted(), error.clone().into(), true, None),
+                        None => (crate::theme::added(), path, false, None),
+                    }
+                }
+                (None, None) => match servers::install_plan(server) {
+                    Some(Ok((how, _))) => (
+                        crate::theme::control_off(),
+                        format!("설치 도구: {}", how.tool).into(),
+                        false,
+                        Some(install_button("설치").into_any_element()),
+                    ),
+                    Some(Err(need)) => {
+                        let help = need.help;
+                        (
+                            crate::theme::control_off(),
+                            format!("필요한 설치 도구: {}", need.tool).into(),
+                            false,
+                            Some(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("lsp-help-{id}")))
+                                            .text_size(px(crate::theme::TEXT_SMALL))
+                                            .text_color(crate::theme::accent())
+                                            .cursor_pointer()
+                                            .hover(|d| d.underline())
+                                            .on_click(move |_, _, cx| cx.open_url(help))
+                                            .child("설치 방법"),
+                                    )
+                                    .child(control_button(
+                                        SharedString::from(format!("lsp-install-{id}")),
+                                        "설치",
+                                        false,
+                                    ))
+                                    .into_any_element(),
+                            ),
+                        )
+                    }
+                    None => (crate::theme::control_off(), "".into(), false, None),
+                },
+            };
+        servers_group = servers_group.child(
             div()
+                .min_h(px(crate::theme::ROW_H))
                 .px(px(10.))
-                .py(px(4.))
+                .py(px(6.))
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .text_size(px(12.))
+                .child(div().flex_shrink_0().size(px(8.)).rounded_full().bg(dot))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(server.label)
+                        .when(!detail.is_empty(), |d| {
+                            d.child(
+                                caption(detail)
+                                    .when(found.is_some() && !failed, |c| {
+                                        c.font_family(crate::theme::mono_font())
+                                    })
+                                    .when(failed, |c| c.text_color(crate::theme::deleted())),
+                            )
+                        }),
+                )
+                .children(action),
+        );
+    }
+    let mut trusted = crate::app::group();
+    if store.trusted.is_empty() {
+        trusted = trusted.child(div().px(px(10.)).py(px(8.)).child(caption(
+            "편집기 위 띠에서 [신뢰]를 고른 폴더에서만 언어 서버를 띄웁니다",
+        )));
+    }
+    for (ix, folder) in store.trusted.iter().enumerate() {
+        let target = folder.clone();
+        trusted = trusted.child(
+            div()
+                .min_h(px(crate::theme::ROW_H))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.))
                         .truncate()
+                        .text_size(px(crate::theme::TEXT_SMALL))
                         .font_family(crate::theme::mono_font())
                         .child(folder.display().to_string()),
                 )
                 .child(
-                    small_button(SharedString::from(format!("lsp-untrust-{ix}")), "취소").on_click(
-                        move |_, window, _| {
-                            untrust(&target);
-                            window.refresh();
-                        },
-                    ),
+                    control_button(
+                        SharedString::from(format!("lsp-untrust-{ix}")),
+                        "취소",
+                        true,
+                    )
+                    .on_click(move |_, window, _| {
+                        untrust(&target);
+                        window.refresh();
+                    }),
                 ),
         );
     }
     let local = store.local_servers;
-    panel = panel.child(
-        div()
-            .id("lsp-local-servers")
-            .px(px(10.))
-            .py(px(6.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .cursor_pointer()
-            .on_click(|_, window, _| {
-                let _ = trust::update(|s| s.local_servers = !s.local_servers);
-                window.refresh();
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(div().text_size(px(12.)).child("워크스페이스 안 서버 쓰기"))
-                    .child(muted(
-                        "node_modules/.bin처럼 프로젝트에 든 서버 실행 파일. 저장소가 넣어 둔 프로그램이 실행됩니다",
-                    )),
-            )
-            .child(crate::motion::switch(local)),
-    );
-    panel = panel.child(section("언어 서버"));
-    for server in servers::SERVERS {
-        let found = servers::find(server, None, None, &store);
-        let (state, color) = if running.contains(&server.id) {
-            ("실행 중".to_owned(), crate::theme::added())
-        } else if let Some(error) = failures.get(server.id) {
-            (error.clone(), crate::theme::deleted())
-        } else if found.is_some() {
-            ("찾음".to_owned(), crate::theme::added())
-        } else {
-            ("없음".to_owned(), crate::theme::text_muted())
-        };
-        let detail = match &found {
-            Some((path, _)) => path.display().to_string(),
-            None => format!("설치: {}", server.install),
-        };
-        panel = panel.child(
+    div()
+        .flex()
+        .flex_col()
+        .child(
             div()
                 .px(px(10.))
-                .py(px(5.))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
+                .pb(px(8.))
+                .text_size(px(crate::theme::TEXT_SMALL))
+                .text_color(crate::theme::text_secondary())
+                .child("편집기에서 언어마다 코드 완성, 정의로 이동, 오류 표시를 맡는 프로그램입니다"),
+        )
+        .child(crate::app::group_label("언어별 서버"))
+        .child(servers_group)
+        .child(crate::app::group_label("신뢰한 폴더"))
+        .child(trusted)
+        .child(crate::app::group().child(crate::app::toggle_row(
+            "lsp-local-servers",
+            "워크스페이스 안 서버 쓰기",
+            "node_modules/.bin처럼 프로젝트에 든 서버 실행 파일. 저장소가 넣어 둔 프로그램이 실행됩니다",
+            local,
+            |_, window, _| {
+                let _ = trust::update(|s| s.local_servers = !s.local_servers);
+                window.refresh();
+            },
+        )))
+        .child(
+            div()
+                .px(px(20.))
+                .pb(px(8.))
+                .text_size(px(crate::theme::TEXT_CAPTION))
+                .text_color(crate::theme::text_muted())
                 .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .gap(px(8.))
-                        .text_size(px(12.))
-                        .child(server.label)
-                        .child(div().text_color(color).truncate().child(state)),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(crate::theme::text_muted())
-                        .font_family(crate::theme::mono_font())
-                        .truncate()
-                        .child(detail),
+                    "서버가 없거나 신뢰하지 않은 폴더에서는 키워드와 열린 파일의 단어로 완성합니다. \
+                     다른 경로의 서버는 ~/.config/cozzle/language.json의 \
+                     \"servers\": {\"rust\": \"/절대/경로\"}로 지정합니다. ⌃Space로 목록을 엽니다.",
                 ),
-        );
-    }
-    panel.child(
-        div()
-            .px(px(10.))
-            .py(px(8.))
-            .text_size(px(11.))
-            .text_color(crate::theme::text_muted())
-            .child(
-                "서버가 없거나 신뢰하지 않은 폴더에서는 키워드와 열린 파일의 단어로 완성합니다. \
-                 다른 경로의 서버는 ~/.config/cozzle/language.json의 \
-                 \"servers\": {\"rust\": \"/절대/경로\"}로 지정합니다. ⌃Space로 목록을 엽니다.",
-            ),
-    )
+        )
 }

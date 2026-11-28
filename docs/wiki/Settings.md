@@ -17,6 +17,9 @@ sources:
   - id: update
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/update.rs
     title: "src/update.rs"
+  - id: lsp
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/lsp/servers.rs
+    title: "src/lsp/servers.rs"
 ---
 
 English | [한국어](Settings-ko.md)
@@ -25,7 +28,7 @@ English | [한국어](Settings-ko.md)
 
 This reference lists every Cozzle setting, its default value, and the settings file.
 
-Open Settings with the gear button at the top of the right panel, or press `⌘,` (`Ctrl+Shift+,` outside macOS). Settings has five tabs: **Agent** (에이전트), **Terminal** (터미널), **Browser** (브라우저), **Shortcuts** (단축키) and **Extensions** (확장). Changes are saved at once.[^app] Shortcuts, extensions and language settings apply to all projects.
+Open Settings with the gear button at the top of the right panel, or press `⌘,` (`Ctrl+Shift+,` outside macOS). Settings has seven tabs: **Agent** (에이전트), **Terminal** (터미널), **Language servers** (언어 서버), **Browser** (브라우저), **Shortcuts** (단축키), **Extensions** (확장) and **Permissions** (권한). Changes are saved at once.[^app] Shortcuts, extensions and language server settings apply to all projects.
 
 ## This project and all projects
 
@@ -86,6 +89,29 @@ Font, appearance and behavior apply to open terminals at once. Shell and scrollb
 | Shell | New tab folder (새 탭 폴더) | Workspace root (워크스페이스 루트) | Workspace root, current tab folder, home |
 | Shell | Scrollback (스크롤백) | Default (10 MB) | Default (10 MB), 1,000 lines, 10,000 lines, 100,000 lines |
 
+## Language servers
+
+A language server is a program that gives the file editor code completion, go to definition and error marks for one language. The **Language servers** (언어 서버) tab lists one server per language.[^lsp]
+
+| State | What you see |
+|---|---|
+| Installed | A green dot and the server's path. **Running** (실행 중) while it serves an open file |
+| Not installed | **Install** (설치). The line below names the install tool, such as `npm`, `brew`, `rustup`, `go` or `pipx` |
+| Install tool missing | **Needed install tool** (필요한 설치 도구) with the tool's name, a disabled **Install**, and **How to install** (설치 방법), which opens the tool's install page |
+| Installing | **Installing…** (설치 중…) |
+| Install failed | A red dot, **Could not install** (설치하지 못했습니다) and **Retry** (다시 시도) |
+
+To install a server:
+
+1. Click **Install** (설치) next to the language.
+2. A new terminal tab named `<language> 서버 설치` opens in the current workspace and runs the install command. Watch the output there.
+3. When the command ends, the tab shows the server's path, or **Retry** (다시 시도) if Cozzle still cannot find the server.
+
+- Install commands come only from the table built into Cozzle. Files in a workspace cannot change them.
+- The command runs from your home folder, so project files such as `.npmrc` do not affect it.
+- Language servers start only in folders you trust. The tab lists **Trusted folders** (신뢰한 폴더) with **Cancel** (취소), and **Use servers inside the workspace** (워크스페이스 안 서버 쓰기), which is off by default.
+- To use a server at another path, set `"servers": {"rust": "/absolute/path"}` in `~/.config/cozzle/language.json`.
+
 ## Browser
 
 | Setting | Default | Description |
@@ -143,6 +169,7 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 | `~/.config/cozzle/session.json` | Workspaces, tabs, split view and sidebars to restore. See [Session restore](Getting-Started.md#session-restore) |
 | `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS, mode 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | Installed extensions and user scripts, and the list of turned-off items |
+| `~/.config/cozzle/language.json` | Trusted folders for language servers, the workspace server switch and server paths |
 | `~/.cache/cozzle/avatars/` | Commit author avatar cache |
 | `~/.cache/cozzle/bin-<id>/` | The `cozzle` command link for Cozzle terminals |
 
@@ -150,3 +177,4 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^update]: [src/update.rs](../../src/update.rs)
+[^lsp]: [src/lsp/servers.rs](../../src/lsp/servers.rs)

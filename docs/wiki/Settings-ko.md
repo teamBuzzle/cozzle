@@ -17,6 +17,9 @@ sources:
   - id: update
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/update.rs
     title: "src/update.rs"
+  - id: lsp
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/lsp/servers.rs
+    title: "src/lsp/servers.rs"
 ---
 
 [English](Settings.md) | 한국어
@@ -25,7 +28,7 @@ sources:
 
 Cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니다.
 
-오른쪽 패널 위의 톱니 버튼이나 `⌘,`(macOS 밖 `Ctrl+Shift+,`)로 엽니다. 설정은 **에이전트**, **터미널**, **브라우저**, **단축키**, **확장** 탭으로 나뉘고, 바꾸는 즉시 저장됩니다.[^app] 단축키·확장·언어 설정은 모든 프로젝트에 적용됩니다.
+오른쪽 패널 위의 톱니 버튼이나 `⌘,`(macOS 밖 `Ctrl+Shift+,`)로 엽니다. 설정은 **에이전트**, **터미널**, **언어 서버**, **브라우저**, **단축키**, **확장**, **권한** 탭으로 나뉘고, 바꾸는 즉시 저장됩니다.[^app] 단축키·확장·언어 서버 설정은 모든 프로젝트에 적용됩니다.
 
 ## 이 프로젝트와 모든 프로젝트
 
@@ -86,6 +89,29 @@ Cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 | 셸 | 새 탭 폴더 | 워크스페이스 루트 | 워크스페이스 루트, 지금 탭 폴더, 홈 |
 | 셸 | 스크롤백 | 기본 (10MB) | 기본 (10MB), 1천 줄, 1만 줄, 10만 줄 |
 
+## 언어 서버
+
+언어 서버는 파일 편집기에서 언어마다 코드 완성, 정의로 이동, 오류 표시를 맡는 프로그램입니다. **언어 서버** 탭에 언어별 서버가 한 줄씩 있습니다.[^lsp]
+
+| 상태 | 보이는 것 |
+|---|---|
+| 설치됨 | 초록 점과 서버 경로. 열린 파일에 쓰는 동안은 **실행 중** |
+| 설치 안 됨 | **설치** 단추. 아래 줄에 `npm`, `brew`, `rustup`, `go`, `pipx` 같은 설치 도구 |
+| 설치 도구 없음 | **필요한 설치 도구**와 그 이름, 눌리지 않는 **설치**, 도구 설치 안내를 여는 **설치 방법** |
+| 설치하는 중 | **설치 중…** |
+| 설치 실패 | 빨간 점, **설치하지 못했습니다**, **다시 시도** |
+
+서버를 설치하려면:
+
+1. 언어 옆 **설치**를 누릅니다.
+2. 지금 워크스페이스에 `<언어> 서버 설치` 터미널 탭이 열리고 설치 명령이 돕니다. 출력은 그 탭에서 봅니다.
+3. 명령이 끝나면 서버 경로가 보입니다. 그래도 서버를 찾지 못하면 **다시 시도**가 보입니다.
+
+- 설치 명령은 Cozzle에 들어 있는 표에서만 옵니다. 워크스페이스의 파일로는 바꿀 수 없습니다.
+- 명령은 홈 폴더에서 돌아서 `.npmrc` 같은 프로젝트 파일이 끼어들지 않습니다.
+- 언어 서버는 신뢰한 폴더에서만 뜹니다. 같은 탭에 **신뢰한 폴더**(**취소**로 거두기)와 **워크스페이스 안 서버 쓰기**(기본 꺼짐)가 있습니다.
+- 다른 경로의 서버를 쓰려면 `~/.config/cozzle/language.json`에 `"servers": {"rust": "/절대/경로"}`를 적습니다.
+
 ## 브라우저
 
 | 항목 | 기본값 | 설명 |
@@ -143,6 +169,7 @@ Cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 | `~/.config/cozzle/session.json` | 다시 켤 때 복원할 워크스페이스·탭·화면 나누기·사이드바. [세션 복원](Getting-Started-ko.md#세션-복원) |
 | `~/.config/cozzle/browser-session-cookies.plist` | 브라우저 세션 쿠키(macOS, 권한 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | 설치한 확장·사용자 스크립트, 꺼 둔 목록 |
+| `~/.config/cozzle/language.json` | 언어 서버를 띄울 신뢰한 폴더, 워크스페이스 안 서버 허용, 서버 경로 |
 | `~/.cache/cozzle/avatars/` | 커밋 작성자 프로필 이미지 캐시 |
 | `~/.cache/cozzle/bin-<번호>/` | Cozzle 터미널용 `cozzle` 명령 링크 |
 
@@ -150,3 +177,4 @@ Cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^update]: [src/update.rs](../../src/update.rs)
+[^lsp]: [src/lsp/servers.rs](../../src/lsp/servers.rs)

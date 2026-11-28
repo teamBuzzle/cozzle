@@ -1942,6 +1942,22 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// 설정 > 언어 서버의 [설치]: 새 터미널 탭에서 내장 표의 설치 명령을 돌려 출력을 보인다.
+    /// 홈 폴더에서 돌려 워크스페이스의 .npmrc·go.work 같은 파일이 설치에 끼지 않게 한다.
+    fn install_language_server(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, label, line)) = crate::lsp::install_line(id) else {
+            return;
+        };
+        if self.workspaces.is_empty() {
+            return;
+        }
+        let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+        self.open_tab_at(TabKind::Shell, home, Some(format!("{line}\n")), window, cx);
+        let tab = &mut self.workspaces[self.active_workspace].tabs[self.active_tab];
+        tab.title = Some(format!("{label} 서버 설치"));
+        crate::lsp::install_started(id, tab.id);
+    }
+
     fn terminal_menu(
         &self,
         terminal: Entity<TerminalState>,
@@ -2507,8 +2523,9 @@ impl CozzleApp {
                 );
             }
             TerminalEvent::ForegroundChanged => {
-                self.workspaces[workspace].tabs[index].busy =
-                    terminal.read(cx).needs_confirm_close();
+                let tab = &mut self.workspaces[workspace].tabs[index];
+                tab.busy = terminal.read(cx).needs_confirm_close();
+                crate::lsp::install_progress(tab.id, tab.busy);
             }
             TerminalEvent::Bell => self.ring_bell(self.workspaces[workspace].tabs[index].id, cx),
             TerminalEvent::Failed(error) => {
@@ -3309,7 +3326,7 @@ impl SettingsTab {
         match self {
             SettingsTab::Agent => "에이전트",
             SettingsTab::Terminal => "터미널",
-            SettingsTab::Language => "언어",
+            SettingsTab::Language => "언어 서버",
             SettingsTab::Browser => "브라우저",
             SettingsTab::Shortcuts => "단축키",
             SettingsTab::Extensions => "확장",
@@ -3319,10 +3336,13 @@ impl SettingsTab {
 }
 
 /// 설정 종류를 고르는 밑줄 탭.
-fn settings_tabs(current: SettingsTab, cx: &Context<CozzleApp>) -> Div {
+fn settings_tabs(current: SettingsTab, cx: &Context<CozzleApp>) -> Stateful<Div> {
     div()
+        .id("settings-tabs")
         .flex()
-        .gap(px(10.))
+        // 탭 일곱 개가 기본 패널 넓이에 들어가게 6으로 좁힌다. 더 좁으면 옆으로 밀어 본다.
+        .gap(px(6.))
+        .overflow_x_scroll()
         .px(px(10.))
         .mb(px(8.))
         .border_b_1()
@@ -3356,7 +3376,7 @@ fn settings_tabs(current: SettingsTab, cx: &Context<CozzleApp>) -> Div {
 }
 
 /// 설정 한 줄: 제목, 설명(비면 생략), 오른쪽 스위치.
-fn toggle_row(
+pub(crate) fn toggle_row(
     id: &'static str,
     title: &'static str,
     detail: &'static str,
@@ -3696,7 +3716,7 @@ fn section_label(text: &'static str) -> Div {
 }
 
 /// 설정 묶음: 둥근 카드에 줄을 담는다. 줄 사이에 선을 긋지 않고 간격으로 가른다.
-fn group() -> Div {
+pub(crate) fn group() -> Div {
     div()
         .mx(px(8.))
         .mb(px(8.))
@@ -3708,7 +3728,7 @@ fn group() -> Div {
 }
 
 /// 묶음 카드 위의 제목. 카드 안 글자와 왼쪽 끝을 맞춘다.
-fn group_label(text: &'static str) -> Div {
+pub(crate) fn group_label(text: &'static str) -> Div {
     section_label(text).px(px(20.))
 }
 
@@ -5572,7 +5592,7 @@ impl CozzleApp {
             .child(self.render_scope_switch(cx))
             .child(settings_tabs(self.settings_tab, cx))
             .when(user_only_tab, |d| {
-                d.child(note("단축키·확장·언어는 모든 프로젝트에 적용됩니다"))
+                d.child(note("단축키·확장·언어 서버는 모든 프로젝트에 적용됩니다"))
             })
             .child(crate::motion::appear(
                 div()
@@ -5677,7 +5697,20 @@ impl CozzleApp {
                                     .px(px(10.))
                             })),
                         SettingsTab::Extensions => panel.child(crate::extensions::settings_panel()),
-                        SettingsTab::Language => panel.child(crate::lsp::settings_panel()),
+                        SettingsTab::Language => {
+                            let tabs: Vec<usize> = self
+                                .workspaces
+                                .iter()
+                                .flat_map(|ws| ws.tabs.iter().map(|t| t.id))
+                                .collect();
+                            let install = cx.listener(|this, id: &&'static str, window, cx| {
+                                this.install_language_server(id, window, cx)
+                            });
+                            panel.child(crate::lsp::settings_panel(
+                                &tabs,
+                                std::rc::Rc::new(move |id, window, cx| install(&id, window, cx)),
+                            ))
+                        }
                         SettingsTab::Permissions => {
                             panel.child(crate::permissions::settings_panel())
                         }

@@ -20,10 +20,41 @@ pub struct Server {
     pub languages: &'static [&'static str],
     /// 워크스페이스 루트를 알리는 파일. 가까운 조상부터 찾는다.
     pub markers: &'static [&'static str],
-    pub install: &'static str,
+    /// 설치 방법. 앞에서부터, 설치 프로그램이 있는 첫 방법을 쓴다.
+    pub install: &'static [Install],
+}
+
+/// 서버 설치 명령. Cozzle에 박아 둔 이 표에서만 오고, 워크스페이스 파일로는 바꿀 수 없다.
+pub struct Install {
+    /// 설치에 쓰는 프로그램. 찾기 폴더에서 절대 경로로 찾아 실행한다.
+    pub tool: &'static str,
+    /// `tool` 뒤에 붙는 인자. 셸에 넘길 때 하나씩 따옴표로 감싼다.
+    pub args: &'static [&'static str],
+    /// `tool`이 없을 때 여는 설치 안내.
+    pub help: &'static str,
 }
 
 const STDIO: &[&str] = &["--stdio"];
+
+macro_rules! npm {
+    ($($package:literal),+) => {
+        Install {
+            tool: "npm",
+            args: &["install", "-g", $($package),+],
+            help: "https://nodejs.org/ko/download",
+        }
+    };
+}
+
+macro_rules! brew {
+    ($formula:literal) => {
+        Install {
+            tool: "brew",
+            args: &["install", $formula],
+            help: "https://brew.sh/ko/",
+        }
+    };
+}
 
 pub const SERVERS: &[Server] = &[
     Server {
@@ -32,7 +63,11 @@ pub const SERVERS: &[Server] = &[
         commands: &[("rust-analyzer", &[])],
         languages: &["rust"],
         markers: &["Cargo.toml"],
-        install: "rustup component add rust-analyzer",
+        install: &[Install {
+            tool: "rustup",
+            args: &["component", "add", "rust-analyzer"],
+            help: "https://rustup.rs",
+        }],
     },
     Server {
         id: "typescript",
@@ -45,7 +80,7 @@ pub const SERVERS: &[Server] = &[
             "javascriptreact",
         ],
         markers: &["tsconfig.json", "jsconfig.json", "package.json"],
-        install: "npm i -g typescript typescript-language-server",
+        install: &[npm!("typescript", "typescript-language-server")],
     },
     Server {
         id: "python",
@@ -53,7 +88,14 @@ pub const SERVERS: &[Server] = &[
         commands: &[("pyright-langserver", STDIO), ("pylsp", &[])],
         languages: &["python"],
         markers: &["pyproject.toml", "setup.py", "requirements.txt"],
-        install: "npm i -g pyright  또는  pip install python-lsp-server",
+        install: &[
+            npm!("pyright"),
+            Install {
+                tool: "pipx",
+                args: &["install", "python-lsp-server"],
+                help: "https://pipx.pypa.io/stable/installation/",
+            },
+        ],
     },
     Server {
         id: "go",
@@ -61,7 +103,11 @@ pub const SERVERS: &[Server] = &[
         commands: &[("gopls", &[])],
         languages: &["go"],
         markers: &["go.mod", "go.work"],
-        install: "go install golang.org/x/tools/gopls@latest",
+        install: &[Install {
+            tool: "go",
+            args: &["install", "golang.org/x/tools/gopls@latest"],
+            help: "https://go.dev/doc/install",
+        }],
     },
     Server {
         id: "c",
@@ -69,7 +115,14 @@ pub const SERVERS: &[Server] = &[
         commands: &[("clangd", &[])],
         languages: &["c", "cpp"],
         markers: &["compile_commands.json", "CMakeLists.txt", ".clangd"],
-        install: "xcode-select --install  또는  brew install llvm",
+        install: &[
+            brew!("llvm"),
+            Install {
+                tool: "xcode-select",
+                args: &["--install"],
+                help: "https://developer.apple.com/xcode/resources/",
+            },
+        ],
     },
     Server {
         id: "java",
@@ -77,7 +130,7 @@ pub const SERVERS: &[Server] = &[
         commands: &[("jdtls", &[])],
         languages: &["java"],
         markers: &["pom.xml", "build.gradle", "build.gradle.kts"],
-        install: "brew install jdtls",
+        install: &[brew!("jdtls")],
     },
     Server {
         id: "kotlin",
@@ -85,7 +138,7 @@ pub const SERVERS: &[Server] = &[
         commands: &[("kotlin-language-server", &[])],
         languages: &["kotlin"],
         markers: &["settings.gradle.kts", "build.gradle.kts", "settings.gradle"],
-        install: "brew install kotlin-language-server",
+        install: &[brew!("kotlin-language-server")],
     },
     Server {
         id: "php",
@@ -93,7 +146,7 @@ pub const SERVERS: &[Server] = &[
         commands: &[("intelephense", STDIO)],
         languages: &["php"],
         markers: &["composer.json"],
-        install: "npm i -g intelephense",
+        install: &[npm!("intelephense")],
     },
     Server {
         id: "html",
@@ -101,7 +154,7 @@ pub const SERVERS: &[Server] = &[
         commands: &[("vscode-html-language-server", STDIO)],
         languages: &["html"],
         markers: &["package.json"],
-        install: "npm i -g vscode-langservers-extracted",
+        install: &[npm!("vscode-langservers-extracted")],
     },
     Server {
         id: "css",
@@ -109,7 +162,7 @@ pub const SERVERS: &[Server] = &[
         commands: &[("vscode-css-language-server", STDIO)],
         languages: &["css", "scss", "less"],
         markers: &["package.json"],
-        install: "npm i -g vscode-langservers-extracted",
+        install: &[npm!("vscode-langservers-extracted")],
     },
     Server {
         id: "json",
@@ -117,7 +170,7 @@ pub const SERVERS: &[Server] = &[
         commands: &[("vscode-json-language-server", STDIO)],
         languages: &["json", "jsonc"],
         markers: &["package.json"],
-        install: "npm i -g vscode-langservers-extracted",
+        install: &[npm!("vscode-langservers-extracted")],
     },
     Server {
         id: "yaml",
@@ -125,7 +178,7 @@ pub const SERVERS: &[Server] = &[
         commands: &[("yaml-language-server", STDIO)],
         languages: &["yaml"],
         markers: &[],
-        install: "npm i -g yaml-language-server",
+        install: &[npm!("yaml-language-server")],
     },
     Server {
         id: "bash",
@@ -133,7 +186,7 @@ pub const SERVERS: &[Server] = &[
         commands: &[("bash-language-server", &["start"])],
         languages: &["shellscript"],
         markers: &[],
-        install: "npm i -g bash-language-server",
+        install: &[npm!("bash-language-server")],
     },
 ];
 
@@ -204,6 +257,39 @@ pub fn search_dirs() -> Vec<PathBuf> {
     let mut seen = std::collections::HashSet::new();
     dirs.retain(|d| seen.insert(d.clone()));
     dirs
+}
+
+/// 설치 프로그램을 찾기 폴더의 절대 경로에서 찾는다. 상대 PATH 항목은 보지 않는다.
+fn find_tool(name: &str) -> Option<PathBuf> {
+    search_dirs()
+        .into_iter()
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+}
+
+/// 지금 쓸 수 있는 설치 방법: 설치 프로그램이 있는 첫 방법과 그 셸 명령 줄.
+/// 하나도 없으면 첫 방법을 `Err`로 돌려 무엇이 필요한지 보인다.
+pub fn install_plan(
+    server: &'static Server,
+) -> Option<Result<(&'static Install, String), &'static Install>> {
+    let first = server.install.first()?;
+    Some(
+        server
+            .install
+            .iter()
+            .find_map(|i| Some((i, command_line(&find_tool(i.tool)?, i.args))))
+            .ok_or(first),
+    )
+}
+
+/// 프로그램과 인자를 하나씩 작은따옴표로 감싸 셸 한 줄로 만든다.
+fn command_line(program: &Path, args: &[&str]) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    std::iter::once(quote(&program.to_string_lossy()))
+        .chain(args.iter().map(|a| quote(a)))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// 실행 파일을 찾아도 되는 폴더. 워크스페이스 안 서버를 허용하지 않았으면 상대 경로와
@@ -303,6 +389,28 @@ mod tests {
         assert_eq!(server("x.hpp"), Some("c"));
         assert_eq!(server("x.toml"), None);
         assert_eq!(server("README"), None);
+    }
+
+    #[test]
+    fn install_commands_are_quoted_argv() {
+        // 표의 인자는 셸이 따로 읽는 글자가 없는 낱말뿐이다.
+        for server in SERVERS {
+            assert!(!server.install.is_empty(), "{}", server.id);
+            for install in server.install {
+                for word in std::iter::once(&install.tool).chain(install.args) {
+                    assert!(
+                        word.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "-_.@/".contains(c)),
+                        "{word}"
+                    );
+                }
+                assert!(install.help.starts_with("https://"));
+            }
+        }
+        assert_eq!(
+            command_line(Path::new("/a b/npm"), &["install", "-g", "x'; rm -rf ~"]),
+            r"'/a b/npm' 'install' '-g' 'x'\''; rm -rf ~'"
+        );
     }
 
     #[test]
