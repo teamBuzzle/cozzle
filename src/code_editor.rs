@@ -195,18 +195,25 @@ pub struct OpenMarkdownLink {
     pub base: PathBuf,
 }
 
-/// 마크다운 문서 보기. 상대 경로 이미지는 문서 폴더에서 읽는다.
-pub fn markdown_view(id: usize, text: SharedString, base: PathBuf) -> TextView {
+/// 마크다운 문서 보기. 로컬 이미지는 워크스페이스(`root`) 안 파일만,
+/// 원격(http·https) 이미지는 `remote_images`일 때만 불러온다(추적 픽셀로 열람이 새지 않게).
+pub fn markdown_view(
+    id: usize,
+    text: SharedString,
+    base: PathBuf,
+    root: PathBuf,
+    remote_images: bool,
+) -> TextView {
     let images = base.clone();
     TextView::markdown(("markdown-view", id), text)
         .scrollable(true)
         .selectable(true)
         .image_source(move |uri| {
-            let uri = uri.to_string();
-            if uri.contains("://") || uri.starts_with("data:") {
-                ImageSource::from(uri)
-            } else {
-                ImageSource::from(images.join(uri.trim_start_matches("./")))
+            match image_target(&uri.to_string(), &images, &root, remote_images) {
+                Some(ImageTarget::Remote(url)) => ImageSource::from(url),
+                Some(ImageTarget::Local(path)) => ImageSource::from(path),
+                // 막은 이미지는 없는 파일로 넘겨 빈 자리로 둔다.
+                None => ImageSource::from(PathBuf::new()),
             }
         })
         .on_link_click(move |url, _, window, cx| {
@@ -218,6 +225,94 @@ pub fn markdown_view(id: usize, text: SharedString, base: PathBuf) -> TextView {
                 cx,
             );
         })
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ImageTarget {
+    Remote(String),
+    Local(PathBuf),
+}
+
+/// 문서 속 이미지 주소를 불러올 곳으로 바꾼다. 불러오면 안 되면 None.
+pub fn image_target(
+    uri: &str,
+    base: &Path,
+    root: &Path,
+    remote_images: bool,
+) -> Option<ImageTarget> {
+    let uri = uri.trim();
+    match scheme(uri) {
+        Some(s) if s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https") => {
+            remote_images.then(|| ImageTarget::Remote(uri.to_owned()))
+        }
+        Some(_) => None,
+        None => {
+            let path = base.join(strip_query(uri)).canonicalize().ok()?;
+            let root = root.canonicalize().ok()?;
+            path.starts_with(&root).then_some(ImageTarget::Local(path))
+        }
+    }
+}
+
+/// 문서에 원격 이미지가 있는지. "원격 이미지 보기" 단추를 띄울지 정한다.
+pub fn has_remote_images(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    ["](http://", "](https://", "src=\"http", "src='http"]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
+/// 문서 링크를 여는 방법.
+#[derive(Debug, PartialEq)]
+pub enum Link {
+    /// http·https 주소.
+    Web(String),
+    Mail(String),
+    /// 문서 폴더 기준 파일. 워크스페이스 안인지는 여는 쪽이 확인한다.
+    File(PathBuf),
+    /// 페이지 안 앵커, 빈 링크, file:·앱 실행 주소 같은 그 밖의 스킴은 열지 않는다.
+    Ignore,
+}
+
+pub fn classify_link(url: &str, base: &Path) -> Link {
+    let url = url.trim();
+    if url.is_empty() || url.starts_with('#') {
+        return Link::Ignore;
+    }
+    match scheme(url) {
+        Some(s) if s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https") => {
+            Link::Web(url.to_owned())
+        }
+        Some(s) if s.eq_ignore_ascii_case("mailto") => Link::Mail(url.to_owned()),
+        Some(_) => Link::Ignore,
+        None => {
+            let path = strip_query(url);
+            if path.is_empty() {
+                Link::Ignore
+            } else {
+                Link::File(base.join(path))
+            }
+        }
+    }
+}
+
+/// 주소의 스킴(`https`, `file`…). 경로면 None. 한 글자 스킴(Windows 드라이브)은 경로로 본다.
+fn scheme(url: &str) -> Option<&str> {
+    let end = url.find(':')?;
+    let candidate = &url[..end];
+    let valid = candidate.len() > 1
+        && candidate
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
+        && candidate
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    valid.then_some(candidate)
+}
+
+fn strip_query(url: &str) -> &str {
+    url.split(['#', '?']).next().unwrap_or(url)
 }
 
 /// 렌더링한 문서로 먼저 보여 줄 마크다운 파일인지.
@@ -985,6 +1080,54 @@ mod tests {
             &mut tab,
         );
         assert_eq!(tab.tab_size, 4);
+    }
+
+    #[test]
+    fn opens_only_safe_links() {
+        let base = Path::new("/w/docs");
+        assert_eq!(
+            classify_link("https://a.com/x", base),
+            Link::Web("https://a.com/x".into())
+        );
+        assert_eq!(
+            classify_link("mailto:a@b.c", base),
+            Link::Mail("mailto:a@b.c".into())
+        );
+        assert_eq!(classify_link("file:///etc/passwd", base), Link::Ignore);
+        assert_eq!(classify_link("vscode://open", base), Link::Ignore);
+        assert_eq!(classify_link("javascript:alert(1)", base), Link::Ignore);
+        assert_eq!(classify_link("#top", base), Link::Ignore);
+        assert_eq!(
+            classify_link("../README.md#x", base),
+            Link::File("/w/docs/../README.md".into())
+        );
+    }
+
+    #[test]
+    fn loads_only_allowed_images() {
+        let root = std::env::temp_dir().join(format!("cozzle-img-{}", std::process::id()));
+        let docs = root.join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::write(docs.join("a.png"), b"x").unwrap();
+        let url = "https://t.example/p.png";
+        assert_eq!(image_target(url, &docs, &root, false), None);
+        assert_eq!(
+            image_target(url, &docs, &root, true),
+            Some(ImageTarget::Remote(url.into()))
+        );
+        assert_eq!(image_target("file:///etc/hosts", &docs, &root, true), None);
+        assert!(matches!(
+            image_target("./a.png", &docs, &root, false),
+            Some(ImageTarget::Local(_))
+        ));
+        // 워크스페이스 밖으로 나가는 경로는 막는다.
+        assert_eq!(
+            image_target("../../../../etc/hosts", &docs, &root, false),
+            None
+        );
+        assert!(has_remote_images("![x](https://t.example/p.png)"));
+        assert!(!has_remote_images("![x](./a.png)"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

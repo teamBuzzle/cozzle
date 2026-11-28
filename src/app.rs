@@ -166,8 +166,9 @@ pub struct CozzleApp {
     ipc_env: Vec<(String, String)>,
     /// 에이전트가 도는 동안 잠자기를 막는 프로세스.
     awake: Option<std::process::Child>,
-    /// 저장하지 않은 채 닫으려 한 편집 탭. 한 번 더 닫으면 변경을 버리고 닫는다.
-    discard_armed: Option<usize>,
+    /// 저장하지 않은 편집 탭이나 프로그램이 도는 터미널을 닫으려 할 때 띄울 확인 창.
+    /// 다음 그리기 때 창에 붙인다.
+    close_prompt: Option<CloseThen>,
     /// 터미널 찾기 줄. 한 번에 한 탭에만 띄운다.
     find: Option<term_find::TermFind>,
     /// 가운데를 둘로 나눠 보고 있으면 두 칸.
@@ -341,7 +342,7 @@ impl CozzleApp {
             settings_tab: SettingsTab::Agent,
             ipc_env: Vec::new(),
             awake: None,
-            discard_armed: None,
+            close_prompt: None,
             find: None,
             split: None,
             bell_flash: None,
@@ -360,6 +361,14 @@ impl CozzleApp {
                     .extend(std::env::current_dir().ok().map(Workspace::open)),
             }
         }
+        // 창 닫기 단추와 종료(⌘Q·메뉴)는 저장하지 않은 탭이 있으면 먼저 묻는다.
+        window.on_window_should_close(cx, {
+            let this = cx.entity().downgrade();
+            move |_, cx| {
+                this.update(cx, |this, cx| this.confirm_exit(CloseThen::Window, cx))
+                    .unwrap_or(true)
+            }
+        });
         cx.on_app_quit(|this, cx| {
             this.save_session(cx);
             async {}
@@ -900,42 +909,184 @@ impl CozzleApp {
     }
 
     /// 조건에 맞는 탭을 닫는다. 보던 탭이 닫히면 그 앞 탭을 본다.
+    /// 저장하지 않은 편집 탭이나 프로그램이 도는 터미널이 있으면 먼저 묻는다.
     fn close_tabs(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool) {
-        // 저장하지 않은 편집 탭과 프로그램이 도는 터미널 탭은 한 번 더 닫아야 닫힌다.
+        let Some(ws) = self.workspaces.get(workspace) else {
+            return;
+        };
+        let ids: Vec<usize> = ws
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(i, tab)| close(*i, tab.id))
+            .map(|(_, tab)| tab.id)
+            .collect();
+        let then = CloseThen::Tabs { workspace, ids };
+        if self.needs_confirm(&then) {
+            self.close_prompt.get_or_insert(then);
+        } else if let CloseThen::Tabs { workspace, ids } = then {
+            self.close_tabs_now(workspace, |_, id| ids.contains(&id));
+        }
+    }
+
+    /// 닫히는 탭 중 확인할 탭: (저장하지 않은 편집 탭, 프로그램이 도는 터미널 탭).
+    fn tabs_to_confirm(&self, then: &CloseThen) -> (Vec<usize>, Vec<usize>) {
         let confirm_busy = self.settings.confirm_close;
-        let unsaved = self.workspaces.get(workspace).and_then(|ws| {
-            ws.tabs
+        let tabs: Vec<&crate::workspace::Tab> = match then {
+            CloseThen::Tabs { workspace, ids } => self
+                .workspaces
+                .get(*workspace)
+                .map(|ws| ws.tabs.iter().filter(|t| ids.contains(&t.id)).collect())
+                .unwrap_or_default(),
+            CloseThen::Workspace(w) => self
+                .workspaces
+                .get(*w)
+                .map(|ws| ws.tabs.iter().collect())
+                .unwrap_or_default(),
+            CloseThen::Quit | CloseThen::Window => self
+                .workspaces
                 .iter()
-                .enumerate()
-                .find(|(i, tab)| {
-                    (tab.dirty || (confirm_busy && tab.busy))
-                        && close(*i, tab.id)
-                        && self.discard_armed != Some(tab.id)
-                })
-                .map(|(_, tab)| (tab.id, tab_name(tab), tab.dirty))
-        });
-        if let Some((id, name, dirty)) = unsaved {
-            self.discard_armed = Some(id);
-            if dirty {
-                let save = shortcuts::hint("파일 저장").unwrap_or_default();
-                self.alert(
-                    "저장하지 않은 변경이 있습니다",
-                    format!(
-                        "{} · 저장은 {save}, 버리려면 한 번 더 닫으세요",
-                        name.unwrap_or_default()
-                    ),
-                    true,
-                );
-            } else {
-                let name = name.unwrap_or_else(|| TabKind::Shell.label().into());
-                self.alert(
-                    "실행 중인 프로그램이 있습니다",
-                    format!("{name} · 닫으려면 한 번 더 닫으세요"),
-                    true,
-                );
+                .flat_map(|ws| ws.tabs.iter())
+                .collect(),
+        };
+        let dirty = tabs.iter().filter(|t| t.dirty).map(|t| t.id).collect();
+        let busy = tabs
+            .iter()
+            .filter(|t| confirm_busy && t.busy && !t.dirty)
+            .map(|t| t.id)
+            .collect();
+        (dirty, busy)
+    }
+
+    fn needs_confirm(&self, then: &CloseThen) -> bool {
+        let (dirty, busy) = self.tabs_to_confirm(then);
+        !dirty.is_empty() || !busy.is_empty()
+    }
+
+    /// 확인 창을 창에 붙인다. 고른 단추에 따라 저장하고 닫거나, 버리고 닫거나, 그만둔다.
+    fn show_close_prompt(&mut self, then: CloseThen, window: &mut Window, cx: &mut Context<Self>) {
+        let (dirty, busy) = self.tabs_to_confirm(&then);
+        let names: Vec<String> = dirty
+            .iter()
+            .chain(&busy)
+            .filter_map(|id| self.find_tab(*id))
+            .map(|(w, t)| {
+                let tab = &self.workspaces[w].tabs[t];
+                tab_name(tab).unwrap_or_else(|| tab.kind.label().into())
+            })
+            .collect();
+        let (message, mut detail, answers) = if dirty.is_empty() {
+            (
+                "실행 중인 프로그램이 있습니다. 닫을까요?".to_owned(),
+                format!("{} · 닫으면 프로그램이 끝납니다.", names.join(", ")),
+                vec![PromptButton::ok("닫기"), PromptButton::cancel("취소")],
+            )
+        } else {
+            let message = match dirty.len() {
+                1 => format!("'{}'의 변경 사항을 저장할까요?", names[0]),
+                n => format!("파일 {n}개의 변경 사항을 저장할까요?"),
+            };
+            let mut detail = String::new();
+            if dirty.len() > 1 {
+                detail.push_str(&names[..dirty.len()].join("\n"));
+                detail.push_str("\n\n");
             }
+            detail.push_str("저장하지 않으면 변경 사항이 사라집니다.");
+            (
+                message,
+                detail,
+                vec![
+                    PromptButton::ok("저장"),
+                    PromptButton::new("저장 안 함"),
+                    PromptButton::cancel("취소"),
+                ],
+            )
+        };
+        if !dirty.is_empty() && !busy.is_empty() {
+            detail.push_str(&format!(
+                "\n프로그램이 도는 터미널 {}개도 닫힙니다.",
+                busy.len()
+            ));
+        }
+        let asks_save = !dirty.is_empty();
+        let answer = window.prompt(PromptLevel::Warning, &message, Some(&detail), &answers, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(choice) = answer.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.apply_close_answer(then, &dirty, asks_save, choice, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// 확인 창에서 고른 단추대로 한다. 저장을 골랐는데 하나라도 못 저장하면 닫지 않는다.
+    fn apply_close_answer(
+        &mut self,
+        then: CloseThen,
+        dirty: &[usize],
+        asks_save: bool,
+        choice: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // 마지막 단추가 취소다.
+        let cancel = if asks_save { 2 } else { 1 };
+        if choice >= cancel {
             return;
         }
+        if asks_save && choice == 0 {
+            for id in dirty {
+                if let Err((file, error)) = self.save_tab(*id, cx) {
+                    self.alert(
+                        "파일을 저장하지 못해 닫지 않았습니다",
+                        format!("{} · {error}", display_path(&file)),
+                        true,
+                    );
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        match then {
+            CloseThen::Tabs { workspace, ids } => {
+                self.close_tabs_now(workspace, |_, id| ids.contains(&id))
+            }
+            CloseThen::Workspace(w) => self.remove_workspace_now(w, cx),
+            CloseThen::Quit => {
+                self.discard_all();
+                cx.quit();
+            }
+            CloseThen::Window => {
+                self.discard_all();
+                window.remove_window();
+            }
+        }
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// 저장 안 함을 골랐으니 끝날 때 다시 묻지 않게 고친 표시를 지운다.
+    fn discard_all(&mut self) {
+        for tab in self.workspaces.iter_mut().flat_map(|ws| ws.tabs.iter_mut()) {
+            tab.dirty = false;
+            tab.busy = false;
+        }
+    }
+
+    /// 앱을 끝내거나 창을 닫기 전에 부른다. 확인할 탭이 있으면 창을 띄우고 false.
+    pub(super) fn confirm_exit(&mut self, then: CloseThen, cx: &mut Context<Self>) -> bool {
+        if !self.needs_confirm(&then) {
+            return true;
+        }
+        self.close_prompt.get_or_insert(then);
+        cx.notify();
+        false
+    }
+
+    /// 조건에 맞는 탭을 묻지 않고 닫는다.
+    fn close_tabs_now(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool) {
         let Some(ws) = self.workspaces.get_mut(workspace) else {
             return;
         };
@@ -1243,8 +1394,22 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// 워크스페이스를 닫는다. 저장하지 않은 편집 탭이 있으면 먼저 묻는다.
     fn remove_workspace(&mut self, workspace: usize, cx: &mut Context<Self>) {
         if self.workspaces.len() <= 1 {
+            return;
+        }
+        let then = CloseThen::Workspace(workspace);
+        if self.needs_confirm(&then) {
+            self.close_prompt.get_or_insert(then);
+        } else {
+            self.remove_workspace_now(workspace, cx);
+        }
+        cx.notify();
+    }
+
+    fn remove_workspace_now(&mut self, workspace: usize, cx: &mut Context<Self>) {
+        if self.workspaces.len() <= 1 || workspace >= self.workspaces.len() {
             return;
         }
         for tab in &self.workspaces[workspace].tabs {
@@ -1260,7 +1425,6 @@ impl CozzleApp {
             self.active_workspace -= 1;
         }
         self.reload_sessions(cx);
-        cx.notify();
     }
 
     // ── 우클릭 메뉴 내용 ──
@@ -2050,6 +2214,11 @@ impl Render for CozzleApp {
         self.ensure_graph(cx);
         self.ensure_browser(window, cx);
         self.ensure_editor(window, cx);
+        if let Some(then) = self.close_prompt.take() {
+            cx.defer_in(window, move |this, window, cx| {
+                this.show_close_prompt(then, window, cx)
+            });
+        }
         self.ensure_partner(window, cx);
         self.ensure_subagent_log();
         self.show_active_browser(cx);
@@ -2348,6 +2517,11 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         }),
     )
     .on_action(cx.listener(|this: &mut A, _: &NewWorkspace, _, cx| this.add_workspace(cx)))
+    .on_action(cx.listener(|this: &mut A, _: &shortcuts::Quit, _, cx| {
+        if this.confirm_exit(CloseThen::Quit, cx) {
+            cx.quit();
+        }
+    }))
     .on_action(
         cx.listener(|this: &mut A, _: &ToggleMarkdownView, window, cx| {
             let viewing = this
@@ -2892,6 +3066,14 @@ fn kind_hint(kind: TabKind) -> Option<String> {
 }
 
 /// 사용자가 붙인 이름, 없으면 편집 탭의 파일 이름.
+/// 확인한 뒤 할 닫기.
+pub(super) enum CloseThen {
+    Tabs { workspace: usize, ids: Vec<usize> },
+    Workspace(usize),
+    Quit,
+    Window,
+}
+
 fn tab_name(tab: &crate::workspace::Tab) -> Option<String> {
     tab.title.clone().or_else(|| {
         tab.file
@@ -3929,6 +4111,8 @@ impl CozzleApp {
                         tab.id,
                         editor.read(cx).value(),
                         base.map(Path::to_path_buf).unwrap_or_default(),
+                        ws.root.clone(),
+                        tab.remote_images,
                     ))
                     .into_any_element()
             } else {
@@ -3944,7 +4128,10 @@ impl CozzleApp {
                 .relative()
                 .child(body)
                 .when(markdown, |d| {
-                    d.child(self.render_markdown_switch(tab.markdown_view, cx))
+                    let ask_remote = tab.markdown_view
+                        && !tab.remote_images
+                        && code_editor::has_remote_images(&editor.read(cx).value());
+                    d.child(self.render_markdown_switch(tab.markdown_view, ask_remote, cx))
                 })
                 .into_any_element();
         }
@@ -4026,11 +4213,36 @@ impl CozzleApp {
 
 impl CozzleApp {
     /// 마크다운 탭 오른쪽 위의 "보기 | 편집" 전환.
-    fn render_markdown_switch(&self, viewing: bool, cx: &Context<Self>) -> impl IntoElement {
-        div()
-            .absolute()
-            .top(px(8.))
-            .right(px(16.))
+    /// `ask_remote`면 원격 이미지를 이 문서에서 불러올지 묻는 단추를 앞에 둔다.
+    fn render_markdown_switch(
+        &self,
+        viewing: bool,
+        ask_remote: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let remote = ask_remote.then(|| {
+            div()
+                .id("remote-images")
+                .h(px(26.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .rounded(px(7.))
+                .bg(theme::segment_track())
+                .text_size(px(12.))
+                .text_color(theme::text_secondary())
+                .hover(|s| s.bg(theme::segment_on()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(id) = this.active_tab_id()
+                        && let Some(tab) = this.tab_mut(id)
+                    {
+                        tab.remote_images = true;
+                    }
+                    cx.notify();
+                }))
+                .child("원격 이미지 보기")
+        });
+        let switch = div()
             .flex()
             .gap(px(2.))
             .p(px(2.))
@@ -4062,7 +4274,15 @@ impl CozzleApp {
                             }))
                             .child(label)
                     }),
-            )
+            );
+        div()
+            .absolute()
+            .top(px(8.))
+            .right(px(16.))
+            .flex()
+            .gap(px(6.))
+            .children(remote)
+            .child(switch)
     }
 
     /// 보는 마크다운 탭을 문서 보기(`true`) 또는 편집으로 바꾼다.
@@ -4087,33 +4307,41 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let url = link.url.trim();
-        if url.starts_with('#') || url.is_empty() {
-            return;
-        }
-        if url.starts_with("http://") || url.starts_with("https://") {
-            if self.settings.links == "cozzle" {
-                let cwd = self.workspaces[self.active_workspace].root.clone();
-                self.open_tab_at(TabKind::Browser, cwd, None, window, cx);
-                let (w, t) = (self.active_workspace, self.active_tab);
-                self.workspaces[w].tabs[t].url = Some(url.to_owned());
-            } else {
-                cx.open_url(url);
+        match code_editor::classify_link(&link.url, &link.base) {
+            code_editor::Link::Web(url) => {
+                if self.settings.links == "cozzle" {
+                    let cwd = self.workspaces[self.active_workspace].root.clone();
+                    self.open_tab_at(TabKind::Browser, cwd, None, window, cx);
+                    let (w, t) = (self.active_workspace, self.active_tab);
+                    self.workspaces[w].tabs[t].url = Some(url);
+                } else {
+                    cx.open_url(&url);
+                }
             }
-            cx.notify();
-            return;
-        }
-        if url.contains("://") || url.starts_with("mailto:") {
-            cx.open_url(url);
-            return;
-        }
-        let path = link.base.join(url.split('#').next().unwrap_or(url));
-        if let Err(error) = self.open_file(&path, None, true, window, cx) {
-            self.alert(
-                "링크를 열지 못했습니다",
-                format!("{} · {error}", display_path(&path)),
-                true,
-            );
+            code_editor::Link::Mail(url) => cx.open_url(&url),
+            code_editor::Link::File(path) => {
+                // 워크스페이스 밖 파일은 문서 링크로 열지 않는다.
+                let inside = path.canonicalize().is_ok_and(|path| {
+                    self.workspaces.iter().any(|ws| {
+                        ws.root
+                            .canonicalize()
+                            .is_ok_and(|root| path.starts_with(root))
+                    })
+                });
+                let result = if inside {
+                    self.open_file(&path, None, true, window, cx).map(|_| ())
+                } else {
+                    Err("워크스페이스 밖 파일이거나 없는 파일입니다".to_owned())
+                };
+                if let Err(error) = result {
+                    self.alert(
+                        "링크를 열지 못했습니다",
+                        format!("{} · {error}", display_path(&path)),
+                        true,
+                    );
+                }
+            }
+            code_editor::Link::Ignore => {}
         }
         cx.notify();
     }

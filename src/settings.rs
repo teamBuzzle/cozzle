@@ -73,7 +73,7 @@ pub struct Settings {
     pub copy_on_select: bool,
     /// 줄마다 바로 실행될 수 있는 여러 줄 붙여넣기를 묻는다.
     pub paste_warning: bool,
-    /// 프로그램이 돌고 있는 터미널 탭은 한 번 더 닫아야 닫힌다.
+    /// 프로그램이 돌고 있는 터미널 탭을 닫을 때 확인 창을 띄운다.
     pub confirm_close: bool,
     pub bell: &'static str,
     /// ⌘클릭한 링크를 여는 곳.

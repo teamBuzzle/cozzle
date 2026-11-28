@@ -64,6 +64,8 @@ pub struct Tab {
     pub preview: bool,
     /// 마크다운 편집 탭을 렌더링한 문서로 보는지. 끄면 글을 고친다.
     pub markdown_view: bool,
+    /// 마크다운 보기에서 원격 이미지를 불러오기로 했는지. 기본은 막는다.
+    pub remote_images: bool,
     /// 편집기에 읽어 들이거나 저장한 때의 파일 수정 시각. 디스크에서 바뀐 것을 알아챈다.
     pub modified: Option<std::time::SystemTime>,
     /// 터미널 앞에서 셸이 아닌 프로그램이 돌고 있는지. 닫기 전에 묻는다.
@@ -92,6 +94,7 @@ impl Tab {
             dirty: false,
             preview: false,
             markdown_view: false,
+            remote_images: false,
             modified: None,
             busy: false,
         }
