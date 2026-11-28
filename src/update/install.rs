@@ -20,7 +20,7 @@ const BUNDLE_ID: &str = "tools.buzzle.cozzle";
 const CASK: &str = "cozzle";
 const WINGET_ID: &str = "teamBuzzle.Cozzle";
 
-/// Cozzle을 설치한 방식.
+/// cozzle을 설치한 방식.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Method {
     Brew {
@@ -50,12 +50,12 @@ fn home() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// 설치 스크립트가 남기는 표식. `{"method": "script", "path": "/Applications/Cozzle.app"}`
+/// 설치 스크립트가 남기는 표식. `{"method": "script", "path": "/Applications/cozzle.app"}`
 pub fn install_json() -> PathBuf {
     home().join(".config/cozzle/install.json")
 }
 
-/// 지금 실행 중인 Cozzle의 설치 방식.
+/// 지금 실행 중인 cozzle의 설치 방식.
 pub fn detect() -> Method {
     let Ok(exe) = std::env::current_exe() else {
         return Method::Unknown;
@@ -122,7 +122,11 @@ fn detect_from(exe: &Path, brew: Option<&Path>, marker: Option<&Value>) -> Metho
         };
     }
     let scripted = marker.is_some_and(|m| {
-        m["method"] == "script" && m["path"].as_str().map(Path::new) == Some(app.as_path())
+        // 옛 설치 스크립트는 `Cozzle.app`을 적었다. macOS 기본 볼륨은 대소문자를 가리지 않는다.
+        m["method"] == "script"
+            && m["path"]
+                .as_str()
+                .is_some_and(|p| p.eq_ignore_ascii_case(&app.to_string_lossy()))
     });
     if scripted {
         Method::Script { app }
@@ -392,19 +396,25 @@ fn replace_app(app: &Path, zip: &Asset, sums: &Asset, tx: &Tx) -> Result<Install
 
 /// `new` 번들을 `target` 자리에 넣는다. 새 번들을 옆에 복사한 뒤 이름 바꾸기 두 번으로 바꾸고, 실패하면 되돌린다.
 /// 폴더에 쓸 수 없으면 관리자 권한을 묻지 않고 `~/Applications`에 넣는다.
+/// 옛 이름 `Cozzle.app`은 `cozzle.app`으로 바꾼다. 대소문자를 가리지 않는 APFS에서는 두 이름이 같은 자리라
+/// 옛 앱을 임시 이름으로 먼저 옮긴 뒤 새 앱을 소문자 이름으로 놓아야 이름이 바뀐다.
 fn swap(new: &Path, target: &Path) -> Result<Installed, String> {
-    let mut target = target.to_path_buf();
+    let mut current = target.to_path_buf();
     let mut moved = false;
-    if !target.parent().is_some_and(writable) {
+    if !current.parent().is_some_and(writable) {
         let dir = home().join("Applications");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        target = dir.join("Cozzle.app");
+        current = dir.join("cozzle.app");
         moved = true;
     }
+    let target = match current.file_name() {
+        Some(n) if n.eq_ignore_ascii_case("cozzle.app") => current.with_file_name("cozzle.app"),
+        _ => current.clone(),
+    };
     let dir = target.parent().ok_or(tr("update.error.no_app_folder"))?;
     let pid = std::process::id();
-    let staging = dir.join(format!(".Cozzle-new-{pid}.app"));
-    let old = dir.join(format!(".Cozzle-old-{pid}.app"));
+    let staging = dir.join(format!(".cozzle-new-{pid}.app"));
+    let old = dir.join(format!(".cozzle-old-{pid}.app"));
     let _ = std::fs::remove_dir_all(&staging);
     let copied = Command::new("/usr/bin/ditto")
         .arg(new)
@@ -415,14 +425,14 @@ fn swap(new: &Path, target: &Path) -> Result<Installed, String> {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(tr("update.error.copy_failed").into());
     }
-    let had_old = target.exists();
-    if had_old && let Err(e) = std::fs::rename(&target, &old) {
+    let had_old = current.exists();
+    if had_old && let Err(e) = std::fs::rename(&current, &old) {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(tr_args("update.error.move_old_failed", &[("error", &e)]));
     }
     if let Err(e) = std::fs::rename(&staging, &target) {
         if had_old {
-            let _ = std::fs::rename(&old, &target);
+            let _ = std::fs::rename(&old, &current);
         }
         let _ = std::fs::remove_dir_all(&staging);
         return Err(tr_args("update.error.place_new_failed", &[("error", &e)]));
@@ -498,10 +508,38 @@ impl Relaunch {
 mod tests {
     use super::{Method, Path, PathBuf, brew_command, detect_from, json, winget_command};
 
+    /// 옛 이름 `Cozzle.app`을 바꿔 넣으면 이름까지 `cozzle.app`이 된다(대소문자를 가리지 않는 볼륨에서도).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn swap_renames_legacy_bundle_to_lowercase() {
+        let root = std::env::temp_dir().join(format!("cozzle-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let new = root.join("unpacked/cozzle.app");
+        let apps = root.join("Applications");
+        std::fs::create_dir_all(new.join("Contents")).unwrap();
+        std::fs::write(new.join("Contents/v"), "new").unwrap();
+        std::fs::create_dir_all(apps.join("Cozzle.app/Contents")).unwrap();
+        std::fs::write(apps.join("Cozzle.app/Contents/v"), "old").unwrap();
+
+        let installed = super::swap(&new, &apps.join("Cozzle.app")).unwrap();
+        assert_eq!(installed.app, apps.join("cozzle.app"));
+        assert!(!installed.moved);
+        let names: Vec<_> = std::fs::read_dir(&apps)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["cozzle.app"]);
+        assert_eq!(
+            std::fs::read_to_string(apps.join("cozzle.app/Contents/v")).unwrap(),
+            "new"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn detects_install_method() {
-        let exe = Path::new("/Applications/Cozzle.app/Contents/MacOS/cozzle");
-        let app = PathBuf::from("/Applications/Cozzle.app");
+        let exe = Path::new("/Applications/cozzle.app/Contents/MacOS/cozzle");
+        let app = PathBuf::from("/Applications/cozzle.app");
         assert_eq!(
             detect_from(exe, None, None),
             Method::App { app: app.clone() }
@@ -514,13 +552,19 @@ mod tests {
                 app: app.clone()
             }
         );
-        let marker = json!({"method": "script", "path": "/Applications/Cozzle.app"});
+        let marker = json!({"method": "script", "path": "/Applications/cozzle.app"});
         assert_eq!(
             detect_from(exe, None, Some(&marker)),
             Method::Script { app: app.clone() }
         );
+        // 옛 설치 스크립트가 적은 `Cozzle.app`도 같은 앱으로 본다.
+        let legacy = json!({"method": "script", "path": "/Applications/Cozzle.app"});
+        assert_eq!(
+            detect_from(exe, None, Some(&legacy)),
+            Method::Script { app: app.clone() }
+        );
         // 표식이 다른 앱을 가리키면 직접 받은 앱으로 본다.
-        let other = json!({"method": "script", "path": "/Users/a/Applications/Cozzle.app"});
+        let other = json!({"method": "script", "path": "/Users/a/Applications/cozzle.app"});
         assert_eq!(detect_from(exe, None, Some(&other)), Method::App { app });
         let source = Path::new("/Users/a/cozzle/target/release/cozzle");
         assert_eq!(detect_from(source, Some(brew), None), Method::Source);

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Cozzle 설치 스크립트(macOS).
+# cozzle 설치 스크립트(macOS).
 #   curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
 # 최신 릴리스의 유니버설 zip을 받아 SHA256SUMS.txt로 확인하고 /Applications(쓸 수 없으면 ~/Applications)에 넣는다.
 # 앱이 "지금 업데이트"로 같은 방식의 업데이트를 하도록 ~/.config/cozzle/install.json에 설치 방식과 위치를 적는다.
@@ -35,23 +35,37 @@ curl -fsSL --proto '=https' --proto-redir '=https' "$sums_url" -o "$work/SHA256S
   || fail "체크섬이 맞지 않습니다"
 
 ditto -x -k "$work/$zip_name" "$work/unpacked"
-[ -d "$work/unpacked/Cozzle.app" ] || fail "zip 안에 Cozzle.app이 없습니다"
+# v0.2.0까지의 zip에는 Cozzle.app이 들어 있다.
+new=
+for name in cozzle.app Cozzle.app; do
+  if [ -d "$work/unpacked/$name" ]; then new="$work/unpacked/$name"; break; fi
+done
+[ -n "$new" ] || fail "zip 안에 cozzle.app이 없습니다"
 
 dir=/Applications
 if ! [ -w "$dir" ]; then
   dir="$HOME/Applications"
   mkdir -p "$dir"
 fi
-target="$dir/Cozzle.app"
-if [ -e "$target" ]; then
-  rm -rf "$target.old"
-  mv "$target" "$target.old"
-fi
-if ! ditto "$work/unpacked/Cozzle.app" "$target"; then
-  [ -e "$target.old" ] && mv "$target.old" "$target"
+target="$dir/cozzle.app"
+# 옛 이름 Cozzle.app도 바꾼다. 대소문자를 가리지 않는 APFS에서는 두 이름이 같은 자리라
+# 옛 앱을 임시 이름으로 옮긴 뒤 새 앱을 놓아야 이름이 소문자가 된다.
+old="$dir/.cozzle-old-$$.app"
+prev=
+for name in cozzle.app Cozzle.app; do
+  if [ -e "$dir/$name" ]; then
+    prev="$dir/$name"
+    rm -rf "$old"
+    mv "$prev" "$old"
+    break
+  fi
+done
+if ! ditto "$new" "$target"; then
+  rm -rf "$target"
+  [ -n "$prev" ] && mv "$old" "$prev"
   fail "$dir 에 넣지 못했습니다"
 fi
-rm -rf "$target.old"
+rm -rf "$old"
 xattr -dr com.apple.quarantine "$target" 2>/dev/null || true
 
 mkdir -p "$HOME/.config/cozzle"
