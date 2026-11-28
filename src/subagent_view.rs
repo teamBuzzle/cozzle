@@ -10,7 +10,7 @@ use crate::subagents::{self, Entry, State, Subagent};
 
 /// 목록과 진행을 다시 읽는 간격.
 const POLL: Duration = Duration::from_secs(3);
-const SUB_ROW_HEIGHT: f32 = 22.;
+pub(super) const SUB_ROW_HEIGHT: f32 = 22.;
 
 /// 탭 id와 그 탭에서 새로 읽은 (세션 기록, 서브에이전트들).
 type Lists = Vec<(usize, Option<(PathBuf, Vec<Subagent>)>)>;

@@ -132,6 +132,23 @@ impl CozzleApp {
         })
     }
 
+    /// 화면에서 나눌 때(메뉴·⌘\·끌어 놓기). 탭이 하나뿐이면 새 터미널 탭을 만들어 옆 칸에 둔다.
+    pub(super) fn split_or_open(&mut self, id: usize, down: bool) {
+        let w = self.active_workspace;
+        let id = if self.workspaces[w].tabs.len() < 2 {
+            let keep = self.active_tab;
+            self.open_tab(w, TabKind::Shell);
+            let new = self.active_tab_id();
+            self.select_tab(w, keep);
+            new.unwrap_or(id)
+        } else {
+            id
+        };
+        if let Err(error) = self.split_with(id, down) {
+            self.alert("나눠 보지 못했습니다", error, true);
+        }
+    }
+
     /// ⌘\: 나눠 보고 있으면 합치고, 아니면 다음 탭을 오른쪽 칸에 보인다.
     pub(super) fn toggle_split(&mut self) {
         if self.split_partner().is_some() {
@@ -142,26 +159,23 @@ impl CozzleApp {
         let t = self.active_tab;
         let neighbor = (t + 1 < tabs.len())
             .then_some(t + 1)
-            .or_else(|| t.checked_sub(1));
-        if let Some(neighbor) = neighbor {
-            let id = tabs[neighbor].id;
-            if let Err(error) = self.split_with(id, false) {
-                self.alert("나눠 보지 못했습니다", error, true);
-            }
-        }
+            .or_else(|| t.checked_sub(1))
+            .unwrap_or(t);
+        let Some(id) = tabs.get(neighbor).map(|tab| tab.id) else {
+            return;
+        };
+        self.split_or_open(id, false);
     }
 
     /// 탭 우클릭 메뉴의 나눠 보기 항목.
     pub(super) fn split_entries(&self, workspace: usize, id: usize) -> Vec<menu::Entry<Self>> {
         let mut entries = Vec::new();
-        if self.workspaces[workspace].tabs.len() > 1 && workspace == self.active_workspace {
+        if workspace == self.active_workspace {
             entries.push(separator());
             for (label, down) in [("오른쪽에 나눠 보기", false), ("아래에 나눠 보기", true)]
             {
                 entries.push(item(label, move |this: &mut Self, window, cx| {
-                    if let Err(error) = this.split_with(id, down) {
-                        this.alert("나눠 보지 못했습니다", error, true);
-                    }
+                    this.split_or_open(id, down);
                     this.focus_active(window, cx);
                 }));
             }
@@ -193,8 +207,30 @@ impl CozzleApp {
             .unwrap_or(0);
     }
 
-    /// 가운데 본문. 나눠 보면 두 칸을 경계와 함께 그린다.
+    /// 가운데 본문. 탭을 오른쪽·아래 가장자리로 끌어 놓으면 나눠 본다.
     pub(super) fn render_body(&self, cx: &Context<Self>) -> AnyElement {
+        div()
+            .id("body")
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .relative()
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                    this.drag_over_body(event, cx)
+                }),
+            )
+            .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
+                this.drop_on_body(dragged, window, cx)
+            }))
+            .child(self.render_panes(cx))
+            .children(self.motion.zone_overlay())
+            .into_any_element()
+    }
+
+    /// 보는 탭 본문. 나눠 보면 두 칸을 경계와 함께 그린다.
+    fn render_panes(&self, cx: &Context<Self>) -> AnyElement {
         let (Some((w, partner)), Some(split)) = (self.split_partner(), &self.split) else {
             return self.render_tab_body(self.active_tab, cx);
         };

@@ -131,7 +131,8 @@
     const code = e.code || "";
     if (code.startsWith("Digit")) return code.slice(5);
     if (code.startsWith("Key")) return code.slice(3).toLowerCase();
-    const named = { BracketLeft: "[", BracketRight: "]", Comma: ",", Minus: "-", Equal: "=", Enter: "enter", Tab: "tab", Escape: "escape", F2: "f2" };
+    // 한글 입력 중에는 e.key가 ₩처럼 바뀌므로 기호 키도 자판 위치(code)로 읽는다.
+    const named = { BracketLeft: "[", BracketRight: "]", Backslash: "\\", Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", Backquote: "`", Minus: "-", Equal: "=", Enter: "enter", Tab: "tab", Escape: "escape", F2: "f2" };
     return named[code] || (e.key || "").toLowerCase();
   };
   const post = (message) => {

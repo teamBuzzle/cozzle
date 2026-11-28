@@ -35,6 +35,9 @@ pub(crate) mod graph_view;
 mod split;
 #[path = "subagent_view.rs"]
 mod subagent_view;
+#[path = "tab_motion.rs"]
+mod tab_motion;
+use tab_motion::DraggedTab;
 #[path = "term_find.rs"]
 mod term_find;
 
@@ -175,6 +178,8 @@ pub struct CozzleApp {
     sub: subagent_view::Subagents,
     /// 움직이는 중인 화면 조각.
     anim: Anim,
+    /// 탭 끌기와 탭 자리 움직임.
+    motion: tab_motion::Motion,
 }
 
 /// 닫힌 뒤 흐려지는 조각과 접고 펴는 움직임. 지속 시간·곡선은 motion.rs.
@@ -216,33 +221,6 @@ struct Palette {
 enum RenamePlace {
     Sidebar,
     Strip,
-}
-
-/// 끌고 있는 탭.
-#[derive(Clone)]
-struct DraggedTab {
-    workspace: usize,
-    index: usize,
-    label: SharedString,
-}
-
-/// 끄는 동안 포인터를 따라다니는 탭 이름표.
-struct DragPreview(SharedString);
-
-impl Render for DragPreview {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px(px(10.))
-            .py(px(4.))
-            .rounded(px(6.))
-            .bg(theme::selection())
-            .border_1()
-            .border_color(theme::accent())
-            .text_color(theme::text())
-            .text_size(px(12.))
-            .font_family(theme::UI_FONT)
-            .child(self.0.clone())
-    }
 }
 
 /// 끌고 있는 사이드바 가장자리. `left`면 좌측, 아니면 우측 패널.
@@ -368,6 +346,7 @@ impl CozzleApp {
             shell_args_input,
             sub: Default::default(),
             anim: Anim::default(),
+            motion: Default::default(),
         };
         let mut app = app;
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
@@ -415,6 +394,8 @@ impl CozzleApp {
         }
         app.reload_sessions(cx);
         Self::watch_usage(cx);
+        #[cfg(debug_assertions)]
+        crate::test_input::start(window, cx);
         cx.observe_window_activation(window, |_, _, cx| {
             crate::motion::sync_reduce_motion(cx);
         })
@@ -1998,6 +1979,7 @@ impl Render for CozzleApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_settings();
         self.sync_split();
+        self.settle_drag(cx);
         self.ensure_terminal(window, cx);
         self.ensure_graph(cx);
         self.ensure_browser(window, cx);
@@ -3183,85 +3165,132 @@ impl CozzleApp {
             })
             .child(header)
             .when(ws.open || fold.is_some(), |list| {
-                list.children(ws.tabs.iter().enumerate().flat_map(|(tab_index, tab)| {
-                    let current = index == self.active_workspace && tab_index == self.active_tab;
-                    let visual = tab_visual(tab, 14., cx);
-                    let tab_id = tab.id;
-                    let label = tab_label(tab, cx);
-                    let renaming = self.renaming == Some((tab_id, RenamePlace::Sidebar));
-                    let row = div()
-                        .id(("sidebar-tab", tab_id))
-                        .h(px(ROW_HEIGHT))
+                let ids: Vec<usize> = ws.tabs.iter().map(|t| t.id).collect();
+                let blocks: Vec<(usize, Div)> = ws
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(tab_index, tab)| {
+                        let current =
+                            index == self.active_workspace && tab_index == self.active_tab;
+                        let visual = tab_visual(tab, 14., cx);
+                        let tab_id = tab.id;
+                        let label = tab_label(tab, cx);
+                        let renaming = self.renaming == Some((tab_id, RenamePlace::Sidebar));
+                        let row = div()
+                            .id(("sidebar-tab", tab_id))
+                            .h(px(ROW_HEIGHT))
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .pl(px(20.))
+                            .pr(px(6.))
+                            .rounded(px(6.))
+                            .when(current, |row| row.bg(theme::selection()))
+                            .when(!current, |row| row.hover(|s| s.bg(rgba(0xFFFFFF0F))))
+                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                                this.select_tab(index, tab_index);
+                                if event.click_count() >= 2 {
+                                    this.start_rename(tab_id, RenamePlace::Sidebar, window, cx);
+                                } else {
+                                    this.focus_active(window, cx);
+                                }
+                                cx.notify();
+                            }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                    let entries =
+                                        this.tab_menu(index, tab_index, RenamePlace::Sidebar, cx);
+                                    this.open_menu(event.position, entries, cx);
+                                }),
+                            )
+                            .on_drag(
+                                DraggedTab {
+                                    id: tab_id,
+                                    workspace: index,
+                                    index: tab_index,
+                                    place: RenamePlace::Sidebar,
+                                    label: label.clone(),
+                                },
+                                {
+                                    let motion = self.motion.preview_source();
+                                    move |tab, _, _, cx| motion.preview(tab.label.clone(), cx)
+                                },
+                            )
+                            .relative()
+                            .when(
+                                self.show_hints.is_some()
+                                    && index == self.active_workspace
+                                    && tab_index < 10,
+                                |row| {
+                                    row.children(
+                                        self.held_badge(&format!("{}번째 탭", tab_index + 1)),
+                                    )
+                                },
+                            )
+                            .child(visual)
+                            .child(if renaming {
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .child(Input::new(&self.rename_input))
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .child(label)
+                                    .into_any_element()
+                            });
+                        let subs = self.subagent_rows(index, tab_id, cx);
+                        let block = div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .relative()
+                            .child(row)
+                            .children(subs);
+                        (tab_index, block)
+                    })
+                    .collect();
+                let sizes = self.sidebar_sizes(index, cx);
+                let offsets = self
+                    .motion
+                    .offsets(RenamePlace::Sidebar, index, &ids, &sizes);
+                let partner = self.split_partner();
+                list.child(
+                    div()
                         .flex()
-                        .items_center()
-                        .gap(px(7.))
-                        .pl(px(20.))
-                        .pr(px(6.))
-                        .rounded(px(6.))
-                        .when(current, |row| row.bg(theme::selection()))
-                        .when(!current, |row| row.hover(|s| s.bg(rgba(0xFFFFFF0F))))
-                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                            this.select_tab(index, tab_index);
-                            if event.click_count() >= 2 {
-                                this.start_rename(tab_id, RenamePlace::Sidebar, window, cx);
-                            } else {
-                                this.focus_active(window, cx);
-                            }
-                            cx.notify();
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                let entries =
-                                    this.tab_menu(index, tab_index, RenamePlace::Sidebar, cx);
-                                this.open_menu(event.position, entries, cx);
-                            }),
-                        )
-                        .on_drag(
-                            DraggedTab {
-                                workspace: index,
-                                index: tab_index,
-                                label: label.clone(),
-                            },
-                            |tab, _, _, cx| cx.new(|_| DragPreview(tab.label.clone())),
-                        )
-                        .drag_over::<DraggedTab>(move |style, dragged, _, _| {
-                            if dragged.workspace == index {
-                                style.bg(theme::selection())
-                            } else {
-                                style
-                            }
-                        })
-                        .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                            this.move_tab(dragged, index, tab_index, cx)
-                        }))
+                        .flex_col()
+                        .gap(px(1.))
                         .relative()
-                        .when(
-                            self.show_hints.is_some()
-                                && index == self.active_workspace
-                                && tab_index < 10,
-                            |row| {
-                                row.children(self.held_badge(&format!("{}번째 탭", tab_index + 1)))
+                        .on_drag_move(cx.listener(
+                            move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                                let sizes = this.sidebar_sizes(index, cx);
+                                this.drag_list(RenamePlace::Sidebar, index, &sizes, 1., event, cx)
                             },
-                        )
-                        .child(visual)
-                        .child(if renaming {
-                            div()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .child(Input::new(&self.rename_input))
-                                .into_any_element()
-                        } else {
-                            div()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .truncate()
-                                .child(label)
-                                .into_any_element()
-                        });
-                    std::iter::once(row.into_any_element())
-                        .chain(self.subagent_rows(index, tab_id, cx))
-                }))
+                        ))
+                        .on_drop(cx.listener(|this, _: &DraggedTab, _, cx| {
+                            this.drop_on_list(RenamePlace::Sidebar, cx)
+                        }))
+                        .children(blocks.into_iter().map(|(tab_index, block)| {
+                            let lifted = self.motion.lifted(RenamePlace::Sidebar, ids[tab_index]);
+                            let block = block
+                                .top(px(offsets[tab_index]))
+                                // 나눠 보는 옆 칸의 탭은 은은하게 표시한다.
+                                .when(partner == Some((index, tab_index)), |b| {
+                                    b.rounded(px(6.)).bg(rgba(0xFFFFFF0A))
+                                })
+                                .when(lifted, |b| b.rounded(px(6.)).bg(theme::selection()));
+                            if lifted {
+                                deferred(block).into_any_element()
+                            } else {
+                                block.into_any_element()
+                            }
+                        })),
+                )
                 .child(self.render_new_tab(index, cx))
             })
     }
@@ -3334,162 +3363,232 @@ impl CozzleApp {
         let ws = &self.workspaces[self.active_workspace];
         let workspace = self.active_workspace;
 
-        let strip =
-            div()
-                .h(px(BAR_HEIGHT))
-                .flex_shrink_0()
-                .flex()
-                .bg(theme::tab_strip())
-                // 좌측을 접으면 신호등 버튼 자리를 창 끌기 영역으로 비우고 펴기 버튼을 둔다.
-                .when(self.sidebar_hidden, |s| {
-                    s.child(
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .pr(px(4.))
-                            .border_b_1()
-                            .border_color(theme::border())
-                            .when(cfg!(target_os = "macos"), |d| {
-                                d.child(drag_area().flex_none().w(px(TRAFFIC_LIGHT_INSET)))
-                            })
-                            .when(!cfg!(target_os = "macos"), |d| d.pl(px(4.)))
-                            .child(self.side_toggle(true)),
-                    )
-                })
-                .child(div().flex_1().min_w(px(0.)).flex().children(
-                    ws.tabs.iter().enumerate().map(|(index, tab)| {
-                        let current = index == self.active_tab;
-                        let visual = tab_visual(tab, 13., cx);
-                        let tab_id = tab.id;
-                        let label = tab_label(tab, cx);
-                        let renaming = self.renaming == Some((tab_id, RenamePlace::Strip));
-                        div()
-                            .id(("tab", tab_id))
-                            .flex_1()
-                            .min_w(px(TAB_MIN_WIDTH))
-                            .relative()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(6.))
-                            .px(px(30.))
-                            .border_l_1()
-                            .border_color(theme::border())
-                            .bg(if current {
-                                theme::background()
-                            } else {
-                                theme::tab_inactive()
-                            })
-                            .when(!current, |t| t.border_b_1())
-                            .text_color(if current {
-                                theme::text()
-                            } else {
-                                rgb(0xAEAEB2)
-                            })
-                            .when(current, |t| t.font_weight(FontWeight::SEMIBOLD))
-                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                                this.select_tab(workspace, index);
-                                if event.click_count() >= 2 {
-                                    this.start_rename(tab_id, RenamePlace::Strip, window, cx);
-                                } else {
-                                    this.focus_active(window, cx);
-                                }
-                                cx.notify();
-                            }))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                    let entries =
-                                        this.tab_menu(workspace, index, RenamePlace::Strip, cx);
-                                    this.open_menu(event.position, entries, cx);
-                                }),
-                            )
-                            .on_drag(
-                                DraggedTab {
-                                    workspace,
-                                    index,
-                                    label: label.clone(),
-                                },
-                                |tab, _, _, cx| cx.new(|_| DragPreview(tab.label.clone())),
-                            )
-                            .drag_over::<DraggedTab>(|style, _, _, _| {
-                                style.border_l_2().border_color(theme::accent())
-                            })
-                            .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                                this.move_tab(dragged, workspace, index, cx)
-                            }))
-                            .when(self.show_hints.is_some() && index < 10, |t| {
-                                t.children(self.held_badge(&format!("{}번째 탭", index + 1)))
-                            })
-                            .child(visual)
-                            .child(if renaming {
-                                div()
-                                    .w(px(140.))
-                                    .child(Input::new(&self.rename_input))
-                                    .into_any_element()
-                            } else {
-                                div()
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .child(label)
-                                    .into_any_element()
-                            })
-                            .child(
-                                div()
-                                    .id(("close-tab", index))
-                                    .tooltip(tip("탭 닫기"))
-                                    .absolute()
-                                    .right(px(6.))
-                                    .size(px(20.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(5.))
-                                    .invisible()
-                                    .group_hover("tab-strip", |s| s.visible())
-                                    .hover(|s| s.bg(theme::selection()))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.close_tab(index);
-                                        this.focus_active(window, cx);
-                                        cx.notify();
-                                    }))
-                                    .child(icon("x", 10., theme::text_muted())),
-                            )
-                    }),
-                ))
-                .child(
-                    keyed(div().id("strip-new-tab"), "새 탭 (터미널)", self.show_hints)
-                        .w(px(BAR_HEIGHT))
+        let strip = div()
+            .h(px(BAR_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .bg(theme::tab_strip())
+            // 좌측을 접으면 신호등 버튼 자리를 창 끌기 영역으로 비우고 펴기 버튼을 둔다.
+            .when(self.sidebar_hidden, |s| {
+                s.child(
+                    div()
                         .flex_shrink_0()
                         .flex()
                         .items_center()
-                        .justify_center()
+                        .pr(px(4.))
+                        .border_b_1()
+                        .border_color(theme::border())
+                        .when(cfg!(target_os = "macos"), |d| {
+                            d.child(drag_area().flex_none().w(px(TRAFFIC_LIGHT_INSET)))
+                        })
+                        .when(!cfg!(target_os = "macos"), |d| d.pl(px(4.)))
+                        .child(self.side_toggle(true)),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .relative()
+                    .child(self.motion.strip_meter())
+                    .on_drag_move(
+                        cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                            let count = this.workspaces[this.active_workspace].tabs.len();
+                            let slot = (f32::from(event.bounds.size.width) / count.max(1) as f32)
+                                .max(TAB_MIN_WIDTH);
+                            let workspace = this.active_workspace;
+                            this.drag_list(
+                                RenamePlace::Strip,
+                                workspace,
+                                &vec![1.; count],
+                                slot,
+                                event,
+                                cx,
+                            )
+                        }),
+                    )
+                    .on_drop(cx.listener(|this, _: &DraggedTab, _, cx| {
+                        this.drop_on_list(RenamePlace::Strip, cx)
+                    }))
+                    .children({
+                        let ids: Vec<usize> = ws.tabs.iter().map(|t| t.id).collect();
+                        let offsets = self.motion.offsets(
+                            RenamePlace::Strip,
+                            workspace,
+                            &ids,
+                            &vec![1.; ids.len()],
+                        );
+                        let slot = self.motion.slot_width(ids.len());
+                        let partner = self.split_partner().map(|(_, t)| t);
+                        let tabs: Vec<AnyElement> = ws
+                            .tabs
+                            .iter()
+                            .enumerate()
+                            .map(|(index, tab)| {
+                                let current = index == self.active_tab;
+                                // 나눠 보는 옆 칸의 탭도 보이는 탭처럼 밝게 둔다.
+                                let shown = current || partner == Some(index);
+                                let visual = tab_visual(tab, 13., cx);
+                                let tab_id = tab.id;
+                                let label = tab_label(tab, cx);
+                                let renaming = self.renaming == Some((tab_id, RenamePlace::Strip));
+                                let lifted = self.motion.lifted(RenamePlace::Strip, tab_id);
+                                let grow = self.motion.grow(tab_id);
+                                let element = div()
+                                    .id(("tab", tab_id))
+                                    .flex_1()
+                                    .min_w(px(TAB_MIN_WIDTH * grow))
+                                    .map(|mut t| {
+                                        t.style().flex_grow = Some(grow);
+                                        t
+                                    })
+                                    .when(grow < 1., |t| t.opacity(grow).overflow_hidden())
+                                    .relative()
+                                    .left(px(offsets[index] * slot))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(6.))
+                                    .px(px(30.))
+                                    .border_l_1()
+                                    .border_color(theme::border())
+                                    .bg(if lifted {
+                                        theme::selection()
+                                    } else if shown {
+                                        theme::background()
+                                    } else {
+                                        theme::tab_inactive()
+                                    })
+                                    .when(!shown, |t| t.border_b_1())
+                                    .text_color(if shown { theme::text() } else { rgb(0xAEAEB2) })
+                                    .when(current, |t| t.font_weight(FontWeight::SEMIBOLD))
+                                    .on_click(cx.listener(
+                                        move |this, event: &ClickEvent, window, cx| {
+                                            this.select_tab(workspace, index);
+                                            if event.click_count() >= 2 {
+                                                this.start_rename(
+                                                    tab_id,
+                                                    RenamePlace::Strip,
+                                                    window,
+                                                    cx,
+                                                );
+                                            } else {
+                                                this.focus_active(window, cx);
+                                            }
+                                            cx.notify();
+                                        },
+                                    ))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                            let entries = this.tab_menu(
+                                                workspace,
+                                                index,
+                                                RenamePlace::Strip,
+                                                cx,
+                                            );
+                                            this.open_menu(event.position, entries, cx);
+                                        }),
+                                    )
+                                    .on_drag(
+                                        DraggedTab {
+                                            id: tab_id,
+                                            workspace,
+                                            index,
+                                            place: RenamePlace::Strip,
+                                            label: label.clone(),
+                                        },
+                                        {
+                                            let motion = self.motion.preview_source();
+                                            move |tab, _, _, cx| {
+                                                motion.preview(tab.label.clone(), cx)
+                                            }
+                                        },
+                                    )
+                                    .when(self.show_hints.is_some() && index < 10, |t| {
+                                        t.children(
+                                            self.held_badge(&format!("{}번째 탭", index + 1)),
+                                        )
+                                    })
+                                    .child(visual)
+                                    .child(if renaming {
+                                        div()
+                                            .w(px(140.))
+                                            .child(Input::new(&self.rename_input))
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .min_w(px(0.))
+                                            .truncate()
+                                            .child(label)
+                                            .into_any_element()
+                                    })
+                                    .child(
+                                        div()
+                                            .id(("close-tab", index))
+                                            .tooltip(tip("탭 닫기"))
+                                            .absolute()
+                                            .right(px(6.))
+                                            .size(px(20.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(5.))
+                                            .invisible()
+                                            .group_hover("tab-strip", |s| s.visible())
+                                            .hover(|s| s.bg(theme::selection()))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.close_tab(index);
+                                                this.focus_active(window, cx);
+                                                cx.notify();
+                                            }))
+                                            .child(icon("x", 10., theme::text_muted())),
+                                    );
+                                // 끄는 탭은 비켜 가는 다른 탭 위에 그린다.
+                                if lifted {
+                                    deferred(element).into_any_element()
+                                } else {
+                                    element.into_any_element()
+                                }
+                            })
+                            .collect();
+                        self.motion.saw_tabs(ids.into_iter());
+                        tabs
+                    }),
+            )
+            .child(
+                keyed(div().id("strip-new-tab"), "새 탭 (터미널)", self.show_hints)
+                    .w(px(BAR_HEIGHT))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_l_1()
+                    .border_b_1()
+                    .border_color(theme::border())
+                    .hover(|s| s.bg(theme::selection()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.strip_menu = !this.strip_menu;
+                        cx.notify();
+                    }))
+                    .child(icon("plus", 14., theme::text_muted())),
+            )
+            .when(self.inspector_hidden, |s| {
+                s.child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .px(px(5.))
                         .border_l_1()
                         .border_b_1()
                         .border_color(theme::border())
-                        .hover(|s| s.bg(theme::selection()))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.strip_menu = !this.strip_menu;
-                            cx.notify();
-                        }))
-                        .child(icon("plus", 14., theme::text_muted())),
+                        .child(self.side_toggle(false)),
                 )
-                .when(self.inspector_hidden, |s| {
-                    s.child(
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .px(px(5.))
-                            .border_l_1()
-                            .border_b_1()
-                            .border_color(theme::border())
-                            .child(self.side_toggle(false)),
-                    )
-                })
-                .group("tab-strip");
+            })
+            .group("tab-strip");
 
         // 탭 줄 + 버튼 아래로 펼치는 탭 종류 메뉴.
         let strip_menu = self.strip_menu.then(|| {

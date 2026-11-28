@@ -18,6 +18,8 @@ mod sessions;
 mod settings;
 mod shortcuts;
 mod subagents;
+#[cfg(debug_assertions)]
+mod test_input;
 mod theme;
 mod usage;
 mod workspace;
