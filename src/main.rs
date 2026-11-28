@@ -81,6 +81,8 @@ fn main() {
             let bindings = shortcuts::bindings(cx);
             cx.bind_keys(bindings);
             menubar::init(cx);
+            // 번들로 돌면 처음 켤 때 운영체제 알림 권한을 묻는다.
+            notify::prepare();
             #[cfg(target_os = "macos")]
             set_dock_icon();
             let options = WindowOptions {

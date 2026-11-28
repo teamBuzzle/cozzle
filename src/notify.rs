@@ -25,6 +25,19 @@ pub fn send(title: &str, body: &str, tab: Option<usize>) {
         return;
     }
     let _ = tab;
+    fallback(title, body);
+}
+
+/// 앱을 켤 때 부른다. 번들로 돌면 처음 한 번 운영체제 알림 권한을 묻는다(첫 알림을 기다리지 않게).
+pub fn prepare() {
+    #[cfg(target_os = "macos")]
+    if macos::bundled() {
+        macos::prepare();
+    }
+}
+
+/// 알림 센터를 못 쓸 때(번들 아님, 서명이 없어 운영체제가 거절 등) 운영체제 명령으로 띄운다.
+fn fallback(title: &str, body: &str) {
     let (title, body) = (title.to_owned(), body.to_owned());
     // 알림 프로그램이 늦게 끝나도 화면이 멈추지 않게 따로 돌린다.
     std::thread::spawn(move || {
@@ -75,7 +88,10 @@ fn fallback_command(title: &str, body: &str) -> Option<std::process::Command> {
 #[cfg(target_os = "macos")]
 mod macos {
     use std::sync::Once;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    /// 운영체제가 알림 센터 사용을 거절했는지. 서명 없는 빌드는 사용자에게 묻지도 않고 거절된다.
+    static REFUSED: AtomicBool = AtomicBool::new(false);
 
     use block2::RcBlock;
     use objc2::rc::Retained;
@@ -156,7 +172,16 @@ mod macos {
             center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             // 알림 센터는 대리자를 약하게 잡으므로 앱이 끝날 때까지 남긴다.
             std::mem::forget(delegate);
-            let done = RcBlock::new(|_granted: Bool, _error: *mut NSError| {});
+            let done = RcBlock::new(|granted: Bool, error: *mut NSError| {
+                if !granted.as_bool() {
+                    REFUSED.store(true, Ordering::Relaxed);
+                    // SAFETY: 알림 센터가 넘긴 오류 객체를 읽기만 한다.
+                    let reason = unsafe { error.as_ref() }
+                        .map(|e| e.localizedDescription().to_string())
+                        .unwrap_or_else(|| "사용자가 허용하지 않음".to_owned());
+                    eprintln!("Cozzle: 운영체제 알림 권한이 없습니다: {reason}");
+                }
+            });
             center.requestAuthorizationWithOptions_completionHandler(
                 UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
                 &done,
@@ -165,8 +190,16 @@ mod macos {
         center
     }
 
+    pub fn prepare() {
+        center();
+    }
+
     pub fn send(title: &str, body: &str, tab: Option<usize>) {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
+        if REFUSED.load(Ordering::Relaxed) {
+            super::fallback(title, body);
+            return;
+        }
         let center = center();
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(title));
@@ -182,7 +215,16 @@ mod macos {
             &content,
             None,
         );
-        center.addNotificationRequest_withCompletionHandler(&request, None);
+        let (fallback_title, fallback_body) = (title.to_owned(), body.to_owned());
+        let done = RcBlock::new(move |error: *mut NSError| {
+            // SAFETY: 알림 센터가 넘긴 오류 객체를 읽기만 한다.
+            if unsafe { error.as_ref() }.is_some() {
+                // 권한 응답보다 먼저 보낸 첫 알림이 거절된 경우 등. 놓치지 않게 다른 방법으로 띄운다.
+                REFUSED.store(true, Ordering::Relaxed);
+                super::fallback(&fallback_title, &fallback_body);
+            }
+        });
+        center.addNotificationRequest_withCompletionHandler(&request, Some(&done));
     }
 
     #[cfg(test)]
