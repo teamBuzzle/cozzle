@@ -126,10 +126,20 @@ pub struct CozzleApp {
     /// 마지막 검색의 결과. 검색 중이면 `None`.
     search: Option<Result<Vec<Hit>, String>>,
     searched: bool,
-    commit_input: Entity<InputState>,
-    git_busy: bool,
-    /// 마지막 커밋·올리기의 결과.
-    git_result: Option<Result<String, String>>,
+    /// 저장소마다 따로 적는 커밋 메시지 칸. 소스 제어 패널을 그릴 때 만든다.
+    commit_inputs: std::collections::HashMap<PathBuf, Entity<InputState>>,
+    /// 커밋·올리기가 도는 저장소. 그 묶음의 버튼만 잠근다.
+    git_busy: std::collections::HashSet<PathBuf>,
+    /// 저장소마다 마지막 커밋·올리기의 결과.
+    git_result: std::collections::HashMap<PathBuf, Result<String, String>>,
+    /// 기본 접힘(바뀐 게 없으면 접힘)을 뒤집은 저장소 묶음.
+    repo_toggled: std::collections::HashSet<PathBuf>,
+    /// 마지막으로 만진 저장소 묶음. 단축키가 갈 곳을 정할 때 쓴다.
+    last_repo: Option<PathBuf>,
+    /// 소스 제어 패널을 열며 커밋 칸에 포커스를 주기로 했는지. 칸은 그릴 때 생긴다.
+    focus_commit: bool,
+    /// 지금 단축키가 갈 저장소. 패널을 그릴 때 정한다.
+    shortcut_target: Option<PathBuf>,
     /// 탭 줄 오른쪽 + 메뉴를 펼쳤는지.
     strip_menu: bool,
     /// 새것이 앞.
@@ -268,13 +278,6 @@ impl CozzleApp {
             }
         })
         .detach();
-        let commit_input = cx.new(|cx| InputState::new(window, cx).placeholder("커밋 메시지"));
-        cx.subscribe(&commit_input, |this, _, event, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.commit(cx);
-            }
-        })
-        .detach();
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("탭 이름"));
         cx.subscribe_in(
             &rename_input,
@@ -316,9 +319,13 @@ impl CozzleApp {
             search_input,
             search: Some(Ok(Vec::new())),
             searched: false,
-            commit_input,
-            git_busy: false,
-            git_result: None,
+            commit_inputs: Default::default(),
+            git_busy: Default::default(),
+            git_result: Default::default(),
+            repo_toggled: Default::default(),
+            last_repo: None,
+            focus_commit: false,
+            shortcut_target: None,
             strip_menu: false,
             alerts: Vec::new(),
             unread: 0,
@@ -437,6 +444,7 @@ impl CozzleApp {
                 let alive = this.update(cx, |this, cx| {
                     this.refresh_marks(cx);
                     this.reload_settings(cx);
+                    this.refresh_repos(cx);
                 });
                 if alive.is_err() {
                     break;
@@ -750,42 +758,207 @@ impl CozzleApp {
         .detach();
     }
 
-    fn commit(&mut self, cx: &mut Context<Self>) {
-        let message = self.commit_input.read(cx).value().trim().to_owned();
+    /// 소스 제어 패널이 보이면 그 워크스페이스의 저장소 상태를 뒤에서 다시 읽는다.
+    fn refresh_repos(&mut self, cx: &mut Context<Self>) {
+        let workspace = self.active_workspace;
+        let Some(ws) = self.workspaces.get_mut(workspace) else {
+            return;
+        };
+        if self.panel != Panel::SourceControl || ws.repos_busy {
+            return;
+        }
+        ws.repos_busy = true;
+        ws.repos_stale = false;
+        let root = ws.root.clone();
+        cx.spawn(async move |this, cx| {
+            let read_root = root.clone();
+            let repos = cx
+                .background_spawn(async move { ws_git::repos(&read_root) })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(ws) = this.workspaces.get_mut(workspace)
+                    && ws.root == root
+                {
+                    ws.repos_busy = false;
+                    if ws.repos != repos {
+                        ws.repos = repos;
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 소스 제어 패널을 그리기 전에: 상태가 묵었으면 다시 읽고, 저장소마다 커밋 칸을 만든다.
+    fn prepare_source_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel != Panel::SourceControl {
+            return;
+        }
+        if self.workspaces[self.active_workspace].repos_stale {
+            self.refresh_repos(cx);
+        }
+        let missing: Vec<PathBuf> = self.workspaces[self.active_workspace]
+            .repos
+            .iter()
+            .map(|r| r.path.clone())
+            .filter(|p| !self.commit_inputs.contains_key(p))
+            .collect();
+        for path in missing {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("커밋 메시지"));
+            let repo = path.clone();
+            cx.subscribe(&input, move |this, _, event, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.commit(repo.clone(), cx);
+                }
+            })
+            .detach();
+            self.commit_inputs.insert(path, input);
+        }
+        // 커밋해서 묶음이 접히면 커밋 칸이 화면에서 빠져 키 입력이 갈 곳을 잃는다. 보는 탭으로 돌려준다.
+        let ws = &self.workspaces[self.active_workspace];
+        let many = ws.repos.len() > 1;
+        let hidden_focus = self.commit_inputs.iter().any(|(path, input)| {
+            input.read(cx).focus_handle(cx).is_focused(window)
+                && ws
+                    .repos
+                    .iter()
+                    .find(|r| &r.path == path)
+                    .is_none_or(|r| self.repo_folded(r, many))
+        });
+        if hidden_focus {
+            self.focus_active(window, cx);
+        }
+        self.shortcut_target = self.shortcut_repo(window, cx);
+        if self.focus_commit
+            && let Some(input) = self
+                .shortcut_target
+                .as_ref()
+                .and_then(|r| self.commit_inputs.get(r))
+        {
+            self.focus_commit = false;
+            input.read(cx).focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    /// 저장소 묶음이 접혀 있는지. 바뀐 게 없으면 기본으로 접고, 머리를 누르면 뒤집는다.
+    /// 저장소가 하나뿐이면 접지 않는다.
+    fn repo_folded(&self, repo: &ws_git::Repo, many: bool) -> bool {
+        many && (repo.changes.is_empty() != self.repo_toggled.contains(&repo.path))
+    }
+
+    /// 커밋·올리기 단축키가 갈 저장소. 포커스가 있는 커밋 칸, 보는 탭이 고른 저장소나 작업 폴더가 든 저장소,
+    /// 마지막으로 만진 묶음, 저장소가 하나뿐이면 그것 순으로 정한다.
+    fn shortcut_repo(&self, window: &Window, cx: &App) -> Option<PathBuf> {
+        let ws = &self.workspaces[self.active_workspace];
+        let known = |p: &Path| ws.repos.iter().any(|r| r.path == p);
+        if let Some((path, _)) = self
+            .commit_inputs
+            .iter()
+            .find(|(p, input)| known(p) && input.read(cx).focus_handle(cx).is_focused(window))
+        {
+            return Some(path.clone());
+        }
+        if let Some(tab) = ws.tabs.get(self.active_tab) {
+            if let Some(repo) = tab.repo.as_ref().filter(|r| known(r)) {
+                return Some(repo.clone());
+            }
+            let cwd = tab
+                .terminal
+                .as_ref()
+                .and_then(|t| t.read(cx).cwd().map(Path::to_path_buf))
+                .unwrap_or_else(|| tab.cwd.clone());
+            if let Some(repo) = ws
+                .repos
+                .iter()
+                .filter(|r| cwd.starts_with(&r.path))
+                .max_by_key(|r| r.path.components().count())
+            {
+                return Some(repo.path.clone());
+            }
+        }
+        if let Some(last) = self.last_repo.as_ref().filter(|r| known(r)) {
+            return Some(last.clone());
+        }
+        (ws.repos.len() == 1).then(|| ws.repos[0].path.clone())
+    }
+
+    /// 단축키로 커밋·올리기할 저장소. 정하지 못하면 알리고 None.
+    fn target_repo(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<PathBuf> {
+        let w = self.active_workspace;
+        if self.workspaces[w].repos.is_empty() {
+            self.workspaces[w].refresh_git();
+        }
+        let target = self.shortcut_repo(window, cx);
+        if target.is_none() {
+            let body = if self.workspaces[w].repos.is_empty() {
+                "이 워크스페이스에 Git 저장소가 없습니다"
+            } else {
+                "저장소가 여럿입니다. 소스 제어 패널에서 저장소 묶음의 버튼을 누르세요"
+            };
+            self.alert("Git 대상 없음", body, true);
+            cx.notify();
+        }
+        target
+    }
+
+    fn commit(&mut self, repo: PathBuf, cx: &mut Context<Self>) {
+        self.last_repo = Some(repo.clone());
+        let message = self
+            .commit_inputs
+            .get(&repo)
+            .map(|i| i.read(cx).value().trim().to_owned())
+            .unwrap_or_default();
         if message.is_empty() {
-            self.git_result = Some(Err("커밋 메시지를 적어 주세요".into()));
+            if self.panel != Panel::SourceControl {
+                self.alert(
+                    format!("커밋하지 않았습니다 · {}", repo_name(&repo)),
+                    "커밋 메시지를 적어 주세요",
+                    true,
+                );
+            }
+            self.git_result
+                .insert(repo, Err("커밋 메시지를 적어 주세요".into()));
             cx.notify();
             return;
         }
-        self.run_git(cx, move |root| ws_git::commit_all(root, &message), true);
+        self.run_git(
+            repo,
+            move |root| ws_git::commit_all(root, &message),
+            true,
+            cx,
+        );
     }
 
-    fn push(&mut self, cx: &mut Context<Self>) {
-        self.run_git(cx, ws_git::push, false);
+    fn push(&mut self, repo: PathBuf, cx: &mut Context<Self>) {
+        self.last_repo = Some(repo.clone());
+        self.run_git(repo, ws_git::push, false, cx);
     }
 
-    /// 커밋·올리기를 뒤에서 돌리고, 끝나면 변경 목록을 다시 읽는다.
+    /// 저장소 하나의 커밋·올리기를 뒤에서 돌리고, 끝나면 상태를 다시 읽는다.
+    /// 같은 저장소에서 이미 돌고 있으면 무시한다. 다른 저장소는 따로 돈다.
     fn run_git(
         &mut self,
-        cx: &mut Context<Self>,
+        repo: PathBuf,
         job: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
         clear_message: bool,
+        cx: &mut Context<Self>,
     ) {
-        if self.git_busy {
+        if !self.git_busy.insert(repo.clone()) {
             return;
         }
         let workspace = self.active_workspace;
-        let root = self.workspaces[workspace].root.clone();
-        self.git_busy = true;
-        self.git_result = None;
+        self.git_result.remove(&repo);
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let root = repo.clone();
             let result = cx.background_spawn(async move { job(&root) }).await;
             this.update(cx, |this, cx| {
                 if clear_message && result.is_ok() {
-                    this.clear_commit_message(cx);
+                    this.clear_commit_message(&repo, cx);
                 }
-                this.git_busy = false;
+                this.git_busy.remove(&repo);
                 let (title, body, failed) = match &result {
                     Ok(out) => (
                         "Git 완료",
@@ -794,10 +967,10 @@ impl CozzleApp {
                     ),
                     Err(error) => ("Git 실패", error.clone(), true),
                 };
-                this.alert(title, body, failed);
-                this.git_result = Some(result);
+                this.alert(format!("{title} · {}", repo_name(&repo)), body, failed);
+                this.git_result.insert(repo, result);
                 if let Some(ws) = this.workspaces.get_mut(workspace) {
-                    ws.refresh_git();
+                    ws.repos_stale = true;
                 }
                 cx.notify();
             })
@@ -806,8 +979,10 @@ impl CozzleApp {
         .detach();
     }
 
-    fn clear_commit_message(&mut self, cx: &mut Context<Self>) {
-        let input = self.commit_input.clone();
+    fn clear_commit_message(&mut self, repo: &Path, cx: &mut Context<Self>) {
+        let Some(input) = self.commit_inputs.get(repo).cloned() else {
+            return;
+        };
         if let Some(window) = cx.active_window() {
             window
                 .update(cx, |_, window, cx| {
@@ -1507,6 +1682,7 @@ impl CozzleApp {
         }
         let mut copy = crate::workspace::Tab::new(source.kind, source.cwd.clone());
         copy.title = source.title.clone();
+        copy.repo = source.repo.clone();
         self.workspaces[w].tabs.insert(t + 1, copy);
         self.select_tab(w, t + 1);
         self.focus_active(window, cx);
@@ -1853,7 +2029,7 @@ impl CozzleApp {
         tab.dirty = false;
         tab.preview = false;
         tab.modified = ws_git::modified_time(&file);
-        self.workspaces[w].refresh_git();
+        self.workspaces[w].repos_stale = true;
         Ok(())
     }
 
@@ -1866,7 +2042,7 @@ impl CozzleApp {
         }
         self.panel = panel;
         if panel == Panel::SourceControl {
-            self.workspaces[self.active_workspace].refresh_git();
+            self.workspaces[self.active_workspace].repos_stale = true;
         }
     }
 
@@ -2015,9 +2191,11 @@ impl CozzleApp {
             return;
         }
         tab.graph = Some(GraphState::Loading);
-        let (id, root) = (tab.id, tab.cwd.clone());
+        let (id, dir, chosen) = (tab.id, tab.cwd.clone(), tab.repo.clone());
         cx.spawn(async move |this, cx| {
-            let loaded = cx.background_spawn(async move { graph::load(&root) }).await;
+            let opened = cx
+                .background_spawn(async move { graph::open(&dir, chosen) })
+                .await;
             this.update(cx, |this, cx| {
                 let tab = this
                     .workspaces
@@ -2025,20 +2203,62 @@ impl CozzleApp {
                     .flat_map(|ws| ws.tabs.iter_mut())
                     .find(|t| t.id == id);
                 if let Some(tab) = tab {
-                    tab.graph = Some(match loaded {
-                        Ok(commits) => {
-                            let app = cx.entity().downgrade();
-                            let root = tab.cwd.clone();
-                            GraphState::Ready(cx.new(|cx| {
-                                graph_view::GraphView::new(Graph::new(commits), root, app, cx)
-                            }))
-                        }
-                        Err(error) => GraphState::Failed(error),
+                    let app = cx.entity().downgrade();
+                    tab.graph = Some(match opened {
+                        graph::Opened::Graph {
+                            repo,
+                            commits,
+                            repos,
+                        } => GraphState::Ready(cx.new(|cx| {
+                            graph_view::GraphView::new(
+                                Graph::new(commits),
+                                repo,
+                                id,
+                                repos,
+                                app,
+                                cx,
+                            )
+                        })),
+                        graph::Opened::Pick(repos) => GraphState::Pick(
+                            cx.new(|cx| graph_view::RepoPicker::new(repos, id, app, cx)),
+                        ),
+                        graph::Opened::NoRepo => GraphState::NoRepo,
+                        graph::Opened::Failed(error) => GraphState::Failed(error),
                     });
                     cx.notify();
                 }
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// 그래프 탭이 볼 저장소를 바꾸고 다시 읽는다. 고른 것은 세션에 남는다.
+    pub(crate) fn choose_graph_repo(&mut self, tab: usize, repo: PathBuf, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tab_mut(tab) {
+            tab.repo = Some(repo);
+            tab.graph = None;
+            cx.notify();
+        }
+    }
+
+    /// 저장소를 찾지 못한 그래프 탭에서 볼 폴더를 직접 고른다.
+    fn pick_graph_folder(&mut self, tab: usize, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Git 저장소 열기".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(repo) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| this.choose_graph_repo(tab, repo, cx))
+                .ok();
         })
         .detach();
     }
@@ -2220,10 +2440,23 @@ impl CozzleApp {
             Some(tab) if tab.editor.is_some() && !tab.markdown_view => {
                 tab.editor.as_ref().map(|e| e.read(cx).focus_handle(cx))
             }
-            _ => None,
+            _ => self.picker_focus(cx),
         }
         .unwrap_or_else(|| self.focus.clone());
         focus.focus(window, cx);
+    }
+
+    /// 보는 탭이 저장소 고르기 목록이면 그 목록. ↑↓ Enter가 파일 목록 대신 목록으로 가게 한다.
+    fn picker_focus(&self, cx: &App) -> Option<FocusHandle> {
+        let tab = self
+            .workspaces
+            .get(self.active_workspace)?
+            .tabs
+            .get(self.active_tab)?;
+        match &tab.graph {
+            Some(GraphState::Pick(picker)) => Some(picker.read(cx).focus_handle(cx)),
+            _ => None,
+        }
     }
 
     /// 보는 탭이 터미널이면 그 터미널에 `f`를 한다.
@@ -2278,6 +2511,7 @@ impl Render for CozzleApp {
         self.settle_drag(cx);
         self.ensure_terminal(window, cx);
         self.ensure_graph(cx);
+        self.prepare_source_control(window, cx);
         self.ensure_browser(window, cx);
         self.ensure_editor(window, cx);
         if let Some(then) = self.close_prompt.take() {
@@ -2290,7 +2524,9 @@ impl Render for CozzleApp {
         self.show_active_browser(cx);
         self.update_awake(cx);
         if window.focused(cx).is_none() {
-            self.focus.focus(window, cx);
+            self.picker_focus(cx)
+                .unwrap_or_else(|| self.focus.clone())
+                .focus(window, cx);
         }
         if let Some(browser) = self.active_browser() {
             let hints = self.show_hints;
@@ -2642,8 +2878,8 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     .on_action(
         cx.listener(|this: &mut A, _: &ShowSourceControl, window, cx| {
             this.jump_panel(Panel::SourceControl, cx);
-            let focus = this.commit_input.read(cx).focus_handle(cx);
-            focus.focus(window, cx);
+            this.focus_commit = true;
+            this.prepare_source_control(window, cx);
         }),
     )
     .on_action(cx.listener(|this: &mut A, _: &ShowSearch, window, cx| {
@@ -2686,8 +2922,16 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     .on_action(
         cx.listener(|this: &mut A, _: &CommandPalette, window, cx| this.open_palette(window, cx)),
     )
-    .on_action(cx.listener(|this: &mut A, _: &Commit, _, cx| this.commit(cx)))
-    .on_action(cx.listener(|this: &mut A, _: &Push, _, cx| this.push(cx)))
+    .on_action(cx.listener(|this: &mut A, _: &Commit, window, cx| {
+        if let Some(repo) = this.target_repo(window, cx) {
+            this.commit(repo, cx);
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &Push, window, cx| {
+        if let Some(repo) = this.target_repo(window, cx) {
+            this.push(repo, cx);
+        }
+    }))
     .on_action(cx.listener(|this: &mut A, _: &FocusAddress, window, cx| {
         if let Some(browser) = this.active_browser() {
             browser.update(cx, |b, cx| b.focus_address(window, cx));
@@ -3221,6 +3465,14 @@ fn note(text: &'static str) -> Div {
         .text_size(px(12.))
         .text_color(theme::text_muted())
         .child(text)
+}
+
+/// 경로 끝 폴더 이름. 알림에 어느 저장소인지 적을 때 쓴다.
+fn repo_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 /// 커밋·검색 결과 한 줄. 실패면 붉게.
@@ -4267,10 +4519,44 @@ impl CozzleApp {
                 .child(text)
                 .into_any_element()
         };
+        let id = tab.id;
+        // 저장소를 못 찾았거나 못 읽었으면 볼 폴더를 직접 고르게 한다.
+        let with_open = |text: String| {
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(12.))
+                .text_color(theme::text_muted())
+                .child(text)
+                .child(
+                    div()
+                        .id("graph-open-folder")
+                        .h(px(28.))
+                        .px(px(12.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .bg(theme::selection())
+                        .text_color(theme::text())
+                        .cursor_pointer()
+                        .child("다른 폴더 열기")
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.pick_graph_folder(id, cx)),
+                        ),
+                )
+                .into_any_element()
+        };
         match &tab.graph {
             Some(GraphState::Ready(view)) => view.clone().into_any_element(),
+            Some(GraphState::Pick(picker)) => picker.clone().into_any_element(),
+            Some(GraphState::NoRepo) => {
+                with_open("이 폴더와 그 안(3단계까지)에 Git 저장소가 없습니다".into())
+            }
             Some(GraphState::Failed(error)) => {
-                message(format!("Git 기록을 읽지 못했습니다: {error}"))
+                with_open(format!("Git 기록을 읽지 못했습니다: {error}"))
             }
             Some(GraphState::Loading) | None => message("커밋을 읽는 중…".into()),
         }
@@ -4676,118 +4962,254 @@ impl CozzleApp {
             }))
     }
 
+    /// 워크스페이스 안의 저장소마다 묶음 하나. 바뀐 게 있는 저장소가 위, 없는 것은 접혀 아래.
     fn render_changes(&self, cx: &Context<Self>) -> impl IntoElement {
         let ws = &self.workspaces[self.active_workspace];
-        let button = |id: &'static str, label: &'static str, primary: bool| {
-            div()
-                .id(id)
-                .flex_1()
-                .h(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .font_weight(FontWeight::MEDIUM)
-                .bg(if primary {
-                    theme::accent()
-                } else {
-                    theme::selection()
-                })
-                .text_color(theme::text())
-                .when(self.git_busy, |b| b.opacity(0.5))
-                .child(label)
-        };
+        let many = ws.repos.len() > 1;
+        let mut repos: Vec<&ws_git::Repo> = ws.repos.iter().collect();
+        repos.sort_by_key(|r| r.changes.is_empty());
+        let target = self
+            .shortcut_target
+            .as_ref()
+            .and_then(|p| ws.repos.iter().find(|r| &r.path == p));
         div()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .px(px(10.))
-                    .pt(px(10.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(Input::new(&self.commit_input))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(
-                                keyed(button("commit", "커밋", true), "커밋", self.show_hints)
-                                    .on_click(cx.listener(|this, _, _, cx| this.commit(cx))),
-                            )
-                            .child(
-                                keyed(
-                                    button("push", "올리기", false),
-                                    "올리기 (push)",
-                                    self.show_hints,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.push(cx))),
-                            ),
-                    )
-                    .when(self.git_busy, |d| {
-                        d.child(status_line("실행 중…".into(), false))
-                    })
-                    .children(self.git_result.as_ref().map(|result| match result {
-                        Ok(out) => {
-                            status_line(out.lines().next().unwrap_or("완료").to_owned(), false)
-                        }
-                        Err(error) => status_line(error.clone(), true),
-                    })),
-            )
-            .child(section_label("변경 사항"))
-            .when(ws.changes.is_empty(), |d| d.child(note("변경된 파일 없음")))
-            .children(ws.changes.iter().map(|change| {
-                let color = match change.code {
-                    'A' | '?' => theme::added(),
-                    'D' => theme::deleted(),
-                    _ => theme::modified(),
+            .pb(px(8.))
+            .when(ws.repos.is_empty(), |d| {
+                d.child(note(if ws.repos_stale || ws.repos_busy {
+                    "저장소를 읽는 중…"
+                } else {
+                    "Git 저장소가 없습니다"
+                }))
+            })
+            .when(many, |d| {
+                d.child(
+                    div()
+                        .px(px(10.))
+                        .pt(px(8.))
+                        .text_size(px(11.))
+                        .text_color(theme::text_muted())
+                        .child(match target {
+                            Some(repo) => format!("단축키 커밋·올리기 → {}", repo.rel),
+                            None => "단축키 커밋·올리기 → 저장소 묶음을 먼저 고르세요".into(),
+                        }),
+                )
+            })
+            .children(repos.into_iter().enumerate().map(|(ix, repo)| {
+                let is_target = target.is_some_and(|t| t.path == repo.path);
+                self.render_repo(ix, repo, many, is_target, cx)
+            }))
+    }
+
+    fn render_repo(
+        &self,
+        ix: usize,
+        repo: &ws_git::Repo,
+        many: bool,
+        is_target: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let path = repo.path.clone();
+        let folded = self.repo_folded(repo, many);
+        let busy = self.git_busy.contains(&path);
+        let name = repo.name.clone();
+        let button =
+            |id: &'static str, label: &'static str, primary: bool, action: &'static str| {
+                // 단축키가 이 저장소로 가면 툴팁에 키도 보인다.
+                let keys = is_target.then(|| shortcuts::hint(action)).flatten();
+                let text = match keys {
+                    Some(keys) => format!("{label} · {name}   {keys}"),
+                    None => format!("{label} · {name}"),
                 };
-                let file = ws.root.join(&change.path);
-                let root = ws.root.clone();
                 div()
+                    .id((id, ix))
+                    .flex_1()
                     .h(px(26.))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .px(px(6.))
+                    .justify_center()
                     .rounded(px(6.))
-                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            let mut entries = Vec::new();
-                            if file.is_file() {
-                                let open = file.clone();
-                                entries.push(item(
-                                    "기본 앱으로 열기",
-                                    move |_: &mut Self, _, cx| cx.open_with_system(&open),
-                                ));
-                            }
-                            entries.extend(path_entries(
-                                file.clone(),
-                                Some(root.clone()),
-                                "경로 복사",
-                            ));
-                            this.open_menu(event.position, entries, cx);
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .truncate()
-                            .child(change.path.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color)
-                            .child(change.label()),
-                    )
+                    .font_weight(FontWeight::MEDIUM)
+                    .bg(if primary {
+                        theme::accent()
+                    } else {
+                        theme::selection()
+                    })
+                    .text_color(theme::text())
+                    .when(busy, |b| b.opacity(0.5))
+                    .tooltip(move |_, cx| cx.new(|_| Tip(text.clone().into())).into())
+                    .child(label)
+            };
+        let toggle_path = path.clone();
+        let header = div()
+            .id(("repo-head", ix))
+            .h(px(30.))
+            .mx(px(4.))
+            .px(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(6.))
+            .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+            .when(many, |d| d.cursor_pointer())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.last_repo = Some(toggle_path.clone());
+                if many && !this.repo_toggled.remove(&toggle_path) {
+                    this.repo_toggled.insert(toggle_path.clone());
+                }
+                cx.notify();
             }))
+            .when(many, |d| {
+                d.child(icon(
+                    if folded {
+                        "chevron-right"
+                    } else {
+                        "chevron-down"
+                    },
+                    12.,
+                    theme::text_muted(),
+                ))
+            })
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .max_w(px(140.))
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(repo.rel.clone()),
+            )
+            .child(icon("git-branch", 11., theme::text_muted()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_size(px(11.))
+                    .text_color(theme::text_secondary())
+                    .child(repo.branch.clone()),
+            )
+            .when(repo.ahead > 0 || repo.behind > 0, |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.))
+                        .text_color(theme::text_secondary())
+                        .child(format!("↑{} ↓{}", repo.ahead, repo.behind)),
+                )
+            })
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(11.))
+                    .text_color(theme::text_muted())
+                    .child(if repo.changes.is_empty() {
+                        "변경 없음".to_owned()
+                    } else {
+                        repo.changes.len().to_string()
+                    }),
+            );
+        let (commit_path, push_path) = (path.clone(), path.clone());
+        div()
+            .flex()
+            .flex_col()
+            .pt(px(6.))
+            .child(header)
+            .when(!folded, |d| {
+                d.child(
+                    div()
+                        .px(px(10.))
+                        .pt(px(4.))
+                        .pb(px(4.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .children(self.commit_inputs.get(&path).map(Input::new))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(button("repo-commit", "커밋", true, "커밋").on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.commit(commit_path.clone(), cx)
+                                    }),
+                                ))
+                                .child(
+                                    button("repo-push", "올리기", false, "올리기 (push)").on_click(
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.push(push_path.clone(), cx)
+                                        }),
+                                    ),
+                                ),
+                        )
+                        .when(busy, |d| d.child(status_line("실행 중…".into(), false)))
+                        .children(self.git_result.get(&path).map(|result| match result {
+                            Ok(out) => {
+                                status_line(out.lines().next().unwrap_or("완료").to_owned(), false)
+                            }
+                            Err(error) => status_line(error.clone(), true),
+                        })),
+                )
+                .children(
+                    repo.changes
+                        .iter()
+                        .map(|change| self.render_change(repo, change, cx)),
+                )
+            })
+    }
+
+    fn render_change(
+        &self,
+        repo: &ws_git::Repo,
+        change: &ws_git::Change,
+        cx: &Context<Self>,
+    ) -> Div {
+        let color = match change.code {
+            'A' | '?' => theme::added(),
+            'D' => theme::deleted(),
+            _ => theme::modified(),
+        };
+        let file = repo.path.join(&change.path);
+        let root = repo.path.clone();
+        div()
+            .h(px(26.))
+            .mx(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(6.))
+            .rounded(px(6.))
+            .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let mut entries = Vec::new();
+                    if file.is_file() {
+                        let open = file.clone();
+                        entries.push(item(
+                            "기본 앱으로 열기",
+                            move |_: &mut Self, _, cx| cx.open_with_system(&open),
+                        ));
+                    }
+                    entries.extend(path_entries(file.clone(), Some(root.clone()), "경로 복사"));
+                    this.open_menu(event.position, entries, cx);
+                }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .child(change.path.clone()),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color)
+                    .child(change.label()),
+            )
     }
 
     fn render_alerts(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -5685,6 +6107,7 @@ impl CozzleApp {
                                 .map(|b| b.read(cx).url(cx))
                                 .filter(|u| u.starts_with("http")),
                             file: tab.file.clone(),
+                            repo: tab.repo.clone(),
                             cwd,
                             resume,
                             preview: tab.preview,
@@ -5750,6 +6173,7 @@ impl CozzleApp {
                         tab.preview = saved.preview;
                         tab.markdown_view =
                             saved.file.as_deref().is_some_and(code_editor::is_markdown);
+                        tab.repo = saved.repo.clone();
                         tab.startup = saved
                             .resume
                             .as_ref()

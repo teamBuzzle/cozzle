@@ -53,6 +53,8 @@ pub struct Tab {
     pub browser: Option<gpui_kit::Entity<crate::browser::Browser>>,
     /// Git 그래프 탭의 커밋. 처음 보일 때 읽는다.
     pub graph: Option<crate::graph::GraphState>,
+    /// Git 그래프 탭에서 고른 저장소. 없으면 탭 폴더로 정한다.
+    pub repo: Option<PathBuf>,
     /// 편집 탭이 여는 파일.
     pub file: Option<PathBuf>,
     /// 편집 탭의 글. 처음 보일 때 파일을 읽어 만든다.
@@ -95,6 +97,7 @@ impl Tab {
             terminal: None,
             browser: None,
             graph: None,
+            repo: None,
             file: None,
             editor: None,
             dirty: false,
@@ -139,7 +142,12 @@ pub struct Workspace {
     pub tabs: Vec<Tab>,
     pub open: bool,
     pub expanded: HashSet<PathBuf>,
-    pub changes: Vec<Change>,
+    /// 소스 제어 패널이 보일 저장소들. 백그라운드에서 읽어 채운다.
+    pub repos: Vec<Repo>,
+    /// 저장소 상태를 다시 읽어야 하는지. 화면을 그릴 때 보고 뒤에서 읽는다.
+    pub repos_stale: bool,
+    /// 저장소 상태를 읽는 중인지. 겹쳐 돌리지 않는다.
+    pub repos_busy: bool,
     /// 파일 목록이 칠할 Git 상태. 백그라운드에서 읽어 채운다.
     pub marks: FileMarks,
     /// 상태를 읽는 중인지. 겹쳐 돌리지 않는다.
@@ -157,7 +165,6 @@ impl Workspace {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| root.to_string_lossy().into_owned());
-        let changes = git_status(&root);
         let settings = crate::settings::Overlay::load(&root);
         Self {
             name,
@@ -165,7 +172,9 @@ impl Workspace {
             root,
             open: true,
             expanded: HashSet::new(),
-            changes,
+            repos: Vec::new(),
+            repos_stale: true,
+            repos_busy: false,
             marks: FileMarks::default(),
             marks_busy: false,
             settings,
@@ -173,8 +182,10 @@ impl Workspace {
         }
     }
 
+    /// 저장소 상태를 지금 바로 읽는다. CLI처럼 기다려도 되는 곳에서만 부른다.
     pub fn refresh_git(&mut self) {
-        self.changes = git_status(&self.root);
+        self.repos = repos(&self.root);
+        self.repos_stale = false;
     }
 
     pub fn toggle_dir(&mut self, path: &Path) {
@@ -234,7 +245,7 @@ fn push_dir(dir: &Path, depth: usize, expanded: &HashSet<PathBuf>, rows: &mut Ve
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     pub path: String,
     pub code: char,
@@ -335,12 +346,6 @@ pub fn push(root: &Path) -> Result<String, String> {
     })
 }
 
-pub fn git_status(dir: &Path) -> Vec<Change> {
-    git(dir, &["status", "--porcelain=v1"])
-        .map(|out| parse_status(&out))
-        .unwrap_or_default()
-}
-
 fn parse_status(out: &str) -> Vec<Change> {
     out.lines()
         .filter(|line| line.len() > 3)
@@ -405,9 +410,22 @@ fn rank(code: char) -> u8 {
     }
 }
 
-/// 하위 .gitignore·.git/info/exclude·전역 excludes를 모두 반영한 상태를 한 번에 읽는다.
-/// Git 저장소가 아니면 비어 있다. 큰 저장소에선 느릴 수 있어 백그라운드에서 부른다.
+/// 파일 목록에 칠할 상태. 폴더가 저장소가 아니면 하위 저장소들의 상태를 합친다.
+/// 큰 저장소에선 느릴 수 있어 백그라운드에서 부른다.
 pub fn file_marks(root: &Path) -> FileMarks {
+    let mut marks = FileMarks::default();
+    for repo in find_repos(root) {
+        let one = repo_marks(&repo);
+        marks.status.extend(one.status);
+        marks.dirs.extend(one.dirs);
+        marks.ignored.extend(one.ignored);
+    }
+    marks
+}
+
+/// 하위 .gitignore·.git/info/exclude·전역 excludes를 모두 반영한 상태를 한 번에 읽는다.
+/// Git 저장소가 아니면 비어 있다.
+fn repo_marks(root: &Path) -> FileMarks {
     // 저장소 맨 위를 워크스페이스 경로와 같은 표기로 구한다. 목록의 경로와 그대로 맞춰 보려는 것이다.
     let Some(prefix) = git(root, &["rev-parse", "--show-prefix"]) else {
         return FileMarks::default();
@@ -472,6 +490,149 @@ fn parse_marks(top: &Path, out: &str) -> FileMarks {
     marks
 }
 
+/// 하위 저장소를 찾아 들어가는 깊이와 찾는 개수.
+const REPO_DEPTH: usize = 3;
+const MAX_REPOS: usize = 50;
+/// 저장소를 찾을 때 들어가지 않는 폴더. 숨김 폴더도 건너뛴다.
+const SKIP_DIRS: &[&str] = &[
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "vendor",
+    "Pods",
+    "DerivedData",
+];
+
+/// 워크스페이스 안의 저장소 하나와 그 상태.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Repo {
+    pub path: PathBuf,
+    pub name: String,
+    /// 워크스페이스에서 본 상대 경로. 워크스페이스 자신이거나 그 위면 ".".
+    pub rel: String,
+    pub branch: String,
+    pub ahead: u32,
+    pub behind: u32,
+    /// 마지막 커밋이 얼마 전인지(`2 hours ago`). 커밋이 없으면 비어 있다.
+    pub when: String,
+    pub changes: Vec<Change>,
+}
+
+/// dir이 들어 있는 저장소의 맨 위. dir과 같은 표기로 돌려준다. 저장소 밖이면 None.
+pub fn repo_top(dir: &Path) -> Option<PathBuf> {
+    let prefix = git(dir, &["rev-parse", "--show-prefix"])?;
+    let depth = Path::new(prefix.trim_end()).components().count();
+    dir.ancestors().nth(depth).map(Path::to_path_buf)
+}
+
+/// 폴더가 다룰 저장소들. 폴더가 저장소 안이면 그 저장소 하나, 아니면 하위에서 찾은 것들(경로 순).
+pub fn find_repos(root: &Path) -> Vec<PathBuf> {
+    if let Some(top) = repo_top(root) {
+        return vec![top];
+    }
+    let mut found = Vec::new();
+    scan_repos(root, 1, &mut found);
+    found.sort();
+    found
+}
+
+/// `.git` 폴더나 파일(워크트리·서브모듈)이 있는 폴더를 찾는다. 찾은 저장소 안으로는 더 들어가지 않는다.
+/// 심볼릭 링크 폴더는 따라가지 않는다.
+fn scan_repos(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    if depth > REPO_DEPTH {
+        return;
+    }
+    let Ok(read) = fs::read_dir(dir) else { return };
+    let mut dirs: Vec<PathBuf> = read
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            !name.starts_with('.') && !SKIP_DIRS.contains(&name.as_str())
+        })
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    for sub in dirs {
+        if found.len() >= MAX_REPOS {
+            return;
+        }
+        if sub.join(".git").exists() {
+            found.push(sub);
+        } else {
+            scan_repos(&sub, depth + 1, found);
+        }
+    }
+}
+
+/// 워크스페이스에서 본 상대 경로. 같거나 바깥이면 ".".
+pub fn rel_path(root: &Path, path: &Path) -> String {
+    match path.strip_prefix(root) {
+        Ok(rel) if !rel.as_os_str().is_empty() => rel.to_string_lossy().into_owned(),
+        _ => ".".into(),
+    }
+}
+
+/// 찾은 저장소마다 브랜치·앞섬/뒤짐·변경을 읽는다. 저장소마다 따로 돌려 기다림을 줄인다.
+pub fn repos(root: &Path) -> Vec<Repo> {
+    let paths = find_repos(root);
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = paths
+            .into_iter()
+            .map(|path| s.spawn(move || read_repo(root, path)))
+            .collect();
+        jobs.into_iter().filter_map(|j| j.join().ok()).collect()
+    })
+}
+
+pub fn read_repo(root: &Path, path: PathBuf) -> Repo {
+    let status = git(
+        &path,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "--branch",
+        ],
+    )
+    .unwrap_or_default();
+    let (head, rest) = status.split_once('\n').unwrap_or((&status, ""));
+    let (branch, ahead, behind) = parse_branch(head);
+    let when = git(&path, &["log", "-1", "--format=%ar"])
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    Repo {
+        name: path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string_lossy().into_owned()),
+        rel: rel_path(root, &path),
+        branch,
+        ahead,
+        behind,
+        when,
+        changes: parse_status(rest),
+        path,
+    }
+}
+
+/// `## main...origin/main [ahead 1, behind 2]` 줄에서 브랜치와 앞섬·뒤짐을 꺼낸다.
+fn parse_branch(line: &str) -> (String, u32, u32) {
+    let line = line.strip_prefix("## ").unwrap_or("");
+    let (name, track) = line.split_once(" [").unwrap_or((line, ""));
+    let name = name.split("...").next().unwrap_or(name);
+    let name = name.strip_prefix("No commits yet on ").unwrap_or(name);
+    let count = |key: &str| {
+        track
+            .trim_end_matches(']')
+            .split(", ")
+            .find_map(|p| p.strip_prefix(key)?.parse().ok())
+            .unwrap_or(0)
+    };
+    (name.to_owned(), count("ahead "), count("behind "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,7 +663,7 @@ mod tests {
         assert!(search(&dir, "없는 낱말").unwrap().is_empty());
         assert!(commit_all(&dir, "").is_err());
         commit_all(&dir, "첫 커밋").unwrap();
-        assert!(git_status(&dir).is_empty());
+        assert!(read_repo(&dir, dir.clone()).changes.is_empty());
         assert_eq!(
             git_result(&dir, &["log", "--format=%s"]).unwrap(),
             "첫 커밋"
@@ -579,6 +740,57 @@ mod tests {
         assert!(marks.is_ignored(&dir.join("build/out")));
         assert!(marks.is_ignored(&dir.join("sub/a.tmp")));
         assert_eq!(marks.status(&dir.join(".gitignore")), Some('U'));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn parses_branch_line() {
+        assert_eq!(
+            parse_branch("## main...origin/main [ahead 1, behind 2]"),
+            ("main".into(), 1, 2)
+        );
+        assert_eq!(
+            parse_branch("## feat/x...origin/feat/x [behind 3]"),
+            ("feat/x".into(), 0, 3)
+        );
+        assert_eq!(
+            parse_branch("## No commits yet on main"),
+            ("main".into(), 0, 0)
+        );
+        assert_eq!(parse_branch("## dev"), ("dev".into(), 0, 0));
+    }
+
+    #[test]
+    fn finds_nested_repos() {
+        let dir = std::env::temp_dir().join(format!("cozzle-repos-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for sub in ["a", "group/b", "node_modules/c", ".hidden/d", "a/inner"] {
+            fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        let dir = dir.canonicalize().unwrap();
+        for sub in ["a", "group/b", "node_modules/c", ".hidden/d"] {
+            git_result(&dir.join(sub), &["init", "-q"]).unwrap();
+        }
+        // 워크트리·서브모듈처럼 .git이 파일인 것도 저장소다.
+        fs::create_dir_all(dir.join("wt")).unwrap();
+        fs::write(dir.join("wt/.git"), "gitdir: ../a/.git\n").unwrap();
+        // 루트가 다른 저장소 안이면(임시 폴더가 그럴 리는 없지만) 이 테스트는 의미가 없다.
+        if repo_top(&dir).is_none() {
+            assert_eq!(
+                find_repos(&dir),
+                vec![dir.join("a"), dir.join("group/b"), dir.join("wt")]
+            );
+            fs::write(dir.join("group/b/x.txt"), "x").unwrap();
+            let found = repos(&dir);
+            let b = found.iter().find(|r| r.rel == "group/b").unwrap();
+            assert_eq!(b.changes.len(), 1);
+            assert_eq!(b.name, "b");
+            let marks = file_marks(&dir);
+            assert_eq!(marks.status(&dir.join("group/b/x.txt")), Some('U'));
+        }
+        assert_eq!(find_repos(&dir.join("a/inner")), vec![dir.join("a")]);
+        assert_eq!(rel_path(&dir, &dir.join("a")), "a");
+        assert_eq!(rel_path(&dir.join("a/inner"), &dir.join("a")), ".");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

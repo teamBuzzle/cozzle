@@ -15,6 +15,7 @@ use crate::avatar;
 use crate::graph::{self, Badge, Commit, Detail, Graph, RefKind};
 use crate::menu::{self, item};
 use crate::theme;
+use crate::workspace::Repo;
 
 const ROW: f32 = 32.;
 const LANE: f32 = 22.;
@@ -53,18 +54,26 @@ pub(crate) struct GraphView {
     hits: Option<Rc<Vec<bool>>>,
     /// 마지막 git 동작의 결과.
     notice: Option<Result<String, String>>,
+    /// 이 그래프를 띄운 탭.
+    tab: usize,
+    /// 탭 폴더 아래에서 찾은 저장소들. 있으면 머리에서 다른 것으로 바꿀 수 있다.
+    repos: Vec<Repo>,
 }
 
 impl GraphView {
     pub(crate) fn new(
         graph: Graph,
         root: PathBuf,
+        tab: usize,
+        repos: Vec<Repo>,
         app: WeakEntity<CozzleApp>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
             graph: Rc::new(graph),
             root,
+            tab,
+            repos,
             app,
             selected: None,
             detail: None,
@@ -303,10 +312,17 @@ impl Render for GraphView {
             return div()
                 .flex_1()
                 .flex()
-                .items_center()
-                .justify_center()
-                .text_color(theme::text_muted())
-                .child("아직 커밋이 없습니다")
+                .flex_col()
+                .children(self.repo_switch().map(|b| div().p(px(8.)).child(b)))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(theme::text_muted())
+                        .child("아직 커밋이 없습니다"),
+                )
                 .into_any_element();
         }
         self.ensure_inputs(window, cx);
@@ -356,6 +372,7 @@ impl GraphView {
             .items_center()
             .gap(px(10.))
             .px(px(12.))
+            .children(self.repo_switch())
             .children(
                 self.search
                     .as_ref()
@@ -389,6 +406,229 @@ impl GraphView {
                     .text_color(color)
                     .child(text)
             }))
+    }
+}
+
+impl GraphView {
+    /// 지금 보는 저장소 이름. 누르면 하위 저장소 중 다른 것으로 바꾸는 메뉴가 뜬다.
+    /// 탭 폴더 자체가 저장소라 하위에서 찾은 게 없으면 보이지 않는다.
+    fn repo_switch(&self) -> Option<Stateful<Div>> {
+        if self.repos.is_empty() {
+            return None;
+        }
+        let label = self
+            .repos
+            .iter()
+            .find(|r| r.path == self.root)
+            .map_or_else(|| self.root.display().to_string(), |r| r.rel.clone());
+        let (app, tab, root) = (self.app.clone(), self.tab, self.root.clone());
+        let repos: Vec<(String, PathBuf)> = self
+            .repos
+            .iter()
+            .map(|r| (format!("{} · {}", r.rel, r.branch), r.path.clone()))
+            .collect();
+        Some(
+            div()
+                .id("graph-repo")
+                .flex_shrink_0()
+                .max_w(px(260.))
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .bg(theme::selection())
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .child(icon("folder-git", 13., theme::text_secondary()))
+                .child(div().min_w(px(0.)).truncate().child(label))
+                .child(icon("chevron-down", 12., theme::text_muted()))
+                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    cx.stop_propagation();
+                    let entries = repos
+                        .iter()
+                        .map(|(label, path)| {
+                            let mark = if *path == root { "✓" } else { "  " };
+                            let path = path.clone();
+                            item(
+                                format!("{mark} {label}"),
+                                move |this: &mut CozzleApp, _, cx| {
+                                    this.choose_graph_repo(tab, path.clone(), cx)
+                                },
+                            )
+                        })
+                        .collect();
+                    app.update(cx, |this, cx| this.open_menu(event.position, entries, cx))
+                        .ok();
+                }),
+        )
+    }
+}
+
+/// 탭 폴더가 저장소가 아니고 하위 저장소가 여럿일 때 하나를 고르는 목록. ↑↓ Enter로도 고른다.
+pub(crate) struct RepoPicker {
+    repos: Vec<Repo>,
+    selected: usize,
+    focus: FocusHandle,
+    /// 처음 보일 때 한 번만 포커스를 가져온다.
+    focused: bool,
+    tab: usize,
+    app: WeakEntity<CozzleApp>,
+}
+
+impl RepoPicker {
+    pub(crate) fn new(
+        repos: Vec<Repo>,
+        tab: usize,
+        app: WeakEntity<CozzleApp>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            repos,
+            selected: 0,
+            focus: cx.focus_handle(),
+            focused: false,
+            tab,
+            app,
+        }
+    }
+
+    fn choose(&self, index: usize, cx: &mut Context<Self>) {
+        let Some(repo) = self.repos.get(index) else {
+            return;
+        };
+        let (tab, path) = (self.tab, repo.path.clone());
+        self.app
+            .update(cx, |app, cx| app.choose_graph_repo(tab, path, cx))
+            .ok();
+    }
+}
+
+impl Focusable for RepoPicker {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for RepoPicker {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.focused {
+            self.focused = true;
+            self.focus.focus(window, cx);
+        }
+        let count = self.repos.len();
+        div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "down" => this.selected = (this.selected + 1) % count,
+                    "up" => this.selected = (this.selected + count - 1) % count,
+                    "enter" => this.choose(this.selected, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(40.))
+            .gap(px(4.))
+            .child(
+                div()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("그래프를 볼 저장소를 고르세요"),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme::text_muted())
+                    .child(format!(
+                        "이 폴더는 Git 저장소가 아니고, 안에 저장소가 {count}개 있습니다 · ↑↓ Enter"
+                    )),
+            )
+            .child(
+                div()
+                    .id("repo-picker")
+                    .mt(px(16.))
+                    .w(px(560.))
+                    .max_w_full()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .px(px(12.))
+                    .pb(px(16.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(self.repos.iter().enumerate().map(|(i, repo)| {
+                        div()
+                            .id(("repo", i))
+                            .flex_shrink_0()
+                            .h(px(48.))
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .px(px(12.))
+                            .rounded(px(8.))
+                            .when(i == self.selected, |d| d.bg(theme::selection()))
+                            .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| this.choose(i, cx)))
+                            .child(icon("folder-git", 16., theme::text_secondary()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(repo.name.clone()),
+                                    )
+                                    // 바로 아래 폴더면 이름과 같으니 경로를 다시 적지 않는다.
+                                    .when(repo.rel != repo.name, |d| {
+                                        d.child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(11.))
+                                                .text_color(theme::text_muted())
+                                                .child(repo.rel.clone()),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .max_w(px(180.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_size(px(12.))
+                                    .text_color(theme::text_secondary())
+                                    .child(icon("git-branch", 12., theme::text_secondary()))
+                                    .child(
+                                        div().min_w(px(0.)).truncate().child(repo.branch.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(96.))
+                                    .text_right()
+                                    .text_size(px(11.))
+                                    .text_color(theme::text_muted())
+                                    .child(repo.when.clone()),
+                            )
+                    })),
+            )
     }
 }
 

@@ -1,7 +1,9 @@
 //! Git 그래프 탭: 커밋 목록과 줄기(lane) 배치.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::workspace::{self as ws_git, Repo};
 
 /// 한 번에 읽는 커밋 수.
 const MAX_COMMITS: usize = 1000;
@@ -68,7 +70,55 @@ pub struct Badge {
 pub enum GraphState {
     Loading,
     Ready(gpui_kit::Entity<crate::app::graph_view::GraphView>),
+    /// 폴더가 저장소가 아니고 하위 저장소가 여럿이라 하나를 고르게 한다.
+    Pick(gpui_kit::Entity<crate::app::graph_view::RepoPicker>),
+    /// 폴더 안팎 어디에도 저장소가 없다.
+    NoRepo,
     Failed(String),
+}
+
+/// 그래프 탭을 열 때 뒤에서 알아낸 것.
+pub enum Opened {
+    /// `repos`는 하위에서 찾은 저장소들. 폴더가 저장소 안이면 비어 있다.
+    Graph {
+        repo: PathBuf,
+        commits: Vec<Commit>,
+        repos: Vec<Repo>,
+    },
+    Pick(Vec<Repo>),
+    NoRepo,
+    Failed(String),
+}
+
+/// `dir`(탭의 폴더)에서 열 저장소를 정해 커밋을 읽는다. `chosen`은 사용자가 전에 고른 저장소.
+/// 폴더가 저장소 안이면 그 저장소, 아니면 하위 저장소가 하나일 때 그것, 여럿이면 고르게 한다.
+pub fn open(dir: &Path, chosen: Option<PathBuf>) -> Opened {
+    let inside = ws_git::repo_top(dir);
+    let repos = if inside.is_some() {
+        Vec::new()
+    } else {
+        ws_git::repos(dir)
+    };
+    let repo = match (chosen, inside) {
+        (Some(c), _) if ws_git::repo_top(&c).is_some() => c,
+        (Some(c), _) => {
+            return Opened::Failed(format!("Git 저장소가 아닙니다: {}", c.display()));
+        }
+        (None, Some(top)) => top,
+        (None, None) => match repos.len() {
+            0 => return Opened::NoRepo,
+            1 => repos[0].path.clone(),
+            _ => return Opened::Pick(repos),
+        },
+    };
+    match load(&repo) {
+        Ok(commits) => Opened::Graph {
+            repo,
+            commits,
+            repos,
+        },
+        Err(error) => Opened::Failed(error),
+    }
 }
 
 pub struct Graph {

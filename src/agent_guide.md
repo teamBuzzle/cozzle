@@ -148,8 +148,9 @@ cozzle settings [list|get <키>] [--scope user|workspace]
 ## 그 밖
 ```
 cozzle search <검색어>                  # 이 워크스페이스에서 git grep
-cozzle git status | log [--limit 20]
+cozzle git status | log [--limit 20] [--repo <상대경로>]
 cozzle panel <files|scm|search|agent|notifications|settings>   # sessions는 에이전트 패널의 세션 탭
 cozzle notify <제목> [내용]                # 앱 안 알림 + 운영체제 알림
 cozzle guide                            # 이 설명서
 ```
+- 워크스페이스가 여러 저장소를 모은 폴더면 `git status`는 저장소별 묶음(repo·branch·ahead·behind·changes)으로 나오고, `git log`는 고를 수 있는 저장소 목록을 담은 오류를 돌려준다. 그 상대경로를 `--repo`로 넘긴다.

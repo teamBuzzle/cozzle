@@ -51,6 +51,8 @@ pub struct SavedTab {
     pub url: Option<String>,
     /// 편집 탭이 열던 파일.
     pub file: Option<PathBuf>,
+    /// Git 그래프 탭이 고른 저장소.
+    pub repo: Option<PathBuf>,
     /// 터미널에서 돌던 에이전트와 그 세션 번호.
     pub resume: Option<(Agent, String)>,
     /// 편집 탭이 미리보기 탭이었는지.
@@ -115,6 +117,7 @@ fn to_json(saved: &Saved) -> Value {
                 "url": tab.url,
                 "file": tab.file,
                 "preview": tab.preview,
+                "repo": tab.repo,
                 "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
@@ -168,6 +171,7 @@ fn from_json(value: &Value) -> Option<Saved> {
                             title: text(&tab["title"]),
                             url: text(&tab["url"]),
                             file: text(&tab["file"]).map(PathBuf::from),
+                            repo: text(&tab["repo"]).map(PathBuf::from),
                             resume,
                             preview: tab["preview"].as_bool().unwrap_or(false),
                         })
@@ -239,6 +243,7 @@ mod tests {
                         title: Some("dev".into()),
                         url: None,
                         file: None,
+                        repo: None,
                         resume: Some((Agent::Claude, "abc-123".into())),
                         preview: false,
                     },
@@ -248,6 +253,7 @@ mod tests {
                         title: None,
                         url: Some("http://localhost:3000".into()),
                         file: None,
+                        repo: None,
                         resume: None,
                         preview: false,
                     },
@@ -257,8 +263,19 @@ mod tests {
                         title: None,
                         url: None,
                         file: Some("/tmp/a/main.rs".into()),
+                        repo: None,
                         resume: None,
                         preview: true,
+                    },
+                    SavedTab {
+                        kind: TabKind::Graph,
+                        cwd: "/tmp/a".into(),
+                        title: None,
+                        url: None,
+                        file: None,
+                        repo: Some("/tmp/a/sub".into()),
+                        resume: None,
+                        preview: false,
                     },
                 ],
             }],
@@ -300,6 +317,10 @@ mod tests {
         assert_eq!(
             tabs[2].file.as_deref(),
             Some(std::path::Path::new("/tmp/a/main.rs"))
+        );
+        assert_eq!(
+            tabs[3].repo.as_deref(),
+            Some(std::path::Path::new("/tmp/a/sub"))
         );
     }
 

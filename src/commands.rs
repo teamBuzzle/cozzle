@@ -23,6 +23,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--label",
     "--line",
     "--direction",
+    "--repo",
 ];
 
 struct Args {
@@ -547,20 +548,53 @@ impl CozzleApp {
     ) -> Result<Value, String> {
         let w = self.caller_workspace(caller);
         let root = self.workspaces[w].root.clone();
+        let picked = args.flags.get("--repo").map(|r| r.trim_end_matches('/'));
         match args.word(1) {
             Some("status") | None => {
                 self.workspaces[w].refresh_git();
+                let repos = &self.workspaces[w].repos;
+                if let Some(rel) = picked
+                    && !repos.iter().any(|r| r.rel == rel)
+                {
+                    return Err(not_a_repo(rel, repos.iter().map(|r| r.rel.as_str())));
+                }
                 Ok(Value::Array(
-                    self.workspaces[w]
-                        .changes
+                    repos
                         .iter()
-                        .map(|c| json!({ "path": c.path, "change": c.label() }))
+                        .filter(|r| picked.is_none_or(|rel| r.rel == rel))
+                        .map(|r| {
+                            json!({
+                                "repo": r.rel,
+                                "branch": r.branch,
+                                "ahead": r.ahead,
+                                "behind": r.behind,
+                                "changes": r.changes.iter()
+                                    .map(|c| json!({ "path": c.path, "change": c.label() }))
+                                    .collect::<Vec<_>>(),
+                            })
+                        })
                         .collect(),
                 ))
             }
             Some("log") => {
                 let limit = args.number("--limit", 20) as usize;
-                let commits = graph::load(&root)?;
+                let repos = ws_git::find_repos(&root);
+                let rels: Vec<String> = repos.iter().map(|r| ws_git::rel_path(&root, r)).collect();
+                let at = match picked {
+                    Some(rel) => rels
+                        .iter()
+                        .position(|r| r == rel)
+                        .ok_or_else(|| not_a_repo(rel, rels.iter().map(String::as_str)))?,
+                    None if repos.len() == 1 => 0,
+                    None if repos.is_empty() => return Err("Git 저장소가 없습니다".into()),
+                    None => {
+                        return Err(format!(
+                            "워크스페이스가 Git 저장소가 아닙니다. --repo <상대경로>로 고르세요: {}",
+                            rels.join(", ")
+                        ));
+                    }
+                };
+                let commits = graph::load(&repos[at])?;
                 Ok(Value::Array(
                     commits
                         .into_iter()
@@ -840,6 +874,14 @@ impl CozzleApp {
         })
         .detach();
     }
+}
+
+/// `--repo`로 고른 경로가 워크스페이스의 저장소가 아닐 때의 안내.
+fn not_a_repo<'a>(rel: &str, rels: impl Iterator<Item = &'a str>) -> String {
+    format!(
+        "{rel}: 워크스페이스의 Git 저장소가 아닙니다. 고를 수 있는 것: {}",
+        rels.collect::<Vec<_>>().join(", ")
+    )
 }
 
 #[cfg(test)]
