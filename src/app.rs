@@ -20,8 +20,8 @@ use crate::shortcuts::{
     self, ClearNotifications, CloseTab, CloseWorkspace, CommandPalette, Commit, CycleDevice,
     DuplicateTab, FocusAddress, GoBack, GoForward, NewBrowser, NewGraph, NewTerminal, NewWorkspace,
     NextTab, PreviousTab, Push, Reload, RenameTab, SaveFile, SelectTab, SelectWorkspace, ShowAgent,
-    ShowFiles, ShowNotifications, ShowSearch, ShowSettings, ShowSourceControl, ToggleInspector,
-    ToggleSidebar, ToggleSplit, ToggleWorkspace,
+    ShowFiles, ShowNotifications, ShowSearch, ShowSettings, ShowShortcuts, ShowSourceControl,
+    ToggleInspector, ToggleSidebar, ToggleSplit, ToggleWorkspace,
 };
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
@@ -1780,6 +1780,22 @@ impl CozzleApp {
         focus.focus(window, cx);
     }
 
+    /// 보는 탭이 터미널이면 그 터미널에 `f`를 한다.
+    fn with_terminal(
+        &self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut TerminalState, &mut Context<TerminalState>),
+    ) {
+        let terminal = self
+            .workspaces
+            .get(self.active_workspace)
+            .and_then(|ws| ws.tabs.get(self.active_tab))
+            .and_then(|tab| tab.terminal.clone());
+        if let Some(terminal) = terminal {
+            terminal.update(cx, f);
+        }
+    }
+
     fn active_browser(&self) -> Option<Entity<Browser>> {
         self.workspaces
             .get(self.active_workspace)?
@@ -2086,6 +2102,26 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     }))
     .on_action(
         cx.listener(|this: &mut A, _: &ShowSettings, _, cx| this.jump_panel(Panel::Settings, cx)),
+    )
+    .on_action(cx.listener(|this: &mut A, _: &ShowShortcuts, _, cx| {
+        this.settings_tab = SettingsTab::Shortcuts;
+        this.jump_panel(Panel::Settings, cx)
+    }))
+    // 메뉴 막대의 복사·붙여넣기·모두 선택. 입력 칸이 먼저 받고, 터미널에 포커스가 있으면 여기까지 올라온다.
+    .on_action(
+        cx.listener(|this: &mut A, _: &component::input::Copy, _, cx| {
+            this.with_terminal(cx, |t, cx| t.copy(cx))
+        }),
+    )
+    .on_action(
+        cx.listener(|this: &mut A, _: &component::input::Paste, _, cx| {
+            this.with_terminal(cx, |t, cx| t.paste(cx))
+        }),
+    )
+    .on_action(
+        cx.listener(|this: &mut A, _: &component::input::SelectAll, _, cx| {
+            this.with_terminal(cx, |t, cx| t.select_all(cx))
+        }),
     )
     .on_action(cx.listener(|this: &mut A, _: &ClearNotifications, _, cx| {
         this.alerts.clear();

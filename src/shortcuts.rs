@@ -39,6 +39,18 @@ actions!(
         CycleDevice,
         SaveFile,
         ToggleSplit,
+        ShowShortcuts,
+        About,
+        Quit,
+        Hide,
+        HideOthers,
+        ShowAll,
+        Minimize,
+        Zoom,
+        ToggleFullScreen,
+        BringAllToFront,
+        OpenWiki,
+        ReportIssue,
     ]
 );
 
@@ -139,6 +151,16 @@ pub fn table() -> Vec<Shortcut> {
         row("파일 저장", "cmd-s", SaveFile),
         row("화면 나누기·합치기", "cmd-\\", ToggleSplit),
     ];
+    // 앱·창 다루기는 macOS 관례 키. 다른 운영체제는 창 관리자가 맡는다.
+    if cfg!(target_os = "macos") {
+        rows.extend([
+            row("Cozzle 종료", "cmd-q", Quit),
+            row("Cozzle 가리기", "cmd-h", Hide),
+            row("기타 가리기", "cmd-alt-h", HideOthers),
+            row("창 최소화", "cmd-m", Minimize),
+            row("전체 화면", "cmd-ctrl-f", ToggleFullScreen),
+        ]);
+    }
     for (i, digit) in DIGITS.iter().enumerate() {
         rows.push(Shortcut {
             listed: false,
@@ -361,7 +383,7 @@ mod tests {
             assert!(find(&["cmd"], "1").is_some());
             assert!(find(&["shift", "cmd"], "b").is_some());
             assert!(find(&["alt"], "2").is_some());
-            assert!(find(&["cmd"], "q").is_none());
+            assert!(find(&["cmd"], "j").is_none());
             assert!(find(&["cmd"], "\\").is_some());
         }
     }

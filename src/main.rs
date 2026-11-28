@@ -9,6 +9,7 @@ mod ipc;
 #[cfg(target_os = "macos")]
 mod js_dialogs;
 mod menu;
+mod menubar;
 mod notify;
 mod session;
 mod sessions;
@@ -77,6 +78,7 @@ fn main() {
             cx.bind_keys(shortcuts::terminal_key_bindings());
             let bindings = shortcuts::bindings(cx);
             cx.bind_keys(bindings);
+            menubar::init(cx);
             #[cfg(target_os = "macos")]
             set_dock_icon();
             let options = WindowOptions {
