@@ -12,47 +12,70 @@ use gpui_cn::terminal::{EngineOptions, TerminalAppearance};
 use gpui_kit::FontWeight;
 use serde_json::{Value, json};
 
+use crate::i18n::{tr, tr_args};
+
 pub const DEFAULT_FONT_SIZE: f32 = 13.;
 pub const MIN_FONT_SIZE: f32 = 9.;
 pub const MAX_FONT_SIZE: f32 = 24.;
 pub const MIN_LINE_HEIGHT: f32 = 1.;
 pub const MAX_LINE_HEIGHT: f32 = 2.;
 
-/// 고르는 설정의 (저장 값, 화면 이름). 첫 항목이 기본값이다.
+/// 고르는 설정의 (저장 값, 화면 이름의 번역 키). 첫 항목이 기본값이다.
 pub type Choices = &'static [(&'static str, &'static str)];
 
-pub const THEMES: Choices = &[("dark", "어둡게"), ("light", "밝게"), ("black", "검정")];
+pub const THEMES: Choices = &[
+    ("dark", "settings.theme.dark"),
+    ("light", "settings.theme.light"),
+    ("black", "settings.theme.black"),
+];
 pub const WEIGHTS: Choices = &[
-    ("normal", "보통"),
-    ("light", "가늘게"),
-    ("medium", "중간"),
-    ("bold", "굵게"),
+    ("normal", "settings.weight.normal"),
+    ("light", "settings.weight.light"),
+    ("medium", "settings.weight.medium"),
+    ("bold", "settings.weight.bold"),
 ];
 pub const CURSORS: Choices = &[
-    ("program", "프로그램 설정"),
-    ("block", "블록"),
-    ("bar", "세로줄"),
-    ("underline", "밑줄"),
+    ("program", "settings.cursor.program"),
+    ("block", "settings.cursor.block"),
+    ("bar", "settings.cursor.bar"),
+    ("underline", "settings.cursor.underline"),
 ];
 pub const SCROLLBACK: Choices = &[
-    ("default", "기본 (10MB)"),
-    ("1000", "1천 줄"),
-    ("10000", "1만 줄"),
-    ("100000", "10만 줄"),
+    ("default", "settings.scrollback.default"),
+    ("1000", "settings.scrollback.1000"),
+    ("10000", "settings.scrollback.10000"),
+    ("100000", "settings.scrollback.100000"),
 ];
 pub const START_DIRS: Choices = &[
-    ("root", "워크스페이스 루트"),
-    ("current", "지금 탭 폴더"),
-    ("home", "홈"),
+    ("root", "settings.start_dir.root"),
+    ("current", "settings.start_dir.current"),
+    ("home", "settings.start_dir.home"),
 ];
-pub const BELLS: Choices = &[("off", "끔"), ("sound", "소리"), ("flash", "화면 깜빡임")];
+/// 화면 언어. "system"은 macOS 언어 순서를 따른다. 나머지 이름은 그 언어로 쓴 이름이라 번역하지 않는다.
+pub const LANGUAGES: Choices = &[
+    ("system", "settings.language.system"),
+    ("ko", "한국어"),
+    ("en", "English"),
+    ("ja", "日本語"),
+    ("zh-CN", "简体中文"),
+    ("es", "Español"),
+    ("pt-BR", "Português (Brasil)"),
+    ("de", "Deutsch"),
+    ("fr", "Français"),
+];
+pub const BELLS: Choices = &[
+    ("off", "settings.bell.off"),
+    ("sound", "settings.bell.sound"),
+    ("flash", "settings.bell.flash"),
+];
 
-/// 저장 값의 화면 이름.
+/// 저장 값의 화면 이름(지금 언어).
 pub fn label(choices: Choices, key: &str) -> &'static str {
-    choices
+    let label = choices
         .iter()
         .find(|(k, _)| *k == key)
-        .map_or(choices[0].1, |(_, l)| l)
+        .map_or(choices[0].1, |(_, l)| l);
+    tr(label)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +112,8 @@ pub struct Settings {
     pub update_check: bool,
     /// 업데이트 창에서 "나중에"를 누른 버전 태그(`v0.2.0`). 더 새 버전이 나올 때까지 자동으로 띄우지 않는다.
     pub update_later: Option<String>,
+    /// 화면 언어(`LANGUAGES`의 저장 값).
+    pub language: &'static str,
     pub browser: BrowserSettings,
 }
 
@@ -114,7 +139,7 @@ impl SearchEngine {
             SearchEngine::Google => "Google",
             SearchEngine::Bing => "Bing",
             SearchEngine::DuckDuckGo => "DuckDuckGo",
-            SearchEngine::Naver => "네이버",
+            SearchEngine::Naver => tr("settings.search.naver"),
         }
     }
 
@@ -458,16 +483,16 @@ fn checked_file(root: &Path) -> Result<PathBuf, String> {
     let dir = root.join(".cozzle");
     for path in [&dir, &file] {
         if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(format!(
-                "{}이(가) 심볼릭 링크라 쓰지 않습니다",
-                path.display()
+            return Err(tr_args(
+                "settings.error.symlink",
+                &[("path", &path.display())],
             ));
         }
     }
     if let (Ok(root), Ok(dir)) = (root.canonicalize(), dir.canonicalize())
         && !dir.starts_with(&root)
     {
-        return Err(".cozzle이 워크스페이스 밖을 가리킵니다".into());
+        return Err(tr("settings.error.outside").into());
     }
     Ok(file)
 }
@@ -516,7 +541,7 @@ impl Overlay {
             Ok(value @ Value::Object(_)) => value,
             Ok(_) => {
                 return Self {
-                    error: Some("맨 바깥이 { } 객체가 아닙니다".into()),
+                    error: Some(tr("settings.error.not_object").into()),
                     ..Self::default()
                 };
             }
@@ -583,7 +608,7 @@ impl Overlay {
     /// `.cozzle/` 폴더는 처음 쓸 때 만든다. 팀이 함께 쓸 수 있게 .gitignore에는 넣지 않는다.
     fn write(&mut self, root: &Path, values: BTreeMap<String, Value>) -> Result<(), String> {
         if let Some(error) = &self.error {
-            return Err(format!(".cozzle/settings.json을 먼저 고치세요: {error}"));
+            return Err(tr_args("settings.error.fix_first", &[("error", error)]));
         }
         let file = checked_file(root)?;
         if let Some(dir) = file.parent() {
@@ -686,12 +711,13 @@ impl Settings {
             permissions_intro_seen: flag("permissionsIntroSeen", false),
             update_check: flag("updateCheck", true),
             update_later: text(&value["updateLater"]),
+            language: pick(&value["language"], LANGUAGES),
             browser: BrowserSettings::from_json(&value["browser"]),
         }
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let path = path().ok_or("홈 폴더를 찾지 못했습니다")?;
+        let path = path().ok_or(tr("settings.error.no_home"))?;
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
@@ -723,6 +749,7 @@ impl Settings {
             "permissionsIntroSeen": self.permissions_intro_seen,
             "updateCheck": self.update_check,
             "updateLater": self.update_later,
+            "language": self.language,
             "browser": self.browser.to_json(),
         })
     }
@@ -868,6 +895,11 @@ mod tests {
         let update = Overlay::parse(r#"{"updateCheck": false, "updateLater": "v9.9.9"}"#);
         assert!(update.values.is_empty() && update.ignored.len() == 2);
         assert!(user_only("updateCheck") && user_only("updateLater"));
+        // 화면 언어는 앱 전체에 하나뿐이라 받아 온 저장소가 바꾸지 못한다.
+        let language = Overlay::parse(r#"{"language": "ja"}"#);
+        assert!(language.values.is_empty() && language.ignored == ["language"]);
+        assert!(user_only("language") && !super::allowed("language", &json!("ko")));
+        assert_eq!(user.with_overlay(&language).language, "system");
     }
 
     #[test]

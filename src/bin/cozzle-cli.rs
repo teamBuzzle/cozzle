@@ -9,6 +9,10 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
+#[path = "../i18n.rs"]
+#[allow(dead_code)]
+mod i18n;
+
 #[path = "../settings.rs"]
 #[allow(dead_code)]
 mod settings;
@@ -115,9 +119,10 @@ fn main() -> ExitCode {
         statusline();
         return ExitCode::SUCCESS;
     }
+    i18n::set(settings::Settings::load().language);
     let (Ok(addr), Ok(token)) = (std::env::var("COZZLE_ADDR"), std::env::var("COZZLE_TOKEN"))
     else {
-        eprintln!("cozzle: Cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다");
+        eprintln!("cozzle: {}", i18n::tr("cli.outside_cozzle"));
         return ExitCode::from(2);
     };
     match args.first().map(String::as_str) {
@@ -157,7 +162,7 @@ fn request(addr: &str, token: &str, args: &[String]) -> ExitCode {
             BufReader::new(stream).read_line(&mut line)?;
             Ok(line)
         })
-        .map_err(|e| format!("Cozzle에 연결하지 못했습니다: {e}"))
+        .map_err(|e| i18n::tr_args("cli.connect_failed", &[("error", &e)]))
         .and_then(|line| serde_json::from_str::<Value>(&line).map_err(|e| e.to_string()));
     match response {
         Ok(value) if value["ok"] == true => {
@@ -167,7 +172,9 @@ fn request(addr: &str, token: &str, args: &[String]) -> ExitCode {
         Ok(value) => {
             eprintln!(
                 "cozzle: {}",
-                value["error"].as_str().unwrap_or("알 수 없는 오류")
+                value["error"]
+                    .as_str()
+                    .unwrap_or(i18n::tr("cli.unknown_error"))
             );
             ExitCode::FAILURE
         }
@@ -240,9 +247,7 @@ fn settings_command(args: &[String]) -> Result<Value, String> {
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--scope" {
-            let value = args
-                .get(i + 1)
-                .ok_or("--scope 뒤에 user나 workspace를 주세요")?;
+            let value = args.get(i + 1).ok_or(i18n::tr("cli.scope_missing"))?;
             scope = Some(value.as_str());
             i += 2;
         } else {
@@ -257,11 +262,16 @@ fn settings_command(args: &[String]) -> Result<Value, String> {
         Some("user") => user.to_json(),
         Some("workspace") => {
             if let Some(error) = &overlay.error {
-                return Err(format!("워크스페이스 설정 파일을 읽지 못했습니다: {error}"));
+                return Err(i18n::tr_args(
+                    "cli.workspace_unreadable",
+                    &[("error", error)],
+                ));
             }
             overlay.to_json()
         }
-        Some(other) => return Err(format!("모르는 범위입니다: {other} (user·workspace)")),
+        Some(other) => {
+            return Err(i18n::tr_args("cli.unknown_scope", &[("scope", &other)]));
+        }
     };
     match rest.as_slice() {
         [] | ["list"] => Ok(all),
@@ -269,8 +279,8 @@ fn settings_command(args: &[String]) -> Result<Value, String> {
             .split('.')
             .try_fold(&all, |value, part| value.get(part))
             .cloned()
-            .ok_or_else(|| format!("{key}: 그런 설정이 없습니다")),
-        _ => Err("쓰는 법: cozzle settings [list|get <키>] [--scope user|workspace]".into()),
+            .ok_or_else(|| i18n::tr_args("cli.no_such_setting", &[("key", key)])),
+        _ => Err(i18n::tr("cli.settings_usage").into()),
     }
 }
 

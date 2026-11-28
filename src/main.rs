@@ -7,6 +7,7 @@ mod browser_data;
 mod code_editor;
 mod extensions;
 mod graph;
+mod i18n;
 mod icons;
 mod ipc;
 #[cfg(target_os = "macos")]
@@ -80,6 +81,8 @@ fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
+            // 화면 글의 언어. 메뉴 막대·창을 그리기 전에 정한다.
+            i18n::set(settings::Settings::load().language);
             gpui_kit::init(cx);
             gpui_cn::init(cx);
             motion::sync_reduce_motion(cx);

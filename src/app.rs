@@ -9,6 +9,8 @@ use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputSt
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::i18n::{tr, tr_args};
+
 use crate::agent_config;
 use crate::browser::Browser;
 use crate::code_editor;
@@ -826,6 +828,11 @@ impl CozzleApp {
 
     /// 워크스페이스마다 실제 설정을 셈해 그 워크스페이스의 열린 터미널·브라우저에 넣는다.
     fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        // 화면 언어가 바뀌면 메뉴 막대를 다시 세우고 모든 창을 다시 그린다.
+        if crate::i18n::set(self.user_settings.language) {
+            crate::menubar::rebuild(cx);
+            cx.refresh_windows();
+        }
         for (w, ws) in self.workspaces.iter().enumerate() {
             let s = self.settings_for(w);
             let (appearance, colors) = (s.appearance(), theme::terminal_colors(s.theme));
@@ -3552,9 +3559,38 @@ fn choices_row(
     choice_row(id, title, note, value, cx, move |_, _| {
         choices
             .iter()
-            .map(|&(key, label)| check_item(label, key == current, move |s| set(s, key)))
+            .map(|&(key, label)| check_item(tr(label), key == current, move |s| set(s, key)))
             .collect()
     })
+}
+
+/// 화면 언어 줄. 언어 이름은 그 언어로 쓴 그대로 보인다("시스템 설정 따르기"만 번역).
+/// 제목에 늘 "Language"를 붙여, 모르는 언어로 바꿔도 다시 찾을 수 있게 한다.
+fn language_row(current: &'static str, cx: &Context<CozzleApp>) -> Stateful<Div> {
+    let name = |key: &'static str, label: &'static str| {
+        if key == "system" { tr(label) } else { label }
+    };
+    let value = settings::LANGUAGES
+        .iter()
+        .find(|(key, _)| *key == current)
+        .map_or(tr("settings.language.system"), |&(key, label)| {
+            name(key, label)
+        });
+    choice_row(
+        "language",
+        tr("settings.language"),
+        None,
+        value,
+        cx,
+        move |_, _| {
+            settings::LANGUAGES
+                .iter()
+                .map(|&(key, label)| {
+                    check_item(name(key, label), key == current, move |s| s.language = key)
+                })
+                .collect()
+        },
+    )
 }
 
 /// 고르는 메뉴의 항목. 지금 값에는 체크를 붙인다.
@@ -5682,6 +5718,11 @@ impl CozzleApp {
                     .flex_col()
                     .map(|panel| match self.settings_tab {
                         SettingsTab::Agent => panel
+                            .child(group().child(self.scoped(
+                                "language",
+                                language_row(s.language, cx),
+                                cx,
+                            )))
                             .child(
                                 group()
                                     .child(self.scoped(

@@ -29,6 +29,11 @@ pub fn init(cx: &mut App) {
     cx.set_menus(menus());
 }
 
+/// 화면 언어가 바뀌면 메뉴 글자를 새 언어로 다시 세운다.
+pub fn rebuild(cx: &mut App) {
+    cx.set_menus(menus());
+}
+
 /// 정보 창. macOS 표준 정보 패널에 이름·버전·저작권·저장소 링크를 넘긴다.
 /// 그 밖의 운영체제는 아직 정보 창이 없다.
 #[cfg(target_os = "macos")]
