@@ -169,6 +169,21 @@ pub struct CozzleApp {
     shell_args_input: Entity<InputState>,
     /// 탭마다 띄운 서브에이전트와 진행 보기.
     sub: subagent_view::Subagents,
+    /// 움직이는 중인 화면 조각.
+    anim: Anim,
+}
+
+/// 닫힌 뒤 흐려지는 조각과 접고 펴는 움직임. 지속 시간·곡선은 motion.rs.
+#[derive(Default)]
+struct Anim {
+    menu: Option<crate::motion::Leaving<Menu<CozzleApp>>>,
+    palette: Option<crate::motion::Leaving<Palette>>,
+    /// 직전에 보던 우측 구역. 구역 버튼의 선택 배경이 여기서 미끄러져 온다.
+    panel_from: Option<Panel>,
+    /// 좌·우 사이드바.
+    sides: [crate::motion::Fold; 2],
+    /// 접고 펴는 중인 워크스페이스.
+    workspace: Option<(usize, crate::motion::Fold)>,
 }
 
 /// Cozzle 터미널에서 claude·codex를 부르면 Cozzle CLI 안내와 권한 옵션을 붙인다.
@@ -346,6 +361,7 @@ impl CozzleApp {
             bell_flash: None,
             shell_args_input,
             sub: Default::default(),
+            anim: Anim::default(),
         };
         let mut app = app;
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
@@ -393,8 +409,9 @@ impl CozzleApp {
         }
         app.reload_sessions(cx);
         Self::watch_usage(cx);
-        cx.observe_window_activation(window, |this, window, _| {
+        cx.observe_window_activation(window, |this, window, cx| {
             this.window_active = window.is_window_active();
+            crate::motion::sync_reduce_motion(cx);
         })
         .detach();
         // 운영체제 알림을 누르면 Cozzle을 앞으로 올리고 그 탭으로 간다.
@@ -872,15 +889,18 @@ impl CozzleApp {
         let focus = input.read(cx).focus_handle(cx);
         focus.focus(window, cx);
         self.palette = Some(Palette { input, selected: 0 });
-        self.menu = None;
+        self.close_menu(cx);
         cx.notify();
     }
 
     /// 팔레트 검색어에 맞는 단축키 표의 줄.
     fn palette_matches(&self, cx: &App) -> Vec<shortcuts::Shortcut> {
-        let Some(palette) = &self.palette else {
-            return Vec::new();
-        };
+        self.palette
+            .as_ref()
+            .map_or_else(Vec::new, |palette| Self::palette_rows(palette, cx))
+    }
+
+    fn palette_rows(palette: &Palette, cx: &App) -> Vec<shortcuts::Shortcut> {
         let query = palette.input.read(cx).value().to_lowercase();
         let words: Vec<&str> = query.split_whitespace().collect();
         shortcuts::table()
@@ -894,7 +914,9 @@ impl CozzleApp {
     }
 
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette = None;
+        if let Some(palette) = self.palette.take() {
+            self.anim.palette = crate::motion::Leaving::new(palette, cx);
+        }
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -1017,6 +1039,13 @@ impl CozzleApp {
     ) {
         self.menu = Some(Menu { at, entries });
         cx.notify();
+    }
+
+    /// 우클릭 메뉴를 닫는다. 닫힌 메뉴는 잠깐 흐려지며 사라진다.
+    fn close_menu(&mut self, cx: &App) {
+        if let Some(menu) = self.menu.take() {
+            self.anim.menu = crate::motion::Leaving::new(menu, cx);
+        }
     }
 
     fn start_rename(
@@ -1441,6 +1470,9 @@ impl CozzleApp {
         if panel == Panel::Notifications {
             self.unread = 0;
         }
+        if panel != self.panel {
+            self.anim.panel_from = Some(self.panel);
+        }
         self.panel = panel;
         if panel == Panel::SourceControl {
             self.workspaces[self.active_workspace].refresh_git();
@@ -1759,7 +1791,10 @@ impl CozzleApp {
 
     /// 단축키로 패널을 연다. 이미 열려 있어도 닫지 않고, 우측 패널이 닫혀 있으면 편다.
     fn jump_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
-        self.inspector_hidden = false;
+        if self.inspector_hidden {
+            self.inspector_hidden = false;
+            self.anim.sides[1].start(cx);
+        }
         self.show_panel(panel);
         self.reload_agent_config(cx);
         cx.notify();
@@ -1846,11 +1881,36 @@ impl Render for CozzleApp {
             let hints = self.show_hints;
             browser.update(cx, |b, cx| b.set_hints(hints, cx));
         }
+        if self.anim.menu.as_ref().is_some_and(|m| m.done()) {
+            self.anim.menu = None;
+        }
+        if self.anim.palette.as_ref().is_some_and(|p| p.done()) {
+            self.anim.palette = None;
+        }
+        // 접고 펴는 동안만 다음 프레임을 부른다.
+        if self.anim.sides.iter().any(|f| f.running())
+            || self.anim.workspace.is_some_and(|(_, f)| f.running())
+        {
+            window.request_animation_frame();
+        }
+        let leaving_menu = self
+            .anim
+            .menu
+            .as_ref()
+            .map(|m| menu::render(&m.item, true, |_: &mut Self, _| {}, cx));
         let context_menu = self
             .menu
             .as_ref()
-            .map(|m| menu::render(m, |this: &mut Self, _| this.menu = None, cx));
-        let palette = self.render_palette(cx);
+            .map(|m| menu::render(m, false, |this: &mut Self, cx| this.close_menu(cx), cx));
+        let leaving_palette = self
+            .anim
+            .palette
+            .as_ref()
+            .map(|p| self.render_palette(&p.item, true, cx));
+        let palette = self
+            .palette
+            .as_ref()
+            .map(|p| self.render_palette(p, false, cx));
         div()
             .track_focus(&self.focus)
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
@@ -1877,7 +1937,8 @@ impl Render for CozzleApp {
                 if event.keystroke.key != "escape" {
                     return;
                 }
-                if this.menu.take().is_some() {
+                if this.menu.is_some() {
+                    this.close_menu(cx);
                     cx.notify();
                 } else if this.renaming.take().is_some() {
                     this.focus_active(window, cx);
@@ -1898,95 +1959,100 @@ impl Render for CozzleApp {
                     .flex_1()
                     .min_h(px(0.))
                     .flex()
-                    .when(!self.sidebar_hidden, |row| {
-                        row.child(self.render_sidebar(cx))
-                    })
+                    .children(self.side_slot(true, cx))
                     .child(self.render_main(cx))
-                    .when(!self.inspector_hidden, |row| {
-                        row.child(self.render_inspector(cx))
-                    }),
+                    .children(self.side_slot(false, cx)),
             )
             .child(self.render_status_bar(cx))
+            .children(leaving_menu)
             .children(context_menu)
+            .children(leaving_palette)
             .children(palette)
     }
 }
 
 impl CozzleApp {
-    fn render_palette(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let palette = self.palette.as_ref()?;
-        let matches = self.palette_matches(cx);
+    /// `leaving`이면 이미 닫힌 팔레트가 흐려지는 모습이라 누름을 받지 않는다.
+    fn render_palette(&self, palette: &Palette, leaving: bool, cx: &Context<Self>) -> AnyElement {
+        let matches = Self::palette_rows(palette, cx);
         let selected = palette.selected.min(matches.len().saturating_sub(1));
-        Some(
-            deferred(
+        let card = div()
+            .id(if leaving { "palette-out" } else { "palette" })
+            .when(!leaving, |d| {
+                d.occlude().on_mouse_down_out(
+                    cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
+                )
+            })
+            .w(px(560.))
+            .max_h(px(440.))
+            .flex()
+            .flex_col()
+            .p(px(6.))
+            .rounded(px(10.))
+            .bg(theme::sidebar())
+            .border_1()
+            .border_color(theme::border())
+            .shadow_lg()
+            .child(Input::new(&palette.input))
+            .child(
                 div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
+                    .id("palette-list")
+                    .mt(px(6.))
                     .flex()
-                    .justify_center()
-                    .pt(px(72.))
-                    .child(
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .when(matches.is_empty(), |d| {
+                        d.child(note("맞는 명령이 없습니다"))
+                    })
+                    .children(matches.into_iter().enumerate().map(|(i, s)| {
+                        let keys = s.keys();
                         div()
-                            .id("palette")
-                            .occlude()
-                            .w(px(560.))
-                            .max_h(px(440.))
+                            .id(("palette-row", i))
+                            .h(px(30.))
+                            .flex_shrink_0()
+                            .px(px(10.))
                             .flex()
-                            .flex_col()
-                            .p(px(6.))
-                            .rounded(px(10.))
-                            .bg(theme::sidebar())
-                            .border_1()
-                            .border_color(theme::border())
-                            .shadow_lg()
-                            .on_mouse_down_out(
-                                cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
-                            )
-                            .child(Input::new(&palette.input))
+                            .items_center()
+                            .justify_between()
+                            .rounded(px(6.))
+                            .when(i == selected, |r| r.bg(theme::accent()))
+                            .relative()
+                            .child(crate::motion::hover_fill(theme::selection(), 6.))
+                            .when(!leaving, |r| {
+                                r.on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Some(p) = &mut this.palette {
+                                        p.selected = i;
+                                    }
+                                    this.run_palette(window, cx);
+                                }))
+                            })
+                            .child(s.label)
                             .child(
                                 div()
-                                    .id("palette-list")
-                                    .mt(px(6.))
-                                    .flex()
-                                    .flex_col()
-                                    .overflow_y_scroll()
-                                    .when(matches.is_empty(), |d| {
-                                        d.child(note("맞는 명령이 없습니다"))
-                                    })
-                                    .children(matches.into_iter().enumerate().map(|(i, s)| {
-                                        let keys = s.keys();
-                                        div()
-                                            .id(("palette-row", i))
-                                            .h(px(30.))
-                                            .flex_shrink_0()
-                                            .px(px(10.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .rounded(px(6.))
-                                            .when(i == selected, |r| r.bg(theme::accent()))
-                                            .hover(|r| r.bg(theme::selection()))
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                if let Some(p) = &mut this.palette {
-                                                    p.selected = i;
-                                                }
-                                                this.run_palette(window, cx);
-                                            }))
-                                            .child(s.label)
-                                            .child(
-                                                div()
-                                                    .text_size(px(12.))
-                                                    .text_color(theme::text_secondary())
-                                                    .child(keys),
-                                            )
-                                    })),
-                            ),
-                    ),
-            )
-            .with_priority(2),
+                                    .text_size(px(12.))
+                                    .text_color(theme::text_secondary())
+                                    .child(keys),
+                            )
+                    })),
+            );
+        let card = if leaving {
+            crate::motion::fade_out(card, "palette-out").into_any_element()
+        } else {
+            crate::motion::drop_in(card, "palette-in").into_any_element()
+        };
+        deferred(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .justify_center()
+                .pt(px(72.))
+                .child(card),
         )
+        .with_priority(2)
+        .into_any_element()
     }
 }
 
@@ -2083,16 +2149,17 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         this.focus_active(window, cx);
     }))
     .on_action(cx.listener(|this: &mut A, _: &ToggleWorkspace, _, cx| {
-        let ws = &mut this.workspaces[this.active_workspace];
-        ws.open = !ws.open;
+        this.fold_workspace(this.active_workspace, cx);
         cx.notify();
     }))
     .on_action(cx.listener(|this: &mut A, _: &ToggleSidebar, _, cx| {
         this.sidebar_hidden = !this.sidebar_hidden;
+        this.anim.sides[0].start(cx);
         cx.notify();
     }))
     .on_action(cx.listener(|this: &mut A, _: &ToggleInspector, _, cx| {
         this.inspector_hidden = !this.inspector_hidden;
+        this.anim.sides[1].start(cx);
         cx.notify();
     }))
     .on_action(cx.listener(|this: &mut A, _: &ShowFiles, _, cx| this.jump_panel(Panel::Files, cx)))
@@ -2197,6 +2264,11 @@ impl Render for Tip {
             .text_color(theme::text())
             .font_family(theme::UI_FONT)
             .child(self.0.clone())
+            .with_animation(
+                "tip-in",
+                crate::motion::fade_in(crate::motion::ENTER),
+                |d, t| d.opacity(t),
+            )
     }
 }
 
@@ -2333,7 +2405,8 @@ fn toggle_row(
         .items_start()
         .gap(px(12.))
         .rounded(px(6.))
-        .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+        .relative()
+        .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
         .on_click(toggle)
         .child(
             div()
@@ -2386,7 +2459,8 @@ fn choice_row(
         .items_center()
         .gap(px(8.))
         .rounded(px(6.))
-        .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+        .relative()
+        .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
         .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
             let list = entries(this, cx);
             this.open_menu(event.position(), list, cx);
@@ -2631,7 +2705,8 @@ fn icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {
         .justify_center()
         .flex_shrink_0()
         .rounded(px(6.))
-        .hover(|s| s.bg(theme::selection()))
+        .relative()
+        .child(crate::motion::hover_fill(theme::selection(), 6.))
         .child(icon(name, 16., theme::text_secondary()))
 }
 
@@ -2796,6 +2871,55 @@ impl CozzleApp {
             }
         })
     }
+
+    /// 좌·우 사이드바 자리. 접고 펴는 동안은 넓이만 줄고 늘며, 내용은 제 넓이 그대로 밀려난다.
+    fn side_slot(&self, left: bool, cx: &Context<Self>) -> Option<AnyElement> {
+        let (hidden, width, fold) = if left {
+            (self.sidebar_hidden, self.sidebar_width, self.anim.sides[0])
+        } else {
+            (
+                self.inspector_hidden,
+                self.inspector_width,
+                self.anim.sides[1],
+            )
+        };
+        let amount = fold.amount(!hidden);
+        if amount <= 0. {
+            return None;
+        }
+        let side = if left {
+            self.render_sidebar(cx).into_any_element()
+        } else {
+            self.render_inspector(cx).into_any_element()
+        };
+        if amount >= 1. {
+            return Some(side);
+        }
+        Some(
+            div()
+                .w(px(width * amount))
+                .flex_shrink_0()
+                .flex()
+                .overflow_hidden()
+                .when(left, |d| d.justify_end())
+                .child(side)
+                .into_any_element(),
+        )
+    }
+
+    /// 워크스페이스의 탭 목록을 접거나 편다.
+    fn fold_workspace(&mut self, index: usize, cx: &App) {
+        let Some(ws) = self.workspaces.get_mut(index) else {
+            return;
+        };
+        ws.open = !ws.open;
+        let mut fold = match self.anim.workspace {
+            Some((i, fold)) if i == index => fold,
+            _ => crate::motion::Fold::default(),
+        };
+        fold.start(cx);
+        self.anim.workspace = Some((index, fold));
+    }
 }
 
 // ── 좌측: 워크스페이스와 탭 목록 ─────────────────────────────
@@ -2874,10 +2998,10 @@ impl CozzleApp {
             .gap(px(6.))
             .px(px(4.))
             .rounded(px(6.))
-            .hover(|s| s.bg(theme::selection()))
+            .relative()
+            .child(crate::motion::hover_fill(theme::selection(), 6.))
             .on_click(cx.listener(move |this, _, _, cx| {
-                let ws = &mut this.workspaces[index];
-                ws.open = !ws.open;
+                this.fold_workspace(index, cx);
                 cx.notify();
             }))
             .on_mouse_down(
@@ -2905,12 +3029,28 @@ impl CozzleApp {
                     .child(ws.name.clone()),
             );
 
+        // 접고 펴는 동안은 높이를 줄이고 늘린다. 줄 수로 펼친 높이를 어림한다.
+        let fold = self
+            .anim
+            .workspace
+            .filter(|&(i, fold)| i == index && fold.running())
+            .map(|(_, fold)| fold.amount(ws.open));
         div()
             .flex()
             .flex_col()
             .gap(px(1.))
+            .when_some(fold, |d, amount| {
+                let mut rows = (ws.tabs.len() + 1) as f32 * (ROW_HEIGHT + 1.);
+                if self.new_tab_menu == Some(index) {
+                    rows += TabKind::ALL.len() as f32 * (ROW_HEIGHT + 1.);
+                }
+                for tab in &ws.tabs {
+                    rows += self.subagent_rows(index, tab.id, cx).len() as f32 * (ROW_HEIGHT + 1.);
+                }
+                d.max_h(px(ROW_HEIGHT + rows * amount)).overflow_hidden()
+            })
             .child(header)
-            .when(ws.open, |list| {
+            .when(ws.open || fold.is_some(), |list| {
                 list.children(ws.tabs.iter().enumerate().flat_map(|(tab_index, tab)| {
                     let current = index == self.active_workspace && tab_index == self.active_tab;
                     let visual = tab_visual(tab, 14., cx);
@@ -3015,7 +3155,8 @@ impl CozzleApp {
                     .pl(px(20.))
                     .rounded(px(6.))
                     .text_color(theme::text_muted())
-                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                    .relative()
+                    .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.new_tab_menu = if open { None } else { Some(workspace) };
                         cx.notify();
@@ -3026,7 +3167,7 @@ impl CozzleApp {
             .when(open, |menu| {
                 menu.children(TabKind::ALL.into_iter().map(|kind| {
                     let (icon_name, tint) = tab_icon(kind);
-                    div()
+                    let row = div()
                         .id(SharedString::from(format!(
                             "new-tab-{workspace}-{}",
                             kind.label()
@@ -3037,13 +3178,18 @@ impl CozzleApp {
                         .gap(px(7.))
                         .pl(px(40.))
                         .rounded(px(6.))
-                        .hover(|s| s.bg(theme::selection()))
+                        .relative()
+                        .child(crate::motion::hover_fill(theme::selection(), 6.))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_tab(workspace, kind);
                             cx.notify();
                         }))
                         .child(icon(icon_name, 14., tint))
-                        .child(kind.label())
+                        .child(kind.label());
+                    crate::motion::drop_in(
+                        row,
+                        SharedString::from(format!("new-tab-in-{workspace}-{}", kind.label())),
+                    )
                 }))
             })
     }
@@ -3215,7 +3361,7 @@ impl CozzleApp {
 
         // 탭 줄 + 버튼 아래로 펼치는 탭 종류 메뉴.
         let strip_menu = self.strip_menu.then(|| {
-            div()
+            let menu = div()
                 .id("strip-menu")
                 .absolute()
                 .top(px(BAR_HEIGHT + 4.))
@@ -3244,7 +3390,8 @@ impl CozzleApp {
                         .gap(px(8.))
                         .px(px(8.))
                         .rounded(px(5.))
-                        .hover(|s| s.bg(theme::selection()))
+                        .relative()
+                        .child(crate::motion::hover_fill(theme::selection(), 5.))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.strip_menu = false;
                             this.open_tab(workspace, kind);
@@ -3258,7 +3405,8 @@ impl CozzleApp {
                                 .text_color(theme::text_muted())
                                 .child(keys)
                         }))
-                }))
+                }));
+            crate::motion::drop_in(menu, "strip-menu-in")
         });
 
         div()
@@ -3272,7 +3420,34 @@ impl CozzleApp {
             .children(self.hidden_terminals())
             .child(strip)
             .child(self.render_body(cx))
+            .children(self.tab_blink())
             .children(strip_menu)
+    }
+
+    /// 탭을 바꾸면 본문을 배경색 막으로 덮었다가 아주 짧게 걷는다. 본문 요소는 그대로라
+    /// 터미널·브라우저가 다시 만들어지지 않는다. 브라우저는 운영체제 뷰가 위에 떠서 막이 보이지 않는다.
+    /// 나눠 보기는 칸을 누를 때마다 바뀌어 덮지 않는다.
+    fn tab_blink(&self) -> Option<impl IntoElement> {
+        if self.split.is_some() {
+            return None;
+        }
+        let tab = self.workspaces[self.active_workspace]
+            .tabs
+            .get(self.active_tab)?;
+        Some(
+            div()
+                .absolute()
+                .top(px(BAR_HEIGHT))
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .bg(theme::background())
+                .with_animation(
+                    ("tab-blink", tab.id),
+                    crate::motion::fade_in(crate::motion::BLINK),
+                    |d, t| d.opacity(1. - t),
+                ),
+        )
     }
 
     fn hidden_terminals(&self) -> Option<Div> {
@@ -3412,50 +3587,83 @@ impl CozzleApp {
 
 impl CozzleApp {
     fn render_inspector(&self, cx: &Context<Self>) -> impl IntoElement {
-        let segments = div()
-            .flex_1()
-            .min_w(px(0.))
-            .flex()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(7.))
-            .bg(theme::segment_track())
-            .children(Panel::ALL.into_iter().map(|panel| {
-                let on = panel == self.panel;
-                div()
-                    .id(panel.label())
-                    .relative()
-                    .when(self.show_hints.is_some(), |d| {
-                        d.children(self.held_badge(panel.label()))
-                    })
-                    .flex_1()
-                    .h(px(22.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(5.))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if on {
-                        rgb(0xFFFFFF)
-                    } else {
-                        theme::text_secondary()
-                    })
-                    .when(on, |s| s.bg(theme::segment_on()))
-                    .tooltip(tip(panel.label()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.jump_panel(panel, cx);
-                    }))
-                    .child(icon(
-                        panel.icon(),
-                        14.,
-                        if on {
-                            rgb(0xFFFFFF)
-                        } else {
-                            theme::text_secondary()
+        // 선택 배경은 버튼마다 두지 않고 하나를 직전 구역에서 지금 구역으로 미끄러뜨린다.
+        // 알림·설정은 줄에 없으니 배경을 감추고, 거기서 돌아오면 제자리에서 떠오른다.
+        let slot = |panel: Panel| Panel::ALL.iter().position(|&p| p == panel);
+        let count = Panel::ALL.len();
+        let thumb = slot(self.panel).map(|to| {
+            let from = self.anim.panel_from.and_then(slot);
+            let id = ("segment-thumb", from.unwrap_or(count) * (count + 1) + to);
+            let thumb = div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(relative(1. / count as f32))
+                .rounded(px(5.))
+                .bg(theme::segment_on());
+            match from {
+                Some(from) => thumb
+                    .with_animation(
+                        id,
+                        Animation::new(crate::motion::MOVE).with_easing(crate::motion::ease_in_out),
+                        move |d, t| {
+                            let at = from as f32 + (to as f32 - from as f32) * t;
+                            d.left(relative(at / count as f32))
                         },
-                    ))
-            }));
+                    )
+                    .into_any_element(),
+                None => crate::motion::appear(
+                    thumb.left(relative(to as f32 / count as f32)),
+                    id,
+                    crate::motion::FADE,
+                )
+                .into_any_element(),
+            }
+        });
+        let segments =
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .p(px(2.))
+                .rounded(px(7.))
+                .bg(theme::segment_track())
+                .child(div().relative().flex().children(thumb).children(
+                    Panel::ALL.into_iter().map(|panel| {
+                        let on = panel == self.panel;
+                        div()
+                            .id(panel.label())
+                            .relative()
+                            .when(self.show_hints.is_some(), |d| {
+                                d.children(self.held_badge(panel.label()))
+                            })
+                            .flex_1()
+                            .h(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(5.))
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if on {
+                                rgb(0xFFFFFF)
+                            } else {
+                                theme::text_secondary()
+                            })
+                            .tooltip(tip(panel.label()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.jump_panel(panel, cx);
+                            }))
+                            .child(icon(
+                                panel.icon(),
+                                14.,
+                                if on {
+                                    rgb(0xFFFFFF)
+                                } else {
+                                    theme::text_secondary()
+                                },
+                            ))
+                    }),
+                ));
 
         let toggle = |panel: Panel| {
             cx.listener(
@@ -3538,7 +3746,11 @@ impl CozzleApp {
                     .overflow_y_scroll()
                     .px(px(8.))
                     .pb(px(8.))
-                    .child(body),
+                    .child(crate::motion::appear(
+                        div().child(body),
+                        ("panel-body", self.panel as usize),
+                        crate::motion::FADE,
+                    )),
             )
             .child(self.resize_handle(false, cx))
     }
@@ -3582,7 +3794,8 @@ impl CozzleApp {
                     .pl(px(4. + row.depth as f32 * 14.))
                     .pr(px(6.))
                     .rounded(px(6.))
-                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                    .relative()
+                    .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if is_dir {
                             this.workspaces[workspace].toggle_dir(&path);
@@ -3788,9 +4001,16 @@ impl CozzleApp {
                 } else {
                     format!("{}\n{}", alert.title, alert.body)
                 };
-                div()
+                // 알림마다 다른 이름이라 새 알림만 떠오른다.
+                let stamp = alert
+                    .at
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(index, |d| d.as_nanos() as usize);
+                let row = div()
+                    .id(("alert", stamp))
                     .rounded(px(6.))
-                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                    .relative()
+                    .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -3843,7 +4063,8 @@ impl CozzleApp {
                                 .text_color(theme::text_secondary())
                                 .child(alert.body.clone()),
                         )
-                    })
+                    });
+                crate::motion::drop_in(row, ("alert-in", stamp))
             }))
     }
 
@@ -3852,70 +4073,79 @@ impl CozzleApp {
             .flex()
             .flex_col()
             .child(settings_tabs(self.settings_tab, cx))
-            .map(|panel| match self.settings_tab {
-                SettingsTab::Agent => panel
-                    .child(toggle_row(
-                        "bypass-permissions",
-                        "권한 확인 없이 실행",
-                        "새로 여는 Claude Code·Codex부터 적용",
-                        self.settings.bypass_permissions,
-                        cx.listener(|this, _, _, cx| {
-                            this.settings.bypass_permissions = !this.settings.bypass_permissions;
-                            this.settings_error = this.settings.save().err();
-                            cx.notify();
-                        }),
-                    ))
-                    .child(toggle_row(
-                        "keep-awake",
-                        "작업 중 잠자기 막기",
-                        "Claude Code·Codex가 도는 동안",
-                        self.settings.keep_awake,
-                        cx.listener(|this, _, _, cx| {
-                            this.settings.keep_awake = !this.settings.keep_awake;
-                            this.settings_error = this.settings.save().err();
-                            cx.notify();
-                        }),
-                    ))
-                    .child(toggle_row(
-                        "system-notifications",
-                        "시스템 알림",
-                        "자리를 비웠거나 다른 탭을 볼 때 운영체제 알림으로도 띄우기",
-                        self.settings.system_notifications,
-                        cx.listener(|this, _, _, cx| {
-                            this.settings.system_notifications =
-                                !this.settings.system_notifications;
-                            this.settings_error = this.settings.save().err();
-                            cx.notify();
-                        }),
-                    )),
-                SettingsTab::Terminal => panel.child(self.render_terminal_settings(cx)).children(
-                    self.settings_error.clone().map(|e| {
-                        status_line(format!("설정을 저장하지 못했습니다: {e}"), true).px(px(10.))
-                    }),
-                ),
-                SettingsTab::Extensions => panel.child(crate::extensions::settings_panel()),
-                SettingsTab::Browser => panel.child(self.render_browser_settings(cx)),
-                SettingsTab::Shortcuts => {
-                    panel.children(shortcuts::list().into_iter().map(|(label, keys)| {
-                        div()
-                            .h(px(24.))
-                            .px(px(10.))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_size(px(12.))
-                            .child(div().text_color(theme::text_secondary()).child(label))
-                            .child(
+            .child(crate::motion::appear(
+                div()
+                    .flex()
+                    .flex_col()
+                    .map(|panel| match self.settings_tab {
+                        SettingsTab::Agent => panel
+                            .child(toggle_row(
+                                "bypass-permissions",
+                                "권한 확인 없이 실행",
+                                "새로 여는 Claude Code·Codex부터 적용",
+                                self.settings.bypass_permissions,
+                                cx.listener(|this, _, _, cx| {
+                                    this.settings.bypass_permissions =
+                                        !this.settings.bypass_permissions;
+                                    this.settings_error = this.settings.save().err();
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(toggle_row(
+                                "keep-awake",
+                                "작업 중 잠자기 막기",
+                                "Claude Code·Codex가 도는 동안",
+                                self.settings.keep_awake,
+                                cx.listener(|this, _, _, cx| {
+                                    this.settings.keep_awake = !this.settings.keep_awake;
+                                    this.settings_error = this.settings.save().err();
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(toggle_row(
+                                "system-notifications",
+                                "시스템 알림",
+                                "자리를 비웠거나 다른 탭을 볼 때 운영체제 알림으로도 띄우기",
+                                self.settings.system_notifications,
+                                cx.listener(|this, _, _, cx| {
+                                    this.settings.system_notifications =
+                                        !this.settings.system_notifications;
+                                    this.settings_error = this.settings.save().err();
+                                    cx.notify();
+                                }),
+                            )),
+                        SettingsTab::Terminal => panel
+                            .child(self.render_terminal_settings(cx))
+                            .children(self.settings_error.clone().map(|e| {
+                                status_line(format!("설정을 저장하지 못했습니다: {e}"), true)
+                                    .px(px(10.))
+                            })),
+                        SettingsTab::Extensions => panel.child(crate::extensions::settings_panel()),
+                        SettingsTab::Browser => panel.child(self.render_browser_settings(cx)),
+                        SettingsTab::Shortcuts => {
+                            panel.children(shortcuts::list().into_iter().map(|(label, keys)| {
                                 div()
-                                    .px(px(6.))
-                                    .rounded(px(4.))
-                                    .bg(theme::selection())
-                                    .text_size(px(11.))
-                                    .child(keys),
-                            )
-                    }))
-                }
-            })
+                                    .h(px(24.))
+                                    .px(px(10.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .text_size(px(12.))
+                                    .child(div().text_color(theme::text_secondary()).child(label))
+                                    .child(
+                                        div()
+                                            .px(px(6.))
+                                            .rounded(px(4.))
+                                            .bg(theme::selection())
+                                            .text_size(px(11.))
+                                            .child(keys),
+                                    )
+                            }))
+                        }
+                    }),
+                SharedString::from(format!("settings-{}", self.settings_tab.label())),
+                crate::motion::FADE,
+            ))
     }
 
     /// 터미널 설정: 글꼴·모양·동작·셸 묶음.
@@ -4260,7 +4490,8 @@ impl CozzleApp {
                         .gap(px(6.))
                         .px(px(6.))
                         .rounded(px(6.))
-                        .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                        .relative()
+                        .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !this.agent_folded.remove(&(tool, kind)) {
                                 this.agent_folded.insert((tool, kind));
@@ -4317,7 +4548,8 @@ impl CozzleApp {
             .pr(px(8.))
             .py(px(5.))
             .rounded(px(6.))
-            .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+            .relative()
+            .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
             .on_click(
                 cx.listener(move |this, _, window, cx| this.open_config_file(&path, window, cx)),
             )
@@ -4702,11 +4934,15 @@ impl CozzleApp {
                         .text_color(theme::text())
                         .child(name),
                 )
-                .child(
-                    div()
-                        .text_color(theme::text_muted())
-                        .child(detail.join(" · ")),
-                )
+                .child({
+                    // 값이 바뀔 때마다 새 값이 떠오른다.
+                    let detail = detail.join(" · ");
+                    crate::motion::appear(
+                        div().text_color(theme::text_muted()).child(detail.clone()),
+                        SharedString::from(format!("usage-{name}-{detail}")),
+                        crate::motion::FADE,
+                    )
+                })
         };
         div()
             .h(px(STATUS_HEIGHT))

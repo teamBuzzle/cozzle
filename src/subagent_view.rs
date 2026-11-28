@@ -264,7 +264,8 @@ impl CozzleApp {
             .rounded(px(6.))
             .text_size(px(11.))
             .text_color(theme::text_muted())
-            .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+            .relative()
+            .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.sub.folded.remove(&tab_id) {
                     this.sub.folded.insert(tab_id);
@@ -317,56 +318,64 @@ impl CozzleApp {
                     .into_any_element(),
             };
             let clicked = agent.clone();
+            // 새로 생긴 줄은 살짝 내려오며 떠오른다.
+            let appear = SharedString::from(format!("subagent-in-{tab_id}-{}", agent.id));
             rows.push(
-                div()
-                    .id(SharedString::from(format!(
-                        "subagent-{tab_id}-{}",
-                        agent.id
-                    )))
-                    .h(px(SUB_ROW_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .pl(px(40.))
-                    .pr(px(6.))
-                    .rounded(px(6.))
-                    .text_size(px(12.))
-                    .when(current, |row| row.bg(theme::selection()))
-                    .when(!current, |row| row.hover(|s| s.bg(rgba(0xFFFFFF0F))))
-                    .tooltip({
-                        let tip = format!(
-                            "{} · {} · {}",
-                            agent.kind,
-                            agent.state.label(),
-                            subagents::elapsed_label(agent.elapsed)
-                        );
-                        move |_, cx| cx.new(|_| Tip(tip.clone().into())).into()
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_subagent(workspace, &clicked, window, cx);
-                        cx.notify();
-                    }))
-                    .child(mark)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .truncate()
-                            .text_color(if agent.state == State::Running {
-                                theme::text()
-                            } else {
-                                theme::text_secondary()
-                            })
-                            .child(agent.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(11.))
-                            .text_color(theme::text_muted())
-                            .child(subagents::elapsed_label(agent.elapsed)),
-                    )
-                    .into_any_element(),
+                crate::motion::drop_in(
+                    div()
+                        .id(SharedString::from(format!(
+                            "subagent-{tab_id}-{}",
+                            agent.id
+                        )))
+                        .h(px(SUB_ROW_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .pl(px(40.))
+                        .pr(px(6.))
+                        .rounded(px(6.))
+                        .text_size(px(12.))
+                        .when(current, |row| row.bg(theme::selection()))
+                        .relative()
+                        .when(!current, |row| {
+                            row.child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
+                        })
+                        .tooltip({
+                            let tip = format!(
+                                "{} · {} · {}",
+                                agent.kind,
+                                agent.state.label(),
+                                subagents::elapsed_label(agent.elapsed)
+                            );
+                            move |_, cx| cx.new(|_| Tip(tip.clone().into())).into()
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_subagent(workspace, &clicked, window, cx);
+                            cx.notify();
+                        }))
+                        .child(mark)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_color(if agent.state == State::Running {
+                                    theme::text()
+                                } else {
+                                    theme::text_secondary()
+                                })
+                                .child(agent.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(11.))
+                                .text_color(theme::text_muted())
+                                .child(subagents::elapsed_label(agent.elapsed)),
+                        ),
+                    appear,
+                )
+                .into_any_element(),
             );
         }
         rows

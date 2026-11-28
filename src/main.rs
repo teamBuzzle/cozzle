@@ -11,6 +11,7 @@ mod ipc;
 mod js_dialogs;
 mod menu;
 mod menubar;
+mod motion;
 mod notify;
 mod session;
 mod sessions;
@@ -69,6 +70,7 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             gpui_cn::init(cx);
+            motion::sync_reduce_motion(cx);
             // 입력 칸 같은 구성요소도 앱처럼 어두운 색을 쓴다.
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
             // ⌘0은 10번째 탭이라 터미널 글자 크기 되돌리기에서 뺀다.

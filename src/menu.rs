@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme;
@@ -53,12 +54,14 @@ pub struct Menu<T> {
 }
 
 /// 메뉴를 창 맨 위에 그린다. 항목을 누르면 메뉴를 닫고 실행한다.
-/// `close`는 메뉴 밖을 눌렀을 때 부른다.
+/// `close`는 메뉴 밖을 눌렀을 때 부른다. `leaving`이면 이미 닫힌 메뉴가 흐려지는 모습이라
+/// 누름을 받지 않는다.
 pub fn render<T: 'static>(
     menu: &Menu<T>,
+    leaving: bool,
     close: impl Fn(&mut T, &mut Context<T>) + Clone + 'static,
     cx: &Context<T>,
-) -> impl IntoElement {
+) -> AnyElement {
     let outside = close.clone();
     let rows = menu
         .entries
@@ -86,49 +89,66 @@ pub fn render<T: 'static>(
                     } else {
                         theme::text()
                     })
-                    .hover(|s| s.bg(theme::accent()).text_color(theme::text()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        close(this, cx);
-                        run(this, window, cx);
-                        cx.notify();
-                    }))
+                    .relative()
+                    .child(crate::motion::hover_fill(theme::accent(), 5.))
+                    .hover(|s| s.text_color(theme::text()))
+                    .when(!leaving, |d| {
+                        d.on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            close(this, cx);
+                            run(this, window, cx);
+                            cx.notify();
+                        }))
+                    })
                     .child(label.clone())
                     .into_any_element()
             }
         });
-    deferred(
-        anchored().position(menu.at).snap_to_window().child(
-            div()
-                .id("context-menu")
-                .occlude()
+    let panel = div()
+        .id(if leaving {
+            "context-menu-out"
+        } else {
+            "context-menu"
+        })
+        .when(!leaving, |d| {
+            d.occlude()
                 // 메뉴를 누른 클릭이 아래에 깔린 줄까지 가지 않게 막는다.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .min_w(px(200.))
-                // 글꼴 목록처럼 길면 스크롤한다.
-                .max_h(px(420.))
-                .overflow_y_scroll()
-                .p(px(4.))
-                .flex()
-                .flex_col()
-                .rounded(px(8.))
-                .bg(theme::sidebar())
-                .border_1()
-                .border_color(theme::border())
-                .shadow_lg()
-                .text_size(px(13.))
-                .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    // 다른 곳을 우클릭하면 그쪽이 새 메뉴를 연다.
-                    if event.button == MouseButton::Left {
-                        outside(this, cx);
-                        cx.notify();
-                    }
-                }))
-                .children(rows),
-        ),
-    )
-    .with_priority(1)
+        })
+        .min_w(px(200.))
+        // 글꼴 목록처럼 길면 스크롤한다.
+        .max_h(px(420.))
+        .overflow_y_scroll()
+        .p(px(4.))
+        .flex()
+        .flex_col()
+        .rounded(px(8.))
+        .bg(theme::sidebar())
+        .border_1()
+        .border_color(theme::border())
+        .shadow_lg()
+        .text_size(px(13.))
+        .when(!leaving, |d| {
+            d.on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                // 다른 곳을 우클릭하면 그쪽이 새 메뉴를 연다.
+                if event.button == MouseButton::Left {
+                    outside(this, cx);
+                    cx.notify();
+                }
+            }))
+        })
+        .children(rows);
+    // 여는 자리마다 새로 움직인다.
+    let place = (f32::from(menu.at.x) as usize) << 16 | f32::from(menu.at.y) as usize;
+    let panel = if leaving {
+        crate::motion::fade_out(panel, ("menu-out", place)).into_any_element()
+    } else {
+        crate::motion::drop_in(panel, ("menu-in", place)).into_any_element()
+    };
+    deferred(anchored().position(menu.at).snap_to_window().child(panel))
+        .with_priority(1)
+        .into_any_element()
 }
 
 /// 파일 관리자에서 보기. 운영체제마다 부르는 이름이 다르다.
