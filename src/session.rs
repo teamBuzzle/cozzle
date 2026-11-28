@@ -67,6 +67,8 @@ pub struct SavedTab {
     pub cursor: Option<(u32, u32)>,
     /// 업데이트로 다시 켤 때만 채운다(`restore.json`).
     pub restore: Restore,
+    /// 터미널 호스트의 터미널 번호. 다시 켜면 이 터미널에 다시 붙는다.
+    pub pty: Option<u64>,
 }
 
 /// 업데이트로 다시 켤 때 탭 하나가 넘겨받는 것.
@@ -158,6 +160,7 @@ fn to_json(saved: &Saved) -> Value {
                 "file": tab.file,
                 "preview": tab.preview,
                 "cursor": tab.cursor.map(|(l, c)| [l, c]),
+                "pty": tab.pty,
                 "repo": tab.repo,
                 "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
             })).collect::<Vec<_>>(),
@@ -219,6 +222,7 @@ fn from_json(value: &Value) -> Option<Saved> {
                                 Some((c.first()?.as_u64()? as u32, c.get(1)?.as_u64()? as u32))
                             }),
                             restore: Restore::default(),
+                            pty: tab["pty"].as_u64(),
                         })
                     })
                     .collect(),
@@ -413,6 +417,7 @@ mod tests {
                         preview: false,
                         cursor: None,
                         restore: Restore::default(),
+                        pty: None,
                     },
                     SavedTab {
                         kind: TabKind::Browser,
@@ -425,6 +430,7 @@ mod tests {
                         preview: false,
                         cursor: None,
                         restore: Restore::default(),
+                        pty: None,
                     },
                     SavedTab {
                         kind: TabKind::Editor,
@@ -437,6 +443,7 @@ mod tests {
                         preview: true,
                         cursor: None,
                         restore: Restore::default(),
+                        pty: None,
                     },
                     SavedTab {
                         kind: TabKind::Graph,
@@ -449,6 +456,7 @@ mod tests {
                         preview: false,
                         cursor: None,
                         restore: Restore::default(),
+                        pty: None,
                     },
                 ],
             }],
@@ -512,6 +520,7 @@ mod tests {
             preview: false,
             cursor: Some((12, 3)),
             restore,
+            pty: Some(4),
         };
         let shell = Restore {
             scrollback: vec!["$ npm run dev".into(), "ready on :3000".into()],
@@ -550,6 +559,7 @@ mod tests {
         assert!(tabs[1].restore.is_empty());
         assert_eq!(tabs[2].restore, editor);
         assert_eq!(tabs[2].cursor, Some((12, 3)));
+        assert_eq!(tabs[0].pty, Some(4));
         assert_eq!((back.panel, back.settings_tab), (Some(5), Some(1)));
         // 다른 판의 파일과 줄 바꿈이 든 명령은 받지 않는다.
         let mut other = from_json(&to_json(&saved)).unwrap();

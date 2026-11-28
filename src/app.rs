@@ -477,6 +477,11 @@ impl CozzleApp {
         });
         cx.on_app_quit(|this, cx| {
             this.save_session(cx);
+            // 보통으로 끝내면 터미널 호스트의 터미널도 모두 닫는다. 업데이트로 다시 켤 때와 충돌 때만 남는다.
+            #[cfg(unix)]
+            if !crate::pty_client::DETACH.load(std::sync::atomic::Ordering::Relaxed) {
+                crate::pty_client::shutdown();
+            }
             async {}
         })
         .detach();
@@ -568,7 +573,9 @@ impl CozzleApp {
                     ws.tabs
                         .iter()
                         .enumerate()
-                        .filter(|(_, t)| t.startup.is_some() || !t.replay.is_empty())
+                        .filter(|(_, t)| {
+                            t.startup.is_some() || !t.replay.is_empty() || t.pty.is_some()
+                        })
                         .map(move |(t, _)| (w, t))
                 })
                 .collect();
@@ -2579,6 +2586,7 @@ impl CozzleApp {
             .with_appearance(s.appearance());
         let engine = s.engine();
         let (shell, shell_args) = (s.shell, s.shell_args);
+        let persistent = cfg!(unix) && s.persistent_terminals;
         let root = self.workspaces.get(w).map(|ws| ws.root.clone());
         let Some(tab) = self.workspaces.get_mut(w).and_then(|ws| ws.tabs.get_mut(t)) else {
             return false;
@@ -2596,6 +2604,7 @@ impl CozzleApp {
             options = options.with_env(key.clone(), value.clone());
         }
         let mut input = String::new();
+        let mut replay_file = None;
         if !env.is_empty() {
             options = options.with_env("COZZLE_TAB", tab.id.to_string());
             // CLI가 이 워크스페이스의 설정 파일을 찾는 자리.
@@ -2613,6 +2622,7 @@ impl CozzleApp {
             match file.and_then(|f| f.to_str().map(str::to_owned)) {
                 // 함수 정의를 지우는 clear 뒤에 옛 화면을 보이고 파일은 바로 지운다.
                 Some(file) => {
+                    replay_file = Some(PathBuf::from(&file));
                     let quoted = format!("'{}'", file.replace('\'', r"'\''"));
                     input.push_str(functions.trim_end_matches(" clear\n"));
                     input.push_str(&format!(" clear; cat -- {quoted}; rm -f -- {quoted}\n"));
@@ -2626,12 +2636,62 @@ impl CozzleApp {
         if !input.is_empty() {
             options = options.with_input(input);
         }
-        let terminal = cx.new(|cx| TerminalState::local(options, config, window, cx));
+        let terminal = match Self::host_source(tab, &options, replay_file, persistent) {
+            #[cfg(unix)]
+            Some(source) => {
+                let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
+                    .with_abnormal_exit_runtime(options.abnormal_exit_runtime());
+                cx.new(|cx| TerminalState::new(engine, config, window, cx))
+            }
+            _ => cx.new(|cx| TerminalState::local(options, config, window, cx)),
+        };
         terminal.update(cx, |state, cx| state.set_font_size(font, cx));
         cx.subscribe(&terminal, Self::on_terminal_event).detach();
         cx.observe(&terminal, |_, _, cx| cx.notify()).detach();
         tab.terminal = Some(terminal);
         true
+    }
+
+    /// 터미널 호스트에 띄울 터미널. 꺼져 있거나 셸 환경을 만들지 못하면 None(앱 안에서 띄운다).
+    /// 지난번 터미널 번호가 있으면 다시 붙고, 그새 끝났으면 복원 입력으로 새로 띄운다.
+    #[cfg(unix)]
+    fn host_source(
+        tab: &mut crate::workspace::Tab,
+        options: &LocalTerminalOptions,
+        cleanup: Option<PathBuf>,
+        persistent: bool,
+    ) -> Option<crate::pty_client::HostPty> {
+        if !persistent {
+            return None;
+        }
+        let spawn = crate::pty_client::spawn_from(options, std::env::vars())
+            .inspect_err(|e| eprintln!("cozzle: 터미널 호스트 환경을 만들지 못했습니다: {e}"))
+            .ok()?;
+        Some(crate::pty_client::HostPty {
+            tab: tab.id,
+            attach: tab.pty.take(),
+            spawn,
+            cleanup,
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn host_source(
+        _: &mut crate::workspace::Tab,
+        _: &LocalTerminalOptions,
+        _: Option<PathBuf>,
+        _: bool,
+    ) -> Option<()> {
+        None
+    }
+
+    /// 이 탭 터미널의 호스트 번호. 아직 띄우지 않은 탭은 지난번 번호.
+    fn host_session(tab: &crate::workspace::Tab) -> Option<u64> {
+        #[cfg(unix)]
+        if let Some(id) = crate::pty_client::session_of(tab.id) {
+            return Some(id);
+        }
+        tab.pty
     }
 
     /// 보이는 브라우저 탭에 페이지가 없으면 만든다.
@@ -7158,6 +7218,7 @@ impl CozzleApp {
                                 (at.line, at.character)
                             }),
                             restore: Default::default(),
+                            pty: Self::host_session(tab),
                         }
                     })
                     .collect(),
@@ -7246,7 +7307,12 @@ impl CozzleApp {
         let mut out = Vec::new();
         for ws in &self.workspaces {
             for tab in &ws.tabs {
-                let Some(terminal) = &tab.terminal else {
+                // 호스트에 띄운 터미널은 다시 켜도 그대로 돈다.
+                let Some(terminal) = tab
+                    .terminal
+                    .as_ref()
+                    .filter(|_| Self::host_session(tab).is_none())
+                else {
                     continue;
                 };
                 let Some(process) = terminal.read(cx).foreground().filter(|p| !p.is_shell()) else {
@@ -7325,6 +7391,9 @@ impl CozzleApp {
                 match crate::session::save_with_restore(&saved) {
                     Ok(()) => {
                         this.discard_all();
+                        // 터미널 호스트의 셸은 끝내지 않고 둔다. 다시 켠 앱이 다시 붙는다.
+                        #[cfg(unix)]
+                        crate::pty_client::DETACH.store(true, std::sync::atomic::Ordering::Relaxed);
                         cx.quit();
                     }
                     Err(error) => {
@@ -7395,6 +7464,7 @@ impl CozzleApp {
                         tab.replay = saved.restore.scrollback.clone();
                         tab.recovered = saved.restore.buffer.clone();
                         tab.cursor = saved.cursor;
+                        tab.pty = saved.pty;
                         if let Some(split) = saved_split.filter(|s| s.workspace == w) {
                             for (pane, &at) in split.panes.iter().enumerate() {
                                 if at == index {

@@ -1,0 +1,488 @@
+//! 앱 쪽 터미널 호스트 연결. 터미널을 호스트(`cozzle-cli pty-host`)에 띄우거나, 다시 켠 뒤 살아 있는 터미널에 다시 붙는다.
+//! 붙으면 호스트가 쌓아 둔 출력을 받아 화면을 되살리고 이어서 받는다. 호스트에 닿지 못하면 터미널은 시작하지 못한다고 알린다.
+
+use std::collections::HashMap;
+use std::io;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use gpui_cn::terminal::{
+    ByteHandle, ByteSink, ByteSource, ExitStatus, ForegroundProcess, LocalTerminalOptions,
+    ShellIntegration, Viewport, WorkingDirectory,
+};
+use serde_json::{Value, json};
+
+use crate::pty_proto::{self, Frame, VERSION, read_frame, write_frame};
+
+/// 업데이트로 다시 켜는 중. 이때는 터미널을 닫아도 호스트의 셸을 끝내지 않는다.
+pub static DETACH: AtomicBool = AtomicBool::new(false);
+
+/// 탭 id → 호스트의 터미널 번호. 세션에 적어 두었다가 다시 붙는다.
+static SESSIONS: Mutex<Option<HashMap<usize, u64>>> = Mutex::new(None);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 이 탭의 터미널이 호스트에 살아 있으면 그 번호.
+pub fn session_of(tab: usize) -> Option<u64> {
+    lock(&SESSIONS).as_ref()?.get(&tab).copied()
+}
+
+fn set_session(tab: usize, id: Option<u64>) {
+    let mut map = lock(&SESSIONS);
+    let map = map.get_or_insert_with(HashMap::new);
+    match id {
+        Some(id) => map.insert(tab, id),
+        None => map.remove(&tab),
+    };
+}
+
+/// 호스트에 띄울 프로그램. cozzle 터미널(LocalPty)과 같은 환경을 만든다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spawn {
+    pub program: PathBuf,
+    pub argv: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cwd: Option<PathBuf>,
+    pub input: String,
+}
+
+fn detect(program: &Path) -> ShellIntegration {
+    match program.file_name().and_then(|n| n.to_str()) {
+        Some("bash") => ShellIntegration::Bash,
+        Some("zsh") => ShellIntegration::Zsh,
+        Some("fish") => ShellIntegration::Fish,
+        Some("elvish") => ShellIntegration::Elvish,
+        Some("nu") => ShellIntegration::Nushell,
+        _ => ShellIntegration::None,
+    }
+}
+
+/// `options`와 이 앱의 환경으로 띄울 명령. gpui-cn LocalPty의 환경 규칙(TERM, 셸 통합 주입, 로그인 셸)을 따른다.
+pub fn spawn_from(
+    options: &LocalTerminalOptions,
+    base: impl IntoIterator<Item = (String, String)>,
+) -> io::Result<Spawn> {
+    let resources = ghostty_vt::shell_integration::resources_dir()?;
+    let terminfo = ghostty_vt::terminfo::dir()?;
+    Ok(build(options, base, &resources, &terminfo))
+}
+
+fn build(
+    options: &LocalTerminalOptions,
+    base: impl IntoIterator<Item = (String, String)>,
+    resources: &Path,
+    terminfo: &Path,
+) -> Spawn {
+    let mut env: std::collections::BTreeMap<String, String> = base.into_iter().collect();
+    let explicit = options.program().map(Path::to_path_buf);
+    let program = explicit
+        .clone()
+        .unwrap_or_else(gpui_cn::shell::default_shell);
+    let integration = match options.shell_integration() {
+        ShellIntegration::Detect => detect(&program),
+        other => other,
+    };
+    let mut args = options.args().to_vec();
+    let home = env.get("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
+    let cwd = match options.cwd() {
+        WorkingDirectory::Path(path) if path.is_dir() => Some(path.clone()),
+        WorkingDirectory::Path(_) | WorkingDirectory::Home => home.clone().or(Some("/".into())),
+        _ => None,
+    };
+    for name in gpui_cn::shell::FOREIGN_TERMINAL_ENV {
+        env.remove(*name);
+    }
+    for name in options.env_remove() {
+        env.remove(name);
+    }
+    let set = |env: &mut std::collections::BTreeMap<String, String>,
+               k: &str,
+               v: &dyn AsRef<std::ffi::OsStr>| {
+        env.insert(k.to_owned(), v.as_ref().to_string_lossy().into_owned());
+    };
+    set(&mut env, "TERM", &ghostty_vt::terminfo::TERM);
+    set(&mut env, "TERMINFO", &terminfo);
+    set(&mut env, "COLORTERM", &"truecolor");
+    set(&mut env, "TERM_PROGRAM", &"ghostty");
+    set(
+        &mut env,
+        "TERM_PROGRAM_VERSION",
+        &ghostty_vt::build_info::pinned_version(),
+    );
+    set(&mut env, "GHOSTTY_RESOURCES_DIR", &resources);
+    if env.get("LANG").is_none_or(|v| v.is_empty()) {
+        set(&mut env, "LANG", &"en_US.UTF-8");
+    }
+    if explicit.is_none() {
+        set(&mut env, "SHELL", &program);
+    }
+    let features = options.shell_integration_features();
+    if !features.is_empty() && integration != ShellIntegration::None {
+        set(&mut env, "GHOSTTY_SHELL_FEATURES", &features.join(","));
+    }
+    let dir = resources.join("shell-integration");
+    match integration {
+        ShellIntegration::Bash => {
+            if let Some(old) = env.get("ENV").cloned() {
+                set(&mut env, "GHOSTTY_BASH_ENV", &old);
+            }
+            set(&mut env, "ENV", &dir.join("bash/ghostty.bash"));
+            set(
+                &mut env,
+                "GHOSTTY_BASH_INJECT",
+                &if options.login() { "1 --login" } else { "1" },
+            );
+            if !env.contains_key("HISTFILE")
+                && let Some(home) = &home
+            {
+                set(&mut env, "HISTFILE", &home.join(".bash_history"));
+                set(&mut env, "GHOSTTY_BASH_UNEXPORT_HISTFILE", &"1");
+            }
+            args.insert(0, "--posix".to_owned());
+        }
+        ShellIntegration::Zsh => {
+            if let Some(old) = env.get("ZDOTDIR").cloned() {
+                set(&mut env, "GHOSTTY_ZSH_ZDOTDIR", &old);
+            }
+            set(&mut env, "ZDOTDIR", &dir.join("zsh"));
+        }
+        ShellIntegration::Fish | ShellIntegration::Elvish | ShellIntegration::Nushell => {
+            set(&mut env, "GHOSTTY_SHELL_INTEGRATION_XDG_DIR", &dir);
+            let old = env
+                .get("XDG_DATA_DIRS")
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+            set(
+                &mut env,
+                "XDG_DATA_DIRS",
+                &format!("{}:{old}", dir.display()),
+            );
+            if integration == ShellIntegration::Nushell {
+                args.extend(["--execute".to_owned(), "use ghostty *".to_owned()]);
+            }
+        }
+        _ => {}
+    }
+    for (k, v) in options.env() {
+        env.insert(k.clone(), v.clone());
+    }
+    let login = options.login()
+        && explicit.is_none()
+        && (cfg!(target_os = "macos")
+            || !matches!(
+                integration,
+                ShellIntegration::Bash | ShellIntegration::Nushell
+            ));
+    let (program, args) = if login {
+        gpui_cn::shell::login_command(&program, &args).into_parts()
+    } else {
+        (program, args)
+    };
+    let mut argv = vec![program.to_string_lossy().into_owned()];
+    argv.extend(args);
+    Spawn {
+        program,
+        argv,
+        env: env.into_iter().collect(),
+        cwd,
+        input: String::from_utf8_lossy(options.input()).into_owned(),
+    }
+}
+
+/// 호스트를 띄울 `cozzle-cli`. 앱 실행 파일 옆에 있다.
+fn cli() -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "cozzle-cli.exe"
+    } else {
+        "cozzle-cli"
+    };
+    let path = std::env::current_exe().ok()?.parent()?.join(name);
+    path.is_file().then_some(path)
+}
+
+/// 호스트에 닿아 인사를 마친 연결. 호스트가 없으면 띄운다.
+fn connect() -> io::Result<UnixStream> {
+    let socket = pty_proto::socket_path().ok_or(io::ErrorKind::NotFound)?;
+    let mut stream = match UnixStream::connect(&socket) {
+        Ok(stream) => stream,
+        Err(_) => {
+            pty_proto::private_dir()?;
+            start_host()?;
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                match UnixStream::connect(&socket) {
+                    Ok(stream) => break stream,
+                    Err(e) if Instant::now() > deadline => return Err(e),
+                    Err(_) => std::thread::sleep(Duration::from_millis(30)),
+                }
+            }
+        }
+    };
+    let token = pty_proto::read_token().ok_or(io::ErrorKind::PermissionDenied)?;
+    write_frame(
+        &mut stream,
+        &Frame::Json(json!({"t": "hello", "v": VERSION, "token": token})),
+    )?;
+    match read_frame(&mut stream)? {
+        Some(Frame::Json(v)) if v["t"] == "welcome" => Ok(stream),
+        _ => Err(io::Error::new(io::ErrorKind::ConnectionRefused, "pty host")),
+    }
+}
+
+/// 앱과 따로 도는 호스트를 띄운다. 새 세션으로 떼어 앱이 끝나도 남는다.
+fn start_host() -> io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    let cli = cli().ok_or(io::ErrorKind::NotFound)?;
+    let mut command = std::process::Command::new(cli);
+    command
+        .arg("pty-host")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: fork 뒤 exec 전에 setsid만 부른다(async-signal-safe).
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = command.spawn()?;
+    // 호스트가 바로 떨어져 나가지 않으므로 기다리지 않는다. 좀비가 남지 않게 뒤에서 거둔다.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// 보통으로 끝낼 때: 호스트의 터미널을 모두 닫는다. 호스트가 없으면 아무것도 하지 않는다.
+pub fn shutdown() {
+    let Some(socket) = pty_proto::socket_path() else {
+        return;
+    };
+    if UnixStream::connect(socket).is_err() {
+        return;
+    }
+    if let Ok(mut stream) = connect() {
+        let _ = write_frame(&mut stream, &Frame::Json(json!({"t": "shutdown"})));
+    }
+}
+
+/// 호스트의 터미널. 다시 붙을 번호가 있으면 붙고, 없거나 그새 끝났으면 `spawn`으로 새로 띄운다.
+pub struct HostPty {
+    pub tab: usize,
+    pub attach: Option<u64>,
+    pub spawn: Spawn,
+    /// 다시 붙으면 쓰지 않는 복원 파일(새로 띄울 때만 셸이 읽고 지운다).
+    pub cleanup: Option<PathBuf>,
+}
+
+struct Handle {
+    stream: Mutex<UnixStream>,
+    exit: Arc<Mutex<Option<ExitStatus>>>,
+    foreground: Arc<Mutex<Option<ForegroundProcess>>>,
+    tab: usize,
+}
+
+fn foreground(v: &Value) -> Option<ForegroundProcess> {
+    let mut p =
+        ForegroundProcess::new(u32::try_from(v["pid"].as_i64()?).ok()?, v["name"].as_str()?)
+            .with_argv(
+                v["argv"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|a| a.as_str().map(str::to_owned)),
+            )
+            .with_shell(v["shell"].as_bool().unwrap_or(false));
+    if let Some(cwd) = v["cwd"].as_str() {
+        p = p.with_cwd(cwd);
+    }
+    Some(p)
+}
+
+fn exit_of(v: &Value) -> ExitStatus {
+    ExitStatus::new(
+        v["code"].as_i64().map(|c| c as i32),
+        v["signal"].as_str().map(str::to_owned),
+    )
+}
+
+impl ByteSource for HostPty {
+    fn start(
+        self: Box<Self>,
+        sink: ByteSink,
+        viewport: Viewport,
+    ) -> io::Result<Box<dyn ByteHandle>> {
+        let mut stream = connect()?;
+        let grid = json!({"rows": viewport.rows(), "cols": viewport.columns()});
+        let spawn = || {
+            let s = &self.spawn;
+            json!({
+                "t": "spawn",
+                "program": s.program,
+                "argv": s.argv,
+                "env": s.env,
+                "cwd": s.cwd,
+                "input": s.input,
+                "rows": grid["rows"],
+                "cols": grid["cols"],
+            })
+        };
+        let first = match self.attach {
+            Some(id) => {
+                json!({"t": "attach", "id": id, "rows": grid["rows"], "cols": grid["cols"]})
+            }
+            None => spawn(),
+        };
+        write_frame(&mut stream, &Frame::Json(first))?;
+        let fg: Arc<Mutex<Option<ForegroundProcess>>> = Arc::default();
+        let id = loop {
+            match read_frame(&mut stream)? {
+                Some(Frame::Json(v)) => match v["t"].as_str() {
+                    Some("attached") => {
+                        if let Some(file) = &self.cleanup {
+                            let _ = std::fs::remove_file(file);
+                        }
+                        break self.attach;
+                    }
+                    Some("spawned") => break v["id"].as_u64(),
+                    Some("gone") => write_frame(&mut stream, &Frame::Json(spawn()))?,
+                    Some("fg") => *lock(&fg) = foreground(&v),
+                    Some("error") => {
+                        return Err(io::Error::other(
+                            v["error"].as_str().unwrap_or("pty host").to_owned(),
+                        ));
+                    }
+                    _ => {}
+                },
+                Some(Frame::Data(bytes)) => {
+                    sink.write(&bytes);
+                }
+                None => return Err(io::ErrorKind::UnexpectedEof.into()),
+            }
+        };
+        set_session(self.tab, id);
+        let exit: Arc<Mutex<Option<ExitStatus>>> = Arc::default();
+        let mut reader = stream.try_clone()?;
+        let (exit_r, fg_r, tab) = (exit.clone(), fg.clone(), self.tab);
+        std::thread::Builder::new()
+            .name("cozzle-pty-client".into())
+            .spawn(move || {
+                loop {
+                    if !sink.wait_for_room() {
+                        break;
+                    }
+                    match read_frame(&mut reader) {
+                        Ok(Some(Frame::Data(bytes))) => {
+                            if !sink.write(&bytes) {
+                                break;
+                            }
+                        }
+                        Ok(Some(Frame::Json(v))) => match v["t"].as_str() {
+                            Some("fg") => *lock(&fg_r) = foreground(&v),
+                            Some("exit") => {
+                                *lock(&exit_r) = Some(exit_of(&v));
+                                set_session(tab, None);
+                                sink.finished();
+                                break;
+                            }
+                            _ => {}
+                        },
+                        // 호스트가 끝났다(죽었다): 터미널도 끝난 것으로 본다.
+                        Ok(None) | Err(_) => {
+                            if !DETACH.load(Ordering::Relaxed) {
+                                lock(&exit_r)
+                                    .get_or_insert(ExitStatus::new(None, Some("pty host")));
+                                set_session(tab, None);
+                                sink.finished();
+                            }
+                            break;
+                        }
+                    }
+                }
+            })?;
+        Ok(Box::new(Handle {
+            stream: Mutex::new(stream),
+            exit,
+            foreground: fg,
+            tab,
+        }))
+    }
+}
+
+impl Handle {
+    fn send(&self, frame: &Frame) -> io::Result<()> {
+        write_frame(&mut *lock(&self.stream), frame)
+    }
+}
+
+impl ByteHandle for Handle {
+    fn write(&self, bytes: &[u8]) -> io::Result<usize> {
+        self.send(&Frame::Data(bytes.to_vec()))?;
+        Ok(bytes.len())
+    }
+
+    fn resize(&self, viewport: Viewport) -> io::Result<()> {
+        self.send(&Frame::Json(
+            json!({"t": "resize", "rows": viewport.rows(), "cols": viewport.columns()}),
+        ))
+    }
+
+    fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
+        Ok(lock(&self.exit).clone())
+    }
+
+    /// 탭을 닫으면 셸을 끝낸다. 업데이트로 다시 켜는 중이면 연결만 끊고 셸은 호스트에 둔다.
+    fn close(&self) {
+        if !DETACH.load(Ordering::Relaxed) {
+            let _ = self.send(&Frame::Json(json!({"t": "kill"})));
+            set_session(self.tab, None);
+        }
+        let _ = lock(&self.stream).shutdown(std::net::Shutdown::Both);
+    }
+
+    fn foreground(&self) -> Option<ForegroundProcess> {
+        lock(&self.foreground).clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_the_same_environment_as_a_local_terminal() {
+        let options = LocalTerminalOptions::default()
+            .with_program("/bin/zsh", ["-f"])
+            .with_cwd(WorkingDirectory::Path("/".into()))
+            .with_env("COZZLE_TAB", "7")
+            .with_input(" clear\n");
+        let base = [
+            ("HOME".to_owned(), "/Users/a".to_owned()),
+            ("ZDOTDIR".to_owned(), "/Users/a/.zsh".to_owned()),
+            ("VTE_VERSION".to_owned(), "x".to_owned()),
+        ];
+        let s = build(&options, base, Path::new("/res"), Path::new("/ti"));
+        let env: HashMap<_, _> = s.env.iter().cloned().collect();
+        assert_eq!(s.program, Path::new("/bin/zsh"));
+        assert_eq!(s.argv, ["/bin/zsh", "-f"]);
+        assert_eq!(s.cwd.as_deref(), Some(Path::new("/")));
+        assert_eq!(s.input, " clear\n");
+        assert_eq!(env["TERM"], "xterm-ghostty");
+        assert_eq!(env["ZDOTDIR"], "/res/shell-integration/zsh");
+        assert_eq!(env["GHOSTTY_ZSH_ZDOTDIR"], "/Users/a/.zsh");
+        assert_eq!(env["COZZLE_TAB"], "7");
+        assert!(!env.contains_key("VTE_VERSION"));
+        // 셸을 정하지 않으면 로그인 셸로 띄운다.
+        let login = build(
+            &LocalTerminalOptions::default(),
+            [],
+            Path::new("/r"),
+            Path::new("/t"),
+        );
+        assert!(login.env.iter().any(|(k, _)| k == "SHELL"));
+    }
+}

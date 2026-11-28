@@ -25,6 +25,15 @@ mod ghostty;
 #[allow(dead_code)]
 mod agent_bin;
 
+#[cfg(unix)]
+#[path = "../pty_proto.rs"]
+#[allow(dead_code)]
+mod pty_proto;
+
+#[cfg(unix)]
+#[path = "../pty_host.rs"]
+mod pty_host;
+
 #[path = "../sessions.rs"]
 #[allow(dead_code)]
 mod sessions;
@@ -122,6 +131,11 @@ fn main() -> ExitCode {
     if args.first().map(String::as_str) == Some("statusline") {
         statusline();
         return ExitCode::SUCCESS;
+    }
+    // 앱이 띄우는 터미널 호스트. 앱을 다시 켜도 셸이 살아 있게 한다.
+    #[cfg(unix)]
+    if args.first().map(String::as_str) == Some("pty-host") {
+        return pty_host::run();
     }
     // 안내는 앱에 묻지 않으니 cozzle 밖에서도 보인다.
     if matches!(

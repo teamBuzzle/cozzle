@@ -106,6 +106,8 @@ pub struct Settings {
     pub bypass_permissions: bool,
     /// 에이전트가 돌고 있는 동안 화면이 꺼지거나 잠자지 않게 한다.
     pub keep_awake: bool,
+    /// 터미널을 앱과 따로 도는 호스트에 띄워 앱을 다시 켜도(업데이트·충돌) 셸과 프로그램이 살아 있게 한다. 화면에 없는 설정.
+    pub persistent_terminals: bool,
     /// 앱 안 알림을 운영체제 알림으로도 띄운다.
     pub system_notifications: bool,
     /// 처음 켤 때 보이는 권한 안내를 닫았다.
@@ -754,6 +756,7 @@ impl Settings {
             scrollback: pick(&value["terminalScrollback"], SCROLLBACK),
             bypass_permissions: flag("bypassPermissions", true),
             keep_awake: flag("keepAwake", true),
+            persistent_terminals: flag("persistentTerminals", true),
             system_notifications: flag("systemNotifications", true),
             permissions_intro_seen: flag("permissionsIntroSeen", false),
             update_check: flag("updateCheck", true),
@@ -860,6 +863,7 @@ impl Settings {
             "terminalScrollback": self.scrollback,
             "bypassPermissions": self.bypass_permissions,
             "keepAwake": self.keep_awake,
+            "persistentTerminals": self.persistent_terminals,
             "systemNotifications": self.system_notifications,
             "permissionsIntroSeen": self.permissions_intro_seen,
             "updateCheck": self.update_check,

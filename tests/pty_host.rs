@@ -1,0 +1,135 @@
+//! 터미널 호스트(`cozzle-cli pty-host`)를 실제로 띄워 본다: 띄우기, 떨어졌다 다시 붙기(쌓인 출력 다시 받기),
+//! 입력, 토큰 없는 연결 거절, 마지막 터미널이 닫히면 호스트가 끝나는지.
+#![cfg(unix)]
+
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+#[path = "../src/pty_proto.rs"]
+#[allow(dead_code)]
+mod pty_proto;
+
+use pty_proto::{Frame, VERSION, read_frame, write_frame};
+
+fn connect(dir: &Path, token: &str) -> UnixStream {
+    let mut s = UnixStream::connect(dir.join(format!("pty-v{VERSION}.sock"))).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    write_frame(
+        &mut s,
+        &Frame::Json(json!({"t": "hello", "v": VERSION, "token": token})),
+    )
+    .unwrap();
+    s
+}
+
+fn json_reply(s: &mut UnixStream, want: &str) -> Value {
+    loop {
+        match read_frame(s).unwrap() {
+            Some(Frame::Json(v)) if v["t"] == want => return v,
+            Some(_) => {}
+            None => panic!("연결이 끊겼습니다 ({want})"),
+        }
+    }
+}
+
+/// `needle`이 보일 때까지 출력을 모은다.
+fn output_until(s: &mut UnixStream, needle: &str) -> String {
+    let mut text = String::new();
+    while !text.contains(needle) {
+        match read_frame(s).unwrap() {
+            Some(Frame::Data(bytes)) => text.push_str(&String::from_utf8_lossy(&bytes)),
+            Some(_) => {}
+            None => panic!("연결이 끊겼습니다: {text:?}"),
+        }
+    }
+    text
+}
+
+#[test]
+fn host_keeps_terminals_across_reconnects() {
+    let root = std::env::temp_dir().join(format!("cozzle-pty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let dir: PathBuf = root.join("cozzle");
+    let mut host = Command::new(env!("CARGO_BIN_EXE_cozzle-cli"))
+        .arg("pty-host")
+        .env("XDG_RUNTIME_DIR", &root)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let token = loop {
+        if let Ok(t) = std::fs::read_to_string(dir.join(format!("pty-v{VERSION}.token")))
+            && t.len() == 64
+            && dir.join(format!("pty-v{VERSION}.sock")).exists()
+        {
+            break t;
+        }
+        assert!(Instant::now() < deadline, "호스트가 뜨지 않았습니다");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join(format!("pty-v{VERSION}.token"))), 0o600);
+    }
+
+    // 토큰이 틀리면 받지 않는다.
+    let mut bad = connect(&dir, &"0".repeat(64));
+    assert_eq!(json_reply(&mut bad, "error")["error"], "token");
+
+    let mut a = connect(&dir, &token);
+    json_reply(&mut a, "welcome");
+    let script = "echo first-$((40+2)); while read line; do echo got-$line; done";
+    write_frame(
+        &mut a,
+        &Frame::Json(json!({
+            "t": "spawn", "program": "/bin/sh", "argv": ["/bin/sh", "-c", script],
+            "env": [["PATH", "/usr/bin:/bin"]], "cwd": "/", "rows": 24, "cols": 80,
+        })),
+    )
+    .unwrap();
+    let id = json_reply(&mut a, "spawned")["id"].as_u64().unwrap();
+    output_until(&mut a, "first-42");
+    // 앱이 끝난 것처럼 연결을 끊는다. 터미널은 살아 있어야 한다.
+    drop(a);
+    std::thread::sleep(Duration::from_millis(200));
+
+    let mut b = connect(&dir, &token);
+    json_reply(&mut b, "welcome");
+    write_frame(
+        &mut b,
+        &Frame::Json(json!({"t": "attach", "id": id, "rows": 30, "cols": 100})),
+    )
+    .unwrap();
+    json_reply(&mut b, "attached");
+    // 떨어져 있던 동안의 출력까지 다시 받는다.
+    output_until(&mut b, "first-42");
+    write_frame(&mut b, &Frame::Data(b"again\n".to_vec())).unwrap();
+    output_until(&mut b, "got-again");
+
+    // 없는 번호는 끝난 것으로 알린다.
+    let mut c = connect(&dir, &token);
+    json_reply(&mut c, "welcome");
+    write_frame(&mut c, &Frame::Json(json!({"t": "attach", "id": 999}))).unwrap();
+    json_reply(&mut c, "gone");
+
+    // 닫으면 끝을 알리고, 마지막 터미널이었으니 호스트도 끝난다.
+    write_frame(&mut b, &Frame::Json(json!({"t": "kill"}))).unwrap();
+    json_reply(&mut b, "exit");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = host.try_wait().unwrap() {
+            assert!(status.success());
+            break;
+        }
+        assert!(Instant::now() < deadline, "호스트가 끝나지 않았습니다");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!dir.join(format!("pty-v{VERSION}.sock")).exists());
+    let _ = std::fs::remove_dir_all(&root);
+}

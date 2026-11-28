@@ -28,6 +28,11 @@ mod notify;
 #[cfg(target_os = "macos")]
 mod page_shot;
 mod permissions;
+#[cfg(unix)]
+mod pty_client;
+#[cfg(unix)]
+#[allow(dead_code)]
+mod pty_proto;
 mod session;
 mod sessions;
 mod settings;

@@ -44,8 +44,15 @@ sha2 = "0.11"
 # 로그인 정보의 2단계 인증 코드(HMAC-SHA1). 이미 다른 의존성이 쓰는 판이다.
 sha1_smol = "1.0.1"
 smol = "2"
+# 터미널 호스트가 셸 환경을 cozzle 터미널과 똑같이 맞춘다. gpui-cn이 이미 쓰는 판이다.
+ghostty-vt = { version = "0.9", features = ["png"] }
 toon-format = { version = "0.7.0", default-features = false }
 wry = { version = "0.53.3", package = "lb-wry", features = ["devtools"] }
+
+# 터미널 호스트(`cozzle-cli pty-host`)가 셸을 쥔다. 둘 다 gpui-cn이 이미 쓰는 판이다.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+portable-pty = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

@@ -83,6 +83,8 @@ pub struct Tab {
     pub recovered: Option<String>,
     /// 편집기를 만들면 커서를 둘 자리(줄, 칸).
     pub cursor: Option<(u32, u32)>,
+    /// 다시 붙을 터미널 호스트의 터미널 번호(세션 복원).
+    pub pty: Option<u64>,
 }
 
 impl Tab {
@@ -120,6 +122,7 @@ impl Tab {
             replay: Vec::new(),
             recovered: None,
             cursor: None,
+            pty: None,
         }
     }
 }

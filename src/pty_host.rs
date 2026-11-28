@@ -1,0 +1,490 @@
+//! 터미널 호스트: `cozzle-cli pty-host`. 앱과 따로 돌며 셸을 쥐고 있어 앱을 다시 켜도(업데이트·충돌) 셸과 그 안의
+//! 프로그램이 살아 있다. 다시 켠 앱은 같은 터미널에 다시 붙어 쌓아 둔 출력을 받아 화면을 되살린 뒤 이어서 받는다.
+//!
+//! - 말은 `pty_proto`. 연결 하나가 터미널 하나다. 연결이 끊겨도 터미널은 닫지 않는다(`kill`을 받아야 닫는다).
+//! - 출력은 터미널마다 메모리에만 끝 `RING`바이트를 쌓는다. 디스크에는 쓰지 않는다.
+//! - 마지막 터미널이 닫히면 끝난다. 앱이 보통으로 끝나면 `shutdown`으로 모두 닫고 끝난다.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use serde_json::{Value, json};
+
+use crate::pty_proto::{self, Frame, VERSION, read_frame, write_frame};
+
+/// 터미널마다 쌓는 출력. 다시 붙을 때 이만큼 다시 보낸다.
+const RING: usize = 2 * 1024 * 1024;
+/// 터미널을 하나도 띄우지 않은 채 기다리는 시간.
+const IDLE: Duration = Duration::from_secs(30);
+
+type Conn = Arc<Mutex<UnixStream>>;
+
+struct Out {
+    ring: VecDeque<u8>,
+    client: Option<Conn>,
+}
+
+struct Session {
+    pid: u32,
+    /// 셸 실행 파일 이름. 앞 프로그램이 셸인지 가린다.
+    shell: String,
+    master: Mutex<Box<dyn MasterPty + Send>>,
+    writer: Mutex<Box<dyn Write + Send>>,
+    child: Mutex<Box<dyn Child + Send + Sync>>,
+    out: Mutex<Out>,
+    /// 마지막으로 알린 (앞 프로세스 그룹, 알린 말).
+    fg: Mutex<Option<(i32, Value)>>,
+}
+
+#[derive(Default)]
+struct Host {
+    sessions: Mutex<HashMap<u64, Arc<Session>>>,
+    next: AtomicU64,
+    ever: AtomicBool,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn send(conn: &Conn, frame: &Frame) -> bool {
+    write_frame(&mut *lock(conn), frame).is_ok()
+}
+
+pub fn run() -> ExitCode {
+    match serve() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("cozzle pty-host: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn random_token() -> std::io::Result<String> {
+    let mut bytes = [0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn serve() -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    pty_proto::private_dir()?;
+    let socket = pty_proto::socket_path().ok_or(std::io::ErrorKind::NotFound)?;
+    let token_file = pty_proto::token_path().ok_or(std::io::ErrorKind::NotFound)?;
+    // 이미 도는 호스트가 있으면 그쪽을 쓴다.
+    if UnixStream::connect(&socket).is_ok() {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&socket);
+    let token = random_token()?;
+    let _ = std::fs::remove_file(&token_file);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&token_file)?
+        .write_all(token.as_bytes())?;
+    let listener = UnixListener::bind(&socket)?;
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+    let host = Arc::new(Host::default());
+    let started = Instant::now();
+    {
+        let host = host.clone();
+        let (socket, token_file) = (socket.clone(), token_file.clone());
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(300));
+                let sessions: Vec<_> = lock(&host.sessions).values().cloned().collect();
+                for session in &sessions {
+                    watch_foreground(session);
+                }
+                let ever = host.ever.load(Ordering::Relaxed);
+                if sessions.is_empty() && (ever || started.elapsed() > IDLE) {
+                    let _ = std::fs::remove_file(&socket);
+                    let _ = std::fs::remove_file(&token_file);
+                    std::process::exit(0);
+                }
+            }
+        });
+    }
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let (host, token) = (host.clone(), token.clone());
+        std::thread::spawn(move || {
+            let _ = handle(&host, stream, &token);
+        });
+    }
+    Ok(())
+}
+
+/// 같은 사용자의 연결인지.
+fn same_user(stream: &UnixStream) -> bool {
+    use std::os::fd::AsRawFd;
+    let fd = stream.as_raw_fd();
+    // SAFETY: 열린 소켓 기술자와 값을 받을 자리만 넘긴다.
+    unsafe {
+        #[cfg(target_os = "linux")]
+        {
+            let mut cred: libc::ucred = std::mem::zeroed();
+            let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            libc::getsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&raw mut cred).cast(),
+                &mut len,
+            ) == 0
+                && cred.uid == libc::getuid()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let (mut uid, mut gid) = (0, 0);
+            libc::getpeereid(fd, &mut uid, &mut gid) == 0 && uid == libc::getuid()
+        }
+    }
+}
+
+fn size(value: &Value) -> PtySize {
+    let n = |k: &str, d: u16| value[k].as_u64().map_or(d, |v| v.clamp(1, 1000) as u16);
+    PtySize {
+        rows: n("rows", 24),
+        cols: n("cols", 80),
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
+fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<()> {
+    if !same_user(&stream) {
+        return Ok(());
+    }
+    let mut reader = stream.try_clone()?;
+    let conn: Conn = Arc::new(Mutex::new(stream));
+    let hello = match read_frame(&mut reader)? {
+        Some(Frame::Json(v)) if v["t"] == "hello" => v,
+        _ => return Ok(()),
+    };
+    if !pty_proto::same_token(hello["token"].as_str().unwrap_or(""), token) {
+        send(&conn, &Frame::Json(json!({"t": "error", "error": "token"})));
+        return Ok(());
+    }
+    send(&conn, &Frame::Json(json!({"t": "welcome", "v": VERSION})));
+    let mut session: Option<Arc<Session>> = None;
+    while let Some(frame) = read_frame(&mut reader)? {
+        match frame {
+            Frame::Data(bytes) => {
+                if let Some(s) = &session {
+                    let mut writer = lock(&s.writer);
+                    let _ = writer.write_all(&bytes);
+                    let _ = writer.flush();
+                }
+            }
+            Frame::Json(m) => match m["t"].as_str().unwrap_or("") {
+                "spawn" if session.is_none() => match spawn(host, &m) {
+                    Ok((id, s)) => {
+                        attach(&s, &conn, &m, false);
+                        send(
+                            &conn,
+                            &Frame::Json(json!({"t": "spawned", "id": id, "pid": s.pid})),
+                        );
+                        session = Some(s);
+                    }
+                    Err(error) => {
+                        send(
+                            &conn,
+                            &Frame::Json(json!({"t": "error", "error": error.to_string()})),
+                        );
+                    }
+                },
+                "attach" if session.is_none() => {
+                    let found = m["id"]
+                        .as_u64()
+                        .and_then(|id| lock(&host.sessions).get(&id).cloned());
+                    match found {
+                        Some(s) => {
+                            send(&conn, &Frame::Json(json!({"t": "attached", "pid": s.pid})));
+                            attach(&s, &conn, &m, true);
+                            session = Some(s);
+                        }
+                        None => {
+                            send(&conn, &Frame::Json(json!({"t": "gone"})));
+                        }
+                    }
+                }
+                "resize" => {
+                    if let Some(s) = &session {
+                        let _ = lock(&s.master).resize(size(&m));
+                    }
+                }
+                "kill" => {
+                    if let Some(s) = &session {
+                        let _ = lock(&s.child).kill();
+                    }
+                }
+                "list" => {
+                    let ids: Vec<u64> = lock(&host.sessions).keys().copied().collect();
+                    send(&conn, &Frame::Json(json!({"t": "sessions", "ids": ids})));
+                }
+                "shutdown" => {
+                    for s in lock(&host.sessions).values() {
+                        let _ = lock(&s.child).kill();
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+    // 연결이 끊겼다: 터미널은 두고 떨어지기만 한다.
+    if let Some(s) = session {
+        let mut out = lock(&s.out);
+        if out.client.as_ref().is_some_and(|c| Arc::ptr_eq(c, &conn)) {
+            out.client = None;
+        }
+    }
+    Ok(())
+}
+
+/// 이 연결을 터미널에 붙인다. 다시 붙을 때는 쌓아 둔 출력과 앞 프로그램을 먼저 보내고,
+/// 크기를 한 번 흔들어 전체 화면 프로그램이 다시 그리게 한다.
+fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) {
+    {
+        let mut out = lock(&s.out);
+        if replay {
+            let (a, b) = out.ring.as_slices();
+            let mut all = a.to_vec();
+            all.extend_from_slice(b);
+            send(conn, &Frame::Data(all));
+            if let Some((_, fg)) = lock(&s.fg).as_ref() {
+                send(conn, &Frame::Json(fg.clone()));
+            }
+        }
+        out.client = Some(conn.clone());
+    }
+    let want = size(m);
+    let master = lock(&s.master);
+    if replay {
+        let mut nudge = want;
+        nudge.rows = want.rows.saturating_sub(1).max(1);
+        let _ = master.resize(nudge);
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let _ = master.resize(want);
+}
+
+fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
+    let program = m["program"]
+        .as_str()
+        .ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut argv: Vec<std::ffi::OsString> = m["argv"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(Into::into)
+        .collect();
+    if argv.is_empty() {
+        argv.push(program.into());
+    }
+    let mut cmd = CommandBuilder::from_argv(argv);
+    cmd.env_clear();
+    for pair in m["env"].as_array().into_iter().flatten() {
+        if let (Some(k), Some(v)) = (pair[0].as_str(), pair[1].as_str()) {
+            cmd.env(k, v);
+        }
+    }
+    if let Some(cwd) = m["cwd"].as_str() {
+        cmd.cwd(cwd);
+    }
+    let pty = native_pty_system()
+        .openpty(size(m))
+        .map_err(std::io::Error::other)?;
+    let child = pty
+        .slave
+        .spawn_command(cmd)
+        .map_err(std::io::Error::other)?;
+    drop(pty.slave);
+    let mut reader = pty
+        .master
+        .try_clone_reader()
+        .map_err(std::io::Error::other)?;
+    let mut writer = pty.master.take_writer().map_err(std::io::Error::other)?;
+    if let Some(input) = m["input"].as_str() {
+        let _ = writer.write_all(input.as_bytes());
+    }
+    let shell = std::path::Path::new(m["argv"][0].as_str().unwrap_or(program))
+        .file_name()
+        .map(|n| n.to_string_lossy().trim_start_matches('-').to_owned())
+        .unwrap_or_default();
+    let session = Arc::new(Session {
+        pid: child.process_id().unwrap_or(0),
+        shell,
+        master: Mutex::new(pty.master),
+        writer: Mutex::new(writer),
+        child: Mutex::new(child),
+        out: Mutex::new(Out {
+            ring: VecDeque::new(),
+            client: None,
+        }),
+        fg: Mutex::new(None),
+    });
+    let id = host.next.fetch_add(1, Ordering::Relaxed) + 1;
+    lock(&host.sessions).insert(id, session.clone());
+    host.ever.store(true, Ordering::Relaxed);
+    let (host, s) = (host.clone(), session.clone());
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            let mut out = lock(&s.out);
+            out.ring.extend(&buf[..n]);
+            let over = out.ring.len().saturating_sub(RING);
+            out.ring.drain(..over);
+            let gone = out
+                .client
+                .as_ref()
+                .is_some_and(|c| !send(c, &Frame::Data(buf[..n].to_vec())));
+            if gone {
+                out.client = None;
+            }
+        }
+        let status = lock(&s.child).wait().ok();
+        let exit = json!({
+            "t": "exit",
+            "code": status.as_ref().map(|s| s.exit_code()),
+            "signal": status.as_ref().and_then(|s| s.signal().map(str::to_owned)),
+        });
+        if let Some(c) = lock(&s.out).client.take() {
+            send(&c, &Frame::Json(exit));
+        }
+        lock(&host.sessions).remove(&id);
+    });
+    Ok((id, session))
+}
+
+/// 앞 프로세스 그룹이 바뀌었으면 그 프로그램을 알린다.
+fn watch_foreground(s: &Session) {
+    let Some(pgid) = lock(&s.master).process_group_leader() else {
+        return;
+    };
+    if lock(&s.fg).as_ref().is_some_and(|(g, _)| *g == pgid) {
+        return;
+    }
+    let Some((name, argv, cwd)) = describe(pgid) else {
+        return;
+    };
+    let shell = name == s.shell
+        || argv.first().is_some_and(|a| {
+            std::path::Path::new(a.trim_start_matches('-'))
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy() == s.shell)
+        });
+    let message =
+        json!({"t": "fg", "pid": pgid, "name": name, "argv": argv, "cwd": cwd, "shell": shell});
+    *lock(&s.fg) = Some((pgid, message.clone()));
+    if let Some(c) = lock(&s.out).client.clone() {
+        send(&c, &Frame::Json(message));
+    }
+}
+
+/// 프로세스의 (이름, 인자, 작업 폴더).
+#[cfg(target_os = "linux")]
+fn describe(pid: i32) -> Option<(String, Vec<String>, Option<String>)> {
+    let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
+    let name = std::fs::read_to_string(proc.join("comm"))
+        .ok()?
+        .trim()
+        .to_owned();
+    let argv = std::fs::read(proc.join("cmdline"))
+        .unwrap_or_default()
+        .split(|b| *b == 0)
+        .filter(|a| !a.is_empty())
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect();
+    let cwd = std::fs::read_link(proc.join("cwd"))
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
+    Some((name, argv, cwd))
+}
+
+/// 프로세스의 (이름, 인자, 작업 폴더).
+#[cfg(target_os = "macos")]
+fn describe(pid: i32) -> Option<(String, Vec<String>, Option<String>)> {
+    use std::ffi::CStr;
+    // SAFETY: 크기를 맞춘 버퍼만 넘기고 돌려받은 길이 안에서만 읽는다.
+    unsafe {
+        let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let n = libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32);
+        if n <= 0 {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&path[..n as usize]).into_owned();
+        let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+        let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+        let mut len: libc::size_t = 0;
+        let mut argv = Vec::new();
+        if libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            std::ptr::null_mut(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        ) == 0
+        {
+            let mut buf = vec![0u8; len];
+            if libc::sysctl(
+                mib.as_mut_ptr(),
+                3,
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            ) == 0
+                && len >= 4
+            {
+                buf.truncate(len);
+                let argc = i32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]).max(0) as usize;
+                let rest = &buf[4..];
+                // 실행 경로, 채움 0들, 그다음 인자들.
+                let start = rest.iter().position(|b| *b == 0).unwrap_or(rest.len());
+                let rest = &rest[start..];
+                let start = rest.iter().position(|b| *b != 0).unwrap_or(rest.len());
+                argv = rest[start..]
+                    .split(|b| *b == 0)
+                    .take(argc)
+                    .map(|a| String::from_utf8_lossy(a).into_owned())
+                    .collect();
+            }
+        }
+        let mut info: libc::proc_vnodepathinfo = std::mem::zeroed();
+        let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as i32;
+        let got = libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            (&raw mut info).cast(),
+            size,
+        );
+        let cwd = (got == size).then(|| {
+            CStr::from_ptr(info.pvi_cdir.vip_path.as_ptr().cast())
+                .to_string_lossy()
+                .into_owned()
+        });
+        Some((name, argv, cwd))
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn describe(_pid: i32) -> Option<(String, Vec<String>, Option<String>)> {
+    None
+}
