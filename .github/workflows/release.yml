@@ -141,6 +141,9 @@ jobs:
       #   APPLE_API_KEY_P8_BASE64       공증용 App Store Connect API 키(.p8)를 base64로
       #   APPLE_API_KEY_ID              그 키의 Key ID
       #   APPLE_API_ISSUER_ID           Issuer ID
+      #   MACOS_PROVISIONING_PROFILE_BASE64  (선택) tools.buzzle.cozzle의 Developer ID 프로비저닝 프로파일을 base64로.
+      #                                 Apple이 내준 패스키 엔타이틀먼트(com.apple.developer.web-browser.public-key-credential)가
+      #                                 든 것이어야 한다. 있으면 앱에 넣고 그 엔타이틀먼트로 서명해 브라우저 탭에서 패스키가 된다.
       # 비밀값은 이 단계에만 넘겨 빌드 스크립트가 보지 못하게 하고, 명령을 출력하지 않는다(set -x 금지).
       - name: Sign, notarize and package
         id: sign
@@ -150,6 +153,7 @@ jobs:
           API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
           API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           API_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
+          PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 }}
         run: |
           app=dist/Cozzle.app
           dmg="dist/Cozzle-$TAG-macos-universal.dmg"
@@ -174,10 +178,35 @@ jobs:
               echo "The certificate has no Developer ID Application identity." >&2
               exit 1
             fi
+            # 제한 엔타이틀먼트(패스키)는 그것을 허락한 프로비저닝 프로파일이 앱 안에 있어야 하고, 없으면 macOS가
+            # 앱을 띄우지 않는다. 그래서 프로파일이 있을 때만, 프로파일이 허락한 값 그대로 앱 본체에만 더한다.
+            app_entitlements=assets/macos/Cozzle.entitlements
+            if [ -n "$PROFILE" ]; then
+              key=com.apple.developer.web-browser.public-key-credential
+              profile="$app/Contents/embedded.provisionprofile"
+              printf '%s' "$PROFILE" | base64 --decode > "$profile"
+              security cms -D -i "$profile" > "$RUNNER_TEMP/profile.plist"
+              read_profile() { /usr/libexec/PlistBuddy -c "Print :Entitlements:$1" "$RUNNER_TEMP/profile.plist" 2>/dev/null; }
+              app_id=$(read_profile com.apple.application-identifier)
+              team_id=$(read_profile com.apple.developer.team-identifier)
+              if [ "$(read_profile "$key")" != true ] || [ "$app_id" != "$team_id.tools.buzzle.cozzle" ]; then
+                echo "The provisioning profile is not for tools.buzzle.cozzle or lacks $key." >&2
+                exit 1
+              fi
+              app_entitlements="$RUNNER_TEMP/Cozzle.entitlements"
+              cp assets/macos/Cozzle.entitlements "$app_entitlements"
+              /usr/libexec/PlistBuddy \
+                -c "Add :com.apple.application-identifier string $app_id" \
+                -c "Add :com.apple.developer.team-identifier string $team_id" \
+                -c "Add :$key bool true" \
+                "$app_entitlements"
+            else
+              echo "No provisioning profile in secrets: passkeys stay off in the browser tab."
+            fi
             # 안쪽 실행 파일부터 서명한다(--deep은 엔타이틀먼트를 안쪽에 잘못 붙일 수 있다).
-            sign() { codesign --force --timestamp --options runtime --entitlements assets/macos/Cozzle.entitlements --sign "$identity" "$@"; }
-            sign "$app/Contents/MacOS/cozzle-cli"
-            sign "$app"
+            sign() { codesign --force --timestamp --options runtime --sign "$identity" "$@"; }
+            sign --entitlements assets/macos/Cozzle.entitlements "$app/Contents/MacOS/cozzle-cli"
+            sign --entitlements "$app_entitlements" "$app"
             codesign --verify --strict --verbose=2 "$app"
             hdiutil create -volname Cozzle -srcfolder "$app" -ov -format UDZO "$dmg"
             codesign --force --timestamp --sign "$identity" "$dmg"
