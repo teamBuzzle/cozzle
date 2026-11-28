@@ -141,9 +141,7 @@ impl Graph {
 }
 
 pub fn load(root: &Path) -> Result<Vec<Commit>, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
+    let output = ws_git::quiet_git(root)
         .args([
             "log",
             "--all",
@@ -313,11 +311,11 @@ pub fn matches(commit: &Commit, query: &str) -> bool {
 
 /// 커밋 하나의 전체 메시지와 바뀐 파일. 머지 커밋은 첫 부모와 비교한다.
 pub fn detail(root: &Path, hash: &str) -> Result<Detail, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
+    let output = ws_git::quiet_git(root)
         .args([
             "show",
+            "--no-ext-diff",
+            "--no-textconv",
             "--numstat",
             "--diff-merges=first-parent",
             "--date=format-local:%Y-%m-%d %H:%M",

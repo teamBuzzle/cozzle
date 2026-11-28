@@ -263,25 +263,52 @@ impl Change {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
+/// 사용자가 누르지 않았는데 뒤에서 도는 읽기 전용 git. 남의 저장소 `.git/config`가
+/// 명령을 끼워 넣는 설정(fsmonitor·훅·외부 diff·페이저·ssh 명령)을 꺼서 아무것도 실행되지 않게 한다.
+/// 사용자가 직접 누르는 커밋·올리기·체크아웃은 훅이 돌아야 하므로 이것을 쓰지 않는다.
+pub fn quiet_git(dir: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(dir)
-        .args(args)
-        .output()
-        .ok()?;
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "diff.external=",
+            "-c",
+            "core.pager=cat",
+            "-c",
+            "core.untrackedCache=false",
+            "-c",
+            "core.sshCommand=",
+            "-c",
+            "credential.helper=",
+        ])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0");
+    command
+}
+
+fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let output = quiet_git(dir).args(args).output().ok()?;
     output
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// git을 돌려 성공하면 표준 출력, 실패하면 오류 메시지를 돌려준다.
+/// 사용자가 시킨 git을 돌려 성공하면 표준 출력, 실패하면 오류 메시지를 돌려준다. 훅은 그대로 돈다.
 fn git_result(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir).args(args);
+    run(command)
+}
+
+fn run(mut command: Command) -> Result<String, String> {
+    let output = command
         .output()
         .map_err(|e| format!("git을 실행하지 못했습니다: {e}"))?;
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
@@ -306,10 +333,9 @@ const MAX_HITS: usize = 500;
 /// 추적 중이거나 무시되지 않은 새 파일에서 대소문자 구분 없이 글자 그대로 찾는다.
 /// 팀원 누구에게나 있는 git만 쓴다.
 pub fn search(root: &Path, query: &str) -> Result<Vec<Hit>, String> {
-    match git_result(
-        root,
-        &["grep", "-n", "-I", "-i", "-F", "--untracked", "-e", query],
-    ) {
+    let mut command = quiet_git(root);
+    command.args(["grep", "-n", "-I", "-i", "-F", "--untracked", "-e", query]);
+    match run(command) {
         Ok(out) => Ok(parse_hits(&out)),
         // git grep은 찾은 게 없으면 메시지 없이 실패한다.
         Err(message) if message.is_empty() => Ok(Vec::new()),
@@ -532,14 +558,14 @@ pub fn find_repos(root: &Path) -> Vec<PathBuf> {
         return vec![top];
     }
     let mut found = Vec::new();
-    scan_repos(root, 1, &mut found);
+    scan_repos(root, root, 1, &mut found);
     found.sort();
     found
 }
 
 /// `.git` 폴더나 파일(워크트리·서브모듈)이 있는 폴더를 찾는다. 찾은 저장소 안으로는 더 들어가지 않는다.
 /// 심볼릭 링크 폴더는 따라가지 않는다.
-fn scan_repos(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+fn scan_repos(root: &Path, dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
     if depth > REPO_DEPTH {
         return;
     }
@@ -558,11 +584,43 @@ fn scan_repos(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
         if found.len() >= MAX_REPOS {
             return;
         }
-        if sub.join(".git").exists() {
-            found.push(sub);
+        let dot_git = sub.join(".git");
+        if dot_git.exists() {
+            if git_dir_inside(&dot_git, root) {
+                found.push(sub);
+            }
         } else {
-            scan_repos(&sub, depth + 1, found);
+            scan_repos(root, &sub, depth + 1, found);
         }
+    }
+}
+
+/// `.git`이 진짜 폴더면 받는다. 워크트리·서브모듈의 `.git` 파일은 `gitdir:`이 워크스페이스 안을
+/// 가리킬 때만 받는다. 밖을 가리키는 저장소는 우리가 모르는 설정을 끌어올 수 있다. 링크는 받지 않는다.
+fn git_dir_inside(dot_git: &Path, root: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(dot_git) else {
+        return false;
+    };
+    if meta.is_dir() {
+        return true;
+    }
+    if !meta.is_file() {
+        return false;
+    }
+    let Some(target) = fs::read_to_string(dot_git).ok().and_then(|text| {
+        let path = text
+            .lines()
+            .next()?
+            .strip_prefix("gitdir:")?
+            .trim()
+            .to_owned();
+        Some(dot_git.parent()?.join(path))
+    }) else {
+        return false;
+    };
+    match (target.canonicalize(), root.canonicalize()) {
+        (Ok(target), Ok(root)) => target.starts_with(root),
+        _ => false,
     }
 }
 
@@ -774,6 +832,9 @@ mod tests {
         // 워크트리·서브모듈처럼 .git이 파일인 것도 저장소다.
         fs::create_dir_all(dir.join("wt")).unwrap();
         fs::write(dir.join("wt/.git"), "gitdir: ../a/.git\n").unwrap();
+        // 워크스페이스 밖을 가리키는 .git 파일은 버린다.
+        fs::create_dir_all(dir.join("out")).unwrap();
+        fs::write(dir.join("out/.git"), "gitdir: /\n").unwrap();
         // 루트가 다른 저장소 안이면(임시 폴더가 그럴 리는 없지만) 이 테스트는 의미가 없다.
         if repo_top(&dir).is_none() {
             assert_eq!(
@@ -791,6 +852,35 @@ mod tests {
         assert_eq!(find_repos(&dir.join("a/inner")), vec![dir.join("a")]);
         assert_eq!(rel_path(&dir, &dir.join("a")), "a");
         assert_eq!(rel_path(&dir.join("a/inner"), &dir.join("a")), ".");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn background_reads_skip_repo_commands() {
+        let dir = std::env::temp_dir().join(format!("cozzle-fsmon-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("r")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let repo = dir.join("r");
+        let marker = dir.join("ran");
+        git_result(&repo, &["init", "-q"]).unwrap();
+        let hook = format!("touch {}", marker.display());
+        git_result(&repo, &["config", "core.fsmonitor", &hook]).unwrap();
+        fs::write(repo.join("a.txt"), "a").unwrap();
+
+        // 뒤에서 도는 읽기는 저장소 설정의 명령을 돌리지 않는다.
+        let _ = read_repo(&dir, repo.clone());
+        let _ = file_marks(&dir);
+        let _ = repo_top(&repo);
+        let _ = search(&repo, "a");
+        assert!(!marker.exists());
+        // 대조: 강화하지 않은 git status는 그 명령을 돌린다. (돌지 않는 git이면 대조만 건너뛴다)
+        let _ = git_result(&repo, &["status"]);
+        if marker.exists() {
+            fs::remove_file(&marker).unwrap();
+            let _ = crate::graph::load(&repo);
+            assert!(!marker.exists());
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 }
