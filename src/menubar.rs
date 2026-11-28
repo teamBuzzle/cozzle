@@ -148,6 +148,8 @@ fn menus() -> Vec<Menu> {
             I::action("오른쪽 패널 접기·펴기", ToggleInspector),
             I::action("워크스페이스 접기·펴기", ToggleWorkspace),
             I::action("화면 나누기·합치기", ToggleSplit),
+            I::action("왼쪽(위) 칸으로", FocusLeftPane),
+            I::action("오른쪽(아래) 칸으로", FocusRightPane),
             sep(),
             I::action("파일", ShowFiles),
             I::action("소스 제어", ShowSourceControl),

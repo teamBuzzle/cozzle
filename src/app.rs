@@ -18,10 +18,10 @@ use crate::sessions::{self, Agent, Session};
 use crate::settings::{self, Settings};
 use crate::shortcuts::{
     self, ClearNotifications, CloseTab, CloseWorkspace, CommandPalette, Commit, CycleDevice,
-    DuplicateTab, FocusAddress, GoBack, GoForward, NewBrowser, NewGraph, NewTerminal, NewWorkspace,
-    NextTab, PreviousTab, Push, Reload, RenameTab, SaveFile, SelectTab, SelectWorkspace, ShowAgent,
-    ShowFiles, ShowNotifications, ShowSearch, ShowSettings, ShowShortcuts, ShowSourceControl,
-    ToggleInspector, ToggleSidebar, ToggleSplit, ToggleWorkspace,
+    DuplicateTab, FocusAddress, FocusLeftPane, FocusRightPane, GoBack, GoForward, NewBrowser,
+    NewGraph, NewTerminal, NewWorkspace, NextTab, PreviousTab, Push, Reload, RenameTab, SaveFile,
+    SelectTab, SelectWorkspace, ShowAgent, ShowFiles, ShowNotifications, ShowSearch, ShowSettings,
+    ShowShortcuts, ShowSourceControl, ToggleInspector, ToggleSidebar, ToggleSplit, ToggleWorkspace,
 };
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
@@ -2347,6 +2347,12 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         }
     }))
     .on_action(cx.listener(|this: &mut A, _: &SaveFile, _, cx| this.save_file(cx)))
+    .on_action(
+        cx.listener(|this: &mut A, _: &FocusLeftPane, window, cx| this.focus_pane(0, window, cx)),
+    )
+    .on_action(
+        cx.listener(|this: &mut A, _: &FocusRightPane, window, cx| this.focus_pane(1, window, cx)),
+    )
     .on_action(cx.listener(|this: &mut A, _: &ToggleSplit, window, cx| {
         this.toggle_split();
         this.focus_active(window, cx);
@@ -3210,12 +3216,15 @@ impl CozzleApp {
                                     id: tab_id,
                                     workspace: index,
                                     index: tab_index,
+                                    pane: self.pane_of(index, tab_index).unwrap_or(0),
                                     place: RenamePlace::Sidebar,
                                     label: label.clone(),
                                 },
                                 {
                                     let motion = self.motion.preview_source();
-                                    move |tab, _, _, cx| motion.preview(tab.label.clone(), cx)
+                                    move |tab, grab, _, cx| {
+                                        motion.preview(tab.label.clone(), grab, cx)
+                                    }
                                 },
                             )
                             .relative()
@@ -3243,7 +3252,17 @@ impl CozzleApp {
                                     .truncate()
                                     .child(label)
                                     .into_any_element()
-                            });
+                            })
+                            // 나눠 보는 워크스페이스면 탭이 든 칸을 작게 적는다.
+                            .children(self.pane_of(index, tab_index).zip(self.split.as_ref()).map(
+                                |(pane, split)| {
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(px(10.))
+                                        .text_color(theme::text_muted())
+                                        .child(split::pane_name(split.down, pane))
+                                },
+                            ));
                         let subs = self.subagent_rows(index, tab_id, cx);
                         let block = div()
                             .flex()
@@ -3269,11 +3288,17 @@ impl CozzleApp {
                         .on_drag_move(cx.listener(
                             move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
                                 let sizes = this.sidebar_sizes(index, cx);
-                                this.drag_list(RenamePlace::Sidebar, index, &sizes, 1., event, cx)
+                                let list = tab_motion::List {
+                                    place: RenamePlace::Sidebar,
+                                    pane: 0,
+                                    workspace: index,
+                                    start: 0,
+                                };
+                                this.drag_list(list, &sizes, 1., event, cx)
                             },
                         ))
-                        .on_drop(cx.listener(|this, _: &DraggedTab, _, cx| {
-                            this.drop_on_list(RenamePlace::Sidebar, cx)
+                        .on_drop(cx.listener(|this, dragged: &DraggedTab, _, cx| {
+                            this.drop_on_list(RenamePlace::Sidebar, 0, dragged, cx)
                         }))
                         .children(blocks.into_iter().map(|(tab_index, block)| {
                             let lifted = self.motion.lifted(RenamePlace::Sidebar, ids[tab_index]);
@@ -3359,17 +3384,77 @@ impl CozzleApp {
 // ── 가운데: 탭 줄과 본문 ─────────────────────────────────────
 
 impl CozzleApp {
-    fn render_main(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// 탭 줄. 나눠 보면 칸마다 하나씩 그린다. `range`는 그 칸의 탭 자리, `ends`는
+    /// 왼쪽 끝(사이드바 펴기 단추)과 오른쪽 끝(우측 패널 펴기 단추)에 닿는지.
+    fn render_strip(
+        &self,
+        pane: usize,
+        range: std::ops::Range<usize>,
+        ends: [bool; 2],
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let ws = &self.workspaces[self.active_workspace];
         let workspace = self.active_workspace;
+        // 탭 줄 + 버튼 아래로 펼치는 탭 종류 메뉴.
+        let menu_here =
+            self.strip_menu && self.active_split().is_none_or(|split| split.active == pane);
+        let strip_menu = menu_here.then(|| {
+            let menu = div()
+                .id("strip-menu")
+                .absolute()
+                .top(px(BAR_HEIGHT + 4.))
+                .right(px(6.))
+                .w(px(180.))
+                .p(px(4.))
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .rounded(px(8.))
+                .bg(theme::sidebar())
+                .border_1()
+                .border_color(theme::border())
+                .shadow_lg()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.strip_menu = false;
+                    cx.notify();
+                }))
+                .children(TabKind::ALL.into_iter().map(|kind| {
+                    let (icon_name, tint) = tab_icon(kind);
+                    div()
+                        .id(SharedString::from(format!("strip-menu-{}", kind.label())))
+                        .h(px(ROW_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .rounded(px(5.))
+                        .relative()
+                        .child(crate::motion::hover_fill(theme::selection(), 5.))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.strip_menu = false;
+                            this.open_tab(workspace, kind);
+                            cx.notify();
+                        }))
+                        .child(icon(icon_name, 14., tint))
+                        .child(div().flex_1().child(kind.label()))
+                        .children(kind_hint(kind).map(|keys| {
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme::text_muted())
+                                .child(keys)
+                        }))
+                }));
+            crate::motion::drop_in(menu, "strip-menu-in")
+        });
 
         let strip = div()
+            .relative()
             .h(px(BAR_HEIGHT))
             .flex_shrink_0()
             .flex()
             .bg(theme::tab_strip())
             // 좌측을 접으면 신호등 버튼 자리를 창 끌기 영역으로 비우고 펴기 버튼을 둔다.
-            .when(self.sidebar_hidden, |s| {
+            .when(self.sidebar_hidden && ends[0], |s| {
                 s.child(
                     div()
                         .flex_shrink_0()
@@ -3391,41 +3476,41 @@ impl CozzleApp {
                     .min_w(px(0.))
                     .flex()
                     .relative()
-                    .child(self.motion.strip_meter())
-                    .on_drag_move(
-                        cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
-                            let count = this.workspaces[this.active_workspace].tabs.len();
+                    .child(self.motion.strip_meter(pane))
+                    .on_drag_move(cx.listener(
+                        move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                            let range = this.pane_range(pane);
+                            let count = range.len();
                             let slot = (f32::from(event.bounds.size.width) / count.max(1) as f32)
                                 .max(TAB_MIN_WIDTH);
-                            let workspace = this.active_workspace;
-                            this.drag_list(
-                                RenamePlace::Strip,
-                                workspace,
-                                &vec![1.; count],
-                                slot,
-                                event,
-                                cx,
-                            )
-                        }),
-                    )
-                    .on_drop(cx.listener(|this, _: &DraggedTab, _, cx| {
-                        this.drop_on_list(RenamePlace::Strip, cx)
+                            let list = tab_motion::List {
+                                place: RenamePlace::Strip,
+                                pane,
+                                workspace: this.active_workspace,
+                                start: range.start,
+                            };
+                            this.drag_list(list, &vec![1.; count], slot, event, cx)
+                        },
+                    ))
+                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                        this.drop_on_list(RenamePlace::Strip, pane, dragged, cx)
                     }))
+                    .children(self.motion.insert_marker(pane))
                     .children({
-                        let ids: Vec<usize> = ws.tabs.iter().map(|t| t.id).collect();
+                        let ids: Vec<usize> = ws.tabs[range.clone()].iter().map(|t| t.id).collect();
                         let offsets = self.motion.offsets(
                             RenamePlace::Strip,
                             workspace,
                             &ids,
                             &vec![1.; ids.len()],
                         );
-                        let slot = self.motion.slot_width(ids.len());
+                        let slot = self.motion.slot_width(pane, ids.len());
                         let partner = self.split_partner().map(|(_, t)| t);
-                        let tabs: Vec<AnyElement> = ws
-                            .tabs
+                        let tabs: Vec<AnyElement> = ws.tabs[range.clone()]
                             .iter()
                             .enumerate()
-                            .map(|(index, tab)| {
+                            .map(|(local, tab)| {
+                                let index = range.start + local;
                                 let current = index == self.active_tab;
                                 // 나눠 보는 옆 칸의 탭도 보이는 탭처럼 밝게 둔다.
                                 let shown = current || partner == Some(index);
@@ -3445,7 +3530,7 @@ impl CozzleApp {
                                     })
                                     .when(grow < 1., |t| t.opacity(grow).overflow_hidden())
                                     .relative()
-                                    .left(px(offsets[index] * slot))
+                                    .left(px(offsets[local] * slot))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -3461,7 +3546,14 @@ impl CozzleApp {
                                         theme::tab_inactive()
                                     })
                                     .when(!shown, |t| t.border_b_1())
-                                    .text_color(if shown { theme::text() } else { rgb(0xAEAEB2) })
+                                    // 보는 칸의 탭은 진하게, 옆 칸에 보이는 탭은 한 단계 흐리게 적어 포커스를 가린다.
+                                    .text_color(if current {
+                                        theme::text()
+                                    } else if shown {
+                                        rgb(0xC7C7CC)
+                                    } else {
+                                        rgb(0xAEAEB2)
+                                    })
                                     .when(current, |t| t.font_weight(FontWeight::SEMIBOLD))
                                     .on_click(cx.listener(
                                         move |this, event: &ClickEvent, window, cx| {
@@ -3496,13 +3588,14 @@ impl CozzleApp {
                                             id: tab_id,
                                             workspace,
                                             index,
+                                            pane,
                                             place: RenamePlace::Strip,
                                             label: label.clone(),
                                         },
                                         {
                                             let motion = self.motion.preview_source();
-                                            move |tab, _, _, cx| {
-                                                motion.preview(tab.label.clone(), cx)
+                                            move |tab, grab, _, cx| {
+                                                motion.preview(tab.label.clone(), grab, cx)
                                             }
                                         },
                                     )
@@ -3569,13 +3662,17 @@ impl CozzleApp {
                     .border_b_1()
                     .border_color(theme::border())
                     .hover(|s| s.bg(theme::selection()))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        // 이 칸의 + 단추면 이 칸을 보는 칸으로 삼아 새 탭이 이 칸에 생기게 한다.
+                        if this.active_split().is_some_and(|s| s.active != pane) {
+                            this.focus_pane(pane, window, cx);
+                        }
                         this.strip_menu = !this.strip_menu;
                         cx.notify();
                     }))
                     .child(icon("plus", 14., theme::text_muted())),
             )
-            .when(self.inspector_hidden, |s| {
+            .when(self.inspector_hidden && ends[1], |s| {
                 s.child(
                     div()
                         .flex_shrink_0()
@@ -3588,56 +3685,15 @@ impl CozzleApp {
                         .child(self.side_toggle(false)),
                 )
             })
-            .group("tab-strip");
+            .group("tab-strip")
+            .when(menu_here, |s| s.children(strip_menu.map(deferred)));
+        strip.into_any_element()
+    }
 
-        // 탭 줄 + 버튼 아래로 펼치는 탭 종류 메뉴.
-        let strip_menu = self.strip_menu.then(|| {
-            let menu = div()
-                .id("strip-menu")
-                .absolute()
-                .top(px(BAR_HEIGHT + 4.))
-                .right(px(6.))
-                .w(px(180.))
-                .p(px(4.))
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .rounded(px(8.))
-                .bg(theme::sidebar())
-                .border_1()
-                .border_color(theme::border())
-                .shadow_lg()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.strip_menu = false;
-                    cx.notify();
-                }))
-                .children(TabKind::ALL.into_iter().map(|kind| {
-                    let (icon_name, tint) = tab_icon(kind);
-                    div()
-                        .id(SharedString::from(format!("strip-menu-{}", kind.label())))
-                        .h(px(ROW_HEIGHT))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .px(px(8.))
-                        .rounded(px(5.))
-                        .relative()
-                        .child(crate::motion::hover_fill(theme::selection(), 5.))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.strip_menu = false;
-                            this.open_tab(workspace, kind);
-                            cx.notify();
-                        }))
-                        .child(icon(icon_name, 14., tint))
-                        .child(div().flex_1().child(kind.label()))
-                        .children(kind_hint(kind).map(|keys| {
-                            div()
-                                .text_size(px(11.))
-                                .text_color(theme::text_muted())
-                                .child(keys)
-                        }))
-                }));
-            crate::motion::drop_in(menu, "strip-menu-in")
+    fn render_main(&self, cx: &Context<Self>) -> impl IntoElement {
+        let strip = self.active_split().is_none().then(|| {
+            let count = self.workspaces[self.active_workspace].tabs.len();
+            self.render_strip(0, 0..count, [true, true], cx)
         });
 
         div()
@@ -3649,10 +3705,9 @@ impl CozzleApp {
             // 보지 않는 터미널도 본문 뒤에 투명하게 그려 둔다. 실제로 그려야 다음 화면이
             // 만들어져서, CLI의 `tab read`가 백그라운드 터미널도 읽을 수 있다.
             .children(self.hidden_terminals())
-            .child(strip)
+            .children(strip)
             .child(self.render_body(cx))
             .children(self.tab_blink())
-            .children(strip_menu)
     }
 
     /// 탭을 바꾸면 본문을 배경색 막으로 덮었다가 아주 짧게 걷는다. 본문 요소는 그대로라
@@ -5110,6 +5165,7 @@ impl CozzleApp {
         }
         let saved_split = saved.split.as_ref();
         let mut split_ids = [None, None];
+        let mut second_ids = std::collections::BTreeSet::new();
         for (w, ws) in saved.workspaces.iter().enumerate() {
             if !ws.root.is_dir() {
                 continue;
@@ -5146,6 +5202,9 @@ impl CozzleApp {
                                     split_ids[pane] = Some(tab.id);
                                 }
                             }
+                            if split.second.contains(&index) {
+                                second_ids.insert(tab.id);
+                            }
                         }
                         tab
                     })
@@ -5166,12 +5225,13 @@ impl CozzleApp {
             .map_or(0, |ws| ws.tabs.len());
         self.active_tab = saved.active_tab.min(tabs.saturating_sub(1));
         if let (Some(split), [Some(first), Some(second)]) = (saved_split, split_ids) {
-            self.split = Some(split::Split {
-                panes: [first, second],
-                active: split.active,
-                down: split.down,
-                ratio: split.ratio,
-            });
+            self.split = Some(split::Split::new(
+                [first, second],
+                second_ids,
+                split.active,
+                split.down,
+                split.ratio,
+            ));
         }
     }
 

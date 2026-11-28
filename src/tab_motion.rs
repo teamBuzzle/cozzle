@@ -19,15 +19,33 @@ pub(super) struct DraggedTab {
     pub id: usize,
     pub workspace: usize,
     pub index: usize,
+    /// 끌기 시작한 칸. 나누지 않았으면 0.
+    pub pane: usize,
     pub place: RenamePlace,
     pub label: SharedString,
 }
 
-/// 끄는 동안 포인터를 따라다니는 탭 이름표. 목록 위에서는 탭 자체가 따라오므로 숨긴다.
+/// 탭 목록 하나. 탭 줄은 칸마다 하나, 사이드바는 워크스페이스마다 하나다.
+#[derive(Clone, Copy)]
+pub(super) struct List {
+    pub place: RenamePlace,
+    pub pane: usize,
+    pub workspace: usize,
+    /// 이 목록 첫 탭의 워크스페이스 안 자리.
+    pub start: usize,
+}
+
+/// 탭 목록 밖으로 끌어 나갔을 때 포인터를 따라다니는 반투명한 작은 탭.
+/// 목록 위에서는 탭 자체가 따라오므로 숨긴다.
 pub(super) struct DragPreview {
     label: SharedString,
     shown: Rc<Cell<bool>>,
+    /// 탭 안에서 잡은 자리. 끌기 뷰는 잡은 자리만큼 왼쪽 위에 그려지므로 이만큼 밀어 포인터 가운데에 둔다.
+    grab: Point<Pixels>,
 }
+
+/// 끌어 나간 작은 탭의 크기.
+const MINI_TAB: (f32, f32) = (150., 28.);
 
 impl Render for DragPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -35,17 +53,62 @@ impl Render for DragPreview {
             return div();
         }
         div()
-            .px(px(10.))
-            .py(px(4.))
-            .rounded(px(6.))
-            .bg(theme::selection())
-            .border_1()
-            .border_color(theme::accent())
-            .text_color(theme::text())
-            .text_size(px(12.))
-            .font_family(theme::UI_FONT)
-            .child(self.label.clone())
+            .pl((self.grab.x - px(MINI_TAB.0 / 2.)).max(px(0.)))
+            .pt((self.grab.y - px(MINI_TAB.1 / 2.)).max(px(0.)))
+            .child(
+                div()
+                    .w(px(MINI_TAB.0))
+                    .h(px(MINI_TAB.1))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .bg(theme::background())
+                    .border_1()
+                    .border_color(theme::border())
+                    .opacity(0.85)
+                    .text_color(theme::text())
+                    .text_size(px(12.))
+                    .font_family(theme::UI_FONT)
+                    .child(div().min_w(px(0.)).truncate().child(self.label.clone())),
+            )
     }
+}
+
+/// 본문에 놓으면 나눌 자리. 나눌 방향과, 끈 탭이 첫 칸(왼쪽·위)으로 가는지.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct Zone {
+    pub down: bool,
+    pub first: bool,
+}
+
+/// 본문 안 포인터 자리(0~1)에서 가장 가까운 가장자리. 가장자리에서 1/3 안쪽까지만 친다.
+fn zone_at(x: f32, y: f32) -> Option<Zone> {
+    let side = |down, first| Zone { down, first };
+    [
+        (x, side(false, true)),
+        (1. - x, side(false, false)),
+        (y, side(true, true)),
+        (1. - y, side(true, false)),
+    ]
+    .into_iter()
+    .filter(|(distance, _)| *distance < 1. / 3.)
+    .min_by(|a, b| a.0.total_cmp(&b.0))
+    .map(|(_, zone)| zone)
+}
+
+/// 놓을 자리를 보이는 반투명 강조.
+fn drop_fill() -> Div {
+    div()
+        .absolute()
+        .rounded(px(6.))
+        .bg(Rgba {
+            a: 0.16,
+            ..theme::accent()
+        })
+        .border_2()
+        .border_color(theme::accent())
 }
 
 /// 목록 위에서 끄는 상태. 자리는 목록 단위(탭 줄은 칸 수, 사이드바는 포인트)다.
@@ -53,6 +116,8 @@ struct ListDrag {
     id: usize,
     workspace: usize,
     place: RenamePlace,
+    /// 목록 첫 탭의 워크스페이스 안 자리. `from`·`target`은 목록 안 자리다.
+    start: usize,
     from: usize,
     target: usize,
     /// 끄는 탭의 앞 끝.
@@ -88,16 +153,22 @@ impl Slide {
 #[derive(Default)]
 pub(super) struct Motion {
     drag: Option<ListDrag>,
-    /// 가운데 영역에 놓으면 나눌 방향. `Some(true)`면 아래.
-    zone: Option<bool>,
+    /// 나누지 않은 본문에 놓으면 나눌 자리.
+    zone: Option<Zone>,
+    /// 나눠 볼 때 다른 칸 탭을 이 칸 본문 위로 끄는 중이면 그 칸.
+    pane_target: Option<usize>,
     preview: Rc<Cell<bool>>,
+    /// 다른 칸의 탭을 이 칸 탭 줄 위로 끄는 중이면 (칸, 놓을 자리).
+    foreign: Option<(usize, usize)>,
     /// (탭 줄인지, 탭 id) → 자리. 탭 줄 폭은 (2, id)로 둔다.
     // ponytail: 닫힌 탭 항목을 지우지 않는다. 탭을 수천 개 여닫으면 정리를 붙인다.
     slides: Rc<RefCell<HashMap<(u8, usize), Slide>>>,
-    /// 지난 프레임의 탭 줄 넓이.
-    strip_width: Rc<Cell<f32>>,
+    /// 지난 프레임의 칸별 탭 줄 넓이.
+    strip_width: [Rc<Cell<f32>>; 2],
     /// 시스템의 "동작 줄이기". 켜져 있으면 자리를 바로 옮긴다.
     reduce: Cell<bool>,
+    /// 다른 칸 탭을 끌어올 때 그 칸 탭 줄의 탭 수. 놓을 자리 표시의 위치를 잡는다.
+    foreign_count: Cell<usize>,
     /// 지금까지 본 가장 큰 탭 id. 이보다 큰 탭은 새로 생긴 탭이라 폭을 키우며 들어온다.
     newest: Cell<Option<usize>>,
 }
@@ -144,10 +215,15 @@ pub(super) struct PreviewSource(Rc<Cell<bool>>);
 
 impl PreviewSource {
     /// 포인터를 따르는 이름표는 목록을 벗어날 때까지 숨긴다.
-    pub fn preview(&self, label: SharedString, cx: &mut App) -> Entity<DragPreview> {
+    pub fn preview(
+        &self,
+        label: SharedString,
+        grab: Point<Pixels>,
+        cx: &mut App,
+    ) -> Entity<DragPreview> {
         self.0.set(false);
         let shown = self.0.clone();
-        cx.new(|_| DragPreview { label, shown })
+        cx.new(|_| DragPreview { label, shown, grab })
     }
 }
 
@@ -157,8 +233,8 @@ impl Motion {
     }
 
     /// 탭 줄 넓이를 재는 보이지 않는 요소. 그린 뒤에도 움직이는 탭이 있으면 다음 프레임을 부른다.
-    pub fn strip_meter(&self) -> impl IntoElement {
-        let width = self.strip_width.clone();
+    pub fn strip_meter(&self, pane: usize) -> impl IntoElement {
+        let width = self.strip_width[pane.min(1)].clone();
         let slides = self.slides.clone();
         canvas(
             move |bounds, window, _| {
@@ -175,8 +251,22 @@ impl Motion {
     }
 
     /// 탭 줄 한 칸의 넓이.
-    pub fn slot_width(&self, count: usize) -> f32 {
-        (self.strip_width.get() / count.max(1) as f32).max(TAB_MIN_WIDTH)
+    pub fn slot_width(&self, pane: usize, count: usize) -> f32 {
+        (self.strip_width[pane.min(1)].get() / count.max(1) as f32).max(TAB_MIN_WIDTH)
+    }
+
+    /// 다른 칸에서 끌어온 탭을 놓을 자리 표시.
+    pub fn insert_marker(&self, pane: usize) -> Option<Div> {
+        let (_, at) = self.foreign.filter(|&(p, _)| p == pane)?;
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(px(2.))
+                .left(relative(at as f32 / self.foreign_count.get().max(1) as f32))
+                .bg(theme::accent()),
+        )
     }
 
     fn slide(&self, key: (u8, usize), to: f32, now: Instant) -> f32 {
@@ -281,22 +371,19 @@ impl Motion {
 
     /// 가운데 영역 위 놓을 자리 미리보기.
     pub fn zone_overlay(&self) -> Option<Div> {
-        let down = self.zone?;
-        let fill = Rgba {
-            a: 0.16,
-            ..theme::accent()
-        };
-        let pane = div()
-            .absolute()
-            .rounded(px(6.))
-            .bg(fill)
-            .border_2()
-            .border_color(theme::accent());
-        Some(if down {
-            pane.left_0().right_0().bottom_0().h(relative(0.5))
-        } else {
-            pane.top_0().bottom_0().right_0().w(relative(0.5))
+        let zone = self.zone?;
+        let d = drop_fill();
+        Some(match (zone.down, zone.first) {
+            (false, true) => d.top_0().bottom_0().left_0().w(relative(0.5)),
+            (false, false) => d.top_0().bottom_0().right_0().w(relative(0.5)),
+            (true, true) => d.left_0().right_0().top_0().h(relative(0.5)),
+            (true, false) => d.left_0().right_0().bottom_0().h(relative(0.5)),
         })
+    }
+
+    /// 나눠 볼 때 칸 본문 전체에 놓을 자리 미리보기.
+    pub fn pane_overlay(&self, pane: usize) -> Option<Div> {
+        (self.pane_target == Some(pane)).then(|| drop_fill().inset_0())
     }
 }
 
@@ -313,24 +400,27 @@ impl CozzleApp {
             .collect()
     }
 
-    /// 탭 목록 위에서 끄는 포인터를 따라간다. `sizes`는 탭마다 차지하는 길이, `scale`은 그 한 단위의 포인트.
+    /// 탭 목록 위에서 끄는 포인터를 따라간다. `sizes`는 목록의 탭마다 차지하는 길이,
+    /// `scale`은 그 한 단위의 포인트. 다른 칸 탭이 탭 줄 위에 오면 놓을 자리만 기억한다.
     pub(super) fn drag_list(
         &mut self,
-        place: RenamePlace,
-        workspace: usize,
+        list: List,
         sizes: &[f32],
         scale: f32,
         event: &DragMoveEvent<DraggedTab>,
         cx: &mut Context<Self>,
     ) {
         let dragged = event.drag(cx).clone();
-        if dragged.place != place || dragged.workspace != workspace || dragged.index >= sizes.len()
-        {
+        if dragged.workspace != list.workspace {
             return;
         }
+        let place = list.place;
         let (b, p) = (event.bounds, event.event.position);
         let (along, start, inside) = if place == RenamePlace::Strip {
-            let inside = p.y >= b.top() - px(8.) && p.y <= b.bottom() + px(16.);
+            let inside = p.y >= b.top() - px(8.)
+                && p.y <= b.bottom() + px(16.)
+                && p.x >= b.left()
+                && p.x <= b.right();
             (p.x, b.left(), inside)
         } else {
             let inside = p.x >= b.left() - px(8.)
@@ -340,7 +430,34 @@ impl CozzleApp {
             (p.y, b.top(), inside)
         };
         let rel = f32::from(along - start) / scale;
-        let from = dragged.index;
+        let own =
+            dragged.place == place && (place == RenamePlace::Sidebar || dragged.pane == list.pane);
+        if !own {
+            // 다른 칸(또는 사이드바)에서 온 탭: 이 칸 탭 줄 위면 놓을 자리를 보인다.
+            if place != RenamePlace::Strip {
+                return;
+            }
+            let foreign =
+                inside.then(|| (list.pane, (rel.round().max(0.) as usize).min(sizes.len())));
+            let mine = foreign.is_some()
+                || self
+                    .motion
+                    .foreign
+                    .is_some_and(|(pane, _)| pane == list.pane);
+            if mine && foreign != self.motion.foreign {
+                self.motion.foreign = foreign;
+                self.motion.foreign_count.set(sizes.len());
+                cx.notify();
+            }
+            return;
+        }
+        let Some(from) = dragged
+            .index
+            .checked_sub(list.start)
+            .filter(|&i| i < sizes.len())
+        else {
+            return;
+        };
         let first = starts(sizes, 0, 0)[from];
         let drag = match &mut self.motion.drag {
             Some(d) if d.id == dragged.id && d.place == place => d,
@@ -348,6 +465,7 @@ impl CozzleApp {
                 id: dragged.id,
                 workspace: dragged.workspace,
                 place,
+                start: list.start,
                 from,
                 target: from,
                 pos: first,
@@ -367,24 +485,57 @@ impl CozzleApp {
         cx.notify();
     }
 
-    /// 탭 목록에 놓았다. 보이던 자리로 탭을 옮긴다.
-    pub(super) fn drop_on_list(&mut self, place: RenamePlace, cx: &mut Context<Self>) {
-        if let Some(d) = self
-            .motion
-            .drag
-            .take()
-            .filter(|d| d.place == place && d.inside)
+    /// 탭 목록에 놓았다. 같은 목록이면 보이던 자리로, 다른 칸 탭이면 이 칸으로 옮긴다.
+    pub(super) fn drop_on_list(
+        &mut self,
+        place: RenamePlace,
+        pane: usize,
+        dragged: &DraggedTab,
+        cx: &mut Context<Self>,
+    ) {
+        let foreign = self.motion.foreign.take();
+        let drag = self.motion.drag.take();
+        if let Some((over, at)) =
+            foreign.filter(|&(over, _)| place == RenamePlace::Strip && over == pane)
         {
+            self.move_to_pane(dragged.id, over, Some(at));
+        } else if let Some(d) = drag.filter(|d| d.place == place && d.inside) {
             let tab = DraggedTab {
                 id: d.id,
                 workspace: d.workspace,
-                index: d.from,
+                index: d.start + d.from,
+                pane,
                 place,
                 label: SharedString::default(),
             };
-            self.move_tab(&tab, d.workspace, d.target, cx);
+            self.move_tab(&tab, d.workspace, d.start + d.target, cx);
+            if place == RenamePlace::Sidebar {
+                self.adopt_pane(d.id);
+            }
         }
         self.motion.zone = None;
+        cx.notify();
+    }
+
+    /// 나눠 볼 때 칸 본문에 놓았다. 다른 칸 탭이면 이 칸 끝으로 옮긴다.
+    pub(super) fn drop_on_pane(
+        &mut self,
+        dragged: &DraggedTab,
+        pane: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.motion.drag = None;
+        self.motion.foreign = None;
+        self.motion.zone = None;
+        self.motion.pane_target = None;
+        let current = self
+            .find_tab(dragged.id)
+            .and_then(|(w, t)| self.pane_of(w, t));
+        if current.is_some_and(|p| p != pane) {
+            self.move_to_pane(dragged.id, pane, None);
+            self.focus_active(window, cx);
+        }
         cx.notify();
     }
 
@@ -396,19 +547,15 @@ impl CozzleApp {
     ) {
         let workspace = event.drag(cx).workspace;
         let (b, p) = (event.bounds, event.event.position);
-        let zone = (workspace == self.active_workspace && b.contains(&p))
-            .then(|| {
-                let x = f32::from(p.x - b.left()) / f32::from(b.size.width);
-                let y = f32::from(p.y - b.top()) / f32::from(b.size.height);
-                const EDGE: f32 = 2. / 3.;
-                match (x > EDGE, y > EDGE) {
-                    (true, true) => Some(y > x),
-                    (true, false) => Some(false),
-                    (false, true) => Some(true),
-                    (false, false) => None,
-                }
-            })
-            .flatten();
+        // 이미 나눠 보면 가장자리 대신 칸 본문에 놓아 칸을 옮긴다.
+        let zone =
+            (workspace == self.active_workspace && self.active_split().is_none() && b.contains(&p))
+                .then(|| {
+                    let x = f32::from(p.x - b.left()) / f32::from(b.size.width);
+                    let y = f32::from(p.y - b.top()) / f32::from(b.size.height);
+                    zone_at(x, y)
+                })
+                .flatten();
         if zone != self.motion.zone {
             self.motion.zone = zone;
             cx.notify();
@@ -423,8 +570,8 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) {
         self.motion.drag = None;
-        if let Some(down) = self.motion.zone.take() {
-            self.split_or_open(dragged.id, down);
+        if let Some(zone) = self.motion.zone.take() {
+            self.split_dropped(dragged.id, zone);
             self.focus_active(window, cx);
         }
         cx.notify();
@@ -436,6 +583,31 @@ impl CozzleApp {
         if !cx.has_active_drag() {
             self.motion.drag = None;
             self.motion.zone = None;
+            self.motion.foreign = None;
+            self.motion.pane_target = None;
+        }
+    }
+
+    /// 나눠 볼 때 칸 본문 위에서 끄는 포인터. 다른 칸 탭이면 이 칸 전체를 놓을 자리로 보인다.
+    pub(super) fn drag_over_pane(
+        &mut self,
+        pane: usize,
+        event: &DragMoveEvent<DraggedTab>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = event.drag(cx).id;
+        let from = self.find_tab(id).and_then(|(w, t)| self.pane_of(w, t));
+        let over = event.bounds.contains(&event.event.position) && from != Some(pane);
+        let target = if over {
+            Some(pane)
+        } else if self.motion.pane_target == Some(pane) {
+            None
+        } else {
+            return;
+        };
+        if target != self.motion.pane_target {
+            self.motion.pane_target = target;
+            cx.notify();
         }
     }
 }
@@ -453,6 +625,17 @@ mod tests {
         assert_eq!(starts(&sizes, 3, 1), vec![0., 2., 3., 1.]);
         let rows = [26., 50., 26.];
         assert_eq!(starts(&rows, 2, 0), vec![26., 52., 0.]);
+    }
+
+    #[test]
+    fn picks_nearest_edge() {
+        use super::{Zone, zone_at};
+        let zone = |down, first| Some(Zone { down, first });
+        assert_eq!(zone_at(0.9, 0.5), zone(false, false));
+        assert_eq!(zone_at(0.1, 0.5), zone(false, true));
+        assert_eq!(zone_at(0.5, 0.05), zone(true, true));
+        assert_eq!(zone_at(0.6, 0.95), zone(true, false));
+        assert_eq!(zone_at(0.5, 0.5), None);
     }
 
     #[test]

@@ -28,7 +28,10 @@ pub struct Side {
 /// 나눠 보던 두 칸. 탭은 워크스페이스 안의 순서로 적는다.
 pub struct SavedSplit {
     pub workspace: usize,
+    /// 칸마다 보이던 탭.
     pub panes: [usize; 2],
+    /// 둘째 칸(오른쪽·아래)에 든 탭. 예전 파일은 둘째 칸에 보이던 탭 하나다.
+    pub second: Vec<usize>,
     pub active: usize,
     pub down: bool,
     pub ratio: f32,
@@ -93,6 +96,7 @@ fn to_json(saved: &Saved) -> Value {
         "split": saved.split.as_ref().map(|s| json!({
             "workspace": s.workspace,
             "panes": s.panes,
+            "second": s.second,
             "active": s.active,
             "down": s.down,
             "ratio": s.ratio,
@@ -181,9 +185,15 @@ fn from_json(value: &Value) -> Option<Saved> {
 fn split_from_json(value: &Value) -> Option<SavedSplit> {
     let index = |v: &Value| v.as_u64().map(|n| n as usize);
     let panes = value["panes"].as_array()?;
+    let panes = [index(panes.first()?)?, index(panes.get(1)?)?];
+    let second = match value["second"].as_array() {
+        Some(list) => list.iter().filter_map(index).collect(),
+        None => vec![panes[1]],
+    };
     Some(SavedSplit {
         workspace: index(&value["workspace"])?,
-        panes: [index(panes.first()?)?, index(panes.get(1)?)?],
+        panes,
+        second,
         active: index(&value["active"]).unwrap_or(0).min(1),
         down: value["down"].as_bool().unwrap_or(false),
         ratio: value["ratio"].as_f64().unwrap_or(0.5) as f32,
@@ -250,6 +260,7 @@ mod tests {
             split: Some(SavedSplit {
                 workspace: 0,
                 panes: [1, 0],
+                second: vec![0],
                 active: 1,
                 down: true,
                 ratio: 0.3,
@@ -264,6 +275,7 @@ mod tests {
         assert_eq!(back.active_tab, 1);
         let split = back.split.as_ref().unwrap();
         assert_eq!((split.panes, split.active, split.down), ([1, 0], 1, true));
+        assert_eq!(split.second, vec![0]);
         assert!((split.ratio - 0.3).abs() < 1e-6);
         assert_eq!(
             back.sidebar,

@@ -64,6 +64,11 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// 다음에 만들 탭의 id. 이보다 작은 id는 모두 이미 만든 탭이다.
+    pub fn next_id() -> usize {
+        NEXT_TAB_ID.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn new(kind: TabKind, cwd: PathBuf) -> Self {
         Self {
             id: NEXT_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),

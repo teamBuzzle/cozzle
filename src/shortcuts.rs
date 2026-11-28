@@ -39,6 +39,8 @@ actions!(
         CycleDevice,
         SaveFile,
         ToggleSplit,
+        FocusLeftPane,
+        FocusRightPane,
         ShowShortcuts,
         About,
         Quit,
@@ -173,6 +175,8 @@ pub fn table() -> Vec<Shortcut> {
         row("브라우저 화면 크기 바꾸기", "cmd-shift-m", CycleDevice),
         row("파일 저장", "cmd-s", SaveFile),
         row("화면 나누기·합치기", "cmd-\\", ToggleSplit),
+        row("왼쪽(위) 칸으로", "cmd-alt-left", FocusLeftPane),
+        row("오른쪽(아래) 칸으로", "cmd-alt-right", FocusRightPane),
         row("터미널에서 찾기", "cmd-f", FindInTerminal),
     ];
     // 앱·창 다루기는 macOS 관례 키. 다른 운영체제는 창 관리자가 맡는다.

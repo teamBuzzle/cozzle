@@ -274,6 +274,8 @@ impl CozzleApp {
             "cwd": tab.cwd.display().to_string(),
             "active": w == self.active_workspace && t == self.active_tab,
             "visible": self.visibility(w, t),
+            // 나눠 보면 탭이 든 칸: 1은 왼쪽(위), 2는 오른쪽(아래). 나누지 않았으면 null.
+            "pane": self.pane_of(w, t).map(|pane| pane + 1),
         })
     }
 
@@ -397,7 +399,7 @@ impl CozzleApp {
                 (Some(_), Ok(down)) => self.resolve_tab(args.word(2), caller).and_then(|(w, t)| {
                     let id = self.workspaces[w].tabs[t].id;
                     self.split_with(id, down)?;
-                    self.sync_split();
+                    let (w, t) = self.find_tab(id).unwrap_or((w, t));
                     Ok(self.tab_json(w, t, cx))
                 }),
             },
@@ -464,11 +466,14 @@ impl CozzleApp {
             self.focus_active(window, cx);
         }
         self.sync_split();
+        // 나누면 칸 순서에 맞춰 탭 자리가 바뀐다.
+        let (w, t) = self.find_tab(id).unwrap_or((w, t));
         let mut answer = json!({
             "id": id,
             "kind": kind_name(self.workspaces[w].tabs[t].kind),
             "reused": reused,
             "visible": self.visibility(w, t),
+            "pane": self.pane_of(w, t).map(|pane| pane + 1),
         });
         if let Some(note) = note {
             answer["split_error"] = json!(note);
