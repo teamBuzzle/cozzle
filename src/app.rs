@@ -16,10 +16,10 @@ use crate::sessions::{self, Agent, Session};
 use crate::settings::{self, Settings};
 use crate::shortcuts::{
     self, ClearNotifications, CloseTab, CloseWorkspace, CommandPalette, Commit, CycleDevice,
-    DuplicateTab, FocusAddress, FontLarger, FontSmaller, GoBack, GoForward, NewBrowser, NewGraph,
-    NewTerminal, NewWorkspace, NextTab, PreviousTab, Push, Reload, RenameTab, SelectTab,
-    SelectWorkspace, ShowFiles, ShowNotifications, ShowSearch, ShowSessions, ShowSettings,
-    ShowSourceControl, ToggleInspector, ToggleSidebar, ToggleWorkspace,
+    DuplicateTab, FocusAddress, GoBack, GoForward, NewBrowser, NewGraph, NewTerminal, NewWorkspace,
+    NextTab, PreviousTab, Push, Reload, RenameTab, SelectTab, SelectWorkspace, ShowFiles,
+    ShowNotifications, ShowSearch, ShowSessions, ShowSettings, ShowSourceControl, ToggleInspector,
+    ToggleSidebar, ToggleWorkspace,
 };
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
@@ -99,7 +99,10 @@ pub struct CozzleApp {
     sidebar_hidden: bool,
     inspector_hidden: bool,
     /// ⌘(다른 운영체제는 Ctrl)를 누르고 있어 버튼 위에 단축키를 보일지.
-    show_hints: bool,
+    /// 오래 누르고 있는 보조 키(⌘ 또는 ⌥). 그 키를 쓰는 버튼 위에 단축키를 보인다.
+    show_hints: Option<&'static str>,
+    /// 보조 키를 누를 때마다 올린다. 늦게 끝난 타이머가 지난 누름에 반응하지 않게 한다.
+    hint_press: u64,
     palette: Option<Palette>,
 }
 
@@ -209,7 +212,8 @@ impl CozzleApp {
             rename_input,
             sidebar_hidden: false,
             inspector_hidden: false,
-            show_hints: false,
+            show_hints: None,
+            hint_press: 0,
             palette: None,
         };
         app.reload_sessions(cx);
@@ -519,6 +523,89 @@ impl CozzleApp {
         if let Some(action) = action {
             window.dispatch_action(action, cx);
         }
+    }
+
+    /// 보조 키 하나만 누르고 일정 시간 버티면 단축키 이름표를 보인다. 떼면 바로 숨긴다.
+    fn on_modifiers(&mut self, m: Modifiers, cx: &mut Context<Self>) {
+        let (command_name, option_name) = shortcuts::modifier_names();
+        let command = if cfg!(target_os = "macos") {
+            m.platform
+        } else {
+            m.control
+        };
+        let other_command = !cfg!(target_os = "macos") && m.platform;
+        let held = match (command, m.alt, m.shift || other_command) {
+            (true, false, false) => Some(command_name),
+            (false, true, false) => Some(option_name),
+            _ => None,
+        };
+        self.hint_press += 1;
+        if self.show_hints.take().is_some() {
+            cx.notify();
+        }
+        let Some(held) = held else { return };
+        let press = self.hint_press;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HINT_DELAY).await;
+            this.update(cx, |this, cx| {
+                if this.hint_press == press {
+                    this.show_hints = Some(held);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 웹뷰가 받은 키를 앱 단축키처럼 처리한다.
+    fn page_key(
+        &mut self,
+        key: &crate::browser::PageKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let command = if cfg!(target_os = "macos") {
+            key.cmd
+        } else {
+            key.ctrl
+        };
+        let Some(name) = &key.key else {
+            let modifiers = Modifiers {
+                platform: key.cmd,
+                control: key.ctrl,
+                alt: key.alt,
+                shift: key.shift,
+                function: false,
+            };
+            self.on_modifiers(modifiers, cx);
+            return;
+        };
+        let mut mods = Vec::new();
+        if command {
+            mods.push(if cfg!(target_os = "macos") {
+                "cmd"
+            } else {
+                "ctrl"
+            });
+        }
+        if key.shift {
+            mods.push("shift");
+        }
+        if key.alt {
+            mods.push("alt");
+        }
+        if key.ctrl && cfg!(target_os = "macos") {
+            mods.push("ctrl");
+        }
+        if let Some(action) = shortcuts::find(&mods, name) {
+            window.dispatch_action(action, cx);
+        }
+    }
+
+    /// 지금 누르고 있는 보조 키로 부르는 동작이면 그 이름표.
+    fn held_badge(&self, label: &str) -> Option<Div> {
+        shortcuts::held_hint(label, self.show_hints?).map(key_badge)
     }
 
     fn find_tab(&self, id: usize) -> Option<(usize, usize)> {
@@ -853,6 +940,14 @@ impl CozzleApp {
         match Browser::open(window, cx) {
             Ok(browser) => {
                 cx.observe(&browser, |_, _, cx| cx.notify()).detach();
+                cx.subscribe_in(
+                    &browser,
+                    window,
+                    |this, _, key: &crate::browser::PageKey, window, cx| {
+                        this.page_key(key, window, cx)
+                    },
+                )
+                .detach();
                 tab.browser = Some(browser);
             }
             Err(error) => {
@@ -1054,18 +1149,7 @@ impl Render for CozzleApp {
         div()
             .track_focus(&self.focus)
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
-                let m = event.modifiers;
-                let command = if cfg!(target_os = "macos") {
-                    m.platform
-                } else {
-                    m.control
-                };
-                let only =
-                    command && !m.shift && !m.alt && (cfg!(target_os = "macos") || !m.platform);
-                if this.show_hints != only {
-                    this.show_hints = only;
-                    cx.notify();
-                }
+                this.on_modifiers(event.modifiers, cx)
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.palette.is_some() {
@@ -1349,13 +1433,10 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
             browser.update(cx, |b, cx| b.cycle_device(cx));
         }
     }))
-    .on_action(cx.listener(|this: &mut A, _: &FontLarger, _, cx| {
-        this.set_font_size(this.settings.terminal_font_size + 1., cx)
-    }))
-    .on_action(cx.listener(|this: &mut A, _: &FontSmaller, _, cx| {
-        this.set_font_size(this.settings.terminal_font_size - 1., cx)
-    }))
 }
+
+/// 보조 키를 이만큼 누르고 있어야 단축키 이름표가 뜬다.
+const HINT_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// 마우스를 올리면 보이는 이름과 단축키.
 struct Tip(SharedString);
@@ -1388,11 +1469,11 @@ pub fn tip(label: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + '
 }
 
 /// 버튼에 툴팁과 ⌘-누름 키 이름표를 붙인다.
-fn keyed(button: Stateful<Div>, label: &'static str, hints: bool) -> Stateful<Div> {
-    button
-        .relative()
-        .tooltip(tip(label))
-        .when(hints, |b| b.children(shortcuts::hint(label).map(key_badge)))
+fn keyed(button: Stateful<Div>, label: &'static str, held: Option<&'static str>) -> Stateful<Div> {
+    button.relative().tooltip(tip(label)).children(
+        held.and_then(|held| shortcuts::held_hint(label, held))
+            .map(key_badge),
+    )
 }
 
 /// ⌘를 누르고 있을 때 버튼 위에 뜨는 단축키 이름표.
@@ -1400,8 +1481,8 @@ fn key_badge(keys: String) -> Div {
     div()
         .whitespace_nowrap()
         .absolute()
-        .top(px(-5.))
-        .right(px(-5.))
+        .top(px(1.))
+        .right(px(1.))
         .px(px(4.))
         .rounded(px(4.))
         .bg(theme::accent())
@@ -1598,10 +1679,8 @@ impl CozzleApp {
         let header = div()
             .id(("workspace", index))
             .relative()
-            .when(self.show_hints && index < 10, |h| {
-                h.children(
-                    shortcuts::hint(&format!("{}번째 워크스페이스", index + 1)).map(key_badge),
-                )
+            .when(self.show_hints.is_some() && index < 10, |h| {
+                h.children(self.held_badge(&format!("{}번째 워크스페이스", index + 1)))
             })
             .h(px(ROW_HEIGHT))
             .flex()
@@ -1700,12 +1779,11 @@ impl CozzleApp {
                         }))
                         .relative()
                         .when(
-                            self.show_hints && index == self.active_workspace && tab_index < 10,
+                            self.show_hints.is_some()
+                                && index == self.active_workspace
+                                && tab_index < 10,
                             |row| {
-                                row.children(
-                                    shortcuts::hint(&format!("{}번째 탭", tab_index + 1))
-                                        .map(key_badge),
-                                )
+                                row.children(self.held_badge(&format!("{}번째 탭", tab_index + 1)))
                             },
                         )
                         .child(icon(icon_name, 14., tint))
@@ -1738,9 +1816,10 @@ impl CozzleApp {
                 div()
                     .id(("new-tab", workspace))
                     .relative()
-                    .when(self.show_hints && workspace == self.active_workspace, |r| {
-                        r.children(shortcuts::hint("새 탭 (터미널)").map(key_badge))
-                    })
+                    .when(
+                        self.show_hints.is_some() && workspace == self.active_workspace,
+                        |r| r.children(self.held_badge("새 탭 (터미널)")),
+                    )
                     .h(px(ROW_HEIGHT))
                     .flex()
                     .items_center()
@@ -1860,11 +1939,8 @@ impl CozzleApp {
                             .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
                                 this.move_tab(dragged, workspace, index, cx)
                             }))
-                            .when(self.show_hints && index < 10, |t| {
-                                t.children(
-                                    shortcuts::hint(&format!("{}번째 탭", index + 1))
-                                        .map(key_badge),
-                                )
+                            .when(self.show_hints.is_some() && index < 10, |t| {
+                                t.children(self.held_badge(&format!("{}번째 탭", index + 1)))
                             })
                             .child(icon(icon_name, 13., tint))
                             .child(if renaming {
@@ -2208,8 +2284,8 @@ impl CozzleApp {
                 div()
                     .id(panel.label())
                     .relative()
-                    .when(self.show_hints, |d| {
-                        d.children(shortcuts::hint(panel.label()).map(key_badge))
+                    .when(self.show_hints.is_some(), |d| {
+                        d.children(self.held_badge(panel.label()))
                     })
                     .flex_1()
                     .h(px(22.))

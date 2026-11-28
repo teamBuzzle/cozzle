@@ -10,4 +10,5 @@ gpui-cn = { version = "0.9", features = ["ghostty", "jetbrains-mono", "webview"]
 gpui-kit = "0.8"
 serde_json = "1.0.154"
 smol = "2"
-wry = { version = "0.53.3", package = "lb-wry" }
+toon-format = { version = "0.7.0", default-features = false }
+wry = { version = "0.53.3", package = "lb-wry", features = ["devtools"] }

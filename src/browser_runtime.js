@@ -1,0 +1,267 @@
+// Cozzle 브라우저 탭마다 페이지가 시작될 때 심는 스크립트.
+// 에이전트가 `cozzle browser ...`로 페이지를 읽고 다루는 데 쓴다.
+(() => {
+  if (window.__cozzle) return;
+  const MAX_LOGS = 500;
+  const MAX_NET = 300;
+  const logs = [];
+  const net = [];
+  let nextRef = 1;
+
+  const short = (value, max = 500) => {
+    let text;
+    try {
+      text = typeof value === "string" ? value : JSON.stringify(value);
+    } catch (_) {
+      text = String(value);
+    }
+    if (text === undefined) text = String(value);
+    return text.length > max ? text.slice(0, max) + "…" : text;
+  };
+  const push = (list, max, item) => {
+    list.push(item);
+    if (list.length > max) list.shift();
+  };
+
+  // 콘솔과 오류를 모은다.
+  for (const level of ["log", "info", "warn", "error", "debug"]) {
+    const original = console[level].bind(console);
+    console[level] = (...args) => {
+      push(logs, MAX_LOGS, { level, text: args.map((a) => short(a)).join(" "), at: Date.now() });
+      original(...args);
+    };
+  }
+  window.addEventListener("error", (e) =>
+    push(logs, MAX_LOGS, { level: "error", text: short(e.message + " @ " + e.filename + ":" + e.lineno), at: Date.now() })
+  );
+  window.addEventListener("unhandledrejection", (e) =>
+    push(logs, MAX_LOGS, { level: "error", text: "unhandled rejection: " + short(e.reason), at: Date.now() })
+  );
+
+  // fetch·XHR 요청을 모은다.
+  const originalFetch = window.fetch && window.fetch.bind(window);
+  if (originalFetch) {
+    window.fetch = async (input, init) => {
+      const started = performance.now();
+      const method = (init && init.method) || (input && input.method) || "GET";
+      const url = typeof input === "string" ? input : (input && input.url) || String(input);
+      try {
+        const response = await originalFetch(input, init);
+        push(net, MAX_NET, { type: "fetch", method, url, status: response.status, ms: Math.round(performance.now() - started) });
+        return response;
+      } catch (error) {
+        push(net, MAX_NET, { type: "fetch", method, url, status: 0, ms: Math.round(performance.now() - started), error: short(error, 200) });
+        throw error;
+      }
+    };
+  }
+  const open = XMLHttpRequest.prototype.open;
+  const send = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    this.__cozzle = { method, url: String(url) };
+    return open.call(this, method, url, ...rest);
+  };
+  XMLHttpRequest.prototype.send = function (...args) {
+    const info = this.__cozzle || {};
+    const started = performance.now();
+    this.addEventListener("loadend", () =>
+      push(net, MAX_NET, { type: "xhr", method: info.method, url: info.url, status: this.status, ms: Math.round(performance.now() - started) })
+    );
+    return send.apply(this, args);
+  };
+
+  const INTERACTIVE =
+    "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],[role=combobox],[role=textbox],[contenteditable=''],[contenteditable=true],[onclick],[tabindex]:not([tabindex='-1'])";
+
+  const visible = (el) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
+  };
+  const nameOf = (el) => {
+    const label =
+      el.getAttribute("aria-label") ||
+      (el.labels && el.labels[0] && el.labels[0].innerText) ||
+      el.getAttribute("placeholder") ||
+      el.getAttribute("title") ||
+      el.getAttribute("alt") ||
+      el.innerText ||
+      el.value ||
+      "";
+    return label.replace(/\s+/g, " ").trim().slice(0, 80);
+  };
+  const roleOf = (el) => {
+    const role = el.getAttribute("role");
+    if (role) return role;
+    const tag = el.tagName.toLowerCase();
+    if (tag === "a") return "link";
+    if (tag === "input") return "input:" + (el.type || "text");
+    return tag;
+  };
+  const refOf = (el) => {
+    if (!el.dataset.cozzleRef) el.dataset.cozzleRef = "e" + nextRef++;
+    return el.dataset.cozzleRef;
+  };
+  const find = (target) => {
+    const byRef = document.querySelector(`[data-cozzle-ref="${target}"]`);
+    if (byRef) return byRef;
+    try {
+      return document.querySelector(target);
+    } catch (_) {
+      return null;
+    }
+  };
+  const fail = (message) => ({ ok: false, error: message });
+
+  // 페이지가 키보드를 쥐고 있어도 Cozzle 단축키와 ⌘ 누름이 앱에 닿게 넘긴다.
+  // 편집 키(⌘C·⌘V·⌘X·⌘A·⌘Z)는 페이지가 그대로 쓴다.
+  const EDITING = new Set(["c", "v", "x", "a", "z"]);
+  const keyName = (e) => {
+    const code = e.code || "";
+    if (code.startsWith("Digit")) return code.slice(5);
+    if (code.startsWith("Key")) return code.slice(3).toLowerCase();
+    const named = { BracketLeft: "[", BracketRight: "]", Comma: ",", Minus: "-", Equal: "=", Enter: "enter", Tab: "tab", Escape: "escape", F2: "f2" };
+    return named[code] || (e.key || "").toLowerCase();
+  };
+  const post = (message) => {
+    try {
+      window.ipc.postMessage(JSON.stringify(message));
+    } catch (_) {}
+  };
+  const mods = (e) => ({ cmd: e.metaKey, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey });
+  for (const type of ["keydown", "keyup"]) {
+    window.addEventListener(
+      type,
+      (e) => {
+        if (["Meta", "Alt", "Shift", "Control"].includes(e.key)) {
+          post({ kind: "mods", ...mods(e) });
+          return;
+        }
+        if (type !== "keydown") return;
+        const key = keyName(e);
+        const chord = e.metaKey || (e.altKey && /^[0-9]$/.test(key)) || key === "f2" || (e.ctrlKey && key === "tab");
+        if (!chord || (e.metaKey && !e.shiftKey && !e.altKey && EDITING.has(key))) return;
+        post({ kind: "key", key, ...mods(e) });
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      true
+    );
+  }
+
+  window.__cozzle = {
+    logs: (clear) => {
+      const out = logs.slice();
+      if (clear) logs.length = 0;
+      return out;
+    },
+    net: (clear) => {
+      const out = net.slice();
+      if (clear) net.length = 0;
+      return out;
+    },
+    // 에이전트가 고를 수 있는 요소 목록. 각 요소에 ref(e1, e2…)를 붙인다.
+    snapshot: (limit = 300) => {
+      const elements = [];
+      for (const el of document.querySelectorAll(INTERACTIVE)) {
+        if (elements.length >= limit) break;
+        if (!visible(el)) continue;
+        const item = { ref: refOf(el), role: roleOf(el), name: nameOf(el) };
+        if (el.tagName === "A") item.href = el.getAttribute("href").slice(0, 120);
+        if ("value" in el && el.tagName !== "BUTTON" && el.value) item.value = String(el.value).slice(0, 80);
+        if (el.checked) item.checked = true;
+        if (el.disabled) item.disabled = true;
+        elements.push(item);
+      }
+      const headings = [...document.querySelectorAll("h1,h2,h3")]
+        .filter(visible)
+        .slice(0, 30)
+        .map((h) => h.tagName.toLowerCase() + " " + h.innerText.replace(/\s+/g, " ").trim().slice(0, 80));
+      return { url: location.href, title: document.title, headings, elements };
+    },
+    text: (max = 8000) => {
+      const text = (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n").trim();
+      return text.length > max ? text.slice(0, max) + "\n…(" + (text.length - max) + "자 더 있음)" : text;
+    },
+    html: (selector, max = 20000) => {
+      const el = selector ? find(selector) : document.documentElement;
+      if (!el) return fail("요소를 찾지 못했습니다: " + selector);
+      const html = el.outerHTML;
+      return html.length > max ? html.slice(0, max) + "…" : html;
+    },
+    click: (target) => {
+      const el = find(target);
+      if (!el) return fail("요소를 찾지 못했습니다: " + target);
+      el.scrollIntoView({ block: "center" });
+      el.focus && el.focus();
+      el.click();
+      return { ok: true, clicked: refOf(el), name: nameOf(el) };
+    },
+    fill: (target, value) => {
+      const el = find(target);
+      if (!el) return fail("요소를 찾지 못했습니다: " + target);
+      el.scrollIntoView({ block: "center" });
+      el.focus && el.focus();
+      if (el.isContentEditable) {
+        el.textContent = value;
+      } else {
+        // React 같은 프레임워크가 바뀐 값을 알아채도록 원래 setter를 부른다.
+        const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+        setter.call(el, value);
+      }
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      return { ok: true, filled: refOf(el) };
+    },
+    press: (key) => {
+      const el = document.activeElement || document.body;
+      for (const type of ["keydown", "keypress", "keyup"]) {
+        el.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }));
+      }
+      if (key === "Enter" && el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
+      return { ok: true, key, target: el.tagName.toLowerCase() };
+    },
+    scroll: (where) => {
+      if (where === "top") window.scrollTo(0, 0);
+      else if (where === "bottom") window.scrollTo(0, document.documentElement.scrollHeight);
+      else if (where === "up") window.scrollBy(0, -window.innerHeight * 0.8);
+      else if (where === "down") window.scrollBy(0, window.innerHeight * 0.8);
+      else {
+        const el = find(where);
+        if (!el) return fail("요소를 찾지 못했습니다: " + where);
+        el.scrollIntoView({ block: "center" });
+      }
+      return { ok: true, y: Math.round(window.scrollY), height: document.documentElement.scrollHeight };
+    },
+    // 선택자에 맞는 요소나 글이 보이면 true.
+    exists: (target) => {
+      if (target.startsWith("text:")) return (document.body ? document.body.innerText : "").includes(target.slice(5));
+      const el = find(target);
+      return !!el && visible(el);
+    },
+    storage: () => {
+      const dump = (store) => {
+        const out = {};
+        for (let i = 0; i < store.length; i++) {
+          const key = store.key(i);
+          out[key] = short(store.getItem(key), 300);
+        }
+        return out;
+      };
+      return { local: dump(localStorage), session: dump(sessionStorage) };
+    },
+    perf: () => {
+      const nav = performance.getEntriesByType("navigation")[0];
+      const resources = performance.getEntriesByType("resource");
+      return {
+        url: location.href,
+        domContentLoadedMs: nav ? Math.round(nav.domContentLoadedEventEnd) : null,
+        loadMs: nav ? Math.round(nav.loadEventEnd) : null,
+        resources: resources.length,
+        transferKb: Math.round(resources.reduce((sum, r) => sum + (r.transferSize || 0), 0) / 1024),
+      };
+    },
+  };
+})();

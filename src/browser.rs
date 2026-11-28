@@ -26,6 +26,34 @@ enum Notice {
     Url(String),
     Title(String),
     PageFocused,
+    Key(PageKey),
+}
+
+/// 페이지 안에서 누른 키. 웹뷰가 키보드를 쥐고 있어 앱이 직접 받지 못한 것.
+#[derive(Clone, Debug, Default)]
+pub struct PageKey {
+    /// 보조 키만 바뀐 것이면 비어 있다.
+    pub key: Option<String>,
+    pub cmd: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub ctrl: bool,
+}
+
+impl EventEmitter<PageKey> for Browser {}
+
+fn page_key(body: &str) -> Option<PageKey> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let flag = |name: &str| value[name].as_bool().unwrap_or(false);
+    Some(PageKey {
+        key: (value["kind"] == "key")
+            .then(|| value["key"].as_str().map(str::to_owned))
+            .flatten(),
+        cmd: flag("cmd"),
+        shift: flag("shift"),
+        alt: flag("alt"),
+        ctrl: flag("ctrl"),
+    })
 }
 
 /// 페이지를 어떤 화면 크기로 볼지.
@@ -79,6 +107,27 @@ impl Device {
         }
     }
 
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "fit" | "맞춤" => Device::Fit,
+            "mobile" | "모바일" => Device::Mobile,
+            "tablet" | "태블릿" => Device::Tablet,
+            "pc" | "desktop" => Device::Pc,
+            "tv" => Device::Tv,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Device::Fit => "fit",
+            Device::Mobile => "mobile",
+            Device::Tablet => "tablet",
+            Device::Pc => "pc",
+            Device::Tv => "tv",
+        }
+    }
+
     fn next(self) -> Self {
         let i = Self::ALL.iter().position(|d| *d == self).unwrap_or(0);
         Self::ALL[(i + 1) % Self::ALL.len()]
@@ -103,7 +152,8 @@ pub struct Browser {
     area: Rc<Cell<(f32, f32)>>,
     zoom: f64,
     /// ⌘를 누르고 있어 버튼 위에 키를 보일지.
-    hints: bool,
+    /// 오래 누르고 있는 보조 키. 그 키를 쓰는 버튼에 단축키를 보인다.
+    hints: Option<&'static str>,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -116,10 +166,16 @@ impl Browser {
         let clicks = notices.clone();
         let builder = wry::WebViewBuilder::new()
             .with_url("about:blank")
-            .with_initialization_script(FOCUS_SCRIPT)
+            .with_initialization_script(format!(
+                "{FOCUS_SCRIPT}\n{}",
+                include_str!("browser_runtime.js")
+            ))
             .with_ipc_handler(move |request| {
-                if request.body() == "focus" {
+                let body = request.body();
+                if body == "focus" {
                     clicks.try_send(Notice::PageFocused).ok();
+                } else if let Some(key) = page_key(body) {
+                    clicks.try_send(Notice::Key(key)).ok();
                 }
             })
             .with_navigation_handler(move |url| {
@@ -173,6 +229,7 @@ impl Browser {
                         Notice::Title(title) => {
                             this.title = Some(title).filter(|t| !t.trim().is_empty());
                         }
+                        Notice::Key(key) => cx.emit(key),
                         Notice::PageFocused => {
                             this.device_menu = false;
                             this.focus.focus(window, cx);
@@ -198,7 +255,7 @@ impl Browser {
             device_menu: false,
             area: Rc::new(Cell::new((0., 0.))),
             zoom: 1.,
-            hints: false,
+            hints: None,
             _pump: pump,
             _address: address_sub,
         }
@@ -210,6 +267,71 @@ impl Browser {
 
     pub fn reload(&self, cx: &App) {
         self.view.read(cx).raw().reload().ok();
+    }
+
+    /// 페이지에서 JavaScript를 돌리고 결과(JSON 글)를 받는다.
+    pub fn eval(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
+        let (sender, receiver) = smol::channel::bounded(1);
+        let sent = self
+            .view
+            .read(cx)
+            .raw()
+            .evaluate_script_with_callback(js, move |result| {
+                sender.try_send(result).ok();
+            });
+        if let Err(error) = sent {
+            let (sender, failed) = smol::channel::bounded(1);
+            sender
+                .try_send(serde_json::json!({ "error": error.to_string() }).to_string())
+                .ok();
+            return failed;
+        }
+        receiver
+    }
+
+    pub fn navigate(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let url = address_to_url(url);
+        self.view.update(cx, |view, _| view.load_url(&url));
+        self.address
+            .update(cx, |input, cx| input.set_value(url, window, cx));
+    }
+
+    pub fn url(&self, cx: &App) -> String {
+        self.view.read(cx).raw().url().unwrap_or_default()
+    }
+
+    pub fn device(&self) -> Device {
+        self.device
+    }
+
+    pub fn open_devtools(&self, cx: &App) {
+        self.view.read(cx).raw().open_devtools();
+    }
+
+    /// 지금 페이지 주소에 붙는 쿠키. HttpOnly 쿠키도 포함한다.
+    pub fn cookies(&self, cx: &App) -> serde_json::Value {
+        let url = self.url(cx);
+        let cookies = self
+            .view
+            .read(cx)
+            .raw()
+            .cookies_for_url(&url)
+            .unwrap_or_default();
+        serde_json::Value::Array(
+            cookies
+                .iter()
+                .map(|c| {
+                    serde_json::json!({
+                        "name": c.name(),
+                        "value": c.value(),
+                        "domain": c.domain().unwrap_or_default(),
+                        "path": c.path().unwrap_or_default(),
+                        "httpOnly": c.http_only().unwrap_or(false),
+                        "secure": c.secure().unwrap_or(false),
+                    })
+                })
+                .collect(),
+        )
     }
 
     pub fn back(&self, cx: &mut App) {
@@ -234,7 +356,7 @@ impl Browser {
         self.title.as_deref()
     }
 
-    pub fn set_hints(&mut self, hints: bool, cx: &mut Context<Self>) {
+    pub fn set_hints(&mut self, hints: Option<&'static str>, cx: &mut Context<Self>) {
         if self.hints != hints {
             self.hints = hints;
             cx.notify();
@@ -259,13 +381,13 @@ impl Browser {
 }
 
 /// 버튼 위에 단축키를 띄우는 작은 이름표.
-fn key_badge(label: &str) -> Option<Div> {
-    shortcuts::hint(label).map(|keys| {
+fn key_badge(label: &str, held: Option<&str>) -> Option<Div> {
+    shortcuts::held_hint(label, held?).map(|keys| {
         div()
             .whitespace_nowrap()
             .absolute()
-            .top(px(-6.))
-            .right(px(-6.))
+            .top(px(1.))
+            .right(px(1.))
             .px(px(4.))
             .rounded(px(4.))
             .bg(theme::accent())
@@ -297,7 +419,7 @@ impl Render for Browser {
                         .size(px(15.))
                         .text_color(theme::text_secondary()),
                 )
-                .when(hints, |b| b.children(key_badge(label)))
+                .children(key_badge(label, hints))
         };
 
         // 기기 크기면 페이지 칸 안에 맞춰 줄이고 가운데 둔다.
@@ -335,47 +457,31 @@ impl Render for Browser {
         .absolute()
         .size_full();
 
-        let device_menu = self.device_menu.then(|| {
+        // 기기 고르기는 주소 줄 안에 펼친다. 페이지 위에 띄우면 운영체제 웹뷰가 덮어 버린다.
+        let device_choices = self.device_menu.then(|| {
             div()
-                .id("device-menu")
-                .absolute()
-                .top(px(BAR_HEIGHT - 2.))
-                .right(px(8.))
-                .w(px(200.))
-                .p(px(4.))
                 .flex()
-                .flex_col()
-                .rounded(px(8.))
-                .bg(theme::sidebar())
-                .border_1()
-                .border_color(theme::border())
-                .shadow_lg()
-                .occlude()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.device_menu = false;
-                    cx.notify();
-                }))
+                .items_center()
+                .gap(px(2.))
                 .children(Device::ALL.into_iter().map(|device| {
                     let on = device == self.device;
                     div()
                         .id(SharedString::from(format!("device-{device:?}")))
-                        .h(px(26.))
+                        .h(px(28.))
                         .px(px(8.))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .rounded(px(5.))
-                        .when(on, |d| d.bg(theme::selection()))
-                        .hover(|s| s.bg(theme::accent()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.set_device(device, cx);
-                        }))
+                        .gap(px(6.))
+                        .rounded(px(6.))
+                        .text_size(px(12.))
+                        .when(on, |d| d.bg(theme::accent()))
+                        .when(!on, |d| d.hover(|s| s.bg(theme::selection())))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_device(device, cx)))
                         .child(
                             svg()
                                 .path(format!("icons/{}.svg", device.icon()))
                                 .size(px(14.))
-                                .text_color(theme::text_secondary()),
+                                .text_color(theme::text()),
                         )
                         .child(device.label())
                 }))
@@ -409,14 +515,25 @@ impl Render for Browser {
                         button("browser-reload", "rotate-cw", "브라우저 새로 고침")
                             .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .relative()
-                            .mx(px(6.))
-                            .child(Input::new(&self.address))
-                            .when(hints, |d| d.children(key_badge("브라우저 주소 칸"))),
-                    )
+                    .when(!self.device_menu, |bar| {
+                        bar.child(
+                            div()
+                                .flex_1()
+                                .relative()
+                                .mx(px(6.))
+                                .child(Input::new(&self.address))
+                                .children(key_badge("브라우저 주소 칸", hints)),
+                        )
+                    })
+                    .when(self.device_menu, |bar| {
+                        bar.child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .justify_center()
+                                .children(device_choices),
+                        )
+                    })
                     .child(
                         button(
                             "browser-device",
@@ -442,7 +559,6 @@ impl Render for Browser {
                     .child(measure)
                     .child(frame),
             )
-            .children(device_menu)
     }
 }
 

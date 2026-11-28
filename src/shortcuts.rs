@@ -37,8 +37,6 @@ actions!(
         GoBack,
         GoForward,
         CycleDevice,
-        FontLarger,
-        FontSmaller,
     ]
 );
 
@@ -109,8 +107,6 @@ pub fn table() -> Vec<Shortcut> {
         row("브라우저 뒤로", "cmd-[", GoBack),
         row("브라우저 앞으로", "cmd-]", GoForward),
         row("브라우저 화면 크기 바꾸기", "cmd-shift-m", CycleDevice),
-        row("터미널 글자 크게", "cmd-=", FontLarger),
-        row("터미널 글자 작게", "cmd--", FontSmaller),
     ];
     for (i, digit) in DIGITS.iter().enumerate() {
         rows.push(Shortcut {
@@ -239,6 +235,51 @@ pub fn list() -> Vec<(String, String)> {
     rows
 }
 
+/// 눌린 키 조합에 걸린 동작. 웹뷰가 키보드를 쥐고 있을 때 앱이 대신 찾는다.
+/// `mods`는 "cmd"·"shift"·"alt"·"ctrl" 중 눌린 것, `key`는 "b"·"1"·"[" 같은 키.
+pub fn find(mods: &[&str], key: &str) -> Option<Box<dyn Action>> {
+    let mut wanted: Vec<&str> = mods.to_vec();
+    wanted.sort_unstable();
+    let matches = |keys: &str| {
+        let (mut have, have_key): (Vec<&str>, &str) = match keys.strip_suffix("--") {
+            Some(m) => (m.split('-').collect(), "-"),
+            None => {
+                let mut parts: Vec<&str> = keys.split('-').collect();
+                let k = parts.pop().unwrap_or_default();
+                (parts, k)
+            }
+        };
+        have.sort_unstable();
+        have == wanted && have_key == key
+    };
+    table()
+        .into_iter()
+        .map(|s| (host_keys(&s.mac), s.action))
+        .chain(extra_bindings().into_iter().map(|(k, a)| (host_keys(k), a)))
+        .find(|(keys, _)| matches(keys))
+        .map(|(_, action)| action)
+}
+
+/// 누르고 있는 보조 키(⌘ 또는 ⌥)를 쓰는 동작이면 그 키. 버튼 위 이름표에 쓴다.
+/// ⌘를 누르면 ⌘ 조합만, ⌥를 누르면 ⌘ 없는 ⌥ 조합만 보인다.
+pub fn held_hint(label: &str, held: &str) -> Option<String> {
+    let command = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
+    };
+    hint(label).filter(|keys| keys.contains(held) && (held == command || !keys.contains(command)))
+}
+
+/// 보조 키 이름: (명령 키, 옵션 키). 화면에 적는 모양과 같다.
+pub fn modifier_names() -> (&'static str, &'static str) {
+    if cfg!(target_os = "macos") {
+        ("⌘", "⌥")
+    } else {
+        ("Ctrl", "Alt")
+    }
+}
+
 /// 한 동작의 화면용 키. 버튼 위에 적는다.
 pub fn hint(label: &str) -> Option<String> {
     table()
@@ -271,6 +312,16 @@ mod tests {
         labels.sort();
         labels.dedup();
         assert_eq!(labels.len(), count);
+    }
+
+    #[test]
+    fn finds_actions_by_chord() {
+        if cfg!(target_os = "macos") {
+            assert!(find(&["cmd"], "1").is_some());
+            assert!(find(&["shift", "cmd"], "b").is_some());
+            assert!(find(&["alt"], "2").is_some());
+            assert!(find(&["cmd"], "q").is_none());
+        }
     }
 
     #[test]
