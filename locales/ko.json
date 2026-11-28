@@ -299,6 +299,7 @@
   "graph.detail.no_files": "바뀐 파일 없음",
   "graph.empty": "아직 커밋이 없습니다",
   "graph.error.dash_arg": "'-'로 시작하는 이름은 쓸 수 없습니다: {name}",
+  "graph.error.bad_name": "'+'나 ':'가 든 이름은 올릴 수 없습니다: {name}",
   "graph.error.detail_failed": "커밋 내용을 읽지 못했습니다",
   "graph.error.git_failed": "git을 실행하지 못했습니다: {error}",
   "graph.error.not_repo": "Git 저장소가 아닙니다: {path}",

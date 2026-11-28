@@ -299,6 +299,7 @@
   "graph.detail.no_files": "変更されたファイルはありません",
   "graph.empty": "まだコミットはありません",
   "graph.error.dash_arg": "「-」で始まる名前は使用できません: {name}",
+  "graph.error.bad_name": "'+' や ':' を含む名前はプッシュできません: {name}",
   "graph.error.detail_failed": "コミットを読み込めませんでした",
   "graph.error.git_failed": "git を実行できませんでした: {error}",
   "graph.error.not_repo": "Git リポジトリではありません: {path}",

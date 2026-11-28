@@ -1138,7 +1138,12 @@ impl CozzleApp {
     }
 
     /// 소스 제어 패널을 열고 `repo`의 커밋 칸에 포커스를 준다. 그래프 탭의 커밋 단추가 부른다.
-    pub(crate) fn focus_commit_box(&mut self, repo: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_commit_box(
+        &mut self,
+        repo: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.last_repo = Some(repo.clone());
         self.jump_panel(Panel::SourceControl, cx);
         let ws = &self.workspaces[self.active_workspace];
@@ -2942,7 +2947,12 @@ impl CozzleApp {
     }
 
     /// 화면 확인용(`COZZLE_TEST_INPUT` `menu-pick`): 열린 우클릭 메뉴에서 이름표가 같은 항목을 누른다.
-    pub(crate) fn pick_menu(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn pick_menu(
+        &mut self,
+        label: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let run = self.menu.as_ref().and_then(|m| {
             m.entries.iter().find_map(|e| match e {
                 menu::Entry::Item { label: l, run, .. } if l.as_ref() == label => Some(run.clone()),
@@ -2978,7 +2988,12 @@ impl CozzleApp {
     }
 
     /// 화면 확인용(`COZZLE_TEST_INPUT` `graph-click`): 보는 그래프 탭의 단추를 누른다.
-    pub(crate) fn debug_graph_click(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn debug_graph_click(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let view = self
             .workspaces
             .get(self.active_workspace)

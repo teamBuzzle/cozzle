@@ -285,7 +285,14 @@ pub fn compare(root: &Path, hash: &str) -> Result<Vec<FileChange>, String> {
         return Err(tr_args("graph.error.dash_arg", &[("name", &hash)]));
     }
     let output = ws_git::quiet_git(root)
-        .args(["diff", "--no-ext-diff", "--no-textconv", "--numstat", hash, "--"])
+        .args([
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--numstat",
+            hash,
+            "--",
+        ])
         .output()
         .map_err(|e| tr_args("graph.error.git_failed", &[("error", &e)]))?;
     if !output.status.success() {

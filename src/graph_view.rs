@@ -85,7 +85,11 @@ pub(crate) struct GraphView {
 /// 툴바 아래 한 줄로 묻는 것.
 enum Prompt {
     /// 되돌리기 어려운 동작. `text`에 잃는 것을 적는다.
-    Confirm { text: String, button: String, op: Op },
+    Confirm {
+        text: String,
+        button: String,
+        op: Op,
+    },
     Name {
         purpose: NamePurpose,
         input: Entity<InputState>,
@@ -147,7 +151,9 @@ impl GraphView {
             .commits
             .iter()
             .map(|c| (avatar::normalize(&c.email), c.hash.clone()))
-            .filter(|(e, _)| !e.is_empty() && !self.avatars.contains_key(e) && seen.insert(e.clone()))
+            .filter(|(e, _)| {
+                !e.is_empty() && !self.avatars.contains_key(e) && seen.insert(e.clone())
+            })
             .collect();
         if authors.is_empty() {
             return;
@@ -390,7 +396,8 @@ impl GraphView {
 
     /// 이름을 받는 칸을 툴바 아래에 연다.
     fn ask_name(&mut self, purpose: NamePurpose, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("graph.name.placeholder")));
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("graph.name.placeholder")));
         if let NamePurpose::Rename(old) = &purpose {
             input.update(cx, |state, cx| state.set_value(old.clone(), window, cx));
         }
@@ -429,9 +436,27 @@ impl GraphView {
         }
         let (op, label) = match purpose {
             NamePurpose::NewBranch => (Op::NewBranch(name.clone()), tr("graph.action.branch")),
-            NamePurpose::BranchAt(hash) => (Op::BranchAt { name: name.clone(), hash }, tr("graph.action.branch")),
-            NamePurpose::TagAt(hash) => (Op::TagAt { name: name.clone(), hash }, tr("graph.menu.create_tag")),
-            NamePurpose::Rename(from) => (Op::Rename { from, to: name.clone() }, tr("graph.menu.rename")),
+            NamePurpose::BranchAt(hash) => (
+                Op::BranchAt {
+                    name: name.clone(),
+                    hash,
+                },
+                tr("graph.action.branch"),
+            ),
+            NamePurpose::TagAt(hash) => (
+                Op::TagAt {
+                    name: name.clone(),
+                    hash,
+                },
+                tr("graph.menu.create_tag"),
+            ),
+            NamePurpose::Rename(from) => (
+                Op::Rename {
+                    from,
+                    to: name.clone(),
+                },
+                tr("graph.menu.rename"),
+            ),
         };
         self.run_op(op, format!("{} {name}", label.trim_end_matches('…')), cx);
     }
@@ -476,7 +501,12 @@ impl GraphView {
         if self.dirty() {
             text = format!("{text} {}", tr("graph.confirm.dirty"));
         }
-        self.confirm(text, tr("graph.detail.checkout_short").into(), Op::CheckoutDetached(hash), cx);
+        self.confirm(
+            text,
+            tr("graph.detail.checkout_short").into(),
+            Op::CheckoutDetached(hash),
+            cx,
+        );
     }
 
     fn create_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -504,7 +534,10 @@ impl GraphView {
         let label = tr("graph.menu.reset").to_owned();
         if mode == ResetMode::Hard {
             let branch = self.current_branch().unwrap_or_else(|| "HEAD".into());
-            let text = tr_args("graph.confirm.reset_hard", &[("branch", &branch), ("hash", &short)]);
+            let text = tr_args(
+                "graph.confirm.reset_hard",
+                &[("branch", &branch), ("hash", &short)],
+            );
             self.confirm(text, tr("graph.button.reset").into(), op, cx);
         } else {
             self.run_op(op, label, cx);
@@ -843,7 +876,12 @@ impl GraphView {
     }
 
     /// 화면 확인용(`COZZLE_TEST_INPUT` `graph-click`): 툴바 단추·확인·이름 칸 단추를 누른 것과 같다.
-    pub(crate) fn debug_click(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn debug_click(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match id {
             "confirm" => self.accept(cx),
             "cancel" => self.prompt = None,
@@ -915,9 +953,9 @@ impl GraphView {
                 .when(a.enabled, |d| {
                     d.cursor_pointer()
                         .hover(|s| s.bg(theme::control_hover()))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.press(id, window, cx)
-                        }))
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.press(id, window, cx)),
+                        )
                 });
             // 당기기는 오른쪽 화살표로 방식을 고른다. 고르면 그 방식으로 바로 당긴다.
             let chooser = (id == "pull" && a.enabled).then(|| {
@@ -944,7 +982,11 @@ impl GraphView {
                                     move |_: &mut CozzleApp, _, cx| {
                                         view.update(cx, |v, cx| {
                                             v.pull_mode = Some(m);
-                                            v.run_op(Op::Pull(m), tr("graph.action.pull").into(), cx);
+                                            v.run_op(
+                                                Op::Pull(m),
+                                                tr("graph.action.pull").into(),
+                                                cx,
+                                            );
                                         })
                                         .ok();
                                     },
@@ -1014,9 +1056,19 @@ impl GraphView {
         };
         if let Some(prompt) = &self.prompt {
             return Some(match prompt {
-                Prompt::Confirm { text, button: label, .. } => bar()
+                Prompt::Confirm {
+                    text,
+                    button: label,
+                    ..
+                } => bar()
                     .child(icon("triangle-alert", 14., theme::deleted()))
-                    .child(div().flex_1().min_w(px(0.)).whitespace_normal().child(text.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .whitespace_normal()
+                            .child(text.clone()),
+                    )
                     .child(cancel(cx))
                     .child(
                         div()
@@ -1040,13 +1092,30 @@ impl GraphView {
                     error,
                 } => {
                     let (title, go) = match purpose {
-                        NamePurpose::NewBranch => (tr("graph.name.new_branch").to_owned(), tr("graph.name.create")),
-                        NamePurpose::BranchAt(h) => (tr_args("graph.name.branch_at", &[("hash", &short(h))]), tr("graph.name.create")),
-                        NamePurpose::TagAt(h) => (tr_args("graph.name.tag_at", &[("hash", &short(h))]), tr("graph.name.create")),
-                        NamePurpose::Rename(n) => (tr_args("graph.name.rename", &[("name", n)]), tr("graph.name.rename_button")),
+                        NamePurpose::NewBranch => (
+                            tr("graph.name.new_branch").to_owned(),
+                            tr("graph.name.create"),
+                        ),
+                        NamePurpose::BranchAt(h) => (
+                            tr_args("graph.name.branch_at", &[("hash", &short(h))]),
+                            tr("graph.name.create"),
+                        ),
+                        NamePurpose::TagAt(h) => (
+                            tr_args("graph.name.tag_at", &[("hash", &short(h))]),
+                            tr("graph.name.create"),
+                        ),
+                        NamePurpose::Rename(n) => (
+                            tr_args("graph.name.rename", &[("name", n)]),
+                            tr("graph.name.rename_button"),
+                        ),
                     };
                     bar()
-                        .child(div().flex_shrink_0().text_color(theme::text_secondary()).child(title))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(theme::text_secondary())
+                                .child(title),
+                        )
                         .child(div().w(px(240.)).flex_shrink_0().child(Input::new(input)))
                         .child(
                             div()
@@ -1088,7 +1157,13 @@ impl GraphView {
                     bar()
                         .text_color(theme::deleted())
                         .child(icon("circle-x", 14., theme::deleted()))
-                        .child(div().flex_1().min_w(px(0.)).whitespace_normal().child(shown))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .whitespace_normal()
+                                .child(shown),
+                        )
                         .child(
                             div()
                                 .id("graph-notice-close")
@@ -1463,11 +1538,19 @@ fn lanes(ctx: &RowContext, index: usize) -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .bg(color)
-                .child(avatar_circle(commit, avatar_of(&ctx.avatars, commit), AVATAR))
+                .child(avatar_circle(
+                    commit,
+                    avatar_of(&ctx.avatars, commit),
+                    AVATAR,
+                ))
         } else {
             div().size(px(NODE)).rounded_full().bg(color)
         };
-        let size = if with_avatar { AVATAR + AVATAR_RING * 2. } else { NODE };
+        let size = if with_avatar {
+            AVATAR + AVATAR_RING * 2.
+        } else {
+            NODE
+        };
         // 지금 체크아웃한 커밋은 2px 띄운 밝은 고리를 하나 더 두른다.
         let outer = if head { size + 8. } else { size };
         div()
@@ -1573,7 +1656,11 @@ fn split_remote(name: &str) -> Option<(String, String)> {
 
 impl GraphView {
     /// 브랜치·태그 이름표 우클릭 메뉴.
-    fn badge_menu(&self, badge: &Badge, view: &WeakEntity<GraphView>) -> Vec<menu::Entry<CozzleApp>> {
+    fn badge_menu(
+        &self,
+        badge: &Badge,
+        view: &WeakEntity<GraphView>,
+    ) -> Vec<menu::Entry<CozzleApp>> {
         let mut entries = Vec::new();
         if badge.kind == RefKind::Detached {
             return entries;
@@ -1657,14 +1744,19 @@ impl GraphView {
                     },
                 ));
                 let (n, r) = (name.clone(), remote.clone());
-                entries.push(act_danger(tr("graph.menu.force_push"), view, move |v, _, cx| {
-                    let text = tr_args("graph.confirm.force_push", &[("name", &n), ("remote", &r)]);
-                    let op = Op::ForcePush {
-                        remote: r.clone(),
-                        branch: n.clone(),
-                    };
-                    v.confirm(text, tr("graph.button.force_push").into(), op, cx)
-                }));
+                entries.push(act_danger(
+                    tr("graph.menu.force_push"),
+                    view,
+                    move |v, _, cx| {
+                        let text =
+                            tr_args("graph.confirm.force_push", &[("name", &n), ("remote", &r)]);
+                        let op = Op::ForcePush {
+                            remote: r.clone(),
+                            branch: n.clone(),
+                        };
+                        v.confirm(text, tr("graph.button.force_push").into(), op, cx)
+                    },
+                ));
             }
         }
         entries.push(copy_entry(
@@ -1679,16 +1771,27 @@ impl GraphView {
         match badge.kind {
             RefKind::Local if !badge.head => {
                 let n = name.clone();
-                entries.push(act_danger(tr("graph.menu.delete"), view, move |v, _, cx| {
-                    v.delete_branch(n.clone(), cx)
-                }));
+                entries.push(act_danger(
+                    tr("graph.menu.delete"),
+                    view,
+                    move |v, _, cx| v.delete_branch(n.clone(), cx),
+                ));
             }
             RefKind::Tag => {
                 let n = name.clone();
-                entries.push(act_danger(tr("graph.menu.delete"), view, move |v, _, cx| {
-                    let text = tr_args("graph.confirm.delete_tag", &[("name", &n)]);
-                    v.confirm(text, tr("graph.button.delete").into(), Op::DeleteTag(n.clone()), cx)
-                }));
+                entries.push(act_danger(
+                    tr("graph.menu.delete"),
+                    view,
+                    move |v, _, cx| {
+                        let text = tr_args("graph.confirm.delete_tag", &[("name", &n)]);
+                        v.confirm(
+                            text,
+                            tr("graph.button.delete").into(),
+                            Op::DeleteTag(n.clone()),
+                            cx,
+                        )
+                    },
+                ));
             }
             _ => {}
         }
@@ -1704,7 +1807,10 @@ impl GraphView {
                 tr_args("graph.menu.delete_remote", &[("remote", &r)]),
                 view,
                 move |v, _, cx| {
-                    let text = tr_args("graph.confirm.delete_remote", &[("name", &n), ("remote", &r)]);
+                    let text = tr_args(
+                        "graph.confirm.delete_remote",
+                        &[("name", &n), ("remote", &r)],
+                    );
                     let op = Op::DeleteRemote {
                         remote: r.clone(),
                         name: n.clone(),
@@ -1721,64 +1827,88 @@ impl GraphView {
     }
 
     /// 커밋 줄 우클릭 메뉴.
-    fn commit_menu(&self, commit: &Commit, index: usize, view: &WeakEntity<GraphView>) -> Vec<menu::Entry<CozzleApp>> {
+    fn commit_menu(
+        &self,
+        commit: &Commit,
+        index: usize,
+        view: &WeakEntity<GraphView>,
+    ) -> Vec<menu::Entry<CozzleApp>> {
         let hash = commit.hash.clone();
         let merge = commit.parents.len() > 1;
         let mut entries = Vec::new();
         let h = hash.clone();
-        entries.push(act(tr("graph.menu.checkout_commit"), view, move |v, _, cx| {
-            v.checkout_commit(h.clone(), cx)
-        }));
+        entries.push(act(
+            tr("graph.menu.checkout_commit"),
+            view,
+            move |v, _, cx| v.checkout_commit(h.clone(), cx),
+        ));
         let h = hash.clone();
-        entries.push(act(tr("graph.menu.branch_here"), view, move |v, window, cx| {
-            v.ask_name(NamePurpose::BranchAt(h.clone()), window, cx)
-        }));
+        entries.push(act(
+            tr("graph.menu.branch_here"),
+            view,
+            move |v, window, cx| v.ask_name(NamePurpose::BranchAt(h.clone()), window, cx),
+        ));
         let h = hash.clone();
-        entries.push(act(tr("graph.menu.create_tag"), view, move |v, window, cx| {
-            v.ask_name(NamePurpose::TagAt(h.clone()), window, cx)
-        }));
+        entries.push(act(
+            tr("graph.menu.create_tag"),
+            view,
+            move |v, window, cx| v.ask_name(NamePurpose::TagAt(h.clone()), window, cx),
+        ));
         entries.push(separator());
         let h = hash.clone();
         entries.push(act(tr("graph.menu.cherry_pick"), view, move |v, _, cx| {
-            let op = Op::CherryPick { hash: h.clone(), merge };
+            let op = Op::CherryPick {
+                hash: h.clone(),
+                merge,
+            };
             v.run_op(op, tr("graph.menu.cherry_pick").into(), cx)
         }));
         let h = hash.clone();
         entries.push(act(tr("graph.menu.revert"), view, move |v, _, cx| {
-            let op = Op::Revert { hash: h.clone(), merge };
+            let op = Op::Revert {
+                hash: h.clone(),
+                merge,
+            };
             v.run_op(op, tr("graph.menu.revert").into(), cx)
         }));
         if self.current_branch().is_some() {
             // 하위 메뉴 대신 같은 자리에 세 가지를 다시 띄운다.
             let (h, v2) = (hash.clone(), view.clone());
             let app = self.app.clone();
-            entries.push(item(tr("graph.menu.reset"), move |_: &mut CozzleApp, window, cx| {
-                let at = window.mouse_position();
-                let modes = [
-                    (ResetMode::Soft, tr("graph.menu.reset_soft")),
-                    (ResetMode::Mixed, tr("graph.menu.reset_mixed")),
-                    (ResetMode::Hard, tr("graph.menu.reset_hard")),
-                ];
-                let entries = modes
-                    .into_iter()
-                    .map(|(mode, label)| {
-                        let h = h.clone();
-                        let run = move |v: &mut GraphView, _: &mut Window, cx: &mut Context<GraphView>| {
-                            v.reset(mode, h.clone(), cx)
-                        };
-                        if mode == ResetMode::Hard {
-                            act_danger(label, &v2, run)
-                        } else {
-                            act(label, &v2, run)
-                        }
-                    })
-                    .collect();
-                let app = app.clone();
-                // 지금 메뉴가 닫힌 뒤에 연다.
-                cx.defer(move |cx| {
-                    app.update(cx, |this, cx| this.open_menu(at, entries, cx)).ok();
-                });
-            }));
+            entries.push(item(
+                tr("graph.menu.reset"),
+                move |_: &mut CozzleApp, window, cx| {
+                    let at = window.mouse_position();
+                    let modes = [
+                        (ResetMode::Soft, tr("graph.menu.reset_soft")),
+                        (ResetMode::Mixed, tr("graph.menu.reset_mixed")),
+                        (ResetMode::Hard, tr("graph.menu.reset_hard")),
+                    ];
+                    let entries = modes
+                        .into_iter()
+                        .map(|(mode, label)| {
+                            let h = h.clone();
+                            let run =
+                                move |v: &mut GraphView,
+                                      _: &mut Window,
+                                      cx: &mut Context<GraphView>| {
+                                    v.reset(mode, h.clone(), cx)
+                                };
+                            if mode == ResetMode::Hard {
+                                act_danger(label, &v2, run)
+                            } else {
+                                act(label, &v2, run)
+                            }
+                        })
+                        .collect();
+                    let app = app.clone();
+                    // 지금 메뉴가 닫힌 뒤에 연다.
+                    cx.defer(move |cx| {
+                        app.update(cx, |this, cx| this.open_menu(at, entries, cx))
+                            .ok();
+                    });
+                },
+            ));
         }
         entries.push(separator());
         entries.push(copy_entry(tr("graph.menu.copy_hash"), hash.clone()));
@@ -1789,11 +1919,14 @@ impl GraphView {
         }));
         if let Some(repo) = self.status.as_ref().and_then(|s| s.github.clone()) {
             let url = format!("https://github.com/{repo}/commit/{hash}");
-            entries.push(item(tr("graph.menu.open_github"), move |_: &mut CozzleApp, _, cx| {
-                cx.open_url(&url)
-            }));
+            entries.push(item(
+                tr("graph.menu.open_github"),
+                move |_: &mut CozzleApp, _, cx| cx.open_url(&url),
+            ));
         }
-        entries.push(act(tr("graph.menu.compare"), view, move |v, _, cx| v.compare(index, cx)));
+        entries.push(act(tr("graph.menu.compare"), view, move |v, _, cx| {
+            v.compare(index, cx)
+        }));
         let refs: Vec<_> = commit
             .badges
             .iter()

@@ -103,7 +103,15 @@ enum Got {
 /// curl로 GET. `-q`로 `~/.curlrc`를 읽지 않아 설정 파일의 헤더·토큰이 섞이지 않는다.
 fn get(url: &str, max: u64, accept: &str) -> Got {
     let output = Command::new("curl")
-        .args(["-q", "-s", "--proto", "=https", "--proto-redir", "=https", "-L"])
+        .args([
+            "-q",
+            "-s",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "-L",
+        ])
         .args(["--max-redirs", "3", "--max-time", "8", "--max-filesize"])
         .arg(max.to_string())
         .args(["-A", "cozzle", "-H"])

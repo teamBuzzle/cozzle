@@ -73,27 +73,65 @@ pub enum Op {
     Pull(PullMode),
     Push,
     /// 따라가는 원격 브랜치가 없을 때: `push -u <원격> <브랜치>`.
-    Publish { remote: String, branch: String },
-    ForcePush { remote: String, branch: String },
-    PushRef { remote: String, name: String, tag: bool },
+    Publish {
+        remote: String,
+        branch: String,
+    },
+    ForcePush {
+        remote: String,
+        branch: String,
+    },
+    PushRef {
+        remote: String,
+        name: String,
+        tag: bool,
+    },
     NewBranch(String),
-    BranchAt { name: String, hash: String },
-    TagAt { name: String, hash: String },
+    BranchAt {
+        name: String,
+        hash: String,
+    },
+    TagAt {
+        name: String,
+        hash: String,
+    },
     Stash,
     Pop,
     Checkout(String),
     CheckoutDetached(String),
     Track(String),
-    CherryPick { hash: String, merge: bool },
-    Revert { hash: String, merge: bool },
-    Reset { mode: ResetMode, hash: String },
+    CherryPick {
+        hash: String,
+        merge: bool,
+    },
+    Revert {
+        hash: String,
+        merge: bool,
+    },
+    Reset {
+        mode: ResetMode,
+        hash: String,
+    },
     Merge(String),
     Rebase(String),
-    Rename { from: String, to: String },
-    DeleteBranch { name: String, force: bool },
+    Rename {
+        from: String,
+        to: String,
+    },
+    DeleteBranch {
+        name: String,
+        force: bool,
+    },
     DeleteTag(String),
-    DeleteRemote { remote: String, name: String, tag: bool },
-    SetUpstream { branch: String, upstream: String },
+    DeleteRemote {
+        remote: String,
+        name: String,
+        tag: bool,
+    },
+    SetUpstream {
+        branch: String,
+        upstream: String,
+    },
 }
 
 impl Op {
@@ -111,21 +149,20 @@ impl Op {
             ]),
             Op::Push => build(&[Opt("push")]),
             Op::Publish { remote, branch } => {
-                build(&[Opt("push"), Opt("-u"), Val(remote), Val(branch)])
+                tag_ref = refspec("heads", branch)?;
+                build(&[Opt("push"), Opt("-u"), Val(remote), Val(&tag_ref)])
             }
-            Op::ForcePush { remote, branch } => build(&[
-                Opt("push"),
-                Opt("--force-with-lease"),
-                Val(remote),
-                Val(branch),
-            ]),
+            Op::ForcePush { remote, branch } => {
+                tag_ref = refspec("heads", branch)?;
+                build(&[
+                    Opt("push"),
+                    Opt("--force-with-lease"),
+                    Val(remote),
+                    Val(&tag_ref),
+                ])
+            }
             Op::PushRef { remote, name, tag } => {
-                check(name)?;
-                tag_ref = if *tag {
-                    format!("refs/tags/{name}")
-                } else {
-                    name.clone()
-                };
+                tag_ref = refspec(if *tag { "tags" } else { "heads" }, name)?;
                 build(&[Opt("push"), Val(remote), Val(&tag_ref)])
             }
             Op::NewBranch(name) => build(&[Opt("switch"), Opt("-c"), Val(name)]),
@@ -135,9 +172,7 @@ impl Op {
             Op::Pop => build(&[Opt("stash"), Opt("pop")]),
             Op::Checkout(name) => build(&[Opt("switch"), Val(name)]),
             Op::CheckoutDetached(rev) => build(&[Opt("switch"), Opt("--detach"), Val(rev)]),
-            Op::Track(remote_branch) => {
-                build(&[Opt("switch"), Opt("--track"), Val(remote_branch)])
-            }
+            Op::Track(remote_branch) => build(&[Opt("switch"), Opt("--track"), Val(remote_branch)]),
             Op::CherryPick { hash, merge } => {
                 let mut parts = vec![Opt("cherry-pick")];
                 if *merge {
@@ -183,14 +218,21 @@ impl Op {
                 };
                 build(&[Opt("push"), Val(remote), Opt("--delete"), Val(&tag_ref)])
             }
-            Op::SetUpstream { branch, upstream } => build(&[
-                Opt("branch"),
-                Opt("-u"),
-                Val(upstream),
-                Val(branch),
-            ]),
+            Op::SetUpstream { branch, upstream } => {
+                build(&[Opt("branch"), Opt("-u"), Val(upstream), Val(branch)])
+            }
         }
     }
+}
+
+/// 올릴 이름을 `refs/<kind>/<name>:refs/<kind>/<name>`로 못 박는다. `+`(강제)나 `:`(다른 곳에 쓰기·지우기)가
+/// 든 이름이 refspec으로 읽히지 않게 막는다.
+fn refspec(kind: &str, name: &str) -> Result<String, String> {
+    check(name)?;
+    if name.starts_with('+') || name.contains(':') {
+        return Err(tr_args("graph.error.bad_name", &[("name", &name)]));
+    }
+    Ok(format!("refs/{kind}/{name}:refs/{kind}/{name}"))
 }
 
 fn check(value: &str) -> Result<(), String> {
@@ -211,7 +253,12 @@ pub fn run(root: &Path, op: &Op) -> Result<String, String> {
     let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_owned();
     let (out, err) = (text(&output.stdout), text(&output.stderr));
     if output.status.success() {
-        return Ok(out.lines().chain(err.lines()).next().unwrap_or("").to_owned());
+        return Ok(out
+            .lines()
+            .chain(err.lines())
+            .next()
+            .unwrap_or("")
+            .to_owned());
     }
     let mut error = if err.is_empty() { out } else { err };
     if needs_auth(&error) {
@@ -370,14 +417,24 @@ mod tests {
                 remote: "origin".into(),
                 branch: "feat/x".into()
             }),
-            ["push", "-u", "origin", "feat/x"]
+            [
+                "push",
+                "-u",
+                "origin",
+                "refs/heads/feat/x:refs/heads/feat/x"
+            ]
         );
         assert_eq!(
             args(Op::ForcePush {
                 remote: "origin".into(),
                 branch: "main".into()
             }),
-            ["push", "--force-with-lease", "origin", "main"]
+            [
+                "push",
+                "--force-with-lease",
+                "origin",
+                "refs/heads/main:refs/heads/main"
+            ]
         );
         assert_eq!(
             args(Op::Reset {
@@ -414,8 +471,39 @@ mod tests {
                 name: "v1".into(),
                 tag: true
             }),
-            ["push", "origin", "refs/tags/v1"]
+            ["push", "origin", "refs/tags/v1:refs/tags/v1"]
         );
+    }
+
+    #[test]
+    fn refuses_refspec_tricks() {
+        for name in ["+main", "main:other", ":main"] {
+            assert!(
+                Op::Publish {
+                    remote: "origin".into(),
+                    branch: name.into()
+                }
+                .args()
+                .is_err()
+            );
+            assert!(
+                Op::PushRef {
+                    remote: "origin".into(),
+                    name: name.into(),
+                    tag: false
+                }
+                .args()
+                .is_err()
+            );
+            assert!(
+                Op::ForcePush {
+                    remote: "origin".into(),
+                    branch: name.into()
+                }
+                .args()
+                .is_err()
+            );
+        }
     }
 
     #[test]

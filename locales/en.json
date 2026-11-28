@@ -299,6 +299,7 @@
   "graph.detail.no_files": "No files changed",
   "graph.empty": "No commits yet",
   "graph.error.dash_arg": "Names starting with '-' aren't allowed: {name}",
+  "graph.error.bad_name": "Names with '+' or ':' can't be pushed: {name}",
   "graph.error.detail_failed": "Couldn't read the commit",
   "graph.error.git_failed": "Couldn't run git: {error}",
   "graph.error.not_repo": "Not a Git repository: {path}",

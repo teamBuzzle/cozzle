@@ -299,6 +299,7 @@
   "graph.detail.no_files": "没有文件更改",
   "graph.empty": "还没有提交",
   "graph.error.dash_arg": "不允许以“-”开头的名称：{name}",
+  "graph.error.bad_name": "含有 '+' 或 ':' 的名称无法推送:{name}",
   "graph.error.detail_failed": "无法读取提交",
   "graph.error.git_failed": "无法运行 git：{error}",
   "graph.error.not_repo": "不是 Git 仓库：{path}",
