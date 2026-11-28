@@ -8,6 +8,7 @@ use gpui_cn::terminal::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::graph::{self, Graph, GraphState};
 use crate::sessions::{self, Agent, Session};
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
@@ -197,6 +198,41 @@ impl CozzleApp {
         tab.terminal = Some(terminal);
     }
 
+    /// 보이는 Git 그래프 탭의 커밋을 아직 안 읽었으면 뒤에서 읽는다.
+    fn ensure_graph(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self
+            .workspaces
+            .get_mut(self.active_workspace)
+            .and_then(|ws| ws.tabs.get_mut(self.active_tab))
+        else {
+            return;
+        };
+        if tab.kind != TabKind::Graph || tab.graph.is_some() {
+            return;
+        }
+        tab.graph = Some(GraphState::Loading);
+        let (id, root) = (tab.id, tab.cwd.clone());
+        cx.spawn(async move |this, cx| {
+            let loaded = cx.background_spawn(async move { graph::load(&root) }).await;
+            this.update(cx, |this, cx| {
+                let tab = this
+                    .workspaces
+                    .iter_mut()
+                    .flat_map(|ws| ws.tabs.iter_mut())
+                    .find(|t| t.id == id);
+                if let Some(tab) = tab {
+                    tab.graph = Some(match loaded {
+                        Ok(commits) => GraphState::Ready(std::rc::Rc::new(Graph::new(commits))),
+                        Err(error) => GraphState::Failed(error),
+                    });
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn on_terminal_event(
         &mut self,
         terminal: Entity<TerminalState>,
@@ -246,6 +282,7 @@ impl CozzleApp {
 impl Render for CozzleApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_terminal(window, cx);
+        self.ensure_graph(cx);
         div()
             .size_full()
             .flex()
@@ -636,25 +673,155 @@ impl CozzleApp {
                 .child(Terminal::new(("terminal", terminal.entity_id()), terminal))
                 .into_any_element();
         }
-        div()
-            .flex_1()
-            .p(px(16.))
-            .font_family(theme::mono_font())
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .text_color(theme::text_muted())
-                    .child(display_path(&tab.cwd)),
-            )
-            .child(
-                div()
-                    .text_color(theme::text_secondary())
-                    .child("Git 그래프는 다음 단계에서 붙입니다."),
-            )
-            .into_any_element()
+        let message = |text: String| {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(theme::text_muted())
+                .child(text)
+                .into_any_element()
+        };
+        match &tab.graph {
+            Some(GraphState::Ready(graph)) if graph.commits.is_empty() => {
+                message("아직 커밋이 없습니다".into())
+            }
+            Some(GraphState::Ready(graph)) => render_graph(graph.clone()),
+            Some(GraphState::Failed(error)) => {
+                message(format!("Git 기록을 읽지 못했습니다: {error}"))
+            }
+            Some(GraphState::Loading) | None => message("커밋을 읽는 중…".into()),
+        }
     }
+}
+
+const GRAPH_ROW: f32 = 28.;
+const LANE_WIDTH: f32 = 14.;
+/// 이보다 넓은 줄기는 잘라서 글이 밀려나지 않게 한다.
+const MAX_LANES: usize = 8;
+
+fn lane_color(lane: usize) -> Rgba {
+    rgb(theme::LANE_COLORS[lane % theme::LANE_COLORS.len()])
+}
+
+fn render_graph(graph: std::rc::Rc<Graph>) -> AnyElement {
+    let lanes = graph.lanes.min(MAX_LANES);
+    let count = graph.commits.len();
+    uniform_list("git-graph", count, move |range, _, _| {
+        range
+            .map(|i| graph_row(&graph, i, lanes))
+            .collect::<Vec<_>>()
+    })
+    .flex_1()
+    .min_h(px(0.))
+    .py(px(6.))
+    .into_any_element()
+}
+
+fn graph_row(graph: &Graph, index: usize, lanes: usize) -> AnyElement {
+    let commit = &graph.commits[index];
+    let row = graph.rows[index].clone();
+    let lines = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let x = |lane: usize| bounds.left() + px(LANE_WIDTH * (lane as f32 + 0.5) + 8.);
+            let (top, bottom) = (bounds.top(), bounds.bottom());
+            let mid = top + (bottom - top) / 2.;
+            let visible = |lane: usize| lane < MAX_LANES;
+            let segments = row
+                .top
+                .iter()
+                .map(|&(a, b)| (a, b, top, mid, a))
+                .chain(row.bottom.iter().map(|&(a, b)| (a, b, mid, bottom, b)));
+            for (from, to, y0, y1, tint) in segments {
+                if !visible(from) || !visible(to) {
+                    continue;
+                }
+                let mut path = PathBuilder::stroke(px(1.5));
+                path.move_to(point(x(from), y0));
+                if from == to {
+                    path.line_to(point(x(to), y1));
+                } else {
+                    path.curve_to(point(x(to), y1), point(x(from), y1));
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, lane_color(tint));
+                }
+            }
+            if visible(row.lane) {
+                let dot = Bounds::centered_at(point(x(row.lane), mid), size(px(8.), px(8.)));
+                window.paint_quad(fill(dot, lane_color(row.lane)).corner_radii(px(4.)));
+            }
+        },
+    )
+    .w(px(LANE_WIDTH * lanes as f32 + 16.))
+    .h_full()
+    .flex_shrink_0();
+
+    div()
+        .h(px(GRAPH_ROW))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .pr(px(16.))
+        .hover(|s| s.bg(theme::selection()))
+        .child(lines)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .children(graph::badges(&commit.refs).into_iter().map(|(name, head)| {
+                    div()
+                        .flex_shrink_0()
+                        .px(px(6.))
+                        .rounded(px(4.))
+                        .text_size(px(11.))
+                        .bg(if head {
+                            theme::accent()
+                        } else {
+                            theme::selection()
+                        })
+                        .text_color(theme::text())
+                        .child(name)
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .child(commit.subject.clone()),
+                ),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .w(px(120.))
+                .truncate()
+                .text_color(theme::text_secondary())
+                .child(commit.author.clone()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .w(px(96.))
+                .text_color(theme::text_muted())
+                .child(commit.when.clone()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .font_family(theme::mono_font())
+                .text_size(px(11.))
+                .text_color(theme::text_muted())
+                .child(commit.hash[..7.min(commit.hash.len())].to_owned()),
+        )
+        .into_any_element()
 }
 
 // ── 우측: 파일·소스 제어·검색·세션 ───────────────────────────

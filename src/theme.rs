@@ -77,6 +77,9 @@ pub fn mono_font() -> &'static str {
     }
 }
 
+/// Git 그래프 줄기 색. 줄기 번호로 돌려 쓴다.
+pub const LANE_COLORS: [u32; 6] = [0x0A84FF, 0x30D158, 0xFF9F0A, 0xBF5AF2, 0xFF375F, 0x64D2FF];
+
 /// 터미널 색. Ghostty 테마 형식으로 적어서 Ghostty 설정을 그대로 옮겨 올 수 있게 한다.
 const TERMINAL_THEME: &str = "\
 background = #1a1a1c

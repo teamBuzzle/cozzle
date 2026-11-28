@@ -59,13 +59,19 @@ impl TabKind {
     }
 }
 
+static NEXT_TAB_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 pub struct Tab {
+    /// 탭을 닫아 순서가 바뀌어도 같은 탭을 찾을 수 있게 붙이는 번호.
+    pub id: usize,
     pub kind: TabKind,
     pub cwd: PathBuf,
     /// 에이전트 탭이 작업 중인 브랜치. 에이전트가 아니면 비운다.
     pub branch: Option<String>,
     /// 처음 화면에 보일 때 만든다. Git 그래프 탭은 비운다.
     pub terminal: Option<gpui_kit::Entity<gpui_cn::terminal::TerminalState>>,
+    /// Git 그래프 탭의 커밋. 처음 보일 때 읽는다.
+    pub graph: Option<crate::graph::GraphState>,
 }
 
 impl Tab {
@@ -76,10 +82,12 @@ impl Tab {
             None
         };
         Self {
+            id: NEXT_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             kind,
             cwd,
             branch,
             terminal: None,
+            graph: None,
         }
     }
 }

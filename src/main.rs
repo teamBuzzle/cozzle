@@ -1,4 +1,5 @@
 mod app;
+mod graph;
 mod sessions;
 mod theme;
 mod usage;
