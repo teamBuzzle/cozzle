@@ -26,7 +26,7 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
     let Some(path) = std::env::var_os("COZZLE_TEST_INPUT") else {
         return;
     };
-    cx.spawn_in(window, async move |_, cx| {
+    cx.spawn_in(window, async move |this, cx| {
         let mut done = 0;
         let mut pressed: Option<MouseButton> = None;
         loop {
@@ -153,6 +153,19 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                                 .timer(Duration::from_millis(16))
                                 .await;
                         }
+                    }
+                    // 화면을 찍지 않고 터미널 설정 화면·열린 터미널의 상태를 JSON으로 남긴다.
+                    Some("dump-terminal") => {
+                        let path = line["dump-terminal".len()..].trim().to_owned();
+                        let dumped = this.update(cx, |app, cx| app.dump_terminal_state(cx));
+                        if let Ok(value) = dumped {
+                            let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+                            let _ = std::fs::write(path, text);
+                        }
+                    }
+                    // 설정 화면의 "Ghostty 설정 따르기" 스위치를 누른 것과 같다.
+                    Some("toggle-ghostty") => {
+                        let _ = this.update(cx, |app, cx| app.toggle_follow_ghostty(cx));
                     }
                     _ => {}
                 }

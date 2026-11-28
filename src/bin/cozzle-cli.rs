@@ -17,6 +17,10 @@ mod i18n;
 #[allow(dead_code)]
 mod settings;
 
+#[path = "../ghostty.rs"]
+#[allow(dead_code)]
+mod ghostty;
+
 #[path = "../agent_bin.rs"]
 #[allow(dead_code)]
 mod agent_bin;

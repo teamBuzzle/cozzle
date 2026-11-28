@@ -6,6 +6,7 @@ mod browser;
 mod browser_data;
 mod code_editor;
 mod extensions;
+mod ghostty;
 mod graph;
 mod i18n;
 mod icons;

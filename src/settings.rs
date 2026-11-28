@@ -3,15 +3,17 @@
 //! 실제 값은 기본값 ← 사용자 ← 워크스페이스 순으로 덮어쓴다. 워크스페이스 파일은 들어 있는 키만 덮어쓴다.
 //! 두 파일 모두 `//`·`/* */` 주석과 닫는 괄호 앞 쉼표를 받는다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use gpui_cn::terminal::{EngineOptions, TerminalAppearance};
-use gpui_kit::FontWeight;
+use gpui_kit::{FontWeight, px};
 use serde_json::{Value, json};
 
+use crate::ghostty::{CellHeight, Ghostty};
 use crate::i18n::{tr, tr_args};
 
 pub const DEFAULT_FONT_SIZE: f32 = 13.;
@@ -115,7 +117,29 @@ pub struct Settings {
     /// 화면 언어(`LANGUAGES`의 저장 값).
     pub language: &'static str,
     pub browser: BrowserSettings,
+    /// Ghostty 설정을 따른다. `None`이면 Ghostty 설정 파일이 있을 때 따른다.
+    pub follow_ghostty: Option<bool>,
+    /// Cozzle 파일(모든 프로젝트·이 프로젝트)이 정한 `GHOSTTY_KEYS`. Ghostty 값은 여기 없는 키만 채운다.
+    pub explicit: BTreeSet<&'static str>,
+    /// Ghostty 값으로 채운 키. 설정 줄에 "Ghostty" 표시를 붙인다.
+    pub from_ghostty: BTreeSet<&'static str>,
+    /// 따르고 있는 Ghostty 설정. 색·대체 글꼴·여백처럼 Cozzle 줄이 없는 값도 여기서 쓴다.
+    pub ghostty: Option<Arc<Ghostty>>,
 }
+
+/// Ghostty 설정이 채울 수 있는 키. 사용자가 Cozzle에서 정한 값이 늘 앞선다.
+pub const GHOSTTY_KEYS: &[&str] = &[
+    "terminalFont",
+    "terminalFontSize",
+    "terminalLineHeight",
+    "terminalTheme",
+    "terminalCursor",
+    "terminalCursorBlink",
+    "terminalCopyOnSelect",
+];
+/// 이 키가 있는 파일은 `GHOSTTY_KEYS` 가운데 정한 것만 적는다. 없는 옛 파일은 모든 키를 적었으므로
+/// 기본값과 다른 키만 정한 것으로 본다.
+const FOLLOW_KEY: &str = "terminalFollowGhostty";
 
 /// 주소 칸에 주소가 아닌 글을 넣었을 때 찾을 곳.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -640,6 +664,24 @@ impl Overlay {
     }
 }
 
+/// 파일 값에서 사용자가 정한 `GHOSTTY_KEYS`.
+fn explicit_keys(value: &Value) -> BTreeSet<&'static str> {
+    let legacy = value.get(FOLLOW_KEY).is_none();
+    let default = legacy.then(|| Settings::from_json(&json!({FOLLOW_KEY: null})).to_json());
+    GHOSTTY_KEYS
+        .iter()
+        .copied()
+        // 새 파일은 적힌 키가 정한 값이다(`terminalFont: null`은 기본 글꼴을 고른 것).
+        .filter(|key| value.get(key).is_some())
+        .filter(|key| {
+            default.as_ref().is_none_or(|default| {
+                let one = Settings::from_json(&json!({FOLLOW_KEY: null, *key: value[key]}));
+                one.to_json()[key] != default[key]
+            })
+        })
+        .collect()
+}
+
 impl Settings {
     /// 파일이 없거나 깨졌으면 기본값을 쓴다.
     pub fn load() -> Self {
@@ -657,17 +699,22 @@ impl Settings {
 
     /// 점으로 이은 키의 값들을 덮어쓴 설정.
     pub fn with_values(&self, values: &BTreeMap<String, Value>) -> Self {
-        let mut all = flat(&self.to_json());
+        let mut all = flat(&self.file_json());
         all.extend(values.clone());
         Self::from_json(&nest(&all))
     }
 
     /// `self`에서 `other`로 바뀐 키와 새 값.
+    /// 값이 같아도 새로 정한 키(`explicit`에 더한 키)는 바뀐 것으로 본다. Ghostty 값을 Cozzle 값으로 굳힐 때다.
     pub fn changes(&self, other: &Settings) -> BTreeMap<String, Value> {
         let old = flat(&self.to_json());
         flat(&other.to_json())
             .into_iter()
-            .filter(|(key, value)| old.get(key) != Some(value))
+            .filter(|(key, value)| {
+                old.get(key) != Some(value)
+                    || (other.explicit.contains(key.as_str())
+                        && !self.explicit.contains(key.as_str()))
+            })
             .collect()
     }
 
@@ -713,7 +760,75 @@ impl Settings {
             update_later: text(&value["updateLater"]),
             language: pick(&value["language"], LANGUAGES),
             browser: BrowserSettings::from_json(&value["browser"]),
+            follow_ghostty: value[FOLLOW_KEY].as_bool(),
+            explicit: explicit_keys(value),
+            from_ghostty: BTreeSet::new(),
+            ghostty: None,
         }
+    }
+
+    /// 파일에 쓰는 모양. 정하지 않은 `GHOSTTY_KEYS`는 적지 않는다(Ghostty 값이 채울 수 있게).
+    fn file_json(&self) -> Value {
+        let mut value = self.to_json();
+        if let Some(map) = value.as_object_mut() {
+            for key in GHOSTTY_KEYS {
+                if !self.explicit.contains(key) {
+                    map.remove(*key);
+                }
+            }
+        }
+        value
+    }
+
+    /// Ghostty 설정(`None`이면 파일 없음)으로 정하지 않은 터미널 값을 채운 설정.
+    pub fn with_ghostty(&self, ghostty: Option<&Arc<Ghostty>>) -> Self {
+        let mut s = self.clone();
+        let Some(g) = ghostty.filter(|_| self.follow_ghostty != Some(false)) else {
+            return s;
+        };
+        s.ghostty = Some(g.clone());
+        let mut fill = |key: &'static str, has: bool| {
+            let take = has && !self.explicit.contains(key);
+            if take {
+                s.from_ghostty.insert(key);
+            }
+            take
+        };
+        let font = g.fonts.first().filter(|_| fill("terminalFont", true));
+        let size = g.font_size.filter(|_| fill("terminalFontSize", true));
+        let height = g.cell_height.filter(|_| fill("terminalLineHeight", true));
+        fill("terminalTheme", g.colors.is_some());
+        let cursor = g.cursor.filter(|_| fill("terminalCursor", true));
+        let blink = g.cursor_blink.filter(|_| fill("terminalCursorBlink", true));
+        let copy = g
+            .copy_on_select
+            .filter(|_| fill("terminalCopyOnSelect", true));
+        if let Some(font) = font {
+            s.font_family = Some(font.clone());
+        }
+        if let Some(size) = size {
+            s.terminal_font_size = size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        }
+        if let Some(CellHeight::Fraction(f)) = height {
+            s.line_height = (1. + f).clamp(MIN_LINE_HEIGHT, MAX_LINE_HEIGHT);
+        }
+        s.cursor = cursor.unwrap_or(s.cursor);
+        s.cursor_blink = blink.unwrap_or(s.cursor_blink);
+        s.copy_on_select = copy.unwrap_or(s.copy_on_select);
+        s
+    }
+
+    /// Ghostty 설정을 따르는지. `exists`는 Ghostty 설정 파일이 있는지.
+    pub fn follows_ghostty(&self, exists: bool) -> bool {
+        self.follow_ghostty.unwrap_or(exists)
+    }
+
+    /// 터미널 테마를 Ghostty 색으로 채웠으면 그 색.
+    pub fn ghostty_colors(&self) -> Option<&gpui_cn::terminal::TerminalColors> {
+        self.ghostty
+            .as_ref()
+            .filter(|_| self.from_ghostty.contains("terminalTheme"))
+            .and_then(|g| g.colors.as_ref())
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -721,7 +836,7 @@ impl Settings {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        let text = serde_json::to_string_pretty(&self.to_json()).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(&self.file_json()).map_err(|e| e.to_string())?;
         fs::write(path, text).map_err(|e| e.to_string())
     }
 
@@ -751,6 +866,7 @@ impl Settings {
             "updateLater": self.update_later,
             "language": self.language,
             "browser": self.browser.to_json(),
+            FOLLOW_KEY: self.follow_ghostty,
         })
     }
 
@@ -777,6 +893,21 @@ impl Settings {
             .with_copy_on_select(self.copy_on_select);
         if let Some(family) = &self.font_family {
             appearance = appearance.with_font_family(family.clone());
+        }
+        if let Some(g) = &self.ghostty {
+            if self.from_ghostty.contains("terminalFont") {
+                appearance = appearance.with_font_fallbacks(g.fonts.iter().skip(1).cloned());
+            }
+            if let Some(CellHeight::Points(points)) = g.cell_height
+                && self.from_ghostty.contains("terminalLineHeight")
+            {
+                appearance = appearance.with_cell_height_offset(px(points));
+            }
+            // ponytail: 터미널 여백은 네 변이 하나라 x(없으면 y)를 쓴다. 따로 받게 되면 나눈다.
+            if let Some(padding) = g.padding {
+                appearance = appearance.with_padding(px(padding));
+            }
+            appearance = appearance.with_padding_balance(g.padding_balance.unwrap_or(false));
         }
         appearance
     }
@@ -840,18 +971,16 @@ mod tests {
             font_family: Some("Menlo".into()),
             bell: "sound",
             line_height: 1.4,
+            explicit: BTreeSet::from(["terminalFont", "terminalLineHeight"]),
             ..Settings::default()
         };
-        assert_eq!(Settings::from_json(&changed.to_json()), changed);
+        assert_eq!(Settings::from_json(&changed.file_json()), changed);
     }
 
     #[test]
     fn workspace_overrides_only_its_keys() {
-        let user = Settings {
-            terminal_font_size: 15.,
-            theme: "light",
-            ..Settings::default()
-        };
+        // 파일에서 읽은 값이라야 정한 값(`explicit`)이 된다.
+        let user = Settings::from_json(&json!({"terminalFontSize": 15, "terminalTheme": "light"}));
         let overlay = Overlay::parse(r#"{"terminalFontSize": 18, "browser": {"zoom": 1.25}}"#);
         let s = user.with_overlay(&overlay);
         // 덮어쓴 키는 워크스페이스 값, 나머지는 사용자 값, 둘 다 없으면 기본값.
@@ -900,6 +1029,95 @@ mod tests {
         assert!(language.values.is_empty() && language.ignored == ["language"]);
         assert!(user_only("language") && !super::allowed("language", &json!("ko")));
         assert_eq!(user.with_overlay(&language).language, "system");
+    }
+
+    fn ghostty(text: &str) -> Arc<Ghostty> {
+        let home = std::env::temp_dir().join(format!(
+            "cozzle-settings-ghostty-{}-{}",
+            std::process::id(),
+            text.len()
+        ));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join(".config/ghostty")).unwrap();
+        fs::write(home.join(".config/ghostty/config"), text).unwrap();
+        let env = crate::ghostty::Env {
+            home: home.clone(),
+            xdg: None,
+            resources: Vec::new(),
+            dark: true,
+        };
+        let g = Ghostty::load(&env).unwrap();
+        fs::remove_dir_all(&home).unwrap();
+        Arc::new(g)
+    }
+
+    #[test]
+    fn cozzle_values_beat_ghostty_and_ghostty_beats_defaults() {
+        let g = ghostty(
+            "font-size = 16\nfont-family = Menlo\nfont-family = Monaco\ncursor-style = bar\n\
+             background = #102030\nwindow-padding-x = 7\n",
+        );
+        // 기본값만 있으면 Ghostty 값이 채운다.
+        let s = Settings::default().with_ghostty(Some(&g));
+        assert_eq!((s.terminal_font_size, s.cursor), (16., "bar"));
+        assert_eq!(s.font_family.as_deref(), Some("Menlo"));
+        assert!(s.from_ghostty.contains("terminalTheme") && s.ghostty_colors().is_some());
+        assert_eq!(s.appearance().font_fallbacks(), ["Monaco"]);
+        assert_eq!(s.appearance().padding(), Some(px(7.)));
+        // Cozzle에서 정한 값이 앞선다. 이 프로젝트 값도 정한 값이다.
+        let user = Settings::from_json(&json!({FOLLOW_KEY: null, "terminalFontSize": 13}));
+        let overlay = Overlay::parse(r#"{"terminalTheme": "light"}"#);
+        let s = user.with_overlay(&overlay).with_ghostty(Some(&g));
+        assert_eq!(s.terminal_font_size, 13.);
+        assert!(!s.from_ghostty.contains("terminalFontSize"));
+        assert!(s.ghostty_colors().is_none() && s.theme == "light");
+        assert!(s.from_ghostty.contains("terminalCursor"));
+        // 끄면 Ghostty 값을 쓰지 않는다. 파일이 없으면 스위치는 꺼져 보인다.
+        let off = Settings {
+            follow_ghostty: Some(false),
+            ..Settings::default()
+        };
+        assert_eq!(off.with_ghostty(Some(&g)), off);
+        assert!(!Settings::default().follows_ghostty(false));
+        assert!(Settings::default().follows_ghostty(true));
+    }
+
+    #[test]
+    fn explicit_keys_survive_saving() {
+        // 옛 파일은 모든 키를 적었으므로 기본값과 다른 키만 정한 값이다.
+        let legacy = Settings::from_json(&Settings::default().to_json().as_object().map_or(
+            json!({}),
+            |m| {
+                let mut m = m.clone();
+                m.remove(FOLLOW_KEY);
+                m.insert("terminalFontSize".into(), json!(15.0));
+                Value::Object(m)
+            },
+        ));
+        assert_eq!(legacy.explicit, BTreeSet::from(["terminalFontSize"]));
+        // 화면에서 바꾼 값은 기본값과 같아도 정한 값으로 남는다.
+        let g = ghostty("font-size = 16\ntheme = nope\n");
+        let shown = Settings::default().with_ghostty(Some(&g));
+        let mut after = shown.clone();
+        after.terminal_font_size = 13.;
+        let changes = shown.changes(&after);
+        assert_eq!(changes.keys().collect::<Vec<_>>(), ["terminalFontSize"]);
+        let saved = Settings::default().with_values(&changes);
+        let reread = Settings::from_json(&saved.file_json());
+        assert_eq!(reread.explicit, BTreeSet::from(["terminalFontSize"]));
+        assert_eq!(reread.with_ghostty(Some(&g)).terminal_font_size, 13.);
+        // 정하지 않은 키는 파일에 적지 않는다.
+        assert!(saved.file_json().get("terminalTheme").is_none());
+        // 같은 값으로 고르기만 해도(`explicit`에 더하면) 바뀐 것으로 본다.
+        let mut pick = shown.clone();
+        pick.explicit.insert("terminalTheme");
+        assert!(shown.changes(&pick).contains_key("terminalTheme"));
+        // 터미널 따르기는 사용자 설정에만 둔다.
+        assert!(user_only(FOLLOW_KEY) && !super::allowed(FOLLOW_KEY, &json!(true)));
+        assert_eq!(
+            target(Scope::Workspace, FOLLOW_KEY, &json!(false)),
+            Target::Locked
+        );
     }
 
     #[test]

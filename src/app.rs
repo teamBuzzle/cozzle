@@ -166,6 +166,10 @@ pub struct CozzleApp {
     /// 사용자 설정 파일의 값.
     user_settings: Settings,
     user_stamp: Option<std::time::SystemTime>,
+    /// 읽은 Ghostty 설정. 파일이 없으면 `None`.
+    ghostty: Option<std::sync::Arc<crate::ghostty::Ghostty>>,
+    /// Ghostty 설정을 읽을 때 앱이 어두운 모양이었는지. 바뀌면 `light:X,dark:Y` 테마를 다시 고른다.
+    ghostty_dark: bool,
     settings_error: Option<String>,
     /// 설정을 바꾼 뒤 몇 초 보이는 한마디.
     settings_notice: Option<SettingsNotice>,
@@ -394,6 +398,8 @@ impl CozzleApp {
             settings_root: None,
             user_settings: settings,
             user_stamp: settings::user_stamp(),
+            ghostty: None,
+            ghostty_dark: true,
             settings_error: None,
             settings_notice: None,
             settings_notice_seq: 0,
@@ -426,6 +432,8 @@ impl CozzleApp {
             updater,
         };
         let mut app = app;
+        app.load_ghostty(cx);
+        app.settings = app.settings_for(usize::MAX);
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
         if roots.is_empty() {
             match crate::session::load() {
@@ -808,10 +816,109 @@ impl CozzleApp {
 
     /// 워크스페이스 하나의 실제 설정.
     fn settings_for(&self, workspace: usize) -> Settings {
-        match self.workspaces.get(workspace) {
+        let s = match self.workspaces.get(workspace) {
             Some(ws) => self.user_settings.with_overlay(&ws.settings),
             None => self.user_settings.clone(),
-        }
+        };
+        s.with_ghostty(self.ghostty.as_ref())
+    }
+
+    /// 앱이 지금 어두운 모양인지. Ghostty `light:X,dark:Y` 테마를 고를 때 쓴다.
+    fn dark_appearance(cx: &App) -> bool {
+        matches!(
+            cx.window_appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        )
+    }
+
+    /// Ghostty 설정을 읽는다. 첫 글꼴이 설치되어 있지 않으면 설치된 다음 글꼴을 쓰고, 하나도 없으면 기본 글꼴을 쓴다.
+    fn load_ghostty(&mut self, cx: &App) {
+        self.ghostty_dark = Self::dark_appearance(cx);
+        let loaded = crate::ghostty::Env::system(self.ghostty_dark)
+            .and_then(|env| crate::ghostty::Ghostty::load(&env));
+        self.ghostty = loaded.map(|mut g| {
+            if !g.fonts.is_empty() {
+                let installed = cx.text_system().all_font_names();
+                let first = g.fonts[0].clone();
+                g.fonts.retain(|f| installed.contains(f));
+                if g.fonts.first() != Some(&first) {
+                    g.missing_font = Some(first);
+                }
+            }
+            std::sync::Arc::new(g)
+        });
+    }
+
+    /// 설정 화면의 "Ghostty 설정 따르기" 스위치.
+    pub(crate) fn toggle_follow_ghostty(&mut self, cx: &mut Context<Self>) {
+        let following = self.shown().follows_ghostty(self.ghostty.is_some());
+        self.change_settings(cx, |s| s.follow_ghostty = Some(!following));
+    }
+
+    /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT`): 터미널 설정 줄과 열린 터미널의 실제 값.
+    #[cfg(debug_assertions)]
+    pub(crate) fn dump_terminal_state(&self, cx: &App) -> serde_json::Value {
+        use serde_json::json;
+        let s = self.shown();
+        let hex = |c: gpui_cn::terminal::frame::Rgb| format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2);
+        let ws = self.workspaces.get(self.active_workspace);
+        let all = s.to_json();
+        let rows: Vec<_> = settings::GHOSTTY_KEYS
+            .iter()
+            .map(|key| {
+                let tag = if s.from_ghostty.contains(key) {
+                    Some("Ghostty")
+                } else if ws.is_some_and(|ws| ws.settings.has(key)) {
+                    Some("project")
+                } else {
+                    None
+                };
+                json!({"key": key, "value": all[*key], "tag": tag})
+            })
+            .collect();
+        let terminals: Vec<_> = ws
+            .into_iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter_map(|tab| tab.terminal.as_ref())
+            .map(|t| {
+                let state = t.read(cx);
+                let (c, a) = (state.colors(), state.appearance());
+                json!({
+                    "background": hex(c.background()),
+                    "foreground": hex(c.foreground()),
+                    "cursor": c.cursor().map(hex),
+                    "selection": c.selection_background().map(hex),
+                    "palette": c.palette()[..16].iter().map(|&p| hex(p)).collect::<Vec<_>>(),
+                    "font": a.font_family().map(|f| f.to_string()),
+                    "fallbacks": a.font_fallbacks(),
+                    "fontSize": f32::from(state.font_size(cx)),
+                    "padding": a.padding().map(f32::from),
+                    "cursorShape": format!("{:?}", a.cursor_shape()),
+                    "cursorBlink": a.cursor_blink(),
+                })
+            })
+            .collect();
+        json!({
+            "follow": s.follows_ghostty(self.ghostty.is_some()),
+            "ghosttyFile": self.ghostty.as_ref().and_then(|g| g.files.first()),
+            "ghosttyTheme": s.ghostty_colors().and(s.ghostty.as_ref().and_then(|g| g.theme.clone())),
+            "missingFont": self.ghostty.as_ref().and_then(|g| g.missing_font.clone()),
+            "rows": rows,
+            "terminals": terminals,
+        })
+    }
+
+    /// 설정 화면의 "Ghostty 설정 다시 읽기".
+    fn reload_ghostty(&mut self, cx: &mut Context<Self>) {
+        self.load_ghostty(cx);
+        self.apply_settings(cx);
+    }
+
+    /// 터미널 색: Ghostty 색을 따르면 그 색, 아니면 Cozzle 테마.
+    fn terminal_colors(s: &Settings) -> gpui_cn::terminal::TerminalColors {
+        s.ghostty_colors()
+            .cloned()
+            .unwrap_or_else(|| theme::terminal_colors(s.theme))
     }
 
     /// 보고 있는 워크스페이스가 바뀌었으면 그 워크스페이스 값으로 다시 셈한다.
@@ -836,7 +943,7 @@ impl CozzleApp {
         }
         for (w, ws) in self.workspaces.iter().enumerate() {
             let s = self.settings_for(w);
-            let (appearance, colors) = (s.appearance(), theme::terminal_colors(s.theme));
+            let (appearance, colors) = (s.appearance(), Self::terminal_colors(&s));
             for tab in &ws.tabs {
                 if let Some(terminal) = &tab.terminal {
                     terminal.update(cx, |state, cx| {
@@ -863,6 +970,17 @@ impl CozzleApp {
         if stamp != self.user_stamp {
             self.user_settings = Settings::load();
             self.user_stamp = stamp;
+            changed = true;
+        }
+        // Ghostty 설정은 고친 때만 본다. 테마가 밝음·어두움을 따르면 모양이 바뀔 때도 다시 읽는다.
+        let dark = Self::dark_appearance(cx);
+        let flipped = dark != self.ghostty_dark
+            && self.ghostty.as_ref().is_some_and(|g| g.follows_appearance);
+        if flipped
+            || crate::ghostty::Env::system(dark)
+                .is_some_and(|env| crate::ghostty::Ghostty::stale(self.ghostty.as_deref(), &env))
+        {
+            self.load_ghostty(cx);
             changed = true;
         }
         let mut problems = Vec::new();
@@ -2365,7 +2483,7 @@ impl CozzleApp {
         let font = px(s.terminal_font_size);
         let env = self.ipc_env.clone();
         let config = gpui_cn::terminal::TerminalConfig::default()
-            .with_colors(theme::terminal_colors(s.theme))
+            .with_colors(Self::terminal_colors(&s))
             .with_appearance(s.appearance());
         let engine = s.engine();
         let (shell, shell_args) = (s.shell, s.shell_args);
@@ -2672,9 +2790,11 @@ impl CozzleApp {
             for entry in item.entries() {
                 match entry {
                     ClipboardEntry::Image(_) => image = true,
-                    ClipboardEntry::ExternalPaths(list) => {
-                        paths.extend(list.paths().iter().map(|p| shell_quote(&p.to_string_lossy())))
-                    }
+                    ClipboardEntry::ExternalPaths(list) => paths.extend(
+                        list.paths()
+                            .iter()
+                            .map(|p| shell_quote(&p.to_string_lossy())),
+                    ),
                     ClipboardEntry::String(_) => {}
                 }
             }
@@ -6000,9 +6120,74 @@ impl CozzleApp {
                 cx.listener(move |this, _, _, cx| this.change_settings(cx, flip)),
             )
         };
+        let following = s.follows_ghostty(self.ghostty.is_some());
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let ghostty_file = self
+            .ghostty
+            .as_ref()
+            .and_then(|g| g.files.first())
+            .map(
+                |p| match home.as_ref().and_then(|h| p.strip_prefix(h).ok()) {
+                    Some(rest) => format!("~/{}", rest.display()),
+                    None => p.display().to_string(),
+                },
+            );
+        let caption = || {
+            div()
+                .px(px(10.))
+                .pb(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(theme::TEXT_CAPTION))
+                .text_color(theme::text_muted())
+        };
         div()
             .flex()
             .flex_col()
+            .child(
+                group()
+                    .child(self.scoped(
+                        "terminalFollowGhostty",
+                        toggle_row(
+                            "follow-ghostty",
+                            tr("app.terminal_settings.ghostty_follow"),
+                            "",
+                            following,
+                            cx.listener(|this, _, _, cx| this.toggle_follow_ghostty(cx)),
+                        ),
+                        cx,
+                    ))
+                    .child(
+                        caption()
+                            .child(div().min_w(px(0.)).truncate().child(
+                                ghostty_file.unwrap_or_else(|| {
+                                    tr("app.terminal_settings.ghostty_none").into()
+                                }),
+                            ))
+                            .child(
+                                div()
+                                    .id("ghostty-reload")
+                                    .flex_shrink_0()
+                                    .text_color(theme::accent())
+                                    .hover(|d| d.underline())
+                                    .on_click(cx.listener(|this, _, _, cx| this.reload_ghostty(cx)))
+                                    .child(tr("app.terminal_settings.ghostty_reload")),
+                            ),
+                    )
+                    .children(
+                        self.ghostty
+                            .as_ref()
+                            .and_then(|g| g.missing_font.clone())
+                            .filter(|_| following)
+                            .map(|font| {
+                                caption().child(tr_args(
+                                    "app.terminal_settings.ghostty_missing_font",
+                                    &[("font", &font)],
+                                ))
+                            }),
+                    ),
+            )
             .child(group_label(tr("app.terminal_settings.font")))
             .child(
                 group()
@@ -6084,13 +6269,41 @@ impl CozzleApp {
                 group()
                     .child(self.scoped(
                         "terminalTheme",
-                        choices_row(
-                            ("terminal-theme", tr("app.terminal_settings.theme"), None),
-                            settings::THEMES,
-                            s.theme,
-                            cx,
-                            |s, v| s.theme = v,
-                        ),
+                        match s.ghostty_colors() {
+                            // Ghostty 색을 따르면 Ghostty 테마 이름을 보인다. 고르면 Cozzle 테마가 앞선다.
+                            Some(_) => {
+                                let name = s
+                                    .ghostty
+                                    .as_ref()
+                                    .and_then(|g| g.theme.clone())
+                                    .unwrap_or_else(|| "Ghostty".into());
+                                choice_row(
+                                    "terminal-theme",
+                                    tr("app.terminal_settings.theme"),
+                                    None,
+                                    name,
+                                    cx,
+                                    |_, _| {
+                                        settings::THEMES
+                                            .iter()
+                                            .map(|&(key, label)| {
+                                                check_item(tr(label), false, move |s| {
+                                                    s.theme = key;
+                                                    s.explicit.insert("terminalTheme");
+                                                })
+                                            })
+                                            .collect()
+                                    },
+                                )
+                            }
+                            None => choices_row(
+                                ("terminal-theme", tr("app.terminal_settings.theme"), None),
+                                settings::THEMES,
+                                s.theme,
+                                cx,
+                                |s, v| s.theme = v,
+                            ),
+                        },
                         cx,
                     ))
                     .child(self.scoped(
@@ -7507,9 +7720,6 @@ impl CozzleApp {
     fn scoped(&self, key: &'static str, row: impl IntoElement, cx: &Context<Self>) -> Div {
         use scope_words as w;
         let base = div().flex().flex_col().child(row);
-        let Some(ws) = self.workspaces.get(self.active_workspace) else {
-            return base;
-        };
         let line = || {
             div()
                 .px(px(10.))
@@ -7519,6 +7729,28 @@ impl CozzleApp {
                 .items_center()
                 .gap(px(6.))
                 .text_size(px(theme::TEXT_CAPTION))
+        };
+        let notice_here = self
+            .settings_notice
+            .as_ref()
+            .is_some_and(|n| n.key.as_deref() == Some(key));
+        // Ghostty 값으로 채운 줄. Cozzle에서 정한 값(이 프로젝트 포함)이 있으면 이 표시는 없다.
+        if self.shown().from_ghostty.contains(key) && !notice_here {
+            return base.child(
+                line()
+                    .text_color(theme::accent())
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(theme::accent()),
+                    )
+                    .child("Ghostty"),
+            );
+        }
+        let Some(ws) = self.workspaces.get(self.active_workspace) else {
+            return base;
         };
         if settings::user_only(key) {
             return base.child(
