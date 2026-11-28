@@ -4,8 +4,8 @@ cask "cozzle" do
   version "0.1.0"
   sha256 "REPLACE_WITH_ZIP_SHA256"
 
-  url "https://github.com/teamBuzzle/cozzle/releases/download/v#{version}/Cozzle-v#{version}-macos-universal.zip"
-  name "Cozzle"
+  url "https://github.com/teamBuzzle/cozzle/releases/download/v#{version}/cozzle-v#{version}-macos-universal.zip"
+  name "cozzle"
   desc "Agentic development environment for Claude Code and Codex"
   homepage "https://github.com/teamBuzzle/cozzle"
 
@@ -16,7 +16,7 @@ cask "cozzle" do
 
   depends_on macos: ">= :monterey"
 
-  app "Cozzle.app"
+  app "cozzle.app"
 
   zap trash: [
     "~/.config/cozzle",

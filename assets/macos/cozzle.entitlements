@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Developer ID 서명 때 하드닝 런타임(codesign options runtime)과 함께 쓴다. 하드닝 런타임은 여기 없는
-  기기·개인정보 접근을 Info.plist 문구가 있어도 막는다. 터미널에서 도는 프로그램의 요청도 Cozzle
+  기기·개인정보 접근을 Info.plist 문구가 있어도 막는다. 터미널에서 도는 프로그램의 요청도 cozzle
   권한으로 판단하므로 그 프로그램들이 흔히 쓰는 것만 연다. 앱 샌드박스는 쓰지 않으므로 네트워크·파일
   엔타이틀먼트(com.apple.security.network.client 등)는 필요 없다.
 -->

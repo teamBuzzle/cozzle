@@ -1,7 +1,7 @@
 //! 브라우저 탭: 주소 칸, 뒤로·앞으로·새로 고침, 화면 크기, 그 아래 운영체제 웹뷰 한 장.
 //!
 //! macOS는 WKWebView, Windows는 WebView2, Linux는 WebKitGTK를 쓴다(wry).
-//! 탭 하나가 페이지 하나다. 탭 묶음은 Cozzle의 탭 줄이 맡는다.
+//! 탭 하나가 페이지 하나다. 탭 묶음은 cozzle의 탭 줄이 맡는다.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,7 +20,7 @@ use crate::{shortcuts, theme};
 
 const BAR_HEIGHT: f32 = 40.;
 
-/// 페이지를 누르면 Cozzle에 알린다. 운영체제 웹뷰를 누르면 gpui는 클릭을 받지 못해
+/// 페이지를 누르면 cozzle에 알린다. 운영체제 웹뷰를 누르면 gpui는 클릭을 받지 못해
 /// 주소 칸이 포커스를 쥔 채로 남기 때문이다.
 const FOCUS_SCRIPT: &str =
     "document.addEventListener('mousedown', () => window.ipc.postMessage('focus'), true);";
@@ -465,7 +465,7 @@ impl Browser {
                     .with_document_title_changed_handler(move |title| {
                         titles.try_send(Notice::Title(title)).ok();
                     })
-                    // 새 창을 여는 링크·팝업은 설정에 따라 운영체제 브라우저나 Cozzle 새 탭에서 연다.
+                    // 새 창을 여는 링크·팝업은 설정에 따라 운영체제 브라우저나 cozzle 새 탭에서 연다.
                     // 따로 뜬 운영체제 창은 탭 줄·에이전트 명령이 닿지 않아 만들지 않는다.
                     .with_new_window_req_handler(move |url, _| {
                         let web = url.starts_with("https://") || url.starts_with("http://");
@@ -1331,7 +1331,7 @@ fn build_view(
 }
 
 /// 웹뷰를 만든다. Windows·Linux는 데이터 폴더를 주지 않으면 실행 파일 옆에 두거나 쿠키를 남기지 않아,
-/// 모든 탭이 같은 Cozzle 데이터 폴더를 쓰게 한다.
+/// 모든 탭이 같은 cozzle 데이터 폴더를 쓰게 한다.
 #[cfg(not(target_os = "macos"))]
 fn build_view(
     configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>,

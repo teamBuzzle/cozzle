@@ -1,6 +1,6 @@
 //! 운영체제 알림 센터에 알림을 띄운다.
 //!
-//! macOS는 .app 번들로 돌 때만 Cozzle 이름과 아이콘으로 알림을 띄울 수 있다.
+//! macOS는 .app 번들로 돌 때만 cozzle 이름과 아이콘으로 알림을 띄울 수 있다.
 //! - Developer ID 서명 번들: UNUserNotificationCenter.
 //! - ad-hoc 서명 번들(scripts/bundle-dev.sh, 비밀값 없는 릴리스): UNUserNotificationCenter가
 //!   "Notifications are not allowed"로 거절하므로 옛 NSUserNotificationCenter로 띄운다(macOS 27에서 확인).
@@ -104,7 +104,7 @@ fn fallback(title: &str, body: &str) {
 fn fallback_command(title: &str, body: &str) -> Option<std::process::Command> {
     if cfg!(target_os = "linux") {
         let mut command = std::process::Command::new("notify-send");
-        command.args(["--app-name=Cozzle", "--", title, body]);
+        command.args(["--app-name=cozzle", "--", title, body]);
         Some(command)
     } else if cfg!(target_os = "windows") {
         // 제목·내용은 환경 변수로 넘기고 PowerShell 안에서 XML로 이스케이프한다.
@@ -129,7 +129,7 @@ fn fallback_command(title: &str, body: &str) -> Option<std::process::Command> {
 }
 
 #[cfg(target_os = "macos")]
-// NSUserNotificationCenter는 deprecated지만 ad-hoc 서명 번들에서 Cozzle 이름으로 띄우는 유일한 길이다.
+// NSUserNotificationCenter는 deprecated지만 ad-hoc 서명 번들에서 cozzle 이름으로 띄우는 유일한 길이다.
 #[allow(deprecated)]
 mod macos {
     use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicUsize, Ordering};
@@ -179,8 +179,8 @@ mod macos {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
             eprintln!(
-                "Cozzle: .app 번들이 아닌 실행 파일이라 운영체제 알림을 띄우지 않습니다(다른 앱 이름으로 뜨므로). \
-                 앱 안 알림 목록에는 남습니다. Cozzle 이름으로 받으려면 scripts/bundle-dev.sh로 실행하세요."
+                "cozzle: .app 번들이 아닌 실행 파일이라 운영체제 알림을 띄우지 않습니다(다른 앱 이름으로 뜨므로). \
+                 앱 안 알림 목록에는 남습니다. cozzle 이름으로 받으려면 scripts/bundle-dev.sh로 실행하세요."
             );
         });
     }
@@ -216,7 +216,7 @@ mod macos {
         unsafe impl NSObjectProtocol for Delegate {}
 
         unsafe impl UNUserNotificationCenterDelegate for Delegate {
-            /// Cozzle이 앞에 있어도 띄운다. 띄울지는 보내기 전에 이미 골랐다.
+            /// cozzle이 앞에 있어도 띄운다. 띄울지는 보내기 전에 이미 골랐다.
             #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
             fn will_present(
                 &self,
@@ -238,7 +238,7 @@ mod macos {
                 handler: &block2::DynBlock<dyn Fn()>,
             ) {
                 let info = response.notification().request().content().userInfo();
-                // SAFETY: Cozzle이 넣은 userInfo는 NSString 키다. 다른 키는 tab_of가 못 찾을 뿐이다.
+                // SAFETY: cozzle이 넣은 userInfo는 NSString 키다. 다른 키는 tab_of가 못 찾을 뿐이다.
                 let info: Retained<NSDictionary<NSString, AnyObject>> =
                     unsafe { Retained::cast_unchecked(info) };
                 super::clicks_channel().0.try_send(tab_of(&info)).ok();
@@ -247,7 +247,7 @@ mod macos {
         }
 
         unsafe impl NSUserNotificationCenterDelegate for Delegate {
-            /// Cozzle이 앞에 있어도 띄운다.
+            /// cozzle이 앞에 있어도 띄운다.
             #[unsafe(method(userNotificationCenter:shouldPresentNotification:))]
             fn should_present(
                 &self,
@@ -311,7 +311,7 @@ mod macos {
                 // ad-hoc 서명 번들은 묻지도 않고 이 오류로 거절된다. 옛 알림 센터는 받아 준다.
                 if !LEGACY.swap(true, Ordering::Relaxed) {
                     eprintln!(
-                        "Cozzle: 알림 센터가 이 서명을 거절해 옛 알림 센터로 띄웁니다: {}",
+                        "cozzle: 알림 센터가 이 서명을 거절해 옛 알림 센터로 띄웁니다: {}",
                         error.localizedDescription()
                     );
                 }
@@ -406,7 +406,7 @@ mod macos {
         center.addNotificationRequest_withCompletionHandler(&request, Some(&done));
     }
 
-    /// 옛 NSUserNotificationCenter로 띄운다. 처음이면 macOS가 Cozzle 이름으로 허용을 묻는다.
+    /// 옛 NSUserNotificationCenter로 띄운다. 처음이면 macOS가 cozzle 이름으로 허용을 묻는다.
     fn send_legacy(title: &str, body: &str, tab: Option<usize>) {
         let notification = NSUserNotification::new();
         notification.setTitle(Some(&NSString::from_str(title)));

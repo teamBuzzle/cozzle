@@ -1,4 +1,4 @@
-//! Cozzle 메인 창: 좌측 워크스페이스, 가운데 탭, 우측 패널, 하단 상태 줄.
+//! cozzle 메인 창: 좌측 워크스페이스, 가운데 탭, 우측 패널, 하단 상태 줄.
 
 use std::path::{Path, PathBuf};
 
@@ -198,7 +198,7 @@ pub struct CozzleApp {
     hint_press: u64,
     palette: Option<Palette>,
     settings_tab: SettingsTab,
-    /// Cozzle 터미널에 넣는 CLI 환경 변수. 서버를 못 열었으면 비어 있다.
+    /// cozzle 터미널에 넣는 CLI 환경 변수. 서버를 못 열었으면 비어 있다.
     ipc_env: Vec<(String, String)>,
     /// 에이전트가 도는 동안 잠자기를 막는 프로세스.
     awake: Option<std::process::Child>,
@@ -237,7 +237,7 @@ struct Anim {
     workspace: Option<(usize, crate::motion::Fold)>,
 }
 
-/// Cozzle 터미널에서 claude·codex를 부르면 Cozzle CLI 안내와 권한 옵션을 붙인다.
+/// cozzle 터미널에서 claude·codex를 부르면 cozzle CLI 안내와 권한 옵션을 붙인다.
 /// 셸이 사용자 설정을 다 읽은 뒤에 정의되므로 PATH 순서와 상관없이 이긴다.
 /// 실행 파일은 `agent-args`가 고른다. PATH에 없으면 알려진 설치 자리(앱 번들 등)의 경로를 낸다.
 /// `cozzle` 명령이 실패하면 그냥 실행한다. 앞의 공백은 셸 기록에 남지 않게 하려는 것이다.
@@ -495,7 +495,7 @@ impl CozzleApp {
             crate::motion::sync_reduce_motion(cx);
         })
         .detach();
-        // 운영체제 알림을 누르면 Cozzle을 앞으로 올리고 그 탭으로 간다(탭 없는 알림은 앞으로만).
+        // 운영체제 알림을 누르면 cozzle을 앞으로 올리고 그 탭으로 간다(탭 없는 알림은 앞으로만).
         let clicks = crate::notify::clicks();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(tab) = clicks.recv().await {
@@ -2470,7 +2470,7 @@ impl CozzleApp {
     }
 
     /// 터미널 탭에 셸을 띄운다. 새로 띄웠으면 true.
-    /// 셸에는 Cozzle CLI 환경 변수를 넣고, claude·codex 함수를 정의해 Cozzle 안내를 붙인다.
+    /// 셸에는 cozzle CLI 환경 변수를 넣고, claude·codex 함수를 정의해 cozzle 안내를 붙인다.
     pub(super) fn make_terminal(
         &mut self,
         w: usize,
@@ -4295,7 +4295,7 @@ impl CozzleApp {
                         drag_area()
                             .flex()
                             .items_center()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Cozzle")),
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child("cozzle")),
                     )
                     .child(
                         keyed(
@@ -7083,7 +7083,7 @@ impl CozzleApp {
     }
 
     /// 에이전트가 돌고 설정이 켜져 있으면 잠자기를 막고, 아니면 푼다.
-    /// macOS는 caffeinate, Linux는 systemd-inhibit를 쓴다. Cozzle이 죽으면 함께 끝난다.
+    /// macOS는 caffeinate, Linux는 systemd-inhibit를 쓴다. cozzle이 죽으면 함께 끝난다.
     // ponytail: Windows는 아직 막지 않는다. 필요하면 SetThreadExecutionState를 부를 것.
     fn update_awake(&mut self, cx: &App) {
         let (claude, codex) = self.running_agents(cx);
@@ -7105,7 +7105,7 @@ impl CozzleApp {
             std::process::Command::new("systemd-inhibit")
                 .args([
                     "--what=idle:sleep",
-                    "--who=Cozzle",
+                    "--who=cozzle",
                     "--why=에이전트 작업 중",
                     "sleep",
                     "infinity",
@@ -7117,7 +7117,7 @@ impl CozzleApp {
         self.awake = command.ok();
     }
 
-    /// Cozzle 터미널에서 지금 도는 에이전트의 (프로세스 번호, 작업 폴더). (Claude Code, Codex)
+    /// cozzle 터미널에서 지금 도는 에이전트의 (프로세스 번호, 작업 폴더). (Claude Code, Codex)
     /// 여러 터미널에서 돌면 지금 보고 있는 탭을 먼저 고른다.
     fn running_agents(&self, cx: &App) -> (Option<RunningAgent>, Option<RunningAgent>) {
         let active = self
@@ -7211,7 +7211,7 @@ impl CozzleApp {
                     .flex()
                     .items_center()
                     .gap(px(24.))
-                    // 에이전트가 Cozzle 터미널에서 돌 때만 보인다.
+                    // 에이전트가 cozzle 터미널에서 돌 때만 보인다.
                     .when(claude_on, |d| {
                         d.child(agent("Claude", theme::claude(), &self.usage.claude))
                     })

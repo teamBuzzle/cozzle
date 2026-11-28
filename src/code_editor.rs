@@ -170,7 +170,7 @@ pub fn apply_theme(cx: &mut App) {
         return;
     };
     Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(HighlightTheme {
-        name: "Cozzle".into(),
+        name: "cozzle".into(),
         appearance: ThemeMode::Dark,
         style,
     });

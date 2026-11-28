@@ -963,7 +963,7 @@ mod tests {
         git_result(&dir, &["init", "-q"]).unwrap();
         git_result(&dir, &["config", "user.email", "test@example.com"]).unwrap();
         git_result(&dir, &["config", "user.name", "Test"]).unwrap();
-        fs::write(dir.join("a.txt"), "Hello Cozzle\n").unwrap();
+        fs::write(dir.join("a.txt"), "Hello cozzle\n").unwrap();
 
         assert_eq!(search(&dir, "cozzle").unwrap()[0].line, 1);
         assert!(search(&dir, "없는 낱말").unwrap().is_empty());

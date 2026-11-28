@@ -121,7 +121,7 @@ impl Client {
             "processId": std::process::id(),
             "rootUri": uri,
             "workspaceFolders": [{ "uri": uri, "name": folder }],
-            "clientInfo": { "name": "Cozzle" },
+            "clientInfo": { "name": "cozzle" },
             "capabilities": client_capabilities(),
         });
         let (id, reply) = self.register();

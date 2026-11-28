@@ -24,7 +24,7 @@ pub struct Server {
     pub install: &'static [Install],
 }
 
-/// 서버 설치 명령. Cozzle에 박아 둔 이 표에서만 오고, 워크스페이스 파일로는 바꿀 수 없다.
+/// 서버 설치 명령. cozzle에 박아 둔 이 표에서만 오고, 워크스페이스 파일로는 바꿀 수 없다.
 pub struct Install {
     /// 설치에 쓰는 프로그램. 찾기 폴더에서 절대 경로로 찾아 실행한다.
     pub tool: &'static str,

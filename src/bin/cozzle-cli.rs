@@ -1,4 +1,4 @@
-//! `cozzle` 명령. Cozzle 터미널 안에서 앱을 다룬다.
+//! `cozzle` 명령. cozzle 터미널 안에서 앱을 다룬다.
 //!
 //! 앱이 터미널에 넣어 준 `COZZLE_ADDR`·`COZZLE_TOKEN`이 있어야 동작한다.
 //! 요청은 JSON 한 줄로 보내고, 받은 JSON 값은 TOON으로 바꿔 찍는다.
@@ -123,7 +123,7 @@ fn main() -> ExitCode {
         statusline();
         return ExitCode::SUCCESS;
     }
-    // 안내는 앱에 묻지 않으니 Cozzle 밖에서도 보인다.
+    // 안내는 앱에 묻지 않으니 cozzle 밖에서도 보인다.
     if matches!(
         args.first().map(String::as_str),
         Some("guide" | "help" | "--help" | "-h")
@@ -313,7 +313,7 @@ fn quote(arg: &str) -> String {
     format!("'{}'", arg.replace('\'', r"'\''"))
 }
 
-/// Cozzle 터미널의 `claude`·`codex` 함수가 부른다. 실행 파일과 인자 전체를 셸 인용 형태로 낸다.
+/// cozzle 터미널의 `claude`·`codex` 함수가 부른다. 실행 파일과 인자 전체를 셸 인용 형태로 낸다.
 /// 실행 파일이 PATH에 없으면 알려진 설치 자리의 경로를 쓴다. 사용자 PATH는 건드리지 않는다.
 fn agent_args(args: &[String]) -> String {
     let Some((agent, user)) = args.split_first() else {
@@ -335,7 +335,7 @@ fn agent_args(args: &[String]) -> String {
     out.join(" ")
 }
 
-/// 사용자 인자 앞에 Cozzle 안내와 권한 옵션을 붙인 인자 목록.
+/// 사용자 인자 앞에 cozzle 안내와 권한 옵션을 붙인 인자 목록.
 fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
     let first = user.first().map(String::as_str).unwrap_or_default();
     let has = |flags: &[&str]| user.iter().any(|a| flags.contains(&a.as_str()));
@@ -413,7 +413,7 @@ const STATUSLINE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5
 const STATUSLINE_KEEP: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
 
 /// Claude Code 상태 줄 명령. 받은 상태 JSON(모델, 컨텍스트 창, 요금제 한도)을 세션별 파일에 남겨
-/// Cozzle 하단 상태 줄이 쓰게 하고, 사용자의 원래 statusLine 명령이 있으면 같은 입력으로 돌려 그 출력을 낸다.
+/// cozzle 하단 상태 줄이 쓰게 하고, 사용자의 원래 statusLine 명령이 있으면 같은 입력으로 돌려 그 출력을 낸다.
 /// 원래 명령이 없으면 아무것도 찍지 않는다. 오류는 모두 숨긴다.
 fn statusline() {
     let mut input = Vec::new();
@@ -523,7 +523,7 @@ fn run_status_command(command: &str, cwd: &std::path::Path, input: &[u8]) -> Opt
     reader.join().ok()
 }
 
-/// 안내 글을 Cozzle 캐시 폴더의 고정 파일에 둔다. 내용이 같으면 다시 쓰지 않는다.
+/// 안내 글을 cozzle 캐시 폴더의 고정 파일에 둔다. 내용이 같으면 다시 쓰지 않는다.
 /// 사용자만 읽고 쓰게(0600) 만들고, 다른 데서 바꿔 두었으면 새로 쓴다.
 fn guide_file() -> Option<std::path::PathBuf> {
     let base = std::env::var_os("XDG_CACHE_HOME")

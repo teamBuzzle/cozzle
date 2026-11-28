@@ -1,13 +1,13 @@
 #!/bin/sh
-# Cozzle.app을 만든다(macOS).
+# cozzle.app을 만든다(macOS).
 #
 #   scripts/bundle-dev.sh [debug|release]
-#     cargo로 빌드해 target/<debug|release>/Cozzle.app을 만들고 ad-hoc 서명해 연다.
-#     번들로 돌아야 알림·권한 창·Dock에 Cozzle 이름과 아이콘이 보인다. 실행 파일만 띄우면 macOS가
+#     cargo로 빌드해 target/<debug|release>/cozzle.app을 만들고 ad-hoc 서명해 연다.
+#     번들로 돌아야 알림·권한 창·Dock에 cozzle 이름과 아이콘이 보인다. 실행 파일만 띄우면 macOS가
 #     아이콘 없는 실행 파일로 권한을 묻고 운영체제 알림은 띄울 수 없다.
 #     COZZLE_BUNDLE_NO_OPEN=1이면 열지 않는다. COZZLE_BUNDLE_OPEN_ARGS로 open 인자(-g 등)를 더한다.
 #
-#   scripts/bundle-dev.sh assemble <Cozzle.app> <버전> <실행 파일 폴더>...
+#   scripts/bundle-dev.sh assemble <cozzle.app> <버전> <실행 파일 폴더>...
 #     폴더마다 있는 cozzle·cozzle-cli를 (여럿이면 lipo로 합쳐) 번들에 넣는다. 서명은 하지 않는다.
 #     릴리스(.github/workflows/release.yml)가 유니버설 번들을 만들 때 쓴다.
 set -eu
@@ -55,11 +55,11 @@ cd "$root"
 cargo build $flag --bin cozzle --bin cozzle-cli
 target=${CARGO_TARGET_DIR:-$root/target}/$profile
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-app=$target/Cozzle.app
+app=$target/cozzle.app
 assemble "$app" "$version" "$target"
 # 권한 사용 목적(엔타이틀먼트)까지 넣어 ad-hoc 서명한다. 서명이 바뀌면 macOS가 권한을 다시 물을 수 있다.
-codesign --force --sign - --entitlements assets/macos/Cozzle.entitlements "$app/Contents/MacOS/cozzle-cli"
-codesign --force --sign - --entitlements assets/macos/Cozzle.entitlements "$app"
+codesign --force --sign - --entitlements assets/macos/cozzle.entitlements "$app/Contents/MacOS/cozzle-cli"
+codesign --force --sign - --entitlements assets/macos/cozzle.entitlements "$app"
 echo "$app"
 if [ -z "${COZZLE_BUNDLE_NO_OPEN:-}" ]; then
   # shellcheck disable=SC2086

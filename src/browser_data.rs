@@ -5,7 +5,7 @@
 //! 다만 만료 시각이 없는 세션 쿠키는 앱이 끝나면 WebKit이 버린다. 로그인을 세션 쿠키로만
 //! 들고 있는 사이트가 많아서, 세션 쿠키는 따로 적어 두었다가 다음 실행의 첫 브라우저 탭 전에 되돌린다.
 //! Windows(WebView2)와 Linux(WebKitGTK)는 데이터 폴더를 주지 않으면 실행 파일 옆에 두거나
-//! 쿠키를 아예 남기지 않아서, 사용자 데이터 폴더 아래 Cozzle 폴더를 준다.
+//! 쿠키를 아예 남기지 않아서, 사용자 데이터 폴더 아래 cozzle 폴더를 준다.
 
 use std::path::PathBuf;
 
@@ -167,7 +167,7 @@ mod mac {
         else {
             return;
         };
-        // SAFETY: 파일은 Cozzle이 쓴 plist지만 고쳐졌을 수 있어 종류를 확인하고 쓴다.
+        // SAFETY: 파일은 cozzle이 쓴 plist지만 고쳐졌을 수 있어 종류를 확인하고 쓴다.
         unsafe {
             let data: Retained<AnyObject> = msg_send![
                 data_class,

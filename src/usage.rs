@@ -2,7 +2,7 @@
 //!
 //! - 컨텍스트와 Codex 한도: 그 터미널의 세션 기록 끝부분만 읽는다. Claude Code는 터미널 앞 프로세스가
 //!   남긴 세션 정보로 기록을 고르고, 없으면 그 폴더의 최신 대화형 기록을 쓴다.
-//! - Claude Code 상태 값: Cozzle 터미널의 `claude`는 상태 줄 명령으로 `cozzle statusline`을 받아
+//! - Claude Code 상태 값: cozzle 터미널의 `claude`는 상태 줄 명령으로 `cozzle statusline`을 받아
 //!   모델·컨텍스트 창·요금제 한도를 세션마다 파일에 남긴다. 있으면 이것이 먼저다.
 //! - Claude 요금제 한도: 위 파일에서만 읽는다. 네트워크는 쓰지 않는다.
 
@@ -278,7 +278,7 @@ fn claude_window(model: &str) -> Option<u64> {
         .map(|(_, window)| *window)
 }
 
-/// `CLAUDE_CODE_DISABLE_1M_CONTEXT`가 켜졌는지. Cozzle(곧 터미널) 환경과 Claude Code 설정 파일의 `env`를 본다.
+/// `CLAUDE_CODE_DISABLE_1M_CONTEXT`가 켜졌는지. cozzle(곧 터미널) 환경과 Claude Code 설정 파일의 `env`를 본다.
 /// 터미널 안에서 나중에 export한 값은 다른 프로세스라 읽지 못한다.
 fn one_m_disabled(cwd: &Path) -> bool {
     const KEY: &str = "CLAUDE_CODE_DISABLE_1M_CONTEXT";

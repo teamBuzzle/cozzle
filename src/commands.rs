@@ -1,4 +1,4 @@
-//! Cozzle CLI 명령 처리. `agent_guide.md`에 적힌 명령과 짝이다.
+//! cozzle CLI 명령 처리. `agent_guide.md`에 적힌 명령과 짝이다.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -255,7 +255,7 @@ fn interpret(text: &str) -> Result<Value, String> {
 fn runtime_call(name: &str, args: &[Value]) -> String {
     let args: Vec<String> = args.iter().map(Value::to_string).collect();
     format!(
-        "(window.__cozzle ? window.__cozzle.{name}({}) : {{ok:false,error:'Cozzle 런타임이 없는 페이지입니다(about: 등)'}})",
+        "(window.__cozzle ? window.__cozzle.{name}({}) : {{ok:false,error:'cozzle 런타임이 없는 페이지입니다(about: 등)'}})",
         args.join(",")
     )
 }

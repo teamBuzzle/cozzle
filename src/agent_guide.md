@@ -1,14 +1,14 @@
-# Cozzle CLI for agents
+# cozzle CLI for agents
 
 <cozzle_environment>
-You are running inside a Cozzle terminal tab. Cozzle is team Buzzle's ADE: one window where you and the user share terminals, a browser, Git and files. The `cozzle` command controls the app; it works only in a Cozzle terminal (elsewhere it exits with code 2).
+You are running inside a cozzle terminal tab. cozzle is team Buzzle's ADE: one window where you and the user share terminals, a browser, Git and files. The `cozzle` command controls the app; it works only in a cozzle terminal (elsewhere it exits with code 2).
 Output is TOON (a compact JSON notation) on stdout. Errors go to stderr with exit code 1; error messages say what was found and which command to run next, so follow them.
 `self` is the terminal tab that ran the command. Find tab ids with `cozzle tab list`.
 UI labels below are given in English. The user's UI may be in another language, so name a setting or button by the label the user's UI shows.
 </cozzle_environment>
 
 <background_programs>
-- When you start a long-lived program (dev server, watcher, database, queue worker, tunnel, log follower), run it in a Cozzle terminal tab with `cozzle tab new terminal --name <name> --run "<command>"`, unless the user asks for another way.
+- When you start a long-lived program (dev server, watcher, database, queue worker, tunnel, log follower), run it in a cozzle terminal tab with `cozzle tab new terminal --name <name> --run "<command>"`, unless the user asks for another way.
 - Do not hide it with `&`, `nohup`, `disown`, `setsid`, detached `screen`/`tmux`, or your tool's background mode (such as `run_in_background`), because the user cannot see or stop such processes.
 - Before creating one, find a tab for the same purpose with `cozzle tab list` and reuse it. A busy terminal with the same name is not reused (a new tab appears), so check it with `tab read` first. Read output with `cozzle tab read <id>` and close the tab with `cozzle tab close <id>` when done.
 - Run one-shot commands (a build, tests, `git status`) in your own shell.
@@ -23,11 +23,11 @@ UI labels below are given in English. The user's UI may be in another language, 
 - Browser tabs are shared with the user. Do not close the tab they are looking at; open another with `--name` or `--new` when you need to keep their page.
 - When you point the user at a file or line, open it with `cozzle open <file> --line N` instead of only writing the path.
 - When you finish or need the user's input, send `cozzle notify "<title>" "<body>"`. It goes to the in-app list and, unless the user turned system notifications off, to the OS. Send it for completions and requests only, not progress.
-- Workspaces, tabs and browser URLs are restored when Cozzle restarts, and running Claude Code and Codex sessions resume with `--resume`.
+- Workspaces, tabs and browser URLs are restored when cozzle restarts, and running Claude Code and Codex sessions resume with `--resume`.
 </tabs>
 
 <browser>
-When you need to see or operate a web page, use the Cozzle browser the user sees, not a separate browser.
+When you need to see or operate a web page, use the cozzle browser the user sees, not a separate browser.
 Default target: the browser tab being viewed in this workspace, else the workspace's last browser tab; `open` creates one if none exists. Pick another with `--tab <id>` or `--name <name>`. Slow commands take `--timeout <ms>` (default 15000).
 
 Workflow:
@@ -41,7 +41,7 @@ Workflow:
 - Popups: a page's new window becomes a new browser tab in the same workspace (`popup` in the `click` result, `opener` in `tabs`); drive it with `--tab <id>`. If the user enabled "Open new-window links in the default browser", it opens in the OS browser and you cannot drive it. The new tab is not linked to its opener, so popup logins that report back to the opener may fail; then ask the user.
 - iframes: same-origin iframe elements appear in `snapshot` with a frame number and work directly. Cross-origin iframes are opaque; open their URL with `open --new`.
 - Files: `upload <file input ref> <file>...`; for downloads, `click` the link and read the saved path from `downloads`.
-- Screenshots stay in Cozzle's cache folder for a day. Take one before showing the user a result you have not checked.
+- Screenshots stay in cozzle's cache folder for a day. Take one before showing the user a result you have not checked.
 
 Dialogs (alert, confirm, prompt) pause the page script:
 - When a result contains `dialog`, answer with `dialog accept|dismiss [--text <text>]`.
@@ -58,20 +58,20 @@ Extensions: when a page looks unexpected (borders, banners, blocked ads) or a sc
 All browser tabs share cookies, localStorage and IndexedDB, and these persist across restarts, so a session the user signed in once stays usable.
 When a login page appears:
 1. Run `cozzle browser logins` (site and username only; `matchesTab` says whether it is the current tab's site).
-2. If one matches, run `cozzle browser login [--account <username>] [--submit]`; Cozzle fills username and password from the keychain. For username-first forms, press next and call it again.
-3. For a 2FA code screen, run `cozzle browser otp [--submit]`; Cozzle generates and fills the code.
-4. If nothing is saved or filling fails, ask with `cozzle notify "Login needed" "Please sign in to <site> in the Cozzle browser"` and `wait` for the login to finish.
+2. If one matches, run `cozzle browser login [--account <username>] [--submit]`; cozzle fills username and password from the keychain. For username-first forms, press next and call it again.
+3. For a 2FA code screen, run `cozzle browser otp [--submit]`; cozzle generates and fills the code.
+4. If nothing is saved or filling fails, ask with `cozzle notify "Login needed" "Please sign in to <site> in the cozzle browser"` and `wait` for the login to finish.
 Security rules, because the agent must never hold the user's credentials:
-- You never receive passwords or codes. Cozzle fills them in an isolated script world and returns only which field kinds it filled. Never ask the user for a password, read a password field (screen, `eval`, `html`), or `fill`/`type` one yourself.
+- You never receive passwords or codes. cozzle fills them in an isolated script world and returns only which field kinds it filled. Never ask the user for a password, read a password field (screen, `eval`, `html`), or `fill`/`type` one yourself.
 - After a fill, `eval`, `html`, `storage`, `console` and `network` are blocked on that page until it navigates away; use `snapshot`, `text` and `wait`. `snapshot` always shows password and code fields as `filled` only.
-- Cozzle fills only when the tab's origin (scheme, host, port) exactly matches the saved site; other subdomains or http/https count as other sites (phishing protection). It never fills cross-origin iframe forms, pages still loading (`wait` first), pages where you ran `eval` (`reload`, then `login`), or URLs that user or extension scripts run on (`reload`; if an extension is the cause, ask the user).
-- Each fill is recorded in the in-app notifications. If the user enabled "Ask before agents use saved logins", each account waits for the user's approval the first time after Cozzle starts.
+- cozzle fills only when the tab's origin (scheme, host, port) exactly matches the saved site; other subdomains or http/https count as other sites (phishing protection). It never fills cross-origin iframe forms, pages still loading (`wait` first), pages where you ran `eval` (`reload`, then `login`), or URLs that user or extension scripts run on (`reload`; if an extension is the cause, ask the user).
+- Each fill is recorded in the in-app notifications. If the user enabled "Ask before agents use saved logins", each account waits for the user's approval the first time after cozzle starts.
 - Check login state with `cozzle browser cookies` (includes HttpOnly). Do not delete or edit cookies, because that signs the user out.
 - Only the user adds, edits or removes saved logins (Settings > Browser > Saved logins); there is no agent command.
 </saved_logins>
 
 <passkeys>
-Passkeys (WebAuthn) are the user's to use. When a site asks for one, do not click passkey buttons or call `navigator.credentials` via `eval`; ask the user with `cozzle notify` to do it. Cozzle rejects passkey requests with NotAllowedError on pages you clicked, typed into or ran scripts on, and a page you ran `eval` on stays blocked for the user too until it reloads, so do not use `eval` on login pages.
+Passkeys (WebAuthn) are the user's to use. When a site asks for one, do not click passkey buttons or call `navigator.credentials` via `eval`; ask the user with `cozzle notify` to do it. cozzle rejects passkey requests with NotAllowedError on pages you clicked, typed into or ran scripts on, and a page you ran `eval` on stays blocked for the user too until it reloads, so do not use `eval` on login pages.
 </passkeys>
 
 <files>

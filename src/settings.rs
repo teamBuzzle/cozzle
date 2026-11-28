@@ -102,7 +102,7 @@ pub struct Settings {
     pub shell_args: String,
     pub start_dir: &'static str,
     pub scrollback: &'static str,
-    /// Cozzle 터미널에서 연 Claude Code·Codex를 권한 확인 없이 돌린다.
+    /// cozzle 터미널에서 연 Claude Code·Codex를 권한 확인 없이 돌린다.
     pub bypass_permissions: bool,
     /// 에이전트가 돌고 있는 동안 화면이 꺼지거나 잠자지 않게 한다.
     pub keep_awake: bool,
@@ -110,7 +110,7 @@ pub struct Settings {
     pub system_notifications: bool,
     /// 처음 켤 때 보이는 권한 안내를 닫았다.
     pub permissions_intro_seen: bool,
-    /// 새 Cozzle 버전을 켤 때와 몇 시간마다 확인한다.
+    /// 새 cozzle 버전을 켤 때와 몇 시간마다 확인한다.
     pub update_check: bool,
     /// 업데이트 창에서 "나중에"를 누른 버전 태그(`v0.2.0`). 더 새 버전이 나올 때까지 자동으로 띄우지 않는다.
     pub update_later: Option<String>,

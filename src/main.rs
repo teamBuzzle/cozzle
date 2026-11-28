@@ -110,12 +110,12 @@ fn main() {
             set_dock_icon();
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Cozzle".into()),
+                    title: Some("cozzle".into()),
                     appears_transparent: cfg!(target_os = "macos"),
                     traffic_light_position: Some(point(px(14.), px(13.))),
                 }),
                 // 제목 표시줄 높이의 탭을 끌 때 창이 딸려오지 않게 운영체제 창 끌기를 끈다.
-                // 창 이동은 빈 영역에서 Cozzle이 직접 한다(app::window_drag).
+                // 창 이동은 빈 영역에서 cozzle이 직접 한다(app::window_drag).
                 is_movable: !cfg!(target_os = "macos"),
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
@@ -133,7 +133,7 @@ fn main() {
             gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| CozzleApp::new(roots, window, cx))
             })
-            .expect("Cozzle 창을 열지 못했습니다");
+            .expect("cozzle 창을 열지 못했습니다");
             // 화면 확인용 입력 주입(디버그)으로 띄우면 앞으로 올리지 않는다. 사용자 입력이 섞이지 않게.
             if !(cfg!(debug_assertions) && std::env::var_os("COZZLE_TEST_INPUT").is_some()) {
                 cx.activate(true);

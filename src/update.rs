@@ -227,7 +227,7 @@ fn fetch_to(
     slow_ok: bool,
     progress: &dyn Fn(u64),
 ) -> Result<u16, String> {
-    let agent = format!("User-Agent: Cozzle/{}", env!("CARGO_PKG_VERSION"));
+    let agent = format!("User-Agent: cozzle/{}", env!("CARGO_PKG_VERSION"));
     let proto = if override_url().is_some() {
         "=http,https"
     } else {
@@ -351,7 +351,7 @@ enum Stage {
     Working(String, Option<(u64, u64)>),
     /// 설치를 마치고 다시 켜기를 기다린다(저장 확인 창에서 취소했을 때 남는다).
     Installed,
-    /// 소스에서 빌드한 Cozzle이라 자동으로 바꾸지 않는다.
+    /// 소스에서 빌드한 cozzle이라 자동으로 바꾸지 않는다.
     Source,
     Failed(String),
     /// 메뉴에서 확인했는데 새 버전이 없다.
@@ -842,8 +842,8 @@ mod tests {
             "assets": [
                 {"name": "../evil.dmg", "size": 1, "browser_download_url": "https://github.com/a"},
                 {"name": "other.dmg", "size": 1, "browser_download_url": "http://github.com/a"},
-                {"name": "Cozzle-v9.0.0-macos-universal.zip", "size": 10,
-                 "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/Cozzle-v9.0.0-macos-universal.zip"},
+                {"name": "cozzle-v9.0.0-macos-universal.zip", "size": 10,
+                 "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/cozzle-v9.0.0-macos-universal.zip"},
                 {"name": "SHA256SUMS.txt", "size": 1,
                  "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/SHA256SUMS.txt"}
             ]
@@ -878,11 +878,11 @@ mod tests {
         assert!(!allowed_url("file:///etc/passwd"));
         let hash = "a".repeat(64);
         let sums = format!(
-            "{hash}  Cozzle-v1.0.0-macos-universal.dmg\n{}  x.zip\n",
+            "{hash}  cozzle-v1.0.0-macos-universal.dmg\n{}  x.zip\n",
             "b".repeat(64)
         );
         assert_eq!(
-            expected_sum(&sums, "Cozzle-v1.0.0-macos-universal.dmg"),
+            expected_sum(&sums, "cozzle-v1.0.0-macos-universal.dmg"),
             Some(hash)
         );
         assert_eq!(expected_sum(&sums, "nope.dmg"), None);

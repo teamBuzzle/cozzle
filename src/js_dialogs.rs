@@ -13,7 +13,7 @@
 //!
 //! 페이지의 카메라·마이크 요청(getUserMedia)도 여기서 묻는다. wry는 그 요청을 묻지 않고 허용하므로
 //! 그 메서드는 `class_replaceMethod`로 바꾼다. 고른 답은 이번 실행 동안 origin·종류마다 기억하고,
-//! 숨은 탭이나 창이 없는 페이지의 요청은 거절한다. 허용하면 macOS가 Cozzle에 처음 한 번 더 묻는다.
+//! 숨은 탭이나 창이 없는 페이지의 요청은 거절한다. 허용하면 macOS가 cozzle에 처음 한 번 더 묻는다.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -244,7 +244,7 @@ fn visible_window(webview: &AnyObject) -> Option<Retained<NSWindow>> {
     window.filter(|_| !hidden.as_bool())
 }
 
-/// 창에 붙는 시트로 띄워 다른 Cozzle 창은 막지 않는다. 이미 시트가 붙어 있으면(다른 탭의
+/// 창에 붙는 시트로 띄워 다른 cozzle 창은 막지 않는다. 이미 시트가 붙어 있으면(다른 탭의
 /// 대화상자 등) 겹쳐 붙일 수 없어 앱 모달로 띄운다.
 fn run_alert_sheet(
     alert: &NSAlert,

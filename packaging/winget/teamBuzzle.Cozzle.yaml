@@ -5,7 +5,7 @@ PackageIdentifier: teamBuzzle.Cozzle
 PackageVersion: 0.1.0
 PackageLocale: en-US
 Publisher: team Buzzle
-PackageName: Cozzle
+PackageName: cozzle
 License: MIT
 ShortDescription: Agentic development environment for Claude Code and Codex
 PackageUrl: https://github.com/teamBuzzle/cozzle
@@ -16,7 +16,7 @@ Installers:
     NestedInstallerFiles:
       - RelativeFilePath: cozzle.exe
         PortableCommandAlias: cozzle
-    InstallerUrl: https://github.com/teamBuzzle/cozzle/releases/download/v0.1.0/Cozzle-v0.1.0-windows-x64.zip
+    InstallerUrl: https://github.com/teamBuzzle/cozzle/releases/download/v0.1.0/cozzle-v0.1.0-windows-x64.zip
     InstallerSha256: REPLACE_WITH_ZIP_SHA256
 ManifestType: singleton
 ManifestVersion: 1.6.0

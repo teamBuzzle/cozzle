@@ -535,7 +535,7 @@ thread_local! {
     static INSTALLS: RefCell<HashMap<&'static str, Install>> = RefCell::new(HashMap::new());
 }
 
-/// [설치]가 돌릴 셸 한 줄과 (서버 id, 언어 이름). Cozzle에 박아 둔 표(`servers::SERVERS`)에서만 만든다.
+/// [설치]가 돌릴 셸 한 줄과 (서버 id, 언어 이름). cozzle에 박아 둔 표(`servers::SERVERS`)에서만 만든다.
 pub fn install_line(id: &str) -> Option<(&'static str, &'static str, String)> {
     let server = servers::SERVERS.iter().find(|s| s.id == id)?;
     Some((

@@ -63,7 +63,7 @@ fn about() {
             ns("ApplicationIcon"),
         ];
         let values = [
-            ns("Cozzle"),
+            ns("cozzle"),
             ns(env!("CARGO_PKG_VERSION")),
             ns(""),
             ns(tr("menu.about.copyright")),
@@ -115,7 +115,7 @@ fn menus() -> Vec<Menu> {
     });
     vec![
         // 첫 메뉴 이름은 macOS가 앱 이름으로 바꿔 적는다.
-        Menu::new("Cozzle").items([
+        Menu::new("cozzle").items([
             I::action(tr("menu.app.about"), About),
             I::action(tr("menu.app.check_updates"), crate::update::CheckForUpdates),
             sep(),

@@ -1,5 +1,5 @@
 //! 브라우저 탭 화면을 PNG 파일로 찍는다(WKWebView `takeSnapshotWithConfiguration`).
-//! 파일은 Cozzle 캐시 폴더에 두고, 하루 넘은 것과 50장을 넘는 오래된 것은 찍을 때 지운다.
+//! 파일은 cozzle 캐시 폴더에 두고, 하루 넘은 것과 50장을 넘는 오래된 것은 찍을 때 지운다.
 
 use std::cell::Cell;
 use std::path::PathBuf;

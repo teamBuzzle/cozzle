@@ -233,7 +233,7 @@ mod keychain {
         None
     }
 
-    // 항목은 Cozzle이 만들므로 키체인 접근 목록(ACL)에 Cozzle이 들어가 이후 읽을 때 묻지 않는다.
+    // 항목은 cozzle이 만들므로 키체인 접근 목록(ACL)에 cozzle이 들어가 이후 읽을 때 묻지 않는다.
     // 서명이 바뀐 실행 파일(새로 빌드한 것)은 macOS가 다른 앱으로 보아 한 번 다시 묻는다.
     pub fn set(service: &str, account: &str, secret: &Secret) -> Result<(), String> {
         let result = match test_keychain() {

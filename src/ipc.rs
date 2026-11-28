@@ -1,7 +1,7 @@
-//! Cozzle CLI가 붙는 로컬 서버.
+//! cozzle CLI가 붙는 로컬 서버.
 //!
-//! 앱이 켜질 때 127.0.0.1의 빈 포트와 무작위 토큰을 정하고, 그 둘을 Cozzle 터미널의
-//! 환경 변수로만 건넨다. 그래서 CLI는 Cozzle 안에서 연 터미널에서만 쓸 수 있다.
+//! 앱이 켜질 때 127.0.0.1의 빈 포트와 무작위 토큰을 정하고, 그 둘을 cozzle 터미널의
+//! 환경 변수로만 건넨다. 그래서 CLI는 cozzle 안에서 연 터미널에서만 쓸 수 있다.
 //! 요청은 연결 하나에 JSON 한 줄, 응답도 JSON 한 줄이다.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -15,14 +15,14 @@ const MAX_REQUEST: u64 = 4 * 1024 * 1024;
 
 pub struct Request {
     pub args: Vec<String>,
-    /// 명령을 보낸 Cozzle 탭.
+    /// 명령을 보낸 cozzle 탭.
     pub tab: Option<usize>,
 }
 
 pub type Reply = smol::channel::Sender<Result<Value, String>>;
 
 pub struct Server {
-    /// Cozzle 터미널에 넣을 환경 변수.
+    /// cozzle 터미널에 넣을 환경 변수.
     pub env: Vec<(String, String)>,
     pub requests: smol::channel::Receiver<(Request, Reply)>,
 }
@@ -55,7 +55,7 @@ fn cli_path() -> Option<PathBuf> {
 }
 
 /// `cozzle`이라는 이름으로 CLI를 부를 수 있게 앱 전용 폴더에 링크를 둔다.
-/// 이 폴더는 Cozzle 터미널의 PATH에만 들어간다.
+/// 이 폴더는 cozzle 터미널의 PATH에만 들어간다.
 fn bin_dir(cli: &Path) -> Option<PathBuf> {
     // 다른 사용자가 미리 만들어 둘 수 있는 공용 임시 폴더 대신 홈 아래 사용자 전용 폴더를 쓴다.
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
@@ -126,11 +126,11 @@ fn serve(stream: TcpStream, expected: &str, sender: &smol::channel::Sender<(Requ
         Ok(request) => {
             let (reply, answer) = smol::channel::bounded(1);
             if sender.send_blocking((request, reply)).is_err() {
-                Err("Cozzle이 닫혔습니다".to_owned())
+                Err("cozzle이 닫혔습니다".to_owned())
             } else {
                 answer
                     .recv_blocking()
-                    .unwrap_or_else(|_| Err("Cozzle이 응답하지 않았습니다".to_owned()))
+                    .unwrap_or_else(|_| Err("cozzle이 응답하지 않았습니다".to_owned()))
             }
         }
     };
@@ -146,7 +146,7 @@ fn parse(line: &str, expected: &str) -> Result<Request, String> {
     let value: Value =
         serde_json::from_str(line).map_err(|e| format!("요청 형식이 잘못됐습니다: {e}"))?;
     if value["token"].as_str() != Some(expected) {
-        return Err("토큰이 맞지 않습니다. Cozzle 터미널 안에서만 쓸 수 있습니다".to_owned());
+        return Err("토큰이 맞지 않습니다. cozzle 터미널 안에서만 쓸 수 있습니다".to_owned());
     }
     let args = value["args"]
         .as_array()

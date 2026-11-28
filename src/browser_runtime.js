@@ -1,4 +1,4 @@
-// Cozzle 브라우저 탭마다 페이지가 시작될 때 심는 스크립트.
+// cozzle 브라우저 탭마다 페이지가 시작될 때 심는 스크립트.
 // 에이전트가 `cozzle browser ...`로 페이지를 읽고 다루는 데 쓴다.
 (() => {
   if (window.__cozzle) return;
@@ -7,7 +7,7 @@
   const SECRET = "__COZZLE_SECRET__";
   const stringify = JSON.stringify;
   const ipcPost = window.ipc.postMessage.bind(window.ipc);
-  // 아무 주소도 열지 않은 빈 탭은 흰 화면 대신 Cozzle 배경색을 보인다.
+  // 아무 주소도 열지 않은 빈 탭은 흰 화면 대신 cozzle 배경색을 보인다.
   if (location.href === "about:blank" && document.documentElement) {
     document.documentElement.style.background = "#1A1A1C";
     document.documentElement.style.colorScheme = "dark";
@@ -318,7 +318,7 @@
     }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["type", "style", "class", "hidden"] });
   };
 
-  // 페이지가 키보드를 쥐고 있어도 Cozzle 단축키와 ⌘ 누름이 앱에 닿게 넘긴다.
+  // 페이지가 키보드를 쥐고 있어도 cozzle 단축키와 ⌘ 누름이 앱에 닿게 넘긴다.
   // 편집 키(⌘C·⌘V·⌘X·⌘A·⌘Z)는 페이지가 그대로 쓴다.
   const EDITING = new Set(["c", "v", "x", "a", "z"]);
   const keyName = (e) => {

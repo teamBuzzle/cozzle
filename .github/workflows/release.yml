@@ -118,10 +118,10 @@ jobs:
         run: |
           cargo build --release --locked --target aarch64-apple-darwin
           cargo build --release --locked --target x86_64-apple-darwin
-      - name: Make Cozzle.app (universal)
+      - name: Make cozzle.app (universal)
         # 개발용 번들(scripts/bundle-dev.sh)과 같은 단계로 만든다. 두 아키텍처를 lipo로 합친다.
         run: |
-          scripts/bundle-dev.sh assemble dist/Cozzle.app "${TAG#v}" \
+          scripts/bundle-dev.sh assemble dist/cozzle.app "${TAG#v}" \
             target/aarch64-apple-darwin/release target/x86_64-apple-darwin/release
       # 알림 센터와 권한 요청이 제대로 돌려면 Developer ID 서명과 공증이 필요하다.
       # 서명 없는(ad-hoc) 번들은 UNUserNotificationCenter가 거절해 앱이 옛 NSUserNotificationCenter로 띄우고,
@@ -146,13 +146,13 @@ jobs:
           API_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
           PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 }}
         run: |
-          app=dist/Cozzle.app
-          dmg="dist/Cozzle-$TAG-macos-universal.dmg"
+          app=dist/cozzle.app
+          dmg="dist/cozzle-$TAG-macos-universal.dmg"
           notarized=false
           if [ -z "$CERT_P12" ] || [ -z "$CERT_PASSWORD" ]; then
             echo "No Developer ID certificate in secrets: ad-hoc signing only."
             codesign --force --deep --sign - "$app"
-            hdiutil create -volname Cozzle -srcfolder "$app" -ov -format UDZO "$dmg"
+            hdiutil create -volname cozzle -srcfolder "$app" -ov -format UDZO "$dmg"
           else
             keychain="$RUNNER_TEMP/cozzle-sign.keychain-db"
             keychain_password=$(openssl rand -hex 24)
@@ -171,7 +171,7 @@ jobs:
             fi
             # 제한 엔타이틀먼트(패스키)는 그것을 허락한 프로비저닝 프로파일이 앱 안에 있어야 하고, 없으면 macOS가
             # 앱을 띄우지 않는다. 그래서 프로파일이 있을 때만, 프로파일이 허락한 값 그대로 앱 본체에만 더한다.
-            app_entitlements=assets/macos/Cozzle.entitlements
+            app_entitlements=assets/macos/cozzle.entitlements
             if [ -n "$PROFILE" ]; then
               key=com.apple.developer.web-browser.public-key-credential
               profile="$app/Contents/embedded.provisionprofile"
@@ -184,8 +184,8 @@ jobs:
                 echo "The provisioning profile is not for tools.buzzle.cozzle or lacks $key." >&2
                 exit 1
               fi
-              app_entitlements="$RUNNER_TEMP/Cozzle.entitlements"
-              cp assets/macos/Cozzle.entitlements "$app_entitlements"
+              app_entitlements="$RUNNER_TEMP/cozzle.entitlements"
+              cp assets/macos/cozzle.entitlements "$app_entitlements"
               /usr/libexec/PlistBuddy \
                 -c "Add :com.apple.application-identifier string $app_id" \
                 -c "Add :com.apple.developer.team-identifier string $team_id" \
@@ -196,10 +196,10 @@ jobs:
             fi
             # 안쪽 실행 파일부터 서명한다(--deep은 엔타이틀먼트를 안쪽에 잘못 붙일 수 있다).
             sign() { codesign --force --timestamp --options runtime --sign "$identity" "$@"; }
-            sign --entitlements assets/macos/Cozzle.entitlements "$app/Contents/MacOS/cozzle-cli"
+            sign --entitlements assets/macos/cozzle.entitlements "$app/Contents/MacOS/cozzle-cli"
             sign --entitlements "$app_entitlements" "$app"
             codesign --verify --strict --verbose=2 "$app"
-            hdiutil create -volname Cozzle -srcfolder "$app" -ov -format UDZO "$dmg"
+            hdiutil create -volname cozzle -srcfolder "$app" -ov -format UDZO "$dmg"
             codesign --force --timestamp --sign "$identity" "$dmg"
             if [ -n "$API_KEY_P8" ] && [ -n "$API_KEY_ID" ] && [ -n "$API_ISSUER" ]; then
               printf '%s' "$API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary.p8"
@@ -219,8 +219,8 @@ jobs:
             fi
           fi
           # 스테이플한 뒤에 묶어야 zip 안의 앱에도 공증 표가 들어간다.
-          ditto -c -k --keepParent "$app" "dist/Cozzle-$TAG-macos-universal.zip"
-          (cd dist && shasum -a 256 Cozzle-* > SHA256SUMS.txt)
+          ditto -c -k --keepParent "$app" "dist/cozzle-$TAG-macos-universal.zip"
+          (cd dist && shasum -a 256 cozzle-* > SHA256SUMS.txt)
           echo "notarized=$notarized" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -259,10 +259,10 @@ jobs:
           cat >> notes.md <<'NOTE'
 
           ---
-          **Install (macOS):** download the `.dmg`, drag Cozzle to Applications.
+          **Install (macOS):** download the `.dmg`, drag cozzle to Applications.
           NOTE
           [ "$NOTARIZED" = true ] || cat >> notes.md <<'NOTE'
-          The app is not notarized yet, so on first launch right-click Cozzle → Open (or run `xattr -dr com.apple.quarantine /Applications/Cozzle.app`).
-          Without a Developer ID signature, macOS does not let Cozzle use Notification Center, so Cozzle shows notifications another way.
+          The app is not notarized yet, so on first launch right-click cozzle → Open (or run `xattr -dr com.apple.quarantine /Applications/cozzle.app`).
+          Without a Developer ID signature, macOS does not let cozzle use Notification Center, so cozzle shows notifications another way.
           NOTE
-          gh release create "$TAG" dist/* --title "Cozzle $TAG" --notes-file notes.md --verify-tag
+          gh release create "$TAG" dist/* --title "cozzle $TAG" --notes-file notes.md --verify-tag

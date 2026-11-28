@@ -76,7 +76,7 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
 
 # `cargo bundle --release`(cargo-bundle)로 .app을 만들 때 쓴다. 개발·릴리스 번들은 scripts/bundle-dev.sh로 만든다.
 [package.metadata.bundle]
-name = "Cozzle"
+name = "cozzle"
 identifier = "tools.buzzle.cozzle"
 icon = ["assets/icon/cozzle.icns", "assets/icon/cozzle-512.png", "assets/icon/cozzle-1024.png"]
 category = "public.app-category.developer-tools"

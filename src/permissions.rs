@@ -1,6 +1,6 @@
 //! 설정의 "권한" 탭과 처음 켤 때 한 번 보이는 권한 안내.
 //!
-//! Cozzle은 터미널 앱이라 그 안에서 도는 프로그램의 개인정보 접근도 macOS가 Cozzle 이름으로 묻는다.
+//! cozzle은 터미널 앱이라 그 안에서 도는 프로그램의 개인정보 접근도 macOS가 cozzle 이름으로 묻는다.
 //! 사용 목적 문구는 assets/macos/Info.plist에 있다. 여기서는 상태를 보여 주고 시스템 설정으로 보낸다.
 //! macOS가 상태를 알려 주지 않는 것(자동화)은 언제 묻는지만 적는다.
 
@@ -113,7 +113,7 @@ fn primary_button(id: &'static str, label: &'static str) -> Stateful<Div> {
 fn unbundled_text() -> &'static str {
     tr("perm.unbundled")
 }
-/// 저장소에서 Cozzle.app을 만들어 여는 명령.
+/// 저장소에서 cozzle.app을 만들어 여는 명령.
 const BUNDLE_COMMAND: &str = "scripts/bundle-dev.sh release";
 
 /// .app 번들이 아닌 실행 파일로 도는지(macOS). 그러면 권한 목록에 아이콘 없는 실행 파일이 올라간다.

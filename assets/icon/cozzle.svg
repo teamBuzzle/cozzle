@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <title>Cozzle</title>
+  <title>cozzle</title>
   <defs>
     <!-- Buzzle 로고 그라데이션(buzzle-landing/public/bimi/buzzle.svg) -->
     <linearGradient id="brand" gradientUnits="userSpaceOnUse" x1="265" y1="235" x2="777" y2="747">
