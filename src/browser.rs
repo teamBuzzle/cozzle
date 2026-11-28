@@ -384,7 +384,12 @@ impl Browser {
     }
 
     pub fn url(&self, cx: &App) -> String {
-        self.view.read(cx).raw().url().unwrap_or_default()
+        // 아직 주소가 없는 웹뷰에서 macOS 웹뷰 라이브러리가 unwrap으로 멈춘다(앱 전체가 죽음). 빈 주소로 본다.
+        let raw = self.view.read(cx).raw();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| raw.url()))
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default()
     }
 
     pub fn device(&self) -> Device {
