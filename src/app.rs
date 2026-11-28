@@ -1772,7 +1772,14 @@ impl CozzleApp {
             return;
         };
         let name = self.rename_input.read(cx).value().trim().to_owned();
-        if let Some(tab) = self.tab_mut(id) {
+        // 고치지 않고 나가면 자동 이름("Claude Code")을 굳히지 않는다. 프로그램이 끝나면 돌아가야 한다.
+        let unchanged = self.find_tab(id).is_some_and(|(w, t)| {
+            let tab = &self.workspaces[w].tabs[t];
+            tab.title.is_none() && auto_label(tab, cx) == name.as_str()
+        });
+        if let Some(tab) = self.tab_mut(id)
+            && !unchanged
+        {
             tab.title = (!name.is_empty()).then_some(name);
         }
         cx.notify();
@@ -2588,6 +2595,8 @@ impl CozzleApp {
                 tab.busy = terminal.read(cx).needs_confirm_close();
                 crate::lsp::install_progress(tab.id, tab.busy);
             }
+            // 탭 이름이 프로그램이 정한 제목을 따른다.
+            TerminalEvent::TitleChanged => {}
             TerminalEvent::Bell => self.ring_bell(self.workspaces[workspace].tabs[index].id, cx),
             TerminalEvent::Failed(error) => {
                 self.alert("터미널을 시작하지 못했습니다", error.to_string(), true);
@@ -3736,19 +3745,39 @@ fn tab_visual(tab: &crate::workspace::Tab, size: f32, cx: &App) -> AnyElement {
     icon(name, size, tint).into_any_element()
 }
 
-/// 탭 이름. 브라우저 탭은 페이지 제목을 쓰고, 저장하지 않은 편집 탭은 앞에 점을 붙인다.
+/// 탭 이름. 저장하지 않은 편집 탭은 앞에 점을 붙인다.
 fn tab_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
-    let name = tab_name(tab).map(SharedString::from).unwrap_or_else(|| {
-        tab.browser
-            .as_ref()
-            .and_then(|b| b.read(cx).title().map(|t| SharedString::from(t.to_owned())))
-            .unwrap_or_else(|| tab.kind.label().into())
-    });
+    let name = tab_name(tab)
+        .map(SharedString::from)
+        .unwrap_or_else(|| auto_label(tab, cx));
     if tab.dirty {
         format!("● {name}").into()
     } else {
         name
     }
+}
+
+/// 사용자가 이름을 붙이지 않은 탭의 이름. 브라우저는 페이지 제목, 터미널은 앞에서 도는 프로그램
+/// (표에 있는 이름 > 프로그램이 OSC로 정한 제목 > 실행 파일 이름), 없으면 종류.
+/// 앞 프로세스는 엔진이 출력 뒤 자기 스레드에서 읽어 두니 여기서는 읽기만 한다.
+fn auto_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
+    if let Some(title) = tab.browser.as_ref().and_then(|b| b.read(cx).title()) {
+        return title.to_owned().into();
+    }
+    if let Some(state) = tab.terminal.as_ref().map(|t| t.read(cx)) {
+        let program = state
+            .foreground()
+            .filter(|p| !p.is_shell())
+            .and_then(|p| crate::workspace::program_title(p.name(), p.argv()));
+        let osc = crate::workspace::osc_title(state.title());
+        match (program, osc) {
+            (Some((name, true)), _) => return name.into(),
+            (_, Some(osc)) => return osc.to_owned().into(),
+            (Some((name, false)), None) => return name.into(),
+            (None, None) => {}
+        }
+    }
+    tab.kind.label().into()
 }
 
 fn icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {

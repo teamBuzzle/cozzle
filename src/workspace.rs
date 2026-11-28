@@ -110,6 +110,121 @@ impl Tab {
     }
 }
 
+/// 터미널 앞에서 도는 프로그램의 탭 이름. 표에 있는 프로그램이면 `(이름, true)`,
+/// 없으면 `(실행 파일 이름, false)`, 셸이면 None. 다른 프로그램을 실행해 알아내지 않는다.
+/// 인자 0을 먼저 본다. Claude Code 네이티브 설치본은 실행 파일 이름이 버전(`2.1.3`)이라서다.
+pub fn program_title(name: &str, argv: &[String]) -> Option<(String, bool)> {
+    // node는 process.title로 인자 0을 "npm run dev"처럼 통째로 바꾸기도 한다.
+    let words: Vec<&str> = match argv {
+        [] => vec![name],
+        [one] if one.contains(' ') => one.split_whitespace().collect(),
+        _ => argv.iter().map(String::as_str).collect(),
+    };
+    if let Some(known) = known_program(&words) {
+        return Some((known, true));
+    }
+    let first = base(words[0]);
+    if !is_shell_name(&first.to_ascii_lowercase()) {
+        return Some((first, false));
+    }
+    // 셸이 돌리는 스크립트(`bash deploy.sh`)는 스크립트 이름. `-c`로 넘긴 명령은 셸 그대로 둔다.
+    let script = words[1..].iter().find(|w| !w.starts_with('-'))?;
+    (!words.contains(&"-c")).then(|| (base(script), false))
+}
+
+/// 경로를 뗀 이름. 로그인 셸의 `-zsh`도 `zsh`로.
+fn base(word: &str) -> String {
+    word.rsplit('/')
+        .next()
+        .unwrap_or(word)
+        .trim_start_matches('-')
+        .to_owned()
+}
+
+fn is_shell_name(name: &str) -> bool {
+    matches!(
+        name,
+        "zsh" | "bash" | "fish" | "sh" | "dash" | "nu" | "login"
+    )
+}
+
+fn known_program(words: &[&str]) -> Option<String> {
+    let first = base(words.first()?);
+    let lower = first.to_ascii_lowercase();
+    // 인자에서 플래그를 뺀 처음 두 낱말을 붙인 짧은 꼴: `npm run dev`, `cargo run`.
+    let short = |head: &str, rest: &[&str]| {
+        std::iter::once(head.to_owned())
+            .chain(
+                rest.iter()
+                    .filter(|w| !w.starts_with('-'))
+                    .take(2)
+                    .map(|w| base(w)),
+            )
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    if let Some(agent) = crate::sessions::agent_of_word(words[0]) {
+        return Some(agent.label().to_owned());
+    }
+    Some(match lower.as_str() {
+        "vim" | "vi" => "Vim".into(),
+        "nvim" => "Neovim".into(),
+        "ssh" | "mosh" => {
+            // 값을 받는 옵션(`-p 22`)의 값은 호스트가 아니다.
+            let mut rest = words[1..].iter();
+            let mut host = None;
+            while let Some(w) = rest.next() {
+                if matches!(
+                    *w,
+                    "-p" | "-i" | "-l" | "-o" | "-F" | "-J" | "-L" | "-R" | "-D"
+                ) {
+                    rest.next();
+                } else if !w.starts_with('-') {
+                    host = Some(*w);
+                    break;
+                }
+            }
+            host.map_or_else(|| first.clone(), |h| format!("{first} {h}"))
+        }
+        "npm" | "pnpm" | "yarn" | "npx" | "pnpx" | "bunx" | "cargo" | "go" | "make" | "just"
+        | "uv" | "uvx" | "poetry" => short(&first, &words[1..]),
+        // 스크립트를 돌리는 실행기. 스크립트가 표에 있으면 그 이름(`node .../claude` → Claude Code),
+        // 없으면 `python manage.py runserver` 꼴. 셸 스크립트(`sh .../claude`)는 표에 있을 때만.
+        w if matches!(w, "node" | "nodejs" | "bun" | "deno" | "ruby" | "perl")
+            || w.starts_with("python")
+            || is_shell_name(w) =>
+        {
+            let shell = is_shell_name(w);
+            let at = words[1..].iter().position(|w| !w.starts_with('-'))? + 1;
+            let script = words[at];
+            if script.contains("claude-code") {
+                return Some("Claude Code".into());
+            }
+            let stem = base(script);
+            let stem = [".js", ".mjs", ".cjs", ".ts", ".py"]
+                .iter()
+                .find_map(|ext| stem.strip_suffix(ext))
+                .unwrap_or(&stem);
+            let mut inner = vec![stem];
+            inner.extend_from_slice(&words[at + 1..]);
+            let known = known_program(&inner);
+            if shell {
+                return known;
+            }
+            known.unwrap_or_else(|| short(&first, &words[1..]))
+        }
+        _ => return None,
+    })
+}
+
+/// 프로그램이 OSC 0/2로 정한 제목 가운데 탭 이름으로 쓸 만한 것. 셸이 프롬프트마다 넣는 경로
+/// (Ghostty 셸 통합은 `~/dev/x`나 줄인 `…/a/b/c`)는 뺀다.
+pub fn osc_title(title: &str) -> Option<&str> {
+    let title = title.trim();
+    (!title.is_empty() && !title.starts_with(['/', '~', '…']) && !title.starts_with("..."))
+        .then_some(title)
+}
+
 /// 파일의 수정 시각. 못 읽으면 None.
 pub fn modified_time(path: &Path) -> Option<std::time::SystemTime> {
     fs::metadata(path).and_then(|m| m.modified()).ok()
@@ -744,6 +859,72 @@ fn parse_branch(line: &str) -> (String, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_terminal_programs() {
+        let t = |name: &str, argv: &[&str]| {
+            let argv: Vec<String> = argv.iter().map(|a| (*a).to_owned()).collect();
+            program_title(name, &argv)
+        };
+        let known = |s: &str| Some((s.to_owned(), true));
+        assert_eq!(t("2.1.3", &["claude"]), known("Claude Code"));
+        assert_eq!(
+            t("2.1.3", &["/Users/a/.local/share/claude/versions/2.1.3"]),
+            known("Claude Code")
+        );
+        assert_eq!(
+            t("node", &["node", "/usr/local/bin/claude", "-c"]),
+            known("Claude Code")
+        );
+        assert_eq!(
+            t(
+                "node",
+                &["node", "/x/node_modules/@anthropic-ai/claude-code/cli.js"]
+            ),
+            known("Claude Code")
+        );
+        assert_eq!(
+            t("node", &["node", "/x/@openai/codex/bin/codex.js"]),
+            known("Codex")
+        );
+        assert_eq!(t("codex", &["codex"]), known("Codex"));
+        assert_eq!(t("vim", &["vim", "a.txt"]), known("Vim"));
+        assert_eq!(t("nvim", &["nvim"]), known("Neovim"));
+        assert_eq!(t("ssh", &["ssh", "-p", "22", "web1"]), known("ssh web1"));
+        assert_eq!(
+            t("node", &["node", "/usr/local/bin/npm", "run", "dev"]),
+            known("npm run dev")
+        );
+        assert_eq!(t("node", &["npm run dev"]), known("npm run dev"));
+        assert_eq!(
+            t("node", &["node", "/x/pnpm.cjs", "dev"]),
+            known("pnpm dev")
+        );
+        assert_eq!(t("bun", &["bun", "dev"]), known("bun dev"));
+        assert_eq!(
+            t("cargo", &["cargo", "run", "--release"]),
+            known("cargo run")
+        );
+        assert_eq!(
+            t("python3.12", &["python3", "manage.py", "runserver"]),
+            known("python3 manage.py runserver")
+        );
+        assert_eq!(t("htop", &["htop"]), Some(("htop".into(), false)));
+        assert_eq!(t("top", &[]), Some(("top".into(), false)));
+        assert_eq!(t("zsh", &["-zsh"]), None);
+        assert_eq!(
+            t("sh", &["/bin/sh", "/x/bin/claude", "--x"]),
+            known("Claude Code")
+        );
+        assert_eq!(t("bash", &["bash", "-c", "make"]), known("make"));
+        assert_eq!(
+            t("bash", &["bash", "./deploy.sh"]),
+            Some(("deploy.sh".into(), false))
+        );
+        assert_eq!(osc_title("~/dev/cozzle"), None);
+        assert_eq!(osc_title("…/tt/home/proj"), None);
+        assert_eq!(osc_title(" vim a.txt "), Some("vim a.txt"));
+    }
 
     #[test]
     fn remote_images_follow_the_file() {
