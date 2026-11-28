@@ -114,6 +114,8 @@ En Linux y Windows, `⌘` pasa a ser `Ctrl`, y las teclas de letra llevan un mod
 
 **Código abierto y auditable.** Cozzle tiene licencia MIT. Toda la aplicación es un único código base en Rust que puedes leer, compilar y auditar por tu cuenta.
 
+**Licencia permisiva, sin ataduras para uso empresarial.** Cozzle se publica bajo la [licencia MIT](LICENSE). Las empresas pueden usarlo de forma interna o comercial, modificarlo y redistribuirlo sin pagos, registros ni límites de usuarios. No hay copyleft: usar Cozzle o adaptarlo para tu equipo nunca te obliga a publicar tu propio código. La única condición es conservar el aviso de copyright y de licencia en las copias de Cozzle. Como todo software MIT, se ofrece tal cual, sin garantía. Las dependencias de Rust también usan licencias permisivas (MIT, Apache-2.0, BSD, ISC, Zlib y similares); unas pocas usan MPL-2.0, que solo aplica a cambios en esos archivos, y ninguna es solo GPL. Puedes listarlas con `cargo metadata`.
+
 ## Compilar desde el código fuente
 
 Necesitas una versión estable reciente de la toolchain de Rust (edition 2024).
