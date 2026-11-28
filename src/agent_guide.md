@@ -4,6 +4,12 @@
 이 명령은 Cozzle 터미널에서만 동작한다. 출력은 TOON(토큰을 아끼는 JSON 표기)이고, 오류는 stderr와 종료 코드 1로 알린다.
 `self`는 이 명령을 부른 터미널 탭이다. 탭 id는 `cozzle tab list`로 본다.
 
+## 백그라운드 프로그램은 Cozzle 터미널에서 (필수)
+- 계속 떠 있는 프로그램(개발 서버, `watch`·빌드 감시, 데이터베이스, 큐 워커, 터널, 로그 따라 보기 등)은 사용자가 따로 다른 방식을 요청하지 않는 한 **항상 Cozzle 터미널 탭을 열고 그 안에서 실행한다**: `cozzle tab new terminal --name <이름> --run "<명령>"`.
+- 셸의 `&`, `nohup`, `disown`, `setsid`, `screen`·`tmux` 분리 실행, 에이전트 도구의 백그라운드 실행(run_in_background 등)으로 숨겨서 띄우지 않는다. 사용자가 보고 멈출 수 없는 프로세스가 남기 때문이다.
+- 같은 용도의 탭이 있으면 `cozzle tab list`로 찾아 다시 쓰고, 출력은 `cozzle tab read <id>`로 확인한다. 다 쓰면 `cozzle tab close <id>`로 정리한다.
+- 한 번 실행하고 끝나는 명령(빌드 한 번, 테스트, `git status` 등)은 지금 셸에서 바로 실행해도 된다.
+
 ## 언제 쓰나
 - 웹 화면을 확인·조작해야 할 때: 사용자가 보는 Cozzle 브라우저 탭을 `cozzle browser ...`로 다룬다. 별도 브라우저를 띄우지 말 것.
 - 개발 서버 로그를 보거나 명령을 다른 터미널에서 돌릴 때: `cozzle tab new terminal --name 이름`, `cozzle tab run`, `cozzle tab read`.
