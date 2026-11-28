@@ -1,0 +1,69 @@
+name: Bug report
+description: Something in Cozzle does not work as expected.
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please search [existing issues](https://github.com/teamBuzzle/cozzle/issues) first.
+        You can write in any language.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you see? Include error text if any.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a browser tab
+        2. Type an address
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Terminal
+        - Browser
+        - Git graph
+        - File editor
+        - Claude Code / Codex integration
+        - Cozzle CLI
+        - Shortcuts
+        - Settings
+        - Session restore
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - Windows
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: OS version and Cozzle version or commit (for example `macOS 26.1, main@7d3c633`).
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or logs
+      description: Do not paste tokens, passwords or other secrets.

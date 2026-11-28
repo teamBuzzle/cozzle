@@ -1,0 +1,40 @@
+name: Feature request
+description: Suggest something new or a change to how Cozzle works.
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search [existing issues](https://github.com/teamBuzzle/cozzle/issues) first. You can write in any language.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How would you like it to work?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Terminal
+        - Browser
+        - Git graph
+        - File editor
+        - Claude Code / Codex integration
+        - Cozzle CLI
+        - Shortcuts
+        - Settings
+        - Other

@@ -1,0 +1,20 @@
+name: Question
+description: Ask anything about Cozzle. Any language is welcome.
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Write in any language you like** — 한국어, 日本語, 中文, Español, Français, Deutsch, Português … all welcome.
+        The [Wiki](https://github.com/teamBuzzle/cozzle/wiki) may already have the answer.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: What you are trying to do, your OS, and anything you already tried.
