@@ -407,6 +407,7 @@ impl CozzleApp {
         Self::watch_usage(cx);
         #[cfg(debug_assertions)]
         crate::test_input::start(window, cx);
+        Self::watch_files(window, cx);
         cx.observe_window_activation(window, |_, _, cx| {
             crate::motion::sync_reduce_motion(cx);
         })
@@ -1756,6 +1757,71 @@ impl CozzleApp {
                 self.close_tabs(self.active_workspace, |_, tab| tab == id);
             }
         }
+    }
+
+    /// 편집 탭 파일이 디스크에서 바뀌었는지 2초마다 본다. 고치지 않은 탭은 다시 읽고,
+    /// 고치던 탭은 덮어쓰지 않고 알린다.
+    fn watch_files(window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                if this
+                    .update_in(cx, |this, window, cx| this.check_files(window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn check_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let changed: Vec<(usize, PathBuf, std::time::SystemTime, bool)> = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| ws.tabs.iter())
+            .filter(|tab| tab.editor.is_some())
+            .filter_map(|tab| {
+                let file = tab.file.clone()?;
+                let now = ws_git::modified_time(&file)?;
+                (tab.modified.is_some_and(|seen| seen != now))
+                    .then_some((tab.id, file, now, tab.dirty))
+            })
+            .collect();
+        for (id, file, now, dirty) in changed {
+            if let Some(tab) = self.tab_mut(id) {
+                tab.modified = Some(now);
+            }
+            if dirty {
+                self.alert(
+                    "파일이 디스크에서 바뀌었습니다",
+                    format!(
+                        "{} · 고치던 글은 그대로 둡니다. 저장하면 디스크의 변경을 덮어씁니다",
+                        display_path(&file)
+                    ),
+                    true,
+                );
+                continue;
+            }
+            let (Ok(text), Some(editor)) = (
+                ws_git::read_text(&file),
+                self.tab_mut(id).and_then(|t| t.editor.clone()),
+            ) else {
+                continue;
+            };
+            editor.update(cx, |state, cx| {
+                if state.value().as_ref() == text {
+                    return;
+                }
+                let cursor = state.cursor_position();
+                state.set_value(text, window, cx);
+                state.set_cursor_position(cursor, window, cx);
+            });
+        }
+        cx.notify();
     }
 
     /// 보는 편집 탭의 글을 파일에 쓴다.
