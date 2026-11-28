@@ -827,12 +827,34 @@ impl CozzleApp {
             this.eval_reply(&browser, js, timeout, reply.clone(), cx);
             Answer::Later
         };
-        // 로그인 정보를 채운 직후에는 입력 칸 값을 읽을 수 있는 명령을 막는다.
-        if matches!(op, "eval" | "html" | "storage") && browser.read(cx).secret_locked() {
-            return Answer::Now(Err(format!(
-                "방금 저장한 로그인 정보를 채운 탭이라 {}초 동안 eval·html·storage를 막습니다. snapshot·text·wait를 쓰세요",
-                crate::browser::SECRET_LOCK.as_secs()
-            )));
+        // 로그인 정보를 채운 문서에서는 칸 값을 읽을 수 있는 명령을 막고, snapshot은 값을 숨긴다.
+        // 채웠는지는 문서마다 따로 떨어진 스크립트 세계에 적혀 있어 먼저 물어본다.
+        if crate::browser::LOCKED_AFTER_FILL.contains(&op) || op == "snapshot" {
+            let max = args.number("--max", args.number("--limit", 300));
+            let js = match op {
+                "snapshot" => None,
+                "eval" => Some(args.rest(2)),
+                "html" => Some(call(
+                    "html",
+                    &[
+                        args.word(2).map_or(Value::Null, |s| json!(s)),
+                        json!(args.number("--max", 20_000)),
+                    ],
+                )),
+                "storage" => Some(call("storage", &[])),
+                "console" => Some(call("logs", &[json!(args.has("--clear"))])),
+                _ => Some(call("net", &[json!(args.has("--clear"))])),
+            };
+            let make = move |filled: bool| match js {
+                None => Ok(runtime_call("snapshot", &[json!(max), json!(filled)])),
+                Some(_) if filled => Err(format!(
+                    "이 페이지에 저장한 로그인 정보를 채워서 {}를 막습니다. 새 페이지로 옮기면 풀립니다. snapshot·text·wait를 쓰세요",
+                    crate::browser::LOCKED_AFTER_FILL.join("·")
+                )),
+                Some(js) => Ok(js),
+            };
+            self.guarded_reply(&browser, make, op == "eval", timeout, reply, cx);
+            return Answer::Later;
         }
         match op {
             "open" | "goto" => {
@@ -884,10 +906,6 @@ impl CozzleApp {
                 Answer::Now(Ok(Value::Null))
             }
             "cookies" => Answer::Now(Ok(browser.read(cx).cookies(cx))),
-            "snapshot" => {
-                let max = args.number("--max", args.number("--limit", 300));
-                eval(call("snapshot", &[json!(max)]), self, cx)
-            }
             "hover" => match args.word(2) {
                 Some(target) => eval(call("hover", &[json!(target)]), self, cx),
                 None => Answer::Now(Err("hover <ref|css|text:글자>".into())),
@@ -935,17 +953,6 @@ impl CozzleApp {
                 self.agent_login(op == "otp", &browser, args, w, timeout, reply, cx)
             }
             "text" => eval(call("text", &[json!(args.number("--max", 8000))]), self, cx),
-            "html" => eval(
-                call(
-                    "html",
-                    &[
-                        args.word(2).map_or(Value::Null, |s| json!(s)),
-                        json!(args.number("--max", 20_000)),
-                    ],
-                ),
-                self,
-                cx,
-            ),
             "click" => match args.word(2) {
                 Some(target) => {
                     // 누른 뒤 잠깐 기다려 새 창(팝업)이 열렸으면 그 탭을 함께 알린다.
@@ -990,29 +997,7 @@ impl CozzleApp {
                 self,
                 cx,
             ),
-            "console" => eval(call("logs", &[json!(args.has("--clear"))]), self, cx),
-            "network" => eval(call("net", &[json!(args.has("--clear"))]), self, cx),
-            "storage" => eval(call("storage", &[]), self, cx),
             "perf" => eval(call("perf", &[]), self, cx),
-            "eval" => {
-                // 이 페이지에 에이전트 코드가 들어갔다고 적어 로그인 정보를 채우지 않게 한다.
-                // 페이지가 바뀌는 중에 돌았을 수 있어 답이 온 뒤에도 한 번 더 적는다.
-                browser.update(cx, |b, _| b.mark_scripted());
-                let marked = browser.clone();
-                self.eval_then(
-                    &browser,
-                    args.rest(2),
-                    timeout,
-                    0,
-                    reply,
-                    cx,
-                    move |result, _, cx| {
-                        marked.update(cx, |b, _| b.mark_scripted());
-                        result
-                    },
-                );
-                Answer::Later
-            }
             "draw" => match draw_spec(args) {
                 Ok(spec) => eval(call("draw", &[spec]), self, cx),
                 Err(error) => Answer::Now(Err(error)),
@@ -1066,6 +1051,49 @@ impl CozzleApp {
     ) {
         let answer = browser.read(cx).eval(&js, cx);
         self.answer_then(browser, answer, timeout, settle, reply, cx, then);
+    }
+
+    /// 지금 문서에 로그인 정보를 채웠는지 먼저 물은 뒤 `make(채웠는지)`가 준 스크립트를 돌린다.
+    /// `make`가 오류면 그대로 답한다. 물을 수 없으면 채운 것으로 본다(막는 쪽).
+    /// `scripted`면 스크립트 앞뒤로 이 문서에 에이전트 코드가 들어갔다고 적는다(그 문서에는 채우지 않는다).
+    fn guarded_reply(
+        &self,
+        browser: &Entity<Browser>,
+        make: impl FnOnce(bool) -> Result<String, String> + 'static,
+        scripted: bool,
+        timeout: u64,
+        reply: Reply,
+        cx: &mut Context<Self>,
+    ) {
+        let check = browser.read(cx).filled_check(cx);
+        let browser = browser.clone();
+        cx.spawn(async move |this, cx| {
+            let filled = wait_answer(check, timeout, cx)
+                .await
+                .map_or(true, |v| v != Value::Bool(false));
+            let js = match make(filled) {
+                Ok(js) => js,
+                Err(error) => {
+                    reply.try_send(Err(error)).ok();
+                    return;
+                }
+            };
+            this.update(cx, |this, cx| {
+                if scripted {
+                    browser.read(cx).mark_scripted(cx);
+                }
+                let marked = browser.clone();
+                this.eval_then(&browser, js, timeout, 0, reply, cx, move |result, _, cx| {
+                    // 페이지가 바뀌는 사이에 돌았을 수 있어 답이 온 뒤에도 한 번 더 적는다.
+                    if scripted {
+                        marked.read(cx).mark_scripted(cx);
+                    }
+                    result
+                });
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 이미 보낸 스크립트의 답을 기다려 `then`으로 고쳐 답한다.

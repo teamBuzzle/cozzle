@@ -200,6 +200,18 @@ pub fn user_script_code(url: &str) -> Option<String> {
     })
 }
 
+/// 켜 둔 사용자 스크립트나 확장의 content script가 이 주소에 들어갈 수 있는지.
+/// 로그인 정보를 채울 때 본다(그 코드는 페이지 안에서 돌아 채운 칸을 읽을 수 있다).
+pub fn injects_into(url: &str) -> bool {
+    if user_script_code(url).is_some() {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    return webkit::injects_into(url);
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// `cozzle browser extensions`가 보이는 목록.
 pub fn list_json() -> Value {
     STORE.with_borrow(|store| {
@@ -816,6 +828,19 @@ mod webkit {
 
     pub fn supported() -> bool {
         available!(macos = 15.4)
+    }
+
+    /// 올려 둔 확장 중 이 주소에 넣을 content script·stylesheet가 있는 것이 있는지.
+    pub fn injects_into(url: &str) -> bool {
+        let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) else {
+            return false;
+        };
+        CONTEXTS.with_borrow(|contexts| {
+            contexts
+                .values()
+                // SAFETY: 메인 스레드에서 부르고, url은 살아 있는 NSURL이다.
+                .any(|context| unsafe { context.hasInjectedContentForURL(&url) })
+        })
     }
 
     /// 앱 하나에 하나. 처음 부를 때 만든다.

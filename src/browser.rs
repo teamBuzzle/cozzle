@@ -31,8 +31,6 @@ enum Notice {
     /// (페이지 origin, PNG 바이트)
     Favicon(String, Vec<u8>),
     PageFocused,
-    /// 맨 위 문서가 새 페이지를 열기 시작했다.
-    PageStarted,
     Key(PageKey),
     /// 문서를 다 읽은 페이지 주소. 맞는 사용자 스크립트를 넣는다.
     UserScripts(String),
@@ -290,10 +288,6 @@ pub struct Browser {
     logins: Vec<crate::logins::Login>,
     /// 로그인이 여럿이라 고를 아이디를 주소 줄에 펼쳤는지.
     login_menu: bool,
-    /// 에이전트가 지금 페이지에서 `browser eval`을 썼는지. 새 페이지를 열기 시작하면 지운다.
-    scripted: bool,
-    /// 로그인 정보를 채운 뒤 `eval`·`html`을 막는 끝 시각.
-    secret_until: Option<std::time::Instant>,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -309,7 +303,6 @@ impl Browser {
         let titles = notices.clone();
         let clicks = notices.clone();
         let opener = notices.clone();
-        let loads = notices.clone();
         let secret = crate::ipc::token();
         let external_links = Arc::new(AtomicBool::new(settings.external_links));
         let external = external_links.clone();
@@ -319,7 +312,9 @@ impl Browser {
                     .with_url("about:blank")
                     .with_initialization_script(format!(
                         "{FOCUS_SCRIPT}\n{}",
-                        include_str!("browser_runtime.js").replace("__COZZLE_SECRET__", &secret)
+                        include_str!("browser_runtime.js")
+                            .replace("__COZZLE_SECRET__", &secret)
+                            .replace("__SECRET_FIELD__", include_str!("secret_field.js"))
                     ))
                     .with_ipc_handler(move |request| {
                         let body = request.body();
@@ -357,11 +352,6 @@ impl Browser {
                         }
                         notices.try_send(Notice::Url(url)).ok();
                         true
-                    })
-                    .with_on_page_load_handler(move |event, _| {
-                        if matches!(event, wry::PageLoadEvent::Started) {
-                            loads.try_send(Notice::PageStarted).ok();
-                        }
                     })
                     .with_document_title_changed_handler(move |title| {
                         titles.try_send(Notice::Title(title)).ok();
@@ -512,7 +502,6 @@ impl Browser {
                             };
                             this.login_menu = false;
                         }
-                        Notice::PageStarted => this.scripted = false,
                         Notice::PageFocused => {
                             this.device_menu = false;
                             this.focus.focus(window, cx);
@@ -546,8 +535,6 @@ impl Browser {
             hints: None,
             logins: Vec::new(),
             login_menu: false,
-            scripted: false,
-            secret_until: None,
             _pump: pump,
             _address: address_sub,
         }
@@ -651,16 +638,28 @@ impl Browser {
         }
     }
 
-    /// 에이전트가 지금 페이지에서 `browser eval`을 썼다고 적는다. 페이지 스크립트에 손을 댄 페이지에는
-    /// 로그인 정보를 채우지 않는다(입력 칸을 엿보는 코드를 심어 둘 수 있어서). 새 페이지를 열면 지워진다.
-    pub fn mark_scripted(&mut self) {
-        self.scripted = true;
+    /// 에이전트가 지금 문서에 `browser eval`을 돌린다고 적는다. 입력 칸을 엿보는 코드를 심어 둘 수 있어
+    /// 그 문서에는 로그인 정보를 채우지 않는다. 표시는 떨어진 스크립트 세계의 전역이라 페이지가 지울 수 없고,
+    /// 새 문서를 열면 저절로 사라진다.
+    pub fn mark_scripted(&self, cx: &App) {
+        #[cfg(target_os = "macos")]
+        drop(self.eval_isolated("window.__cozzleScripted = true; 'ok'", cx));
+        #[cfg(not(target_os = "macos"))]
+        let _ = cx;
     }
 
-    /// 로그인 정보를 채운 지 얼마 안 되어 `eval`·`html`을 막는 중인지.
-    pub fn secret_locked(&self) -> bool {
-        self.secret_until
-            .is_some_and(|until| std::time::Instant::now() < until)
+    /// 지금 문서에 로그인 정보를 채웠는지(답: JSON `true`/`false`). 채운 문서에서는 칸 값을 읽을 수 있는
+    /// 명령을 막는다. 표시는 문서마다라 새 문서를 열면 풀린다(시간이 지나도 풀리지 않는다).
+    pub fn filled_check(&self, cx: &App) -> smol::channel::Receiver<String> {
+        #[cfg(target_os = "macos")]
+        return self.eval_isolated("String(window.__cozzleFilled === true)", cx);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = cx;
+            let (sender, receiver) = smol::channel::bounded(1);
+            sender.try_send("false".into()).ok();
+            receiver
+        }
     }
 
     /// 저장한 로그인 정보를 채운다. 채우기 직전에 탭 주소를 다시 확인하고, 페이지 스크립트와 떨어진
@@ -679,11 +678,9 @@ impl Browser {
         }
         #[cfg(target_os = "macos")]
         {
-            fill_target_ok(&self.url(cx), self.loading(cx), origin)?;
-            if self.scripted {
-                return Err("에이전트가 `browser eval`로 손댄 페이지라 로그인 정보를 채우지 않았습니다. `cozzle browser reload`로 페이지를 다시 연 뒤 하세요".into());
-            }
-            self.secret_until = Some(std::time::Instant::now() + SECRET_LOCK);
+            let url = self.url(cx);
+            fill_target_ok(&url, self.loading(cx), origin)?;
+            no_injected_scripts(crate::extensions::injects_into(&url))?;
             Ok(self.eval_isolated(&fill_script(origin, fill, submit), cx))
         }
     }
@@ -709,8 +706,16 @@ impl Browser {
         let webview = self.view.read(cx).raw().webview();
         // SAFETY: WKContentWorld·WKWebView 공개 API(macOS 11+)이고 메인 스레드에서 부른다.
         unsafe {
-            let world: Retained<AnyObject> =
-                objc2::msg_send![class, worldWithName: &*NSString::from_str("cozzle-login")];
+            // 세계를 놓으면 WebKit이 그 세계의 전역(채움·eval 표시)을 버리므로 앱이 끝날 때까지 붙잡아 둔다.
+            thread_local! {
+                static WORLD: std::cell::OnceCell<Retained<AnyObject>> = const { std::cell::OnceCell::new() };
+            }
+            let world: Retained<AnyObject> = WORLD.with(|w| {
+                w.get_or_init(
+                    || objc2::msg_send![class, worldWithName: &*NSString::from_str("cozzle-login")],
+                )
+                .clone()
+            });
             let block =
                 block2::RcBlock::new(move |result: *mut AnyObject, error: *mut AnyObject| {
                     let text = match (result.as_ref(), error.as_ref()) {
@@ -1189,6 +1194,18 @@ pub fn fill_target_ok(url: &str, loading: bool, origin: &str) -> Result<(), Stri
     }
 }
 
+/// 사용자 스크립트나 확장 content script가 이 주소에 들어갈 수 있으면 채우지 않는다.
+/// 그 코드는 페이지 안에서 돌아 채운 칸을 읽을 수 있다.
+pub fn no_injected_scripts(injected: bool) -> Result<(), String> {
+    if injected {
+        return Err("이 주소에 사용자 스크립트나 확장 스크립트가 들어가서 로그인 정보를 채우지 않았습니다. 설정 > 확장에서 이 사이트에 맞는 것을 끄면 채울 수 있습니다".into());
+    }
+    Ok(())
+}
+
+/// 로그인 정보를 채운 문서에서 막는 명령. 칸 값이나 그 값을 담은 요청·로그를 읽을 수 있는 것들이다.
+pub const LOCKED_AFTER_FILL: &[&str] = &["eval", "html", "storage", "console", "network"];
+
 /// 채우기 스크립트. 인자는 JSON 값으로만 넣는다.
 fn fill_script(origin: &str, fill: &Fill, submit: bool) -> String {
     let args = match fill {
@@ -1201,9 +1218,6 @@ fn fill_script(origin: &str, fill: &Fill, submit: bool) -> String {
     };
     include_str!("login_fill.js").replace("__ARGS__", &args.to_string())
 }
-
-/// 로그인 정보를 채운 뒤 그 탭에서 `eval`·`html`을 막는 시간.
-pub const SECRET_LOCK: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn is_browsable(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
@@ -1316,6 +1330,53 @@ mod tests {
         ] {
             assert!(fill_target_ok(url, false, site).is_err(), "{url}");
         }
+    }
+
+    #[test]
+    fn fill_lock_is_tied_to_the_document() {
+        // 잠금은 시간이 아니라 문서에 붙는다: 채우기 스크립트가 떨어진 세계의 전역에 표시를 남기고
+        // (새 문서면 사라진다), 앱은 그 표시를 물어 막는다.
+        let js = include_str!("login_fill.js");
+        assert!(js.contains("if (value.ok) window.__cozzleFilled = true;"));
+        assert!(js.contains("if (window.__cozzleScripted)"));
+        for op in ["eval", "html", "storage", "console", "network"] {
+            assert!(super::LOCKED_AFTER_FILL.contains(&op), "{op}");
+        }
+    }
+
+    #[test]
+    fn refuses_pages_with_injected_scripts() {
+        assert!(super::no_injected_scripts(false).is_ok());
+        assert!(super::no_injected_scripts(true).is_err());
+    }
+
+    /// 값을 숨길 칸 판정(secret_field.js)을 node로 돌려 본다. node가 없으면 건너뛴다.
+    #[test]
+    fn hides_password_and_otp_values() {
+        let Ok(node) = std::process::Command::new("node").arg("--version").output() else {
+            return;
+        };
+        if !node.status.success() {
+            return;
+        }
+        let script = format!(
+            "const f = {};
+             const el = (o) => ({{ type: 'text', autocomplete: '', name: '', id: '', placeholder: '', maxLength: -1, getAttribute: () => null, ...o }});
+             const hidden = [el({{ type: 'password' }}), el({{ autocomplete: 'one-time-code' }}), el({{ name: 'otp' }}),
+               el({{ id: 'totp-code' }}), el({{ placeholder: '인증번호' }}), el({{ name: 'verification_code' }}), el({{ maxLength: 1, type: 'tel' }})];
+             const shown = [el({{ name: 'q' }}), el({{ type: 'email', name: 'email' }}), el({{ name: 'search', maxLength: 80 }})];
+             if (!hidden.every(f) || shown.some(f)) process.exit(1);",
+            include_str!("secret_field.js")
+        );
+        let out = std::process::Command::new("node")
+            .args(["-e", &script])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     #[test]

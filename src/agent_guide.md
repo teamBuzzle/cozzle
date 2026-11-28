@@ -39,6 +39,7 @@ cozzle browser device <fit|mobile|tablet|pc|tv>
 
 # 관찰
 cozzle browser snapshot [--max 300]     # 보이는 요소 먼저, 스크롤해야 보이는 것은 offscreen. 같은 origin iframe 안도 포함(frame 번호)
+                                        #  비밀번호·인증 코드 칸은 값 대신 filled만
                                         #  select는 options, 체크된 것은 checked. 넘치면 more, 다른 origin iframe은 crossOriginFrames
 cozzle browser screenshot [--full] [--selector <ref|css>]
                                         # PNG 경로를 돌려준다. 그 파일을 이미지로 읽어 화면을 본다
@@ -94,9 +95,11 @@ cozzle browser downloads                # 내려받은 파일(url, 저장 경로
   있으면 `cozzle browser login [--account 아이디] [--submit]`. 앱이 키체인에서 꺼내 아이디·비밀번호 칸을 직접 채운다. 아이디만 먼저 받는 폼이면 다음 단추를 누른 뒤 한 번 더 부른다.
   2단계 인증 코드 화면이면 `cozzle browser otp [--submit]`. 앱이 코드를 만들어 칸에 직접 채운다.
 - 에이전트는 비밀번호·인증 코드를 받지 못한다. 앱은 페이지 스크립트와 떨어진 스크립트 세계에서 채우고, 결과에는 채운 칸 종류만 돌려준다.
-  채운 뒤 60초 동안 그 탭의 `eval`·`html`·`storage`는 막힌다. `eval`을 쓴 페이지에는 채우지 않는다(`reload`로 다시 연 뒤 `login`).
+  로그인 정보를 채운 페이지에서는 새 페이지로 옮길 때까지 `eval`·`html`·`storage`·`console`·`network`가 막히고, `snapshot`은 칸 값을 숨긴다(filled만 보인다).
+  `eval`을 쓴 페이지와 사용자 스크립트·확장 스크립트가 들어가는 주소에는 채우지 않는다(`reload`로 다시 연 뒤 `login`, 확장 때문이면 사용자에게 부탁).
   페이지가 열리는 중이면 채우지 않으니 `wait`로 다 열린 뒤 부른다.
   사용자에게 비밀번호를 묻거나, 화면·`eval`·`html`로 비밀번호 칸 값을 읽거나, 직접 `fill`·`type`으로 넣으려 하지 말 것.
+- `snapshot`은 비밀번호·인증 코드 칸의 값을 언제나 숨기고 filled로만 알린다.
 - 저장된 계정이 없거나 `login`이 실패하면 `cozzle notify "로그인 필요" "Cozzle 브라우저에서 <사이트>에 로그인해 주세요"`로 부탁하고 `wait`로 로그인이 끝나길 기다린다.
 - 지금 탭 주소의 origin(스킴·호스트·포트)이 저장한 사이트와 정확히 같을 때만 채운다. 하위 도메인·http/https가 다르면 다른 사이트로 보고 채우지 않는다(피싱 방지). 다른 origin iframe 안의 로그인 폼에도 채우지 않는다.
 - 채운 사실은 앱 알림 목록에 남는다. 사용자가 설정에서 "에이전트가 로그인 정보를 쓸 때 묻기"를 켰으면 Cozzle을 켠 뒤 계정마다 처음 한 번 사용자 허락을 기다린다.

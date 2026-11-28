@@ -3,9 +3,16 @@
 // 보거나 바꿔치기할 수 없다(DOM만 함께 본다). 결과에는 비밀값을 넣지 않는다.
 // ARGS: { origin, mode: "login"|"otp", username, password, code, submit }
 ((a) => {
-  const done = (value) => JSON.stringify(value);
+  // 이 세계의 전역은 문서마다 새로 생긴다. __cozzleScripted는 에이전트가 이 문서에 eval을 돌렸다는 표시,
+  // __cozzleFilled는 이 문서에 로그인 정보를 채웠다는 표시다(앱이 이것으로 eval·html 등을 막는다).
+  const done = (value) => {
+    if (value.ok) window.__cozzleFilled = true;
+    return JSON.stringify(value);
+  };
   if (window.top !== window || location.origin !== a.origin)
     return done({ ok: false, error: "페이지가 다른 사이트로 바뀌어 채우지 않았습니다" });
+  if (window.__cozzleScripted)
+    return done({ ok: false, error: "에이전트가 `browser eval`로 손댄 페이지라 로그인 정보를 채우지 않았습니다. `cozzle browser reload`로 다시 연 뒤 하세요" });
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);

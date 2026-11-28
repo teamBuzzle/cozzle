@@ -207,6 +207,7 @@
     return null;
   };
   const fail = (message) => ({ ok: false, error: message });
+  const secretField = __SECRET_FIELD__;
   // 찾지 못했을 때 에이전트가 고칠 수 있게 무엇이 틀렸는지와 다음 명령을 알려 준다.
   const missing = (target) => {
     target = String(target || "");
@@ -400,7 +401,8 @@
     },
     // 에이전트가 고를 수 있는 요소 목록. 각 요소에 ref(e1, e2…)를 붙인다.
     // 지금 화면에 보이는 요소를 먼저 담고, 남은 자리에 스크롤해야 보이는 요소(offscreen)를 담는다.
-    snapshot: (limit = 300) => {
+    // `hideValues`: 로그인 정보를 채운 문서라 입력 칸 값을 하나도 내보내지 않는다(앱이 정한다).
+    snapshot: (limit = 300, hideValues = false) => {
       const { docs, blocked } = frames();
       const shown = [];
       const below = [];
@@ -415,13 +417,17 @@
       const elements = picked.map(([frame, el]) => {
         const item = { ref: refOf(el), role: roleOf(el), name: nameOf(el) };
         if (el.tagName === "A") item.href = (el.getAttribute("href") || "").slice(0, 120);
-        // 비밀번호 칸의 값은 내보내지 않는다.
+        // 비밀번호·인증 코드 칸의 값은 늘, 로그인 정보를 채운 문서면 모든 입력 칸의 값을 내보내지 않는다.
+        // 값이 있다는 것만 filled로 알린다.
+        const field = "value" in el && el.tagName !== "BUTTON" && !/^(checkbox|radio)$/.test(el.type);
         if (el.tagName === "SELECT") {
           const option = el.selectedOptions[0];
           if (option) item.value = clean(option.textContent).slice(0, 80);
           item.options = [...el.options].slice(0, 15).map((o) => clean(o.textContent).slice(0, 40));
-        } else if ("value" in el && el.tagName !== "BUTTON" && !/^(password|checkbox|radio)$/.test(el.type) && el.value) item.value = String(el.value).slice(0, 80);
-        if (el.type === "password" && el.value) item.filled = true;
+        } else if (field && el.value) {
+          if (hideValues || secretField(el)) item.filled = true;
+          else item.value = String(el.value).slice(0, 80);
+        }
         if (el.checked || el.getAttribute("aria-checked") === "true") item.checked = true;
         if (el.disabled) item.disabled = true;
         if (!onScreen(el)) item.offscreen = true;
