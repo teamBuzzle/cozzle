@@ -2660,10 +2660,37 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(item) = cx.read_from_clipboard() else {
+            return;
+        };
+        // 글자가 없는 클립보드(스크린샷 이미지, Finder에서 복사한 파일)는 터미널 기본 붙여넣기가 아무것도
+        // 보내지 않는다. 이미지면 Ctrl+V를 보내 앞 프로그램(Claude Code 등)이 클립보드 이미지를 직접 읽게 하고,
+        // 파일이면 셸에서 쓸 수 있게 따옴표로 감싼 경로를 붙인다.
+        if item.text().is_none() {
+            let mut paths = Vec::new();
+            let mut image = false;
+            for entry in item.entries() {
+                match entry {
+                    ClipboardEntry::Image(_) => image = true,
+                    ClipboardEntry::ExternalPaths(list) => {
+                        paths.extend(list.paths().iter().map(|p| shell_quote(&p.to_string_lossy())))
+                    }
+                    ClipboardEntry::String(_) => {}
+                }
+            }
+            if !paths.is_empty() {
+                cx.stop_propagation();
+                terminal.update(cx, |state, cx| state.paste_text(paths.join(" "), cx));
+            } else if image {
+                cx.stop_propagation();
+                terminal.update(cx, |state, cx| state.send_text("\x16", cx));
+            }
+            return;
+        }
         if !self.settings.paste_warning || terminal.read(cx).frame().modes.bracketed_paste {
             return;
         }
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        let Some(text) = item.text() else {
             return;
         };
         let lines = text.trim_end().lines().count();
@@ -7553,8 +7580,18 @@ impl CozzleApp {
     }
 }
 
+/// 셸이 한 낱말로 읽게 작은따옴표로 감싼다.
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quotes_paths_for_the_shell() {
+        assert_eq!(super::shell_quote("/a b/it's.png"), r"'/a b/it'\''s.png'");
+    }
+
     // `gpui_kit::*`의 `test`와 겹치지 않게 필요한 것만 가져온다.
     use super::{INSPECTOR_MIN, SIDE_MAX, SIDE_MIN, SIDE_SNAP, side_width};
 
