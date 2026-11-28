@@ -107,7 +107,7 @@ fn parse_panel(name: &str) -> Option<Panel> {
         "files" | "파일" => Panel::Files,
         "scm" | "git" | "source-control" | "소스" => Panel::SourceControl,
         "search" | "검색" => Panel::Search,
-        "sessions" | "세션" => Panel::Sessions,
+        "agent" | "에이전트" | "sessions" | "세션" => Panel::Agent,
         "notifications" | "알림" => Panel::Notifications,
         "settings" | "설정" => Panel::Settings,
         _ => return None,
@@ -220,10 +220,25 @@ impl CozzleApp {
             Some("git") => Answer::Now(self.git_command(&args, caller)),
             Some("panel") => Answer::Now(match args.word(1).and_then(parse_panel) {
                 Some(panel) => {
+                    // 예전 이름 `sessions`는 에이전트 패널의 세션 탭으로 간다.
+                    if matches!(args.word(1), Some("sessions" | "세션")) {
+                        self.agent_tab = AgentTab::Sessions;
+                    }
                     self.jump_panel(panel, cx);
                     Ok(json!({ "panel": args.word(1) }))
                 }
-                None => Err("panel <files|scm|search|sessions|notifications|settings>".into()),
+                None => Err("panel <files|scm|search|agent|notifications|settings>".into()),
+            }),
+            Some("agent") => Answer::Now(match args.word(1) {
+                Some("config") => {
+                    let root = self.workspaces[self.caller_workspace(caller)].root.clone();
+                    let items: Vec<Value> = crate::agent_config::load(&root)
+                        .iter()
+                        .map(crate::agent_config::Item::to_json)
+                        .collect();
+                    Ok(Value::Array(items))
+                }
+                _ => Err("agent config".into()),
             }),
             Some("notify") => Answer::Now(match args.word(1) {
                 Some(title) => {

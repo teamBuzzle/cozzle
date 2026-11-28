@@ -107,11 +107,20 @@ cozzle agents [id|self]                 # 그 탭 Claude Code가 띄운 서브�
 - 목록 이름은 Agent 도구의 `description`이다. 사용자가 한눈에 알아보게 무엇을 하는지 짧은 한국어로 쓴다(예: "로그인 버그 원인 찾기"). 영어 식별자나 긴 문장은 피한다.
 - 보기 탭은 기록 파일만 읽는다. 사용자가 그 탭을 닫아도 서브에이전트는 계속 돈다.
 
+## 에이전트 구성 (스킬·규칙·지침)
+```
+cozzle agent config                     # 이 워크스페이스에 걸린 Claude Code·Codex 구성 목록
+```
+- 열: tool(claude|codex), kind(instructions|settings|skill|command|prompt|agent|rule|mcp|plugin), scope(project|parent|user), name, detail, path.
+- 작업을 시작할 때 이 프로젝트에 어떤 스킬·규칙·지침(CLAUDE.md·AGENTS.md 체인)·MCP 서버가 있는지 한 번에 확인할 때 쓴다. 필요한 파일은 path로 읽는다.
+- 설정·MCP는 이름과 개수만 나온다. env·토큰 같은 비밀값은 나오지 않으니 파일을 열어 사용자에게 보이거나 출력하지 말 것.
+- 사용자에게 보여 줄 때는 `cozzle panel agent`(우측 에이전트 패널의 구성 탭)를 연다.
+
 ## 그 밖
 ```
 cozzle search <검색어>                  # 이 워크스페이스에서 git grep
 cozzle git status | log [--limit 20]
-cozzle panel <files|scm|search|sessions|notifications|settings>
+cozzle panel <files|scm|search|agent|notifications|settings>   # sessions는 에이전트 패널의 세션 탭
 cozzle notify <제목> [내용]                # 앱 안 알림 + 운영체제 알림
 cozzle guide                            # 이 설명서
 ```

@@ -10,7 +10,7 @@ Cozzle is an Agentic Development Environment (ADE): one native window where you 
 
 **Workspaces and tabs**
 - Open several project folders as workspaces. Each workspace has its own tabs: terminal, browser, Git graph and file editor.
-- The left sidebar lists workspaces and tabs. The right panel has Files, Source Control, Search, Sessions, Notifications and Settings.
+- The left sidebar lists workspaces and tabs. The right panel has Files, Source Control, Search, Agent (Claude Code and Codex config and sessions), Notifications and Settings.
 - Tab icons show the site favicon for browser tabs and the running program for terminal tabs.
 - Command palette (`⇧⌘P`) runs any action by name.
 

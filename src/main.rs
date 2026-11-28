@@ -1,3 +1,4 @@
+mod agent_config;
 mod app;
 mod avatar;
 mod browser;

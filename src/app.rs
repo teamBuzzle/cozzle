@@ -9,6 +9,7 @@ use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputSt
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::agent_config;
 use crate::browser::Browser;
 use crate::graph::{self, Graph, GraphState};
 use crate::icons;
@@ -18,8 +19,8 @@ use crate::settings::{self, Settings};
 use crate::shortcuts::{
     self, ClearNotifications, CloseTab, CloseWorkspace, CommandPalette, Commit, CycleDevice,
     DuplicateTab, FocusAddress, GoBack, GoForward, NewBrowser, NewGraph, NewTerminal, NewWorkspace,
-    NextTab, PreviousTab, Push, Reload, RenameTab, SaveFile, SelectTab, SelectWorkspace, ShowFiles,
-    ShowNotifications, ShowSearch, ShowSessions, ShowSettings, ShowSourceControl, ToggleInspector,
+    NextTab, PreviousTab, Push, Reload, RenameTab, SaveFile, SelectTab, SelectWorkspace, ShowAgent,
+    ShowFiles, ShowNotifications, ShowSearch, ShowSettings, ShowSourceControl, ToggleInspector,
     ToggleSidebar, ToggleSplit, ToggleWorkspace,
 };
 use crate::theme;
@@ -60,7 +61,8 @@ enum Panel {
     Files,
     SourceControl,
     Search,
-    Sessions,
+    /// Claude Code·Codex 구성과 세션 기록.
+    Agent,
     /// 상단 벨 버튼. 구역 버튼 줄에는 없다.
     Notifications,
     /// 상단 톱니 버튼. 구역 버튼 줄에는 없다.
@@ -72,7 +74,7 @@ impl Panel {
         Panel::Files,
         Panel::SourceControl,
         Panel::Search,
-        Panel::Sessions,
+        Panel::Agent,
     ];
 
     fn label(self) -> &'static str {
@@ -80,7 +82,7 @@ impl Panel {
             Panel::Files => "파일",
             Panel::SourceControl => "소스 제어",
             Panel::Search => "검색",
-            Panel::Sessions => "세션",
+            Panel::Agent => "에이전트",
             Panel::Notifications => "알림",
             Panel::Settings => "설정",
         }
@@ -92,7 +94,7 @@ impl Panel {
             Panel::Files => "files",
             Panel::SourceControl => "git-branch",
             Panel::Search => "search",
-            Panel::Sessions => "bot",
+            Panel::Agent => "bot",
             Panel::Notifications => "bell",
             Panel::Settings => "settings",
         }
@@ -107,6 +109,11 @@ pub struct CozzleApp {
     /// 새 탭 메뉴를 펼친 워크스페이스.
     new_tab_menu: Option<usize>,
     sessions: Vec<Session>,
+    agent_tab: AgentTab,
+    /// 보고 있는 워크스페이스의 Claude Code·Codex 구성. 읽기 전이면 `None`.
+    agent_config: Option<(PathBuf, Vec<agent_config::Item>)>,
+    /// 접은 구성 묶음.
+    agent_folded: std::collections::HashSet<(agent_config::Tool, agent_config::Kind)>,
     usage: Usage,
     search_input: Entity<InputState>,
     /// 마지막 검색의 결과. 검색 중이면 `None`.
@@ -296,6 +303,9 @@ impl CozzleApp {
             panel: Panel::Files,
             new_tab_menu: None,
             sessions: Vec::new(),
+            agent_tab: AgentTab::Config,
+            agent_config: None,
+            agent_folded: Default::default(),
             usage: Usage::default(),
             search_input,
             search: Some(Ok(Vec::new())),
@@ -411,7 +421,53 @@ impl CozzleApp {
         })
         .detach();
         Self::watch_subagents(cx);
+        Self::watch_agent_config(cx);
         app
+    }
+
+    /// 에이전트 구성을 보고 있는 동안 몇 초마다 다시 읽는다. 워크스페이스를 바꿔도 따라간다.
+    fn watch_agent_config(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(3))
+                    .await;
+                if this
+                    .update(cx, |this, cx| this.reload_agent_config(cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// 에이전트 패널의 구성 탭이 보일 때만 읽는다. 바뀐 게 없으면 다시 그리지 않는다.
+    fn reload_agent_config(&mut self, cx: &mut Context<Self>) {
+        if self.panel != Panel::Agent || self.agent_tab != AgentTab::Config {
+            return;
+        }
+        let root = self.workspaces[self.active_workspace].root.clone();
+        if self.agent_config.as_ref().is_some_and(|(r, _)| *r != root) {
+            self.agent_config = None;
+            cx.notify();
+        }
+        cx.spawn(async move |this, cx| {
+            let scan_root = root.clone();
+            let items = cx
+                .background_spawn(async move { agent_config::load(&scan_root) })
+                .await;
+            this.update(cx, |this, cx| {
+                let next = Some((root, items));
+                if this.agent_config != next {
+                    this.agent_config = next;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 파일 목록이 보이면 그 워크스페이스의 Git 상태를 백그라운드에서 다시 읽는다.
@@ -1696,6 +1752,7 @@ impl CozzleApp {
     fn jump_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.inspector_hidden = false;
         self.show_panel(panel);
+        self.reload_agent_config(cx);
         cx.notify();
     }
 
@@ -2023,9 +2080,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         let focus = this.search_input.read(cx).focus_handle(cx);
         focus.focus(window, cx);
     }))
-    .on_action(
-        cx.listener(|this: &mut A, _: &ShowSessions, _, cx| this.jump_panel(Panel::Sessions, cx)),
-    )
+    .on_action(cx.listener(|this: &mut A, _: &ShowAgent, _, cx| this.jump_panel(Panel::Agent, cx)))
     .on_action(cx.listener(|this: &mut A, _: &ShowNotifications, _, cx| {
         this.jump_panel(Panel::Notifications, cx)
     }))
@@ -2131,6 +2186,24 @@ fn key_badge(keys: String) -> Div {
         .text_size(px(10.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(keys)
+}
+
+/// 에이전트 패널 안의 작은 탭.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AgentTab {
+    Config,
+    Sessions,
+}
+
+impl AgentTab {
+    const ALL: [AgentTab; 2] = [AgentTab::Config, AgentTab::Sessions];
+
+    fn label(self) -> &'static str {
+        match self {
+            AgentTab::Config => "구성",
+            AgentTab::Sessions => "세션",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3313,8 +3386,7 @@ impl CozzleApp {
                     .when(on, |s| s.bg(theme::segment_on()))
                     .tooltip(tip(panel.label()))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.show_panel(panel);
-                        cx.notify();
+                        this.jump_panel(panel, cx);
                     }))
                     .child(icon(
                         panel.icon(),
@@ -3371,7 +3443,7 @@ impl CozzleApp {
             Panel::Files => self.render_files(cx).into_any_element(),
             Panel::SourceControl => self.render_changes(cx).into_any_element(),
             Panel::Search => self.render_search(cx).into_any_element(),
-            Panel::Sessions => self.render_sessions(cx).into_any_element(),
+            Panel::Agent => self.render_agent(cx).into_any_element(),
             Panel::Notifications => self.render_alerts(cx).into_any_element(),
             Panel::Settings => self.render_settings(cx).into_any_element(),
         };
@@ -4048,6 +4120,204 @@ impl CozzleApp {
                     .child(Input::new(&self.search_input)),
             )
             .child(body)
+    }
+
+    fn render_agent(&self, cx: &Context<Self>) -> impl IntoElement {
+        let tabs = div()
+            .flex()
+            .gap(px(2.))
+            .p(px(2.))
+            .mx(px(2.))
+            .mt(px(8.))
+            .mb(px(6.))
+            .rounded(px(6.))
+            .bg(theme::segment_track())
+            .children(AgentTab::ALL.into_iter().map(|tab| {
+                let on = tab == self.agent_tab;
+                div()
+                    .id(tab.label())
+                    .flex_1()
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if on {
+                        rgb(0xFFFFFF)
+                    } else {
+                        theme::text_secondary()
+                    })
+                    .when(on, |s| s.bg(theme::segment_on()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.agent_tab = tab;
+                        match tab {
+                            AgentTab::Config => this.reload_agent_config(cx),
+                            AgentTab::Sessions => this.reload_sessions(cx),
+                        }
+                        cx.notify();
+                    }))
+                    .child(tab.label())
+            }));
+        let body = match self.agent_tab {
+            AgentTab::Config => self.render_agent_config(cx).into_any_element(),
+            AgentTab::Sessions => self.render_sessions(cx).into_any_element(),
+        };
+        div().flex().flex_col().child(tabs).child(body)
+    }
+
+    /// Claude Code·Codex 구성을 도구·종류별 접이식 묶음으로 보인다.
+    fn render_agent_config(&self, cx: &Context<Self>) -> Div {
+        use agent_config::Tool;
+        let Some((root, items)) = &self.agent_config else {
+            return div().child(note("구성 파일을 읽는 중입니다."));
+        };
+        if items.is_empty() {
+            return div().child(note("Claude Code·Codex 구성 파일이 없습니다."));
+        }
+        let mut list = div().flex().flex_col().gap(px(1.));
+        for tool in [Tool::Claude, Tool::Codex] {
+            let of_tool: Vec<(usize, &agent_config::Item)> = items
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| i.tool == tool)
+                .collect();
+            if of_tool.is_empty() {
+                continue;
+            }
+            list = list.child(section_label(tool.label()));
+            let mut kinds: Vec<agent_config::Kind> = of_tool.iter().map(|(_, i)| i.kind).collect();
+            kinds.dedup();
+            for kind in kinds {
+                let group: Vec<_> = of_tool.iter().filter(|(_, i)| i.kind == kind).collect();
+                let folded = self.agent_folded.contains(&(tool, kind));
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("agent-group-{tool:?}-{kind:?}")))
+                        .h(px(24.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .px(px(6.))
+                        .rounded(px(6.))
+                        .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.agent_folded.remove(&(tool, kind)) {
+                                this.agent_folded.insert((tool, kind));
+                            }
+                            cx.notify();
+                        }))
+                        .child(icon(
+                            if folded {
+                                "chevron-right"
+                            } else {
+                                "chevron-down"
+                            },
+                            10.,
+                            theme::text_muted(),
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(kind.label()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme::text_muted())
+                                .child(group.len().to_string()),
+                        ),
+                );
+                if folded {
+                    continue;
+                }
+                for (index, item) in group {
+                    list = list.child(self.agent_config_row(*index, item, root, cx));
+                }
+            }
+        }
+        list
+    }
+
+    fn agent_config_row(
+        &self,
+        index: usize,
+        config: &agent_config::Item,
+        root: &Path,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let (path, menu_path, root) = (config.path.clone(), config.path.clone(), root.to_owned());
+        div()
+            .id(("agent-config", index))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .pl(px(22.))
+            .pr(px(8.))
+            .py(px(5.))
+            .rounded(px(6.))
+            .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.open_config_file(&path, window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let open = menu_path.clone();
+                    let mut entries = vec![item("열기", move |this: &mut Self, window, cx| {
+                        this.open_config_file(&open, window, cx)
+                    })];
+                    entries.extend(path_entries(
+                        menu_path.clone(),
+                        Some(root.clone()),
+                        "경로 복사",
+                    ));
+                    this.open_menu(event.position, entries, cx);
+                }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(px(12.))
+                            .child(config.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.))
+                            .text_color(theme::text_muted())
+                            .child(config.scope.label()),
+                    ),
+            )
+            .when(!config.detail.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme::text_muted())
+                        .truncate()
+                        .child(config.detail.clone()),
+                )
+            })
+    }
+
+    fn open_config_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = self.open_file(path, None, window, cx) {
+            self.alert(
+                "파일을 열지 못했습니다",
+                format!("{} · {error}", display_path(path)),
+                true,
+            );
+        }
+        cx.notify();
     }
 
     fn render_sessions(&self, cx: &Context<Self>) -> impl IntoElement {
