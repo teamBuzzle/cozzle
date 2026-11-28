@@ -10,7 +10,7 @@ Cozzle est un environnement de développement agentique (ADE, Agentic Developmen
 
 **Espaces de travail et onglets**
 - Ouvrez plusieurs dossiers de projet comme espaces de travail. Chacun a ses propres onglets : terminal, navigateur, graphe Git et éditeur de fichiers.
-- La barre latérale gauche liste les espaces de travail et les onglets. Le panneau de droite regroupe Fichiers, Gestion de versions, Recherche, Sessions, Notifications et Réglages.
+- La barre latérale gauche liste les espaces de travail et les onglets. Le panneau de droite regroupe Fichiers, Gestion de versions, Recherche, Agent, Notifications et Réglages.
 - Les icônes d'onglet affichent le favicon du site pour les onglets de navigateur et le programme en cours pour les onglets de terminal.
 - La palette de commandes (`⇧⌘P`) lance n'importe quelle action par son nom.
 
@@ -37,7 +37,7 @@ Cozzle est un environnement de développement agentique (ADE, Agentic Developmen
 **Intégration de Claude Code et Codex**
 - Quand vous lancez `claude` ou `codex` dans un terminal Cozzle (zsh, bash ou sh), Cozzle transmet le guide de la CLI Cozzle à l'agent (`--append-system-prompt` pour Claude Code, `developer_instructions` pour Codex), pour qu'il sache qu'il peut piloter le navigateur, les terminaux et l'éditeur. Les sous-commandes comme `claude mcp` ou `codex login` restent intactes.
 - La barre d'état affiche le modèle de chaque agent en cours, la fenêtre de contexte restante et les quotas restants de l'abonnement (5 heures et hebdomadaire).
-- Le panneau Sessions liste les sessions Claude Code et Codex récentes de l'espace de travail et permet de les reprendre.
+- Le panneau Agent affiche la configuration Claude Code et Codex de l'espace de travail (CLAUDE.md, AGENTS.md, skills, règles, commandes, agents, MCP, plugins) et, dans son onglet Sessions, les sessions récentes à reprendre.
 - Restauration de session : quittez puis rouvrez Cozzle, vos espaces de travail, onglets et adresses de navigateur reviennent, et les sessions d'agents en cours reprennent avec `--resume`.
 - Empêcher la mise en veille : tant qu'un agent tourne, Cozzle empêche la machine de se mettre en veille (`caffeinate` sur macOS, `systemd-inhibit` sur Linux). Désactivable.
 - Ignorer les demandes d'autorisation : un interrupteur qui lance Claude Code avec `--permission-mode bypassPermissions` et Codex avec `--dangerously-bypass-approvals-and-sandbox`. **Il est activé par défaut** ; désactivez-le dans les Réglages (voir [Pourquoi les entreprises peuvent faire confiance à Cozzle](#enterprise)).
@@ -78,7 +78,7 @@ La sortie est au format [TOON](https://github.com/toon-format/toon), une notatio
 | Aller à l'onglet 1–10 / l'espace de travail 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
 | Nouvel espace de travail / le fermer | `⌘N` / `⇧⌘W` |
 | Afficher/masquer la barre latérale gauche / le panneau de droite | `⌘B` / `⌥⌘B` |
-| Fichiers / Gestion de versions / Recherche / Sessions | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Fichiers / Gestion de versions / Recherche / Agent | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | Notifications / tout effacer | `⇧⌘N` / `⌥⌘K` |
 | Réglages | `⌘,` |
 | Commit / push | `⌘↩` / `⌥⌘P` |

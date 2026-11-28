@@ -10,7 +10,7 @@ Cozzle ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Enviro
 
 **Workspaces und Tabs**
 - Öffne mehrere Projektordner als Workspaces. Jeder Workspace hat eigene Tabs: Terminal, Browser, Git-Graph und Dateieditor.
-- Die linke Seitenleiste zeigt Workspaces und Tabs. Das rechte Panel enthält Dateien, Versionsverwaltung, Suche, Sitzungen, Benachrichtigungen und Einstellungen.
+- Die linke Seitenleiste zeigt Workspaces und Tabs. Das rechte Panel enthält Dateien, Versionsverwaltung, Suche, Agent, Benachrichtigungen und Einstellungen.
 - Tab-Symbole zeigen bei Browser-Tabs das Favicon der Seite und bei Terminal-Tabs das laufende Programm.
 - Die Befehlspalette (`⇧⌘P`) führt jede Aktion über ihren Namen aus.
 
@@ -37,7 +37,7 @@ Cozzle ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Enviro
 **Integration von Claude Code und Codex**
 - Wenn du `claude` oder `codex` in einem Cozzle-Terminal (zsh, bash oder sh) startest, übergibt Cozzle dem Agenten die Anleitung zur Cozzle-CLI (`--append-system-prompt` bei Claude Code, `developer_instructions` bei Codex). So weiß der Agent, dass er Browser, Terminals und Editor steuern kann. Unterbefehle wie `claude mcp` oder `codex login` bleiben unverändert.
 - Die Statusleiste zeigt für jeden laufenden Agenten das Modell, das verbleibende Kontextfenster und die verbleibenden Plan-Limits (5 Stunden und wöchentlich).
-- Das Sitzungspanel listet die letzten Claude-Code- und Codex-Sitzungen des Workspaces und setzt sie fort.
+- Das Agent-Panel zeigt die Claude-Code- und Codex-Konfiguration des Workspaces (CLAUDE.md, AGENTS.md, Skills, Regeln, Befehle, Agenten, MCP, Plugins) und im Tab Sitzungen die letzten Sitzungen zum Fortsetzen.
 - Sitzungswiederherstellung: Nach Beenden und erneutem Öffnen von Cozzle sind Workspaces, Tabs und Browser-Adressen wieder da, und laufende Agent-Sitzungen werden mit `--resume` fortgesetzt.
 - Wach halten: Solange ein Agent läuft, verhindert Cozzle den Ruhezustand (`caffeinate` unter macOS, `systemd-inhibit` unter Linux). Abschaltbar.
 - Berechtigungsabfragen überspringen: ein Schalter, der Claude Code mit `--permission-mode bypassPermissions` und Codex mit `--dangerously-bypass-approvals-and-sandbox` startet. **Er ist standardmäßig an**; du kannst ihn in den Einstellungen ausschalten (siehe [Warum Unternehmen Cozzle vertrauen können](#enterprise)).
@@ -78,7 +78,7 @@ Die Ausgabe ist [TOON](https://github.com/toon-format/toon), eine kompakte JSON-
 | Zu Tab 1–10 / Workspace 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
 | Neuer Workspace / schließen | `⌘N` / `⇧⌘W` |
 | Linke Seitenleiste / rechtes Panel ein-/ausblenden | `⌘B` / `⌥⌘B` |
-| Dateien / Versionsverwaltung / Suche / Sitzungen | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Dateien / Versionsverwaltung / Suche / Agent | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | Benachrichtigungen / alle löschen | `⇧⌘N` / `⌥⌘K` |
 | Einstellungen | `⌘,` |
 | Commit / Push | `⌘↩` / `⌥⌘P` |

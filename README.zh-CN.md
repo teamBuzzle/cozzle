@@ -10,7 +10,7 @@ Cozzle 是一个智能体开发环境（ADE，Agentic Development Environment）
 
 **工作区与标签页**
 - 可以把多个项目文件夹作为工作区打开。每个工作区有自己的终端、浏览器、Git 图和文件编辑标签页。
-- 左侧边栏列出工作区和标签页；右侧面板包含文件、源代码管理、搜索、会话、通知和设置。
+- 左侧边栏列出工作区和标签页；右侧面板包含文件、源代码管理、搜索、智能体、通知和设置。
 - 标签页图标：浏览器标签页显示网站 favicon，终端标签页显示正在运行的程序。
 - 命令面板（`⇧⌘P`）可以按名称搜索并执行任意操作。
 
@@ -37,7 +37,7 @@ Cozzle 是一个智能体开发环境（ADE，Agentic Development Environment）
 **Claude Code 与 Codex 集成**
 - 在 Cozzle 终端（zsh、bash 或 sh）中运行 `claude` 或 `codex` 时，Cozzle 会把 Cozzle CLI 指南传给智能体（Claude Code 用 `--append-system-prompt`，Codex 用 `developer_instructions`），让智能体知道它可以操作浏览器、终端和编辑器。`claude mcp`、`codex login` 等子命令保持原样。
 - 状态栏显示正在运行的智能体的模型、剩余上下文窗口和套餐剩余额度（5 小时和每周）。
-- 会话面板列出当前工作区最近的 Claude Code 和 Codex 会话，并可以恢复。
+- 智能体面板的“配置”页列出当前工作区的 Claude Code 和 Codex 配置（CLAUDE.md、AGENTS.md、技能、规则、命令、智能体、MCP、插件），“会话”页列出最近的会话并可以恢复。
 - 会话恢复：退出后重新打开 Cozzle，工作区、标签页和浏览器地址都会恢复，之前运行中的智能体会话通过 `--resume` 继续。
 - 防止休眠：智能体运行期间阻止电脑休眠（macOS 用 `caffeinate`，Linux 用 `systemd-inhibit`），可以关闭。
 - 跳过权限确认：一个开关，以 `--permission-mode bypassPermissions` 启动 Claude Code，以 `--dangerously-bypass-approvals-and-sandbox` 启动 Codex。**默认开启**，可以在设置中关闭（见[企业为什么可以放心使用 Cozzle](#enterprise)）。
@@ -78,7 +78,7 @@ cozzle notify "完成" "测试通过"
 | 第 1–10 个标签页 / 工作区 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
 | 新建 / 关闭工作区 | `⌘N` / `⇧⌘W` |
 | 折叠/展开左侧边栏 / 右侧面板 | `⌘B` / `⌥⌘B` |
-| 文件 / 源代码管理 / 搜索 / 会话 | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| 文件 / 源代码管理 / 搜索 / 智能体 | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | 通知 / 全部清除 | `⇧⌘N` / `⌥⌘K` |
 | 设置 | `⌘,` |
 | 提交 / 推送 | `⌘↩` / `⌥⌘P` |

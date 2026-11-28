@@ -37,7 +37,7 @@ Cozzle은 에이전트 개발 환경(ADE, Agentic Development Environment)입니
 **Claude Code·Codex 통합**
 - Cozzle 터미널(zsh, bash, sh)에서 `claude`나 `codex`를 실행하면 Cozzle CLI 안내를 에이전트에게 넘깁니다(Claude Code는 `--append-system-prompt`, Codex는 `developer_instructions`). 그래서 에이전트가 브라우저·터미널·편집기를 직접 다룰 수 있다는 걸 압니다. `claude mcp`, `codex login` 같은 하위 명령은 건드리지 않습니다.
 - 상태 줄에 돌고 있는 에이전트의 모델, 남은 컨텍스트, 남은 요금제 한도(5시간·주간)를 보여 줍니다.
-- 세션 패널에서 이 워크스페이스의 최근 Claude Code·Codex 세션을 보고 이어서 엽니다.
+- 에이전트 패널의 구성 탭에서 이 워크스페이스의 Claude Code·Codex 구성(CLAUDE.md·AGENTS.md·스킬·규칙·명령·에이전트·MCP·플러그인)을, 세션 탭에서 최근 세션을 보고 이어서 엽니다.
 - 세션 복원: Cozzle을 껐다 켜면 워크스페이스·탭·브라우저 주소가 돌아오고, 돌던 에이전트 세션은 `--resume`으로 이어집니다.
 - 잠자기 방지: 에이전트가 도는 동안 컴퓨터가 잠들지 않게 합니다(macOS `caffeinate`, Linux `systemd-inhibit`). 끌 수 있습니다.
 - 권한 확인 생략: Claude Code는 `--permission-mode bypassPermissions`, Codex는 `--dangerously-bypass-approvals-and-sandbox`로 띄우는 토글입니다. **기본값은 켜짐**이고 설정에서 끌 수 있습니다([기업이 Cozzle을 믿고 쓸 수 있는 이유](#enterprise) 참고).
@@ -78,7 +78,7 @@ cozzle notify "완료" "테스트 통과"
 | 1–10번째 탭 / 워크스페이스 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
 | 새 워크스페이스 / 닫기 | `⌘N` / `⇧⌘W` |
 | 왼쪽 사이드바 / 오른쪽 패널 접기·펴기 | `⌘B` / `⌥⌘B` |
-| 파일 / 소스 제어 / 검색 / 세션 | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| 파일 / 소스 제어 / 검색 / 에이전트 | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | 알림 / 모두 지우기 | `⇧⌘N` / `⌥⌘K` |
 | 설정 | `⌘,` |
 | 커밋 / 푸시 | `⌘↩` / `⌥⌘P` |

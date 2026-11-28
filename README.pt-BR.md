@@ -10,7 +10,7 @@ O Cozzle é um ambiente de desenvolvimento agêntico (ADE, Agentic Development E
 
 **Workspaces e abas**
 - Abra várias pastas de projeto como workspaces. Cada workspace tem suas próprias abas: terminal, navegador, grafo do Git e editor de arquivos.
-- A barra lateral esquerda lista workspaces e abas. O painel direito tem Arquivos, Controle de versão, Busca, Sessões, Notificações e Configurações.
+- A barra lateral esquerda lista workspaces e abas. O painel direito tem Arquivos, Controle de versão, Busca, Agente, Notificações e Configurações.
 - Os ícones das abas mostram o favicon do site nas abas de navegador e o programa em execução nas abas de terminal.
 - A paleta de comandos (`⇧⌘P`) executa qualquer ação pelo nome.
 
@@ -37,7 +37,7 @@ O Cozzle é um ambiente de desenvolvimento agêntico (ADE, Agentic Development E
 **Integração com Claude Code e Codex**
 - Ao rodar `claude` ou `codex` em um terminal do Cozzle (zsh, bash ou sh), o Cozzle passa ao agente o guia da CLI do Cozzle (`--append-system-prompt` no Claude Code, `developer_instructions` no Codex), para que ele saiba que pode controlar o navegador, os terminais e o editor. Subcomandos como `claude mcp` ou `codex login` não são alterados.
 - A barra de status mostra o modelo de cada agente em execução, a janela de contexto restante e os limites restantes do plano (5 horas e semanal).
-- O painel de sessões lista as sessões recentes do Claude Code e do Codex no workspace e permite retomá-las.
+- O painel Agente mostra a configuração do Claude Code e do Codex no workspace (CLAUDE.md, AGENTS.md, skills, regras, comandos, agentes, MCP, plugins) e, na aba Sessões, as sessões recentes para retomar.
 - Restauração de sessão: feche e reabra o Cozzle e seus workspaces, abas e endereços do navegador voltam; as sessões de agentes que estavam rodando continuam com `--resume`.
 - Manter acordado: enquanto um agente está rodando, o Cozzle impede que a máquina entre em repouso (`caffeinate` no macOS, `systemd-inhibit` no Linux). Pode ser desativado.
 - Pular confirmações de permissão: uma chave que inicia o Claude Code com `--permission-mode bypassPermissions` e o Codex com `--dangerously-bypass-approvals-and-sandbox`. **Vem ativada por padrão**; desative em Configurações (veja [Por que empresas podem confiar no Cozzle](#enterprise)).
@@ -78,7 +78,7 @@ A saída é [TOON](https://github.com/toon-format/toon), uma notação compacta 
 | Ir para a aba 1–10 / workspace 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
 | Novo workspace / fechar | `⌘N` / `⇧⌘W` |
 | Mostrar/ocultar barra lateral esquerda / painel direito | `⌘B` / `⌥⌘B` |
-| Arquivos / Controle de versão / Busca / Sessões | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Arquivos / Controle de versão / Busca / Agente | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | Notificações / limpar todas | `⇧⌘N` / `⌥⌘K` |
 | Configurações | `⌘,` |
 | Commit / push | `⌘↩` / `⌥⌘P` |

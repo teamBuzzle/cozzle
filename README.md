@@ -37,7 +37,7 @@ Cozzle is an Agentic Development Environment (ADE): one native window where you 
 **Claude Code and Codex integration**
 - When you run `claude` or `codex` in a Cozzle terminal (zsh, bash or sh), Cozzle passes the Cozzle CLI guide to the agent (`--append-system-prompt` for Claude Code, `developer_instructions` for Codex), so the agent knows it can drive the browser, terminals and editor. Subcommands such as `claude mcp` or `codex login` are left untouched.
 - Status bar shows each running agent's model, remaining context window and remaining plan limits (5-hour and weekly).
-- Sessions panel lists recent Claude Code and Codex sessions for the workspace and resumes them.
+- Agent panel shows the workspace's Claude Code and Codex setup (CLAUDE.md, AGENTS.md, skills, rules, commands, agents, MCP servers, plugins) and, in its Sessions tab, recent sessions to resume.
 - Session restore: quit and reopen Cozzle and your workspaces, tabs and browser addresses come back, and agent sessions that were running continue with `--resume`.
 - Keep awake: while an agent is running, Cozzle stops the machine from sleeping (`caffeinate` on macOS, `systemd-inhibit` on Linux). Can be turned off.
 - Skip permission prompts: a toggle that starts Claude Code with `--permission-mode bypassPermissions` and Codex with `--dangerously-bypass-approvals-and-sandbox`. **It is on by default**; turn it off in Settings (see [Why enterprises can trust Cozzle](#enterprise)).
@@ -78,7 +78,7 @@ Output is [TOON](https://github.com/toon-format/toon), a compact JSON notation t
 | Go to tab 1–10 / workspace 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
 | New / close workspace | `⌘N` / `⇧⌘W` |
 | Toggle left sidebar / right panel | `⌘B` / `⌥⌘B` |
-| Files / Source Control / Search / Sessions | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Files / Source Control / Search / Agent | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | Notifications / clear all | `⇧⌘N` / `⌥⌘K` |
 | Settings | `⌘,` |
 | Commit / push | `⌘↩` / `⌥⌘P` |
