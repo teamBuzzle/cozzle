@@ -121,8 +121,12 @@ pub struct CozzleApp {
     agent_tab: AgentTab,
     /// 보고 있는 워크스페이스의 Claude Code·Codex 구성. 읽기 전이면 `None`.
     agent_config: Option<(PathBuf, Vec<agent_config::Item>)>,
-    /// 접은 구성 묶음.
-    agent_folded: std::collections::HashSet<(agent_config::Tool, agent_config::Kind)>,
+    /// 구성 탭에서 보고 있는 도구.
+    agent_tool: agent_config::Tool,
+    /// 펼친 구성 묶음. 처음엔 모두 접혀 있다.
+    agent_open: std::collections::HashSet<(agent_config::Tool, &'static str)>,
+    /// 가려진 같은 이름 항목까지 펼친 줄(도구, 묶음, 이름).
+    agent_shadow_open: std::collections::HashSet<(agent_config::Tool, &'static str, String)>,
     usage: Usage,
     /// 탭에서 도는 Claude Code의 작업 상태. 탭 번호로 찾는다.
     agent_states: std::collections::HashMap<usize, crate::agent_state::Tracked>,
@@ -363,7 +367,9 @@ impl CozzleApp {
             sessions: Vec::new(),
             agent_tab: AgentTab::Config,
             agent_config: None,
-            agent_folded: Default::default(),
+            agent_tool: agent_config::Tool::Claude,
+            agent_open: Default::default(),
+            agent_shadow_open: Default::default(),
             usage: Usage::default(),
             agent_states: Default::default(),
             terminal_notices: Default::default(),
@@ -549,7 +555,7 @@ impl CozzleApp {
         cx.spawn(async move |this, cx| {
             let scan_root = root.clone();
             let items = cx
-                .background_spawn(async move { agent_config::load(&scan_root) })
+                .background_spawn(async move { agent_config::load_panel(&scan_root) })
                 .await;
             this.update(cx, |this, cx| {
                 let next = Some((root, items));
@@ -6163,98 +6169,155 @@ impl CozzleApp {
         div().flex().flex_col().child(tabs).child(body)
     }
 
-    /// Claude Code·Codex 구성을 도구·종류별 접이식 묶음으로 보인다.
+    /// 고른 도구(Claude Code·Codex)가 이 폴더에서 읽는 것을 묶음별로 보인다. 묶음은 처음엔 접혀 있다.
     fn render_agent_config(&self, cx: &Context<Self>) -> Div {
-        use agent_config::Tool;
-        let Some((root, items)) = &self.agent_config else {
-            return div().child(note("구성 파일을 읽는 중입니다."));
+        use agent_config::{Tool, text};
+        let switch = div()
+            .flex()
+            .gap(px(2.))
+            .p(px(2.))
+            .mx(px(10.))
+            .mb(px(6.))
+            .rounded(px(theme::RADIUS_CONTROL))
+            .bg(theme::segment_track())
+            .children([Tool::Claude, Tool::Codex].into_iter().map(|tool| {
+                let on = tool == self.agent_tool;
+                div()
+                    .id(SharedString::from(format!("agent-tool-{tool:?}")))
+                    .flex_1()
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .text_size(px(theme::TEXT_CAPTION))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if on {
+                        rgb(0xFFFFFF)
+                    } else {
+                        theme::text_secondary()
+                    })
+                    .when(on, |s| s.bg(theme::segment_on()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.agent_tool = tool;
+                        cx.notify();
+                    }))
+                    .child(tool.label())
+            }));
+        let root = div().flex().flex_col().child(switch);
+        let Some((ws_root, items)) = &self.agent_config else {
+            return root.child(note(text::LOADING));
         };
-        if items.is_empty() {
-            return div().child(note("Claude Code·Codex 구성 파일이 없습니다."));
+        let tool = self.agent_tool;
+        let groups = agent_config::panel_groups(items, tool);
+        if groups.is_empty() {
+            return root.child(note(text::EMPTY));
         }
-        let mut list = div().flex().flex_col().gap(px(1.));
-        for tool in [Tool::Claude, Tool::Codex] {
-            let of_tool: Vec<(usize, &agent_config::Item)> = items
-                .iter()
-                .enumerate()
-                .filter(|(_, i)| i.tool == tool)
-                .collect();
-            if of_tool.is_empty() {
+        let mut list = div().flex().flex_col().gap(px(1.)).px(px(4.));
+        for group in groups {
+            let label = group.label;
+            let open = self.agent_open.contains(&(tool, label));
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("agent-group-{tool:?}-{label}")))
+                    .h(px(28.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(6.))
+                    .rounded(px(theme::RADIUS_CONTROL))
+                    .relative()
+                    .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.agent_open.remove(&(tool, label)) {
+                            this.agent_open.insert((tool, label));
+                        }
+                        cx.notify();
+                    }))
+                    .child(icon(
+                        if open {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        },
+                        10.,
+                        theme::text_muted(),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(theme::TEXT))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme::TEXT_CAPTION))
+                            .text_color(theme::text_muted())
+                            .child(group.rows.len().to_string()),
+                    ),
+            );
+            if !open {
                 continue;
             }
-            list = list.child(section_label(tool.label()));
-            let mut kinds: Vec<agent_config::Kind> = of_tool.iter().map(|(_, i)| i.kind).collect();
-            kinds.dedup();
-            for kind in kinds {
-                let group: Vec<_> = of_tool.iter().filter(|(_, i)| i.kind == kind).collect();
-                let folded = self.agent_folded.contains(&(tool, kind));
-                list = list.child(
-                    div()
-                        .id(SharedString::from(format!("agent-group-{tool:?}-{kind:?}")))
-                        .h(px(24.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(6.))
-                        .rounded(px(6.))
-                        .relative()
-                        .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.agent_folded.remove(&(tool, kind)) {
-                                this.agent_folded.insert((tool, kind));
-                            }
-                            cx.notify();
-                        }))
-                        .child(icon(
-                            if folded {
-                                "chevron-right"
-                            } else {
-                                "chevron-down"
-                            },
-                            10.,
-                            theme::text_muted(),
-                        ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(kind.label()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(theme::text_muted())
-                                .child(group.len().to_string()),
-                        ),
-                );
-                if folded {
-                    continue;
-                }
-                for (index, item) in group {
-                    list = list.child(self.agent_config_row(*index, item, root, cx));
+            for row in group.rows {
+                let key = (tool, label, row.item.name.clone());
+                let shadow_open = self.agent_shadow_open.contains(&key);
+                let overrides = (!row.shadowed.is_empty()).then(|| key.clone());
+                list = list.child(self.agent_config_row(
+                    row.item,
+                    overrides,
+                    shadow_open,
+                    ws_root,
+                    cx,
+                ));
+                if shadow_open {
+                    for item in row.shadowed {
+                        list = list.child(
+                            self.agent_config_row(item, None, false, ws_root, cx)
+                                .pl(px(34.))
+                                .opacity(0.6),
+                        );
+                    }
                 }
             }
         }
-        list
+        root.child(list)
     }
 
+    /// 이름과 범위 태그, 짧으면 설명 한 줄. 누르면 파일을 연다.
+    /// `overrides`가 있으면 같은 이름을 가린 줄이라 "덮어씀"을 누르면 가려진 것을 펼친다.
     fn agent_config_row(
         &self,
-        index: usize,
         config: &agent_config::Item,
+        overrides: Option<(agent_config::Tool, &'static str, String)>,
+        shadow_open: bool,
         root: &Path,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Stateful<Div> {
+        use agent_config::text;
         let (path, menu_path, root) = (config.path.clone(), config.path.clone(), root.to_owned());
+        let id = format!(
+            "agent-config-{:?}-{:?}-{}",
+            config.scope,
+            config.kind,
+            config.path.display()
+        );
+        let tag = |label: &'static str| {
+            div()
+                .flex_shrink_0()
+                .text_size(px(theme::TEXT_CAPTION))
+                .text_color(theme::text_muted())
+                .child(label)
+        };
         div()
-            .id(("agent-config", index))
+            .id(SharedString::from(format!("{id}-{}", config.name)))
             .flex()
             .flex_col()
-            .gap(px(2.))
             .pl(px(22.))
-            .pr(px(8.))
-            .py(px(5.))
-            .rounded(px(6.))
+            .pr(px(6.))
+            .py(px(4.))
+            .rounded(px(theme::RADIUS_CONTROL))
             .relative()
             .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
             .on_click(
@@ -6285,24 +6348,47 @@ impl CozzleApp {
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
-                            .text_size(px(12.))
-                            .child(config.name.clone()),
+                            .text_size(px(theme::TEXT_SMALL))
+                            .child(config.short_name()),
                     )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(10.))
-                            .text_color(theme::text_muted())
-                            .child(config.scope.label()),
-                    ),
+                    .when_some(overrides, |d, key| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("{id}-overrides")))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(2.))
+                                .text_size(px(theme::TEXT_CAPTION))
+                                .text_color(theme::text_secondary())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if !this.agent_shadow_open.remove(&key) {
+                                        this.agent_shadow_open.insert(key.clone());
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(text::OVERRIDES)
+                                .child(icon(
+                                    if shadow_open {
+                                        "chevron-down"
+                                    } else {
+                                        "chevron-right"
+                                    },
+                                    9.,
+                                    theme::text_muted(),
+                                )),
+                        )
+                    })
+                    .child(tag(text::scope(config.scope))),
             )
-            .when(!config.detail.is_empty(), |d| {
+            .when_some(config.short_detail(), |d, detail| {
                 d.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(theme::TEXT_CAPTION))
                         .text_color(theme::text_muted())
                         .truncate()
-                        .child(config.detail.clone()),
+                        .child(detail.to_owned()),
                 )
             })
     }

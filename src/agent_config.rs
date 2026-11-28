@@ -55,26 +55,11 @@ pub enum Kind {
     Rule,
     Mcp,
     Plugin,
+    /// 구성 탭에만 쓴다(`load_panel`). 설정 파일 하나의 사건 하나가 한 줄이다.
+    Hook,
 }
 
 impl Kind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Kind::Instructions => "지침",
-            Kind::Settings => "설정",
-            Kind::Skill => "스킬",
-            Kind::Command => "명령",
-            Kind::Prompt => "프롬프트",
-            Kind::Agent => "에이전트",
-            Kind::OutputStyle => "출력 스타일",
-            Kind::Workflow => "워크플로",
-            Kind::Memory => "에이전트 메모리",
-            Kind::Rule => "규칙",
-            Kind::Mcp => "MCP 서버",
-            Kind::Plugin => "플러그인",
-        }
-    }
-
     fn key(self) -> &'static str {
         match self {
             Kind::Instructions => "instructions",
@@ -89,6 +74,7 @@ impl Kind {
             Kind::Rule => "rule",
             Kind::Mcp => "mcp",
             Kind::Plugin => "plugin",
+            Kind::Hook => "hook",
         }
     }
 }
@@ -103,24 +89,18 @@ pub enum Scope {
     User,
     /// 관리자가 깐 정책 설정. 사용자 설정보다 앞선다.
     Managed,
+    /// 켜 둔 Claude Code 플러그인이 가져온 것. 구성 탭에만 쓴다(`load_panel`).
+    Plugin,
 }
 
 impl Scope {
-    pub fn label(self) -> &'static str {
-        match self {
-            Scope::Project => "프로젝트",
-            Scope::Parent => "상위 폴더",
-            Scope::User => "사용자 전역",
-            Scope::Managed => "관리 정책",
-        }
-    }
-
     fn key(self) -> &'static str {
         match self {
             Scope::Project => "project",
             Scope::Parent => "parent",
             Scope::User => "user",
             Scope::Managed => "managed",
+            Scope::Plugin => "plugin",
         }
     }
 }
@@ -172,8 +152,18 @@ impl UserDirs {
     }
 }
 
+/// `cozzle agent config`가 내보내는 목록. 모양을 바꾸면 에이전트가 읽는 출력이 바뀐다.
 pub fn load(root: &Path) -> Vec<Item> {
-    let dirs = crate::sessions::home_dir().map(|home| {
+    load_with(root, user_dirs().as_ref(), false)
+}
+
+/// 구성 탭이 보이는 목록. `load`에 사건별 훅과 켜 둔 플러그인의 스킬·명령·서브에이전트·MCP·훅을 더한다.
+pub fn load_panel(root: &Path) -> Vec<Item> {
+    load_with(root, user_dirs().as_ref(), true)
+}
+
+fn user_dirs() -> Option<UserDirs> {
+    crate::sessions::home_dir().map(|home| {
         let config = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty());
         let claude = crate::sessions::claude_dir(&home);
         UserDirs {
@@ -187,21 +177,21 @@ pub fn load(root: &Path) -> Vec<Item> {
             managed: crate::sessions::claude_managed_settings(),
             home,
         }
-    });
-    load_with(root, dirs.as_ref())
+    })
 }
 
 #[cfg(test)]
-fn load_with_home(root: &Path, home: Option<&Path>) -> Vec<Item> {
-    load_with(root, home.map(UserDirs::plain).as_ref())
+fn load_with_home(root: &Path, home: Option<&Path>, panel: bool) -> Vec<Item> {
+    load_with(root, home.map(UserDirs::plain).as_ref(), panel)
 }
 
-fn load_with(root: &Path, dirs: Option<&UserDirs>) -> Vec<Item> {
+fn load_with(root: &Path, dirs: Option<&UserDirs>, panel: bool) -> Vec<Item> {
     let home = dirs.map(|d| d.home.as_path());
     let mut out = Out {
         root: root.to_owned(),
         home: home.map(Path::to_owned),
         items: Vec::new(),
+        panel,
     };
     // 워크스페이스와 그 위 폴더들. 홈 폴더의 `.claude`·`.codex`는 사용자 전역으로 따로 읽는다.
     for dir in root.ancestors() {
@@ -233,7 +223,10 @@ fn load_with(root: &Path, dirs: Option<&UserDirs>) -> Vec<Item> {
         let claude = &dirs.claude;
         out.instructions(Tool::Claude, Scope::User, claude.join("CLAUDE.md"));
         out.claude_dir(Scope::User, claude);
-        out.plugins(&claude.join("plugins/installed_plugins.json"));
+        out.plugins(
+            &claude.join("plugins/installed_plugins.json"),
+            &claude.join("settings.json"),
+        );
         out.claude_json(&dirs.claude_json, root);
         for path in &dirs.managed {
             out.settings(Scope::Managed, path.clone());
@@ -262,6 +255,8 @@ struct Out {
     root: PathBuf,
     home: Option<PathBuf>,
     items: Vec<Item>,
+    /// 구성 탭용이면 훅과 플러그인 내용까지 읽는다.
+    panel: bool,
 }
 
 impl Out {
@@ -492,6 +487,7 @@ impl Out {
             parts.push(format!("플러그인 {}개", plugins.len()));
         }
         let name = self.shown(&path);
+        self.hooks(Tool::Claude, scope, &value, &path);
         self.push(
             Tool::Claude,
             Kind::Settings,
@@ -502,11 +498,39 @@ impl Out {
         );
     }
 
+    /// 구성 탭에서만: `hooks`의 사건마다 한 줄. 설명은 matcher. 명령 글은 비밀이 섞일 수 있어 보지 않는다.
+    fn hooks(&mut self, tool: Tool, scope: Scope, value: &Value, path: &Path) {
+        if !self.panel {
+            return;
+        }
+        for (event, groups) in value["hooks"].as_object().into_iter().flatten() {
+            let matchers: Vec<&str> = groups
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|g| g["matcher"].as_str())
+                .filter(|m| !m.is_empty() && *m != "*")
+                .collect();
+            self.push(
+                tool,
+                Kind::Hook,
+                scope,
+                event.clone(),
+                matchers.join(", "),
+                path.to_owned(),
+            );
+        }
+    }
+
     /// Codex `hooks.json`. Claude Code 설정과 같은 `{"hooks":{"<사건>":[{"hooks":[…]}]}}` 모양이다.
     fn codex_hooks(&mut self, scope: Scope, path: PathBuf) {
-        let Some(total) = read_json(&path).and_then(|v| hook_count(&v)) else {
+        let Some(value) = read_json(&path) else {
             return;
         };
+        let Some(total) = hook_count(&value) else {
+            return;
+        };
+        self.hooks(Tool::Codex, scope, &value, &path);
         let name = self.shown(&path);
         self.push(
             Tool::Codex,
@@ -540,16 +564,13 @@ impl Out {
         }
     }
 
-    fn plugins(&mut self, path: &Path) {
+    fn plugins(&mut self, path: &Path, settings: &Path) {
         let Some(value) = read_json(path) else {
             return;
         };
         let shown = self.shown(path);
-        for name in value["plugins"]
-            .as_object()
-            .into_iter()
-            .flat_map(|o| o.keys())
-        {
+        let enabled = read_json(settings).map(|s| s["enabledPlugins"].clone());
+        for (name, installs) in value["plugins"].as_object().into_iter().flatten() {
             self.push(
                 Tool::Claude,
                 Kind::Plugin,
@@ -558,6 +579,40 @@ impl Out {
                 shown.clone(),
                 path.to_owned(),
             );
+            // ponytail: 사용자 settings.json의 enabledPlugins만 본다. 프로젝트에서 끈 플러그인도 보인다.
+            let off = enabled
+                .as_ref()
+                .is_some_and(|e| e[name] == Value::Bool(false));
+            let dir = installs[0]["installPath"].as_str().map(PathBuf::from);
+            if let Some(dir) = dir.filter(|_| self.panel && !off) {
+                self.plugin_contents(name.split('@').next().unwrap_or(name), &dir);
+            }
+        }
+    }
+
+    /// 플러그인 폴더의 스킬·명령·서브에이전트는 `<플러그인>:<이름>`으로 부른다. MCP·훅은 이름 그대로.
+    fn plugin_contents(&mut self, plugin: &str, dir: &Path) {
+        let start = self.items.len();
+        self.skills(Tool::Claude, Scope::Plugin, &dir.join("skills"));
+        self.markdown_files(
+            Tool::Claude,
+            Kind::Command,
+            Scope::Plugin,
+            &dir.join("commands"),
+        );
+        self.markdown_files(
+            Tool::Claude,
+            Kind::Agent,
+            Scope::Plugin,
+            &dir.join("agents"),
+        );
+        for item in &mut self.items[start..] {
+            item.name = format!("{plugin}:{}", item.name);
+        }
+        self.mcp_json(Scope::Plugin, &dir.join(".mcp.json"));
+        let hooks = dir.join("hooks/hooks.json");
+        if let Some(value) = read_json(&hooks) {
+            self.hooks(Tool::Claude, Scope::Plugin, &value, &hooks);
         }
     }
 
@@ -666,6 +721,109 @@ impl Out {
             self.push(tool, Kind::Rule, scope, name, short(&detail), file);
         }
     }
+}
+
+/// 구성 탭 글. 한곳에 모아 둔다(번역할 때 여기만 본다).
+pub mod text {
+    use super::Scope;
+
+    pub const LOADING: &str = "읽는 중";
+    pub const EMPTY: &str = "불러올 구성이 없습니다";
+    pub const OVERRIDES: &str = "덮어씀";
+    pub const RULES: &str = "규칙";
+    pub const SKILLS: &str = "스킬";
+    pub const SUBAGENTS: &str = "서브에이전트";
+    pub const COMMANDS: &str = "명령";
+    pub const MCP: &str = "MCP";
+    pub const HOOKS: &str = "훅";
+
+    pub fn scope(scope: Scope) -> &'static str {
+        match scope {
+            Scope::Project => "프로젝트",
+            Scope::Parent => "상위 폴더",
+            Scope::User => "사용자",
+            Scope::Managed => "관리",
+            Scope::Plugin => "플러그인",
+        }
+    }
+}
+
+/// 구성 탭의 한 줄. `shadowed`는 같은 이름이라 가려진 것들.
+pub struct Row<'a> {
+    pub item: &'a Item,
+    pub shadowed: Vec<&'a Item>,
+}
+
+pub struct Group<'a> {
+    pub label: &'static str,
+    pub rows: Vec<Row<'a>>,
+}
+
+impl Item {
+    /// 탭에 보일 이름. 프로젝트 밖 지침은 경로 대신 파일 이름만.
+    pub fn short_name(&self) -> String {
+        if self.kind == Kind::Instructions && self.scope != Scope::Project {
+            return self
+                .path
+                .file_name()
+                .map_or_else(|| self.name.clone(), |n| n.to_string_lossy().into_owned());
+        }
+        self.name.clone()
+    }
+
+    /// 탭에 보일 한 줄 설명. MCP 설명은 경로라 뺀다.
+    pub fn short_detail(&self) -> Option<&str> {
+        (self.kind != Kind::Mcp && !self.detail.is_empty()).then_some(self.detail.as_str())
+    }
+}
+
+/// 한 도구가 이 폴더에서 읽는 것. 빈 묶음은 뺀다.
+/// 스킬·서브에이전트·명령·MCP는 같은 이름이면 하나만 쓰이므로 이기는 것만 줄로 두고 나머지는 `shadowed`에 담는다.
+pub fn panel_groups(items: &[Item], tool: Tool) -> Vec<Group<'_>> {
+    const GROUPS: [(&str, &[Kind], bool); 6] = [
+        (text::RULES, &[Kind::Instructions, Kind::Rule], false),
+        (text::SKILLS, &[Kind::Skill], true),
+        (text::SUBAGENTS, &[Kind::Agent], true),
+        (
+            text::COMMANDS,
+            &[Kind::Command, Kind::Prompt, Kind::Workflow],
+            true,
+        ),
+        (text::MCP, &[Kind::Mcp], true),
+        (text::HOOKS, &[Kind::Hook], false),
+    ];
+    GROUPS
+        .iter()
+        .filter_map(|&(label, kinds, single)| {
+            let mut of: Vec<&Item> = items
+                .iter()
+                .filter(|i| i.tool == tool && kinds.contains(&i.kind))
+                .collect();
+            // 앞선 것이 이긴다. Claude Code 스킬은 사용자 것이 프로젝트 것을 이기고, 나머지는 프로젝트가 이긴다.
+            of.sort_by_key(|i| {
+                let user_first = tool == Tool::Claude && i.kind == Kind::Skill;
+                let rank = match (i.scope, user_first) {
+                    (Scope::Managed, _) => 0,
+                    (Scope::User, true) | (Scope::Project, false) => 1,
+                    (Scope::Project, true) | (Scope::Parent, false) => 2,
+                    (Scope::Parent, true) | (Scope::User, false) => 3,
+                    (Scope::Plugin, _) => 4,
+                };
+                (i.kind != Kind::Instructions, rank)
+            });
+            let mut rows: Vec<Row<'_>> = Vec::new();
+            for item in of {
+                match rows.iter_mut().find(|r| single && r.item.name == item.name) {
+                    Some(row) => row.shadowed.push(item),
+                    None => rows.push(Row {
+                        item,
+                        shadowed: Vec::new(),
+                    }),
+                }
+            }
+            (!rows.is_empty()).then_some(Group { label, rows })
+        })
+        .collect()
 }
 
 #[derive(Default, PartialEq, Debug)]
@@ -906,7 +1064,7 @@ mod tests {
             ),
         );
 
-        let items = load_with_home(&root, Some(&home));
+        let items = load_with_home(&root, Some(&home), false);
         let find = |kind: Kind, name: &str| {
             items
                 .iter()
@@ -960,6 +1118,70 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
 
+    #[test]
+    fn panel_shows_effective_items_hooks_and_plugins() {
+        let base = temp("panel");
+        let home = base.join("home");
+        let root = base.join("repo");
+        write(
+            root.join(".claude/skills/pr/SKILL.md"),
+            "---\nname: pr\n---\n",
+        );
+        write(
+            home.join(".claude/skills/pr/SKILL.md"),
+            "---\nname: pr\n---\n",
+        );
+        write(root.join(".claude/agents/rev.md"), "---\nname: rev\n---\n");
+        write(home.join(".claude/agents/rev.md"), "---\nname: rev\n---\n");
+        write(
+            root.join(".claude/settings.json"),
+            r#"{"hooks":{"PostToolUse":[{"matcher":"Edit","hooks":[{"command":"sk-secret"}]}]}}"#,
+        );
+        let plugin = home.join("plug");
+        write(
+            plugin.join("skills/tidy/SKILL.md"),
+            "---\nname: tidy\n---\n",
+        );
+        write(
+            home.join(".claude/plugins/installed_plugins.json"),
+            &format!(
+                r#"{{"plugins":{{"p@m":[{{"installPath":"{}"}}],"off@m":[{{"installPath":"{}"}}]}}}}"#,
+                plugin.display(),
+                plugin.display()
+            ),
+        );
+        write(
+            home.join(".claude/settings.json"),
+            r#"{"enabledPlugins":{"off@m":false}}"#,
+        );
+
+        // CLI 목록은 그대로: 훅·플러그인 내용이 끼지 않는다.
+        let cli = load_with_home(&root, Some(&home), false);
+        assert!(
+            !cli.iter()
+                .any(|i| i.kind == Kind::Hook || i.scope == Scope::Plugin)
+        );
+
+        let items = load_with_home(&root, Some(&home), true);
+        let groups = panel_groups(&items, Tool::Claude);
+        let labels: Vec<&str> = groups.iter().map(|g| g.label).collect();
+        assert_eq!(labels, [text::SKILLS, text::SUBAGENTS, text::HOOKS]);
+        let skills = &groups[0].rows;
+        assert_eq!(skills.len(), 2, "pr 하나 + p:tidy");
+        assert_eq!(skills[0].item.scope, Scope::User);
+        assert_eq!(skills[0].shadowed[0].scope, Scope::Project);
+        assert_eq!(skills[1].item.name, "p:tidy");
+        assert_eq!(groups[1].rows[0].item.scope, Scope::Project);
+        let hook = groups[2].rows[0].item;
+        assert_eq!(
+            (hook.name.as_str(), hook.detail.as_str()),
+            ("PostToolUse", "Edit")
+        );
+        assert!(!format!("{items:?}").contains("sk-secret"));
+        assert!(panel_groups(&items, Tool::Codex).is_empty());
+        let _ = fs::remove_dir_all(base);
+    }
+
     /// 실제 홈의 전역 구성을 이름만 찍는다. 폴더는 `COZZLE_SCAN_ROOT`(없으면 지금 폴더).
     /// `cargo test -- --ignored --nocapture real_home`.
     #[test]
@@ -972,8 +1194,8 @@ mod tests {
             println!(
                 "{} · {} · {} · {}",
                 item.tool.label(),
-                item.kind.label(),
-                item.scope.label(),
+                item.kind.key(),
+                item.scope.key(),
                 item.name
             );
         }
