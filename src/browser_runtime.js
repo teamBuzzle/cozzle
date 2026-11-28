@@ -33,11 +33,16 @@
     if (list.length > max) list.shift();
   };
 
-  // 콘솔과 오류를 모은다.
+  // 콘솔과 오류를 모은다. 사이트가 패스키 응답을 찍어도 에이전트에게는 넘기지 않는다.
+  const PASSKEY_DATA = /clientDataJSON|attestationObject|authenticatorData/;
   for (const level of ["log", "info", "warn", "error", "debug"]) {
     const original = console[level].bind(console);
     console[level] = (...args) => {
-      push(logs, MAX_LOGS, { level, text: args.map((a) => short(a)).join(" "), at: Date.now() });
+      const parts = args.map((a) => short(a, Infinity));
+      const text = parts.some((p) => PASSKEY_DATA.test(p))
+        ? "(패스키 응답이라 숨김)"
+        : parts.map((p) => short(p)).join(" ");
+      push(logs, MAX_LOGS, { level, text, at: Date.now() });
       original(...args);
     };
   }

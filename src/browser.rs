@@ -40,6 +40,8 @@ enum Notice {
     Popup(String),
     /// (페이지 origin, 로그인 폼이 보이는지)
     LoginForm(String, bool),
+    /// 패스키 요청을 막았다.
+    Passkey(PasskeyBlock),
 }
 
 /// 페이지가 새 창으로 열려고 한 주소. 앱이 같은 워크스페이스에 새 브라우저 탭으로 연다.
@@ -83,6 +85,86 @@ pub fn downloads_json() -> serde_json::Value {
             })
             .collect(),
     )
+}
+
+/// 패스키 요청을 막은 까닭. 주소 줄 아래에 짧게 알린다.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PasskeyBlock {
+    /// 패스키 엔타이틀먼트가 없는 빌드(개발·ad-hoc 서명).
+    Unsigned,
+    /// 에이전트가 다룬 페이지.
+    Agent,
+}
+
+impl PasskeyBlock {
+    fn message(self) -> &'static str {
+        match self {
+            PasskeyBlock::Unsigned => "패스키는 서명된 Cozzle 릴리스에서만 쓸 수 있습니다.",
+            PasskeyBlock::Agent => {
+                "에이전트가 다룬 페이지라 패스키를 막았습니다. 새로 고친 뒤 직접 진행하세요."
+            }
+        }
+    }
+}
+
+/// 이 앱이 아무 사이트의 패스키나 다룰 수 있는지. macOS는 Apple이 내주는 웹 브라우저 엔타이틀먼트가
+/// 서명에 들어 있어야 웹뷰가 패스키 요청을 처리한다(macOS 13.3+). 다른 운영체제는 웹뷰에 맡긴다.
+#[cfg(target_os = "macos")]
+pub fn passkeys_available() -> bool {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        fn SecTaskCreateFromSelf(allocator: *const c_void) -> *const c_void;
+        fn SecTaskCopyValueForEntitlement(
+            task: *const c_void,
+            entitlement: *const c_void,
+            error: *mut *const c_void,
+        ) -> *const c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFBooleanTrue: *const c_void;
+        fn CFRelease(value: *const c_void);
+    }
+
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let key = objc2_foundation::NSString::from_str(
+            "com.apple.developer.web-browser.public-key-credential",
+        );
+        // SAFETY: 자기 프로세스의 서명 정보만 읽는다. NSString은 CFString과 같은 객체이고,
+        // Copy·Create로 받은 값은 다 쓴 뒤 놓는다.
+        unsafe {
+            let task = SecTaskCreateFromSelf(std::ptr::null());
+            if task.is_null() {
+                return false;
+            }
+            let value = SecTaskCopyValueForEntitlement(
+                task,
+                objc2::rc::Retained::as_ptr(&key).cast(),
+                std::ptr::null_mut(),
+            );
+            let on = !value.is_null() && value == kCFBooleanTrue;
+            if !value.is_null() {
+                CFRelease(value);
+            }
+            CFRelease(task);
+            on
+        }
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn passkeys_available() -> bool {
+    true
+}
+
+/// 에이전트 명령 직전에 페이지에 알린다. 그 뒤로는 사용자가 직접 누르기 전까지 패스키 요청을 막고,
+/// `script`(에이전트가 보낸 스크립트)면 그 문서가 끝날 때까지 막는다(browser_passkeys.js).
+fn agent_mark_script(script: bool) -> String {
+    format!("window.__cozzleAgent && window.__cozzleAgent({script});")
 }
 
 /// 페이지 안에서 누른 키. 웹뷰가 키보드를 쥐고 있어 앱이 직접 받지 못한 것.
@@ -288,6 +370,8 @@ pub struct Browser {
     logins: Vec<crate::logins::Login>,
     /// 로그인이 여럿이라 고를 아이디를 주소 줄에 펼쳤는지.
     login_menu: bool,
+    /// 막은 패스키 요청 알림. 닫거나 외부 브라우저로 열면 지운다.
+    passkey_notice: Option<PasskeyBlock>,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -316,6 +400,16 @@ impl Browser {
                             .replace("__COZZLE_SECRET__", &secret)
                             .replace("__SECRET_FIELD__", include_str!("secret_field.js"))
                     ))
+                    // 패스키 문지기는 iframe에도 넣는다. 에이전트가 프레임을 빌려 건너뛰지 못하게.
+                    .with_initialization_script_for_main_only(
+                        include_str!("browser_passkeys.js")
+                            .replace("__COZZLE_SECRET__", &secret)
+                            .replace(
+                                "__COZZLE_PASSKEYS__",
+                                if passkeys_available() { "1" } else { "0" },
+                            ),
+                        false,
+                    )
                     .with_ipc_handler(move |request| {
                         let body = request.body();
                         if body == "focus" {
@@ -338,6 +432,13 @@ impl Browser {
                             if let Some(origin) = origin {
                                 clicks.try_send(Notice::LoginForm(origin, present)).ok();
                             }
+                        } else if value["kind"] == "passkey" {
+                            let block = if value["reason"] == "unsigned" {
+                                PasskeyBlock::Unsigned
+                            } else {
+                                PasskeyBlock::Agent
+                            };
+                            clicks.try_send(Notice::Passkey(block)).ok();
                         } else if value["kind"] == "userscripts" {
                             // 주소도 페이지가 적은 값이 아니라 실제로 보낸 페이지에서 얻는다.
                             let url = request.uri().to_string();
@@ -502,6 +603,7 @@ impl Browser {
                             };
                             this.login_menu = false;
                         }
+                        Notice::Passkey(block) => this.passkey_notice = Some(block),
                         Notice::PageFocused => {
                             this.device_menu = false;
                             this.focus.focus(window, cx);
@@ -535,6 +637,7 @@ impl Browser {
             hints: None,
             logins: Vec::new(),
             login_menu: false,
+            passkey_notice: None,
             _pump: pump,
             _address: address_sub,
         }
@@ -640,8 +743,9 @@ impl Browser {
 
     /// 에이전트가 지금 문서에 `browser eval`을 돌린다고 적는다. 입력 칸을 엿보는 코드를 심어 둘 수 있어
     /// 그 문서에는 로그인 정보를 채우지 않는다. 표시는 떨어진 스크립트 세계의 전역이라 페이지가 지울 수 없고,
-    /// 새 문서를 열면 저절로 사라진다.
+    /// 새 문서를 열면 저절로 사라진다. 페이지 세계의 패스키 문지기에도 같은 표시를 남긴다.
     pub fn mark_scripted(&self, cx: &App) {
+        self.mark_agent(true, cx);
         #[cfg(target_os = "macos")]
         drop(self.eval_isolated("window.__cozzleScripted = true; 'ok'", cx));
         #[cfg(not(target_os = "macos"))]
@@ -782,6 +886,16 @@ impl Browser {
             }),
         }
         cx.notify();
+    }
+
+    /// 에이전트 명령이 이 탭을 다루기 직전에 부른다. 같은 웹뷰의 스크립트는 차례대로 돌아서
+    /// 뒤따르는 에이전트 스크립트보다 먼저 페이지에 닿는다.
+    pub fn mark_agent(&self, script: bool, cx: &App) {
+        self.view
+            .read(cx)
+            .raw()
+            .evaluate_script(&agent_mark_script(script))
+            .ok();
     }
 
     pub fn navigate(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1120,6 +1234,62 @@ impl Render for Browser {
                         })),
                     ),
             )
+            .children(self.passkey_notice.map(|block| {
+                div()
+                    .h(px(32.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .border_b_1()
+                    .border_color(theme::border())
+                    .bg(theme::selection())
+                    .text_size(px(12.))
+                    .child(
+                        svg()
+                            .path("icons/key.svg")
+                            .size(px(14.))
+                            .flex_shrink_0()
+                            .text_color(theme::text_secondary()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .child(block.message()),
+                    )
+                    .child(
+                        div()
+                            .id("passkey-external")
+                            .flex_shrink_0()
+                            .px(px(8.))
+                            .py(px(3.))
+                            .rounded(px(6.))
+                            .bg(theme::accent())
+                            .text_color(theme::text())
+                            .font_weight(FontWeight::MEDIUM)
+                            .hover(|s| s.opacity(0.9))
+                            .child("외부 브라우저로 열기")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let url = this.url(cx);
+                                if url.starts_with("https://") || url.starts_with("http://") {
+                                    cx.open_url(&url);
+                                }
+                                this.passkey_notice = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        button("passkey-dismiss", "x", "알림 닫기").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.passkey_notice = None;
+                                cx.notify();
+                            },
+                        )),
+                    )
+            }))
             .child(
                 div()
                     .flex_1()

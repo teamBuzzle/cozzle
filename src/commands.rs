@@ -856,6 +856,11 @@ impl CozzleApp {
             self.guarded_reply(&browser, make, op == "eval", timeout, reply, cx);
             return Answer::Later;
         }
+        // 페이지를 움직이는 명령은 패스키 문지기에 먼저 알린다. 에이전트가 패스키 요청을 일으키거나
+        // 그 결과를 읽지 못하게 하려는 것이다(browser_passkeys.js). eval은 위에서 mark_scripted가 맡는다.
+        if AGENT_ACTIONS.contains(&op) {
+            browser.read(cx).mark_agent(false, cx);
+        }
         match op {
             "open" | "goto" => {
                 let url = args.rest(2);
@@ -1563,6 +1568,12 @@ impl CozzleApp {
         .detach();
     }
 }
+
+/// 페이지를 누르거나 입력하는 browser 명령. 이 명령 뒤로는 사용자가 직접 누르기 전까지 패스키 요청을 막는다.
+const AGENT_ACTIONS: &[&str] = &[
+    "click", "fill", "press", "hover", "select", "check", "uncheck", "type", "drag", "upload",
+    "login", "otp",
+];
 
 /// `--repo`로 고른 경로가 워크스페이스의 저장소가 아닐 때의 안내.
 fn not_a_repo<'a>(rel: &str, rels: impl Iterator<Item = &'a str>) -> String {
