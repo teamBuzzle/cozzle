@@ -257,7 +257,7 @@
       };
       return { local: dump(localStorage), session: dump(sessionStorage) };
     },
-    // Shottr처럼 페이지 위에 도형·글자를 그린다. 좌표는 문서 기준 CSS 픽셀이라 스크롤해도 따라간다.
+    // 페이지 위에 도형·글자를 그린다. 좌표는 문서 기준 CSS 픽셀이라 스크롤해도 따라간다.
     // 그림 층은 클릭을 막지 않는다.
     draw: (spec) => {
       const NS = "http://www.w3.org/2000/svg";

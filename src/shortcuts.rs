@@ -41,7 +41,7 @@ actions!(
 );
 
 /// 터미널에 그대로 보낼 글자. ⌘←·⌘→·⌘⌫처럼 macOS 터미널에서 흔히 쓰는 줄 편집 키를
-/// 셸이 아는 제어 문자로 바꾼다(흔한 터미널 기본값과 같다).
+/// 셸이 아는 제어 문자로 바꾼다.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = cozzle, no_json)]
 pub struct TerminalKeys(pub &'static str);

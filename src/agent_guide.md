@@ -27,7 +27,7 @@ cozzle browser device <fit|mobile|tablet|pc|tv>
 작업 순서: `open` → `snapshot` → ref로 `click`/`fill` → 다시 `snapshot`이나 `text`로 결과 확인.
 ref는 페이지가 바뀌면 다시 `snapshot`으로 받는다.
 
-## 화면에 표시하기 (Shottr처럼 페이지 위에 그리기)
+## 화면에 표시하기 (페이지 위에 그리기)
 사용자에게 무엇을 보고 있는지, 무엇을 고칠지 보여줄 때 쓴다. 그림은 클릭을 막지 않고 스크롤을 따라간다.
 ```
 cozzle browser draw box <ref|css> [--label 글자]        # 요소를 상자로 감싼다(가장 자주 씀)
