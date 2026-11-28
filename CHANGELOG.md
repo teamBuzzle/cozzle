@@ -2,6 +2,35 @@
 
 All notable changes to Cozzle. Generated from commit messages.
 
+## [0.2.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.2.0) - 2026-11-28
+
+### Features
+
+- **i18n:** 화면 언어 설정과 번역 모듈을 더한다 ([26e0c69](https://github.com/teamBuzzle/cozzle/commit/26e0c69e1db9a4a018e7e030426f34ef237f3ef3))
+- **macos:** 권한 사용 목적 문구를 8개 언어로 둔다 ([91e5908](https://github.com/teamBuzzle/cozzle/commit/91e590873e72780ebcfbb7a2bd2c1a249731ef0e))
+- **i18n:** 일본어·중국어(간체)·스페인어·포르투갈어(브라질)·독일어·프랑스어 화면 글을 더한다 ([9965384](https://github.com/teamBuzzle/cozzle/commit/99653847064738086854d0c22458555b21e0daa6))
+
+### Bug fixes
+
+- **i18n:** 동의 창·로그인 정보 안내에서 줄였던 보안 사실을 되살린다 ([c5ff708](https://github.com/teamBuzzle/cozzle/commit/c5ff708b2d1af86d714ddad386b9ee56bc95510a))
+- **cli:** Cozzle --help·guide는 Cozzle 밖에서도 안내를 보인다 ([b97a4d2](https://github.com/teamBuzzle/cozzle/commit/b97a4d2dada12e2bcccec3570c3e8c578027b5bc))
+- **terminal:** 터미널에서도 ⌥+숫자로 워크스페이스를 고른다 ([3c6abc5](https://github.com/teamBuzzle/cozzle/commit/3c6abc51bedf263b129052379d626d6e540734e3))
+
+### Refactoring
+
+- **i18n:** 앱 본체 화면 글을 번역 키로 옮기고 설명 문구를 줄인다 ([ca87654](https://github.com/teamBuzzle/cozzle/commit/ca876540aa04bdd9e93f0dbd668db4529332469f))
+- **i18n:** 메뉴 막대·단축키·권한·업데이트 글을 번역 키로 옮긴다 ([756825c](https://github.com/teamBuzzle/cozzle/commit/756825cd343c10d3a3dccb64aa6e8aee9803e999))
+- **i18n:** 브라우저·웹 대화상자·로그인 정보·확장 글을 번역 키로 옮긴다 ([c162647](https://github.com/teamBuzzle/cozzle/commit/c162647969f47cff5971533e3c7dfaacd238de83))
+- **i18n:** Git 그래프·편집기·에이전트·터미널 글을 번역 키로 옮긴다 ([0ef43d3](https://github.com/teamBuzzle/cozzle/commit/0ef43d330cb1e8e83c48be97320c4a146e7aca38))
+- **i18n:** 로그인 정보 사용 확인 창 글을 번역 키로 옮기고 남은 키를 정리한다 ([815a3d9](https://github.com/teamBuzzle/cozzle/commit/815a3d9d445060e28e16eeae19e35ef0268eda33))
+
+### Documentation
+
+- **skill:** 에이전트 주입 프롬프트 작성법을 프로젝트 스킬로 둔다 ([088be60](https://github.com/teamBuzzle/cozzle/commit/088be608f45d1e01ed2e2f1064857051cdcf6322))
+- **wiki:** 화면 언어 설정을 설정 문서에 적는다 ([04f6855](https://github.com/teamBuzzle/cozzle/commit/04f68555c699ca50f08906d3a1e4b17194d5eac0))
+- **agent:** 에이전트 안내를 영어로 다시 쓰고 XML 구획으로 나눈다 ([8b84241](https://github.com/teamBuzzle/cozzle/commit/8b842410e486c2827fab8f1a6a06aac954521ac2))
+- **readme:** 8개 언어 README에 설치 스크립트 절을 더한다 ([6d509c1](https://github.com/teamBuzzle/cozzle/commit/6d509c1d8c8ccc8c0da1e6c1c2cddb84be8e757e))
+
 ## [0.1.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.1.0) - 2026-11-28
 
 ### Features
