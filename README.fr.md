@@ -18,6 +18,10 @@ Le script télécharge la dernière version, la vérifie avec `SHA256SUMS.txt` e
 
 Vous pouvez aussi télécharger le `.dmg` depuis [Releases](https://github.com/teamBuzzle/cozzle/releases). L’app n’est pas encore signée avec un Apple Developer ID : au premier lancement, faites un clic droit sur cozzle → Ouvrir.
 
+Linux (x86_64 et aarch64 ; glibc 2.39 ou plus récent, comme Ubuntu 24.04, avec WebKitGTK 4.1) : la même commande installe `cozzle` et `cozzle-cli` dans `~/.local/bin` et une entrée de menu dans `~/.local/share/applications`. Relancez-la pour mettre à jour ; sous Linux, la carte de mise à jour propose **Télécharger** pour le nouveau `.tar.gz`.
+
+Windows (x86_64) : téléchargez `cozzle-<version>-windows-x86_64.zip` depuis [Releases](https://github.com/teamBuzzle/cozzle/releases), décompressez-le et lancez `cozzle.exe`. Les binaires ne sont pas signés, SmartScreen peut donc afficher un avertissement au premier lancement (Informations complémentaires → Exécuter quand même).
+
 ## Fonctionnalités
 
 **Espaces de travail et onglets**
@@ -154,7 +158,7 @@ La CLI `cozzle` n'est disponible dans les terminaux cozzle que si `cozzle-cli` s
 ## Plateformes prises en charge
 
 - **macOS** : la plateforme principale. cozzle est développé et utilisé au quotidien sur macOS.
-- **Linux et Windows** : le code comporte des branches par plateforme (navigateur WebKitGTK / WebView2, raccourcis basés sur Ctrl, `systemd-inhibit` sous Linux), mais ces builds ne sont pas encore testés régulièrement. L'intégration des agents nécessite zsh, bash ou sh.
+- **Linux et Windows** : les versions publiées incluent une archive Linux (x86_64, aarch64) et un zip Windows (x86_64), mais ces builds ne sont pas encore testés régulièrement et certaines fonctions sont réservées à macOS (par exemple le remplissage des identifiants enregistrés du navigateur ou le remplacement de l'app sur place lors d'une mise à jour). L'intégration des agents nécessite zsh, bash ou sh.
 - L'interface est pour l'instant en coréen.
 
 ## Contribuer / Retours

@@ -49,7 +49,7 @@ cozzle 팀원을 위한 페이지입니다. 릴리스가 나오는 때, 버전�
 4. 임시(ad-hoc) 서명만 합니다. 공증은 아직 하지 않아서, 처음 열 때 우클릭 → 열기가 필요합니다.
 5. GitHub Releases에 `cozzle-vX.Y.Z-macos-universal.dmg`, `.zip`, `SHA256SUMS.txt`를 올리고, 이번 버전의 CHANGELOG를 릴리스 노트로 씁니다.
 
-Windows·Linux 빌드는 아직 릴리스에 없습니다.
+같은 때 Linux(x86_64·aarch64, Ubuntu 24.04에서 빌드)와 Windows(x86_64, 서명 없음)도 빌드해 `cozzle-vX.Y.Z-linux-<아키텍처>.tar.gz`와 `cozzle-vX.Y.Z-windows-x86_64.zip`을 올립니다. `SHA256SUMS.txt`에는 모든 파일이 들어갑니다. Linux나 Windows 빌드가 실패해도 macOS 파일로 릴리스를 내고, 빠진 파일을 노트에 적습니다.
 
 > 릴리스 봇이 `main`에 커밋을 올리므로, 오전 9시 뒤에는 작업 브랜치를 `main`에 다시 맞춰(rebase) 주세요.
 

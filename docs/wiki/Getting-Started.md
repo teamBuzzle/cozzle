@@ -3,7 +3,7 @@ type: Guide
 title: "Getting started"
 description: "How to install or build cozzle, open the first workspace, and how session restore works."
 tags: [install, setup]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
   - id: release
     resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/release.yml
@@ -11,6 +11,9 @@ sources:
   - id: readme
     resource: https://github.com/teamBuzzle/cozzle/blob/main/README.md
     title: "README.md"
+  - id: install
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/scripts/install.sh
+    title: "scripts/install.sh"
   - id: session
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/session.rs
     title: "src/session.rs"
@@ -44,7 +47,25 @@ To check the download, compare it with `SHA256SUMS.txt` from the same release:
 shasum -a 256 cozzle-*-macos-universal.dmg
 ```
 
-The release app includes the `cozzle` command (`cozzle-cli`). There are no Windows or Linux releases yet, so build from source on those systems. [Releases and versioning](Releases-and-Versioning.md) explains how releases are made.
+The release app includes the `cozzle` command (`cozzle-cli`). [Releases and versioning](Releases-and-Versioning.md) explains how releases are made.
+
+### Download from Releases (Linux)
+
+Releases have `cozzle-<version>-linux-x86_64.tar.gz` and `cozzle-<version>-linux-aarch64.tar.gz`. They are built on Ubuntu 24.04, so they need glibc 2.39 or later, and the browser tab needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian and Ubuntu).[^release]
+
+The install script picks the file for your CPU, checks it against `SHA256SUMS.txt`, puts `cozzle` and `cozzle-cli` in `~/.local/bin`, and adds a menu entry in `~/.local/share/applications`:[^install]
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+To update, run the command again. On Linux the update card shows **Download**, which opens the new `.tar.gz`; cozzle does not replace its own files.
+
+### Download from Releases (Windows)
+
+Download `cozzle-<version>-windows-x86_64.zip`, unzip it anywhere and run `cozzle.exe`. Keep `cozzle-cli.exe` next to it so the `cozzle` command works in cozzle terminals. The binaries are not code-signed, so SmartScreen may warn on first launch: choose **More info → Run anyway**.[^release]
+
+These builds are not tested regularly yet, and some features are macOS-only, for example filling saved browser logins.
 
 ### Build from source
 
@@ -121,4 +142,5 @@ Next: [Workspaces and tabs](Workspaces-and-Tabs.md)
 
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
 [^readme]: [README.md](../../README.md)
+[^install]: [scripts/install.sh](../../scripts/install.sh)
 [^session]: [src/session.rs](../../src/session.rs)

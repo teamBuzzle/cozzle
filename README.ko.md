@@ -18,6 +18,10 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 [릴리스](https://github.com/teamBuzzle/cozzle/releases)에서 `.dmg`를 받아도 됩니다. 아직 Apple Developer ID 서명이 없어 처음 열 때는 cozzle을 우클릭 → 열기를 누르세요.
 
+Linux(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요): 같은 명령이 `cozzle`·`cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣습니다. 업데이트는 같은 명령을 다시 돌리면 되고, Linux의 업데이트 카드는 새 `.tar.gz`를 받는 **내려받기** 단추를 보여 줍니다.
+
+Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `cozzle-<버전>-windows-x86_64.zip`을 받아 풀고 `cozzle.exe`를 실행합니다. 코드 서명이 없어 처음 켤 때 SmartScreen이 경고할 수 있습니다(추가 정보 → 실행).
+
 ## 기능
 
 **워크스페이스와 탭**
@@ -154,7 +158,7 @@ cp target/release/cozzle-cli target/release/bundle/osx/cozzle.app/Contents/MacOS
 ## 지원 플랫폼
 
 - **macOS**: 주력 플랫폼입니다. cozzle은 macOS에서 개발하고 매일 씁니다.
-- **Linux·Windows**: 코드에 플랫폼 분기(WebKitGTK / WebView2 브라우저, Ctrl 기반 단축키, Linux의 `systemd-inhibit`)는 있지만 아직 꾸준히 시험하지는 않습니다. 에이전트 통합에는 zsh, bash, sh 중 하나가 필요합니다.
+- **Linux·Windows**: 릴리스에 Linux tar.gz(x86_64, aarch64)와 Windows zip(x86_64)이 있지만 아직 꾸준히 시험하지는 않고, 저장한 브라우저 로그인 채우기나 업데이트 때 앱을 제자리에서 바꾸는 기능처럼 macOS에서만 되는 기능이 있습니다. 에이전트 통합에는 zsh, bash, sh 중 하나가 필요합니다.
 - 화면 언어는 현재 한국어입니다.
 
 ## 기여 / 의견

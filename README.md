@@ -18,6 +18,10 @@ It downloads the latest release, checks it against `SHA256SUMS.txt` and puts `co
 
 You can also download the `.dmg` from [Releases](https://github.com/teamBuzzle/cozzle/releases). The app is not signed with an Apple Developer ID yet, so on first launch right-click cozzle → Open.
 
+Linux (x86_64 and aarch64; glibc 2.39 or later, such as Ubuntu 24.04, with WebKitGTK 4.1): the same command puts `cozzle` and `cozzle-cli` in `~/.local/bin` and a menu entry in `~/.local/share/applications`. Run it again to update; on Linux the update card offers **Download** for the new `.tar.gz`.
+
+Windows (x86_64): download `cozzle-<version>-windows-x86_64.zip` from [Releases](https://github.com/teamBuzzle/cozzle/releases), unzip it and run `cozzle.exe`. The binaries are not code-signed, so SmartScreen may warn on first launch (More info → Run anyway).
+
 ## Features
 
 **Workspaces and tabs**
@@ -155,7 +159,7 @@ Set `COZZLE_BUNDLE_NO_OPEN=1` to only build the bundle. Re-signing changes the a
 ## Platform support
 
 - **macOS**: the primary platform. cozzle is developed and used daily on macOS.
-- **Linux and Windows**: the code has platform branches (WebKitGTK / WebView2 browser, Ctrl-based shortcuts, `systemd-inhibit` on Linux), but these builds are not regularly tested yet. Agent integration requires zsh, bash or sh.
+- **Linux and Windows**: releases include a Linux tarball (x86_64, aarch64) and a Windows zip (x86_64), but these builds are not regularly tested yet, and some features are macOS-only (for example filling saved browser logins and replacing the app in place on update). Agent integration requires zsh, bash or sh.
 - The interface is currently in Korean.
 
 ## Contributing / Feedback

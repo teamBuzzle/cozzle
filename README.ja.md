@@ -18,6 +18,10 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 [リリース](https://github.com/teamBuzzle/cozzle/releases)から `.dmg` をダウンロードしてもかまいません。まだ Apple Developer ID で署名していないため、初回は cozzle を右クリック → 開く を選んでください。
 
+Linux（x86_64・aarch64。Ubuntu 24.04 などの glibc 2.39 以降と WebKitGTK 4.1 が必要）: 同じコマンドで `cozzle` と `cozzle-cli` を `~/.local/bin` に、メニュー項目を `~/.local/share/applications` に入れます。更新するにはもう一度実行します。Linux の更新カードには新しい `.tar.gz` を取得する **ダウンロード** ボタンが出ます。
+
+Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) から `cozzle-<バージョン>-windows-x86_64.zip` をダウンロードして展開し、`cozzle.exe` を実行します。コード署名がないため、初回起動時に SmartScreen が警告することがあります（詳細情報 → 実行）。
+
 ## 機能
 
 **ワークスペースとタブ**
@@ -154,7 +158,7 @@ cp target/release/cozzle-cli target/release/bundle/osx/cozzle.app/Contents/MacOS
 ## 対応プラットフォーム
 
 - **macOS**: 主要プラットフォームです。cozzle は macOS で開発し、日常的に使っています。
-- **Linux・Windows**: コードにはプラットフォーム別の分岐（WebKitGTK / WebView2 のブラウザ、Ctrl ベースのショートカット、Linux の `systemd-inhibit`）がありますが、まだ定期的にはテストしていません。エージェント統合には zsh、bash、sh のいずれかが必要です。
+- **Linux・Windows**: リリースには Linux の tar.gz（x86_64、aarch64）と Windows の zip（x86_64）がありますが、まだ定期的にはテストしていません。保存したブラウザーのログイン情報の入力や、更新時にアプリをその場で置き換える機能など、macOS だけの機能もあります。エージェント統合には zsh、bash、sh のいずれかが必要です。
 - 現在、画面の表示言語は韓国語です。
 
 ## コントリビューション / フィードバック

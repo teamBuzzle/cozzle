@@ -18,6 +18,10 @@ Das Skript lädt die neueste Version, prüft sie mit `SHA256SUMS.txt` und legt `
 
 Du kannst auch die `.dmg` unter [Releases](https://github.com/teamBuzzle/cozzle/releases) laden. Die App ist noch nicht mit einer Apple Developer ID signiert; beim ersten Start daher cozzle per Rechtsklick → Öffnen starten.
 
+Linux (x86_64 und aarch64; glibc 2.39 oder neuer, etwa Ubuntu 24.04, mit WebKitGTK 4.1): Derselbe Befehl legt `cozzle` und `cozzle-cli` in `~/.local/bin` und einen Menüeintrag in `~/.local/share/applications` ab. Zum Aktualisieren erneut ausführen; unter Linux bietet die Update-Karte **Herunterladen** für das neue `.tar.gz` an.
+
+Windows (x86_64): `cozzle-<Version>-windows-x86_64.zip` von [Releases](https://github.com/teamBuzzle/cozzle/releases) herunterladen, entpacken und `cozzle.exe` starten. Die Programme sind nicht codesigniert, daher kann SmartScreen beim ersten Start warnen (Weitere Informationen → Trotzdem ausführen).
+
 ## Funktionen
 
 **Workspaces und Tabs**
@@ -154,7 +158,7 @@ Die `cozzle`-CLI steht in cozzle-Terminals nur zur Verfügung, wenn `cozzle-cli`
 ## Plattformunterstützung
 
 - **macOS**: die Hauptplattform. cozzle wird auf macOS entwickelt und täglich genutzt.
-- **Linux und Windows**: Der Code enthält plattformspezifische Zweige (Browser über WebKitGTK / WebView2, Ctrl-basierte Tastenkürzel, `systemd-inhibit` unter Linux), diese Builds werden aber noch nicht regelmäßig getestet. Die Agent-Integration setzt zsh, bash oder sh voraus.
+- **Linux und Windows**: Releases enthalten ein Linux-Tarball (x86_64, aarch64) und ein Windows-Zip (x86_64), diese Builds werden aber noch nicht regelmäßig getestet, und einige Funktionen gibt es nur unter macOS (zum Beispiel das Ausfüllen gespeicherter Browser-Logins und das Ersetzen der App an Ort und Stelle beim Update). Die Agent-Integration setzt zsh, bash oder sh voraus.
 - Die Oberfläche ist derzeit auf Koreanisch.
 
 ## Mitwirken / Feedback

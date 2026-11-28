@@ -49,7 +49,7 @@ Breaking changes (`feat!:` and so on) also raise only the middle part, not 1.0.
 4. Signs it ad hoc only. It is not notarized yet, so the first open needs right-click → Open.
 5. Uploads `cozzle-vX.Y.Z-macos-universal.dmg`, the `.zip` and `SHA256SUMS.txt` to GitHub Releases, with this version's CHANGELOG as the release notes.
 
-Windows and Linux builds are not in releases yet.
+At the same time it builds Linux (x86_64 and aarch64, on Ubuntu 24.04) and Windows (x86_64, unsigned) and uploads `cozzle-vX.Y.Z-linux-<arch>.tar.gz` and `cozzle-vX.Y.Z-windows-x86_64.zip`. `SHA256SUMS.txt` covers every file. If a Linux or Windows build fails, the release still goes out with the macOS files and the notes say which file is missing.
 
 > The release bot pushes a commit to `main`. After 9:00, rebase your work branch on `main`.
 

@@ -3,7 +3,7 @@ type: Guide
 title: "시작하기"
 description: "cozzle을 설치하거나 빌드하고, 첫 워크스페이스를 열고, 세션 복원이 동작하는 방식을 다룹니다."
 tags: [install, setup]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
   - id: release
     resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/release.yml
@@ -11,6 +11,9 @@ sources:
   - id: readme
     resource: https://github.com/teamBuzzle/cozzle/blob/main/README.md
     title: "README.md"
+  - id: install
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/scripts/install.sh
+    title: "scripts/install.sh"
   - id: session
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/session.rs
     title: "src/session.rs"
@@ -44,7 +47,25 @@ xattr -dr com.apple.quarantine /Applications/cozzle.app
 shasum -a 256 cozzle-*-macos-universal.dmg
 ```
 
-릴리스 앱에는 `cozzle` 명령(`cozzle-cli`)이 들어 있습니다. Windows·Linux용 릴리스는 아직 없으니 직접 빌드하세요. 릴리스가 나오는 방식은 [릴리스와 버전](Releases-and-Versioning-ko.md)에 있습니다.
+릴리스 앱에는 `cozzle` 명령(`cozzle-cli`)이 들어 있습니다. 릴리스가 나오는 방식은 [릴리스와 버전](Releases-and-Versioning-ko.md)에 있습니다.
+
+### Releases에서 받기 (Linux)
+
+릴리스에 `cozzle-<버전>-linux-x86_64.tar.gz`와 `cozzle-<버전>-linux-aarch64.tar.gz`가 있습니다. Ubuntu 24.04에서 빌드해 glibc 2.39 이상이 필요하고, 브라우저 탭에는 WebKitGTK 4.1(Debian·Ubuntu의 `libwebkit2gtk-4.1-0`)이 필요합니다.[^release]
+
+설치 스크립트가 CPU에 맞는 파일을 골라 `SHA256SUMS.txt`로 확인하고 `cozzle`·`cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣습니다.[^install]
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+업데이트는 같은 명령을 다시 돌리면 됩니다. Linux의 업데이트 카드는 새 `.tar.gz`를 여는 **내려받기** 단추를 보여 주고, cozzle이 제 파일을 스스로 바꾸지는 않습니다.
+
+### Releases에서 받기 (Windows)
+
+`cozzle-<버전>-windows-x86_64.zip`을 받아 아무 곳에나 풀고 `cozzle.exe`를 실행합니다. cozzle 터미널에서 `cozzle` 명령이 되도록 `cozzle-cli.exe`를 옆에 두세요. 코드 서명이 없어 처음 켤 때 SmartScreen이 경고할 수 있습니다. **추가 정보 → 실행**을 누르세요.[^release]
+
+이 빌드들은 아직 꾸준히 시험하지 않고, 저장한 브라우저 로그인 채우기처럼 macOS에서만 되는 기능이 있습니다.
 
 ### 직접 빌드하기
 
@@ -121,4 +142,5 @@ cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/sess
 
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
 [^readme]: [README.md](../../README.md)
+[^install]: [scripts/install.sh](../../scripts/install.sh)
 [^session]: [src/session.rs](../../src/session.rs)

@@ -18,6 +18,10 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 也可以从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `.dmg`。应用尚未使用 Apple Developer ID 签名,首次启动时请右键点按 cozzle → 打开。
 
+Linux（x86_64 和 aarch64；需要 glibc 2.39 或更高版本，如 Ubuntu 24.04，以及 WebKitGTK 4.1）：同一条命令会把 `cozzle` 和 `cozzle-cli` 放到 `~/.local/bin`，并在 `~/.local/share/applications` 添加菜单项。再次运行即可更新；Linux 上的更新卡片会提供下载新 `.tar.gz` 的 **下载** 按钮。
+
+Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `cozzle-<版本>-windows-x86_64.zip`，解压后运行 `cozzle.exe`。程序没有代码签名，首次启动时 SmartScreen 可能会发出警告（更多信息 → 仍要运行）。
+
 ## 功能
 
 **工作区与标签页**
@@ -154,7 +158,7 @@ cp target/release/cozzle-cli target/release/bundle/osx/cozzle.app/Contents/MacOS
 ## 平台支持
 
 - **macOS**：主要平台。cozzle 在 macOS 上开发并日常使用。
-- **Linux 和 Windows**：代码中有平台分支（WebKitGTK / WebView2 浏览器、基于 Ctrl 的快捷键、Linux 上的 `systemd-inhibit`），但这些构建目前还没有定期测试。智能体集成需要 zsh、bash 或 sh。
+- **Linux 和 Windows**：发布版本包含 Linux tar.gz（x86_64、aarch64）和 Windows zip（x86_64），但这些构建目前还没有定期测试，并且有些功能只在 macOS 上可用（例如填写已保存的浏览器登录信息、更新时就地替换应用）。智能体集成需要 zsh、bash 或 sh。
 - 目前界面语言为韩语。
 
 ## 贡献 / 反馈
