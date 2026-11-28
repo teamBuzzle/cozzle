@@ -2,6 +2,7 @@
 
 ## 2026-11-28
 
+* **Update**: Documented **Use Ghostty settings** (Ghostty 설정 따르기) on the Terminal pages: which Ghostty files and keys are read, the **Ghostty** row tag, Cozzle values winning over Ghostty, **Reload** and missing fonts.
 * **Update**: Documented the Language setting (언어 / Language) on the Settings pages: Use System Setting or one of eight languages, applied without a restart, all projects only.
 * **Update**: Described the new Settings scope controls: the **Save changes** (변경 사항 저장) target button, effective values in every row, the **This project** badge with **Use all-projects value**, lock labels, and `.cozzle/settings.json` being created only on the first project value.
 * **Update**: Rewrote the Configuration tab in Right panel and AI Agents: a Claude Code | Codex switch, collapsed groups (rules, skills, subagents, commands, MCP, hooks), scope tags, plugin items, and the **덮어씀** tag for overridden items. `cozzle agent config` output is unchanged.

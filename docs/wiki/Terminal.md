@@ -20,6 +20,9 @@ sources:
   - id: workspace
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/workspace.rs
     title: "src/workspace.rs"
+  - id: ghostty
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ghostty.rs
+    title: "src/ghostty.rs"
 ---
 
 English | [한국어](Terminal-ko.md)
@@ -106,6 +109,27 @@ Change these in [Settings](Settings.md#terminal) → Terminal. Font, appearance 
 | Behavior | Copy on select, confirm multi-line paste, confirm close while running, bell |
 | Shell | Shell and shell arguments, new tab folder, scrollback |
 
+## Use your Ghostty settings
+
+If you already set up Ghostty on your Mac, Cozzle terminals can use its font and colors. Go to Settings → Terminal → **Use Ghostty settings** (Ghostty 설정 따르기). It is on by default when a Ghostty config file exists, and it is an all-projects setting.[^ghostty]
+
+Cozzle reads, in Ghostty's order, `config.ghostty` and `config` in `$XDG_CONFIG_HOME/ghostty/` (default `~/.config/ghostty/`) and then in `~/Library/Application Support/com.mitchellh.ghostty/`, plus files added with `config-file`. Cozzle only reads these files. It never runs anything from them and ignores keys it does not use, such as `command` and `keybind`. Files outside your home folder and the Ghostty app are not read.
+
+| Ghostty key | Cozzle row |
+|---|---|
+| `font-family` (first installed one; the rest are fallbacks), `font-size` | Font, size |
+| `adjust-cell-height` | Line height |
+| `theme` (also `light:A,dark:B`), `background`, `foreground`, `palette`, `cursor-color`, `selection-background`, `selection-foreground` | Color theme |
+| `cursor-style`, `cursor-style-blink` | Cursor shape, cursor blink |
+| `copy-on-select` | Copy on select |
+| `window-padding-x` (or `-y`), `window-padding-balance` | No row; used as the terminal padding |
+
+- A value you set in Cozzle, for all projects or for this project, wins over Ghostty. Rows filled from Ghostty show a blue dot and **Ghostty**.
+- Themes are found in `~/.config/ghostty/themes/` and in the installed Ghostty app. `light:` and `dark:` follow the macOS appearance.
+- The row under the switch shows the file that was read. Cozzle reads it again when the file changes, or when you click **Reload** (다시 읽기).
+- If the Ghostty font is not installed, Cozzle uses the next installed Ghostty font or the default font, and shows the missing font name.
+- `font-thicken` and `background-opacity` are not used.
+
 ## What Cozzle adds to its terminals
 
 Only Cozzle terminals get:
@@ -120,3 +144,4 @@ When the shell starts, Cozzle types these function definitions and clears the sc
 [^shortcuts]: [src/shortcuts.rs](../../src/shortcuts.rs)
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
+[^ghostty]: [src/ghostty.rs](../../src/ghostty.rs)
