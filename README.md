@@ -17,4 +17,4 @@ cargo run -- <폴더> [<폴더> ...]
 
 ## 라이선스
 
-MIT 또는 Apache-2.0 중 선택.
+MIT. [LICENSE](LICENSE) 참고.
