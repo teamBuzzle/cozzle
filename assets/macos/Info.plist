@@ -7,7 +7,7 @@
 
   Cozzle은 터미널 앱이라 그 안에서 도는 셸·Claude Code·Codex·git 같은 프로그램의 개인정보 접근도
   macOS가 Cozzle 이름으로 묻는다. 사용 목적 문구가 없으면 macOS가 묻지 않고 거절하거나 프로그램을
-  끝낸다. 영어 문구는 en.lproj/InfoPlist.strings에 있다.
+  끝낸다. 다른 언어 문구는 <언어>.lproj/InfoPlist.strings에 있다(CFBundleLocalizations와 같은 8개).
 -->
 <plist version="1.0">
 <dict>
@@ -20,7 +20,7 @@
 	<key>CFBundleShortVersionString</key><string>__VERSION__</string>
 	<key>CFBundleVersion</key><string>__VERSION__</string>
 	<key>CFBundleDevelopmentRegion</key><string>ko</string>
-	<key>CFBundleLocalizations</key><array><string>ko</string><string>en</string></array>
+	<key>CFBundleLocalizations</key><array><string>ko</string><string>en</string><string>ja</string><string>zh-Hans</string><string>es</string><string>pt-BR</string><string>de</string><string>fr</string></array>
 	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key><string>12.0</string>
 	<key>NSHighResolutionCapable</key><true/>

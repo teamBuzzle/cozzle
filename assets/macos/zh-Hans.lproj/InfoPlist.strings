@@ -1,0 +1,22 @@
+/* Cozzle 사용 목적 문구의 简体中文판. 키는 ../Info.plist와 같다. */
+NSDesktopFolderUsageDescription = "你在 Cozzle 终端中运行的程序想要访问“桌面”文件夹。";
+NSDocumentsFolderUsageDescription = "你在 Cozzle 终端中运行的程序想要访问“文稿”文件夹。";
+NSDownloadsFolderUsageDescription = "你在 Cozzle 终端中运行的程序想要访问“下载”文件夹。";
+NSRemovableVolumesUsageDescription = "你在 Cozzle 终端中运行的程序想要访问可移除宗卷。";
+NSNetworkVolumesUsageDescription = "你在 Cozzle 终端中运行的程序想要访问网络宗卷。";
+NSFileProviderDomainUsageDescription = "你在 Cozzle 终端中运行的程序想要访问云存储中的文件。";
+NSAppleEventsUsageDescription = "你在 Cozzle 终端中运行的程序想要控制其他 App。";
+NSSystemAdministrationUsageDescription = "你在 Cozzle 终端中运行的程序想要更改系统设置。";
+NSCameraUsageDescription = "你在 Cozzle 终端中运行的程序或浏览器标签页中的网页想要使用摄像头。";
+NSMicrophoneUsageDescription = "你在 Cozzle 终端中运行的程序或浏览器标签页中的网页想要使用麦克风。";
+NSLocationUsageDescription = "你在 Cozzle 终端中运行的程序或浏览器标签页中的网页想要获取你的位置。";
+NSLocationWhenInUseUsageDescription = "你在 Cozzle 终端中运行的程序或浏览器标签页中的网页想要获取你的位置。";
+NSLocalNetworkUsageDescription = "你在 Cozzle 终端中运行的程序或浏览器标签页想要连接本地网络中的设备（如开发服务器）。";
+NSContactsUsageDescription = "你在 Cozzle 终端中运行的程序想要访问通讯录。";
+NSCalendarsUsageDescription = "你在 Cozzle 终端中运行的程序想要访问日历。";
+NSCalendarsFullAccessUsageDescription = "你在 Cozzle 终端中运行的程序想要访问日历。";
+NSRemindersUsageDescription = "你在 Cozzle 终端中运行的程序想要访问提醒事项。";
+NSRemindersFullAccessUsageDescription = "你在 Cozzle 终端中运行的程序想要访问提醒事项。";
+NSPhotoLibraryUsageDescription = "你在 Cozzle 终端中运行的程序想要访问照片图库。";
+NSBluetoothAlwaysUsageDescription = "你在 Cozzle 终端中运行的程序想要使用蓝牙设备。";
+NSSpeechRecognitionUsageDescription = "你在 Cozzle 终端中运行的程序想要使用语音识别。";

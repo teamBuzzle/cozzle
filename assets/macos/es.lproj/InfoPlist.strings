@@ -1,0 +1,22 @@
+/* Cozzle 사용 목적 문구의 español판. 키는 ../Info.plist와 같다. */
+NSDesktopFolderUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere acceder a tu carpeta Escritorio.";
+NSDocumentsFolderUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere acceder a tu carpeta Documentos.";
+NSDownloadsFolderUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere acceder a tu carpeta Descargas.";
+NSRemovableVolumesUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere acceder a un volumen extraíble.";
+NSNetworkVolumesUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere acceder a un volumen de red.";
+NSFileProviderDomainUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere acceder a archivos del almacenamiento en la nube.";
+NSAppleEventsUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere controlar otra app.";
+NSSystemAdministrationUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere cambiar los ajustes del sistema.";
+NSCameraUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle, o una página web de una pestaña del navegador, quiere usar la cámara.";
+NSMicrophoneUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle, o una página web de una pestaña del navegador, quiere usar el micrófono.";
+NSLocationUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle, o una página web de una pestaña del navegador, quiere conocer tu ubicación.";
+NSLocationWhenInUseUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle, o una página web de una pestaña del navegador, quiere conocer tu ubicación.";
+NSLocalNetworkUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle, o una pestaña del navegador, quiere conectarse a dispositivos de tu red local (como un servidor de desarrollo).";
+NSContactsUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere acceder a tus contactos.";
+NSCalendarsUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere acceder a tus calendarios.";
+NSCalendarsFullAccessUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere acceder a tus calendarios.";
+NSRemindersUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere acceder a tus recordatorios.";
+NSRemindersFullAccessUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere acceder a tus recordatorios.";
+NSPhotoLibraryUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere acceder a tu fototeca.";
+NSBluetoothAlwaysUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere usar dispositivos Bluetooth.";
+NSSpeechRecognitionUsageDescription = "Un programa que ejecutaste en un terminal de Cozzle quiere usar el reconocimiento de voz.";

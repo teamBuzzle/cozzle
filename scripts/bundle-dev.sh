@@ -35,7 +35,7 @@ assemble() {
   cp "$root/assets/icon/cozzle.icns" "$app/Contents/Resources/cozzle.icns"
   sed "s/__VERSION__/$version/g" "$root/assets/macos/Info.plist" > "$app/Contents/Info.plist"
   plutil -lint "$app/Contents/Info.plist" >/dev/null
-  cp -R "$root/assets/macos/en.lproj" "$root/assets/macos/ko.lproj" "$app/Contents/Resources/"
+  cp -R "$root"/assets/macos/*.lproj "$app/Contents/Resources/"
 }
 
 if [ "${1:-}" = assemble ]; then
