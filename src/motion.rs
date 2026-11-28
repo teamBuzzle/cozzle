@@ -14,8 +14,6 @@ pub const EXIT: Duration = Duration::from_millis(110);
 pub const MOVE: Duration = Duration::from_millis(200);
 /// 내용이 바뀔 때 새 내용이 떠오르는 시간.
 pub const FADE: Duration = Duration::from_millis(120);
-/// 탭을 바꿀 때 가운데 내용이 떠오르는 시간.
-pub const BLINK: Duration = Duration::from_millis(80);
 /// 마우스를 올리고 뗄 때 배경색이 바뀌는 시간.
 pub const HOVER: Duration = Duration::from_millis(90);
 /// 메뉴가 위에서 내려오는 거리.

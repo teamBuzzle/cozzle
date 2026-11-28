@@ -4558,35 +4558,10 @@ impl CozzleApp {
             .children(self.hidden_terminals())
             .children(strip)
             .child(self.render_body(cx))
-            .children(self.tab_blink())
     }
 
-    /// 탭을 바꾸면 본문을 배경색 막으로 덮었다가 아주 짧게 걷는다. 본문 요소는 그대로라
-    /// 터미널·브라우저가 다시 만들어지지 않는다. 브라우저는 운영체제 뷰가 위에 떠서 막이 보이지 않는다.
-    /// 나눠 보기는 칸을 누를 때마다 바뀌어 덮지 않는다.
-    fn tab_blink(&self) -> Option<impl IntoElement> {
-        if self.split.is_some() {
-            return None;
-        }
-        let tab = self.workspaces[self.active_workspace]
-            .tabs
-            .get(self.active_tab)?;
-        Some(
-            div()
-                .absolute()
-                .top(px(BAR_HEIGHT))
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .bg(theme::background())
-                .with_animation(
-                    ("tab-blink", tab.id),
-                    crate::motion::fade_in(crate::motion::BLINK),
-                    |d, t| d.opacity(1. - t),
-                ),
-        )
-    }
-
+    /// 탭을 바꿔도 크기가 그대로이게 본문과 같은 자리(탭 줄 아래 전부)에 그린다.
+    /// 크기가 다르면 바꿀 때마다 줄 수가 바뀌어 셸·에이전트가 SIGWINCH로 화면을 다시 그린다.
     fn hidden_terminals(&self) -> Option<Div> {
         let terminals: Vec<_> = self
             .workspaces
@@ -4601,7 +4576,8 @@ impl CozzleApp {
                 .absolute()
                 .top(px(BAR_HEIGHT))
                 .left_0()
-                .size_full()
+                .right_0()
+                .bottom_0()
                 .opacity(0.)
                 .children(terminals.into_iter().map(|terminal| {
                     div().absolute().size_full().child(Terminal::new(
