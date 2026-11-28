@@ -64,8 +64,9 @@ pub struct Tab {
     pub preview: bool,
     /// 마크다운 편집 탭을 렌더링한 문서로 보는지. 끄면 글을 고친다.
     pub markdown_view: bool,
-    /// 마크다운 보기에서 원격 이미지를 불러오기로 했는지. 기본은 막는다.
-    pub remote_images: bool,
+    /// 마크다운 보기에서 원격 이미지를 불러오기로 한 파일. 기본은 막는다.
+    /// 경로에 묶어 두어 미리보기 탭에 다른 파일이 열리면 다시 막힌다.
+    pub remote_images: Option<PathBuf>,
     /// 편집기에 읽어 들이거나 저장한 때의 파일 수정 시각. 디스크에서 바뀐 것을 알아챈다.
     pub modified: Option<std::time::SystemTime>,
     /// 터미널 앞에서 셸이 아닌 프로그램이 돌고 있는지. 닫기 전에 묻는다.
@@ -76,6 +77,11 @@ impl Tab {
     /// 다음에 만들 탭의 id. 이보다 작은 id는 모두 이미 만든 탭이다.
     pub fn next_id() -> usize {
         NEXT_TAB_ID.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// 지금 연 파일에서 원격 이미지를 불러와도 되는지.
+    pub fn remote_images_allowed(&self) -> bool {
+        self.remote_images.is_some() && self.remote_images == self.file
     }
 
     pub fn new(kind: TabKind, cwd: PathBuf) -> Self {
@@ -94,7 +100,7 @@ impl Tab {
             dirty: false,
             preview: false,
             markdown_view: false,
-            remote_images: false,
+            remote_images: None,
             modified: None,
             busy: false,
         }
@@ -469,6 +475,18 @@ fn parse_marks(top: &Path, out: &str) -> FileMarks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_images_follow_the_file() {
+        let mut tab = Tab::new(TabKind::Editor, "/w".into());
+        tab.file = Some("/w/a.md".into());
+        assert!(!tab.remote_images_allowed());
+        tab.remote_images = tab.file.clone();
+        assert!(tab.remote_images_allowed());
+        // 미리보기 탭에 다른 문서가 열리면 다시 막힌다.
+        tab.file = Some("/w/b.md".into());
+        assert!(!tab.remote_images_allowed());
+    }
 
     #[test]
     fn commits_all_changes_and_searches() {

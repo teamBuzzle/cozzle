@@ -4178,7 +4178,7 @@ impl CozzleApp {
                         editor.read(cx).value(),
                         base.map(Path::to_path_buf).unwrap_or_default(),
                         ws.root.clone(),
-                        tab.remote_images,
+                        tab.remote_images_allowed(),
                     ))
                     .into_any_element()
             } else {
@@ -4195,7 +4195,7 @@ impl CozzleApp {
                 .child(body)
                 .when(markdown, |d| {
                     let ask_remote = tab.markdown_view
-                        && !tab.remote_images
+                        && !tab.remote_images_allowed()
                         && code_editor::has_remote_images(&editor.read(cx).value());
                     d.child(self.render_markdown_switch(tab.markdown_view, ask_remote, cx))
                 })
@@ -4302,7 +4302,7 @@ impl CozzleApp {
                     if let Some(id) = this.active_tab_id()
                         && let Some(tab) = this.tab_mut(id)
                     {
-                        tab.remote_images = true;
+                        tab.remote_images = tab.file.clone();
                     }
                     cx.notify();
                 }))
