@@ -1271,12 +1271,6 @@ impl Render for CozzleApp {
         let palette = self.render_palette(cx);
         div()
             .track_focus(&self.focus)
-            .on_mouse_move(|event: &MouseMoveEvent, _, _| {
-                if event.pressed_button == Some(MouseButton::Left) {
-                    window_drag::update();
-                }
-            })
-            .on_mouse_up(MouseButton::Left, |_, _, _| window_drag::end())
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
                 this.on_modifiers(event.modifiers, cx)
             }))
@@ -1782,97 +1776,6 @@ fn copy_entry(label: &'static str, text: String) -> menu::Entry<CozzleApp> {
     })
 }
 
-/// 창 이동. 운영체제 창 끌기는 꺼 두었다(제목 표시줄 높이의 탭을 끌면 창이 딸려와서).
-/// 빈 영역을 누르면 여기서 마우스 위치만큼 창을 직접 옮긴다.
-mod window_drag {
-    #[cfg(target_os = "macos")]
-    mod mac {
-        use std::cell::Cell;
-
-        use objc2::encode::{Encode, Encoding};
-        use objc2::runtime::AnyObject;
-        use objc2::{class, msg_send};
-
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        struct Point {
-            x: f64,
-            y: f64,
-        }
-        unsafe impl Encode for Point {
-            const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
-        }
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        struct Rect {
-            origin: Point,
-            size: Point,
-        }
-        unsafe impl Encode for Rect {
-            const ENCODING: Encoding =
-                Encoding::Struct("CGRect", &[Point::ENCODING, Point::ENCODING]);
-        }
-
-        thread_local! {
-            /// (누른 곳 마우스 x, y, 그때 창 x, y)
-            static START: Cell<Option<(f64, f64, f64, f64)>> = const { Cell::new(None) };
-        }
-
-        fn window() -> *mut AnyObject {
-            unsafe {
-                let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-                msg_send![app, keyWindow]
-            }
-        }
-
-        fn mouse() -> Point {
-            unsafe { msg_send![class!(NSEvent), mouseLocation] }
-        }
-
-        pub fn begin() {
-            let window = window();
-            if window.is_null() {
-                return;
-            }
-            let frame: Rect = unsafe { msg_send![window, frame] };
-            let at = mouse();
-            START.set(Some((at.x, at.y, frame.origin.x, frame.origin.y)));
-        }
-
-        pub fn update() {
-            let Some((mx, my, x, y)) = START.get() else {
-                return;
-            };
-            let window = window();
-            if window.is_null() {
-                return;
-            }
-            let at = mouse();
-            let origin = Point {
-                x: x + at.x - mx,
-                y: y + at.y - my,
-            };
-            unsafe {
-                let _: () = msg_send![window, setFrameOrigin: origin];
-            }
-        }
-
-        pub fn end() {
-            START.set(None);
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    pub use mac::{begin, end, update};
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn begin() {}
-    #[cfg(not(target_os = "macos"))]
-    pub fn update() {}
-    #[cfg(not(target_os = "macos"))]
-    pub fn end() {}
-}
-
 /// 탭 종류를 여는 단축키.
 fn kind_hint(kind: TabKind) -> Option<String> {
     shortcuts::hint(match kind {
@@ -1944,7 +1847,6 @@ fn drag_area() -> Div {
         .flex_1()
         .h_full()
         .on_mouse_down(MouseButton::Left, |_, window, _| {
-            // 탭을 끈 뒤 놓은 자리가 창 밖이면 이동 잠금이 남을 수 있어 여기서 푼다.
             window.start_window_move();
         })
 }
