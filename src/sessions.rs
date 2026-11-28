@@ -73,28 +73,30 @@ pub fn load(roots: &[PathBuf]) -> Vec<Session> {
 
 /// 이 폴더에서 가장 최근에 쓴 세션 번호. 다시 켤 때 이어서 열려고 쓴다.
 pub fn latest_id(agent: Agent, cwd: &Path) -> Option<String> {
-    let home = home_dir()?;
-    let newest = |files: Vec<PathBuf>| {
-        files
-            .into_iter()
-            .filter_map(|p| Some((fs::metadata(&p).ok()?.modified().ok()?, p)))
-            .max_by_key(|(modified, _)| *modified)
-            .map(|(_, p)| p)
-    };
+    let path = latest_file(agent, cwd)?;
     match agent {
-        Agent::Claude => {
-            let files = fs::read_dir(claude_project_dir(&home, cwd))
-                .ok()?
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-                .collect();
-            Some(newest(files)?.file_stem()?.to_string_lossy().into_owned())
+        Agent::Claude => Some(path.file_stem()?.to_string_lossy().into_owned()),
+        Agent::Codex => {
+            let meta = json_lines(&path).next()?;
+            meta.pointer("/payload/id")?.as_str().map(str::to_owned)
         }
+    }
+}
+
+/// 이 폴더에서 가장 최근에 고친 세션 기록 파일.
+pub fn latest_file(agent: Agent, cwd: &Path) -> Option<PathBuf> {
+    let home = home_dir()?;
+    let files: Vec<PathBuf> = match agent {
+        Agent::Claude => fs::read_dir(claude_project_dir(&home, cwd))
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+            .collect(),
         Agent::Codex => {
             let mut files = Vec::new();
             collect_jsonl(&home.join(".codex").join("sessions"), &mut files);
-            let mine: Vec<PathBuf> = files
+            files
                 .into_iter()
                 .filter(|p| {
                     json_lines(p)
@@ -102,10 +104,29 @@ pub fn latest_id(agent: Agent, cwd: &Path) -> Option<String> {
                         .and_then(|meta| meta.pointer("/payload/cwd")?.as_str().map(PathBuf::from))
                         .is_some_and(|c| c == cwd)
                 })
-                .collect();
-            let meta = json_lines(&newest(mine)?).next()?;
-            meta.pointer("/payload/id")?.as_str().map(str::to_owned)
+                .collect()
         }
+    };
+    files
+        .into_iter()
+        .filter_map(|p| Some((fs::metadata(&p).ok()?.modified().ok()?, p)))
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, p)| p)
+}
+
+/// 프로세스 이름이나 인자 하나가 가리키는 에이전트.
+/// `claude`·`codex` 실행 파일, 또는 Claude Code 네이티브 설치본 `.../claude/versions/<버전>`.
+pub fn agent_of_word(word: &str) -> Option<Agent> {
+    let path = Path::new(word);
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    let mut parents = path.ancestors().skip(1).filter_map(Path::file_name);
+    let native_claude = parents.next().is_some_and(|p| p == "versions")
+        && parents.next().is_some_and(|p| p == "claude");
+    match name.as_str() {
+        "claude" => Some(Agent::Claude),
+        "codex" => Some(Agent::Codex),
+        _ if native_claude => Some(Agent::Claude),
+        _ => None,
     }
 }
 
@@ -311,6 +332,18 @@ mod tests {
             dir,
             PathBuf::from("/h/.claude/projects/-Users-me-dev-buzzle-workspace")
         );
+    }
+
+    #[test]
+    fn recognizes_agent_processes() {
+        assert!(agent_of_word("claude") == Some(Agent::Claude));
+        assert!(agent_of_word("/opt/homebrew/bin/codex") == Some(Agent::Codex));
+        // 네이티브 Claude Code는 프로세스 이름이 버전이다.
+        assert!(
+            agent_of_word("/Users/me/.local/share/claude/versions/2.1.332") == Some(Agent::Claude)
+        );
+        assert!(agent_of_word("2.1.332").is_none());
+        assert!(agent_of_word("-zsh").is_none());
     }
 
     #[test]

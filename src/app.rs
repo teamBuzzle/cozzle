@@ -427,11 +427,20 @@ impl CozzleApp {
         }
     }
 
-    /// 사용량을 지금 한 번, 그 뒤로 1분마다 다시 읽는다.
+    /// 에이전트가 도는 터미널의 사용량을 지금 한 번, 그 뒤로 15초마다 다시 읽는다.
+    /// 기록 끝부분만 읽어 가볍다. Claude 요금제 한도는 usage 쪽에서 5분 동안 기억한다.
     fn watch_usage(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                let loaded = cx.background_spawn(async { usage::load() }).await;
+                let Ok((claude, codex)) = this.update(cx, |this, cx| this.running_agents(cx))
+                else {
+                    break;
+                };
+                let loaded = cx
+                    .background_spawn(
+                        async move { usage::load(claude.as_deref(), codex.as_deref()) },
+                    )
+                    .await;
                 let alive = this
                     .update(cx, |this, cx| {
                         if this.usage != loaded {
@@ -444,7 +453,7 @@ impl CozzleApp {
                     break;
                 }
                 cx.background_executor()
-                    .timer(std::time::Duration::from_secs(60))
+                    .timer(std::time::Duration::from_secs(15))
                     .await;
             }
         })
@@ -3337,22 +3346,13 @@ impl CozzleApp {
 
 impl CozzleApp {
     /// 이 터미널에서 지금 도는 에이전트.
+    /// Claude Code 네이티브 설치본은 실행 파일 이름이 버전(`~/.local/share/claude/versions/2.1.332`)이라
+    /// 프로세스 이름은 `2.1.332`다. 그래서 이름 대신 인자 0과 그 경로도 본다.
     fn terminal_agent(terminal: &Entity<TerminalState>, cx: &App) -> Option<sessions::Agent> {
         let process = terminal.read(cx).foreground()?;
         std::iter::once(process.name())
             .chain(process.argv().iter().map(String::as_str))
-            .find_map(|word| {
-                match Path::new(word)
-                    .file_name()?
-                    .to_string_lossy()
-                    .to_lowercase()
-                    .as_str()
-                {
-                    "claude" => Some(sessions::Agent::Claude),
-                    "codex" => Some(sessions::Agent::Codex),
-                    _ => None,
-                }
-            })
+            .find_map(sessions::agent_of_word)
     }
 
     /// 다시 켤 때 복원할 상태를 저장한다.
@@ -3447,7 +3447,7 @@ impl CozzleApp {
     // ponytail: Windows는 아직 막지 않는다. 필요하면 SetThreadExecutionState를 부를 것.
     fn update_awake(&mut self, cx: &App) {
         let (claude, codex) = self.running_agents(cx);
-        let need = self.settings.keep_awake && (claude || codex);
+        let need = self.settings.keep_awake && (claude.is_some() || codex.is_some());
         if need == self.awake.is_some() {
             return;
         }
@@ -3477,50 +3477,51 @@ impl CozzleApp {
         self.awake = command.ok();
     }
 
-    /// Cozzle 터미널에서 지금 돌고 있는 에이전트. (Claude Code, Codex)
-    fn running_agents(&self, cx: &App) -> (bool, bool) {
-        let mut found = (false, false);
-        for terminal in self
+    /// Cozzle 터미널에서 지금 도는 에이전트의 작업 폴더. (Claude Code, Codex)
+    /// 여러 터미널에서 돌면 지금 보고 있는 탭을 먼저 고른다.
+    fn running_agents(&self, cx: &App) -> (Option<PathBuf>, Option<PathBuf>) {
+        let active = self
             .workspaces
-            .iter()
-            .flat_map(|ws| &ws.tabs)
-            .filter_map(|tab| tab.terminal.as_ref())
+            .get(self.active_workspace)
+            .and_then(|ws| ws.tabs.get(self.active_tab));
+        let mut found = (None, None);
+        for tab in active
+            .into_iter()
+            .chain(self.workspaces.iter().flat_map(|ws| &ws.tabs))
         {
-            let Some(process) = terminal.read(cx).foreground() else {
+            let Some(terminal) = &tab.terminal else {
                 continue;
             };
-            let words =
-                std::iter::once(process.name()).chain(process.argv().iter().map(String::as_str));
-            for word in words {
-                let name = std::path::Path::new(word)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_lowercase())
-                    .unwrap_or_default();
-                found.0 |= name == "claude";
-                found.1 |= name == "codex";
+            let slot = match Self::terminal_agent(terminal, cx) {
+                Some(sessions::Agent::Claude) => &mut found.0,
+                Some(sessions::Agent::Codex) => &mut found.1,
+                None => continue,
+            };
+            if slot.is_none() {
+                *slot = Some(
+                    terminal
+                        .read(cx)
+                        .cwd()
+                        .map_or_else(|| tab.cwd.clone(), Path::to_path_buf),
+                );
             }
         }
         found
     }
 
     fn render_status_bar(&self, cx: &App) -> impl IntoElement {
-        let (claude_on, codex_on) = self.running_agents(cx);
+        let (claude, codex) = self.running_agents(cx);
+        let (claude_on, codex_on) = (claude.is_some(), codex.is_some());
         let agent = |name: &'static str, color: Rgba, usage: &AgentUsage| {
             let mut detail: Vec<String> = Vec::new();
             if let Some(model) = &usage.model {
                 detail.push(model.trim_start_matches("claude-").to_owned());
             }
-            if let Some((percent, minutes)) = usage.limit {
-                detail.push(format!(
-                    "{} 한도 {percent:.0}%",
-                    usage::window_label(minutes)
-                ));
+            for (minutes, left) in &usage.limits {
+                detail.push(format!("{} {left:.0}% 남음", usage::window_label(*minutes)));
             }
-            if usage.tokens > 0 {
-                detail.push(format!("24시간 {} 토큰", usage::compact(usage.tokens)));
-            }
-            if detail.is_empty() {
-                detail.push("최근 24시간 기록 없음".into());
+            if let Some(left) = usage.context_left {
+                detail.push(format!("컨텍스트 {left:.0}% 남음"));
             }
             div()
                 .flex()
