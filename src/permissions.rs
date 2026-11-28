@@ -257,18 +257,15 @@ pub fn intro(
     });
     div()
         .flex_shrink_0()
-        .mx(px(8.))
-        .mb(px(6.))
-        .pl(px(10.))
-        .pr(px(10.))
+        .w_full()
+        .px(px(14.))
         .py(px(10.))
         .flex()
         .items_center()
         .gap(px(10.))
-        .rounded(px(8.))
-        // 다른 화면과 구분되게 강조색으로 옅게 칠하고 얇은 강조색 테두리를 둔다.
-        .bg(rgba(0x4DA3FF1F))
-        .border_1()
+        // 창 너비를 다 쓰는 띠. 반투명이면 뒤 검은 바탕이 비쳐 불투명한 강조 남색으로 칠하고 위에만 강조색 선을 둔다.
+        .bg(rgb(0x14263A))
+        .border_t_1()
         .border_color(rgba(0x4DA3FF59))
         .text_size(px(12.))
         .child(
