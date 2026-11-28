@@ -415,11 +415,6 @@ impl Updater {
         }
     }
 
-    /// 카드가 떠 있는지.
-    pub fn visible(&self) -> bool {
-        self.stage != Stage::Hidden
-    }
-
     fn set_stage(&mut self, stage: Stage, cx: &mut Context<Self>) {
         self.stage = stage;
         self.generation += 1;

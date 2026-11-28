@@ -2321,12 +2321,10 @@ impl CozzleApp {
     }
 
     /// 보는 탭의 웹뷰만 보이게 한다. 운영체제 뷰라 숨기지 않으면 다른 탭 위에 남는다.
-    /// gpui로 띄운 메뉴·팔레트·업데이트 카드가 열려 있으면 웹뷰를 잠깐 숨긴다. 운영체제 뷰는 gpui보다 위에 그려져 덮어 버린다.
+    /// gpui로 띄운 메뉴·팔레트가 열려 있으면 웹뷰를 잠깐 숨긴다. 운영체제 뷰는 gpui보다 위에 그려져 덮어 버린다.
+    /// 업데이트 카드는 오래 떠 있을 수 있어 페이지를 비우지 않는다(운영체제 알림이 따로 간다).
     fn show_active_browser(&mut self, cx: &mut Context<Self>) {
-        let covered = self.strip_menu
-            || self.menu.is_some()
-            || self.palette.is_some()
-            || self.updater.read(cx).visible();
+        let covered = self.strip_menu || self.menu.is_some() || self.palette.is_some();
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
                 if let Some(browser) = &tab.browser {
