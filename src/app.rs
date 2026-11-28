@@ -5,19 +5,20 @@ use std::path::{Path, PathBuf};
 use gpui_cn::terminal::{
     LocalTerminalOptions, Terminal, TerminalEvent, TerminalState, WorkingDirectory,
 };
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState, Position};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::browser::Browser;
 use crate::graph::{self, Graph, GraphState};
+use crate::icons;
 use crate::menu::{self, Menu, danger, item, separator};
 use crate::sessions::{self, Agent, Session};
 use crate::settings::{self, Settings};
 use crate::shortcuts::{
     self, ClearNotifications, CloseTab, CloseWorkspace, CommandPalette, Commit, CycleDevice,
     DuplicateTab, FocusAddress, GoBack, GoForward, NewBrowser, NewGraph, NewTerminal, NewWorkspace,
-    NextTab, PreviousTab, Push, Reload, RenameTab, SelectTab, SelectWorkspace, ShowFiles,
+    NextTab, PreviousTab, Push, Reload, RenameTab, SaveFile, SelectTab, SelectWorkspace, ShowFiles,
     ShowNotifications, ShowSearch, ShowSessions, ShowSettings, ShowSourceControl, ToggleInspector,
     ToggleSidebar, ToggleWorkspace,
 };
@@ -112,6 +113,8 @@ pub struct CozzleApp {
     ipc_env: Vec<(String, String)>,
     /// 에이전트가 도는 동안 잠자기를 막는 프로세스.
     awake: Option<std::process::Child>,
+    /// 저장하지 않은 채 닫으려 한 편집 탭. 한 번 더 닫으면 변경을 버리고 닫는다.
+    discard_armed: Option<usize>,
 }
 
 /// Cozzle 터미널에서 claude·codex를 부르면 Cozzle CLI 안내와 권한 옵션을 붙인다.
@@ -242,6 +245,7 @@ impl CozzleApp {
             settings_tab: SettingsTab::Agent,
             ipc_env: Vec::new(),
             awake: None,
+            discard_armed: None,
         };
         let mut app = app;
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
@@ -506,6 +510,26 @@ impl CozzleApp {
 
     /// 조건에 맞는 탭을 닫는다. 보던 탭이 닫히면 그 앞 탭을 본다.
     fn close_tabs(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool) {
+        // 저장하지 않은 편집 탭은 한 번 더 닫아야 닫힌다.
+        let unsaved = self.workspaces.get(workspace).and_then(|ws| {
+            ws.tabs
+                .iter()
+                .enumerate()
+                .find(|(i, tab)| {
+                    tab.dirty && close(*i, tab.id) && self.discard_armed != Some(tab.id)
+                })
+                .map(|(_, tab)| (tab.id, tab_name(tab).unwrap_or_default()))
+        });
+        if let Some((id, name)) = unsaved {
+            self.discard_armed = Some(id);
+            let save = shortcuts::hint("파일 저장").unwrap_or_default();
+            self.alert(
+                "저장하지 않은 변경이 있습니다",
+                format!("{name} · 저장은 {save}, 버리려면 한 번 더 닫으세요"),
+                true,
+            );
+            return;
+        }
         let Some(ws) = self.workspaces.get_mut(workspace) else {
             return;
         };
@@ -722,7 +746,8 @@ impl CozzleApp {
         let Some((w, t)) = self.find_tab(id) else {
             return;
         };
-        let current = tab_label(&self.workspaces[w].tabs[t], cx).to_string();
+        let tab = &self.workspaces[w].tabs[t];
+        let current = tab_name(tab).unwrap_or_else(|| tab_label(tab, cx).to_string());
         self.renaming = Some((id, place));
         self.rename_input.update(cx, |input, cx| {
             input.set_value(current, window, cx);
@@ -863,6 +888,10 @@ impl CozzleApp {
             return;
         };
         let source = &self.workspaces[w].tabs[t];
+        // 같은 파일을 두 탭에서 따로 고치면 한쪽 변경이 덮이므로 편집 탭은 복제하지 않는다.
+        if source.kind == TabKind::Editor {
+            return;
+        }
         let mut copy = crate::workspace::Tab::new(source.kind, source.cwd.clone());
         copy.title = source.title.clone();
         self.workspaces[w].tabs.insert(t + 1, copy);
@@ -965,6 +994,163 @@ impl CozzleApp {
         }));
         entries.extend(path_entries(cwd, None, "작업 폴더 경로 복사"));
         entries
+    }
+
+    /// 파일을 편집 탭으로 열고 그 탭으로 간다. 이미 열린 파일이면 그 탭으로 간다.
+    /// `line`은 1부터 센다. 연 탭의 id를 돌려준다.
+    pub(super) fn open_file(
+        &mut self,
+        path: &Path,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        let path = path
+            .canonicalize()
+            .map_err(|e| format!("파일을 찾지 못했습니다: {e}"))?;
+        let open = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
+            ws.tabs
+                .iter()
+                .position(|tab| tab.file.as_ref() == Some(&path))
+                .map(|t| (w, t))
+        });
+        let (w, t) = match open {
+            Some(place) => place,
+            None => {
+                let text = ws_git::read_text(&path)?;
+                // 파일이 든 워크스페이스에 연다. 어디에도 없으면 지금 워크스페이스.
+                let w = self
+                    .workspaces
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, ws)| path.starts_with(&ws.root))
+                    .max_by_key(|(_, ws)| ws.root.as_os_str().len())
+                    .map_or(self.active_workspace, |(w, _)| w);
+                let cwd = path
+                    .parent()
+                    .map_or_else(|| self.workspaces[w].root.clone(), Path::to_path_buf);
+                let mut tab = crate::workspace::Tab::new(TabKind::Editor, cwd);
+                tab.editor = Some(self.make_editor(&path, text, window, cx));
+                tab.file = Some(path);
+                let ws = &mut self.workspaces[w];
+                ws.tabs.push(tab);
+                ws.open = true;
+                (w, ws.tabs.len() - 1)
+            }
+        };
+        self.select_tab(w, t);
+        self.focus_active(window, cx);
+        if let (Some(line), Some(editor)) = (line, self.workspaces[w].tabs[t].editor.clone()) {
+            let position = Position::new(line.saturating_sub(1), 0);
+            editor.update(cx, |state, cx| {
+                state.set_cursor_position(position, window, cx)
+            });
+        }
+        cx.notify();
+        Ok(self.workspaces[w].tabs[t].id)
+    }
+
+    /// 파일 글을 담은 코드 편집기. 확장자로 구문 강조 언어를 고른다.
+    fn make_editor(
+        &self,
+        path: &Path,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        let name = path
+            .extension()
+            .or(path.file_name())
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let language = match name.as_str() {
+            "jsx" | "mjs" | "cjs" => "javascript".to_owned(),
+            "mts" | "cts" => "typescript".to_owned(),
+            "htm" => "html".to_owned(),
+            "zsh" => "bash".to_owned(),
+            _ => name,
+        };
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language(language)
+                .default_value(text)
+        });
+        cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
+            if !matches!(event, InputEvent::Change) {
+                return;
+            }
+            let tab = this
+                .workspaces
+                .iter_mut()
+                .flat_map(|ws| ws.tabs.iter_mut())
+                .find(|tab| tab.editor.as_ref() == Some(&editor));
+            if let Some(tab) = tab
+                && !tab.dirty
+            {
+                tab.dirty = true;
+                cx.notify();
+            }
+        })
+        .detach();
+        editor
+    }
+
+    /// 보이는 편집 탭에 편집기가 없으면(세션 복원) 파일을 읽어 만든다. 못 읽으면 탭을 닫는다.
+    fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self
+            .workspaces
+            .get(self.active_workspace)
+            .and_then(|ws| ws.tabs.get(self.active_tab))
+        else {
+            return;
+        };
+        if tab.kind != TabKind::Editor || tab.editor.is_some() {
+            return;
+        }
+        let (id, file) = (tab.id, tab.file.clone().unwrap_or_default());
+        match ws_git::read_text(&file) {
+            Ok(text) => {
+                let editor = self.make_editor(&file, text, window, cx);
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.editor = Some(editor);
+                }
+            }
+            Err(error) => {
+                self.alert(
+                    "파일을 열지 못했습니다",
+                    format!("{} · {error}", display_path(&file)),
+                    true,
+                );
+                self.close_tabs(self.active_workspace, |_, tab| tab == id);
+            }
+        }
+    }
+
+    /// 보는 편집 탭의 글을 파일에 쓴다.
+    fn save_file(&mut self, cx: &mut Context<Self>) {
+        let workspace = self.active_workspace;
+        let Some(tab) = self
+            .workspaces
+            .get_mut(workspace)
+            .and_then(|ws| ws.tabs.get_mut(self.active_tab))
+        else {
+            return;
+        };
+        let (Some(file), Some(editor)) = (tab.file.clone(), tab.editor.clone()) else {
+            return;
+        };
+        match std::fs::write(&file, editor.read(cx).value().as_bytes()) {
+            Ok(()) => {
+                tab.dirty = false;
+                self.workspaces[workspace].refresh_git();
+            }
+            Err(error) => self.alert(
+                "파일을 저장하지 못했습니다",
+                format!("{} · {error}", display_path(&file)),
+                true,
+            ),
+        }
+        cx.notify();
     }
 
     fn show_panel(&mut self, panel: Panel) {
@@ -1224,6 +1410,9 @@ impl CozzleApp {
             Some(tab) if tab.browser.is_some() => {
                 tab.browser.as_ref().map(|b| b.read(cx).address_focus(cx))
             }
+            Some(tab) if tab.editor.is_some() => {
+                tab.editor.as_ref().map(|e| e.read(cx).focus_handle(cx))
+            }
             _ => None,
         }
         .unwrap_or_else(|| self.focus.clone());
@@ -1255,6 +1444,7 @@ impl Render for CozzleApp {
         self.ensure_terminal(window, cx);
         self.ensure_graph(cx);
         self.ensure_browser(window, cx);
+        self.ensure_editor(window, cx);
         self.show_active_browser(cx);
         self.update_awake(cx);
         if window.focused(cx).is_none() {
@@ -1422,6 +1612,7 @@ fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
         TabKind::Shell => ("square-terminal", theme::text_secondary()),
         TabKind::Browser => ("globe", theme::accent()),
         TabKind::Graph => ("git-graph", theme::graph()),
+        TabKind::Editor => ("file-code", theme::text_secondary()),
     }
 }
 
@@ -1563,6 +1754,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
             browser.update(cx, |b, cx| b.forward(cx));
         }
     }))
+    .on_action(cx.listener(|this: &mut A, _: &SaveFile, _, cx| this.save_file(cx)))
     .on_action(cx.listener(|this: &mut A, _: &CycleDevice, _, cx| {
         if let Some(browser) = this.active_browser() {
             browser.update(cx, |b, cx| b.cycle_device(cx));
@@ -1782,18 +1974,33 @@ fn kind_hint(kind: TabKind) -> Option<String> {
         TabKind::Shell => "새 탭 (터미널)",
         TabKind::Browser => "새 브라우저 탭",
         TabKind::Graph => "새 Git 그래프 탭",
+        TabKind::Editor => return None,
     })
 }
 
-/// 탭 이름. 브라우저 탭은 페이지 제목을 쓴다.
+/// 사용자가 붙인 이름, 없으면 편집 탭의 파일 이름.
+fn tab_name(tab: &crate::workspace::Tab) -> Option<String> {
+    tab.title.clone().or_else(|| {
+        tab.file
+            .as_ref()
+            .and_then(|f| f.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+    })
+}
+
+/// 탭 이름. 브라우저 탭은 페이지 제목을 쓰고, 저장하지 않은 편집 탭은 앞에 점을 붙인다.
 fn tab_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
-    if let Some(title) = &tab.title {
-        return title.clone().into();
+    let name = tab_name(tab).map(SharedString::from).unwrap_or_else(|| {
+        tab.browser
+            .as_ref()
+            .and_then(|b| b.read(cx).title().map(|t| SharedString::from(t.to_owned())))
+            .unwrap_or_else(|| tab.kind.label().into())
+    });
+    if tab.dirty {
+        format!("● {name}").into()
+    } else {
+        name
     }
-    tab.browser
-        .as_ref()
-        .and_then(|b| b.read(cx).title().map(|t| SharedString::from(t.to_owned())))
-        .unwrap_or_else(|| tab.kind.label().into())
 }
 
 fn icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {
@@ -2349,6 +2556,18 @@ impl CozzleApp {
                 .child(browser.clone())
                 .into_any_element();
         }
+        if let Some(editor) = &tab.editor {
+            return div()
+                .flex_1()
+                .min_h(px(0.))
+                .child(
+                    Editor::new(editor)
+                        .bordered(false)
+                        .font_family(theme::mono_font())
+                        .size_full(),
+                )
+                .into_any_element();
+        }
         if let Some(terminal) = &tab.terminal {
             let (menu_terminal, cwd) = (terminal.clone(), tab.cwd.clone());
             return div()
@@ -2686,8 +2905,14 @@ impl CozzleApp {
                 let is_changed = !row.is_dir && changed.contains(&relative.as_str());
                 let path = row.path.clone();
                 let (menu_path, is_dir) = (row.path.clone(), row.is_dir);
+                let (icon_name, tint) = if row.is_dir {
+                    icons::folder(&row.name, row.expanded)
+                } else {
+                    icons::file(&row.name)
+                };
                 div()
                     .id(("file", index))
+                    .when(icons::is_hidden(&row.name), |r| r.opacity(0.5))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -2702,12 +2927,18 @@ impl CozzleApp {
                     .pl(px(4. + row.depth as f32 * 14.))
                     .rounded(px(6.))
                     .hover(|s| s.bg(rgba(0xFFFFFF0F)))
-                    .when(row.is_dir, |r| {
-                        r.on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if is_dir {
                             this.workspaces[workspace].toggle_dir(&path);
-                            cx.notify();
-                        }))
-                    })
+                        } else if let Err(error) = this.open_file(&path, None, window, cx) {
+                            this.alert(
+                                "파일을 열지 못했습니다",
+                                format!("{} · {error}", display_path(&path)),
+                                true,
+                            );
+                        }
+                        cx.notify();
+                    }))
                     .child(div().w(px(10.)).flex_shrink_0().when(row.is_dir, |d| {
                         d.child(icon(
                             if row.expanded {
@@ -2719,19 +2950,7 @@ impl CozzleApp {
                             theme::text_muted(),
                         ))
                     }))
-                    .child(if row.is_dir {
-                        icon(
-                            if row.expanded {
-                                "folder-open"
-                            } else {
-                                "folder"
-                            },
-                            14.,
-                            theme::accent(),
-                        )
-                    } else {
-                        icon("file", 14., theme::text_muted())
-                    })
+                    .child(icon(icon_name, 14., rgb(tint)))
                     .child(
                         div()
                             .flex_1()
@@ -3286,6 +3505,7 @@ impl CozzleApp {
                                 .as_ref()
                                 .map(|b| b.read(cx).url(cx))
                                 .filter(|u| u.starts_with("http")),
+                            file: tab.file.clone(),
                             cwd,
                             resume,
                         }
@@ -3311,6 +3531,11 @@ impl CozzleApp {
                 workspace.tabs = ws
                     .tabs
                     .iter()
+                    // 그새 지워진 파일의 편집 탭은 되살리지 않는다.
+                    .filter(|saved| {
+                        saved.kind != TabKind::Editor
+                            || saved.file.as_ref().is_some_and(|f| f.is_file())
+                    })
                     .map(|saved| {
                         let cwd = if saved.cwd.is_dir() {
                             saved.cwd.clone()
@@ -3320,6 +3545,7 @@ impl CozzleApp {
                         let mut tab = crate::workspace::Tab::new(saved.kind, cwd);
                         tab.title = saved.title.clone();
                         tab.url = saved.url.clone();
+                        tab.file = saved.file.clone();
                         tab.startup = saved
                             .resume
                             .as_ref()

@@ -14,6 +14,8 @@ pub enum TabKind {
     Shell,
     Browser,
     Graph,
+    /// 파일 편집. 새 탭 메뉴에는 없고 파일 목록·`cozzle open`으로만 연다.
+    Editor,
 }
 
 impl TabKind {
@@ -24,6 +26,7 @@ impl TabKind {
             TabKind::Shell => "터미널",
             TabKind::Browser => "브라우저",
             TabKind::Graph => "Git 그래프",
+            TabKind::Editor => "편집기",
         }
     }
 }
@@ -47,6 +50,12 @@ pub struct Tab {
     pub browser: Option<gpui_kit::Entity<crate::browser::Browser>>,
     /// Git 그래프 탭의 커밋. 처음 보일 때 읽는다.
     pub graph: Option<crate::graph::GraphState>,
+    /// 편집 탭이 여는 파일.
+    pub file: Option<PathBuf>,
+    /// 편집 탭의 글. 처음 보일 때 파일을 읽어 만든다.
+    pub editor: Option<gpui_kit::Entity<gpui_kit::component::input::EditorState>>,
+    /// 저장하지 않은 변경이 있는지.
+    pub dirty: bool,
 }
 
 impl Tab {
@@ -61,8 +70,32 @@ impl Tab {
             terminal: None,
             browser: None,
             graph: None,
+            file: None,
+            editor: None,
+            dirty: false,
         }
     }
+}
+
+/// 편집 탭이 여는 가장 큰 파일.
+const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
+
+/// 편집 탭에 띄울 글을 읽는다. 너무 크거나 글자가 아닌 파일은 열지 않는다.
+pub fn read_text(path: &Path) -> Result<String, String> {
+    let size = fs::metadata(path)
+        .map_err(|e| format!("파일을 읽지 못했습니다: {e}"))?
+        .len();
+    if size > MAX_EDIT_BYTES {
+        return Err(format!(
+            "{:.1}MB라 열지 않습니다 (2MB까지)",
+            size as f64 / 1024. / 1024.
+        ));
+    }
+    let bytes = fs::read(path).map_err(|e| format!("파일을 읽지 못했습니다: {e}"))?;
+    if bytes.contains(&0) {
+        return Err("글자 파일이 아닙니다".into());
+    }
+    String::from_utf8(bytes).map_err(|_| "UTF-8 글자 파일이 아닙니다".into())
 }
 
 pub struct Workspace {
@@ -304,6 +337,22 @@ mod tests {
             git_result(&dir, &["log", "--format=%s"]).unwrap(),
             "첫 커밋"
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reads_only_small_text_files() {
+        let dir = std::env::temp_dir().join(format!("cozzle-read-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let text = dir.join("a.rs");
+        fs::write(&text, "fn main() {}\n").unwrap();
+        assert_eq!(read_text(&text).unwrap(), "fn main() {}\n");
+        let binary = dir.join("a.png");
+        fs::write(&binary, [0x89, b'P', 0, 1]).unwrap();
+        assert!(read_text(&binary).is_err());
+        let big = dir.join("big.txt");
+        fs::write(&big, vec![b'a'; MAX_EDIT_BYTES as usize + 1]).unwrap();
+        assert!(read_text(&big).unwrap_err().contains("MB"));
         fs::remove_dir_all(&dir).unwrap();
     }
 

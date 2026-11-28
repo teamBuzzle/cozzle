@@ -1,6 +1,7 @@
 mod app;
 mod browser;
 mod graph;
+mod icons;
 mod ipc;
 mod menu;
 mod session;

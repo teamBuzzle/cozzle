@@ -37,6 +37,7 @@ actions!(
         GoBack,
         GoForward,
         CycleDevice,
+        SaveFile,
     ]
 );
 
@@ -134,6 +135,7 @@ pub fn table() -> Vec<Shortcut> {
         row("브라우저 뒤로", "cmd-[", GoBack),
         row("브라우저 앞으로", "cmd-]", GoForward),
         row("브라우저 화면 크기 바꾸기", "cmd-shift-m", CycleDevice),
+        row("파일 저장", "cmd-s", SaveFile),
     ];
     for (i, digit) in DIGITS.iter().enumerate() {
         rows.push(Shortcut {

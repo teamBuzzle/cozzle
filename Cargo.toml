@@ -7,7 +7,21 @@ repository = "https://github.com/teamBuzzle/cozzle"
 
 [dependencies]
 gpui-cn = { version = "0.9", features = ["ghostty", "jetbrains-mono", "webview"] }
-gpui-kit = "0.8"
+# 파일 편집 탭의 구문 강조. JSON은 tree-sitter 기본에 들어 있다.
+gpui-kit = { version = "0.8", features = [
+    "tree-sitter-bash",
+    "tree-sitter-css",
+    "tree-sitter-go",
+    "tree-sitter-html",
+    "tree-sitter-javascript",
+    "tree-sitter-markdown",
+    "tree-sitter-python",
+    "tree-sitter-rust",
+    "tree-sitter-toml",
+    "tree-sitter-tsx",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
+] }
 serde_json = "1.0.154"
 smol = "2"
 toon-format = { version = "0.7.0", default-features = false }

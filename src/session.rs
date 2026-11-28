@@ -26,6 +26,8 @@ pub struct SavedTab {
     pub title: Option<String>,
     /// 브라우저 탭이 보던 주소.
     pub url: Option<String>,
+    /// 편집 탭이 열던 파일.
+    pub file: Option<PathBuf>,
     /// 터미널에서 돌던 에이전트와 그 세션 번호.
     pub resume: Option<(Agent, String)>,
 }
@@ -40,6 +42,7 @@ fn kind_name(kind: TabKind) -> &'static str {
         TabKind::Shell => "terminal",
         TabKind::Browser => "browser",
         TabKind::Graph => "graph",
+        TabKind::Editor => "editor",
     }
 }
 
@@ -74,6 +77,7 @@ fn to_json(saved: &Saved) -> Value {
                 "cwd": tab.cwd,
                 "title": tab.title,
                 "url": tab.url,
+                "file": tab.file,
                 "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
@@ -98,6 +102,7 @@ fn from_json(value: &Value) -> Option<Saved> {
                             "terminal" => TabKind::Shell,
                             "browser" => TabKind::Browser,
                             "graph" => TabKind::Graph,
+                            "editor" => TabKind::Editor,
                             _ => return None,
                         };
                         let resume = tab["resume"].as_object().and_then(|r| {
@@ -113,6 +118,7 @@ fn from_json(value: &Value) -> Option<Saved> {
                             cwd: PathBuf::from(tab["cwd"].as_str().unwrap_or_default()),
                             title: text(&tab["title"]),
                             url: text(&tab["url"]),
+                            file: text(&tab["file"]).map(PathBuf::from),
                             resume,
                         })
                     })
@@ -161,6 +167,7 @@ mod tests {
                         cwd: "/tmp/a/src".into(),
                         title: Some("dev".into()),
                         url: None,
+                        file: None,
                         resume: Some((Agent::Claude, "abc-123".into())),
                     },
                     SavedTab {
@@ -168,6 +175,15 @@ mod tests {
                         cwd: "/tmp/a".into(),
                         title: None,
                         url: Some("http://localhost:3000".into()),
+                        file: None,
+                        resume: None,
+                    },
+                    SavedTab {
+                        kind: TabKind::Editor,
+                        cwd: "/tmp/a".into(),
+                        title: None,
+                        url: None,
+                        file: Some("/tmp/a/main.rs".into()),
                         resume: None,
                     },
                 ],
@@ -181,6 +197,11 @@ mod tests {
         assert_eq!(tabs[0].resume.as_ref().unwrap().1, "abc-123");
         assert_eq!(tabs[1].url.as_deref(), Some("http://localhost:3000"));
         assert!(!back.workspaces[0].open);
+        assert!(tabs[2].kind == TabKind::Editor);
+        assert_eq!(
+            tabs[2].file.as_deref(),
+            Some(std::path::Path::new("/tmp/a/main.rs"))
+        );
     }
 
     #[test]

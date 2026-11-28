@@ -21,6 +21,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--limit",
     "--color",
     "--label",
+    "--line",
 ];
 
 struct Args {
@@ -77,6 +78,7 @@ fn kind_name(kind: TabKind) -> &'static str {
         TabKind::Shell => "terminal",
         TabKind::Browser => "browser",
         TabKind::Graph => "graph",
+        TabKind::Editor => "editor",
     }
 }
 
@@ -190,6 +192,14 @@ impl CozzleApp {
             Some("tab") => self.tab_command(&args, caller, window, cx),
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
             Some("browser") => self.browser_command(&args, caller, reply.clone(), window, cx),
+            Some("open") => Answer::Now(match args.word(1) {
+                Some(file) => {
+                    let line = args.flags.get("--line").and_then(|n| n.parse().ok());
+                    self.open_file(Path::new(file), line, window, cx)
+                        .map(|id| json!({ "id": id, "kind": "editor" }))
+                }
+                None => Err("open <파일> [--line N]".into()),
+            }),
             Some("search") => Answer::Now(self.search_command(&args, caller)),
             Some("git") => Answer::Now(self.git_command(&args, caller)),
             Some("panel") => Answer::Now(match args.word(1).and_then(parse_panel) {

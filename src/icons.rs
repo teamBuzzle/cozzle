@@ -30,7 +30,9 @@ pub fn file(name: &str) -> Icon {
         return ("test-tube", 0x4CAF50);
     }
     match lower.as_str() {
-        "dockerfile" | "docker-compose.yml" | "docker-compose.yaml" | "compose.yaml" => return ("container", 0x2496ED),
+        "dockerfile" | "docker-compose.yml" | "docker-compose.yaml" | "compose.yaml" => {
+            return ("container", 0x2496ED);
+        }
         "license" | "license.md" | "licence" => return ("key", 0xD4AF37),
         ".gitignore" | ".gitattributes" | ".gitmodules" => return ("git-branch", 0xF14E32),
         "package.json" => return ("package", 0xCB3837),
@@ -51,7 +53,9 @@ pub fn file(name: &str) -> Icon {
         "js" | "mjs" | "cjs" => ("file-code", 0xF7DF1E),
         "py" => ("file-code", 0x3572A5),
         "go" => ("file-code", 0x00ADD8),
-        "java" | "kt" | "swift" | "c" | "h" | "cpp" | "hpp" | "cs" | "rb" | "php" | "zig" => ("file-code", 0xB07219),
+        "java" | "kt" | "swift" | "c" | "h" | "cpp" | "hpp" | "cs" | "rb" | "php" | "zig" => {
+            ("file-code", 0xB07219)
+        }
         "vue" | "svelte" | "astro" => ("file-code", 0x41B883),
         "html" | "htm" | "xml" => ("code-xml", 0xE34C26),
         "css" | "scss" | "sass" | "less" => ("palette", 0x42A5F5),
@@ -59,7 +63,9 @@ pub fn file(name: &str) -> Icon {
         "md" | "mdx" | "txt" | "rst" => ("file-text", 0x519ABA),
         "toml" | "yaml" | "yml" | "ini" | "conf" | "cfg" | "editorconfig" => ("file-cog", 0x6D8086),
         "sh" | "zsh" | "bash" | "fish" | "ps1" => ("file-terminal", 0x89E051),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "avif" | "bmp" => ("file-image", 0xA074C4),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "avif" | "bmp" => {
+            ("file-image", 0xA074C4)
+        }
         "mp4" | "mov" | "webm" | "mkv" => ("file-video-camera", 0xFD971F),
         "mp3" | "wav" | "ogg" | "flac" | "m4a" => ("file-music", 0xFD971F),
         "zip" | "tar" | "gz" | "tgz" | "7z" | "rar" | "dmg" => ("file-archive", 0xAFB42B),
@@ -73,13 +79,19 @@ pub fn file(name: &str) -> Icon {
 }
 
 /// 터미널 앞에서 도는 프로그램의 아이콘. 셸이면 None(기본 터미널 아이콘).
+// 탭 아이콘 작업이 쓴다. 그 전까지는 테스트에서만 부른다.
+#[allow(dead_code)]
 pub fn program(name: &str) -> Option<Icon> {
     let name = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
     Some(match name.as_str() {
         "claude" => ("sparkles", 0xD97757),
         "codex" => ("bot", 0x10A37F),
-        "vim" | "nvim" | "vi" | "nano" | "hx" | "helix" | "emacs" | "micro" => ("file-pen", 0x57A143),
-        "node" | "npm" | "pnpm" | "yarn" | "npx" | "bun" | "bunx" | "deno" | "tsx" => ("package", 0x83CD29),
+        "vim" | "nvim" | "vi" | "nano" | "hx" | "helix" | "emacs" | "micro" => {
+            ("file-pen", 0x57A143)
+        }
+        "node" | "npm" | "pnpm" | "yarn" | "npx" | "bun" | "bunx" | "deno" | "tsx" => {
+            ("package", 0x83CD29)
+        }
         "python" | "python3" | "ipython" | "uv" | "pip" | "pip3" => ("code", 0x3572A5),
         "cargo" | "rustc" => ("package", 0xDEA584),
         "go" => ("code", 0x00ADD8),

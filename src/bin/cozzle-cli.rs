@@ -86,6 +86,7 @@ fn main() -> ExitCode {
 }
 
 fn request(addr: &str, token: &str, args: &[String]) -> ExitCode {
+    let args = absolute_open_path(args);
     let body = json!({
         "token": token,
         "tab": std::env::var("COZZLE_TAB").ok(),
@@ -117,6 +118,29 @@ fn request(addr: &str, token: &str, args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `open <파일>`의 상대 경로를 이 셸의 작업 폴더 기준 절대 경로로 바꾼다.
+/// 앱은 명령을 부른 셸이 어느 폴더에 있는지 모른다.
+fn absolute_open_path(args: &[String]) -> Vec<String> {
+    let mut out = args.to_vec();
+    if args.first().map(String::as_str) != Some("open") {
+        return out;
+    }
+    let mut i = 1;
+    while i < out.len() {
+        if out[i] == "--line" {
+            i += 2;
+        } else if out[i].starts_with("--") {
+            i += 1;
+        } else {
+            if let Ok(path) = std::path::absolute(&out[i]) {
+                out[i] = path.to_string_lossy().into_owned();
+            }
+            break;
+        }
+    }
+    out
 }
 
 /// 글자는 그대로, 구조가 있는 값은 TOON으로 찍는다.
@@ -175,6 +199,18 @@ mod tests {
     #[test]
     fn quotes_for_shell() {
         assert_eq!(quote("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn makes_open_path_absolute() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let out = absolute_open_path(&args(&["open", "--line", "3", "src/a.rs"]));
+        assert_eq!(&out[..3], &args(&["open", "--line", "3"])[..]);
+        assert!(std::path::Path::new(&out[3]).is_absolute() && out[3].ends_with("src/a.rs"));
+        assert_eq!(
+            absolute_open_path(&args(&["tab", "x"])),
+            args(&["tab", "x"])
+        );
     }
 
     #[test]
