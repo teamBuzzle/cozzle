@@ -256,24 +256,26 @@
     // 그림 층은 클릭을 막지 않는다.
     draw: (spec) => {
       const NS = "http://www.w3.org/2000/svg";
-      // 화면에 고정한 층 안에 문서 좌표로 그리고, 스크롤만큼 옮긴다.
-      // 페이지 CSS가 html·body 위치를 바꿔도 어긋나지 않는다.
+      // 그림 층을 문서 안에 두어 페이지와 함께 스크롤되게 한다(스크롤 이벤트로 따라가면 한 박자 늦다).
+      // 페이지 CSS가 html 위치를 옮겨도 어긋나지 않게, 그릴 때마다 실제 원점을 재서 보정한다.
       let svg = document.getElementById("__cozzle_draw");
       if (!svg) {
         svg = document.createElementNS(NS, "svg");
         svg.id = "__cozzle_draw";
-        svg.setAttribute(
-          "style",
-          "all:initial;position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483647;overflow:visible;opacity:1;filter:none;mix-blend-mode:normal"
-        );
         const layer = document.createElementNS(NS, "g");
         layer.id = "__cozzle_layer";
         svg.appendChild(layer);
         document.documentElement.appendChild(svg);
-        const follow = () => layer.setAttribute("transform", `translate(${-scrollX},${-scrollY})`);
-        addEventListener("scroll", follow, { passive: true });
-        follow();
       }
+      const doc = document.documentElement;
+      svg.setAttribute(
+        "style",
+        `all:initial;position:absolute;left:0;top:0;width:${Math.max(doc.scrollWidth, innerWidth)}px;height:${Math.max(doc.scrollHeight, innerHeight)}px;pointer-events:none;z-index:2147483647;overflow:visible;opacity:1;filter:none;mix-blend-mode:normal;transform:none`
+      );
+      const origin = svg.getBoundingClientRect();
+      const dx = origin.left + scrollX;
+      const dy = origin.top + scrollY;
+      if (dx || dy) svg.style.transform = `translate(${-dx}px, ${-dy}px)`;
       const layer = document.getElementById("__cozzle_layer");
       if (spec.shape === "clear") {
         layer.replaceChildren();
@@ -287,21 +289,21 @@
         parent.appendChild(el);
         return el;
       };
-      // 흰 테두리를 먼저 깔고 그 위에 색 선을 그려 어떤 배경에서도 또렷하게 보이게 한다.
+      // 단색 선에 부드러운 그림자만 둔다. 밝은 배경·어두운 배경 모두에서 떠 보인다.
+      const SHADOW = "filter: drop-shadow(0 2px 5px rgba(0,0,0,.35))";
       const stroke = (tag, attrs) => {
-        const group = make("g", { style: "filter: drop-shadow(0 1px 2px rgba(0,0,0,.55))" });
-        make(tag, { ...attrs, fill: "none", stroke: "#fff", "stroke-width": width + 3, "stroke-linecap": "round", "stroke-linejoin": "round" }, group);
+        const group = make("g", { style: SHADOW });
         make(tag, { ...attrs, fill: "none", stroke: color, "stroke-width": width, "stroke-linecap": "round", "stroke-linejoin": "round" }, group);
         return group;
       };
       const label = (x, y, text) => {
         if (!text) return;
-        const group = make("g", { style: "filter: drop-shadow(0 1px 3px rgba(0,0,0,.5))" });
+        const group = make("g", { style: SHADOW });
         const size = spec.size || 15;
         const t = make("text", { x, y, fill: "#fff", "font-size": size, "font-family": "-apple-system, 'Apple SD Gothic Neo', sans-serif", "font-weight": 700 }, group);
         t.textContent = text;
         const b = t.getBBox();
-        const bg = make("rect", { x: b.x - 8, y: b.y - 4, width: b.width + 16, height: b.height + 8, rx: 6, fill: color, stroke: "#fff", "stroke-width": 2 }, group);
+        const bg = make("rect", { x: b.x - 8, y: b.y - 4, width: b.width + 16, height: b.height + 8, rx: 6, fill: color }, group);
         group.insertBefore(bg, t);
       };
       let box = null;
@@ -338,8 +340,8 @@
             const angle = Math.atan2(spec.y2 - spec.y1, spec.x2 - spec.x1);
             const head = 18;
             const point = (a) => `${spec.x2 - head * Math.cos(angle - a)},${spec.y2 - head * Math.sin(angle - a)}`;
-            const tip = make("g", { style: "filter: drop-shadow(0 1px 2px rgba(0,0,0,.55))" });
-            make("polygon", { points: `${spec.x2},${spec.y2} ${point(0.5)} ${point(-0.5)}`, fill: color, stroke: "#fff", "stroke-width": 2, "stroke-linejoin": "round" }, tip);
+            const tip = make("g", { style: SHADOW });
+            make("polygon", { points: `${spec.x2},${spec.y2} ${point(0.5)} ${point(-0.5)}`, fill: color, stroke: color, "stroke-width": 2, "stroke-linejoin": "round" }, tip);
           }
           label(spec.x1, spec.y1 - 12, spec.label);
           break;

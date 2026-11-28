@@ -107,6 +107,7 @@ pub struct CozzleApp {
     /// 보조 키를 누를 때마다 올린다. 늦게 끝난 타이머가 지난 누름에 반응하지 않게 한다.
     hint_press: u64,
     palette: Option<Palette>,
+    settings_tab: SettingsTab,
     /// Cozzle 터미널에 넣는 CLI 환경 변수. 서버를 못 열었으면 비어 있다.
     ipc_env: Vec<(String, String)>,
     /// 에이전트가 도는 동안 잠자기를 막는 프로세스.
@@ -238,6 +239,7 @@ impl CozzleApp {
             show_hints: None,
             hint_press: 0,
             palette: None,
+            settings_tab: SettingsTab::Agent,
             ipc_env: Vec::new(),
             awake: None,
         };
@@ -1604,6 +1606,64 @@ fn key_badge(keys: String) -> Div {
         .child(keys)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsTab {
+    Agent,
+    Terminal,
+    Shortcuts,
+}
+
+impl SettingsTab {
+    const ALL: [SettingsTab; 3] = [
+        SettingsTab::Agent,
+        SettingsTab::Terminal,
+        SettingsTab::Shortcuts,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            SettingsTab::Agent => "에이전트",
+            SettingsTab::Terminal => "터미널",
+            SettingsTab::Shortcuts => "단축키",
+        }
+    }
+}
+
+/// 설정 종류를 고르는 밑줄 탭.
+fn settings_tabs(current: SettingsTab, cx: &Context<CozzleApp>) -> Div {
+    div()
+        .flex()
+        .gap(px(16.))
+        .px(px(10.))
+        .mb(px(8.))
+        .border_b_1()
+        .border_color(theme::border())
+        .children(SettingsTab::ALL.into_iter().map(|tab| {
+            let on = tab == current;
+            div()
+                .id(tab.label())
+                .py(px(8.))
+                .border_b_2()
+                .border_color(if on {
+                    theme::accent()
+                } else {
+                    rgba(0x00000000)
+                })
+                .text_color(if on {
+                    theme::text()
+                } else {
+                    theme::text_muted()
+                })
+                .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .hover(|d| d.text_color(theme::text()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings_tab = tab;
+                    cx.notify();
+                }))
+                .child(tab.label())
+        }))
+}
+
 /// 설정 한 줄: 제목, 설명, 오른쪽 스위치.
 fn toggle_row(
     id: &'static str,
@@ -2882,14 +2942,9 @@ impl CozzleApp {
 
     fn render_settings(&self, cx: &Context<Self>) -> impl IntoElement {
         let size = self.settings.terminal_font_size;
-        let hints = self.show_hints;
         let step = |id: &'static str, label: &'static str, delta: f32| {
-            let action = if delta > 0. {
-                "터미널 글자 크게"
-            } else {
-                "터미널 글자 작게"
-            };
-            keyed(div().id(id), action, hints)
+            div()
+                .id(id)
                 .size(px(26.))
                 .flex()
                 .items_center()
@@ -2906,80 +2961,81 @@ impl CozzleApp {
         div()
             .flex()
             .flex_col()
-            .child(section_label("에이전트"))
-            .child(toggle_row(
-                "bypass-permissions",
-                "권한 확인 없이 실행",
-                "Cozzle에서 연 Claude Code·Codex에 bypassPermissions를 켭니다. 새로 여는 세션부터 적용됩니다.",
-                self.settings.bypass_permissions,
-                cx.listener(|this, _, _, cx| {
-                    this.settings.bypass_permissions = !this.settings.bypass_permissions;
-                    this.settings_error = this.settings.save().err();
-                    cx.notify();
-                }),
-            ))
-            .child(toggle_row(
-                "keep-awake",
-                "작업 중 잠자기 막기",
-                "Claude Code·Codex가 도는 동안 화면이 꺼지거나 잠자기에 들지 않게 합니다.",
-                self.settings.keep_awake,
-                cx.listener(|this, _, _, cx| {
-                    this.settings.keep_awake = !this.settings.keep_awake;
-                    this.settings_error = this.settings.save().err();
-                    cx.notify();
-                }),
-            ))
-            .child(section_label("터미널"))
-            .child(
-                div()
-                    .h(px(36.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child("글자 크기")
+            .child(settings_tabs(self.settings_tab, cx))
+            .map(|panel| match self.settings_tab {
+                SettingsTab::Agent => panel
+                    .child(toggle_row(
+                        "bypass-permissions",
+                        "권한 확인 없이 실행",
+                        "새로 여는 Claude Code·Codex부터 적용",
+                        self.settings.bypass_permissions,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings.bypass_permissions = !this.settings.bypass_permissions;
+                            this.settings_error = this.settings.save().err();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(toggle_row(
+                        "keep-awake",
+                        "작업 중 잠자기 막기",
+                        "Claude Code·Codex가 도는 동안",
+                        self.settings.keep_awake,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings.keep_awake = !this.settings.keep_awake;
+                            this.settings_error = this.settings.save().err();
+                            cx.notify();
+                        }),
+                    )),
+                SettingsTab::Terminal => panel
                     .child(
                         div()
+                            .h(px(36.))
+                            .px(px(10.))
                             .flex()
                             .items_center()
-                            .gap(px(8.))
-                            .child(step("font-smaller", "−", -1.))
+                            .justify_between()
+                            .child("글자 크기")
                             .child(
                                 div()
-                                    .w(px(36.))
                                     .flex()
-                                    .justify_center()
-                                    .font_family(theme::mono_font())
-                                    .child(format!("{size:.0}")),
-                            )
-                            .child(step("font-larger", "+", 1.)),
-                    ),
-            )
-            .children(
-                self.settings_error.clone().map(|e| {
-                    status_line(format!("설정을 저장하지 못했습니다: {e}"), true).px(px(10.))
-                }),
-            )
-            .child(note("설정은 ~/.config/cozzle/settings.json 에 저장됩니다."))
-            .child(section_label("단축키"))
-            .children(shortcuts::list().into_iter().map(|(label, keys)| {
-                div()
-                    .h(px(24.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(px(12.))
-                    .child(div().text_color(theme::text_secondary()).child(label))
-                    .child(
-                        div()
-                            .px(px(6.))
-                            .rounded(px(4.))
-                            .bg(theme::selection())
-                            .text_size(px(11.))
-                            .child(keys),
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(step("font-smaller", "−", -1.))
+                                    .child(
+                                        div()
+                                            .w(px(36.))
+                                            .flex()
+                                            .justify_center()
+                                            .font_family(theme::mono_font())
+                                            .child(format!("{size:.0}")),
+                                    )
+                                    .child(step("font-larger", "+", 1.)),
+                            ),
                     )
-            }))
+                    .children(self.settings_error.clone().map(|e| {
+                        status_line(format!("설정을 저장하지 못했습니다: {e}"), true).px(px(10.))
+                    })),
+                SettingsTab::Shortcuts => {
+                    panel.children(shortcuts::list().into_iter().map(|(label, keys)| {
+                        div()
+                            .h(px(24.))
+                            .px(px(10.))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(px(12.))
+                            .child(div().text_color(theme::text_secondary()).child(label))
+                            .child(
+                                div()
+                                    .px(px(6.))
+                                    .rounded(px(4.))
+                                    .bg(theme::selection())
+                                    .text_size(px(11.))
+                                    .child(keys),
+                            )
+                    }))
+                }
+            })
     }
 
     fn render_search(&self, cx: &Context<Self>) -> impl IntoElement {
