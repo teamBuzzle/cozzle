@@ -6,6 +6,8 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/teamBuzzle/cozzle"
 
 [dependencies]
-gpui-cn = { version = "0.9", features = ["ghostty", "jetbrains-mono"] }
+gpui-cn = { version = "0.9", features = ["ghostty", "jetbrains-mono", "webview"] }
 gpui-kit = "0.8"
 serde_json = "1.0.154"
+smol = "2"
+wry = { version = "0.53.3", package = "lb-wry" }

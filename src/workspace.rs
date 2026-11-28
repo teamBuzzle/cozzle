@@ -12,50 +12,19 @@ const MAX_FILE_ROWS: usize = 2000;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TabKind {
     Shell,
-    Claude,
-    Codex,
+    Browser,
     Graph,
 }
 
 impl TabKind {
-    pub const ALL: [TabKind; 4] = [
-        TabKind::Shell,
-        TabKind::Claude,
-        TabKind::Codex,
-        TabKind::Graph,
-    ];
+    pub const ALL: [TabKind; 3] = [TabKind::Shell, TabKind::Browser, TabKind::Graph];
 
     pub fn label(self) -> &'static str {
         match self {
             TabKind::Shell => "터미널",
-            TabKind::Claude => "Claude",
-            TabKind::Codex => "Codex",
+            TabKind::Browser => "브라우저",
             TabKind::Graph => "Git 그래프",
         }
-    }
-
-    pub fn menu_label(self) -> &'static str {
-        match self {
-            TabKind::Claude => "Claude Code",
-            other => other.label(),
-        }
-    }
-
-    pub fn is_agent(self) -> bool {
-        matches!(self, TabKind::Claude | TabKind::Codex)
-    }
-
-    /// 탭이 셸을 연 뒤 바로 입력할 명령. 에이전트가 끝나도 셸은 남는다.
-    pub fn startup_command(self) -> Option<&'static str> {
-        match self {
-            TabKind::Claude => Some("claude\n"),
-            TabKind::Codex => Some("codex\n"),
-            TabKind::Shell | TabKind::Graph => None,
-        }
-    }
-
-    pub fn has_terminal(self) -> bool {
-        self != TabKind::Graph
     }
 }
 
@@ -66,27 +35,22 @@ pub struct Tab {
     pub id: usize,
     pub kind: TabKind,
     pub cwd: PathBuf,
-    /// 에이전트 탭이 작업 중인 브랜치. 에이전트가 아니면 비운다.
-    pub branch: Option<String>,
     /// 처음 화면에 보일 때 만든다. Git 그래프 탭은 비운다.
     pub terminal: Option<gpui_kit::Entity<gpui_cn::terminal::TerminalState>>,
+    /// 브라우저 탭의 페이지. 처음 보일 때 만든다.
+    pub browser: Option<gpui_kit::Entity<crate::browser::Browser>>,
     /// Git 그래프 탭의 커밋. 처음 보일 때 읽는다.
     pub graph: Option<crate::graph::GraphState>,
 }
 
 impl Tab {
     pub fn new(kind: TabKind, cwd: PathBuf) -> Self {
-        let branch = if kind.is_agent() {
-            git_branch(&cwd)
-        } else {
-            None
-        };
         Self {
             id: NEXT_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             kind,
             cwd,
-            branch,
             terminal: None,
+            browser: None,
             graph: None,
         }
     }
@@ -120,11 +84,6 @@ impl Workspace {
 
     pub fn refresh_git(&mut self) {
         self.changes = git_status(&self.root);
-        for tab in &mut self.tabs {
-            if tab.kind.is_agent() {
-                tab.branch = git_branch(&tab.cwd);
-            }
-        }
     }
 
     pub fn toggle_dir(&mut self, path: &Path) {
@@ -283,13 +242,6 @@ pub fn push(root: &Path) -> Result<String, String> {
             out
         }
     })
-}
-
-pub fn git_branch(dir: &Path) -> Option<String> {
-    let name = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])?
-        .trim()
-        .to_string();
-    (!name.is_empty()).then_some(name)
 }
 
 pub fn git_status(dir: &Path) -> Vec<Change> {

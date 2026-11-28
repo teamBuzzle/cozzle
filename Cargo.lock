@@ -1186,7 +1186,9 @@ version = "0.1.0"
 dependencies = [
  "gpui-cn",
  "gpui-kit",
+ "lb-wry",
  "serde_json",
+ "smol",
 ]
 
 [[package]]
@@ -2510,6 +2512,7 @@ dependencies = [
  "gpui-kit",
  "gpui-webview",
  "image",
+ "lb-wry",
  "libc",
  "nucleo-matcher",
  "portable-pty",

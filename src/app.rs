@@ -9,8 +9,10 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::browser::Browser;
 use crate::graph::{self, Graph, GraphState};
 use crate::sessions::{self, Agent, Session};
+use crate::settings::{self, Settings};
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
 use crate::workspace::{self as ws_git, Hit, TabKind, Workspace};
@@ -30,6 +32,10 @@ enum Panel {
     SourceControl,
     Search,
     Sessions,
+    /// 상단 벨 버튼. 구역 버튼 줄에는 없다.
+    Notifications,
+    /// 상단 톱니 버튼. 구역 버튼 줄에는 없다.
+    Settings,
 }
 
 impl Panel {
@@ -46,6 +52,8 @@ impl Panel {
             Panel::SourceControl => "소스 제어",
             Panel::Search => "검색",
             Panel::Sessions => "세션",
+            Panel::Notifications => "알림",
+            Panel::Settings => "설정",
         }
     }
 }
@@ -67,7 +75,25 @@ pub struct CozzleApp {
     git_busy: bool,
     /// 마지막 커밋·올리기의 결과.
     git_result: Option<Result<String, String>>,
+    /// 탭 줄 오른쪽 + 메뉴를 펼쳤는지.
+    strip_menu: bool,
+    /// 새것이 앞.
+    alerts: Vec<Alert>,
+    unread: usize,
+    settings: Settings,
+    settings_error: Option<String>,
 }
+
+/// 알림 한 건. 터미널 프로그램의 알림, 비정상 종료, 커밋·올리기 결과.
+struct Alert {
+    title: String,
+    body: String,
+    failed: bool,
+    at: std::time::SystemTime,
+}
+
+/// 알림을 이만큼만 남긴다.
+const MAX_ALERTS: usize = 100;
 
 impl CozzleApp {
     pub fn new(roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -100,6 +126,11 @@ impl CozzleApp {
             commit_input,
             git_busy: false,
             git_result: None,
+            strip_menu: false,
+            alerts: Vec::new(),
+            unread: 0,
+            settings: Settings::load(),
+            settings_error: None,
         };
         app.reload_sessions(cx);
         Self::watch_usage(cx);
@@ -119,6 +150,37 @@ impl CozzleApp {
             .ok();
         })
         .detach();
+    }
+
+    fn alert(&mut self, title: impl Into<String>, body: impl Into<String>, failed: bool) {
+        self.alerts.insert(
+            0,
+            Alert {
+                title: title.into(),
+                body: body.into(),
+                failed,
+                at: std::time::SystemTime::now(),
+            },
+        );
+        self.alerts.truncate(MAX_ALERTS);
+        if self.panel != Panel::Notifications {
+            self.unread += 1;
+        }
+    }
+
+    fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        let size = size.clamp(settings::MIN_FONT_SIZE, settings::MAX_FONT_SIZE);
+        self.settings.terminal_font_size = size;
+        self.settings_error = self.settings.save().err();
+        for terminal in self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter_map(|tab| tab.terminal.clone())
+        {
+            terminal.update(cx, |state, cx| state.set_font_size(px(size), cx));
+        }
+        cx.notify();
     }
 
     fn run_search(&mut self, cx: &mut Context<Self>) {
@@ -179,6 +241,15 @@ impl CozzleApp {
                     this.clear_commit_message(cx);
                 }
                 this.git_busy = false;
+                let (title, body, failed) = match &result {
+                    Ok(out) => (
+                        "Git 완료",
+                        out.lines().next().unwrap_or("완료").to_owned(),
+                        false,
+                    ),
+                    Err(error) => ("Git 실패", error.clone(), true),
+                };
+                this.alert(title, body, failed);
                 this.git_result = Some(result);
                 if let Some(ws) = this.workspaces.get_mut(workspace) {
                     ws.refresh_git();
@@ -276,6 +347,9 @@ impl CozzleApp {
     }
 
     fn show_panel(&mut self, panel: Panel) {
+        if panel == Panel::Notifications {
+            self.unread = 0;
+        }
         self.panel = panel;
         if panel == Panel::SourceControl {
             self.workspaces[self.active_workspace].refresh_git();
@@ -291,21 +365,57 @@ impl CozzleApp {
         else {
             return;
         };
-        if tab.terminal.is_some() || !tab.kind.has_terminal() {
+        if tab.terminal.is_some() || tab.kind != TabKind::Shell {
             return;
         }
-        let mut options =
+        let options =
             LocalTerminalOptions::default().with_cwd(WorkingDirectory::Path(tab.cwd.clone()));
-        if let Some(command) = tab.kind.startup_command() {
-            options = options.with_input(command);
-        }
         let terminal =
             cx.new(|cx| TerminalState::local(options, theme::terminal_config(), window, cx));
+        let size = px(self.settings.terminal_font_size);
+        terminal.update(cx, |state, cx| state.set_font_size(size, cx));
         cx.subscribe(&terminal, Self::on_terminal_event).detach();
         cx.observe(&terminal, |_, _, cx| cx.notify()).detach();
         let focus = terminal.read(cx).focus_handle().clone();
         focus.focus(window, cx);
         tab.terminal = Some(terminal);
+    }
+
+    /// 보이는 브라우저 탭에 페이지가 없으면 만든다.
+    fn ensure_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self
+            .workspaces
+            .get_mut(self.active_workspace)
+            .and_then(|ws| ws.tabs.get_mut(self.active_tab))
+        else {
+            return;
+        };
+        if tab.kind != TabKind::Browser || tab.browser.is_some() {
+            return;
+        }
+        match Browser::open(window, cx) {
+            Ok(browser) => {
+                cx.observe(&browser, |_, _, cx| cx.notify()).detach();
+                tab.browser = Some(browser);
+            }
+            Err(error) => {
+                // 다시 그릴 때마다 실패를 되풀이하지 않게 탭을 터미널로 바꾼다.
+                tab.kind = TabKind::Shell;
+                self.alert("브라우저를 열지 못했습니다", error.to_string(), true);
+            }
+        }
+    }
+
+    /// 보는 탭의 웹뷰만 보이게 한다. 운영체제 뷰라 숨기지 않으면 다른 탭 위에 남는다.
+    fn show_active_browser(&mut self, cx: &mut Context<Self>) {
+        for (w, ws) in self.workspaces.iter().enumerate() {
+            for (t, tab) in ws.tabs.iter().enumerate() {
+                if let Some(browser) = &tab.browser {
+                    let shown = w == self.active_workspace && t == self.active_tab;
+                    browser.update(cx, |b, cx| b.set_shown(shown, cx));
+                }
+            }
+        }
     }
 
     /// 보이는 Git 그래프 탭의 커밋을 아직 안 읽었으면 뒤에서 읽는다.
@@ -364,7 +474,27 @@ impl CozzleApp {
                     self.workspaces[workspace].tabs[index].cwd = cwd.to_path_buf();
                 }
             }
-            TerminalEvent::Exited(_) => {
+            TerminalEvent::Notification { title, body } => {
+                let title = if title.is_empty() {
+                    "터미널 알림"
+                } else {
+                    title.as_ref()
+                };
+                let place = self.workspaces[workspace].name.clone();
+                self.alert(format!("{title} · {place}"), body.to_string(), false);
+            }
+            TerminalEvent::Failed(error) => {
+                self.alert("터미널을 시작하지 못했습니다", error.to_string(), true);
+            }
+            TerminalEvent::Exited(status) => {
+                if status.is_abnormal() {
+                    let code = status.code().map_or("신호".into(), |c| c.to_string());
+                    self.alert(
+                        "터미널이 비정상 종료됐습니다",
+                        format!("{} · 종료 코드 {code}", self.workspaces[workspace].name),
+                        true,
+                    );
+                }
                 let previous = (self.active_workspace, self.active_tab);
                 self.active_workspace = workspace;
                 self.close_tab(index);
@@ -393,6 +523,8 @@ impl Render for CozzleApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_terminal(window, cx);
         self.ensure_graph(cx);
+        self.ensure_browser(window, cx);
+        self.show_active_browser(cx);
         div()
             .size_full()
             .flex()
@@ -427,10 +559,17 @@ fn icon(name: &str, size: f32, color: Rgba) -> Svg {
 fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
     match kind {
         TabKind::Shell => ("square-terminal", theme::text_secondary()),
-        TabKind::Claude => ("square-terminal", theme::claude()),
-        TabKind::Codex => ("square-terminal", theme::codex()),
+        TabKind::Browser => ("globe", theme::accent()),
         TabKind::Graph => ("git-graph", theme::graph()),
     }
+}
+
+/// 탭 이름. 브라우저 탭은 페이지 제목을 쓴다.
+fn tab_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
+    tab.browser
+        .as_ref()
+        .and_then(|b| b.read(cx).title().map(|t| SharedString::from(t.to_owned())))
+        .unwrap_or_else(|| tab.kind.label().into())
 }
 
 fn icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {
@@ -444,16 +583,6 @@ fn icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {
         .rounded(px(6.))
         .hover(|s| s.bg(theme::selection()))
         .child(icon(name, 16., theme::text_secondary()))
-}
-
-fn mono(text: impl Into<SharedString>) -> Div {
-    div()
-        .font_family(theme::mono_font())
-        .text_size(px(11.))
-        .text_color(theme::text_muted())
-        .min_w(px(0.))
-        .truncate()
-        .child(text.into())
 }
 
 fn section_label(text: &'static str) -> Div {
@@ -618,8 +747,13 @@ impl CozzleApp {
                             cx.notify();
                         }))
                         .child(icon(icon_name, 14., tint))
-                        .child(div().flex_shrink_0().child(tab.kind.label()))
-                        .children(tab.branch.clone().map(mono))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
+                                .child(tab_label(tab, cx)),
+                        )
                 }))
                 .child(self.render_new_tab(index, cx))
             })
@@ -669,7 +803,7 @@ impl CozzleApp {
                             cx.notify();
                         }))
                         .child(icon(icon_name, 14., tint))
-                        .child(kind.menu_label())
+                        .child(kind.label())
                 }))
             })
     }
@@ -721,8 +855,7 @@ impl CozzleApp {
                                 cx.notify();
                             }))
                             .child(icon(icon_name, 13., tint))
-                            .child(div().flex_shrink_0().child(tab.kind.label()))
-                            .children(tab.branch.clone().map(mono))
+                            .child(div().min_w(px(0.)).truncate().child(tab_label(tab, cx)))
                             .child(
                                 div()
                                     .id(("close-tab", index))
@@ -757,22 +890,65 @@ impl CozzleApp {
                         .border_b_1()
                         .border_color(theme::border())
                         .hover(|s| s.bg(theme::selection()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.new_tab_menu = Some(workspace);
-                            this.workspaces[workspace].open = true;
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.strip_menu = !this.strip_menu;
                             cx.notify();
                         }))
                         .child(icon("plus", 14., theme::text_muted())),
                 )
                 .group("tab-strip");
 
+        // 탭 줄 + 버튼 아래로 펼치는 탭 종류 메뉴.
+        let strip_menu = self.strip_menu.then(|| {
+            div()
+                .id("strip-menu")
+                .absolute()
+                .top(px(BAR_HEIGHT + 4.))
+                .right(px(6.))
+                .w(px(180.))
+                .p(px(4.))
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .rounded(px(8.))
+                .bg(theme::sidebar())
+                .border_1()
+                .border_color(theme::border())
+                .shadow_lg()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.strip_menu = false;
+                    cx.notify();
+                }))
+                .children(TabKind::ALL.into_iter().map(|kind| {
+                    let (icon_name, tint) = tab_icon(kind);
+                    div()
+                        .id(SharedString::from(format!("strip-menu-{}", kind.label())))
+                        .h(px(ROW_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .rounded(px(5.))
+                        .hover(|s| s.bg(theme::selection()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.strip_menu = false;
+                            this.open_tab(workspace, kind);
+                            cx.notify();
+                        }))
+                        .child(icon(icon_name, 14., tint))
+                        .child(kind.label())
+                }))
+        });
+
         div()
             .flex_1()
             .min_w(px(0.))
             .flex()
             .flex_col()
+            .relative()
             .child(strip)
             .child(self.render_tab_body())
+            .children(strip_menu)
     }
 
     fn render_tab_body(&self) -> AnyElement {
@@ -788,6 +964,13 @@ impl CozzleApp {
                 .into_any_element();
         };
 
+        if let Some(browser) = &tab.browser {
+            return div()
+                .flex_1()
+                .min_h(px(0.))
+                .child(browser.clone())
+                .into_any_element();
+        }
         if let Some(terminal) = &tab.terminal {
             return div()
                 .flex_1()
@@ -983,23 +1166,49 @@ impl CozzleApp {
                     .child(panel.label())
             }));
 
-        let bell = icon_button("notifications", "bell").relative().child(
-            div()
-                .absolute()
-                .top(px(5.))
-                .right(px(5.))
-                .size(px(7.))
-                .rounded_full()
-                .bg(theme::badge())
-                .border_2()
-                .border_color(theme::inspector()),
-        );
+        let toggle = |panel: Panel| {
+            cx.listener(
+                move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                    let next = if this.panel == panel {
+                        Panel::Files
+                    } else {
+                        panel
+                    };
+                    this.show_panel(next);
+                    cx.notify();
+                },
+            )
+        };
+        let bell = icon_button("notifications", "bell")
+            .relative()
+            .when(self.panel == Panel::Notifications, |b| {
+                b.bg(theme::selection())
+            })
+            .on_click(toggle(Panel::Notifications))
+            .when(self.unread > 0, |b| {
+                b.child(
+                    div()
+                        .absolute()
+                        .top(px(5.))
+                        .right(px(5.))
+                        .size(px(7.))
+                        .rounded_full()
+                        .bg(theme::badge())
+                        .border_2()
+                        .border_color(theme::inspector()),
+                )
+            });
+        let gear = icon_button("settings", "settings")
+            .when(self.panel == Panel::Settings, |b| b.bg(theme::selection()))
+            .on_click(toggle(Panel::Settings));
 
         let body: AnyElement = match self.panel {
             Panel::Files => self.render_files(cx).into_any_element(),
             Panel::SourceControl => self.render_changes(cx).into_any_element(),
             Panel::Search => self.render_search().into_any_element(),
             Panel::Sessions => self.render_sessions().into_any_element(),
+            Panel::Notifications => self.render_alerts(cx).into_any_element(),
+            Panel::Settings => self.render_settings(cx).into_any_element(),
         };
 
         div()
@@ -1022,7 +1231,7 @@ impl CozzleApp {
                     .child(segments)
                     .child(div().w(px(4.)))
                     .child(bell)
-                    .child(icon_button("settings", "settings")),
+                    .child(gear),
             )
             .child(
                 div()
@@ -1197,6 +1406,138 @@ impl CozzleApp {
                             .child(change.label()),
                     )
             }))
+    }
+
+    fn render_alerts(&self, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(section_label("알림"))
+                    .when(!self.alerts.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .id("clear-alerts")
+                                .px(px(8.))
+                                .py(px(2.))
+                                .mt(px(4.))
+                                .rounded(px(5.))
+                                .text_size(px(11.))
+                                .text_color(theme::text_secondary())
+                                .hover(|s| s.bg(theme::selection()))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.alerts.clear();
+                                    cx.notify();
+                                }))
+                                .child("모두 지우기"),
+                        )
+                    }),
+            )
+            .when(self.alerts.is_empty(), |d| {
+                d.child(note(
+                    "터미널 알림, 비정상 종료, 커밋·올리기 결과가 여기 모입니다.",
+                ))
+            })
+            .children(self.alerts.iter().map(|alert| {
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if alert.failed {
+                                        theme::deleted()
+                                    } else {
+                                        theme::text()
+                                    })
+                                    .child(alert.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(11.))
+                                    .text_color(theme::text_muted())
+                                    .child(sessions::time_ago(alert.at)),
+                            ),
+                    )
+                    .when(!alert.body.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme::text_secondary())
+                                .child(alert.body.clone()),
+                        )
+                    })
+            }))
+    }
+
+    fn render_settings(&self, cx: &Context<Self>) -> impl IntoElement {
+        let size = self.settings.terminal_font_size;
+        let step = |id: &'static str, label: &'static str, delta: f32| {
+            div()
+                .id(id)
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .bg(theme::selection())
+                .font_weight(FontWeight::SEMIBOLD)
+                .hover(|s| s.bg(theme::segment_on()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_font_size(this.settings.terminal_font_size + delta, cx);
+                }))
+                .child(label)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(section_label("터미널"))
+            .child(
+                div()
+                    .h(px(36.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child("글자 크기")
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(step("font-smaller", "−", -1.))
+                            .child(
+                                div()
+                                    .w(px(36.))
+                                    .flex()
+                                    .justify_center()
+                                    .font_family(theme::mono_font())
+                                    .child(format!("{size:.0}")),
+                            )
+                            .child(step("font-larger", "+", 1.)),
+                    ),
+            )
+            .children(
+                self.settings_error.clone().map(|e| {
+                    status_line(format!("설정을 저장하지 못했습니다: {e}"), true).px(px(10.))
+                }),
+            )
+            .child(note("설정은 ~/.config/cozzle/settings.json 에 저장됩니다."))
     }
 
     fn render_search(&self) -> impl IntoElement {

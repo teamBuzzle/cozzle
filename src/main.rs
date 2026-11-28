@@ -1,6 +1,8 @@
 mod app;
+mod browser;
 mod graph;
 mod sessions;
+mod settings;
 mod theme;
 mod usage;
 mod workspace;
