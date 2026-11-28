@@ -6,6 +6,18 @@
 
 Cozzle はエージェント開発環境（ADE: Agentic Development Environment）です。ひとつのネイティブウィンドウの中で、あなたとコーディングエージェント（Claude Code、Codex）がターミナル・ブラウザ・Git 履歴・ファイルを共有します。チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で開発しています。
 
+## インストール
+
+macOS(Apple シリコン、Intel)。ターミナルで実行します:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+最新リリースをダウンロードし、`SHA256SUMS.txt` で確認してから `Cozzle.app` を `/Applications`(または `~/Applications`)に入れます。新しいバージョンが出ると Cozzle が **今すぐアップデート**(지금 업데이트)を表示し、同じ方法で自分を更新します。
+
+[リリース](https://github.com/teamBuzzle/cozzle/releases)から `.dmg` をダウンロードしてもかまいません。まだ Apple Developer ID で署名していないため、初回は Cozzle を右クリック → 開く を選んでください。
+
 ## 機能
 
 **ワークスペースとタブ**

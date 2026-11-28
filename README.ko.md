@@ -6,6 +6,18 @@
 
 Cozzle은 에이전트 개발 환경(ADE, Agentic Development Environment)입니다. 사용자와 코딩 에이전트(Claude Code, Codex)가 네이티브 창 하나에서 터미널·브라우저·Git 기록·파일을 함께 씁니다. 버즐 팀이 Rust와 [gpui](https://www.gpui.rs/)로 만들었습니다.
 
+## 설치
+
+macOS(Apple 실리콘, Intel). 터미널에서 실행하세요:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+최신 릴리스를 받아 `SHA256SUMS.txt`로 확인하고 `Cozzle.app`을 `/Applications`(또는 `~/Applications`)에 넣습니다. 새 버전이 나오면 Cozzle이 **지금 업데이트**를 보여 주고 같은 방식으로 스스로 업데이트합니다.
+
+[릴리스](https://github.com/teamBuzzle/cozzle/releases)에서 `.dmg`를 받아도 됩니다. 아직 Apple Developer ID 서명이 없어 처음 열 때는 Cozzle을 우클릭 → 열기를 누르세요.
+
 ## 기능
 
 **워크스페이스와 탭**

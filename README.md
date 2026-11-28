@@ -6,6 +6,18 @@
 
 Cozzle is an Agentic Development Environment (ADE): one native window where you and your coding agents (Claude Code and Codex) share terminals, a browser, Git history and files. It is built by team Buzzle in Rust with [gpui](https://www.gpui.rs/).
 
+## Install
+
+macOS (Apple silicon and Intel). Run this in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+It downloads the latest release, checks it against `SHA256SUMS.txt` and puts `Cozzle.app` in `/Applications` (or `~/Applications`). When a new version is out, Cozzle shows **Update Now** and updates itself the same way.
+
+You can also download the `.dmg` from [Releases](https://github.com/teamBuzzle/cozzle/releases). The app is not signed with an Apple Developer ID yet, so on first launch right-click Cozzle → Open.
+
 ## Features
 
 **Workspaces and tabs**

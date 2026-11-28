@@ -6,6 +6,18 @@
 
 Cozzle 是一个智能体开发环境（ADE，Agentic Development Environment）：在同一个原生窗口里，你和编码智能体（Claude Code、Codex）共享终端、浏览器、Git 历史和文件。由 Buzzle 团队使用 Rust 和 [gpui](https://www.gpui.rs/) 开发。
 
+## 安装
+
+macOS(Apple 芯片和 Intel)。在终端中运行:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+脚本下载最新版本,用 `SHA256SUMS.txt` 校验后把 `Cozzle.app` 放进 `/Applications`(或 `~/Applications`)。有新版本时,Cozzle 会显示 **立即更新**(지금 업데이트),并用同样的方式自行更新。
+
+也可以从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `.dmg`。应用尚未使用 Apple Developer ID 签名,首次启动时请右键点按 Cozzle → 打开。
+
 ## 功能
 
 **工作区与标签页**
