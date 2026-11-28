@@ -20,6 +20,7 @@
 //! - `menu-pick 이름표` 열린 우클릭 메뉴에서 그 이름표의 항목 누르기
 //! - `graph-click 단추` 그래프 탭 툴바 단추(fetch·pull·push…)나 confirm·cancel·name-go 누르기
 //! - `dump-restore 파일` 업데이트 복원 상태(탭·터미널 보이는 줄·앞 프로그램·편집 글·업데이트 카드)를 JSON으로 쓰기
+//! - `dump-menu 파일` 열린 우클릭 메뉴 항목과 터미널의 고른 글을 JSON으로 남기기
 
 use std::time::Duration;
 
@@ -240,6 +241,14 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                         let path = line["dump-terminal".len()..].trim().to_owned();
                         let dumped = this.update(cx, |app, cx| app.dump_terminal_state(cx));
                         if let Ok(value) = dumped {
+                            let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+                            let _ = std::fs::write(path, text);
+                        }
+                    }
+                    // 열린 우클릭 메뉴와 터미널의 고른 글을 JSON으로 남긴다.
+                    Some("dump-menu") => {
+                        let path = line["dump-menu".len()..].trim().to_owned();
+                        if let Ok(value) = this.update(cx, |app, cx| app.dump_menu_state(cx)) {
                             let text = serde_json::to_string_pretty(&value).unwrap_or_default();
                             let _ = std::fs::write(path, text);
                         }

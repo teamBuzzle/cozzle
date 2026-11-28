@@ -642,5 +642,7 @@
   "ws.tab.editor": "エディタ",
   "ws.tab.graph": "Git グラフ",
   "ws.tab.shell": "ターミナル",
-  "ws.tab.subagent": "サブエージェント"
+  "ws.tab.subagent": "サブエージェント",
+  "term.menu.find": "検索…",
+  "term.menu.new_tab_here": "ここで新しいターミナルタブ"
 }

@@ -3,7 +3,7 @@
 //! 보이는 줄에서 주소를 찾아 그 칸 위에 투명한 판을 덮는다. 판은 손가락 커서·밑줄을 보이고
 //! 누름을 먼저 받지만 막지는 않아서, 커서 옮기기·끌어 선택은 터미널이 그대로 한다.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -36,8 +36,27 @@ pub struct TermLinks {
     /// 터미널마다 지난 그리기에서 잰 글자 칸 크기와 격자 둘레 여백.
     /// ponytail: 닫힌 터미널 값도 남는다(터미널당 몇 바이트), 많아지면 탭 닫을 때 지운다.
     cells: Rc<RefCell<HashMap<EntityId, Measured>>>,
+    /// 터미널마다 지난 그리기에서 본 터미널 칸의 창 안 왼쪽 위.
+    origins: Rc<RefCell<HashMap<EntityId, Point<Pixels>>>>,
     /// ⌘ 없이 누른 주소와 누른 자리. 떼는 곳이 같으면 메뉴를 띄운다.
     press: Option<(String, Point<Pixels>)>,
+    /// 우클릭 처리가 스스로 만든 누름을 터미널에 넘기는 중. 이때는 가로채지 않는다.
+    pub(super) forwarding: Rc<Cell<bool>>,
+}
+
+impl TermLinks {
+    /// 화면 확인용: 지난 그리기의 (격자 왼쪽 위 x, y, 칸 넓이, 칸 높이).
+    #[cfg(debug_assertions)]
+    pub fn grid(&self, id: EntityId) -> Option<[f32; 4]> {
+        let (cell, inset) = *self.cells.borrow().get(&id)?;
+        let origin = *self.origins.borrow().get(&id)?;
+        Some([
+            f32::from(origin.x + inset),
+            f32::from(origin.y + inset),
+            f32::from(cell.width),
+            f32::from(cell.height),
+        ])
+    }
 }
 
 fn is_web(url: &str) -> bool {
@@ -146,7 +165,135 @@ pub fn find_urls(rows: &[Arc<TerminalRow>]) -> Vec<UrlLink> {
     links
 }
 
+/// 낱말에 드는 글자. 경로·주소·옵션(`src/app.rs`, `--force`)은 한 낱말로 본다.
+fn is_word_char(c: char) -> bool {
+    !c.is_whitespace()
+        && !matches!(
+            c,
+            '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '|' | ',' | ';'
+        )
+}
+
+/// 한 줄에서 `column` 칸이 든 낱말의 (시작 칸, 끝 칸(제외)). 빈칸·구분 글자 위면 None.
+pub fn word_at(row: &TerminalRow, column: u16) -> Option<(u16, u16)> {
+    let glyphs: Vec<(char, u16, u16)> = row
+        .cells
+        .iter()
+        .filter(|c| !c.spacer)
+        .map(|c| {
+            let ch = row.text.get(c.text.clone()).and_then(|t| t.chars().next());
+            (
+                ch.unwrap_or(' '),
+                c.column,
+                c.column + u16::from(c.width.max(1)),
+            )
+        })
+        .collect();
+    let at = glyphs
+        .iter()
+        .position(|&(_, start, end)| (start..end).contains(&column))?;
+    if !is_word_char(glyphs[at].0) {
+        return None;
+    }
+    let joined = |a: usize, b: usize| {
+        is_word_char(glyphs[a].0) && is_word_char(glyphs[b].0) && glyphs[a].2 == glyphs[b].1
+    };
+    let (mut first, mut last) = (at, at);
+    while first > 0 && joined(first - 1, first) {
+        first -= 1;
+    }
+    while last + 1 < glyphs.len() && joined(last, last + 1) {
+        last += 1;
+    }
+    Some((glyphs[first].1, glyphs[last].2))
+}
+
 impl CozzleApp {
+    /// 터미널 우클릭. 프로그램이 마우스를 써도 늘 메뉴를 연다. ⇧우클릭은 마우스를 쓰는 프로그램에 넘긴다.
+    /// 고른 글이 없으면 누른 낱말을 먼저 고른다. 주소 위면 주소 항목을 앞에 붙인다.
+    pub(super) fn terminal_right_click(
+        &mut self,
+        tab: usize,
+        terminal: &Entity<TerminalState>,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = terminal.entity_id();
+        let at = event.position;
+        let forwarding = self.term_links.forwarding.clone();
+        let state = terminal.read(cx);
+        if event.modifiers.shift && state.frame().modes.mouse_reporting {
+            // 프로그램은 ⇧ 없는 우클릭으로 받는다. 누름과 뗌을 함께 보낸다(진짜 뗌은 가로챈다).
+            window.defer(cx, move |window, cx| {
+                forwarding.set(true);
+                for event in synthetic_click(MouseButton::Right, at, at, Modifiers::default()) {
+                    window.dispatch_event(event, cx);
+                }
+                forwarding.set(false);
+            });
+            return;
+        }
+        let cell = self.term_links.cells.borrow().get(&id).copied();
+        let origin = self.term_links.origins.borrow().get(&id).copied();
+        // 누른 칸(보이는 줄, 칸), 칸 크기, 격자의 왼쪽 위.
+        let spot = cell.zip(origin).and_then(|((cell, inset), origin)| {
+            let x = f32::from(at.x - origin.x - inset) / f32::from(cell.width);
+            let y = f32::from(at.y - origin.y - inset) / f32::from(cell.height);
+            (x >= 0. && y >= 0.).then(|| (y as usize, x as u16, cell, origin + point(inset, inset)))
+        });
+        let frame = state.frame().clone();
+        let link = spot.and_then(|(row, column, ..)| {
+            find_urls(&frame.rows).into_iter().find_map(|link| {
+                link.parts
+                    .iter()
+                    .any(|&(r, start, end)| r == row && (start..end).contains(&column))
+                    .then_some(link.url)
+            })
+        });
+        let word = spot
+            .filter(|_| link.is_none() && !state.has_selection())
+            .and_then(|(row, column, cell, grid)| {
+                let (start, end) = word_at(frame.rows.get(row)?, column)?;
+                // 터미널은 누른 자리에서 가까운 칸 경계를 잡는다. 경계에서 4분의 1칸 앞을 누른다.
+                let x = |c: u16| grid.x + cell.width * (f32::from(c) - 0.25);
+                let y = grid.y + cell.height * (row as f32 + 0.5);
+                Some((point(x(start), y), point(x(end), y)))
+            });
+        let cwd = state
+            .cwd()
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                self.find_tab(tab)
+                    .map(|(w, t)| self.workspaces[w].tabs[t].cwd.clone())
+            })
+            .unwrap_or_default();
+        let (terminal, app) = (terminal.clone(), cx.entity().downgrade());
+        // 지금은 앱을 빌려 쓰는 중이라 입력을 넣을 수 없다. 이 이벤트가 끝난 뒤 넣는다.
+        window.defer(cx, move |window, cx| {
+            if let Some((from, to)) = word {
+                // ⇧를 누른 채 끌어 프로그램이 마우스를 써도 터미널이 고르게 한다. 끝나면 포인터 자리를 되돌린다.
+                forwarding.set(true);
+                for event in synthetic_click(MouseButton::Left, from, to, Modifiers::shift()) {
+                    window.dispatch_event(event, cx);
+                }
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: at,
+                        pressed_button: None,
+                        modifiers: Modifiers::default(),
+                    }),
+                    cx,
+                );
+                forwarding.set(false);
+            }
+            let _ = app.update(cx, |this, cx| {
+                let entries = this.terminal_menu(tab, terminal, cwd, link, cx);
+                this.open_menu(at, entries, cx);
+            });
+        });
+    }
+
     /// 터미널 칸의 웹 주소 위에 손가락 커서·밑줄과 누름 처리를 덮는다.
     /// 프로그램이 마우스를 쓰는 동안(vim·tmux 등)은 덮지 않아 누름이 그대로 프로그램에 간다.
     pub(super) fn with_links(
@@ -157,6 +304,7 @@ impl CozzleApp {
     ) -> Div {
         let id = terminal.entity_id();
         let (cells, state) = (self.term_links.cells.clone(), terminal.clone());
+        let origins = self.term_links.origins.clone();
         // 칸 크기는 창이 있어야 재므로 그리기 때 재 두고 다음 그리기에 쓴다. 바뀌면 한 번 더 그린다.
         let body = body
             .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, _| {
@@ -164,7 +312,8 @@ impl CozzleApp {
             }))
             .child(
                 canvas(
-                    move |_, window, cx| {
+                    move |bounds, window, cx| {
+                        origins.borrow_mut().insert(id, bounds.origin);
                         let state = state.read(cx);
                         let measured = state
                             .appearance()
@@ -177,7 +326,10 @@ impl CozzleApp {
                     },
                     |_, _, _, _| {},
                 )
+                // 자리를 정하지 않으면 터미널 아래(흐름 자리)에 놓여 왼쪽 위가 어긋난다.
                 .absolute()
+                .top_0()
+                .left_0()
                 .size_full(),
             );
         let Some(&(cell, inset)) = self.term_links.cells.borrow().get(&id) else {
@@ -293,11 +445,45 @@ impl CozzleApp {
     }
 }
 
+/// `from`에서 누르고 `to`로 끌어 떼는 마우스 입력.
+fn synthetic_click(
+    button: MouseButton,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    modifiers: Modifiers,
+) -> [PlatformInput; 4] {
+    [
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: from,
+            pressed_button: None,
+            modifiers,
+        }),
+        PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position: from,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }),
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: to,
+            pressed_button: Some(button),
+            modifiers,
+        }),
+        PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position: to,
+            modifiers,
+            click_count: 1,
+        }),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use super::{UrlLink, find_urls};
+    use super::{UrlLink, find_urls, word_at};
     use gpui_cn::terminal::frame::{CellSpan, TerminalRow};
 
     /// 글자 하나가 칸 하나인 줄. 아스키가 아닌 글자는 두 칸을 쓴다.
@@ -393,5 +579,19 @@ mod tests {
             ["https://target.com/a", "https://x.com"]
         );
         assert_eq!(links[0].parts, [(0, 6, 10)]);
+    }
+
+    #[test]
+    fn finds_the_word_under_a_column() {
+        let r = row("ls src/app.rs \"가나\" (x)", false);
+        assert_eq!(word_at(&r, 0), Some((0, 2)));
+        assert_eq!(word_at(&r, 2), None);
+        assert_eq!(word_at(&r, 5), Some((3, 13)));
+        // 넓은 글자는 두 칸이고 따옴표는 낱말에 들지 않는다.
+        assert_eq!(word_at(&r, 17), Some((15, 19)));
+        assert_eq!(word_at(&r, 14), None);
+        assert_eq!(word_at(&r, 21), None);
+        assert_eq!(word_at(&r, 22), Some((22, 23)));
+        assert_eq!(word_at(&r, 40), None);
     }
 }

@@ -642,5 +642,7 @@
   "ws.tab.editor": "편집기",
   "ws.tab.graph": "Git 그래프",
   "ws.tab.shell": "터미널",
-  "ws.tab.subagent": "서브에이전트"
+  "ws.tab.subagent": "서브에이전트",
+  "term.menu.find": "찾기…",
+  "term.menu.new_tab_here": "여기서 새 터미널 탭"
 }

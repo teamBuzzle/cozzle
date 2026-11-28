@@ -14,6 +14,10 @@ pub enum Entry<T> {
     Item {
         label: SharedString,
         danger: bool,
+        /// 오른쪽에 흐리게 적는 단축키.
+        keys: Option<SharedString>,
+        /// 흐리게 보이고 누를 수 없다.
+        disabled: bool,
         run: Run<T>,
     },
     Separator,
@@ -26,7 +30,49 @@ pub fn item<T>(
     Entry::Item {
         label: label.into(),
         danger: false,
+        keys: None,
+        disabled: false,
         run: Rc::new(run),
+    }
+}
+
+/// 항목 오른쪽에 단축키를 적는다.
+pub fn with_keys<T>(entry: Entry<T>, keys: impl Into<SharedString>) -> Entry<T> {
+    match entry {
+        Entry::Item {
+            label,
+            danger,
+            disabled,
+            run,
+            ..
+        } => Entry::Item {
+            label,
+            danger,
+            keys: Some(keys.into()),
+            disabled,
+            run,
+        },
+        separator => separator,
+    }
+}
+
+/// `off`면 흐리게 두고 누를 수 없게 한다.
+pub fn disabled_if<T>(entry: Entry<T>, off: bool) -> Entry<T> {
+    match entry {
+        Entry::Item {
+            label,
+            danger,
+            keys,
+            run,
+            ..
+        } => Entry::Item {
+            label,
+            danger,
+            keys,
+            disabled: off,
+            run,
+        },
+        separator => separator,
     }
 }
 
@@ -39,6 +85,8 @@ pub fn danger<T>(
         Entry::Item { label, run, .. } => Entry::Item {
             label,
             danger: true,
+            keys: None,
+            disabled: false,
             run,
         },
         separator => separator,
@@ -75,25 +123,38 @@ pub fn render<T: 'static>(
                 .mx(px(6.))
                 .bg(theme::border())
                 .into_any_element(),
-            Entry::Item { label, danger, run } => {
+            Entry::Item {
+                label,
+                danger,
+                keys,
+                disabled,
+                run,
+            } => {
                 let run = run.clone();
                 let close = close.clone();
+                let disabled = *disabled;
                 div()
                     .id(("menu-item", i))
                     .h(px(24.))
                     .px(px(10.))
                     .flex()
                     .items_center()
+                    .justify_between()
+                    .gap(px(24.))
                     .rounded(px(5.))
-                    .text_color(if *danger {
+                    .text_color(if disabled {
+                        theme::text_muted()
+                    } else if *danger {
                         theme::deleted()
                     } else {
                         theme::text()
                     })
                     .relative()
-                    .child(crate::motion::hover_fill(theme::accent(), 5.))
-                    .hover(|s| s.text_color(theme::text()))
-                    .when(!leaving, |d| {
+                    .when(!disabled, |d| {
+                        d.child(crate::motion::hover_fill(theme::accent(), 5.))
+                            .hover(|s| s.text_color(theme::text()))
+                    })
+                    .when(!leaving && !disabled, |d| {
                         d.on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             close(this, cx);
@@ -102,6 +163,12 @@ pub fn render<T: 'static>(
                         }))
                     })
                     .child(label.clone())
+                    .children(keys.clone().map(|keys| {
+                        div()
+                            .flex_shrink_0()
+                            .text_color(theme::text_muted())
+                            .child(keys)
+                    }))
                     .into_any_element()
             }
         });

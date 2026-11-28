@@ -16,7 +16,7 @@ use crate::browser::Browser;
 use crate::code_editor;
 use crate::graph::{self, Graph, GraphState};
 use crate::icons;
-use crate::menu::{self, Menu, danger, item, separator};
+use crate::menu::{self, Menu, danger, item, separator, with_keys};
 use crate::sessions::{self, Agent, Session};
 use crate::settings::{self, Settings};
 use crate::shortcuts::{
@@ -908,6 +908,50 @@ impl CozzleApp {
     pub(crate) fn toggle_follow_ghostty(&mut self, cx: &mut Context<Self>) {
         let following = self.shown().follows_ghostty(self.ghostty.is_some());
         self.change_settings(cx, |s| s.follow_ghostty = Some(!following));
+    }
+
+    /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT`): 열린 우클릭 메뉴 항목과 터미널마다 고른 글·마우스 모드.
+    #[cfg(debug_assertions)]
+    pub(crate) fn dump_menu_state(&self, cx: &App) -> serde_json::Value {
+        use serde_json::json;
+        let entries: Vec<_> = self
+            .menu
+            .iter()
+            .flat_map(|m| &m.entries)
+            .map(|entry| match entry {
+                menu::Entry::Separator => json!("-"),
+                menu::Entry::Item {
+                    label,
+                    keys,
+                    disabled,
+                    ..
+                } => json!({"label": label.as_ref(), "keys": keys.as_ref().map(|k| k.as_ref()), "disabled": disabled}),
+            })
+            .collect();
+        let terminals: Vec<_> = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter_map(|tab| {
+                tab.terminal
+                    .as_ref()
+                    .map(|t| (tab.id, t.entity_id(), t.read(cx)))
+            })
+            .map(|(id, entity, t)| {
+                let grid = self.term_links.grid(entity);
+                let rows: Vec<String> = t.frame().rows.iter().map(|r| r.text.to_string()).collect();
+                json!({
+                    "tab": id,
+                    // (격자 왼쪽 위 x, y, 칸 넓이, 칸 높이) 창 안 포인트.
+                    "grid": grid,
+                    "rows": rows,
+                    "selection": t.selected_text(),
+                    "mouseReporting": t.frame().modes.mouse_reporting,
+                    "alternateScreen": t.frame().modes.alternate_screen,
+                })
+            })
+            .collect();
+        json!({"menu": entries, "terminals": terminals})
     }
 
     /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT`): 터미널 설정 줄과 열린 터미널의 실제 값.
@@ -2246,34 +2290,132 @@ impl CozzleApp {
         crate::lsp::install_started(id, tab.id);
     }
 
+    /// 터미널 우클릭 메뉴. `link`는 누른 자리의 웹 주소. 단축키가 있는 항목은 키를 함께 적는다.
     fn terminal_menu(
         &self,
+        tab: usize,
         terminal: Entity<TerminalState>,
         cwd: PathBuf,
+        link: Option<String>,
         cx: &App,
     ) -> Vec<menu::Entry<Self>> {
         let mut entries = Vec::new();
-        if terminal.read(cx).has_selection() {
-            let t = terminal.clone();
-            entries.push(item(tr("common.copy"), move |_: &mut Self, _, cx| {
-                t.update(cx, |s, cx| s.copy(cx))
-            }));
+        if let Some(url) = link {
+            entries.extend(Self::link_menu(url));
+            entries.push(separator());
         }
         let t = terminal.clone();
-        entries.push(item(tr("common.paste"), move |_: &mut Self, _, cx| {
-            t.update(cx, |s, cx| s.paste(cx))
-        }));
+        entries.push(menu::disabled_if(
+            with_keys(
+                item(tr("common.copy"), move |_: &mut Self, _, cx| {
+                    t.update(cx, |s, cx| s.copy(cx))
+                }),
+                shortcuts::keys("cmd-c"),
+            ),
+            !terminal.read(cx).has_selection(),
+        ));
         let t = terminal.clone();
-        entries.push(item(tr("common.select_all"), move |_: &mut Self, _, cx| {
-            t.update(cx, |s, cx| s.select_all(cx))
-        }));
+        entries.push(with_keys(
+            item(tr("common.paste"), move |this: &mut Self, window, cx| {
+                // ⌘V와 같다: 이미지는 Ctrl+V, 파일은 따옴표로 감싼 경로, 여러 줄 글은 먼저 묻는다.
+                if !this.confirm_paste(&t, window, cx) {
+                    t.update(cx, |s, cx| s.paste(cx));
+                }
+            }),
+            shortcuts::keys("cmd-v"),
+        ));
+        let t = terminal.clone();
+        entries.push(with_keys(
+            item(tr("common.select_all"), move |_: &mut Self, _, cx| {
+                t.update(cx, |s, cx| s.select_all(cx))
+            }),
+            shortcuts::keys("cmd-a"),
+        ));
+        let t = terminal.clone();
+        entries.push(with_keys(
+            item(tr("app.terminal.clear"), move |_: &mut Self, _, cx| {
+                t.update(cx, |s, cx| s.clear(cx))
+            }),
+            shortcuts::keys("cmd-k"),
+        ));
         let t = terminal;
+        let find = item(tr("term.menu.find"), move |this: &mut Self, window, cx| {
+            this.open_find(tab, &t, window, cx)
+        });
+        entries.push(match shortcuts::hint(tr("shortcuts.find_in_terminal")) {
+            Some(keys) => with_keys(find, keys),
+            None => find,
+        });
+        entries.push(separator());
+        for (label, down) in [
+            (tr("split.menu.split_right"), false),
+            (tr("split.menu.split_down"), true),
+        ] {
+            let cwd = cwd.clone();
+            entries.push(item(label, move |this: &mut Self, window, cx| {
+                this.split_terminal(tab, cwd.clone(), down, window, cx)
+            }));
+        }
+        let here = cwd.clone();
         entries.push(item(
-            tr("app.terminal.clear"),
-            move |_: &mut Self, _, cx| t.update(cx, |s, cx| s.clear(cx)),
+            tr("term.menu.new_tab_here"),
+            move |this: &mut Self, window, cx| {
+                this.open_tab_at(TabKind::Shell, here.clone(), None, window, cx)
+            },
         ));
         entries.extend(path_entries(cwd, None, tr("app.menu.copy_cwd")));
+        entries.push(separator());
+        let rename = item(
+            tr("shortcuts.rename_tab"),
+            move |this: &mut Self, window, cx| {
+                this.start_rename(tab, RenamePlace::Strip, window, cx)
+            },
+        );
+        entries.push(match shortcuts::hint(tr("shortcuts.rename_tab")) {
+            Some(keys) => with_keys(rename, keys),
+            None => rename,
+        });
+        let close = item(
+            tr("common.close_tab"),
+            move |this: &mut Self, window, cx| {
+                if let Some((w, _)) = this.find_tab(tab) {
+                    this.close_tabs(w, |_, id| id == tab);
+                    this.focus_active(window, cx);
+                }
+            },
+        );
+        entries.push(match shortcuts::hint(tr("common.close_tab")) {
+            Some(keys) => with_keys(close, keys),
+            None => close,
+        });
         entries
+    }
+
+    /// 터미널 메뉴의 나눠 보기: 같은 폴더에서 새 터미널을 열어 옆(아래) 칸에 둔다.
+    fn split_terminal(
+        &mut self,
+        tab: usize,
+        cwd: PathBuf,
+        down: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((w, t)) = self.find_tab(tab) else {
+            return;
+        };
+        if w != self.active_workspace {
+            return;
+        }
+        self.open_tab_at(TabKind::Shell, cwd, None, window, cx);
+        let new = self.active_tab_id();
+        self.select_tab(w, t);
+        if let Some(new) = new
+            && let Err(error) = self.split_with(new, down)
+        {
+            self.alert(tr("split.alert.failed"), error, true);
+        }
+        self.focus_active(window, cx);
+        cx.notify();
     }
 
     /// 파일을 편집 탭으로 열고 그 탭으로 간다. 이미 열린 파일이면 그 탭으로 간다.
@@ -2938,6 +3080,7 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// ⌘V를 먼저 받는다. 터미널 기본 붙여넣기에 맡길 때만 false.
     /// 줄마다 바로 실행될 수 있는 여러 줄 붙여넣기면 먼저 묻는다.
     /// 프로그램이 붙여넣기를 따로 받으면(bracketed paste) 실행되지 않으니 묻지 않는다.
     fn confirm_paste(
@@ -2945,61 +3088,42 @@ impl CozzleApp {
         terminal: &Entity<TerminalState>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(item) = cx.read_from_clipboard() else {
-            return;
+            return false;
         };
-        // 글자가 없는 클립보드(스크린샷 이미지, Finder에서 복사한 파일)는 터미널 기본 붙여넣기가 아무것도
-        // 보내지 않는다. 이미지면 Ctrl+V를 보내 앞 프로그램(Claude Code 등)이 클립보드 이미지를 직접 읽게 하고,
-        // 파일이면 셸에서 쓸 수 있게 따옴표로 감싼 경로를 붙인다.
-        if item.text().is_none() {
-            let mut paths = Vec::new();
-            let mut image = false;
-            for entry in item.entries() {
-                match entry {
-                    ClipboardEntry::Image(_) => image = true,
-                    ClipboardEntry::ExternalPaths(list) => paths.extend(
-                        list.paths()
-                            .iter()
-                            .map(|p| shell_quote(&p.to_string_lossy())),
-                    ),
-                    ClipboardEntry::String(_) => {}
-                }
-            }
-            if !paths.is_empty() {
+        let warn = self.settings.paste_warning && !terminal.read(cx).frame().modes.bracketed_paste;
+        match paste_kind(&item, warn) {
+            PasteKind::Text => false,
+            PasteKind::Paths(paths) => {
                 cx.stop_propagation();
-                terminal.update(cx, |state, cx| state.paste_text(paths.join(" "), cx));
-            } else if image {
+                terminal.update(cx, |state, cx| state.paste_text(paths, cx));
+                true
+            }
+            PasteKind::Image => {
                 cx.stop_propagation();
                 terminal.update(cx, |state, cx| state.send_text("\x16", cx));
+                true
             }
-            return;
-        }
-        if !self.settings.paste_warning || terminal.read(cx).frame().modes.bracketed_paste {
-            return;
-        }
-        let Some(text) = item.text() else {
-            return;
-        };
-        let lines = text.trim_end().lines().count();
-        if lines < 2 {
-            return;
-        }
-        cx.stop_propagation();
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &tr_args("app.paste.confirm", &[("lines", &lines)]),
-            Some(tr("app.paste.detail")),
-            &[tr("common.paste"), tr("common.cancel")],
-            cx,
-        );
-        let terminal = terminal.clone();
-        cx.spawn(async move |_, cx| {
-            if answer.await == Ok(0) {
-                terminal.update(cx, |state, cx| state.paste_text(text, cx));
+            PasteKind::Ask(text, lines) => {
+                cx.stop_propagation();
+                let answer = window.prompt(
+                    PromptLevel::Warning,
+                    &tr_args("app.paste.confirm", &[("lines", &lines)]),
+                    Some(tr("app.paste.detail")),
+                    &[tr("common.paste"), tr("common.cancel")],
+                    cx,
+                );
+                let terminal = terminal.clone();
+                cx.spawn(async move |_, cx| {
+                    if answer.await == Ok(0) {
+                        terminal.update(cx, |state, cx| state.paste_text(text, cx));
+                    }
+                })
+                .detach();
+                true
             }
-        })
-        .detach();
+        }
     }
 
     /// 설정에 따라 소리를 내거나 탭을 잠깐 밝힌다.
@@ -5302,19 +5426,28 @@ impl CozzleApp {
             return self.render_subagent(tab, cx);
         }
         if let Some(terminal) = &tab.terminal {
-            let (menu_terminal, cwd) = (terminal.clone(), tab.cwd.clone());
+            let (menu_terminal, tab_id) = (terminal.clone(), tab.id);
             let paste_terminal = terminal.clone();
             return div()
                 .flex_1()
                 .min_h(px(0.))
                 .relative()
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        let entries = this.terminal_menu(menu_terminal.clone(), cwd.clone(), cx);
-                        this.open_menu(event.position, entries, cx);
-                    }),
-                )
+                // 바깥에서 먼저 받는다. 터미널은 마우스를 쓰는 프로그램(Claude Code·vim)에 우클릭을 넘기고 멈춰서
+                // 안쪽에서 받으면 메뉴가 열리지 않는다.
+                .capture_any_mouse_down(cx.listener(
+                    move |this, event: &MouseDownEvent, window, cx| {
+                        if event.button != MouseButton::Right || this.term_links.forwarding.get() {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        this.terminal_right_click(tab_id, &menu_terminal, event, window, cx);
+                    },
+                ))
+                .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    if event.button == MouseButton::Right && !this.term_links.forwarding.get() {
+                        cx.stop_propagation();
+                    }
+                }))
                 .capture_action(cx.listener(
                     move |this, _: &gpui_cn::terminal::actions::Paste, window, cx| {
                         this.confirm_paste(&paste_terminal, window, cx);
@@ -8326,6 +8459,56 @@ impl CozzleApp {
     }
 }
 
+/// 클립보드를 터미널에 어떻게 붙일지.
+#[derive(Debug, PartialEq)]
+enum PasteKind {
+    /// 글: 터미널 기본 붙여넣기.
+    Text,
+    /// 여러 줄 글: 먼저 묻는다(글, 줄 수).
+    Ask(String, usize),
+    /// 파일: 셸에서 쓸 수 있게 따옴표로 감싼 경로.
+    Paths(String),
+    /// 이미지: Ctrl+V를 보내 앞 프로그램(Claude Code 등)이 클립보드 이미지를 직접 읽게 한다.
+    Image,
+}
+
+/// 글자가 없는 클립보드(스크린샷 이미지, Finder에서 복사한 파일)는 터미널 기본 붙여넣기가 아무것도
+/// 보내지 않아 따로 붙인다. `warn`이면 두 줄 이상 글은 먼저 묻는다.
+/// `ClipboardItem::text`는 글이 없으면 파일 경로를 구분 없이 이어 붙여 돌려주므로 글 항목이 있는지로 가른다.
+fn paste_kind(item: &ClipboardItem, warn: bool) -> PasteKind {
+    let has_text = item
+        .entries()
+        .iter()
+        .any(|e| matches!(e, ClipboardEntry::String(s) if !s.text().is_empty()));
+    let text = item.text().filter(|_| has_text);
+    let Some(text) = text else {
+        let mut paths = Vec::new();
+        let mut image = false;
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::Image(_) => image = true,
+                ClipboardEntry::ExternalPaths(list) => paths.extend(
+                    list.paths()
+                        .iter()
+                        .map(|p| shell_quote(&p.to_string_lossy())),
+                ),
+                ClipboardEntry::String(_) => {}
+            }
+        }
+        return match (paths.is_empty(), image) {
+            (false, _) => PasteKind::Paths(paths.join(" ")),
+            (true, true) => PasteKind::Image,
+            (true, false) => PasteKind::Text,
+        };
+    };
+    let lines = text.trim_end().lines().count();
+    if warn && lines >= 2 {
+        PasteKind::Ask(text, lines)
+    } else {
+        PasteKind::Text
+    }
+}
+
 /// 셸이 한 낱말로 읽게 작은따옴표로 감싼다.
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
@@ -8336,6 +8519,26 @@ mod tests {
     #[test]
     fn quotes_paths_for_the_shell() {
         assert_eq!(super::shell_quote("/a b/it's.png"), r"'/a b/it'\''s.png'");
+    }
+
+    #[test]
+    fn picks_how_to_paste_the_clipboard() {
+        use super::{PasteKind, paste_kind};
+        use gpui_kit::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat};
+        let text = ClipboardItem::new_string("a\nb\n".into());
+        assert_eq!(paste_kind(&text, true), PasteKind::Ask("a\nb\n".into(), 2));
+        assert_eq!(paste_kind(&text, false), PasteKind::Text);
+        let one = ClipboardItem::new_string("ls\n".into());
+        assert_eq!(paste_kind(&one, true), PasteKind::Text);
+        let image = ClipboardItem::from(Image::from_bytes(ImageFormat::Png, vec![1]));
+        assert_eq!(paste_kind(&image, true), PasteKind::Image);
+        let files = ClipboardItem::from(ClipboardEntry::ExternalPaths(ExternalPaths(
+            ["/a b.png".into(), "/c".into()].into_iter().collect(),
+        )));
+        assert_eq!(
+            paste_kind(&files, true),
+            PasteKind::Paths("'/a b.png' '/c'".into())
+        );
     }
 
     // `gpui_kit::*`의 `test`와 겹치지 않게 필요한 것만 가져온다.

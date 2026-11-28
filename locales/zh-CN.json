@@ -642,5 +642,7 @@
   "ws.tab.editor": "编辑器",
   "ws.tab.graph": "Git 图表",
   "ws.tab.shell": "终端",
-  "ws.tab.subagent": "子代理"
+  "ws.tab.subagent": "子代理",
+  "term.menu.find": "查找…",
+  "term.menu.new_tab_here": "在此新建终端标签页"
 }

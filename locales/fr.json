@@ -642,5 +642,7 @@
   "ws.tab.editor": "Éditeur",
   "ws.tab.graph": "Graphe Git",
   "ws.tab.shell": "Terminal",
-  "ws.tab.subagent": "Sous-agent"
+  "ws.tab.subagent": "Sous-agent",
+  "term.menu.find": "Rechercher…",
+  "term.menu.new_tab_here": "Nouvel onglet de terminal ici"
 }

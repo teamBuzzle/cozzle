@@ -642,5 +642,7 @@
   "ws.tab.editor": "Editor",
   "ws.tab.graph": "Git Graph",
   "ws.tab.shell": "Terminal",
-  "ws.tab.subagent": "Subagent"
+  "ws.tab.subagent": "Subagent",
+  "term.menu.find": "Find…",
+  "term.menu.new_tab_here": "New Terminal Tab Here"
 }

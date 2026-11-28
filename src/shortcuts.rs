@@ -421,6 +421,11 @@ pub fn modifier_names() -> (&'static str, &'static str) {
 }
 
 /// 한 동작의 화면용 키. 버튼 위에 적는다.
+/// 표 밖의 키(터미널의 ⌘C·⌘V 등)를 이 운영체제의 모양으로 적는다. `mac`은 macOS 키.
+pub fn keys(mac: &str) -> String {
+    display(&host_keys(mac))
+}
+
 pub fn hint(label: &str) -> Option<String> {
     table()
         .into_iter()

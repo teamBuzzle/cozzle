@@ -252,7 +252,7 @@ impl CozzleApp {
             .child(self.find_bar(find, cx))
     }
 
-    fn open_find(
+    pub(super) fn open_find(
         &mut self,
         tab: usize,
         terminal: &Entity<TerminalState>,
