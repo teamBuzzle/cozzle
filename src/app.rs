@@ -72,6 +72,18 @@ impl Panel {
             Panel::Settings => "설정",
         }
     }
+
+    /// 우측 패널 탭 줄에 그리는 아이콘. 이름은 툴팁으로 보인다.
+    fn icon(self) -> &'static str {
+        match self {
+            Panel::Files => "files",
+            Panel::SourceControl => "git-branch",
+            Panel::Search => "search",
+            Panel::Sessions => "bot",
+            Panel::Notifications => "bell",
+            Panel::Settings => "settings",
+        }
+    }
 }
 
 pub struct CozzleApp {
@@ -2796,11 +2808,20 @@ impl CozzleApp {
                         theme::text_secondary()
                     })
                     .when(on, |s| s.bg(theme::segment_on()))
+                    .tooltip(tip(panel.label()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.show_panel(panel);
                         cx.notify();
                     }))
-                    .child(panel.label())
+                    .child(icon(
+                        panel.icon(),
+                        14.,
+                        if on {
+                            rgb(0xFFFFFF)
+                        } else {
+                            theme::text_secondary()
+                        },
+                    ))
             }));
 
         let toggle = |panel: Panel| {
