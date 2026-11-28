@@ -2,6 +2,21 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.4.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.4.0) - 2026-11-28
+
+### Features
+
+- **usage:** 배터리 안에 비율 숫자를 넣고 남은 양·사용한 양 표시 설정 추가 ([b625304](https://github.com/teamBuzzle/cozzle/commit/b6253043f0a793c881208654d4bcab74c70ae634))
+- **files:** 파일 목록 우클릭 메뉴로 파일을 만들고 옮기고 지운다 ([ab2a0e8](https://github.com/teamBuzzle/cozzle/commit/ab2a0e8193b987595d8f9d8cc214fa3d6bc18167))
+
+### Bug fixes
+
+- **terminal:** 프롬프트에서 기다리는 셸을 실행 중으로 보지 않는다 ([1323196](https://github.com/teamBuzzle/cozzle/commit/13231964dbfd5fb478742517d72437540df6b75a))
+
+### Documentation
+
+- **readme:** 앱이 그린 화면 사진을 README에 넣는다 ([f3a3133](https://github.com/teamBuzzle/cozzle/commit/f3a3133c4db493fcf5827b3546e39b02a145c9c7))
+
 ## [0.3.2](https://github.com/teamBuzzle/cozzle/releases/tag/v0.3.2) - 2026-11-28
 
 ### Bug fixes
