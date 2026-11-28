@@ -4,6 +4,7 @@
 //! 사용 목적 문구는 assets/macos/Info.plist에 있다. 여기서는 상태를 보여 주고 시스템 설정으로 보낸다.
 //! macOS가 상태를 알려 주지 않는 것(자동화)은 언제 묻는지만 적는다.
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::notify;
@@ -107,6 +108,27 @@ fn primary_button(id: &'static str, label: &'static str) -> Stateful<Div> {
         .child(label)
 }
 
+/// 실행 파일로 돌 때 권한 창·알림이 이름도 아이콘도 없이 보이는 까닭.
+const UNBUNDLED: &str = "권한·알림은 Cozzle.app으로 실행해야 Cozzle 이름과 아이콘으로 보입니다";
+/// 저장소에서 Cozzle.app을 만들어 여는 명령.
+const BUNDLE_COMMAND: &str = "scripts/bundle-dev.sh release";
+
+/// .app 번들이 아닌 실행 파일로 도는지(macOS). 그러면 권한 목록에 아이콘 없는 실행 파일이 올라간다.
+fn unbundled() -> bool {
+    notify::status() == notify::Status::Unbundled
+}
+
+fn copy_command_button(id: &'static str, primary: bool) -> Stateful<Div> {
+    let base = if primary {
+        primary_button(id, "명령 복사")
+    } else {
+        button(id, "명령 복사")
+    };
+    base.on_click(|_, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(BUNDLE_COMMAND.into()))
+    })
+}
+
 fn settings_button(id: &'static str, url: String) -> Stateful<Div> {
     button(id, "설정 열기").on_click(move |_, _, cx| cx.open_url(&url))
 }
@@ -151,8 +173,16 @@ fn notification_row() -> Div {
     let status = notify::status();
     let (state, detail) = match status {
         notify::Status::Fallback => (
-            ("다른 방법으로 띄움", theme::text_secondary()),
-            "서명 없는 빌드는 macOS가 알림 센터를 막습니다",
+            ("운영체제 명령", theme::text_secondary()),
+            "에이전트가 끝나거나 입력을 기다릴 때",
+        ),
+        notify::Status::Legacy => (
+            ("이전 방식", theme::text_secondary()),
+            "ad-hoc 서명 빌드라 이전 알림 센터로 띄웁니다. 허용은 시스템 설정에서",
+        ),
+        notify::Status::Unbundled => (
+            ("앱 안에만", theme::modified()),
+            "실행 파일로 돌아 운영체제 알림을 띄우지 않습니다",
         ),
         status => (
             state_label(Some(match status {
@@ -167,7 +197,7 @@ fn notification_row() -> Div {
         notify::Status::NotDetermined => {
             Some(button("perm-notify", "권한 요청").on_click(|_, _, _| notify::request()))
         }
-        notify::Status::Fallback => None,
+        notify::Status::Fallback | notify::Status::Unbundled => None,
         _ => Some(settings_button("perm-notify", NOTIFICATIONS.into())),
     };
     row("알림", Some(state), detail, action)
@@ -197,6 +227,32 @@ pub fn settings_panel() -> Div {
                 .text_color(theme::text_muted())
                 .child("터미널에서 실행한 프로그램의 권한도 Cozzle 이름으로 묻습니다"),
         )
+        .when(unbundled(), |d| {
+            d.child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().text_color(theme::modified()).child(UNBUNDLED))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme::text_muted())
+                                    .child(format!("저장소에서 {BUNDLE_COMMAND}")),
+                            ),
+                    )
+                    .child(copy_command_button("perm-bundle", false)),
+            )
+        })
         .child(notification_row())
         .child(row(
             "전체 디스크 접근",
@@ -229,8 +285,11 @@ pub fn intro(
     open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
+    // 실행 파일로 돌면 무엇을 허용해도 아이콘 없는 실행 파일로 올라가므로 번들로 실행하라는 것이 먼저다.
+    let unbundled = unbundled();
     // 알림을 아직 묻지 않았거나 꺼 두었으면 그것이 주 버튼이다. 아니면 권한 설정이 주 버튼이다.
     let notify_action = match notify::status() {
+        notify::Status::Unbundled => Some(copy_command_button("intro-bundle", true)),
         notify::Status::NotDetermined => {
             Some(primary_button("intro-notify", "알림 허용").on_click(|_, _, _| notify::request()))
         }
@@ -245,7 +304,7 @@ pub fn intro(
     } else {
         primary_button("intro-open", "권한 설정")
     };
-    let disk = (full_disk_access() != Some(State::Allowed)).then(|| {
+    let disk = (!unbundled && full_disk_access() != Some(State::Allowed)).then(|| {
         button("intro-disk", "전체 디스크 접근 열기")
             .on_click(|_, _, cx| cx.open_url(&format!("{PRIVACY}AllFiles")))
     });
@@ -282,11 +341,11 @@ pub fn intro(
                         .font_weight(FontWeight::BOLD)
                         .child("Cozzle에 권한이 필요합니다"),
                 )
-                .child(
-                    div()
-                        .text_color(theme::text_secondary())
-                        .child("알림을 허용해야 에이전트가 끝났을 때 알 수 있습니다. 터미널에서 ~/Library 같은 보호된 폴더를 쓰려면 전체 디스크 접근도 허용하세요(선택)."),
-                ),
+                .child(div().text_color(theme::text_secondary()).child(if unbundled {
+                    format!("{UNBUNDLED}. 저장소에서 {BUNDLE_COMMAND}로 실행하세요.")
+                } else {
+                    "알림을 허용해야 에이전트가 끝났을 때 알 수 있습니다. 터미널에서 ~/Library 같은 보호된 폴더를 쓰려면 전체 디스크 접근도 허용하세요(선택).".to_owned()
+                })),
         )
         .children(notify_action)
         .children(disk)

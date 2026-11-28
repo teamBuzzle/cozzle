@@ -151,6 +151,8 @@ pub struct CozzleApp {
     /// 새것이 앞.
     alerts: Vec<Alert>,
     unread: usize,
+    /// 눌렀는데 탭이 닫혀 있던 알림(`Alert::at`). 잠깐 "탭이 닫혔습니다"를 보인다.
+    closed_alert: Option<std::time::SystemTime>,
     /// 보고 있는 워크스페이스의 실제 설정(기본값 ← 사용자 ← 워크스페이스).
     settings: Settings,
     /// `settings`를 어느 워크스페이스 기준으로 셈했는지.
@@ -280,6 +282,8 @@ struct Alert {
     body: String,
     failed: bool,
     at: std::time::SystemTime,
+    /// 알림을 낸 탭 번호. 누르면 그 탭으로 간다. 탭은 닫혔을 수 있어 누를 때 찾는다.
+    tab: Option<usize>,
 }
 
 /// 알림을 이만큼만 남긴다.
@@ -372,6 +376,7 @@ impl CozzleApp {
             strip_menu: false,
             alerts: Vec::new(),
             unread: 0,
+            closed_alert: None,
             settings: settings.clone(),
             settings_root: None,
             user_settings: settings,
@@ -467,14 +472,13 @@ impl CozzleApp {
             crate::motion::sync_reduce_motion(cx);
         })
         .detach();
-        // 운영체제 알림을 누르면 Cozzle을 앞으로 올리고 그 탭으로 간다.
+        // 운영체제 알림을 누르면 Cozzle을 앞으로 올리고 그 탭으로 간다(탭 없는 알림은 앞으로만).
         let clicks = crate::notify::clicks();
         cx.spawn_in(window, async move |this, cx| {
-            while let Ok(id) = clicks.recv().await {
+            while let Ok(tab) = clicks.recv().await {
                 let shown = this.update_in(cx, |this, window, cx| {
-                    if let Some((w, t)) = this.find_tab(id) {
-                        this.select_tab(w, t);
-                        this.focus_active(window, cx);
+                    if let Some(tab) = tab {
+                        this.jump_to_alert_tab(tab, window, cx);
                     }
                     cx.activate(true);
                     window.activate_window();
@@ -619,12 +623,57 @@ impl CozzleApp {
                 body,
                 failed,
                 at: std::time::SystemTime::now(),
+                tab,
             },
         );
         self.alerts.truncate(MAX_ALERTS);
         if self.panel != Panel::Notifications {
             self.unread += 1;
         }
+    }
+
+    /// 알림을 낸 탭으로 간다. 탭이 아직 있으면 참이다. 탭 번호는 운영체제 알림에서도 오므로 꼭 찾아본다.
+    fn jump_to_alert_tab(
+        &mut self,
+        tab: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((w, t)) = self.find_tab(tab) else {
+            return false;
+        };
+        self.select_tab(w, t);
+        self.focus_active(window, cx);
+        cx.notify();
+        true
+    }
+
+    /// 앱 안 알림 목록의 한 줄을 눌렀다. 탭이 닫혔으면 잠깐 알려 주기만 한다.
+    fn open_alert(
+        &mut self,
+        at: std::time::SystemTime,
+        tab: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.jump_to_alert_tab(tab, window, cx) {
+            return;
+        }
+        self.closed_alert = Some(at);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1800))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.closed_alert == Some(at) {
+                    this.closed_alert = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
@@ -5431,11 +5480,20 @@ impl CozzleApp {
                     .at
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(index, |d| d.as_nanos() as usize);
+                let at = alert.at;
+                let closed = self.closed_alert == Some(at);
                 let row = div()
                     .id(("alert", stamp))
                     .rounded(px(6.))
                     .relative()
                     .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
+                    // 탭에서 온 알림은 누르면 그 탭으로 간다.
+                    .when_some(alert.tab, |row, tab| {
+                        row.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_alert(at, tab, window, cx);
+                            }))
+                    })
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -5487,6 +5545,14 @@ impl CozzleApp {
                                 .text_size(px(12.))
                                 .text_color(theme::text_secondary())
                                 .child(alert.body.clone()),
+                        )
+                    })
+                    .when(closed, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme::modified())
+                                .child("탭이 닫혔습니다"),
                         )
                     });
                 crate::motion::drop_in(row, ("alert-in", stamp))

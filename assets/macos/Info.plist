@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Cozzle.app의 Info.plist. 릴리스(.github/workflows/release.yml)와 개발 실행(build.rs)이 함께 쓴다.
+  Cozzle.app의 Info.plist. 번들(scripts/bundle-dev.sh, 릴리스도 이것을 부른다)과 개발 실행(build.rs)이 함께 쓴다.
   __VERSION__은 빌드 때 버전으로 바뀐다. 개발 실행은 번들이 아니므로 build.rs가 번들 전용 키
   (CFBundleIdentifier 등)를 뺀다. 그래서 키와 값은 한 줄에 하나씩 적는다.
 
@@ -20,6 +20,7 @@
 	<key>CFBundleShortVersionString</key><string>__VERSION__</string>
 	<key>CFBundleVersion</key><string>__VERSION__</string>
 	<key>CFBundleDevelopmentRegion</key><string>ko</string>
+	<key>CFBundleLocalizations</key><array><string>ko</string><string>en</string></array>
 	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key><string>12.0</string>
 	<key>NSHighResolutionCapable</key><true/>

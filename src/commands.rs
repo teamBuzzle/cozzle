@@ -1209,6 +1209,7 @@ impl CozzleApp {
                 body: error.unwrap_or_default().to_owned(),
                 failed: error.is_some(),
                 at: std::time::SystemTime::now(),
+                tab: None,
             },
         );
         self.alerts.truncate(MAX_ALERTS);

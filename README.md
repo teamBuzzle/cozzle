@@ -129,15 +129,16 @@ cargo build --release                        # builds target/release/cozzle and 
 ./target/release/cozzle <folder> [<folder> ...]   # open folders as workspaces; no argument restores the last session
 ```
 
-macOS app bundle:
+On macOS, run Cozzle as an app bundle for day-to-day development:
 
 ```sh
-cargo install cargo-bundle
-cargo bundle --release                       # target/release/bundle/osx/Cozzle.app
-cp target/release/cozzle-cli target/release/bundle/osx/Cozzle.app/Contents/MacOS/
+scripts/bundle-dev.sh release                # builds, makes target/release/Cozzle.app, ad-hoc signs it and opens it
+scripts/bundle-dev.sh                        # same for a debug build (target/debug/Cozzle.app)
 ```
 
-The `cozzle` CLI is available in Cozzle terminals only when `cozzle-cli` sits next to the app binary, hence the copy step.
+The script assembles the bundle exactly like the release workflow (both binaries, icon, `Info.plist`, `en`/`ko` localizations) and signs it ad-hoc with `assets/macos/Cozzle.entitlements`. Run as a bare binary (`cargo run`, `target/*/cozzle`), macOS shows permission prompts, the Full Disk Access list and file dialogs without the Cozzle name, icon or your system language, and Cozzle keeps alerts in its own notification list instead of sending system notifications. The `cozzle` CLI works in Cozzle terminals because the bundle carries `cozzle-cli` next to the app binary.
+
+Set `COZZLE_BUNDLE_NO_OPEN=1` to only build the bundle. Re-signing changes the ad-hoc signature, so macOS may ask for permissions again after a rebuild. An ad-hoc signed bundle sends notifications through the older macOS notification API; turn them on under System Settings → Notifications → Cozzle when macOS asks.
 
 ## Platform support
 

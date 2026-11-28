@@ -119,21 +119,12 @@ jobs:
           cargo build --release --locked --target aarch64-apple-darwin
           cargo build --release --locked --target x86_64-apple-darwin
       - name: Make Cozzle.app (universal)
+        # 개발용 번들(scripts/bundle-dev.sh)과 같은 단계로 만든다. 두 아키텍처를 lipo로 합친다.
         run: |
-          version=${TAG#v}
-          app=dist/Cozzle.app
-          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          for bin in cozzle cozzle-cli; do
-            lipo -create -output "$app/Contents/MacOS/$bin" \
-              target/aarch64-apple-darwin/release/$bin target/x86_64-apple-darwin/release/$bin
-          done
-          cp assets/icon/cozzle.icns "$app/Contents/Resources/cozzle.icns"
-          # Info.plist(권한 사용 목적 문구 포함)는 개발 실행(build.rs)과 같은 파일을 쓴다.
-          sed "s/__VERSION__/$version/g" assets/macos/Info.plist > "$app/Contents/Info.plist"
-          plutil -lint "$app/Contents/Info.plist"
-          cp -R assets/macos/en.lproj assets/macos/ko.lproj "$app/Contents/Resources/"
+          scripts/bundle-dev.sh assemble dist/Cozzle.app "${TAG#v}" \
+            target/aarch64-apple-darwin/release target/x86_64-apple-darwin/release
       # 알림 센터와 권한 요청이 제대로 돌려면 Developer ID 서명과 공증이 필요하다.
-      # 서명 없는(ad-hoc) 번들은 macOS가 알림 권한을 묻지도 않고 거절하고(앱은 다른 방법으로 띄운다),
+      # 서명 없는(ad-hoc) 번들은 UNUserNotificationCenter가 거절해 앱이 옛 NSUserNotificationCenter로 띄우고,
       # 권한을 허용해도 업데이트마다 서명이 바뀌어 다시 물을 수 있으며, 처음 열 때 Gatekeeper가 막는다.
       # 아래 비밀값이 저장소 Secrets에 있으면 하드닝 런타임으로 서명·공증·스테이플하고, 없으면 ad-hoc 서명만 한다.
       #   MACOS_CERTIFICATE_P12_BASE64  Developer ID Application 인증서(.p12)를 base64로
