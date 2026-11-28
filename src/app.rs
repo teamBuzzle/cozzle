@@ -3692,13 +3692,17 @@ fn status_line(text: String, failed: bool) -> Div {
         .child(text)
 }
 
-/// 창을 끌어 옮길 수 있는 빈 공간.
+/// 창을 끌어 옮길 수 있는 빈 공간. 두 번 누르면 시스템 설정(확대/최소화)대로 창을 바꾼다.
 fn drag_area() -> Div {
     div()
         .flex_1()
         .h_full()
-        .on_mouse_down(MouseButton::Left, |_, window, _| {
-            window.start_window_move();
+        .on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, _| {
+            if event.click_count == 2 {
+                window.titlebar_double_click();
+            } else {
+                window.start_window_move();
+            }
         })
 }
 
