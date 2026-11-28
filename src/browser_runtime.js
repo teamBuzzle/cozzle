@@ -2,6 +2,11 @@
 // 에이전트가 `cozzle browser ...`로 페이지를 읽고 다루는 데 쓴다.
 (() => {
   if (window.__cozzle) return;
+  // 앱이 이 탭에만 준 비밀값. 페이지 스크립트보다 먼저 돌므로 원래 함수를 붙잡아 두어
+  // 페이지가 postMessage나 JSON.stringify를 바꿔치기해도 비밀값을 빼내지 못한다.
+  const SECRET = "__COZZLE_SECRET__";
+  const stringify = JSON.stringify;
+  const ipcPost = window.ipc.postMessage.bind(window.ipc);
   // 아무 주소도 열지 않은 빈 탭은 흰 화면 대신 Cozzle 배경색을 보인다.
   if (location.href === "about:blank" && document.documentElement) {
     document.documentElement.style.background = "#1A1A1C";
@@ -131,14 +136,42 @@
   };
   const post = (message) => {
     try {
-      window.ipc.postMessage(JSON.stringify(message));
+      ipcPost(stringify({ ...message, secret: SECRET }));
     } catch (_) {}
   };
+  // 탭 아이콘으로 쓸 파비콘. gpui는 ICO를 못 그려서 여기서 32×32 PNG로 바꿔 넘긴다.
+  const sendFavicon = async () => {
+    if (window.top !== window || !/^https?:$/.test(location.protocol)) return;
+    const links = [...document.querySelectorAll("link[rel~='icon' i]")].map((l) => l.href);
+    for (const href of [...links, location.origin + "/favicon.ico"]) {
+      try {
+        const response = await fetch(href, { credentials: "omit" });
+        if (!response.ok) continue;
+        const blobUrl = URL.createObjectURL(await response.blob());
+        try {
+          const image = new Image();
+          image.src = blobUrl;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 32;
+          canvas.getContext("2d").drawImage(image, 0, 0, 32, 32);
+          const png = canvas.toDataURL("image/png").split(",")[1];
+          if (png) return post({ kind: "favicon", origin: location.origin, png });
+        } finally {
+          URL.revokeObjectURL(blobUrl);
+        }
+      } catch (_) {}
+    }
+  };
+  if (document.readyState === "complete") sendFavicon();
+  else window.addEventListener("load", sendFavicon, { once: true });
   const mods = (e) => ({ cmd: e.metaKey, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey });
   for (const type of ["keydown", "keyup"]) {
     window.addEventListener(
       type,
       (e) => {
+        // 페이지 스크립트가 만든 가짜 키 이벤트로 앱 단축키(커밋·올리기 등)를 일으키지 못하게 한다.
+        if (!e.isTrusted) return;
         if (["Meta", "Alt", "Shift", "Control"].includes(e.key)) {
           post({ kind: "mods", ...mods(e) });
           return;

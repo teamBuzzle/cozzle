@@ -5,6 +5,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_cn::webview::{WebFrame, WebView};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -25,6 +26,8 @@ const FOCUS_SCRIPT: &str =
 enum Notice {
     Url(String),
     Title(String),
+    /// (페이지 origin, PNG 바이트)
+    Favicon(String, Vec<u8>),
     PageFocused,
     Key(PageKey),
 }
@@ -42,8 +45,72 @@ pub struct PageKey {
 
 impl EventEmitter<PageKey> for Browser {}
 
-fn page_key(body: &str) -> Option<PageKey> {
+/// 파비콘 base64 최대 길이와 그림 최대 변. 페이지가 큰 그림으로 메모리를 채우지 못하게 한다.
+const MAX_FAVICON_BASE64: usize = 64 * 1024;
+const MAX_FAVICON_SIDE: u32 = 256;
+
+/// 페이지 런타임이 보낸 소식. 이 탭의 비밀값이 맞을 때만 받는다.
+/// 페이지의 다른 스크립트도 `window.ipc`를 부를 수 있어서, 비밀값 없이는 단축키 등을 흉내 낼 수 있다.
+fn page_message(body: &str, secret: &str) -> Option<serde_json::Value> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    (value["secret"].as_str() == Some(secret)).then_some(value)
+}
+
+/// `{kind:'favicon', png:'<base64>'}`이면 PNG 바이트. 너무 크거나 PNG가 아니면 None.
+fn page_favicon(value: &serde_json::Value) -> Option<Vec<u8>> {
+    if value["kind"] != "favicon" {
+        return None;
+    }
+    let text = value["png"].as_str()?;
+    if text.len() > MAX_FAVICON_BASE64 {
+        return None;
+    }
+    let png = base64_decode(text)?;
+    // PNG 서명 8바이트, IHDR 길이·이름 8바이트 뒤에 너비·높이.
+    if png.len() < 24 || &png[..8] != b"\x89PNG\r\n\x1a\n" || &png[12..16] != b"IHDR" {
+        return None;
+    }
+    let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    (side(16) <= MAX_FAVICON_SIDE && side(20) <= MAX_FAVICON_SIDE).then_some(png)
+}
+
+/// 주소의 origin(`scheme://host[:port]`).
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    (!host.is_empty()).then(|| format!("{scheme}://{host}"))
+}
+
+/// 주소가 그 origin의 페이지인지. `https://a.b`는 `https://a.b.c`와 다르다.
+fn same_origin(url: &str, origin: &str) -> bool {
+    url.strip_prefix(origin)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+}
+
+/// 표준 base64를 푼다. 잘못된 글자가 있으면 None.
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut buffer, mut bits) = (0u32, 0);
+    for byte in text.bytes().filter(|b| *b != b'=') {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        buffer = (buffer << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn page_key(value: &serde_json::Value) -> Option<PageKey> {
     let flag = |name: &str| value[name].as_bool().unwrap_or(false);
     Some(PageKey {
         key: (value["kind"] == "key")
@@ -145,6 +212,9 @@ pub struct Browser {
     address: Entity<InputState>,
     focus: FocusHandle,
     title: Option<String>,
+    /// 페이지 파비콘(PNG)과 그 페이지 origin. 주소가 다른 origin으로 바뀌면 쓰지 않는다.
+    /// 주소 소식은 iframe 이동에도 와서, 그때 지우면 파비콘이 사라진 채 남는다.
+    favicon: Option<(String, Arc<Image>)>,
     shown: bool,
     device: Device,
     device_menu: bool,
@@ -164,17 +234,29 @@ impl Browser {
         let (notices, inbox) = unbounded();
         let titles = notices.clone();
         let clicks = notices.clone();
+        let secret = crate::ipc::token();
         let builder = wry::WebViewBuilder::new()
             .with_url("about:blank")
             .with_initialization_script(format!(
                 "{FOCUS_SCRIPT}\n{}",
-                include_str!("browser_runtime.js")
+                include_str!("browser_runtime.js").replace("__COZZLE_SECRET__", &secret)
             ))
             .with_ipc_handler(move |request| {
                 let body = request.body();
                 if body == "focus" {
                     clicks.try_send(Notice::PageFocused).ok();
-                } else if let Some(key) = page_key(body) {
+                    return;
+                }
+                let Some(value) = page_message(body, &secret) else {
+                    return;
+                };
+                if value["kind"] == "favicon" {
+                    // origin은 페이지가 적어 보낸 값이 아니라 실제로 보낸 페이지 주소에서 얻는다.
+                    let origin = origin_of(&request.uri().to_string());
+                    if let (Some(origin), Some(png)) = (origin, page_favicon(&value)) {
+                        clicks.try_send(Notice::Favicon(origin, png)).ok();
+                    }
+                } else if let Some(key) = page_key(&value) {
                     clicks.try_send(Notice::Key(key)).ok();
                 }
             })
@@ -229,6 +311,10 @@ impl Browser {
                         Notice::Title(title) => {
                             this.title = Some(title).filter(|t| !t.trim().is_empty());
                         }
+                        Notice::Favicon(origin, png) => {
+                            let image = Arc::new(Image::from_bytes(ImageFormat::Png, png));
+                            this.favicon = Some((origin, image));
+                        }
                         Notice::Key(key) => cx.emit(key),
                         Notice::PageFocused => {
                             this.device_menu = false;
@@ -250,6 +336,7 @@ impl Browser {
             address,
             focus: cx.focus_handle(),
             title: None,
+            favicon: None,
             shown: true,
             device: Device::Fit,
             device_menu: false,
@@ -354,6 +441,12 @@ impl Browser {
 
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
+    }
+
+    /// 지금 주소의 파비콘. 아직 못 받았거나 다른 사이트로 옮겼으면 None.
+    pub fn favicon(&self, cx: &App) -> Option<Arc<Image>> {
+        let (origin, image) = self.favicon.as_ref()?;
+        same_origin(&self.url(cx), origin).then(|| image.clone())
     }
 
     pub fn set_hints(&mut self, hints: Option<&'static str>, cx: &mut Context<Self>) {
@@ -598,7 +691,52 @@ fn address_to_url(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{address_to_url, fit};
+    use super::{
+        address_to_url, base64_decode, fit, origin_of, page_favicon, page_message, same_origin,
+    };
+
+    #[test]
+    fn decodes_base64_favicons() {
+        assert_eq!(base64_decode("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(base64_decode("aGk").unwrap(), b"hi");
+        assert_eq!(base64_decode("+/8=").unwrap(), [0xFB, 0xFF]);
+        assert!(base64_decode("a b").is_none());
+        let png = [
+            &b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..],
+            &32u32.to_be_bytes(),
+            &32u32.to_be_bytes(),
+        ]
+        .concat();
+        let b64 = |bytes: &[u8]| {
+            const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            bytes
+                .chunks(3)
+                .flat_map(|c| {
+                    let n = c
+                        .iter()
+                        .enumerate()
+                        .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+                    (0..=c.len()).map(move |i| A[(n >> (18 - 6 * i) & 63) as usize] as char)
+                })
+                .collect::<String>()
+        };
+        let message = |png: &[u8]| serde_json::json!({"kind": "favicon", "png": b64(png)});
+        assert_eq!(page_favicon(&message(&png)).unwrap(), png);
+        let mut huge = png.clone();
+        huge[16..20].copy_from_slice(&100_000u32.to_be_bytes());
+        assert!(page_favicon(&message(&huge)).is_none());
+        assert!(page_favicon(&message(b"not a png at all, no header here")).is_none());
+        assert!(page_favicon(&serde_json::json!({"kind": "key", "key": "a"})).is_none());
+        assert!(page_message(r#"{"secret":"x","kind":"key"}"#, "y").is_none());
+        assert!(page_message(r#"{"secret":"y","kind":"key"}"#, "y").is_some());
+        assert_eq!(
+            origin_of("https://a.b:8080/x?y").as_deref(),
+            Some("https://a.b:8080")
+        );
+        assert!(same_origin("https://a.b/x", "https://a.b"));
+        assert!(same_origin("https://a.b", "https://a.b"));
+        assert!(!same_origin("https://a.b.c/", "https://a.b"));
+    }
 
     #[test]
     fn fits_devices_without_growing() {

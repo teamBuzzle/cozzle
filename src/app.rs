@@ -1988,6 +1988,31 @@ fn tab_name(tab: &crate::workspace::Tab) -> Option<String> {
     })
 }
 
+/// 탭 아이콘. 브라우저는 페이지 파비콘, 터미널은 앞에서 도는 프로그램, 없으면 종류 아이콘.
+fn tab_visual(tab: &crate::workspace::Tab, size: f32, cx: &App) -> AnyElement {
+    if let Some(favicon) = tab.browser.as_ref().and_then(|b| b.read(cx).favicon(cx)) {
+        return img(favicon)
+            .size(px(size))
+            .flex_shrink_0()
+            .into_any_element();
+    }
+    let program = tab.terminal.as_ref().and_then(|t| {
+        let process = t.read(cx).foreground().filter(|p| !p.is_shell())?;
+        // 로그인 셸은 argv[0]가 `-zsh`다.
+        let argv0 = process.argv().first().map(|a| a.trim_start_matches('-'));
+        // 셸이 아닌 이름을 쓴다. `node`로 도는 `claude`처럼 argv[0]가 더 정확할 때가 있다.
+        [argv0, Some(process.name())]
+            .into_iter()
+            .flatten()
+            .find_map(crate::icons::program)
+    });
+    if let Some((name, color)) = program {
+        return icon(name, size, rgb(color)).into_any_element();
+    }
+    let (name, tint) = tab_icon(tab.kind);
+    icon(name, size, tint).into_any_element()
+}
+
 /// 탭 이름. 브라우저 탭은 페이지 제목을 쓰고, 저장하지 않은 편집 탭은 앞에 점을 붙인다.
 fn tab_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
     let name = tab_name(tab).map(SharedString::from).unwrap_or_else(|| {
@@ -2178,7 +2203,7 @@ impl CozzleApp {
             .when(ws.open, |list| {
                 list.children(ws.tabs.iter().enumerate().map(|(tab_index, tab)| {
                     let current = index == self.active_workspace && tab_index == self.active_tab;
-                    let (icon_name, tint) = tab_icon(tab.kind);
+                    let visual = tab_visual(tab, 14., cx);
                     let tab_id = tab.id;
                     let label = tab_label(tab, cx);
                     let renaming = self.renaming == Some((tab_id, RenamePlace::Sidebar));
@@ -2237,7 +2262,7 @@ impl CozzleApp {
                                 row.children(self.held_badge(&format!("{}번째 탭", tab_index + 1)))
                             },
                         )
-                        .child(icon(icon_name, 14., tint))
+                        .child(visual)
                         .child(if renaming {
                             div()
                                 .flex_1()
@@ -2331,7 +2356,7 @@ impl CozzleApp {
                 .child(div().flex_1().min_w(px(0.)).flex().children(
                     ws.tabs.iter().enumerate().map(|(index, tab)| {
                         let current = index == self.active_tab;
-                        let (icon_name, tint) = tab_icon(tab.kind);
+                        let visual = tab_visual(tab, 13., cx);
                         let tab_id = tab.id;
                         let label = tab_label(tab, cx);
                         let renaming = self.renaming == Some((tab_id, RenamePlace::Strip));
@@ -2393,7 +2418,7 @@ impl CozzleApp {
                             .when(self.show_hints.is_some() && index < 10, |t| {
                                 t.children(self.held_badge(&format!("{}번째 탭", index + 1)))
                             })
-                            .child(icon(icon_name, 13., tint))
+                            .child(visual)
                             .child(if renaming {
                                 div()
                                     .w(px(140.))

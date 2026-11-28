@@ -28,7 +28,7 @@ pub struct Server {
 }
 
 /// 추측하기 어려운 토큰. 운영체제 난수를 쓰고, 없으면 해시 난수로 대신한다.
-fn token() -> String {
+pub fn token() -> String {
     let mut bytes = [0u8; 24];
     let filled = std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut bytes))
@@ -68,7 +68,11 @@ fn bin_dir(cli: &Path) -> Option<PathBuf> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).ok()?;
     }
-    let link = dir.join(if cfg!(windows) { "cozzle.exe" } else { "cozzle" });
+    let link = dir.join(if cfg!(windows) {
+        "cozzle.exe"
+    } else {
+        "cozzle"
+    });
     let _ = std::fs::remove_file(&link);
     #[cfg(unix)]
     std::os::unix::fs::symlink(cli, &link).ok()?;
