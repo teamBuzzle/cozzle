@@ -32,9 +32,26 @@ wry = { version = "0.53.3", package = "lb-wry", features = ["devtools"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSResponder", "NSTextField", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSError", "NSGeometry", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSEnumerator", "NSError", "NSGeometry", "NSSet", "NSString", "NSURL"] }
 # 번들로 돌 때 운영체제 알림 센터에 알림을 띄운다.
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+# 브라우저 확장(WebExtension, macOS 15.4+). wry가 이미 쓰는 판이다.
+objc2-web-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-app-kit",
+    "WKWebExtension",
+    "WKWebExtensionAction",
+    "WKWebExtensionContext",
+    "WKWebExtensionController",
+    "WKWebExtensionControllerConfiguration",
+    "WKWebExtensionControllerDelegate",
+    "WKWebExtensionMatchPattern",
+    "WKWebExtensionPermission",
+    "WKWebExtensionTab",
+    "WKWebView",
+    "WKWebViewConfiguration",
+] }
 
 # `cargo bundle --release`(cargo-bundle)로 .app을 만들 때 쓴다.
 [package.metadata.bundle]

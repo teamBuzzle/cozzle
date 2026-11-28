@@ -57,7 +57,10 @@ cozzle browser storage                  # localStorage·sessionStorage
 cozzle browser cookies                  # 현재 주소의 쿠키(HttpOnly 포함)
 cozzle browser perf                     # 로드 시간·리소스 수
 cozzle browser devtools                 # 사용자에게 웹 검사기를 연다
+cozzle browser extensions               # 설치한 확장·사용자 스크립트(이름, 판, 켜짐, @match)
 ```
+- 페이지가 예상과 다르게 보이거나(테두리·배너·막힌 광고 등) 스크립트가 끼어든 것 같으면 `extensions`로 켜 둔 확장·사용자 스크립트부터 본다.
+- 확장·사용자 스크립트 설치·켜기·끄기·삭제는 사용자가 설정 > 확장에서 직접 한다. 에이전트용 명령은 없다. 필요하면 사용자에게 부탁한다.
 
 ## 파일 열기 (편집 탭)
 ```

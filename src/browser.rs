@@ -30,6 +30,8 @@ enum Notice {
     Favicon(String, Vec<u8>),
     PageFocused,
     Key(PageKey),
+    /// 문서를 다 읽은 페이지 주소. 맞는 사용자 스크립트를 넣는다.
+    UserScripts(String),
 }
 
 /// 페이지 안에서 누른 키. 웹뷰가 키보드를 쥐고 있어 앱이 직접 받지 못한 것.
@@ -256,6 +258,10 @@ impl Browser {
                     if let (Some(origin), Some(png)) = (origin, page_favicon(&value)) {
                         clicks.try_send(Notice::Favicon(origin, png)).ok();
                     }
+                } else if value["kind"] == "userscripts" {
+                    // 주소도 페이지가 적은 값이 아니라 실제로 보낸 페이지에서 얻는다.
+                    let url = request.uri().to_string();
+                    clicks.try_send(Notice::UserScripts(url)).ok();
                 } else if let Some(key) = page_key(&value) {
                     clicks.try_send(Notice::Key(key)).ok();
                 }
@@ -272,7 +278,7 @@ impl Browser {
             })
             // 새 창을 여는 링크는 같은 탭에서 연다.
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Allow);
-        let view = WebView::build(builder, window, cx)?;
+        let view = WebView::build(crate::extensions::with_extensions(builder), window, cx)?;
         let view = cx.new(|_| view);
         Ok(cx.new(|cx| Self::create(view, inbox, window, cx)))
     }
@@ -316,6 +322,11 @@ impl Browser {
                             this.favicon = Some((origin, image));
                         }
                         Notice::Key(key) => cx.emit(key),
+                        Notice::UserScripts(url) => {
+                            if let Some(js) = crate::extensions::user_script_code(&url) {
+                                this.view.read(cx).raw().evaluate_script(&js).ok();
+                            }
+                        }
                         Notice::PageFocused => {
                             this.device_menu = false;
                             this.focus.focus(window, cx);

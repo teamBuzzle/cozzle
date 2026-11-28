@@ -1,6 +1,7 @@
 mod app;
 mod avatar;
 mod browser;
+mod extensions;
 mod graph;
 mod icons;
 mod ipc;
@@ -96,6 +97,8 @@ fn main() {
             // 지난 세션의 브라우저 탭이 창과 함께 열리므로 창보다 먼저 건다.
             #[cfg(target_os = "macos")]
             js_dialogs::install();
+            // 켜 둔 확장을 올린다. 지난 세션의 브라우저 탭보다 먼저.
+            extensions::start();
             gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| CozzleApp::new(roots, window, cx))
             })

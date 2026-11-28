@@ -594,6 +594,10 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Answer {
         let op = args.word(1).unwrap_or("info");
+        // 설치한 확장·사용자 스크립트 목록. 브라우저 탭이 없어도 된다. 설치는 사용자만 한다.
+        if op == "extensions" {
+            return Answer::Now(Ok(crate::extensions::list_json()));
+        }
         // open은 대상 브라우저 탭을 다시 쓰고, 없거나 `--new`면 새로 만든다.
         let target = if op == "open" && args.has("--new") {
             None

@@ -1988,13 +1988,15 @@ enum SettingsTab {
     Agent,
     Terminal,
     Shortcuts,
+    Extensions,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 3] = [
+    const ALL: [SettingsTab; 4] = [
         SettingsTab::Agent,
         SettingsTab::Terminal,
         SettingsTab::Shortcuts,
+        SettingsTab::Extensions,
     ];
 
     fn label(self) -> &'static str {
@@ -2002,6 +2004,7 @@ impl SettingsTab {
             SettingsTab::Agent => "에이전트",
             SettingsTab::Terminal => "터미널",
             SettingsTab::Shortcuts => "단축키",
+            SettingsTab::Extensions => "확장",
         }
     }
 }
@@ -3462,6 +3465,7 @@ impl CozzleApp {
                     .children(self.settings_error.clone().map(|e| {
                         status_line(format!("설정을 저장하지 못했습니다: {e}"), true).px(px(10.))
                     })),
+                SettingsTab::Extensions => panel.child(crate::extensions::settings_panel()),
                 SettingsTab::Shortcuts => {
                     panel.children(shortcuts::list().into_iter().map(|(label, keys)| {
                         div()

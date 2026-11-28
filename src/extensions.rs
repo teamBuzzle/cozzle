@@ -1,0 +1,1059 @@
+//! 브라우저 확장(WebExtension)과 사용자 스크립트(.user.js).
+//!
+//! 사용자가 설정의 "확장" 탭에서 직접 고른 것만 들인다. 에이전트 CLI는 목록만 본다.
+//! 확장은 macOS 15.4+의 WebKit WebExtension 기능으로 돌린다. 고른 폴더·.zip·.crx는
+//! `~/.config/cozzle/extensions/<id>`에 풀어 두고 다음 실행 때 다시 읽는다.
+//! 사용자 스크립트는 모든 운영체제에서 쓴다. `~/.config/cozzle/userscripts`에 두고,
+//! 페이지 문서가 다 읽히면(DOMContentLoaded) `@match`가 맞는 것을 넣는다.
+//! 꺼 둔 것은 `~/.config/cozzle/extensions.json`에 적는다.
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use crate::theme;
+
+pub struct Extension {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub icon: Option<PathBuf>,
+    pub enabled: bool,
+    /// 툴바 동작(action·browser_action)이 있다.
+    pub has_action: bool,
+}
+
+pub struct UserScript {
+    pub file: String,
+    pub name: String,
+    pub matches: Vec<String>,
+    pub enabled: bool,
+    code: String,
+}
+
+#[derive(Default)]
+struct Store {
+    extensions: Vec<Extension>,
+    scripts: Vec<UserScript>,
+    error: Option<String>,
+    /// 한 번 더 누르면 지울 항목(확장 id나 스크립트 파일 이름).
+    confirm_remove: Option<String>,
+}
+
+thread_local! {
+    static STORE: RefCell<Store> = RefCell::new(Store::load());
+}
+
+fn root() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(PathBuf::from(home).join(".config/cozzle"))
+}
+
+fn extensions_dir() -> Result<PathBuf, String> {
+    root()
+        .map(|r| r.join("extensions"))
+        .ok_or("홈 폴더를 찾지 못했습니다".into())
+}
+
+fn scripts_dir() -> Result<PathBuf, String> {
+    root()
+        .map(|r| r.join("userscripts"))
+        .ok_or("홈 폴더를 찾지 못했습니다".into())
+}
+
+/// 꺼 둔 확장 id와 스크립트 파일 이름.
+fn disabled() -> (Vec<String>, Vec<String>) {
+    let value = root()
+        .and_then(|r| fs::read_to_string(r.join("extensions.json")).ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_default();
+    let list = |key: &str| {
+        value[key]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    (list("disabledExtensions"), list("disabledUserScripts"))
+}
+
+/// 운영체제가 확장을 돌릴 수 있는지(macOS 15.4+).
+pub fn supported() -> bool {
+    #[cfg(target_os = "macos")]
+    return webkit::supported();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+impl Store {
+    fn load() -> Self {
+        let (off_extensions, off_scripts) = disabled();
+        let mut extensions: Vec<Extension> = extensions_dir()
+            .ok()
+            .and_then(|d| fs::read_dir(d).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+            .filter_map(|e| {
+                let id = e.file_name().to_string_lossy().into_owned();
+                let mut extension = read_manifest(&e.path()).ok()?;
+                extension.enabled = !off_extensions.contains(&id);
+                extension.id = id;
+                Some(extension)
+            })
+            .collect();
+        extensions.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut scripts: Vec<UserScript> = scripts_dir()
+            .ok()
+            .and_then(|d| fs::read_dir(d).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let file = e.file_name().to_string_lossy().into_owned();
+                let code = fs::read_to_string(e.path()).ok()?;
+                let (name, matches) = parse_header(&code)?;
+                Some(UserScript {
+                    enabled: !off_scripts.contains(&file),
+                    name: name.unwrap_or_else(|| file.clone()),
+                    file,
+                    matches,
+                    code,
+                })
+            })
+            .collect();
+        scripts.sort_by(|a, b| a.name.cmp(&b.name));
+        Self {
+            extensions,
+            scripts,
+            ..Default::default()
+        }
+    }
+
+    fn save(&self) -> Result<(), String> {
+        let root = root().ok_or("홈 폴더를 찾지 못했습니다")?;
+        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(&json!({
+            "disabledExtensions": self.extensions.iter().filter(|e| !e.enabled).map(|e| &e.id).collect::<Vec<_>>(),
+            "disabledUserScripts": self.scripts.iter().filter(|s| !s.enabled).map(|s| &s.file).collect::<Vec<_>>(),
+        }))
+        .map_err(|e| e.to_string())?;
+        fs::write(root.join("extensions.json"), text).map_err(|e| e.to_string())
+    }
+}
+
+/// 앱 시작 때 켜 둔 확장을 웹킷에 올린다. 브라우저 탭보다 먼저 부른다.
+pub fn start() {
+    #[cfg(target_os = "macos")]
+    if supported() {
+        let Ok(dir) = extensions_dir() else {
+            return;
+        };
+        let ids: Vec<String> = STORE.with_borrow(|store| {
+            store
+                .extensions
+                .iter()
+                .filter(|e| e.enabled)
+                .map(|e| e.id.clone())
+                .collect()
+        });
+        for id in ids {
+            webkit::load(&id, &dir.join(&id));
+        }
+    }
+}
+
+/// 새 브라우저 탭이 확장을 쓰게 한다. 확장을 못 쓰는 운영체제에서는 그대로 돌려준다.
+pub fn with_extensions(builder: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
+    #[cfg(target_os = "macos")]
+    if let Some(config) = webkit::webview_configuration() {
+        use wry::WebViewBuilderExtMacos as _;
+        return builder.with_webview_configuration(config);
+    }
+    builder
+}
+
+/// 이 주소에 넣을 켜 둔 사용자 스크립트를 한 덩어리 JS로. 맞는 것이 없으면 None.
+pub fn user_script_code(url: &str) -> Option<String> {
+    STORE.with_borrow(|store| {
+        let code: Vec<String> = store
+            .scripts
+            .iter()
+            .filter(|s| s.enabled && s.matches.iter().any(|m| match_pattern(m, url)))
+            .map(|s| {
+                format!(
+                    "try {{ (function () {{\n{}\n}})(); }} catch (e) {{ console.error({}, e); }}",
+                    s.code,
+                    json!(s.name)
+                )
+            })
+            .collect();
+        (!code.is_empty()).then(|| code.join("\n"))
+    })
+}
+
+/// `cozzle browser extensions`가 보이는 목록.
+pub fn list_json() -> Value {
+    STORE.with_borrow(|store| {
+        json!({
+            "supported": supported(),
+            "extensions": store.extensions.iter().map(|e| json!({
+                "id": e.id,
+                "name": e.name,
+                "version": e.version,
+                "enabled": e.enabled,
+                "action": e.has_action,
+            })).collect::<Vec<_>>(),
+            "userScripts": store.scripts.iter().map(|s| json!({
+                "file": s.file,
+                "name": s.name,
+                "match": s.matches.join(" "),
+                "enabled": s.enabled,
+            })).collect::<Vec<_>>(),
+        })
+    })
+}
+
+// ---- 확장 설치 ----
+
+/// manifest.json에서 이름·판·아이콘을 읽는다. id는 부른 쪽이 채운다.
+fn read_manifest(dir: &Path) -> Result<Extension, String> {
+    let text = fs::read_to_string(dir.join("manifest.json"))
+        .map_err(|_| "manifest.json이 없습니다".to_string())?;
+    let manifest: Value =
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+    let name = localized(
+        dir,
+        &manifest,
+        manifest["name"].as_str().unwrap_or_default(),
+    );
+    if name.is_empty() {
+        return Err("manifest.json에 name이 없습니다".into());
+    }
+    // 가장 큰 아이콘.
+    let icon = manifest["icons"].as_object().and_then(|icons| {
+        icons
+            .iter()
+            .filter_map(|(size, path)| Some((size.parse::<u32>().ok()?, path.as_str()?)))
+            .max_by_key(|(size, _)| *size)
+            .map(|(_, path)| dir.join(path.trim_start_matches('/')))
+    });
+    Ok(Extension {
+        id: String::new(),
+        name,
+        version: manifest["version"].as_str().unwrap_or_default().into(),
+        icon,
+        enabled: true,
+        has_action: ["action", "browser_action", "page_action"]
+            .iter()
+            .any(|key| manifest.get(key).is_some()),
+    })
+}
+
+/// `__MSG_appName__`이면 기본 언어의 messages.json에서 찾는다(이름은 대소문자를 가리지 않는다).
+fn localized(dir: &Path, manifest: &Value, text: &str) -> String {
+    let Some(key) = text
+        .strip_prefix("__MSG_")
+        .and_then(|t| t.strip_suffix("__"))
+    else {
+        return text.to_string();
+    };
+    let locale = manifest["default_locale"].as_str().unwrap_or("en");
+    fs::read_to_string(dir.join("_locales").join(locale).join("messages.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|messages| {
+            messages.as_object()?.iter().find_map(|(k, v)| {
+                k.eq_ignore_ascii_case(key)
+                    .then(|| v["message"].as_str().map(String::from))?
+            })
+        })
+        .unwrap_or_else(|| key.to_string())
+}
+
+/// 폴더 이름으로 쓸 수 있게 글자·숫자만 남긴다.
+fn slug(name: &str) -> String {
+    let slug: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_lowercase().next().unwrap_or(c)
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches('-');
+    if slug.is_empty() {
+        "extension".into()
+    } else {
+        slug.into()
+    }
+}
+
+/// .crx(웹 스토어 꾸러미)의 머리를 떼고 zip 부분만. 이미 zip이면 그대로.
+fn crx_zip(bytes: &[u8]) -> Option<&[u8]> {
+    let word = |i: usize| -> Option<usize> {
+        Some(u32::from_le_bytes(bytes.get(i..i + 4)?.try_into().ok()?) as usize)
+    };
+    let start = if bytes.starts_with(b"PK\x03\x04") {
+        0
+    } else if bytes.starts_with(b"Cr24") {
+        match word(4)? {
+            // 2판: 공개 키 길이, 서명 길이
+            2 => 16usize.checked_add(word(8)?)?.checked_add(word(12)?)?,
+            // 3판: 머리 길이
+            3 => 12usize.checked_add(word(8)?)?,
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
+    bytes.get(start..).filter(|zip| zip.starts_with(b"PK"))
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+fn unzip(zip: &Path, to: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("/usr/bin/ditto")
+            .args(["-x", "-k"])
+            .arg(zip)
+            .arg(to)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("압축을 풀지 못했습니다".into())
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (zip, to);
+        Err("이 운영체제 버전에서는 확장을 쓸 수 없습니다".into())
+    }
+}
+
+/// 고른 것을 `staging`에 풀고 manifest.json이 있는 폴더를 돌려준다.
+/// zip 안에 폴더가 하나 더 있으면 그 폴더를 쓴다.
+fn unpack(source: &Path, staging: &Path) -> Result<PathBuf, String> {
+    if source.is_dir() {
+        copy_dir(source, staging).map_err(|e| e.to_string())?;
+    } else {
+        let lower = source.to_string_lossy().to_lowercase();
+        if !(lower.ends_with(".zip") || lower.ends_with(".crx")) {
+            return Err("확장 폴더나 .zip, .crx 파일을 고르세요".into());
+        }
+        let bytes = fs::read(source).map_err(|e| e.to_string())?;
+        let zip = crx_zip(&bytes).ok_or("zip이나 crx 파일이 아닙니다")?;
+        let archive = staging.with_extension("zip");
+        fs::write(&archive, zip).map_err(|e| e.to_string())?;
+        let result = unzip(&archive, staging);
+        fs::remove_file(&archive).ok();
+        result?;
+    }
+    if staging.join("manifest.json").is_file() {
+        return Ok(staging.to_path_buf());
+    }
+    let inner: Vec<PathBuf> = fs::read_dir(staging)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join("manifest.json").is_file())
+        .collect();
+    match inner.as_slice() {
+        [only] => Ok(only.clone()),
+        _ => Err("manifest.json이 없습니다".into()),
+    }
+}
+
+/// 사용자가 고른 확장을 들인다. 같은 이름이 있으면 새 것으로 바꾼다.
+fn install_extension(source: &Path) -> Result<String, String> {
+    let root = extensions_dir()?;
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let staging = root.join(".installing");
+    fs::remove_dir_all(&staging).ok();
+    let installed = unpack(source, &staging).and_then(|dir| {
+        let manifest = read_manifest(&dir)?;
+        let id = slug(&manifest.name);
+        let target = root.join(&id);
+        #[cfg(target_os = "macos")]
+        webkit::unload(&id);
+        if target.exists() {
+            fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+        }
+        fs::rename(&dir, &target).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        webkit::load(&id, &target);
+        Ok(manifest.name)
+    });
+    fs::remove_dir_all(&staging).ok();
+    installed
+}
+
+/// `// ==UserScript==` 머리에서 @name과 @match. 머리가 없으면 None.
+fn parse_header(code: &str) -> Option<(Option<String>, Vec<String>)> {
+    let mut lines = code.lines().map(str::trim);
+    lines.find(|l| l.starts_with("// ==UserScript=="))?;
+    let mut name = None;
+    let mut matches = Vec::new();
+    for line in lines {
+        if line.starts_with("// ==/UserScript==") {
+            return Some((name, matches));
+        }
+        let Some(rest) = line.strip_prefix("//") else {
+            continue;
+        };
+        let mut parts = rest.trim().splitn(2, char::is_whitespace);
+        let (Some(key), Some(value)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        match key {
+            "@name" if name.is_none() => name = Some(value.trim().to_string()),
+            "@match" => matches.push(value.trim().to_string()),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn install_user_script(source: &Path) -> Result<String, String> {
+    let code = fs::read_to_string(source).map_err(|e| e.to_string())?;
+    let (name, matches) = parse_header(&code).ok_or("// ==UserScript== 머리가 없습니다")?;
+    if matches.is_empty() {
+        return Err("@match가 없어 넣을 페이지가 없습니다".into());
+    }
+    let stem = source
+        .file_name()
+        .map(|n| n.to_string_lossy().trim_end_matches(".user.js").to_string())
+        .unwrap_or_default();
+    let name = name.unwrap_or(stem);
+    let dir = scripts_dir()?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fs::write(dir.join(format!("{}.user.js", slug(&name))), code).map_err(|e| e.to_string())?;
+    Ok(name)
+}
+
+/// 확장 match pattern(`*://*.example.com/*`, `<all_urls>`). 포트가 없는 패턴은 모든 포트에 맞는다.
+fn match_pattern(pattern: &str, url: &str) -> bool {
+    let url = url.split('#').next().unwrap_or(url);
+    let Some((scheme, url_rest)) = url.split_once("://") else {
+        return false;
+    };
+    if pattern == "<all_urls>" {
+        return matches!(scheme, "http" | "https" | "file");
+    }
+    let Some((want_scheme, rest)) = pattern.split_once("://") else {
+        return false;
+    };
+    let scheme_ok = match want_scheme {
+        "*" => matches!(scheme, "http" | "https"),
+        other => other == scheme,
+    };
+    let (Some((want_host, want_path)), Some((host, path))) =
+        (rest.split_once('/'), url_rest.split_once('/'))
+    else {
+        return false;
+    };
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = if want_host.contains(':') {
+        host
+    } else {
+        host.split(':').next().unwrap_or(host)
+    };
+    let host_ok = match want_host.strip_prefix("*") {
+        Some("") => true,
+        Some(suffix) => {
+            let base = suffix.trim_start_matches('.');
+            host == base || host.ends_with(suffix)
+        }
+        None => want_host == host,
+    };
+    scheme_ok && host_ok && glob(want_path, path)
+}
+
+/// `*`만 아는 글자 맞추기.
+fn glob(pattern: &str, text: &str) -> bool {
+    let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
+    let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
+    while j < t.len() {
+        if i < p.len() && p[i] == '*' {
+            star = Some(i);
+            mark = j;
+            i += 1;
+        } else if i < p.len() && p[i] == t[j] {
+            i += 1;
+            j += 1;
+        } else if let Some(s) = star {
+            i = s + 1;
+            mark += 1;
+            j = mark;
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|c| *c == '*')
+}
+
+// ---- 설정 화면 ----
+
+fn update(cx: &mut App, change: impl FnOnce(&mut Store)) {
+    STORE.with_borrow_mut(change);
+    cx.refresh_windows();
+}
+
+fn pick(extension: bool, cx: &mut App) {
+    let picked = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: extension,
+        multiple: false,
+        prompt: Some(
+            if extension {
+                "확장 설치"
+            } else {
+                "스크립트 설치"
+            }
+            .into(),
+        ),
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = picked.await else {
+            return;
+        };
+        let Some(path) = paths.into_iter().next() else {
+            return;
+        };
+        cx.update(|cx| {
+            let result = if extension {
+                install_extension(&path)
+            } else {
+                install_user_script(&path)
+            };
+            update(cx, |store| {
+                *store = Store::load();
+                store.error = result.err();
+            });
+        });
+    })
+    .detach();
+}
+
+fn set_enabled(key: String, on: bool, cx: &mut App) {
+    let mut is_extension = false;
+    update(cx, |store| {
+        if let Some(extension) = store.extensions.iter_mut().find(|e| e.id == key) {
+            extension.enabled = on;
+            is_extension = true;
+        }
+        if let Some(script) = store.scripts.iter_mut().find(|s| s.file == key) {
+            script.enabled = on;
+        }
+        store.error = store.save().err();
+    });
+    // 웹킷이 완료 처리기에서 STORE를 고칠 수 있어 빌림 밖에서 부른다.
+    #[cfg(target_os = "macos")]
+    if is_extension && !on {
+        webkit::unload(&key);
+    } else if is_extension && let Ok(dir) = extensions_dir() {
+        webkit::load(&key, &dir.join(&key));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = is_extension;
+}
+
+fn remove(key: String, cx: &mut App) {
+    update(cx, |store| {
+        if store.confirm_remove.as_ref() != Some(&key) {
+            store.confirm_remove = Some(key);
+            return;
+        }
+        store.confirm_remove = None;
+        let is_extension = store.extensions.iter().any(|e| e.id == key);
+        let path = if is_extension {
+            #[cfg(target_os = "macos")]
+            webkit::unload(&key);
+            extensions_dir().map(|d| d.join(&key))
+        } else {
+            scripts_dir().map(|d| d.join(&key))
+        };
+        let removed = path.and_then(|p| {
+            if is_extension {
+                fs::remove_dir_all(p)
+            } else {
+                fs::remove_file(p)
+            }
+            .map_err(|e| e.to_string())
+        });
+        let saved_error = store.save().err();
+        *store = Store::load();
+        store.error = removed.err().or(saved_error);
+    });
+}
+
+fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .flex_shrink_0()
+        .px(px(8.))
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .bg(theme::selection())
+        .text_size(px(12.))
+        .hover(|s| s.bg(theme::segment_on()))
+        .child(label.into())
+}
+
+fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .flex_shrink_0()
+        .w(px(34.))
+        .h(px(20.))
+        .p(px(2.))
+        .rounded_full()
+        .flex()
+        .when(on, |d| d.justify_end().bg(theme::accent()))
+        .when(!on, |d| d.bg(theme::selection()))
+        .child(div().size(px(16.)).rounded_full().bg(rgb(0xFFFFFF)))
+}
+
+fn section(title: &'static str, action: Stateful<Div>) -> Div {
+    div()
+        .h(px(36.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(title)
+        .child(action)
+}
+
+fn muted(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(11.))
+        .text_color(theme::text_muted())
+        .truncate()
+        .child(text.into())
+}
+
+/// 한 줄: (아이콘) 이름·설명, 오른쪽에 동작·스위치·삭제.
+fn row(
+    key: String,
+    icon: Option<PathBuf>,
+    name: String,
+    detail: String,
+    on: bool,
+    confirm: bool,
+    action: Option<Stateful<Div>>,
+) -> Div {
+    let toggle_key = key.clone();
+    div()
+        .px(px(10.))
+        .py(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .children(icon.map(|path| img(path).size(px(20.)).flex_shrink_0()))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .child(div().truncate().child(name))
+                .child(muted(detail)),
+        )
+        .children(action)
+        .child(
+            switch(SharedString::from(format!("on-{key}")), on)
+                .on_click(move |_, _, cx| set_enabled(toggle_key.clone(), !on, cx)),
+        )
+        .child(
+            button(
+                SharedString::from(format!("rm-{key}")),
+                if confirm { "정말 삭제" } else { "삭제" },
+            )
+            .when(confirm, |b| b.text_color(theme::deleted()))
+            .on_click(move |_, _, cx| remove(key.clone(), cx)),
+        )
+}
+
+/// 설정의 "확장" 탭.
+pub fn settings_panel() -> Div {
+    let supported = supported();
+    STORE.with_borrow(|store| {
+        let confirm = store.confirm_remove.clone();
+        let mut panel = div().flex().flex_col();
+        panel = panel.child(section(
+            "확장",
+            button("install-extension", "확장 설치")
+                .when(!supported, |b| b.opacity(0.4))
+                .when(supported, |b| b.on_click(|_, _, cx| pick(true, cx))),
+        ));
+        if !supported {
+            panel = panel.child(
+                div()
+                    .px(px(10.))
+                    .pb(px(6.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child("이 운영체제 버전에서는 확장을 쓸 수 없습니다")
+                    .child(muted(
+                        "macOS 15.4 이상이 필요합니다. 대신 아래 사용자 스크립트를 쓸 수 있습니다.",
+                    )),
+            );
+        } else if store.extensions.is_empty() {
+            panel = panel.child(
+                muted("폴더, .zip, .crx를 고르면 모든 브라우저 탭에 적용됩니다").px(px(10.)),
+            );
+        }
+        for e in &store.extensions {
+            let id = e.id.clone();
+            let action = (supported && e.enabled && e.has_action).then(|| {
+                button(SharedString::from(format!("act-{}", e.id)), "열기").on_click(
+                    move |_, _, _| {
+                        #[cfg(target_os = "macos")]
+                        webkit::perform_action(&id);
+                        #[cfg(not(target_os = "macos"))]
+                        let _ = &id;
+                    },
+                )
+            });
+            panel = panel.child(row(
+                e.id.clone(),
+                e.icon.clone(),
+                e.name.clone(),
+                if e.version.is_empty() {
+                    e.id.clone()
+                } else {
+                    format!("{} · {}", e.version, e.id)
+                },
+                e.enabled,
+                confirm.as_ref() == Some(&e.id),
+                action,
+            ));
+        }
+        panel = panel.child(section(
+            "사용자 스크립트",
+            button("install-userscript", "스크립트 설치").on_click(|_, _, cx| pick(false, cx)),
+        ));
+        if store.scripts.is_empty() {
+            panel = panel.child(muted(".user.js의 @match가 맞는 페이지에 넣습니다").px(px(10.)));
+        }
+        for s in &store.scripts {
+            panel = panel.child(row(
+                s.file.clone(),
+                None,
+                s.name.clone(),
+                s.matches.join(" "),
+                s.enabled,
+                confirm.as_ref() == Some(&s.file),
+                None,
+            ));
+        }
+        panel
+            .child(
+                muted("켜고 끈 것은 페이지를 새로 고치면 적용됩니다")
+                    .px(px(10.))
+                    .pt(px(8.)),
+            )
+            .children(store.error.clone().map(|e| {
+                div()
+                    .px(px(10.))
+                    .pt(px(4.))
+                    .text_size(px(12.))
+                    .text_color(theme::deleted())
+                    .child(e)
+            }))
+    })
+}
+
+/// 웹킷 쪽 확장 실행(macOS 15.4+).
+#[cfg(target_os = "macos")]
+mod webkit {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    use block2::{DynBlock, RcBlock};
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{MainThreadMarker, MainThreadOnly, available, class, define_class, msg_send};
+    use objc2_foundation::{NSError, NSPoint, NSRect, NSSize, NSString, NSURL};
+    use objc2_web_kit::{
+        WKWebExtension, WKWebExtensionAction, WKWebExtensionContext,
+        WKWebExtensionContextPermissionStatus, WKWebExtensionController,
+        WKWebExtensionControllerConfiguration, WKWebExtensionControllerDelegate,
+        WKWebViewConfiguration,
+    };
+
+    thread_local! {
+        static CONTROLLER: RefCell<Option<(Retained<WKWebExtensionController>, Retained<Delegate>)>> =
+            const { RefCell::new(None) };
+        static CONTEXTS: RefCell<HashMap<String, Retained<WKWebExtensionContext>>> =
+            RefCell::new(HashMap::new());
+    }
+
+    pub fn supported() -> bool {
+        available!(macos = 15.4)
+    }
+
+    /// 앱 하나에 하나. 처음 부를 때 만든다.
+    fn controller(mtm: MainThreadMarker) -> Option<Retained<WKWebExtensionController>> {
+        if !supported() {
+            return None;
+        }
+        CONTROLLER.with_borrow_mut(|slot| {
+            let (controller, _) = slot.get_or_insert_with(|| {
+                // SAFETY: macOS 15.4+인 것을 위에서 확인했고 메인 스레드다.
+                unsafe {
+                    let config = WKWebExtensionControllerConfiguration::defaultConfiguration(mtm);
+                    let controller = WKWebExtensionController::initWithConfiguration(
+                        WKWebExtensionController::alloc(mtm),
+                        &config,
+                    );
+                    let delegate = Delegate::new(mtm);
+                    controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                    (controller, delegate)
+                }
+            });
+            Some(controller.clone())
+        })
+    }
+
+    pub fn webview_configuration() -> Option<Retained<WKWebViewConfiguration>> {
+        let mtm = MainThreadMarker::new()?;
+        let controller = controller(mtm)?;
+        // SAFETY: 메인 스레드, macOS 15.4+.
+        unsafe {
+            let config = WKWebViewConfiguration::new(mtm);
+            config.setWebExtensionController(Some(&controller));
+            Some(config)
+        }
+    }
+
+    fn report(message: String) {
+        super::STORE.with_borrow_mut(|store| store.error = Some(message));
+    }
+
+    /// 폴더의 확장을 읽어 올린다. 사용자가 고른 것이라 요청한 권한과 주소를 모두 허락한다.
+    pub fn load(id: &str, dir: &Path) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(controller) = controller(mtm) else {
+            return;
+        };
+        let id = id.to_string();
+        let block = RcBlock::new(move |extension: *mut WKWebExtension, error: *mut NSError| {
+            // SAFETY: 웹킷이 넘긴 값은 nil이거나 살아 있는 객체다.
+            let Some(extension) = (unsafe { extension.as_ref() }) else {
+                let why = unsafe { error.as_ref() }
+                    .map(|e| e.localizedDescription().to_string())
+                    .unwrap_or_default();
+                report(format!("{id} 확장을 읽지 못했습니다: {why}"));
+                return;
+            };
+            // SAFETY: 메인 스레드에서 웹킷이 부른 완료 처리기다.
+            unsafe {
+                let context = WKWebExtensionContext::contextForExtension(extension);
+                context.setUniqueIdentifier(&NSString::from_str(&id));
+                let granted = WKWebExtensionContextPermissionStatus::GrantedExplicitly;
+                for permission in extension.requestedPermissions().iter() {
+                    context.setPermissionStatus_forPermission(granted, &permission);
+                }
+                for pattern in extension.allRequestedMatchPatterns().iter() {
+                    context.setPermissionStatus_forMatchPattern(granted, &pattern);
+                }
+                if let Err(error) = controller.loadExtensionContext_error(&context) {
+                    report(format!(
+                        "{id} 확장을 켜지 못했습니다: {}",
+                        error.localizedDescription()
+                    ));
+                    return;
+                }
+                CONTEXTS.with_borrow_mut(|contexts| contexts.insert(id.clone(), context));
+            }
+        });
+        let path = NSString::from_str(&dir.to_string_lossy());
+        // SAFETY: 파일 주소와 완료 처리기를 넘긴다. 메인 스레드다.
+        unsafe {
+            let url = NSURL::fileURLWithPath_isDirectory(&path, true);
+            WKWebExtension::extensionWithResourceBaseURL_completionHandler(&url, &block, mtm);
+        }
+    }
+
+    pub fn unload(id: &str) {
+        let Some(context) = CONTEXTS.with_borrow_mut(|contexts| contexts.remove(id)) else {
+            return;
+        };
+        let Some(controller) = MainThreadMarker::new().and_then(controller) else {
+            return;
+        };
+        // SAFETY: 이 controller에 올린 context다.
+        unsafe { controller.unloadExtensionContext_error(&context).ok() };
+    }
+
+    /// 툴바 단추를 누른 것처럼. 팝업이 있으면 웹킷이 읽은 뒤 delegate로 보여 달라고 한다.
+    pub fn perform_action(id: &str) {
+        CONTEXTS.with_borrow(|contexts| {
+            if let Some(context) = contexts.get(id) {
+                // SAFETY: 올린 context, 메인 스레드.
+                unsafe { context.performActionForTab(None) };
+            }
+        });
+    }
+
+    /// 팝업을 지금 마우스 자리(방금 누른 "열기" 단추)에 띄운다.
+    fn show_popup(action: &WKWebExtensionAction) {
+        // SAFETY: AppKit 객체를 메인 스레드에서 다룬다. 값이 없으면 띄우지 않는다.
+        unsafe {
+            let popover: Option<Retained<AnyObject>> = msg_send![action, popupPopover];
+            let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+            let key: Option<Retained<AnyObject>> = msg_send![&app, keyWindow];
+            let window: Option<Retained<AnyObject>> = key.or_else(|| msg_send![&app, mainWindow]);
+            let (Some(popover), Some(window)) = (popover, window) else {
+                return;
+            };
+            let view: Option<Retained<AnyObject>> = msg_send![&window, contentView];
+            let Some(view) = view else {
+                return;
+            };
+            let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+            let in_window: NSPoint = msg_send![&window, convertPointFromScreen: mouse];
+            let none: Option<&AnyObject> = None;
+            let point: NSPoint = msg_send![&view, convertPoint: in_window, fromView: none];
+            let flipped: bool = msg_send![&view, isFlipped];
+            // NSRectEdge: MinY=1, MaxY=3. 단추 아래에 띄운다.
+            let edge: usize = if flipped { 3 } else { 1 };
+            let rect = NSRect::new(point, NSSize::new(1., 1.));
+            let _: () =
+                msg_send![&popover, showRelativeToRect: rect, ofView: &*view, preferredEdge: edge];
+        }
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "CozzleWebExtensionDelegate"]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl WKWebExtensionControllerDelegate for Delegate {
+            #[unsafe(method(webExtensionController:presentPopupForAction:forExtensionContext:completionHandler:))]
+            fn present_popup(
+                &self,
+                _controller: &WKWebExtensionController,
+                action: &WKWebExtensionAction,
+                _context: &WKWebExtensionContext,
+                done: &DynBlock<dyn Fn(*mut NSError)>,
+            ) {
+                show_popup(action);
+                done.call((std::ptr::null_mut(),));
+            }
+        }
+    );
+
+    impl Delegate {
+        fn new(mtm: MainThreadMarker) -> Retained<Self> {
+            // SAFETY: NSObject의 init.
+            unsafe { msg_send![Self::alloc(mtm), init] }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{crx_zip, match_pattern, parse_header, slug};
+
+    #[test]
+    fn matches_patterns() {
+        assert!(match_pattern("<all_urls>", "https://a.com/x"));
+        assert!(!match_pattern("<all_urls>", "about:blank"));
+        assert!(match_pattern("*://*.example.com/*", "https://example.com/"));
+        assert!(match_pattern(
+            "*://*.example.com/*",
+            "http://a.b.example.com/p?q=1"
+        ));
+        assert!(!match_pattern(
+            "*://*.example.com/*",
+            "https://badexample.com/"
+        ));
+        assert!(!match_pattern("*://*.example.com/*", "ftp://example.com/"));
+        assert!(match_pattern(
+            "http://localhost/*",
+            "http://localhost:3000/a"
+        ));
+        assert!(!match_pattern(
+            "http://localhost:8000/*",
+            "http://localhost:3000/a"
+        ));
+        assert!(match_pattern(
+            "https://a.com/foo*bar",
+            "https://a.com/fooXXbar"
+        ));
+        assert!(!match_pattern(
+            "https://a.com/foo*bar",
+            "https://a.com/fooXXbaz"
+        ));
+        assert!(match_pattern("file:///*", "file:///tmp/a.html"));
+    }
+
+    #[test]
+    fn reads_userscript_header() {
+        let code = "// ==UserScript==\n// @name  테두리\n// @match https://*/*\n// @match http://localhost/*\n// ==/UserScript==\nalert(1)";
+        let (name, matches) = parse_header(code).unwrap();
+        assert_eq!(name.as_deref(), Some("테두리"));
+        assert_eq!(matches, ["https://*/*", "http://localhost/*"]);
+        assert!(parse_header("alert(1)").is_none());
+    }
+
+    #[test]
+    fn strips_crx_header() {
+        let zip = b"PK\x03\x04rest";
+        let mut v3 = b"Cr24".to_vec();
+        v3.extend(3u32.to_le_bytes());
+        v3.extend(2u32.to_le_bytes());
+        v3.extend([0, 0]);
+        v3.extend(zip);
+        assert_eq!(crx_zip(&v3), Some(&zip[..]));
+        let mut v2 = b"Cr24".to_vec();
+        v2.extend(2u32.to_le_bytes());
+        v2.extend(1u32.to_le_bytes());
+        v2.extend(1u32.to_le_bytes());
+        v2.extend([0, 0]);
+        v2.extend(zip);
+        assert_eq!(crx_zip(&v2), Some(&zip[..]));
+        assert_eq!(crx_zip(zip), Some(&zip[..]));
+        assert_eq!(crx_zip(b"Cr24\x03\0\0\0\xff\xff\xff\xff"), None);
+        assert_eq!(slug("My Ext! 2"), "my-ext--2");
+    }
+}

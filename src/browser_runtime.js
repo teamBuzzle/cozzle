@@ -165,6 +165,12 @@
       } catch (_) {}
     }
   };
+  // 설치한 사용자 스크립트(@match가 맞는 것)를 넣어 달라고 한다.
+  if (window.top === window) {
+    if (document.readyState === "loading")
+      document.addEventListener("DOMContentLoaded", () => post({ kind: "userscripts" }), { once: true });
+    else post({ kind: "userscripts" });
+  }
   if (document.readyState === "complete") sendFavicon();
   else window.addEventListener("load", sendFavicon, { once: true });
   const mods = (e) => ({ cmd: e.metaKey, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey });
