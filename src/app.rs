@@ -672,8 +672,8 @@ impl CozzleApp {
                 if let Err(e) = ws.settings.update(&ws.root, &changes) {
                     // 저장을 막고 알린다. 사용자 범위로 바꿀지는 사용자가 설정 화면에서 고른다.
                     self.alert(
-                        "워크스페이스 설정을 저장하지 못했습니다",
-                        format!("{e} · 설정 화면 위에서 사용자 설정에 저장할 수 있습니다"),
+                        "이 프로젝트 설정을 저장하지 못했습니다",
+                        format!("{e} · 설정 화면 위에서 모든 프로젝트 설정에 저장할 수 있습니다"),
                         true,
                     );
                     error = Some(e);
@@ -766,9 +766,9 @@ impl CozzleApp {
                 ));
             } else if !ws.settings.ignored.is_empty() {
                 problems.push((
-                    format!("{}의 워크스페이스 설정 일부를 무시합니다", ws.name),
+                    format!("{}의 프로젝트 설정 일부를 무시합니다", ws.name),
                     format!(
-                        "{}: 사용자 설정에서만 바꿀 수 있습니다",
+                        "{}: 모든 프로젝트 설정에서만 바꿀 수 있습니다",
                         ws.settings.ignored.join(", ")
                     ),
                 ));
@@ -5500,7 +5500,7 @@ impl CozzleApp {
             .child(self.render_scope_switch(cx))
             .child(settings_tabs(self.settings_tab, cx))
             .when(user_only_tab, |d| {
-                d.child(note("단축키·확장·언어는 사용자 설정에서만 바꿉니다"))
+                d.child(note("단축키·확장·언어는 모든 프로젝트에 적용됩니다"))
             })
             .child(crate::motion::appear(
                 div()
@@ -6812,7 +6812,7 @@ impl CozzleApp {
         cx.notify();
     }
 
-    /// 설정 화면에 보일 값. 사용자 쪽은 사용자 파일 값, 워크스페이스 쪽은 덮어쓴 실제 값.
+    /// 설정 화면에 보일 값. "모든 프로젝트"는 사용자 파일 값, "이 프로젝트"는 프로젝트 값을 덮어쓴 실제 값.
     fn shown(&self) -> &Settings {
         match self.settings_scope() {
             settings::Scope::User => &self.user_settings,
@@ -6820,20 +6820,21 @@ impl CozzleApp {
         }
     }
 
-    /// 설정 화면 맨 위의 "사용자 | 워크스페이스" 전환.
+    /// 설정 화면 맨 위의 "이 프로젝트 | 모든 프로젝트" 전환과 그 범위를 풀어 쓴 한 줄.
+    /// 화면의 말은 둘뿐이다: "이 프로젝트"(`.cozzle/settings.json`)와 "모든 프로젝트"(`~/.config/cozzle/settings.json`).
     fn render_scope_switch(&self, cx: &Context<Self>) -> Div {
         let ws = self.workspaces.get(self.active_workspace);
-        let name = ws.map(|ws| ws.name.clone()).unwrap_or_default();
-        let segment = |scope: settings::Scope, label: String| {
-            let on = self.settings_scope() == scope;
+        let scope = self.settings_scope();
+        let segment = |to: settings::Scope, label: String| {
+            let on = scope == to;
             div()
-                .id(match scope {
+                .id(match to {
                     settings::Scope::User => "scope-user",
                     settings::Scope::Workspace => "scope-workspace",
                 })
                 .flex_1()
                 .min_w(px(0.))
-                .h(px(26.))
+                .h(px(22.))
                 .px(px(8.))
                 .flex()
                 .items_center()
@@ -6843,22 +6844,27 @@ impl CozzleApp {
                 .when(on, |d| {
                     d.bg(theme::segment_on())
                         .text_color(theme::text())
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                 })
                 .when(!on, |d| {
-                    d.text_color(theme::text_muted())
+                    d.text_color(theme::text_secondary())
                         .hover(|d| d.text_color(theme::text()))
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_settings_scope(scope, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_settings_scope(to, cx)))
                 .child(div().truncate().child(label))
         };
-        let scope = self.settings_scope();
-        let has_file = ws.is_some_and(|ws| ws.settings.exists());
-        let where_ = match scope {
-            settings::Scope::User => "저장 위치: 사용자 · ~/.config/cozzle/settings.json",
-            settings::Scope::Workspace => "저장 위치: 워크스페이스 · .cozzle/settings.json",
+        // 첫 줄은 무슨 뜻인지, 둘째 줄은 어느 파일에 쓰는지. 두 범위 모두 두 줄이라 바꿔도 아래가 흔들리지 않는다.
+        let (meaning, file) = match (scope, ws) {
+            (settings::Scope::Workspace, Some(ws)) => (
+                format!("{}에서만 적용됩니다", ws.name),
+                ".cozzle/settings.json",
+            ),
+            _ => (
+                "프로젝트 값이 없는 항목에 쓰는 기본값입니다".to_owned(),
+                "~/.config/cozzle/settings.json",
+            ),
         };
-        // 워크스페이스 파일을 읽거나 쓰지 못하면 저장을 막고, 사용자 설정에 저장할지는 사용자가 고르게 한다.
+        // 프로젝트 파일을 읽거나 쓰지 못하면 저장을 막고, 모든 프로젝트 쪽에 저장할지는 사용자가 고르게 한다.
         let problem = match scope {
             settings::Scope::Workspace => ws
                 .and_then(|ws| ws.settings.error.clone())
@@ -6866,124 +6872,114 @@ impl CozzleApp {
                 .or_else(|| self.settings_error.clone()),
             settings::Scope::User => None,
         };
-        let link = |id: &'static str, text: &'static str, to: settings::Scope| {
-            div()
-                .id(id)
-                .text_size(px(11.))
-                .text_color(theme::accent())
-                .hover(|d| d.underline())
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_settings_scope(to, cx)))
-                .child(text)
-        };
         div()
             .px(px(10.))
             .pt(px(10.))
-            .pb(px(4.))
+            .pb(px(8.))
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(px(6.))
+            // 프로젝트가 열려 있지 않으면 고를 것이 없다. 설명 줄만 둔다.
+            .when(ws.is_some(), |d| {
+                d.child(
+                    div()
+                        .p(px(2.))
+                        .flex()
+                        .gap(px(2.))
+                        .rounded(px(7.))
+                        .bg(theme::segment_track())
+                        .child(segment(settings::Scope::Workspace, "이 프로젝트".into()))
+                        .child(segment(settings::Scope::User, "모든 프로젝트".into())),
+                )
+            })
             .child(
                 div()
-                    .p(px(2.))
                     .flex()
-                    .gap(px(2.))
-                    .rounded(px(7.))
-                    .bg(theme::selection())
-                    .child(segment(settings::Scope::User, "사용자".into()))
-                    .child(segment(
-                        settings::Scope::Workspace,
-                        format!("워크스페이스 · {name}"),
-                    )),
-            )
-            .child(
-                div()
+                    .flex_col()
                     .text_size(px(11.))
                     .text_color(theme::text_muted())
-                    .truncate()
-                    .child(where_),
+                    .child(div().text_color(theme::text_secondary()).child(meaning))
+                    .child(div().truncate().child(file)),
             )
-            .when(scope == settings::Scope::User && !has_file, |d| {
-                d.child(link(
-                    "make-workspace-settings",
-                    "이 워크스페이스 전용 설정 만들기",
-                    settings::Scope::Workspace,
-                ))
-            })
             .children(problem.map(|e| {
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
                     .child(status_line(e, true))
-                    .child(link(
-                        "save-to-user",
-                        "사용자 설정에 저장하기",
-                        settings::Scope::User,
-                    ))
+                    .child(
+                        div()
+                            .id("save-to-user")
+                            .text_size(px(11.))
+                            .text_color(theme::accent())
+                            .hover(|d| d.underline())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.choose_settings_scope(settings::Scope::User, cx)
+                            }))
+                            .child("모든 프로젝트 설정에 저장하기"),
+                    )
             }))
     }
 
-    /// 설정 한 줄에 어느 범위의 값인지 붙인다. `key`는 settings.json의 키(브라우저는 `browser.zoom`처럼).
+    /// 설정 한 줄 밑에 어느 범위의 값인지 짧게 붙인다. `key`는 settings.json의 키(브라우저는 `browser.zoom`처럼).
     fn scoped(&self, key: &'static str, row: impl IntoElement, cx: &Context<Self>) -> Div {
         let overridden = self
             .workspaces
             .get(self.active_workspace)
             .is_some_and(|ws| ws.settings.has(key));
-        let tag = |text: &'static str, color: Rgba| {
+        // 줄 제목 밑에 붙는 작은 표시. 점은 "이 프로젝트 값"에만 붙인다.
+        let tag = |dot: bool, text: &'static str| {
             div()
                 .px(px(10.))
-                .pb(px(4.))
+                .mt(px(-4.))
+                .pb(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
                 .text_size(px(11.))
-                .text_color(color)
+                .text_color(if dot {
+                    theme::accent()
+                } else {
+                    theme::text_muted()
+                })
+                .when(dot, |d| {
+                    d.child(div().size(px(6.)).rounded_full().bg(theme::accent()))
+                })
                 .child(text)
         };
-        let base = div().relative().flex().flex_col().child(row);
+        let base = div().flex().flex_col().child(row);
         match self.settings_scope() {
             settings::Scope::User if overridden => {
-                base.child(tag("이 워크스페이스에서 덮어씀", theme::accent()))
+                base.child(tag(true, "이 프로젝트에서는 다른 값"))
             }
             settings::Scope::User => base,
-            // 워크스페이스 파일에 둘 수 없는 항목. 여기서 바꿔도 사용자 파일에 쓴다.
+            // 프로젝트 파일에 둘 수 없는 항목. 여기서 바꿔도 모든 프로젝트 쪽에 쓴다.
             settings::Scope::Workspace if settings::user_only(key) => {
-                base.child(tag("사용자 설정에 저장", theme::text_muted()))
+                base.child(tag(false, "모든 프로젝트에 적용"))
             }
-            settings::Scope::Workspace if overridden => base
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(2.))
-                        .top(px(14.))
-                        .size(px(5.))
-                        .rounded_full()
-                        .bg(theme::accent()),
+            settings::Scope::Workspace if overridden => {
+                base.child(
+                    tag(true, "이 프로젝트 값").child(
+                        div()
+                            .id(key)
+                            .ml(px(2.))
+                            .text_color(theme::text_muted())
+                            .hover(|d| d.text_color(theme::text()).underline())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.reset_workspace_setting(key, cx)
+                            }))
+                            .child("모든 프로젝트 값으로"),
+                    ),
                 )
-                .child(
-                    div()
-                        .px(px(10.))
-                        .pb(px(4.))
-                        .flex()
-                        .gap(px(8.))
-                        .text_size(px(11.))
-                        .child(div().text_color(theme::accent()).child("워크스페이스"))
-                        .child(
-                            div()
-                                .id(key)
-                                .text_color(theme::text_muted())
-                                .hover(|d| d.text_color(theme::text()).underline())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.reset_workspace_setting(key, cx)
-                                }))
-                                .child("사용자 값으로 되돌리기"),
-                        ),
-                ),
+            }
             settings::Scope::Workspace => match settings::safer_value(key) {
                 Some(false) => base.child(tag(
-                    "워크스페이스에는 끄기만 저장 · 켜면 사용자 설정에 저장",
-                    theme::text_muted(),
+                    false,
+                    "이 프로젝트에는 끄기만 저장 · 켜면 모든 프로젝트에 적용",
                 )),
                 Some(true) => base.child(tag(
-                    "워크스페이스에는 켜기만 저장 · 끄면 사용자 설정에 저장",
-                    theme::text_muted(),
+                    false,
+                    "이 프로젝트에는 켜기만 저장 · 끄면 모든 프로젝트에 적용",
                 )),
                 None => base,
             },

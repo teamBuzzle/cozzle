@@ -98,7 +98,7 @@ To show usage, Cozzle **only reads** the OAuth token that Claude Code saved. Coz
 
 ## Workspace settings file
 
-A `.cozzle/settings.json` in a repository can be written by someone else. Cozzle accepts only appearance and convenience settings from it. Skip permission prompts can only be turned off, and the paste and close confirmations can only be turned on. The shell, start page, link handling, sleep prevention and system notifications change only in the user settings. Cozzle neither reads nor writes the `.cozzle` folder or the file if it is a symbolic link, and it writes the file through a temporary file that replaces it.[^settings] The full list is in [Settings](Settings.md#user-and-workspace-settings).
+A `.cozzle/settings.json` in a repository can be written by someone else. Cozzle accepts only appearance and convenience settings from it. Skip permission prompts can only be turned off, and the paste and close confirmations can only be turned on. The shell, start page, link handling, sleep prevention and system notifications change only under **All projects** (`~/.config/cozzle/settings.json`). Cozzle neither reads nor writes the `.cozzle` folder or the file if it is a symbolic link, and it writes the file through a temporary file that replaces it.[^settings] The full list is in [Settings](Settings.md#this-project-and-all-projects).
 
 ## Agent configuration list
 

@@ -22,31 +22,31 @@ English | [한국어](Settings-ko.md)
 
 This reference lists every Cozzle setting, its default value, and the settings file.
 
-Open Settings with the gear button at the top of the right panel, or press `⌘,` (`Ctrl+Shift+,` outside macOS). Settings has five tabs: **Agent** (에이전트), **Terminal** (터미널), **Browser** (브라우저), **Shortcuts** (단축키) and **Extensions** (확장). Changes are saved at once.[^app] Shortcuts and extensions can be changed only in the user settings.
+Open Settings with the gear button at the top of the right panel, or press `⌘,` (`Ctrl+Shift+,` outside macOS). Settings has five tabs: **Agent** (에이전트), **Terminal** (터미널), **Browser** (브라우저), **Shortcuts** (단축키) and **Extensions** (확장). Changes are saved at once.[^app] Shortcuts, extensions and language settings apply to all projects.
 
-## User and workspace settings
+## This project and all projects
 
-Settings live in two places. The value in effect is the default, overridden by the user settings, overridden by the workspace settings.[^settings]
+Settings live in two places. The value in effect is the default, overridden by **All projects**, overridden by **This project**.[^settings]
 
-| Scope | File | Applies to |
+| In Settings | File | Applies to |
 |---|---|---|
-| User | `~/.config/cozzle/settings.json` | Every workspace |
-| Workspace | `<workspace root>/.cozzle/settings.json` | That workspace only. Only the keys in the file override |
+| **This project** (이 프로젝트) | `<project folder>/.cozzle/settings.json` | Only the project (workspace) open now. Only the keys in the file override |
+| **All projects** (모든 프로젝트) | `~/.config/cozzle/settings.json` | Every project, for each setting that has no project value |
 
-- Choose the scope with the **User | Workspace** (사용자 | 워크스페이스) switch at the top of Settings. The save location appears below it.
-- If the workspace file exists, Settings opens in the workspace scope. Otherwise it opens in the user scope.
-- To create the workspace file, click **Create settings for this workspace** (이 워크스페이스 전용 설정 만들기) in the workspace scope. Cozzle creates the `.cozzle/` folder on the first write and does not add it to `.gitignore`, so your team can share it.
-- A setting that the workspace overrides shows **Overridden in this workspace** (이 워크스페이스에서 덮어씀). Click **Revert to user value** (사용자 값으로 되돌리기) to remove the override.
-- Open terminals and browser tabs use the values of their own workspace. When a file changes outside Cozzle, Cozzle reads it again within a few seconds.
+- Choose where to save with the **This project | All projects** switch at the top of Settings. The two lines below it say what the choice means and which file it writes.
+- When a project is open, Settings opens on **This project**. Cozzle creates `.cozzle/settings.json` the first time you change a setting there, and does not add it to `.gitignore`, so your team can share it. With no project open, only **All projects** applies.
+- A setting with a project value shows a blue dot and **This project's value** (이 프로젝트 값). Click **Use all-projects value** (모든 프로젝트 값으로) to remove it. Under **All projects**, the same setting shows **Different in this project** (이 프로젝트에서는 다른 값).
+- A setting that a project file cannot hold shows **Applies to all projects** (모든 프로젝트에 적용). Changing it under **This project** still writes `~/.config/cozzle/settings.json`.
+- Open terminals and browser tabs use the values of their own project. When a file changes outside Cozzle, Cozzle reads it again within a few seconds.
 - Both files accept `//` and `/* */` comments and trailing commas.
 
-A workspace file comes with the repository, so someone else can write it. Cozzle limits what it accepts:
+A project file comes with the repository, so someone else can write it. Cozzle limits what it accepts:
 
 | Kind | Settings |
 |---|---|
 | Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, new tab folder, scrollback; browser search engine, new tab viewport size, zoom |
-| Safer value only | Skip permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing them the other way in the workspace scope saves to the user settings |
-| User settings only | Shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications, shortcuts, extensions |
+| Safer value only | Skip permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing them the other way under **This project** saves to all projects |
+| All projects only | Shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications, shortcuts, extensions |
 
 - Keys that are not accepted are ignored, and a notification tells you. A file that cannot be read is ignored as a whole, and Settings does not overwrite it.
 - Cozzle neither reads nor writes the `.cozzle` folder or the settings file if it is a symbolic link.
@@ -105,7 +105,7 @@ Install, turn on, turn off and delete browser extensions (folder, `.zip`, `.crx`
 
 ## Settings file
 
-User settings are in `~/.config/cozzle/settings.json` (`%USERPROFILE%\.config\cozzle\settings.json` on Windows). A workspace file, `.cozzle/settings.json`, has the same shape and holds only the keys it overrides.
+User settings are in `~/.config/cozzle/settings.json` (`%USERPROFILE%\.config\cozzle\settings.json` on Windows). A project file, `.cozzle/settings.json`, has the same shape and holds only the keys it overrides.
 
 ```json
 {
@@ -135,7 +135,7 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 
 | Path | Contents |
 |---|---|
-| `<workspace root>/.cozzle/settings.json` | Workspace settings. See [above](#user-and-workspace-settings) |
+| `<workspace root>/.cozzle/settings.json` | This project's settings. See [above](#this-project-and-all-projects) |
 | `~/.config/cozzle/session.json` | Workspaces, tabs, split view and sidebars to restore. See [Session restore](Getting-Started.md#session-restore) |
 | `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS, mode 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | Installed extensions and user scripts, and the list of turned-off items |

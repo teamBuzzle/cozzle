@@ -199,7 +199,7 @@ cozzle settings get browser.zoom
 cozzle settings --scope workspace
 ```
 
-The agent guide tells agents not to edit settings files and to ask the user instead. The scope rules are in [Settings](Settings.md#user-and-workspace-settings).
+The agent guide tells agents not to edit settings files and to ask the user instead. The scope rules are in [Settings](Settings.md#this-project-and-all-projects).
 
 ## Other commands
 
