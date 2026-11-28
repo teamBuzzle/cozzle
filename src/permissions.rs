@@ -2,7 +2,7 @@
 //!
 //! Cozzle은 터미널 앱이라 그 안에서 도는 프로그램의 개인정보 접근도 macOS가 Cozzle 이름으로 묻는다.
 //! 사용 목적 문구는 assets/macos/Info.plist에 있다. 여기서는 상태를 보여 주고 시스템 설정으로 보낸다.
-//! macOS가 상태를 알려 주지 않는 것(자동화·키체인)은 언제 묻는지만 적는다.
+//! macOS가 상태를 알려 주지 않는 것(자동화)은 언제 묻는지만 적는다.
 
 use gpui_kit::*;
 
@@ -221,12 +221,6 @@ pub fn settings_panel() -> Div {
             None,
             "프로그램이 다른 앱을 제어할 때 앱마다 묻습니다",
             Some(settings_button("perm-automation", privacy("Automation"))),
-        ))
-        .child(row(
-            "키체인",
-            None,
-            "브라우저 로그인 정보를 Cozzle 항목에만 저장합니다",
-            None,
         ))
 }
 
