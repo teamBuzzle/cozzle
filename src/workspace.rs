@@ -288,7 +288,10 @@ pub fn quiet_git(dir: &Path) -> Command {
             "credential.helper=",
         ])
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0");
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        // 저장소의 .gitattributes 대신 빈 트리에서 속성을 읽게 해, 저장소가 정한 filter·textconv
+        // 명령(filter.<이름>.clean 등)이 뒤에서 돌지 않게 한다(git 2.40+).
+        .env("GIT_ATTR_SOURCE", "4b825dc642cb6eb9a060e54bf8d69288fbee4904");
     command
 }
 
