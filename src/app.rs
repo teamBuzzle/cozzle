@@ -159,8 +159,6 @@ pub struct CozzleApp {
     discard_armed: Option<usize>,
     /// 터미널 찾기 줄. 한 번에 한 탭에만 띄운다.
     find: Option<term_find::TermFind>,
-    /// 창이 앞에 있는지. 앞에서 보고 있는 일은 운영체제 알림으로 띄우지 않는다.
-    window_active: bool,
     /// 가운데를 둘로 나눠 보고 있으면 두 칸.
     split: Option<split::Split>,
     /// 벨이 울려 잠깐 밝게 보이는 터미널 탭.
@@ -356,7 +354,6 @@ impl CozzleApp {
             awake: None,
             discard_armed: None,
             find: None,
-            window_active: true,
             split: None,
             bell_flash: None,
             shell_args_input,
@@ -409,8 +406,7 @@ impl CozzleApp {
         }
         app.reload_sessions(cx);
         Self::watch_usage(cx);
-        cx.observe_window_activation(window, |this, window, cx| {
-            this.window_active = window.is_window_active();
+        cx.observe_window_activation(window, |_, _, cx| {
             crate::motion::sync_reduce_motion(cx);
         })
         .detach();
@@ -542,7 +538,6 @@ impl CozzleApp {
     }
 
     /// 알림을 남기고 운영체제 알림으로도 띄운다. `tab`은 알림을 낸 탭 번호다.
-    /// 창이 앞에 있고 그 탭(탭이 없으면 창)을 보고 있으면 운영체제 알림은 띄우지 않는다.
     pub(crate) fn alert_at(
         &mut self,
         tab: Option<usize>,
@@ -551,13 +546,8 @@ impl CozzleApp {
         failed: bool,
     ) {
         let (title, body) = (title.into(), body.into());
-        let active_tab = self
-            .workspaces
-            .get(self.active_workspace)
-            .and_then(|ws| ws.tabs.get(self.active_tab))
-            .map(|t| t.id);
-        let watching = self.window_active && tab.is_none_or(|id| active_tab == Some(id));
-        if self.settings.system_notifications && !watching {
+        // 사용자가 보고 있어도 운영체제 알림은 늘 띄운다. 끄려면 설정의 시스템 알림을 끈다.
+        if self.settings.system_notifications {
             crate::notify::send(&title, &body, tab);
         }
         self.alerts.insert(
@@ -4105,7 +4095,7 @@ impl CozzleApp {
                             .child(toggle_row(
                                 "system-notifications",
                                 "시스템 알림",
-                                "자리를 비웠거나 다른 탭을 볼 때 운영체제 알림으로도 띄우기",
+                                "알림을 운영체제 알림 센터에도 띄우기",
                                 self.settings.system_notifications,
                                 cx.listener(|this, _, _, cx| {
                                     this.settings.system_notifications =
@@ -4113,7 +4103,30 @@ impl CozzleApp {
                                     this.settings_error = this.settings.save().err();
                                     cx.notify();
                                 }),
-                            )),
+                            ))
+                            .child(
+                                div().px(px(10.)).py(px(4.)).flex().child(
+                                    div()
+                                        .id("notify-test")
+                                        .h(px(26.))
+                                        .px(px(10.))
+                                        .flex()
+                                        .items_center()
+                                        .rounded(px(6.))
+                                        .text_size(px(12.))
+                                        .bg(theme::selection())
+                                        .hover(|s| s.bg(theme::segment_on()))
+                                        .child("알림 테스트")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.alert(
+                                                "Cozzle 알림 테스트",
+                                                "이 알림이 보이면 시스템 알림이 동작합니다",
+                                                false,
+                                            );
+                                            cx.notify();
+                                        })),
+                                ),
+                            ),
                         SettingsTab::Terminal => panel
                             .child(self.render_terminal_settings(cx))
                             .children(self.settings_error.clone().map(|e| {
