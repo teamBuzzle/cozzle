@@ -220,7 +220,6 @@ jobs:
           fi
           # 스테이플한 뒤에 묶어야 zip 안의 앱에도 공증 표가 들어간다.
           ditto -c -k --keepParent "$app" "dist/cozzle-$TAG-macos-universal.zip"
-          (cd dist && shasum -a 256 cozzle-* > SHA256SUMS.txt)
           echo "notarized=$notarized" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -228,10 +227,95 @@ jobs:
           path: |
             dist/*.zip
             dist/*.dmg
-            dist/SHA256SUMS.txt
 
+  # Linux(x86_64·aarch64). libghostty-vt는 Linux용 미리 빌드한 파일이 없어 ghostty-vt-sys가 Zig 0.17로 소스에서 빌드한다.
+  # gpui는 X11·Wayland·xkbcommon·Vulkan·fontconfig, 브라우저 탭(wry)은 webkit2gtk-4.1·libsoup3이 필요하다.
+  build-linux:
+    needs: [version, bump]
+    if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.bump.result == 'success' || needs.bump.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang pkg-config \
+            libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libvulkan-dev \
+            libssl-dev libzstd-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.0
+      - name: Install Rust
+        # arm64 러너 이미지에 Rust가 없을 수 있다.
+        run: |
+          if ! command -v cargo >/dev/null; then
+            curl -fsSL --proto '=https' https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build
+        run: cargo build --release --locked
+      - name: Package
+        run: |
+          name="cozzle-$TAG-linux-$ARCH"
+          mkdir -p "dist/$name"
+          cp target/release/cozzle target/release/cozzle-cli packaging/linux/cozzle.desktop "dist/$name/"
+          cp assets/icon/cozzle-512.png "dist/$name/cozzle.png"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          rm -rf "dist/$name"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+
+  # Windows(x86_64 MSVC). libghostty-vt는 미리 빌드한 Windows 라이브러리(GNU ABI)를 쓴다.
+  # link.exe는 그 라이브러리를 받지 못해(LNK1143) rust-lld로 링크하고, lld가 MSVC·Windows SDK 라이브러리를 찾도록 개발자 환경을 연다.
+  build-windows:
+    needs: [version, bump]
+    if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.bump.result == 'success' || needs.bump.result == 'skipped') }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      GHOSTTY_VT_PREBUILT_MSVC: "1"
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build
+        run: cargo build --release --locked
+      - name: Package
+        # 실행 파일을 zip 맨 위에 둔다(packaging/winget의 NestedInstallerFiles가 그 자리를 본다).
+        run: |
+          mkdir -p dist
+          cd target/release
+          7z a -tzip "../../dist/cozzle-$TAG-windows-x86_64.zip" cozzle.exe cozzle-cli.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows
+          path: dist/*.zip
+
+  # macOS가 되면 낸다. Linux·Windows가 실패하면 그 파일만 빠지고 노트에 적는다.
   publish:
-    needs: [version, build-macos]
+    needs: [version, build-macos, build-linux, build-windows]
     if: ${{ !cancelled() && needs.build-macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -247,13 +331,18 @@ jobs:
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
         with:
           tool: git-cliff
+      # 올라온 모든 작업의 파일을 한 폴더에 받는다(실패한 작업의 파일은 없다).
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: macos
           path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: (cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - name: Publish GitHub release
         env:
           NOTARIZED: ${{ needs.build-macos.outputs.notarized }}
+          LINUX: ${{ needs.build-linux.result }}
+          WINDOWS: ${{ needs.build-windows.result }}
         run: |
           git cliff --latest --strip all > notes.md
           cat >> notes.md <<'NOTE'
@@ -265,4 +354,13 @@ jobs:
           The app is not notarized yet, so on first launch right-click cozzle → Open (or run `xattr -dr com.apple.quarantine /Applications/cozzle.app`).
           Without a Developer ID signature, macOS does not let cozzle use Notification Center, so cozzle shows notifications another way.
           NOTE
+          cat >> notes.md <<'NOTE'
+
+          **Install (Linux, x86_64 and aarch64):** run `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh`, or unpack the `-linux-<arch>.tar.gz` and run `cozzle`. Needs glibc 2.39+ (Ubuntu 24.04 or newer) and WebKitGTK 4.1.
+
+          **Install (Windows, x86_64):** unzip the `-windows-x86_64.zip` and run `cozzle.exe`. The binaries are not code-signed, so SmartScreen may warn on first launch (More info → Run anyway).
+          NOTE
+          ls dist | grep -q -- '-linux-x86_64\.tar\.gz$' || echo "Linux x86_64 build failed ($LINUX); its file is missing from this release." >> notes.md
+          ls dist | grep -q -- '-linux-aarch64\.tar\.gz$' || echo "Linux aarch64 build failed ($LINUX); its file is missing from this release." >> notes.md
+          [ "$WINDOWS" = success ] || echo "Windows build failed ($WINDOWS); its file is missing from this release." >> notes.md
           gh release create "$TAG" dist/* --title "cozzle $TAG" --notes-file notes.md --verify-tag
