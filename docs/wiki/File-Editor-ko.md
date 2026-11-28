@@ -51,6 +51,6 @@ cozzle open src/app.rs --line 120 # 120번째 줄에 커서
 - 디스크의 파일이 밖에서 바뀌어도 열린 탭에 자동으로 다시 읽어 오지 않습니다. 에이전트에게 같은 파일을 고치게 하기 전에 탭의 변경을 먼저 저장하세요. Cozzle이 에이전트에게 주는 안내에도 같은 내용이 들어 있습니다.[^agent-guide]
 - 다시 켜면 편집 탭이 열던 파일이 복원됩니다. 그새 지워진 파일의 탭은 되살리지 않습니다.
 
-[^app]: src/app.rs
-[^readme]: README.md
-[^agent-guide]: src/agent_guide.md
+[^app]: [src/app.rs](../../src/app.rs)
+[^readme]: [README.md](../../README.md)
+[^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)

@@ -147,9 +147,9 @@ Start the dev server in a new terminal tab. If it fails, read the log and fix it
 Open the place you just changed in an editor tab.
 ```
 
-[^cli]: src/bin/cozzle-cli.rs
-[^agent-guide]: src/agent_guide.md
-[^subagents]: src/subagents.rs, src/subagent_view.rs
-[^agent-config]: src/agent_config.rs
-[^notify]: src/notify.rs
-[^usage]: src/usage.rs
+[^cli]: [src/bin/cozzle-cli.rs](../../src/bin/cozzle-cli.rs)
+[^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
+[^subagents]: [src/subagents.rs](../../src/subagents.rs), [src/subagent_view.rs](../../src/subagent_view.rs)
+[^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
+[^notify]: [src/notify.rs](../../src/notify.rs)
+[^usage]: [src/usage.rs](../../src/usage.rs)

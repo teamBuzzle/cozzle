@@ -120,5 +120,5 @@ macOS에서만 표에 들어 있습니다. 다른 운영체제는 창 관리자�
 
 **Cozzle에 관하여**는 이름, 버전, 저장소 링크, MIT 라이선스를 담은 정보 창을 엽니다. 다른 운영체제에는 아직 정보 창이 없습니다.
 
-[^shortcuts]: src/shortcuts.rs
-[^menubar]: src/menubar.rs
+[^shortcuts]: [src/shortcuts.rs](../../src/shortcuts.rs)
+[^menubar]: [src/menubar.rs](../../src/menubar.rs)

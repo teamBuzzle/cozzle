@@ -120,5 +120,5 @@ The menu bar at the top of the screen has the Cozzle menus. Each item shows its 
 
 **About Cozzle** (Cozzle에 관하여) opens an info panel with the name, version, repository link and MIT license. Other operating systems do not have an info panel yet.
 
-[^shortcuts]: src/shortcuts.rs
-[^menubar]: src/menubar.rs
+[^shortcuts]: [src/shortcuts.rs](../../src/shortcuts.rs)
+[^menubar]: [src/menubar.rs](../../src/menubar.rs)

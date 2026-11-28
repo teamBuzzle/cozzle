@@ -98,7 +98,7 @@ Blank issues are turned off. Choose one of the three forms.
 | `wontfix` | Not planned this time |
 | `platform: macOS` · `platform: Linux` · `platform: Windows` | Happens only on that operating system |
 
-[^close-prs]: .github/workflows/close-external-prs.yml
-[^templates]: .github/ISSUE_TEMPLATE/
-[^menubar]: src/menubar.rs
-[^security]: SECURITY.md
+[^close-prs]: [.github/workflows/close-external-prs.yml](../../.github/workflows/close-external-prs.yml)
+[^templates]: [.github/ISSUE_TEMPLATE/](../../.github/ISSUE_TEMPLATE/)
+[^menubar]: [src/menubar.rs](../../src/menubar.rs)
+[^security]: [SECURITY.md](../../SECURITY.md)

@@ -143,6 +143,6 @@ Cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 | `~/.cache/cozzle/avatars/` | 커밋 작성자 프로필 이미지 캐시 |
 | `~/.cache/cozzle/bin-<번호>/` | Cozzle 터미널용 `cozzle` 명령 링크 |
 
-[^app]: src/app.rs
-[^settings]: src/settings.rs
-[^extensions]: src/extensions.rs
+[^app]: [src/app.rs](../../src/app.rs)
+[^settings]: [src/settings.rs](../../src/settings.rs)
+[^extensions]: [src/extensions.rs](../../src/extensions.rs)

@@ -111,6 +111,6 @@ sources:
 
 전체 목록은 [단축키](Keyboard-Shortcuts-ko.md)에 있습니다.
 
-[^app]: src/app.rs
-[^split]: src/split.rs
-[^motion]: src/motion.rs
+[^app]: [src/app.rs](../../src/app.rs)
+[^split]: [src/split.rs](../../src/split.rs)
+[^motion]: [src/motion.rs](../../src/motion.rs)

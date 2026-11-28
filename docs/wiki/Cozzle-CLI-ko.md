@@ -225,8 +225,8 @@ cozzle browser draw box e9 --label "버튼이 잘림"
 cozzle notify "확인 부탁" "모바일 화면에서 결제 버튼이 잘립니다"
 ```
 
-[^ipc]: src/ipc.rs
-[^commands]: src/commands.rs
-[^extensions]: src/extensions.rs
-[^agent-config]: src/agent_config.rs
-[^cli]: src/bin/cozzle-cli.rs
+[^ipc]: [src/ipc.rs](../../src/ipc.rs)
+[^commands]: [src/commands.rs](../../src/commands.rs)
+[^extensions]: [src/extensions.rs](../../src/extensions.rs)
+[^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
+[^cli]: [src/bin/cozzle-cli.rs](../../src/bin/cozzle-cli.rs)

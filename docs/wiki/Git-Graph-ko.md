@@ -81,5 +81,5 @@ reset, 강제 푸시, 브랜치 지우기처럼 되돌릴 수 없는 동작은 �
 
 에이전트는 같은 기록을 `cozzle git log --limit 20`으로 읽습니다.
 
-[^graph]: src/graph.rs, src/graph_view.rs
-[^avatar]: src/avatar.rs
+[^graph]: [src/graph.rs](../../src/graph.rs), [src/graph_view.rs](../../src/graph_view.rs)
+[^avatar]: [src/avatar.rs](../../src/avatar.rs)

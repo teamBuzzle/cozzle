@@ -9,7 +9,10 @@ For each page it:
 - names Korean pages (`*-ko.md`) after their `title`, with spaces as hyphens,
   so the page title on the wiki is the Korean title,
 - rewrites links such as `Getting-Started-ko.md#anchor` to wiki page links
-  such as `시작하기#anchor`.
+  such as `시작하기#anchor`,
+- rewrites relative links to repository files outside the bundle, such as
+  `../../src/app.rs`, to `https://github.com/teamBuzzle/cozzle/blob/main/src/app.rs`,
+  because those files are not in the wiki.
 
 `index.md` and `log.md` are bundle files, not wiki pages, so they are not copied.
 Markdown files in the wiki checkout that the bundle no longer produces are deleted.
@@ -17,6 +20,7 @@ Standard library only.
 """
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -24,8 +28,9 @@ from pathlib import Path
 SKIP = {"index.md", "log.md"}
 # Characters that GitHub wiki page names cannot hold.
 BAD_NAME = re.compile(r'[\\/:*?"<>|#]')
-# A relative link to a Markdown file in the same folder. URLs and paths with "/" are left alone.
-LINK = re.compile(r"(?<!!)\]\(([^)\s#:/]+)\.md(#[^)\s]*)?\)")
+REPO_URL = "https://github.com/teamBuzzle/cozzle/blob/main/"
+# A link (not an image) whose target has no URL scheme: link text, target, optional anchor.
+LINK = re.compile(r"(?<!!)(\[[^\]\n]*\]\()(?![a-z][a-z0-9+.-]*:|#|/)([^)\s#]+)(#[^)\s]*)?\)")
 
 
 def split_frontmatter(text):
@@ -55,20 +60,42 @@ def page_name(path, frontmatter):
     return re.sub(r"\s+", "-", title.strip())
 
 
-def rewrite_links(body, names):
+def rewrite_links(body, names, bundle_path="docs/wiki"):
+    """Rewrite relative links. `bundle_path` is the bundle folder relative to the repository root.
+
+    A link to a bundle page becomes the wiki page name. A link to any other file becomes
+    its URL on GitHub. A link to a Markdown file in the bundle that is not a page stops the run.
+    """
+
     def swap(match):
-        stem, anchor = match.group(1), match.group(2) or ""
-        if stem not in names:
-            return match.group(0)  # not a bundle page, such as an external .md file
-        return f"]({names[stem]}{anchor})"
+        text, target, anchor = match.group(1), match.group(2), match.group(3) or ""
+        stem = target[:-3] if target.endswith(".md") else None
+        if stem in names:
+            return f"{text}{names[stem]}{anchor})"
+        path = os.path.normpath(os.path.join(bundle_path, target))
+        if path.startswith(".."):
+            raise SystemExit(f"link {target!r} points outside the repository")
+        if os.path.dirname(path) == os.path.normpath(bundle_path) and stem is not None:
+            raise SystemExit(f"link {target!r} points to a page that is not in the bundle")
+        return f"{text}{REPO_URL}{path}{anchor})"
 
     return LINK.sub(swap, body)
+
+
+def repo_path(bundle):
+    """The bundle folder relative to the repository root (the nearest folder with .git)."""
+    bundle = bundle.resolve()
+    for root in [bundle, *bundle.parents]:
+        if (root / ".git").exists():
+            return bundle.relative_to(root).as_posix()
+    raise SystemExit(f"{bundle} is not inside a git repository")
 
 
 def build(bundle):
     """Map of wiki file name -> content."""
     sources = {p: split_frontmatter(p.read_text(encoding="utf-8")) for p in sorted(bundle.glob("*.md")) if p.name not in SKIP}
     names = {p.stem: page_name(p, fm) for p, (fm, _) in sources.items()}
+    where = repo_path(bundle)
     seen = {}
     for stem, name in names.items():
         if BAD_NAME.search(name):
@@ -78,10 +105,10 @@ def build(bundle):
         seen[name.lower()] = stem
     out = {}
     for path, (_, body) in sources.items():
-        text = rewrite_links(body, names)
-        missing = LINK.findall(text)
-        if missing:
-            raise SystemExit(f"{path.name}: links to pages that are not in the bundle: {missing}")
+        try:
+            text = rewrite_links(body, names, where)
+        except SystemExit as error:
+            raise SystemExit(f"{path.name}: {error}") from None
         out[names[path.stem] + ".md"] = text.rstrip("\n") + "\n"
     return out
 
@@ -108,10 +135,23 @@ def test():
     assert page_name(Path("Getting-Started-ko.md"), ['title: "AI 에이전트"']) == "AI-에이전트"
     assert page_name(Path("Getting-Started.md"), ['title: "Getting started"']) == "Getting-Started"
     names = {"Getting-Started-ko": "시작하기", "Home": "Home"}
-    assert rewrite_links("[a](Getting-Started-ko.md#세션-복원) [b](Home.md) [c](README.md)", names) == (
-        "[a](시작하기#세션-복원) [b](Home) [c](README.md)"
-    )
+    assert rewrite_links("[a](Getting-Started-ko.md#세션-복원) [b](Home.md)", names) == "[a](시작하기#세션-복원) [b](Home)"
     assert rewrite_links("![img](x.md)", names) == "![img](x.md)"
+    # Repository files outside the bundle become GitHub URLs, normalized from docs/wiki.
+    assert rewrite_links("[r](../../README.md) [s](../../src/app.rs#L10) [t](../../.github/ISSUE_TEMPLATE/)", names) == (
+        f"[r]({REPO_URL}README.md) [s]({REPO_URL}src/app.rs#L10) [t]({REPO_URL}.github/ISSUE_TEMPLATE)"
+    )
+    assert rewrite_links("[d](../design.md)", names) == f"[d]({REPO_URL}docs/design.md)"
+    # URLs, anchors and absolute paths stay as they are.
+    kept = "[u](https://x.dev/a.md) [m](mailto:a@b.c) [h](#top) [p](/wiki/Home)"
+    assert rewrite_links(kept, names) == kept
+    for bad in ("[x](Missing.md)", "[y](../../../etc/passwd)"):
+        try:
+            rewrite_links(bad, names)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError(bad)
     print("ok")
 
 

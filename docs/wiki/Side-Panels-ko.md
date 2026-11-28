@@ -127,8 +127,8 @@ Cozzle 안 알림을 모으고, 운영체제 알림으로도 띄웁니다.[^noti
 
 알림 구역을 보고 있지 않을 때 온 알림은 종 버튼에 읽지 않은 수로 표시됩니다. 최근 100건만 남습니다. **모두 지우기**(`⌥⌘K`)로 비우고, 알림 우클릭으로 **내용 복사**, **이 알림 지우기**를 씁니다.
 
-[^app]: src/app.rs
-[^workspace]: src/workspace.rs
-[^agent-config]: src/agent_config.rs
-[^sessions]: src/sessions.rs
-[^notify]: src/notify.rs
+[^app]: [src/app.rs](../../src/app.rs)
+[^workspace]: [src/workspace.rs](../../src/workspace.rs)
+[^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
+[^sessions]: [src/sessions.rs](../../src/sessions.rs)
+[^notify]: [src/notify.rs](../../src/notify.rs)

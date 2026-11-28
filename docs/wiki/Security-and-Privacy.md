@@ -139,13 +139,13 @@ Cozzle is released under the [MIT License](https://github.com/teamBuzzle/cozzle/
 - It is provided as is, without warranty.
 - Rust dependencies are under permissive licenses such as MIT, Apache-2.0, BSD, ISC and Zlib. A few use MPL-2.0, which applies only when you change those files. No dependency is GPL-only. Check with `cargo metadata`.
 
-[^readme]: README.md
-[^avatar]: src/avatar.rs
-[^usage]: src/usage.rs
-[^ipc]: src/ipc.rs
-[^js-dialogs]: src/js_dialogs.rs
-[^extensions]: src/extensions.rs
-[^agent-config]: src/agent_config.rs
-[^browser-data]: src/browser_data.rs
-[^license]: LICENSE
-[^settings]: src/settings.rs
+[^readme]: [README.md](../../README.md)
+[^avatar]: [src/avatar.rs](../../src/avatar.rs)
+[^usage]: [src/usage.rs](../../src/usage.rs)
+[^ipc]: [src/ipc.rs](../../src/ipc.rs)
+[^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
+[^extensions]: [src/extensions.rs](../../src/extensions.rs)
+[^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
+[^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
+[^license]: [LICENSE](../../LICENSE)
+[^settings]: [src/settings.rs](../../src/settings.rs)

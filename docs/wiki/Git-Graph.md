@@ -81,5 +81,5 @@ Cozzle never sends the email address itself.[^avatar] Downloaded images are kept
 
 Agents read the same history with `cozzle git log --limit 20`.
 
-[^graph]: src/graph.rs, src/graph_view.rs
-[^avatar]: src/avatar.rs
+[^graph]: [src/graph.rs](../../src/graph.rs), [src/graph_view.rs](../../src/graph_view.rs)
+[^avatar]: [src/avatar.rs](../../src/avatar.rs)

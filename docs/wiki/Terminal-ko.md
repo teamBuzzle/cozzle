@@ -98,7 +98,7 @@ Cozzle 터미널 안에서만 아래가 준비됩니다.
 
 셸이 시작할 때 Cozzle이 이 함수 정의를 입력하고 `clear`로 화면을 지웁니다. 정의 줄은 앞에 공백을 붙여 셸 기록에 남지 않게 합니다.
 
-[^readme]: README.md
-[^term-find]: src/term_find.rs
-[^shortcuts]: src/shortcuts.rs
-[^settings]: src/settings.rs
+[^readme]: [README.md](../../README.md)
+[^term-find]: [src/term_find.rs](../../src/term_find.rs)
+[^shortcuts]: [src/shortcuts.rs](../../src/shortcuts.rs)
+[^settings]: [src/settings.rs](../../src/settings.rs)

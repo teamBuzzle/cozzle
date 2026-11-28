@@ -98,7 +98,7 @@ git rev-parse --short HEAD
 | `wontfix` | 이번에는 하지 않기로 함 |
 | `platform: macOS` · `platform: Linux` · `platform: Windows` | 그 운영체제에서만 생기는 일 |
 
-[^close-prs]: .github/workflows/close-external-prs.yml
-[^templates]: .github/ISSUE_TEMPLATE/
-[^security]: SECURITY.md
-[^menubar]: src/menubar.rs
+[^close-prs]: [.github/workflows/close-external-prs.yml](../../.github/workflows/close-external-prs.yml)
+[^templates]: [.github/ISSUE_TEMPLATE/](../../.github/ISSUE_TEMPLATE/)
+[^security]: [SECURITY.md](../../SECURITY.md)
+[^menubar]: [src/menubar.rs](../../src/menubar.rs)

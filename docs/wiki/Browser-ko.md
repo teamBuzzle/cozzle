@@ -127,8 +127,8 @@ cozzle browser draw clear
 - 다시 켜면 브라우저 탭이 보던 `http`·`https` 주소가 복원됩니다.
 - 웹뷰를 만들지 못하면 그 탭은 터미널 탭으로 바뀌고 알림에 이유가 남습니다.
 
-[^settings]: src/settings.rs
-[^browser-data]: src/browser_data.rs
-[^js-dialogs]: src/js_dialogs.rs
-[^extensions]: src/extensions.rs
-[^agent-guide]: src/agent_guide.md
+[^settings]: [src/settings.rs](../../src/settings.rs)
+[^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
+[^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
+[^extensions]: [src/extensions.rs](../../src/extensions.rs)
+[^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)

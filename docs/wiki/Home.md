@@ -68,5 +68,5 @@ Drag the edge of a sidebar to resize it. Press `⌘B` or `⌥⌘B` to hide it.
 - [Feedback and issues](Feedback-and-Issues.md)
 - [Releases and versioning](Releases-and-Versioning.md): for team members
 
-[^readme]: README.md
-[^menubar]: src/menubar.rs
+[^readme]: [README.md](../../README.md)
+[^menubar]: [src/menubar.rs](../../src/menubar.rs)

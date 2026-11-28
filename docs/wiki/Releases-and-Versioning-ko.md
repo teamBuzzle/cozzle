@@ -85,5 +85,5 @@ fix(graph): '-'로 시작하는 이름을 git 옵션으로 넘기지 않는다
 
 레포 루트의 `CHANGELOG.md`입니다. 첫 릴리스 때 생기고, 릴리스마다 자동으로 다시 만들어지므로 **손으로 고치지 마세요.** 고칠 것이 있으면 다음 커밋 메시지로 바로잡습니다.
 
-[^release]: .github/workflows/release.yml
-[^cliff]: cliff.toml
+[^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
+[^cliff]: [cliff.toml](../../cliff.toml)

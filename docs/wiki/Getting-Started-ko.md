@@ -119,6 +119,6 @@ Cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/sess
 
 다음: [워크스페이스와 탭](Workspaces-and-Tabs-ko.md)
 
-[^release]: .github/workflows/release.yml
-[^readme]: README.md
-[^session]: src/session.rs
+[^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
+[^readme]: [README.md](../../README.md)
+[^session]: [src/session.rs](../../src/session.rs)

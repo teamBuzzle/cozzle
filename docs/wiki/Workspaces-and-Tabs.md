@@ -111,6 +111,6 @@ Menus, the command palette and tooltips slide in briefly, and the sidebars shrin
 
 The full list is in [Keyboard shortcuts](Keyboard-Shortcuts.md).
 
-[^app]: src/app.rs
-[^split]: src/split.rs
-[^motion]: src/motion.rs
+[^app]: [src/app.rs](../../src/app.rs)
+[^split]: [src/split.rs](../../src/split.rs)
+[^motion]: [src/motion.rs](../../src/motion.rs)

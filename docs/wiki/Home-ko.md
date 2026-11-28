@@ -68,5 +68,5 @@ Releases가 비어 있으면 아직 첫 릴리스 전이니 직접 빌드하세�
 - [제보와 이슈](Feedback-and-Issues-ko.md)
 - [릴리스와 버전](Releases-and-Versioning-ko.md): 팀원용
 
-[^readme]: README.md
-[^menubar]: src/menubar.rs
+[^readme]: [README.md](../../README.md)
+[^menubar]: [src/menubar.rs](../../src/menubar.rs)

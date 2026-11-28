@@ -122,5 +122,5 @@ rm ~/.cache/cozzle/avatars/*.none
 
 팀 밖에서 연 PR은 자동으로 닫힙니다.[^close-prs] 버그·아이디어·문의는 [이슈](Feedback-and-Issues-ko.md)로 알려 주세요.
 
-[^extensions]: src/extensions.rs
-[^close-prs]: .github/workflows/close-external-prs.yml
+[^extensions]: [src/extensions.rs](../../src/extensions.rs)
+[^close-prs]: [.github/workflows/close-external-prs.yml](../../.github/workflows/close-external-prs.yml)

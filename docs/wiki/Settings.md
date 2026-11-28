@@ -143,6 +143,6 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 | `~/.cache/cozzle/avatars/` | Commit author avatar cache |
 | `~/.cache/cozzle/bin-<id>/` | The `cozzle` command link for Cozzle terminals |
 
-[^app]: src/app.rs
-[^settings]: src/settings.rs
-[^extensions]: src/extensions.rs
+[^app]: [src/app.rs](../../src/app.rs)
+[^settings]: [src/settings.rs](../../src/settings.rs)
+[^extensions]: [src/extensions.rs](../../src/extensions.rs)

@@ -139,13 +139,13 @@ Cozzle은 [MIT 라이선스](https://github.com/teamBuzzle/cozzle/blob/main/LICE
 - 보증 없이 있는 그대로 제공합니다.
 - Rust 의존성도 MIT, Apache-2.0, BSD, ISC, Zlib 같은 허용형입니다. 몇 개는 MPL-2.0(그 파일을 고쳤을 때만 적용)이고, GPL 전용 의존성은 없습니다. `cargo metadata`로 확인할 수 있습니다.
 
-[^readme]: README.md
-[^avatar]: src/avatar.rs
-[^usage]: src/usage.rs
-[^ipc]: src/ipc.rs
-[^js-dialogs]: src/js_dialogs.rs
-[^extensions]: src/extensions.rs
-[^agent-config]: src/agent_config.rs
-[^browser-data]: src/browser_data.rs
-[^license]: LICENSE
-[^settings]: src/settings.rs
+[^readme]: [README.md](../../README.md)
+[^avatar]: [src/avatar.rs](../../src/avatar.rs)
+[^usage]: [src/usage.rs](../../src/usage.rs)
+[^ipc]: [src/ipc.rs](../../src/ipc.rs)
+[^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
+[^extensions]: [src/extensions.rs](../../src/extensions.rs)
+[^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
+[^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
+[^license]: [LICENSE](../../LICENSE)
+[^settings]: [src/settings.rs](../../src/settings.rs)
