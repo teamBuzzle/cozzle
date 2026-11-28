@@ -77,8 +77,11 @@ pub fn mono_font() -> &'static str {
     }
 }
 
-/// Git 그래프 줄기 색. 줄기 번호로 돌려 쓴다.
-pub const LANE_COLORS: [u32; 6] = [0x0A84FF, 0x30D158, 0xFF9F0A, 0xBF5AF2, 0xFF375F, 0x64D2FF];
+/// Git 그래프 줄기 색. 줄기 번호로 돌려 쓴다. 어두운 바탕에서 서로 잘 갈리는 선명한 색.
+pub const LANE_COLORS: [u32; 10] = [
+    0x1FB6D9, 0x3D8BFF, 0xA66CFF, 0xE05CD0, 0xFF4F8B, 0xFF6B4A, 0xFFB23F, 0xE8D84A, 0x7FD650,
+    0x3FD9A8,
+];
 
 /// 터미널 색. 터미널 엔진의 테마 형식(키 = 값)으로 적는다.
 const TERMINAL_THEME: &str = "\

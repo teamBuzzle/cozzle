@@ -1,4 +1,5 @@
 mod app;
+mod avatar;
 mod browser;
 mod graph;
 mod icons;

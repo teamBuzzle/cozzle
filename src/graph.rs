@@ -13,7 +13,10 @@ pub struct Commit {
     pub parents: Vec<String>,
     /// `HEAD -> main, origin/main, tag: v1` 를 나눈 것.
     pub refs: Vec<String>,
+    /// 그래프에 붙일 이름표. 로컬·원격·태그를 가려 둔다.
+    pub badges: Vec<Badge>,
     pub author: String,
+    pub email: String,
     pub when: String,
     pub subject: String,
 }
@@ -40,10 +43,31 @@ impl Row {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefKind {
+    /// 로컬 브랜치.
+    Local,
+    /// 같은 이름의 로컬 브랜치가 이 커밋에 없는 원격 브랜치.
+    Remote,
+    Tag,
+    /// 브랜치 없이 체크아웃한 HEAD.
+    Detached,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Badge {
+    pub name: String,
+    pub kind: RefKind,
+    /// 지금 체크아웃한 것.
+    pub head: bool,
+    /// 로컬 브랜치인데 원격 브랜치도 같은 커밋에 있다.
+    pub synced: bool,
+}
+
 /// 그래프 탭이 보여 줄 것. 처음 보일 때 읽기 시작한다.
 pub enum GraphState {
     Loading,
-    Ready(std::rc::Rc<Graph>),
+    Ready(gpui_kit::Entity<crate::app::graph_view::GraphView>),
     Failed(String),
 }
 
@@ -74,8 +98,9 @@ pub fn load(root: &Path) -> Result<Vec<Commit>, String> {
             "log",
             "--all",
             "--topo-order",
+            "--decorate=full",
             &format!("--max-count={MAX_COMMITS}"),
-            &format!("--format=%H{SEP}%P{SEP}%D{SEP}%an{SEP}%ar{SEP}%s"),
+            &format!("--format=%H{SEP}%P{SEP}%D{SEP}%an{SEP}%ae{SEP}%ar{SEP}%s"),
         ])
         .output()
         .map_err(|e| format!("git을 실행하지 못했습니다: {e}"))?;
@@ -88,20 +113,17 @@ pub fn load(root: &Path) -> Result<Vec<Commit>, String> {
 fn parse(text: &str) -> Vec<Commit> {
     text.lines()
         .filter_map(|line| {
-            let mut f = line.splitn(6, SEP);
+            let mut f = line.splitn(7, SEP);
             let hash = f.next()?.to_owned();
             let parents = f.next()?.split_whitespace().map(str::to_owned).collect();
-            let refs = f
-                .next()?
-                .split(", ")
-                .filter(|r| !r.is_empty())
-                .map(str::to_owned)
-                .collect();
+            let full: Vec<&str> = f.next()?.split(", ").filter(|r| !r.is_empty()).collect();
             Some(Commit {
                 hash,
                 parents,
-                refs,
+                refs: full.iter().map(|r| short_ref(r)).collect(),
+                badges: badges(&full),
                 author: f.next()?.to_owned(),
+                email: f.next()?.to_owned(),
                 when: f.next()?.to_owned(),
                 subject: f.next()?.to_owned(),
             })
@@ -109,23 +131,176 @@ fn parse(text: &str) -> Vec<Commit> {
         .collect()
 }
 
-/// 커밋에 붙일 이름표와 그것이 지금 체크아웃한 브랜치인지.
-/// 같은 이름의 로컬 브랜치가 있으면 `origin/이름`은 빼고, `origin/HEAD`도 뺀다.
-pub fn badges(refs: &[String]) -> Vec<(String, bool)> {
-    refs.iter()
-        .filter(|r| r.as_str() != "origin/HEAD")
-        .filter(|r| {
-            r.strip_prefix("origin/").is_none_or(|local| {
-                !refs
-                    .iter()
-                    .any(|o| o == local || o == &format!("HEAD -> {local}"))
-            })
-        })
-        .map(|r| match r.strip_prefix("HEAD -> ") {
-            Some(branch) => (branch.to_owned(), true),
-            None => (r.clone(), r == "HEAD"),
+/// `refs/heads/main` 같은 전체 이름을 `git log` 기본 모양(`main`, `origin/main`, `tag: v1`)으로 줄인다.
+fn short_ref(full: &str) -> String {
+    let (head, name) = match full.strip_prefix("HEAD -> ") {
+        Some(rest) => ("HEAD -> ", rest),
+        None => ("", full),
+    };
+    let (tag, name) = match name.strip_prefix("tag: ") {
+        Some(rest) => ("tag: ", rest),
+        None => ("", name),
+    };
+    let name = ["refs/heads/", "refs/remotes/", "refs/tags/"]
+        .iter()
+        .find_map(|p| name.strip_prefix(p))
+        .unwrap_or(name);
+    format!("{head}{tag}{name}")
+}
+
+/// `--decorate=full` 이름들로 이름표를 만든다.
+/// 원격 브랜치는 같은 이름의 로컬 브랜치가 같은 커밋에 있으면 그 로컬 이름표에 합친다.
+/// `<원격>/HEAD`와 stash 같은 그 밖의 참조는 뺀다.
+fn badges(full: &[&str]) -> Vec<Badge> {
+    let local = |r: &str| {
+        r.strip_prefix("HEAD -> ")
+            .unwrap_or(r)
+            .strip_prefix("refs/heads/")
+            .map(str::to_owned)
+    };
+    let locals: Vec<String> = full.iter().filter_map(|r| local(r)).collect();
+    let remotes: Vec<&str> = full
+        .iter()
+        .filter_map(|r| r.strip_prefix("refs/remotes/"))
+        .filter(|r| !r.ends_with("/HEAD"))
+        .collect();
+    let has_remote = |name: &str| {
+        remotes
+            .iter()
+            .any(|r| r.split_once('/').is_some_and(|(_, n)| n == name))
+    };
+    let badge = |name: String, kind, head| Badge {
+        synced: kind == RefKind::Local && has_remote(&name),
+        name,
+        kind,
+        head,
+    };
+    full.iter()
+        .filter_map(|r| {
+            if *r == "HEAD" {
+                return Some(badge("HEAD".into(), RefKind::Detached, true));
+            }
+            if let Some(name) = local(r) {
+                return Some(badge(name, RefKind::Local, r.starts_with("HEAD -> ")));
+            }
+            if let Some(tag) = r.strip_prefix("tag: refs/tags/") {
+                return Some(badge(tag.into(), RefKind::Tag, false));
+            }
+            let remote = r.strip_prefix("refs/remotes/")?;
+            let (_, name) = remote.split_once('/')?;
+            (name != "HEAD" && !locals.iter().any(|l| l == name))
+                .then(|| badge(remote.into(), RefKind::Remote, false))
         })
         .collect()
+}
+
+/// 아바타에 넣을 글자. 낱말 두 개의 첫 글자, 한 낱말이면 첫 글자.
+pub fn initials(author: &str) -> String {
+    let letters: String = author
+        .split_whitespace()
+        .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect();
+    if letters.is_empty() {
+        "?".into()
+    } else {
+        letters
+    }
+}
+
+/// 커밋 상세 패널에 보일 것. 커밋을 고를 때 읽는다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Detail {
+    pub email: String,
+    pub date: String,
+    /// 제목을 포함한 전체 메시지.
+    pub message: String,
+    pub files: Vec<FileChange>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileChange {
+    pub path: String,
+    /// 바이너리 파일이면 None.
+    pub added: Option<u32>,
+    pub deleted: Option<u32>,
+}
+
+/// 그래프 탭에서 부르는 git 명령(체크아웃·브랜치 만들기). 실패하면 git이 남긴 말을 돌려준다.
+pub fn git(root: &Path, args: &[&str]) -> Result<(), String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .map_err(|e| format!("git을 실행하지 못했습니다: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
+}
+
+/// 검색어가 제목·작성자·해시 앞부분·브랜치/태그 이름에 들어 있는지. `query`는 소문자로 준다.
+pub fn matches(commit: &Commit, query: &str) -> bool {
+    commit.hash.starts_with(query)
+        || [&commit.subject, &commit.author, &commit.email]
+            .iter()
+            .any(|s| s.to_lowercase().contains(query))
+        || commit
+            .badges
+            .iter()
+            .any(|b| b.name.to_lowercase().contains(query))
+}
+
+/// 커밋 하나의 전체 메시지와 바뀐 파일. 머지 커밋은 첫 부모와 비교한다.
+pub fn detail(root: &Path, hash: &str) -> Result<Detail, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "show",
+            "--numstat",
+            "--diff-merges=first-parent",
+            "--date=format-local:%Y-%m-%d %H:%M",
+            &format!("--format=%ae{SEP}%ad{SEP}%B{SEP}"),
+            hash,
+        ])
+        .output()
+        .map_err(|e| format!("git을 실행하지 못했습니다: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    parse_detail(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| "커밋 내용을 읽지 못했습니다".into())
+}
+
+fn parse_detail(text: &str) -> Option<Detail> {
+    let mut f = text.splitn(4, SEP);
+    let email = f.next()?.to_owned();
+    let date = f.next()?.to_owned();
+    let message = f.next()?.trim().to_owned();
+    let files = f
+        .next()
+        .unwrap_or("")
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.splitn(3, '\t');
+            let (added, deleted, path) = (cols.next()?, cols.next()?, cols.next()?);
+            Some(FileChange {
+                path: path.to_owned(),
+                added: added.parse().ok(),
+                deleted: deleted.parse().ok(),
+            })
+        })
+        .collect();
+    Some(Detail {
+        email,
+        date,
+        message,
+        files,
+    })
 }
 
 /// 커밋마다 줄기를 정한다. 입력은 자식이 부모보다 먼저 오는 순서(`--topo-order`)여야 한다.
@@ -198,7 +373,9 @@ mod tests {
             hash: hash.into(),
             parents: parents.iter().map(|p| (*p).into()).collect(),
             refs: Vec::new(),
+            badges: Vec::new(),
             author: String::new(),
+            email: String::new(),
             when: String::new(),
             subject: String::new(),
         }
@@ -231,33 +408,93 @@ mod tests {
     }
 
     #[test]
-    fn badges_hide_remote_twins() {
-        let refs: Vec<String> = [
-            "HEAD -> main",
-            "origin/main",
-            "origin/HEAD",
-            "origin/x",
-            "tag: v1",
-        ]
-        .map(String::from)
-        .to_vec();
+    fn badges_merge_remote_twins() {
+        let full = [
+            "HEAD -> refs/heads/main",
+            "refs/remotes/origin/main",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/feat/x",
+            "refs/heads/feat/y",
+            "tag: refs/tags/v1",
+            "refs/stash",
+        ];
+        let got: Vec<(String, RefKind, bool, bool)> = badges(&full)
+            .into_iter()
+            .map(|b| (b.name, b.kind, b.head, b.synced))
+            .collect();
         assert_eq!(
-            badges(&refs),
+            got,
             vec![
-                ("main".into(), true),
-                ("origin/x".into(), false),
-                ("tag: v1".into(), false)
+                ("main".into(), RefKind::Local, true, true),
+                ("origin/feat/x".into(), RefKind::Remote, false, false),
+                ("feat/y".into(), RefKind::Local, false, false),
+                ("v1".into(), RefKind::Tag, false, false),
+            ]
+        );
+        assert_eq!(badges(&["HEAD"])[0].kind, RefKind::Detached);
+    }
+
+    #[test]
+    fn short_refs_match_git_default() {
+        assert_eq!(short_ref("HEAD -> refs/heads/feat/x"), "HEAD -> feat/x");
+        assert_eq!(short_ref("refs/remotes/origin/main"), "origin/main");
+        assert_eq!(short_ref("tag: refs/tags/v1"), "tag: v1");
+        assert_eq!(short_ref("refs/stash"), "refs/stash");
+    }
+
+    #[test]
+    fn search_matches_fields() {
+        let mut c = commit("abc123", &[]);
+        c.subject = "Fix Tab drag".into();
+        c.badges = badges(&["refs/heads/feat/graph"]);
+        assert!(matches(&c, "abc"));
+        assert!(matches(&c, "tab"));
+        assert!(matches(&c, "graph"));
+        assert!(!matches(&c, "123"));
+    }
+
+    #[test]
+    fn initials_take_two_words() {
+        assert_eq!(initials("jang seokhyeon"), "JS");
+        assert_eq!(initials("장석현"), "장");
+        assert_eq!(initials("  "), "?");
+    }
+
+    #[test]
+    fn parses_detail() {
+        let text = format!(
+            "a@b.c{SEP}2026-11-28 10:00{SEP}feat: x\n\n본문\n{SEP}\n\n3\t1\tsrc/a.rs\n-\t-\timg.png\n"
+        );
+        let d = parse_detail(&text).unwrap();
+        assert_eq!(d.message, "feat: x\n\n본문");
+        assert_eq!(d.date, "2026-11-28 10:00");
+        assert_eq!(
+            d.files,
+            vec![
+                FileChange {
+                    path: "src/a.rs".into(),
+                    added: Some(3),
+                    deleted: Some(1)
+                },
+                FileChange {
+                    path: "img.png".into(),
+                    added: None,
+                    deleted: None
+                },
             ]
         );
     }
 
     #[test]
     fn parses_log_lines() {
-        let line =
-            format!("h{SEP}p1 p2{SEP}HEAD -> main, tag: v1{SEP}Tester{SEP}2 hours ago{SEP}feat: x");
+        let line = format!(
+            "h{SEP}p1 p2{SEP}HEAD -> refs/heads/main, tag: refs/tags/v1{SEP}Tester{SEP}t@x.io{SEP}2 hours ago{SEP}feat: x"
+        );
         let commits = parse(&line);
         assert_eq!(commits[0].parents, vec!["p1", "p2"]);
         assert_eq!(commits[0].refs, vec!["HEAD -> main", "tag: v1"]);
+        assert_eq!(commits[0].badges.len(), 2);
+        assert_eq!(commits[0].email, "t@x.io");
         assert_eq!(commits[0].subject, "feat: x");
     }
 }
