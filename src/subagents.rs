@@ -4,6 +4,10 @@
 //! - 서브에이전트 기록: `<설정 폴더>/projects/<폴더>/<세션>/subagents/agent-<id>.jsonl`,
 //!   설명·종류·끝났는지는 옆의 `agent-<id>.meta.json`에 있다. 워크플로가 띄운 것은 `subagents/workflows/<이름>/` 아래.
 //!
+//! - 에이전트 팀의 팀원 중 tmux 창에서 도는 것(`teammateMode` tmux)은
+//!   `<설정 폴더>/teams/session-<세션 앞 8자>/config.json`의 `members[].tmuxPaneId`에 창 번호가 있다.
+//!   리더가 tmux 밖이면 창은 리더 pid로 이름 붙인 tmux 서버 `claude-swarm-<pid>`에 있다.
+//!
 //! 기록 파일만 읽는다. 서브에이전트 프로세스를 만들거나 끄지 않는다.
 //! Codex 기록에는 하위 에이전트가 따로 남지 않아 Claude Code만 다룬다.
 
@@ -24,6 +28,8 @@ const LOG_TAIL: u64 = 512 << 10;
 /// 진행 보기에 남기는 항목 수.
 const MAX_ENTRIES: usize = 300;
 const SUMMARY_CHARS: usize = 160;
+/// 도구 결과에서 보이는 줄 수. 나머지는 "+N줄"로 줄인다.
+const RESULT_LINES: usize = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
@@ -63,6 +69,51 @@ pub struct Subagent {
     /// 시작부터 끝날 때(도는 중이면 지금)까지.
     pub elapsed: Duration,
     pub path: PathBuf,
+    /// tmux 창에서 도는 팀원이면 그 창. 누르면 진행 보기 대신 `tmux attach`로 붙는다.
+    pub pane: Option<Pane>,
+}
+
+/// 팀원이 도는 tmux 창.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Pane {
+    /// `tmux -L`에 줄 서버 이름. 없으면 기본 서버(리더가 tmux 안에서 돌 때)다.
+    pub socket: Option<String>,
+    /// `%3` 꼴 창 번호.
+    pub id: String,
+}
+
+impl Pane {
+    /// 탭을 다시 쓸 때 맞춰 보는 이름.
+    pub fn key(&self) -> String {
+        format!("{}{}", self.socket.as_deref().unwrap_or(""), self.id)
+    }
+
+    /// 터미널에 넣을 명령. Claude Code가 띄운 서버면 그 창을 골라 붙고,
+    /// 사용자 tmux 서버의 창이면 사용자 세션을 흔들지 않게 읽기 전용(`-r`)으로 붙는다.
+    pub fn attach_command(&self) -> String {
+        let id = self.id.as_str();
+        let argv: Vec<&str> = match &self.socket {
+            Some(socket) => vec![
+                "tmux",
+                "-L",
+                socket,
+                "attach-session",
+                "-t",
+                id,
+                ";",
+                "select-pane",
+                "-t",
+                id,
+            ],
+            None => vec!["tmux", "attach-session", "-r", "-t", id],
+        };
+        argv.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// 셸에 그대로 넣어도 되게 작은따옴표로 감싼다.
+fn quote(arg: &str) -> String {
+    format!("'{}'", arg.replace('\'', r"'\''"))
 }
 
 /// 이 터미널의 Claude Code 프로세스가 쓰는 세션 기록 파일.
@@ -82,8 +133,129 @@ pub fn list(session: &Path) -> Vec<Subagent> {
         .into_iter()
         .filter_map(|path| read(path, now))
         .collect();
+    agents.extend(teammates(session, now));
     agents.sort_by_key(|a| a.started);
     agents
+}
+
+/// 한 서브에이전트만 다시 읽는다. 진행 보기가 자주 읽는다.
+pub fn agent(path: &Path) -> Option<Subagent> {
+    read(path.to_path_buf(), SystemTime::now())
+}
+
+/// 세션의 팀 설정에서 tmux 창이 살아 있는 팀원.
+fn teammates(session: &Path, now: SystemTime) -> Vec<Subagent> {
+    let Some(id) = session
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+    else {
+        return Vec::new();
+    };
+    let Some(home) = sessions::home_dir() else {
+        return Vec::new();
+    };
+    let Some(short) = id.get(..8) else {
+        return Vec::new();
+    };
+    let config = sessions::claude_dir(&home)
+        .join("teams")
+        .join(format!("session-{short}"))
+        .join("config.json");
+    let Some(team) = fs::read_to_string(&config)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    else {
+        return Vec::new();
+    };
+    let members = team_panes(&team, &id);
+    if members.is_empty() {
+        return Vec::new();
+    }
+    // 리더가 tmux 밖이면 Claude Code가 띄운 서버에, 안이면 사용자 서버에 창이 있다.
+    let swarm = team["leadProcess"]["pid"]
+        .as_u64()
+        .map(|pid| format!("claude-swarm-{pid}"));
+    let (socket, live) = match swarm.as_deref().and_then(|s| live_panes(Some(s))) {
+        Some(live) => (swarm, live),
+        None => (None, live_panes(None).unwrap_or_default()),
+    };
+    members
+        .into_iter()
+        .filter(|m| live.contains(&m.pane))
+        .map(|m| {
+            let started = SystemTime::UNIX_EPOCH + Duration::from_millis(m.joined);
+            Subagent {
+                id: m.id,
+                name: m.name,
+                kind: m.kind,
+                state: State::Running,
+                started,
+                elapsed: now.duration_since(started).unwrap_or_default(),
+                path: config.clone(),
+                pane: Some(Pane {
+                    socket: socket.clone(),
+                    id: m.pane,
+                }),
+            }
+        })
+        .collect()
+}
+
+struct Member {
+    id: String,
+    name: String,
+    kind: String,
+    pane: String,
+    joined: u64,
+}
+
+/// 팀 설정에서 tmux 창에 띄운 팀원. 다른 세션의 팀이면 비운다.
+fn team_panes(team: &Value, session: &str) -> Vec<Member> {
+    if team["leadSessionId"].as_str() != Some(session) {
+        return Vec::new();
+    }
+    team["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["backendType"] == "tmux")
+        .filter_map(|m| {
+            let pane = m["tmuxPaneId"].as_str()?;
+            let digits = pane.strip_prefix('%')?;
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let name = m["name"].as_str()?.to_owned();
+            Some(Member {
+                id: m["agentId"].as_str().unwrap_or(&name).to_owned(),
+                kind: m["agentType"].as_str().unwrap_or("teammate").to_owned(),
+                pane: pane.to_owned(),
+                joined: m["joinedAt"].as_u64().unwrap_or_default(),
+                name,
+            })
+        })
+        .collect()
+}
+
+/// 그 tmux 서버의 창 번호들. 서버가 없으면 `None`.
+fn live_panes(socket: Option<&str>) -> Option<Vec<String>> {
+    let mut command = std::process::Command::new("tmux");
+    if let Some(socket) = socket {
+        command.args(["-L", socket]);
+    }
+    let out = command
+        .args(["list-panes", "-a", "-F", "#{pane_id}"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    Some(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 pub fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -137,6 +309,7 @@ fn read(path: PathBuf, now: SystemTime) -> Option<Subagent> {
         started,
         elapsed: end.duration_since(started).unwrap_or_default(),
         path,
+        pane: None,
     })
 }
 
@@ -172,8 +345,10 @@ pub enum Entry {
         name: String,
         summary: String,
     },
+    /// 도구 결과의 앞 몇 줄과 줄인 줄 수.
     Result {
-        summary: String,
+        lines: Vec<String>,
+        more: usize,
         failed: bool,
     },
 }
@@ -253,8 +428,10 @@ fn record_entries(value: &Value) -> Vec<Entry> {
                         .join("\n"),
                     _ => String::new(),
                 };
+                let all: Vec<&str> = text.trim().lines().collect();
                 Some(Entry::Result {
-                    summary: first_line(&text),
+                    lines: all.iter().take(RESULT_LINES).map(|l| clip(l)).collect(),
+                    more: all.len().saturating_sub(RESULT_LINES),
                     failed: item["is_error"] == true,
                 })
             }
@@ -275,16 +452,16 @@ fn clean(text: &str) -> Option<String> {
     (!rest.is_empty()).then(|| rest.to_owned())
 }
 
-/// 도구 입력에서 사람이 알아볼 한 줄.
+/// 도구 입력에서 사람이 알아볼 한 줄. Claude Code 화면처럼 명령·파일을 설명보다 먼저 쓴다.
 fn tool_summary(input: &Value) -> String {
     [
-        "description",
         "command",
         "file_path",
         "path",
         "pattern",
         "url",
         "query",
+        "description",
         "prompt",
     ]
     .iter()
@@ -294,7 +471,11 @@ fn tool_summary(input: &Value) -> String {
 }
 
 fn first_line(text: &str) -> String {
-    let line = text.trim().lines().next().unwrap_or_default().trim();
+    clip(text.trim().lines().next().unwrap_or_default())
+}
+
+fn clip(line: &str) -> String {
+    let line = line.trim_end();
     let mut out: String = line.chars().take(SUMMARY_CHARS).collect();
     if line.chars().count() > SUMMARY_CHARS {
         out.push('…');
@@ -351,7 +532,7 @@ mod tests {
             r#"{"type":"user","message":{"content":"<system-reminder>x</system-reminder>\n설정 화면 고쳐줘"}}"#,
             r#"{"type":"attachment"}"#,
             r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"..."},{"type":"tool_use","name":"Bash","input":{"command":"cargo test\n--all","description":"테스트 실행"}}]}}"#,
-            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok\nmore","is_error":false}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok\n2\n3\n4\n5","is_error":false}]}}"#,
             r#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"실패"}],"is_error":true}]}}"#,
             r#"{"type":"assistant","message":{"content":[{"type":"text","text":"다 고쳤다"}]}}"#,
         ];
@@ -364,19 +545,56 @@ mod tests {
                 Entry::Prompt("설정 화면 고쳐줘".into()),
                 Entry::Tool {
                     name: "Bash".into(),
-                    summary: "테스트 실행".into()
+                    summary: "cargo test".into()
                 },
                 Entry::Result {
-                    summary: "ok".into(),
+                    lines: vec!["ok".into(), "2".into(), "3".into()],
+                    more: 2,
                     failed: false
                 },
                 Entry::Result {
-                    summary: "실패".into(),
+                    lines: vec!["실패".into()],
+                    more: 0,
                     failed: true
                 },
                 Entry::Text("다 고쳤다".into()),
             ]
         );
+    }
+
+    #[test]
+    fn finds_tmux_teammates() {
+        let team: Value = serde_json::from_str(
+            r#"{"leadSessionId":"s1","members":[
+                {"name":"team-lead","tmuxPaneId":"leader","backendType":"in-process"},
+                {"agentId":"a@t","name":"a","agentType":"Explore","tmuxPaneId":"%2","backendType":"tmux","joinedAt":5},
+                {"name":"bad","tmuxPaneId":"%2;rm","backendType":"tmux"}]}"#,
+        )
+        .unwrap();
+        let members = team_panes(&team, "s1");
+        assert_eq!(members.len(), 1);
+        assert_eq!(
+            (members[0].pane.as_str(), members[0].kind.as_str()),
+            ("%2", "Explore")
+        );
+        assert!(team_panes(&team, "other").is_empty());
+        let pane = Pane {
+            socket: Some("claude-swarm-7".into()),
+            id: "%2".into(),
+        };
+        assert_eq!(
+            pane.attach_command(),
+            "'tmux' '-L' 'claude-swarm-7' 'attach-session' '-t' '%2' ';' 'select-pane' '-t' '%2'"
+        );
+        let user = Pane {
+            socket: None,
+            id: "%2".into(),
+        };
+        assert_eq!(
+            user.attach_command(),
+            "'tmux' 'attach-session' '-r' '-t' '%2'"
+        );
+        assert_eq!(quote("it's"), r"'it'\''s'");
     }
 
     #[test]

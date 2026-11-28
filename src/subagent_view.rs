@@ -1,20 +1,34 @@
 //! 사이드바 탭 아래 서브에이전트 목록과 서브에이전트 진행 보기 탭.
 //!
+//! - 서브에이전트(Agent·Task 도구)는 Claude Code 프로세스 안에서 돌아 터미널이 없다.
+//!   진행 보기는 기록 파일을 터미널처럼 그린다: 고정폭 글꼴, 터미널 색, 새 줄을 따라 내려가기.
+//! - tmux 창에서 도는 팀원은 진짜 터미널이 있다. 누르면 그 창에 `tmux attach`로 붙는 터미널 탭을 연다.
+//!
 //! 기록 파일만 읽는다. 보기 탭을 닫아도 서브에이전트는 그대로 돈다.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+
+use gpui_kit::base::{SelectableText, TextSelectionHandle};
 
 use super::*;
 use crate::i18n::{tr, tr_args};
 use crate::subagents::{self, Entry, State, Subagent};
 
-/// 목록과 진행을 다시 읽는 간격.
-const POLL: Duration = Duration::from_secs(3);
+/// 보이는 진행 탭을 다시 읽는 간격. 기록이 바뀌었을 때만 다시 푼다.
+const LIVE: Duration = Duration::from_millis(400);
+/// 목록은 `LIVE` 몇 번에 한 번(약 3초) 다시 읽는다.
+const LIST_EVERY: u32 = 8;
+/// 맨 아래에서 이만큼 안이면 따라 내려가는 중으로 본다.
+const FOLLOW_SLACK: f32 = 8.;
 pub(super) const SUB_ROW_HEIGHT: f32 = 22.;
 
 /// 탭 id와 그 탭에서 새로 읽은 (세션 기록, 서브에이전트들).
 type Lists = Vec<(usize, Option<(PathBuf, Vec<Subagent>)>)>;
+/// 보기 탭 id, 다시 읽은 서브에이전트, 기록 파일 표시, 바뀌었으면 새 진행.
+type Reads = Vec<(usize, Option<Subagent>, Stamp, Option<Vec<Entry>>)>;
+/// 기록 파일의 크기와 고친 시각. 같으면 다시 풀지 않는다.
+type Stamp = Option<(u64, SystemTime)>;
 
 #[derive(Default)]
 pub(super) struct Subagents {
@@ -23,63 +37,112 @@ pub(super) struct Subagents {
     lists: HashMap<usize, (PathBuf, Vec<Subagent>)>,
     /// 목록을 접은 탭.
     folded: HashSet<usize>,
-    /// 보기 탭 id → (진행, 그 탭의 스크롤).
-    logs: HashMap<usize, (Vec<Entry>, ScrollHandle)>,
+    /// 보기 탭 id → 진행.
+    logs: HashMap<usize, Log>,
+}
+
+pub(super) struct Log {
+    entries: Vec<Entry>,
+    scroll: ScrollHandle,
+    /// 줄마다 따로 그리지만 한 문서처럼 끌어 고르고 복사한다.
+    select: TextSelectionHandle,
+    /// 자주 다시 읽은 상태. 끝났는지와 걸린 시간을 바로 보인다.
+    agent: Option<Subagent>,
+    stamp: Stamp,
+    /// `tail -f`처럼 끝을 따라가는지. 위로 굴리면 멈추고, 맨 아래로 돌아오거나 "맨 아래로"를 누르면 다시 켜진다.
+    follow: bool,
+    /// 마지막으로 그린 기록 칸의 창 안 자리. 디버그 상태 덤프가 입력 좌표를 고르려고 읽는다.
+    #[cfg(debug_assertions)]
+    bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+}
+
+fn stamp(path: &Path) -> Stamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// 사이드바 줄과 열린 탭을 맞춰 보는 이름. 팀원은 tmux 창, 서브에이전트는 기록 파일.
+fn view_key(agent: &Subagent) -> String {
+    agent
+        .pane
+        .as_ref()
+        .map_or_else(|| agent.path.to_string_lossy().into_owned(), |p| p.key())
+}
+
+/// 굴린 뒤에도 따라갈지. 위로(`dy` 양수) 굴리면 멈추고, 아래로 굴려 끝에 닿으면 다시 따라간다.
+fn follow_after_scroll(offset: Pixels, max: Pixels, dy: Pixels) -> bool {
+    dy <= px(0.) && -(offset + dy) >= max - px(FOLLOW_SLACK)
+}
+
+/// 맨 아래에 붙어 있는지. 아직 넘치지 않으면 붙은 것으로 본다.
+fn at_bottom(scroll: &ScrollHandle) -> bool {
+    let max = scroll.max_offset().y;
+    -scroll.offset().y >= max - px(FOLLOW_SLACK)
 }
 
 impl CozzleApp {
-    /// 서브에이전트 목록과 보고 있는 진행 탭을 몇 초마다 다시 읽는다.
+    /// 보이는 진행 탭은 짧게, 서브에이전트 목록은 몇 초마다 다시 읽는다.
     pub(super) fn watch_subagents(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
+            let mut tick: u32 = 0;
             loop {
-                let Ok((targets, viewers)) = this.update(cx, |this, cx| this.subagent_targets(cx))
-                else {
+                let lists_due = tick.is_multiple_of(LIST_EVERY);
+                tick = tick.wrapping_add(1);
+                let Ok((targets, viewers)) = this.update(cx, |this, cx| {
+                    (
+                        lists_due.then(|| this.subagent_targets(cx)),
+                        this.viewer_targets(),
+                    )
+                }) else {
                     break;
                 };
-                let (lists, logs) = cx
-                    .background_spawn(async move {
-                        let lists: Lists = targets
-                            .into_iter()
-                            .map(|(tab, process, known)| {
-                                let session = process
-                                    .and_then(|(pid, cwd)| subagents::session_file(pid, &cwd))
-                                    .or(known);
-                                let list = session.map(|s| {
-                                    let agents = subagents::list(&s);
-                                    (s, agents)
-                                });
-                                (tab, list)
-                            })
-                            .collect();
-                        let logs: Vec<(usize, Vec<Entry>)> = viewers
-                            .into_iter()
-                            .map(|(tab, path)| (tab, subagents::log(&path)))
-                            .collect();
-                        (lists, logs)
-                    })
-                    .await;
-                let alive = this
-                    .update(cx, |this, cx| this.apply_subagents(lists, logs, cx))
-                    .is_ok();
-                if !alive {
-                    break;
+                if targets.is_some() || !viewers.is_empty() {
+                    let (lists, reads) = cx
+                        .background_spawn(async move {
+                            let lists: Option<Lists> = targets.map(|targets| {
+                                targets
+                                    .into_iter()
+                                    .map(|(tab, process, known)| {
+                                        let session = process
+                                            .and_then(|(pid, cwd)| {
+                                                subagents::session_file(pid, &cwd)
+                                            })
+                                            .or(known);
+                                        let list = session.map(|s| {
+                                            let agents = subagents::list(&s);
+                                            (s, agents)
+                                        });
+                                        (tab, list)
+                                    })
+                                    .collect()
+                            });
+                            let reads: Reads = viewers
+                                .into_iter()
+                                .map(|(tab, path, old)| {
+                                    let now = stamp(&path);
+                                    let entries = (now != old).then(|| subagents::log(&path));
+                                    (tab, subagents::agent(&path), now, entries)
+                                })
+                                .collect();
+                            (lists, reads)
+                        })
+                        .await;
+                    let alive = this
+                        .update(cx, |this, cx| this.apply_subagents(lists, reads, cx))
+                        .is_ok();
+                    if !alive {
+                        break;
+                    }
                 }
-                cx.background_executor().timer(POLL).await;
+                cx.background_executor().timer(LIVE).await;
             }
         })
         .detach();
     }
 
-    /// 읽을 대상: 각 터미널 탭의 (탭 id, Claude Code 프로세스와 작업 폴더, 지난번 세션 기록),
-    /// 그리고 화면에 보이는 진행 탭들.
+    /// 목록을 읽을 대상: 각 터미널 탭의 (탭 id, Claude Code 프로세스와 작업 폴더, 지난번 세션 기록).
     #[allow(clippy::type_complexity)]
-    fn subagent_targets(
-        &self,
-        cx: &App,
-    ) -> (
-        Vec<(usize, Option<(u32, PathBuf)>, Option<PathBuf>)>,
-        Vec<(usize, PathBuf)>,
-    ) {
+    fn subagent_targets(&self, cx: &App) -> Vec<(usize, Option<(u32, PathBuf)>, Option<PathBuf>)> {
         let mut targets = Vec::new();
         for tab in self.workspaces.iter().flat_map(|ws| &ws.tabs) {
             let Some(terminal) = &tab.terminal else {
@@ -100,7 +163,7 @@ impl CozzleApp {
                 targets.push((tab.id, process, known));
             }
         }
-        (targets, self.shown_viewers())
+        targets
     }
 
     /// 화면에 보이는 진행 탭(보는 칸과 나눈 옆 칸)과 그 기록 파일.
@@ -114,14 +177,20 @@ impl CozzleApp {
             .collect()
     }
 
-    fn apply_subagents(
-        &mut self,
-        lists: Lists,
-        logs: Vec<(usize, Vec<Entry>)>,
-        cx: &mut Context<Self>,
-    ) {
+    /// 보이는 진행 탭과 지난번에 읽은 기록 표시.
+    fn viewer_targets(&self) -> Vec<(usize, PathBuf, Stamp)> {
+        self.shown_viewers()
+            .into_iter()
+            .map(|(tab, path)| {
+                let old = self.sub.logs.get(&tab).and_then(|log| log.stamp);
+                (tab, path, old)
+            })
+            .collect()
+    }
+
+    fn apply_subagents(&mut self, lists: Option<Lists>, reads: Reads, cx: &mut Context<Self>) {
         let mut changed = false;
-        for (tab, list) in lists {
+        for (tab, list) in lists.into_iter().flatten() {
             let list = list.filter(|(_, agents)| !agents.is_empty());
             if self.sub.lists.get(&tab) != list.as_ref() {
                 changed = true;
@@ -131,8 +200,16 @@ impl CozzleApp {
                 };
             }
         }
-        for (tab, entries) in logs {
-            changed |= self.set_log(tab, entries);
+        for (tab, agent, stamp, entries) in reads {
+            let log = self.log_for(tab, cx);
+            if log.agent != agent {
+                log.agent = agent;
+                changed = true;
+            }
+            log.stamp = stamp;
+            if let Some(entries) = entries {
+                changed |= self.set_log(tab, entries, cx);
+            }
         }
         // 닫힌 탭의 것은 버린다.
         let open: HashSet<usize> = self
@@ -148,29 +225,83 @@ impl CozzleApp {
         }
     }
 
-    /// 진행을 바꾸고, 늘었으면 맨 아래로 내린다.
-    fn set_log(&mut self, tab: usize, entries: Vec<Entry>) -> bool {
-        let Some((old, scroll)) = self.sub.logs.get_mut(&tab) else {
+    fn log_for(&mut self, tab: usize, cx: &mut App) -> &mut Log {
+        self.sub.logs.entry(tab).or_insert_with(|| {
             let scroll = ScrollHandle::new();
             scroll.scroll_to_bottom();
-            self.sub.logs.insert(tab, (entries, scroll));
-            return true;
-        };
-        if *old == entries {
+            Log {
+                entries: Vec::new(),
+                scroll,
+                select: TextSelectionHandle::new(String::new(), cx),
+                agent: None,
+                stamp: None,
+                follow: true,
+                #[cfg(debug_assertions)]
+                bounds: Default::default(),
+            }
+        })
+    }
+
+    /// 진행을 바꾼다. 맨 아래를 보고 있었으면 `tail -f`처럼 따라 내려간다.
+    /// 위로 올려 읽는 중이면 자리를 그대로 둔다.
+    fn set_log(&mut self, tab: usize, entries: Vec<Entry>, cx: &mut App) -> bool {
+        let log = self.log_for(tab, cx);
+        if log.entries == entries {
             return false;
         }
-        if old.len() != entries.len() {
-            scroll.scroll_to_bottom();
+        if log.follow {
+            log.scroll.scroll_to_bottom();
         }
-        *old = entries;
+        log.entries = entries;
         true
     }
 
+    /// 기록 칸을 `dy`만큼 굴렸다(양수면 위로). 위로 굴리면 따라가기를 멈추고, 끝까지 내리면 다시 따라간다.
+    fn log_scrolled(&mut self, tab: usize, dy: Pixels) {
+        if let Some(log) = self.sub.logs.get_mut(&tab) {
+            let (offset, max) = (log.scroll.offset().y, log.scroll.max_offset().y);
+            log.follow = follow_after_scroll(offset, max, dy);
+        }
+    }
+
+    /// "맨 아래로": 끝으로 내리고 다시 따라간다.
+    fn jump_to_bottom(&mut self, tab: usize) {
+        if let Some(log) = self.sub.logs.get_mut(&tab) {
+            log.follow = true;
+            log.scroll.scroll_to_bottom();
+        }
+    }
+
+    /// 디버그 빌드의 `COZZLE_TEST_INPUT` `scroll-log dy` / `jump-bottom`: 보는 진행 탭을 굴리거나
+    /// "맨 아래로"를 누른 것과 같다. 가려진 창은 그리지 않아 주입한 휠·누르기가 맞는 칸을 찾지 못해 둔다.
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_scroll_log(&mut self, dy: Option<f32>, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab_id() else {
+            return;
+        };
+        match dy {
+            Some(dy) => {
+                // 휠 처리기처럼 굴리기 전 자리로 판단하고 나서 굴린다.
+                self.log_scrolled(tab, px(dy));
+                if let Some(log) = self.sub.logs.get(&tab) {
+                    let (offset, max) = (log.scroll.offset(), log.scroll.max_offset().y);
+                    let y = (offset.y + px(dy)).clamp(-max, px(0.));
+                    log.scroll.set_offset(point(offset.x, y));
+                }
+            }
+            None => self.jump_to_bottom(tab),
+        }
+        cx.notify();
+    }
+
     /// 진행 탭이 처음 보이면 바로 읽는다. 그 뒤로는 `watch_subagents`가 읽는다.
-    pub(super) fn ensure_subagent_log(&mut self) {
+    pub(super) fn ensure_subagent_log(&mut self, cx: &mut App) {
         for (id, path) in self.shown_viewers() {
             if !self.sub.logs.contains_key(&id) {
-                self.set_log(id, subagents::log(&path));
+                let log = self.log_for(id, cx);
+                log.stamp = stamp(&path);
+                log.agent = subagents::agent(&path);
+                self.set_log(id, subagents::log(&path), cx);
             }
         }
     }
@@ -209,31 +340,73 @@ impl CozzleApp {
         )
     }
 
-    /// 서브에이전트 진행 탭을 연다. 이미 열려 있으면 그 탭으로 간다.
+    /// 서브에이전트를 연다. 이미 열려 있으면 그 탭으로 간다.
+    /// 새 탭은 보던 탭 바로 옆에 둔다. `split`이면 옆 칸에 보인다.
+    /// tmux 창에서 도는 팀원은 그 창에 붙는 터미널 탭, 나머지는 진행 보기 탭이다.
     fn open_subagent(
         &mut self,
         workspace: usize,
         agent: &Subagent,
+        split: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let key = view_key(agent);
         let open = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
             ws.tabs
                 .iter()
-                .position(|t| t.kind == TabKind::Subagent && t.file.as_ref() == Some(&agent.path))
+                .position(|t| tab_view_key(t).as_ref() == Some(&key))
                 .map(|t| (w, t))
         });
         let (w, t) = open.unwrap_or_else(|| {
             let ws = &mut self.workspaces[workspace];
-            let mut tab = crate::workspace::Tab::new(TabKind::Subagent, ws.root.clone());
+            let mut tab = match &agent.pane {
+                Some(pane) => {
+                    let mut tab = crate::workspace::Tab::new(TabKind::Shell, ws.root.clone());
+                    tab.startup = Some(format!("{}\n", pane.attach_command()));
+                    tab.attach = Some(pane.key());
+                    tab
+                }
+                None => {
+                    let mut tab = crate::workspace::Tab::new(TabKind::Subagent, ws.root.clone());
+                    tab.file = Some(agent.path.clone());
+                    tab
+                }
+            };
             tab.title = Some(agent.name.clone());
-            tab.file = Some(agent.path.clone());
-            ws.tabs.push(tab);
+            let at = if workspace == self.active_workspace {
+                (self.active_tab + 1).min(ws.tabs.len())
+            } else {
+                ws.tabs.len()
+            };
+            ws.tabs.insert(at, tab);
             ws.open = true;
-            (workspace, ws.tabs.len() - 1)
+            (workspace, at)
         });
-        self.select_tab(w, t);
+        let id = self.workspaces[w].tabs[t].id;
+        if !(split && self.split_with(id, false).is_ok()) {
+            self.select_tab(w, t);
+        }
         self.focus_active(window, cx);
+    }
+
+    /// 보고 있는 탭이 보이는 서브에이전트(`view_key`).
+    fn viewing_key(&self) -> Option<String> {
+        self.workspaces
+            .get(self.active_workspace)
+            .and_then(|ws| ws.tabs.get(self.active_tab))
+            .and_then(tab_view_key)
+    }
+
+    /// 사이드바에 남길 서브에이전트. 끝난 것은 빼고 지금 보고 있는 것만 남긴다.
+    fn sidebar_agents(&self, tab_id: usize) -> Vec<&Subagent> {
+        let Some((_, all)) = self.sub.lists.get(&tab_id) else {
+            return Vec::new();
+        };
+        let viewing = self.viewing_key();
+        all.iter()
+            .filter(|a| a.state == State::Running || viewing.as_ref() == Some(&view_key(a)))
+            .collect()
     }
 
     /// 사이드바 탭 행 아래의 서브에이전트 목록. 접으면 머리 줄만 남는다.
@@ -243,20 +416,8 @@ impl CozzleApp {
         tab_id: usize,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some((_, all)) = self.sub.lists.get(&tab_id) else {
-            return Vec::new();
-        };
-        let viewing = self
-            .workspaces
-            .get(self.active_workspace)
-            .and_then(|ws| ws.tabs.get(self.active_tab))
-            .filter(|t| t.kind == TabKind::Subagent)
-            .and_then(|t| t.file.clone());
-        // 끝난 서브에이전트는 사이드바에서 뺀다. 지금 진행 탭으로 보고 있는 것만 남긴다.
-        let agents: Vec<&Subagent> = all
-            .iter()
-            .filter(|a| a.state == State::Running || viewing.as_ref() == Some(&a.path))
-            .collect();
+        let viewing = self.viewing_key();
+        let agents = self.sidebar_agents(tab_id);
         if agents.is_empty() {
             return Vec::new();
         }
@@ -307,17 +468,18 @@ impl CozzleApp {
             return rows;
         }
         for agent in agents {
-            let current = viewing.as_ref() == Some(&agent.path);
-            let mark = match agent.state {
-                State::Done => icon("check", 11., theme::added()).into_any_element(),
-                State::Running => div()
+            let current = viewing.as_ref() == Some(&view_key(agent));
+            let mark = match (agent.state, &agent.pane) {
+                (_, Some(_)) => icon("terminal", 11., theme::accent()).into_any_element(),
+                (State::Done, _) => icon("check", 11., theme::added()).into_any_element(),
+                (State::Running, _) => div()
                     .size(px(7.))
                     .mx(px(2.))
                     .flex_shrink_0()
                     .rounded_full()
                     .bg(theme::accent())
                     .into_any_element(),
-                State::Stopped => div()
+                (State::Stopped, _) => div()
                     .size(px(7.))
                     .mx(px(2.))
                     .flex_shrink_0()
@@ -358,8 +520,9 @@ impl CozzleApp {
                             );
                             move |_, cx| cx.new(|_| Tip(tip.clone().into())).into()
                         })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_subagent(workspace, &clicked, window, cx);
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                            let split = event.modifiers().platform;
+                            this.open_subagent(workspace, &clicked, split, window, cx);
                             cx.notify();
                         }))
                         .child(mark)
@@ -390,19 +553,206 @@ impl CozzleApp {
         rows
     }
 
-    /// 서브에이전트 진행 보기 탭 본문.
+    /// 서브에이전트 진행 보기 탭 본문. 터미널 탭처럼 보이되 입력은 받지 않는다.
     pub(super) fn render_subagent(
         &self,
         tab: &crate::workspace::Tab,
-        _cx: &Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
-        let agent = tab.file.as_ref().and_then(|path| {
+        let log = self.sub.logs.get(&tab.id);
+        let View {
+            title,
+            detail,
+            lines,
+            tone,
+            background,
+        } = self.subagent_view(tab);
+        let follow = log.is_none_or(|l| l.follow);
+        // 넓이가 바뀌어 줄이 다시 감겨도 끝에 붙어 있게 한다.
+        if let Some(log) = log.filter(|l| l.follow && !at_bottom(&l.scroll)) {
+            log.scroll.scroll_to_bottom();
+        }
+        let font = px(self.settings.terminal_font_size);
+        let body = lines.into_iter().enumerate().map(|(i, line)| {
+            let text_id = SharedString::from(format!("subagent-line-{}-{i}", tab.id));
+            let text = match log {
+                Some(log) => SelectableText::with_handle(text_id, log.select.clone(), line.text)
+                    .document_order(i as u64),
+                None => SelectableText::new(text_id, line.text),
+            };
+            div()
+                .flex()
+                .items_start()
+                .min_w(px(0.))
+                .when(line.indent, |row| row.pl(font * 1.2))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .w(font * 1.8)
+                        .text_color(line.mark.map_or(line.color, |(_, c)| c))
+                        .child(line.mark.map_or("", |(m, _)| m)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .text_color(line.color)
+                        .child(text),
+                )
+                .into_any_element()
+        });
+        let badge = div()
+            .flex_shrink_0()
+            .px(px(8.))
+            .h(px(theme::CONTROL_H))
+            .flex()
+            .items_center()
+            .rounded(px(theme::RADIUS_CONTROL))
+            .border_1()
+            .border_color(rgba(0xFFFFFF1F))
+            .font_family(theme::UI_FONT)
+            .text_size(px(11.))
+            .text_color(tone.dim)
+            .child(tr("agent.subagent.read_only_badge"));
+        let mut view = div()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .relative()
+            .bg(background)
+            .font_family(theme::mono_font())
+            .text_size(font)
+            .text_color(tone.text)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(rgba(0xFFFFFF14))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(title),
+                            )
+                            .child(div().min_w(px(0.)).truncate().text_color(tone.dim).child(
+                                detail.unwrap_or_else(|| tr("agent.subagent.read_only").into()),
+                            )),
+                    )
+                    .child(badge),
+            )
+            .child(
+                div()
+                    .id(("subagent-log", tab.id))
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .when_some(log, |list, log| list.track_scroll(&log.scroll))
+                    .when_some(log, |list, _log| {
+                        #[cfg(debug_assertions)]
+                        let list = list.child({
+                            let cell = _log.bounds.clone();
+                            canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {})
+                                .absolute()
+                                .size_full()
+                        });
+                        list
+                    })
+                    // 위로 올리면 따라가기를 멈추고 "맨 아래로"를 보인다. 끝까지 내리면 다시 따라간다.
+                    .on_scroll(cx.listener({
+                        let id = tab.id;
+                        move |this, event: &ScrollEvent, window, cx| {
+                            let dy = event.delta.pixel_delta(window.line_height()).y;
+                            this.log_scrolled(id, dy);
+                            cx.notify();
+                        }
+                    }))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(body),
+            );
+        if !follow {
+            let id = tab.id;
+            view = view.child(
+                div()
+                    .absolute()
+                    .bottom(px(16.))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id(("subagent-follow", tab.id))
+                            .px(px(12.))
+                            .h(px(26.))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .rounded_full()
+                            .bg(theme::popover())
+                            .border_1()
+                            .border_color(theme::border())
+                            .shadow_lg()
+                            .cursor_pointer()
+                            .font_family(theme::UI_FONT)
+                            .text_size(px(12.))
+                            .text_color(theme::text())
+                            .child(icon("arrow-down", 12., theme::text()))
+                            .child(tr("agent.subagent.jump_bottom"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.jump_to_bottom(id);
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        view.into_any_element()
+    }
+}
+
+/// 진행 보기에 그릴 것. 화면과 디버그 상태 덤프가 같이 쓴다.
+struct View {
+    title: String,
+    detail: Option<String>,
+    lines: Vec<Line>,
+    tone: Tone,
+    background: Rgba,
+}
+
+impl CozzleApp {
+    fn subagent_view(&self, tab: &crate::workspace::Tab) -> View {
+        let log = self.sub.logs.get(&tab.id);
+        let agent = log.and_then(|l| l.agent.as_ref()).or_else(|| {
+            let path = tab.file.as_ref()?;
             self.sub
                 .lists
                 .values()
                 .flat_map(|(_, agents)| agents)
                 .find(|a| &a.path == path)
         });
+        let colors = theme::terminal_colors(self.settings.theme);
+        let palette = colors.palette();
+        let tone = Tone {
+            text: term_rgb(colors.foreground()),
+            dim: term_rgb(palette[8]),
+            ok: term_rgb(palette[2]),
+            error: term_rgb(palette[1]),
+        };
         let title = agent
             .map(|a| a.name.clone())
             .or_else(|| tab.title.clone())
@@ -415,127 +765,255 @@ impl CozzleApp {
                 subagents::elapsed_text(a.elapsed)
             )
         });
-        let log = self.sub.logs.get(&tab.id);
-        let entries = log.map(|(entries, _)| entries);
-        let body = match entries {
-            None => vec![muted(tr("agent.subagent.log_loading").into()).into_any_element()],
-            Some(entries) if entries.is_empty() => {
-                vec![muted(tr("agent.subagent.log_empty").into()).into_any_element()]
+        let mut lines = Vec::new();
+        match log {
+            None => lines.push(Line::plain(tr("agent.subagent.log_loading"), tone.dim)),
+            Some(log) if log.entries.is_empty() => {
+                lines.push(Line::plain(tr("agent.subagent.log_empty"), tone.dim));
             }
-            Some(entries) => entries.iter().map(entry_view).collect(),
+            Some(log) => {
+                for entry in &log.entries {
+                    entry_lines(entry, &tone, &mut lines);
+                }
+            }
+        }
+        if let Some(a) = agent.filter(|a| a.state == State::Done) {
+            let done = tr_args(
+                "agent.subagent.finished",
+                &[("t", &subagents::elapsed_text(a.elapsed))],
+            );
+            lines.push(Line {
+                mark: Some(("⏺", tone.ok)),
+                indent: false,
+                text: done,
+                color: tone.ok,
+            });
+        }
+        View {
+            title,
+            detail,
+            lines,
+            tone,
+            background: term_rgb(colors.background()),
+        }
+    }
+
+    /// 디버그 빌드의 화면 확인용(`COZZLE_TEST_INPUT`의 `dump`): 탭, 사이드바 서브에이전트 줄,
+    /// 보이는 진행 보기의 줄·색·따라가기·배지.
+    #[cfg(debug_assertions)]
+    pub(crate) fn subagent_dump(&self, cx: &App) -> serde_json::Value {
+        use serde_json::json;
+        let hex = |c: Rgba| {
+            let byte = |v: f32| (v * 255.).round() as u8;
+            format!("#{:02x}{:02x}{:02x}", byte(c.r), byte(c.g), byte(c.b))
         };
-        div()
-            .flex_1()
-            .min_h(px(0.))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .px(px(20.))
-                    .py(px(12.))
-                    .border_b_1()
-                    .border_color(theme::border())
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme::text_muted())
-                            .child(detail.unwrap_or_else(|| tr("agent.subagent.read_only").into())),
-                    ),
-            )
-            .child(
-                div()
-                    .id(("subagent-log", tab.id))
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .when_some(log, |list, (_, scroll)| list.track_scroll(scroll))
-                    .px(px(20.))
-                    .py(px(12.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .children(body),
-            )
-            .into_any_element()
+        let ws = &self.workspaces[self.active_workspace];
+        let tabs: Vec<_> = ws
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(t, tab)| {
+                json!({
+                    "id": tab.id,
+                    "kind": tab.kind.label(),
+                    "title": tab.title,
+                    "attach": tab.attach,
+                    "active": t == self.active_tab,
+                    "visibility": self.visibility(self.active_workspace, t),
+                    "screen": tab.terminal.as_ref().map(|term| term.read(cx).frame().text()),
+                })
+            })
+            .collect();
+        let sidebar: Vec<_> = ws
+            .tabs
+            .iter()
+            .filter(|tab| self.sub.lists.contains_key(&tab.id))
+            .map(|tab| {
+                let viewing = self.viewing_key();
+                let rows: Vec<_> = self
+                    .sidebar_agents(tab.id)
+                    .into_iter()
+                    .map(|a| {
+                        json!({
+                            "name": a.name,
+                            "kind": a.kind,
+                            "state": a.state.label(),
+                            "pane": a.pane.as_ref().map(|p| p.attach_command()),
+                            "current": viewing.as_ref() == Some(&view_key(a)),
+                        })
+                    })
+                    .collect();
+                json!({ "tab": tab.id, "rows": rows })
+            })
+            .collect();
+        let views: Vec<_> = ws
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(t, tab)| {
+                tab.kind == TabKind::Subagent && self.is_shown(self.active_workspace, *t)
+            })
+            .map(|(_, tab)| {
+                let view = self.subagent_view(tab);
+                let log = self.sub.logs.get(&tab.id);
+                json!({
+                    "tab": tab.id,
+                    "title": view.title,
+                    "detail": view.detail,
+                    "badge": tr("agent.subagent.read_only_badge"),
+                    "font": theme::mono_font(),
+                    "background": hex(view.background),
+                    "foreground": hex(view.tone.text),
+                    "following": log.is_none_or(|l| l.follow),
+                    "log_bounds": log.and_then(|l| l.bounds.get()).map(|b| [
+                        f32::from(b.origin.x), f32::from(b.origin.y),
+                        f32::from(b.size.width), f32::from(b.size.height),
+                    ]),
+                    "jump_pill": log.is_some_and(|l| !l.follow).then(|| tr("agent.subagent.jump_bottom")),
+                    "scroll": log.map(|l| [f32::from(l.scroll.offset().y), f32::from(l.scroll.max_offset().y)]),
+                    "lines": view.lines.iter().map(|l| json!({
+                        "mark": l.mark.map(|(m, _)| m),
+                        "mark_color": l.mark.map(|(_, c)| hex(c)),
+                        "text": l.text,
+                        "color": hex(l.color),
+                    })).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        json!({
+            "tabs": tabs,
+            "split": self.active_split().is_some(),
+            "sidebar": sidebar,
+            "views": views,
+        })
+    }
+
+    /// 디버그 빌드의 `COZZLE_TEST_INPUT` `open-subagent <이름> [split]`: 사이드바 줄을 누른 것과 같다.
+    #[cfg(debug_assertions)]
+    pub(crate) fn open_subagent_named(
+        &mut self,
+        name: &str,
+        split: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
+            ws.tabs.iter().find_map(|tab| {
+                let (_, agents) = self.sub.lists.get(&tab.id)?;
+                agents
+                    .iter()
+                    .find(|a| a.name == name)
+                    .map(|a| (w, a.clone()))
+            })
+        });
+        if let Some((w, agent)) = found {
+            self.open_subagent(w, &agent, split, window, cx);
+            cx.notify();
+        }
     }
 }
 
-fn muted(text: String) -> Div {
-    div().text_color(theme::text_muted()).child(text)
+/// 열린 탭이 보이는 서브에이전트. `view_key`와 맞춰 본다.
+fn tab_view_key(tab: &crate::workspace::Tab) -> Option<String> {
+    match tab.kind {
+        TabKind::Subagent => tab.file.as_ref().map(|f| f.to_string_lossy().into_owned()),
+        _ => tab.attach.clone(),
+    }
 }
 
-fn entry_view(entry: &Entry) -> AnyElement {
+fn term_rgb(c: gpui_cn::terminal::frame::Rgb) -> Rgba {
+    rgb((u32::from(c.0) << 16) | (u32::from(c.1) << 8) | u32::from(c.2))
+}
+
+/// 터미널 16색에서 가져온 글 색.
+struct Tone {
+    text: Rgba,
+    dim: Rgba,
+    ok: Rgba,
+    error: Rgba,
+}
+
+/// 진행 보기 한 줄. `mark`는 앞 칸의 기호(⏺·⎿·>)와 그 색이다.
+struct Line {
+    mark: Option<(&'static str, Rgba)>,
+    /// 도구 결과처럼 한 칸 들여 쓴다.
+    indent: bool,
+    text: String,
+    color: Rgba,
+}
+
+impl Line {
+    fn plain(text: impl Into<String>, color: Rgba) -> Self {
+        Self {
+            mark: None,
+            indent: false,
+            text: text.into(),
+            color,
+        }
+    }
+}
+
+/// Claude Code 화면처럼: 요청은 `>`, 답과 도구 호출은 `⏺`, 도구 결과는 `⎿` 아래 몇 줄.
+fn entry_lines(entry: &Entry, tone: &Tone, out: &mut Vec<Line>) {
     match entry {
-        Entry::Prompt(text) => div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .p(px(10.))
-            .rounded(px(8.))
-            .bg(rgba(0xFFFFFF0A))
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_muted())
-                    .child(tr("agent.subagent.prompt")),
-            )
-            .child(
-                div()
-                    .text_color(theme::text_secondary())
-                    .child(text.clone()),
-            )
-            .into_any_element(),
-        Entry::Text(text) => div().child(text.clone()).into_any_element(),
-        Entry::Tool { name, summary } => div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .min_w(px(0.))
-            .child(icon("wrench", 12., theme::claude()))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .font_family(theme::mono_font())
-                    .text_size(px(12.))
-                    .child(name.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(px(12.))
-                    .text_color(theme::text_muted())
-                    .child(summary.clone()),
-            )
-            .into_any_element(),
-        Entry::Result { summary, failed } => div()
-            .pl(px(18.))
-            .min_w(px(0.))
-            .truncate()
-            .font_family(theme::mono_font())
-            .text_size(px(11.))
-            .text_color(if *failed {
-                theme::deleted()
+        Entry::Prompt(text) => out.push(Line {
+            mark: Some((">", tone.dim)),
+            indent: false,
+            text: text.clone(),
+            color: tone.dim,
+        }),
+        Entry::Text(text) => out.push(Line {
+            mark: Some(("⏺", tone.text)),
+            indent: false,
+            text: text.clone(),
+            color: tone.text,
+        }),
+        Entry::Tool { name, summary } => out.push(Line {
+            mark: Some(("⏺", tone.ok)),
+            indent: false,
+            text: if summary.is_empty() {
+                name.clone()
             } else {
-                theme::text_muted()
-            })
-            .child(if summary.is_empty() {
+                format!("{name}({summary})")
+            },
+            color: tone.text,
+        }),
+        Entry::Result {
+            lines,
+            more,
+            failed,
+        } => {
+            let color = if *failed { tone.error } else { tone.dim };
+            let mut text = if lines.is_empty() {
                 tr("agent.subagent.empty_result").to_owned()
             } else {
-                format!("↳ {summary}")
-            })
-            .into_any_element(),
+                lines.join("\n")
+            };
+            if *more > 0 {
+                text.push('\n');
+                text.push_str(&tr_args("agent.subagent.more_lines", &[("n", more)]));
+            }
+            out.push(Line {
+                mark: Some(("⎿", tone.dim)),
+                indent: true,
+                text,
+                color,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::follow_after_scroll;
+    use gpui_kit::px;
+
+    #[test]
+    fn follows_until_scrolled_up() {
+        let (bottom, max) = (px(-500.), px(500.));
+        assert!(!follow_after_scroll(bottom, max, px(40.)));
+        assert!(!follow_after_scroll(px(-200.), max, px(-100.)));
+        assert!(follow_after_scroll(px(-460.), max, px(-40.)));
+        assert!(follow_after_scroll(bottom, max, px(-40.)));
     }
 }

@@ -75,6 +75,8 @@ pub struct Tab {
     pub modified: Option<std::time::SystemTime>,
     /// 터미널 앞에서 셸이 아닌 프로그램이 돌고 있는지. 닫기 전에 묻는다.
     pub busy: bool,
+    /// tmux 창에 붙어 보는 터미널 탭이면 그 창(`subagents::Pane::key`). 같은 팀원을 다시 누르면 이 탭으로 간다.
+    pub attach: Option<String>,
 }
 
 impl Tab {
@@ -108,6 +110,7 @@ impl Tab {
             remote_images: None,
             modified: None,
             busy: false,
+            attach: None,
         }
     }
 }

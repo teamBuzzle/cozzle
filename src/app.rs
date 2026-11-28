@@ -2995,7 +2995,7 @@ impl Render for CozzleApp {
             });
         }
         self.ensure_partner(window, cx);
-        self.ensure_subagent_log();
+        self.ensure_subagent_log(cx);
         self.show_active_browser(cx);
         self.update_awake(cx);
         if window.focused(cx).is_none() {

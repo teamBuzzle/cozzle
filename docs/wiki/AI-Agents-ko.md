@@ -3,7 +3,7 @@ type: Guide
 title: "AI 에이전트"
 description: "cozzle이 Claude Code·Codex와 함께 동작하는 방식: 붙이는 안내, 서브에이전트, 권한, 잠자기 막기, 사용량 표시를 다룹니다."
 tags: [agents, claude-code, codex]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T12:00:00Z" }
 sources:
   - id: cli
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/bin/cozzle-cli.rs
@@ -71,15 +71,31 @@ cozzle 안내는 레포의 [`src/agent_guide.md`](https://github.com/teamBuzzle/
 
 ## 서브에이전트
 
-Claude Code가 Agent(Task) 도구로 띄운 서브에이전트는 왼쪽 사이드바에서 그 터미널 탭 아래에 목록으로 보입니다.[^subagents]
+Claude Code가 Agent(Task) 도구로 띄운 서브에이전트는 왼쪽 사이드바에서 그 터미널 탭 아래에 목록으로 보입니다. 에이전트 팀에서 tmux 창으로 도는 팀원도 같은 목록에 나옵니다.[^subagents]
 
-- 줄마다 이름(Agent 도구의 `description`), 상태, 경과 시간이 나옵니다. 상태는 실행 중, 완료, 멈춤 중 하나입니다. 끝났다는 표시 없이 기록이 10분 넘게 멈추면 멈춤으로 봅니다.
+- 줄마다 이름(Agent 도구의 `description`이나 팀원 이름), 상태, 경과 시간이 나옵니다. 목록에는 실행 중인 것과 지금 보고 있는 것만 남습니다. 끝났다는 표시 없이 기록이 10분 넘게 멈추면 멈춤으로 봅니다.
 - 목록 머리 줄을 누르면 목록을 접고 폅니다. 머리 줄에 개수와 실행 중인 수가 보입니다.
-- 줄을 누르면 진행 보기 탭이 열립니다. 요청, 도구 호출, 결과, 마지막 답을 순서대로 보입니다.
-- 목록과 진행은 3초마다 다시 읽습니다.
+- 줄을 누르면 지금 탭 바로 옆에 새 탭으로 열립니다. `⌘`를 누른 채 누르면 나눈 옆 칸에 엽니다. 이미 열린 것을 누르면 그 탭으로 갑니다.
+
+### 서브에이전트 보기
+
+서브에이전트는 Claude Code 프로세스 안에서 돌아 따로 터미널이 없습니다. 보기 탭은 기록을 Claude Code 화면처럼 터미널 글꼴과 색으로 그립니다.
+
+- `>`는 요청, `⏺`는 답과 `Bash(cargo test)` 같은 도구 호출, `⎿`는 도구 결과의 앞 3줄입니다. 나머지는 `… +N줄`로 줄입니다. 실패한 결과는 빨간색입니다.
+- 새 줄은 적히는 대로 나타납니다(보이는 탭은 0.4초마다 기록을 다시 읽습니다). 보기는 기록 끝을 따라 내려갑니다. 위로 올리면 따라가기를 멈추고, **맨 아래로**를 누르면 다시 따라갑니다.
+- 입력해도 아무 일이 없으므로 **읽기 전용 · 서브에이전트는 입력을 받지 않습니다** 배지가 붙습니다. 글은 골라서 복사할 수 있습니다.
+- 서브에이전트가 끝나면 마지막 줄에 **완료 · 걸린 시간**이 나옵니다. 탭은 그대로 남습니다.
 - 보기 탭은 기록 파일만 읽습니다. 보기 탭을 닫아도 서브에이전트는 계속 돕니다.
 
-cozzle은 `<설정 폴더>/projects/<폴더>/<세션>/subagents/` 아래 기록을 읽습니다. 설정 폴더는 `CLAUDE_CONFIG_DIR`을 따르고, 없으면 `~/.claude`입니다. Codex 기록에는 하위 에이전트가 따로 남지 않아 Claude Code만 보입니다.
+### tmux 창의 팀원
+
+에이전트 팀을 켜고 `teammateMode`를 `tmux`로(tmux 안이면 `auto`로도) 두면 팀원마다 tmux 창에서 온전한 Claude Code 세션이 돕니다. 이 줄을 누르면 그 창에 `tmux attach`로 붙는 터미널 탭이 열려, 팀원의 실제 터미널을 보고 입력할 수 있습니다.
+
+- 리더가 cozzle 터미널처럼 tmux 밖에서 돌면 Claude Code는 창을 자기 tmux 서버 `claude-swarm-<리더 pid>`에 둡니다. cozzle은 `tmux -L claude-swarm-<pid> attach-session -t <창>`으로 붙고 그 창을 고릅니다.
+- 창이 사용자 tmux 서버에 있으면 사용자 세션을 바꾸지 않게 읽기 전용(`-r`)으로 붙습니다.
+- tmux 기본 키(`Ctrl-b d`)로 떼거나 탭을 닫으면 됩니다. 팀원은 계속 돕니다.
+
+cozzle은 서브에이전트 기록을 `<설정 폴더>/projects/<폴더>/<세션>/subagents/` 아래에서, 팀원 창은 `<설정 폴더>/teams/session-<세션 번호 앞 8자>/config.json`에서 읽습니다. 설정 폴더는 `CLAUDE_CONFIG_DIR`을 따르고, 없으면 `~/.claude`입니다. Codex 기록에는 하위 에이전트가 따로 남지 않아 Claude Code만 보입니다.
 
 에이전트는 같은 목록을 `cozzle agents`로 읽습니다.
 

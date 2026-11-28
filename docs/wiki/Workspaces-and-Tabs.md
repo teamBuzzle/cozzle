@@ -43,7 +43,7 @@ Right-click a workspace name for **New terminal tab** (새 터미널 탭), **New
 | Browser | `⇧⌘B`, new tab menu | The operating system's web view. See [Browser](Browser.md) |
 | Git graph | `⇧⌘H`, new tab menu | Commit graph and details. See [Git graph](Git-Graph.md) |
 | Editor | Click a file in the Files panel, or `cozzle open` | Edits one file. See [File editor](File-Editor.md) |
-| Subagent view | Click a row in a tab's subagent list in the sidebar | Read-only progress of a subagent. See [AI agents](AI-Agents.md#subagents) |
+| Subagent view | Click a row in a tab's subagent list in the sidebar | Live, read-only transcript of a subagent in terminal style. A teammate in a tmux pane opens as a terminal tab attached to that pane. See [AI agents](AI-Agents.md#subagents) |
 
 To open a new tab, click **New tab** (새 탭) in the sidebar or **+** on the right of the tab bar, and choose a type. Editor and subagent view tabs are not in this menu.
 

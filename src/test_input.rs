@@ -11,7 +11,11 @@
 //! - `type 글` 글자를 차례로 입력하기
 //! - `wait ms` 쉬기
 //! - `sh 명령` 셸 명령 실행
-//! - `dump 파일` 화면 상태를 JSON으로 파일에 쓰기(화면을 찍지 않고 확인하려고)
+//! - `dump 파일` 화면 상태를 JSON으로 파일에 쓰기(화면을 찍지 않고 확인하려고). 서브에이전트 탭·목록은 `subagents`에
+//! - `draw` 한 프레임 그리기. 창이 가려져 있으면 운영체제가 그리기를 미뤄 배치·스크롤 값이 묵는다.
+//! - `scroll x y n` 그 자리에서 휠을 n줄 굴리기(양수면 위로)
+//! - `scroll-log dy` / `jump-bottom` 보는 서브에이전트 진행 탭을 dy 포인트 굴리기(양수면 위로) / "맨 아래로" 누르기
+//! - `open-subagent 이름 [split]` 사이드바 서브에이전트 줄 누르기(`split`이면 ⌘-누르기)
 
 use std::time::Duration;
 
@@ -55,10 +59,43 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                     }
                     Some("dump") => {
                         let target = line[4..].trim().to_owned();
-                        let state = this.update(cx, |app, cx| app.test_dump(cx));
-                        let Ok(state) = state else { return };
+                        let dumped = cx.update(|window, cx| {
+                            let selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+                            this.read_with(cx, |app, cx| {
+                                let mut state = app.test_dump(cx);
+                                let mut sub = app.subagent_dump(cx);
+                                sub["selected_text"] = selected.into();
+                                state["subagents"] = sub;
+                                state
+                            })
+                        });
+                        let Ok(Ok(state)) = dumped else { return };
                         let _ = std::fs::write(target, state.to_string());
                     }
+                    Some("draw") => {
+                        let _ = cx.update(|window, cx| window.draw(cx).clear(cx));
+                    }
+                    Some(word @ ("scroll-log" | "jump-bottom")) => {
+                        let dy = (word == "scroll-log").then(|| num(1));
+                        let _ = cx.update(|_, cx| {
+                            this.update(cx, |app, cx| app.debug_scroll_log(dy, cx))
+                        });
+                    }
+                    Some("open-subagent") => {
+                        let split = words.last() == Some(&"split");
+                        let end = if split { words.len() - 1 } else { words.len() };
+                        let name = words[1..end].join(" ");
+                        let _ = cx.update(|window, cx| {
+                            this.update(cx, |app, cx| {
+                                app.open_subagent_named(&name, split, window, cx)
+                            })
+                        });
+                    }
+                    Some("scroll") => events.push(PlatformInput::Scroll(ScrollEvent {
+                        position: at(1),
+                        delta: ScrollDelta::Lines(point(0., num(3))),
+                        ..Default::default()
+                    })),
                     Some("sh") => {
                         let command = line[2..].trim().to_owned();
                         let _ = std::process::Command::new("sh")

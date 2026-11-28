@@ -3,7 +3,7 @@ type: Guide
 title: "AI agents"
 description: "How cozzle works with Claude Code and Codex: the added guide, subagents, permissions, keeping awake and the usage display."
 tags: [agents, claude-code, codex]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T12:00:00Z" }
 sources:
   - id: cli
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/bin/cozzle-cli.rs
@@ -71,15 +71,31 @@ The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBu
 
 ## Subagents
 
-Subagents that Claude Code starts with its Agent (Task) tool appear in the left sidebar, below the terminal tab that started them.[^subagents]
+Subagents that Claude Code starts with its Agent (Task) tool appear in the left sidebar, below the terminal tab that started them. Agent team teammates that run in tmux panes appear in the same list.[^subagents]
 
-- Each row shows the name (the Agent tool's `description`), the state and the elapsed time. The state is running (실행 중), done (완료) or stopped (멈춤). A subagent counts as stopped when its log has not changed for more than 10 minutes without a finish mark.
+- Each row shows the name (the Agent tool's `description`, or the teammate name), the state and the elapsed time. The list shows only running subagents and the one you are viewing. A subagent counts as stopped (멈춤) when its log has not changed for more than 10 minutes without a finish mark.
 - Click the list header to collapse or expand the list. The header shows the count and how many are running.
-- Click a row to open a subagent view tab. It shows the request, tool calls, results and the last answer, in order.
-- The list and the view reload every 3 seconds.
-- The view tab only reads log files. Closing it does not stop the subagent.
+- Click a row to open it in a new tab next to the current tab. `⌘`-click opens it in the split pane instead. Clicking a row whose tab is already open goes to that tab.
 
-cozzle reads the logs under `<config folder>/projects/<folder>/<session>/subagents/`. The config folder is `CLAUDE_CONFIG_DIR`, or `~/.claude` when it is not set. Codex logs do not record subagents separately, so only Claude Code subagents appear.
+### Subagent view
+
+A subagent runs inside the Claude Code process and has no terminal of its own. Its view tab shows the transcript the way the Claude Code screen does, in the terminal font and colors:
+
+- `>` the request, `⏺` answers and tool calls such as `Bash(cargo test)`, and `⎿` the first 3 lines of each tool result with `… +N lines` for the rest. Failed results are red.
+- New lines appear as they are written (the visible view rereads the log every 0.4 seconds). The view follows the end of the log. Scroll up to stop following; **Jump to bottom** (맨 아래로) resumes it.
+- The badge **Read-only · subagents don't take input** (읽기 전용 · 서브에이전트는 입력을 받지 않습니다) is shown because typing does nothing here. You can select and copy text.
+- When the subagent finishes, the last line shows **Done · took** (완료 · 걸린 시간) and the elapsed time. The tab stays open.
+- The view only reads log files. Closing it does not stop the subagent.
+
+### Teammates in tmux panes
+
+With agent teams and `teammateMode` set to `tmux` (or `auto` inside tmux), each teammate is a full Claude Code session in a tmux pane. Clicking such a row opens a terminal tab that runs `tmux attach` to that pane, so you see and type into the teammate's real terminal.
+
+- When the lead runs outside tmux, as in a cozzle terminal, Claude Code puts the panes on its own tmux server `claude-swarm-<lead pid>`. cozzle attaches with `tmux -L claude-swarm-<pid> attach-session -t <pane>` and selects the pane.
+- When the pane is on your own tmux server, cozzle attaches read-only (`-r`) so it does not change your tmux session.
+- Detach with tmux's usual key (`Ctrl-b d`) or close the tab. The teammate keeps running.
+
+cozzle reads subagent logs under `<config folder>/projects/<folder>/<session>/subagents/` and teammate panes from `<config folder>/teams/session-<first 8 characters of the session id>/config.json`. The config folder is `CLAUDE_CONFIG_DIR`, or `~/.claude` when it is not set. Codex logs do not record subagents separately, so only Claude Code subagents appear.
 
 Agents read the same list with `cozzle agents`.
 
