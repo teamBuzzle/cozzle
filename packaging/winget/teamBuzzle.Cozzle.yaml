@@ -1,0 +1,22 @@
+# winget 매니페스트 초안(한 파일 형식, singleton). 지금 릴리스는 macOS만 있어 Windows 설치 파일이 생긴 뒤에 쓴다.
+# 게시 전: InstallerUrl·InstallerSha256을 채우고 `winget validate`로 확인한 뒤 microsoft/winget-pkgs에
+# manifests/t/teamBuzzle/Cozzle/<버전>/ 으로 PR을 연다. 앱은 `winget upgrade --id teamBuzzle.Cozzle`로 업데이트한다.
+PackageIdentifier: teamBuzzle.Cozzle
+PackageVersion: 0.1.0
+PackageLocale: en-US
+Publisher: team Buzzle
+PackageName: Cozzle
+License: MIT
+ShortDescription: Agentic development environment for Claude Code and Codex
+PackageUrl: https://github.com/teamBuzzle/cozzle
+Installers:
+  - Architecture: x64
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: cozzle.exe
+        PortableCommandAlias: cozzle
+    InstallerUrl: https://github.com/teamBuzzle/cozzle/releases/download/v0.1.0/Cozzle-v0.1.0-windows-x64.zip
+    InstallerSha256: REPLACE_WITH_ZIP_SHA256
+ManifestType: singleton
+ManifestVersion: 1.6.0

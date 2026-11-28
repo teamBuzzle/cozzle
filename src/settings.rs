@@ -85,6 +85,10 @@ pub struct Settings {
     pub system_notifications: bool,
     /// 처음 켤 때 보이는 권한 안내를 닫았다.
     pub permissions_intro_seen: bool,
+    /// 새 Cozzle 버전을 켤 때와 몇 시간마다 확인한다.
+    pub update_check: bool,
+    /// 업데이트 창에서 "나중에"를 누른 버전 태그(`v0.2.0`). 더 새 버전이 나올 때까지 자동으로 띄우지 않는다.
+    pub update_later: Option<String>,
     pub browser: BrowserSettings,
 }
 
@@ -650,6 +654,8 @@ impl Settings {
             keep_awake: flag("keepAwake", true),
             system_notifications: flag("systemNotifications", true),
             permissions_intro_seen: flag("permissionsIntroSeen", false),
+            update_check: flag("updateCheck", true),
+            update_later: text(&value["updateLater"]),
             browser: BrowserSettings::from_json(&value["browser"]),
         }
     }
@@ -685,6 +691,8 @@ impl Settings {
             "keepAwake": self.keep_awake,
             "systemNotifications": self.system_notifications,
             "permissionsIntroSeen": self.permissions_intro_seen,
+            "updateCheck": self.update_check,
+            "updateLater": self.update_later,
             "browser": self.browser.to_json(),
         })
     }
@@ -822,6 +830,10 @@ mod tests {
         assert!(user_only("terminalShell") && user_only("browser.startPage"));
         assert!(user_only("permissionsIntroSeen"));
         assert!(!user_only("terminalPasteWarning") && !user_only("terminalFontSize"));
+        // 업데이트 확인·"나중에" 누른 버전은 받아 온 저장소가 끄거나 고르지 못한다.
+        let update = Overlay::parse(r#"{"updateCheck": false, "updateLater": "v9.9.9"}"#);
+        assert!(update.values.is_empty() && update.ignored.len() == 2);
+        assert!(user_only("updateCheck") && user_only("updateLater"));
     }
 
     #[test]

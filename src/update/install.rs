@@ -1,0 +1,548 @@
+//! 설치 방식을 알아내고 그 방식대로 새 버전을 설치한 뒤 다시 켠다.
+//!
+//! - Homebrew cask: `brew upgrade --cask cozzle`
+//! - winget(Windows): `winget upgrade --id teamBuzzle.Cozzle …`
+//! - 설치 스크립트·직접 받은 앱(macOS): 릴리스 zip을 받아 SHA256SUMS.txt와 서명으로 확인하고 앱 번들을 바꿔 넣는다.
+//! - 소스 빌드(`target/` 아래 실행 파일): 자동으로 바꾸지 않는다. `git pull` 뒤 다시 빌드하라고 알린다.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::{Asset, MAX_DOWNLOAD, MAX_SMALL, expected_sum, fetch_to, sha256, work_dir};
+
+/// 번들 식별자. 서명이 없는(ad-hoc) 빌드는 새 앱이 이 값과 같은지로 확인한다.
+const BUNDLE_ID: &str = "tools.buzzle.cozzle";
+const CASK: &str = "cozzle";
+const WINGET_ID: &str = "teamBuzzle.Cozzle";
+
+/// Cozzle을 설치한 방식.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Method {
+    Brew {
+        brew: PathBuf,
+        app: PathBuf,
+    },
+    Winget {
+        exe: PathBuf,
+    },
+    /// 설치 스크립트(`install.json`에 적힌 앱).
+    Script {
+        app: PathBuf,
+    },
+    /// 직접 받은 dmg·zip의 앱.
+    App {
+        app: PathBuf,
+    },
+    Source,
+    /// 번들 밖의 실행 파일 등 자동으로 바꿀 수 없는 경우.
+    Unknown,
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
+/// 설치 스크립트가 남기는 표식. `{"method": "script", "path": "/Applications/Cozzle.app"}`
+pub fn install_json() -> PathBuf {
+    home().join(".config/cozzle/install.json")
+}
+
+/// 지금 실행 중인 Cozzle의 설치 방식.
+pub fn detect() -> Method {
+    let Ok(exe) = std::env::current_exe() else {
+        return Method::Unknown;
+    };
+    let exe = exe.canonicalize().unwrap_or(exe);
+    if cfg!(windows) {
+        let listed = Command::new("winget")
+            .args(["list", "--id", WINGET_ID, "--exact"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        return if is_source(&exe) {
+            Method::Source
+        } else if listed {
+            Method::Winget { exe }
+        } else {
+            Method::Unknown
+        };
+    }
+    let marker = std::fs::read_to_string(install_json())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok());
+    let brew = ["/opt/homebrew", "/usr/local"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|prefix| prefix.join("Caskroom").join(CASK).is_dir());
+    detect_from(&exe, brew.as_deref(), marker.as_ref())
+}
+
+fn is_source(exe: &Path) -> bool {
+    let parts: Vec<_> = exe.components().map(|c| c.as_os_str()).collect();
+    parts
+        .windows(2)
+        .any(|w| w[0] == "target" && (w[1] == "debug" || w[1] == "release"))
+        || parts
+            .windows(3)
+            .any(|w| w[0] == "target" && (w[2] == "debug" || w[2] == "release"))
+}
+
+/// `exe`가 든 `.app` 번들.
+fn bundle_of(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors()
+        .find(|p| p.extension().is_some_and(|e| e == "app"))
+        .map(Path::to_path_buf)
+}
+
+/// macOS 판정. `brew`는 `Caskroom/cozzle`이 있는 Homebrew 경로, `marker`는 install.json 내용.
+fn detect_from(exe: &Path, brew: Option<&Path>, marker: Option<&Value>) -> Method {
+    if is_source(exe) {
+        return Method::Source;
+    }
+    let Some(app) = bundle_of(exe) else {
+        return Method::Unknown;
+    };
+    if let Some(prefix) = brew
+        && app
+            .parent()
+            .is_some_and(|dir| dir.ends_with("Applications"))
+    {
+        return Method::Brew {
+            brew: prefix.join("bin/brew"),
+            app,
+        };
+    }
+    let scripted = marker.is_some_and(|m| {
+        m["method"] == "script" && m["path"].as_str().map(Path::new) == Some(app.as_path())
+    });
+    if scripted {
+        Method::Script { app }
+    } else {
+        Method::App { app }
+    }
+}
+
+/// `brew upgrade` 명령(프로그램, 인자).
+pub fn brew_command(brew: &Path) -> (PathBuf, Vec<&'static str>) {
+    (brew.to_path_buf(), vec!["upgrade", "--cask", CASK])
+}
+
+/// `winget upgrade` 명령(프로그램, 인자).
+pub fn winget_command() -> (PathBuf, Vec<&'static str>) {
+    (
+        PathBuf::from("winget"),
+        vec![
+            "upgrade",
+            "--id",
+            WINGET_ID,
+            "--exact",
+            "--silent",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+        ],
+    )
+}
+
+/// 설치하는 동안 보내는 소식.
+pub enum Progress {
+    /// 지금 단계 이름.
+    Step(String),
+    /// 받은 바이트, 전체 바이트.
+    Bytes(u64, u64),
+    Done(Result<Installed, String>),
+}
+
+/// 설치를 마친 앱.
+pub struct Installed {
+    /// 다시 켤 앱 번들(macOS) 또는 실행 파일.
+    pub app: PathBuf,
+    /// 쓰기 권한이 없어 `~/Applications`에 설치했다.
+    pub moved: bool,
+}
+
+type Tx = smol::channel::Sender<Progress>;
+
+fn step(tx: &Tx, text: &str) {
+    let _ = tx.send_blocking(Progress::Step(text.to_owned()));
+}
+
+/// 방식대로 설치한다. 뒤에서(블로킹) 부른다.
+pub fn run(
+    method: &Method,
+    zip: Option<&Asset>,
+    sums: Option<&Asset>,
+    tx: &Tx,
+) -> Result<Installed, String> {
+    match method {
+        Method::Brew { brew, app } => {
+            let (program, args) = brew_command(brew);
+            run_logged(&program, &args, tx)?;
+            Ok(Installed {
+                app: app.clone(),
+                moved: false,
+            })
+        }
+        Method::Winget { exe } => {
+            let (program, args) = winget_command();
+            run_logged(&program, &args, tx)?;
+            Ok(Installed {
+                app: exe.clone(),
+                moved: false,
+            })
+        }
+        Method::Script { app } | Method::App { app } => {
+            let (Some(zip), Some(sums)) = (zip, sums) else {
+                return Err("릴리스에 zip이나 SHA256SUMS.txt가 없습니다".into());
+            };
+            let installed = replace_app(app, zip, sums, tx)?;
+            if matches!(method, Method::Script { .. }) {
+                write_marker(&installed.app);
+            }
+            Ok(installed)
+        }
+        Method::Source | Method::Unknown => {
+            Err("이 설치 방식은 자동으로 업데이트하지 않습니다".into())
+        }
+    }
+}
+
+/// 명령을 돌리며 출력의 마지막 줄을 단계로 보낸다. 실패하면 마지막 몇 줄을 까닭으로 돌려준다.
+fn run_logged(program: &Path, args: &[&str], tx: &Tx) -> Result<(), String> {
+    use std::io::BufRead;
+    step(tx, &format!("{} {}", program.display(), args.join(" ")));
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{}을(를) 실행하지 못했습니다: {e}", program.display()))?;
+    let stderr = child.stderr.take();
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut s) = stderr {
+            let _ = std::io::Read::read_to_string(&mut s, &mut text);
+        }
+        text
+    });
+    if let Some(out) = child.stdout.take() {
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            let line = line.trim();
+            if !line.is_empty() {
+                step(tx, line);
+            }
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let errors = errors.join().unwrap_or_default();
+    if status.success() {
+        return Ok(());
+    }
+    let tail: Vec<&str> = errors.lines().rev().take(3).collect();
+    Err(tail.into_iter().rev().collect::<Vec<_>>().join(" · "))
+}
+
+/// 릴리스 asset을 받아 SHA256SUMS.txt와 맞춰 본다. 맞지 않으면 지운다.
+fn download_verified(asset: &Asset, sums: &Asset, tx: &Tx) -> Result<PathBuf, String> {
+    if asset.size > MAX_DOWNLOAD {
+        return Err("파일이 너무 큽니다".into());
+    }
+    let dir = work_dir()?;
+    step(tx, "확인 파일 받는 중");
+    let sums_file = dir.join(format!("SHA256SUMS-{}.txt", std::process::id()));
+    let code = fetch_to(&sums.url, &sums_file, MAX_SMALL, false, &|_| {});
+    let sums_text = std::fs::read_to_string(&sums_file).unwrap_or_default();
+    let _ = std::fs::remove_file(&sums_file);
+    if code? != 200 {
+        return Err("SHA256SUMS.txt를 받지 못했습니다".into());
+    }
+    let expected = expected_sum(&sums_text, &asset.name)
+        .ok_or("SHA256SUMS.txt에 받을 파일의 해시가 없습니다")?;
+    let part = dir.join(format!("{}.part", asset.name));
+    let _ = std::fs::remove_file(&part);
+    step(tx, "내려받는 중");
+    let code = fetch_to(&asset.url, &part, MAX_DOWNLOAD, true, &|got| {
+        let _ = tx.send_blocking(Progress::Bytes(got, asset.size));
+    });
+    step(tx, "체크섬 확인 중");
+    let checked = match code {
+        Ok(200) => match sha256(&part) {
+            Ok(actual) if actual == expected => Ok(()),
+            Ok(_) => Err("체크섬이 맞지 않아 받은 파일을 지웠습니다".to_owned()),
+            Err(e) => Err(e),
+        },
+        Ok(code) => Err(format!("파일을 받지 못했습니다 ({code})")),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = checked {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
+    Ok(part)
+}
+
+fn tool(program: &str, args: &[&str], path: &Path) -> std::io::Result<std::process::Output> {
+    Command::new(program).args(args).arg(path).output()
+}
+
+/// 서명의 (팀 ID, 식별자). 서명이 없거나 ad-hoc이면 팀 ID는 None.
+fn signature(app: &Path) -> (Option<String>, Option<String>) {
+    let Ok(out) = tool("/usr/bin/codesign", &["-dv", "--verbose=2"], app) else {
+        return (None, None);
+    };
+    let text = String::from_utf8_lossy(&out.stderr);
+    let field = |key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key))
+            .map(str::trim)
+            .filter(|v| !v.is_empty() && *v != "not set")
+            .map(str::to_owned)
+    };
+    (field("TeamIdentifier="), field("Identifier="))
+}
+
+fn bundle_id(app: &Path) -> Option<String> {
+    let out = tool(
+        "/usr/bin/plutil",
+        &["-extract", "CFBundleIdentifier", "raw", "-o", "-"],
+        &app.join("Contents/Info.plist"),
+    )
+    .ok()?;
+    let id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !id.is_empty()).then_some(id)
+}
+
+/// 새 앱이 지금 앱과 같은 곳에서 왔는지. 지금 앱이 팀 서명이면 새 앱도 서명이 온전하고 팀이 같아야 하고,
+/// 서명이 없으면(ad-hoc) 번들 식별자가 같아야 한다.
+fn same_origin(current: &Path, new: &Path) -> Result<(), String> {
+    let new_id = bundle_id(new).ok_or("새 앱의 번들 식별자를 읽지 못했습니다")?;
+    let want = bundle_id(current).unwrap_or_else(|| BUNDLE_ID.to_owned());
+    if new_id != want {
+        return Err(format!("새 앱의 번들 식별자가 다릅니다 ({new_id})"));
+    }
+    if let (Some(team), _) = signature(current) {
+        let verified = tool(
+            "/usr/bin/codesign",
+            &["--verify", "--deep", "--strict"],
+            new,
+        )
+        .is_ok_and(|o| o.status.success());
+        if !verified {
+            return Err("새 앱의 서명을 확인하지 못했습니다".into());
+        }
+        if signature(new).0.as_deref() != Some(team.as_str()) {
+            return Err("새 앱의 서명 팀이 다릅니다".into());
+        }
+    }
+    Ok(())
+}
+
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".cozzle-write-{}", std::process::id()));
+    let ok = std::fs::File::create(&probe).is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
+}
+
+/// zip을 받아 확인하고 `app` 자리에 새 앱을 바꿔 넣는다.
+fn replace_app(app: &Path, zip: &Asset, sums: &Asset, tx: &Tx) -> Result<Installed, String> {
+    let file = download_verified(zip, sums, tx)?;
+    step(tx, "압축 푸는 중");
+    let unpacked = work_dir()?.join(format!("unpacked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&unpacked);
+    let result = (|| {
+        let ok = Command::new("/usr/bin/ditto")
+            .args(["-x", "-k"])
+            .arg(&file)
+            .arg(&unpacked)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            return Err("zip을 풀지 못했습니다".to_owned());
+        }
+        let new = std::fs::read_dir(&unpacked)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "app"))
+            .ok_or("zip 안에 앱이 없습니다")?;
+        step(tx, "서명 확인 중");
+        same_origin(app, &new)?;
+        step(tx, "앱 바꾸는 중");
+        swap(&new, app)
+    })();
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_dir_all(&unpacked);
+    result
+}
+
+/// `new` 번들을 `target` 자리에 넣는다. 새 번들을 옆에 복사한 뒤 이름 바꾸기 두 번으로 바꾸고, 실패하면 되돌린다.
+/// 폴더에 쓸 수 없으면 관리자 권한을 묻지 않고 `~/Applications`에 넣는다.
+fn swap(new: &Path, target: &Path) -> Result<Installed, String> {
+    let mut target = target.to_path_buf();
+    let mut moved = false;
+    if !target.parent().is_some_and(writable) {
+        let dir = home().join("Applications");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        target = dir.join("Cozzle.app");
+        moved = true;
+    }
+    let dir = target.parent().ok_or("앱 폴더를 찾지 못했습니다")?;
+    let pid = std::process::id();
+    let staging = dir.join(format!(".Cozzle-new-{pid}.app"));
+    let old = dir.join(format!(".Cozzle-old-{pid}.app"));
+    let _ = std::fs::remove_dir_all(&staging);
+    let copied = Command::new("/usr/bin/ditto")
+        .arg(new)
+        .arg(&staging)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !copied {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err("새 앱을 복사하지 못했습니다".into());
+    }
+    let had_old = target.exists();
+    if had_old && let Err(e) = std::fs::rename(&target, &old) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("지금 앱을 옮기지 못했습니다: {e}"));
+    }
+    if let Err(e) = std::fs::rename(&staging, &target) {
+        if had_old {
+            let _ = std::fs::rename(&old, &target);
+        }
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("새 앱을 넣지 못했습니다: {e}"));
+    }
+    if had_old {
+        let _ = std::fs::remove_dir_all(&old);
+    }
+    // 받은 파일 표시를 지워 처음 켤 때 Gatekeeper 경고가 다시 뜨지 않게 한다.
+    let _ = Command::new("/usr/bin/xattr")
+        .args(["-dr", "com.apple.quarantine"])
+        .arg(&target)
+        .status();
+    Ok(Installed { app: target, moved })
+}
+
+/// 설치 스크립트 표식에 새 위치를 적는다.
+fn write_marker(app: &Path) {
+    let text = json!({"method": "script", "path": app}).to_string();
+    let _ = std::fs::write(install_json(), text);
+}
+
+/// 다시 켜기를 부탁받은 때와 켤 앱. 앱이 끝날 때 이것이 있으면(2분 안) 새 앱을 띄운다.
+pub struct Relaunch {
+    pub at: Instant,
+    pub app: PathBuf,
+}
+
+impl Relaunch {
+    pub fn fresh(&self) -> bool {
+        self.at.elapsed() < Duration::from_secs(120)
+    }
+
+    /// 이 프로세스가 끝나기를 기다렸다가 새 앱을 띄우는 프로세스를 남긴다. 앱이 끝날 때 부른다.
+    pub fn spawn(&self) {
+        let pid = std::process::id().to_string();
+        let mut command = if cfg!(windows) {
+            let mut c = Command::new(&self.app);
+            c.env_remove("COZZLE_TEST_INPUT");
+            c
+        } else {
+            let mut c = Command::new("/bin/sh");
+            // 경로는 인자로만 넘겨 셸 글에 섞이지 않게 한다.
+            c.args([
+                "-c",
+                "pid=$1; shift; while kill -0 \"$pid\" 2>/dev/null; do sleep 0.2; done; exec \"$@\"",
+                "sh",
+                &pid,
+            ]);
+            if super::test_input().is_some() {
+                // 화면 확인: 앞으로 띄우지 않게 `open` 대신 실행 파일을 바로 띄우고, 같은 환경(HOME)을 물려준다.
+                let exe = std::env::current_exe()
+                    .ok()
+                    .and_then(|e| {
+                        e.file_name()
+                            .map(|n| self.app.join("Contents/MacOS").join(n))
+                    })
+                    .unwrap_or_default();
+                c.arg(exe).env_remove("COZZLE_TEST_INPUT");
+            } else {
+                c.args(["/usr/bin/open", "-n"]).arg(&self.app);
+            }
+            c
+        };
+        let _ = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Method, Path, PathBuf, brew_command, detect_from, json, winget_command};
+
+    #[test]
+    fn detects_install_method() {
+        let exe = Path::new("/Applications/Cozzle.app/Contents/MacOS/cozzle");
+        let app = PathBuf::from("/Applications/Cozzle.app");
+        assert_eq!(
+            detect_from(exe, None, None),
+            Method::App { app: app.clone() }
+        );
+        let brew = Path::new("/opt/homebrew");
+        assert_eq!(
+            detect_from(exe, Some(brew), None),
+            Method::Brew {
+                brew: PathBuf::from("/opt/homebrew/bin/brew"),
+                app: app.clone()
+            }
+        );
+        let marker = json!({"method": "script", "path": "/Applications/Cozzle.app"});
+        assert_eq!(
+            detect_from(exe, None, Some(&marker)),
+            Method::Script { app: app.clone() }
+        );
+        // 표식이 다른 앱을 가리키면 직접 받은 앱으로 본다.
+        let other = json!({"method": "script", "path": "/Users/a/Applications/Cozzle.app"});
+        assert_eq!(detect_from(exe, None, Some(&other)), Method::App { app });
+        let source = Path::new("/Users/a/cozzle/target/release/cozzle");
+        assert_eq!(detect_from(source, Some(brew), None), Method::Source);
+        let cross = Path::new("/w/target/aarch64-apple-darwin/release/cozzle");
+        assert_eq!(detect_from(cross, None, None), Method::Source);
+        assert_eq!(
+            detect_from(Path::new("/usr/local/bin/cozzle"), None, None),
+            Method::Unknown
+        );
+    }
+
+    #[test]
+    fn package_manager_commands() {
+        let (program, args) = brew_command(Path::new("/opt/homebrew/bin/brew"));
+        assert_eq!(program, Path::new("/opt/homebrew/bin/brew"));
+        assert_eq!(args, ["upgrade", "--cask", "cozzle"]);
+        let (program, args) = winget_command();
+        assert_eq!(program, Path::new("winget"));
+        assert_eq!(
+            args,
+            [
+                "upgrade",
+                "--id",
+                "teamBuzzle.Cozzle",
+                "--exact",
+                "--silent",
+                "--accept-package-agreements",
+                "--accept-source-agreements"
+            ]
+        );
+    }
+}

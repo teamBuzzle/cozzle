@@ -27,6 +27,7 @@ mod subagents;
 #[cfg(debug_assertions)]
 mod test_input;
 mod theme;
+mod update;
 mod usage;
 mod workspace;
 

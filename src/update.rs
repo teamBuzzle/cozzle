@@ -1,0 +1,916 @@
+//! 새 버전 알림. GitHub Releases의 최신 릴리스를 확인해 지금보다 새 버전이면 우측 위 카드로 알린다.
+//! 켜고 10초 뒤 한 번, 그 뒤 6시간마다 확인한다(설정의 "업데이트 자동 확인"). 메뉴의 "업데이트 확인…"은 언제든 바로 확인한다.
+//! "지금 업데이트"는 설치 방식(Homebrew·winget·설치 스크립트·직접 받은 앱)을 알아내 그 방식대로 설치하고 다시 켠다(`install`).
+//!
+//! 보안: 릴리스 응답은 믿지 않는 입력이다. 주소는 정해 둔 GitHub 호스트의 HTTPS만, 리다이렉트도 한 단계씩 확인해 따라가고,
+//! 파일 이름·크기를 검사한다. 릴리스 노트는 글자로만 그린다(링크를 열지 않는다).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::Value;
+
+use crate::theme;
+
+mod install;
+
+actions!(cozzle, [CheckForUpdates]);
+
+const API: &str = "https://api.github.com/repos/teamBuzzle/cozzle/releases/latest";
+const RELEASES: &str = "https://github.com/teamBuzzle/cozzle/releases";
+/// 켠 뒤 첫 확인까지 기다리는 시간. 켜는 동안 일을 늘리지 않으려고.
+const FIRST_DELAY: Duration = Duration::from_secs(10);
+const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// 내려받는 zip의 크기 상한.
+const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
+/// API 응답·SHA256SUMS.txt의 크기 상한.
+const MAX_SMALL: u64 = 1024 * 1024;
+/// 카드에 보이는 릴리스 노트 글자 수 상한.
+const MAX_NOTES: usize = 20_000;
+/// 릴리스 파일을 내려주는 호스트. github.com이 아래 호스트로 리다이렉트한다.
+const HOSTS: &[&str] = &[
+    "github.com",
+    "api.github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+
+/// (주, 부, 수) 버전.
+pub type Version = (u64, u64, u64);
+
+/// `v1.2.3`·`1.2.3`을 읽는다. `-rc.1`처럼 꼬리가 붙은 사전 릴리스와 모양이 다른 태그는 버린다.
+pub fn parse_version(tag: &str) -> Option<Version> {
+    let mut parts = tag.strip_prefix('v').unwrap_or(tag).split('.');
+    let mut next = || parts.next()?.parse::<u64>().ok();
+    let version = (next()?, next()?, next()?);
+    parts.next().is_none().then_some(version)
+}
+
+pub fn current() -> Version {
+    parse_version(env!("CARGO_PKG_VERSION")).unwrap_or_default()
+}
+
+fn show(v: Version) -> String {
+    format!("{}.{}.{}", v.0, v.1, v.2)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Asset {
+    name: String,
+    url: String,
+    size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Release {
+    tag: String,
+    version: Version,
+    notes: String,
+    page: String,
+    /// macOS 유니버설 앱 zip.
+    zip: Option<Asset>,
+    sums: Option<Asset>,
+}
+
+/// 테스트용 API 주소. 디버그 빌드에서만 읽는다(릴리스 빌드는 늘 GitHub API).
+fn override_url() -> Option<String> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var("COZZLE_UPDATE_URL")
+            .ok()
+            .filter(|u| !u.is_empty())
+    }
+    #[cfg(not(debug_assertions))]
+    None
+}
+
+/// 화면 확인용 입력(`install`·`later`). 디버그 빌드에서만 읽는다.
+fn test_input() -> Option<String> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var("COZZLE_TEST_INPUT").ok()
+    }
+    #[cfg(not(debug_assertions))]
+    None
+}
+
+/// 자동 확인을 할지. 개발 빌드(디버그)는 테스트 주소를 줄 때만 한다.
+fn auto_allowed() -> bool {
+    !cfg!(debug_assertions) || override_url().is_some()
+}
+
+/// 받아도 되는 주소인지. 정해 둔 호스트의 HTTPS만. 디버그 빌드에서 테스트 주소를 주면 이 컴퓨터(127.0.0.1)의 HTTP도 받는다.
+fn allowed_url(url: &str) -> bool {
+    if let Some(rest) = url.strip_prefix("https://") {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        return HOSTS.contains(&host);
+    }
+    if override_url().is_some()
+        && let Some(rest) = url.strip_prefix("http://")
+    {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        return host.split(':').next() == Some("127.0.0.1") && !host.contains('@');
+    }
+    false
+}
+
+/// 내려받는 파일 이름으로 써도 되는지. 경로를 벗어나는 이름을 막는다.
+fn safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name.len() <= 128
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+/// 릴리스 응답을 읽는다. 초안·사전 릴리스, 버전 모양이 아닌 태그는 버린다.
+fn parse_release(value: &Value) -> Option<Release> {
+    if value["draft"].as_bool() != Some(false) || value["prerelease"].as_bool() == Some(true) {
+        return None;
+    }
+    let tag = value["tag_name"].as_str()?.to_owned();
+    let version = parse_version(&tag)?;
+    let page = value["html_url"]
+        .as_str()
+        .filter(|u| u.starts_with("https://github.com/teamBuzzle/cozzle/"))
+        .unwrap_or(RELEASES)
+        .to_owned();
+    let assets: Vec<Asset> = value["assets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let name = a["name"].as_str().filter(|n| safe_name(n))?.to_owned();
+            let url = a["browser_download_url"]
+                .as_str()
+                .filter(|u| allowed_url(u))?
+                .to_owned();
+            Some(Asset {
+                name,
+                url,
+                size: a["size"].as_u64().unwrap_or(0),
+            })
+        })
+        .collect();
+    let find = |f: &dyn Fn(&str) -> bool| assets.iter().find(|a| f(&a.name)).cloned();
+    Some(Release {
+        notes: clean_notes(value["body"].as_str().unwrap_or("")),
+        zip: find(&|n| n.ends_with("-macos-universal.zip")),
+        sums: find(&|n| n == "SHA256SUMS.txt"),
+        tag,
+        version,
+        page,
+    })
+}
+
+/// 제어 문자를 지우고 길이를 줄인다.
+fn clean_notes(body: &str) -> String {
+    body.chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .take(MAX_NOTES)
+        .collect()
+}
+
+/// 마크다운 한 줄을 글자로. 제목이면 `true`. `[글](주소)`는 글만, 굵게·코드 표시는 지운다.
+fn plain_line(line: &str) -> (String, bool) {
+    let trimmed = line.trim();
+    let heading = trimmed.starts_with('#');
+    let mut text = trimmed.trim_start_matches('#').trim_start().to_owned();
+    if let Some(rest) = text.strip_prefix("- ").or_else(|| text.strip_prefix("* ")) {
+        text = format!("• {rest}");
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find('[') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        // 주소 안의 괄호(`alert(1)`)까지 짝을 맞춰 닫는 괄호를 찾는다.
+        let close = |mid: usize| {
+            let mut depth = 0;
+            after[mid + 1..].char_indices().find_map(|(i, c)| {
+                match c {
+                    '(' => depth += 1,
+                    ')' if depth == 1 => return Some(mid + 1 + i),
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                None
+            })
+        };
+        match after.find("](").and_then(|mid| Some((mid, close(mid)?))) {
+            Some((mid, end)) => {
+                out.push_str(&after[..mid]);
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push('[');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    let out = out.replace("**", "").replace('`', "");
+    (out.trim_end().to_owned(), heading)
+}
+
+/// 받은 상태 코드. 200이 아니어도(404 등) 실패가 아니라 코드로 돌려준다.
+/// 리다이렉트는 따라가기 전에 주소를 확인해 한 단계씩 따라간다. `progress`는 받는 동안 받은 바이트 수를 받는다.
+fn fetch_to(
+    url: &str,
+    dest: &Path,
+    max: u64,
+    slow_ok: bool,
+    progress: &dyn Fn(u64),
+) -> Result<u16, String> {
+    let agent = format!("User-Agent: Cozzle/{}", env!("CARGO_PKG_VERSION"));
+    let proto = if override_url().is_some() {
+        "=http,https"
+    } else {
+        "=https"
+    };
+    let mut url = url.to_owned();
+    for _ in 0..5 {
+        if !allowed_url(&url) {
+            return Err(format!("허용하지 않은 주소입니다: {url}"));
+        }
+        let mut command = Command::new("curl");
+        command
+            .args(["-sS", "--proto", proto, "--max-filesize"])
+            .arg(max.to_string())
+            .args(["-H", &agent, "-H", "Accept: application/vnd.github+json"])
+            .args(["-w", "%{http_code} %{redirect_url}", "-o"])
+            .arg(dest);
+        if slow_ok {
+            // 큰 파일은 전체 시간 대신 30초 동안 1KB/s 아래로 떨어지면 끊는다.
+            command.args([
+                "--connect-timeout",
+                "10",
+                "--speed-time",
+                "30",
+                "--speed-limit",
+                "1024",
+            ]);
+        } else {
+            command.args(["--max-time", "10"]);
+        }
+        let mut child = command
+            .arg(&url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("curl을 실행하지 못했습니다: {e}"))?;
+        loop {
+            if child.try_wait().map_err(|e| e.to_string())?.is_some() {
+                break;
+            }
+            let got = std::fs::metadata(dest).map_or(0, |m| m.len());
+            if got > max {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("파일이 너무 큽니다".into());
+            }
+            progress(got);
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(err.trim().trim_start_matches("curl: ").to_owned());
+        }
+        let written = String::from_utf8_lossy(&out.stdout);
+        let (code, next) = written.split_once(' ').unwrap_or((&written, ""));
+        let code: u16 = code.trim().parse().unwrap_or(0);
+        if (300..400).contains(&code) && !next.trim().is_empty() {
+            url = next.trim().to_owned();
+            continue;
+        }
+        return Ok(code);
+    }
+    Err("리다이렉트가 너무 많습니다".into())
+}
+
+/// 내려받은 파일을 둘 곳.
+fn work_dir() -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join("cozzle-update");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// 최신 릴리스. 아직 릴리스가 없으면(404) `None`.
+fn fetch_latest() -> Result<Option<Release>, String> {
+    let file = work_dir()?.join(format!("latest-{}.json", std::process::id()));
+    let url = override_url().unwrap_or_else(|| API.to_owned());
+    let code = fetch_to(&url, &file, MAX_SMALL, false, &|_| {});
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let _ = std::fs::remove_file(&file);
+    match code? {
+        200 => {}
+        404 => return Ok(None),
+        code => return Err(format!("GitHub가 {code}을(를) 돌려주었습니다")),
+    }
+    let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    Ok(parse_release(&value))
+}
+
+/// SHA256SUMS.txt에서 `name`의 해시.
+fn expected_sum(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let (hash, file) = line.split_once(char::is_whitespace)?;
+        let file = file.trim().trim_start_matches('*');
+        (file == name && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()))
+            .then(|| hash.to_ascii_lowercase())
+    })
+}
+
+fn sha256(path: &Path) -> Result<String, String> {
+    let out = Command::new("/usr/bin/shasum")
+        .args(["-a", "256"])
+        .arg(path)
+        .output()
+        .map_err(|e| e.to_string())?;
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .next()
+        .filter(|_| out.status.success())
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| "해시를 셈하지 못했습니다".into())
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Stage {
+    Hidden,
+    /// 새 버전을 찾았다.
+    Available,
+    /// 설치하는 중. 단계 이름과 (받은 바이트, 전체 바이트).
+    Working(String, Option<(u64, u64)>),
+    /// 설치를 마치고 다시 켜기를 기다린다(저장 확인 창에서 취소했을 때 남는다).
+    Installed,
+    /// 소스에서 빌드한 Cozzle이라 자동으로 바꾸지 않는다.
+    Source,
+    Failed(String),
+    /// 메뉴에서 확인했는데 새 버전이 없다.
+    UpToDate,
+    /// 메뉴에서 확인했는데 실패했다.
+    CheckFailed(String),
+}
+
+/// 앱에 맡기는 일. 알림 목록·운영체제 알림과 사용자 설정 쓰기는 앱이 한다.
+pub enum UpdateEvent {
+    Alert {
+        title: String,
+        body: String,
+        failed: bool,
+    },
+    /// "나중에"를 누른 버전 태그를 사용자 설정에 쓴다. 더 새 버전이 나올 때까지 자동으로 띄우지 않는다.
+    Later(String),
+    /// 새 버전을 설치했으니 다시 켠다. 앱은 저장하지 않은 탭을 먼저 묻고 끝낸다.
+    Restart,
+}
+
+pub struct Updater {
+    release: Option<Release>,
+    stage: Stage,
+    /// 운영체제 알림까지 띄운 버전. 같은 버전을 6시간마다 다시 알리지 않는다.
+    announced: Option<String>,
+    checking: bool,
+    /// 끝날 때 새 앱을 띄울지.
+    relaunch: Option<install::Relaunch>,
+    /// 상태가 바뀔 때마다 올린다. 늦게 끝난 "최신 버전" 카드 닫기 타이머가 새 카드를 닫지 않게.
+    generation: u64,
+}
+
+impl EventEmitter<UpdateEvent> for Updater {}
+
+impl Updater {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FIRST_DELAY).await;
+            loop {
+                if this.update(cx, |this, cx| this.check(false, cx)).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(EVERY).await;
+            }
+        })
+        .detach();
+        cx.on_app_quit(|this, _| {
+            if let Some(relaunch) = this.relaunch.as_ref().filter(|r| r.fresh()) {
+                relaunch.spawn();
+            }
+            async {}
+        })
+        .detach();
+        Self {
+            relaunch: None,
+            release: None,
+            stage: Stage::Hidden,
+            announced: None,
+            checking: false,
+            generation: 0,
+        }
+    }
+
+    fn set_stage(&mut self, stage: Stage, cx: &mut Context<Self>) {
+        self.stage = stage;
+        self.generation += 1;
+        cx.notify();
+    }
+
+    /// 최신 릴리스를 확인한다. `manual`(메뉴)이면 설정·"나중에" 누른 버전과 상관없이 확인하고 결과를 늘 보인다.
+    /// 자동 확인은 실패를 기록만 한다.
+    pub fn check(&mut self, manual: bool, cx: &mut Context<Self>) {
+        let settings = crate::settings::Settings::load();
+        if self.checking
+            || matches!(self.stage, Stage::Working(..) | Stage::Installed)
+            || (!manual && !(settings.update_check && auto_allowed()))
+        {
+            return;
+        }
+        self.checking = true;
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_spawn(async { fetch_latest() }).await;
+            this.update(cx, |this, cx| {
+                this.checking = false;
+                this.found(found, manual, settings.update_later, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn found(
+        &mut self,
+        found: Result<Option<Release>, String>,
+        manual: bool,
+        later: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let release = match found {
+            Ok(release) => release.filter(|r| r.version > current()),
+            Err(error) => {
+                eprintln!("cozzle: 업데이트를 확인하지 못했습니다: {error}");
+                if manual {
+                    self.set_stage(Stage::CheckFailed(error), cx);
+                }
+                return;
+            }
+        };
+        let Some(release) = release else {
+            if manual {
+                self.set_stage(Stage::UpToDate, cx);
+                let generation = self.generation;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(5)).await;
+                    this.update(cx, |this, cx| {
+                        if this.generation == generation {
+                            this.set_stage(Stage::Hidden, cx);
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            return;
+        };
+        if !manual && later.as_deref() == Some(release.tag.as_str()) {
+            return;
+        }
+        if self.announced.as_deref() != Some(release.tag.as_str()) {
+            self.announced = Some(release.tag.clone());
+            cx.emit(UpdateEvent::Alert {
+                title: format!("Cozzle {} 버전이 나왔습니다", show(release.version)),
+                body: "업데이트 창에서 바로 받을 수 있습니다".into(),
+                failed: false,
+            });
+        }
+        self.release = Some(release);
+        self.set_stage(Stage::Available, cx);
+        // 화면 확인용: 디버그 빌드에서 앱을 앞으로 띄우지 않고 단추를 누른 것처럼 한다.
+        match test_input().as_deref() {
+            Some("install") => self.install(cx),
+            Some("later") => self.later(cx),
+            _ => {}
+        }
+    }
+
+    /// 설치 방식대로 새 버전을 설치하고 다시 켠다. 자동으로 바꿀 수 없는 방식이면 안내하거나 릴리스 페이지를 연다.
+    fn install(&mut self, cx: &mut Context<Self>) {
+        let Some(release) = self.release.clone() else {
+            return;
+        };
+        let method = install::detect();
+        eprintln!("cozzle: 업데이트 설치 방식: {method:?}");
+        match method {
+            install::Method::Source => return self.set_stage(Stage::Source, cx),
+            install::Method::Unknown => return cx.open_url(&release.page),
+            _ => {}
+        }
+        self.set_stage(Stage::Working("준비 중".into(), None), cx);
+        let (tx, rx) = smol::channel::unbounded();
+        std::thread::spawn(move || {
+            let done = install::run(&method, release.zip.as_ref(), release.sums.as_ref(), &tx);
+            let _ = tx.send_blocking(install::Progress::Done(done));
+        });
+        cx.spawn(async move |this, cx| {
+            while let Ok(message) = rx.recv().await {
+                let alive = this.update(cx, |this, cx| this.progress(message, cx));
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn progress(&mut self, message: install::Progress, cx: &mut Context<Self>) {
+        use install::Progress;
+        match message {
+            Progress::Step(step) => {
+                let bytes = match &self.stage {
+                    Stage::Working(_, bytes) => *bytes,
+                    _ => None,
+                };
+                self.stage = Stage::Working(step, bytes);
+                cx.notify();
+            }
+            Progress::Bytes(got, total) => {
+                if let Stage::Working(_, bytes) = &mut self.stage {
+                    *bytes = Some((got, total));
+                }
+                cx.notify();
+            }
+            Progress::Done(Ok(installed)) => {
+                if installed.moved {
+                    cx.emit(UpdateEvent::Alert {
+                        title: "Cozzle을 ~/Applications에 설치했습니다".into(),
+                        body: "원래 폴더에 쓸 권한이 없어 사용자 응용 프로그램 폴더에 넣었습니다"
+                            .into(),
+                        failed: false,
+                    });
+                }
+                self.relaunch = Some(install::Relaunch {
+                    at: std::time::Instant::now(),
+                    app: installed.app,
+                });
+                self.set_stage(Stage::Installed, cx);
+                self.restart(cx);
+            }
+            Progress::Done(Err(error)) => {
+                cx.emit(UpdateEvent::Alert {
+                    title: "업데이트하지 못했습니다".into(),
+                    body: error.clone(),
+                    failed: true,
+                });
+                self.set_stage(Stage::Failed(error), cx);
+            }
+        }
+    }
+
+    /// 새 앱으로 다시 켠다. 저장 확인 창에서 취소하면 카드에 다시 시작 단추가 남는다.
+    fn restart(&mut self, cx: &mut Context<Self>) {
+        if let Some(relaunch) = &mut self.relaunch {
+            relaunch.at = std::time::Instant::now();
+            cx.emit(UpdateEvent::Restart);
+        }
+    }
+
+    fn open_page(&mut self, cx: &mut Context<Self>) {
+        let page = self
+            .release
+            .as_ref()
+            .map_or(RELEASES.to_owned(), |r| r.page.clone());
+        cx.open_url(&page);
+    }
+
+    /// 이 버전은 더 새 버전이 나올 때까지 자동으로 띄우지 않는다. 메뉴의 "업데이트 확인…"으로는 다시 볼 수 있다.
+    fn later(&mut self, cx: &mut Context<Self>) {
+        if let Some(release) = &self.release {
+            cx.emit(UpdateEvent::Later(release.tag.clone()));
+        }
+        self.set_stage(Stage::Hidden, cx);
+    }
+
+    /// 릴리스 노트. 길면 카드 안에서 스크롤한다.
+    fn render_notes(notes: &str) -> Option<AnyElement> {
+        let lines: Vec<(String, bool)> = notes
+            .lines()
+            .map(plain_line)
+            .filter(|(text, _)| !text.is_empty())
+            .collect();
+        if lines.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .id("update-notes")
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .p(px(8.))
+                .rounded(px(6.))
+                .bg(theme::background())
+                .text_size(px(12.))
+                .text_color(theme::text_secondary())
+                .children(lines.into_iter().map(|(text, heading)| {
+                    div()
+                        .when(heading, |d| {
+                            d.mt(px(4.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::text())
+                        })
+                        .child(text)
+                }))
+                .into_any_element(),
+        )
+    }
+}
+
+fn button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(26.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .text_size(px(12.))
+        .cursor_pointer()
+        .when(primary, |d| {
+            d.bg(theme::accent())
+                .text_color(rgb(0xFFFFFF))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(!primary, |d| {
+            d.bg(theme::selection())
+                .hover(|s| s.bg(theme::segment_on()))
+        })
+        .child(label)
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1}MB", bytes as f64 / 1_048_576.)
+}
+
+impl Render for Updater {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.stage == Stage::Hidden {
+            return div().absolute().into_any_element();
+        }
+        let now = show(current());
+        let release = self.release.clone();
+        let new = release
+            .as_ref()
+            .map(|r| show(r.version))
+            .unwrap_or_default();
+        let title = match &self.stage {
+            Stage::UpToDate => format!("최신 버전입니다 (Cozzle {now})"),
+            Stage::CheckFailed(_) => "업데이트를 확인하지 못했습니다".to_owned(),
+            Stage::Working(..) => format!("Cozzle {new} 설치 중"),
+            Stage::Installed => format!("Cozzle {new}을(를) 설치했습니다"),
+            Stage::Failed(_) => format!("Cozzle {new}을(를) 설치하지 못했습니다"),
+            _ => format!("Cozzle {new} 버전이 나왔습니다 (지금 {now})"),
+        };
+        let detail: Option<(String, bool)> = match &self.stage {
+            Stage::CheckFailed(e) | Stage::Failed(e) => Some((e.clone(), true)),
+            Stage::Working(step, Some((got, total))) if *total > 0 => Some((
+                format!(
+                    "{step} {} / {} ({:.0}%)",
+                    megabytes(*got),
+                    megabytes(*total),
+                    (*got as f64 / *total as f64 * 100.).min(100.)
+                ),
+                false,
+            )),
+            Stage::Working(step, _) => Some((step.clone(), false)),
+            Stage::Installed => Some((
+                "다시 켜면 새 버전으로 열립니다. 열린 탭은 그대로 돌아옵니다.".into(),
+                false,
+            )),
+            Stage::Source => Some((
+                "소스에서 빌드한 Cozzle은 자동으로 바꾸지 않습니다. git pull 뒤 다시 빌드하세요."
+                    .into(),
+                false,
+            )),
+            _ => None,
+        };
+        let progress = match &self.stage {
+            Stage::Working(_, Some((got, total))) if *total > 0 => {
+                Some((*got as f32 / *total as f32).clamp(0., 1.))
+            }
+            _ => None,
+        };
+        let notes = match (&self.stage, &release) {
+            (Stage::Available, Some(r)) => Self::render_notes(&r.notes),
+            _ => None,
+        };
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .map(|d| match &self.stage {
+                Stage::Available => d
+                    .child(
+                        button("update-now", "지금 업데이트", true)
+                            .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
+                    )
+                    .child(
+                        button("update-page", "릴리스 보기", false)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
+                    )
+                    .child(
+                        button("update-later", "나중에", false)
+                            .on_click(cx.listener(|this, _, _, cx| this.later(cx))),
+                    ),
+                Stage::Failed(_) => d
+                    .child(
+                        button("update-retry", "다시 시도", true)
+                            .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
+                    )
+                    .child(
+                        button("update-page", "릴리스 페이지", false)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
+                    ),
+                Stage::Working(..) => d,
+                Stage::Installed => d.child(
+                    button("update-restart", "다시 시작", true)
+                        .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
+                ),
+                Stage::Source => d
+                    .child(
+                        button("update-page", "릴리스 보기", false)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
+                    )
+                    .child(
+                        button("update-ok", "확인", false).on_click(
+                            cx.listener(|this, _, _, cx| this.set_stage(Stage::Hidden, cx)),
+                        ),
+                    ),
+                _ => d.child(
+                    button("update-ok", "확인", false)
+                        .on_click(cx.listener(|this, _, _, cx| this.set_stage(Stage::Hidden, cx))),
+                ),
+            });
+        let card = div()
+            .id("update-card")
+            .occlude()
+            .w(px(420.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(14.))
+            .rounded(px(10.))
+            .bg(theme::sidebar())
+            .border_1()
+            .border_color(theme::border())
+            .shadow_lg()
+            .text_size(px(13.))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text())
+                    .child(title),
+            )
+            .children(detail.map(|(text, failed)| {
+                div()
+                    .text_size(px(12.))
+                    .text_color(if failed {
+                        theme::deleted()
+                    } else {
+                        theme::text_secondary()
+                    })
+                    .child(text)
+            }))
+            .children(progress.map(|amount| {
+                div()
+                    .h(px(4.))
+                    .w_full()
+                    .rounded(px(2.))
+                    .bg(theme::selection())
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(amount))
+                            .rounded(px(2.))
+                            .bg(theme::accent()),
+                    )
+            }))
+            .children(notes)
+            .child(buttons);
+        deferred(
+            div()
+                .absolute()
+                .right(px(16.))
+                .top(px(52.))
+                .child(crate::motion::drop_in(card, "update-in")),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // `super::*`는 gpui의 `test` 속성까지 가져와 표준 `#[test]`를 가린다.
+    use super::{
+        RELEASES, Value, allowed_url, current, expected_sum, fetch_latest, parse_release,
+        parse_version, plain_line,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn versions_compare() {
+        assert_eq!(parse_version("v0.2.10"), Some((0, 2, 10)));
+        assert_eq!(parse_version("1.0.0"), Some((1, 0, 0)));
+        assert!(parse_version("v1.0.0-rc.1").is_none());
+        assert!(parse_version("v1.0").is_none() && parse_version("v1.0.0.1").is_none());
+        assert!(parse_version("v0.10.0") > parse_version("v0.9.9"));
+        assert_eq!(current(), parse_version(env!("CARGO_PKG_VERSION")).unwrap());
+    }
+
+    #[test]
+    fn release_is_checked() {
+        let good: Value = serde_json::from_str(r###"{
+            "tag_name": "v9.0.0", "draft": false, "prerelease": false,
+            "html_url": "https://github.com/teamBuzzle/cozzle/releases/tag/v9.0.0",
+            "body": "## Features\n- **ui**: 새 [카드](https://x.example) ([abc](https://github.com/x))\u0007",
+            "assets": [
+                {"name": "../evil.dmg", "size": 1, "browser_download_url": "https://github.com/a"},
+                {"name": "other.dmg", "size": 1, "browser_download_url": "http://github.com/a"},
+                {"name": "Cozzle-v9.0.0-macos-universal.zip", "size": 10,
+                 "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/Cozzle-v9.0.0-macos-universal.zip"},
+                {"name": "SHA256SUMS.txt", "size": 1,
+                 "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/SHA256SUMS.txt"}
+            ]
+        }"###)
+        .unwrap();
+        let r = parse_release(&good).unwrap();
+        assert_eq!(r.version, (9, 0, 0));
+        assert_eq!(r.zip.unwrap().size, 10);
+        assert!(r.sums.is_some() && !r.notes.contains('\u{7}'));
+        for (key, value) in [
+            ("draft", json!(true)),
+            ("prerelease", json!(true)),
+            ("tag_name", json!("nightly")),
+        ] {
+            let mut bad = good.clone();
+            bad[key] = value;
+            assert!(parse_release(&bad).is_none(), "{key}");
+        }
+        // 다른 저장소의 페이지 주소는 기본 릴리스 페이지로 바꾼다.
+        let mut odd = good.clone();
+        odd["html_url"] = json!("https://evil.example/");
+        assert_eq!(parse_release(&odd).unwrap().page, RELEASES);
+    }
+
+    #[test]
+    fn urls_and_sums() {
+        assert!(allowed_url("https://objects.githubusercontent.com/x?sig=1"));
+        assert!(!allowed_url("https://github.com.evil.example/x"));
+        assert!(!allowed_url("https://user@github.com/x"));
+        assert!(!allowed_url("https://github.com:8443/x"));
+        assert!(!allowed_url("http://github.com/x"));
+        assert!(!allowed_url("file:///etc/passwd"));
+        let hash = "a".repeat(64);
+        let sums = format!(
+            "{hash}  Cozzle-v1.0.0-macos-universal.dmg\n{}  x.zip\n",
+            "b".repeat(64)
+        );
+        assert_eq!(
+            expected_sum(&sums, "Cozzle-v1.0.0-macos-universal.dmg"),
+            Some(hash)
+        );
+        assert_eq!(expected_sum(&sums, "nope.dmg"), None);
+        assert_eq!(expected_sum("zz  a.dmg", "a.dmg"), None);
+    }
+
+    #[test]
+    fn notes_become_plain_text() {
+        assert_eq!(plain_line("### Bug Fixes"), ("Bug Fixes".into(), true));
+        assert_eq!(
+            plain_line("- *(app)* **고침** [링크](https://a.b) ([abc1234](https://github.com/c))"),
+            ("• *(app)* 고침 링크 (abc1234)".into(), false)
+        );
+        assert_eq!(plain_line("[열린 괄호"), ("[열린 괄호".into(), false));
+        assert_eq!(
+            plain_line("- 고침 [링크](javascript:alert(1)) 끝"),
+            ("• 고침 링크 끝".into(), false)
+        );
+    }
+
+    /// 실제 GitHub API를 부른다(네트워크). 첫 릴리스 전에는 404를 오류 없이 "새 버전 없음"으로 넘긴다.
+    /// `cargo test -- --ignored real_api`
+    #[test]
+    #[ignore]
+    fn real_api_without_releases_is_quiet() {
+        let latest = fetch_latest().expect("확인 실패");
+        eprintln!("최신 릴리스: {:?}", latest.as_ref().map(|r| &r.tag));
+        assert!(latest.is_none_or(|r| r.tag.starts_with('v')));
+    }
+}

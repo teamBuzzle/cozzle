@@ -200,6 +200,8 @@ pub struct CozzleApp {
     anim: Anim,
     /// 탭 끌기와 탭 자리 움직임.
     motion: tab_motion::Motion,
+    /// 새 버전 확인과 우측 위 업데이트 카드.
+    updater: Entity<crate::update::Updater>,
 }
 
 /// 닫힌 뒤 흐려지는 조각과 접고 펴는 움직임. 지속 시간·곡선은 motion.rs.
@@ -316,6 +318,28 @@ impl CozzleApp {
             }
         })
         .detach();
+        let updater = cx.new(crate::update::Updater::new);
+        cx.subscribe(&updater, |this, _, event, cx| match event {
+            crate::update::UpdateEvent::Alert {
+                title,
+                body,
+                failed,
+            } => {
+                this.alert(title.clone(), body.clone(), *failed);
+                cx.notify();
+            }
+            crate::update::UpdateEvent::Later(tag) => {
+                let tag = tag.clone();
+                this.write_settings(settings::Scope::User, cx, |s| s.update_later = Some(tag));
+            }
+            // 종료(⌘Q)와 같다: 저장하지 않은 탭이 있으면 먼저 묻는다. 새 앱은 끝날 때 업데이터가 띄운다.
+            crate::update::UpdateEvent::Restart => {
+                if this.confirm_exit(CloseThen::Quit, cx) {
+                    cx.quit();
+                }
+            }
+        })
+        .detach();
         let app = Self {
             workspaces: roots.iter().cloned().map(Workspace::open).collect(),
             active_workspace: 0,
@@ -371,6 +395,7 @@ impl CozzleApp {
             sub: Default::default(),
             anim: Anim::default(),
             motion: Default::default(),
+            updater,
         };
         let mut app = app;
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
@@ -2726,6 +2751,7 @@ impl Render for CozzleApp {
             .children(context_menu)
             .children(leaving_palette)
             .children(palette)
+            .child(self.updater.clone())
     }
 }
 
@@ -3018,6 +3044,11 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     }))
     .on_action(
         cx.listener(|this: &mut A, _: &ShowSettings, _, cx| this.jump_panel(Panel::Settings, cx)),
+    )
+    .on_action(
+        cx.listener(|this: &mut A, _: &crate::update::CheckForUpdates, _, cx| {
+            this.updater.update(cx, |u, cx| u.check(true, cx))
+        }),
     )
     .on_action(cx.listener(|this: &mut A, _: &ShowShortcuts, _, cx| {
         this.settings_tab = SettingsTab::Shortcuts;
@@ -5493,6 +5524,21 @@ impl CozzleApp {
                                     cx.listener(|this, _, _, cx| {
                                         this.change_settings(cx, |s| {
                                             s.system_notifications = !s.system_notifications
+                                        })
+                                    }),
+                                ),
+                                cx,
+                            ))
+                            .child(self.scoped(
+                                "updateCheck",
+                                toggle_row(
+                                    "update-check",
+                                    "업데이트 자동 확인",
+                                    "켤 때와 6시간마다 GitHub에서 새 버전 확인",
+                                    s.update_check,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.change_settings(cx, |s| {
+                                            s.update_check = !s.update_check
                                         })
                                     }),
                                 ),

@@ -106,6 +106,7 @@ fn menus() -> Vec<Menu> {
         // 첫 메뉴 이름은 macOS가 앱 이름으로 바꿔 적는다.
         Menu::new("Cozzle").items([
             I::action("Cozzle에 관하여", About),
+            I::action("업데이트 확인…", crate::update::CheckForUpdates),
             sep(),
             I::action("설정…", ShowSettings),
             sep(),
