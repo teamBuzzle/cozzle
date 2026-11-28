@@ -1,6 +1,7 @@
 mod app;
 mod browser;
 mod graph;
+mod menu;
 mod sessions;
 mod settings;
 mod shortcuts;

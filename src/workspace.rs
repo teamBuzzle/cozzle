@@ -35,6 +35,10 @@ pub struct Tab {
     pub id: usize,
     pub kind: TabKind,
     pub cwd: PathBuf,
+    /// 사용자가 붙인 이름. 없으면 종류나 페이지 제목을 쓴다.
+    pub title: Option<String>,
+    /// 터미널이 열리자마자 입력할 명령. 세션을 이어서 열 때 쓴다.
+    pub startup: Option<String>,
     /// 처음 화면에 보일 때 만든다. Git 그래프 탭은 비운다.
     pub terminal: Option<gpui_kit::Entity<gpui_cn::terminal::TerminalState>>,
     /// 브라우저 탭의 페이지. 처음 보일 때 만든다.
@@ -49,6 +53,8 @@ impl Tab {
             id: NEXT_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             kind,
             cwd,
+            title: None,
+            startup: None,
             terminal: None,
             browser: None,
             graph: None,

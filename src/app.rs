@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use crate::browser::Browser;
 use crate::graph::{self, Graph, GraphState};
+use crate::menu::{self, Menu, danger, item, separator};
 use crate::sessions::{self, Agent, Session};
 use crate::settings::{self, Settings};
 use crate::shortcuts::{
@@ -88,6 +89,43 @@ pub struct CozzleApp {
     settings_error: Option<String>,
     /// 아무것도 포커스를 갖지 않을 때 단축키를 받는 자리.
     focus: FocusHandle,
+    menu: Option<Menu<CozzleApp>>,
+    /// 이름을 바꾸는 중인 탭과 입력 칸을 보인 자리.
+    renaming: Option<(usize, RenamePlace)>,
+    rename_input: Entity<InputState>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RenamePlace {
+    Sidebar,
+    Strip,
+}
+
+/// 끌고 있는 탭.
+#[derive(Clone)]
+struct DraggedTab {
+    workspace: usize,
+    index: usize,
+    label: SharedString,
+}
+
+/// 끄는 동안 포인터를 따라다니는 탭 이름표.
+struct DragPreview(SharedString);
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(10.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .bg(theme::selection())
+            .border_1()
+            .border_color(theme::accent())
+            .text_color(theme::text())
+            .text_size(px(12.))
+            .font_family(theme::UI_FONT)
+            .child(self.0.clone())
+    }
 }
 
 /// 알림 한 건. 터미널 프로그램의 알림, 비정상 종료, 커밋·올리기 결과.
@@ -118,6 +156,20 @@ impl CozzleApp {
             }
         })
         .detach();
+        let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("탭 이름"));
+        cx.subscribe_in(
+            &rename_input,
+            window,
+            |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    this.commit_rename(cx);
+                    this.focus_active(window, cx);
+                }
+                InputEvent::Blur => this.commit_rename(cx),
+                _ => {}
+            },
+        )
+        .detach();
         let app = Self {
             workspaces: roots.into_iter().map(Workspace::open).collect(),
             active_workspace: 0,
@@ -138,6 +190,9 @@ impl CozzleApp {
             settings: Settings::load(),
             settings_error: None,
             focus: cx.focus_handle(),
+            menu: None,
+            renaming: None,
+            rename_input,
         };
         app.reload_sessions(cx);
         Self::watch_usage(cx);
@@ -344,13 +399,316 @@ impl CozzleApp {
     }
 
     fn close_tab(&mut self, tab: usize) {
-        let ws = &mut self.workspaces[self.active_workspace];
-        if tab < ws.tabs.len() {
-            ws.tabs.remove(tab);
+        self.close_tabs(self.active_workspace, |i, _| i == tab);
+    }
+
+    /// 조건에 맞는 탭을 닫는다. 보던 탭이 닫히면 그 앞 탭을 본다.
+    fn close_tabs(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool) {
+        let Some(ws) = self.workspaces.get_mut(workspace) else {
+            return;
+        };
+        let active_id = (workspace == self.active_workspace)
+            .then(|| ws.tabs.get(self.active_tab).map(|t| t.id))
+            .flatten();
+        let mut index = 0;
+        let mut first_closed = None;
+        ws.tabs.retain(|tab| {
+            let keep = !close(index, tab.id);
+            if !keep {
+                first_closed.get_or_insert(index);
+            }
+            index += 1;
+            keep
+        });
+        if workspace == self.active_workspace {
+            self.active_tab = match active_id.and_then(|id| ws.tabs.iter().position(|t| t.id == id))
+            {
+                Some(position) => position,
+                None => first_closed
+                    .unwrap_or(0)
+                    .saturating_sub(1)
+                    .min(ws.tabs.len().saturating_sub(1)),
+            };
         }
-        if self.active_tab >= tab && self.active_tab > 0 {
-            self.active_tab -= 1;
+    }
+
+    fn find_tab(&self, id: usize) -> Option<(usize, usize)> {
+        self.workspaces
+            .iter()
+            .enumerate()
+            .find_map(|(w, ws)| ws.tabs.iter().position(|t| t.id == id).map(|t| (w, t)))
+    }
+
+    fn tab_mut(&mut self, id: usize) -> Option<&mut crate::workspace::Tab> {
+        self.workspaces
+            .iter_mut()
+            .flat_map(|ws| ws.tabs.iter_mut())
+            .find(|t| t.id == id)
+    }
+
+    fn open_menu(
+        &mut self,
+        at: Point<Pixels>,
+        entries: Vec<menu::Entry<Self>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = Some(Menu { at, entries });
+        cx.notify();
+    }
+
+    fn start_rename(
+        &mut self,
+        id: usize,
+        place: RenamePlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((w, t)) = self.find_tab(id) else {
+            return;
+        };
+        let current = tab_label(&self.workspaces[w].tabs[t], cx).to_string();
+        self.renaming = Some((id, place));
+        self.rename_input.update(cx, |input, cx| {
+            input.set_value(current, window, cx);
+            input.select_all(window, cx);
+        });
+        let focus = self.rename_input.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// 입력한 이름을 붙인다. 비우면 원래 이름으로 돌아간다.
+    fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        let Some((id, _)) = self.renaming.take() else {
+            return;
+        };
+        let name = self.rename_input.read(cx).value().trim().to_owned();
+        if let Some(tab) = self.tab_mut(id) {
+            tab.title = (!name.is_empty()).then_some(name);
         }
+        cx.notify();
+    }
+
+    /// 같은 워크스페이스 안에서 탭을 끌어 놓은 자리로 옮긴다.
+    fn move_tab(
+        &mut self,
+        dragged: &DraggedTab,
+        workspace: usize,
+        to: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if dragged.workspace != workspace || dragged.index == to {
+            return;
+        }
+        let ws = &mut self.workspaces[workspace];
+        if dragged.index >= ws.tabs.len() {
+            return;
+        }
+        let active_id = ws.tabs.get(self.active_tab).map(|t| t.id);
+        let tab = ws.tabs.remove(dragged.index);
+        ws.tabs.insert(to.min(ws.tabs.len()), tab);
+        if workspace == self.active_workspace
+            && let Some(position) = active_id.and_then(|id| ws.tabs.iter().position(|t| t.id == id))
+        {
+            self.active_tab = position;
+        }
+        cx.notify();
+    }
+
+    fn remove_workspace(&mut self, workspace: usize, cx: &mut Context<Self>) {
+        if self.workspaces.len() <= 1 {
+            return;
+        }
+        for tab in &self.workspaces[workspace].tabs {
+            if let Some(browser) = &tab.browser {
+                browser.update(cx, |b, cx| b.set_shown(false, cx));
+            }
+        }
+        self.workspaces.remove(workspace);
+        if self.active_workspace == workspace {
+            self.active_workspace = workspace.min(self.workspaces.len() - 1);
+            self.active_tab = 0;
+        } else if self.active_workspace > workspace {
+            self.active_workspace -= 1;
+        }
+        self.reload_sessions(cx);
+        cx.notify();
+    }
+
+    // ── 우클릭 메뉴 내용 ──
+
+    fn tab_menu(
+        &self,
+        workspace: usize,
+        index: usize,
+        place: RenamePlace,
+        cx: &App,
+    ) -> Vec<menu::Entry<Self>> {
+        let Some(tab) = self
+            .workspaces
+            .get(workspace)
+            .and_then(|ws| ws.tabs.get(index))
+        else {
+            return Vec::new();
+        };
+        let id = tab.id;
+        let cwd = tab.cwd.clone();
+        let count = self.workspaces[workspace].tabs.len();
+        let mut entries = vec![
+            item("이름 바꾸기", move |this: &mut Self, window, cx| {
+                this.start_rename(id, place, window, cx)
+            }),
+            item("복제", move |this: &mut Self, window, cx| {
+                this.duplicate_tab(id, window, cx)
+            }),
+        ];
+        if let Some(browser) = &tab.browser {
+            let browser = browser.clone();
+            entries.push(item("새로 고침", move |_: &mut Self, _, cx| {
+                browser.read(cx).reload(cx)
+            }));
+        }
+        entries.extend(path_entries(cwd, None, "작업 폴더 경로 복사"));
+        entries.push(separator());
+        entries.push(item("탭 닫기", move |this: &mut Self, window, cx| {
+            if let Some((w, _)) = this.find_tab(id) {
+                this.close_tabs(w, |_, tab| tab == id);
+                this.focus_active(window, cx);
+            }
+        }));
+        if count > 1 {
+            entries.push(danger(
+                "다른 탭 모두 닫기",
+                move |this: &mut Self, window, cx| {
+                    if let Some((w, _)) = this.find_tab(id) {
+                        this.close_tabs(w, |_, tab| tab != id);
+                        this.focus_active(window, cx);
+                    }
+                },
+            ));
+        }
+        if index + 1 < count {
+            entries.push(danger(
+                "오른쪽 탭 모두 닫기",
+                move |this: &mut Self, window, cx| {
+                    if let Some((w, t)) = this.find_tab(id) {
+                        this.close_tabs(w, |i, _| i > t);
+                        this.focus_active(window, cx);
+                    }
+                },
+            ));
+        }
+        let _ = cx;
+        entries
+    }
+
+    fn duplicate_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((w, t)) = self.find_tab(id) else {
+            return;
+        };
+        let source = &self.workspaces[w].tabs[t];
+        let mut copy = crate::workspace::Tab::new(source.kind, source.cwd.clone());
+        copy.title = source.title.clone();
+        self.workspaces[w].tabs.insert(t + 1, copy);
+        self.select_tab(w, t + 1);
+        self.focus_active(window, cx);
+    }
+
+    fn workspace_menu(&self, workspace: usize) -> Vec<menu::Entry<Self>> {
+        let root = self.workspaces[workspace].root.clone();
+        let mut entries: Vec<menu::Entry<Self>> = TabKind::ALL
+            .into_iter()
+            .map(|kind| {
+                item(
+                    format!("새 {} 탭", kind.label()),
+                    move |this: &mut Self, window, cx| {
+                        this.open_tab(workspace, kind);
+                        this.focus_active(window, cx);
+                    },
+                )
+            })
+            .collect();
+        entries.extend(path_entries(root, None, "경로 복사"));
+        if self.workspaces.len() > 1 {
+            entries.push(separator());
+            entries.push(danger(
+                "워크스페이스 닫기",
+                move |this: &mut Self, _, cx| this.remove_workspace(workspace, cx),
+            ));
+        }
+        entries
+    }
+
+    fn file_menu(&self, path: PathBuf, is_dir: bool) -> Vec<menu::Entry<Self>> {
+        let root = self.workspaces[self.active_workspace].root.clone();
+        let mut entries = Vec::new();
+        if is_dir {
+            let dir = path.clone();
+            entries.push(item(
+                "여기서 터미널 열기",
+                move |this: &mut Self, window, cx| {
+                    this.open_tab_at(TabKind::Shell, dir.clone(), None, window, cx)
+                },
+            ));
+        } else {
+            let file = path.clone();
+            entries.push(item(
+                "기본 앱으로 열기",
+                move |_: &mut Self, _, cx| cx.open_with_system(&file),
+            ));
+        }
+        entries.extend(path_entries(path, Some(root), "경로 복사"));
+        entries
+    }
+
+    /// 지금 워크스페이스에 탭을 열고 그 탭으로 간다.
+    fn open_tab_at(
+        &mut self,
+        kind: TabKind,
+        cwd: PathBuf,
+        startup: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let workspace = self.active_workspace;
+        let mut tab = crate::workspace::Tab::new(kind, cwd);
+        tab.startup = startup;
+        let ws = &mut self.workspaces[workspace];
+        ws.tabs.push(tab);
+        ws.open = true;
+        let index = ws.tabs.len() - 1;
+        self.select_tab(workspace, index);
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    fn terminal_menu(
+        &self,
+        terminal: Entity<TerminalState>,
+        cwd: PathBuf,
+        cx: &App,
+    ) -> Vec<menu::Entry<Self>> {
+        let mut entries = Vec::new();
+        if terminal.read(cx).has_selection() {
+            let t = terminal.clone();
+            entries.push(item("복사", move |_: &mut Self, _, cx| {
+                t.update(cx, |s, cx| s.copy(cx))
+            }));
+        }
+        let t = terminal.clone();
+        entries.push(item("붙여넣기", move |_: &mut Self, _, cx| {
+            t.update(cx, |s, cx| s.paste(cx))
+        }));
+        let t = terminal.clone();
+        entries.push(item("모두 선택", move |_: &mut Self, _, cx| {
+            t.update(cx, |s, cx| s.select_all(cx))
+        }));
+        let t = terminal;
+        entries.push(item("화면 지우기", move |_: &mut Self, _, cx| {
+            t.update(cx, |s, cx| s.clear(cx))
+        }));
+        entries.extend(path_entries(cwd, None, "작업 폴더 경로 복사"));
+        entries
     }
 
     fn show_panel(&mut self, panel: Panel) {
@@ -375,8 +733,11 @@ impl CozzleApp {
         if tab.terminal.is_some() || tab.kind != TabKind::Shell {
             return;
         }
-        let options =
+        let mut options =
             LocalTerminalOptions::default().with_cwd(WorkingDirectory::Path(tab.cwd.clone()));
+        if let Some(command) = tab.startup.take() {
+            options = options.with_input(command);
+        }
         let terminal =
             cx.new(|cx| TerminalState::local(options, theme::terminal_config(), window, cx));
         let size = px(self.settings.terminal_font_size);
@@ -591,8 +952,23 @@ impl Render for CozzleApp {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        let context_menu = self
+            .menu
+            .as_ref()
+            .map(|m| menu::render(m, |this: &mut Self, _| this.menu = None, cx));
         div()
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+                if this.menu.take().is_some() {
+                    cx.notify();
+                } else if this.renaming.take().is_some() {
+                    this.focus_active(window, cx);
+                    cx.notify();
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -657,6 +1033,7 @@ impl Render for CozzleApp {
                     .child(self.render_inspector(cx)),
             )
             .child(self.render_status_bar())
+            .children(context_menu)
     }
 }
 
@@ -678,6 +1055,48 @@ fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
     }
 }
 
+/// 경로 복사·상대 경로 복사·파일 관리자에서 보기. 메뉴 끝에 붙인다.
+fn path_entries(
+    path: PathBuf,
+    root: Option<PathBuf>,
+    copy_label: &'static str,
+) -> Vec<menu::Entry<CozzleApp>> {
+    let mut entries = vec![separator()];
+    let full = path.to_string_lossy().into_owned();
+    entries.push(item(copy_label, move |_: &mut CozzleApp, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(full.clone()))
+    }));
+    if let Some(relative) = root.and_then(|r| {
+        path.strip_prefix(r)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+    }) {
+        entries.push(item(
+            "상대 경로 복사",
+            move |_: &mut CozzleApp, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(relative.clone()))
+            },
+        ));
+    }
+    entries.push(item(
+        menu::reveal_label(),
+        move |_: &mut CozzleApp, _, cx| cx.reveal_path(&path),
+    ));
+    entries
+}
+
+fn copy_entry_owned(label: String, text: String) -> menu::Entry<CozzleApp> {
+    item(label, move |_: &mut CozzleApp, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+    })
+}
+
+fn copy_entry(label: &'static str, text: String) -> menu::Entry<CozzleApp> {
+    item(label, move |_: &mut CozzleApp, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+    })
+}
+
 /// 탭 종류를 여는 단축키.
 fn kind_hint(kind: TabKind) -> Option<String> {
     shortcuts::hint(match kind {
@@ -689,6 +1108,9 @@ fn kind_hint(kind: TabKind) -> Option<String> {
 
 /// 탭 이름. 브라우저 탭은 페이지 제목을 쓴다.
 fn tab_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
+    if let Some(title) = &tab.title {
+        return title.clone().into();
+    }
     tab.browser
         .as_ref()
         .and_then(|b| b.read(cx).title().map(|t| SharedString::from(t.to_owned())))
@@ -827,6 +1249,13 @@ impl CozzleApp {
                 ws.open = !ws.open;
                 cx.notify();
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let entries = this.workspace_menu(index);
+                    this.open_menu(event.position, entries, cx);
+                }),
+            )
             .child(icon(
                 if ws.open {
                     "chevron-down"
@@ -854,8 +1283,11 @@ impl CozzleApp {
                 list.children(ws.tabs.iter().enumerate().map(|(tab_index, tab)| {
                     let current = index == self.active_workspace && tab_index == self.active_tab;
                     let (icon_name, tint) = tab_icon(tab.kind);
+                    let tab_id = tab.id;
+                    let label = tab_label(tab, cx);
+                    let renaming = self.renaming == Some((tab_id, RenamePlace::Sidebar));
                     div()
-                        .id(("sidebar-tab", index * 1000 + tab_index))
+                        .id(("sidebar-tab", tab_id))
                         .h(px(ROW_HEIGHT))
                         .flex()
                         .items_center()
@@ -865,19 +1297,56 @@ impl CozzleApp {
                         .rounded(px(6.))
                         .when(current, |row| row.bg(theme::selection()))
                         .when(!current, |row| row.hover(|s| s.bg(rgba(0xFFFFFF0F))))
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                             this.select_tab(index, tab_index);
-                            this.focus_active(window, cx);
+                            if event.click_count() >= 2 {
+                                this.start_rename(tab_id, RenamePlace::Sidebar, window, cx);
+                            } else {
+                                this.focus_active(window, cx);
+                            }
                             cx.notify();
                         }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                let entries =
+                                    this.tab_menu(index, tab_index, RenamePlace::Sidebar, cx);
+                                this.open_menu(event.position, entries, cx);
+                            }),
+                        )
+                        .on_drag(
+                            DraggedTab {
+                                workspace: index,
+                                index: tab_index,
+                                label: label.clone(),
+                            },
+                            |tab, _, _, cx| cx.new(|_| DragPreview(tab.label.clone())),
+                        )
+                        .drag_over::<DraggedTab>(move |style, dragged, _, _| {
+                            if dragged.workspace == index {
+                                style.bg(theme::selection())
+                            } else {
+                                style
+                            }
+                        })
+                        .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                            this.move_tab(dragged, index, tab_index, cx)
+                        }))
                         .child(icon(icon_name, 14., tint))
-                        .child(
+                        .child(if renaming {
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(Input::new(&self.rename_input))
+                                .into_any_element()
+                        } else {
                             div()
                                 .flex_1()
                                 .min_w(px(0.))
                                 .truncate()
-                                .child(tab_label(tab, cx)),
-                        )
+                                .child(label)
+                                .into_any_element()
+                        })
                 }))
                 .child(self.render_new_tab(index, cx))
             })
@@ -950,8 +1419,11 @@ impl CozzleApp {
                     ws.tabs.iter().enumerate().map(|(index, tab)| {
                         let current = index == self.active_tab;
                         let (icon_name, tint) = tab_icon(tab.kind);
+                        let tab_id = tab.id;
+                        let label = tab_label(tab, cx);
+                        let renaming = self.renaming == Some((tab_id, RenamePlace::Strip));
                         div()
-                            .id(("tab", index))
+                            .id(("tab", tab_id))
                             .flex_1()
                             .min_w(px(TAB_MIN_WIDTH))
                             .relative()
@@ -974,13 +1446,50 @@ impl CozzleApp {
                                 rgb(0xAEAEB2)
                             })
                             .when(current, |t| t.font_weight(FontWeight::SEMIBOLD))
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                                 this.select_tab(workspace, index);
-                                this.focus_active(window, cx);
+                                if event.click_count() >= 2 {
+                                    this.start_rename(tab_id, RenamePlace::Strip, window, cx);
+                                } else {
+                                    this.focus_active(window, cx);
+                                }
                                 cx.notify();
                             }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                    let entries =
+                                        this.tab_menu(workspace, index, RenamePlace::Strip, cx);
+                                    this.open_menu(event.position, entries, cx);
+                                }),
+                            )
+                            .on_drag(
+                                DraggedTab {
+                                    workspace,
+                                    index,
+                                    label: label.clone(),
+                                },
+                                |tab, _, _, cx| cx.new(|_| DragPreview(tab.label.clone())),
+                            )
+                            .drag_over::<DraggedTab>(|style, _, _, _| {
+                                style.border_l_2().border_color(theme::accent())
+                            })
+                            .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                                this.move_tab(dragged, workspace, index, cx)
+                            }))
                             .child(icon(icon_name, 13., tint))
-                            .child(div().min_w(px(0.)).truncate().child(tab_label(tab, cx)))
+                            .child(if renaming {
+                                div()
+                                    .w(px(140.))
+                                    .child(Input::new(&self.rename_input))
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .child(label)
+                                    .into_any_element()
+                            })
                             .child(
                                 div()
                                     .id(("close-tab", index))
@@ -1079,11 +1588,11 @@ impl CozzleApp {
             .flex_col()
             .relative()
             .child(strip)
-            .child(self.render_tab_body())
+            .child(self.render_tab_body(cx))
             .children(strip_menu)
     }
 
-    fn render_tab_body(&self) -> AnyElement {
+    fn render_tab_body(&self, cx: &Context<Self>) -> AnyElement {
         let ws = &self.workspaces[self.active_workspace];
         let Some(tab) = ws.tabs.get(self.active_tab) else {
             return div()
@@ -1104,9 +1613,17 @@ impl CozzleApp {
                 .into_any_element();
         }
         if let Some(terminal) = &tab.terminal {
+            let (menu_terminal, cwd) = (terminal.clone(), tab.cwd.clone());
             return div()
                 .flex_1()
                 .min_h(px(0.))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        let entries = this.terminal_menu(menu_terminal.clone(), cwd.clone(), cx);
+                        this.open_menu(event.position, entries, cx);
+                    }),
+                )
                 .child(Terminal::new(("terminal", terminal.entity_id()), terminal))
                 .into_any_element();
         }
@@ -1124,7 +1641,7 @@ impl CozzleApp {
             Some(GraphState::Ready(graph)) if graph.commits.is_empty() => {
                 message("아직 커밋이 없습니다".into())
             }
-            Some(GraphState::Ready(graph)) => render_graph(graph.clone()),
+            Some(GraphState::Ready(graph)) => render_graph(graph.clone(), cx.entity().downgrade()),
             Some(GraphState::Failed(error)) => {
                 message(format!("Git 기록을 읽지 못했습니다: {error}"))
             }
@@ -1142,12 +1659,12 @@ fn lane_color(lane: usize) -> Rgba {
     rgb(theme::LANE_COLORS[lane % theme::LANE_COLORS.len()])
 }
 
-fn render_graph(graph: std::rc::Rc<Graph>) -> AnyElement {
+fn render_graph(graph: std::rc::Rc<Graph>, app: WeakEntity<CozzleApp>) -> AnyElement {
     let lanes = graph.lanes.min(MAX_LANES);
     let count = graph.commits.len();
     uniform_list("git-graph", count, move |range, _, _| {
         range
-            .map(|i| graph_row(&graph, i, lanes))
+            .map(|i| graph_row(&graph, i, lanes, app.clone()))
             .collect::<Vec<_>>()
     })
     .flex_1()
@@ -1156,8 +1673,9 @@ fn render_graph(graph: std::rc::Rc<Graph>) -> AnyElement {
     .into_any_element()
 }
 
-fn graph_row(graph: &Graph, index: usize, lanes: usize) -> AnyElement {
+fn graph_row(graph: &Graph, index: usize, lanes: usize, app: WeakEntity<CozzleApp>) -> AnyElement {
     let commit = &graph.commits[index];
+    let menu_commit = commit.clone();
     let row = graph.rows[index].clone();
     let lines = canvas(
         |_, _, _| {},
@@ -1204,6 +1722,29 @@ fn graph_row(graph: &Graph, index: usize, lanes: usize) -> AnyElement {
         .gap(px(10.))
         .pr(px(16.))
         .hover(|s| s.bg(theme::selection()))
+        .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+            let commit = menu_commit.clone();
+            app.update(cx, |this, cx| {
+                let mut entries = vec![
+                    copy_entry("커밋 해시 복사", commit.hash.clone()),
+                    copy_entry("짧은 해시 복사", commit.hash.chars().take(7).collect()),
+                    copy_entry("제목 복사", commit.subject.clone()),
+                ];
+                let names: Vec<String> = graph::badges(&commit.refs)
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .filter(|name| !name.starts_with("tag: ") && name != "HEAD")
+                    .collect();
+                if !names.is_empty() {
+                    entries.push(separator());
+                    for name in names {
+                        entries.push(copy_entry_owned(format!("브랜치 이름 복사: {name}"), name));
+                    }
+                }
+                this.open_menu(event.position, entries, cx);
+            })
+            .ok();
+        })
         .child(lines)
         .child(
             div()
@@ -1337,8 +1878,8 @@ impl CozzleApp {
         let body: AnyElement = match self.panel {
             Panel::Files => self.render_files(cx).into_any_element(),
             Panel::SourceControl => self.render_changes(cx).into_any_element(),
-            Panel::Search => self.render_search().into_any_element(),
-            Panel::Sessions => self.render_sessions().into_any_element(),
+            Panel::Search => self.render_search(cx).into_any_element(),
+            Panel::Sessions => self.render_sessions(cx).into_any_element(),
             Panel::Notifications => self.render_alerts(cx).into_any_element(),
             Panel::Settings => self.render_settings(cx).into_any_element(),
         };
@@ -1399,8 +1940,16 @@ impl CozzleApp {
                     .unwrap_or_default();
                 let is_changed = !row.is_dir && changed.contains(&relative.as_str());
                 let path = row.path.clone();
+                let (menu_path, is_dir) = (row.path.clone(), row.is_dir);
                 div()
                     .id(("file", index))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            let entries = this.file_menu(menu_path.clone(), is_dir);
+                            this.open_menu(event.position, entries, cx);
+                        }),
+                    )
                     .h(px(24.))
                     .flex()
                     .items_center()
@@ -1516,12 +2065,35 @@ impl CozzleApp {
                     'D' => theme::deleted(),
                     _ => theme::modified(),
                 };
+                let file = ws.root.join(&change.path);
+                let root = ws.root.clone();
                 div()
                     .h(px(26.))
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .px(px(6.))
+                    .rounded(px(6.))
+                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            let mut entries = Vec::new();
+                            if file.is_file() {
+                                let open = file.clone();
+                                entries.push(item(
+                                    "기본 앱으로 열기",
+                                    move |_: &mut Self, _, cx| cx.open_with_system(&open),
+                                ));
+                            }
+                            entries.extend(path_entries(
+                                file.clone(),
+                                Some(root.clone()),
+                                "경로 복사",
+                            ));
+                            this.open_menu(event.position, entries, cx);
+                        }),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -1574,8 +2146,30 @@ impl CozzleApp {
                     "터미널 알림, 비정상 종료, 커밋·올리기 결과가 여기 모입니다.",
                 ))
             })
-            .children(self.alerts.iter().map(|alert| {
+            .children(self.alerts.iter().enumerate().map(|(index, alert)| {
+                let text = if alert.body.is_empty() {
+                    alert.title.clone()
+                } else {
+                    format!("{}\n{}", alert.title, alert.body)
+                };
                 div()
+                    .rounded(px(6.))
+                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            let entries = vec![
+                                copy_entry("내용 복사", text.clone()),
+                                separator(),
+                                danger("이 알림 지우기", move |this: &mut Self, _, _| {
+                                    if index < this.alerts.len() {
+                                        this.alerts.remove(index);
+                                    }
+                                }),
+                            ];
+                            this.open_menu(event.position, entries, cx);
+                        }),
+                    )
                     .px(px(10.))
                     .py(px(6.))
                     .flex()
@@ -1691,7 +2285,7 @@ impl CozzleApp {
             }))
     }
 
-    fn render_search(&self) -> impl IntoElement {
+    fn render_search(&self, cx: &Context<Self>) -> impl IntoElement {
         let body: AnyElement = match &self.search {
             None => note("찾는 중…").into_any_element(),
             Some(Err(error)) => status_line(error.clone(), true)
@@ -1717,10 +2311,37 @@ impl CozzleApp {
                                 .into_any_element(),
                         );
                     }
+                    let file = self.workspaces[self.active_workspace].root.join(&hit.path);
+                    let root = self.workspaces[self.active_workspace].root.clone();
+                    let place = format!("{}:{}", hit.path, hit.line);
+                    let line_text = hit.text.clone();
                     rows.push(
                         div()
                             .h(px(22.))
                             .px(px(10.))
+                            .rounded(px(6.))
+                            .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                    let open = file.clone();
+                                    let mut entries = vec![
+                                        item(
+                                            "기본 앱으로 열기",
+                                            move |_: &mut Self, _, cx| cx.open_with_system(&open),
+                                        ),
+                                        separator(),
+                                        copy_entry("파일:줄 복사", place.clone()),
+                                        copy_entry("줄 내용 복사", line_text.clone()),
+                                    ];
+                                    entries.extend(path_entries(
+                                        file.clone(),
+                                        Some(root.clone()),
+                                        "경로 복사",
+                                    ));
+                                    this.open_menu(event.position, entries, cx);
+                                }),
+                            )
                             .flex()
                             .items_center()
                             .gap(px(8.))
@@ -1759,7 +2380,7 @@ impl CozzleApp {
             .child(body)
     }
 
-    fn render_sessions(&self) -> impl IntoElement {
+    fn render_sessions(&self, cx: &Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
@@ -1778,6 +2399,7 @@ impl CozzleApp {
                     meta.push_str(branch);
                 }
                 meta.push_str(&format!(" · 메시지 {}", session.messages));
+                let menu_session = session.clone();
                 div()
                     .flex()
                     .flex_col()
@@ -1785,6 +2407,33 @@ impl CozzleApp {
                     .px(px(8.))
                     .py(px(7.))
                     .rounded(px(6.))
+                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            let session = menu_session.clone();
+                            let mut entries = Vec::new();
+                            if let Some(command) = session.resume_command() {
+                                let cwd = session.cwd.clone();
+                                entries.push(item(
+                                    "이 세션 이어서 열기",
+                                    move |this: &mut Self, window, cx| {
+                                        this.open_tab_at(
+                                            TabKind::Shell,
+                                            cwd.clone(),
+                                            Some(command.clone()),
+                                            window,
+                                            cx,
+                                        )
+                                    },
+                                ));
+                                entries.push(separator());
+                            }
+                            entries.push(copy_entry("제목 복사", session.title.clone()));
+                            entries.push(copy_entry("세션 번호 복사", session.id.clone()));
+                            this.open_menu(event.position, entries, cx);
+                        }),
+                    )
                     .child(
                         div()
                             .flex()

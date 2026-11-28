@@ -36,6 +36,25 @@ pub struct Session {
     pub branch: Option<String>,
     pub modified: SystemTime,
     pub messages: usize,
+    /// 도구가 붙인 세션 번호. 이어서 열 때 쓴다.
+    pub id: String,
+    /// 세션을 시작한 폴더.
+    pub cwd: PathBuf,
+}
+
+impl Session {
+    /// 터미널에 입력하면 이 세션을 이어서 여는 명령. 번호에 셸 특수 문자가 있으면 만들지 않는다.
+    pub fn resume_command(&self) -> Option<String> {
+        let safe = !self.id.is_empty()
+            && self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        safe.then(|| match self.agent {
+            Agent::Claude => format!("claude --resume {}\n", self.id),
+            Agent::Codex => format!("codex resume {}\n", self.id),
+        })
+    }
 }
 
 pub fn load(roots: &[PathBuf]) -> Vec<Session> {
@@ -114,6 +133,8 @@ fn read_claude(path: &Path, root: &Path) -> Option<Session> {
         branch: branch.filter(|b| b != "HEAD"),
         modified,
         messages,
+        id: path.file_stem()?.to_string_lossy().into_owned(),
+        cwd: root.to_path_buf(),
     })
 }
 
@@ -177,6 +198,12 @@ fn read_codex(path: &Path, roots: &[PathBuf]) -> Option<Session> {
             .map(str::to_string),
         modified,
         messages,
+        id: meta
+            .pointer("/payload/id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        cwd,
     })
 }
 
@@ -215,6 +242,29 @@ pub fn time_ago(time: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_command_refuses_unsafe_ids() {
+        let mut session = Session {
+            agent: Agent::Claude,
+            title: String::new(),
+            workspace: String::new(),
+            branch: None,
+            modified: SystemTime::UNIX_EPOCH,
+            messages: 0,
+            id: "3031c0fd-222b".into(),
+            cwd: PathBuf::new(),
+        };
+        assert_eq!(
+            session.resume_command().unwrap(),
+            "claude --resume 3031c0fd-222b\n"
+        );
+        session.id = "x; rm -rf ~".into();
+        assert_eq!(session.resume_command(), None);
+        session.agent = Agent::Codex;
+        session.id = "019f".into();
+        assert_eq!(session.resume_command().unwrap(), "codex resume 019f\n");
+    }
 
     #[test]
     fn encodes_claude_project_dir() {
