@@ -49,6 +49,8 @@ pub struct Spawn {
     pub env: Vec<(String, String)>,
     pub cwd: Option<PathBuf>,
     pub input: String,
+    /// 셸 실행 파일 이름(`zsh`). macOS 로그인 셸은 `/usr/bin/login`이 띄우므로 `program`과 다르다.
+    pub shell: String,
 }
 
 fn detect(program: &Path) -> ShellIntegration {
@@ -179,6 +181,10 @@ fn build(
                 integration,
                 ShellIntegration::Bash | ShellIntegration::Nushell
             ));
+    let shell = program
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let (program, args) = if login {
         gpui_cn::shell::login_command(&program, &args).into_parts()
     } else {
@@ -192,6 +198,7 @@ fn build(
         env: env.into_iter().collect(),
         cwd,
         input: String::from_utf8_lossy(options.input()).into_owned(),
+        shell,
     }
 }
 
@@ -301,16 +308,32 @@ struct Handle {
     tab: usize,
 }
 
-fn foreground(v: &Value) -> Option<ForegroundProcess> {
-    let mut p =
-        ForegroundProcess::new(u32::try_from(v["pid"].as_i64()?).ok()?, v["name"].as_str()?)
-            .with_argv(
-                v["argv"]
-                    .as_array()?
-                    .iter()
-                    .filter_map(|a| a.as_str().map(str::to_owned)),
-            )
-            .with_shell(v["shell"].as_bool().unwrap_or(false));
+/// 앞 프로그램이 이 터미널이 띄운 셸 자체인지. 실행 파일 이름(리눅스는 15바이트까지만 남긴다)이나
+/// 인자 0(로그인 셸은 `-zsh`, `-/bin/zsh`)으로 가린다. 셸이면 닫을 때 묻지 않는다.
+fn is_shell(shell: &str, name: &str, argv: &[String]) -> bool {
+    let short = &shell[..shell.len().min(15)];
+    !shell.is_empty()
+        && (name == shell
+            || name == short
+            || argv.first().is_some_and(|a| {
+                Path::new(a.trim_start_matches('-'))
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy() == shell)
+            }))
+}
+
+/// 호스트가 알린 앞 프로그램. 셸인지는 호스트 말 대신 `shell`로 여기서 가린다.
+/// 호스트는 업데이트 뒤에도 옛 판으로 계속 돌 수 있어서다.
+fn foreground(v: &Value, shell: &str) -> Option<ForegroundProcess> {
+    let name = v["name"].as_str()?;
+    let argv: Vec<String> = v["argv"]
+        .as_array()?
+        .iter()
+        .filter_map(|a| a.as_str().map(str::to_owned))
+        .collect();
+    let mut p = ForegroundProcess::new(u32::try_from(v["pid"].as_i64()?).ok()?, name)
+        .with_shell(is_shell(shell, name, &argv))
+        .with_argv(argv);
     if let Some(cwd) = v["cwd"].as_str() {
         p = p.with_cwd(cwd);
     }
@@ -364,7 +387,7 @@ impl ByteSource for HostPty {
                     }
                     Some("spawned") => break v["id"].as_u64(),
                     Some("gone") => write_frame(&mut stream, &Frame::Json(spawn()))?,
-                    Some("fg") => *lock(&fg) = foreground(&v),
+                    Some("fg") => *lock(&fg) = foreground(&v, &self.spawn.shell),
                     Some("error") => {
                         return Err(io::Error::other(
                             v["error"].as_str().unwrap_or("pty host").to_owned(),
@@ -382,6 +405,7 @@ impl ByteSource for HostPty {
         let exit: Arc<Mutex<Option<ExitStatus>>> = Arc::default();
         let mut reader = stream.try_clone()?;
         let (exit_r, fg_r, tab) = (exit.clone(), fg.clone(), self.tab);
+        let shell = self.spawn.shell.clone();
         std::thread::Builder::new()
             .name("cozzle-pty-client".into())
             .spawn(move || {
@@ -396,7 +420,13 @@ impl ByteSource for HostPty {
                             }
                         }
                         Ok(Some(Frame::Json(v))) => match v["t"].as_str() {
-                            Some("fg") => *lock(&fg_r) = foreground(&v),
+                            Some("fg") => {
+                                *lock(&fg_r) = foreground(&v, &shell);
+                                // 터미널은 출력이 온 뒤에만 앞 프로그램을 다시 읽는다.
+                                // 빈 출력으로 깨워 바뀐 값을 읽게 한다. 안 그러면 프로그램이 끝나고
+                                // 프롬프트가 먼저 그려진 뒤 늦게 온 셸 소식을 놓쳐 끝난 프로그램이 남는다.
+                                sink.write(&[]);
+                            }
                             Some("exit") => {
                                 *lock(&exit_r) = Some(exit_of(&v));
                                 set_session(tab, None);
@@ -498,5 +528,59 @@ mod tests {
             Path::new("/t"),
         );
         assert!(login.env.iter().any(|(k, _)| k == "SHELL"));
+    }
+
+    #[test]
+    fn remembers_the_shell_behind_the_login_wrapper() {
+        let explicit = build(
+            &LocalTerminalOptions::default().with_program("/bin/zsh", ["-f"]),
+            [],
+            Path::new("/r"),
+            Path::new("/t"),
+        );
+        assert_eq!(explicit.shell, "zsh");
+        // macOS 로그인 셸은 `/usr/bin/login`이 띄워도 셸 이름은 셸 그대로다.
+        let login = build(
+            &LocalTerminalOptions::default(),
+            [],
+            Path::new("/r"),
+            Path::new("/t"),
+        );
+        assert_eq!(
+            login.shell,
+            gpui_cn::shell::default_shell()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+        );
+    }
+
+    #[test]
+    fn asks_before_closing_only_when_a_program_runs() {
+        let fg = |name: &str, argv: &[&str]| {
+            foreground(
+                &json!({"t": "fg", "pid": 42, "name": name, "argv": argv}),
+                "zsh",
+            )
+            .unwrap()
+        };
+        // 프롬프트에 선 셸: login이 띄운 `-/bin/zsh`, `-zsh`, 그냥 `zsh`.
+        assert!(fg("zsh", &["-/bin/zsh"]).is_shell());
+        assert!(fg("zsh", &["-zsh"]).is_shell());
+        assert!(fg("zsh", &[]).is_shell());
+        // 옛 호스트가 login 기준으로 `"shell": false`를 보내도 셸로 본다.
+        let old = json!({"t": "fg", "pid": 42, "name": "zsh", "argv": ["-zsh"], "shell": false});
+        assert!(foreground(&old, "zsh").unwrap().is_shell());
+        // 셸이 띄운 프로그램은 묻는다.
+        assert!(!fg("sleep", &["sleep", "100"]).is_shell());
+        assert!(!fg("node", &["node", "/opt/homebrew/bin/npm", "run", "dev"]).is_shell());
+        assert!(!fg("2.1.3", &["claude"]).is_shell());
+        assert!(!fg("login", &["/usr/bin/login", "-flp", "a", "/bin/bash"]).is_shell());
+        // 셸 안의 다른 셸(`bash`)은 사용자가 띄운 프로그램이다.
+        assert!(!fg("bash", &["bash"]).is_shell());
+        // 셸 이름을 모르면 아무것도 셸로 보지 않는다.
+        assert!(!is_shell("", "zsh", &["zsh".into()]));
+        // 리눅스는 실행 파일 이름을 15바이트까지만 남긴다.
+        assert!(is_shell("a-very-long-shell-name", "a-very-long-she", &[]));
     }
 }

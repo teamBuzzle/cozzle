@@ -32,14 +32,12 @@ struct Out {
 
 struct Session {
     pid: u32,
-    /// 셸 실행 파일 이름. 앞 프로그램이 셸인지 가린다.
-    shell: String,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     child: Mutex<Box<dyn Child + Send + Sync>>,
     out: Mutex<Out>,
-    /// 마지막으로 알린 (앞 프로세스 그룹, 알린 말).
-    fg: Mutex<Option<(i32, Value)>>,
+    /// 마지막으로 알린 앞 프로그램.
+    fg: Mutex<Option<Value>>,
 }
 
 #[derive(Default)]
@@ -234,7 +232,7 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) {
             let mut all = a.to_vec();
             all.extend_from_slice(b);
             send(conn, &Frame::Data(all));
-            if let Some((_, fg)) = lock(&s.fg).as_ref() {
+            if let Some(fg) = lock(&s.fg).as_ref() {
                 send(conn, &Frame::Json(fg.clone()));
             }
         }
@@ -291,13 +289,8 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
     if let Some(input) = m["input"].as_str() {
         let _ = writer.write_all(input.as_bytes());
     }
-    let shell = std::path::Path::new(m["argv"][0].as_str().unwrap_or(program))
-        .file_name()
-        .map(|n| n.to_string_lossy().trim_start_matches('-').to_owned())
-        .unwrap_or_default();
     let session = Arc::new(Session {
         pid: child.process_id().unwrap_or(0),
-        shell,
         master: Mutex::new(pty.master),
         writer: Mutex::new(writer),
         child: Mutex::new(child),
@@ -344,26 +337,20 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
     Ok((id, session))
 }
 
-/// 앞 프로세스 그룹이 바뀌었으면 그 프로그램을 알린다.
+/// 앞 프로그램이 바뀌었으면 알린다. 같은 그룹이라도 `exec`로 프로그램이 바뀔 수 있어 매번 다시 본다.
+/// 셸인지는 터미널이 가린다(macOS 로그인 셸은 `login`이 띄워 여기서는 셸 이름을 모른다).
 fn watch_foreground(s: &Session) {
     let Some(pgid) = lock(&s.master).process_group_leader() else {
         return;
     };
-    if lock(&s.fg).as_ref().is_some_and(|(g, _)| *g == pgid) {
-        return;
-    }
     let Some((name, argv, cwd)) = describe(pgid) else {
         return;
     };
-    let shell = name == s.shell
-        || argv.first().is_some_and(|a| {
-            std::path::Path::new(a.trim_start_matches('-'))
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy() == s.shell)
-        });
-    let message =
-        json!({"t": "fg", "pid": pgid, "name": name, "argv": argv, "cwd": cwd, "shell": shell});
-    *lock(&s.fg) = Some((pgid, message.clone()));
+    let message = json!({"t": "fg", "pid": pgid, "name": name, "argv": argv, "cwd": cwd});
+    if lock(&s.fg).as_ref().is_some_and(|m| *m == message) {
+        return;
+    }
+    *lock(&s.fg) = Some(message.clone());
     if let Some(c) = lock(&s.out).client.clone() {
         send(&c, &Frame::Json(message));
     }

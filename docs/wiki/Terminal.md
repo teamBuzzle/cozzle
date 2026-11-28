@@ -45,7 +45,7 @@ Terminal tabs are drawn by the Ghostty engine.[^readme] The shell starts in the 
 - `⌘T` opens a new terminal. It starts in the folder set by **New tab folder** (새 탭 폴더) in [Settings](Settings.md#terminal) (the workspace root by default).
 - In the Files panel, right-click a folder → **Open terminal here** (여기서 터미널 열기).
 - When the shell ends (`exit`), the tab closes. If it exits abnormally, [Notifications](Side-Panels.md#notifications) record the exit code.
-- A tab with a running program closes only on the second try. To turn this off, go to Settings → Terminal → **Confirm close while running** (실행 중이면 닫기 확인).
+- A tab with a running program closes only on the second try. A shell waiting at its prompt does not count, even while prompt helpers run in the background. To turn this off, go to Settings → Terminal → **Confirm close while running** (실행 중이면 닫기 확인).
 
 Terminals keep running when you are not looking at them. Agents read background terminals with `cozzle tab read`.
 
