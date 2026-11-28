@@ -1,0 +1,234 @@
+---
+type: Reference
+title: "Cozzle CLI"
+description: "Reference for every cozzle command that controls the app from a Cozzle terminal."
+tags: [cli, agents]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+sources:
+  - id: cli
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/bin/cozzle-cli.rs
+    title: "src/bin/cozzle-cli.rs"
+  - id: ipc
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ipc.rs
+    title: "src/ipc.rs"
+  - id: commands
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/commands.rs
+    title: "src/commands.rs"
+  - id: extensions
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/extensions.rs
+    title: "src/extensions.rs"
+  - id: agent-config
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_config.rs
+    title: "src/agent_config.rs"
+---
+
+English | [한국어](Cozzle-CLI-ko.md)
+
+# Cozzle CLI
+
+`cozzle` is the command that controls the Cozzle app from inside a Cozzle terminal. Agents use it most, but you can type it too. This page is the reference for every command.
+
+```sh
+cozzle guide      # the full agent guide
+cozzle status     # all workspaces and tabs
+```
+
+## Why only Cozzle terminals
+
+When the app starts, it picks a free port on `127.0.0.1` and a random token (48 hexadecimal characters). It passes both **only to terminals that Cozzle opens**, through environment variables (`COZZLE_ADDR`, `COZZLE_TOKEN`). The token is never written to a file, so other terminal apps and other users cannot control Cozzle.[^ipc]
+
+The `cozzle` command is also only on the `PATH` of Cozzle terminals (`~/.cache/cozzle/bin-<process id>/`, mode 700). Outside Cozzle, it prints:
+
+```
+cozzle: Cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
+```
+
+(It can be used only in a terminal opened by the Cozzle app.)
+
+## Output and exit codes
+
+| Result | Output |
+|---|---|
+| A block of text (`tab read`, `browser text` and so on) | Printed as is |
+| A list or object | Printed as [TOON](https://github.com/toon-format/toon) (Token-Oriented Object Notation): the same content as JSON, in a table form that uses fewer tokens |
+| No value | Nothing |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Failure. The reason goes to stderr as `cozzle: …` |
+| 2 | Run outside a Cozzle terminal |
+
+## Common rules
+
+- `self` is the terminal tab that ran the command. Get tab IDs with `cozzle tab list`.
+- Unquoted words are joined into one text (`cozzle notify Build done all passed` → title `Build`, body `done all passed`).
+- Options that take a value: `--tab --cwd --name --run --timeout --lines --max --limit --color --label --line --direction`. Any other `--option` is an on/off switch.[^commands]
+- Commands that do not name a workspace use the workspace of the terminal that ran them.
+
+## Tabs
+
+```
+cozzle tab list
+cozzle tab new [terminal|browser|graph] [--cwd path] [--name name] [--run command] [--split] [--new] [--focus]
+cozzle tab split <id> [--direction right|down]   # show that tab in the next pane
+cozzle tab unsplit                               # close the split (tabs stay open)
+cozzle tab run <id|self> <command>     # type, then Enter
+cozzle tab send <id|self> <text> [--enter]   # type without Enter (--enter adds Enter)
+cozzle tab read <id|self> [--lines 40] # terminal screen text, last N lines
+cozzle tab select <id>
+cozzle tab close <id>
+cozzle tab rename <id> <name>          # an empty name restores the default
+```
+
+`tab new`:
+- Without a type, it opens a terminal. It also accepts `shell`, `git`, `터미널`, `브라우저` and `그래프`.
+- Without `--cwd`, it opens in the workspace folder.
+- It only creates the tab and does not change what the user sees. A tab you do not view still starts running at once.
+- With `--name`, it reuses a tab of the same name and type. A terminal is reused only when its shell is idle, and `--run` runs in that tab.
+- `--new` creates a new tab even if one with the same name exists.
+- `--split` shows the tab in the pane next to the current one. `--focus` switches to the tab.
+- Result: `{ id, kind, reused, visible }`[^commands]
+
+```sh
+cozzle tab new terminal --name dev --run "pnpm dev"
+cozzle tab read 7 --lines 80
+```
+
+Tab fields in `tab list` and `status`: `id`, `workspace` (from 1), `kind` (terminal, browser, graph, editor, subagent), `title`, `cwd`, `active`, `visible`. `visible` is `main` (the first visible pane), `split` (the second pane) or `hidden`.
+
+## Workspaces
+
+```
+cozzle workspace list
+cozzle workspace open <path>
+cozzle workspace select <number>   # from 1
+cozzle workspace close <number>    # the last one is never closed
+```
+
+## Browser
+
+Cozzle picks the target tab in this order:[^commands]
+
+1. The tab given with `--tab <id>`
+2. The browser tab named with `--name <name>` in this workspace
+3. The browser tab you are viewing in this workspace
+4. The last browser tab in this workspace
+
+If there is no target, only `open` creates a new tab (with the `--name` name, if given). Other commands fail.
+
+```
+cozzle browser open <url> [--split] [--new] [--name name] [--focus]   # same as goto; waits for the load
+cozzle browser info                     # tab, url, title, device
+cozzle browser snapshot [--limit 300]   # clickable and editable elements with refs (e1, e2...)
+cozzle browser click <ref|css>
+cozzle browser fill <ref|css> <text>    # input, textarea, select, contenteditable
+cozzle browser press [key]              # Enter by default. Tab, Escape ...
+cozzle browser scroll [up|down|top|bottom|ref]  # down by default
+cozzle browser wait <css|text:words>
+cozzle browser text [--max 8000]
+cozzle browser html [css] [--max 20000]
+cozzle browser back | forward | reload
+cozzle browser device <fit|mobile|tablet|pc|tv>
+cozzle browser extensions               # installed extensions and user scripts
+```
+
+- `open` reuses the target tab. With `--new`, it opens a new tab. `--split` shows it in the next pane.
+- Commands that wait for the page take `--timeout <ms>` (15000 by default).
+- Typical order: `open` → `snapshot` → `click` or `fill` with a ref → `snapshot` or `text` again to check.
+- After the page changes, get new refs with `snapshot`.
+- Page commands fail on pages without the Cozzle runtime, such as `about:` pages.
+- `extensions` only lists items: `supported`, and for extensions `id`, `name`, `version`, `enabled` and `action`, and for user scripts `file`, `name`, `match` and `enabled`. The user installs them in Settings.[^extensions]
+
+### Draw on the page
+
+```
+cozzle browser draw box <ref|css> [--label text]
+cozzle browser draw highlight <ref|css> [--label text]
+cozzle browser draw rect|ellipse|highlight|box <x> <y> <w> <h> [--label text]
+cozzle browser draw arrow|line <x1> <y1> <x2> <y2> [--label text]
+cozzle browser draw text <x> <y> <text>
+cozzle browser draw clear
+  Common: --color '#FF2D55'   Coordinates are CSS pixels relative to the document
+```
+
+Drawings do not block clicks and follow scrolling. `box` and `highlight` with a ref from `snapshot` are more accurate than guessed coordinates.
+
+### Developer tools
+
+```
+cozzle browser console [--clear]   # console.* output and JS errors (latest 500)
+cozzle browser network [--clear]   # fetch and XHR: method, url, status, ms (latest 300)
+cozzle browser eval <js>           # value of the expression (JSON)
+cozzle browser storage             # localStorage and sessionStorage
+cozzle browser cookies             # cookies for the current address (including HttpOnly)
+cozzle browser perf                # load time and resource count
+cozzle browser devtools            # opens the web inspector for the user
+```
+
+## Open a file
+
+```
+cozzle open <file> [--line N]
+```
+
+Relative paths start from the working folder of the shell that ran the command. Result: `{ id, kind: editor }`. Details are in [File editor](File-Editor.md).
+
+## Agents
+
+```
+cozzle agents [id|self]     # subagents started by that tab's Claude Code: id, name, kind, state, elapsed
+cozzle agent config         # Claude Code and Codex configuration of this workspace
+```
+
+Columns of `agent config`: `tool` (claude, codex), `kind` (instructions, settings, skill, command, prompt, agent, rule, mcp, plugin), `scope` (project, parent, user), `name`, `detail`, `path`. Settings and MCP entries show only names and counts, never secret values.[^agent-config] For the screen side, see [AI agents](AI-Agents.md#subagents).
+
+## Read settings
+
+```
+cozzle settings [list|get <key>] [--scope user|workspace]
+```
+
+- Without a scope, it shows the values in effect (default ← user ← workspace).
+- `--scope user` shows the user file values. `--scope workspace` shows only the keys that `.cozzle/settings.json` overrides.
+- Keys are the names in `settings.json`, such as `terminalFontSize` and `browser.zoom`.
+- It only reads. It reads the settings files directly instead of asking the app, and finds the workspace from the terminal's `COZZLE_WORKSPACE` (or the current folder).[^cli]
+
+```sh
+cozzle settings get browser.zoom
+cozzle settings --scope workspace
+```
+
+The agent guide tells agents not to edit settings files and to ask the user instead. The scope rules are in [Settings](Settings.md#user-and-workspace-settings).
+
+## Other commands
+
+```
+cozzle search <query>                  # git grep in this workspace (path, line, text)
+cozzle git status                      # changed files (path, change)
+cozzle git log [--limit 20]            # hash, subject, author, when, refs
+cozzle panel <files|scm|search|agent|notifications|settings>
+cozzle notify <title> [body]           # Cozzle notification + operating system notification
+cozzle guide                           # same as help, --help, -h
+```
+
+- `panel` also accepts `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림` and `설정`. `sessions` and `세션` open the Sessions tab of the Agent section.
+- `notify` also shows an operating system notification unless the user turned off system notifications in Settings.
+
+## Example: check a screen
+
+```sh
+cozzle browser open localhost:3000 --name preview --split
+cozzle browser device mobile
+cozzle browser snapshot
+cozzle browser click e4
+cozzle browser text --max 2000
+cozzle browser draw box e9 --label "Button is cut off"
+cozzle notify "Please check" "The pay button is cut off on mobile"
+```
+
+[^ipc]: src/ipc.rs
+[^commands]: src/commands.rs
+[^extensions]: src/extensions.rs
+[^agent-config]: src/agent_config.rs
+[^cli]: src/bin/cozzle-cli.rs

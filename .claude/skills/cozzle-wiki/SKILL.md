@@ -1,11 +1,11 @@
 ---
 name: cozzle-wiki
-description: Write or update the Cozzle GitHub wiki (https://github.com/teamBuzzle/cozzle/wiki) as an Open Knowledge Format (OKF) v0.3 bundle with English and Korean pages. Use this skill whenever you add, change, or review a wiki page, or when a Cozzle feature merged to main needs documentation.
+description: Write or update the Cozzle wiki. The source is an Open Knowledge Format (OKF) v0.3 bundle with English and Korean pages in docs/wiki/, and scripts/publish.py copies it to the GitHub wiki (https://github.com/teamBuzzle/cozzle/wiki). Use this skill whenever you add, change, or review a wiki page, or when a Cozzle feature merged to main needs documentation.
 ---
 
 # Write the Cozzle wiki
 
-The Cozzle wiki is an OKF v0.3 bundle. Use the `okf-generate` skill in this project (`.claude/skills/okf-generate/`) for the format rules, the frontmatter fields, and the validator. This skill adds the rules that are specific to Cozzle.
+The source of the Cozzle wiki is an OKF v0.3 bundle in `docs/wiki/` of this repository. The GitHub wiki is a published copy: GitHub wiki shows YAML frontmatter as plain text, so the copy has no frontmatter. Use the `okf-generate` skill in this project (`.claude/skills/okf-generate/`) for the format rules, the frontmatter fields, and the validator. This skill adds the rules that are specific to Cozzle.
 
 ## Sources
 
@@ -16,13 +16,15 @@ The Cozzle wiki is an OKF v0.3 bundle. Use the `okf-generate` skill in this proj
 
 ## Bundle layout
 
-1. The bundle root is the root of the wiki repository (`https://github.com/teamBuzzle/cozzle.wiki.git`).
-2. Write one page per concept, in English and in Korean. The English page is the default. The Korean page has the same name with the suffix `-ko`, for example `Getting-Started.md` and `Getting-Started-ko.md`. GitHub wiki page names must be unique in the whole repository, so do not reuse a file name in another folder.
-3. Start every page with a language line: `English | [한국어](<Name>-ko)` on English pages, and `[English](<Name>) | 한국어` on Korean pages. Link only to pages in the same language in the body.
-4. Keep `Home.md` (English) and `Home-ko.md` as the entry pages. GitHub shows `Home.md` first.
-5. Keep `_Sidebar.md` and `_Footer.md` without frontmatter. The sidebar has one list for English and one for Korean.
-6. Keep `index.md` and `log.md` at the root as the OKF bundle index and change log. The root `index.md` has the frontmatter `okf_version: "0.3"`, `title`, `description` and `license: MIT`.
-7. Use `type: Guide` for how-to pages, `type: Reference` for tables such as shortcuts and CLI commands, and `type: Policy` for security and contribution rules. Reuse these types.
+1. The bundle root is `docs/wiki/` in this repository. Edit pages there, never in the wiki checkout. On GitHub, the repository file view shows the frontmatter as a table.
+2. Write one page per concept, in English and in Korean. The English page is the default. The Korean page has the same file name with the suffix `-ko`, for example `Getting-Started.md` and `Getting-Started-ko.md`.
+3. Give every Korean page a Korean `title`. The published wiki page is named after it, with spaces as hyphens: `Getting-Started-ko.md` with `title: "시작하기"` becomes the page `시작하기`. Each title must give a page name that no other page uses, and it must not contain `\ / : * ? " < > | #`. For example, the Korean CLI page is titled `Cozzle 명령` because `Cozzle-CLI` is the English page.
+4. Link between pages with the file name and `.md`, such as `[시작하기](Getting-Started-ko.md#세션-복원)`. The repository view and the validator understand this form, and `publish.py` rewrites it to the wiki page name.
+5. Start every page body, right after the frontmatter, with a language line: `English | [한국어](<Name>-ko.md)` on English pages, and `[English](<Name>.md) | 한국어` on Korean pages. Link only to pages in the same language in the body.
+6. Keep `Home.md` (English) and `Home-ko.md` (`title: "홈"`) as the entry pages. GitHub shows `Home` first.
+7. Keep `_Sidebar.md` and `_Footer.md` without frontmatter. The sidebar has one list for English and one for Korean.
+8. Keep `index.md` and `log.md` at the bundle root as the OKF index and change log. The root `index.md` has the frontmatter `okf_version: "0.3"`, `title`, `description` and `license: MIT`. They are not published to the wiki.
+9. Use `type: Guide` for how-to pages, `type: Reference` for tables such as shortcuts and CLI commands, and `type: Policy` for security and contribution rules. Reuse these types.
 
 ## Writing style
 
@@ -38,14 +40,21 @@ Follow the technical writing principles at https://technical-writing.dev/:
 
 The Korean page says the same thing as the English page. Write natural Korean, not a word-for-word translation.
 
+## Check
+
+1. Run the OKF validator on the bundle: `python3 .claude/skills/okf-generate/scripts/validate.py docs/wiki`. It needs PyYAML (`uv run --with pyyaml python3 ...` works). Fix every error. Expect only `W120` for `_Sidebar.md` and `_Footer.md`: they are GitHub wiki layout files, not concepts.
+2. Run `python3 .claude/skills/cozzle-wiki/scripts/publish.py --test`.
+3. Commit the bundle change to this repository like any other change (`docs(wiki): ...`).
+
 ## Publish
 
-1. Run the OKF validator on the wiki checkout: `python3 .claude/skills/okf-generate/scripts/validate.py <wiki-root>`. Fix every error. A `W120` warning is expected only for `_Sidebar.md` and `_Footer.md`.
-2. Check that every internal link points to a page that exists.
-3. Commit to the wiki repository with a short message, and push only when the user has asked for the wiki to be published.
-4. After you push, open the wiki in a browser and check that the frontmatter, the language line, and the sidebar look right.
-
-## Expected validator warnings
-
-- `W120` for `_Sidebar.md` and `_Footer.md`: these are GitHub wiki layout files, not concepts.
-- `W115` for links such as `[Getting Started](Getting-Started)`: GitHub wiki links omit `.md`, and a link with `.md` opens the raw file instead of the page. Keep the wiki form.
+1. Clone or update the wiki checkout: `git clone https://github.com/teamBuzzle/cozzle.wiki.git`.
+2. Run `python3 .claude/skills/cozzle-wiki/scripts/publish.py docs/wiki <wiki-checkout>`. Add `--dry-run` first to see what it writes and deletes. The script:
+   - drops the frontmatter,
+   - names each Korean page after its `title`,
+   - rewrites `Name.md#anchor` links to wiki page links,
+   - skips `index.md` and `log.md`,
+   - deletes wiki pages that the bundle no longer produces,
+   - stops with an error when a link points to a page that is not in the bundle, or when two pages would get the same name.
+3. Commit in the wiki checkout with a short message, and push only when the user has asked for the wiki to be published.
+4. After you push, open the wiki in a browser. Check that no frontmatter text shows, that Korean pages show Korean titles, and that the language line and the sidebar links work.

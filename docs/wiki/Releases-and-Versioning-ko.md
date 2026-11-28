@@ -1,0 +1,89 @@
+---
+type: Policy
+title: "릴리스와 버전"
+description: "팀원용: 릴리스가 나오는 때, 버전이 정해지는 규칙, 커밋 메시지 형식을 다룹니다."
+tags: [releases, team]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
+sources:
+  - id: release
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/release.yml
+    title: ".github/workflows/release.yml"
+  - id: cliff
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/cliff.toml
+    title: "cliff.toml"
+---
+
+[English](Releases-and-Versioning.md) | 한국어
+
+# 릴리스와 버전
+
+Cozzle 팀원을 위한 페이지입니다. 릴리스가 나오는 때, 버전이 정해지는 규칙, 커밋 메시지 형식을 다룹니다. 릴리스는 사람이 내지 않습니다. `main`에 쌓인 **커밋 메시지**가 버전, CHANGELOG, 릴리스 노트를 정합니다.
+
+받는 쪽 안내는 [시작하기 → 설치](Getting-Started-ko.md#releases에서-받기-macos)에 있습니다.
+
+## 릴리스가 나오는 때
+
+[`.github/workflows/release.yml`](https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/release.yml)이 **하루 한 번, 한국 시각 오전 9시**에 돕니다.[^release]
+
+- 지난 릴리스 뒤에 `feat`·`fix`·`perf`·`refactor` 커밋이 하나라도 있으면 새 릴리스를 냅니다.
+- 그런 커밋이 없으면(`docs`, `chore`, `ci`만 있으면) 내지 않습니다.
+- 급하면 Actions → Release → **Run workflow**로 바로 돌립니다. `force`를 켜면 릴리스할 커밋이 없어도 냅니다.
+- 지난번에 태그만 붙고 빌드·게시가 실패했다면, 다음 실행 때 그 버전을 다시 냅니다.
+
+## 버전 규칙
+
+버전은 `v0.x.y` 모양이고, 첫 버전은 `v0.1.0`입니다. 다음 버전은 [git-cliff](https://git-cliff.org/)가 커밋 종류로 정합니다.[^cliff]
+
+| 지난 릴리스 뒤 커밋 | 올라가는 자리 | 예 |
+|---|---|---|
+| `feat`가 하나라도 있음 | 가운데(x) | `v0.3.2` → `v0.4.0` |
+| `fix`·`perf`·`refactor`만 있음 | 마지막(y) | `v0.3.2` → `v0.3.3` |
+
+깨지는 변경(`feat!:` 등)도 1.0으로 올리지 않고 가운데 자리만 올립니다.
+
+## 릴리스 한 번에 일어나는 일
+
+1. `Cargo.toml`·`Cargo.lock`의 버전을 바꾸고 `CHANGELOG.md`를 다시 만듭니다.
+2. `chore(release): vX.Y.Z` 커밋과 `vX.Y.Z` 태그를 `main`에 올립니다(github-actions 봇).
+3. macOS에서 Apple 실리콘·Intel용으로 빌드하고 하나로 합쳐 유니버설 `Cozzle.app`을 만듭니다. `cozzle`과 `cozzle-cli`가 함께 들어갑니다.
+4. 임시(ad-hoc) 서명만 합니다. 공증은 아직 하지 않아서, 처음 열 때 우클릭 → 열기가 필요합니다.
+5. GitHub Releases에 `Cozzle-vX.Y.Z-macos-universal.dmg`, `.zip`, `SHA256SUMS.txt`를 올리고, 이번 버전의 CHANGELOG를 릴리스 노트로 씁니다.
+
+Windows·Linux 빌드는 아직 릴리스에 없습니다.
+
+> 릴리스 봇이 `main`에 커밋을 올리므로, 오전 9시 뒤에는 작업 브랜치를 `main`에 다시 맞춰(rebase) 주세요.
+
+## 커밋 메시지가 릴리스 노트가 된다
+
+[Conventional Commits](https://www.conventionalcommits.org/) 형식을 씁니다. 형식에 맞지 않는 커밋은 CHANGELOG에서 빠집니다.
+
+```text
+<종류>(<범위>): <요약>
+```
+
+```text
+feat(browser): 화면 크기 모드에 TV 추가
+fix(graph): '-'로 시작하는 이름을 git 옵션으로 넘기지 않는다
+```
+
+| 종류 | CHANGELOG 묶음 | 릴리스를 일으키나 |
+|---|---|---|
+| `feat` | Features | 예 (가운데 자리) |
+| `fix` | Bug fixes | 예 |
+| `perf` | Performance | 예 |
+| `refactor` | Refactoring | 예 |
+| `docs` | Documentation | 아니요. 다음 릴리스 노트에는 들어갑니다 |
+| `chore`, `ci`, `build`, `style`, `test` | 빠짐 | 아니요 |
+
+- 범위(`browser`, `graph` 등)는 굵은 글씨로 줄 앞에 붙습니다.
+- 커밋 해시 링크는 자동으로 붙습니다.
+- 요약 한 줄이 그대로 사용자에게 보입니다. 무엇이 바뀌었는지 읽는 사람 기준으로 쓰세요.
+
+형식 설정은 레포의 [`cliff.toml`](https://github.com/teamBuzzle/cozzle/blob/main/cliff.toml)에 있습니다.
+
+## CHANGELOG
+
+레포 루트의 `CHANGELOG.md`입니다. 첫 릴리스 때 생기고, 릴리스마다 자동으로 다시 만들어지므로 **손으로 고치지 마세요.** 고칠 것이 있으면 다음 커밋 메시지로 바로잡습니다.
+
+[^release]: .github/workflows/release.yml
+[^cliff]: cliff.toml

@@ -1,0 +1,134 @@
+---
+type: Guide
+title: "브라우저"
+description: "브라우저 탭의 주소 칸, 화면 크기, 로그인 유지, 대화상자, 확장, 개발자 도구를 다룹니다."
+tags: [browser]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
+sources:
+  - id: settings
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
+    title: "src/settings.rs"
+  - id: browser-data
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_data.rs
+    title: "src/browser_data.rs"
+  - id: js-dialogs
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/js_dialogs.rs
+    title: "src/js_dialogs.rs"
+  - id: extensions
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/extensions.rs
+    title: "src/extensions.rs"
+  - id: agent-guide
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md
+    title: "src/agent_guide.md"
+---
+
+[English](Browser.md) | 한국어
+
+# 브라우저
+
+브라우저 탭은 운영체제 웹뷰 한 장입니다(macOS WKWebView, Windows WebView2, Linux WebKitGTK). 탭 하나가 페이지 하나이고, 사용자와 에이전트가 같은 화면을 봅니다. 여러 페이지는 Cozzle 탭으로 나눠 엽니다.
+
+## 주소 칸
+
+`⌘L`을 누르거나 주소 칸을 누르면 주소 칸으로 갑니다. 처음 누르면 주소 전체가 골라집니다. 적은 글은 이렇게 바뀝니다.
+
+| 적은 것 | 여는 주소 |
+|---|---|
+| `http://…`, `https://…` | 그대로 |
+| `localhost:3000`, `127.0.0.1:8080/a` | 앞에 `http://`를 붙입니다 |
+| `buzzle.tools`처럼 점이 든 낱말 | 앞에 `https://`를 붙입니다 |
+| 그 밖(띄어쓰기가 있는 글 등) | 검색 엔진으로 검색. 기본은 Google[^settings] |
+
+Enter를 누르면 포커스가 페이지로 옮겨 갑니다.
+
+- `http`·`https`·`about:blank` 외의 주소(`file:`, 앱 링크 등)로는 이동하지 않습니다.
+- 새 창으로 여는 링크는 기본으로 같은 탭에서 열립니다. 설정에서 운영체제 기본 브라우저로 열게 바꿀 수 있습니다.
+
+## 버튼과 키
+
+| 동작 | 버튼 | 키 |
+|---|---|---|
+| 뒤로·앞으로 | ←·→ | `⌘[`·`⌘]` |
+| 새로 고침 | ⟳ | `⌘R` |
+| 화면 크기 바꾸기 | 주소 칸 오른쪽 | `⇧⌘M`(다음 크기로) |
+
+페이지가 키보드를 쥐고 있어도 Cozzle 단축키는 동작합니다.
+
+## 화면 크기 모드
+
+화면 크기 버튼을 누르면 주소 줄 자리에 크기 목록이 펼쳐집니다.
+
+| 모드 | CSS 크기 |
+|---|---|
+| 맞춤 | 탭을 꽉 채움 |
+| 모바일 | 390×844 |
+| 태블릿 | 820×1180 |
+| PC | 1440×900 |
+| TV | 1920×1080 |
+
+탭보다 큰 크기는 비율을 지키며 줄여 가운데 보입니다. 키우지는 않습니다. 새 탭의 기본 크기는 설정에서 고르고, 에이전트는 `cozzle browser device mobile`처럼 바꿉니다.
+
+## 로그인 유지
+
+모든 브라우저 탭은 쿠키·localStorage·IndexedDB를 함께 씁니다. Cozzle을 껐다 켜도 남으므로, 한 번 로그인하면 다음에도 로그인되어 있습니다.[^browser-data]
+
+- macOS는 웹뷰 기본 저장소가 디스크에 남습니다. 만료 시각이 없는 세션 쿠키는 웹뷰가 앱 종료 때 버리므로, Cozzle이 `~/.config/cozzle/browser-session-cookies.plist`(본인만 읽기, 600)에 적어 두었다가 다음 실행의 첫 탭 전에 되돌립니다.
+- Windows·Linux는 사용자 데이터 폴더 아래 Cozzle 폴더를 웹뷰 데이터 폴더로 씁니다.
+- 모두 지우려면 [설정](Settings-ko.md#브라우저) → 브라우저 → **쿠키·사이트 데이터 지우기**를 누르고 **모두 지우기**로 한 번 더 확인합니다. 모든 사이트의 로그인이 풀립니다.
+
+에이전트는 사용자가 로그인해 둔 세션으로 페이지를 씁니다. 에이전트 안내에는 비밀번호를 묻거나 대신 입력하지 말고, 사용자에게 로그인을 부탁하라고 적혀 있습니다.[^agent-guide]
+
+## JavaScript 대화상자
+
+페이지의 `alert`·`confirm`·`prompt`는 macOS에서 창에 붙은 시트로 뜹니다. 제목에 띄운 사이트의 origin 전체(`https://example.com:8443` 등)가 보입니다.[^js-dialogs]
+
+- 같은 origin이 두 번째 대화상자를 띄우면 **이 페이지의 대화상자 더 보지 않기** 칸이 보입니다. 고르면 이번 실행 동안 그 origin의 대화상자는 기본값으로 넘깁니다.
+- 보고 있지 않은 탭의 대화상자는 띄우지 않고 기본값으로 넘깁니다. 기본값은 alert 무시, confirm `false`, prompt `null`입니다.
+- Windows·Linux에서는 웹뷰 엔진이 기본 대화상자를 띄웁니다.
+
+## 확장과 사용자 스크립트
+
+[설정](Settings-ko.md#확장) → **확장**에서 설치하고, 켜고 끄고, 지웁니다. 사용자가 직접 고른 것만 들어가며, 에이전트용 설치 명령은 없습니다.[^extensions]
+
+| 종류 | 설치 | 적용 |
+|---|---|---|
+| 확장 | **확장 설치** → 확장 폴더, `.zip`, `.crx` 고르기 | 모든 브라우저 탭. macOS 15.4 이상에서만 |
+| 사용자 스크립트 | **스크립트 설치** → `.user.js` 고르기 | `// ==UserScript==` 머리의 `@match`가 맞는 페이지. 문서를 다 읽은 뒤(DOMContentLoaded) 넣습니다. 모든 운영체제 |
+
+- 툴바 동작이 있는 확장은 **열기** 버튼으로 팝업을 띄웁니다.
+- 같은 이름의 확장을 다시 설치하면 새 것으로 바뀝니다.
+- 켜고 끈 것은 페이지를 새로 고치면 적용됩니다.
+- 설치본은 `~/.config/cozzle/extensions/`, `~/.config/cozzle/userscripts/`에 두고, 꺼 둔 목록은 `~/.config/cozzle/extensions.json`에 적습니다.
+
+에이전트는 `cozzle browser extensions`로 목록만 봅니다. 페이지가 예상과 다르게 보이면 켜 둔 확장부터 확인하세요.
+
+## 개발자 도구
+
+- 웹 검사기: `cozzle browser devtools`로 엽니다.
+- 에이전트는 `cozzle browser console`(console 출력과 JS 오류, 최근 500건), `network`(fetch·XHR, 최근 300건), `storage`, `cookies`, `perf`, `eval`로 페이지를 살핍니다. [Cozzle 명령](Cozzle-CLI-ko.md#개발자-도구)
+
+## 페이지 위에 그리기
+
+에이전트가 문제 자리를 화면에 직접 표시하는 기능입니다. 그림은 클릭을 막지 않고 스크롤을 따라갑니다.
+
+```sh
+cozzle browser snapshot                       # 요소 목록과 ref(e1, e2 …)
+cozzle browser draw box e12 --label "여백이 겹침"
+cozzle browser draw highlight ".price" --color '#FF2D55'
+cozzle browser draw arrow 100 100 300 220 --label "여기"
+cozzle browser draw clear
+```
+
+모양: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text`, `clear`. 좌표는 문서 기준 CSS 픽셀입니다. 형식은 [Cozzle 명령](Cozzle-CLI-ko.md#페이지-위에-그리기)에 있습니다.
+
+## 알아 둘 것
+
+- 다른 탭을 보는 동안 브라우저 웹뷰는 숨겨집니다. 페이지는 닫히지 않습니다.
+- 다시 켜면 브라우저 탭이 보던 `http`·`https` 주소가 복원됩니다.
+- 웹뷰를 만들지 못하면 그 탭은 터미널 탭으로 바뀌고 알림에 이유가 남습니다.
+
+[^settings]: src/settings.rs
+[^browser-data]: src/browser_data.rs
+[^js-dialogs]: src/js_dialogs.rs
+[^extensions]: src/extensions.rs
+[^agent-guide]: src/agent_guide.md

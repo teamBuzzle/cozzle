@@ -1,0 +1,151 @@
+---
+type: Policy
+title: "Security and privacy"
+description: "What Cozzle sends over the network, what it keeps on disk, how the CLI channel is protected, and the license terms."
+tags: [security, privacy, license]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+sources:
+  - id: settings
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
+    title: "src/settings.rs"
+  - id: readme
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/README.md
+    title: "README.md"
+  - id: avatar
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/avatar.rs
+    title: "src/avatar.rs"
+  - id: usage
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/usage.rs
+    title: "src/usage.rs"
+  - id: ipc
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ipc.rs
+    title: "src/ipc.rs"
+  - id: js-dialogs
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/js_dialogs.rs
+    title: "src/js_dialogs.rs"
+  - id: extensions
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/extensions.rs
+    title: "src/extensions.rs"
+  - id: agent-config
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_config.rs
+    title: "src/agent_config.rs"
+  - id: browser-data
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_data.rs
+    title: "src/browser_data.rs"
+  - id: license
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/LICENSE
+    title: "LICENSE"
+---
+
+English | [한국어](Security-and-Privacy-ko.md)
+
+# Security and privacy
+
+This page is for people who review Cozzle before their team or company uses it. It lists what Cozzle sends out, what it keeps on disk, and how far other programs can control Cozzle.
+
+Cozzle runs locally. It has no account, no server and no telemetry (usage data collection).[^readme] Everything below was checked in the code on `main`.
+
+## Outbound network requests
+
+Cozzle makes only two kinds of requests on its own. Both use `curl`.[^avatar][^usage]
+
+| When | Where | What is sent |
+|---|---|---|
+| The Git graph tab downloads a commit author's image for the first time | `www.gravatar.com` | The MD5 hash of the author's email |
+| 〃 (when the author has a GitHub noreply address) | `avatars.githubusercontent.com`, `github.com` | The GitHub user ID or login that is already in the address |
+| Claude Code runs in a Cozzle terminal, at most once every 5 minutes | `api.anthropic.com/api/oauth/usage` | The sign-in token that Claude Code saved. Cozzle asks for the remaining 5-hour and weekly limits |
+
+All other network use comes from something you or an agent asked for:
+
+- Pages that browser tabs open. When you type text that is not an address in the address bar, Cozzle searches for it with the search engine chosen in Settings (Google by default).
+- Requests from browser extensions and user scripts that you installed.
+- **Push** in Source Control (`git push`), commands you run in terminals, and the traffic of Claude Code and Codex themselves.
+
+## Claude sign-in token
+
+To show usage, Cozzle **only reads** the OAuth token that Claude Code saved. Cozzle does not store the token.
+
+| Operating system | Where Cozzle reads it |
+|---|---|
+| macOS | The Keychain item `Claude Code-credentials` (`security find-generic-password`) |
+| Others | `~/.claude/.credentials.json` |
+
+- Cozzle uses the Keychain only to read this one item. It never writes to the Keychain.
+- The token goes to `curl` through standard input only, so it does not appear in the process list (`ps`).
+- If Claude Code does not run in a Cozzle terminal, Cozzle does not read the token.
+
+## The Cozzle CLI channel
+
+- The app listens only on a free port on `127.0.0.1` (this computer). Other computers cannot reach it.
+- Each request must carry the 48-character random token. The token comes from the operating system's random source, is never written to a file, and is passed only to terminals that Cozzle opens, through environment variables.
+- A request line is limited to 4 MB.[^ipc]
+- The `cozzle` command link lives in a per-user folder under your home (`~/.cache/cozzle/bin-<id>`, mode 700). Cozzle does not use a shared temp folder that another user could create in advance.
+
+> **Note**: every program that runs in a Cozzle terminal inherits this token. A script run in that terminal can drive browser tabs with `cozzle browser cookies` (including HttpOnly cookies) or `cozzle browser eval`. Run code you do not trust in a terminal outside Cozzle.
+
+## Pages in browser tabs
+
+- Cozzle gives each page a random secret and accepts only messages that carry it. Other scripts on the page cannot fake Cozzle shortcuts.
+- Cozzle uses a favicon from the page only after it checks the size (64 KB, 256×256) and the PNG format.
+- Cozzle does not navigate to addresses other than `http`, `https` and `about:blank`.
+- JavaScript dialogs from a tab you are not viewing are not shown and get the default answer. A dialog title shows the origin of the site that opened it.[^js-dialogs]
+
+## Browser extensions and user scripts
+
+- Only what you choose in Settings → Extensions is installed. Agents have no command to install or turn on anything. They can only list items with `cozzle browser extensions`.[^extensions]
+- Because you chose the extension, Cozzle grants all the permissions and addresses it requests. Extensions apply to every browser tab, so install only extensions you trust.
+- A user script runs only on pages that match its `@match`.
+
+## Workspace settings file
+
+A `.cozzle/settings.json` in a repository can be written by someone else. Cozzle accepts only appearance and convenience settings from it. Skip permission prompts can only be turned off, and the paste and close confirmations can only be turned on. The shell, start page, link handling, sleep prevention and system notifications change only in the user settings. Cozzle neither reads nor writes the `.cozzle` folder or the file if it is a symbolic link, and it writes the file through a temporary file that replaces it.[^settings] The full list is in [Settings](Settings.md#user-and-workspace-settings).
+
+## Agent configuration list
+
+The Agent section and `cozzle agent config` show only names, descriptions and counts of the Claude Code and Codex configuration. Secret values, such as `env` values in settings and the `env` and `headers` of MCP servers, are read but never shown.[^agent-config]
+
+## Git graph
+
+The graph offers only checkout and branch creation. It has no actions that cannot be undone, such as reset, force push or branch deletion. Names that start with `-` are refused so that Git cannot read them as options.
+
+## What stays on disk
+
+Cozzle never stores Claude or Codex tokens, passwords or keys. Like any browser, browser tabs keep site cookies and data so that you stay signed in.[^browser-data]
+
+| File | Contents |
+|---|---|
+| `~/.config/cozzle/settings.json` | Terminal and browser settings, agent switches |
+| `~/.config/cozzle/session.json` | Workspace paths, tab names and working folders, browser addresses, editor file paths, agent session IDs, split view and sidebar state |
+| Operating system web view store | Site cookies, localStorage, IndexedDB. On macOS, `~/Library/WebKit/<app name>` and `~/Library/HTTPStorages/<app name>`. On Windows and Linux, a Cozzle folder under the user data folder |
+| `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS). Readable only by you (mode 600) |
+| `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | Installed extensions and user scripts, and the list of turned-off items |
+| `~/.cache/cozzle/avatars/` | Avatar images. File names are the MD5 hash of the email |
+
+To remove all browser cookies and site data at once, use Settings → Browser → **Clear cookies and site data** (쿠키·사이트 데이터 지우기). This also deletes the session cookie file.
+
+Browser addresses are saved as they are. If you left open a page whose address contains a token (`?token=…`), that address is also in `session.json`.
+
+## Reporting a security problem
+
+Do not open a public issue. Report it through a [private security advisory](https://github.com/teamBuzzle/cozzle/security/advisories/new). See [Feedback and issues](Feedback-and-Issues.md#security-problems).
+
+## License
+
+Cozzle is released under the [MIT License](https://github.com/teamBuzzle/cozzle/blob/main/LICENSE).[^license]
+
+- You can use it internally or commercially, change it and redistribute it with no fees, sign-ups or seat limits.
+- There is no copyleft. Using or changing Cozzle never requires you to publish your company's code.
+- The only condition is to keep the copyright and license notice in copies of Cozzle.
+- It is provided as is, without warranty.
+- Rust dependencies are under permissive licenses such as MIT, Apache-2.0, BSD, ISC and Zlib. A few use MPL-2.0, which applies only when you change those files. No dependency is GPL-only. Check with `cargo metadata`.
+
+[^readme]: README.md
+[^avatar]: src/avatar.rs
+[^usage]: src/usage.rs
+[^ipc]: src/ipc.rs
+[^js-dialogs]: src/js_dialogs.rs
+[^extensions]: src/extensions.rs
+[^agent-config]: src/agent_config.rs
+[^browser-data]: src/browser_data.rs
+[^license]: LICENSE
+[^settings]: src/settings.rs

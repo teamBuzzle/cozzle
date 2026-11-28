@@ -1,0 +1,116 @@
+---
+type: Guide
+title: "Workspaces and tabs"
+description: "How to work with workspaces, tab types, the split view and the sidebar width."
+tags: [workspaces, tabs, layout]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+sources:
+  - id: motion
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/motion.rs
+    title: "src/motion.rs"
+  - id: app
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/app.rs
+    title: "src/app.rs"
+  - id: split
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/split.rs
+    title: "src/split.rs"
+---
+
+English | [한국어](Workspaces-and-Tabs-ko.md)
+
+# Workspaces and tabs
+
+A workspace is one folder. Tabs belong to a workspace, and a new tab starts in that folder. This page shows how to work with workspaces, tabs, the split view and the sidebars.
+
+## Work with workspaces
+
+| Task | How |
+|---|---|
+| Open | Click **New workspace** (새 워크스페이스) in the sidebar or press `⌘N`, then choose a folder |
+| Switch | Click one of its tabs, or press `⌥1`…`⌥0` (1st to 10th) |
+| Collapse or expand | Click the workspace name in the sidebar, or press `⌥⌘[` (current workspace) |
+| Close | Right-click → **Close workspace** (워크스페이스 닫기), or press `⇧⌘W` |
+
+You cannot close the last workspace.[^app]
+
+Right-click a workspace name for **New terminal tab** (새 터미널 탭), **New browser tab** (새 브라우저 탭), **New Git graph tab** (새 Git 그래프 탭), **Copy path** (경로 복사) and **Show in Finder** (Finder에서 보기; Explorer on Windows, the file manager on Linux).
+
+## Tab types
+
+| Type | How to open | Description |
+|---|---|---|
+| Terminal | `⌘T`, new tab menu | Terminal on the Ghostty engine. See [Terminal](Terminal.md) |
+| Browser | `⇧⌘B`, new tab menu | The operating system's web view. See [Browser](Browser.md) |
+| Git graph | `⇧⌘H`, new tab menu | Commit graph and details. See [Git graph](Git-Graph.md) |
+| Editor | Click a file in the Files panel, or `cozzle open` | Edits one file. See [File editor](File-Editor.md) |
+| Subagent view | Click a row in a tab's subagent list in the sidebar | Read-only progress of a subagent. See [AI agents](AI-Agents.md#subagents) |
+
+To open a new tab, click **New tab** (새 탭) in the sidebar or **+** on the right of the tab bar, and choose a type. Editor and subagent view tabs are not in this menu.
+
+Tab icons follow the content. A browser tab shows the page favicon. A terminal tab shows an icon for the program in the foreground, such as `claude`, `codex`, `vim`, `node`, `git`, `ssh` or `docker`.
+
+## Work with tabs
+
+| Task | How |
+|---|---|
+| Rename | Double-click the tab, press `F2`, or right-click → **Rename** (이름 바꾸기). Clear the name and press Enter to restore the default |
+| Reorder | Drag in the sidebar or the tab bar. Tabs move only within their workspace |
+| Duplicate | `⇧⌘D`, or right-click → **Duplicate** (복제). Opens a tab of the same type in the same working folder |
+| Next or previous tab | `⇧⌘]`·`⇧⌘[`, or `⌃Tab`·`⌃⇧Tab` |
+| Go to tab N | `⌘1`…`⌘9`, `⌘0` (10th) |
+| Close | `⌘W`, the tab's × button, or right-click → **Close tab** (탭 닫기) |
+
+- A tab without a custom name shows its type. A browser tab shows the page title, and an editor tab shows the file name.
+- An editor tab with unsaved changes has `●` before its name.
+- Editor tabs cannot be duplicated, because editing the same file in two tabs would overwrite one set of changes.
+
+The tab context menu has:
+
+- Rename, Duplicate
+- Reload (browser tabs)
+- Copy working folder path, Show in Finder
+- Split right (오른쪽에 나눠 보기), Split down (아래에 나눠 보기), when the workspace has two or more tabs
+- Close split (나누기 닫기), while the view is split
+- Close tab, Close other tabs (다른 탭 모두 닫기), Close tabs to the right (오른쪽 탭 모두 닫기)
+
+## Split view
+
+Split the center into two panes to see two tabs of the same workspace at once.[^split]
+
+1. Right-click the tab that you want in the second pane.
+2. Click **Split right** (오른쪽에 나눠 보기) or **Split down** (아래에 나눠 보기).
+3. Drag the border between the panes to change the ratio.
+
+`⌘\` (`Ctrl+Shift+\` outside macOS) turns the split on and off. When it turns on, it shows the next tab (or the previous one, if there is no next tab) in the right pane.
+
+- The pane you click is highlighted. Shortcuts and closing a tab apply to that pane.
+- Selecting another tab changes the tab in the active pane.
+- The split comes back with [session restore](Getting-Started.md#session-restore).
+
+Agents use `cozzle tab split <id>` or the `--split` option to show a result next to what you are looking at. See [Cozzle CLI](Cozzle-CLI.md#tabs).
+
+## Sidebar width and visibility
+
+| Task | How |
+|---|---|
+| Resize | Drag the border between a sidebar and the center. Left: 180–600 px. Right: 280–600 px |
+| Reset the width | Double-click the border |
+| Hide | Drag it narrower than 120 px, click its hide button, or press `⌘B` (left) or `⌥⌘B` (right) |
+| Show | Click the show button in the tab bar, or press the same shortcut. Panel shortcuts such as `⇧⌘E` also show a hidden right panel |
+
+The center always keeps at least 320 px.[^app] Widths and visibility are saved with the session.
+
+## Motion
+
+Menus, the command palette and tooltips slide in briefly, and the sidebars shrink and grow when they hide and show. When you switch tabs, the center content fades in briefly. If the operating system's "reduce motion" setting is on, Cozzle draws the end state at once without motion. Cozzle reads this setting again each time its window comes to the front.[^motion]
+
+## Shortcut hints and the command palette
+
+- Hold `⌘` (`Ctrl` outside macOS) or `⌥` (`Alt`) for 3 seconds to show shortcut hints on buttons and tabs. Release the key to hide them.
+- Press `⇧⌘P` to open the command palette. Find any action in the shortcut table by name and press Enter to run it. If you type several words separated by spaces, only items that contain all of them remain.
+
+The full list is in [Keyboard shortcuts](Keyboard-Shortcuts.md).
+
+[^app]: src/app.rs
+[^split]: src/split.rs
+[^motion]: src/motion.rs

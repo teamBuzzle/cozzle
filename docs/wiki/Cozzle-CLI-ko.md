@@ -1,0 +1,232 @@
+---
+type: Reference
+title: "Cozzle 명령"
+description: "Cozzle 터미널에서 앱을 다루는 cozzle 명령 전체 레퍼런스입니다."
+tags: [cli, agents]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+sources:
+  - id: cli
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/bin/cozzle-cli.rs
+    title: "src/bin/cozzle-cli.rs"
+  - id: ipc
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ipc.rs
+    title: "src/ipc.rs"
+  - id: commands
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/commands.rs
+    title: "src/commands.rs"
+  - id: extensions
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/extensions.rs
+    title: "src/extensions.rs"
+  - id: agent-config
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_config.rs
+    title: "src/agent_config.rs"
+---
+
+[English](Cozzle-CLI.md) | 한국어
+
+# Cozzle 명령
+
+`cozzle`은 Cozzle 터미널 안에서 Cozzle 앱을 다루는 명령입니다. 주로 에이전트가 쓰지만 사람이 쳐도 됩니다. 이 페이지는 명령 전체를 정리한 레퍼런스입니다.
+
+```sh
+cozzle guide      # 에이전트용 설명서 전체
+cozzle status     # 워크스페이스와 탭 전체
+```
+
+## Cozzle 터미널 안에서만 동작하는 이유
+
+앱이 켜질 때 `127.0.0.1`의 빈 포트와 무작위 토큰(48자리 16진수)을 정하고, 그 둘을 **Cozzle이 연 터미널의 환경 변수로만** 넘깁니다(`COZZLE_ADDR`, `COZZLE_TOKEN`). 토큰은 파일에 쓰지 않습니다. 그래서 다른 터미널 앱이나 다른 사용자는 Cozzle을 조작할 수 없습니다.[^ipc]
+
+`cozzle` 명령도 Cozzle 터미널의 `PATH`에만 들어갑니다(`~/.cache/cozzle/bin-<프로세스 번호>/`, 권한 700). Cozzle 밖에서 실행하면 이렇게 나옵니다.
+
+```
+cozzle: Cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
+```
+
+## 출력과 종료 코드
+
+| 결과 | 출력 |
+|---|---|
+| 글 한 덩어리(`tab read`, `browser text` 등) | 그대로 찍습니다 |
+| 목록·객체 | [TOON](https://github.com/toon-format/toon)(Token-Oriented Object Notation)으로 찍습니다. JSON과 같은 내용을 토큰을 덜 쓰는 표 모양으로 적은 것입니다 |
+| 돌려줄 값이 없음 | 아무것도 찍지 않습니다 |
+
+| 종료 코드 | 뜻 |
+|---|---|
+| 0 | 성공 |
+| 1 | 실패. 이유는 stderr에 `cozzle: …`로 나옵니다 |
+| 2 | Cozzle 터미널 밖에서 실행함 |
+
+## 공통 규칙
+
+- `self`는 명령을 부른 터미널 탭입니다. 탭 id는 `cozzle tab list`로 봅니다.
+- 따옴표 없이 쓴 낱말들은 이어 붙여 한 문장으로 받습니다(`cozzle notify 빌드 끝 모두 통과` → 제목 `빌드`, 내용 `끝 모두 통과`).
+- 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --color --label --line --direction`. 그 밖의 `--무엇`은 켜고 끄는 옵션입니다.[^commands]
+- 워크스페이스를 정하지 않는 명령은 명령을 부른 터미널의 워크스페이스를 씁니다.
+
+## 탭
+
+```
+cozzle tab list
+cozzle tab new [terminal|browser|graph] [--cwd 경로] [--name 이름] [--run 명령] [--split] [--new] [--focus]
+cozzle tab split <id> [--direction right|down]   # 그 탭을 옆 칸에 보입니다
+cozzle tab unsplit                               # 나누기를 닫습니다(탭은 그대로)
+cozzle tab run <id|self> <명령>         # 입력 후 Enter
+cozzle tab send <id|self> <글자> [--enter]  # Enter 없이 입력(--enter면 Enter도)
+cozzle tab read <id|self> [--lines 40]  # 터미널 화면 글자, 끝에서 N줄
+cozzle tab select <id>
+cozzle tab close <id>
+cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으로
+```
+
+`tab new`:
+- 종류를 빼면 터미널입니다. `shell`, `git`, `터미널`, `브라우저`, `그래프`도 받습니다.
+- `--cwd`를 빼면 워크스페이스 폴더에서 엽니다.
+- 탭만 만들고 사용자가 보는 화면은 바꾸지 않습니다. 보지 않는 탭도 바로 돌기 시작합니다.
+- `--name`을 주면 같은 이름·종류의 탭을 다시 씁니다. 터미널은 셸이 놀고 있을 때만 다시 쓰고, `--run`은 그 탭에서 돕니다.
+- `--new`는 같은 이름이 있어도 새로 만듭니다.
+- `--split`은 그 탭을 지금 화면 옆 칸에 보입니다. `--focus`는 그 탭으로 옮겨 갑니다.
+- 결과: `{ id, kind, reused, visible }`[^commands]
+
+```sh
+cozzle tab new terminal --name dev --run "pnpm dev"
+cozzle tab read 7 --lines 80
+```
+
+`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(보이는 첫 칸), `split`(옆 칸), `hidden` 중 하나입니다.
+
+## 워크스페이스
+
+```
+cozzle workspace list
+cozzle workspace open <경로>
+cozzle workspace select <번호>   # 1부터
+cozzle workspace close <번호>    # 마지막 하나는 닫지 않습니다
+```
+
+## 브라우저
+
+대상 탭은 이 순서로 고릅니다.[^commands]
+
+1. `--tab <id>`를 주면 그 탭
+2. `--name <이름>`을 주면 이 워크스페이스에서 그 이름의 브라우저 탭
+3. 이 워크스페이스에서 보고 있는 브라우저 탭
+4. 이 워크스페이스의 마지막 브라우저 탭
+
+대상이 없으면 `open`만 새 탭을 만들고(`--name`이 있으면 그 이름으로), 나머지는 오류를 냅니다.
+
+```
+cozzle browser open <url> [--split] [--new] [--name 이름] [--focus]   # goto도 같음. 로드 완료까지 기다림
+cozzle browser info                     # tab, url, title, device
+cozzle browser snapshot [--limit 300]   # 클릭·입력 가능한 요소와 ref(e1, e2…)
+cozzle browser click <ref|css>
+cozzle browser fill <ref|css> <text>    # input·textarea·select·contenteditable
+cozzle browser press [key]              # 기본 Enter. Tab, Escape …
+cozzle browser scroll [up|down|top|bottom|ref]  # 기본 down
+cozzle browser wait <css|text:글자>
+cozzle browser text [--max 8000]
+cozzle browser html [css] [--max 20000]
+cozzle browser back | forward | reload
+cozzle browser device <fit|mobile|tablet|pc|tv>
+cozzle browser extensions               # 설치한 확장·사용자 스크립트 목록
+```
+
+- `open`은 대상 탭을 다시 씁니다. `--new`면 새 탭에 엽니다. `--split`은 옆 칸에 보입니다.
+- 페이지를 기다리는 명령은 `--timeout <ms>`(기본 15000)를 받습니다.
+- 작업 순서: `open` → `snapshot` → ref로 `click`·`fill` → 다시 `snapshot`이나 `text`로 확인.
+- ref는 페이지가 바뀌면 다시 `snapshot`으로 받습니다.
+- `about:` 페이지처럼 Cozzle 런타임이 없는 페이지에서는 페이지 명령이 실패합니다.
+- `extensions`는 목록만 봅니다(`supported`, 확장의 `id`·`name`·`version`·`enabled`·`action`, 사용자 스크립트의 `file`·`name`·`match`·`enabled`). 설치는 사용자가 설정에서 합니다.[^extensions]
+
+### 페이지 위에 그리기
+
+```
+cozzle browser draw box <ref|css> [--label 글자]
+cozzle browser draw highlight <ref|css> [--label 글자]
+cozzle browser draw rect|ellipse|highlight|box <x> <y> <w> <h> [--label 글자]
+cozzle browser draw arrow|line <x1> <y1> <x2> <y2> [--label 글자]
+cozzle browser draw text <x> <y> <글자>
+cozzle browser draw clear
+  공통: --color '#FF2D55'   좌표는 문서 기준 CSS 픽셀
+```
+
+그림은 클릭을 막지 않고 스크롤을 따라갑니다. 좌표를 짐작하기보다 `snapshot`의 ref로 `box`·`highlight`를 쓰는 편이 정확합니다.
+
+### 개발자 도구
+
+```
+cozzle browser console [--clear]   # console.* 출력과 JS 오류(최근 500건)
+cozzle browser network [--clear]   # fetch·XHR: method, url, status, ms (최근 300건)
+cozzle browser eval <js>           # 식의 값(JSON)
+cozzle browser storage             # localStorage·sessionStorage
+cozzle browser cookies             # 지금 주소의 쿠키(HttpOnly 포함)
+cozzle browser perf                # 로드 시간·리소스 수
+cozzle browser devtools            # 사용자에게 웹 검사기를 엽니다
+```
+
+## 파일 열기
+
+```
+cozzle open <파일> [--line N]
+```
+
+상대 경로는 명령을 친 셸의 작업 폴더 기준입니다. 결과: `{ id, kind: editor }`. 자세한 동작은 [파일 편집기](File-Editor-ko.md)에 있습니다.
+
+## 에이전트
+
+```
+cozzle agents [id|self]     # 그 탭 Claude Code가 띄운 서브에이전트: id, name, kind, state, elapsed
+cozzle agent config         # 이 워크스페이스의 Claude Code·Codex 구성
+```
+
+`agent config`의 열: `tool`(claude·codex), `kind`(instructions·settings·skill·command·prompt·agent·rule·mcp·plugin), `scope`(project·parent·user), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않습니다.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.
+
+## 설정 읽기
+
+```
+cozzle settings [list|get <키>] [--scope user|workspace]
+```
+
+- 범위를 빼면 실제 값(기본값 ← 사용자 ← 워크스페이스)을 보입니다.
+- `--scope user`는 사용자 파일 값, `--scope workspace`는 `.cozzle/settings.json`이 덮어쓰는 키만 보입니다.
+- 키는 `settings.json`의 이름 그대로입니다(`terminalFontSize`, `browser.zoom` 등).
+- 읽기만 합니다. 앱에 묻지 않고 설정 파일을 직접 읽으며, 워크스페이스는 터미널의 `COZZLE_WORKSPACE`(없으면 지금 폴더)로 정합니다.[^cli]
+
+```sh
+cozzle settings get browser.zoom
+cozzle settings --scope workspace
+```
+
+에이전트 안내에는 설정 파일을 직접 고치지 말고 사용자에게 부탁하라고 적혀 있습니다. 범위 규칙은 [설정](Settings-ko.md#사용자-설정과-워크스페이스-설정)에 있습니다.
+
+## 그 밖
+
+```
+cozzle search <검색어>                 # 이 워크스페이스에서 git grep (path, line, text)
+cozzle git status                      # 바뀐 파일 (path, change)
+cozzle git log [--limit 20]            # hash, subject, author, when, refs
+cozzle panel <files|scm|search|agent|notifications|settings>
+cozzle notify <제목> [내용]            # Cozzle 알림 + 운영체제 알림
+cozzle guide                           # help, --help, -h도 같음
+```
+
+- `panel`은 `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림`, `설정`도 받습니다. `sessions`·`세션`은 에이전트 구역의 세션 탭을 엽니다.
+- `notify`는 설정에서 시스템 알림을 끄지 않았다면 운영체제 알림으로도 뜹니다.
+
+## 예시: 화면 확인하기
+
+```sh
+cozzle browser open localhost:3000 --name preview --split
+cozzle browser device mobile
+cozzle browser snapshot
+cozzle browser click e4
+cozzle browser text --max 2000
+cozzle browser draw box e9 --label "버튼이 잘림"
+cozzle notify "확인 부탁" "모바일 화면에서 결제 버튼이 잘립니다"
+```
+
+[^ipc]: src/ipc.rs
+[^commands]: src/commands.rs
+[^extensions]: src/extensions.rs
+[^agent-config]: src/agent_config.rs
+[^cli]: src/bin/cozzle-cli.rs

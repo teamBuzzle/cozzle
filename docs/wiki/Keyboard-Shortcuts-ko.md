@@ -1,0 +1,124 @@
+---
+type: Reference
+title: "단축키"
+description: "macOS·Windows·Linux의 Cozzle 단축키 전체와 macOS 메뉴 막대를 정리합니다."
+tags: [shortcuts]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
+sources:
+  - id: shortcuts
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/shortcuts.rs
+    title: "src/shortcuts.rs"
+  - id: menubar
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/menubar.rs
+    title: "src/menubar.rs"
+---
+
+[English](Keyboard-Shortcuts.md) | 한국어
+
+# 단축키
+
+Cozzle의 모든 단축키를 운영체제별로 정리한 표입니다. 모든 버튼과 동작의 키는 레포의 표 하나(`src/shortcuts.rs`)에 있고, 설정 패널, 명령 팔레트, 버튼 위 이름표, macOS 메뉴 막대가 모두 이 표를 읽습니다.[^shortcuts]
+
+- **키 이름표**: `⌘`(macOS 밖 `Ctrl`)나 `⌥`(`Alt`)만 **3초** 누르고 있으면 그 키를 쓰는 버튼과 탭 위에 단축키가 뜹니다.
+- **명령 팔레트**: `⇧⌘P`. 아래 표의 모든 동작을 이름으로 찾아 실행합니다.
+- **목록 보기**: [설정](Settings-ko.md) → 단축키, 또는 메뉴 막대 도움말 → **단축키 보기**.
+
+## macOS 밖의 키
+
+macOS 밖에서는 `⌘`를 `Ctrl`로 바꿉니다. 글자·기호 키의 `Ctrl` 조합은 셸이 쓰므로(`Ctrl+W` 낱말 지우기, `Ctrl+L` 화면 지우기 등) 아래처럼 나눠 서로 겹치지 않게 합니다.
+
+| macOS | Windows·Linux |
+|---|---|
+| `⌘X` | `Ctrl+Shift+X` |
+| `⇧⌘X` | `Ctrl+Alt+Shift+X` |
+| `⌥⌘X` | `Ctrl+Alt+X` |
+
+숫자 키(`⌘1`→`Ctrl+1`)와 `⌘↩`(`Ctrl+Enter`)는 `Ctrl`로만 바꿉니다.
+
+## 전체 표
+
+| 동작 | macOS | Windows·Linux |
+|---|---|---|
+| 명령 팔레트 | `⇧⌘P` | `Ctrl+Alt+Shift+P` |
+| 새 탭 (터미널) | `⌘T` | `Ctrl+Shift+T` |
+| 새 브라우저 탭 | `⇧⌘B` | `Ctrl+Alt+Shift+B` |
+| 새 Git 그래프 탭 | `⇧⌘H` | `Ctrl+Alt+Shift+H` |
+| 탭 닫기 | `⌘W` | `Ctrl+Shift+W` |
+| 탭 복제 | `⇧⌘D` | `Ctrl+Alt+Shift+D` |
+| 탭 이름 바꾸기 | `F2` | `F2` |
+| 다음 탭 | `⇧⌘]` (또는 `⌃Tab`) | `Ctrl+Alt+Shift+]` (또는 `Ctrl+Tab`) |
+| 이전 탭 | `⇧⌘[` (또는 `⌃⇧Tab`) | `Ctrl+Alt+Shift+[` (또는 `Ctrl+Shift+Tab`) |
+| 1~10번째 탭 | `⌘1` … `⌘9`, `⌘0` | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` |
+| 화면 나누기·합치기 | `⌘\` | `Ctrl+Shift+\` |
+| 새 워크스페이스 | `⌘N` | `Ctrl+Shift+N` |
+| 워크스페이스 닫기 | `⇧⌘W` | `Ctrl+Alt+Shift+W` |
+| 워크스페이스 접기·펴기 | `⌥⌘[` | `Ctrl+Alt+[` |
+| 1~10번째 워크스페이스 | `⌥1` … `⌥9`, `⌥0` | `Alt+1` … `Alt+9`, `Alt+0` |
+| 왼쪽 사이드바 접기·펴기 | `⌘B` | `Ctrl+Shift+B` |
+| 오른쪽 패널 접기·펴기 | `⌥⌘B` | `Ctrl+Alt+B` |
+| 파일 | `⇧⌘E` | `Ctrl+Alt+Shift+E` |
+| 소스 제어 | `⇧⌘G` | `Ctrl+Alt+Shift+G` |
+| 검색 | `⇧⌘F` | `Ctrl+Alt+Shift+F` |
+| 에이전트 | `⇧⌘S` | `Ctrl+Alt+Shift+S` |
+| 알림 | `⇧⌘N` | `Ctrl+Alt+Shift+N` |
+| 알림 모두 지우기 | `⌥⌘K` | `Ctrl+Alt+K` |
+| 설정 | `⌘,` | `Ctrl+Shift+,` |
+| 커밋 | `⌘↩` | `Ctrl+Enter` |
+| 올리기 (push) | `⌥⌘P` | `Ctrl+Alt+P` |
+| 브라우저 주소 칸 | `⌘L` | `Ctrl+Shift+L` |
+| 브라우저 새로 고침 | `⌘R` | `Ctrl+Shift+R` |
+| 브라우저 뒤로 | `⌘[` | `Ctrl+Shift+[` |
+| 브라우저 앞으로 | `⌘]` | `Ctrl+Shift+]` |
+| 브라우저 화면 크기 바꾸기 | `⇧⌘M` | `Ctrl+Alt+Shift+M` |
+| 파일 저장 | `⌘S` | `Ctrl+Shift+S` |
+| 터미널에서 찾기 | `⌘F` | `Ctrl+Shift+F` |
+
+## macOS 앱·창 키
+
+macOS에서만 표에 들어 있습니다. 다른 운영체제는 창 관리자가 맡습니다.
+
+| 동작 | 키 |
+|---|---|
+| Cozzle 종료 | `⌘Q` |
+| Cozzle 가리기 | `⌘H` |
+| 기타 가리기 | `⌥⌘H` |
+| 창 최소화 | `⌘M` |
+| 전체 화면 | `⌃⌘F` |
+
+## 터미널 찾기 줄에서
+
+찾기 줄에 포커스가 있을 때만 걸립니다. [터미널](Terminal-ko.md#터미널에서-찾기)
+
+| 동작 | macOS | Windows·Linux |
+|---|---|---|
+| 다음 찾기 | `⌘G` 또는 Enter | `Ctrl+Shift+G` 또는 Enter |
+| 이전 찾기 | `⇧⌘G` 또는 `⇧Enter` | `Ctrl+Alt+Shift+G` 또는 `Shift+Enter` |
+| 대소문자 구분 | `⌥⌘C` | `Ctrl+Alt+C` |
+| 닫기 | Esc | Esc |
+
+## 터미널에서만 쓰는 키
+
+[터미널](Terminal-ko.md#줄-편집-키-macos) 페이지에 있습니다: 줄 편집(`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`), 복사·붙여넣기, 화면 지우기(`⌘K`), 글자 크기(`⌘=`·`⌘-`), 스크롤(`Shift+PageUp` 등).
+
+## 브라우저에서
+
+페이지가 키보드를 쥐고 있을 때도 위 표의 단축키가 동작합니다. 페이지 안 복사·붙여넣기·잘라내기·모두 선택·되돌리기(`⌘C`·`⌘V`·`⌘X`·`⌘A`·`⌘Z`)는 페이지가 그대로 받습니다.
+
+## macOS 메뉴 막대
+
+화면 맨 위 메뉴 막대에 Cozzle 메뉴가 있습니다. 항목 옆에 위 표의 단축키가 보입니다.[^menubar]
+
+| 메뉴 | 항목 |
+|---|---|
+| Cozzle | Cozzle에 관하여, 설정…, 서비스, Cozzle 가리기, 기타 가리기, 모두 보기, Cozzle 종료 |
+| 파일 | 새 터미널 탭, 새 브라우저 탭, 새 Git 그래프 탭, 워크스페이스 열기…, 워크스페이스 닫기, 저장, 탭 닫기 |
+| 편집 | 실행 취소, 다시 실행, 잘라내기, 복사, 붙여넣기, 모두 선택, 찾기 |
+| 보기 | 명령 팔레트, 사이드바·패널·워크스페이스 접기, 화면 나누기·합치기, 오른쪽 패널 구역, 터미널 글자 크게·작게 |
+| 이동 | 다음·이전 탭, 탭으로 가기(1~9번째), 탭 복제, 탭 이름 바꾸기, 브라우저 뒤로·앞으로·새로 고침·주소 칸·화면 크기 |
+| 창 | 최소화, 확대/축소, 모두 앞으로 가져오기 |
+| 도움말 | Cozzle 위키, 문제 제보…, 단축키 보기 |
+
+**Cozzle에 관하여**는 이름, 버전, 저장소 링크, MIT 라이선스를 담은 정보 창을 엽니다. 다른 운영체제에는 아직 정보 창이 없습니다.
+
+[^shortcuts]: src/shortcuts.rs
+[^menubar]: src/menubar.rs

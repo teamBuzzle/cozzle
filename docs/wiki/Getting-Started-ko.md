@@ -1,0 +1,124 @@
+---
+type: Guide
+title: "시작하기"
+description: "Cozzle을 설치하거나 빌드하고, 첫 워크스페이스를 열고, 세션 복원이 동작하는 방식을 다룹니다."
+tags: [install, setup]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
+sources:
+  - id: release
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/release.yml
+    title: ".github/workflows/release.yml"
+  - id: readme
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/README.md
+    title: "README.md"
+  - id: session
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/session.rs
+    title: "src/session.rs"
+---
+
+[English](Getting-Started.md) | 한국어
+
+# 시작하기
+
+이 페이지를 따라 하면 Cozzle을 설치하고, 첫 워크스페이스를 열고, 터미널에서 에이전트를 켭니다.
+
+## 1. 설치하기
+
+### Releases에서 받기 (macOS)
+
+[Releases](https://github.com/teamBuzzle/cozzle/releases)가 비어 있으면 아직 첫 릴리스 전입니다. 그때는 [직접 빌드](#직접-빌드하기)하세요.
+
+릴리스 앱은 Apple 실리콘과 Intel에서 모두 도는 유니버설 앱입니다. macOS 12 이상이 필요합니다.[^release]
+
+1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `Cozzle-<버전>-macos-universal.dmg`(또는 `.zip`)를 받습니다.
+2. dmg를 열고 Cozzle을 응용 프로그램 폴더로 끌어 놓습니다.
+3. Finder에서 Cozzle을 **우클릭 → 열기**로 처음 한 번 엽니다. 앱이 아직 공증을 받지 않아 그냥 열면 경고가 뜹니다. 아래 명령으로도 됩니다.
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Cozzle.app
+```
+
+받은 파일이 맞는지 확인하려면 같은 릴리스의 `SHA256SUMS.txt`와 비교합니다.
+
+```sh
+shasum -a 256 Cozzle-*-macos-universal.dmg
+```
+
+릴리스 앱에는 `cozzle` 명령(`cozzle-cli`)이 들어 있습니다. Windows·Linux용 릴리스는 아직 없으니 직접 빌드하세요. 릴리스가 나오는 방식은 [릴리스와 버전](Releases-and-Versioning-ko.md)에 있습니다.
+
+### 직접 빌드하기
+
+준비물:
+
+- Rust 툴체인. 에디션 2024를 쓰므로 Rust 1.85 이상이 필요합니다.
+- `git`. Git 그래프, 소스 제어, 검색, 파일 목록 색이 모두 `git`을 부릅니다.
+- `curl`. 커밋 작성자 프로필 이미지와 Claude 사용량을 받을 때 씁니다. 없어도 앱은 돕니다.
+
+```sh
+git clone https://github.com/teamBuzzle/cozzle.git
+cd cozzle
+cargo build --release
+```
+
+`target/release/`에 실행 파일 두 개가 생깁니다.[^readme]
+
+| 파일 | 하는 일 |
+|---|---|
+| `cozzle` | 앱 |
+| `cozzle-cli` | Cozzle 터미널에서 쓰는 `cozzle` 명령. 앱 실행 파일과 **같은 폴더**에 있어야 합니다 |
+
+개발 중에는 `cargo run -- <폴더>`로 앱을 바로 켭니다. `cargo run`은 앱만 다시 빌드하므로, `cozzle` 명령을 고쳤다면 `cargo build`를 한 번 더 합니다.
+
+macOS 앱 꾸러미를 만들려면:
+
+```sh
+cargo install cargo-bundle
+cargo bundle --release
+cp target/release/cozzle-cli target/release/bundle/osx/Cozzle.app/Contents/MacOS/
+```
+
+마지막 줄을 빼면 그 앱의 터미널에서 `cozzle` 명령이 동작하지 않습니다.
+
+브라우저 탭은 운영체제 웹뷰를 씁니다(macOS WKWebView, Windows WebView2, Linux WebKitGTK). Cozzle은 macOS에서 매일 쓰며 만들고, Windows·Linux 빌드는 아직 꾸준히 시험하지 않습니다. 운영체제별 차이는 [FAQ](FAQ-ko.md#알려진-한계)에 있습니다.
+
+## 2. 실행하기
+
+릴리스 앱은 응용 프로그램 폴더에서 Cozzle을 엽니다. 직접 빌드했다면 폴더를 인자로 줍니다.
+
+```sh
+# 폴더 하나
+./target/release/cozzle ~/dev/my-app
+
+# 폴더 여러 개. 각각 워크스페이스가 됩니다
+./target/release/cozzle ~/dev/my-app ~/dev/my-api
+```
+
+- 없는 경로나 폴더가 아닌 인자는 건너뜁니다.
+- 폴더 없이 켜면 [지난 세션](#세션-복원)을 되살립니다. 지난 세션이 없으면 지금 폴더를 엽니다.
+
+## 3. 첫 워크스페이스 열기
+
+1. 왼쪽 사이드바의 **새 워크스페이스**를 누르거나 `⌘N`(macOS 밖 `Ctrl+Shift+N`)을 누릅니다.
+2. 폴더를 고릅니다. 워크스페이스가 생기고 그 폴더에서 터미널 탭이 열립니다.
+3. 터미널에서 `claude`나 `codex`를 실행합니다. 에이전트가 `cozzle` 명령을 알고 시작합니다. 자세한 내용은 [AI 에이전트](AI-Agents-ko.md)에 있습니다.
+
+## 세션 복원
+
+Cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/session.json`에 저장합니다. 폴더 없이 다시 켜면 아래를 되살립니다.[^session]
+
+- 워크스페이스와 접힘 상태, 마지막으로 보던 워크스페이스와 탭
+- 탭 종류, 붙인 이름, 순서
+- 터미널의 작업 폴더
+- 브라우저 탭이 보던 주소(`http`·`https`만)
+- 편집 탭이 열던 파일
+- 화면 나누기 상태(두 칸의 탭, 방향, 비율)
+- 좌우 사이드바의 넓이와 접힘
+- 터미널에서 돌던 Claude Code·Codex 세션. 그 탭에서 `claude --resume <번호>` 또는 `codex resume <번호>`가 자동으로 실행됩니다.
+
+그새 지워진 폴더의 워크스페이스와 지워진 파일의 편집 탭은 되살리지 않습니다. 터미널 화면 글자와 셸 기록은 복원하지 않습니다. 브라우저 로그인이 남는 방식은 [브라우저](Browser-ko.md#로그인-유지)에 있습니다.
+
+다음: [워크스페이스와 탭](Workspaces-and-Tabs-ko.md)
+
+[^release]: .github/workflows/release.yml
+[^readme]: README.md
+[^session]: src/session.rs

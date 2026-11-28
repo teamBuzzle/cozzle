@@ -1,0 +1,104 @@
+---
+type: Guide
+title: "터미널"
+description: "터미널 탭의 키, 터미널 안 찾기, 터미널 설정을 다룹니다."
+tags: [terminal]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+sources:
+  - id: readme
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/README.md
+    title: "README.md"
+  - id: term-find
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/term_find.rs
+    title: "src/term_find.rs"
+  - id: shortcuts
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/shortcuts.rs
+    title: "src/shortcuts.rs"
+  - id: settings
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
+    title: "src/settings.rs"
+---
+
+[English](Terminal.md) | 한국어
+
+# 터미널
+
+터미널 탭은 Ghostty 엔진으로 그립니다.[^readme] 셸은 탭의 작업 폴더에서 시작하고, `cd`로 옮기면 탭의 작업 폴더도 따라 바뀝니다. 작업 폴더는 하단 상태 줄 오른쪽에 보입니다.
+
+## 열기와 닫기
+
+- `⌘T`: 새 터미널. 시작 폴더는 [설정](Settings-ko.md#터미널)의 **새 탭 폴더**를 따릅니다(기본 워크스페이스 루트).
+- 파일 패널에서 폴더 우클릭 → **여기서 터미널 열기**
+- 셸이 끝나면(`exit`) 탭이 닫힙니다. 비정상 종료면 [알림](Side-Panels-ko.md#알림)에 종료 코드가 남습니다.
+- 프로그램이 돌고 있는 탭은 한 번 더 닫아야 닫힙니다. 설정 → 터미널 → **실행 중이면 닫기 확인**으로 끕니다.
+
+보지 않는 터미널도 뒤에서 계속 돕니다. 에이전트는 `cozzle tab read`로 백그라운드 터미널 화면도 읽습니다.
+
+## 터미널에서 찾기
+
+`⌘F`(macOS 밖 `Ctrl+Shift+F`)를 누르면 터미널 위 오른쪽에 찾기 줄이 뜹니다. 화면 밖 스크롤백까지 찾습니다.[^term-find]
+
+1. 찾을 글자를 적습니다. 찾은 곳이 칠해지고 `3/12`처럼 개수가 나옵니다.
+2. Enter나 `⌘G`로 다음, `⇧Enter`나 `⇧⌘G`로 이전 결과로 갑니다. 화면 밖이면 그 줄이 보이게 스크롤합니다.
+3. `⌥⌘C`로 대소문자 구분을 켜고 끕니다.
+4. Esc로 닫으면 포커스가 터미널로 돌아갑니다.
+
+찾기를 열 때 스크롤백을 한 화면씩 넘기며 모으므로, 스크롤백이 길면 잠깐 "찾는 중…"이 보입니다.
+
+## 줄 편집 키 (macOS)
+
+macOS에서 흔히 쓰는 키를 셸이 아는 제어 문자로 바꿔 보냅니다.[^shortcuts]
+
+| 키 | 동작 | 보내는 것 |
+|---|---|---|
+| `⌘←` | 줄 맨 앞으로 | `Ctrl+A` |
+| `⌘→` | 줄 맨 끝으로 | `Ctrl+E` |
+| `⌘⌫` | 커서 앞 줄 전체 지우기 | `Ctrl+U` |
+| `⌥←` | 낱말 하나 앞으로 | `Esc b` |
+| `⌥→` | 낱말 하나 뒤로 | `Esc f` |
+| `⌥⌫` | 앞 낱말 지우기 | `Ctrl+W` |
+
+Windows·Linux에서는 `Ctrl+←`·`Ctrl+→`가 낱말 이동입니다. 그 밖의 `Ctrl` 조합(`Ctrl+W`, `Ctrl+L` 등)은 셸로 그대로 갑니다. 그래서 macOS 밖의 Cozzle 단축키는 `Ctrl+Shift` 조합을 씁니다.
+
+## 터미널 키
+
+| 동작 | macOS | Windows·Linux |
+|---|---|---|
+| 복사 | `⌘C` | `Ctrl+Shift+C` |
+| 붙여넣기 | `⌘V` | `Ctrl+Shift+V` |
+| 모두 선택 | `⌘A` | `Ctrl+Shift+A` |
+| 화면 지우기 | `⌘K` | `Ctrl+Shift+K` |
+| 찾기 | `⌘F` | `Ctrl+Shift+F` |
+| 글자 키우기·줄이기 | `⌘=`·`⌘-` | `Ctrl+=`·`Ctrl+-` |
+| 한 쪽 위·아래로 | `Shift+PageUp`·`Shift+PageDown` | 같음 |
+| 맨 위·맨 아래로 | `Shift+Home`·`Shift+End` | 같음 |
+| 한 줄 위·아래로 | `Shift+↑`·`Shift+↓` | 같음 |
+
+`⌘0`은 10번째 탭으로 가는 키라서 글자 크기 되돌리기에 쓰지 않습니다. 키로 바꾼 글자 크기는 그 자리에서만 바뀝니다. 저장되는 기본 크기는 설정에서 정합니다.
+
+우클릭 메뉴: 복사(선택이 있을 때), 붙여넣기, 모두 선택, 화면 지우기, 작업 폴더 경로 복사, Finder에서 보기.
+
+## 터미널 설정
+
+[설정](Settings-ko.md#터미널) → 터미널에서 바꿉니다. 글꼴·모양·동작은 열린 터미널에 바로 들어가고, 셸과 스크롤백은 새 탭부터 적용됩니다.[^settings]
+
+| 묶음 | 항목 |
+|---|---|
+| 글꼴 | 글꼴(설치된 고정폭 글꼴), 글자 크기, 굵기, 줄 간격 |
+| 모양 | 색 테마(어둡게·밝게·검정), 커서 모양, 커서 깜빡임 |
+| 동작 | 선택하면 복사, 여러 줄 붙여넣기 확인, 실행 중이면 닫기 확인, 벨, ⌘클릭한 링크를 열 곳 |
+| 셸 | 셸과 셸 인자, 새 탭 폴더, 스크롤백 |
+
+## Cozzle이 터미널에 넣는 것
+
+Cozzle 터미널 안에서만 아래가 준비됩니다.
+
+- `cozzle` 명령과 환경 변수 `COZZLE_ADDR`, `COZZLE_TOKEN`, `COZZLE_TAB`, `COZZLE_CLI`, `COZZLE_WORKSPACE`(워크스페이스 루트). [Cozzle 명령](Cozzle-CLI-ko.md)
+- 셸이 zsh·bash·sh면 `claude`, `codex` 셸 함수. 에이전트를 켤 때 안내와 권한 옵션을 붙입니다. [AI 에이전트](AI-Agents-ko.md)
+
+셸이 시작할 때 Cozzle이 이 함수 정의를 입력하고 `clear`로 화면을 지웁니다. 정의 줄은 앞에 공백을 붙여 셸 기록에 남지 않게 합니다.
+
+[^readme]: README.md
+[^term-find]: src/term_find.rs
+[^shortcuts]: src/shortcuts.rs
+[^settings]: src/settings.rs

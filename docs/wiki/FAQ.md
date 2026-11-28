@@ -1,0 +1,126 @@
+---
+type: Guide
+title: "FAQ and troubleshooting"
+description: "Fixes for common Cozzle problems, listed by symptom, and the known limitations."
+tags: [troubleshooting, faq]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
+sources:
+  - id: extensions
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/extensions.rs
+    title: "src/extensions.rs"
+  - id: close-prs
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/close-external-prs.yml
+    title: ".github/workflows/close-external-prs.yml"
+---
+
+English | [한국어](FAQ-ko.md)
+
+# FAQ and troubleshooting
+
+Use this page to look up a problem by its symptom when Cozzle does not work as expected. Each entry gives the cause and the fix. If your problem is not here, tell us in an [issue](https://github.com/teamBuzzle/cozzle/issues/new/choose). You can write in any language. See [Feedback and issues](Feedback-and-Issues.md).
+
+## Troubleshooting
+
+### `cozzle: command not found` in a terminal
+
+The `cozzle` command is set up only when `cozzle-cli` is in the same folder as the app binary.
+
+```sh
+cargo build --release          # also builds cozzle-cli
+ls target/release/cozzle-cli
+```
+
+The `Cozzle.app` from [Releases](https://github.com/teamBuzzle/cozzle/releases) contains `cozzle-cli`. If you built the app yourself with `cargo bundle`, copy `cozzle-cli` into `Cozzle.app/Contents/MacOS/`. The command then works in terminal tabs that you **open afterwards**.
+
+### macOS blocks the app as from an unidentified developer
+
+The release app is not notarized yet. The first time, open Cozzle from Finder with **right-click → Open**. You can also run:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Cozzle.app
+```
+
+### "Cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다"
+
+This message means "can be used only in a terminal opened by the Cozzle app". You are in a terminal outside Cozzle, or in a shell that lost the `COZZLE_ADDR` and `COZZLE_TOKEN` environment variables (`sudo -i`, `env -i`, a remote session and so on). Run the command again in a Cozzle terminal tab.
+
+### The agent does not know the `cozzle` command
+
+- If the shell is not zsh, bash or sh (fish, nu and so on), the shell functions that add the guide are not defined. Switch shells, or give the agent the output of `cozzle guide` yourself.
+- `command claude` runs the original command without the guide.
+- Subcommands (`claude mcp …`, `codex login` and so on) never get the guide.
+
+### Claude limits are missing in the status bar
+
+You need to be signed in to Claude Code, and `curl` must be installed. When the usage API fails, Cozzle leaves the field empty and does not ask again for 5 minutes. The model and context come from the session log, so they still appear.
+
+### Avatar does not update
+
+Cozzle also remembers "no image" answers, so a person who added a photo later still shows initials. Delete the cache and open the Git graph tab again:
+
+```sh
+rm ~/.cache/cozzle/avatars/*.none
+```
+
+### Browser extensions cannot be installed
+
+If Settings → Extensions shows "이 운영체제 버전에서는 확장을 쓸 수 없습니다" (extensions are not available on this OS version), your operating system cannot run extensions. Extensions need macOS 15.4 or later. User scripts (`.user.js`) work on every operating system.[^extensions]
+
+### Sign out of all sites in the browser
+
+Go to Settings → Browser, click **Clear cookies and site data** (쿠키·사이트 데이터 지우기), and confirm with **Clear all** (모두 지우기). This deletes the cookies and stored data of every site.
+
+### A terminal tab does not close on the first try
+
+A terminal tab with a running program closes only on the second try. To turn this off, go to Settings → Terminal → **Confirm close while running** (실행 중이면 닫기 확인).
+
+### An editor tab with unsaved changes does not close
+
+Cozzle stops the first attempt and shows a notification. Press `⌘S` to save, or close the tab again to discard the changes.
+
+### Checkout fails in the Git graph
+
+Git refuses a checkout that conflicts with uncommitted changes. Its message appears to the right of the search box. Commit the changes, or set them aside with `git stash` in a terminal, and try again.
+
+## Known limitations
+
+**Operating systems**
+- On Windows, [Prevent sleep while working](AI-Agents.md#prevent-sleep-while-working) does not work yet.
+- Only on macOS does Cozzle show browser JS dialogs (`alert`, `confirm`, `prompt`) itself. Other systems use the web view engine's default behavior.
+- Browser extensions need macOS 15.4 or later.
+- The info panel (About Cozzle) and the menu bar exist only on macOS.
+- Windows and Linux builds are not tested regularly yet.
+
+**Screen and tabs**
+- Tabs can be dragged only within their workspace.
+- The split view shows at most two tabs of the workspace you are viewing.
+- Editor tabs cannot be duplicated.
+- The file tree shows at most 2,000 rows at a time.
+- The browser opens only `http` and `https`. New-window links open in the same tab (a setting can send them to the default browser).
+
+**Git**
+- The Git graph shows the latest 1,000 commits and cuts the graph above 8 lanes.
+- A commit always stages all changes (`git add --all`). To commit only some changes, use a terminal.
+- Avatars are downloaded one author at a time. In a repository with many authors, it takes a while until all appear.
+
+**Editor**
+- Files over 2 MB and files that are not UTF-8 do not open.
+- An open tab does not reload a file that changed outside Cozzle.
+
+**Agents**
+- Claude's remaining context is an estimate. The window is taken as 200K, or 1M when the model name contains `[1m]` or the count is over 200K.
+- Search shows up to 500 lines, notifications up to 100, and the session list up to 50.
+- Only Claude Code subagents appear. Codex logs do not record subagents separately.
+
+## Other questions
+
+### Where data goes
+
+Cozzle has no account, server or telemetry. Every outbound request is listed in [Security and privacy](Security-and-Privacy.md#outbound-network-requests).
+
+### Outside pull requests are not accepted
+
+Pull requests from outside the team are closed automatically.[^close-prs] Send bugs, ideas and questions as [issues](Feedback-and-Issues.md).
+
+[^extensions]: src/extensions.rs
+[^close-prs]: .github/workflows/close-external-prs.yml
