@@ -213,6 +213,7 @@ pub fn markdown_view(
     remote_images: bool,
 ) -> TextView {
     let images = base.clone();
+    let text = frontmatter_table(&text).map_or(text, SharedString::from);
     TextView::markdown(("markdown-view", id), text)
         .scrollable(true)
         .selectable(true)
@@ -233,6 +234,47 @@ pub fn markdown_view(
                 cx,
             );
         })
+}
+
+/// 문서 맨 앞 YAML 머리말(`---` … `---`)을 이름·값 표로 바꾼다. 머리말이 없으면 None.
+/// 최상위 `이름: 값` 줄만 칸으로 나누고, 들여 쓴 줄은 앞 값에 잇는다.
+fn frontmatter_table(text: &str) -> Option<String> {
+    let rest = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))?;
+    let end = rest
+        .match_indices("\n---")
+        .map(|(i, _)| i)
+        .find(|&i| matches!(rest[i + 4..].chars().next(), None | Some('\n' | '\r')))?;
+    let (head, body) = (&rest[..end], &rest[end + 4..]);
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for line in head.lines() {
+        let top = !line.starts_with([' ', '\t', '-']);
+        match line.split_once(':') {
+            Some((key, value)) if top && !key.trim().is_empty() => {
+                rows.push((key.trim().to_owned(), value.trim().to_owned()))
+            }
+            _ => {
+                if let Some((_, value)) = rows.last_mut() {
+                    if !value.is_empty() {
+                        value.push(' ');
+                    }
+                    value.push_str(line.trim());
+                }
+            }
+        }
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let cell = |s: &str| s.replace('|', "\\|");
+    let mut out = String::from("| | |\n|---|---|\n");
+    for (key, value) in rows {
+        out.push_str(&format!("| **{}** | {} |\n", cell(&key), cell(&value)));
+    }
+    out.push('\n');
+    out.push_str(body.trim_start_matches(['\r', '\n']));
+    Some(out)
 }
 
 #[derive(Debug, PartialEq)]
@@ -1226,6 +1268,16 @@ impl CompletionProvider for SnippetCompletions {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn frontmatter_becomes_table() {
+        let doc = "---\nname: commit-push\ndescription: a | b\n  more\n---\n# Title\n";
+        let out = super::frontmatter_table(doc).unwrap();
+        assert!(out.starts_with("| | |\n|---|---|\n| **name** | commit-push |\n"));
+        assert!(out.contains("| **description** | a \\| b more |\n\n# Title"));
+        assert!(super::frontmatter_table("# no front\n").is_none());
+        assert!(super::frontmatter_table("---\nunclosed: x\n").is_none());
+    }
+
     use super::*;
 
     #[test]
