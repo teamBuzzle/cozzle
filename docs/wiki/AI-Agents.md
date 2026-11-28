@@ -85,7 +85,7 @@ Agents read the same list with `cozzle agents`.
 
 ## View the agent configuration
 
-The **Configuration** (구성) tab of the [Agent section](Side-Panels.md#agent) in the right panel shows the instructions (`CLAUDE.md`, `AGENTS.md`), a settings summary, skills, commands, rules, MCP servers and plugins that apply to the workspace. Agents read the same list with `cozzle agent config` and open this tab for you with `cozzle panel agent`.[^agent-config]
+The **Configuration** (구성) tab of the [Agent section](Side-Panels.md#agent) in the right panel shows, for Claude Code or Codex, the rules, skills, subagents, commands, MCP servers and hooks that load in the workspace. Agents read the full list with `cozzle agent config` and open this tab for you with `cozzle panel agent`.[^agent-config]
 
 ## Skip permission prompts
 

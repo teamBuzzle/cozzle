@@ -83,21 +83,29 @@ The Agent section has two tabs: **Configuration** (구성) and **Sessions** (세
 
 ### Configuration
 
-This tab lists the Claude Code and Codex configuration that applies to the workspace, grouped by kind in collapsible groups.[^agent-config]
+This tab shows what Claude Code or Codex loads in the workspace.[^agent-config]
 
-| Kind | Examples |
+1. Pick **Claude Code** or **Codex** at the top.
+2. Click a group to expand it. Groups start collapsed, and empty groups are hidden.
+3. Click an item to open its file in an editor tab. Markdown files open in the view mode, with the frontmatter as a table.
+
+| Group | What it lists |
 |---|---|
-| Instructions | The `CLAUDE.md` and `AGENTS.md` chain (workspace, parent folders, user) |
-| Settings | A summary such as the number of allowed, ask and denied permissions, the default mode, the number of hooks, the model |
-| Skills, commands, prompts, agents, rules | Name and the first line of the description |
-| MCP servers, plugins | Name |
+| Rules (규칙) | `CLAUDE.md` or `AGENTS.md` files, and files in `rules/` |
+| Skills (스킬) | Skills |
+| Subagents (서브에이전트) | Claude Code subagents |
+| Commands (명령) | Slash commands, Codex prompts and workflows |
+| MCP | MCP servers |
+| Hooks (훅) | One row per hook event, with its matcher |
 
-- Each item shows its scope: project, parent folder or user.
-- Click an item to open it in an editor tab. Right-click for Open, Copy path and Show in Finder.
-- Secret values, such as `env` values in settings and the `env` and `headers` of MCP servers, are never shown.
+- Each row shows the name, a scope tag (**프로젝트** project, **사용자** user, **플러그인** plugin, or **상위 폴더** parent folder) and a one-line description when there is one.
+- Items from enabled Claude Code plugins appear as `<plugin>:<name>`.
+- When a skill, subagent, command or MCP server has the same name at two levels, only the one that wins is shown, tagged **덮어씀** (overrides). Click the tag to show the hidden one. For Claude Code skills the user one wins; otherwise the project one wins.
+- Right-click an item for Open, Copy path and Show in Finder.
+- Secret values, such as `env` values in settings, hook commands, and the `env` and `headers` of MCP servers, are never shown.
 - The tab reloads when you open it and every 3 seconds while you view it.
 
-Agents read the same list with `cozzle agent config`.
+Agents read the full list, including settings summaries and plugins, with `cozzle agent config`. Its output does not change with this tab.
 
 ### Sessions
 

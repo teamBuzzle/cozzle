@@ -85,7 +85,7 @@ Cozzle은 `<설정 폴더>/projects/<폴더>/<세션>/subagents/` 아래 기록�
 
 ## 에이전트 구성 보기
 
-오른쪽 패널 [에이전트 구역](Side-Panels-ko.md#에이전트)의 **구성** 탭에서 이 워크스페이스에 걸린 지침(`CLAUDE.md`·`AGENTS.md`), 설정 요약, 스킬, 명령, 규칙, MCP 서버, 플러그인을 봅니다. 에이전트는 `cozzle agent config`로 같은 목록을 읽고, `cozzle panel agent`로 사용자에게 이 탭을 엽니다.[^agent-config]
+오른쪽 패널 [에이전트 구역](Side-Panels-ko.md#에이전트)의 **구성** 탭에서 Claude Code나 Codex가 이 워크스페이스에서 읽는 규칙, 스킬, 서브에이전트, 명령, MCP 서버, 훅을 봅니다. 에이전트는 `cozzle agent config`로 전체 목록을 읽고, `cozzle panel agent`로 사용자에게 이 탭을 엽니다.[^agent-config]
 
 ## 권한 확인 없이 실행
 
