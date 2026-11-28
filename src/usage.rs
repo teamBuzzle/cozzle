@@ -4,8 +4,7 @@
 //!   남긴 세션 정보로 기록을 고르고, 없으면 그 폴더의 최신 대화형 기록을 쓴다.
 //! - Claude Code 상태 값: Cozzle 터미널의 `claude`는 상태 줄 명령으로 `cozzle statusline`을 받아
 //!   모델·컨텍스트 창·요금제 한도를 세션마다 파일에 남긴다. 있으면 이것이 먼저다.
-//! - Claude 요금제 한도: 위 파일에서 읽는다. 사용자가 설정에서 켠 경우에만, 파일이 없을 때
-//!   Claude Code가 저장한 OAuth 토큰으로 사용량 API에 묻는다(5분 캐시).
+//! - Claude 요금제 한도: 위 파일에서만 읽는다. 네트워크는 쓰지 않는다.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
