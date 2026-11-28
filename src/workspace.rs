@@ -115,15 +115,16 @@ impl Tab {
 /// 인자 0을 먼저 본다. Claude Code 네이티브 설치본은 실행 파일 이름이 버전(`2.1.3`)이라서다.
 pub fn program_title(name: &str, argv: &[String]) -> Option<(String, bool)> {
     // node는 process.title로 인자 0을 "npm run dev"처럼 통째로 바꾸기도 한다.
+    // 인자는 앞 16개만 본다. 실행기를 겹겹이 쌓은 인자(`node node node …`)도 이 안에서 끝난다.
     let words: Vec<&str> = match argv {
         [] => vec![name],
-        [one] if one.contains(' ') => one.split_whitespace().collect(),
-        _ => argv.iter().map(String::as_str).collect(),
+        [one] if one.contains(' ') => one.split_whitespace().take(16).collect(),
+        _ => argv.iter().take(16).map(String::as_str).collect(),
     };
     if let Some(known) = known_program(&words) {
         return Some((known, true));
     }
-    let first = base(words[0]);
+    let first = base(words.first()?);
     if !is_shell_name(&first.to_ascii_lowercase()) {
         return Some((first, false));
     }
@@ -163,7 +164,7 @@ fn known_program(words: &[&str]) -> Option<String> {
             .collect::<Vec<_>>()
             .join(" ")
     };
-    if let Some(agent) = crate::sessions::agent_of_word(words[0]) {
+    if let Some(agent) = crate::sessions::agent_of_word(words.first()?) {
         return Some(agent.label().to_owned());
     }
     Some(match lower.as_str() {
@@ -867,6 +868,9 @@ mod tests {
             program_title(name, &argv)
         };
         let known = |s: &str| Some((s.to_owned(), true));
+        assert_eq!(program_title("x", &["   ".into()]), None);
+        let deep: Vec<String> = std::iter::repeat_n("node".to_owned(), 10_000).collect();
+        assert!(program_title("node", &deep).is_some());
         assert_eq!(t("2.1.3", &["claude"]), known("Claude Code"));
         assert_eq!(
             t("2.1.3", &["/Users/a/.local/share/claude/versions/2.1.3"]),
