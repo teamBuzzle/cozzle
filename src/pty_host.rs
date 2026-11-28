@@ -124,33 +124,6 @@ fn serve() -> std::io::Result<()> {
     Ok(())
 }
 
-/// 같은 사용자의 연결인지.
-fn same_user(stream: &UnixStream) -> bool {
-    use std::os::fd::AsRawFd;
-    let fd = stream.as_raw_fd();
-    // SAFETY: 열린 소켓 기술자와 값을 받을 자리만 넘긴다.
-    unsafe {
-        #[cfg(target_os = "linux")]
-        {
-            let mut cred: libc::ucred = std::mem::zeroed();
-            let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-            libc::getsockopt(
-                fd,
-                libc::SOL_SOCKET,
-                libc::SO_PEERCRED,
-                (&raw mut cred).cast(),
-                &mut len,
-            ) == 0
-                && cred.uid == libc::getuid()
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let (mut uid, mut gid) = (0, 0);
-            libc::getpeereid(fd, &mut uid, &mut gid) == 0 && uid == libc::getuid()
-        }
-    }
-}
-
 fn size(value: &Value) -> PtySize {
     let n = |k: &str, d: u16| value[k].as_u64().map_or(d, |v| v.clamp(1, 1000) as u16);
     PtySize {
@@ -162,7 +135,7 @@ fn size(value: &Value) -> PtySize {
 }
 
 fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<()> {
-    if !same_user(&stream) {
+    if !pty_proto::peer_ok(pty_proto::peer_uid(&stream), pty_proto::my_uid()) {
         return Ok(());
     }
     let mut reader = stream.try_clone()?;

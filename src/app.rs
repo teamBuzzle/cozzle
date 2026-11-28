@@ -2661,7 +2661,7 @@ impl CozzleApp {
         cleanup: Option<PathBuf>,
         persistent: bool,
     ) -> Option<crate::pty_client::HostPty> {
-        if !persistent {
+        if !persistent || !crate::pty_client::available() {
             return None;
         }
         let spawn = crate::pty_client::spawn_from(options, std::env::vars())

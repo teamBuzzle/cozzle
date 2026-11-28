@@ -206,13 +206,19 @@ fn cli() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// 호스트를 쓸 수 있는지: 소켓을 둘 안전한 사용자 폴더가 있다. 없으면 터미널을 앱 안에서 돌린다.
+pub fn available() -> bool {
+    pty_proto::private_dir().is_ok()
+}
+
 /// 호스트에 닿아 인사를 마친 연결. 호스트가 없으면 띄운다.
+/// 연결하기 전마다 폴더(내 것, 0700)를 확인하고, 건너편이 같은 사용자인지 본 뒤에야 토큰을 읽어 보낸다.
 fn connect() -> io::Result<UnixStream> {
+    pty_proto::private_dir()?;
     let socket = pty_proto::socket_path().ok_or(io::ErrorKind::NotFound)?;
     let mut stream = match UnixStream::connect(&socket) {
         Ok(stream) => stream,
         Err(_) => {
-            pty_proto::private_dir()?;
             start_host()?;
             let deadline = Instant::now() + Duration::from_secs(3);
             loop {
@@ -224,6 +230,13 @@ fn connect() -> io::Result<UnixStream> {
             }
         }
     };
+    if !pty_proto::peer_ok(pty_proto::peer_uid(&stream), pty_proto::my_uid()) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "pty host peer",
+        ));
+    }
+    pty_proto::private_dir()?;
     let token = pty_proto::read_token().ok_or(io::ErrorKind::PermissionDenied)?;
     write_frame(
         &mut stream,
@@ -263,7 +276,8 @@ pub fn shutdown() {
     let Some(socket) = pty_proto::socket_path() else {
         return;
     };
-    if UnixStream::connect(socket).is_err() {
+    // 호스트가 없으면 새로 띄우지 않는다.
+    if !socket.exists() {
         return;
     }
     if let Ok(mut stream) = connect() {

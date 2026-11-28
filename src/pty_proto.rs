@@ -72,9 +72,13 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<Frame>> {
     }
 }
 
-/// 소켓과 토큰을 두는 폴더. 소켓 경로가 너무 길면(유닉스 소켓은 104바이트까지) 임시 폴더의 `cozzle-<uid>`를 쓴다.
+/// 유닉스 소켓 경로 길이 상한(macOS `sun_path`는 104바이트, 끝 0 포함).
+const MAX_SOCKET_PATH: usize = 100;
+
+/// 소켓과 토큰을 두는 사용자 폴더(`$XDG_RUNTIME_DIR/cozzle`, 아니면 `~/Library/Caches/cozzle/pty`·`~/.cache/cozzle/pty`).
+/// 소켓 경로가 너무 길면 None이다. 그때는 다른(남이 쓸 수 있는) 폴더로 가지 않고 터미널을 앱 안에서 돌린다.
 pub fn dir() -> Option<PathBuf> {
-    let preferred = match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
+    let dir = match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
         Some(runtime) => PathBuf::from(runtime).join("cozzle"),
         None => {
             let home = PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?);
@@ -85,15 +89,12 @@ pub fn dir() -> Option<PathBuf> {
             }
         }
     };
-    if preferred.as_os_str().len() + 16 <= 100 {
-        return Some(preferred);
-    }
-    #[cfg(unix)]
-    // SAFETY: getuid는 실패하지 않는다.
-    let uid = unsafe { libc::getuid() };
-    #[cfg(not(unix))]
-    let uid = 0;
-    Some(std::env::temp_dir().join(format!("cozzle-{uid}")))
+    fits(&dir).then_some(dir)
+}
+
+fn fits(dir: &std::path::Path) -> bool {
+    dir.is_absolute()
+        && dir.join(format!("pty-v{VERSION}.sock")).as_os_str().len() <= MAX_SOCKET_PATH
 }
 
 pub fn socket_path() -> Option<PathBuf> {
@@ -104,28 +105,70 @@ pub fn token_path() -> Option<PathBuf> {
     Some(dir()?.join(format!("pty-v{VERSION}.token")))
 }
 
-/// 폴더를 0700으로 만들고, 내 것이 아니거나 남이 쓸 수 있으면 거절한다.
+/// 폴더를 0700으로 만들고 확인한다. 연결하거나 토큰을 읽기 전마다 부른다.
 #[cfg(unix)]
 pub fn private_dir() -> io::Result<PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     let dir = dir().ok_or(io::ErrorKind::NotFound)?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(&dir)?;
-    let meta = std::fs::symlink_metadata(&dir)?;
-    // SAFETY: getuid는 실패하지 않는다.
-    let me = unsafe { libc::getuid() };
-    if !meta.is_dir() || meta.uid() != me {
+    check_dir(&dir, my_uid())?;
+    Ok(dir)
+}
+
+/// `dir`이 `uid`의 진짜 폴더(링크가 아님)이고 남이 열 수 없는지(0700). 아니면 거절한다(고쳐 쓰지 않는다).
+#[cfg(unix)]
+pub fn check_dir(dir: &std::path::Path, uid: u32) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(dir)?;
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "pty dir owner",
+            "pty dir is not private",
         ));
     }
-    if meta.mode() & 0o077 != 0 {
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+#[cfg(unix)]
+pub fn my_uid() -> u32 {
+    // SAFETY: getuid는 실패하지 않는다.
+    unsafe { libc::getuid() }
+}
+
+/// 소켓 건너편 프로세스의 사용자.
+#[cfg(unix)]
+pub fn peer_uid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    let fd = stream.as_raw_fd();
+    // SAFETY: 열린 소켓 기술자와 값을 받을 자리만 넘긴다.
+    unsafe {
+        #[cfg(target_os = "linux")]
+        {
+            let mut cred: libc::ucred = std::mem::zeroed();
+            let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            let ok = libc::getsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&raw mut cred).cast(),
+                &mut len,
+            ) == 0;
+            ok.then_some(cred.uid)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let (mut uid, mut gid) = (0, 0);
+            (libc::getpeereid(fd, &mut uid, &mut gid) == 0).then_some(uid)
+        }
     }
-    Ok(dir)
+}
+
+/// 건너편이 나(같은 사용자)인지. 알 수 없으면 아니다.
+pub fn peer_ok(peer: Option<u32>, me: u32) -> bool {
+    peer == Some(me)
 }
 
 /// 토큰을 읽는다.
@@ -177,5 +220,39 @@ mod tests {
         assert!(read_frame(&mut [0u8, 0, 0, 0].as_slice()).is_err());
         assert!(read_frame(&mut [0xffu8, 0, 0, 0, 1].as_slice()).is_err());
         assert!(same_token("ab", "ab") && !same_token("ab", "ac") && !same_token("a", "ab"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_dir_and_peer_checks() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("cozzle-proto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("ok");
+        std::fs::create_dir_all(&dir).unwrap();
+        let me = my_uid();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(check_dir(&dir, me).is_ok());
+        // 남이 열 수 있거나, 다른 사용자 것이거나, 링크면 거절한다.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(check_dir(&dir, me).is_err());
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(check_dir(&dir, me + 1).is_err());
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(check_dir(&link, me).is_err());
+        assert!(check_dir(&root.join("none"), me).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+        // 너무 긴 소켓 경로와 상대 경로는 쓰지 않는다.
+        assert!(fits(std::path::Path::new(
+            "/Users/a/Library/Caches/cozzle/pty"
+        )));
+        assert!(!fits(&std::path::Path::new("/").join("x".repeat(100))));
+        assert!(!fits(std::path::Path::new("rel/dir")));
+        // 같은 프로세스의 소켓 쌍은 나, 다른 사용자나 알 수 없음은 거절.
+        let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert_eq!(peer_uid(&a), Some(me));
+        assert!(peer_ok(peer_uid(&a), me));
+        assert!(!peer_ok(Some(me + 1), me) && !peer_ok(None, me));
     }
 }

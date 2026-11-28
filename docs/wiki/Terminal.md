@@ -139,7 +139,7 @@ cozzle runs terminal shells in a terminal host, a small background process (`coz
 
 - The host keeps the last 2 MB of each terminal's output in memory only. It never writes terminal output to disk.
 - When you quit cozzle normally, it closes all terminals and the host ends. The host also ends when its last terminal closes.
-- The host listens on a socket in a folder only you can open (`$XDG_RUNTIME_DIR/cozzle` or `~/Library/Caches/cozzle/pty`, mode 0700) and accepts only connections that present the token in that folder (mode 0600). It uses no network.
+- The host listens on a socket in a folder only you can open (`$XDG_RUNTIME_DIR/cozzle` or `~/Library/Caches/cozzle/pty`, mode 0700) and accepts only connections that present the token in that folder (mode 0600). It uses no network. Both sides also check that the other end of the socket runs as you. If the folder is not private, or its path is too long for a socket, cozzle runs terminals inside the app instead.
 - If a terminal ended while cozzle was closed, cozzle opens a new shell in that tab with the last lines of the old screen and the restore steps from [Getting started → Updating cozzle](Getting-Started.md#updating-cozzle).
 - To run terminals inside the app instead, set `"persistentTerminals": false` in `~/.config/cozzle/settings.json`.
 
