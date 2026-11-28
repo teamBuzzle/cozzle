@@ -10,8 +10,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
@@ -20,7 +19,6 @@ use crate::sessions::{self, Agent};
 /// 기록 끝에서 거꾸로 읽어 볼 크기. 앞에서 못 찾으면 다음 크기로 다시 읽는다.
 /// Claude 기록은 도구 결과 한 줄이 수 MB일 때가 있다.
 const TAIL_STEPS: [u64; 3] = [256 << 10, 4 << 20, 32 << 20];
-const PLAN_TTL: Duration = Duration::from_secs(5 * 60);
 /// 상태 파일이 기록 파일보다 이만큼 넘게 오래되면 기록 쪽 계산을 쓴다.
 const STATUS_LAG: Duration = Duration::from_secs(2 * 60);
 /// 요금제 한도는 어느 세션의 상태 파일이든 이 안에 쓴 것만 쓴다.
@@ -79,9 +77,6 @@ pub fn load(claude: Option<(Option<u32>, &Path)>, codex_cwd: Option<&Path>) -> U
                 })
                 .unwrap_or_default();
             usage.limits = dir.as_deref().map(status_limits).unwrap_or_default();
-            if usage.limits.is_empty() && crate::settings::Settings::load().claude_plan_keychain {
-                usage.limits = claude_plan();
-            }
             usage
         }),
         codex: codex_cwd
@@ -327,154 +322,6 @@ fn left(used: u64, window: u64) -> f64 {
     (100.0 - used as f64 * 100.0 / window as f64).clamp(0.0, 100.0)
 }
 
-/// Claude 요금제의 5시간·주간 남은 한도(키체인·사용량 API, 사용자가 켰을 때만). 실패하면 조용히 비운다.
-/// 이 API는 호출 한도가 낮아서 실패도 함께 5분 동안 기억한다.
-fn claude_plan() -> Vec<(u64, f64)> {
-    type Cached = Option<(Instant, Vec<(u64, f64)>)>;
-    static CACHE: Mutex<Cached> = Mutex::new(None);
-    let mut cache = CACHE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((at, limits)) = cache.as_ref()
-        && at.elapsed() < PLAN_TTL
-    {
-        return limits.clone();
-    }
-    let limits = fetch_plan()
-        .and_then(|body| serde_json::from_str::<Value>(&body).ok())
-        .map(|value| parse_plan(&value))
-        .unwrap_or_default();
-    *cache = Some((Instant::now(), limits.clone()));
-    limits
-}
-
-fn parse_plan(value: &Value) -> Vec<(u64, f64)> {
-    [("five_hour", 300), ("seven_day", 10_080)]
-        .into_iter()
-        .filter_map(|(key, minutes)| {
-            let used = value[key]["utilization"].as_f64()?;
-            Some((minutes, (100.0 - used).clamp(0.0, 100.0)))
-        })
-        .collect()
-}
-
-/// 사용량 API 응답 본문. 토큰은 curl의 표준 입력으로만 넘겨 프로세스 목록에 보이지 않게 한다.
-fn fetch_plan() -> Option<String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    let token = oauth_token()?;
-    // 앱으로 띄우면 PATH가 짧아 `claude`를 못 찾을 수 있다.
-    let claude = crate::agent_bin::find("claude").unwrap_or_else(|| "claude".into());
-    let version = Command::new(claude)
-        .arg("--version")
-        .output()
-        .ok()
-        .and_then(|out| {
-            String::from_utf8(out.stdout)
-                .ok()?
-                .split_whitespace()
-                .next()
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| "2.1.0".into());
-    let mut child = Command::new("curl")
-        .args([
-            "-sS",
-            "--fail",
-            "--max-time",
-            "10",
-            "-H",
-            "@-",
-            "https://api.anthropic.com/api/oauth/usage",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let headers = format!(
-        "Authorization: Bearer {token}\nanthropic-beta: oauth-2025-04-20\nUser-Agent: claude-code/{version}\n"
-    );
-    child.stdin.take()?.write_all(headers.as_bytes()).ok()?;
-    let out = child.wait_with_output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8(out.stdout).ok())
-        .flatten()
-}
-
-/// Claude Code가 저장한 OAuth 접근 토큰. macOS는 키체인, 그 밖은 `<설정 폴더>/.credentials.json`.
-/// 토큰은 사용량 요청 말고는 어디에도 내보내지 않는다(출력·기록·파일 금지).
-fn oauth_token() -> Option<String> {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    // 키체인이 거절하면(허용하지 않음·접근 목록에 없음) 이번 실행 동안 다시 묻지 않는다.
-    // 계속 물으면 5분마다 암호 창이 뜬다.
-    static REFUSED: AtomicBool = AtomicBool::new(false);
-    if REFUSED.load(Ordering::Relaxed) {
-        return None;
-    }
-    let json = if cfg!(target_os = "macos") {
-        let out = std::process::Command::new("security")
-            .args(["find-generic-password", "-a", &keychain_account(), "-s"])
-            .arg(keychain_service(
-                std::env::var("CLAUDE_SECURESTORAGE_CONFIG_DIR").ok(),
-                std::env::var("CLAUDE_CONFIG_DIR").ok(),
-            ))
-            .arg("-w")
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            REFUSED.store(true, Ordering::Relaxed);
-            return None;
-        }
-        String::from_utf8(out.stdout).ok()?
-    } else {
-        let claude = sessions::claude_dir(&sessions::home_dir()?);
-        std::fs::read_to_string(claude.join(".credentials.json")).ok()?
-    };
-    let value: Value = serde_json::from_str(json.trim()).ok()?;
-    // 자격 증명이 커서 `<항목>-overflow-<칸>`에 암호화해 나눠 둔 경우(`keychainOverflow`)
-    // 본 항목에 토큰이 없을 수 있다. 그때는 풀지 않고 조용히 비운다.
-    let oauth = value.get("claudeAiOauth")?;
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
-    if oauth["expiresAt"].as_u64().is_some_and(|at| at <= now_ms) {
-        return None;
-    }
-    oauth["accessToken"].as_str().map(str::to_owned)
-}
-
-/// Claude Code 키체인 항목 이름. 설정 폴더를 바꿔 쓰면 그 경로 sha256 앞 8자가 붙는다.
-/// (Claude Code 2.1.332: `Claude Code-credentials[-<해시>]`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`가 먼저다.)
-fn keychain_service(secure_dir: Option<String>, config_dir: Option<String>) -> String {
-    use sha2::{Digest, Sha256};
-    let dir = match secure_dir {
-        Some(dir) => Some(dir).filter(|d| !d.is_empty()),
-        None => config_dir.filter(|d| !d.is_empty()),
-    };
-    let suffix = dir.map_or_else(String::new, |dir| {
-        let hash = Sha256::digest(dir.as_bytes());
-        let hex: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
-        format!("-{hex}")
-    });
-    format!("Claude Code-credentials{suffix}")
-}
-
-/// 키체인 항목의 계정 이름. Claude Code는 `$USER`를 쓰고, 이상한 글자가 있으면 고정 이름을 쓴다.
-fn keychain_account() -> String {
-    std::env::var("USER")
-        .ok()
-        .filter(|u| {
-            !u.is_empty()
-                && u.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-        })
-        .unwrap_or_else(|| "claude-code-user".into())
-}
-
 /// 한도 기간을 사람이 읽는 말로.
 pub fn window_label(minutes: u64) -> String {
     match minutes {
@@ -546,24 +393,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn keychain_service_names() {
-        let plain = "Claude Code-credentials";
-        assert_eq!(keychain_service(None, None), plain);
-        assert_eq!(keychain_service(None, Some(String::new())), plain);
-        // printf '/tmp/x' | shasum -a 256 → 2e56aa36…
-        let name = keychain_service(None, Some("/tmp/x".into()));
-        assert_eq!(name, "Claude Code-credentials-2e56aa36");
-        assert_eq!(
-            keychain_service(Some("/tmp/x".into()), Some("/other".into())),
-            name
-        );
-        assert_eq!(
-            keychain_service(Some(String::new()), Some("/other".into())),
-            plain
-        );
-    }
-
     /// 실제 `~/.claude` 기록으로 계산이 되는지 본다. 기록 내용은 찍지 않고 남은 비율만 본다.
     /// 폴더는 `COZZLE_SCAN_ROOT`(없으면 지금 폴더). `cargo test -- --ignored --nocapture real_claude_usage`.
     #[test]
@@ -594,16 +423,6 @@ mod tests {
         assert_eq!(usage.context_left, Some(60.0));
         assert_eq!(usage.limits, vec![(300, 77.0), (10_080, 90.0)]);
         assert_eq!(codex_usage("{}\n"), None);
-    }
-
-    #[test]
-    fn plan_limits() {
-        let value = serde_json::json!({
-            "five_hour": {"utilization": 23.0, "resets_at": "2026-11-28T10:00:00Z"},
-            "seven_day": {"utilization": 7.0},
-        });
-        assert_eq!(parse_plan(&value), vec![(300, 77.0), (10_080, 93.0)]);
-        assert!(parse_plan(&serde_json::json!({})).is_empty());
     }
 
     #[test]

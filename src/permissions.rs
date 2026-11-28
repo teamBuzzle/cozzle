@@ -225,7 +225,7 @@ pub fn settings_panel() -> Div {
         .child(row(
             "키체인",
             None,
-            "Claude 요금제를 처음 읽을 때 묻습니다. '항상 허용'이면 다시 묻지 않습니다",
+            "브라우저 로그인 정보를 Cozzle 항목에만 저장합니다",
             None,
         ))
 }
