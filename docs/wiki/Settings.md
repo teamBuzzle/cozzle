@@ -39,10 +39,11 @@ Settings live in two places. The value in effect is the default, overridden by *
 | **This project** (이 프로젝트) | `<project folder>/.cozzle/settings.json` | Only the project (workspace) open now. Only the keys in the file override |
 | **All projects** (모든 프로젝트) | `~/.config/cozzle/settings.json` | Every project, for each setting that has no project value |
 
-- Choose where to save with the **This project | All projects** switch at the top of Settings. The two lines below it say what the choice means and which file it writes.
-- When a project is open, Settings opens on **This project**. Cozzle creates `.cozzle/settings.json` the first time you change a setting there, and does not add it to `.gitignore`, so your team can share it. With no project open, only **All projects** applies.
-- A setting with a project value shows a blue dot and **This project's value** (이 프로젝트 값). Click **Use all-projects value** (모든 프로젝트 값으로) to remove it. Under **All projects**, the same setting shows **Different in this project** (이 프로젝트에서는 다른 값).
-- A setting that a project file cannot hold shows **Applies to all projects** (모든 프로젝트에 적용). Changing it under **This project** still writes `~/.config/cozzle/settings.json`.
+- Every setting shows the value in effect, whichever file you save to.
+- Choose where changes go with the **Save changes** (변경 사항 저장) pop-up button at the top of Settings: **This project** (the menu item shows the folder name) or **All projects**. When a project is open, it starts on **This project**. With no project open, the button is hidden and only **All projects** applies.
+- Choosing a target does not create a file. Cozzle creates `.cozzle/settings.json` the first time a change gives the project a value, and shows **.cozzle/settings.json 만듦** (created) with **Show** (보기), which opens the file in an editor tab. Cozzle does not add the file to `.gitignore`, so your team can share it.
+- A setting with a project value shows a blue dot and **This project** (이 프로젝트). Hover over the row to show **Use all-projects value** (모든 프로젝트 값으로), which removes the project value. While saving to **All projects**, the link is always shown, and a change to that setting shows **이 프로젝트 값이 우선** (this project's value wins) because the project value still applies.
+- A setting that a project file cannot hold shows a lock and **All projects** (모든 프로젝트). It always saves to `~/.config/cozzle/settings.json`.
 - Open terminals and browser tabs use the values of their own project. When a file changes outside Cozzle, Cozzle reads it again within a few seconds.
 - Both files accept `//` and `/* */` comments and trailing commas.
 
@@ -51,7 +52,7 @@ A project file comes with the repository, so someone else can write it. Cozzle l
 | Kind | Settings |
 |---|---|
 | Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, new tab folder, scrollback; browser search engine, new tab viewport size, zoom |
-| Safer value only | Skip permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing them the other way under **This project** saves to all projects |
+| Safer value only | Skip permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing them the other way while saving to **This project** saves to all projects, removes the project value, and shows **모든 프로젝트에 저장함** (saved to all projects) |
 | All projects only | Shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications, check for updates automatically, shortcuts, extensions |
 
 - Keys that are not accepted are ignored, and a notification tells you. A file that cannot be read is ignored as a whole, and Settings does not overwrite it.

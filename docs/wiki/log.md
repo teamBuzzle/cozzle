@@ -2,6 +2,7 @@
 
 ## 2026-11-28
 
+* **Update**: Described the new Settings scope controls: the **Save changes** (변경 사항 저장) target button, effective values in every row, the **This project** badge with **Use all-projects value**, lock labels, and `.cozzle/settings.json` being created only on the first project value.
 * **Update**: Cozzle now gets Claude usage from the Claude Code status line (`cozzle-cli statusline`) and no longer reads the sign-in token or the Keychain. Rewrote the usage section in Security and Privacy and the usage table in AI Agents, updated the missing-limits entry in FAQ, added the update check (`api.github.com` releases, **Check for Updates…**, `updateCheck`) to Security and Privacy and Settings, and documented that saved browser login secrets live in the macOS Keychain as `Cozzle Browser Login` items.
 * **Update**: Documented the **Language servers** (언어 서버) settings tab on the Settings page: server states, the **Install** button that runs the built-in install command in a new terminal tab, and `~/.config/cozzle/language.json`.
 * **Update**: Renamed the settings scopes to **This project** and **All projects** on the Settings, Security and Privacy, and Cozzle CLI pages, and described the new labels in Settings.
