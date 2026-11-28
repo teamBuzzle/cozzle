@@ -23,7 +23,7 @@ English | [한국어](Feedback-and-Issues-ko.md)
 
 # Feedback and issues
 
-This page explains how to send bugs, feature requests and questions to the team. Cozzle is built by the Buzzle team. **Pull requests from outside the team are not accepted and are closed automatically.**[^close-prs] Open an issue instead, and the team will look at it.
+This page explains how to send bugs, feature requests and questions to the team. cozzle is built by the Buzzle team. **Pull requests from outside the team are not accepted and are closed automatically.**[^close-prs] Open an issue instead, and the team will look at it.
 
 **Open an issue: https://github.com/teamBuzzle/cozzle/issues/new/choose**
 
@@ -42,9 +42,9 @@ Use it when something does not work as expected. It gets the `bug` and `needs-tr
 | What happened | What you saw. Copy any error message as is | Yes |
 | Steps to reproduce | Numbered steps that make it happen again | Yes |
 | What you expected | What should have happened | Yes |
-| Area | Terminal, Browser, Git graph, File editor, Claude Code / Codex integration, Cozzle CLI, Shortcuts, Settings, Session restore, Other | Yes |
+| Area | Terminal, Browser, Git graph, File editor, Claude Code / Codex integration, cozzle CLI, Shortcuts, Settings, Session restore, Other | Yes |
 | Operating system | macOS, Linux, Windows | Yes |
-| Versions | Your OS version and the Cozzle version or commit. Example: `macOS 26.1, main@7d3c633` | |
+| Versions | Your OS version and the cozzle version or commit. Example: `macOS 26.1, main@7d3c633` | |
 | Screenshots or logs | Screens or logs. **Do not paste secrets such as tokens or passwords** | |
 
 To see the commit you are running, run this in the repository folder:

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Cozzle. Generated from commit messages.
+All notable changes to cozzle. Generated from commit messages.
 
 ## [0.2.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.2.0) - 2026-11-28
 

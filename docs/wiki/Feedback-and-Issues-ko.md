@@ -23,7 +23,7 @@ sources:
 
 # 제보와 이슈
 
-버그, 기능 요청, 문의를 팀에 알리는 방법입니다. Cozzle은 버즐 팀이 만듭니다. **팀 밖의 Pull Request는 받지 않으며, 열면 자동으로 닫힙니다.**[^close-prs] 대신 이슈로 알려 주시면 팀이 살펴봅니다.
+버그, 기능 요청, 문의를 팀에 알리는 방법입니다. cozzle은 버즐 팀이 만듭니다. **팀 밖의 Pull Request는 받지 않으며, 열면 자동으로 닫힙니다.**[^close-prs] 대신 이슈로 알려 주시면 팀이 살펴봅니다.
 
 **이슈 쓰기: https://github.com/teamBuzzle/cozzle/issues/new/choose**
 
@@ -42,9 +42,9 @@ macOS 메뉴 막대 도움말 → **문제 제보…**를 눌러도 이 이슈 �
 | What happened | 본 것. 오류 문구가 있으면 그대로 | 예 |
 | Steps to reproduce | 1, 2, 3 순서로 따라 하면 다시 나는 방법 | 예 |
 | What you expected | 원래 어떻게 되어야 했는지 | 예 |
-| Area | 터미널, 브라우저, Git 그래프, 파일 편집기, Claude Code·Codex 연동, Cozzle CLI, 단축키, 설정, 세션 복원, 기타 | 예 |
+| Area | 터미널, 브라우저, Git 그래프, 파일 편집기, Claude Code·Codex 연동, cozzle CLI, 단축키, 설정, 세션 복원, 기타 | 예 |
 | Operating system | macOS, Linux, Windows | 예 |
-| Versions | 운영체제 버전과 Cozzle 버전이나 커밋. 예: `macOS 26.1, main@7d3c633` | |
+| Versions | 운영체제 버전과 cozzle 버전이나 커밋. 예: `macOS 26.1, main@7d3c633` | |
 | Screenshots or logs | 화면이나 로그. **토큰·비밀번호 같은 비밀값은 붙이지 마세요** | |
 
 지금 쓰는 커밋은 레포 폴더에서 이렇게 봅니다.

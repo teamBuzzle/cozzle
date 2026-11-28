@@ -1,5 +1,5 @@
 name: Question
-description: Ask anything about Cozzle. Any language is welcome.
+description: Ask anything about cozzle. Any language is welcome.
 labels: ["question"]
 body:
   - type: markdown

@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "홈"
-description: "버즐 팀의 에이전트 개발 환경 Cozzle을 소개하고 이 위키의 목차를 보입니다."
+description: "버즐 팀의 에이전트 개발 환경 cozzle을 소개하고 이 위키의 목차를 보입니다."
 tags: [overview]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
 sources:
@@ -15,9 +15,9 @@ sources:
 
 [English](Home.md) | 한국어
 
-# Cozzle
+# cozzle
 
-Cozzle은 버즐 팀이 쓰는 에이전트 개발 환경(ADE, Agentic Development Environment)입니다. 터미널, 브라우저, Git 그래프, 파일 편집기를 창 하나에 모았습니다. 이 창의 터미널에서 Claude Code나 Codex를 켜면, 에이전트가 `cozzle` 명령으로 같은 화면을 함께 다룹니다.
+cozzle은 버즐 팀이 쓰는 에이전트 개발 환경(ADE, Agentic Development Environment)입니다. 터미널, 브라우저, Git 그래프, 파일 편집기를 창 하나에 모았습니다. 이 창의 터미널에서 Claude Code나 Codex를 켜면, 에이전트가 `cozzle` 명령으로 같은 화면을 함께 다룹니다.
 
 - Rust와 [gpui](https://www.gpui.rs/)로 만든 네이티브 앱입니다. 모두 로컬에서 돕니다.[^readme]
 - 화면 글자는 지금 한국어입니다.
@@ -25,9 +25,9 @@ Cozzle은 버즐 팀이 쓰는 에이전트 개발 환경(ADE, Agentic Developme
 
 ## 바로 설치하기
 
-1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 macOS용 `Cozzle-<버전>-macos-universal.dmg`를 받습니다.
-2. dmg를 열고 Cozzle을 응용 프로그램 폴더로 끌어 놓습니다.
-3. Finder에서 Cozzle을 **우클릭 → 열기**로 처음 한 번 엽니다.
+1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 macOS용 `cozzle-<버전>-macos-universal.dmg`를 받습니다.
+2. dmg를 열고 cozzle을 응용 프로그램 폴더로 끌어 놓습니다.
+3. Finder에서 cozzle을 **우클릭 → 열기**로 처음 한 번 엽니다.
 
 Releases가 비어 있으면 아직 첫 릴리스 전이니 직접 빌드하세요. 빌드 방법과 첫 실행은 [시작하기](Getting-Started-ko.md)에 있습니다.
 
@@ -38,8 +38,8 @@ Releases가 비어 있으면 아직 첫 릴리스 전이니 직접 빌드하세�
 | 왼쪽 사이드바 | 워크스페이스(폴더) 목록, 그 아래 탭 목록과 서브에이전트 목록. **새 탭**, **새 워크스페이스** 버튼 |
 | 가운데 | 탭 줄과 지금 보는 탭. 두 칸으로 나눠 탭 두 개를 함께 볼 수 있습니다 |
 | 오른쪽 패널 | 아이콘 탭 네 개(파일, 소스 제어, 검색, 에이전트). 위쪽 종 버튼은 알림, 톱니 버튼은 설정 |
-| 하단 상태 줄 | Cozzle 터미널에서 도는 Claude Code·Codex의 모델, 남은 한도, 남은 컨텍스트. 오른쪽은 지금 탭의 작업 폴더 |
-| 메뉴 막대(macOS) | Cozzle, 파일, 편집, 보기, 이동, 창, 도움말 메뉴[^menubar] |
+| 하단 상태 줄 | cozzle 터미널에서 도는 Claude Code·Codex의 모델, 남은 한도, 남은 컨텍스트. 오른쪽은 지금 탭의 작업 폴더 |
+| 메뉴 막대(macOS) | cozzle, 파일, 편집, 보기, 이동, 창, 도움말 메뉴[^menubar] |
 
 좌우 사이드바는 가장자리를 끌어 넓이를 바꾸고, `⌘B`·`⌥⌘B`로 접습니다.
 
@@ -58,7 +58,7 @@ Releases가 비어 있으면 아직 첫 릴리스 전이니 직접 빌드하세�
 
 **에이전트**
 - [AI 에이전트](AI-Agents-ko.md): Claude Code·Codex 연동, 서브에이전트, 권한
-- [Cozzle 명령](Cozzle-CLI-ko.md): `cozzle` 명령 레퍼런스
+- [cozzle 명령](Cozzle-CLI-ko.md): `cozzle` 명령 레퍼런스
 
 **참고**
 - [단축키](Keyboard-Shortcuts-ko.md)

@@ -1,7 +1,7 @@
 ---
 type: Reference
-title: "Cozzle CLI"
-description: "Reference for every cozzle command that controls the app from a Cozzle terminal."
+title: "cozzle CLI"
+description: "Reference for every cozzle command that controls the app from a cozzle terminal."
 tags: [cli, agents]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
 sources:
@@ -24,26 +24,26 @@ sources:
 
 English | [한국어](Cozzle-CLI-ko.md)
 
-# Cozzle CLI
+# cozzle CLI
 
-`cozzle` is the command that controls the Cozzle app from inside a Cozzle terminal. Agents use it most, but you can type it too. This page is the reference for every command.
+`cozzle` is the command that controls the cozzle app from inside a cozzle terminal. Agents use it most, but you can type it too. This page is the reference for every command.
 
 ```sh
 cozzle guide      # the full agent guide
 cozzle status     # all workspaces and tabs
 ```
 
-## Why only Cozzle terminals
+## Why only cozzle terminals
 
-When the app starts, it picks a free port on `127.0.0.1` and a random token (48 hexadecimal characters). It passes both **only to terminals that Cozzle opens**, through environment variables (`COZZLE_ADDR`, `COZZLE_TOKEN`). The token is never written to a file, so other terminal apps and other users cannot control Cozzle.[^ipc]
+When the app starts, it picks a free port on `127.0.0.1` and a random token (48 hexadecimal characters). It passes both **only to terminals that cozzle opens**, through environment variables (`COZZLE_ADDR`, `COZZLE_TOKEN`). The token is never written to a file, so other terminal apps and other users cannot control cozzle.[^ipc]
 
-The `cozzle` command is also only on the `PATH` of Cozzle terminals (`~/.cache/cozzle/bin-<process id>/`, mode 700). Outside Cozzle, it prints:
+The `cozzle` command is also only on the `PATH` of cozzle terminals (`~/.cache/cozzle/bin-<process id>/`, mode 700). Outside cozzle, it prints:
 
 ```
-cozzle: Cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
+cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
 ```
 
-(It can be used only in a terminal opened by the Cozzle app.)
+(It can be used only in a terminal opened by the cozzle app.)
 
 ## Output and exit codes
 
@@ -57,7 +57,7 @@ cozzle: Cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
 |---|---|
 | 0 | Success |
 | 1 | Failure. The reason goes to stderr as `cozzle: …` |
-| 2 | Run outside a Cozzle terminal |
+| 2 | Run outside a cozzle terminal |
 
 ## Common rules
 
@@ -108,7 +108,7 @@ cozzle workspace close <number>    # the last one is never closed
 
 ## Browser
 
-Cozzle picks the target tab in this order:[^commands]
+cozzle picks the target tab in this order:[^commands]
 
 1. The tab given with `--tab <id>`
 2. The browser tab named with `--name <name>` in this workspace
@@ -137,7 +137,7 @@ cozzle browser extensions               # installed extensions and user scripts
 - Commands that wait for the page take `--timeout <ms>` (15000 by default).
 - Typical order: `open` → `snapshot` → `click` or `fill` with a ref → `snapshot` or `text` again to check.
 - After the page changes, get new refs with `snapshot`.
-- Page commands fail on pages without the Cozzle runtime, such as `about:` pages.
+- Page commands fail on pages without the cozzle runtime, such as `about:` pages.
 - `extensions` only lists items: `supported`, and for extensions `id`, `name`, `version`, `enabled` and `action`, and for user scripts `file`, `name`, `match` and `enabled`. The user installs them in Settings.[^extensions]
 
 ### Draw on the page
@@ -208,7 +208,7 @@ cozzle search <query>                  # git grep in this workspace (path, line,
 cozzle git status                      # changed files (path, change)
 cozzle git log [--limit 20]            # hash, subject, author, when, refs
 cozzle panel <files|scm|search|agent|notifications|settings>
-cozzle notify <title> [body]           # Cozzle notification + operating system notification
+cozzle notify <title> [body]           # cozzle notification + operating system notification
 cozzle guide                           # same as help, --help, -h
 ```
 

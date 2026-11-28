@@ -26,13 +26,13 @@ English | [한국어](Browser-ko.md)
 
 # Browser
 
-A browser tab is one operating system web view: WKWebView on macOS, WebView2 on Windows and WebKitGTK on Linux. One tab holds one page, and you and the agent see the same screen. To open several pages, use several Cozzle tabs.
+A browser tab is one operating system web view: WKWebView on macOS, WebView2 on Windows and WebKitGTK on Linux. One tab holds one page, and you and the agent see the same screen. To open several pages, use several cozzle tabs.
 
 ## Address bar
 
-Press `⌘L` or click the address bar to move there. The first click selects the whole address. Cozzle turns what you type into an address like this:
+Press `⌘L` or click the address bar to move there. The first click selects the whole address. cozzle turns what you type into an address like this:
 
-| You type | Cozzle opens |
+| You type | cozzle opens |
 |---|---|
 | `http://…`, `https://…` | As typed |
 | `localhost:3000`, `127.0.0.1:8080/a` | Adds `http://` |
@@ -41,7 +41,7 @@ Press `⌘L` or click the address bar to move there. The first click selects the
 
 Press Enter to move focus to the page.
 
-- Cozzle does not navigate to addresses other than `http`, `https` and `about:blank` (no `file:` or app links).
+- cozzle does not navigate to addresses other than `http`, `https` and `about:blank` (no `file:` or app links).
 - Links that open a new window open in the same tab by default. A setting can open them in the default browser of the operating system instead.
 
 ## Buttons and keys
@@ -52,7 +52,7 @@ Press Enter to move focus to the page.
 | Reload | ⟳ | `⌘R` |
 | Change viewport size | Right of the address bar | `⇧⌘M` (next size) |
 
-Cozzle shortcuts work even when the page has keyboard focus.
+cozzle shortcuts work even when the page has keyboard focus.
 
 ## Viewport sizes
 
@@ -70,10 +70,10 @@ A size larger than the tab is scaled down to fit, keeping its ratio, and centere
 
 ## Staying signed in
 
-All browser tabs share cookies, localStorage and IndexedDB, and the data survives a restart of Cozzle. Sign in once and you stay signed in.[^browser-data]
+All browser tabs share cookies, localStorage and IndexedDB, and the data survives a restart of cozzle. Sign in once and you stay signed in.[^browser-data]
 
-- On macOS, the web view's default store is already kept on disk. The web view drops session cookies (cookies without an expiry time) when the app quits, so Cozzle writes them to `~/.config/cozzle/browser-session-cookies.plist` (readable only by you, mode 600) and restores them before the first tab of the next run.
-- On Windows and Linux, Cozzle gives the web view a Cozzle folder under the user data folder.
+- On macOS, the web view's default store is already kept on disk. The web view drops session cookies (cookies without an expiry time) when the app quits, so cozzle writes them to `~/.config/cozzle/browser-session-cookies.plist` (readable only by you, mode 600) and restores them before the first tab of the next run.
+- On Windows and Linux, cozzle gives the web view a cozzle folder under the user data folder.
 - To remove everything, go to [Settings](Settings.md#browser) → Browser, click **Clear cookies and site data** (쿠키·사이트 데이터 지우기), and confirm with **Clear all** (모두 지우기). This signs you out of every site.
 
 Agents use the session you signed in with. The agent guide tells them not to ask for or type passwords, and to ask you to sign in instead.[^agent-guide]
@@ -82,7 +82,7 @@ Agents use the session you signed in with. The agent guide tells them not to ask
 
 Passkeys (WebAuthn) work in signed release builds on macOS 13.3 or later: passkeys in iCloud Keychain and other password managers, a passkey on your phone (scan the QR code) and USB security keys. macOS gives this to an app only when Apple has granted it the web browser passkey entitlement, and a build you compile yourself does not have it. In such a build, a site's passkey request fails at once, and a bar under the address bar says passkeys need the signed release, with **Open in external browser** (외부 브라우저로 열기).
 
-Only you can start a passkey request. Cozzle lets a request through only after you click or type in the page, and blocks it when an agent clicked, typed or ran a script on the page. Agents cannot read passkey responses that a site writes to the console.[^agent-guide]
+Only you can start a passkey request. cozzle lets a request through only after you click or type in the page, and blocks it when an agent clicked, typed or ran a script on the page. Agents cannot read passkey responses that a site writes to the console.[^agent-guide]
 
 ## JavaScript dialogs
 
@@ -99,19 +99,19 @@ Install, turn on, turn off and delete them in [Settings](Settings.md#extensions)
 | Kind | Install | Where it applies |
 |---|---|---|
 | Extension | **Install extension** (확장 설치) → choose an extension folder, `.zip` or `.crx` | Every browser tab. macOS 15.4 or later only |
-| User script | **Install script** (스크립트 설치) → choose a `.user.js` file | Pages that match an `@match` line in the `// ==UserScript==` header. Cozzle injects it after the document loads (DOMContentLoaded). All operating systems |
+| User script | **Install script** (스크립트 설치) → choose a `.user.js` file | Pages that match an `@match` line in the `// ==UserScript==` header. cozzle injects it after the document loads (DOMContentLoaded). All operating systems |
 
 - An extension with a toolbar action shows its popup with the **Open** (열기) button.
 - Installing an extension with the same name replaces the old one.
 - Changes to on and off apply when you reload the page.
-- Cozzle keeps installed files in `~/.config/cozzle/extensions/` and `~/.config/cozzle/userscripts/`, and the list of turned-off items in `~/.config/cozzle/extensions.json`.
+- cozzle keeps installed files in `~/.config/cozzle/extensions/` and `~/.config/cozzle/userscripts/`, and the list of turned-off items in `~/.config/cozzle/extensions.json`.
 
 Agents can only list them, with `cozzle browser extensions`. If a page looks different than expected, check the extensions you turned on first.
 
 ## Developer tools
 
 - Web inspector: open it with `cozzle browser devtools`.
-- Agents inspect the page with `cozzle browser console` (console output and JS errors, latest 500), `network` (fetch and XHR, latest 300), `storage`, `cookies`, `perf` and `eval`. See [Cozzle CLI](Cozzle-CLI.md#developer-tools).
+- Agents inspect the page with `cozzle browser console` (console output and JS errors, latest 500), `network` (fetch and XHR, latest 300), `storage`, `cookies`, `perf` and `eval`. See [cozzle CLI](Cozzle-CLI.md#developer-tools).
 
 ## Draw on the page
 
@@ -125,13 +125,13 @@ cozzle browser draw arrow 100 100 300 220 --label "Here"
 cozzle browser draw clear
 ```
 
-Shapes: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text` and `clear`. Coordinates are CSS pixels relative to the document. The full syntax is in [Cozzle CLI](Cozzle-CLI.md#draw-on-the-page).
+Shapes: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text` and `clear`. Coordinates are CSS pixels relative to the document. The full syntax is in [cozzle CLI](Cozzle-CLI.md#draw-on-the-page).
 
 ## Good to know
 
 - While you view another tab, the browser web view is hidden. The page stays open.
 - After a restart, browser tabs restore their `http` and `https` addresses.
-- If Cozzle cannot create the web view, the tab turns into a terminal tab and a notification gives the reason.
+- If cozzle cannot create the web view, the tab turns into a terminal tab and a notification gives the reason.
 
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)

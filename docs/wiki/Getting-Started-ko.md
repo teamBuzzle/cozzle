@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "시작하기"
-description: "Cozzle을 설치하거나 빌드하고, 첫 워크스페이스를 열고, 세션 복원이 동작하는 방식을 다룹니다."
+description: "cozzle을 설치하거나 빌드하고, 첫 워크스페이스를 열고, 세션 복원이 동작하는 방식을 다룹니다."
 tags: [install, setup]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
 sources:
@@ -20,7 +20,7 @@ sources:
 
 # 시작하기
 
-이 페이지를 따라 하면 Cozzle을 설치하고, 첫 워크스페이스를 열고, 터미널에서 에이전트를 켭니다.
+이 페이지를 따라 하면 cozzle을 설치하고, 첫 워크스페이스를 열고, 터미널에서 에이전트를 켭니다.
 
 ## 1. 설치하기
 
@@ -30,18 +30,18 @@ sources:
 
 릴리스 앱은 Apple 실리콘과 Intel에서 모두 도는 유니버설 앱입니다. macOS 12 이상이 필요합니다.[^release]
 
-1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `Cozzle-<버전>-macos-universal.dmg`(또는 `.zip`)를 받습니다.
-2. dmg를 열고 Cozzle을 응용 프로그램 폴더로 끌어 놓습니다.
-3. Finder에서 Cozzle을 **우클릭 → 열기**로 처음 한 번 엽니다. 앱이 아직 공증을 받지 않아 그냥 열면 경고가 뜹니다. 아래 명령으로도 됩니다.
+1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `cozzle-<버전>-macos-universal.dmg`(또는 `.zip`)를 받습니다.
+2. dmg를 열고 cozzle을 응용 프로그램 폴더로 끌어 놓습니다.
+3. Finder에서 cozzle을 **우클릭 → 열기**로 처음 한 번 엽니다. 앱이 아직 공증을 받지 않아 그냥 열면 경고가 뜹니다. 아래 명령으로도 됩니다.
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/Cozzle.app
+xattr -dr com.apple.quarantine /Applications/cozzle.app
 ```
 
 받은 파일이 맞는지 확인하려면 같은 릴리스의 `SHA256SUMS.txt`와 비교합니다.
 
 ```sh
-shasum -a 256 Cozzle-*-macos-universal.dmg
+shasum -a 256 cozzle-*-macos-universal.dmg
 ```
 
 릴리스 앱에는 `cozzle` 명령(`cozzle-cli`)이 들어 있습니다. Windows·Linux용 릴리스는 아직 없으니 직접 빌드하세요. 릴리스가 나오는 방식은 [릴리스와 버전](Releases-and-Versioning-ko.md)에 있습니다.
@@ -65,7 +65,7 @@ cargo build --release
 | 파일 | 하는 일 |
 |---|---|
 | `cozzle` | 앱 |
-| `cozzle-cli` | Cozzle 터미널에서 쓰는 `cozzle` 명령. 앱 실행 파일과 **같은 폴더**에 있어야 합니다 |
+| `cozzle-cli` | cozzle 터미널에서 쓰는 `cozzle` 명령. 앱 실행 파일과 **같은 폴더**에 있어야 합니다 |
 
 개발 중에는 `cargo run -- <폴더>`로 앱을 바로 켭니다. `cargo run`은 앱만 다시 빌드하므로, `cozzle` 명령을 고쳤다면 `cargo build`를 한 번 더 합니다.
 
@@ -74,16 +74,16 @@ macOS 앱 꾸러미를 만들려면:
 ```sh
 cargo install cargo-bundle
 cargo bundle --release
-cp target/release/cozzle-cli target/release/bundle/osx/Cozzle.app/Contents/MacOS/
+cp target/release/cozzle-cli target/release/bundle/osx/cozzle.app/Contents/MacOS/
 ```
 
 마지막 줄을 빼면 그 앱의 터미널에서 `cozzle` 명령이 동작하지 않습니다.
 
-브라우저 탭은 운영체제 웹뷰를 씁니다(macOS WKWebView, Windows WebView2, Linux WebKitGTK). Cozzle은 macOS에서 매일 쓰며 만들고, Windows·Linux 빌드는 아직 꾸준히 시험하지 않습니다. 운영체제별 차이는 [FAQ](FAQ-ko.md#알려진-한계)에 있습니다.
+브라우저 탭은 운영체제 웹뷰를 씁니다(macOS WKWebView, Windows WebView2, Linux WebKitGTK). cozzle은 macOS에서 매일 쓰며 만들고, Windows·Linux 빌드는 아직 꾸준히 시험하지 않습니다. 운영체제별 차이는 [FAQ](FAQ-ko.md#알려진-한계)에 있습니다.
 
 ## 2. 실행하기
 
-릴리스 앱은 응용 프로그램 폴더에서 Cozzle을 엽니다. 직접 빌드했다면 폴더를 인자로 줍니다.
+릴리스 앱은 응용 프로그램 폴더에서 cozzle을 엽니다. 직접 빌드했다면 폴더를 인자로 줍니다.
 
 ```sh
 # 폴더 하나
@@ -104,7 +104,7 @@ cp target/release/cozzle-cli target/release/bundle/osx/Cozzle.app/Contents/MacOS
 
 ## 세션 복원
 
-Cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/session.json`에 저장합니다. 폴더 없이 다시 켜면 아래를 되살립니다.[^session]
+cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/session.json`에 저장합니다. 폴더 없이 다시 켜면 아래를 되살립니다.[^session]
 
 - 워크스페이스와 접힘 상태, 마지막으로 보던 워크스페이스와 탭
 - 탭 종류, 붙인 이름, 순서

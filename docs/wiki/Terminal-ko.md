@@ -76,7 +76,7 @@ macOS에서 흔히 쓰는 키를 셸이 아는 제어 문자로 바꿔 보냅니
 | `⌥→` | 낱말 하나 뒤로 | `Esc f` |
 | `⌥⌫` | 앞 낱말 지우기 | `Ctrl+W` |
 
-Windows·Linux에서는 `Ctrl+←`·`Ctrl+→`가 낱말 이동입니다. 그 밖의 `Ctrl` 조합(`Ctrl+W`, `Ctrl+L` 등)은 셸로 그대로 갑니다. 그래서 macOS 밖의 Cozzle 단축키는 `Ctrl+Shift` 조합을 씁니다.
+Windows·Linux에서는 `Ctrl+←`·`Ctrl+→`가 낱말 이동입니다. 그 밖의 `Ctrl` 조합(`Ctrl+W`, `Ctrl+L` 등)은 셸로 그대로 갑니다. 그래서 macOS 밖의 cozzle 단축키는 `Ctrl+Shift` 조합을 씁니다.
 
 ## 터미널 키
 
@@ -94,7 +94,7 @@ Windows·Linux에서는 `Ctrl+←`·`Ctrl+→`가 낱말 이동입니다. 그 �
 
 `⌘0`은 10번째 탭으로 가는 키라서 글자 크기 되돌리기에 쓰지 않습니다. 키로 바꾼 글자 크기는 그 자리에서만 바뀝니다. 저장되는 기본 크기는 설정에서 정합니다.
 
-웹 주소(http·https)를 누르면 Cozzle 브라우저에서 열기, 기본 브라우저에서 열기, 주소 복사 메뉴가 뜹니다. ⌘클릭하면 바로 기본 브라우저로 엽니다. 주소 위를 끌어 선택할 때는 메뉴가 뜨지 않고, 프로그램이 마우스를 쓰는 동안(vim·tmux)에는 누름이 프로그램으로 갑니다.
+웹 주소(http·https)를 누르면 cozzle 브라우저에서 열기, 기본 브라우저에서 열기, 주소 복사 메뉴가 뜹니다. ⌘클릭하면 바로 기본 브라우저로 엽니다. 주소 위를 끌어 선택할 때는 메뉴가 뜨지 않고, 프로그램이 마우스를 쓰는 동안(vim·tmux)에는 누름이 프로그램으로 갑니다.
 
 우클릭 메뉴: 복사(선택이 있을 때), 붙여넣기, 모두 선택, 화면 지우기, 작업 폴더 경로 복사, Finder에서 보기.
 
@@ -111,11 +111,11 @@ Windows·Linux에서는 `Ctrl+←`·`Ctrl+→`가 낱말 이동입니다. 그 �
 
 ## Ghostty 설정 따르기
 
-Mac에서 Ghostty를 이미 꾸며 두었다면 Cozzle 터미널도 그 글꼴과 색을 그대로 쓸 수 있습니다. 설정 → 터미널 → **Ghostty 설정 따르기**를 켭니다. Ghostty 설정 파일이 있으면 처음부터 켜져 있고, 모든 프로젝트에만 두는 설정입니다.[^ghostty]
+Mac에서 Ghostty를 이미 꾸며 두었다면 cozzle 터미널도 그 글꼴과 색을 그대로 쓸 수 있습니다. 설정 → 터미널 → **Ghostty 설정 따르기**를 켭니다. Ghostty 설정 파일이 있으면 처음부터 켜져 있고, 모든 프로젝트에만 두는 설정입니다.[^ghostty]
 
-Cozzle은 Ghostty와 같은 순서로 `$XDG_CONFIG_HOME/ghostty/`(기본 `~/.config/ghostty/`), 그다음 `~/Library/Application Support/com.mitchellh.ghostty/`의 `config.ghostty`·`config`를 읽고, `config-file`로 붙인 파일도 읽습니다. 읽기만 합니다. 파일 안의 어떤 것도 실행하지 않고, `command`·`keybind`처럼 쓰지 않는 키는 버립니다. 홈 폴더와 Ghostty 앱 밖의 파일은 읽지 않습니다.
+cozzle은 Ghostty와 같은 순서로 `$XDG_CONFIG_HOME/ghostty/`(기본 `~/.config/ghostty/`), 그다음 `~/Library/Application Support/com.mitchellh.ghostty/`의 `config.ghostty`·`config`를 읽고, `config-file`로 붙인 파일도 읽습니다. 읽기만 합니다. 파일 안의 어떤 것도 실행하지 않고, `command`·`keybind`처럼 쓰지 않는 키는 버립니다. 홈 폴더와 Ghostty 앱 밖의 파일은 읽지 않습니다.
 
-| Ghostty 키 | Cozzle 줄 |
+| Ghostty 키 | cozzle 줄 |
 |---|---|
 | `font-family`(설치된 첫 글꼴, 나머지는 대체 글꼴), `font-size` | 글꼴, 글자 크기 |
 | `adjust-cell-height` | 줄 간격 |
@@ -124,20 +124,20 @@ Cozzle은 Ghostty와 같은 순서로 `$XDG_CONFIG_HOME/ghostty/`(기본 `~/.con
 | `copy-on-select` | 선택하면 복사 |
 | `window-padding-x`(없으면 `-y`), `window-padding-balance` | 줄 없음. 터미널 여백으로 씀 |
 
-- Cozzle에서 정한 값(모든 프로젝트든 이 프로젝트든)이 Ghostty 값보다 앞섭니다. Ghostty 값으로 채운 줄에는 파란 점과 **Ghostty**가 붙습니다.
+- cozzle에서 정한 값(모든 프로젝트든 이 프로젝트든)이 Ghostty 값보다 앞섭니다. Ghostty 값으로 채운 줄에는 파란 점과 **Ghostty**가 붙습니다.
 - 테마는 `~/.config/ghostty/themes/`와 설치된 Ghostty 앱에서 찾습니다. `light:`·`dark:`는 macOS 화면 모드를 따릅니다.
 - 스위치 밑 줄에 읽은 파일이 보입니다. 파일이 바뀌면 다시 읽고, **다시 읽기**를 눌러도 됩니다.
 - Ghostty 글꼴이 설치되어 있지 않으면 설치된 다음 Ghostty 글꼴이나 기본 글꼴을 쓰고, 없는 글꼴 이름을 보입니다.
 - `font-thicken`과 `background-opacity`는 쓰지 않습니다.
 
-## Cozzle이 터미널에 넣는 것
+## cozzle이 터미널에 넣는 것
 
-Cozzle 터미널 안에서만 아래가 준비됩니다.
+cozzle 터미널 안에서만 아래가 준비됩니다.
 
-- `cozzle` 명령과 환경 변수 `COZZLE_ADDR`, `COZZLE_TOKEN`, `COZZLE_TAB`, `COZZLE_CLI`, `COZZLE_WORKSPACE`(워크스페이스 루트). [Cozzle 명령](Cozzle-CLI-ko.md)
+- `cozzle` 명령과 환경 변수 `COZZLE_ADDR`, `COZZLE_TOKEN`, `COZZLE_TAB`, `COZZLE_CLI`, `COZZLE_WORKSPACE`(워크스페이스 루트). [cozzle 명령](Cozzle-CLI-ko.md)
 - 셸이 zsh·bash·sh면 `claude`, `codex` 셸 함수. 에이전트를 켤 때 안내와 권한 옵션을 붙입니다. [AI 에이전트](AI-Agents-ko.md)
 
-셸이 시작할 때 Cozzle이 이 함수 정의를 입력하고 `clear`로 화면을 지웁니다. 정의 줄은 앞에 공백을 붙여 셸 기록에 남지 않게 합니다.
+셸이 시작할 때 cozzle이 이 함수 정의를 입력하고 `clear`로 화면을 지웁니다. 정의 줄은 앞에 공백을 붙여 셸 기록에 남지 않게 합니다.
 
 [^readme]: [README.md](../../README.md)
 [^term-find]: [src/term_find.rs](../../src/term_find.rs)

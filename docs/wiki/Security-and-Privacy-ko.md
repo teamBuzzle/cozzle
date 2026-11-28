@@ -1,7 +1,7 @@
 ---
 type: Policy
 title: "보안과 개인정보"
-description: "Cozzle이 네트워크로 보내는 것, 디스크에 남기는 것, CLI 통로를 지키는 방식, 라이선스 조건을 정리합니다."
+description: "cozzle이 네트워크로 보내는 것, 디스크에 남기는 것, CLI 통로를 지키는 방식, 라이선스 조건을 정리합니다."
 tags: [security, privacy, license]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
@@ -50,19 +50,19 @@ sources:
 
 # 보안과 개인정보
 
-Cozzle을 팀이나 회사에서 쓰기 전에 검토하는 사람을 위한 페이지입니다. Cozzle이 밖으로 보내는 것, 디스크에 남기는 것, 다른 프로그램이 Cozzle을 다룰 수 있는 범위를 정리합니다.
+cozzle을 팀이나 회사에서 쓰기 전에 검토하는 사람을 위한 페이지입니다. cozzle이 밖으로 보내는 것, 디스크에 남기는 것, 다른 프로그램이 cozzle을 다룰 수 있는 범위를 정리합니다.
 
-Cozzle은 로컬에서 돕니다. 계정, 서버, 텔레메트리(사용 통계 수집)가 없습니다.[^readme] 아래 목록은 `main` 코드에서 확인한 것입니다.
+cozzle은 로컬에서 돕니다. 계정, 서버, 텔레메트리(사용 통계 수집)가 없습니다.[^readme] 아래 목록은 `main` 코드에서 확인한 것입니다.
 
 ## 밖으로 나가는 네트워크 요청
 
-Cozzle이 스스로 보내는 요청은 프로필 이미지와 업데이트 확인, 두 가지뿐입니다. 둘 다 `curl`로 보냅니다.[^avatar][^update]
+cozzle이 스스로 보내는 요청은 프로필 이미지와 업데이트 확인, 두 가지뿐입니다. 둘 다 `curl`로 보냅니다.[^avatar][^update]
 
 | 언제 | 어디로 | 무엇을 보내나 |
 |---|---|---|
 | Git 그래프 탭에서 커밋 작성자 이미지를 처음 받을 때 | `www.gravatar.com` | 작성자 이메일의 MD5 해시 |
 | 〃 (작성자가 GitHub noreply 주소일 때) | `avatars.githubusercontent.com`, `github.com` | 주소에 이미 들어 있는 GitHub 사용자 번호나 로그인 |
-| 켜고 10초 뒤, 그 뒤 6시간마다, 메뉴에서 **업데이트 확인…**을 누를 때 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | 없음. 로그인 정보 없이 `User-Agent: Cozzle/<버전>` 헤더만 붙습니다 |
+| 켜고 10초 뒤, 그 뒤 6시간마다, 메뉴에서 **업데이트 확인…**을 누를 때 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | 없음. 로그인 정보 없이 `User-Agent: cozzle/<버전>` 헤더만 붙습니다 |
 | 업데이트 카드에서 **지금 업데이트**를 누를 때 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | 없음. 릴리스 zip과 `SHA256SUMS.txt`를 받습니다 |
 
 자동 확인을 끄려면 설정 → 에이전트 → **업데이트 자동 확인**을 끄거나, `~/.config/cozzle/settings.json`에 `"updateCheck": false`를 적습니다. 워크스페이스의 `.cozzle/settings.json`으로는 켜고 끌 수 없습니다. 설정을 꺼도 메뉴의 **업데이트 확인…**은 그대로 됩니다.[^update][^settings]
@@ -77,26 +77,26 @@ Claude 사용량을 얻으려고 보내는 요청은 없습니다. [Claude 사�
 
 ## Claude 사용량을 얻는 방식
 
-Cozzle은 Claude Code 로그인 토큰도 키체인도 읽지 않고, 사용량 API도 부르지 않습니다. 모델, 컨텍스트, 요금제 한도는 Claude Code 상태 줄(statusLine)에서 받습니다.[^statusline][^usage]
+cozzle은 Claude Code 로그인 토큰도 키체인도 읽지 않고, 사용량 API도 부르지 않습니다. 모델, 컨텍스트, 요금제 한도는 Claude Code 상태 줄(statusLine)에서 받습니다.[^statusline][^usage]
 
-1. Cozzle 터미널에서 `claude`를 실행하면, 상태 줄 명령을 `cozzle-cli statusline`으로 정하는 `--settings`를 붙입니다. 사용자가 `--settings`를 직접 주면 아무것도 붙이지 않습니다.
+1. cozzle 터미널에서 `claude`를 실행하면, 상태 줄 명령을 `cozzle-cli statusline`으로 정하는 `--settings`를 붙입니다. 사용자가 `--settings`를 직접 주면 아무것도 붙이지 않습니다.
 2. Claude Code가 상태 줄 JSON을 이 명령에 넘깁니다. 명령은 이를 `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json`에 본인만 읽을 수 있게(권한 600) 저장합니다. 7일 동안 바뀌지 않은 파일은 지웁니다.
 3. 사용자가 상태 줄 명령을 따로 정해 두었다면, `cozzle-cli statusline`이 같은 입력으로 그 명령을 돌려 출력을 대신 보여 줍니다. 이 명령은 관리 정책 설정이나 사용자 `~/.claude/settings.json`에서만 가져오고, 프로젝트의 `.claude/settings*.json`에서는 가져오지 않습니다.
 
 네트워크는 쓰지 않습니다. Codex 사용량은 Codex 세션 기록에서 읽습니다.
 
-## Cozzle CLI 통로
+## cozzle CLI 통로
 
 - 앱은 `127.0.0.1`(이 컴퓨터 안)의 빈 포트만 엽니다. 다른 컴퓨터에서는 닿지 않습니다.
-- 요청마다 48자리 무작위 토큰이 맞아야 합니다. 토큰은 운영체제 난수로 만들고, 파일에 쓰지 않으며, Cozzle이 연 터미널의 환경 변수로만 넘깁니다.
+- 요청마다 48자리 무작위 토큰이 맞아야 합니다. 토큰은 운영체제 난수로 만들고, 파일에 쓰지 않으며, cozzle이 연 터미널의 환경 변수로만 넘깁니다.
 - 요청 한 줄은 4MB까지만 받습니다.[^ipc]
 - `cozzle` 명령 링크는 홈 아래 사용자 전용 폴더(`~/.cache/cozzle/bin-<번호>`, 권한 700)에 둡니다. 다른 사용자가 미리 만들어 둘 수 있는 공용 임시 폴더는 쓰지 않습니다.
 
-> **알아 둘 것**: Cozzle 터미널 안에서 도는 프로그램은 모두 이 토큰을 물려받습니다. 그 터미널에서 실행한 스크립트는 `cozzle browser cookies`(HttpOnly 쿠키 포함)나 `cozzle browser eval`로 브라우저 탭을 다룰 수 있습니다. 믿지 못하는 코드는 Cozzle 밖 터미널에서 돌리세요.
+> **알아 둘 것**: cozzle 터미널 안에서 도는 프로그램은 모두 이 토큰을 물려받습니다. 그 터미널에서 실행한 스크립트는 `cozzle browser cookies`(HttpOnly 쿠키 포함)나 `cozzle browser eval`로 브라우저 탭을 다룰 수 있습니다. 믿지 못하는 코드는 cozzle 밖 터미널에서 돌리세요.
 
 ## 브라우저 탭의 페이지
 
-- 페이지마다 무작위 비밀값을 하나 정해, 이 값이 맞는 소식만 받습니다. 페이지의 다른 스크립트가 Cozzle 단축키를 흉내 내지 못합니다.
+- 페이지마다 무작위 비밀값을 하나 정해, 이 값이 맞는 소식만 받습니다. 페이지의 다른 스크립트가 cozzle 단축키를 흉내 내지 못합니다.
 - 페이지가 보낸 파비콘은 크기(64KB, 256×256)와 PNG 형식을 확인한 뒤에만 씁니다.
 - `http`·`https`·`about:blank` 외의 주소로는 이동하지 않습니다.
 - 보고 있지 않은 탭의 JavaScript 대화상자는 띄우지 않고 기본값으로 넘깁니다. 대화상자 제목에는 띄운 사이트의 origin이 보입니다.[^js-dialogs]
@@ -109,7 +109,7 @@ Cozzle은 Claude Code 로그인 토큰도 키체인도 읽지 않고, 사용량 
 
 ## 워크스페이스 설정 파일
 
-저장소에 든 `.cozzle/settings.json`은 다른 사람이 만들 수 있습니다. Cozzle은 이 파일에서 겉모습·편의 항목만 받고, 권한 확인 생략은 끄기만, 붙여넣기·닫기 확인은 켜기만 받습니다. 셸, 시작 페이지, 링크 처리, 잠자기 막기, 시스템 알림, 업데이트 자동 확인은 **모든 프로젝트**(`~/.config/cozzle/settings.json`)에서만 바뀝니다. `.cozzle` 폴더나 파일이 심볼릭 링크면 읽지도 쓰지도 않고, 파일은 임시 파일에 쓴 뒤 바꿔 넣습니다.[^settings] 자세한 목록은 [설정](Settings-ko.md#이-프로젝트와-모든-프로젝트)에 있습니다.
+저장소에 든 `.cozzle/settings.json`은 다른 사람이 만들 수 있습니다. cozzle은 이 파일에서 겉모습·편의 항목만 받고, 권한 확인 생략은 끄기만, 붙여넣기·닫기 확인은 켜기만 받습니다. 셸, 시작 페이지, 링크 처리, 잠자기 막기, 시스템 알림, 업데이트 자동 확인은 **모든 프로젝트**(`~/.config/cozzle/settings.json`)에서만 바뀝니다. `.cozzle` 폴더나 파일이 심볼릭 링크면 읽지도 쓰지도 않고, 파일은 임시 파일에 쓴 뒤 바꿔 넣습니다.[^settings] 자세한 목록은 [설정](Settings-ko.md#이-프로젝트와-모든-프로젝트)에 있습니다.
 
 ## 에이전트 구성 목록
 
@@ -121,15 +121,15 @@ Cozzle은 Claude Code 로그인 토큰도 키체인도 읽지 않고, 사용량 
 
 ## 디스크에 남는 것
 
-Cozzle은 Claude·Codex 토큰과 키를 저장하지 않습니다. 다만 브라우저 탭은 다른 브라우저처럼 로그인이 남도록 사이트 쿠키와 데이터를 보관합니다.[^browser-data]
+cozzle은 Claude·Codex 토큰과 키를 저장하지 않습니다. 다만 브라우저 탭은 다른 브라우저처럼 로그인이 남도록 사이트 쿠키와 데이터를 보관합니다.[^browser-data]
 
-브라우저에 저장한 로그인 정보의 비밀번호와 2단계 인증(TOTP) 비밀값은 macOS 키체인에만 둡니다. 서비스 이름이 `Cozzle Browser Login`인 Cozzle 전용 일반 암호 항목입니다. 다른 앱이 키체인에 저장한 항목은 읽지 않습니다.[^logins]
+브라우저에 저장한 로그인 정보의 비밀번호와 2단계 인증(TOTP) 비밀값은 macOS 키체인에만 둡니다. 서비스 이름이 `Cozzle Browser Login`인 cozzle 전용 일반 암호 항목입니다. 다른 앱이 키체인에 저장한 항목은 읽지 않습니다.[^logins]
 
 | 파일 | 내용 |
 |---|---|
 | `~/.config/cozzle/settings.json` | 터미널·브라우저 설정, 에이전트 스위치 값 |
 | `~/.config/cozzle/session.json` | 워크스페이스 경로, 탭 이름·작업 폴더, 브라우저 주소, 편집 파일 경로, 에이전트 세션 번호, 화면 나누기·사이드바 상태 |
-| 운영체제 웹뷰 저장소 | 사이트 쿠키, localStorage, IndexedDB. macOS는 `~/Library/WebKit/<앱 이름>`, `~/Library/HTTPStorages/<앱 이름>`. Windows·Linux는 사용자 데이터 폴더 아래 Cozzle 폴더 |
+| 운영체제 웹뷰 저장소 | 사이트 쿠키, localStorage, IndexedDB. macOS는 `~/Library/WebKit/<앱 이름>`, `~/Library/HTTPStorages/<앱 이름>`. Windows·Linux는 사용자 데이터 폴더 아래 cozzle 폴더 |
 | `~/.config/cozzle/logins.json` | 브라우저에 저장한 로그인 목록. 사이트 origin, 아이디, 메모, 2단계 인증 비밀값이 있는지. 비밀번호는 없습니다 |
 | `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/` | 세션마다 최근 Claude Code 상태 줄 JSON(권한 600). 7일 동안 바뀌지 않으면 지웁니다 |
 | `~/.config/cozzle/browser-session-cookies.plist` | 브라우저 세션 쿠키(macOS). 본인만 읽을 수 있습니다(권한 600) |
@@ -146,11 +146,11 @@ Cozzle은 Claude·Codex 토큰과 키를 저장하지 않습니다. 다만 브�
 
 ## 라이선스
 
-Cozzle은 [MIT 라이선스](https://github.com/teamBuzzle/cozzle/blob/main/LICENSE)로 공개합니다.[^license]
+cozzle은 [MIT 라이선스](https://github.com/teamBuzzle/cozzle/blob/main/LICENSE)로 공개합니다.[^license]
 
 - 사내용·상업용으로 쓰고, 고치고, 다시 배포해도 비용·가입·사용자 수 제한이 없습니다.
-- 카피레프트가 없어서 Cozzle을 쓰거나 고쳐도 회사 코드를 공개할 의무가 없습니다.
-- 지킬 조건은 Cozzle 사본에 저작권·라이선스 고지를 남기는 것 하나입니다.
+- 카피레프트가 없어서 cozzle을 쓰거나 고쳐도 회사 코드를 공개할 의무가 없습니다.
+- 지킬 조건은 cozzle 사본에 저작권·라이선스 고지를 남기는 것 하나입니다.
 - 보증 없이 있는 그대로 제공합니다.
 - Rust 의존성도 MIT, Apache-2.0, BSD, ISC, Zlib 같은 허용형입니다. 몇 개는 MPL-2.0(그 파일을 고쳤을 때만 적용)이고, GPL 전용 의존성은 없습니다. `cargo metadata`로 확인할 수 있습니다.
 

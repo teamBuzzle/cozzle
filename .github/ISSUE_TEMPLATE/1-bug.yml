@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Cozzle does not work as expected.
+description: Something in cozzle does not work as expected.
 labels: ["bug", "needs-triage"]
 body:
   - type: markdown
@@ -40,7 +40,7 @@ body:
         - Git graph
         - File editor
         - Claude Code / Codex integration
-        - Cozzle CLI
+        - cozzle CLI
         - Shortcuts
         - Settings
         - Session restore
@@ -61,7 +61,7 @@ body:
     id: versions
     attributes:
       label: Versions
-      description: OS version and Cozzle version or commit (for example `macOS 26.1, main@7d3c633`).
+      description: OS version and cozzle version or commit (for example `macOS 26.1, main@7d3c633`).
   - type: textarea
     id: extra
     attributes:

@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest something new or a change to how Cozzle works.
+description: Suggest something new or a change to how cozzle works.
 labels: ["enhancement", "needs-triage"]
 body:
   - type: markdown
@@ -34,7 +34,7 @@ body:
         - Git graph
         - File editor
         - Claude Code / Codex integration
-        - Cozzle CLI
+        - cozzle CLI
         - Shortcuts
         - Settings
         - Other

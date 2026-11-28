@@ -26,7 +26,7 @@ sources:
 
 # 브라우저
 
-브라우저 탭은 운영체제 웹뷰 한 장입니다(macOS WKWebView, Windows WebView2, Linux WebKitGTK). 탭 하나가 페이지 하나이고, 사용자와 에이전트가 같은 화면을 봅니다. 여러 페이지는 Cozzle 탭으로 나눠 엽니다.
+브라우저 탭은 운영체제 웹뷰 한 장입니다(macOS WKWebView, Windows WebView2, Linux WebKitGTK). 탭 하나가 페이지 하나이고, 사용자와 에이전트가 같은 화면을 봅니다. 여러 페이지는 cozzle 탭으로 나눠 엽니다.
 
 ## 주소 칸
 
@@ -52,7 +52,7 @@ Enter를 누르면 포커스가 페이지로 옮겨 갑니다.
 | 새로 고침 | ⟳ | `⌘R` |
 | 화면 크기 바꾸기 | 주소 칸 오른쪽 | `⇧⌘M`(다음 크기로) |
 
-페이지가 키보드를 쥐고 있어도 Cozzle 단축키는 동작합니다.
+페이지가 키보드를 쥐고 있어도 cozzle 단축키는 동작합니다.
 
 ## 화면 크기 모드
 
@@ -70,10 +70,10 @@ Enter를 누르면 포커스가 페이지로 옮겨 갑니다.
 
 ## 로그인 유지
 
-모든 브라우저 탭은 쿠키·localStorage·IndexedDB를 함께 씁니다. Cozzle을 껐다 켜도 남으므로, 한 번 로그인하면 다음에도 로그인되어 있습니다.[^browser-data]
+모든 브라우저 탭은 쿠키·localStorage·IndexedDB를 함께 씁니다. cozzle을 껐다 켜도 남으므로, 한 번 로그인하면 다음에도 로그인되어 있습니다.[^browser-data]
 
-- macOS는 웹뷰 기본 저장소가 디스크에 남습니다. 만료 시각이 없는 세션 쿠키는 웹뷰가 앱 종료 때 버리므로, Cozzle이 `~/.config/cozzle/browser-session-cookies.plist`(본인만 읽기, 600)에 적어 두었다가 다음 실행의 첫 탭 전에 되돌립니다.
-- Windows·Linux는 사용자 데이터 폴더 아래 Cozzle 폴더를 웹뷰 데이터 폴더로 씁니다.
+- macOS는 웹뷰 기본 저장소가 디스크에 남습니다. 만료 시각이 없는 세션 쿠키는 웹뷰가 앱 종료 때 버리므로, cozzle이 `~/.config/cozzle/browser-session-cookies.plist`(본인만 읽기, 600)에 적어 두었다가 다음 실행의 첫 탭 전에 되돌립니다.
+- Windows·Linux는 사용자 데이터 폴더 아래 cozzle 폴더를 웹뷰 데이터 폴더로 씁니다.
 - 모두 지우려면 [설정](Settings-ko.md#브라우저) → 브라우저 → **쿠키·사이트 데이터 지우기**를 누르고 **모두 지우기**로 한 번 더 확인합니다. 모든 사이트의 로그인이 풀립니다.
 
 에이전트는 사용자가 로그인해 둔 세션으로 페이지를 씁니다. 에이전트 안내에는 비밀번호를 묻거나 대신 입력하지 말고, 사용자에게 로그인을 부탁하라고 적혀 있습니다.[^agent-guide]
@@ -111,7 +111,7 @@ Enter를 누르면 포커스가 페이지로 옮겨 갑니다.
 ## 개발자 도구
 
 - 웹 검사기: `cozzle browser devtools`로 엽니다.
-- 에이전트는 `cozzle browser console`(console 출력과 JS 오류, 최근 500건), `network`(fetch·XHR, 최근 300건), `storage`, `cookies`, `perf`, `eval`로 페이지를 살핍니다. [Cozzle 명령](Cozzle-CLI-ko.md#개발자-도구)
+- 에이전트는 `cozzle browser console`(console 출력과 JS 오류, 최근 500건), `network`(fetch·XHR, 최근 300건), `storage`, `cookies`, `perf`, `eval`로 페이지를 살핍니다. [cozzle 명령](Cozzle-CLI-ko.md#개발자-도구)
 
 ## 페이지 위에 그리기
 
@@ -125,7 +125,7 @@ cozzle browser draw arrow 100 100 300 220 --label "여기"
 cozzle browser draw clear
 ```
 
-모양: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text`, `clear`. 좌표는 문서 기준 CSS 픽셀입니다. 형식은 [Cozzle 명령](Cozzle-CLI-ko.md#페이지-위에-그리기)에 있습니다.
+모양: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text`, `clear`. 좌표는 문서 기준 CSS 픽셀입니다. 형식은 [cozzle 명령](Cozzle-CLI-ko.md#페이지-위에-그리기)에 있습니다.
 
 ## 알아 둘 것
 

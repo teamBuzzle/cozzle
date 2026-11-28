@@ -87,7 +87,7 @@ Split the center into two panes to see two tabs of the same workspace at once.[^
 - Selecting another tab changes the tab in the active pane.
 - The split comes back with [session restore](Getting-Started.md#session-restore).
 
-Agents use `cozzle tab split <id>` or the `--split` option to show a result next to what you are looking at. See [Cozzle CLI](Cozzle-CLI.md#tabs).
+Agents use `cozzle tab split <id>` or the `--split` option to show a result next to what you are looking at. See [cozzle CLI](Cozzle-CLI.md#tabs).
 
 ## Sidebar width and visibility
 
@@ -102,7 +102,7 @@ The center always keeps at least 320 px.[^app] Widths and visibility are saved w
 
 ## Motion
 
-Menus, the command palette and tooltips slide in briefly, and the sidebars shrink and grow when they hide and show. When you switch tabs, the center content fades in briefly. If the operating system's "reduce motion" setting is on, Cozzle draws the end state at once without motion. Cozzle reads this setting again each time its window comes to the front.[^motion]
+Menus, the command palette and tooltips slide in briefly, and the sidebars shrink and grow when they hide and show. When you switch tabs, the center content fades in briefly. If the operating system's "reduce motion" setting is on, cozzle draws the end state at once without motion. cozzle reads this setting again each time its window comes to the front.[^motion]
 
 ## Shortcut hints and the command palette
 

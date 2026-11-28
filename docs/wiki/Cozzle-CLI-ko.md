@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Cozzle 명령"
-description: "Cozzle 터미널에서 앱을 다루는 cozzle 명령 전체 레퍼런스입니다."
+description: "cozzle 터미널에서 앱을 다루는 cozzle 명령 전체 레퍼런스입니다."
 tags: [cli, agents]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
 sources:
@@ -24,23 +24,23 @@ sources:
 
 [English](Cozzle-CLI.md) | 한국어
 
-# Cozzle 명령
+# cozzle 명령
 
-`cozzle`은 Cozzle 터미널 안에서 Cozzle 앱을 다루는 명령입니다. 주로 에이전트가 쓰지만 사람이 쳐도 됩니다. 이 페이지는 명령 전체를 정리한 레퍼런스입니다.
+`cozzle`은 cozzle 터미널 안에서 cozzle 앱을 다루는 명령입니다. 주로 에이전트가 쓰지만 사람이 쳐도 됩니다. 이 페이지는 명령 전체를 정리한 레퍼런스입니다.
 
 ```sh
 cozzle guide      # 에이전트용 설명서 전체
 cozzle status     # 워크스페이스와 탭 전체
 ```
 
-## Cozzle 터미널 안에서만 동작하는 이유
+## cozzle 터미널 안에서만 동작하는 이유
 
-앱이 켜질 때 `127.0.0.1`의 빈 포트와 무작위 토큰(48자리 16진수)을 정하고, 그 둘을 **Cozzle이 연 터미널의 환경 변수로만** 넘깁니다(`COZZLE_ADDR`, `COZZLE_TOKEN`). 토큰은 파일에 쓰지 않습니다. 그래서 다른 터미널 앱이나 다른 사용자는 Cozzle을 조작할 수 없습니다.[^ipc]
+앱이 켜질 때 `127.0.0.1`의 빈 포트와 무작위 토큰(48자리 16진수)을 정하고, 그 둘을 **cozzle이 연 터미널의 환경 변수로만** 넘깁니다(`COZZLE_ADDR`, `COZZLE_TOKEN`). 토큰은 파일에 쓰지 않습니다. 그래서 다른 터미널 앱이나 다른 사용자는 cozzle을 조작할 수 없습니다.[^ipc]
 
-`cozzle` 명령도 Cozzle 터미널의 `PATH`에만 들어갑니다(`~/.cache/cozzle/bin-<프로세스 번호>/`, 권한 700). Cozzle 밖에서 실행하면 이렇게 나옵니다.
+`cozzle` 명령도 cozzle 터미널의 `PATH`에만 들어갑니다(`~/.cache/cozzle/bin-<프로세스 번호>/`, 권한 700). cozzle 밖에서 실행하면 이렇게 나옵니다.
 
 ```
-cozzle: Cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
+cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
 ```
 
 ## 출력과 종료 코드
@@ -55,7 +55,7 @@ cozzle: Cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
 |---|---|
 | 0 | 성공 |
 | 1 | 실패. 이유는 stderr에 `cozzle: …`로 나옵니다 |
-| 2 | Cozzle 터미널 밖에서 실행함 |
+| 2 | cozzle 터미널 밖에서 실행함 |
 
 ## 공통 규칙
 
@@ -135,7 +135,7 @@ cozzle browser extensions               # 설치한 확장·사용자 스크립�
 - 페이지를 기다리는 명령은 `--timeout <ms>`(기본 15000)를 받습니다.
 - 작업 순서: `open` → `snapshot` → ref로 `click`·`fill` → 다시 `snapshot`이나 `text`로 확인.
 - ref는 페이지가 바뀌면 다시 `snapshot`으로 받습니다.
-- `about:` 페이지처럼 Cozzle 런타임이 없는 페이지에서는 페이지 명령이 실패합니다.
+- `about:` 페이지처럼 cozzle 런타임이 없는 페이지에서는 페이지 명령이 실패합니다.
 - `extensions`는 목록만 봅니다(`supported`, 확장의 `id`·`name`·`version`·`enabled`·`action`, 사용자 스크립트의 `file`·`name`·`match`·`enabled`). 설치는 사용자가 설정에서 합니다.[^extensions]
 
 ### 페이지 위에 그리기
@@ -206,7 +206,7 @@ cozzle search <검색어>                 # 이 워크스페이스에서 git gre
 cozzle git status                      # 바뀐 파일 (path, change)
 cozzle git log [--limit 20]            # hash, subject, author, when, refs
 cozzle panel <files|scm|search|agent|notifications|settings>
-cozzle notify <제목> [내용]            # Cozzle 알림 + 운영체제 알림
+cozzle notify <제목> [내용]            # cozzle 알림 + 운영체제 알림
 cozzle guide                           # help, --help, -h도 같음
 ```
 

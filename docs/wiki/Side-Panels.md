@@ -49,7 +49,7 @@ The right panel works on the current workspace. Choose a section with the icon t
 | Green | `U`, `A` | New (untracked), added or renamed |
 | Red | `C` | Conflict |
 
-- Cozzle reads the Git status when you expand a folder, and every 3 seconds while the file list is visible. Outside a Git repository there are no colors.
+- cozzle reads the Git status when you expand a folder, and every 3 seconds while the file list is visible. Outside a Git repository there are no colors.
 - The tree shows at most 2,000 rows at a time, so expanding a large `node_modules` does not freeze the screen.
 - Context menu
   - Folder: **Open terminal here** (여기서 터미널 열기)
@@ -59,7 +59,7 @@ The right panel works on the current workspace. Choose a section with the icon t
 ## Source Control
 
 1. Type a commit message in the message box.
-2. Click **Commit** (커밋) or press `⌘↩`, or press Enter in the box. Cozzle **stages all changes** (`git add --all`) and then commits. Commit hooks run as usual.
+2. Click **Commit** (커밋) or press `⌘↩`, or press Enter in the box. cozzle **stages all changes** (`git add --all`) and then commits. Commit hooks run as usual.
 3. Click **Push** (올리기) or press `⌥⌘P` to run `git push`.
 
 The result appears in a line below the buttons and in [Notifications](#notifications). The **Changes** (변경 사항) list is the output of `git status`. Each file is marked as added, deleted, renamed, new or modified. Right-click a file to open it with the default app or copy its path.
@@ -68,7 +68,7 @@ You cannot pick files to commit. To commit only some changes, choose them with `
 
 ## Search
 
-Type in the search box and press Enter. Cozzle searches with `git grep`.
+Type in the search box and press Enter. cozzle searches with `git grep`.
 
 - The search ignores case and matches the text literally (not a regular expression).
 - It covers files that Git tracks and new files that are not ignored. Binary files are skipped.
@@ -111,17 +111,17 @@ Agents read the full list, including settings summaries and plugins, with `cozzl
 
 This tab lists up to 50 recent Claude Code and Codex sessions that ran in the open workspace folders, newest first.[^sessions] Each row shows the title, tool, workspace, branch and message count.
 
-To continue an earlier session, right-click its row and click **Resume this session** (이 세션 이어서 열기). Cozzle opens a terminal tab in the session's folder and runs `claude --resume <id>` or `codex resume <id>`. The same menu has **Copy title** (제목 복사) and **Copy session ID** (세션 번호 복사).
+To continue an earlier session, right-click its row and click **Resume this session** (이 세션 이어서 열기). cozzle opens a terminal tab in the session's folder and runs `claude --resume <id>` or `codex resume <id>`. The same menu has **Copy title** (제목 복사) and **Copy session ID** (세션 번호 복사).
 
-Cozzle reads:
+cozzle reads:
 - Claude Code: `~/.claude/projects/<folder path>/<session>.jsonl`
 - Codex: `rollout-*.jsonl` under `~/.codex/sessions/`
 
 ## Notifications
 
-Cozzle collects notifications in the app and also shows them as operating system notifications.[^notify]
+cozzle collects notifications in the app and also shows them as operating system notifications.[^notify]
 
-Cozzle creates a notification when:
+cozzle creates a notification when:
 - a terminal program sends one (terminal notification escape sequence),
 - a terminal exits abnormally,
 - a commit or push finishes, or a file fails to open or save,
@@ -130,10 +130,10 @@ Cozzle creates a notification when:
 Operating system notifications:
 - Every notification also appears as an operating system notification, even when you are viewing its tab.
 - To turn them off, go to [Settings](Settings.md) → Agent → **System notifications** (시스템 알림). They are on by default. Click **Test notification** (알림 테스트) next to it to check that operating system notifications appear.
-- When Cozzle runs as a macOS app bundle, it uses Notification Center, and clicking a notification takes you to its tab. Cozzle asks for notification permission the first time it starts.
-- When Cozzle is not a bundle, or Notification Center refuses (for example, for an unsigned build), macOS uses `osascript`. Linux uses `notify-send` and Windows uses a PowerShell toast.
+- When cozzle runs as a macOS app bundle, it uses Notification Center, and clicking a notification takes you to its tab. cozzle asks for notification permission the first time it starts.
+- When cozzle is not a bundle, or Notification Center refuses (for example, for an unsigned build), macOS uses `osascript`. Linux uses `notify-send` and Windows uses a PowerShell toast.
 
-Notifications that arrive while you are not viewing this section add to the unread count on the bell button. Cozzle keeps the latest 100. Click **Clear all** (모두 지우기) or press `⌥⌘K` to empty the list. Right-click a notification for **Copy text** (내용 복사) and **Delete this notification** (이 알림 지우기).
+Notifications that arrive while you are not viewing this section add to the unread count on the bell button. cozzle keeps the latest 100. Click **Clear all** (모두 지우기) or press `⌥⌘K` to empty the list. Right-click a notification for **Copy text** (내용 복사) and **Delete this notification** (이 알림 지우기).
 
 [^app]: [src/app.rs](../../src/app.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)

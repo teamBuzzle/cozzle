@@ -4,7 +4,7 @@
 header = """
 # Changelog
 
-All notable changes to Cozzle. Generated from commit messages.\n
+All notable changes to cozzle. Generated from commit messages.\n
 """
 body = """
 {% if version %}\

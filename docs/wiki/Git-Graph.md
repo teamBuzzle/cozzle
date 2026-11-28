@@ -69,7 +69,7 @@ The search covers the start of the hash, the subject, the author name, the autho
 
 ## Avatars
 
-Cozzle downloads each commit author's avatar once, in the background, and shows it on the commit dot. If it cannot get one, it shows initials.
+cozzle downloads each commit author's avatar once, in the background, and shows it on the commit dot. If it cannot get one, it shows initials.
 
 | Author email | Asks | What is sent |
 |---|---|---|
@@ -77,7 +77,7 @@ Cozzle downloads each commit author's avatar once, in the background, and shows 
 | `<id>+<login>@users.noreply.github.com` | GitHub | The GitHub user ID, already in the address |
 | `<login>@users.noreply.github.com` | GitHub | The GitHub login, already in the address |
 
-Cozzle never sends the email address itself.[^avatar] Downloaded images are kept in `~/.cache/cozzle/avatars` (or `$XDG_CACHE_HOME/cozzle/avatars`) and are not downloaded again. Cozzle also remembers a "no image" answer and does not ask again. To see the avatar of someone who added a photo later, see [FAQ](FAQ.md#avatar-does-not-update).
+cozzle never sends the email address itself.[^avatar] Downloaded images are kept in `~/.cache/cozzle/avatars` (or `$XDG_CACHE_HOME/cozzle/avatars`) and are not downloaded again. cozzle also remembers a "no image" answer and does not ask again. To see the avatar of someone who added a photo later, see [FAQ](FAQ.md#avatar-does-not-update).
 
 Agents read the same history with `cozzle git log --limit 20`.
 

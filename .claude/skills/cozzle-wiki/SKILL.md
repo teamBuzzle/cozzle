@@ -1,11 +1,11 @@
 ---
 name: cozzle-wiki
-description: Write or update the Cozzle wiki. The source is an Open Knowledge Format (OKF) v0.3 bundle with English and Korean pages in docs/wiki/, and scripts/publish.py copies it to the GitHub wiki (https://github.com/teamBuzzle/cozzle/wiki). Use this skill whenever you add, change, or review a wiki page, or when a Cozzle feature merged to main needs documentation.
+description: Write or update the cozzle wiki. The source is an Open Knowledge Format (OKF) v0.3 bundle with English and Korean pages in docs/wiki/, and scripts/publish.py copies it to the GitHub wiki (https://github.com/teamBuzzle/cozzle/wiki). Use this skill whenever you add, change, or review a wiki page, or when a cozzle feature merged to main needs documentation.
 ---
 
-# Write the Cozzle wiki
+# Write the cozzle wiki
 
-The source of the Cozzle wiki is an OKF v0.3 bundle in `docs/wiki/` of this repository. The GitHub wiki is a published copy: GitHub wiki shows YAML frontmatter as plain text, so the copy has no frontmatter. Use the `okf-generate` skill in this project (`.claude/skills/okf-generate/`) for the format rules, the frontmatter fields, and the validator. This skill adds the rules that are specific to Cozzle.
+The source of the cozzle wiki is an OKF v0.3 bundle in `docs/wiki/` of this repository. The GitHub wiki is a published copy: GitHub wiki shows YAML frontmatter as plain text, so the copy has no frontmatter. Use the `okf-generate` skill in this project (`.claude/skills/okf-generate/`) for the format rules, the frontmatter fields, and the validator. This skill adds the rules that are specific to cozzle.
 
 ## Sources
 
@@ -33,7 +33,7 @@ Follow the technical writing principles at https://technical-writing.dev/:
 
 1. Know the reader and the task. State in the first paragraph who the page is for and what it helps them do.
 2. Put the most important information first.
-3. Use short sentences and plain words. Use one term for one thing, and keep the terms in the Cozzle UI, such as the names in the shortcut table.
+3. Use short sentences and plain words. Use one term for one thing, and keep the terms in the cozzle UI, such as the names in the shortcut table.
 4. Write steps as numbered lists, one action per step. Write options and facts as bulleted lists or tables.
 5. Show a working example, such as a command or a shortcut, near the start.
 6. Keep code, commands, file names, and UI labels exactly as they appear.

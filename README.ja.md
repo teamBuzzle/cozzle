@@ -1,10 +1,10 @@
 [English](README.md) | [한국어](README.ko.md) | **日本語** | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md)
 
-<p align="center"><img src="assets/icon/cozzle-512.png" width="96" alt="Cozzle アイコン"></p>
+<p align="center"><img src="assets/icon/cozzle-512.png" width="96" alt="cozzle アイコン"></p>
 
-# Cozzle
+# cozzle
 
-Cozzle はエージェント開発環境（ADE: Agentic Development Environment）です。ひとつのネイティブウィンドウの中で、あなたとコーディングエージェント（Claude Code、Codex）がターミナル・ブラウザ・Git 履歴・ファイルを共有します。チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で開発しています。
+cozzle はエージェント開発環境（ADE: Agentic Development Environment）です。ひとつのネイティブウィンドウの中で、あなたとコーディングエージェント（Claude Code、Codex）がターミナル・ブラウザ・Git 履歴・ファイルを共有します。チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で開発しています。
 
 ## インストール
 
@@ -14,9 +14,9 @@ macOS(Apple シリコン、Intel)。ターミナルで実行します:
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
 ```
 
-最新リリースをダウンロードし、`SHA256SUMS.txt` で確認してから `Cozzle.app` を `/Applications`(または `~/Applications`)に入れます。新しいバージョンが出ると Cozzle が **今すぐアップデート**(지금 업데이트)を表示し、同じ方法で自分を更新します。
+最新リリースをダウンロードし、`SHA256SUMS.txt` で確認してから `cozzle.app` を `/Applications`(または `~/Applications`)に入れます。新しいバージョンが出ると cozzle が **今すぐアップデート**(지금 업데이트)を表示し、同じ方法で自分を更新します。
 
-[リリース](https://github.com/teamBuzzle/cozzle/releases)から `.dmg` をダウンロードしてもかまいません。まだ Apple Developer ID で署名していないため、初回は Cozzle を右クリック → 開く を選んでください。
+[リリース](https://github.com/teamBuzzle/cozzle/releases)から `.dmg` をダウンロードしてもかまいません。まだ Apple Developer ID で署名していないため、初回は cozzle を右クリック → 開く を選んでください。
 
 ## 機能
 
@@ -47,16 +47,16 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 - 検索パネルはワークスペース全体で `git grep` を実行します（追跡・未追跡ファイルの両方）。
 
 **Claude Code・Codex との統合**
-- Cozzle のターミナル（zsh、bash、sh）で `claude` や `codex` を実行すると、Cozzle CLI のガイドをエージェントに渡します（Claude Code は `--append-system-prompt`、Codex は `developer_instructions`）。これでエージェントはブラウザ・ターミナル・エディタを操作できることを把握します。`claude mcp` や `codex login` などのサブコマンドには手を加えません。
+- cozzle のターミナル（zsh、bash、sh）で `claude` や `codex` を実行すると、cozzle CLI のガイドをエージェントに渡します（Claude Code は `--append-system-prompt`、Codex は `developer_instructions`）。これでエージェントはブラウザ・ターミナル・エディタを操作できることを把握します。`claude mcp` や `codex login` などのサブコマンドには手を加えません。
 - ステータスバーに、実行中のエージェントのモデル、残りコンテキスト、プランの残り利用枠（5 時間・週間）を表示します。
 - エージェントパネルの「構成」タブでワークスペースの Claude Code・Codex 構成（CLAUDE.md・AGENTS.md・スキル・ルール・コマンド・エージェント・MCP・プラグイン）を、「セッション」タブで最近のセッションを一覧して再開できます。
-- セッション復元: Cozzle を終了して再起動すると、ワークスペース・タブ・ブラウザの URL が戻り、実行中だったエージェントセッションは `--resume` で続きから再開します。
+- セッション復元: cozzle を終了して再起動すると、ワークスペース・タブ・ブラウザの URL が戻り、実行中だったエージェントセッションは `--resume` で続きから再開します。
 - スリープ防止: エージェントの実行中はマシンがスリープしないようにします（macOS は `caffeinate`、Linux は `systemd-inhibit`）。オフにもできます。
-- 権限確認のスキップ: Claude Code を `--permission-mode bypassPermissions`、Codex を `--dangerously-bypass-approvals-and-sandbox` で起動するトグルです。**デフォルトはオン**で、設定からオフにできます（[企業が Cozzle を安心して使える理由](#enterprise)を参照）。
+- 権限確認のスキップ: Claude Code を `--permission-mode bypassPermissions`、Codex を `--dangerously-bypass-approvals-and-sandbox` で起動するトグルです。**デフォルトはオン**で、設定からオフにできます（[企業が cozzle を安心して使える理由](#enterprise)を参照）。
 
-## エージェント向け Cozzle CLI
+## エージェント向け cozzle CLI
 
-Cozzle のターミナル内では `cozzle` コマンドでアプリを操作できます。エージェントには完全なガイド（[`src/agent_guide.md`](src/agent_guide.md)）が自動で渡され、`cozzle guide` で表示することもできます。
+cozzle のターミナル内では `cozzle` コマンドでアプリを操作できます。エージェントには完全なガイド（[`src/agent_guide.md`](src/agent_guide.md)）が自動で渡され、`cozzle guide` で表示することもできます。
 
 ```sh
 cozzle browser open http://localhost:3000   # 共有のブラウザタブで開き、読み込み完了まで待つ
@@ -101,34 +101,34 @@ cozzle notify "完了" "テスト成功"
 Linux と Windows では `⌘` が `Ctrl` になり、文字キーには修飾キーがもうひとつ加わるので、`Ctrl+W` や `Ctrl+L` といったシェルのキーはそのまま使えます。正確なキーは設定パネルに表示されます。
 
 <a id="enterprise"></a>
-## 企業が Cozzle を安心して使える理由
+## 企業が cozzle を安心して使える理由
 
-**ローカルファースト。** Cozzle はすべてあなたのマシン上で動きます。Cozzle のアカウントもサーバーもなく、コード・ファイル・ターミナル出力・プロンプトをどこにもアップロードしません。エージェントが自分のプロバイダに送る内容はあなたとそのツールの間のことで、Cozzle はそれを中継も記録もしません。
+**ローカルファースト。** cozzle はすべてあなたのマシン上で動きます。cozzle のアカウントもサーバーもなく、コード・ファイル・ターミナル出力・プロンプトをどこにもアップロードしません。エージェントが自分のプロバイダに送る内容はあなたとそのツールの間のことで、cozzle はそれを中継も記録もしません。
 
-**テレメトリなし。** Cozzle のソースには分析・利用状況の追跡・クラッシュレポートのコードはありません。外部へのリクエストはすべて以下に記載しているので、ご自身で確認できます。
+**テレメトリなし。** cozzle のソースには分析・利用状況の追跡・クラッシュレポートのコードはありません。外部へのリクエストはすべて以下に記載しているので、ご自身で確認できます。
 
 <a id="network-access"></a>
-**ネットワークアクセスの全一覧。** あなた（またはエージェント）がブラウザタブで開くページ以外に、Cozzle が行うリクエストはこれだけです。
+**ネットワークアクセスの全一覧。** あなた（またはエージェント）がブラウザタブで開くページ以外に、cozzle が行うリクエストはこれだけです。
 
 | いつ | リクエスト | 送信する内容 |
 |---|---|---|
 | Git グラフタブがコミット作成者を表示するとき | Gravatar（`gravatar.com/avatar/<md5>`）のアバター画像、`users.noreply.github.com` のアドレスは GitHub のアバター | 作成者メールアドレスの MD5 ハッシュのみ。GitHub の noreply アドレスでは、アドレスにすでに公開されているユーザー ID またはログイン名を使います。結果（「画像なし」も含む）は `~/.cache/cozzle/avatars` にキャッシュし、アドレスごとに 1 回しか問い合わせません。 |
 | ブラウザのアドレスバーに URL ではない文字列を入力したとき | その文字列で Google 検索 | 入力した文字列 |
-| Cozzle が新しいバージョンを確認するとき。起動の 10 秒後、その後 6 時間ごと、メニューの「업데이트 확인…」（アップデートを確認）を選んだとき | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`。「今すぐアップデート」を押すと、`github.com`、`release-assets.githubusercontent.com`、`objects.githubusercontent.com` からリリースの zip と `SHA256SUMS.txt` をダウンロードします | 何も送りません。認証情報はなく、`User-Agent: Cozzle/<version>` ヘッダーだけが付きます。自動確認は 設定 → エージェント →「업데이트 자동 확인」（アップデートを自動確認）をオフにするか、`~/.config/cozzle/settings.json` に `"updateCheck": false` と書くと止まります。ワークスペースの設定ファイルではオン・オフできません。 |
+| cozzle が新しいバージョンを確認するとき。起動の 10 秒後、その後 6 時間ごと、メニューの「업데이트 확인…」（アップデートを確認）を選んだとき | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`。「今すぐアップデート」を押すと、`github.com`、`release-assets.githubusercontent.com`、`objects.githubusercontent.com` からリリースの zip と `SHA256SUMS.txt` をダウンロードします | 何も送りません。認証情報はなく、`User-Agent: cozzle/<version>` ヘッダーだけが付きます。自動確認は 設定 → エージェント →「업데이트 자동 확인」（アップデートを自動確認）をオフにするか、`~/.config/cozzle/settings.json` に `"updateCheck": false` と書くと止まります。ワークスペースの設定ファイルではオン・オフできません。 |
 
-**Claude の利用状況はネットワークを使わずに取得します。** Cozzle は Claude Code のログイントークンもキーチェーンも読まず、利用状況 API も呼びません。Cozzle のターミナルで `claude` を実行すると、ステータスラインのコマンドを `cozzle-cli statusline` にする `--settings` を付けます。このコマンドは Claude Code から渡されたステータスラインの JSON（モデル、コンテキスト、プランの利用枠）を `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json` に保存します（権限 0600、7 日より古いファイルは削除）。そのあと、あなた自身のステータスラインコマンドを実行します。ただし管理ポリシーかユーザーの `~/.claude/settings.json` で設定したものだけで、プロジェクトの `.claude/settings*.json` のものは実行しません。Codex の利用状況は Codex のセッション記録から読みます。
+**Claude の利用状況はネットワークを使わずに取得します。** cozzle は Claude Code のログイントークンもキーチェーンも読まず、利用状況 API も呼びません。cozzle のターミナルで `claude` を実行すると、ステータスラインのコマンドを `cozzle-cli statusline` にする `--settings` を付けます。このコマンドは Claude Code から渡されたステータスラインの JSON（モデル、コンテキスト、プランの利用枠）を `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json` に保存します（権限 0600、7 日より古いファイルは削除）。そのあと、あなた自身のステータスラインコマンドを実行します。ただし管理ポリシーかユーザーの `~/.claude/settings.json` で設定したものだけで、プロジェクトの `.claude/settings*.json` のものは実行しません。Codex の利用状況は Codex のセッション記録から読みます。
 
-**CLI はローカル限定で範囲も限定的。** Cozzle は起動時に `127.0.0.1` のランダムな空きポートでのみ待ち受け、OS の乱数源から 48 文字のトークンを生成します。アドレスとトークンは、Cozzle が開いたターミナルにだけ環境変数で渡されます。正しいトークンのないリクエストは拒否し、リクエストサイズにも上限があります。`cozzle` のリンクは共有の一時フォルダではなく、パーミッション `0700` のユーザー専用ディレクトリに置きます。
+**CLI はローカル限定で範囲も限定的。** cozzle は起動時に `127.0.0.1` のランダムな空きポートでのみ待ち受け、OS の乱数源から 48 文字のトークンを生成します。アドレスとトークンは、cozzle が開いたターミナルにだけ環境変数で渡されます。正しいトークンのないリクエストは拒否し、リクエストサイズにも上限があります。`cozzle` のリンクは共有の一時フォルダではなく、パーミッション `0700` のユーザー専用ディレクトリに置きます。
 
-**Cozzle がディスクに残すもの。** 設定と復元状態は `~/.config/cozzle/`（`settings.json`、`session.json`、インストールした拡張機能・ユーザースクリプト）に置きます。Claude・Codex のトークンと鍵は書き込みません。ブラウザに保存したログイン情報は、サイト・ユーザー名・メモだけを `~/.config/cozzle/logins.json` に置き、パスワードと 2 段階認証のシークレットは macOS キーチェーンにだけ、Cozzle 専用の項目（サービス名 `Cozzle Browser Login`）として保存します。ブラウザタブは通常のブラウザと同じくログインを保つため、サイトの Cookie とデータを残します。OS の Web ビューのストアと、セッション Cookie だけを入れる `~/.config/cozzle/browser-session-cookies.plist`（本人のみ読める権限 600）です。設定 → ブラウザ →「Cookie とサイトデータを消去」で両方を消せます。プロフィール画像は `~/.cache/cozzle/avatars` にキャッシュします。
+**cozzle がディスクに残すもの。** 設定と復元状態は `~/.config/cozzle/`（`settings.json`、`session.json`、インストールした拡張機能・ユーザースクリプト）に置きます。Claude・Codex のトークンと鍵は書き込みません。ブラウザに保存したログイン情報は、サイト・ユーザー名・メモだけを `~/.config/cozzle/logins.json` に置き、パスワードと 2 段階認証のシークレットは macOS キーチェーンにだけ、cozzle 専用の項目（サービス名 `Cozzle Browser Login`）として保存します。ブラウザタブは通常のブラウザと同じくログインを保つため、サイトの Cookie とデータを残します。OS の Web ビューのストアと、セッション Cookie だけを入れる `~/.config/cozzle/browser-session-cookies.plist`（本人のみ読める権限 600）です。設定 → ブラウザ →「Cookie とサイトデータを消去」で両方を消せます。プロフィール画像は `~/.cache/cozzle/avatars` にキャッシュします。
 
 **エージェントの権限はあなたが決める。** 権限確認のスキップは、速さのためにデフォルトでオンです。承認を必須にするには、設定でスイッチをオフにするか、`~/.config/cozzle/settings.json` に `"bypassPermissions": false` を設定してください。以降に起動するすべての Claude Code・Codex セッションに適用されます。自分で渡したフラグが常に優先されます。
 
 **慎重な Git 操作。** Git の画面には reset、強制プッシュ、ブランチ削除がありません。`-` で始まるブランチ名・タグ名・入力名は拒否し、Git がオプションとして解釈しないようにしています。
 
-**監査可能なオープンソース。** Cozzle は MIT ライセンスです。アプリ全体がひとつの Rust コードベースなので、自分で読み、ビルドし、監査できます。
+**監査可能なオープンソース。** cozzle は MIT ライセンスです。アプリ全体がひとつの Rust コードベースなので、自分で読み、ビルドし、監査できます。
 
-**業務で使いやすいライセンス。** Cozzle は [MIT ライセンス](LICENSE) で公開しています。企業は社内利用・商用利用・改変・再配布を、費用・登録・ユーザー数の制限なしで行えます。コピーレフトはないため、Cozzle を使ったりチーム向けに改変したりしても、自社のコードを公開する義務は生じません。条件は Cozzle の複製に著作権表示とライセンス表示を残すことだけです。他の MIT ソフトウェアと同様、無保証・現状有姿で提供します。利用している Rust の依存関係も MIT、Apache-2.0、BSD、ISC、Zlib などの寛容なライセンスです。一部は MPL-2.0 ですが、そのファイル自体を改変した場合にのみ適用され、GPL のみの依存関係はありません。`cargo metadata` で確認できます。
+**業務で使いやすいライセンス。** cozzle は [MIT ライセンス](LICENSE) で公開しています。企業は社内利用・商用利用・改変・再配布を、費用・登録・ユーザー数の制限なしで行えます。コピーレフトはないため、cozzle を使ったりチーム向けに改変したりしても、自社のコードを公開する義務は生じません。条件は cozzle の複製に著作権表示とライセンス表示を残すことだけです。他の MIT ソフトウェアと同様、無保証・現状有姿で提供します。利用している Rust の依存関係も MIT、Apache-2.0、BSD、ISC、Zlib などの寛容なライセンスです。一部は MPL-2.0 ですが、そのファイル自体を改変した場合にのみ適用され、GPL のみの依存関係はありません。`cargo metadata` で確認できます。
 
 ## ソースからビルド
 
@@ -145,21 +145,21 @@ macOS アプリバンドル:
 
 ```sh
 cargo install cargo-bundle
-cargo bundle --release                       # target/release/bundle/osx/Cozzle.app
-cp target/release/cozzle-cli target/release/bundle/osx/Cozzle.app/Contents/MacOS/
+cargo bundle --release                       # target/release/bundle/osx/cozzle.app
+cp target/release/cozzle-cli target/release/bundle/osx/cozzle.app/Contents/MacOS/
 ```
 
-`cozzle` CLI は `cozzle-cli` がアプリの実行ファイルと同じ場所にあるときだけ Cozzle のターミナルで使えるため、コピーの手順があります。
+`cozzle` CLI は `cozzle-cli` がアプリの実行ファイルと同じ場所にあるときだけ cozzle のターミナルで使えるため、コピーの手順があります。
 
 ## 対応プラットフォーム
 
-- **macOS**: 主要プラットフォームです。Cozzle は macOS で開発し、日常的に使っています。
+- **macOS**: 主要プラットフォームです。cozzle は macOS で開発し、日常的に使っています。
 - **Linux・Windows**: コードにはプラットフォーム別の分岐（WebKitGTK / WebView2 のブラウザ、Ctrl ベースのショートカット、Linux の `systemd-inhibit`）がありますが、まだ定期的にはテストしていません。エージェント統合には zsh、bash、sh のいずれかが必要です。
 - 現在、画面の表示言語は韓国語です。
 
 ## コントリビューション / フィードバック
 
-Cozzle は Buzzle チームが開発しており、チーム外からのプルリクエストは受け付けていません（自動的にクローズされます）。代わりに Issue で協力していただけます。バグ報告・機能リクエスト・質問のいずれかで [Issue を作成](https://github.com/teamBuzzle/cozzle/issues/new/choose)してください。質問はどの言語で書いても構いません。使い方は [Wiki](https://github.com/teamBuzzle/cozzle/wiki) にあります。
+cozzle は Buzzle チームが開発しており、チーム外からのプルリクエストは受け付けていません（自動的にクローズされます）。代わりに Issue で協力していただけます。バグ報告・機能リクエスト・質問のいずれかで [Issue を作成](https://github.com/teamBuzzle/cozzle/issues/new/choose)してください。質問はどの言語で書いても構いません。使い方は [Wiki](https://github.com/teamBuzzle/cozzle/wiki) にあります。
 
 セキュリティ上の問題は、公開 Issue ではなく[非公開のセキュリティアドバイザリ](https://github.com/teamBuzzle/cozzle/security/advisories/new)で報告してください。[SECURITY.md](SECURITY.md) と [CONTRIBUTING.md](CONTRIBUTING.md) も参照してください。
 

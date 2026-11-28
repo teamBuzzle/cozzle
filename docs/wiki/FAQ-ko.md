@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "자주 묻는 질문·문제 해결"
-description: "증상별 Cozzle 문제 해결 방법과 알려진 한계를 정리합니다."
+description: "증상별 cozzle 문제 해결 방법과 알려진 한계를 정리합니다."
 tags: [troubleshooting, faq]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
@@ -20,7 +20,7 @@ sources:
 
 # 자주 묻는 질문·문제 해결
 
-Cozzle이 기대대로 동작하지 않을 때 증상으로 찾는 페이지입니다. 항목마다 원인과 해결 방법을 적었습니다. 여기에 없는 문제는 [이슈](https://github.com/teamBuzzle/cozzle/issues/new/choose)로 알려 주세요. 문의는 어느 나라 말로 써도 됩니다. [제보와 이슈](Feedback-and-Issues-ko.md)
+cozzle이 기대대로 동작하지 않을 때 증상으로 찾는 페이지입니다. 항목마다 원인과 해결 방법을 적었습니다. 여기에 없는 문제는 [이슈](https://github.com/teamBuzzle/cozzle/issues/new/choose)로 알려 주세요. 문의는 어느 나라 말로 써도 됩니다. [제보와 이슈](Feedback-and-Issues-ko.md)
 
 ## 문제 해결
 
@@ -33,19 +33,19 @@ cargo build --release          # cozzle-cli도 함께 만듭니다
 ls target/release/cozzle-cli
 ```
 
-[Releases](https://github.com/teamBuzzle/cozzle/releases)에서 받은 `Cozzle.app`에는 `cozzle-cli`가 들어 있습니다. 직접 `cargo bundle`로 만든 앱이라면 `Cozzle.app/Contents/MacOS/`에 `cozzle-cli`를 넣으세요. 그 뒤 **새로 연** 터미널 탭부터 됩니다.
+[Releases](https://github.com/teamBuzzle/cozzle/releases)에서 받은 `cozzle.app`에는 `cozzle-cli`가 들어 있습니다. 직접 `cargo bundle`로 만든 앱이라면 `cozzle.app/Contents/MacOS/`에 `cozzle-cli`를 넣으세요. 그 뒤 **새로 연** 터미널 탭부터 됩니다.
 
 ### macOS에서 "확인되지 않은 개발자" 경고로 앱이 안 열린다
 
-릴리스 앱은 아직 공증(notarization)을 받지 않았습니다. 처음 한 번만 Finder에서 Cozzle을 **우클릭 → 열기**로 여세요. 또는 아래 명령을 실행합니다.
+릴리스 앱은 아직 공증(notarization)을 받지 않았습니다. 처음 한 번만 Finder에서 cozzle을 **우클릭 → 열기**로 여세요. 또는 아래 명령을 실행합니다.
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/Cozzle.app
+xattr -dr com.apple.quarantine /Applications/cozzle.app
 ```
 
-### "Cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다"
+### "cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다"
 
-Cozzle 밖 터미널이거나, 환경 변수 `COZZLE_ADDR`·`COZZLE_TOKEN`이 사라진 셸입니다(`sudo -i`, `env -i`, 원격 접속 등). Cozzle 터미널 탭에서 다시 실행하세요.
+cozzle 밖 터미널이거나, 환경 변수 `COZZLE_ADDR`·`COZZLE_TOKEN`이 사라진 셸입니다(`sudo -i`, `env -i`, 원격 접속 등). cozzle 터미널 탭에서 다시 실행하세요.
 
 ### `claude`를 켰는데 에이전트가 `cozzle` 명령을 모른다
 
@@ -57,7 +57,7 @@ Cozzle 밖 터미널이거나, 환경 변수 `COZZLE_ADDR`·`COZZLE_TOKEN`이 �
 
 한도는 `cozzle-cli statusline`이 저장한 Claude Code 상태 줄에서 읽습니다.[^usage] 다음일 때 비어 있습니다.
 
-- `command claude`로 실행했거나 `--settings`를 직접 줘서, Cozzle이 상태 줄 명령을 정하지 않았습니다.
+- `command claude`로 실행했거나 `--settings`를 직접 줘서, cozzle이 상태 줄 명령을 정하지 않았습니다.
 - 최근 1시간 안에 한도가 담긴 Claude Code 상태 줄이 저장되지 않았습니다.
 
 모델과 컨텍스트는 세션 기록에서도 읽으므로 따로 나옵니다. [AI 에이전트](AI-Agents-ko.md#사용량컨텍스트-표시)를 보세요.
@@ -94,9 +94,9 @@ rm ~/.cache/cozzle/avatars/*.none
 
 **운영체제**
 - Windows에서는 [작업 중 잠자기 막기](AI-Agents-ko.md#작업-중-잠자기-막기)가 아직 동작하지 않습니다.
-- 브라우저 JS 대화상자(`alert`·`confirm`·`prompt`)는 macOS만 Cozzle이 직접 띄우고, 다른 운영체제는 웹뷰 엔진 기본 동작을 따릅니다.
+- 브라우저 JS 대화상자(`alert`·`confirm`·`prompt`)는 macOS만 cozzle이 직접 띄우고, 다른 운영체제는 웹뷰 엔진 기본 동작을 따릅니다.
 - 브라우저 확장은 macOS 15.4 이상에서만 돕니다.
-- 정보 창(Cozzle에 관하여)과 메뉴 막대는 macOS에만 있습니다.
+- 정보 창(cozzle에 관하여)과 메뉴 막대는 macOS에만 있습니다.
 - Windows·Linux 빌드는 아직 꾸준히 시험하지 않습니다.
 
 **화면과 탭**

@@ -17,7 +17,7 @@ sources:
 
 # 릴리스와 버전
 
-Cozzle 팀원을 위한 페이지입니다. 릴리스가 나오는 때, 버전이 정해지는 규칙, 커밋 메시지 형식을 다룹니다. 릴리스는 사람이 내지 않습니다. `main`에 쌓인 **커밋 메시지**가 버전, CHANGELOG, 릴리스 노트를 정합니다.
+cozzle 팀원을 위한 페이지입니다. 릴리스가 나오는 때, 버전이 정해지는 규칙, 커밋 메시지 형식을 다룹니다. 릴리스는 사람이 내지 않습니다. `main`에 쌓인 **커밋 메시지**가 버전, CHANGELOG, 릴리스 노트를 정합니다.
 
 받는 쪽 안내는 [시작하기 → 설치](Getting-Started-ko.md#releases에서-받기-macos)에 있습니다.
 
@@ -45,9 +45,9 @@ Cozzle 팀원을 위한 페이지입니다. 릴리스가 나오는 때, 버전�
 
 1. `Cargo.toml`·`Cargo.lock`의 버전을 바꾸고 `CHANGELOG.md`를 다시 만듭니다.
 2. `chore(release): vX.Y.Z` 커밋과 `vX.Y.Z` 태그를 `main`에 올립니다(github-actions 봇).
-3. macOS에서 Apple 실리콘·Intel용으로 빌드하고 하나로 합쳐 유니버설 `Cozzle.app`을 만듭니다. `cozzle`과 `cozzle-cli`가 함께 들어갑니다.
+3. macOS에서 Apple 실리콘·Intel용으로 빌드하고 하나로 합쳐 유니버설 `cozzle.app`을 만듭니다. `cozzle`과 `cozzle-cli`가 함께 들어갑니다.
 4. 임시(ad-hoc) 서명만 합니다. 공증은 아직 하지 않아서, 처음 열 때 우클릭 → 열기가 필요합니다.
-5. GitHub Releases에 `Cozzle-vX.Y.Z-macos-universal.dmg`, `.zip`, `SHA256SUMS.txt`를 올리고, 이번 버전의 CHANGELOG를 릴리스 노트로 씁니다.
+5. GitHub Releases에 `cozzle-vX.Y.Z-macos-universal.dmg`, `.zip`, `SHA256SUMS.txt`를 올리고, 이번 버전의 CHANGELOG를 릴리스 노트로 씁니다.
 
 Windows·Linux 빌드는 아직 릴리스에 없습니다.
 

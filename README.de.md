@@ -1,10 +1,10 @@
 [English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | **Deutsch** | [Português (Brasil)](README.pt-BR.md)
 
-<p align="center"><img src="assets/icon/cozzle-512.png" width="96" alt="Cozzle-Symbol"></p>
+<p align="center"><img src="assets/icon/cozzle-512.png" width="96" alt="cozzle-Symbol"></p>
 
-# Cozzle
+# cozzle
 
-Cozzle ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environment): ein einziges natives Fenster, in dem du und deine Coding-Agenten (Claude Code und Codex) Terminals, einen Browser, die Git-Historie und Dateien gemeinsam nutzen. Entwickelt wird es vom Team Buzzle in Rust mit [gpui](https://www.gpui.rs/).
+cozzle ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environment): ein einziges natives Fenster, in dem du und deine Coding-Agenten (Claude Code und Codex) Terminals, einen Browser, die Git-Historie und Dateien gemeinsam nutzen. Entwickelt wird es vom Team Buzzle in Rust mit [gpui](https://www.gpui.rs/).
 
 ## Installation
 
@@ -14,9 +14,9 @@ macOS (Apple Silicon und Intel). Im Terminal ausführen:
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
 ```
 
-Das Skript lädt die neueste Version, prüft sie mit `SHA256SUMS.txt` und legt `Cozzle.app` in `/Applications` (oder `~/Applications`). Bei einer neuen Version zeigt Cozzle **Jetzt aktualisieren** (지금 업데이트) und aktualisiert sich auf dieselbe Weise.
+Das Skript lädt die neueste Version, prüft sie mit `SHA256SUMS.txt` und legt `cozzle.app` in `/Applications` (oder `~/Applications`). Bei einer neuen Version zeigt cozzle **Jetzt aktualisieren** (지금 업데이트) und aktualisiert sich auf dieselbe Weise.
 
-Du kannst auch die `.dmg` unter [Releases](https://github.com/teamBuzzle/cozzle/releases) laden. Die App ist noch nicht mit einer Apple Developer ID signiert; beim ersten Start daher Cozzle per Rechtsklick → Öffnen starten.
+Du kannst auch die `.dmg` unter [Releases](https://github.com/teamBuzzle/cozzle/releases) laden. Die App ist noch nicht mit einer Apple Developer ID signiert; beim ersten Start daher cozzle per Rechtsklick → Öffnen starten.
 
 ## Funktionen
 
@@ -47,16 +47,16 @@ Du kannst auch die `.dmg` unter [Releases](https://github.com/teamBuzzle/cozzle/
 - Das Suchpanel führt `git grep` über den ganzen Workspace aus (versionierte und unversionierte Dateien).
 
 **Integration von Claude Code und Codex**
-- Wenn du `claude` oder `codex` in einem Cozzle-Terminal (zsh, bash oder sh) startest, übergibt Cozzle dem Agenten die Anleitung zur Cozzle-CLI (`--append-system-prompt` bei Claude Code, `developer_instructions` bei Codex). So weiß der Agent, dass er Browser, Terminals und Editor steuern kann. Unterbefehle wie `claude mcp` oder `codex login` bleiben unverändert.
+- Wenn du `claude` oder `codex` in einem cozzle-Terminal (zsh, bash oder sh) startest, übergibt cozzle dem Agenten die Anleitung zur cozzle-CLI (`--append-system-prompt` bei Claude Code, `developer_instructions` bei Codex). So weiß der Agent, dass er Browser, Terminals und Editor steuern kann. Unterbefehle wie `claude mcp` oder `codex login` bleiben unverändert.
 - Die Statusleiste zeigt für jeden laufenden Agenten das Modell, das verbleibende Kontextfenster und die verbleibenden Plan-Limits (5 Stunden und wöchentlich).
 - Das Agent-Panel zeigt die Claude-Code- und Codex-Konfiguration des Workspaces (CLAUDE.md, AGENTS.md, Skills, Regeln, Befehle, Agenten, MCP, Plugins) und im Tab Sitzungen die letzten Sitzungen zum Fortsetzen.
-- Sitzungswiederherstellung: Nach Beenden und erneutem Öffnen von Cozzle sind Workspaces, Tabs und Browser-Adressen wieder da, und laufende Agent-Sitzungen werden mit `--resume` fortgesetzt.
-- Wach halten: Solange ein Agent läuft, verhindert Cozzle den Ruhezustand (`caffeinate` unter macOS, `systemd-inhibit` unter Linux). Abschaltbar.
-- Berechtigungsabfragen überspringen: ein Schalter, der Claude Code mit `--permission-mode bypassPermissions` und Codex mit `--dangerously-bypass-approvals-and-sandbox` startet. **Er ist standardmäßig an**; du kannst ihn in den Einstellungen ausschalten (siehe [Warum Unternehmen Cozzle vertrauen können](#enterprise)).
+- Sitzungswiederherstellung: Nach Beenden und erneutem Öffnen von cozzle sind Workspaces, Tabs und Browser-Adressen wieder da, und laufende Agent-Sitzungen werden mit `--resume` fortgesetzt.
+- Wach halten: Solange ein Agent läuft, verhindert cozzle den Ruhezustand (`caffeinate` unter macOS, `systemd-inhibit` unter Linux). Abschaltbar.
+- Berechtigungsabfragen überspringen: ein Schalter, der Claude Code mit `--permission-mode bypassPermissions` und Codex mit `--dangerously-bypass-approvals-and-sandbox` startet. **Er ist standardmäßig an**; du kannst ihn in den Einstellungen ausschalten (siehe [Warum Unternehmen cozzle vertrauen können](#enterprise)).
 
-## Cozzle-CLI für Agenten
+## cozzle-CLI für Agenten
 
-In einem Cozzle-Terminal steuert der Befehl `cozzle` die App. Agenten bekommen die vollständige Anleitung automatisch ([`src/agent_guide.md`](src/agent_guide.md)); du kannst sie mit `cozzle guide` anzeigen.
+In einem cozzle-Terminal steuert der Befehl `cozzle` die App. Agenten bekommen die vollständige Anleitung automatisch ([`src/agent_guide.md`](src/agent_guide.md)); du kannst sie mit `cozzle guide` anzeigen.
 
 ```sh
 cozzle browser open http://localhost:3000   # im gemeinsamen Browser-Tab öffnen und auf das Laden warten
@@ -101,34 +101,34 @@ Die Ausgabe ist [TOON](https://github.com/toon-format/toon), eine kompakte JSON-
 Unter Linux und Windows wird `⌘` zu `Ctrl`, und Buchstabentasten bekommen einen zusätzlichen Modifier, damit Shell-Tasten wie `Ctrl+W` und `Ctrl+L` weiter funktionieren. Das Einstellungspanel zeigt die genauen Tasten für dein System.
 
 <a id="enterprise"></a>
-## Warum Unternehmen Cozzle vertrauen können
+## Warum Unternehmen cozzle vertrauen können
 
-**Lokal zuerst.** Cozzle läuft vollständig auf deinem Rechner. Es gibt kein Cozzle-Konto und keinen Cozzle-Server, und weder Code noch Dateien, Terminalausgaben oder Prompts werden irgendwohin hochgeladen. Was deine Agenten an ihre eigenen Anbieter schicken, bleibt zwischen dir und diesen Tools; Cozzle leitet es weder weiter noch protokolliert es.
+**Lokal zuerst.** cozzle läuft vollständig auf deinem Rechner. Es gibt kein cozzle-Konto und keinen cozzle-Server, und weder Code noch Dateien, Terminalausgaben oder Prompts werden irgendwohin hochgeladen. Was deine Agenten an ihre eigenen Anbieter schicken, bleibt zwischen dir und diesen Tools; cozzle leitet es weder weiter noch protokolliert es.
 
-**Keine Telemetrie.** Der Quellcode von Cozzle enthält keine Analytics, kein Nutzungs-Tracking und kein Crash-Reporting. Du kannst das selbst prüfen: Alle ausgehenden Anfragen sind unten aufgeführt.
+**Keine Telemetrie.** Der Quellcode von cozzle enthält keine Analytics, kein Nutzungs-Tracking und kein Crash-Reporting. Du kannst das selbst prüfen: Alle ausgehenden Anfragen sind unten aufgeführt.
 
 <a id="network-access"></a>
-**Netzwerkzugriffe, vollständig.** Abgesehen von Seiten, die du (oder ein Agent) in einem Browser-Tab öffnest, stellt Cozzle nur diese Anfragen:
+**Netzwerkzugriffe, vollständig.** Abgesehen von Seiten, die du (oder ein Agent) in einem Browser-Tab öffnest, stellt cozzle nur diese Anfragen:
 
 | Wann | Anfrage | Was gesendet wird |
 |---|---|---|
 | Ein Git-Graph-Tab zeigt Commit-Autoren | Avatarbild von Gravatar (`gravatar.com/avatar/<md5>`) bzw. von GitHub für Adressen unter `users.noreply.github.com` | Nur der MD5-Hash der Autor-E-Mail. Bei GitHub-noreply-Adressen die Benutzer-ID oder der Login, die in der Adresse ohnehin öffentlich sind. Ergebnisse (auch „kein Bild“) werden in `~/.cache/cozzle/avatars` zwischengespeichert, jede Adresse wird also nur einmal abgefragt. |
 | Du tippst in die Adressleiste etwas, das keine Adresse ist | Google-Suche nach diesem Text | Der eingegebene Text |
-| Cozzle sucht nach einer neuen Version: 10 Sekunden nach dem Start, danach alle 6 Stunden und wenn du im Menü „업데이트 확인…“ (Nach Updates suchen) wählst | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`. **Jetzt aktualisieren** lädt dann das Release-Zip und `SHA256SUMS.txt` von `github.com`, `release-assets.githubusercontent.com` und `objects.githubusercontent.com` | Nichts. Keine Anmeldedaten, nur der Header `User-Agent: Cozzle/<Version>`. Um die automatische Prüfung abzuschalten, schalte Einstellungen → Agent → „업데이트 자동 확인“ (Automatisch nach Updates suchen) aus oder setze `"updateCheck": false` in `~/.config/cozzle/settings.json`. Eine Workspace-Einstellungsdatei kann sie weder ein- noch ausschalten. |
+| cozzle sucht nach einer neuen Version: 10 Sekunden nach dem Start, danach alle 6 Stunden und wenn du im Menü „업데이트 확인…“ (Nach Updates suchen) wählst | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`. **Jetzt aktualisieren** lädt dann das Release-Zip und `SHA256SUMS.txt` von `github.com`, `release-assets.githubusercontent.com` und `objects.githubusercontent.com` | Nichts. Keine Anmeldedaten, nur der Header `User-Agent: cozzle/<Version>`. Um die automatische Prüfung abzuschalten, schalte Einstellungen → Agent → „업데이트 자동 확인“ (Automatisch nach Updates suchen) aus oder setze `"updateCheck": false` in `~/.config/cozzle/settings.json`. Eine Workspace-Einstellungsdatei kann sie weder ein- noch ausschalten. |
 
-**Die Claude-Nutzung braucht kein Netzwerk.** Cozzle liest weder dein Anmelde-Token von Claude Code noch den Schlüsselbund und ruft keine Nutzungs-API auf. Wenn du `claude` in einem Cozzle-Terminal startest, hängt Cozzle `--settings` an, das den Statuszeilen-Befehl auf `cozzle-cli statusline` setzt. Dieser Befehl speichert das Statuszeilen-JSON von Claude Code (Modell, Kontext, Plan-Limits) in `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json` (Modus 0600; Dateien, die älter als 7 Tage sind, werden gelöscht). Danach führt er deinen eigenen Statuszeilen-Befehl aus, aber nur einen aus der verwalteten Richtlinie oder deiner `~/.claude/settings.json`, nie einen aus der `.claude/settings*.json` eines Projekts. Die Codex-Nutzung wird aus dem Codex-Sitzungsprotokoll gelesen.
+**Die Claude-Nutzung braucht kein Netzwerk.** cozzle liest weder dein Anmelde-Token von Claude Code noch den Schlüsselbund und ruft keine Nutzungs-API auf. Wenn du `claude` in einem cozzle-Terminal startest, hängt cozzle `--settings` an, das den Statuszeilen-Befehl auf `cozzle-cli statusline` setzt. Dieser Befehl speichert das Statuszeilen-JSON von Claude Code (Modell, Kontext, Plan-Limits) in `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json` (Modus 0600; Dateien, die älter als 7 Tage sind, werden gelöscht). Danach führt er deinen eigenen Statuszeilen-Befehl aus, aber nur einen aus der verwalteten Richtlinie oder deiner `~/.claude/settings.json`, nie einen aus der `.claude/settings*.json` eines Projekts. Die Codex-Nutzung wird aus dem Codex-Sitzungsprotokoll gelesen.
 
-**Die CLI ist lokal und eng begrenzt.** Beim Start lauscht Cozzle nur auf `127.0.0.1`, auf einem zufälligen freien Port, und erzeugt aus der Zufallsquelle des Betriebssystems ein zufälliges Token mit 48 Zeichen. Adresse und Token werden nur an Terminals übergeben, die Cozzle öffnet, und zwar per Umgebungsvariablen. Anfragen ohne passendes Token werden abgelehnt, und die Anfragegröße ist begrenzt. Der `cozzle`-Link liegt in einem benutzereigenen Verzeichnis mit den Rechten `0700`, nicht in einem gemeinsamen Temp-Ordner.
+**Die CLI ist lokal und eng begrenzt.** Beim Start lauscht cozzle nur auf `127.0.0.1`, auf einem zufälligen freien Port, und erzeugt aus der Zufallsquelle des Betriebssystems ein zufälliges Token mit 48 Zeichen. Adresse und Token werden nur an Terminals übergeben, die cozzle öffnet, und zwar per Umgebungsvariablen. Anfragen ohne passendes Token werden abgelehnt, und die Anfragegröße ist begrenzt. Der `cozzle`-Link liegt in einem benutzereigenen Verzeichnis mit den Rechten `0700`, nicht in einem gemeinsamen Temp-Ordner.
 
-**Was Cozzle auf der Festplatte speichert.** Einstellungen und Wiederherstellungsstand liegen in `~/.config/cozzle/` (`settings.json`, `session.json`, installierte Erweiterungen und User-Skripte). Cozzle schreibt niemals deine Claude- oder Codex-Tokens oder Schlüssel. Von im Browser gespeicherten Logins liegen nur Website, Benutzername und Notiz in `~/.config/cozzle/logins.json`; Passwörter und Geheimnisse für die Zwei-Faktor-Anmeldung kommen ausschließlich in den macOS-Schlüsselbund, als eigene Einträge von Cozzle mit dem Dienstnamen `Cozzle Browser Login`. Wie jeder Browser behält der Browser-Tab Cookies und Website-Daten, damit du angemeldet bleibst: im Web-View-Speicher des Betriebssystems und, nur für Sitzungscookies, in `~/.config/cozzle/browser-session-cookies.plist` (nur für dich lesbar, Modus 600). Einstellungen → Browser → „Cookies und Website-Daten löschen“ entfernt beides. Avatare werden in `~/.cache/cozzle/avatars` zwischengespeichert.
+**Was cozzle auf der Festplatte speichert.** Einstellungen und Wiederherstellungsstand liegen in `~/.config/cozzle/` (`settings.json`, `session.json`, installierte Erweiterungen und User-Skripte). cozzle schreibt niemals deine Claude- oder Codex-Tokens oder Schlüssel. Von im Browser gespeicherten Logins liegen nur Website, Benutzername und Notiz in `~/.config/cozzle/logins.json`; Passwörter und Geheimnisse für die Zwei-Faktor-Anmeldung kommen ausschließlich in den macOS-Schlüsselbund, als eigene Einträge von cozzle mit dem Dienstnamen `Cozzle Browser Login`. Wie jeder Browser behält der Browser-Tab Cookies und Website-Daten, damit du angemeldet bleibst: im Web-View-Speicher des Betriebssystems und, nur für Sitzungscookies, in `~/.config/cozzle/browser-session-cookies.plist` (nur für dich lesbar, Modus 600). Einstellungen → Browser → „Cookies und Website-Daten löschen“ entfernt beides. Avatare werden in `~/.cache/cozzle/avatars` zwischengespeichert.
 
 **Du bestimmst die Berechtigungen der Agenten.** Das Überspringen von Berechtigungsabfragen ist der Geschwindigkeit wegen standardmäßig an. Um Freigaben zu verlangen, schalte den Schalter in den Einstellungen aus oder setze `"bypassPermissions": false` in `~/.config/cozzle/settings.json`. Das gilt für alle danach gestarteten Claude-Code- und Codex-Sitzungen. Selbst übergebene Flags haben immer Vorrang.
 
 **Zurückhaltende Git-Aktionen.** Die Git-Oberfläche bietet weder reset noch Force-Push noch das Löschen von Branches. Branch-, Tag- oder eingegebene Namen, die mit `-` beginnen, werden abgelehnt, damit Git sie nicht als Optionen liest.
 
-**Open Source, prüfbar.** Cozzle steht unter der MIT-Lizenz. Die gesamte App ist eine einzige Rust-Codebasis, die du selbst lesen, bauen und prüfen kannst.
+**Open Source, prüfbar.** cozzle steht unter der MIT-Lizenz. Die gesamte App ist eine einzige Rust-Codebasis, die du selbst lesen, bauen und prüfen kannst.
 
-**Freizügige Lizenz, ohne Haken für den Firmeneinsatz.** Cozzle steht unter der [MIT-Lizenz](LICENSE). Unternehmen dürfen es intern oder kommerziell nutzen, ändern und weitergeben – ohne Gebühren, Registrierung oder Platzlizenzen. Es gibt kein Copyleft: Wer Cozzle nutzt oder für sein Team anpasst, muss eigenen Code nie veröffentlichen. Einzige Bedingung ist, den Copyright- und Lizenzhinweis in Kopien von Cozzle zu behalten. Wie jede MIT-Software wird es ohne Gewährleistung bereitgestellt. Auch die Rust-Abhängigkeiten stehen unter freizügigen Lizenzen (MIT, Apache-2.0, BSD, ISC, Zlib u. Ä.); einige wenige unter MPL-2.0, die nur für Änderungen an diesen Dateien gilt, und keine ist reine GPL. Mit `cargo metadata` lassen sie sich auflisten.
+**Freizügige Lizenz, ohne Haken für den Firmeneinsatz.** cozzle steht unter der [MIT-Lizenz](LICENSE). Unternehmen dürfen es intern oder kommerziell nutzen, ändern und weitergeben – ohne Gebühren, Registrierung oder Platzlizenzen. Es gibt kein Copyleft: Wer cozzle nutzt oder für sein Team anpasst, muss eigenen Code nie veröffentlichen. Einzige Bedingung ist, den Copyright- und Lizenzhinweis in Kopien von cozzle zu behalten. Wie jede MIT-Software wird es ohne Gewährleistung bereitgestellt. Auch die Rust-Abhängigkeiten stehen unter freizügigen Lizenzen (MIT, Apache-2.0, BSD, ISC, Zlib u. Ä.); einige wenige unter MPL-2.0, die nur für Änderungen an diesen Dateien gilt, und keine ist reine GPL. Mit `cargo metadata` lassen sie sich auflisten.
 
 ## Aus dem Quellcode bauen
 
@@ -145,21 +145,21 @@ macOS-App-Bundle:
 
 ```sh
 cargo install cargo-bundle
-cargo bundle --release                       # target/release/bundle/osx/Cozzle.app
-cp target/release/cozzle-cli target/release/bundle/osx/Cozzle.app/Contents/MacOS/
+cargo bundle --release                       # target/release/bundle/osx/cozzle.app
+cp target/release/cozzle-cli target/release/bundle/osx/cozzle.app/Contents/MacOS/
 ```
 
-Die `cozzle`-CLI steht in Cozzle-Terminals nur zur Verfügung, wenn `cozzle-cli` neben der App-Binärdatei liegt – daher der Kopierschritt.
+Die `cozzle`-CLI steht in cozzle-Terminals nur zur Verfügung, wenn `cozzle-cli` neben der App-Binärdatei liegt – daher der Kopierschritt.
 
 ## Plattformunterstützung
 
-- **macOS**: die Hauptplattform. Cozzle wird auf macOS entwickelt und täglich genutzt.
+- **macOS**: die Hauptplattform. cozzle wird auf macOS entwickelt und täglich genutzt.
 - **Linux und Windows**: Der Code enthält plattformspezifische Zweige (Browser über WebKitGTK / WebView2, Ctrl-basierte Tastenkürzel, `systemd-inhibit` unter Linux), diese Builds werden aber noch nicht regelmäßig getestet. Die Agent-Integration setzt zsh, bash oder sh voraus.
 - Die Oberfläche ist derzeit auf Koreanisch.
 
 ## Mitwirken / Feedback
 
-Cozzle wird vom Team Buzzle entwickelt; Pull Requests von außerhalb des Teams werden nicht angenommen (sie werden automatisch geschlossen). Helfen kannst du über Issues: [Eröffne eines](https://github.com/teamBuzzle/cozzle/issues/new/choose) als Fehlerbericht, Feature-Wunsch oder Frage. Fragen dürfen in jeder Sprache gestellt werden. Anleitungen findest du im [Wiki](https://github.com/teamBuzzle/cozzle/wiki).
+cozzle wird vom Team Buzzle entwickelt; Pull Requests von außerhalb des Teams werden nicht angenommen (sie werden automatisch geschlossen). Helfen kannst du über Issues: [Eröffne eines](https://github.com/teamBuzzle/cozzle/issues/new/choose) als Fehlerbericht, Feature-Wunsch oder Frage. Fragen dürfen in jeder Sprache gestellt werden. Anleitungen findest du im [Wiki](https://github.com/teamBuzzle/cozzle/wiki).
 
 Sicherheitslücken meldest du bitte vertraulich über ein [Security Advisory](https://github.com/teamBuzzle/cozzle/security/advisories/new), nicht in einem öffentlichen Issue. Siehe [SECURITY.md](SECURITY.md) und [CONTRIBUTING.md](CONTRIBUTING.md).
 
