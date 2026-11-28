@@ -57,15 +57,18 @@ fn cli_path() -> Option<PathBuf> {
 /// `cozzle`이라는 이름으로 CLI를 부를 수 있게 앱 전용 폴더에 링크를 둔다.
 /// 이 폴더는 Cozzle 터미널의 PATH에만 들어간다.
 fn bin_dir(cli: &Path) -> Option<PathBuf> {
-    let dir = std::env::temp_dir()
-        .join(format!("cozzle-{}", std::process::id()))
-        .join("bin");
+    // 다른 사용자가 미리 만들어 둘 수 있는 공용 임시 폴더 대신 홈 아래 사용자 전용 폴더를 쓴다.
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    let dir = PathBuf::from(home)
+        .join(".cache/cozzle")
+        .join(format!("bin-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
-    let link = dir.join(if cfg!(windows) {
-        "cozzle.exe"
-    } else {
-        "cozzle"
-    });
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).ok()?;
+    }
+    let link = dir.join(if cfg!(windows) { "cozzle.exe" } else { "cozzle" });
     let _ = std::fs::remove_file(&link);
     #[cfg(unix)]
     std::os::unix::fs::symlink(cli, &link).ok()?;
