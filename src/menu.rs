@@ -106,6 +106,9 @@ pub fn render<T: 'static>(
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .min_w(px(200.))
+                // 글꼴 목록처럼 길면 스크롤한다.
+                .max_h(px(420.))
+                .overflow_y_scroll()
                 .p(px(4.))
                 .flex()
                 .flex_col()

@@ -83,23 +83,60 @@ pub const LANE_COLORS: [u32; 10] = [
     0x3FD9A8,
 ];
 
-/// 터미널 색. 터미널 엔진의 테마 형식(키 = 값)으로 적는다.
-const TERMINAL_THEME: &str = "\
+/// 터미널 색 테마. 터미널 엔진의 테마 형식(키 = 값)으로 적는다.
+const DARK: &str = "\
 background = #1a1a1c
 foreground = #f2f2f7
 cursor-color = #f2f2f7
 ";
 
-pub fn terminal_config() -> gpui_cn::terminal::TerminalConfig {
-    let colors = gpui_cn::terminal::TerminalColors::from_ghostty_theme(TERMINAL_THEME)
-        .expect("기본 터미널 테마는 올바른 형식이다");
-    gpui_cn::terminal::TerminalConfig::default().with_colors(colors)
+const BLACK: &str = "\
+background = #000000
+foreground = #ffffff
+cursor-color = #ffffff
+";
+
+/// 밝은 바탕에서 읽히게 기본 16색도 어둡게 바꾼다.
+const LIGHT: &str = "\
+background = #ffffff
+foreground = #1d1d1f
+cursor-color = #1d1d1f
+selection-background = #b4d5fe
+palette = 0=#1d1d1f
+palette = 1=#c41a16
+palette = 2=#1a7f37
+palette = 3=#8a6100
+palette = 4=#0b4fd8
+palette = 5=#a90d91
+palette = 6=#1b7c83
+palette = 7=#8e8e93
+palette = 8=#6e6e73
+palette = 9=#e0301e
+palette = 10=#2da44e
+palette = 11=#a5791a
+palette = 12=#2e6bf0
+palette = 13=#c43fb0
+palette = 14=#2a9ba6
+palette = 15=#636366
+";
+
+/// `settings::THEMES`의 저장 값으로 고른다.
+pub fn terminal_colors(theme: &str) -> gpui_cn::terminal::TerminalColors {
+    let text = match theme {
+        "light" => LIGHT,
+        "black" => BLACK,
+        _ => DARK,
+    };
+    gpui_cn::terminal::TerminalColors::from_ghostty_theme(text)
+        .expect("터미널 테마는 올바른 형식이다")
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn terminal_theme_parses() {
-        super::terminal_config();
+    fn terminal_themes_parse() {
+        for (theme, _) in crate::settings::THEMES {
+            super::terminal_colors(theme);
+        }
     }
 }

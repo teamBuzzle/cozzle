@@ -148,6 +148,10 @@ pub struct CozzleApp {
     window_active: bool,
     /// 가운데를 둘로 나눠 보고 있으면 두 칸.
     split: Option<split::Split>,
+    /// 벨이 울려 잠깐 밝게 보이는 터미널 탭.
+    bell_flash: Option<usize>,
+    /// 설정의 셸 인자 칸.
+    shell_args_input: Entity<InputState>,
 }
 
 /// Cozzle 터미널에서 claude·codex를 부르면 Cozzle CLI 안내와 권한 옵션을 붙인다.
@@ -268,6 +272,19 @@ impl CozzleApp {
             },
         )
         .detach();
+        let settings = Settings::load();
+        let shell_args_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("예: -l")
+                .default_value(settings.shell_args.clone())
+        });
+        cx.subscribe(&shell_args_input, |this, input, event, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let args = input.read(cx).value().trim().to_owned();
+                this.change_settings(cx, |s| s.shell_args = args);
+            }
+        })
+        .detach();
         let app = Self {
             workspaces: roots.iter().cloned().map(Workspace::open).collect(),
             active_workspace: 0,
@@ -285,7 +302,7 @@ impl CozzleApp {
             strip_menu: false,
             alerts: Vec::new(),
             unread: 0,
-            settings: Settings::load(),
+            settings,
             settings_error: None,
             focus: cx.focus_handle(),
             menu: None,
@@ -304,6 +321,8 @@ impl CozzleApp {
             discard_armed: None,
             window_active: true,
             split: None,
+            bell_flash: None,
+            shell_args_input,
         };
         let mut app = app;
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
@@ -484,6 +503,28 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// 설정을 바꿔 저장하고, 열린 터미널에 바로 들어가는 것은 넣는다.
+    fn change_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+        change(&mut self.settings);
+        self.settings_error = self.settings.save().err();
+        let (appearance, colors) = (
+            self.settings.appearance(),
+            theme::terminal_colors(self.settings.theme),
+        );
+        for terminal in self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter_map(|tab| tab.terminal.clone())
+        {
+            terminal.update(cx, |state, cx| {
+                state.set_appearance(appearance.clone(), cx);
+                state.set_colors(colors.clone(), cx);
+            });
+        }
+        cx.notify();
+    }
+
     fn run_search(&mut self, cx: &mut Context<Self>) {
         let query = self.search_input.read(cx).value().trim().to_owned();
         if query.is_empty() || self.search.is_none() {
@@ -638,12 +679,27 @@ impl CozzleApp {
     }
 
     fn open_tab(&mut self, workspace: usize, kind: TabKind) {
+        let cwd = self.new_tab_dir(workspace, kind);
         let ws = &mut self.workspaces[workspace];
-        let cwd = ws.root.clone();
         ws.tabs.push(crate::workspace::Tab::new(kind, cwd));
         ws.open = true;
         let index = ws.tabs.len() - 1;
         self.select_tab(workspace, index);
+    }
+
+    /// 새 탭의 작업 폴더. 터미널은 설정의 시작 폴더를 따른다.
+    fn new_tab_dir(&self, workspace: usize, kind: TabKind) -> PathBuf {
+        let ws = &self.workspaces[workspace];
+        let current = (workspace == self.active_workspace)
+            .then(|| ws.tabs.get(self.active_tab))
+            .flatten();
+        match (kind, self.settings.start_dir) {
+            (TabKind::Shell, "home") => {
+                std::env::var_os("HOME").map_or(ws.root.clone(), PathBuf::from)
+            }
+            (TabKind::Shell, "current") => current.map_or(ws.root.clone(), |t| t.cwd.clone()),
+            _ => ws.root.clone(),
+        }
     }
 
     fn close_tab(&mut self, tab: usize) {
@@ -652,24 +708,39 @@ impl CozzleApp {
 
     /// 조건에 맞는 탭을 닫는다. 보던 탭이 닫히면 그 앞 탭을 본다.
     fn close_tabs(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool) {
-        // 저장하지 않은 편집 탭은 한 번 더 닫아야 닫힌다.
+        // 저장하지 않은 편집 탭과 프로그램이 도는 터미널 탭은 한 번 더 닫아야 닫힌다.
+        let confirm_busy = self.settings.confirm_close;
         let unsaved = self.workspaces.get(workspace).and_then(|ws| {
             ws.tabs
                 .iter()
                 .enumerate()
                 .find(|(i, tab)| {
-                    tab.dirty && close(*i, tab.id) && self.discard_armed != Some(tab.id)
+                    (tab.dirty || (confirm_busy && tab.busy))
+                        && close(*i, tab.id)
+                        && self.discard_armed != Some(tab.id)
                 })
-                .map(|(_, tab)| (tab.id, tab_name(tab).unwrap_or_default()))
+                .map(|(_, tab)| (tab.id, tab_name(tab), tab.dirty))
         });
-        if let Some((id, name)) = unsaved {
+        if let Some((id, name, dirty)) = unsaved {
             self.discard_armed = Some(id);
-            let save = shortcuts::hint("파일 저장").unwrap_or_default();
-            self.alert(
-                "저장하지 않은 변경이 있습니다",
-                format!("{name} · 저장은 {save}, 버리려면 한 번 더 닫으세요"),
-                true,
-            );
+            if dirty {
+                let save = shortcuts::hint("파일 저장").unwrap_or_default();
+                self.alert(
+                    "저장하지 않은 변경이 있습니다",
+                    format!(
+                        "{} · 저장은 {save}, 버리려면 한 번 더 닫으세요",
+                        name.unwrap_or_default()
+                    ),
+                    true,
+                );
+            } else {
+                let name = name.unwrap_or_else(|| TabKind::Shell.label().into());
+                self.alert(
+                    "실행 중인 프로그램이 있습니다",
+                    format!("{name} · 닫으려면 한 번 더 닫으세요"),
+                    true,
+                );
+            }
             return;
         }
         let Some(ws) = self.workspaces.get_mut(workspace) else {
@@ -1328,14 +1399,24 @@ impl CozzleApp {
     ) -> bool {
         let font = px(self.settings.terminal_font_size);
         let env = self.ipc_env.clone();
+        let config = gpui_cn::terminal::TerminalConfig::default()
+            .with_colors(theme::terminal_colors(self.settings.theme))
+            .with_appearance(self.settings.appearance());
+        let engine = self.settings.engine();
+        let shell = self.settings.shell.clone();
+        let shell_args = self.settings.shell_args.clone();
         let Some(tab) = self.workspaces.get_mut(w).and_then(|ws| ws.tabs.get_mut(t)) else {
             return false;
         };
         if tab.terminal.is_some() || tab.kind != TabKind::Shell {
             return false;
         }
-        let mut options =
-            LocalTerminalOptions::default().with_cwd(WorkingDirectory::Path(tab.cwd.clone()));
+        let mut options = LocalTerminalOptions::default()
+            .with_cwd(WorkingDirectory::Path(tab.cwd.clone()))
+            .with_engine(engine);
+        if let Some(shell) = shell {
+            options = options.with_program(shell, shell_args.split_whitespace());
+        }
         for (key, value) in &env {
             options = options.with_env(key.clone(), value.clone());
         }
@@ -1350,8 +1431,7 @@ impl CozzleApp {
         if !input.is_empty() {
             options = options.with_input(input);
         }
-        let terminal =
-            cx.new(|cx| TerminalState::local(options, theme::terminal_config(), window, cx));
+        let terminal = cx.new(|cx| TerminalState::local(options, config, window, cx));
         terminal.update(cx, |state, cx| state.set_font_size(font, cx));
         cx.subscribe(&terminal, Self::on_terminal_event).detach();
         cx.observe(&terminal, |_, _, cx| cx.notify()).detach();
@@ -1498,7 +1578,11 @@ impl CozzleApp {
                     false,
                 );
             }
-            TerminalEvent::ForegroundChanged => {}
+            TerminalEvent::ForegroundChanged => {
+                self.workspaces[workspace].tabs[index].busy =
+                    terminal.read(cx).needs_confirm_close();
+            }
+            TerminalEvent::Bell => self.ring_bell(self.workspaces[workspace].tabs[index].id, cx),
             TerminalEvent::Failed(error) => {
                 self.alert("터미널을 시작하지 못했습니다", error.to_string(), true);
             }
@@ -1513,6 +1597,7 @@ impl CozzleApp {
                 }
                 let previous = (self.active_workspace, self.active_tab);
                 self.active_workspace = workspace;
+                self.workspaces[workspace].tabs[index].busy = false;
                 self.close_tab(index);
                 if previous.0 != workspace {
                     self.active_workspace = previous.0;
@@ -1522,6 +1607,63 @@ impl CozzleApp {
             _ => return,
         }
         cx.notify();
+    }
+
+    /// 줄마다 바로 실행될 수 있는 여러 줄 붙여넣기면 먼저 묻는다.
+    /// 프로그램이 붙여넣기를 따로 받으면(bracketed paste) 실행되지 않으니 묻지 않는다.
+    fn confirm_paste(
+        &mut self,
+        terminal: &Entity<TerminalState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings.paste_warning || terminal.read(cx).frame().modes.bracketed_paste {
+            return;
+        }
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let lines = text.trim_end().lines().count();
+        if lines < 2 {
+            return;
+        }
+        cx.stop_propagation();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("{lines}줄을 붙여넣을까요?"),
+            Some("줄마다 바로 실행될 수 있습니다"),
+            &["붙여넣기", "취소"],
+            cx,
+        );
+        let terminal = terminal.clone();
+        cx.spawn(async move |_, cx| {
+            if answer.await == Ok(0) {
+                terminal.update(cx, |state, cx| state.paste_text(text, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// 설정에 따라 소리를 내거나 탭을 잠깐 밝힌다.
+    fn ring_bell(&mut self, tab: usize, cx: &mut Context<Self>) {
+        match self.settings.bell {
+            #[cfg(target_os = "macos")]
+            "sound" => objc2_app_kit::NSBeep(),
+            "flash" => {
+                self.bell_flash = Some(tab);
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(150))
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.bell_flash = None;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            _ => {}
+        }
     }
 
     fn open_tab_here(&mut self, kind: TabKind, window: &mut Window, cx: &mut Context<Self>) {
@@ -2044,7 +2186,7 @@ fn settings_tabs(current: SettingsTab, cx: &Context<CozzleApp>) -> Div {
         }))
 }
 
-/// 설정 한 줄: 제목, 설명, 오른쪽 스위치.
+/// 설정 한 줄: 제목, 설명(비면 생략), 오른쪽 스위치.
 fn toggle_row(
     id: &'static str,
     title: &'static str,
@@ -2070,12 +2212,14 @@ fn toggle_row(
                 .flex_col()
                 .gap(px(2.))
                 .child(title)
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(theme::text_muted())
-                        .child(detail),
-                ),
+                .when(!detail.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme::text_muted())
+                            .child(detail),
+                    )
+                }),
         )
         .child(
             // 스위치: 켜면 버즐 블루, 손잡이가 오른쪽.
@@ -2091,6 +2235,158 @@ fn toggle_row(
                 .when(!on, |d| d.bg(theme::selection()))
                 .child(div().size(px(16.)).rounded_full().bg(rgb(0xFFFFFF))),
         )
+}
+
+/// 설정 한 줄: 제목과 오른쪽 값. 누르면 고르는 메뉴를 연다.
+/// `note`는 새로 여는 터미널부터 적용되는 것처럼 꼭 알아야 할 짧은 말.
+fn choice_row(
+    id: &'static str,
+    title: &'static str,
+    note: Option<&'static str>,
+    value: impl Into<SharedString>,
+    cx: &Context<CozzleApp>,
+    entries: impl Fn(&mut CozzleApp, &mut Context<CozzleApp>) -> Vec<menu::Entry<CozzleApp>> + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(32.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(6.))
+        .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            let list = entries(this, cx);
+            this.open_menu(event.position(), list, cx);
+        }))
+        .child(title)
+        .children(note.map(|note| {
+            div()
+                .text_size(px(11.))
+                .text_color(theme::text_muted())
+                .child(note)
+        }))
+        .child(div().flex_1())
+        .child(
+            div()
+                .max_w(px(150.))
+                .truncate()
+                .text_color(theme::text_secondary())
+                .child(value.into()),
+        )
+        .child(icon("chevron-down", 12., theme::text_muted()))
+}
+
+/// 목록에서 하나를 고르는 설정 줄. `row`는 (id, 제목, 짧은 말).
+fn choices_row(
+    row: (&'static str, &'static str, Option<&'static str>),
+    choices: settings::Choices,
+    current: &'static str,
+    cx: &Context<CozzleApp>,
+    set: fn(&mut Settings, &'static str),
+) -> Stateful<Div> {
+    let (id, title, note) = row;
+    let value = settings::label(choices, current);
+    choice_row(id, title, note, value, cx, move |_, _| {
+        choices
+            .iter()
+            .map(|&(key, label)| check_item(label, key == current, move |s| set(s, key)))
+            .collect()
+    })
+}
+
+/// 고르는 메뉴의 항목. 지금 값에는 체크를 붙인다.
+fn check_item(
+    label: impl Into<SharedString>,
+    on: bool,
+    change: impl Fn(&mut Settings) + 'static,
+) -> menu::Entry<CozzleApp> {
+    let label = label.into();
+    let mark = if on { "✓" } else { "  " };
+    item(
+        format!("{mark}  {label}"),
+        move |this: &mut CozzleApp, _, cx| this.change_settings(cx, &change),
+    )
+}
+
+/// 설정 한 줄: 제목과 −·+ 단추 사이의 값.
+fn stepper_row(
+    id: &'static str,
+    title: &'static str,
+    value: String,
+    cx: &Context<CozzleApp>,
+    step: fn(&mut CozzleApp, f32, &mut Context<CozzleApp>),
+) -> Div {
+    let button = |part: usize, label: &'static str, delta: f32| {
+        div()
+            .id((id, part))
+            .size(px(26.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .bg(theme::selection())
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|s| s.bg(theme::segment_on()))
+            .on_click(cx.listener(move |this, _, _, cx| step(this, delta, cx)))
+            .child(label)
+    };
+    div()
+        .h(px(36.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(title)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(button(0, "−", -1.))
+                .child(
+                    div()
+                        .w(px(36.))
+                        .flex()
+                        .justify_center()
+                        .font_family(theme::mono_font())
+                        .child(value),
+                )
+                .child(button(1, "+", 1.)),
+        )
+}
+
+/// 설치된 고정폭 글꼴. 처음 고를 때 한 번 찾는다.
+fn mono_fonts(cx: &App) -> &'static [String] {
+    static FONTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        let text = cx.text_system();
+        let width = |id, ch| text.advance(id, px(16.), ch).map(|a| a.width).ok();
+        text.all_font_names()
+            .into_iter()
+            // 점으로 시작하는 이름은 운영체제가 숨긴 글꼴이다.
+            .filter(|name| !name.starts_with('.'))
+            .filter(|name| {
+                let id = text.resolve_font(&font(name.clone()));
+                match (width(id, 'i'), width(id, 'M')) {
+                    (Some(i), Some(m)) => i > px(0.) && (i - m).abs() < px(0.01),
+                    _ => false,
+                }
+            })
+            .collect()
+    })
+}
+
+/// `/etc/shells`에 적힌 셸.
+fn system_shells() -> Vec<String> {
+    std::fs::read_to_string("/etc/shells")
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with('/'))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// 경로 복사·상대 경로 복사·파일 관리자에서 보기. 메뉴 끝에 붙인다.
@@ -2905,9 +3201,11 @@ impl CozzleApp {
         }
         if let Some(terminal) = &tab.terminal {
             let (menu_terminal, cwd) = (terminal.clone(), tab.cwd.clone());
+            let (link_terminal, paste_terminal) = (terminal.clone(), terminal.clone());
             return div()
                 .flex_1()
                 .min_h(px(0.))
+                .relative()
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -2915,7 +3213,35 @@ impl CozzleApp {
                         this.open_menu(event.position, entries, cx);
                     }),
                 )
+                // 터미널보다 먼저 받아 ⌘클릭한 링크를 Cozzle 브라우저 탭으로 연다.
+                .capture_any_mouse_down(cx.listener(
+                    move |this, event: &MouseDownEvent, window, cx| {
+                        if event.button != MouseButton::Left
+                            || !event.modifiers.platform
+                            || this.settings.links != "cozzle"
+                        {
+                            return;
+                        }
+                        if let Some(url) = link_terminal.read(cx).hovered_link().map(str::to_owned)
+                        {
+                            cx.stop_propagation();
+                            let cwd = this.workspaces[this.active_workspace].root.clone();
+                            this.open_tab_at(TabKind::Browser, cwd, None, window, cx);
+                            let (w, t) = (this.active_workspace, this.active_tab);
+                            this.workspaces[w].tabs[t].url = Some(url);
+                        }
+                    },
+                ))
+                .capture_action(cx.listener(
+                    move |this, _: &gpui_cn::terminal::actions::Paste, window, cx| {
+                        this.confirm_paste(&paste_terminal, window, cx);
+                    },
+                ))
                 .child(Terminal::new(("terminal", terminal.entity_id()), terminal))
+                // 밝은 테마에서도 보이게 버즐 블루로 덮는다.
+                .when(self.bell_flash == Some(tab.id), |d| {
+                    d.child(div().absolute().size_full().bg(rgba(0x4DA3FF40)))
+                })
                 .into_any_element();
         }
         let message = |text: String| {
@@ -3379,23 +3705,6 @@ impl CozzleApp {
     }
 
     fn render_settings(&self, cx: &Context<Self>) -> impl IntoElement {
-        let size = self.settings.terminal_font_size;
-        let step = |id: &'static str, label: &'static str, delta: f32| {
-            div()
-                .id(id)
-                .size(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .bg(theme::selection())
-                .font_weight(FontWeight::SEMIBOLD)
-                .hover(|s| s.bg(theme::segment_on()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_font_size(this.settings.terminal_font_size + delta, cx);
-                }))
-                .child(label)
-        };
         div()
             .flex()
             .flex_col()
@@ -3436,35 +3745,11 @@ impl CozzleApp {
                             cx.notify();
                         }),
                     )),
-                SettingsTab::Terminal => panel
-                    .child(
-                        div()
-                            .h(px(36.))
-                            .px(px(10.))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child("글자 크기")
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(step("font-smaller", "−", -1.))
-                                    .child(
-                                        div()
-                                            .w(px(36.))
-                                            .flex()
-                                            .justify_center()
-                                            .font_family(theme::mono_font())
-                                            .child(format!("{size:.0}")),
-                                    )
-                                    .child(step("font-larger", "+", 1.)),
-                            ),
-                    )
-                    .children(self.settings_error.clone().map(|e| {
+                SettingsTab::Terminal => panel.child(self.render_terminal_settings(cx)).children(
+                    self.settings_error.clone().map(|e| {
                         status_line(format!("설정을 저장하지 못했습니다: {e}"), true).px(px(10.))
-                    })),
+                    }),
+                ),
                 SettingsTab::Extensions => panel.child(crate::extensions::settings_panel()),
                 SettingsTab::Shortcuts => {
                     panel.children(shortcuts::list().into_iter().map(|(label, keys)| {
@@ -3487,6 +3772,174 @@ impl CozzleApp {
                     }))
                 }
             })
+    }
+
+    /// 터미널 설정: 글꼴·모양·동작·셸 묶음.
+    fn render_terminal_settings(&self, cx: &Context<Self>) -> Div {
+        let s = &self.settings;
+        let font = s.font_family.clone().unwrap_or_else(|| "기본".into());
+        let shell = s.shell.clone().unwrap_or_else(|| "로그인 셸".into());
+        let toggle = |id: &'static str, title: &'static str, on: bool, flip: fn(&mut Settings)| {
+            toggle_row(
+                id,
+                title,
+                "",
+                on,
+                cx.listener(move |this, _, _, cx| this.change_settings(cx, flip)),
+            )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(section_label("글꼴"))
+            .child(choice_row(
+                "terminal-font",
+                "글꼴",
+                None,
+                font,
+                cx,
+                |this, cx| {
+                    let current = this.settings.font_family.clone();
+                    let mut entries = vec![check_item("기본", current.is_none(), |s| {
+                        s.font_family = None
+                    })];
+                    entries.extend(mono_fonts(cx).iter().map(|name| {
+                        let family = name.clone();
+                        check_item(name.clone(), current.as_ref() == Some(name), move |s| {
+                            s.font_family = Some(family.clone())
+                        })
+                    }));
+                    entries
+                },
+            ))
+            .child(stepper_row(
+                "font-size",
+                "글자 크기",
+                format!("{:.0}", s.terminal_font_size),
+                cx,
+                |this, delta, cx| this.set_font_size(this.settings.terminal_font_size + delta, cx),
+            ))
+            .child(choices_row(
+                ("font-weight", "굵기", None),
+                settings::WEIGHTS,
+                s.font_weight,
+                cx,
+                |s, v| s.font_weight = v,
+            ))
+            .child(stepper_row(
+                "line-height",
+                "줄 간격",
+                format!("{:.1}", s.line_height),
+                cx,
+                |this, delta, cx| {
+                    this.change_settings(cx, |s| {
+                        // 0.1씩 움직인다. 부동소수 오차가 쌓이지 않게 반올림한다.
+                        let next = ((s.line_height + delta * 0.1) * 10.).round() / 10.;
+                        s.line_height =
+                            next.clamp(settings::MIN_LINE_HEIGHT, settings::MAX_LINE_HEIGHT);
+                    })
+                },
+            ))
+            .child(section_label("모양"))
+            .child(choices_row(
+                ("terminal-theme", "색 테마", None),
+                settings::THEMES,
+                s.theme,
+                cx,
+                |s, v| s.theme = v,
+            ))
+            .child(choices_row(
+                ("cursor-shape", "커서 모양", None),
+                settings::CURSORS,
+                s.cursor,
+                cx,
+                |s, v| s.cursor = v,
+            ))
+            .child(toggle(
+                "cursor-blink",
+                "커서 깜빡임",
+                s.cursor_blink,
+                |s| s.cursor_blink = !s.cursor_blink,
+            ))
+            .child(section_label("동작"))
+            .child(toggle(
+                "copy-on-select",
+                "선택하면 복사",
+                s.copy_on_select,
+                |s| s.copy_on_select = !s.copy_on_select,
+            ))
+            .child(toggle(
+                "paste-warning",
+                "여러 줄 붙여넣기 확인",
+                s.paste_warning,
+                |s| s.paste_warning = !s.paste_warning,
+            ))
+            .child(toggle(
+                "confirm-close",
+                "실행 중이면 닫기 확인",
+                s.confirm_close,
+                |s| s.confirm_close = !s.confirm_close,
+            ))
+            .child(choices_row(
+                ("bell", "벨", None),
+                settings::BELLS,
+                s.bell,
+                cx,
+                |s, v| s.bell = v,
+            ))
+            .child(choices_row(
+                ("links", "⌘클릭한 링크", None),
+                settings::LINKS,
+                s.links,
+                cx,
+                |s, v| s.links = v,
+            ))
+            .child(section_label("셸"))
+            .child(choice_row(
+                "shell",
+                "셸",
+                Some("새 탭부터"),
+                shell,
+                cx,
+                |this, _| {
+                    let current = this.settings.shell.clone();
+                    let mut entries = vec![check_item("로그인 셸", current.is_none(), |s| {
+                        s.shell = None
+                    })];
+                    entries.extend(system_shells().into_iter().map(|path| {
+                        let on = current.as_ref() == Some(&path);
+                        let chosen = path.clone();
+                        check_item(path, on, move |s| s.shell = Some(chosen.clone()))
+                    }));
+                    entries
+                },
+            ))
+            .when(s.shell.is_some(), |d| {
+                d.child(
+                    div()
+                        .px(px(10.))
+                        .py(px(4.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(div().flex_shrink_0().child("셸 인자"))
+                        .child(div().flex_1().child(Input::new(&self.shell_args_input))),
+                )
+            })
+            .child(choices_row(
+                ("start-dir", "새 탭 폴더", None),
+                settings::START_DIRS,
+                s.start_dir,
+                cx,
+                |s, v| s.start_dir = v,
+            ))
+            .child(choices_row(
+                ("scrollback", "스크롤백", Some("새 탭부터")),
+                settings::SCROLLBACK,
+                s.scrollback,
+                cx,
+                |s, v| s.scrollback = v,
+            ))
     }
 
     fn render_search(&self, cx: &Context<Self>) -> impl IntoElement {

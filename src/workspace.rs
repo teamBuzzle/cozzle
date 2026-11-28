@@ -56,6 +56,8 @@ pub struct Tab {
     pub editor: Option<gpui_kit::Entity<gpui_kit::component::input::EditorState>>,
     /// 저장하지 않은 변경이 있는지.
     pub dirty: bool,
+    /// 터미널 앞에서 셸이 아닌 프로그램이 돌고 있는지. 닫기 전에 묻는다.
+    pub busy: bool,
 }
 
 impl Tab {
@@ -73,6 +75,7 @@ impl Tab {
             file: None,
             editor: None,
             dirty: false,
+            busy: false,
         }
     }
 }
