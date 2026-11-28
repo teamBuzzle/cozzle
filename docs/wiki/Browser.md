@@ -78,6 +78,12 @@ All browser tabs share cookies, localStorage and IndexedDB, and the data survive
 
 Agents use the session you signed in with. The agent guide tells them not to ask for or type passwords, and to ask you to sign in instead.[^agent-guide]
 
+### Passkeys
+
+Passkeys (WebAuthn) work in signed release builds on macOS 13.3 or later: passkeys in iCloud Keychain and other password managers, a passkey on your phone (scan the QR code) and USB security keys. macOS gives this to an app only when Apple has granted it the web browser passkey entitlement, and a build you compile yourself does not have it. In such a build, a site's passkey request fails at once, and a bar under the address bar says passkeys need the signed release, with **Open in external browser** (외부 브라우저로 열기).
+
+Only you can start a passkey request. Cozzle lets a request through only after you click or type in the page, and blocks it when an agent clicked, typed or ran a script on the page. Agents cannot read passkey responses that a site writes to the console.[^agent-guide]
+
 ## JavaScript dialogs
 
 On macOS, a page's `alert`, `confirm` and `prompt` appear as a sheet on the window. The title shows the full origin of the site, such as `https://example.com:8443`.[^js-dialogs]
