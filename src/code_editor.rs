@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::component::input::{
-    CompletionProvider, EditorState, IndentInline, Position, Replace, Rope, RopeExt as _, TabSize,
+    CompletionProvider, EditorState, Enter, Escape, IndentInline, OutdentInline, Position, Replace,
+    Rope, RopeExt as _, TabSize,
 };
 use gpui_kit::component::text::TextView;
 use gpui_kit::{
@@ -18,7 +19,7 @@ use gpui_kit::{
 };
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
-    TextEdit,
+    Documentation, MarkupContent, MarkupKind, TextEdit,
 };
 
 use crate::snippets::{self, Expansion, Snippet};
@@ -34,6 +35,7 @@ actions!(
         SelectNextOccurrence,
         GoToLine,
         TabKey,
+        ShiftTabKey,
     ]
 );
 
@@ -82,6 +84,12 @@ fn key_table() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
         ("ctrl-g", "ctrl-g", "줄로 가기", Box::new(GoToLine)),
         ("cmd-alt-f", "ctrl-h", "찾아 바꾸기", Box::new(Replace)),
         ("tab", "tab", "스니펫 펼치기·다음 자리", Box::new(TabKey)),
+        (
+            "shift-tab",
+            "shift-tab",
+            "스니펫 앞 자리",
+            Box::new(ShiftTabKey),
+        ),
     ]
 }
 
@@ -521,10 +529,11 @@ struct Info {
     snippets: Vec<Snippet>,
 }
 
-/// 스니펫 자리 옮기기. 지금 자리 뒤의 자리들은 그동안 늘어난 글 길이만큼 민다.
+/// 펼친 스니펫의 자리 옮기기. 자리 묶음마다 같은 번호 자리(거울)를 여러 커서로 함께 고른다.
 struct Session {
-    stops: Vec<Range<usize>>,
+    stops: Vec<Vec<Range<usize>>>,
     index: usize,
+    /// 지금 자리에 들어온 때의 글 길이. 그동안 늘어난 만큼 자리를 민다.
     len: usize,
 }
 
@@ -532,7 +541,8 @@ thread_local! {
     static INFO: RefCell<HashMap<EntityId, Rc<Info>>> = RefCell::new(HashMap::new());
     static SESSION: RefCell<HashMap<EntityId, Session>> = RefCell::new(HashMap::new());
     /// 자동 완성 목록에 내보인 스니펫 펼침. 고르면 같은 글이 들어오는 것으로 알아챈다.
-    static OFFERED: RefCell<HashMap<EntityId, Vec<Expansion>>> = RefCell::new(HashMap::new());
+    static OFFERED: RefCell<HashMap<EntityId, Vec<(usize, Expansion)>>> =
+        RefCell::new(HashMap::new());
     /// ⌘D가 다음에 찾기 시작할 자리.
     static NEXT_FROM: RefCell<HashMap<EntityId, usize>> = RefCell::new(HashMap::new());
 }
@@ -601,7 +611,7 @@ pub fn with_actions(element: Div, editor: &Entity<EditorState>) -> Div {
         on(|s, w, cx| duplicate_lines(s, false, w, cx)),
         on(select_next_occurrence),
     );
-    let tab = editor.clone();
+    let (tab, back, escape) = (editor.clone(), editor.clone(), editor.clone());
     element
         .on_action(move |_: &ToggleComment, w, cx| a(w, cx))
         .on_action(move |_: &MoveLineUp, w, cx| b(w, cx))
@@ -611,29 +621,53 @@ pub fn with_actions(element: Div, editor: &Entity<EditorState>) -> Div {
         .on_action(move |_: &SelectNextOccurrence, w, cx| g(w, cx))
         .on_action(move |_: &TabKey, window, cx| {
             let handled = tab.update(cx, |s, cx| snippet_tab(s, window, cx));
-            if !handled {
+            if handled {
+                cx.stop_propagation();
+            } else {
                 window.dispatch_action(Box::new(IndentInline), cx);
             }
+        })
+        .on_action(move |_: &ShiftTabKey, window, cx| {
+            let handled = back.update(cx, |s, cx| {
+                let key = cx.entity_id();
+                move_stop(s, key, false, cx)
+            });
+            if handled {
+                cx.stop_propagation();
+            } else {
+                window.dispatch_action(Box::new(OutdentInline), cx);
+            }
+        })
+        // Esc는 편집기도 받게 그대로 흘려보내고 스니펫 자리 옮기기만 끝낸다.
+        .capture_action(move |_: &Escape, _, cx| {
+            let key = escape.entity_id();
+            SESSION.with(|m| m.borrow_mut().remove(&key));
+            cx.propagate();
         })
 }
 
 /// 고친 뒤 부른다. 자동 완성 목록에서 고른 스니펫이 들어왔으면 자리 옮기기를 시작한다.
+/// 목록에 낸 스니펫은 다음 목록이 나올 때까지 둔다. 고친 때마다 지우면, 목록을 연 그 입력의
+/// 바뀜 알림이 목록보다 늦게 와서 고르기도 전에 사라진다.
 pub fn after_change(editor: &Entity<EditorState>, cx: &mut App) {
     let key = editor.entity_id();
-    let Some(offered) = OFFERED.with(|m| m.borrow_mut().remove(&key)) else {
-        return;
-    };
     editor.update(cx, |state, cx| {
         let cursor = state.cursor();
         let text = state.text().to_string();
-        let Some(expansion) = offered.into_iter().find(|e| {
-            !e.text.is_empty()
-                && cursor >= e.text.len()
-                && text.get(cursor - e.text.len()..cursor) == Some(e.text.as_str())
-        }) else {
-            return;
-        };
-        start_session(state, key, cursor - expansion.text.len(), expansion, cx);
+        let found = OFFERED.with(|m| {
+            let offered = m.borrow();
+            offered.get(&key)?.iter().find_map(|(start, e)| {
+                let start = *start;
+                (!e.text.is_empty()
+                    && cursor == start + e.text.len()
+                    && text.get(start..cursor) == Some(e.text.as_str()))
+                .then(|| (start, e.clone()))
+            })
+        });
+        if let Some((start, expansion)) = found {
+            OFFERED.with(|m| m.borrow_mut().remove(&key));
+            start_session(state, key, start, expansion, cx);
+        }
     });
 }
 
@@ -840,14 +874,25 @@ pub fn go_to_line(editor: &Entity<EditorState>, line: u32, window: &mut Window, 
 
 // ── 스니펫 ──
 
-/// 커서 앞 글이 스니펫 접두어면 펼치고, 펼친 스니펫 안이면 다음 자리로 간다. 했으면 true.
+/// Tab. 자동 완성 목록이 열려 있으면 고른 항목을 넣고, 펼친 스니펫 안이면 다음 자리로,
+/// 커서 앞 낱말이 스니펫 접두어면 펼친다. 셋 다 아니면 false(들여쓰기).
 fn snippet_tab(
     state: &mut EditorState,
     window: &mut Window,
     cx: &mut Context<EditorState>,
 ) -> bool {
     let key = cx.entity_id();
-    if next_stop(state, key, cx) {
+    // 목록이 열려 있으면 Tab은 고른 항목을 넣는 키다. 넣기는 목록이 늦게 하므로
+    // 결과를 기다리지 않고 끝낸다(여기서 들여쓰기까지 하면 펼친 글 뒤에 공백이 붙는다).
+    if state.completion_menu_state().open {
+        let enter = Box::new(Enter {
+            secondary: false,
+            shift: false,
+        });
+        state.route_overlay_action(enter, window, cx);
+        return true;
+    }
+    if move_stop(state, key, true, cx) {
         return true;
     }
     let Some(info) = info(key) else {
@@ -859,15 +904,106 @@ fn snippet_tab(
     }
     let text = state.text().to_string();
     let cursor = selection.start;
+    if in_comment_or_string(&text, cursor, info.id) {
+        return false;
+    }
     let Some((start, snippet)) = prefix_before(&text, cursor, &info.snippets) else {
         return false;
     };
     let expansion = expand_at(&info, &text, start, &snippet.body);
+    let start = start - overlap(&text, start, &expansion.text);
     state.dismiss_completion_overlay(cx);
     state.set_selected_range(start..cursor, cx);
     state.replace(expansion.text.clone(), window, cx);
     start_session(state, key, start, expansion, cx);
     true
+}
+
+/// 커서가 줄 주석이나 닫히지 않은 문자열 안인지. 스니펫을 펼치거나 제안하지 않는다.
+/// ponytail: 지금 줄만 본다. 여러 줄 주석·문자열 안은 알아채지 못한다.
+fn in_comment_or_string(text: &str, cursor: usize, id: &str) -> bool {
+    let line_start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
+    let line = &text[line_start..cursor];
+    let (open, close) = comment_tokens(id);
+    // Rust의 `'a`(수명)와 HTML·마크다운 본문의 '는 문자열이 아니다.
+    let quotes: &[char] = match id {
+        "rust" | "html" | "markdown" | "vue" | "svelte" => &['"', '`'],
+        _ => &['"', '\'', '`'],
+    };
+    let mut quote: Option<char> = None;
+    let mut chars = line.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == '\\' {
+                    chars.next();
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if quotes.contains(&c) {
+                    quote = Some(c);
+                } else if line[i..].starts_with(open) {
+                    return close.is_empty() || !line[i..].contains(close);
+                }
+            }
+        }
+    }
+    quote.is_some()
+}
+
+/// 펼칠 자리 바로 앞 글이 펼친 글의 앞부분과 같으면 그 길이. 그만큼 앞에서부터 바꿔
+/// `console.` 뒤에서 `log`를 펼쳐도 `console.console.log()`가 되지 않게 한다.
+/// 겹친 부분은 낱말 경계에서 시작하고 낱말이 아닌 글자(`.`, `::` 등)로 끝나야 한다.
+fn overlap(text: &str, start: usize, expansion: &str) -> usize {
+    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    let first_line = expansion.split('\n').next().unwrap_or("");
+    let max = (start - line_start).min(first_line.len());
+    (1..=max)
+        .rev()
+        .find(|&m| {
+            let from = start - m;
+            text.is_char_boundary(from)
+                && first_line.is_char_boundary(m)
+                && text[from..start] == first_line[..m]
+                && !first_line[..m].chars().next_back().is_some_and(is_word)
+                && !text[..from].chars().next_back().is_some_and(is_word)
+        })
+        .unwrap_or(0)
+}
+
+/// 커서 앞 글과 맞는 스니펫과 바꿀 범위의 시작. 접두어의 앞부분만 쳐도 맞는다(`console.l`의 `l` →
+/// `log`, `con` → `console.log`). 접두어가 낱말 글자로 시작하면 낱말 중간에서는 맞추지 않는다.
+fn completion_matches<'a>(
+    text: &str,
+    cursor: usize,
+    list: &'a [Snippet],
+) -> Vec<(usize, &'a Snippet)> {
+    let before = &text[..cursor];
+    let mut out: Vec<(usize, &Snippet)> = list
+        .iter()
+        .filter_map(|s| {
+            let k = (1..=s.prefix.len()).rev().find(|&k| {
+                s.prefix.is_char_boundary(k) && before.ends_with(&s.prefix[..k]) && {
+                    let start = cursor - k;
+                    let starts_word = s.prefix.chars().next().is_some_and(is_word);
+                    !starts_word || !before[..start].chars().next_back().is_some_and(is_word)
+                }
+            })?;
+            Some((cursor - k, s))
+        })
+        .collect();
+    // 많이 맞은 것, 접두어가 똑같은 것, 짧은 것 순.
+    out.sort_by_key(|(start, s)| {
+        (
+            *start,
+            s.prefix.len() != cursor - start,
+            s.prefix.len(),
+            s.prefix.clone(),
+        )
+    });
+    out
 }
 
 /// 커서 바로 앞에서 끝나는 가장 긴 스니펫 접두어. 접두어 앞은 낱말 글자가 아니어야 한다.
@@ -909,15 +1045,20 @@ fn start_session(
     expansion: Expansion,
     cx: &mut Context<EditorState>,
 ) {
-    let stops: Vec<Range<usize>> = expansion
+    let stops: Vec<Vec<Range<usize>>> = expansion
         .stops
         .iter()
-        .map(|r| start + r.start..start + r.end)
+        .map(|group| {
+            group
+                .iter()
+                .map(|r| start + r.start..start + r.end)
+                .collect()
+        })
         .collect();
-    let Some(first) = stops.first().cloned() else {
+    if stops.is_empty() {
         return;
-    };
-    state.set_selected_range(first, cx);
+    }
+    select_group(state, &stops[0], cx);
     if stops.len() > 1 {
         let len = state.text().len();
         SESSION.with(|m| {
@@ -933,39 +1074,100 @@ fn start_session(
     }
 }
 
-/// 펼친 스니펫의 다음 자리로 간다. 커서가 지금 자리를 벗어났으면 끝낸다.
-fn next_stop(state: &mut EditorState, key: EntityId, cx: &mut Context<EditorState>) -> bool {
+/// 자리 묶음을 고른다. 주 자리 하나와 거울 자리마다 커서를 하나씩 더해 함께 고친다.
+fn select_group(state: &mut EditorState, group: &[Range<usize>], cx: &mut Context<EditorState>) {
+    let Some(first) = group.first() else {
+        return;
+    };
+    state.set_selected_range(first.clone(), cx);
+    for range in &group[1..] {
+        state.add_selection(range.clone(), cx);
+    }
+}
+
+/// 지금 자리 묶음에서 고친 길이만큼 다른 자리를 옮긴다. 거울 자리마다 같은 만큼 늘었다고 본다.
+fn shift_stops(stops: &mut [Vec<Range<usize>>], index: usize, delta: isize) {
+    let group = stops[index].clone();
+    let count = group.len() as isize;
+    if count == 0 || delta % count != 0 {
+        return;
+    }
+    let each = delta / count;
+    let moved = |at: usize, inclusive: bool| -> isize {
+        group
+            .iter()
+            .filter(|g| {
+                if inclusive {
+                    g.end <= at
+                } else {
+                    g.end < at || g.start < at
+                }
+            })
+            .count() as isize
+            * each
+    };
+    for (i, ranges) in stops.iter_mut().enumerate() {
+        for range in ranges.iter_mut() {
+            let (start, end) = if i == index {
+                let before = group.iter().filter(|g| g.start < range.start).count() as isize;
+                (
+                    range.start as isize + before * each,
+                    range.end as isize + (before + 1) * each,
+                )
+            } else {
+                (
+                    range.start as isize + moved(range.start, true),
+                    range.end as isize + moved(range.end, false),
+                )
+            };
+            range.start = start.max(0) as usize;
+            range.end = end.max(start).max(0) as usize;
+        }
+    }
+}
+
+/// 펼친 스니펫의 다음(`forward`) 또는 앞 자리로 간다. 커서가 지금 자리를 벗어났으면 끝낸다.
+fn move_stop(
+    state: &mut EditorState,
+    key: EntityId,
+    forward: bool,
+    cx: &mut Context<EditorState>,
+) -> bool {
     let Some(mut session) = SESSION.with(|m| m.borrow_mut().remove(&key)) else {
         return false;
     };
     let len = state.text().len();
-    let delta = len as isize - session.len as isize;
-    let current = session.stops[session.index].clone();
-    let current_end = (current.end as isize + delta).max(current.start as isize) as usize;
+    shift_stops(
+        &mut session.stops,
+        session.index,
+        len as isize - session.len as isize,
+    );
     let cursor = state.selected_range();
-    if cursor.start < current.start || cursor.end > current_end {
+    let inside = session.stops[session.index]
+        .iter()
+        .any(|r| r.start <= cursor.start && cursor.end <= r.end);
+    if !inside {
         return false;
     }
-    // ponytail: 늘어난 길이는 모두 지금 자리에서 생긴 것으로 본다. 다른 곳을 고쳤으면 자리가 어긋난다.
-    for stop in session.stops.iter_mut().skip(session.index + 1) {
-        if stop.start >= current.end {
-            stop.start = (stop.start as isize + delta) as usize;
-            stop.end = (stop.end as isize + delta) as usize;
-        } else {
-            stop.end = (stop.end as isize + delta).max(stop.start as isize) as usize;
-        }
+    if !forward && session.index == 0 {
+        SESSION.with(|m| m.borrow_mut().insert(key, session));
+        return true;
     }
-    session.index += 1;
+    session.index = if forward {
+        session.index + 1
+    } else {
+        session.index - 1
+    };
     session.len = len;
-    let next = session.stops[session.index].clone();
-    state.set_selected_range(next, cx);
+    let group = session.stops[session.index].clone();
+    select_group(state, &group, cx);
     if session.index + 1 < session.stops.len() {
         SESSION.with(|m| m.borrow_mut().insert(key, session));
     }
     true
 }
 
-/// 자동 완성 목록에 스니펫을 보인다. 고르면 펼친 글이 접두어를 바꾼다.
+/// 자동 완성 목록에 스니펫을 보인다. 고르면 펼친 글이 접두어를 바꾸고 자리 옮기기가 시작된다.
 struct SnippetCompletions {
     editor: EntityId,
     info: Rc<Info>,
@@ -981,38 +1183,35 @@ impl CompletionProvider for SnippetCompletions {
         _: &mut App,
     ) -> Task<anyhow::Result<CompletionResponse>> {
         let string = text.to_string();
-        let start = string[..offset]
-            .char_indices()
-            .rev()
-            .take_while(|(_, c)| is_word(*c))
-            .last()
-            .map_or(offset, |(i, _)| i);
-        let word = &string[start..offset];
         let mut items = Vec::new();
         let mut offered = Vec::new();
-        if !word.is_empty() {
-            let range = lsp_types::Range::new(
-                text.offset_to_position(start),
-                text.offset_to_position(offset),
-            );
-            for snippet in self
-                .info
-                .snippets
-                .iter()
-                .filter(|s| s.prefix.starts_with(word))
-            {
+        if !in_comment_or_string(&string, offset, self.info.id) {
+            for (start, snippet) in completion_matches(&string, offset, &self.info.snippets) {
                 let expansion = expand_at(&self.info, &string, start, &snippet.body);
+                let start = start - overlap(&string, start, &expansion.text);
+                let range = lsp_types::Range::new(
+                    text.offset_to_position(start),
+                    text.offset_to_position(offset),
+                );
                 items.push(CompletionItem {
                     label: snippet.prefix.clone(),
                     kind: Some(CompletionItemKind::SNIPPET),
                     detail: Some(snippet.description.clone()),
+                    documentation: Some(Documentation::MarkupContent(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value: format!(
+                            "```{}\n{}\n```",
+                            grammar(self.info.id),
+                            snippets::expand(&snippet.body, "", "    ", &self.info.file).text
+                        ),
+                    })),
                     text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(
                         range,
                         expansion.text.clone(),
                     ))),
                     ..Default::default()
                 });
-                offered.push(expansion);
+                offered.push((start, expansion));
             }
         }
         OFFERED.with(|m| m.borrow_mut().insert(self.editor, offered));
@@ -1149,6 +1348,85 @@ mod tests {
         assert_eq!(line_block(text, &(3..3)), 2..4);
         assert_eq!(line_block(text, &(0..5)), 0..4);
         assert_eq!(line_block(text, &(6..6)), 5..8);
+    }
+
+    #[test]
+    fn mirrors_move_with_the_current_stop() {
+        // "for (i; i)" 자리 [5..6, 8..9], 끝 자리 10. 두 거울이 1글자씩 늘었다(i → ix).
+        let mut stops = vec![vec![5..6, 8..9], vec![10..10]];
+        shift_stops(&mut stops, 0, 2);
+        assert_eq!(stops, vec![vec![5..7, 9..11], vec![12..12]]);
+    }
+
+    #[test]
+    fn skips_comments_and_strings() {
+        assert!(in_comment_or_string("  // fn", 7, "rust"));
+        assert!(in_comment_or_string("let s = \"fn", 11, "rust"));
+        assert!(!in_comment_or_string("fn x<'a>() { fn", 15, "rust"));
+        assert!(in_comment_or_string("x = 'de", 7, "python"));
+        assert!(in_comment_or_string("# de", 4, "python"));
+        assert!(!in_comment_or_string("    de", 6, "python"));
+        assert!(!in_comment_or_string("a /* b */ log", 13, "javascript"));
+    }
+
+    fn js() -> Vec<Snippet> {
+        snippets::parse(
+            r#"{"log": {"prefix": "log", "body": "console.log($1);"},
+                "clg": {"prefix": "clg", "body": "console.log($1);"},
+                "cl": {"prefix": "console.log", "body": "console.log($1);"},
+                "if": {"prefix": "if", "body": "if ($1) {\n\t$0\n}"}}"#,
+        )
+    }
+
+    /// 펼쳤을 때의 글: (바꿀 범위 시작, 펼친 글).
+    fn complete(text: &str, prefix: &str) -> String {
+        let list = js();
+        let cursor = text.len();
+        let (start, snippet) = completion_matches(text, cursor, &list)
+            .into_iter()
+            .find(|(_, s)| s.prefix == prefix)
+            .expect(prefix);
+        let body = snippets::expand(&snippet.body, "", "  ", Path::new("a.js")).text;
+        let start = start - overlap(text, start, &body);
+        format!("{}{body}", &text[..start])
+    }
+
+    #[test]
+    fn completion_replaces_what_was_typed() {
+        // 사용자 재현: `console.l`에서 log를 고르면 console.log();
+        assert_eq!(complete("console.l", "log"), "console.log();");
+        assert_eq!(complete("  console.l", "log"), "  console.log();");
+        assert_eq!(
+            complete("x = 1; console.lo", "log"),
+            "x = 1; console.log();"
+        );
+        assert_eq!(complete("lo", "log"), "console.log();");
+        assert_eq!(complete("cl", "clg"), "console.log();");
+        assert_eq!(complete("console.", "console.log"), "console.log();");
+        assert_eq!(complete("    con", "console.log"), "    console.log();");
+        // 낱말 가운데(`blog`)에서는 log를 제안하지 않는다.
+        assert!(
+            completion_matches("blo", 3, &js())
+                .iter()
+                .all(|(_, s)| s.prefix != "log")
+        );
+    }
+
+    #[test]
+    fn tab_expansion_skips_repeated_context() {
+        let list = js();
+        let text = "console.log";
+        let (start, snippet) = prefix_before(text, text.len(), &list).unwrap();
+        assert_eq!(snippet.prefix, "console.log");
+        assert_eq!(start, 0);
+        let text = "a.console.log";
+        let (start, _) = prefix_before(text, text.len(), &list).unwrap();
+        // `log` 앞의 `console.`은 펼친 글과 겹치므로 함께 바꾼다.
+        assert_eq!(start - overlap(text, start, "console.log();"), 2);
+        // 겹침은 낱말 경계·낱말 밖 글자로만: `xconsole.`은 겹치지 않는다.
+        assert_eq!(overlap("xconsole.", 9, "console.log();"), 0);
+        assert_eq!(overlap("self.", 5, "self.x = 1"), 5);
+        assert_eq!(overlap("if", 2, "if ($1)"), 0);
     }
 
     #[test]

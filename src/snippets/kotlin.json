@@ -33,6 +33,15 @@
     ],
     "description": "클래스"
   },
+  "클래스 (cls)": {
+    "prefix": "cls",
+    "body": [
+      "class ${1:Name}(${2}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "클래스"
+  },
   "data class (data)": {
     "prefix": "data",
     "body": [

@@ -80,6 +80,40 @@
     ],
     "description": "for…in"
   },
+  "forEach (fore)": {
+    "prefix": "fore",
+    "body": [
+      "${1:array}.forEach((${2:item}) => {",
+      "\t$0",
+      "});"
+    ],
+    "description": "forEach"
+  },
+  "클래스 (cls)": {
+    "prefix": "cls",
+    "body": [
+      "class ${1:Name} {",
+      "\tconstructor(${2}) {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "클래스"
+  },
+  "map (map)": {
+    "prefix": "map",
+    "body": [
+      "${1:array}.map((${2:item}) => ${0:item})"
+    ],
+    "description": "map"
+  },
+  "await (aw)": {
+    "prefix": "aw",
+    "body": [
+      "const ${1:result} = await ${0};"
+    ],
+    "description": "await"
+  },
   "while (while)": {
     "prefix": "while",
     "body": [

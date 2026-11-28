@@ -15,11 +15,12 @@ pub struct Snippet {
     pub description: String,
 }
 
-/// 펼친 글과 자리표시자. `stops`는 Tab으로 옮겨 갈 순서이고 마지막은 끝 자리($0)다.
-#[derive(Debug, PartialEq)]
+/// 펼친 글과 자리표시자. `stops`는 Tab으로 옮겨 갈 순서의 자리 묶음이고 마지막은 끝 자리($0)다.
+/// 한 묶음은 같은 번호 자리들(첫째가 주 자리, 나머지는 함께 바뀌는 거울 자리)이다.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Expansion {
     pub text: String,
-    pub stops: Vec<Range<usize>>,
+    pub stops: Vec<Vec<Range<usize>>>,
 }
 
 fn builtin(name: &str) -> &'static str {
@@ -133,20 +134,32 @@ pub fn expand(body: &str, indent: &str, tab: &str, file: &Path) -> Expansion {
         tab,
         file,
         depth: 0,
+        defaults: std::collections::HashMap::new(),
     };
     out.run(None);
-    // 번호 순서로, $0은 맨 뒤. 같은 번호는 처음 것만 자리로 쓴다.
+    // 번호 순서로 묶고 $0은 맨 뒤. 묶음 안은 글 순서.
     let mut stops = out.stops;
     let has_final = stops.iter().any(|(n, _)| *n == 0);
-    stops.sort_by_key(|(n, _)| if *n == 0 { usize::MAX } else { *n });
-    stops.dedup_by_key(|(n, _)| *n);
-    let mut ranges: Vec<Range<usize>> = stops.into_iter().map(|(_, r)| r).collect();
+    stops.sort_by_key(|(n, r)| (if *n == 0 { usize::MAX } else { *n }, r.start));
+    let mut groups: Vec<Vec<Range<usize>>> = Vec::new();
+    let mut last = None;
+    for (n, range) in stops {
+        if last == Some(n) {
+            if let Some(group) = groups.last_mut() {
+                group.push(range);
+            }
+        } else {
+            groups.push(vec![range]);
+            last = Some(n);
+        }
+    }
     if !has_final {
-        ranges.push(out.text.len()..out.text.len());
+        let end = out.text.len();
+        groups.push(std::iter::once(end..end).collect());
     }
     Expansion {
         text: out.text,
-        stops: ranges,
+        stops: groups,
     }
 }
 
@@ -160,6 +173,8 @@ struct Parser<'a> {
     file: &'a Path,
     /// 자리표시자 중첩 깊이. 저장소에서 온 스니펫이 스택을 넘치게 하지 못하게 막는다.
     depth: usize,
+    /// 번호별 기본값. 같은 번호가 다시 나오면(`$1`) 같은 글을 넣어 거울 자리로 쓴다.
+    defaults: std::collections::HashMap<usize, String>,
 }
 
 impl Parser<'_> {
@@ -208,6 +223,15 @@ impl Parser<'_> {
         self.depth -= 1;
     }
 
+    /// `$n` 자리. 같은 번호의 기본값이 있으면 그 글을 넣는다.
+    fn mirror(&mut self, n: usize) {
+        let start = self.text.len();
+        if let Some(text) = self.defaults.get(&n) {
+            self.text.push_str(&text.clone());
+        }
+        self.stops.push((n, start..self.text.len()));
+    }
+
     fn number(&mut self) -> Option<usize> {
         let start = self.at;
         while self.peek().is_some_and(|c| c.is_ascii_digit()) {
@@ -235,8 +259,7 @@ impl Parser<'_> {
 
     fn dollar(&mut self) {
         if let Some(n) = self.number() {
-            let at = self.text.len();
-            self.stops.push((n, at..at));
+            self.mirror(n);
             return;
         }
         if self.peek() != Some('{') {
@@ -286,7 +309,14 @@ impl Parser<'_> {
             if self.peek() == Some('}') {
                 self.at += 1;
             }
-            self.stops.push((n, start..self.text.len()));
+            if start == self.text.len() && self.defaults.contains_key(&n) {
+                // `${1}`처럼 비어 있으면 앞서 나온 같은 번호의 글을 넣는다.
+                self.mirror(n);
+            } else {
+                let value = self.text[start..].to_owned();
+                self.defaults.entry(n).or_insert(value);
+                self.stops.push((n, start..self.text.len()));
+            }
             return;
         }
         let name = self.name();
@@ -347,29 +377,36 @@ mod tests {
     fn expands_placeholders_in_order() {
         let e = exp("fn ${1:name}(${2}) {\n\t$0\n}");
         assert_eq!(e.text, "fn name() {\n        \n    }");
-        assert_eq!(e.stops, vec![3..7, 8..8, 20..20]);
+        assert_eq!(e.stops, vec![vec![3..7], vec![8..8], vec![20..20]]);
     }
 
     #[test]
     fn final_stop_defaults_to_end() {
         let e = exp("console.log($1);");
         assert_eq!(e.text, "console.log();");
-        assert_eq!(e.stops, vec![12..12, 14..14]);
+        assert_eq!(e.stops, vec![vec![12..12], vec![14..14]]);
     }
 
     #[test]
     fn choices_variables_and_escapes() {
         let e = exp("${1|a,b|} \\$x $TM_FILENAME_BASE ${2:${TM_FILENAME}}");
         assert_eq!(e.text, "a $x hello hello.rs");
-        assert_eq!(e.stops[0], 0..1);
-        assert_eq!(e.stops[1], 11..19);
+        assert_eq!(e.stops[0], vec![0..1]);
+        assert_eq!(e.stops[1], vec![11..19]);
     }
 
     #[test]
     fn nested_placeholder_keeps_outer_text() {
         let e = exp("${1:foo ${2:bar}}");
         assert_eq!(e.text, "foo bar");
-        assert_eq!(e.stops, vec![0..7, 4..7, 7..7]);
+        assert_eq!(e.stops, vec![vec![0..7], vec![4..7], vec![7..7]]);
+    }
+
+    #[test]
+    fn same_number_mirrors_the_first_default() {
+        let e = exp("for (let ${1:i} = 0; $1 < n; ${1}++) {}");
+        assert_eq!(e.text, "for (let i = 0; i < n; i++) {}");
+        assert_eq!(e.stops[0], vec![9..10, 16..17, 23..24]);
     }
 
     #[test]

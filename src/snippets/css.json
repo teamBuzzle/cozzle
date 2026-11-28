@@ -49,5 +49,76 @@
       "transition: ${1:all} ${2:200ms} ${3:ease};"
     ],
     "description": "transition"
+  },
+  "position (pos)": {
+    "prefix": "pos",
+    "body": [
+      "position: ${1|relative,absolute,fixed,sticky|};"
+    ],
+    "description": "position"
+  },
+  "absolute 꽉 채우기 (abs)": {
+    "prefix": "abs",
+    "body": [
+      "position: absolute;",
+      "inset: ${1:0};"
+    ],
+    "description": "absolute 꽉 채우기"
+  },
+  "box-shadow (bs)": {
+    "prefix": "bs",
+    "body": [
+      "box-shadow: ${1:0} ${2:4px} ${3:12px} ${4:rgba(0, 0, 0, 0.12)};"
+    ],
+    "description": "box-shadow"
+  },
+  "border-radius (br)": {
+    "prefix": "br",
+    "body": [
+      "border-radius: ${1:8px};"
+    ],
+    "description": "border-radius"
+  },
+  "font-size (fs)": {
+    "prefix": "fs",
+    "body": [
+      "font-size: ${1:16px};"
+    ],
+    "description": "font-size"
+  },
+  "font-weight (fw)": {
+    "prefix": "fw",
+    "body": [
+      "font-weight: ${1|400,500,600,700|};"
+    ],
+    "description": "font-weight"
+  },
+  "background (bg)": {
+    "prefix": "bg",
+    "body": [
+      "background: ${1:#fff};"
+    ],
+    "description": "background"
+  },
+  "margin (mg)": {
+    "prefix": "mg",
+    "body": [
+      "margin: ${1:0};"
+    ],
+    "description": "margin"
+  },
+  "padding (pd)": {
+    "prefix": "pd",
+    "body": [
+      "padding: ${1:0};"
+    ],
+    "description": "padding"
+  },
+  "display: none (dn)": {
+    "prefix": "dn",
+    "body": [
+      "display: none;"
+    ],
+    "description": "display: none"
   }
 }

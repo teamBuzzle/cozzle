@@ -24,6 +24,15 @@
     ],
     "description": "클래스"
   },
+  "클래스 (cls)": {
+    "prefix": "cls",
+    "body": [
+      "public class ${1:${TM_FILENAME_BASE}} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "클래스"
+  },
   "if (if)": {
     "prefix": "if",
     "body": [
