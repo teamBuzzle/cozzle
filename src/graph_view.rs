@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use super::{CozzleApp, copy_entry, copy_entry_owned, icon, separator};
 use crate::avatar;
+use crate::git_ops::{self, NameKind, Op, PullMode, ResetMode};
 use crate::graph::{self, Badge, Commit, Detail, Graph, RefKind};
 use crate::i18n::{tr, tr_args};
 use crate::menu::{self, item};
@@ -69,6 +70,35 @@ pub(crate) struct GraphView {
     refs_open: Option<usize>,
     refs_closing: Option<usize>,
     refs_fold: Fold,
+    /// 툴바가 보일 저장소 상태. 처음 읽기 전에는 None.
+    status: Option<git_ops::Status>,
+    /// 돌고 있는 git 동작 이름.
+    busy: Option<String>,
+    /// 당기기 방식을 메뉴에서 고르면 이 탭 동안 기억한다.
+    pull_mode: Option<PullMode>,
+    /// 툴바 아래의 확인·이름 칸.
+    prompt: Option<Prompt>,
+    /// 고른 커밋과 작업 트리의 차이. 읽는 중이면 Some(None).
+    compare: Option<Option<Result<Vec<graph::FileChange>, String>>>,
+}
+
+/// 툴바 아래 한 줄로 묻는 것.
+enum Prompt {
+    /// 되돌리기 어려운 동작. `text`에 잃는 것을 적는다.
+    Confirm { text: String, button: String, op: Op },
+    Name {
+        purpose: NamePurpose,
+        input: Entity<InputState>,
+        error: Option<String>,
+    },
+}
+
+#[derive(Clone)]
+enum NamePurpose {
+    NewBranch,
+    BranchAt(String),
+    TagAt(String),
+    Rename(String),
 }
 
 impl GraphView {
@@ -97,8 +127,14 @@ impl GraphView {
             refs_open: None,
             refs_closing: None,
             refs_fold: Fold::default(),
+            status: None,
+            busy: None,
+            pull_mode: None,
+            prompt: None,
+            compare: None,
         };
         view.load_avatars(cx);
+        view.load_status(cx);
         view
     }
 
@@ -215,6 +251,7 @@ impl GraphView {
         }
         self.selected = Some(index);
         self.detail = None;
+        self.compare = None;
         cx.notify();
         let (root, hash) = (self.root.clone(), self.graph.commits[index].hash.clone());
         cx.spawn(async move |this, cx| {
@@ -247,70 +284,94 @@ impl GraphView {
         }
     }
 
-    fn checkout(&mut self, badge: &Badge, cx: &mut Context<Self>) {
-        let name = badge.name.clone();
-        let args = match badge.kind {
-            RefKind::Local => vec!["switch".into(), name.clone()],
-            // 원격 브랜치는 같은 이름의 로컬 브랜치를 만들어 따라가게 한다.
-            RefKind::Remote => vec!["switch".into(), "--track".into(), name.clone()],
-            RefKind::Tag => vec!["switch".into(), "--detach".into(), name.clone()],
-            RefKind::Detached => return,
-        };
-        self.run_git(
-            args,
-            tr_args("graph.notice.checked_out", &[("name", &name)]),
-            cx,
-        );
-    }
-
-    fn checkout_commit(&mut self, hash: String, cx: &mut Context<Self>) {
-        let short: String = hash.chars().take(7).collect();
-        self.run_git(
-            vec!["switch".into(), "--detach".into(), hash],
-            tr_args("graph.notice.checked_out_detached", &[("hash", &short)]),
-            cx,
-        );
-    }
-
-    fn create_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(index), Some(input)) = (self.selected, self.branch_input.clone()) else {
-            return;
-        };
-        let name = input.read(cx).value().trim().to_owned();
-        if name.is_empty() {
-            return;
-        }
-        if name.starts_with('-') {
-            self.notice = Some(Err(tr("graph.error.branch_dash").into()));
-            cx.notify();
-            return;
-        }
-        input.update(cx, |state, cx| state.set_value("", window, cx));
-        let hash = self.graph.commits[index].hash.clone();
-        let done = tr_args("graph.notice.branch_created", &[("name", &name)]);
-        self.run_git(vec!["branch".into(), name, hash], done, cx);
-    }
-
-    /// git을 뒤에서 돌리고, 성공하면 그래프를 다시 읽는다.
-    fn run_git(&mut self, args: Vec<String>, done: String, cx: &mut Context<Self>) {
+    /// 툴바에 보일 저장소 상태를 뒤에서 다시 읽는다.
+    fn load_status(&mut self, cx: &mut Context<Self>) {
         let root = self.root.clone();
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let status = cx
+                .background_spawn(async move { git_ops::status(&root) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.status = Some(status);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 그래프·상태·프로필 이미지를 다시 읽는다.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        self.busy = Some(tr("graph.action.refresh").into());
+        self.notice = None;
+        cx.notify();
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let (commits, status) = cx
+                .background_spawn(async move { (graph::load(&root), git_ops::status(&root)) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.busy = None;
+                this.status = Some(status);
+                match commits {
+                    Ok(commits) => this.replace_graph(commits, cx),
+                    Err(error) => this.notice = Some(Err(error)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn replace_graph(&mut self, commits: Vec<Commit>, cx: &mut Context<Self>) {
+        self.graph = Rc::new(Graph::new(commits));
+        self.selected = None;
+        self.detail = None;
+        self.compare = None;
+        self.refs_open = None;
+        self.refs_closing = None;
+        self.refresh_hits(cx);
+        self.load_avatars(cx);
+    }
+
+    /// git 동작을 뒤에서 돌리고 그래프와 상태를 다시 읽는다. 성공은 알림으로, 실패는 툴바 아래 한 줄로 보인다.
+    /// 다른 동작이 도는 동안에는 받지 않는다.
+    fn run_op(&mut self, op: Op, label: String, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        self.busy = Some(label.clone());
+        self.prompt = None;
+        self.notice = None;
+        cx.notify();
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let (result, commits, status) = cx
                 .background_spawn(async move {
-                    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                    graph::git(&root, &args)?;
-                    graph::load(&root)
+                    let result = git_ops::run(&root, &op);
+                    (result, graph::load(&root), git_ops::status(&root))
                 })
                 .await;
             this.update(cx, |this, cx| {
+                this.busy = None;
+                this.status = Some(status);
+                if let Ok(commits) = commits {
+                    this.replace_graph(commits, cx);
+                }
                 match result {
-                    Ok(commits) => {
-                        this.graph = Rc::new(Graph::new(commits));
-                        this.selected = None;
-                        this.detail = None;
-                        this.refresh_hits(cx);
-                        this.notice = Some(Ok(done));
-                        this.load_avatars(cx);
+                    Ok(out) => {
+                        let title = tr_args("graph.done", &[("action", &label)]);
+                        this.notice = Some(Ok(title.clone()));
+                        this.app
+                            .update(cx, |app, cx| {
+                                app.alert(title, out, false);
+                                cx.notify();
+                            })
+                            .ok();
                     }
                     Err(error) => this.notice = Some(Err(error)),
                 }
@@ -321,8 +382,207 @@ impl GraphView {
         .detach();
     }
 
+    /// 되돌리기 어려운 동작은 툴바 아래에 잃는 것을 적고 한 번 더 누르게 한다.
+    fn confirm(&mut self, text: String, button: String, op: Op, cx: &mut Context<Self>) {
+        self.prompt = Some(Prompt::Confirm { text, button, op });
+        cx.notify();
+    }
+
+    /// 이름을 받는 칸을 툴바 아래에 연다.
+    fn ask_name(&mut self, purpose: NamePurpose, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("graph.name.placeholder")));
+        if let NamePurpose::Rename(old) = &purpose {
+            input.update(cx, |state, cx| state.set_value(old.clone(), window, cx));
+        }
+        cx.subscribe_in(&input, window, |this, _, event, _, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.submit_name(cx);
+            }
+        })
+        .detach();
+        input.read(cx).focus_handle(cx).focus(window, cx);
+        self.prompt = Some(Prompt::Name {
+            purpose,
+            input,
+            error: None,
+        });
+        cx.notify();
+    }
+
+    fn submit_name(&mut self, cx: &mut Context<Self>) {
+        let Some(Prompt::Name { purpose, input, .. }) = &self.prompt else {
+            return;
+        };
+        let name = input.read(cx).value().trim().to_owned();
+        let purpose = purpose.clone();
+        let kind = if matches!(purpose, NamePurpose::TagAt(_)) {
+            NameKind::Tag
+        } else {
+            NameKind::Branch
+        };
+        if let Err(error) = git_ops::check_name(&self.root, &name, kind) {
+            if let Some(Prompt::Name { error: slot, .. }) = &mut self.prompt {
+                *slot = Some(error);
+            }
+            cx.notify();
+            return;
+        }
+        let (op, label) = match purpose {
+            NamePurpose::NewBranch => (Op::NewBranch(name.clone()), tr("graph.action.branch")),
+            NamePurpose::BranchAt(hash) => (Op::BranchAt { name: name.clone(), hash }, tr("graph.action.branch")),
+            NamePurpose::TagAt(hash) => (Op::TagAt { name: name.clone(), hash }, tr("graph.menu.create_tag")),
+            NamePurpose::Rename(from) => (Op::Rename { from, to: name.clone() }, tr("graph.menu.rename")),
+        };
+        self.run_op(op, format!("{} {name}", label.trim_end_matches('…')), cx);
+    }
+
+    fn dirty(&self) -> bool {
+        self.status.as_ref().is_some_and(|s| s.dirty)
+    }
+
+    fn current_branch(&self) -> Option<String> {
+        self.status.as_ref().and_then(|s| s.branch.clone())
+    }
+
+    fn remote(&self) -> Option<String> {
+        self.status.as_ref().and_then(|s| s.remote.clone())
+    }
+
+    fn checkout(&mut self, badge: &Badge, cx: &mut Context<Self>) {
+        let name = badge.name.clone();
+        let op = match badge.kind {
+            RefKind::Local => Op::Checkout(name.clone()),
+            // 원격 브랜치는 같은 이름의 로컬 브랜치를 만들어 따라가게 한다.
+            RefKind::Remote => Op::Track(name.clone()),
+            RefKind::Tag => Op::CheckoutDetached(name.clone()),
+            RefKind::Detached => return,
+        };
+        let label = tr_args("graph.menu.checkout_ref", &[("name", &name)]);
+        if self.dirty() {
+            let text = format!(
+                "{} {}",
+                tr_args("graph.confirm.checkout_ref", &[("name", &name)]),
+                tr("graph.confirm.dirty")
+            );
+            self.confirm(text, tr("graph.detail.checkout_short").into(), op, cx);
+        } else {
+            self.run_op(op, label, cx);
+        }
+    }
+
+    fn checkout_commit(&mut self, hash: String, cx: &mut Context<Self>) {
+        let short: String = hash.chars().take(7).collect();
+        let mut text = tr_args("graph.confirm.checkout_detached", &[("hash", &short)]);
+        if self.dirty() {
+            text = format!("{text} {}", tr("graph.confirm.dirty"));
+        }
+        self.confirm(text, tr("graph.detail.checkout_short").into(), Op::CheckoutDetached(hash), cx);
+    }
+
+    fn create_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(index), Some(input)) = (self.selected, self.branch_input.clone()) else {
+            return;
+        };
+        let name = input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        if let Err(error) = git_ops::check_name(&self.root, &name, NameKind::Branch) {
+            self.notice = Some(Err(error));
+            cx.notify();
+            return;
+        }
+        input.update(cx, |state, cx| state.set_value("", window, cx));
+        let hash = self.graph.commits[index].hash.clone();
+        let label = tr_args("graph.notice.branch_created", &[("name", &name)]);
+        self.run_op(Op::BranchAt { name, hash }, label, cx);
+    }
+
+    fn reset(&mut self, mode: ResetMode, hash: String, cx: &mut Context<Self>) {
+        let short: String = hash.chars().take(7).collect();
+        let op = Op::Reset { mode, hash };
+        let label = tr("graph.menu.reset").to_owned();
+        if mode == ResetMode::Hard {
+            let branch = self.current_branch().unwrap_or_else(|| "HEAD".into());
+            let text = tr_args("graph.confirm.reset_hard", &[("branch", &branch), ("hash", &short)]);
+            self.confirm(text, tr("graph.button.reset").into(), op, cx);
+        } else {
+            self.run_op(op, label, cx);
+        }
+    }
+
+    /// 지우기 전에 HEAD에 합쳐졌는지 뒤에서 보고, 안 합쳐졌으면 잃는 커밋을 알리고 강제로 지운다.
+    fn delete_branch(&mut self, name: String, cx: &mut Context<Self>) {
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let check = name.clone();
+            let merged = cx
+                .background_spawn(async move { git_ops::merged(&root, &check) })
+                .await;
+            this.update(cx, |this, cx| {
+                let key = if merged {
+                    "graph.confirm.delete_branch"
+                } else {
+                    "graph.confirm.delete_unmerged"
+                };
+                let text = tr_args(key, &[("name", &name)]);
+                let op = Op::DeleteBranch {
+                    name,
+                    force: !merged,
+                };
+                this.confirm(text, tr("graph.button.delete").into(), op, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 상세 패널의 바뀐 파일 목록을 이 커밋과 작업 트리의 차이로 바꾼다.
+    fn compare(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.open(index, cx);
+        self.compare = Some(None);
+        cx.notify();
+        let (root, hash) = (self.root.clone(), self.graph.commits[index].hash.clone());
+        cx.spawn(async move |this, cx| {
+            let files = cx
+                .background_spawn(async move { graph::compare(&root, &hash) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.selected == Some(index) && this.compare.is_some() {
+                    this.compare = Some(Some(files));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 소스 제어 패널을 열고 이 저장소의 커밋 칸에 포커스를 준다.
+    fn open_commit_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (root, app) = (self.root.clone(), self.app.clone());
+        // 앱이 이 화면을 그리거나 고치는 도중일 수 있어 다음 차례에 연다.
+        window.defer(cx, move |window, cx| {
+            app.update(cx, |app, cx| app.focus_commit_box(root, window, cx))
+                .ok();
+        });
+    }
+
+    fn copy_message(&mut self, hash: String, cx: &mut Context<Self>) {
+        let root = self.root.clone();
+        cx.spawn(async move |_, cx| {
+            let message = cx
+                .background_spawn(async move { git_ops::message(&root, &hash) })
+                .await;
+            if let Some(message) = message {
+                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(message)));
+            }
+        })
+        .detach();
+    }
+
     /// 화면 확인용 상태. 줄마다 제목·작성자·점 모양·줄기 색·이미지를 받았는지·이름표·펼침 정도.
-    pub(crate) fn debug_state(&self) -> serde_json::Value {
+    pub(crate) fn debug_state(&self, cx: &App) -> serde_json::Value {
         let rows: Vec<serde_json::Value> = self
             .graph
             .commits
@@ -354,6 +614,29 @@ impl GraphView {
                 Err(t) => serde_json::json!({ "error": t }),
             }),
             "refs_open": self.refs_open,
+            "toolbar": self.actions().iter().map(|a| serde_json::json!({
+                "id": a.id, "label": a.label, "enabled": a.enabled,
+            })).collect::<Vec<_>>(),
+            "pull_mode": format!("{:?}", self.pull_mode()),
+            "busy": self.busy,
+            "prompt": self.prompt.as_ref().map(|p| match p {
+                Prompt::Confirm { text, button, op } => serde_json::json!({
+                    "confirm": text, "button": button, "args": op.args().ok(),
+                }),
+                Prompt::Name { input, error, .. } => serde_json::json!({
+                    "name": input.read(cx).value().to_string(), "error": error,
+                }),
+            }),
+            "status": self.status.as_ref().map(|s| serde_json::json!({
+                "branch": s.branch, "upstream": s.upstream, "ahead": s.ahead,
+                "behind": s.behind, "stashes": s.stashes, "dirty": s.dirty,
+                "remote": s.remote, "github": s.github,
+            })),
+            "compare": self.compare.as_ref().map(|c| match c {
+                Some(Ok(files)) => serde_json::json!(files.iter().map(|f| f.path.clone()).collect::<Vec<_>>()),
+                Some(Err(e)) => serde_json::json!({ "error": e }),
+                None => serde_json::json!("loading"),
+            }),
             "rows": rows,
         })
     }
@@ -454,7 +737,8 @@ impl Render for GraphView {
             .min_h(px(0.))
             .flex()
             .flex_col()
-            .child(self.render_toolbar())
+            .child(self.render_toolbar(cx))
+            .children(self.render_strip(cx))
             .child(header(ctx.width))
             .child(list)
             .when_some(self.selected, |el, index| {
@@ -464,13 +748,215 @@ impl Render for GraphView {
     }
 }
 
-/// 검색 칸, 맞은 수, 마지막 git 동작의 결과.
+/// 툴바 단추 하나의 상태. 화면 확인용 덤프에도 쓴다.
+struct Action {
+    id: &'static str,
+    icon: &'static str,
+    label: String,
+    enabled: bool,
+}
+
+/// 검색 칸, 맞은 수, git 동작 단추. 그 아래 줄에 확인·이름 칸·진행·오류를 보인다.
 impl GraphView {
-    fn render_toolbar(&self) -> impl IntoElement {
+    fn pull_mode(&self) -> PullMode {
+        self.pull_mode
+            .or(self.status.as_ref().and_then(|s| s.pull))
+            .unwrap_or(PullMode::Merge)
+    }
+
+    fn actions(&self) -> Vec<Action> {
+        let s = self.status.clone().unwrap_or_default();
+        let idle = self.busy.is_none();
+        let count = |label: &str, arrow: &str, n: usize| {
+            if n > 0 {
+                format!("{label} {arrow}{n}")
+            } else {
+                label.to_owned()
+            }
+        };
+        let publish = s.branch.is_some() && s.upstream.is_none();
+        vec![
+            Action {
+                id: "fetch",
+                icon: "arrow-down-to-line",
+                label: tr("graph.action.fetch").into(),
+                enabled: idle && s.remote.is_some(),
+            },
+            Action {
+                id: "pull",
+                icon: "arrow-down",
+                label: count(tr("graph.action.pull"), "↓", s.behind),
+                enabled: idle && s.upstream.is_some(),
+            },
+            Action {
+                id: "push",
+                icon: "arrow-up",
+                label: if publish {
+                    tr("graph.action.publish").into()
+                } else {
+                    count(tr("graph.action.push"), "↑", s.ahead)
+                },
+                enabled: idle
+                    && if publish {
+                        s.remote.is_some()
+                    } else {
+                        s.upstream.is_some() && s.ahead > 0
+                    },
+            },
+            Action {
+                id: "branch",
+                icon: "git-branch-plus",
+                label: tr("graph.action.branch").into(),
+                enabled: idle,
+            },
+            Action {
+                id: "stash",
+                icon: "archive",
+                label: tr("graph.action.stash").into(),
+                enabled: idle && s.dirty,
+            },
+            Action {
+                id: "pop",
+                icon: "archive-restore",
+                label: tr("graph.action.pop").into(),
+                enabled: idle && s.stashes > 0,
+            },
+            Action {
+                id: "commit",
+                icon: "git-commit-horizontal",
+                label: tr("graph.action.commit").into(),
+                enabled: true,
+            },
+            Action {
+                id: "refresh",
+                icon: "refresh-cw",
+                label: tr("graph.action.refresh").into(),
+                enabled: idle,
+            },
+        ]
+    }
+
+    fn accept(&mut self, cx: &mut Context<Self>) {
+        if let Some(Prompt::Confirm { op, button, .. }) = self.prompt.take() {
+            self.run_op(op, button, cx);
+        }
+    }
+
+    /// 화면 확인용(`COZZLE_TEST_INPUT` `graph-click`): 툴바 단추·확인·이름 칸 단추를 누른 것과 같다.
+    pub(crate) fn debug_click(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match id {
+            "confirm" => self.accept(cx),
+            "cancel" => self.prompt = None,
+            "name-go" => self.submit_name(cx),
+            _ => match self.actions().iter().find(|a| a.id == id) {
+                Some(a) if a.enabled => self.press(id, window, cx),
+                _ => return false,
+            },
+        }
+        cx.notify();
+        true
+    }
+
+    fn press(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let s = self.status.clone().unwrap_or_default();
+        match id {
+            "fetch" => self.run_op(Op::Fetch, tr("graph.action.fetch").into(), cx),
+            "pull" => self.run_op(
+                Op::Pull(self.pull_mode()),
+                tr("graph.action.pull").into(),
+                cx,
+            ),
+            "push" => match (&s.upstream, &s.remote, &s.branch) {
+                (None, Some(remote), Some(branch)) => self.run_op(
+                    Op::Publish {
+                        remote: remote.clone(),
+                        branch: branch.clone(),
+                    },
+                    tr("graph.action.publish").into(),
+                    cx,
+                ),
+                _ => self.run_op(Op::Push, tr("graph.action.push").into(), cx),
+            },
+            "branch" => self.ask_name(NamePurpose::NewBranch, window, cx),
+            "stash" => self.run_op(Op::Stash, tr("graph.action.stash").into(), cx),
+            "pop" => self.run_op(Op::Pop, tr("graph.action.pop").into(), cx),
+            "commit" => self.open_commit_box(window, cx),
+            "refresh" => self.refresh(cx),
+            _ => {}
+        }
+    }
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self
             .hits
             .as_ref()
             .map(|hits| hits.iter().filter(|h| **h).count());
+        let (view, app) = (cx.entity().downgrade(), self.app.clone());
+        let mode = self.pull_mode();
+        let buttons = self.actions().into_iter().map(|a| {
+            let id = a.id;
+            let color = if a.enabled {
+                theme::text()
+            } else {
+                theme::text_muted()
+            };
+            let main = div()
+                .id(SharedString::from(format!("graph-{id}")))
+                .h(px(26.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .text_color(color)
+                .child(icon(a.icon, 13., color))
+                .child(a.label)
+                .when(a.enabled, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(theme::control_hover()))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.press(id, window, cx)
+                        }))
+                });
+            // 당기기는 오른쪽 화살표로 방식을 고른다. 고르면 그 방식으로 바로 당긴다.
+            let chooser = (id == "pull" && a.enabled).then(|| {
+                let (view, app) = (view.clone(), app.clone());
+                div()
+                    .id("graph-pull-mode")
+                    .h(px(26.))
+                    .px(px(3.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::control_hover()))
+                    .child(icon("chevron-down", 12., theme::text_muted()))
+                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                        cx.stop_propagation();
+                        let entries = PullMode::ALL
+                            .iter()
+                            .map(|&m| {
+                                let view = view.clone();
+                                let mark = if m == mode { "✓" } else { "  " };
+                                item(
+                                    format!("{mark} {}", m.label()),
+                                    move |_: &mut CozzleApp, _, cx| {
+                                        view.update(cx, |v, cx| {
+                                            v.pull_mode = Some(m);
+                                            v.run_op(Op::Pull(m), tr("graph.action.pull").into(), cx);
+                                        })
+                                        .ok();
+                                    },
+                                )
+                            })
+                            .collect();
+                        app.update(cx, |this, cx| this.open_menu(event.position, entries, cx))
+                            .ok();
+                    })
+            });
+            div().flex().items_center().child(main).children(chooser)
+        });
         div()
             .h(px(40.))
             .flex_shrink_0()
@@ -482,7 +968,7 @@ impl GraphView {
             .children(
                 self.search
                     .as_ref()
-                    .map(|search| div().w(px(340.)).flex_shrink_0().child(Input::new(search))),
+                    .map(|search| div().w(px(260.)).flex_shrink_0().child(Input::new(search))),
             )
             .children(count.map(|n| {
                 div()
@@ -500,19 +986,132 @@ impl GraphView {
                     })
             }))
             .child(div().flex_1())
-            .children(self.notice.as_ref().map(|notice| {
-                let (text, color) = match notice {
-                    Ok(text) => (text.clone(), theme::added()),
-                    Err(text) => (text.clone(), theme::deleted()),
-                };
-                div()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(px(12.))
-                    .text_color(color)
-                    .child(text)
-            }))
+            .child(div().flex().items_center().gap(px(2.)).children(buttons))
     }
+
+    /// 툴바 아래 한 줄: 확인, 이름 칸, 진행 중, 마지막 오류 중 하나.
+    fn render_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let bar = || {
+            div()
+                .flex_shrink_0()
+                .min_h(px(36.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(5.))
+                .border_t_1()
+                .border_color(theme::border())
+                .text_size(px(12.))
+        };
+        let cancel = |cx: &mut Context<Self>| {
+            button("graph-prompt-cancel")
+                .child(tr("common.cancel"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.prompt = None;
+                    cx.notify();
+                }))
+        };
+        if let Some(prompt) = &self.prompt {
+            return Some(match prompt {
+                Prompt::Confirm { text, button: label, .. } => bar()
+                    .child(icon("triangle-alert", 14., theme::deleted()))
+                    .child(div().flex_1().min_w(px(0.)).whitespace_normal().child(text.clone()))
+                    .child(cancel(cx))
+                    .child(
+                        div()
+                            .id("graph-confirm")
+                            .flex_shrink_0()
+                            .h(px(26.))
+                            .px(px(10.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(6.))
+                            .bg(theme::deleted())
+                            .text_color(rgb(0xFFFFFF))
+                            .cursor_pointer()
+                            .child(label.clone())
+                            .on_click(cx.listener(|this, _, _, cx| this.accept(cx))),
+                    )
+                    .into_any_element(),
+                Prompt::Name {
+                    purpose,
+                    input,
+                    error,
+                } => {
+                    let (title, go) = match purpose {
+                        NamePurpose::NewBranch => (tr("graph.name.new_branch").to_owned(), tr("graph.name.create")),
+                        NamePurpose::BranchAt(h) => (tr_args("graph.name.branch_at", &[("hash", &short(h))]), tr("graph.name.create")),
+                        NamePurpose::TagAt(h) => (tr_args("graph.name.tag_at", &[("hash", &short(h))]), tr("graph.name.create")),
+                        NamePurpose::Rename(n) => (tr_args("graph.name.rename", &[("name", n)]), tr("graph.name.rename_button")),
+                    };
+                    bar()
+                        .child(div().flex_shrink_0().text_color(theme::text_secondary()).child(title))
+                        .child(div().w(px(240.)).flex_shrink_0().child(Input::new(input)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_color(theme::deleted())
+                                .children(error.clone()),
+                        )
+                        .child(cancel(cx))
+                        .child(
+                            button("graph-name-go")
+                                .child(go)
+                                .on_click(cx.listener(|this, _, _, cx| this.submit_name(cx))),
+                        )
+                        .into_any_element()
+                }
+            });
+        }
+        if let Some(busy) = &self.busy {
+            return Some(
+                bar()
+                    .text_color(theme::text_secondary())
+                    .child(icon("loader", 13., theme::text_secondary()))
+                    .child(tr_args("graph.busy", &[("action", busy)]))
+                    .into_any_element(),
+            );
+        }
+        match &self.notice {
+            Some(Err(error)) => {
+                // 오류는 앞 두 줄만. 끝 줄이 인증 안내면 그것을 남긴다.
+                let lines: Vec<&str> = error.lines().filter(|l| !l.trim().is_empty()).collect();
+                let shown = match lines.as_slice() {
+                    [] => String::new(),
+                    [one] => (*one).to_owned(),
+                    [first, .., last] => format!("{first}\n{last}"),
+                };
+                Some(
+                    bar()
+                        .text_color(theme::deleted())
+                        .child(icon("circle-x", 14., theme::deleted()))
+                        .child(div().flex_1().min_w(px(0.)).whitespace_normal().child(shown))
+                        .child(
+                            div()
+                                .id("graph-notice-close")
+                                .p(px(4.))
+                                .rounded(px(4.))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(theme::control_hover()))
+                                .child(icon("x", 12., theme::text_muted()))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.notice = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                )
+            }
+            _ => None,
+        }
+    }
+}
+
+fn short(hash: &str) -> String {
+    hash.chars().take(7).collect()
 }
 
 impl GraphView {
@@ -930,7 +1529,12 @@ fn badge(badge: &Badge, color: Rgba, ctx: &RowContext) -> impl IntoElement {
         .when(badge.head, |d| d.font_weight(FontWeight::BOLD))
         .on_mouse_down(MouseButton::Right, move |event, _, cx| {
             cx.stop_propagation();
-            let entries = badge_menu(&menu_badge, &view);
+            let Some(entries) = view
+                .upgrade()
+                .map(|v| v.read(cx).badge_menu(&menu_badge, &view))
+            else {
+                return;
+            };
             app.update(cx, |this, cx| this.open_menu(event.position, entries, cx))
                 .ok();
         })
@@ -938,89 +1542,282 @@ fn badge(badge: &Badge, color: Rgba, ctx: &RowContext) -> impl IntoElement {
         .child(div().min_w(px(0.)).truncate().child(badge.name.clone()))
 }
 
-fn badge_menu(badge: &Badge, view: &WeakEntity<GraphView>) -> Vec<menu::Entry<CozzleApp>> {
-    let mut entries = Vec::new();
-    if !badge.head && badge.kind != RefKind::Detached {
-        let (badge, view) = (badge.clone(), view.clone());
-        entries.push(item(
-            tr_args("graph.menu.checkout_ref", &[("name", &badge.name)]),
-            move |_: &mut CozzleApp, _, cx| {
-                view.update(cx, |v, cx| v.checkout(&badge, cx)).ok();
-            },
-        ));
-    }
-    if badge.kind != RefKind::Detached {
-        let label = if badge.kind == RefKind::Tag {
-            tr("graph.menu.copy_tag")
-        } else {
-            tr("graph.menu.copy_branch")
-        };
-        entries.push(copy_entry(label, badge.name.clone()));
-    }
-    entries
+/// 메뉴 항목이 그래프 화면의 동작을 부르게 한다.
+fn act(
+    label: impl Into<SharedString>,
+    view: &WeakEntity<GraphView>,
+    run: impl Fn(&mut GraphView, &mut Window, &mut Context<GraphView>) + 'static,
+) -> menu::Entry<CozzleApp> {
+    let view = view.clone();
+    item(label, move |_: &mut CozzleApp, window, cx| {
+        view.update(cx, |v, cx| run(v, window, cx)).ok();
+    })
 }
 
-/// 커밋 줄 우클릭 메뉴: 복사, 이 커밋 체크아웃, 여기서 브랜치 만들기, 이 줄 브랜치 체크아웃.
-fn commit_menu(
-    commit: &Commit,
-    index: usize,
+fn act_danger(
+    label: impl Into<SharedString>,
     view: &WeakEntity<GraphView>,
-) -> Vec<menu::Entry<CozzleApp>> {
-    let mut entries = vec![
-        copy_entry(tr("graph.menu.copy_hash"), commit.hash.clone()),
-        copy_entry(
-            tr("graph.menu.copy_short_hash"),
-            commit.hash.chars().take(7).collect(),
-        ),
-        copy_entry(tr("graph.menu.copy_subject"), commit.subject.clone()),
-        separator(),
-    ];
-    let (hash, v) = (commit.hash.clone(), view.clone());
-    entries.push(item(
-        tr("graph.menu.checkout_commit"),
-        move |_: &mut CozzleApp, _, cx| {
-            v.update(cx, |v, cx| v.checkout_commit(hash.clone(), cx))
-                .ok();
-        },
-    ));
-    let v = view.clone();
-    entries.push(item(
-        tr("graph.menu.branch_here"),
-        move |_: &mut CozzleApp, window, cx| {
-            v.update(cx, |v, cx| {
-                v.open(index, cx);
-                if let Some(input) = &v.branch_input {
-                    let focus = input.read(cx).focus_handle(cx);
-                    focus.focus(window, cx);
-                }
-            })
-            .ok();
-        },
-    ));
-    let refs: Vec<_> = commit
-        .badges
-        .iter()
-        .filter(|b| b.kind != RefKind::Detached)
-        .collect();
-    if !refs.is_empty() {
-        entries.push(separator());
-        for b in refs {
-            if !b.head {
-                let (badge, v) = (b.clone(), view.clone());
-                entries.push(item(
-                    tr_args("graph.menu.checkout_ref", &[("name", &b.name)]),
-                    move |_: &mut CozzleApp, _, cx| {
-                        v.update(cx, |v, cx| v.checkout(&badge, cx)).ok();
+    run: impl Fn(&mut GraphView, &mut Window, &mut Context<GraphView>) + 'static,
+) -> menu::Entry<CozzleApp> {
+    let view = view.clone();
+    menu::danger(label, move |_: &mut CozzleApp, window, cx| {
+        view.update(cx, |v, cx| run(v, window, cx)).ok();
+    })
+}
+
+/// `origin/feat/x` → (`origin`, `feat/x`).
+fn split_remote(name: &str) -> Option<(String, String)> {
+    name.split_once('/')
+        .map(|(r, n)| (r.to_owned(), n.to_owned()))
+}
+
+impl GraphView {
+    /// 브랜치·태그 이름표 우클릭 메뉴.
+    fn badge_menu(&self, badge: &Badge, view: &WeakEntity<GraphView>) -> Vec<menu::Entry<CozzleApp>> {
+        let mut entries = Vec::new();
+        if badge.kind == RefKind::Detached {
+            return entries;
+        }
+        let name = badge.name.clone();
+        let current = self.current_branch();
+        let remote = self.remote();
+        let tag = badge.kind == RefKind::Tag;
+        if !badge.head {
+            let b = badge.clone();
+            entries.push(act(
+                tr_args("graph.menu.checkout_ref", &[("name", &name)]),
+                view,
+                move |v, _, cx| v.checkout(&b, cx),
+            ));
+            if let Some(cur) = &current {
+                let n = name.clone();
+                entries.push(act(
+                    tr_args("graph.menu.merge_into", &[("branch", cur)]),
+                    view,
+                    move |v, _, cx| {
+                        v.run_op(Op::Merge(n.clone()), tr("graph.button.merge").into(), cx)
                     },
                 ));
+                if !tag {
+                    let n = name.clone();
+                    entries.push(act(
+                        tr_args("graph.menu.rebase_onto", &[("branch", cur)]),
+                        view,
+                        move |v, _, cx| {
+                            v.run_op(Op::Rebase(n.clone()), tr("graph.button.rebase").into(), cx)
+                        },
+                    ));
+                }
             }
-            entries.push(copy_entry_owned(
-                tr_args("graph.menu.copy_ref_name", &[("name", &b.name)]),
-                b.name.clone(),
+        }
+        if badge.head {
+            let s = self.status.clone().unwrap_or_default();
+            if s.upstream.is_some() {
+                entries.push(act(tr("graph.action.pull"), view, |v, window, cx| {
+                    v.press("pull", window, cx)
+                }));
+            }
+        }
+        entries.push(separator());
+        if badge.kind == RefKind::Local {
+            let n = name.clone();
+            entries.push(act(tr("graph.menu.rename"), view, move |v, window, cx| {
+                v.ask_name(NamePurpose::Rename(n.clone()), window, cx)
+            }));
+        }
+        if let Some(remote) = remote.clone()
+            && badge.kind != RefKind::Remote
+        {
+            let n = name.clone();
+            let r = remote.clone();
+            entries.push(act(
+                tr_args("graph.menu.push", &[("remote", &remote)]),
+                view,
+                move |v, _, cx| {
+                    let op = Op::PushRef {
+                        remote: r.clone(),
+                        name: n.clone(),
+                        tag,
+                    };
+                    v.run_op(op, tr("graph.action.push").into(), cx)
+                },
+            ));
+            if badge.kind == RefKind::Local {
+                let upstream = format!("{remote}/{name}");
+                let n = name.clone();
+                entries.push(act(
+                    tr_args("graph.menu.set_upstream", &[("upstream", &upstream)]),
+                    view,
+                    move |v, _, cx| {
+                        let op = Op::SetUpstream {
+                            branch: n.clone(),
+                            upstream: upstream.clone(),
+                        };
+                        v.run_op(op, tr("graph.button.upstream").into(), cx)
+                    },
+                ));
+                let (n, r) = (name.clone(), remote.clone());
+                entries.push(act_danger(tr("graph.menu.force_push"), view, move |v, _, cx| {
+                    let text = tr_args("graph.confirm.force_push", &[("name", &n), ("remote", &r)]);
+                    let op = Op::ForcePush {
+                        remote: r.clone(),
+                        branch: n.clone(),
+                    };
+                    v.confirm(text, tr("graph.button.force_push").into(), op, cx)
+                }));
+            }
+        }
+        entries.push(copy_entry(
+            if tag {
+                tr("graph.menu.copy_tag")
+            } else {
+                tr("graph.menu.copy_branch")
+            },
+            name.clone(),
+        ));
+        entries.push(separator());
+        match badge.kind {
+            RefKind::Local if !badge.head => {
+                let n = name.clone();
+                entries.push(act_danger(tr("graph.menu.delete"), view, move |v, _, cx| {
+                    v.delete_branch(n.clone(), cx)
+                }));
+            }
+            RefKind::Tag => {
+                let n = name.clone();
+                entries.push(act_danger(tr("graph.menu.delete"), view, move |v, _, cx| {
+                    let text = tr_args("graph.confirm.delete_tag", &[("name", &n)]);
+                    v.confirm(text, tr("graph.button.delete").into(), Op::DeleteTag(n.clone()), cx)
+                }));
+            }
+            _ => {}
+        }
+        // 원격에서 지우기: 원격 브랜치 이름표, 원격에도 있는 로컬 브랜치, 태그.
+        let on_remote = match badge.kind {
+            RefKind::Remote => split_remote(&name),
+            RefKind::Local if badge.synced => remote.clone().map(|r| (r, name.clone())),
+            RefKind::Tag => remote.clone().map(|r| (r, name.clone())),
+            _ => None,
+        };
+        if let Some((r, n)) = on_remote {
+            entries.push(act_danger(
+                tr_args("graph.menu.delete_remote", &[("remote", &r)]),
+                view,
+                move |v, _, cx| {
+                    let text = tr_args("graph.confirm.delete_remote", &[("name", &n), ("remote", &r)]);
+                    let op = Op::DeleteRemote {
+                        remote: r.clone(),
+                        name: n.clone(),
+                        tag,
+                    };
+                    v.confirm(text, tr("graph.button.delete").into(), op, cx)
+                },
             ));
         }
+        while matches!(entries.last(), Some(menu::Entry::Separator)) {
+            entries.pop();
+        }
+        entries
     }
-    entries
+
+    /// 커밋 줄 우클릭 메뉴.
+    fn commit_menu(&self, commit: &Commit, index: usize, view: &WeakEntity<GraphView>) -> Vec<menu::Entry<CozzleApp>> {
+        let hash = commit.hash.clone();
+        let merge = commit.parents.len() > 1;
+        let mut entries = Vec::new();
+        let h = hash.clone();
+        entries.push(act(tr("graph.menu.checkout_commit"), view, move |v, _, cx| {
+            v.checkout_commit(h.clone(), cx)
+        }));
+        let h = hash.clone();
+        entries.push(act(tr("graph.menu.branch_here"), view, move |v, window, cx| {
+            v.ask_name(NamePurpose::BranchAt(h.clone()), window, cx)
+        }));
+        let h = hash.clone();
+        entries.push(act(tr("graph.menu.create_tag"), view, move |v, window, cx| {
+            v.ask_name(NamePurpose::TagAt(h.clone()), window, cx)
+        }));
+        entries.push(separator());
+        let h = hash.clone();
+        entries.push(act(tr("graph.menu.cherry_pick"), view, move |v, _, cx| {
+            let op = Op::CherryPick { hash: h.clone(), merge };
+            v.run_op(op, tr("graph.menu.cherry_pick").into(), cx)
+        }));
+        let h = hash.clone();
+        entries.push(act(tr("graph.menu.revert"), view, move |v, _, cx| {
+            let op = Op::Revert { hash: h.clone(), merge };
+            v.run_op(op, tr("graph.menu.revert").into(), cx)
+        }));
+        if self.current_branch().is_some() {
+            // 하위 메뉴 대신 같은 자리에 세 가지를 다시 띄운다.
+            let (h, v2) = (hash.clone(), view.clone());
+            let app = self.app.clone();
+            entries.push(item(tr("graph.menu.reset"), move |_: &mut CozzleApp, window, cx| {
+                let at = window.mouse_position();
+                let modes = [
+                    (ResetMode::Soft, tr("graph.menu.reset_soft")),
+                    (ResetMode::Mixed, tr("graph.menu.reset_mixed")),
+                    (ResetMode::Hard, tr("graph.menu.reset_hard")),
+                ];
+                let entries = modes
+                    .into_iter()
+                    .map(|(mode, label)| {
+                        let h = h.clone();
+                        let run = move |v: &mut GraphView, _: &mut Window, cx: &mut Context<GraphView>| {
+                            v.reset(mode, h.clone(), cx)
+                        };
+                        if mode == ResetMode::Hard {
+                            act_danger(label, &v2, run)
+                        } else {
+                            act(label, &v2, run)
+                        }
+                    })
+                    .collect();
+                let app = app.clone();
+                // 지금 메뉴가 닫힌 뒤에 연다.
+                cx.defer(move |cx| {
+                    app.update(cx, |this, cx| this.open_menu(at, entries, cx)).ok();
+                });
+            }));
+        }
+        entries.push(separator());
+        entries.push(copy_entry(tr("graph.menu.copy_hash"), hash.clone()));
+        entries.push(copy_entry(tr("graph.menu.copy_short_hash"), short(&hash)));
+        let h = hash.clone();
+        entries.push(act(tr("graph.menu.copy_message"), view, move |v, _, cx| {
+            v.copy_message(h.clone(), cx)
+        }));
+        if let Some(repo) = self.status.as_ref().and_then(|s| s.github.clone()) {
+            let url = format!("https://github.com/{repo}/commit/{hash}");
+            entries.push(item(tr("graph.menu.open_github"), move |_: &mut CozzleApp, _, cx| {
+                cx.open_url(&url)
+            }));
+        }
+        entries.push(act(tr("graph.menu.compare"), view, move |v, _, cx| v.compare(index, cx)));
+        let refs: Vec<_> = commit
+            .badges
+            .iter()
+            .filter(|b| b.kind != RefKind::Detached)
+            .collect();
+        if !refs.is_empty() {
+            entries.push(separator());
+            for b in refs {
+                if !b.head {
+                    let badge = b.clone();
+                    entries.push(act(
+                        tr_args("graph.menu.checkout_ref", &[("name", &b.name)]),
+                        view,
+                        move |v, _, cx| v.checkout(&badge, cx),
+                    ));
+                }
+                entries.push(copy_entry_owned(
+                    tr_args("graph.menu.copy_ref_name", &[("name", &b.name)]),
+                    b.name.clone(),
+                ));
+            }
+        }
+        entries
+    }
 }
 
 /// 브랜치/태그 열 한 칸. 첫 이름표만 보이고 나머지는 `+N`으로 접는다.
@@ -1118,7 +1915,12 @@ fn graph_row(ctx: &RowContext, index: usize) -> AnyElement {
             view.update(cx, |view, cx| view.toggle(index, cx)).ok();
         })
         .on_mouse_down(MouseButton::Right, move |event, _, cx| {
-            let entries = commit_menu(&menu_commit, index, &menu_view);
+            let Some(entries) = menu_view
+                .upgrade()
+                .map(|v| v.read(cx).commit_menu(&menu_commit, index, &menu_view))
+            else {
+                return;
+            };
             app.update(cx, |this, cx| this.open_menu(event.position, entries, cx))
                 .ok();
         })
@@ -1301,17 +2103,29 @@ impl GraphView {
                     .split_once('\n')
                     .map(|(_, rest)| rest.trim().to_owned())
                     .unwrap_or_default();
+                let (title, files): (String, &[graph::FileChange]) = match &self.compare {
+                    None => (
+                        match detail.files.len() {
+                            0 => tr("graph.detail.no_files").into(),
+                            n => tr_args("graph.detail.files", &[("n", &n)]),
+                        },
+                        &detail.files,
+                    ),
+                    Some(None) => (tr("graph.detail.loading").into(), &[]),
+                    Some(Some(Err(error))) => (error.clone(), &[]),
+                    Some(Some(Ok(changes))) => (
+                        tr_args("graph.detail.compared", &[("n", &changes.len())]),
+                        changes,
+                    ),
+                };
                 let files = div()
                     .w(px(320.))
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(muted(match detail.files.len() {
-                        0 => tr("graph.detail.no_files").into(),
-                        n => tr_args("graph.detail.files", &[("n", &n)]),
-                    }))
-                    .children(detail.files.iter().map(file_row));
+                    .child(muted(title))
+                    .children(files.iter().map(file_row));
                 div()
                     .flex()
                     .gap(px(16.))

@@ -1137,6 +1137,26 @@ impl CozzleApp {
         }
     }
 
+    /// 소스 제어 패널을 열고 `repo`의 커밋 칸에 포커스를 준다. 그래프 탭의 커밋 단추가 부른다.
+    pub(crate) fn focus_commit_box(&mut self, repo: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.last_repo = Some(repo.clone());
+        self.jump_panel(Panel::SourceControl, cx);
+        let ws = &self.workspaces[self.active_workspace];
+        let many = ws.repos.len() > 1;
+        if let Some(r) = ws.repos.iter().find(|r| r.path == repo)
+            && self.repo_folded(r, many)
+        {
+            self.repo_toggled.insert(repo.clone());
+        }
+        self.prepare_source_control(window, cx);
+        match self.commit_inputs.get(&repo) {
+            Some(input) => input.read(cx).focus_handle(cx).focus(window, cx),
+            // 저장소 목록을 아직 읽는 중이면 다 읽은 뒤 단축키 대상에 포커스를 준다.
+            None => self.focus_commit = true,
+        }
+        cx.notify();
+    }
+
     /// 저장소 묶음이 접혀 있는지. 바뀐 게 없으면 기본으로 접고, 머리를 누르면 뒤집는다.
     /// 저장소가 하나뿐이면 접지 않는다.
     fn repo_folded(&self, repo: &ws_git::Repo, many: bool) -> bool {
@@ -2921,15 +2941,63 @@ impl CozzleApp {
         focus.focus(window, cx);
     }
 
-    /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT` `dump`): 보는 탭의 상태를 JSON으로.
+    /// 화면 확인용(`COZZLE_TEST_INPUT` `menu-pick`): 열린 우클릭 메뉴에서 이름표가 같은 항목을 누른다.
+    pub(crate) fn pick_menu(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let run = self.menu.as_ref().and_then(|m| {
+            m.entries.iter().find_map(|e| match e {
+                menu::Entry::Item { label: l, run, .. } if l.as_ref() == label => Some(run.clone()),
+                _ => None,
+            })
+        });
+        let Some(run) = run else {
+            return false;
+        };
+        self.close_menu(cx);
+        run(self, window, cx);
+        cx.notify();
+        true
+    }
+
+    /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT` `dump-graph`): 보는 탭의 상태와 열린 메뉴를 JSON으로.
     pub(crate) fn debug_state(&self, cx: &App) -> serde_json::Value {
+        let mut state = self.debug_tab_state(cx);
+        state["source_control"] = serde_json::json!(self.panel == Panel::SourceControl);
+        state["commit_box"] = serde_json::json!(self.last_repo);
+        state["menu"] = serde_json::json!(self.menu.as_ref().map(|m| {
+            m.entries
+                .iter()
+                .map(|e| match e {
+                    menu::Entry::Item { label, danger, .. } => {
+                        serde_json::json!({ "label": label.as_ref(), "danger": danger })
+                    }
+                    menu::Entry::Separator => serde_json::json!("---"),
+                })
+                .collect::<Vec<_>>()
+        }));
+        state
+    }
+
+    /// 화면 확인용(`COZZLE_TEST_INPUT` `graph-click`): 보는 그래프 탭의 단추를 누른다.
+    pub(crate) fn debug_graph_click(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let view = self
+            .workspaces
+            .get(self.active_workspace)
+            .and_then(|ws| ws.tabs.get(self.active_tab))
+            .and_then(|t| match &t.graph {
+                Some(GraphState::Ready(view)) => Some(view.clone()),
+                _ => None,
+            });
+        view.is_some_and(|v| v.update(cx, |v, cx| v.debug_click(id, window, cx)))
+    }
+
+    fn debug_tab_state(&self, cx: &App) -> serde_json::Value {
         let tab = self
             .workspaces
             .get(self.active_workspace)
             .and_then(|ws| ws.tabs.get(self.active_tab));
         match tab.and_then(|t| t.graph.as_ref()) {
             Some(GraphState::Ready(view)) => {
-                serde_json::json!({ "tab": "graph", "graph": view.read(cx).debug_state() })
+                serde_json::json!({ "tab": "graph", "graph": view.read(cx).debug_state(cx) })
             }
             Some(_) => serde_json::json!({ "tab": "graph", "graph": null }),
             None => serde_json::json!({

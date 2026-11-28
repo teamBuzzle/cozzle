@@ -1,7 +1,6 @@
 //! Git 그래프 탭: 커밋 목록과 줄기(lane) 배치.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::i18n::{tr, tr_args};
 use crate::workspace::{self as ws_git, Repo};
@@ -280,26 +279,21 @@ pub struct FileChange {
     pub deleted: Option<u32>,
 }
 
-/// 그래프 탭에서 부르는 git 명령(체크아웃·브랜치 만들기). 실패하면 git이 남긴 말을 돌려준다.
-pub fn git(root: &Path, args: &[&str]) -> Result<(), String> {
-    // 브랜치·태그 이름이나 입력한 이름이 `-`로 시작하면 git이 옵션으로 읽는다. 우리가 넣는 옵션만 허용한다.
-    if let Some(bad) = args
-        .iter()
-        .find(|a| a.starts_with('-') && !matches!(**a, "--track" | "--detach"))
-    {
-        return Err(tr_args("graph.error.dash_arg", &[("name", &bad)]));
+/// 이 커밋과 작업 트리의 차이(파일마다 더하고 뺀 줄 수).
+pub fn compare(root: &Path, hash: &str) -> Result<Vec<FileChange>, String> {
+    if hash.starts_with('-') {
+        return Err(tr_args("graph.error.dash_arg", &[("name", &hash)]));
     }
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
+    let output = ws_git::quiet_git(root)
+        .args(["diff", "--no-ext-diff", "--no-textconv", "--numstat", hash, "--"])
         .output()
         .map_err(|e| tr_args("graph.error.git_failed", &[("error", &e)]))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
+    // 상세와 같은 모양으로 읽는다: 앞 세 칸(이메일·날짜·메시지)을 비워 넘긴다.
+    let text = format!("{SEP}{SEP}{SEP}{}", String::from_utf8_lossy(&output.stdout));
+    Ok(parse_detail(&text).map(|d| d.files).unwrap_or_default())
 }
 
 /// 검색어가 제목·작성자·해시 앞부분·브랜치/태그 이름에 들어 있는지. `query`는 소문자로 준다.

@@ -3,6 +3,7 @@ mod agent_state;
 mod ai_edits;
 mod app;
 mod avatar;
+mod git_ops;
 mod browser;
 mod browser_data;
 mod code_editor;
