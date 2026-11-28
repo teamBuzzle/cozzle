@@ -128,6 +128,18 @@ cozzle agent config                     # 이 워크스페이스에 걸린 Claud
 - 설정·MCP는 이름과 개수만 나온다. env·토큰 같은 비밀값은 나오지 않으니 파일을 열어 사용자에게 보이거나 출력하지 말 것.
 - 사용자에게 보여 줄 때는 `cozzle panel agent`(우측 에이전트 패널의 구성 탭)를 연다.
 
+## Cozzle 설정 (읽기 전용)
+```
+cozzle settings [list|get <키>] [--scope user|workspace]
+                                        # 범위 없음: 실제 값(기본값 ← 사용자 ← 워크스페이스)
+                                        #  user: ~/.config/cozzle/settings.json  workspace: .cozzle/settings.json이 덮어쓰는 키만
+                                        #  키는 settings.json 이름 그대로(terminalFontSize, browser.zoom …)
+```
+- 터미널·브라우저 동작이 사용자 설정과 다를 때, 사용자가 설정을 물을 때 확인용으로 쓴다.
+- 설정은 사용자가 설정 화면에서 바꾼다. `~/.config/cozzle/settings.json`·`.cozzle/settings.json`을 에이전트가 고치지 말 것. 바꿔야 하면 사용자에게 부탁한다.
+- 동작 규칙: 워크스페이스에 `.cozzle/settings.json`이 있으면 그 값이 사용자 값보다 앞서고, 설정 화면도 워크스페이스 범위로 열려 그 파일에 저장한다. 없으면 사용자 범위로 열린다. 사용자는 언제든 범위를 바꿀 수 있다. 파일을 밖에서 고치면 몇 초 안에 다시 읽는다.
+- 워크스페이스 파일은 저장소에 들어 있어 남이 만들 수 있으므로 허용 목록만 받는다: 글꼴·크기·굵기·줄 간격·테마·커서·벨·스크롤백·새 탭 폴더·브라우저 검색 엔진·화면 크기·확대. 보호 항목은 더 안전한 쪽만(권한 확인 생략은 끄기만, 붙여넣기·닫기 확인은 켜기만). 셸·셸 인자·시작 페이지·링크 처리·잠자기 막기·시스템 알림은 사용자 설정에서만. 심볼릭 링크인 `.cozzle`·설정 파일은 읽지도 쓰지도 않는다.
+
 ## 그 밖
 ```
 cozzle search <검색어>                  # 이 워크스페이스에서 git grep

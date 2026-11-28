@@ -81,6 +81,16 @@ fn main() -> ExitCode {
             println!("{}", agent_args(&args[1..]));
             ExitCode::SUCCESS
         }
+        Some("settings") => match settings_command(&args[1..]) {
+            Ok(value) => {
+                print_value(&value);
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("cozzle: {error}");
+                ExitCode::FAILURE
+            }
+        },
         _ => request(&addr, &token, &args),
     }
 }
@@ -143,6 +153,57 @@ fn absolute_open_path(args: &[String]) -> Vec<String> {
     out
 }
 
+/// 이 터미널의 워크스페이스 루트. 앱이 넣어 준 값이 없으면 지금 폴더.
+fn workspace_root() -> std::path::PathBuf {
+    std::env::var_os("COZZLE_WORKSPACE")
+        .map(Into::into)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default()
+}
+
+/// `settings [list|get <키>] [--scope user|workspace]`. 읽기만 한다.
+/// 범위를 안 주면 실제 값(기본값 ← 사용자 ← 워크스페이스), user는 사용자 파일 값,
+/// workspace는 워크스페이스 파일이 덮어쓰는 키만.
+fn settings_command(args: &[String]) -> Result<Value, String> {
+    let mut scope = None;
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--scope" {
+            let value = args
+                .get(i + 1)
+                .ok_or("--scope 뒤에 user나 workspace를 주세요")?;
+            scope = Some(value.as_str());
+            i += 2;
+        } else {
+            rest.push(args[i].as_str());
+            i += 1;
+        }
+    }
+    let user = settings::Settings::load();
+    let overlay = settings::Overlay::load(&workspace_root());
+    let all = match scope {
+        None => user.with_overlay(&overlay).to_json(),
+        Some("user") => user.to_json(),
+        Some("workspace") => {
+            if let Some(error) = &overlay.error {
+                return Err(format!("워크스페이스 설정 파일을 읽지 못했습니다: {error}"));
+            }
+            overlay.to_json()
+        }
+        Some(other) => return Err(format!("모르는 범위입니다: {other} (user·workspace)")),
+    };
+    match rest.as_slice() {
+        [] | ["list"] => Ok(all),
+        ["get", key] => key
+            .split('.')
+            .try_fold(&all, |value, part| value.get(part))
+            .cloned()
+            .ok_or_else(|| format!("{key}: 그런 설정이 없습니다")),
+        _ => Err("쓰는 법: cozzle settings [list|get <키>] [--scope user|workspace]".into()),
+    }
+}
+
 /// 글자는 그대로, 구조가 있는 값은 TOON으로 찍는다.
 fn print_value(value: &Value) {
     match value {
@@ -165,7 +226,10 @@ fn agent_args(args: &[String]) -> String {
     let Some((agent, user)) = args.split_first() else {
         return String::new();
     };
-    let bypass = settings::Settings::load().bypass_permissions;
+    // 워크스페이스 파일은 권한 확인 생략을 끄기만 할 수 있다(settings::allowed).
+    let bypass = settings::Settings::load()
+        .with_overlay(&settings::Overlay::load(&workspace_root()))
+        .bypass_permissions;
     let first = user.first().map(String::as_str).unwrap_or_default();
     let has = |flags: &[&str]| user.iter().any(|a| flags.contains(&a.as_str()));
     let mut out: Vec<String> = Vec::new();

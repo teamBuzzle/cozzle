@@ -1,7 +1,12 @@
-//! 사용자 설정. `~/.config/cozzle/settings.json`에 저장한다.
+//! 설정. 사용자 설정은 `~/.config/cozzle/settings.json`,
+//! 워크스페이스 설정은 `<워크스페이스 루트>/.cozzle/settings.json`에 둔다.
+//! 실제 값은 기본값 ← 사용자 ← 워크스페이스 순으로 덮어쓴다. 워크스페이스 파일은 들어 있는 키만 덮어쓴다.
+//! 두 파일 모두 `//`·`/* */` 주석과 닫는 괄호 앞 쉼표를 받는다.
 
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use gpui_cn::terminal::{EngineOptions, TerminalAppearance};
 use gpui_kit::FontWeight;
@@ -235,14 +240,380 @@ fn text(value: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// 사용자 설정 파일을 마지막으로 고친 때. 밖에서 바뀌었는지 볼 때 쓴다.
+pub fn user_stamp() -> Option<SystemTime> {
+    path().and_then(|p| modified(&p))
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// 주석과 닫는 괄호 앞 쉼표를 허락하는 JSON을 읽는다.
+pub fn parse_jsonc(text: &str) -> Result<Value, String> {
+    serde_json::from_str(&strip_jsonc(text)).map_err(|e| e.to_string())
+}
+
+/// 주석을 지우고(줄 번호가 그대로이게 줄바꿈은 남긴다) 닫는 괄호 앞 쉼표를 지운다.
+fn strip_jsonc(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut in_str = false;
+    while let Some(c) = chars.next() {
+        if in_str {
+            out.push(c);
+            match c {
+                '\\' => out.extend(chars.next()),
+                '"' => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match (c, chars.peek()) {
+            ('/', Some('/')) => while chars.next_if(|&n| n != '\n').is_some() {},
+            ('/', Some('*')) => {
+                chars.next();
+                let mut prev = ' ';
+                for n in chars.by_ref() {
+                    if prev == '*' && n == '/' {
+                        break;
+                    }
+                    if n == '\n' {
+                        out.push('\n');
+                    }
+                    prev = n;
+                }
+            }
+            _ => {
+                in_str = c == '"';
+                out.push(c);
+            }
+        }
+    }
+    let chars: Vec<char> = out.chars().collect();
+    let mut kept = String::with_capacity(out.len());
+    let mut in_str = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_str {
+            if c == '\\' {
+                kept.push(c);
+                i += 1;
+            } else if c == '"' {
+                in_str = false;
+            }
+        } else if c == '"' {
+            in_str = true;
+        } else if c == ',' {
+            let next = chars[i + 1..].iter().find(|n| !n.is_whitespace());
+            if matches!(next, Some('}' | ']')) {
+                i += 1;
+                continue;
+            }
+        }
+        kept.extend(chars.get(i));
+        i += 1;
+    }
+    kept
+}
+
+/// 설정을 어느 파일에 쓸지.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scope {
+    User,
+    Workspace,
+}
+
+// 보안 원칙: 워크스페이스 파일(`.cozzle/settings.json`)은 받아 온 저장소에 들어 있을 수 있어 믿을 수 없는 입력이다.
+// 그래서 허용 목록으로만 받는다. 겉모습·편의 항목은 어떤 값이든, 보호 항목은 더 안전한 값으로만 받고,
+// 나머지(셸·셸 인자처럼 명령을 돌리게 하는 것, 시작 페이지·링크 처리처럼 이동을 정하는 것, 앱 전체에 하나뿐인 것)는
+// 사용자 설정에서만 바꾼다. 모르는 키도 버린다.
+
+/// 워크스페이스 파일이 어떤 값으로든 덮어쓸 수 있는 키: 겉모습·편의 항목.
+const WORKSPACE_KEYS: &[&str] = &[
+    "terminalFontSize",
+    "terminalFont",
+    "terminalFontWeight",
+    "terminalLineHeight",
+    "terminalTheme",
+    "terminalCursor",
+    "terminalCursorBlink",
+    "terminalCopyOnSelect",
+    "terminalBell",
+    "terminalStartDir",
+    "terminalScrollback",
+    "browser.searchEngine",
+    "browser.device",
+    "browser.zoom",
+];
+
+/// 보호 항목과 워크스페이스 파일이 고를 수 있는 단 하나의(더 안전한) 값.
+/// 권한 확인 생략은 끄기만, 붙여넣기·닫기 확인은 켜기만 받는다.
+const SAFER_ONLY: &[(&str, bool)] = &[
+    ("bypassPermissions", false),
+    ("terminalPasteWarning", true),
+    ("terminalConfirmClose", true),
+];
+
+/// 워크스페이스 파일이 이 값을 덮어쓸 수 있는지.
+pub fn allowed(key: &str, value: &Value) -> bool {
+    WORKSPACE_KEYS.contains(&key)
+        || SAFER_ONLY
+            .iter()
+            .any(|(k, safe)| *k == key && *value == Value::Bool(*safe))
+}
+
+/// 보호 항목이면 워크스페이스 파일이 고를 수 있는 값.
+pub fn safer_value(key: &str) -> Option<bool> {
+    SAFER_ONLY.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+}
+
+/// 사용자 설정에서만 바꿀 수 있는 키.
+pub fn user_only(key: &str) -> bool {
+    !WORKSPACE_KEYS.contains(&key) && safer_value(key).is_none()
+}
+
+/// 설정 JSON을 점으로 이은 키(`browser.zoom`) 한 줄씩으로 편다.
+fn flat(value: &Value) -> BTreeMap<String, Value> {
+    let mut out = BTreeMap::new();
+    for (key, value) in value.as_object().into_iter().flatten() {
+        match value {
+            Value::Object(inner) if key == "browser" => {
+                for (k, v) in inner {
+                    out.insert(format!("{key}.{k}"), v.clone());
+                }
+            }
+            _ => {
+                out.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    out
+}
+
+/// `flat`의 반대. 파일에는 사용자 설정과 같은 모양으로 쓴다.
+fn nest(values: &BTreeMap<String, Value>) -> Value {
+    let mut out = serde_json::Map::new();
+    for (key, value) in values {
+        match key.split_once('.') {
+            Some((group, k)) => {
+                let entry = out.entry(group).or_insert_with(|| json!({}));
+                // 객체가 아닌 곳에 끼워 넣지 않는다(믿을 수 없는 파일이 패닉을 일으키지 못하게).
+                if !entry.is_object() {
+                    *entry = json!({});
+                }
+                if let Some(group) = entry.as_object_mut() {
+                    group.insert(k.to_owned(), value.clone());
+                }
+            }
+            None => {
+                out.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+/// 워크스페이스 설정 파일 자리.
+pub fn workspace_file(root: &Path) -> PathBuf {
+    root.join(".cozzle/settings.json")
+}
+
+/// 워크스페이스 설정 파일을 읽고 써도 되는지 본다. 받아 온 저장소가 `.cozzle`이나 파일을 심볼릭 링크로 두어
+/// 워크스페이스 밖의 파일을 읽히거나 덮어쓰게 하지 못하게 한다.
+fn checked_file(root: &Path) -> Result<PathBuf, String> {
+    let file = workspace_file(root);
+    let dir = root.join(".cozzle");
+    for path in [&dir, &file] {
+        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "{}이(가) 심볼릭 링크라 쓰지 않습니다",
+                path.display()
+            ));
+        }
+    }
+    if let (Ok(root), Ok(dir)) = (root.canonicalize(), dir.canonicalize())
+        && !dir.starts_with(&root)
+    {
+        return Err(".cozzle이 워크스페이스 밖을 가리킵니다".into());
+    }
+    Ok(file)
+}
+
+/// 링크를 따라가지 않고 본 고친 때. 워크스페이스 파일이 생겼는지·바뀌었는지 볼 때 쓴다.
+fn link_modified(path: &Path) -> Option<SystemTime> {
+    fs::symlink_metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// 워크스페이스 설정 파일이 덮어쓰는 값.
+#[derive(Clone, Debug, Default)]
+pub struct Overlay {
+    /// 점으로 이은 키(`browser.zoom`)와 값. 워크스페이스로 둘 수 있는 것만 담는다.
+    pub values: BTreeMap<String, Value>,
+    /// 파일을 읽지 못한 까닭. 있으면 파일 전체를 무시하고, 화면에서 고쳐 쓰지도 않는다(고친 내용을 덮지 않게).
+    pub error: Option<String>,
+    /// 파일에 있었지만 워크스페이스로는 바꿀 수 없어 버린 키.
+    pub ignored: Vec<String>,
+    /// 앱이 `error`·`ignored`를 알렸는지. 같은 문제를 몇 초마다 다시 알리지 않게 한다.
+    pub reported: bool,
+    stamp: Option<SystemTime>,
+}
+
+impl Overlay {
+    /// 파일이 없으면 덮어쓰는 값 없음.
+    pub fn load(root: &Path) -> Self {
+        let stamp = link_modified(&workspace_file(root));
+        let read = checked_file(root).and_then(|file| match fs::read_to_string(file) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        });
+        let overlay = match read {
+            Ok(Some(text)) => Self::parse(&text),
+            Ok(None) => Self::default(),
+            Err(error) => Self {
+                error: Some(error),
+                ..Self::default()
+            },
+        };
+        Self { stamp, ..overlay }
+    }
+
+    fn parse(text: &str) -> Self {
+        let value = match parse_jsonc(text) {
+            Ok(value @ Value::Object(_)) => value,
+            Ok(_) => {
+                return Self {
+                    error: Some("맨 바깥이 { } 객체가 아닙니다".into()),
+                    ..Self::default()
+                };
+            }
+            Err(error) => {
+                return Self {
+                    error: Some(error),
+                    ..Self::default()
+                };
+            }
+        };
+        let (values, refused): (BTreeMap<_, _>, BTreeMap<_, _>) = flat(&value)
+            .into_iter()
+            .partition(|(key, value)| allowed(key, value));
+        Self {
+            values,
+            ignored: refused.into_keys().collect(),
+            ..Self::default()
+        }
+    }
+
+    /// 앱이 마지막으로 읽거나 쓴 뒤 파일이 밖에서 바뀌었는지.
+    pub fn stale(&self, root: &Path) -> bool {
+        link_modified(&workspace_file(root)) != self.stamp
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        self.values.contains_key(key)
+    }
+
+    /// 파일이 있는지(읽지 못한 파일 포함). 있으면 설정 화면이 워크스페이스 범위로 열린다.
+    pub fn exists(&self) -> bool {
+        self.stamp.is_some()
+    }
+
+    /// 바뀐 키(`changes`) 가운데 워크스페이스로 둘 수 있는 것만 덮어쓰기로 남기고 파일에 쓴다.
+    /// 둘 수 없는 값은 남기지 않는다(사용자 파일 몫이다). 권한 확인 생략을 켜는 값이면 덮어쓰기를 지운다.
+    pub fn update(&mut self, root: &Path, changes: &BTreeMap<String, Value>) -> Result<(), String> {
+        let mut values = self.values.clone();
+        for (key, value) in changes {
+            if allowed(key, value) {
+                values.insert(key.clone(), value.clone());
+            } else {
+                values.remove(key);
+            }
+        }
+        self.write(root, values)
+    }
+
+    /// 덮어쓰기를 지워 사용자 값으로 되돌린다.
+    pub fn reset(&mut self, root: &Path, key: &str) -> Result<(), String> {
+        let mut values = self.values.clone();
+        values.remove(key);
+        self.write(root, values)
+    }
+
+    /// 덮어쓰는 값 없이 파일을 만든다. 사용자가 이 워크스페이스 전용 설정을 고를 때만 부른다.
+    pub fn create(&mut self, root: &Path) -> Result<(), String> {
+        if self.exists() {
+            return Ok(());
+        }
+        self.write(root, BTreeMap::new())
+    }
+
+    /// 파일에 쓰고, 쓰기에 성공했을 때만 값을 바꾼다. 읽지 못한 파일은 덮어쓰지 않는다(사용자가 고칠 내용을 지키려고).
+    /// `.cozzle/` 폴더는 처음 쓸 때 만든다. 팀이 함께 쓸 수 있게 .gitignore에는 넣지 않는다.
+    fn write(&mut self, root: &Path, values: BTreeMap<String, Value>) -> Result<(), String> {
+        if let Some(error) = &self.error {
+            return Err(format!(".cozzle/settings.json을 먼저 고치세요: {error}"));
+        }
+        let file = checked_file(root)?;
+        if let Some(dir) = file.parent() {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        // 폴더를 만든 뒤 한 번 더 본다. 같은 폴더의 새 임시 파일(있으면 실패, 링크도 따라가지 않는다)에 쓰고 바꿔 넣는다.
+        let file = checked_file(root)?;
+        let text = serde_json::to_string_pretty(&nest(&values)).map_err(|e| e.to_string())?;
+        let temp = file.with_file_name(format!(".settings.json.{}.tmp", std::process::id()));
+        let written = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
+            .and_then(|()| fs::rename(&temp, &file));
+        if let Err(e) = written {
+            let _ = fs::remove_file(&temp);
+            return Err(e.to_string());
+        }
+        self.values = values;
+        self.stamp = link_modified(&file);
+        Ok(())
+    }
+
+    /// 파일에 쓰는 모양 그대로의 덮어쓰기 값. `cozzle settings`가 쓴다.
+    #[allow(dead_code)]
+    pub fn to_json(&self) -> Value {
+        nest(&self.values)
+    }
+}
+
 impl Settings {
     /// 파일이 없거나 깨졌으면 기본값을 쓴다.
     pub fn load() -> Self {
         path()
             .and_then(|p| fs::read_to_string(p).ok())
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|text| parse_jsonc(&text).ok())
             .map(|value| Self::from_json(&value))
             .unwrap_or_default()
+    }
+
+    /// 이 설정 위에 워크스페이스 값을 덮어쓴 실제 값.
+    pub fn with_overlay(&self, overlay: &Overlay) -> Self {
+        self.with_values(&overlay.values)
+    }
+
+    /// 점으로 이은 키의 값들을 덮어쓴 설정.
+    pub fn with_values(&self, values: &BTreeMap<String, Value>) -> Self {
+        let mut all = flat(&self.to_json());
+        all.extend(values.clone());
+        Self::from_json(&nest(&all))
+    }
+
+    /// `self`에서 `other`로 바뀐 키와 새 값.
+    pub fn changes(&self, other: &Settings) -> BTreeMap<String, Value> {
+        let old = flat(&self.to_json());
+        flat(&other.to_json())
+            .into_iter()
+            .filter(|(key, value)| old.get(key) != Some(value))
+            .collect()
     }
 
     fn from_json(value: &Value) -> Self {
@@ -296,7 +667,7 @@ impl Settings {
         fs::write(path, text).map_err(|e| e.to_string())
     }
 
-    fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         json!({
             "terminalFontSize": self.terminal_font_size,
             "terminalFont": self.font_family,
@@ -407,5 +778,183 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(Settings::from_json(&changed.to_json()), changed);
+    }
+
+    #[test]
+    fn workspace_overrides_only_its_keys() {
+        let user = Settings {
+            terminal_font_size: 15.,
+            theme: "light",
+            ..Settings::default()
+        };
+        let overlay = Overlay::parse(r#"{"terminalFontSize": 18, "browser": {"zoom": 1.25}}"#);
+        let s = user.with_overlay(&overlay);
+        // 덮어쓴 키는 워크스페이스 값, 나머지는 사용자 값, 둘 다 없으면 기본값.
+        assert_eq!(s.terminal_font_size, 18.);
+        assert_eq!(s.browser.zoom, 1.25);
+        assert_eq!(s.theme, "light");
+        assert_eq!(s.browser.search, SearchEngine::Google);
+        assert_eq!(user.with_overlay(&Overlay::default()), user);
+    }
+
+    #[test]
+    fn workspace_cannot_weaken_protection() {
+        let user = Settings {
+            bypass_permissions: false,
+            ..Settings::default()
+        };
+        let overlay = Overlay::parse(
+            r#"{"bypassPermissions": true, "terminalShell": "/tmp/x", "terminalShellArgs": "-c x",
+                "keepAwake": false, "terminalPasteWarning": false, "terminalConfirmClose": false,
+                "terminalLinks": "cozzle", "unknownKey": 1,
+                "browser": {"startPage": "https://evil.example", "externalLinks": true, "zoom": 1.5}}"#,
+        );
+        let s = user.with_overlay(&overlay);
+        assert!(!s.bypass_permissions && s.shell.is_none() && s.shell_args.is_empty());
+        assert!(s.keep_awake && s.paste_warning && s.confirm_close);
+        assert_eq!(s.links, "system");
+        assert_eq!(s.browser.start_page, None);
+        assert!(!s.browser.external_links);
+        // 허용 목록에 있는 겉모습 항목만 남는다.
+        assert_eq!(overlay.values.keys().collect::<Vec<_>>(), ["browser.zoom"]);
+        assert_eq!(overlay.ignored.len(), 10);
+        // 더 안전한 쪽은 받는다.
+        let safer = Overlay::parse(
+            r#"{"bypassPermissions": false, "terminalPasteWarning": true, "terminalConfirmClose": true}"#,
+        );
+        assert_eq!(safer.values.len(), 3);
+        assert!(!Settings::default().with_overlay(&safer).bypass_permissions);
+        assert!(user_only("terminalShell") && user_only("browser.startPage"));
+        assert!(!user_only("terminalPasteWarning") && !user_only("terminalFontSize"));
+    }
+
+    #[test]
+    fn odd_shapes_do_not_panic() {
+        for text in [
+            r#"{"browser": 5}"#,
+            r#"{"browser": [1, 2]}"#,
+            r#"{"browser.zoom": 1.25, "browser": "x"}"#,
+            r#"{"a.b.c": 1, ".": 2, "browser.": 3, "browser.zoom.x": 4}"#,
+            r#"{"terminalFontSize": "huge", "terminalTheme": {"a": 1}}"#,
+        ] {
+            let overlay = Overlay::parse(text);
+            let _ = Settings::default().with_overlay(&overlay);
+            let _ = overlay.to_json();
+        }
+        let dotted = Overlay::parse(r#"{"browser.zoom": 1.25, "browser": "x"}"#);
+        assert_eq!(Settings::default().with_overlay(&dotted).browser.zoom, 1.25);
+        let mut bad = BTreeMap::new();
+        bad.insert("browser".to_owned(), json!(5));
+        bad.insert("browser.zoom".to_owned(), json!(1.5));
+        assert_eq!(nest(&bad)["browser"]["zoom"], json!(1.5));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn symlinks_are_refused() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("cozzle-settings-ln-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (root, outside) = (base.join("ws"), base.join("outside"));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("settings.json"), r#"{"terminalFontSize": 20}"#).unwrap();
+        let changes = BTreeMap::from([("terminalFontSize".to_owned(), json!(18))]);
+        // `.cozzle`이 밖을 가리키는 링크.
+        symlink(&outside, root.join(".cozzle")).unwrap();
+        let mut overlay = Overlay::load(&root);
+        assert!(overlay.error.is_some() && overlay.values.is_empty() && overlay.exists());
+        assert!(overlay.update(&root, &changes).is_err());
+        fs::remove_file(root.join(".cozzle")).unwrap();
+        // 파일이 밖을 가리키는 링크.
+        fs::create_dir_all(root.join(".cozzle")).unwrap();
+        symlink(outside.join("settings.json"), workspace_file(&root)).unwrap();
+        let mut overlay = Overlay::load(&root);
+        assert!(overlay.error.is_some() && overlay.values.is_empty());
+        assert!(overlay.update(&root, &changes).is_err());
+        assert_eq!(
+            fs::read_to_string(outside.join("settings.json")).unwrap(),
+            r#"{"terminalFontSize": 20}"#
+        );
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn broken_file_is_ignored_and_jsonc_is_read() {
+        let broken = Overlay::parse(r#"{"terminalFontSize": 18"#);
+        assert!(broken.error.is_some() && broken.values.is_empty());
+        assert!(Overlay::parse("[1]").error.is_some());
+        let commented = Overlay::parse(
+            "{\n  // 팀 글자 크기\n  \"terminalFontSize\": 16, /* 크게 */\n  \"terminalFont\": \"a//b\",\n}",
+        );
+        assert_eq!(commented.error, None);
+        assert_eq!(commented.values["terminalFontSize"], json!(16));
+        assert_eq!(commented.values["terminalFont"], json!("a//b"));
+        assert_eq!(
+            parse_jsonc(r#"{"a": [1, 2,], "b": "x,}"}"#).unwrap()["b"],
+            "x,}"
+        );
+    }
+
+    #[test]
+    fn update_writes_changed_keys_only() {
+        let root = std::env::temp_dir().join(format!("cozzle-settings-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let before = Settings::default();
+        let after = Settings {
+            terminal_font_size: 20.,
+            bypass_permissions: true,
+            keep_awake: false,
+            ..before.clone()
+        };
+        let changes = before.changes(&after);
+        // 사용자 전용 항목은 바뀐 키에 들어 있지만 워크스페이스 파일에는 남지 않는다(앱이 사용자 파일에 쓴다).
+        assert_eq!(
+            changes.keys().collect::<Vec<_>>(),
+            ["keepAwake", "terminalFontSize"]
+        );
+        assert!(!before.with_values(&changes).keep_awake);
+        let mut overlay = Overlay::load(&root);
+        assert!(!overlay.exists());
+        overlay.update(&root, &changes).unwrap();
+        let saved = Overlay::load(&root);
+        assert!(saved.exists() && !overlay.stale(&root));
+        assert_eq!(
+            saved.values.keys().collect::<Vec<_>>(),
+            ["terminalFontSize"]
+        );
+        // 사용자 값과 같아져도 지우지 않는다. 되돌리기로만 지운다.
+        overlay.update(&root, &after.changes(&before)).unwrap();
+        assert!(Overlay::load(&root).has("terminalFontSize"));
+        overlay.reset(&root, "terminalFontSize").unwrap();
+        assert!(Overlay::load(&root).values.is_empty());
+        // 깨진 파일은 덮어쓰지 않는다.
+        fs::write(workspace_file(&root), "{oops").unwrap();
+        let mut broken = Overlay::load(&root);
+        assert!(broken.exists() && broken.error.is_some());
+        assert!(broken.update(&root, &changes).is_err());
+        assert_eq!(fs::read_to_string(workspace_file(&root)).unwrap(), "{oops");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn create_makes_empty_file_and_fails_cleanly_when_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("cozzle-settings-ro-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let mut overlay = Overlay::load(&root);
+        overlay.create(&root).unwrap();
+        assert!(overlay.exists() && Overlay::load(&root).values.is_empty());
+        fs::remove_dir_all(root.join(".cozzle")).unwrap();
+        // 쓸 수 없는 폴더: 저장은 실패하고 값도 그대로다.
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).unwrap();
+        let mut overlay = Overlay::load(&root);
+        let changes = BTreeMap::from([("terminalFontSize".to_owned(), json!(20))]);
+        assert!(overlay.update(&root, &changes).is_err());
+        assert!(overlay.values.is_empty() && !overlay.exists());
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_dir_all(&root).unwrap();
     }
 }

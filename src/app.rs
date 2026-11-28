@@ -130,7 +130,13 @@ pub struct CozzleApp {
     /// 새것이 앞.
     alerts: Vec<Alert>,
     unread: usize,
+    /// 보고 있는 워크스페이스의 실제 설정(기본값 ← 사용자 ← 워크스페이스).
     settings: Settings,
+    /// `settings`를 어느 워크스페이스 기준으로 셈했는지.
+    settings_root: Option<PathBuf>,
+    /// 사용자 설정 파일의 값.
+    user_settings: Settings,
+    user_stamp: Option<std::time::SystemTime>,
     settings_error: Option<String>,
     /// 브라우저 설정의 사이트 데이터 지우기를 한 번 눌러 확인을 기다리는지.
     confirm_clear_site_data: bool,
@@ -311,7 +317,7 @@ impl CozzleApp {
         cx.subscribe(&shell_args_input, |this, input, event, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 let args = input.read(cx).value().trim().to_owned();
-                this.change_settings(cx, |s| s.shell_args = args);
+                this.write_settings(settings::Scope::User, cx, |s| s.shell_args = args);
             }
         })
         .detach();
@@ -335,7 +341,10 @@ impl CozzleApp {
             strip_menu: false,
             alerts: Vec::new(),
             unread: 0,
-            settings,
+            settings: settings.clone(),
+            settings_root: None,
+            user_settings: settings,
+            user_stamp: settings::user_stamp(),
             settings_error: None,
             confirm_clear_site_data: false,
             focus: cx.focus_handle(),
@@ -432,7 +441,11 @@ impl CozzleApp {
         // ponytail: 파일 감시 없이 몇 초마다 다시 읽는다. 늦게 보이는 게 거슬리면 파일 감시를 붙인다.
         cx.spawn(async move |this, cx| {
             loop {
-                if this.update(cx, |this, cx| this.refresh_marks(cx)).is_err() {
+                let alive = this.update(cx, |this, cx| {
+                    this.refresh_marks(cx);
+                    this.reload_settings(cx);
+                });
+                if alive.is_err() {
                     break;
                 }
                 cx.background_executor()
@@ -567,39 +580,159 @@ impl CozzleApp {
 
     fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
         let size = size.clamp(settings::MIN_FONT_SIZE, settings::MAX_FONT_SIZE);
-        self.settings.terminal_font_size = size;
-        self.settings_error = self.settings.save().err();
-        for terminal in self
-            .workspaces
-            .iter()
-            .flat_map(|ws| &ws.tabs)
-            .filter_map(|tab| tab.terminal.clone())
-        {
-            terminal.update(cx, |state, cx| state.set_font_size(px(size), cx));
+        self.change_settings(cx, |s| s.terminal_font_size = size);
+    }
+
+    /// 설정 화면이 고르고 있는 파일(사용자·워크스페이스)에 설정을 바꿔 쓴다.
+    fn change_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+        self.write_settings(self.settings_scope(), cx, change);
+    }
+
+    /// 설정을 바꿔 저장하고 열린 터미널·브라우저에 반영한다.
+    /// 워크스페이스 쪽은 바뀐 키만 `.cozzle/settings.json`에 남긴다.
+    fn write_settings(
+        &mut self,
+        scope: settings::Scope,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Settings),
+    ) {
+        self.settings_error = match scope {
+            settings::Scope::User => {
+                change(&mut self.user_settings);
+                let saved = self.user_settings.save();
+                self.user_stamp = settings::user_stamp();
+                saved.err()
+            }
+            settings::Scope::Workspace => {
+                let w = self.active_workspace;
+                let before = self.settings_for(w);
+                let mut after = before.clone();
+                change(&mut after);
+                let changes = before.changes(&after);
+                // 사용자 전용 항목과 권한 확인 생략 켜기는 워크스페이스 화면에서 바꿔도 사용자 파일에 쓴다.
+                let global: std::collections::BTreeMap<_, _> = changes
+                    .iter()
+                    .filter(|(key, value)| !settings::allowed(key, value))
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
+                let mut error = None;
+                if !global.is_empty() {
+                    self.user_settings = self.user_settings.with_values(&global);
+                    error = self.user_settings.save().err();
+                    self.user_stamp = settings::user_stamp();
+                }
+                let ws = &mut self.workspaces[w];
+                if let Err(e) = ws.settings.update(&ws.root, &changes) {
+                    // 저장을 막고 알린다. 사용자 범위로 바꿀지는 사용자가 설정 화면에서 고른다.
+                    self.alert(
+                        "워크스페이스 설정을 저장하지 못했습니다",
+                        format!("{e} · 설정 화면 위에서 사용자 설정에 저장할 수 있습니다"),
+                        true,
+                    );
+                    error = Some(e);
+                }
+                error
+            }
+        };
+        self.apply_settings(cx);
+    }
+
+    /// 워크스페이스가 덮어쓴 키를 지워 사용자 값으로 되돌린다.
+    fn reset_workspace_setting(&mut self, key: &str, cx: &mut Context<Self>) {
+        let ws = &mut self.workspaces[self.active_workspace];
+        self.settings_error = ws.settings.reset(&ws.root, key).err();
+        self.apply_settings(cx);
+    }
+
+    /// 워크스페이스 하나의 실제 설정.
+    fn settings_for(&self, workspace: usize) -> Settings {
+        match self.workspaces.get(workspace) {
+            Some(ws) => self.user_settings.with_overlay(&ws.settings),
+            None => self.user_settings.clone(),
         }
+    }
+
+    /// 보고 있는 워크스페이스가 바뀌었으면 그 워크스페이스 값으로 다시 셈한다.
+    /// 열린 탭은 워크스페이스마다 제 값으로 맞춰 두었으므로 다시 넣지 않는다.
+    fn sync_settings(&mut self) {
+        let root = self
+            .workspaces
+            .get(self.active_workspace)
+            .map(|ws| ws.root.clone());
+        if root != self.settings_root {
+            self.settings = self.settings_for(self.active_workspace);
+            self.settings_root = root;
+        }
+    }
+
+    /// 워크스페이스마다 실제 설정을 셈해 그 워크스페이스의 열린 터미널·브라우저에 넣는다.
+    fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        for (w, ws) in self.workspaces.iter().enumerate() {
+            let s = self.settings_for(w);
+            let (appearance, colors) = (s.appearance(), theme::terminal_colors(s.theme));
+            for tab in &ws.tabs {
+                if let Some(terminal) = &tab.terminal {
+                    terminal.update(cx, |state, cx| {
+                        state.set_appearance(appearance.clone(), cx);
+                        state.set_colors(colors.clone(), cx);
+                        state.set_font_size(px(s.terminal_font_size), cx);
+                    });
+                }
+                if let Some(browser) = &tab.browser {
+                    browser.update(cx, |b, cx| b.apply_settings(&s.browser, cx));
+                }
+            }
+        }
+        self.settings_root = None;
+        self.sync_settings();
         cx.notify();
     }
 
-    /// 설정을 바꿔 저장하고, 열린 터미널에 바로 들어가는 것은 넣는다.
-    fn change_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
-        change(&mut self.settings);
-        self.settings_error = self.settings.save().err();
-        let (appearance, colors) = (
-            self.settings.appearance(),
-            theme::terminal_colors(self.settings.theme),
-        );
-        for terminal in self
-            .workspaces
-            .iter()
-            .flat_map(|ws| &ws.tabs)
-            .filter_map(|tab| tab.terminal.clone())
-        {
-            terminal.update(cx, |state, cx| {
-                state.set_appearance(appearance.clone(), cx);
-                state.set_colors(colors.clone(), cx);
-            });
+    /// 밖에서 바뀐 설정 파일을 다시 읽는다. 몇 초마다, 그리고 설정 화면을 열 때 부른다.
+    /// 읽지 못한 워크스페이스 파일은 무시하고 한 번만 알린다.
+    fn reload_settings(&mut self, cx: &mut Context<Self>) {
+        let mut changed = false;
+        let stamp = settings::user_stamp();
+        if stamp != self.user_stamp {
+            self.user_settings = Settings::load();
+            self.user_stamp = stamp;
+            changed = true;
         }
-        cx.notify();
+        let mut problems = Vec::new();
+        for ws in &mut self.workspaces {
+            if ws.settings.stale(&ws.root) {
+                let existed = ws.settings.exists();
+                ws.settings = settings::Overlay::load(&ws.root);
+                if ws.settings.exists() != existed {
+                    ws.settings_scope = None;
+                }
+                changed = true;
+            }
+            if ws.settings.reported {
+                continue;
+            }
+            ws.settings.reported = true;
+            if let Some(error) = &ws.settings.error {
+                problems.push((
+                    format!("{}의 .cozzle/settings.json을 무시합니다", ws.name),
+                    error.clone(),
+                ));
+            } else if !ws.settings.ignored.is_empty() {
+                problems.push((
+                    format!("{}의 워크스페이스 설정 일부를 무시합니다", ws.name),
+                    format!(
+                        "{}: 사용자 설정에서만 바꿀 수 있습니다",
+                        ws.settings.ignored.join(", ")
+                    ),
+                ));
+            }
+        }
+        for (title, body) in problems {
+            self.alert(title, body, true);
+        }
+        if changed {
+            self.apply_settings(cx);
+        }
     }
 
     fn run_search(&mut self, cx: &mut Context<Self>) {
@@ -770,7 +903,7 @@ impl CozzleApp {
         let current = (workspace == self.active_workspace)
             .then(|| ws.tabs.get(self.active_tab))
             .flatten();
-        match (kind, self.settings.start_dir) {
+        match (kind, self.settings_for(workspace).start_dir) {
             (TabKind::Shell, "home") => {
                 std::env::var_os("HOME").map_or(ws.root.clone(), PathBuf::from)
             }
@@ -1489,14 +1622,16 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let font = px(self.settings.terminal_font_size);
+        // 그 탭의 워크스페이스 값을 쓴다. 셸·셸 인자는 사용자 설정에만 있다.
+        let s = self.settings_for(w);
+        let font = px(s.terminal_font_size);
         let env = self.ipc_env.clone();
         let config = gpui_cn::terminal::TerminalConfig::default()
-            .with_colors(theme::terminal_colors(self.settings.theme))
-            .with_appearance(self.settings.appearance());
-        let engine = self.settings.engine();
-        let shell = self.settings.shell.clone();
-        let shell_args = self.settings.shell_args.clone();
+            .with_colors(theme::terminal_colors(s.theme))
+            .with_appearance(s.appearance());
+        let engine = s.engine();
+        let (shell, shell_args) = (s.shell, s.shell_args);
+        let root = self.workspaces.get(w).map(|ws| ws.root.clone());
         let Some(tab) = self.workspaces.get_mut(w).and_then(|ws| ws.tabs.get_mut(t)) else {
             return false;
         };
@@ -1515,6 +1650,10 @@ impl CozzleApp {
         let mut input = String::new();
         if !env.is_empty() {
             options = options.with_env("COZZLE_TAB", tab.id.to_string());
+            // CLI가 이 워크스페이스의 설정 파일을 찾는 자리.
+            if let Some(root) = root {
+                options = options.with_env("COZZLE_WORKSPACE", root.to_string_lossy().into_owned());
+            }
             input.push_str(agent_functions());
         }
         if let Some(command) = tab.startup.take() {
@@ -1545,6 +1684,7 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<Browser>> {
+        let settings = self.settings_for(w).browser;
         let tab = self
             .workspaces
             .get_mut(w)
@@ -1555,7 +1695,7 @@ impl CozzleApp {
         if let Some(browser) = &tab.browser {
             return Some(browser.clone());
         }
-        match Browser::open(&self.settings.browser, window, cx) {
+        match Browser::open(&settings, window, cx) {
             Ok(browser) => {
                 cx.observe(&browser, |_, _, cx| cx.notify()).detach();
                 cx.subscribe_in(
@@ -1567,7 +1707,7 @@ impl CozzleApp {
                 )
                 .detach();
                 tab.browser = Some(browser.clone());
-                let start = self.settings.browser.start_page.clone();
+                let start = settings.start_page.clone();
                 if let Some(url) = tab.url.take().or(start) {
                     browser.update(cx, |b, cx| b.navigate(&url, window, cx));
                 }
@@ -1787,6 +1927,7 @@ impl CozzleApp {
         }
         self.show_panel(panel);
         self.reload_agent_config(cx);
+        self.reload_settings(cx);
         cx.notify();
     }
 
@@ -1855,6 +1996,7 @@ impl CozzleApp {
 
 impl Render for CozzleApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_settings();
         self.sync_split();
         self.ensure_terminal(window, cx);
         self.ensure_graph(cx);
@@ -4059,50 +4201,68 @@ impl CozzleApp {
     }
 
     fn render_settings(&self, cx: &Context<Self>) -> impl IntoElement {
+        let s = self.shown();
+        let user_only_tab = self.settings_scope() == settings::Scope::Workspace
+            && matches!(
+                self.settings_tab,
+                SettingsTab::Shortcuts | SettingsTab::Extensions
+            );
         div()
             .flex()
             .flex_col()
+            .child(self.render_scope_switch(cx))
             .child(settings_tabs(self.settings_tab, cx))
+            .when(user_only_tab, |d| {
+                d.child(note("단축키와 확장은 사용자 설정에서만 바꿉니다"))
+            })
             .child(crate::motion::appear(
                 div()
                     .flex()
                     .flex_col()
                     .map(|panel| match self.settings_tab {
                         SettingsTab::Agent => panel
-                            .child(toggle_row(
-                                "bypass-permissions",
-                                "권한 확인 없이 실행",
-                                "새로 여는 Claude Code·Codex부터 적용",
-                                self.settings.bypass_permissions,
-                                cx.listener(|this, _, _, cx| {
-                                    this.settings.bypass_permissions =
-                                        !this.settings.bypass_permissions;
-                                    this.settings_error = this.settings.save().err();
-                                    cx.notify();
-                                }),
+                            .child(self.scoped(
+                                "bypassPermissions",
+                                toggle_row(
+                                    "bypass-permissions",
+                                    "권한 확인 없이 실행",
+                                    "새로 여는 Claude Code·Codex부터 적용",
+                                    s.bypass_permissions,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.change_settings(cx, |s| {
+                                            s.bypass_permissions = !s.bypass_permissions
+                                        })
+                                    }),
+                                ),
+                                cx,
                             ))
-                            .child(toggle_row(
-                                "keep-awake",
-                                "작업 중 잠자기 막기",
-                                "Claude Code·Codex가 도는 동안",
-                                self.settings.keep_awake,
-                                cx.listener(|this, _, _, cx| {
-                                    this.settings.keep_awake = !this.settings.keep_awake;
-                                    this.settings_error = this.settings.save().err();
-                                    cx.notify();
-                                }),
+                            .child(self.scoped(
+                                "keepAwake",
+                                toggle_row(
+                                    "keep-awake",
+                                    "작업 중 잠자기 막기",
+                                    "Claude Code·Codex가 도는 동안",
+                                    s.keep_awake,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.change_settings(cx, |s| s.keep_awake = !s.keep_awake)
+                                    }),
+                                ),
+                                cx,
                             ))
-                            .child(toggle_row(
-                                "system-notifications",
-                                "시스템 알림",
-                                "알림을 운영체제 알림 센터에도 띄우기",
-                                self.settings.system_notifications,
-                                cx.listener(|this, _, _, cx| {
-                                    this.settings.system_notifications =
-                                        !this.settings.system_notifications;
-                                    this.settings_error = this.settings.save().err();
-                                    cx.notify();
-                                }),
+                            .child(self.scoped(
+                                "systemNotifications",
+                                toggle_row(
+                                    "system-notifications",
+                                    "시스템 알림",
+                                    "알림을 운영체제 알림 센터에도 띄우기",
+                                    s.system_notifications,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.change_settings(cx, |s| {
+                                            s.system_notifications = !s.system_notifications
+                                        })
+                                    }),
+                                ),
+                                cx,
                             ))
                             .child(
                                 div().px(px(10.)).py(px(4.)).flex().child(
@@ -4126,7 +4286,11 @@ impl CozzleApp {
                                             cx.notify();
                                         })),
                                 ),
-                            ),
+                            )
+                            .children(self.settings_error.clone().map(|e| {
+                                status_line(format!("설정을 저장하지 못했습니다: {e}"), true)
+                                    .px(px(10.))
+                            })),
                         SettingsTab::Terminal => panel
                             .child(self.render_terminal_settings(cx))
                             .children(self.settings_error.clone().map(|e| {
@@ -4163,7 +4327,7 @@ impl CozzleApp {
 
     /// 터미널 설정: 글꼴·모양·동작·셸 묶음.
     fn render_terminal_settings(&self, cx: &Context<Self>) -> Div {
-        let s = &self.settings;
+        let s = self.shown();
         let font = s.font_family.clone().unwrap_or_else(|| "기본".into());
         let shell = s.shell.clone().unwrap_or_else(|| "로그인 셸".into());
         let toggle = |id: &'static str, title: &'static str, on: bool, flip: fn(&mut Settings)| {
@@ -4179,14 +4343,10 @@ impl CozzleApp {
             .flex()
             .flex_col()
             .child(section_label("글꼴"))
-            .child(choice_row(
-                "terminal-font",
-                "글꼴",
-                None,
-                font,
-                cx,
-                |this, cx| {
-                    let current = this.settings.font_family.clone();
+            .child(self.scoped(
+                "terminalFont",
+                choice_row("terminal-font", "글꼴", None, font, cx, |this, cx| {
+                    let current = this.shown().font_family.clone();
                     let mut entries = vec![check_item("기본", current.is_none(), |s| {
                         s.font_family = None
                     })];
@@ -4197,135 +4357,196 @@ impl CozzleApp {
                         })
                     }));
                     entries
-                },
-            ))
-            .child(stepper_row(
-                "font-size",
-                "글자 크기",
-                format!("{:.0}", s.terminal_font_size),
+                }),
                 cx,
-                |this, delta, cx| this.set_font_size(this.settings.terminal_font_size + delta, cx),
             ))
-            .child(choices_row(
-                ("font-weight", "굵기", None),
-                settings::WEIGHTS,
-                s.font_weight,
+            .child(self.scoped(
+                "terminalFontSize",
+                stepper_row(
+                    "font-size",
+                    "글자 크기",
+                    format!("{:.0}", s.terminal_font_size),
+                    cx,
+                    |this, delta, cx| {
+                        this.set_font_size(this.shown().terminal_font_size + delta, cx)
+                    },
+                ),
                 cx,
-                |s, v| s.font_weight = v,
             ))
-            .child(stepper_row(
-                "line-height",
-                "줄 간격",
-                format!("{:.1}", s.line_height),
+            .child(self.scoped(
+                "terminalFontWeight",
+                choices_row(
+                    ("font-weight", "굵기", None),
+                    settings::WEIGHTS,
+                    s.font_weight,
+                    cx,
+                    |s, v| s.font_weight = v,
+                ),
                 cx,
-                |this, delta, cx| {
-                    this.change_settings(cx, |s| {
-                        // 0.1씩 움직인다. 부동소수 오차가 쌓이지 않게 반올림한다.
-                        let next = ((s.line_height + delta * 0.1) * 10.).round() / 10.;
-                        s.line_height =
-                            next.clamp(settings::MIN_LINE_HEIGHT, settings::MAX_LINE_HEIGHT);
-                    })
-                },
+            ))
+            .child(self.scoped(
+                "terminalLineHeight",
+                stepper_row(
+                    "line-height",
+                    "줄 간격",
+                    format!("{:.1}", s.line_height),
+                    cx,
+                    |this, delta, cx| {
+                        this.change_settings(cx, |s| {
+                            // 0.1씩 움직인다. 부동소수 오차가 쌓이지 않게 반올림한다.
+                            let next = ((s.line_height + delta * 0.1) * 10.).round() / 10.;
+                            s.line_height =
+                                next.clamp(settings::MIN_LINE_HEIGHT, settings::MAX_LINE_HEIGHT);
+                        })
+                    },
+                ),
+                cx,
             ))
             .child(section_label("모양"))
-            .child(choices_row(
-                ("terminal-theme", "색 테마", None),
-                settings::THEMES,
-                s.theme,
+            .child(self.scoped(
+                "terminalTheme",
+                choices_row(
+                    ("terminal-theme", "색 테마", None),
+                    settings::THEMES,
+                    s.theme,
+                    cx,
+                    |s, v| s.theme = v,
+                ),
                 cx,
-                |s, v| s.theme = v,
             ))
-            .child(choices_row(
-                ("cursor-shape", "커서 모양", None),
-                settings::CURSORS,
-                s.cursor,
+            .child(self.scoped(
+                "terminalCursor",
+                choices_row(
+                    ("cursor-shape", "커서 모양", None),
+                    settings::CURSORS,
+                    s.cursor,
+                    cx,
+                    |s, v| s.cursor = v,
+                ),
                 cx,
-                |s, v| s.cursor = v,
             ))
-            .child(toggle(
-                "cursor-blink",
-                "커서 깜빡임",
-                s.cursor_blink,
-                |s| s.cursor_blink = !s.cursor_blink,
+            .child(self.scoped(
+                "terminalCursorBlink",
+                toggle("cursor-blink", "커서 깜빡임", s.cursor_blink, |s| {
+                    s.cursor_blink = !s.cursor_blink
+                }),
+                cx,
             ))
             .child(section_label("동작"))
-            .child(toggle(
-                "copy-on-select",
-                "선택하면 복사",
-                s.copy_on_select,
-                |s| s.copy_on_select = !s.copy_on_select,
-            ))
-            .child(toggle(
-                "paste-warning",
-                "여러 줄 붙여넣기 확인",
-                s.paste_warning,
-                |s| s.paste_warning = !s.paste_warning,
-            ))
-            .child(toggle(
-                "confirm-close",
-                "실행 중이면 닫기 확인",
-                s.confirm_close,
-                |s| s.confirm_close = !s.confirm_close,
-            ))
-            .child(choices_row(
-                ("bell", "벨", None),
-                settings::BELLS,
-                s.bell,
+            .child(self.scoped(
+                "terminalCopyOnSelect",
+                toggle(
+                    "copy-on-select",
+                    "선택하면 복사",
+                    s.copy_on_select,
+                    |s| s.copy_on_select = !s.copy_on_select,
+                ),
                 cx,
-                |s, v| s.bell = v,
             ))
-            .child(choices_row(
-                ("links", "⌘클릭한 링크", None),
-                settings::LINKS,
-                s.links,
+            .child(self.scoped(
+                "terminalPasteWarning",
+                toggle(
+                    "paste-warning",
+                    "여러 줄 붙여넣기 확인",
+                    s.paste_warning,
+                    |s| s.paste_warning = !s.paste_warning,
+                ),
                 cx,
-                |s, v| s.links = v,
+            ))
+            .child(self.scoped(
+                "terminalConfirmClose",
+                toggle(
+                    "confirm-close",
+                    "실행 중이면 닫기 확인",
+                    s.confirm_close,
+                    |s| s.confirm_close = !s.confirm_close,
+                ),
+                cx,
+            ))
+            .child(self.scoped(
+                "terminalBell",
+                choices_row(
+                    ("bell", "벨", None),
+                    settings::BELLS,
+                    s.bell,
+                    cx,
+                    |s, v| s.bell = v,
+                ),
+                cx,
+            ))
+            .child(self.scoped(
+                "terminalLinks",
+                choices_row(
+                    ("links", "⌘클릭한 링크", None),
+                    settings::LINKS,
+                    s.links,
+                    cx,
+                    |s, v| s.links = v,
+                ),
+                cx,
             ))
             .child(section_label("셸"))
-            .child(choice_row(
-                "shell",
-                "셸",
-                Some("새 탭부터"),
-                shell,
+            .child(self.scoped(
+                "terminalShell",
+                choice_row(
+                    "shell",
+                    "셸",
+                    Some("새 탭부터"),
+                    shell,
+                    cx,
+                    |this, _| {
+                        let current = this.shown().shell.clone();
+                        let mut entries =
+                            vec![check_item("로그인 셸", current.is_none(), |s| {
+                                s.shell = None
+                            })];
+                        entries.extend(system_shells().into_iter().map(|path| {
+                            let on = current.as_ref() == Some(&path);
+                            let chosen = path.clone();
+                            check_item(path, on, move |s| s.shell = Some(chosen.clone()))
+                        }));
+                        entries
+                    },
+                ),
                 cx,
-                |this, _| {
-                    let current = this.settings.shell.clone();
-                    let mut entries = vec![check_item("로그인 셸", current.is_none(), |s| {
-                        s.shell = None
-                    })];
-                    entries.extend(system_shells().into_iter().map(|path| {
-                        let on = current.as_ref() == Some(&path);
-                        let chosen = path.clone();
-                        check_item(path, on, move |s| s.shell = Some(chosen.clone()))
-                    }));
-                    entries
-                },
             ))
             .when(s.shell.is_some(), |d| {
                 d.child(
-                    div()
-                        .px(px(10.))
-                        .py(px(4.))
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(div().flex_shrink_0().child("셸 인자"))
-                        .child(div().flex_1().child(Input::new(&self.shell_args_input))),
+                    self.scoped(
+                        "terminalShellArgs",
+                        div()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(div().flex_shrink_0().child("셸 인자"))
+                            .child(div().flex_1().child(Input::new(&self.shell_args_input))),
+                        cx,
+                    ),
                 )
             })
-            .child(choices_row(
-                ("start-dir", "새 탭 폴더", None),
-                settings::START_DIRS,
-                s.start_dir,
+            .child(self.scoped(
+                "terminalStartDir",
+                choices_row(
+                    ("start-dir", "새 탭 폴더", None),
+                    settings::START_DIRS,
+                    s.start_dir,
+                    cx,
+                    |s, v| s.start_dir = v,
+                ),
                 cx,
-                |s, v| s.start_dir = v,
             ))
-            .child(choices_row(
-                ("scrollback", "스크롤백", Some("새 탭부터")),
-                settings::SCROLLBACK,
-                s.scrollback,
+            .child(self.scoped(
+                "terminalScrollback",
+                choices_row(
+                    ("scrollback", "스크롤백", Some("새 탭부터")),
+                    settings::SCROLLBACK,
+                    s.scrollback,
+                    cx,
+                    |s, v| s.scrollback = v,
+                ),
                 cx,
-                |s, v| s.scrollback = v,
             ))
     }
 
@@ -5008,15 +5229,7 @@ impl CozzleApp {
         change: impl FnOnce(&mut crate::settings::BrowserSettings),
         cx: &mut Context<Self>,
     ) {
-        change(&mut self.settings.browser);
-        self.settings_error = self.settings.save().err();
-        let settings = self.settings.browser.clone();
-        for tab in self.workspaces.iter().flat_map(|ws| &ws.tabs) {
-            if let Some(browser) = &tab.browser {
-                browser.update(cx, |b, cx| b.apply_settings(&settings, cx));
-            }
-        }
-        cx.notify();
+        self.change_settings(cx, |s| change(&mut s.browser));
     }
 
     /// 열린 브라우저 탭 아무거나. 사이트 데이터는 모든 탭이 같은 저장소라 하나로 지운다.
@@ -5053,7 +5266,7 @@ impl CozzleApp {
         use crate::browser::Device;
         use crate::settings::{SearchEngine, ZOOM_STEPS};
 
-        let browser = &self.settings.browser;
+        let browser = &self.shown().browser;
         let row = |title: &'static str| {
             div()
                 .px(px(10.))
@@ -5184,18 +5397,26 @@ impl CozzleApp {
         div()
             .flex()
             .flex_col()
-            .child(row("검색 엔진").child(search))
-            .child(row("새 탭 시작 페이지").child(start))
-            .child(row("새 탭 화면 크기").child(device))
-            .child(row("확대 비율").child(zoom))
-            .child(toggle_row(
-                "external-links",
-                "새 창 링크를 기본 브라우저로 열기",
-                "끄면 같은 탭에서 연다",
-                browser.external_links,
-                cx.listener(|this, _, _, cx| {
-                    this.set_browser_settings(|b| b.external_links = !b.external_links, cx)
-                }),
+            .child(self.scoped("browser.searchEngine", row("검색 엔진").child(search), cx))
+            .child(self.scoped(
+                "browser.startPage",
+                row("새 탭 시작 페이지").child(start),
+                cx,
+            ))
+            .child(self.scoped("browser.device", row("새 탭 화면 크기").child(device), cx))
+            .child(self.scoped("browser.zoom", row("확대 비율").child(zoom), cx))
+            .child(self.scoped(
+                "browser.externalLinks",
+                toggle_row(
+                    "external-links",
+                    "새 창 링크를 기본 브라우저로 열기",
+                    "끄면 같은 탭에서 연다",
+                    browser.external_links,
+                    cx.listener(|this, _, _, cx| {
+                        this.set_browser_settings(|b| b.external_links = !b.external_links, cx)
+                    }),
+                ),
+                cx,
             ))
             .child(
                 row("사이트 데이터")
@@ -5216,6 +5437,213 @@ impl CozzleApp {
                     status_line(format!("설정을 저장하지 못했습니다: {e}"), true).px(px(10.))
                 }),
             )
+    }
+}
+
+/// 설정의 사용자·워크스페이스 범위.
+impl CozzleApp {
+    /// 설정 화면이 고치는 파일. 사용자가 고른 것이 없으면 워크스페이스 파일이 있을 때 워크스페이스, 없으면 사용자.
+    fn settings_scope(&self) -> settings::Scope {
+        let Some(ws) = self.workspaces.get(self.active_workspace) else {
+            return settings::Scope::User;
+        };
+        ws.settings_scope.unwrap_or(if ws.settings.exists() {
+            settings::Scope::Workspace
+        } else {
+            settings::Scope::User
+        })
+    }
+
+    /// 설정 화면의 범위를 바꾼다. 워크스페이스를 처음 고르면 빈 `.cozzle/settings.json`을 만든다.
+    fn choose_settings_scope(&mut self, scope: settings::Scope, cx: &mut Context<Self>) {
+        self.reload_settings(cx);
+        self.settings_error = None;
+        let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
+            return;
+        };
+        ws.settings_scope = Some(scope);
+        if scope == settings::Scope::Workspace {
+            self.settings_error = ws.settings.create(&ws.root).err();
+        }
+        cx.notify();
+    }
+
+    /// 설정 화면에 보일 값. 사용자 쪽은 사용자 파일 값, 워크스페이스 쪽은 덮어쓴 실제 값.
+    fn shown(&self) -> &Settings {
+        match self.settings_scope() {
+            settings::Scope::User => &self.user_settings,
+            settings::Scope::Workspace => &self.settings,
+        }
+    }
+
+    /// 설정 화면 맨 위의 "사용자 | 워크스페이스" 전환.
+    fn render_scope_switch(&self, cx: &Context<Self>) -> Div {
+        let ws = self.workspaces.get(self.active_workspace);
+        let name = ws.map(|ws| ws.name.clone()).unwrap_or_default();
+        let segment = |scope: settings::Scope, label: String| {
+            let on = self.settings_scope() == scope;
+            div()
+                .id(match scope {
+                    settings::Scope::User => "scope-user",
+                    settings::Scope::Workspace => "scope-workspace",
+                })
+                .flex_1()
+                .min_w(px(0.))
+                .h(px(26.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .text_size(px(12.))
+                .when(on, |d| {
+                    d.bg(theme::segment_on())
+                        .text_color(theme::text())
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!on, |d| {
+                    d.text_color(theme::text_muted())
+                        .hover(|d| d.text_color(theme::text()))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_settings_scope(scope, cx)))
+                .child(div().truncate().child(label))
+        };
+        let scope = self.settings_scope();
+        let has_file = ws.is_some_and(|ws| ws.settings.exists());
+        let where_ = match scope {
+            settings::Scope::User => "저장 위치: 사용자 · ~/.config/cozzle/settings.json",
+            settings::Scope::Workspace => "저장 위치: 워크스페이스 · .cozzle/settings.json",
+        };
+        // 워크스페이스 파일을 읽거나 쓰지 못하면 저장을 막고, 사용자 설정에 저장할지는 사용자가 고르게 한다.
+        let problem = match scope {
+            settings::Scope::Workspace => ws
+                .and_then(|ws| ws.settings.error.clone())
+                .map(|e| format!("파일을 읽지 못해 무시합니다: {e}"))
+                .or_else(|| self.settings_error.clone()),
+            settings::Scope::User => None,
+        };
+        let link = |id: &'static str, text: &'static str, to: settings::Scope| {
+            div()
+                .id(id)
+                .text_size(px(11.))
+                .text_color(theme::accent())
+                .hover(|d| d.underline())
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_settings_scope(to, cx)))
+                .child(text)
+        };
+        div()
+            .px(px(10.))
+            .pt(px(10.))
+            .pb(px(4.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                div()
+                    .p(px(2.))
+                    .flex()
+                    .gap(px(2.))
+                    .rounded(px(7.))
+                    .bg(theme::selection())
+                    .child(segment(settings::Scope::User, "사용자".into()))
+                    .child(segment(
+                        settings::Scope::Workspace,
+                        format!("워크스페이스 · {name}"),
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme::text_muted())
+                    .truncate()
+                    .child(where_),
+            )
+            .when(scope == settings::Scope::User && !has_file, |d| {
+                d.child(link(
+                    "make-workspace-settings",
+                    "이 워크스페이스 전용 설정 만들기",
+                    settings::Scope::Workspace,
+                ))
+            })
+            .children(problem.map(|e| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(status_line(e, true))
+                    .child(link(
+                        "save-to-user",
+                        "사용자 설정에 저장하기",
+                        settings::Scope::User,
+                    ))
+            }))
+    }
+
+    /// 설정 한 줄에 어느 범위의 값인지 붙인다. `key`는 settings.json의 키(브라우저는 `browser.zoom`처럼).
+    fn scoped(&self, key: &'static str, row: impl IntoElement, cx: &Context<Self>) -> Div {
+        let overridden = self
+            .workspaces
+            .get(self.active_workspace)
+            .is_some_and(|ws| ws.settings.has(key));
+        let tag = |text: &'static str, color: Rgba| {
+            div()
+                .px(px(10.))
+                .pb(px(4.))
+                .text_size(px(11.))
+                .text_color(color)
+                .child(text)
+        };
+        let base = div().relative().flex().flex_col().child(row);
+        match self.settings_scope() {
+            settings::Scope::User if overridden => {
+                base.child(tag("이 워크스페이스에서 덮어씀", theme::accent()))
+            }
+            settings::Scope::User => base,
+            // 워크스페이스 파일에 둘 수 없는 항목. 여기서 바꿔도 사용자 파일에 쓴다.
+            settings::Scope::Workspace if settings::user_only(key) => {
+                base.child(tag("사용자 설정에 저장", theme::text_muted()))
+            }
+            settings::Scope::Workspace if overridden => base
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(2.))
+                        .top(px(14.))
+                        .size(px(5.))
+                        .rounded_full()
+                        .bg(theme::accent()),
+                )
+                .child(
+                    div()
+                        .px(px(10.))
+                        .pb(px(4.))
+                        .flex()
+                        .gap(px(8.))
+                        .text_size(px(11.))
+                        .child(div().text_color(theme::accent()).child("워크스페이스"))
+                        .child(
+                            div()
+                                .id(key)
+                                .text_color(theme::text_muted())
+                                .hover(|d| d.text_color(theme::text()).underline())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.reset_workspace_setting(key, cx)
+                                }))
+                                .child("사용자 값으로 되돌리기"),
+                        ),
+                ),
+            settings::Scope::Workspace => match settings::safer_value(key) {
+                Some(false) => base.child(tag(
+                    "워크스페이스에는 끄기만 저장 · 켜면 사용자 설정에 저장",
+                    theme::text_muted(),
+                )),
+                Some(true) => base.child(tag(
+                    "워크스페이스에는 켜기만 저장 · 끄면 사용자 설정에 저장",
+                    theme::text_muted(),
+                )),
+                None => base,
+            },
+        }
     }
 }
 

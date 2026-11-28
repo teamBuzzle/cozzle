@@ -115,6 +115,11 @@ pub struct Workspace {
     pub marks: FileMarks,
     /// 상태를 읽는 중인지. 겹쳐 돌리지 않는다.
     pub marks_busy: bool,
+    /// `.cozzle/settings.json`이 사용자 설정을 덮어쓰는 값.
+    pub settings: crate::settings::Overlay,
+    /// 설정 화면에서 사용자가 고른 범위. 없으면 파일이 있을 때 워크스페이스, 없을 때 사용자.
+    /// 파일이 생기거나 사라지면 비운다.
+    pub settings_scope: Option<crate::settings::Scope>,
 }
 
 impl Workspace {
@@ -124,6 +129,7 @@ impl Workspace {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| root.to_string_lossy().into_owned());
         let changes = git_status(&root);
+        let settings = crate::settings::Overlay::load(&root);
         Self {
             name,
             tabs: vec![Tab::new(TabKind::Shell, root.clone())],
@@ -133,6 +139,8 @@ impl Workspace {
             changes,
             marks: FileMarks::default(),
             marks_busy: false,
+            settings,
+            settings_scope: None,
         }
     }
 
