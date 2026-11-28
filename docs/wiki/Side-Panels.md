@@ -75,9 +75,10 @@ Below the tree, **AI Editing** (AI 편집 중) lists the files that Claude Code 
 - Drag the line above the list to change its height. Double-click the line to fit the rows again. cozzle keeps the height after a restart.
 - Only files inside the workspace folder appear.
 
-cozzle reads the agent's session record, not file changes on disk, so your own edits do not appear:
+cozzle reads the agent's session record, so your own edits usually do not appear:
 - Claude Code: the `Edit`, `MultiEdit`, `Write` and `NotebookEdit` tools, including those of subagents.
 - Codex: file changes from `apply_patch`. When several Codex sessions run in one folder, each tab follows the session record that its own process has open.
+- Shell commands (Claude Code `Bash`, Codex `exec_command`): files in the workspace whose modification time changed while the command ran. A file you save yourself during that time can appear too. `.git`, `node_modules`, `target`, `.next`, `dist` and `build` are skipped.
 
 ## Source Control
 

@@ -6,6 +6,9 @@
 //! - Codex: `event_msg`의 `changes`(경로 → 바뀜). 지금 판은 `item_completed`의 `item.changes`(`FileChange`),
 //!   옛 판은 `patch_apply_begin`·`patch_apply_end`의 `changes`. 옮긴 파일은 `move_path`.
 //!
+//! - 셸 명령(Claude `Bash`, Codex `exec_command` 등)으로 고친 파일은 기록에 경로가 없다. 명령이 시작된 때
+//!   (`timestamp`)부터 결과가 붙은 때까지 워크스페이스에서 수정 시각이 바뀐 파일을 그 명령의 편집으로 센다.
+//!
 //! 기록은 지난번에 읽은 자리부터 새로 붙은 바이트만 읽는다. 끝나지 않은 줄은 다음에 읽는다.
 
 use std::collections::HashMap;
@@ -50,6 +53,8 @@ pub struct Tails {
     /// (프로세스 번호, 작업 폴더) → (찾은 때, 그 Codex가 쓰는 기록).
     codex: HashMap<(Option<u32>, PathBuf), (Instant, Option<PathBuf>)>,
     started: Option<SystemTime>,
+    /// 결과를 기다리는 셸 명령: 호출 id → 시작한 때.
+    shells: HashMap<String, SystemTime>,
     /// 지난번에 읽은 (프로세스 번호, 기록 파일, 읽은 자리). 화면 상태 덤프가 쓴다.
     pub watched: Vec<(Option<u32>, PathBuf, u64)>,
 }
@@ -67,10 +72,24 @@ impl Tails {
                 let offset = self.offsets.get(&file).map_or(0, |(o, _)| *o);
                 self.watched.push((target.pid, file.clone(), offset));
                 for line in lines {
-                    let paths = match target.agent {
+                    let mut paths = match target.agent {
                         Agent::Claude => claude_paths(&line, &target.cwd),
                         Agent::Codex => codex_paths(&line, &target.cwd),
                     };
+                    for shell in shell_events(&line, target.agent) {
+                        match shell {
+                            Shell::Start(id, at) => {
+                                self.shells.insert(id, at);
+                            }
+                            Shell::End(id) => {
+                                if let Some(at) = self.shells.remove(&id) {
+                                    // 기록 시각과 파일 시각의 어긋남을 조금 봐준다.
+                                    let since = at.checked_sub(Duration::from_secs(1)).unwrap_or(at);
+                                    paths.extend(changed_since(&target.root, since));
+                                }
+                            }
+                        }
+                    }
                     found.extend(paths.into_iter().filter_map(|p| {
                         Some(Found {
                             agent: target.agent,
@@ -237,6 +256,129 @@ pub fn codex_paths(line: &str, cwd: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// 셸 명령의 시작과 끝.
+#[derive(Debug, PartialEq)]
+pub enum Shell {
+    Start(String, SystemTime),
+    End(String),
+}
+
+const CODEX_SHELLS: [&str; 4] = ["exec_command", "shell", "shell_command", "local_shell"];
+
+/// 기록 한 줄의 셸 명령 시작·끝.
+pub fn shell_events(line: &str, agent: Agent) -> Vec<Shell> {
+    let hint = match agent {
+        Agent::Claude => "tool_",
+        Agent::Codex => "call",
+    };
+    if !line.contains(hint) {
+        return Vec::new();
+    }
+    let Ok(value) = serde_json::from_str::<Value>(line) else {
+        return Vec::new();
+    };
+    let at = value["timestamp"].as_str().and_then(parse_time);
+    let start = |id: &Value| Some(Shell::Start(id.as_str()?.to_owned(), at?));
+    let end = |id: &Value| Some(Shell::End(id.as_str()?.to_owned()));
+    match agent {
+        Agent::Claude => value["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| match item["type"].as_str()? {
+                "tool_use" if item["name"] == "Bash" => start(&item["id"]),
+                "tool_result" => end(&item["tool_use_id"]),
+                _ => None,
+            })
+            .collect(),
+        Agent::Codex => {
+            let payload = &value["payload"];
+            if value["type"] != "response_item" {
+                return Vec::new();
+            }
+            match payload["type"].as_str() {
+                Some("function_call" | "local_shell_call")
+                    if payload["type"] == "local_shell_call"
+                        || payload["name"]
+                            .as_str()
+                            .is_some_and(|n| CODEX_SHELLS.contains(&n)) =>
+                {
+                    start(&payload["call_id"]).into_iter().collect()
+                }
+                Some("function_call_output") => end(&payload["call_id"]).into_iter().collect(),
+                _ => Vec::new(),
+            }
+        }
+    }
+}
+
+/// `2026-11-28T13:35:48.123Z` 꼴(UTC)의 시각.
+fn parse_time(text: &str) -> Option<SystemTime> {
+    let num = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
+    if text.get(4..5)? != "-" || text.get(10..11)? != "T" {
+        return None;
+    }
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, min, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    let millis = match text.get(19..20) {
+        Some(".") => {
+            let frac: String = text[20..].chars().take_while(char::is_ascii_digit).collect();
+            format!("{frac:0<3}").get(..3)?.parse::<u64>().ok()?
+        }
+        _ => 0,
+    };
+    // 그레고리력 날짜를 1970-01-01부터의 날 수로 바꾼다.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = u64::try_from(days * 86_400 + h * 3600 + min * 60 + sec).ok()?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs) + Duration::from_millis(millis))
+}
+
+/// 셸 명령이 고친 파일을 찾을 때 들어가지 않는 폴더.
+const SKIP_DIRS: [&str; 8] = [".git", "node_modules", "target", ".next", "dist", "build", ".turbo", ".pnpm-store"];
+/// 한 번에 살펴보는 항목 수 상한. 큰 워크스페이스에서 멈추지 않게 한다.
+const WALK_LIMIT: usize = 50_000;
+
+/// `root` 아래에서 `since` 뒤에 수정 시각이 바뀐 파일.
+// ponytail: 명령마다 나무를 훑는다. 느리면 파일 시스템 알림으로 바꾼다.
+pub fn changed_since(root: &Path, since: SystemTime) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    let mut seen = 0;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > WALK_LIMIT {
+                return found;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                let name = entry.file_name();
+                if !SKIP_DIRS.iter().any(|s| name == *s) {
+                    stack.push(entry.path());
+                }
+            } else if kind.is_file()
+                && entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|t| t >= since)
+            {
+                found.push(entry.path());
+            }
+        }
+    }
+    found
+}
+
 /// `root` 안에 있으면 정리한 절대 경로. `..`을 풀고 심볼릭 링크를 따라간다.
 /// 지워진 파일은 있는 부모까지 따라간 뒤 남은 이름을 붙인다.
 pub fn inside(path: &Path, root: &Path) -> Option<PathBuf> {
@@ -373,6 +515,47 @@ mod tests {
         // 사용자 줄의 도구 결과는 편집이 아니다.
         assert!(claude_paths(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool_use"}]}}"#, cwd).is_empty());
         assert!(claude_paths("{\"tool_use\" broken", cwd).is_empty());
+    }
+
+    #[test]
+    fn shell_commands_and_files_they_touch() {
+        let t = parse_time("2026-11-28T13:35:48.120Z").unwrap();
+        assert_eq!(
+            t.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis(),
+            1_795_872_948_120
+        );
+        assert_eq!(parse_time("1970-01-01T00:00:01Z"), Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1)));
+        assert_eq!(parse_time("nope"), None);
+        let bash = r#"{"type":"assistant","timestamp":"1970-01-01T00:00:01Z","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"sed -i x a"}},{"type":"tool_use","id":"r1","name":"Read","input":{}}]}}"#;
+        assert_eq!(
+            shell_events(bash, Agent::Claude),
+            vec![Shell::Start("b1".into(), SystemTime::UNIX_EPOCH + Duration::from_secs(1))]
+        );
+        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":"ok"}]}}"#;
+        assert_eq!(shell_events(result, Agent::Claude), vec![Shell::End("b1".into())]);
+        let call = r#"{"timestamp":"1970-01-01T00:00:02Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{}","call_id":"c1"}}"#;
+        assert_eq!(
+            shell_events(call, Agent::Codex),
+            vec![Shell::Start("c1".into(), SystemTime::UNIX_EPOCH + Duration::from_secs(2))]
+        );
+        let other = r#"{"timestamp":"1970-01-01T00:00:02Z","type":"response_item","payload":{"type":"function_call","name":"find_symbol","call_id":"c2"}}"#;
+        assert!(shell_events(other, Agent::Codex).is_empty());
+        let out = r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"x"}}"#;
+        assert_eq!(shell_events(out, Agent::Codex), vec![Shell::End("c1".into())]);
+
+        // 명령 뒤에 바뀐 파일만, 건너뛰는 폴더는 빼고.
+        let dir = temp("shell");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules/x")).unwrap();
+        std::fs::write(dir.join("old.txt"), "x").unwrap();
+        let since = SystemTime::now();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(dir.join("src/new.rs"), "x").unwrap();
+        std::fs::write(dir.join("node_modules/x/i.js"), "x").unwrap();
+        let old = std::fs::File::options().write(true).open(dir.join("old.txt")).unwrap();
+        old.set_modified(since - Duration::from_secs(60)).unwrap();
+        assert_eq!(changed_since(&dir, since), vec![dir.join("src/new.rs")]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
