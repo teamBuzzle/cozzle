@@ -100,13 +100,15 @@ cozzle notify "完成" "测试通过"
 
 | 时机 | 请求 | 发送内容 |
 |---|---|---|
-| Cozzle 终端中正在运行 Claude Code 时 | 为显示套餐额度，请求 `GET https://api.anthropic.com/api/oauth/usage`，最多每 5 分钟一次 | 你自己的 Claude Code OAuth token，在需要时从 macOS 钥匙串（其他系统为 `~/.claude/.credentials.json`）读取。token 只通过标准输入传给 `curl`，因此不会出现在进程列表中。Cozzle 不会保存它。 |
 | Git 图标签页显示提交作者时 | 从 Gravatar（`gravatar.com/avatar/<md5>`）获取头像；`users.noreply.github.com` 地址则从 GitHub 获取 | 只发送作者邮箱的 MD5 哈希。对于 GitHub noreply 地址，使用地址中本就公开的用户 ID 或登录名。结果（包括"无头像"）缓存在 `~/.cache/cozzle/avatars`，每个地址只请求一次。 |
 | 在浏览器地址栏输入的不是网址时 | 用这段文字进行 Google 搜索 | 你输入的文字 |
+| Cozzle 检查新版本时：启动 10 秒后、之后每 6 小时，以及在菜单中选择“업데이트 확인…”（检查更新）时 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`。点击“立即更新”后，从 `github.com`、`release-assets.githubusercontent.com` 和 `objects.githubusercontent.com` 下载发布的 zip 和 `SHA256SUMS.txt` | 不发送任何内容。没有登录凭据，只带 `User-Agent: Cozzle/<version>` 请求头。要停止自动检查，可在 设置 → 智能体 →“업데이트 자동 확인”（自动检查更新）中关闭，或在 `~/.config/cozzle/settings.json` 中写入 `"updateCheck": false`。工作区设置文件无法开启或关闭它。 |
+
+**获取 Claude 用量不需要网络。** Cozzle 不读取 Claude Code 的登录 token，也不读取钥匙串，不调用任何用量 API。在 Cozzle 终端中运行 `claude` 时，Cozzle 会加上 `--settings`，把状态栏命令设为 `cozzle-cli statusline`。该命令把 Claude Code 传来的状态栏 JSON（模型、上下文、套餐额度）保存到 `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json`（权限 0600，超过 7 天的文件会被删除）。之后它会运行你自己的状态栏命令，但只采用托管策略或你的 `~/.claude/settings.json` 中设置的命令，绝不运行项目 `.claude/settings*.json` 中的命令。Codex 用量从 Codex 会话记录中读取。
 
 **CLI 仅限本地，范围受控。** Cozzle 启动时只在 `127.0.0.1` 的一个随机空闲端口上监听，并用操作系统随机源生成 48 个字符的 token。地址和 token 只通过环境变量传给 Cozzle 打开的终端。token 不对的请求会被拒绝，请求大小也有上限。`cozzle` 链接放在权限为 `0700` 的用户专属目录，而不是共享的临时目录。
 
-**Cozzle 在磁盘上保存的内容。** 设置和恢复状态保存在 `~/.config/cozzle/`（`settings.json`、`session.json`、已安装的扩展和用户脚本）。Cozzle 不会写入 Claude 或 Codex 的令牌、密码或密钥。和普通浏览器一样，浏览器标签页会保留网站 Cookie 和数据以保持登录：保存在操作系统 WebView 的存储中，会话 Cookie 另存于 `~/.config/cozzle/browser-session-cookies.plist`（仅本人可读，权限 600）。在 设置 → 浏览器 →“清除 Cookie 和网站数据”可同时清除两者。头像缓存在 `~/.cache/cozzle/avatars`。
+**Cozzle 在磁盘上保存的内容。** 设置和恢复状态保存在 `~/.config/cozzle/`（`settings.json`、`session.json`、已安装的扩展和用户脚本）。Cozzle 不会写入 Claude 或 Codex 的令牌或密钥。浏览器中保存的登录信息只把网站、用户名和备注放在 `~/.config/cozzle/logins.json`；密码和两步验证密钥只存入 macOS 钥匙串，作为 Cozzle 自己的条目（服务名 `Cozzle Browser Login`）。和普通浏览器一样，浏览器标签页会保留网站 Cookie 和数据以保持登录：保存在操作系统 WebView 的存储中，会话 Cookie 另存于 `~/.config/cozzle/browser-session-cookies.plist`（仅本人可读，权限 600）。在 设置 → 浏览器 →“清除 Cookie 和网站数据”可同时清除两者。头像缓存在 `~/.cache/cozzle/avatars`。
 
 **智能体权限由你决定。** 为了效率，跳过权限确认默认开启。如果需要审批，可以在设置中关闭开关，或在 `~/.config/cozzle/settings.json` 中设置 `"bypassPermissions": false`。此后启动的所有 Claude Code 和 Codex 会话都会生效。你自己传入的参数始终优先。
 

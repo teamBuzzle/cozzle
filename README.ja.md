@@ -100,13 +100,15 @@ Linux と Windows では `⌘` が `Ctrl` になり、文字キーには修飾�
 
 | いつ | リクエスト | 送信する内容 |
 |---|---|---|
-| Cozzle のターミナルで Claude Code が動いているとき | プランの利用枠を表示するため `GET https://api.anthropic.com/api/oauth/usage`（最大 5 分に 1 回） | あなた自身の Claude Code OAuth トークン。必要なときに macOS キーチェーン（その他の OS では `~/.claude/.credentials.json`）から読み取ります。トークンは標準入力経由でのみ `curl` に渡すため、プロセス一覧には現れません。Cozzle はこれを保存しません。 |
 | Git グラフタブがコミット作成者を表示するとき | Gravatar（`gravatar.com/avatar/<md5>`）のアバター画像、`users.noreply.github.com` のアドレスは GitHub のアバター | 作成者メールアドレスの MD5 ハッシュのみ。GitHub の noreply アドレスでは、アドレスにすでに公開されているユーザー ID またはログイン名を使います。結果（「画像なし」も含む）は `~/.cache/cozzle/avatars` にキャッシュし、アドレスごとに 1 回しか問い合わせません。 |
 | ブラウザのアドレスバーに URL ではない文字列を入力したとき | その文字列で Google 検索 | 入力した文字列 |
+| Cozzle が新しいバージョンを確認するとき。起動の 10 秒後、その後 6 時間ごと、メニューの「업데이트 확인…」（アップデートを確認）を選んだとき | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`。「今すぐアップデート」を押すと、`github.com`、`release-assets.githubusercontent.com`、`objects.githubusercontent.com` からリリースの zip と `SHA256SUMS.txt` をダウンロードします | 何も送りません。認証情報はなく、`User-Agent: Cozzle/<version>` ヘッダーだけが付きます。自動確認は 設定 → エージェント →「업데이트 자동 확인」（アップデートを自動確認）をオフにするか、`~/.config/cozzle/settings.json` に `"updateCheck": false` と書くと止まります。ワークスペースの設定ファイルではオン・オフできません。 |
+
+**Claude の利用状況はネットワークを使わずに取得します。** Cozzle は Claude Code のログイントークンもキーチェーンも読まず、利用状況 API も呼びません。Cozzle のターミナルで `claude` を実行すると、ステータスラインのコマンドを `cozzle-cli statusline` にする `--settings` を付けます。このコマンドは Claude Code から渡されたステータスラインの JSON（モデル、コンテキスト、プランの利用枠）を `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json` に保存します（権限 0600、7 日より古いファイルは削除）。そのあと、あなた自身のステータスラインコマンドを実行します。ただし管理ポリシーかユーザーの `~/.claude/settings.json` で設定したものだけで、プロジェクトの `.claude/settings*.json` のものは実行しません。Codex の利用状況は Codex のセッション記録から読みます。
 
 **CLI はローカル限定で範囲も限定的。** Cozzle は起動時に `127.0.0.1` のランダムな空きポートでのみ待ち受け、OS の乱数源から 48 文字のトークンを生成します。アドレスとトークンは、Cozzle が開いたターミナルにだけ環境変数で渡されます。正しいトークンのないリクエストは拒否し、リクエストサイズにも上限があります。`cozzle` のリンクは共有の一時フォルダではなく、パーミッション `0700` のユーザー専用ディレクトリに置きます。
 
-**Cozzle がディスクに残すもの。** 設定と復元状態は `~/.config/cozzle/`（`settings.json`、`session.json`、インストールした拡張機能・ユーザースクリプト）に置きます。Claude・Codex のトークン、パスワード、鍵は書き込みません。ブラウザタブは通常のブラウザと同じくログインを保つため、サイトの Cookie とデータを残します。OS の Web ビューのストアと、セッション Cookie だけを入れる `~/.config/cozzle/browser-session-cookies.plist`（本人のみ読める権限 600）です。設定 → ブラウザ →「Cookie とサイトデータを消去」で両方を消せます。プロフィール画像は `~/.cache/cozzle/avatars` にキャッシュします。
+**Cozzle がディスクに残すもの。** 設定と復元状態は `~/.config/cozzle/`（`settings.json`、`session.json`、インストールした拡張機能・ユーザースクリプト）に置きます。Claude・Codex のトークンと鍵は書き込みません。ブラウザに保存したログイン情報は、サイト・ユーザー名・メモだけを `~/.config/cozzle/logins.json` に置き、パスワードと 2 段階認証のシークレットは macOS キーチェーンにだけ、Cozzle 専用の項目（サービス名 `Cozzle Browser Login`）として保存します。ブラウザタブは通常のブラウザと同じくログインを保つため、サイトの Cookie とデータを残します。OS の Web ビューのストアと、セッション Cookie だけを入れる `~/.config/cozzle/browser-session-cookies.plist`（本人のみ読める権限 600）です。設定 → ブラウザ →「Cookie とサイトデータを消去」で両方を消せます。プロフィール画像は `~/.cache/cozzle/avatars` にキャッシュします。
 
 **エージェントの権限はあなたが決める。** 権限確認のスキップは、速さのためにデフォルトでオンです。承認を必須にするには、設定でスイッチをオフにするか、`~/.config/cozzle/settings.json` に `"bypassPermissions": false` を設定してください。以降に起動するすべての Claude Code・Codex セッションに適用されます。自分で渡したフラグが常に優先されます。
 

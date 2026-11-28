@@ -3,7 +3,7 @@ type: Reference
 title: "설정"
 description: "Cozzle 설정 항목과 기본값, 설정 파일, Cozzle이 쓰는 그 밖의 파일을 정리합니다."
 tags: [settings]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
   - id: app
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/app.rs
@@ -14,6 +14,9 @@ sources:
   - id: extensions
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/extensions.rs
     title: "src/extensions.rs"
+  - id: update
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/update.rs
+    title: "src/update.rs"
 ---
 
 [English](Settings.md) | 한국어
@@ -46,7 +49,7 @@ Cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 |---|---|
 | 어떤 값이든 받음 | 터미널 글꼴·글자 크기·굵기·줄 간격·색 테마·커서 모양·커서 깜빡임·선택하면 복사·벨·새 탭 폴더·스크롤백, 브라우저 검색 엔진·새 탭 화면 크기·확대 비율 |
 | 더 안전한 값만 받음 | 권한 확인 없이 실행은 끄기만, 여러 줄 붙여넣기 확인·실행 중이면 닫기 확인은 켜기만. **이 프로젝트**에서 반대쪽으로 바꾸면 모든 프로젝트에 저장됩니다 |
-| 모든 프로젝트에서만 | 셸·셸 인자, 새 탭 시작 페이지, 새 창 링크, 작업 중 잠자기 막기, 시스템 알림, 단축키, 확장 |
+| 모든 프로젝트에서만 | 셸·셸 인자, 새 탭 시작 페이지, 새 창 링크, 작업 중 잠자기 막기, 시스템 알림, 업데이트 자동 확인, 단축키, 확장 |
 
 - 받지 않는 키가 파일에 있으면 무시하고 알림으로 알립니다. 읽지 못하는 파일은 통째로 무시하고, 화면에서 덮어쓰지도 않습니다.
 - `.cozzle` 폴더나 설정 파일이 심볼릭 링크면 읽지도 쓰지도 않습니다.
@@ -60,6 +63,7 @@ Cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 | 권한 확인 없이 실행 | 켜짐 | Cozzle 터미널에서 연 Claude Code·Codex를 권한 확인 없이 돌립니다. 새로 여는 세션부터 적용. [AI 에이전트](AI-Agents-ko.md#권한-확인-없이-실행) |
 | 작업 중 잠자기 막기 | 켜짐 | Claude Code·Codex가 도는 동안 화면이 꺼지거나 잠들지 않게 합니다. macOS·Linux만. [AI 에이전트](AI-Agents-ko.md#작업-중-잠자기-막기) |
 | 시스템 알림 | 켜짐 | 알림을 운영체제 알림 센터에도 띄웁니다. 아래 **알림 테스트** 버튼으로 확인합니다. [알림](Side-Panels-ko.md#알림) |
+| 업데이트 자동 확인 | 켜짐 | 켜고 10초 뒤와 6시간마다 GitHub Releases에서 새 버전을 확인합니다. 꺼도 메뉴의 **업데이트 확인…**은 됩니다. [보안과 개인정보](Security-and-Privacy-ko.md#밖으로-나가는-네트워크-요청)[^update] |
 
 ## 터미널
 
@@ -145,3 +149,4 @@ Cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 [^app]: [src/app.rs](../../src/app.rs)
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
+[^update]: [src/update.rs](../../src/update.rs)

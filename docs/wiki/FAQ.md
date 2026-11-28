@@ -3,7 +3,7 @@ type: Guide
 title: "FAQ and troubleshooting"
 description: "Fixes for common Cozzle problems, listed by symptom, and the known limitations."
 tags: [troubleshooting, faq]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
   - id: extensions
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/extensions.rs
@@ -11,6 +11,9 @@ sources:
   - id: close-prs
     resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/close-external-prs.yml
     title: ".github/workflows/close-external-prs.yml"
+  - id: usage
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/usage.rs
+    title: "src/usage.rs"
 ---
 
 English | [한국어](FAQ-ko.md)
@@ -52,7 +55,12 @@ This message means "can be used only in a terminal opened by the Cozzle app". Yo
 
 ### Claude limits are missing in the status bar
 
-You need to be signed in to Claude Code, and `curl` must be installed. When the usage API fails, Cozzle leaves the field empty and does not ask again for 5 minutes. The model and context come from the session log, so they still appear.
+Cozzle reads the limits from the Claude Code status line that `cozzle-cli statusline` saves.[^usage] The field stays empty when:
+
+- You started Claude Code with `command claude` or with your own `--settings`, so Cozzle did not set its status line command.
+- No Claude Code status line with limits was saved in the last hour.
+
+The model and context can also come from the session log, so they still appear. See [AI agents](AI-Agents.md#usage-and-context-display).
 
 ### Avatar does not update
 
@@ -124,3 +132,4 @@ Pull requests from outside the team are closed automatically.[^close-prs] Send b
 
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^close-prs]: [.github/workflows/close-external-prs.yml](../../.github/workflows/close-external-prs.yml)
+[^usage]: [src/usage.rs](../../src/usage.rs)

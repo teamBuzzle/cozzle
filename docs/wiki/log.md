@@ -2,6 +2,7 @@
 
 ## 2026-11-28
 
+* **Update**: Cozzle now gets Claude usage from the Claude Code status line (`cozzle-cli statusline`) and no longer reads the sign-in token or the Keychain. Rewrote the usage section in Security and Privacy and the usage table in AI Agents, updated the missing-limits entry in FAQ, added the update check (`api.github.com` releases, **Check for Updates…**, `updateCheck`) to Security and Privacy and Settings, and documented that saved browser login secrets live in the macOS Keychain as `Cozzle Browser Login` items.
 * **Update**: Renamed the settings scopes to **This project** and **All projects** on the Settings, Security and Privacy, and Cozzle CLI pages, and described the new labels in Settings.
 * **Update**: Documented passkeys in the browser tab (signed release builds only, blocked for agents).
 * **Move**: Moved the bundle source to `docs/wiki/` in the main repository. Links between pages now use the `.md` file form, and `.claude/skills/cozzle-wiki/scripts/publish.py` copies the bundle to the GitHub wiki without frontmatter and with Korean page names.

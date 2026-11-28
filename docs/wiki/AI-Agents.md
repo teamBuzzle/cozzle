@@ -3,7 +3,7 @@ type: Guide
 title: "AI agents"
 description: "How Cozzle works with Claude Code and Codex: the added guide, subagents, permissions, keeping awake and the usage display."
 tags: [agents, claude-code, codex]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
   - id: cli
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/bin/cozzle-cli.rs
@@ -121,12 +121,14 @@ The status bar shows this only while an agent runs in a Cozzle terminal. It refr
 
 | Item | Source |
 |---|---|
-| Model | The latest session log in that terminal's working folder |
-| Remaining context | The token count of the last response in the same log. For Claude, the window is taken as 200K, or 1M when the model name contains `[1m]` or the count is over 200K (an estimate) |
-| Claude 5-hour and weekly limits | Cozzle asks the Anthropic usage API with the sign-in token that Claude Code saved. The answer is cached for 5 minutes. On failure, the field stays empty |
+| Model | The Claude Code status line (see below). If it is missing or older than the log, the latest session log in that terminal's working folder |
+| Remaining context | The Claude Code status line. Otherwise, the token count of the last response in the same log. For Claude, the window is taken as 200K, or 1M when the model name contains `[1m]` or the count is over 200K (an estimate) |
+| Claude 5-hour and weekly limits | The newest Claude Code status line saved in the last hour, from any session. Without one, the field stays empty |
 | Codex limits | The values in the Codex session log |
 
-When the same tool runs in several terminals, the tab you are viewing comes first. How Cozzle handles the usage API and the token is in [Security and privacy](Security-and-Privacy.md).
+For Claude Code, Cozzle starts `claude` with `--settings` that sets its status line command to `cozzle-cli statusline`. That command saves the status line JSON of each session to `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`, then runs your own status line command, if you set one, and shows its output. Cozzle reads no sign-in token and sends no request for usage.[^cli]
+
+When the same tool runs in several terminals, the tab you are viewing comes first. What the status line files hold and which status line command runs is in [Security and privacy](Security-and-Privacy.md#how-cozzle-gets-claude-usage).
 
 ## Continue a session
 

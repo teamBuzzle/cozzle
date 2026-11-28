@@ -3,7 +3,7 @@ type: Guide
 title: "자주 묻는 질문·문제 해결"
 description: "증상별 Cozzle 문제 해결 방법과 알려진 한계를 정리합니다."
 tags: [troubleshooting, faq]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
   - id: extensions
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/extensions.rs
@@ -11,6 +11,9 @@ sources:
   - id: close-prs
     resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/close-external-prs.yml
     title: ".github/workflows/close-external-prs.yml"
+  - id: usage
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/usage.rs
+    title: "src/usage.rs"
 ---
 
 [English](FAQ.md) | 한국어
@@ -52,7 +55,12 @@ Cozzle 밖 터미널이거나, 환경 변수 `COZZLE_ADDR`·`COZZLE_TOKEN`이 �
 
 ### 하단에 Claude 한도(5시간·주간)가 안 나온다
 
-Claude Code에 로그인되어 있어야 하고, `curl`이 있어야 합니다. 사용량 API가 실패하면 5분 동안 비워 두고 다시 묻지 않습니다. 모델과 컨텍스트는 세션 기록에서 읽으므로 따로 나옵니다.
+한도는 `cozzle-cli statusline`이 저장한 Claude Code 상태 줄에서 읽습니다.[^usage] 다음일 때 비어 있습니다.
+
+- `command claude`로 실행했거나 `--settings`를 직접 줘서, Cozzle이 상태 줄 명령을 정하지 않았습니다.
+- 최근 1시간 안에 한도가 담긴 Claude Code 상태 줄이 저장되지 않았습니다.
+
+모델과 컨텍스트는 세션 기록에서도 읽으므로 따로 나옵니다. [AI 에이전트](AI-Agents-ko.md#사용량컨텍스트-표시)를 보세요.
 
 ### 프로필 이미지가 안 바뀐다
 
@@ -124,3 +132,4 @@ rm ~/.cache/cozzle/avatars/*.none
 
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^close-prs]: [.github/workflows/close-external-prs.yml](../../.github/workflows/close-external-prs.yml)
+[^usage]: [src/usage.rs](../../src/usage.rs)

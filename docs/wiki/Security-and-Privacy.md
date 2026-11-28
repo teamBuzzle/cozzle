@@ -3,7 +3,7 @@ type: Policy
 title: "Security and privacy"
 description: "What Cozzle sends over the network, what it keeps on disk, how the CLI channel is protected, and the license terms."
 tags: [security, privacy, license]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
   - id: settings
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
@@ -17,6 +17,15 @@ sources:
   - id: usage
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/usage.rs
     title: "src/usage.rs"
+  - id: statusline
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/bin/cozzle-cli.rs
+    title: "src/bin/cozzle-cli.rs"
+  - id: update
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/update.rs
+    title: "src/update.rs"
+  - id: logins
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/logins.rs
+    title: "src/logins.rs"
   - id: ipc
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ipc.rs
     title: "src/ipc.rs"
@@ -47,13 +56,18 @@ Cozzle runs locally. It has no account, no server and no telemetry (usage data c
 
 ## Outbound network requests
 
-Cozzle makes only two kinds of requests on its own. Both use `curl`.[^avatar][^usage]
+Cozzle makes only two kinds of requests on its own: avatar images and the update check. Both use `curl`.[^avatar][^update]
 
 | When | Where | What is sent |
 |---|---|---|
 | The Git graph tab downloads a commit author's image for the first time | `www.gravatar.com` | The MD5 hash of the author's email |
 | 〃 (when the author has a GitHub noreply address) | `avatars.githubusercontent.com`, `github.com` | The GitHub user ID or login that is already in the address |
-| Claude Code runs in a Cozzle terminal, at most once every 5 minutes | `api.anthropic.com/api/oauth/usage` | The sign-in token that Claude Code saved. Cozzle asks for the remaining 5-hour and weekly limits |
+| 10 seconds after launch, then every 6 hours, and when you choose **Check for Updates…** (업데이트 확인…) in the menu | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | Nothing. The request has no sign-in and only the header `User-Agent: Cozzle/<version>` |
+| You click **Update Now** (지금 업데이트) on the update card | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Nothing. Cozzle downloads the release zip and `SHA256SUMS.txt` |
+
+To turn off the automatic update check, turn off Settings → Agent → **Check for updates automatically** (업데이트 자동 확인), or set `"updateCheck": false` in `~/.config/cozzle/settings.json`. A workspace `.cozzle/settings.json` cannot turn it off or on. **Check for Updates…** in the menu still works when the setting is off.[^update][^settings]
+
+Cozzle sends no request to get Claude usage. See [How Cozzle gets Claude usage](#how-cozzle-gets-claude-usage).
 
 All other network use comes from something you or an agent asked for:
 
@@ -61,18 +75,15 @@ All other network use comes from something you or an agent asked for:
 - Requests from browser extensions and user scripts that you installed.
 - **Push** in Source Control (`git push`), commands you run in terminals, and the traffic of Claude Code and Codex themselves.
 
-## Claude sign-in token
+## How Cozzle gets Claude usage
 
-To show usage, Cozzle **only reads** the OAuth token that Claude Code saved. Cozzle does not store the token.
+Cozzle does not read the Claude Code sign-in token or the Keychain, and it does not call a usage API. The model, context and plan limits come from the Claude Code status line.[^statusline][^usage]
 
-| Operating system | Where Cozzle reads it |
-|---|---|
-| macOS | The Keychain item `Claude Code-credentials` (`security find-generic-password`) |
-| Others | `~/.claude/.credentials.json` |
+1. When you run `claude` in a Cozzle terminal, Cozzle adds `--settings` that sets the status line command to `cozzle-cli statusline`. If you pass `--settings` yourself, Cozzle adds nothing.
+2. Claude Code sends the status line JSON to that command. The command saves it to `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json`, readable only by you (mode 600). Files not changed for 7 days are deleted.
+3. If you set your own status line command, `cozzle-cli statusline` then runs it with the same input and prints its output. Cozzle takes this command only from managed policy settings or your `~/.claude/settings.json`, never from a project's `.claude/settings*.json`.
 
-- Cozzle uses the Keychain only to read this one item. It never writes to the Keychain.
-- The token goes to `curl` through standard input only, so it does not appear in the process list (`ps`).
-- If Claude Code does not run in a Cozzle terminal, Cozzle does not read the token.
+This uses no network. Codex usage is read from the Codex session log.
 
 ## The Cozzle CLI channel
 
@@ -98,7 +109,7 @@ To show usage, Cozzle **only reads** the OAuth token that Claude Code saved. Coz
 
 ## Workspace settings file
 
-A `.cozzle/settings.json` in a repository can be written by someone else. Cozzle accepts only appearance and convenience settings from it. Skip permission prompts can only be turned off, and the paste and close confirmations can only be turned on. The shell, start page, link handling, sleep prevention and system notifications change only under **All projects** (`~/.config/cozzle/settings.json`). Cozzle neither reads nor writes the `.cozzle` folder or the file if it is a symbolic link, and it writes the file through a temporary file that replaces it.[^settings] The full list is in [Settings](Settings.md#this-project-and-all-projects).
+A `.cozzle/settings.json` in a repository can be written by someone else. Cozzle accepts only appearance and convenience settings from it. Skip permission prompts can only be turned off, and the paste and close confirmations can only be turned on. The shell, start page, link handling, sleep prevention, system notifications and the automatic update check change only under **All projects** (`~/.config/cozzle/settings.json`). Cozzle neither reads nor writes the `.cozzle` folder or the file if it is a symbolic link, and it writes the file through a temporary file that replaces it.[^settings] The full list is in [Settings](Settings.md#this-project-and-all-projects).
 
 ## Agent configuration list
 
@@ -110,13 +121,17 @@ The graph offers only checkout and branch creation. It has no actions that canno
 
 ## What stays on disk
 
-Cozzle never stores Claude or Codex tokens, passwords or keys. Like any browser, browser tabs keep site cookies and data so that you stay signed in.[^browser-data]
+Cozzle never stores Claude or Codex tokens or keys. Like any browser, browser tabs keep site cookies and data so that you stay signed in.[^browser-data]
+
+Saved browser logins keep their passwords and two-factor (TOTP) secrets only in the macOS Keychain, as Cozzle's own generic password items with the service name `Cozzle Browser Login`. Cozzle never reads Keychain items that other apps saved.[^logins]
 
 | File | Contents |
 |---|---|
 | `~/.config/cozzle/settings.json` | Terminal and browser settings, agent switches |
 | `~/.config/cozzle/session.json` | Workspace paths, tab names and working folders, browser addresses, editor file paths, agent session IDs, split view and sidebar state |
 | Operating system web view store | Site cookies, localStorage, IndexedDB. On macOS, `~/Library/WebKit/<app name>` and `~/Library/HTTPStorages/<app name>`. On Windows and Linux, a Cozzle folder under the user data folder |
+| `~/.config/cozzle/logins.json` | The list of saved browser logins: site origin, user name, note, and whether a two-factor secret exists. No passwords |
+| `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/` | The latest Claude Code status line JSON of each session (mode 600). Deleted after 7 days without change |
 | `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS). Readable only by you (mode 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | Installed extensions and user scripts, and the list of turned-off items |
 | `~/.cache/cozzle/avatars/` | Avatar images. File names are the MD5 hash of the email |
@@ -142,6 +157,9 @@ Cozzle is released under the [MIT License](https://github.com/teamBuzzle/cozzle/
 [^readme]: [README.md](../../README.md)
 [^avatar]: [src/avatar.rs](../../src/avatar.rs)
 [^usage]: [src/usage.rs](../../src/usage.rs)
+[^statusline]: [src/bin/cozzle-cli.rs](../../src/bin/cozzle-cli.rs)
+[^update]: [src/update.rs](../../src/update.rs)
+[^logins]: [src/logins.rs](../../src/logins.rs)
 [^ipc]: [src/ipc.rs](../../src/ipc.rs)
 [^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)

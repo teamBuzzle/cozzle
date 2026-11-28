@@ -3,7 +3,7 @@ type: Guide
 title: "AI 에이전트"
 description: "Cozzle이 Claude Code·Codex와 함께 동작하는 방식: 붙이는 안내, 서브에이전트, 권한, 잠자기 막기, 사용량 표시를 다룹니다."
 tags: [agents, claude-code, codex]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
   - id: cli
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/bin/cozzle-cli.rs
@@ -119,12 +119,14 @@ Cozzle 터미널에서 Claude Code나 Codex가 도는 동안 화면이 꺼지거
 
 | 항목 | 읽는 곳 |
 |---|---|
-| 모델 | 그 터미널 작업 폴더의 최신 세션 기록 |
-| 남은 컨텍스트 | 같은 기록의 마지막 응답 토큰 수. Claude는 창 크기를 200K로 보고, 모델 이름에 `[1m]`이 있거나 200K를 넘었으면 1M으로 봅니다(어림값) |
-| Claude 5시간·주간 남은 한도 | Claude Code가 저장한 로그인 토큰으로 Anthropic 사용량 API에 묻습니다. 5분 동안 기억하고, 실패하면 조용히 비웁니다 |
+| 모델 | Claude Code 상태 줄(아래 설명). 없거나 기록보다 오래됐으면 그 터미널 작업 폴더의 최신 세션 기록 |
+| 남은 컨텍스트 | Claude Code 상태 줄. 없으면 같은 기록의 마지막 응답 토큰 수. Claude는 창 크기를 200K로 보고, 모델 이름에 `[1m]`이 있거나 200K를 넘었으면 1M으로 봅니다(어림값) |
+| Claude 5시간·주간 남은 한도 | 최근 1시간 안에 저장된 Claude Code 상태 줄 중 가장 새것(세션 무관). 없으면 비워 둡니다 |
 | Codex 한도 | Codex 세션 기록에 남은 값 |
 
-여러 터미널에서 같은 도구가 돌면 지금 보는 탭을 먼저 씁니다. 사용량 API와 토큰을 다루는 방식은 [보안과 개인정보](Security-and-Privacy-ko.md)에 있습니다.
+Cozzle 터미널에서 `claude`를 실행하면, Cozzle이 상태 줄 명령을 `cozzle-cli statusline`으로 정하는 `--settings`를 붙입니다. 이 명령은 세션마다 상태 줄 JSON을 `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`에 저장한 뒤, 사용자가 정해 둔 상태 줄 명령이 있으면 그것을 돌려 출력을 보여 줍니다. 로그인 토큰은 읽지 않고, 사용량을 묻는 요청도 보내지 않습니다.[^cli]
+
+여러 터미널에서 같은 도구가 돌면 지금 보는 탭을 먼저 씁니다. 상태 줄 파일에 무엇이 남고 어떤 상태 줄 명령이 도는지는 [보안과 개인정보](Security-and-Privacy-ko.md#claude-사용량을-얻는-방식)에 있습니다.
 
 ## 세션 이어 하기
 

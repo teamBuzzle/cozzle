@@ -3,7 +3,7 @@ type: Reference
 title: "Settings"
 description: "Every Cozzle setting with its default value, the settings file and the other files Cozzle uses."
 tags: [settings]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
   - id: app
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/app.rs
@@ -14,6 +14,9 @@ sources:
   - id: extensions
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/extensions.rs
     title: "src/extensions.rs"
+  - id: update
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/update.rs
+    title: "src/update.rs"
 ---
 
 English | [한국어](Settings-ko.md)
@@ -46,7 +49,7 @@ A project file comes with the repository, so someone else can write it. Cozzle l
 |---|---|
 | Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, new tab folder, scrollback; browser search engine, new tab viewport size, zoom |
 | Safer value only | Skip permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing them the other way under **This project** saves to all projects |
-| All projects only | Shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications, shortcuts, extensions |
+| All projects only | Shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications, check for updates automatically, shortcuts, extensions |
 
 - Keys that are not accepted are ignored, and a notification tells you. A file that cannot be read is ignored as a whole, and Settings does not overwrite it.
 - Cozzle neither reads nor writes the `.cozzle` folder or the settings file if it is a symbolic link.
@@ -60,6 +63,7 @@ Agents only read values, with `cozzle settings`. See [Cozzle CLI](Cozzle-CLI.md#
 | Skip permission prompts (권한 확인 없이 실행) | On | Runs Claude Code and Codex started in Cozzle terminals without permission prompts. Applies to sessions started afterwards. See [AI agents](AI-Agents.md#skip-permission-prompts) |
 | Prevent sleep while working (작업 중 잠자기 막기) | On | Keeps the screen on and the computer awake while Claude Code or Codex runs. macOS and Linux only. See [AI agents](AI-Agents.md#prevent-sleep-while-working) |
 | System notifications (시스템 알림) | On | Also shows notifications in the operating system's notification center. Check it with the **Test notification** (알림 테스트) button below. See [Notifications](Side-Panels.md#notifications) |
+| Check for updates automatically (업데이트 자동 확인) | On | Checks GitHub Releases for a new version 10 seconds after launch and every 6 hours. **Check for Updates…** (업데이트 확인…) in the menu works even when this is off. See [Security and privacy](Security-and-Privacy.md#outbound-network-requests)[^update] |
 
 ## Terminal
 
@@ -145,3 +149,4 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 [^app]: [src/app.rs](../../src/app.rs)
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
+[^update]: [src/update.rs](../../src/update.rs)
