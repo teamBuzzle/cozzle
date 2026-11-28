@@ -40,6 +40,33 @@ actions!(
     ]
 );
 
+/// 터미널에 그대로 보낼 글자. ⌘←·⌘→·⌘⌫처럼 macOS 터미널에서 흔히 쓰는 줄 편집 키를
+/// 셸이 아는 제어 문자로 바꾼다(Ghostty·iTerm 기본값과 같다).
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = cozzle, no_json)]
+pub struct TerminalKeys(pub &'static str);
+
+/// (키, 보낼 글자). 터미널에 포커스가 있을 때만 걸린다.
+pub fn terminal_key_bindings() -> Vec<KeyBinding> {
+    let context = Some(gpui_cn::terminal::KEY_CONTEXT);
+    let line_keys: &[(&str, &'static str)] = if cfg!(target_os = "macos") {
+        &[
+            ("cmd-left", "\x01"),
+            ("cmd-right", "\x05"),
+            ("cmd-backspace", "\x15"),
+            ("alt-left", "\x1bb"),
+            ("alt-right", "\x1bf"),
+            ("alt-backspace", "\x17"),
+        ]
+    } else {
+        &[("ctrl-left", "\x1bb"), ("ctrl-right", "\x1bf")]
+    };
+    line_keys
+        .iter()
+        .map(|(keys, text)| KeyBinding::new(keys, TerminalKeys(text), context))
+        .collect()
+}
+
 /// N번째 탭(0부터). ⌘1~⌘9는 1~9번째, ⌘0은 10번째.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = cozzle, no_json)]

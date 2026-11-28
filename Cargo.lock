@@ -1187,6 +1187,7 @@ dependencies = [
  "gpui-cn",
  "gpui-kit",
  "lb-wry",
+ "objc2 0.6.5",
  "serde_json",
  "smol",
  "toon-format",

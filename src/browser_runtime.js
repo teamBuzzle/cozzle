@@ -2,6 +2,11 @@
 // 에이전트가 `cozzle browser ...`로 페이지를 읽고 다루는 데 쓴다.
 (() => {
   if (window.__cozzle) return;
+  // 아무 주소도 열지 않은 빈 탭은 흰 화면 대신 Cozzle 배경색을 보인다.
+  if (location.href === "about:blank" && document.documentElement) {
+    document.documentElement.style.background = "#1A1A1C";
+    document.documentElement.style.colorScheme = "dark";
+  }
   const MAX_LOGS = 500;
   const MAX_NET = 300;
   const logs = [];
