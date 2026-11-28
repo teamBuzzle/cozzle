@@ -1105,8 +1105,9 @@ impl Render for Updater {
             div()
                 .absolute()
                 .right(px(16.))
-                .top(px(52.))
-                .child(crate::motion::drop_in(card, "update-in")),
+                // 아래 상태 줄(26) 바로 위, 오른쪽 아래에 띄운다.
+                .bottom(px(34.))
+                .child(crate::motion::rise_in(card, "update-in")),
         )
         .with_priority(1)
         .into_any_element()

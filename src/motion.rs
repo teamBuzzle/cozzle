@@ -52,6 +52,16 @@ pub fn drop_in<E: Styled + IntoElement + 'static>(
     })
 }
 
+/// 살짝 아래에서 떠오르며 나타난다. 창 아래쪽에 뜨는 카드에 쓴다.
+pub fn rise_in<E: Styled + IntoElement + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+) -> AnimationElement<E> {
+    element.with_animation(id, fade_in(ENTER), |e, t| {
+        e.relative().top(px(DROP * (1. - t))).opacity(t)
+    })
+}
+
 /// 짧게 흐려지며 사라진다. 이미 닫힌 메뉴의 마지막 모습에 쓴다.
 pub fn fade_out<E: Styled + IntoElement + 'static>(
     element: E,
