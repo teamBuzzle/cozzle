@@ -4143,8 +4143,13 @@ impl CozzleApp {
                     .items_center()
                     .pl(px(inset))
                     .pr(px(8.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Cozzle"))
-                    .child(drag_area())
+                    // 앱 이름도 끌어 옮기기·두 번 눌러 확대가 되는 제목 줄의 일부다.
+                    .child(
+                        drag_area()
+                            .flex()
+                            .items_center()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Cozzle")),
+                    )
                     .child(
                         keyed(
                             icon_button("add-workspace", "plus"),
