@@ -2077,6 +2077,7 @@ impl Render for CozzleApp {
                     .child(self.render_main(cx))
                     .children(self.side_slot(false, cx)),
             )
+            .children(self.render_permissions_intro(cx))
             .child(self.render_status_bar(cx))
             .children(leaving_menu)
             .children(context_menu)
@@ -2086,6 +2087,29 @@ impl Render for CozzleApp {
 }
 
 impl CozzleApp {
+    /// 처음 켤 때 한 번 보이는 권한 안내. 닫으면 설정에 적어 다시 띄우지 않는다.
+    fn render_permissions_intro(&self, cx: &Context<Self>) -> Option<Div> {
+        if !cfg!(target_os = "macos") || self.settings.permissions_intro_seen {
+            return None;
+        }
+        Some(crate::permissions::intro(
+            cx.listener(|this, _, _, cx| {
+                this.settings_tab = SettingsTab::Permissions;
+                this.jump_panel(Panel::Settings, cx);
+                this.dismiss_permissions_intro(cx);
+            }),
+            cx.listener(|this, _, _, cx| this.dismiss_permissions_intro(cx)),
+        ))
+    }
+
+    fn dismiss_permissions_intro(&mut self, cx: &mut Context<Self>) {
+        // 사용자 전용 항목이라 워크스페이스 화면이어도 사용자 설정에 쓴다.
+        self.write_settings(settings::Scope::User, cx, |s| {
+            s.permissions_intro_seen = true
+        });
+        cx.notify();
+    }
+
     /// `leaving`이면 이미 닫힌 팔레트가 흐려지는 모습이라 누름을 받지 않는다.
     fn render_palette(&self, palette: &Palette, leaving: bool, cx: &Context<Self>) -> AnyElement {
         let matches = Self::palette_rows(palette, cx);
@@ -2452,15 +2476,17 @@ enum SettingsTab {
     Browser,
     Shortcuts,
     Extensions,
+    Permissions,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 5] = [
+    const ALL: [SettingsTab; 6] = [
         SettingsTab::Agent,
         SettingsTab::Terminal,
         SettingsTab::Browser,
         SettingsTab::Shortcuts,
         SettingsTab::Extensions,
+        SettingsTab::Permissions,
     ];
 
     fn label(self) -> &'static str {
@@ -2470,6 +2496,7 @@ impl SettingsTab {
             SettingsTab::Browser => "브라우저",
             SettingsTab::Shortcuts => "단축키",
             SettingsTab::Extensions => "확장",
+            SettingsTab::Permissions => "권한",
         }
     }
 }
@@ -2478,7 +2505,7 @@ impl SettingsTab {
 fn settings_tabs(current: SettingsTab, cx: &Context<CozzleApp>) -> Div {
     div()
         .flex()
-        .gap(px(16.))
+        .gap(px(12.))
         .px(px(10.))
         .mb(px(8.))
         .border_b_1()
@@ -4452,6 +4479,9 @@ impl CozzleApp {
                                     .px(px(10.))
                             })),
                         SettingsTab::Extensions => panel.child(crate::extensions::settings_panel()),
+                        SettingsTab::Permissions => {
+                            panel.child(crate::permissions::settings_panel())
+                        }
                         SettingsTab::Browser => panel.child(self.render_browser_settings(cx)),
                         SettingsTab::Shortcuts => {
                             panel.children(shortcuts::list().into_iter().map(|(label, keys)| {

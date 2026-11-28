@@ -1,27 +1,37 @@
 //! macOS에서 .app 번들 없이 실행 파일만 띄워도(개발 실행) 메뉴 막대에 앱 이름이 "Cozzle"로 보이게
 //! 실행 파일에 Info.plist를 넣는다. 번들로 띄우면 번들의 Info.plist가 앞선다.
+//!
+//! 내용은 릴리스 번들과 같은 assets/macos/Info.plist에서 가져온다. 번들 식별자가 있으면 번들로 보고
+//! 알림 센터 API를 불러 프로세스가 죽으므로(src/notify.rs) 번들 전용 키는 뺀다.
+
+/// 번들이 아닌 실행 파일에는 넣지 않는 키.
+const BUNDLE_ONLY: [&str; 4] = [
+    "CFBundleIdentifier",
+    "CFBundleExecutable",
+    "CFBundleIconFile",
+    "CFBundlePackageType",
+];
 
 fn main() {
+    let template = "assets/macos/Info.plist";
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed={template}");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let plist: String = std::fs::read_to_string(template)
+        .unwrap()
+        .lines()
+        .filter(|line| {
+            !BUNDLE_ONLY
+                .iter()
+                .any(|key| line.contains(&format!("<key>{key}</key>")))
+        })
+        .map(|line| line.replace("__VERSION__", &version) + "\n")
+        .collect();
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("Info.plist");
-    std::fs::write(
-        &out,
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>CFBundleName</key>
-	<string>Cozzle</string>
-	<key>CFBundleDevelopmentRegion</key>
-	<string>ko</string>
-</dict>
-</plist>
-"#,
-    )
-    .unwrap();
+    std::fs::write(&out, plist).unwrap();
     println!(
         "cargo:rustc-link-arg-bin=cozzle=-Wl,-sectcreate,__TEXT,__info_plist,{}",
         out.display()

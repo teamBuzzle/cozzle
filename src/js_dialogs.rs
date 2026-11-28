@@ -10,6 +10,10 @@
 //! 대화상자는 페이지가 있는 창의 시트로 띄우고, 제목에 origin 전체를 보인다. 같은 origin이 두 번째
 //! 대화상자를 띄우면 "더 보지 않기" 칸을 보여, 고르면 이번 실행 동안 그 origin의 대화상자는 기본값
 //! (alert 무시, confirm false, prompt null)으로 바로 넘긴다. 숨은 탭의 대화상자도 기본값으로 넘긴다.
+//!
+//! 페이지의 카메라·마이크 요청(getUserMedia)도 여기서 묻는다. wry는 그 요청을 묻지 않고 허용하므로
+//! 그 메서드는 `class_replaceMethod`로 바꾼다. 고른 답은 이번 실행 동안 origin·종류마다 기억하고,
+//! 숨은 탭이나 창이 없는 페이지의 요청은 거절한다. 허용하면 macOS가 Cozzle에 처음 한 번 더 묻는다.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -20,8 +24,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, ffi, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSControlStateValueOn, NSModalResponse, NSTextField,
-    NSWindow,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSControlStateValueOn,
+    NSModalResponse, NSTextField, NSWindow,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -53,6 +57,7 @@ unsafe extern "C-unwind" fn set_ui_delegate(
     // SAFETY: delegate는 nil이거나 살아 있는 ObjC 객체다.
     if let Some(delegate) = unsafe { delegate.as_ref() } {
         add_dialog_methods(delegate.class());
+        replace_media_permission(delegate.class());
     }
     if let Some(original) = ORIGINAL_SET_UI_DELEGATE.get() {
         // SAFETY: install에서 같은 모양의 원래 구현을 저장했다.
@@ -116,6 +121,31 @@ fn add_dialog_methods(class: &AnyClass) {
     }
 }
 
+type MediaPermission = unsafe extern "C-unwind" fn(
+    &AnyObject,
+    Sel,
+    &AnyObject,
+    &AnyObject,
+    &AnyObject,
+    isize,
+    &Block<dyn Fn(isize)>,
+);
+
+/// wry가 이미 구현한(무조건 허용) 메서드라 더하지 않고 바꾼다. 없는 클래스에는 더해진다.
+fn replace_media_permission(class: &AnyClass) {
+    let ours: MediaPermission = request_media_capture;
+    let class = class as *const AnyClass as *mut AnyClass;
+    // SAFETY: 구현은 타입 인코딩과 같은 인자 모양이다. `q`는 NSInteger다.
+    unsafe {
+        ffi::class_replaceMethod(
+            class,
+            sel!(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:),
+            std::mem::transmute::<MediaPermission, Imp>(ours),
+            c"v@:@@@q@?".as_ptr(),
+        );
+    }
+}
+
 /// 이번 실행 동안 origin마다 띄운 대화상자 수와, "더 보지 않기"를 고른 origin.
 /// 페이지가 alert를 되풀이해 창을 막지 못하게 두 번째부터 끄는 칸을 보인다.
 #[derive(Default)]
@@ -148,18 +178,85 @@ fn origin_title(scheme: &str, host: &str, port: isize) -> String {
 
 fn page_origin(frame: &AnyObject) -> String {
     // SAFETY: frame은 WKFrameInfo, securityOrigin은 WKSecurityOrigin이다.
+    let origin: Option<Retained<AnyObject>> = unsafe { msg_send![frame, securityOrigin] };
+    origin.map_or_else(|| "이 페이지".into(), |origin| security_origin(&origin))
+}
+
+/// WKSecurityOrigin을 제목 글로.
+fn security_origin(origin: &AnyObject) -> String {
+    let (scheme, host, port) = origin_parts(origin);
+    origin_title(&scheme, &host, port)
+}
+
+/// WKSecurityOrigin의 (scheme, host, port). 포트를 안 적었으면 0이다.
+fn origin_parts(origin: &AnyObject) -> (String, String, isize) {
+    // SAFETY: origin은 WKSecurityOrigin이다.
     let (scheme, host, port) = unsafe {
-        let origin: Option<Retained<AnyObject>> = msg_send![frame, securityOrigin];
-        let Some(origin) = origin else {
-            return "이 페이지".into();
-        };
-        let scheme: Option<Retained<NSString>> = msg_send![&origin, protocol];
-        let host: Option<Retained<NSString>> = msg_send![&origin, host];
-        let port: isize = msg_send![&origin, port];
+        let scheme: Option<Retained<NSString>> = msg_send![origin, protocol];
+        let host: Option<Retained<NSString>> = msg_send![origin, host];
+        let port: isize = msg_send![origin, port];
         (scheme, host, port)
     };
     let text = |s: Option<Retained<NSString>>| s.map(|s| s.to_string()).unwrap_or_default();
-    origin_title(&text(scheme), &text(host), port)
+    (text(scheme), text(host), port)
+}
+
+/// (scheme, host, port)
+type OriginKey = (String, String, u16);
+
+/// 카메라·마이크 답을 기억하는 키: 소문자 scheme·host와 기본값을 채운 포트.
+/// host가 없는 불투명 origin(data:, about:, file:, blob: 등)은 서로 구별할 수 없어 None이다.
+fn media_origin_key(scheme: &str, host: &str, port: isize) -> Option<OriginKey> {
+    if host.is_empty() {
+        return None;
+    }
+    let scheme = scheme.to_ascii_lowercase();
+    let port = match scheme.as_str() {
+        _ if port > 0 => u16::try_from(port).ok()?,
+        "http" | "ws" => 80,
+        "https" | "wss" => 443,
+        _ => 0,
+    };
+    Some((scheme, host.to_ascii_lowercase(), port))
+}
+
+/// 요청한 프레임의 주소. 없으면 None.
+fn frame_url(frame: &AnyObject) -> Option<String> {
+    // SAFETY: frame은 WKFrameInfo, request는 NSURLRequest다.
+    unsafe {
+        let request: Option<Retained<AnyObject>> = msg_send![frame, request];
+        let url: Option<Retained<AnyObject>> = msg_send![&request?, URL];
+        let text: Option<Retained<NSString>> = msg_send![&url?, absoluteString];
+        text.map(|t| t.to_string())
+    }
+}
+
+/// 페이지를 볼 수 있는 창. 숨은 탭이면 None이다.
+fn visible_window(webview: &AnyObject) -> Option<Retained<NSWindow>> {
+    // SAFETY: webview는 WKWebView(NSView)다.
+    let hidden: Bool = unsafe { msg_send![webview, isHiddenOrHasHiddenAncestor] };
+    let window: Option<Retained<NSWindow>> = unsafe { msg_send![webview, window] };
+    window.filter(|_| !hidden.as_bool())
+}
+
+/// 창에 붙는 시트로 띄워 다른 Cozzle 창은 막지 않는다. 이미 시트가 붙어 있으면(다른 탭의
+/// 대화상자 등) 겹쳐 붙일 수 없어 앱 모달로 띄운다.
+fn run_alert_sheet(
+    alert: &NSAlert,
+    window: Retained<NSWindow>,
+    finish: impl FnOnce(NSModalResponse) + 'static,
+) {
+    if window.attachedSheet().is_some() {
+        finish(alert.runModal());
+        return;
+    }
+    let finish = Cell::new(Some(finish));
+    let handler = RcBlock::new(move |response: NSModalResponse| {
+        if let Some(finish) = finish.take() {
+            finish(response);
+        }
+    });
+    alert.beginSheetModalForWindow_completionHandler(&window, Some(&handler));
 }
 
 /// 대화상자를 띄우고 `done(첫 버튼을 눌렀는지)`를 부른다.
@@ -174,14 +271,11 @@ fn present(
     done: impl FnOnce(bool) + 'static,
 ) {
     let origin = page_origin(frame);
-    // SAFETY: webview는 WKWebView(NSView)다.
-    let hidden: Bool = unsafe { msg_send![webview, isHiddenOrHasHiddenAncestor] };
-    let window: Option<Retained<NSWindow>> = unsafe { msg_send![webview, window] };
     let muted = SHOWN.with_borrow(|s| s.muted.contains(&origin));
-    if hidden.as_bool() || muted || window.is_none() {
+    let Some(window) = visible_window(webview).filter(|_| !muted) else {
         done(false);
         return;
-    }
+    };
     let count = SHOWN.with_borrow_mut(|s| {
         let count = s.counts.entry(origin.clone()).or_default();
         *count += 1;
@@ -222,20 +316,70 @@ fn present(
             done(response == NSAlertFirstButtonReturn);
         }
     };
-    // 창에 붙는 시트로 띄워 다른 Cozzle 창은 막지 않는다. 이미 시트가 붙어 있으면(다른 탭의
-    // 대화상자 등) 겹쳐 붙일 수 없어 앱 모달로 띄운다.
-    match window.filter(|w| w.attachedSheet().is_none()) {
-        Some(window) => {
-            let finish = Cell::new(Some(finish));
-            let handler = RcBlock::new(move |response: NSModalResponse| {
-                if let Some(finish) = finish.take() {
-                    finish(response);
-                }
-            });
-            alert.beginSheetModalForWindow_completionHandler(&window, Some(&handler));
-        }
-        None => finish(alert.runModal()),
+    run_alert_sheet(&alert, window, finish);
+}
+
+thread_local! {
+    /// 이번 실행 동안 (origin, 종류)마다 고른 카메라·마이크 답. 허용이면 true.
+    static MEDIA: RefCell<HashMap<(OriginKey, isize), bool>> =
+        RefCell::new(HashMap::new());
+}
+
+/// WKMediaCaptureType(0 카메라, 1 마이크, 2 둘 다)의 이름.
+fn capture_name(kind: isize) -> &'static str {
+    match kind {
+        0 => "카메라",
+        1 => "마이크",
+        _ => "카메라와 마이크",
     }
+}
+
+unsafe extern "C-unwind" fn request_media_capture(
+    _this: &AnyObject,
+    _cmd: Sel,
+    webview: &AnyObject,
+    origin: &AnyObject,
+    frame: &AnyObject,
+    kind: isize,
+    handler: &Block<dyn Fn(isize)>,
+) {
+    // WKPermissionDecision
+    const GRANT: isize = 1;
+    const DENY: isize = 2;
+    let decide = |ok: bool| if ok { GRANT } else { DENY };
+    let (scheme, host, port) = origin_parts(origin);
+    // 불투명 origin은 서로 구별할 수 없어 답을 나눠 쓸 위험이 있으므로 묻지 않고 거절한다.
+    let Some(origin_key) = media_origin_key(&scheme, &host, port) else {
+        handler.call((DENY,));
+        return;
+    };
+    let key = (origin_key, kind);
+    if let Some(ok) = MEDIA.with_borrow(|m| m.get(&key).copied()) {
+        handler.call((decide(ok),));
+        return;
+    }
+    let Some(window) = visible_window(webview) else {
+        handler.call((DENY,));
+        return;
+    };
+    // SAFETY: WebKit은 UI delegate를 메인 스레드에서만 부른다.
+    let mtm = unsafe { MainThreadMarker::new_unchecked() };
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(&origin_title(&scheme, &host, port)));
+    let page = frame_url(frame).map_or_else(String::new, |url| format!("{url}\n\n"));
+    alert.setInformativeText(&NSString::from_str(&format!(
+        "{page}이 사이트가 {}를 쓰려고 합니다. 고른 답은 Cozzle을 끌 때까지 기억합니다.",
+        capture_name(kind)
+    )));
+    // 첫 버튼(Return)이 거절이라 실수로 허용하지 않는다.
+    alert.addButtonWithTitle(&NSString::from_str("허용 안 함"));
+    alert.addButtonWithTitle(&NSString::from_str("허용"));
+    let handler = handler.copy();
+    run_alert_sheet(&alert, window, move |response| {
+        let ok = response == NSAlertSecondButtonReturn;
+        MEDIA.with_borrow_mut(|m| m.insert(key, ok));
+        handler.call((decide(ok),));
+    });
 }
 
 unsafe extern "C-unwind" fn run_alert(
@@ -304,7 +448,26 @@ unsafe extern "C-unwind" fn run_prompt(
 
 #[cfg(test)]
 mod tests {
-    use super::origin_title;
+    use super::{media_origin_key, origin_title};
+
+    #[test]
+    fn media_answers_are_kept_per_origin() {
+        // 불투명 origin은 기억하지 않으므로 두 페이지가 같은 답을 나눠 쓰지 않는다.
+        assert_eq!(media_origin_key("data", "", 0), None);
+        assert_eq!(media_origin_key("file", "", 0), None);
+        assert_eq!(
+            media_origin_key("HTTPS", "A.b", 0),
+            media_origin_key("https", "a.b", 443)
+        );
+        assert_ne!(
+            media_origin_key("http", "a.b", 0),
+            media_origin_key("http", "a.b", 8080)
+        );
+        assert_ne!(
+            media_origin_key("http", "a.b", 0),
+            media_origin_key("https", "a.b", 0)
+        );
+    }
 
     #[test]
     fn titles_show_the_whole_origin() {

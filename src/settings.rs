@@ -89,6 +89,8 @@ pub struct Settings {
     pub keep_awake: bool,
     /// 앱 안 알림을 운영체제 알림으로도 띄운다.
     pub system_notifications: bool,
+    /// 처음 켤 때 보이는 권한 안내를 닫았다.
+    pub permissions_intro_seen: bool,
     pub browser: BrowserSettings,
 }
 
@@ -654,6 +656,7 @@ impl Settings {
             bypass_permissions: flag("bypassPermissions", true),
             keep_awake: flag("keepAwake", true),
             system_notifications: flag("systemNotifications", true),
+            permissions_intro_seen: flag("permissionsIntroSeen", false),
             browser: BrowserSettings::from_json(&value["browser"]),
         }
     }
@@ -689,6 +692,7 @@ impl Settings {
             "bypassPermissions": self.bypass_permissions,
             "keepAwake": self.keep_awake,
             "systemNotifications": self.system_notifications,
+            "permissionsIntroSeen": self.permissions_intro_seen,
             "browser": self.browser.to_json(),
         })
     }
@@ -825,6 +829,7 @@ mod tests {
         assert_eq!(safer.values.len(), 3);
         assert!(!Settings::default().with_overlay(&safer).bypass_permissions);
         assert!(user_only("terminalShell") && user_only("browser.startPage"));
+        assert!(user_only("permissionsIntroSeen"));
         assert!(!user_only("terminalPasteWarning") && !user_only("terminalFontSize"));
     }
 

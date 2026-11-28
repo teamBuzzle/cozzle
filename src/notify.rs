@@ -36,6 +36,34 @@ pub fn prepare() {
     }
 }
 
+/// 운영체제 알림 권한 상태.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Status {
+    Allowed,
+    Denied,
+    /// 아직 묻지 않았거나 답을 기다린다.
+    NotDetermined,
+    /// 알림 센터를 못 써서(번들 아님, 서명 없음, macOS 밖) 운영체제 명령으로 띄운다.
+    Fallback,
+}
+
+/// 지금 알림 권한 상태. 화면을 그릴 때 불러도 되게 저장해 둔 값을 돌려주고 뒤에서 새로 읽는다.
+pub fn status() -> Status {
+    #[cfg(target_os = "macos")]
+    if macos::bundled() {
+        return macos::status();
+    }
+    Status::Fallback
+}
+
+/// 알림 권한을 다시 묻는다. 한 번 거절한 뒤에는 macOS가 묻지 않으므로 시스템 설정에서 바꿔야 한다.
+pub fn request() {
+    #[cfg(target_os = "macos")]
+    if macos::bundled() {
+        macos::request();
+    }
+}
+
 /// 알림 센터를 못 쓸 때(번들 아님, 서명이 없어 운영체제가 거절 등) 운영체제 명령으로 띄운다.
 fn fallback(title: &str, body: &str) {
     let (title, body) = (title.to_owned(), body.to_owned());
@@ -87,11 +115,16 @@ fn fallback_command(title: &str, body: &str) -> Option<std::process::Command> {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::sync::Once;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicUsize, Ordering};
+    use std::sync::{Once, OnceLock};
+    use std::time::Instant;
 
     /// 운영체제가 알림 센터 사용을 거절했는지. 서명 없는 빌드는 사용자에게 묻지도 않고 거절된다.
     static REFUSED: AtomicBool = AtomicBool::new(false);
+    /// 사용자가 아니라 운영체제가 오류로 거절했는지(서명 없는 빌드).
+    static UNSIGNED: AtomicBool = AtomicBool::new(false);
+    /// 마지막으로 읽은 `UNAuthorizationStatus`. 아직 못 읽었으면 -1.
+    static AUTHORIZATION: AtomicIsize = AtomicIsize::new(-1);
 
     use block2::RcBlock;
     use objc2::rc::Retained;
@@ -99,9 +132,10 @@ mod macos {
     use objc2::{ClassType, class, define_class, msg_send};
     use objc2_foundation::{NSError, NSString};
     use objc2_user_notifications::{
-        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
-        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
-        UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+        UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
+        UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
+        UNNotificationResponse, UNNotificationSettings, UNNotificationSound,
+        UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
 
     /// 알림 이름 앞머리. 뒤에 탭 번호와 일련번호가 붙는다.
@@ -172,26 +206,71 @@ mod macos {
             center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             // 알림 센터는 대리자를 약하게 잡으므로 앱이 끝날 때까지 남긴다.
             std::mem::forget(delegate);
-            let done = RcBlock::new(|granted: Bool, error: *mut NSError| {
-                if !granted.as_bool() {
-                    REFUSED.store(true, Ordering::Relaxed);
-                    // SAFETY: 알림 센터가 넘긴 오류 객체를 읽기만 한다.
-                    let reason = unsafe { error.as_ref() }
-                        .map(|e| e.localizedDescription().to_string())
-                        .unwrap_or_else(|| "사용자가 허용하지 않음".to_owned());
-                    eprintln!("Cozzle: 운영체제 알림 권한이 없습니다: {reason}");
-                }
-            });
-            center.requestAuthorizationWithOptions_completionHandler(
-                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-                &done,
-            );
+            authorize(&center);
         });
         center
     }
 
+    /// 권한을 묻는다. 이미 답했으면 macOS가 다시 묻지 않고 그 답을 바로 준다.
+    fn authorize(center: &UNUserNotificationCenter) {
+        let done = RcBlock::new(|granted: Bool, error: *mut NSError| {
+            REFUSED.store(!granted.as_bool(), Ordering::Relaxed);
+            // SAFETY: 알림 센터가 넘긴 오류 객체를 읽기만 한다.
+            let error = unsafe { error.as_ref() };
+            UNSIGNED.store(error.is_some(), Ordering::Relaxed);
+            if !granted.as_bool() {
+                let reason = error
+                    .map(|e| e.localizedDescription().to_string())
+                    .unwrap_or_else(|| "사용자가 허용하지 않음".to_owned());
+                eprintln!("Cozzle: 운영체제 알림 권한이 없습니다: {reason}");
+            }
+            refresh(true);
+        });
+        center.requestAuthorizationWithOptions_completionHandler(
+            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+            &done,
+        );
+    }
+
     pub fn prepare() {
         center();
+    }
+
+    pub fn request() {
+        authorize(&center());
+    }
+
+    /// 저장해 둔 권한 상태를 새로 읽는다. `now`가 아니면 2초에 한 번만 읽는다.
+    fn refresh(now: bool) {
+        static START: OnceLock<Instant> = OnceLock::new();
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let elapsed = START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1;
+        let last = LAST.load(Ordering::Relaxed);
+        if !now && last != 0 && elapsed - last < 2000 {
+            return;
+        }
+        LAST.store(elapsed, Ordering::Relaxed);
+        let done = RcBlock::new(|settings: std::ptr::NonNull<UNNotificationSettings>| {
+            // SAFETY: 알림 센터가 넘긴 설정 객체를 읽기만 한다.
+            let status = unsafe { settings.as_ref() }.authorizationStatus();
+            AUTHORIZATION.store(status.0, Ordering::Relaxed);
+        });
+        center().getNotificationSettingsWithCompletionHandler(&done);
+    }
+
+    pub fn status() -> super::Status {
+        use super::Status;
+        refresh(false);
+        if UNSIGNED.load(Ordering::Relaxed) {
+            return Status::Fallback;
+        }
+        match UNAuthorizationStatus(AUTHORIZATION.load(Ordering::Relaxed)) {
+            UNAuthorizationStatus::Denied => Status::Denied,
+            UNAuthorizationStatus::Authorized
+            | UNAuthorizationStatus::Provisional
+            | UNAuthorizationStatus::Ephemeral => Status::Allowed,
+            _ => Status::NotDetermined,
+        }
     }
 
     pub fn send(title: &str, body: &str, tab: Option<usize>) {

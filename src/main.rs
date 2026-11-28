@@ -13,6 +13,7 @@ mod menu;
 mod menubar;
 mod motion;
 mod notify;
+mod permissions;
 mod session;
 mod sessions;
 mod settings;

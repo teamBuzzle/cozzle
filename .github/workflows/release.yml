@@ -103,6 +103,8 @@ jobs:
     needs: [version, bump]
     if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.bump.result == 'success' || needs.bump.result == 'skipped') }}
     runs-on: macos-latest
+    outputs:
+      notarized: ${{ steps.sign.outputs.notarized }}
     env:
       TAG: ${{ needs.version.outputs.tag }}
     steps:
@@ -126,30 +128,80 @@ jobs:
               target/aarch64-apple-darwin/release/$bin target/x86_64-apple-darwin/release/$bin
           done
           cp assets/icon/cozzle.icns "$app/Contents/Resources/cozzle.icns"
-          cat > "$app/Contents/Info.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key><string>Cozzle</string>
-            <key>CFBundleDisplayName</key><string>Cozzle</string>
-            <key>CFBundleIdentifier</key><string>tools.buzzle.cozzle</string>
-            <key>CFBundleExecutable</key><string>cozzle</string>
-            <key>CFBundleIconFile</key><string>cozzle</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>$version</string>
-            <key>CFBundleVersion</key><string>$version</string>
-            <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
-            <key>LSMinimumSystemVersion</key><string>12.0</string>
-            <key>NSHighResolutionCapable</key><true/>
-          </dict>
-          </plist>
-          PLIST
-          # 서명 인증서가 없으므로 임시(ad-hoc) 서명만 한다.
-          codesign --force --deep --sign - "$app"
+          # Info.plist(권한 사용 목적 문구 포함)는 개발 실행(build.rs)과 같은 파일을 쓴다.
+          sed "s/__VERSION__/$version/g" assets/macos/Info.plist > "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          cp -R assets/macos/en.lproj assets/macos/ko.lproj "$app/Contents/Resources/"
+      # 알림 센터와 권한 요청이 제대로 돌려면 Developer ID 서명과 공증이 필요하다.
+      # 서명 없는(ad-hoc) 번들은 macOS가 알림 권한을 묻지도 않고 거절하고(앱은 다른 방법으로 띄운다),
+      # 권한을 허용해도 업데이트마다 서명이 바뀌어 다시 물을 수 있으며, 처음 열 때 Gatekeeper가 막는다.
+      # 아래 비밀값이 저장소 Secrets에 있으면 하드닝 런타임으로 서명·공증·스테이플하고, 없으면 ad-hoc 서명만 한다.
+      #   MACOS_CERTIFICATE_P12_BASE64  Developer ID Application 인증서(.p12)를 base64로
+      #   MACOS_CERTIFICATE_PASSWORD    그 .p12 비밀번호
+      #   APPLE_API_KEY_P8_BASE64       공증용 App Store Connect API 키(.p8)를 base64로
+      #   APPLE_API_KEY_ID              그 키의 Key ID
+      #   APPLE_API_ISSUER_ID           Issuer ID
+      # 비밀값은 이 단계에만 넘겨 빌드 스크립트가 보지 못하게 하고, 명령을 출력하지 않는다(set -x 금지).
+      - name: Sign, notarize and package
+        id: sign
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          app=dist/Cozzle.app
+          dmg="dist/Cozzle-$TAG-macos-universal.dmg"
+          notarized=false
+          if [ -z "$CERT_P12" ] || [ -z "$CERT_PASSWORD" ]; then
+            echo "No Developer ID certificate in secrets: ad-hoc signing only."
+            codesign --force --deep --sign - "$app"
+            hdiutil create -volname Cozzle -srcfolder "$app" -ov -format UDZO "$dmg"
+          else
+            keychain="$RUNNER_TEMP/cozzle-sign.keychain-db"
+            keychain_password=$(openssl rand -hex 24)
+            trap 'security delete-keychain "$keychain" 2>/dev/null; rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/notary.p8"' EXIT
+            printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security create-keychain -p "$keychain_password" "$keychain"
+            security set-keychain-settings -lut 3600 "$keychain"
+            security unlock-keychain -p "$keychain_password" "$keychain"
+            security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+            security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+            identity=$(security find-identity -v -p codesigning "$keychain" | awk -F'"' '/Developer ID Application/ { print $2; exit }')
+            if [ -z "$identity" ]; then
+              echo "The certificate has no Developer ID Application identity." >&2
+              exit 1
+            fi
+            # 안쪽 실행 파일부터 서명한다(--deep은 엔타이틀먼트를 안쪽에 잘못 붙일 수 있다).
+            sign() { codesign --force --timestamp --options runtime --entitlements assets/macos/Cozzle.entitlements --sign "$identity" "$@"; }
+            sign "$app/Contents/MacOS/cozzle-cli"
+            sign "$app"
+            codesign --verify --strict --verbose=2 "$app"
+            hdiutil create -volname Cozzle -srcfolder "$app" -ov -format UDZO "$dmg"
+            codesign --force --timestamp --sign "$identity" "$dmg"
+            if [ -n "$API_KEY_P8" ] && [ -n "$API_KEY_ID" ] && [ -n "$API_ISSUER" ]; then
+              printf '%s' "$API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+              # 디스크 이미지를 공증하면 안의 앱도 함께 공증된다.
+              result=$(xcrun notarytool submit "$dmg" --key "$RUNNER_TEMP/notary.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" --wait --output-format json)
+              status=$(printf '%s' "$result" | jq -r .status)
+              if [ "$status" != Accepted ]; then
+                echo "Notarization finished with status: $status" >&2
+                xcrun notarytool log "$(printf '%s' "$result" | jq -r .id)" --key "$RUNNER_TEMP/notary.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" || true
+                exit 1
+              fi
+              xcrun stapler staple "$dmg"
+              xcrun stapler staple "$app"
+              notarized=true
+            else
+              echo "No App Store Connect API key in secrets: signed but not notarized."
+            fi
+          fi
+          # 스테이플한 뒤에 묶어야 zip 안의 앱에도 공증 표가 들어간다.
           ditto -c -k --keepParent "$app" "dist/Cozzle-$TAG-macos-universal.zip"
-          hdiutil create -volname Cozzle -srcfolder "$app" -ov -format UDZO "dist/Cozzle-$TAG-macos-universal.dmg"
           (cd dist && shasum -a 256 Cozzle-* > SHA256SUMS.txt)
+          echo "notarized=$notarized" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: macos
@@ -180,12 +232,17 @@ jobs:
           name: macos
           path: dist
       - name: Publish GitHub release
+        env:
+          NOTARIZED: ${{ needs.build-macos.outputs.notarized }}
         run: |
           git cliff --latest --strip all > notes.md
           cat >> notes.md <<'NOTE'
 
           ---
           **Install (macOS):** download the `.dmg`, drag Cozzle to Applications.
+          NOTE
+          [ "$NOTARIZED" = true ] || cat >> notes.md <<'NOTE'
           The app is not notarized yet, so on first launch right-click Cozzle → Open (or run `xattr -dr com.apple.quarantine /Applications/Cozzle.app`).
+          Without a Developer ID signature, macOS does not let Cozzle use Notification Center, so Cozzle shows notifications another way.
           NOTE
           gh release create "$TAG" dist/* --title "Cozzle $TAG" --notes-file notes.md --verify-tag
