@@ -23,6 +23,12 @@ sources:
   - id: host
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/pty_host.rs
     title: "src/pty_host.rs"
+  - id: term-link
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/term_link.rs
+    title: "src/term_link.rs"
+  - id: term-scroll
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/term_scroll.rs
+    title: "src/term_scroll.rs"
   - id: ghostty
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ghostty.rs
     title: "src/ghostty.rs"
@@ -54,6 +60,34 @@ sources:
 3. 프로그램이 정한 제목(OSC 0·2). 폴더 경로면 쓰지 않습니다.
 4. 프로그램 파일 이름(예: **htop**)
 5. 셸 프롬프트에서는 **터미널**
+
+## 우클릭 메뉴
+
+터미널에서 우클릭하면 메뉴가 열립니다. Claude Code나 Vim처럼 마우스를 쓰는 프로그램이 돌고 있어도 열립니다.[^term-link]
+
+- 고른 글이 없으면 먼저 포인터 아래 낱말을 고릅니다. 그래서 **복사**를 누르면 그 낱말이 복사됩니다. 낱말은 빈칸·따옴표·괄호가 없는 글자 묶음이라 `src/app.rs` 같은 경로도 한 낱말입니다.
+- **⇧우클릭**은 마우스를 쓰는 프로그램에 보통 우클릭으로 넘깁니다. 그런 프로그램이 없으면 메뉴가 열립니다.
+
+| 항목 | 키 | 하는 일 |
+|---|---|---|
+| 복사 | `⌘C` | 고른 글을 복사합니다. 고른 글이 없으면 흐리게 보입니다. |
+| 붙여넣기 | `⌘V` | `⌘V`와 같습니다. 글은 그대로 붙이고(여러 줄이면 먼저 묻습니다), 이미지는 `Ctrl+V`를 보내 프로그램이 직접 읽게 하고, 파일은 따옴표로 감싼 경로를 붙입니다. |
+| 모두 선택 | `⌘A` | 화면을 모두 고릅니다. |
+| 화면 지우기 | `⌘K` | 폼 피드를 보냅니다. 대부분의 셸에서 화면이 지워집니다. |
+| 찾기… | `⌘F` | [찾기 줄](#터미널에서-찾기)을 엽니다. |
+| 오른쪽에 나눠 보기 / 아래에 나눠 보기 | | 같은 폴더에서 새 터미널을 열어 옆이나 아래 칸에 둡니다. |
+| 여기서 새 터미널 탭 | | 같은 폴더에서 새 터미널 탭을 엽니다. |
+| 작업 폴더 경로 복사, Finder에서 보기 | | |
+| 탭 이름 바꾸기 | `F2` | |
+| 탭 닫기 | `⌘W` | |
+
+웹 주소 위에서 우클릭하면 메뉴 맨 위에 **cozzle 브라우저에서 열기**, **기본 브라우저에서 열기**, **주소 복사**가 붙습니다.
+
+## 스크롤
+
+트랙패드는 손가락을 움직인 만큼, 글자 칸 높이마다 한 줄씩 스크롤합니다. 마우스 바퀴는 한 칸에 세 줄입니다. 마우스를 쓰는 프로그램에는 한 줄마다 바퀴 한 칸을 보내서 Claude Code와 Vim도 셸과 같은 빠르기로 스크롤합니다.[^term-scroll]
+
+더 빠르거나 느리게 하려면 설정 파일에 `terminalScrollMultiplier`를 적습니다. 예: `"terminalScrollMultiplier": 1.5`. 기본값은 `1`, 범위는 `0.1`~`10`입니다. 프로젝트의 `.cozzle/settings.json`에도 적을 수 있습니다. 설정 화면에는 이 줄이 없습니다.
 
 ## 터미널에서 찾기
 
@@ -159,3 +193,5 @@ cozzle 터미널 안에서만 아래가 준비됩니다.
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
 [^ghostty]: [src/ghostty.rs](../../src/ghostty.rs)
 [^host]: [src/pty_host.rs](../../src/pty_host.rs)
+[^term-link]: [src/term_link.rs](../../src/term_link.rs)
+[^term-scroll]: [src/term_scroll.rs](../../src/term_scroll.rs)

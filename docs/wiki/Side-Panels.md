@@ -44,13 +44,18 @@ The right panel works on the current workspace. Choose a section with the icon t
 
 - Click a folder to expand or collapse it. Click a file to open it in an [editor tab](File-Editor.md).
 - Hidden files (names that start with a dot) and files and folders that Git ignores (`.gitignore` and similar) are dimmed. Items inside an ignored folder are dimmed too.[^workspace]
-- Changed files have a colored name and a status letter at the right edge. A folder that contains changes shows a dot.
+- Changed files have a colored name and a status letter at the right edge, as is conventional in code editors. Hover over a letter to see what it means.
+- A folder that contains changes shows a dot in the color of its most important change: a conflict first, then modified or deleted, then new files. Hover over the dot to see "Contains changes".
 
-| Color | Letter | Meaning |
+| Letter | Color | Meaning |
 |---|---|---|
-| Yellow | `M`, `D` | Modified, deleted |
-| Green | `U`, `A` | New (untracked), added or renamed |
-| Red | `C` | Conflict |
+| `M` | Yellow | Modified |
+| `A` | Green | Added to the index |
+| `U` | Green | Untracked (new file) |
+| `R` | Green | Renamed |
+| `D` | Red | Deleted |
+| `C` | Red | Merge conflict |
+| `I` | Dimmed | Ignored by Git. Only the row where the ignore starts shows `I`; items inside are dimmed. |
 
 - cozzle reads the Git status when you expand a folder, and every 3 seconds while the file list is visible. Outside a Git repository there are no colors.
 - The tree shows at most 2,000 rows at a time, so expanding a large `node_modules` does not freeze the screen.

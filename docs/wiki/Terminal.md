@@ -23,6 +23,12 @@ sources:
   - id: host
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/pty_host.rs
     title: "src/pty_host.rs"
+  - id: term-link
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/term_link.rs
+    title: "src/term_link.rs"
+  - id: term-scroll
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/term_scroll.rs
+    title: "src/term_scroll.rs"
   - id: ghostty
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ghostty.rs
     title: "src/ghostty.rs"
@@ -54,6 +60,34 @@ The name is chosen in this order:
 3. The title the program set (OSC 0 or 2), unless it is a folder path.
 4. The program's file name, such as **htop**.
 5. **터미널** while the shell is at its prompt.
+
+## Context menu
+
+Right-click in a terminal to open its menu. It opens even while a program that uses the mouse, such as Claude Code or Vim, is running.[^term-link]
+
+- If nothing is selected, the right-click first selects the word under the pointer, so **Copy** copies it. A word is a run of characters without spaces, quotes or brackets, so a path like `src/app.rs` is one word.
+- **Shift-right-click** sends the click to a program that uses the mouse, as a plain right-click. When no such program is running, it opens the menu.
+
+| Item | Key | What it does |
+|---|---|---|
+| Copy (복사) | `⌘C` | Copies the selection. Dimmed when nothing is selected. |
+| Paste (붙여넣기) | `⌘V` | Same as `⌘V`: text is pasted (multi-line text asks first), an image sends `Ctrl+V` so the program can read it, files paste as quoted paths. |
+| Select All (모두 선택) | `⌘A` | Selects the screen. |
+| Clear (화면 지우기) | `⌘K` | Sends form feed, which clears the screen in most shells. |
+| Find… (찾기…) | `⌘F` | Opens the [find bar](#find-in-the-terminal). |
+| Split Right / Split Down (오른쪽에·아래에 나눠 보기) | | Opens a new terminal in the same folder beside or below this one. |
+| New Terminal Tab Here (여기서 새 터미널 탭) | | Opens a new terminal tab in the same folder. |
+| Copy Working Directory Path, Show in Finder | | |
+| Rename Tab (탭 이름 바꾸기) | `F2` | |
+| Close Tab (탭 닫기) | `⌘W` | |
+
+Right-click a web address to put **Open in cozzle Browser**, **Open in Default Browser** and **Copy Link Address** at the top of the menu.
+
+## Scrolling
+
+A trackpad scrolls by how far your fingers move, one line per character cell height. A mouse wheel scrolls three lines per notch. A program that uses the mouse gets one wheel step per line, so Claude Code and Vim scroll at the same speed as the shell.[^term-scroll]
+
+To scroll faster or slower, set `terminalScrollMultiplier` in a settings file, for example `"terminalScrollMultiplier": 1.5`. The default is `1`, and the range is `0.1` to `10`. A project's `.cozzle/settings.json` can set it too. There is no row for it in Settings.
 
 ## Find in the terminal
 
@@ -159,3 +193,5 @@ When the shell starts, cozzle types these function definitions and clears the sc
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
 [^ghostty]: [src/ghostty.rs](../../src/ghostty.rs)
 [^host]: [src/pty_host.rs](../../src/pty_host.rs)
+[^term-link]: [src/term_link.rs](../../src/term_link.rs)
+[^term-scroll]: [src/term_scroll.rs](../../src/term_scroll.rs)
