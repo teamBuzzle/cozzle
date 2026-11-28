@@ -18,6 +18,10 @@ use gpui_kit::*;
 use crate::app::CozzleApp;
 
 pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
+    // 릴리스 빌드에서는 환경 변수가 있어도 켜지 않는다(셸 명령까지 실행하는 훅이라).
+    if !cfg!(debug_assertions) {
+        return;
+    }
     let Some(path) = std::env::var_os("COZZLE_TEST_INPUT") else {
         return;
     };
