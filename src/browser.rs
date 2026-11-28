@@ -161,6 +161,15 @@ pub fn passkeys_available() -> bool {
     true
 }
 
+/// 채움 여부를 읽는 떨어진 세계 스크립트. 한 스크립트라 채우기(login_fill.js)와 섞여 돌지 않는다.
+fn filled_check_script(scripted: bool) -> &'static str {
+    if scripted {
+        "window.__cozzleScripted = true; String(window.__cozzleFilled === true)"
+    } else {
+        "String(window.__cozzleFilled === true)"
+    }
+}
+
 /// 에이전트 명령 직전에 페이지에 알린다. 그 뒤로는 사용자가 직접 누르기 전까지 패스키 요청을 막고,
 /// `script`(에이전트가 보낸 스크립트)면 그 문서가 끝날 때까지 막는다(browser_passkeys.js).
 fn agent_mark_script(script: bool) -> String {
@@ -754,9 +763,14 @@ impl Browser {
 
     /// 지금 문서에 로그인 정보를 채웠는지(답: JSON `true`/`false`). 채운 문서에서는 칸 값을 읽을 수 있는
     /// 명령을 막는다. 표시는 문서마다라 새 문서를 열면 풀린다(시간이 지나도 풀리지 않는다).
-    pub fn filled_check(&self, cx: &App) -> smol::channel::Receiver<String> {
+    /// `scripted`(곧 `browser eval`을 돌림)면 같은 스크립트 안에서 eval 표시를 먼저 적고 채움 여부를 읽는다.
+    /// 둘로 나누면 확인과 표시 사이에 채우기가 끼어들어, 채운 문서에서 eval이 돌 수 있다.
+    pub fn filled_check(&self, scripted: bool, cx: &App) -> smol::channel::Receiver<String> {
+        if scripted {
+            self.mark_agent(true, cx);
+        }
         #[cfg(target_os = "macos")]
-        return self.eval_isolated("String(window.__cozzleFilled === true)", cx);
+        return self.eval_isolated(filled_check_script(scripted), cx);
         #[cfg(not(target_os = "macos"))]
         {
             let _ = cx;
@@ -1512,6 +1526,53 @@ mod tests {
         for op in ["eval", "html", "storage", "console", "network"] {
             assert!(super::LOCKED_AFTER_FILL.contains(&op), "{op}");
         }
+    }
+
+    /// eval 표시와 채움 확인이 한 스크립트라, 채우기가 어느 쪽에 끼든 "채운 문서에서 eval"이 되지 않는다.
+    /// 떨어진 세계 하나를 node 전역 하나로 흉내 낸다. node가 없으면 건너뛴다.
+    #[test]
+    fn eval_mark_and_fill_check_do_not_race() {
+        let Ok(node) = std::process::Command::new("node").arg("--version").output() else {
+            return;
+        };
+        if !node.status.success() {
+            return;
+        }
+        let fill = super::fill_script(
+            "https://a.test",
+            &super::Fill::Otp { code: "123456" },
+            false,
+        );
+        let script = format!(
+            "const vm = require('vm');
+             const world = () => {{ const w = {{ location: {{ origin: 'https://a.test' }} }}; w.window = w; w.top = w; return vm.createContext(w); }};
+             const check = {check}, fill = {fill};
+             // eval 쪽이 먼저: 표시를 본 채우기는 거절하고 채움 표시를 남기지 않는다.
+             let w = world();
+             if (vm.runInContext(check, w) !== 'false') throw 'check';
+             if (JSON.parse(vm.runInContext(fill, w)).ok !== false || w.__cozzleFilled) throw 'fill ran after eval mark';
+             // 채우기가 먼저: 확인이 true를 돌려 eval을 막는다.
+             w = world();
+             w.__cozzleFilled = true;
+             if (vm.runInContext(check, w) !== 'true') throw 'eval allowed after fill';
+             // 표시만 적고 확인은 따로 하면 안 된다.
+             if (!{check}.startsWith('window.__cozzleScripted = true;')) throw 'order';",
+            check = serde_json::Value::from(super::filled_check_script(true)),
+            fill = serde_json::Value::from(fill),
+        );
+        let out = std::process::Command::new("node")
+            .args(["-e", &script])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            super::filled_check_script(false),
+            "String(window.__cozzleFilled === true)"
+        );
     }
 
     #[test]

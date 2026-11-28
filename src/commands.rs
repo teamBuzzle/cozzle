@@ -1070,7 +1070,8 @@ impl CozzleApp {
         reply: Reply,
         cx: &mut Context<Self>,
     ) {
-        let check = browser.read(cx).filled_check(cx);
+        // eval이면 확인과 eval 표시를 한 스크립트로 한다. 그 뒤의 채우기는 표시를 보고 거절한다.
+        let check = browser.read(cx).filled_check(scripted, cx);
         let browser = browser.clone();
         cx.spawn(async move |this, cx| {
             let filled = wait_answer(check, timeout, cx)
