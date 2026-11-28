@@ -360,22 +360,20 @@ fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
 /// (`--settings`의 statusLine은 사용자 설정을 덮으니, 원래 명령은 `statusline`이 찾아 대신 돌린다.)
 fn status_line_settings() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
-    let project = std::env::current_dir().unwrap_or_default();
-    let mut line = claude_status_line(&project).unwrap_or_else(|| json!({}));
+    let mut line = claude_status_line().unwrap_or_else(|| json!({}));
     line["type"] = "command".into();
     line["command"] = format!("{} statusline", quote(&exe.to_string_lossy())).into();
     Some(json!({ "statusLine": line }).to_string())
 }
 
-/// Claude Code가 실제로 쓰는 사용자 statusLine 설정. 정책 → 로컬 → 프로젝트 → 사용자 순으로 앞선다.
-/// `project`는 Claude Code를 연 폴더.
-fn claude_status_line(project: &std::path::Path) -> Option<Value> {
+/// 사용자의 statusLine 설정. 정책 → 사용자 순으로 앞선다.
+fn claude_status_line() -> Option<Value> {
     let mut files: Vec<std::path::PathBuf> = sessions::claude_managed_settings()
         .into_iter()
         .rev()
         .collect();
-    files.push(project.join(".claude/settings.local.json"));
-    files.push(project.join(".claude/settings.json"));
+    // 프로젝트 폴더의 .claude/settings*.json은 그 저장소가 정한 명령이라 돌리지 않는다.
+    // 우리 상태 줄이 Claude Code의 신뢰·훅 정책 확인을 대신 거치게 되므로, 정책과 사용자 설정만 따른다.
     if let Some(home) = sessions::home_dir() {
         files.push(sessions::claude_dir(&home).join("settings.json"));
     }
@@ -412,11 +410,8 @@ fn statusline() {
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_default();
-    let project = value["workspace"]["project_dir"]
-        .as_str()
-        .map_or_else(|| cwd.clone(), std::path::PathBuf::from);
     if let Some(command) =
-        claude_status_line(&project).and_then(|line| line["command"].as_str().map(str::to_owned))
+        claude_status_line().and_then(|line| line["command"].as_str().map(str::to_owned))
         && let Some(out) = run_status_command(&command, &cwd, &input)
     {
         let _ = std::io::stdout().write_all(&out);
