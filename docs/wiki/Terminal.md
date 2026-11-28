@@ -76,6 +76,8 @@ On Windows and Linux, `Ctrl+←` and `Ctrl+→` move by word. Other `Ctrl` combi
 
 `⌘0` goes to the 10th tab, so it does not reset the text size. A size changed with the keys applies only to that terminal. Set the saved default size in Settings.
 
+Clicking a web address (http, https) opens a menu: Open in Cozzle browser, Open in default browser, Copy address. ⌘-click opens it in the default browser right away. Dragging to select text over an address does not open the menu, and while a program uses the mouse (vim, tmux) a plain click goes to the program.
+
 Context menu: Copy (when text is selected), Paste, Select all, Clear screen, Copy working folder path, Show in Finder.
 
 ## Terminal settings
@@ -86,7 +88,7 @@ Change these in [Settings](Settings.md#terminal) → Terminal. Font, appearance 
 |---|---|
 | Font | Font (installed monospace fonts), size, weight, line height |
 | Appearance | Color theme (dark, light, black), cursor shape, cursor blink |
-| Behavior | Copy on select, confirm multi-line paste, confirm close while running, bell, where ⌘-clicked links open |
+| Behavior | Copy on select, confirm multi-line paste, confirm close while running, bell |
 | Shell | Shell and shell arguments, new tab folder, scrollback |
 
 ## What Cozzle adds to its terminals

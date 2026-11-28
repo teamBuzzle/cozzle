@@ -42,6 +42,8 @@ mod tab_motion;
 use tab_motion::DraggedTab;
 #[path = "term_find.rs"]
 mod term_find;
+#[path = "term_link.rs"]
+mod term_link;
 
 const SIDEBAR_WIDTH: f32 = 240.;
 const INSPECTOR_WIDTH: f32 = 304.;
@@ -185,6 +187,7 @@ pub struct CozzleApp {
     close_prompt: Option<CloseThen>,
     /// 터미널 찾기 줄. 한 번에 한 탭에만 띄운다.
     find: Option<term_find::TermFind>,
+    term_links: term_link::TermLinks,
     /// 가운데를 둘로 나눠 보고 있으면 두 칸.
     split: Option<split::Split>,
     /// 벨이 울려 잠깐 밝게 보이는 터미널 탭.
@@ -361,6 +364,7 @@ impl CozzleApp {
             awake: None,
             close_prompt: None,
             find: None,
+            term_links: Default::default(),
             split: None,
             bell_flash: None,
             shell_args_input,
@@ -4590,7 +4594,7 @@ impl CozzleApp {
         }
         if let Some(terminal) = &tab.terminal {
             let (menu_terminal, cwd) = (terminal.clone(), tab.cwd.clone());
-            let (link_terminal, paste_terminal) = (terminal.clone(), terminal.clone());
+            let paste_terminal = terminal.clone();
             return div()
                 .flex_1()
                 .min_h(px(0.))
@@ -4602,25 +4606,6 @@ impl CozzleApp {
                         this.open_menu(event.position, entries, cx);
                     }),
                 )
-                // 터미널보다 먼저 받아 ⌘클릭한 링크를 Cozzle 브라우저 탭으로 연다.
-                .capture_any_mouse_down(cx.listener(
-                    move |this, event: &MouseDownEvent, window, cx| {
-                        if event.button != MouseButton::Left
-                            || !event.modifiers.platform
-                            || this.settings.links != "cozzle"
-                        {
-                            return;
-                        }
-                        if let Some(url) = link_terminal.read(cx).hovered_link().map(str::to_owned)
-                        {
-                            cx.stop_propagation();
-                            let cwd = this.workspaces[this.active_workspace].root.clone();
-                            this.open_tab_at(TabKind::Browser, cwd, None, window, cx);
-                            let (w, t) = (this.active_workspace, this.active_tab);
-                            this.workspaces[w].tabs[t].url = Some(url);
-                        }
-                    },
-                ))
                 .capture_action(cx.listener(
                     move |this, _: &gpui_cn::terminal::actions::Paste, window, cx| {
                         this.confirm_paste(&paste_terminal, window, cx);
@@ -4638,6 +4623,7 @@ impl CozzleApp {
                             .bg(rgba(0x4DA3FF40)),
                     )
                 })
+                .map(|d| self.with_links(d, terminal, cx))
                 .map(|d| self.with_find(d, tab.id, terminal, cx))
                 .into_any_element();
         }
@@ -4783,7 +4769,7 @@ impl CozzleApp {
         cx.notify();
     }
 
-    /// 마크다운 링크. 웹 주소는 링크 설정대로 브라우저 탭이나 기본 브라우저로,
+    /// 마크다운 링크. 웹 주소는 열 곳을 고르는 메뉴를 띄우고(⌘클릭이면 바로 기본 브라우저),
     /// 상대 경로는 문서 폴더 기준 파일을 편집 탭으로 연다.
     fn open_markdown_link(
         &mut self,
@@ -4792,15 +4778,9 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) {
         match code_editor::classify_link(&link.url, &link.base) {
+            code_editor::Link::Web(url) if window.modifiers().platform => cx.open_url(&url),
             code_editor::Link::Web(url) => {
-                if self.settings.links == "cozzle" {
-                    let cwd = self.workspaces[self.active_workspace].root.clone();
-                    self.open_tab_at(TabKind::Browser, cwd, None, window, cx);
-                    let (w, t) = (self.active_workspace, self.active_tab);
-                    self.workspaces[w].tabs[t].url = Some(url);
-                } else {
-                    cx.open_url(&url);
-                }
+                self.open_menu(window.mouse_position(), Self::link_menu(url), cx)
             }
             code_editor::Link::Mail(url) => cx.open_url(&url),
             code_editor::Link::File(path) => {
@@ -5734,17 +5714,6 @@ impl CozzleApp {
                     s.bell,
                     cx,
                     |s, v| s.bell = v,
-                ),
-                cx,
-            ))
-            .child(self.scoped(
-                "terminalLinks",
-                choices_row(
-                    ("links", "⌘클릭한 링크", None),
-                    settings::LINKS,
-                    s.links,
-                    cx,
-                    |s, v| s.links = v,
                 ),
                 cx,
             ))

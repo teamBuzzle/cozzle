@@ -46,7 +46,7 @@ A workspace file comes with the repository, so someone else can write it. Cozzle
 |---|---|
 | Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, new tab folder, scrollback; browser search engine, new tab viewport size, zoom |
 | Safer value only | Skip permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing them the other way in the workspace scope saves to the user settings |
-| User settings only | Shell and shell arguments, new tab start page, ⌘-clicked links, new-window links, prevent sleep while working, system notifications, shortcuts, extensions |
+| User settings only | Shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications, shortcuts, extensions |
 
 - Keys that are not accepted are ignored, and a notification tells you. A file that cannot be read is ignored as a whole, and Settings does not overwrite it.
 - Cozzle neither reads nor writes the `.cozzle` folder or the settings file if it is a symbolic link.
@@ -78,7 +78,6 @@ Font, appearance and behavior apply to open terminals at once. Shell and scrollb
 | Behavior | Confirm multi-line paste (여러 줄 붙여넣기 확인) | On | Asks before a paste whose lines could run one by one |
 | Behavior | Confirm close while running (실행 중이면 닫기 확인) | On | A tab with a running program closes only on the second try |
 | Behavior | Bell (벨) | Off (끔) | Off, sound (소리), screen flash (화면 깜빡임) |
-| Behavior | ⌘-clicked links (⌘클릭한 링크) | Default browser (기본 브라우저) | Default browser, Cozzle browser tab |
 | Shell (셸) | Shell (셸) | Login shell (로그인 셸) | Login shell, or a shell from `/etc/shells`. Choosing one adds a **Shell arguments** (셸 인자) field |
 | Shell | New tab folder (새 탭 폴더) | Workspace root (워크스페이스 루트) | Workspace root, current tab folder, home |
 | Shell | Scrollback (스크롤백) | Default (10 MB) | Default (10 MB), 1,000 lines, 10,000 lines, 100,000 lines |
@@ -126,7 +125,7 @@ User settings are in `~/.config/cozzle/settings.json` (`%USERPROFILE%\.config\co
 }
 ```
 
-This is an excerpt. The file also holds every terminal setting: `terminalFont`, `terminalFontWeight`, `terminalLineHeight`, `terminalCursor`, `terminalCursorBlink`, `terminalCopyOnSelect`, `terminalPasteWarning`, `terminalConfirmClose`, `terminalBell`, `terminalLinks`, `terminalShellArgs`, `terminalStartDir` and `terminalScrollback`.
+This is an excerpt. The file also holds every terminal setting: `terminalFont`, `terminalFontWeight`, `terminalLineHeight`, `terminalCursor`, `terminalCursorBlink`, `terminalCopyOnSelect`, `terminalPasteWarning`, `terminalConfirmClose`, `terminalBell`, `terminalShellArgs`, `terminalStartDir` and `terminalScrollback`.
 
 - If the file is missing or broken, Cozzle uses the defaults.
 - Unknown values become the default, and values out of range become the nearest limit.

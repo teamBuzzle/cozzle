@@ -46,7 +46,7 @@ Cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 |---|---|
 | 어떤 값이든 받음 | 터미널 글꼴·글자 크기·굵기·줄 간격·색 테마·커서 모양·커서 깜빡임·선택하면 복사·벨·새 탭 폴더·스크롤백, 브라우저 검색 엔진·새 탭 화면 크기·확대 비율 |
 | 더 안전한 값만 받음 | 권한 확인 없이 실행은 끄기만, 여러 줄 붙여넣기 확인·실행 중이면 닫기 확인은 켜기만. 워크스페이스 범위에서 반대쪽으로 바꾸면 사용자 설정에 저장됩니다 |
-| 사용자 설정에서만 | 셸·셸 인자, 새 탭 시작 페이지, ⌘클릭한 링크, 새 창 링크, 작업 중 잠자기 막기, 시스템 알림, 단축키, 확장 |
+| 사용자 설정에서만 | 셸·셸 인자, 새 탭 시작 페이지, 새 창 링크, 작업 중 잠자기 막기, 시스템 알림, 단축키, 확장 |
 
 - 받지 않는 키가 파일에 있으면 무시하고 알림으로 알립니다. 읽지 못하는 파일은 통째로 무시하고, 화면에서 덮어쓰지도 않습니다.
 - `.cozzle` 폴더나 설정 파일이 심볼릭 링크면 읽지도 쓰지도 않습니다.
@@ -78,7 +78,6 @@ Cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 | 동작 | 여러 줄 붙여넣기 확인 | 켜짐 | 줄마다 바로 실행될 수 있는 붙여넣기를 묻습니다 |
 | 동작 | 실행 중이면 닫기 확인 | 켜짐 | 프로그램이 도는 탭은 한 번 더 닫아야 닫힙니다 |
 | 동작 | 벨 | 끔 | 끔, 소리, 화면 깜빡임 |
-| 동작 | ⌘클릭한 링크 | 기본 브라우저 | 기본 브라우저, Cozzle 브라우저 탭 |
 | 셸 | 셸 | 로그인 셸 | 로그인 셸, `/etc/shells`의 셸. 고르면 **셸 인자** 칸이 생깁니다 |
 | 셸 | 새 탭 폴더 | 워크스페이스 루트 | 워크스페이스 루트, 지금 탭 폴더, 홈 |
 | 셸 | 스크롤백 | 기본 (10MB) | 기본 (10MB), 1천 줄, 1만 줄, 10만 줄 |
@@ -126,7 +125,7 @@ Cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 }
 ```
 
-위는 일부입니다. 파일에는 터미널 항목(`terminalFont`, `terminalFontWeight`, `terminalLineHeight`, `terminalCursor`, `terminalCursorBlink`, `terminalCopyOnSelect`, `terminalPasteWarning`, `terminalConfirmClose`, `terminalBell`, `terminalLinks`, `terminalShellArgs`, `terminalStartDir`, `terminalScrollback`)이 모두 적힙니다.
+위는 일부입니다. 파일에는 터미널 항목(`terminalFont`, `terminalFontWeight`, `terminalLineHeight`, `terminalCursor`, `terminalCursorBlink`, `terminalCopyOnSelect`, `terminalPasteWarning`, `terminalConfirmClose`, `terminalBell`, `terminalShellArgs`, `terminalStartDir`, `terminalScrollback`)이 모두 적힙니다.
 
 - 파일이 없거나 깨졌으면 기본값을 씁니다.
 - 모르는 값이나 범위를 벗어난 값은 기본값이나 가장 가까운 끝값으로 맞춥니다.

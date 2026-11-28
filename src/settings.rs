@@ -46,10 +46,6 @@ pub const START_DIRS: Choices = &[
     ("home", "홈"),
 ];
 pub const BELLS: Choices = &[("off", "끔"), ("sound", "소리"), ("flash", "화면 깜빡임")];
-pub const LINKS: Choices = &[
-    ("system", "기본 브라우저"),
-    ("cozzle", "Cozzle 브라우저 탭"),
-];
 
 /// 저장 값의 화면 이름.
 pub fn label(choices: Choices, key: &str) -> &'static str {
@@ -76,8 +72,6 @@ pub struct Settings {
     /// 프로그램이 돌고 있는 터미널 탭을 닫을 때 확인 창을 띄운다.
     pub confirm_close: bool,
     pub bell: &'static str,
-    /// ⌘클릭한 링크를 여는 곳.
-    pub links: &'static str,
     /// 셸 경로. `None`이면 사용자의 로그인 셸.
     pub shell: Option<String>,
     pub shell_args: String,
@@ -648,7 +642,6 @@ impl Settings {
             paste_warning: flag("terminalPasteWarning", true),
             confirm_close: flag("terminalConfirmClose", true),
             bell: pick(&value["terminalBell"], BELLS),
-            links: pick(&value["terminalLinks"], LINKS),
             shell: text(&value["terminalShell"]),
             shell_args: text(&value["terminalShellArgs"]).unwrap_or_default(),
             start_dir: pick(&value["terminalStartDir"], START_DIRS),
@@ -684,7 +677,6 @@ impl Settings {
             "terminalPasteWarning": self.paste_warning,
             "terminalConfirmClose": self.confirm_close,
             "terminalBell": self.bell,
-            "terminalLinks": self.links,
             "terminalShell": self.shell,
             "terminalShellArgs": self.shell_args,
             "terminalStartDir": self.start_dir,
@@ -816,7 +808,6 @@ mod tests {
         let s = user.with_overlay(&overlay);
         assert!(!s.bypass_permissions && s.shell.is_none() && s.shell_args.is_empty());
         assert!(s.keep_awake && s.paste_warning && s.confirm_close);
-        assert_eq!(s.links, "system");
         assert_eq!(s.browser.start_page, None);
         assert!(!s.browser.external_links);
         // 허용 목록에 있는 겉모습 항목만 남는다.
