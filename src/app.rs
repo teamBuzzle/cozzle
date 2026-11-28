@@ -2889,6 +2889,23 @@ impl Render for CozzleApp {
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
                 this.on_modifiers(event.modifiers, cx)
             }))
+            // ⌥+숫자(워크스페이스 고르기)는 터미널이 메타 키나 ¡ 같은 글자로 먼저 가져가므로
+            // 자식보다 먼저 받아 처리한다.
+            .capture_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
+                let k = &event.keystroke;
+                let m = k.modifiers;
+                if m.alt
+                    && !m.platform
+                    && !m.control
+                    && !m.shift
+                    && k.key.len() == 1
+                    && k.key.chars().all(|c| c.is_ascii_digit())
+                    && let Some(action) = shortcuts::find(&["alt"], &k.key)
+                {
+                    window.dispatch_action(action, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.palette.is_some() {
                     let count = this.palette_matches(cx).len().max(1);
