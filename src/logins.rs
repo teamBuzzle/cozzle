@@ -98,7 +98,7 @@ fn parse(text: &str) -> Vec<Login> {
 }
 
 fn save(list: &[Login]) -> Result<(), String> {
-    let path = path().ok_or("HOME을 찾지 못했습니다")?;
+    let path = path().ok_or(crate::i18n::tr("logins.error.no_home"))?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -140,7 +140,7 @@ pub fn upsert(
             && old != Some((l.origin.as_str(), l.username.as_str()))
     });
     if clash {
-        return Err("같은 사이트에 같은 아이디가 이미 있습니다".into());
+        return Err(crate::i18n::tr("logins.error.duplicate").into());
     }
     let moved = old.filter(|(o, u)| (*o, *u) != (login.origin.as_str(), login.username.as_str()));
     let secret = match (secret, old) {
@@ -240,7 +240,7 @@ mod keychain {
             Some(keychain) => keychain.set_generic_password(service, account, &encode(secret)),
             None => passwords::set_generic_password(service, account, &encode(secret)),
         };
-        result.map_err(|e| format!("키체인에 저장하지 못했습니다: {e}"))
+        result.map_err(|e| crate::i18n::tr_args("logins.error.keychain_save", &[("error", &e)]))
     }
 
     pub fn get(service: &str, account: &str) -> Result<Secret, String> {
@@ -250,9 +250,9 @@ mod keychain {
                 .map(|(password, _)| password.to_vec()),
             None => passwords::get_generic_password(service, account),
         }
-        .map_err(|e| format!("키체인에서 읽지 못했습니다: {e}"))?;
-        let value: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|_| "키체인 항목 모양이 다릅니다")?;
+        .map_err(|e| crate::i18n::tr_args("logins.error.keychain_read", &[("error", &e)]))?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|_| crate::i18n::tr("logins.error.keychain_shape"))?;
         let text = |k: &str| value[k].as_str().unwrap_or_default().to_owned();
         Ok(Secret {
             password: text("password"),
@@ -295,18 +295,16 @@ mod keychain {
 mod keychain {
     use super::Secret;
 
-    const UNSUPPORTED: &str = "로그인 정보 저장은 macOS에서만 지원합니다";
-
     pub fn set(_: &str, _: &str, _: &Secret) -> Result<(), String> {
-        Err(UNSUPPORTED.into())
+        Err(crate::i18n::tr("logins.unsupported").into())
     }
 
     pub fn get(_: &str, _: &str) -> Result<Secret, String> {
-        Err(UNSUPPORTED.into())
+        Err(crate::i18n::tr("logins.unsupported").into())
     }
 
     pub fn delete(_: &str, _: &str) -> Result<(), String> {
-        Err(UNSUPPORTED.into())
+        Err(crate::i18n::tr("logins.unsupported").into())
     }
 }
 
@@ -341,9 +339,9 @@ fn totp_at(secret: &str, unix: u64) -> Result<String, String> {
         }
     }
     if !(6..=8).contains(&digits) || period == 0 {
-        return Err("2단계 인증 설정(자릿수·주기)이 맞지 않습니다".into());
+        return Err(crate::i18n::tr("logins.error.totp_settings").into());
     }
-    let key = base32_decode(&key).ok_or("2단계 인증 비밀값이 base32가 아닙니다")?;
+    let key = base32_decode(&key).ok_or(crate::i18n::tr("logins.error.totp_base32"))?;
     let mac = hmac_sha1(&key, &(unix / period).to_be_bytes());
     let at = (mac[19] & 0x0f) as usize;
     let number = u32::from_be_bytes([mac[at] & 0x7f, mac[at + 1], mac[at + 2], mac[at + 3]]);

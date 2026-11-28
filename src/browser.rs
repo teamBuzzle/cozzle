@@ -14,6 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use smol::channel::unbounded;
 
+use crate::i18n::tr;
 use crate::settings::{BrowserSettings, SearchEngine};
 use crate::{shortcuts, theme};
 
@@ -99,10 +100,8 @@ pub enum PasskeyBlock {
 impl PasskeyBlock {
     fn message(self) -> &'static str {
         match self {
-            PasskeyBlock::Unsigned => "패스키는 서명된 Cozzle 릴리스에서만 쓸 수 있습니다.",
-            PasskeyBlock::Agent => {
-                "에이전트가 다룬 페이지라 패스키를 막았습니다. 새로 고친 뒤 직접 진행하세요."
-            }
+            PasskeyBlock::Unsigned => tr("browser.passkey.unsigned"),
+            PasskeyBlock::Agent => tr("browser.passkey.agent"),
         }
     }
 }
@@ -289,9 +288,9 @@ impl Device {
 
     pub fn label(self) -> &'static str {
         match self {
-            Device::Fit => "맞춤",
-            Device::Mobile => "모바일 390×844",
-            Device::Tablet => "태블릿 820×1180",
+            Device::Fit => tr("browser.device.fit"),
+            Device::Mobile => tr("browser.device.mobile"),
+            Device::Tablet => tr("browser.device.tablet"),
             Device::Pc => "PC 1440×900",
             Device::Tv => "TV 1920×1080",
         }
@@ -550,7 +549,8 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let address = cx.new(|cx| InputState::new(window, cx).placeholder("검색어 또는 주소 입력"));
+        let address =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("browser.address_placeholder")));
         let address_sub = cx.subscribe_in(
             &address,
             window,
@@ -887,7 +887,7 @@ impl Browser {
                     let error = (value["ok"] != true).then(|| {
                         value["error"]
                             .as_str()
-                            .unwrap_or("채우지 못했습니다")
+                            .unwrap_or(tr("browser.fill_failed"))
                             .to_owned()
                     });
                     this.update(cx, |_, cx| cx.emit(LoginFilled { origin, error }))
@@ -1138,15 +1138,15 @@ impl Render for Browser {
                     .border_b_1()
                     .border_color(theme::border())
                     .child(
-                        button("browser-back", "arrow-left", "브라우저 뒤로")
+                        button("browser-back", "arrow-left", tr("shortcuts.go_back"))
                             .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
                     )
                     .child(
-                        button("browser-forward", "arrow-right", "브라우저 앞으로")
+                        button("browser-forward", "arrow-right", tr("shortcuts.go_forward"))
                             .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
                     )
                     .child(
-                        button("browser-reload", "rotate-cw", "브라우저 새로 고침")
+                        button("browser-reload", "rotate-cw", tr("shortcuts.reload"))
                             .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                     )
                     .when(self.login_menu, |bar| {
@@ -1206,12 +1206,12 @@ impl Render for Browser {
                                     }),
                                 )
                                 .child(Input::new(&self.address))
-                                .children(key_badge("브라우저 주소 칸", hints)),
+                                .children(key_badge(tr("shortcuts.focus_address"), hints)),
                         )
                     })
                     .when(!self.logins.is_empty(), |bar| {
                         bar.child(
-                            button("browser-login", "key-round", "저장한 로그인 정보 채우기")
+                            button("browser-login", "key-round", tr("browser.tip.fill_login"))
                                 .when(self.login_menu, |b| b.bg(theme::selection()))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let [only] = this.logins.as_slice() {
@@ -1238,7 +1238,7 @@ impl Render for Browser {
                         button(
                             "browser-device",
                             self.device.icon(),
-                            "브라우저 화면 크기 바꾸기",
+                            tr("shortcuts.cycle_device"),
                         )
                         .when(self.device != Device::Fit, |b| b.bg(theme::selection()))
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1285,7 +1285,7 @@ impl Render for Browser {
                             .text_color(theme::text())
                             .font_weight(FontWeight::MEDIUM)
                             .hover(|s| s.opacity(0.9))
-                            .child("외부 브라우저로 열기")
+                            .child(tr("browser.passkey.open_external"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let url = this.url(cx);
                                 if url.starts_with("https://") || url.starts_with("http://") {
@@ -1296,12 +1296,12 @@ impl Render for Browser {
                             })),
                     )
                     .child(
-                        button("passkey-dismiss", "x", "알림 닫기").on_click(cx.listener(
-                            |this, _, _, cx| {
+                        button("passkey-dismiss", "x", tr("browser.tip.dismiss")).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 this.passkey_notice = None;
                                 cx.notify();
-                            },
-                        )),
+                            }),
+                        ),
                     )
             }))
             .child(

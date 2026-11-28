@@ -15,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use crate::i18n::tr;
 use crate::theme;
 
 pub struct Extension {
@@ -56,13 +57,13 @@ fn root() -> Option<PathBuf> {
 fn extensions_dir() -> Result<PathBuf, String> {
     root()
         .map(|r| r.join("extensions"))
-        .ok_or("홈 폴더를 찾지 못했습니다".into())
+        .ok_or(tr("ext.error.no_home").into())
 }
 
 fn scripts_dir() -> Result<PathBuf, String> {
     root()
         .map(|r| r.join("userscripts"))
-        .ok_or("홈 폴더를 찾지 못했습니다".into())
+        .ok_or(tr("ext.error.no_home").into())
 }
 
 /// 꺼 둔 확장 id와 스크립트 파일 이름.
@@ -139,7 +140,7 @@ impl Store {
     }
 
     fn save(&self) -> Result<(), String> {
-        let root = root().ok_or("홈 폴더를 찾지 못했습니다")?;
+        let root = root().ok_or(tr("ext.error.no_home"))?;
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         let text = serde_json::to_string_pretty(&json!({
             "disabledExtensions": self.extensions.iter().filter(|e| !e.enabled).map(|e| &e.id).collect::<Vec<_>>(),
@@ -239,7 +240,7 @@ pub fn list_json() -> Value {
 /// manifest.json에서 이름·판·아이콘을 읽는다. id는 부른 쪽이 채운다.
 fn read_manifest(dir: &Path) -> Result<Extension, String> {
     let text = fs::read_to_string(dir.join("manifest.json"))
-        .map_err(|_| "manifest.json이 없습니다".to_string())?;
+        .map_err(|_| tr("ext.error.no_manifest").to_string())?;
     let manifest: Value =
         serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
     let name = localized(
@@ -248,7 +249,7 @@ fn read_manifest(dir: &Path) -> Result<Extension, String> {
         manifest["name"].as_str().unwrap_or_default(),
     );
     if name.is_empty() {
-        return Err("manifest.json에 name이 없습니다".into());
+        return Err(tr("ext.error.no_name").into());
     }
     // 가장 큰 아이콘.
     let icon = manifest["icons"].as_object().and_then(|icons| {
@@ -359,13 +360,13 @@ fn unzip(zip: &Path, to: &Path) -> Result<(), String> {
         if status.success() {
             Ok(())
         } else {
-            Err("압축을 풀지 못했습니다".into())
+            Err(tr("ext.error.unzip").into())
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (zip, to);
-        Err("이 운영체제 버전에서는 확장을 쓸 수 없습니다".into())
+        Err(tr("ext.unsupported").into())
     }
 }
 
@@ -377,10 +378,10 @@ fn unpack(source: &Path, staging: &Path) -> Result<PathBuf, String> {
     } else {
         let lower = source.to_string_lossy().to_lowercase();
         if !(lower.ends_with(".zip") || lower.ends_with(".crx")) {
-            return Err("확장 폴더나 .zip, .crx 파일을 고르세요".into());
+            return Err(tr("ext.error.pick").into());
         }
         let bytes = fs::read(source).map_err(|e| e.to_string())?;
-        let zip = crx_zip(&bytes).ok_or("zip이나 crx 파일이 아닙니다")?;
+        let zip = crx_zip(&bytes).ok_or(tr("ext.error.not_zip"))?;
         let archive = staging.with_extension("zip");
         fs::write(&archive, zip).map_err(|e| e.to_string())?;
         let result = unzip(&archive, staging);
@@ -398,7 +399,7 @@ fn unpack(source: &Path, staging: &Path) -> Result<PathBuf, String> {
         .collect();
     match inner.as_slice() {
         [only] => Ok(only.clone()),
-        _ => Err("manifest.json이 없습니다".into()),
+        _ => Err(tr("ext.error.no_manifest").into()),
     }
 }
 
@@ -454,9 +455,9 @@ fn parse_header(code: &str) -> Option<(Option<String>, Vec<String>)> {
 
 fn install_user_script(source: &Path) -> Result<String, String> {
     let code = fs::read_to_string(source).map_err(|e| e.to_string())?;
-    let (name, matches) = parse_header(&code).ok_or("// ==UserScript== 머리가 없습니다")?;
+    let (name, matches) = parse_header(&code).ok_or(tr("ext.error.no_header"))?;
     if matches.is_empty() {
-        return Err("@match가 없어 넣을 페이지가 없습니다".into());
+        return Err(tr("ext.error.no_match").into());
     }
     let stem = source
         .file_name()
@@ -544,9 +545,9 @@ fn pick(extension: bool, cx: &mut App) {
         multiple: false,
         prompt: Some(
             if extension {
-                "확장 설치"
+                tr("ext.install_extension")
             } else {
-                "스크립트 설치"
+                tr("ext.install_script")
             }
             .into(),
         ),
@@ -702,7 +703,11 @@ fn row(
         .child(
             button(
                 SharedString::from(format!("rm-{key}")),
-                if confirm { "정말 삭제" } else { "삭제" },
+                if confirm {
+                    tr("ext.remove_confirm")
+                } else {
+                    tr("ext.remove")
+                },
             )
             .when(confirm, |b| b.text_color(theme::deleted()))
             .on_click(move |_, _, cx| remove(key.clone(), cx)),
@@ -716,8 +721,8 @@ pub fn settings_panel() -> Div {
         let confirm = store.confirm_remove.clone();
         let mut panel = div().flex().flex_col();
         panel = panel.child(section(
-            "확장",
-            button("install-extension", "확장 설치")
+            tr("ext.title"),
+            button("install-extension", tr("ext.install_extension"))
                 .when(!supported, |b| b.opacity(0.4))
                 .when(supported, |b| b.on_click(|_, _, cx| pick(true, cx))),
         ));
@@ -729,20 +734,16 @@ pub fn settings_panel() -> Div {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child("이 운영체제 버전에서는 확장을 쓸 수 없습니다")
-                    .child(muted(
-                        "macOS 15.4 이상이 필요합니다. 대신 아래 사용자 스크립트를 쓸 수 있습니다.",
-                    )),
+                    .child(tr("ext.unsupported"))
+                    .child(muted(tr("ext.needs_macos"))),
             );
         } else if store.extensions.is_empty() {
-            panel = panel.child(
-                muted("폴더, .zip, .crx를 고르면 모든 브라우저 탭에 적용됩니다").px(px(10.)),
-            );
+            panel = panel.child(muted(tr("ext.empty")).px(px(10.)));
         }
         for e in &store.extensions {
             let id = e.id.clone();
             let action = (supported && e.enabled && e.has_action).then(|| {
-                button(SharedString::from(format!("act-{}", e.id)), "열기").on_click(
+                button(SharedString::from(format!("act-{}", e.id)), tr("ext.open")).on_click(
                     move |_, _, _| {
                         #[cfg(target_os = "macos")]
                         webkit::perform_action(&id);
@@ -766,11 +767,12 @@ pub fn settings_panel() -> Div {
             ));
         }
         panel = panel.child(section(
-            "사용자 스크립트",
-            button("install-userscript", "스크립트 설치").on_click(|_, _, cx| pick(false, cx)),
+            tr("ext.scripts_title"),
+            button("install-userscript", tr("ext.install_script"))
+                .on_click(|_, _, cx| pick(false, cx)),
         ));
         if store.scripts.is_empty() {
-            panel = panel.child(muted(".user.js의 @match가 맞는 페이지에 넣습니다").px(px(10.)));
+            panel = panel.child(muted(tr("ext.scripts_empty")).px(px(10.)));
         }
         for s in &store.scripts {
             panel = panel.child(row(
@@ -784,11 +786,7 @@ pub fn settings_panel() -> Div {
             ));
         }
         panel
-            .child(
-                muted("켜고 끈 것은 페이지를 새로 고치면 적용됩니다")
-                    .px(px(10.))
-                    .pt(px(8.)),
-            )
+            .child(muted(tr("ext.reload_note")).px(px(10.)).pt(px(8.)))
             .children(store.error.clone().map(|e| {
                 div()
                     .px(px(10.))
@@ -896,7 +894,10 @@ mod webkit {
                 let why = unsafe { error.as_ref() }
                     .map(|e| e.localizedDescription().to_string())
                     .unwrap_or_default();
-                report(format!("{id} 확장을 읽지 못했습니다: {why}"));
+                report(crate::i18n::tr_args(
+                    "ext.error.load",
+                    &[("id", &id), ("error", &why)],
+                ));
                 return;
             };
             // SAFETY: 메인 스레드에서 웹킷이 부른 완료 처리기다.
@@ -911,9 +912,12 @@ mod webkit {
                     context.setPermissionStatus_forMatchPattern(granted, &pattern);
                 }
                 if let Err(error) = controller.loadExtensionContext_error(&context) {
-                    report(format!(
-                        "{id} 확장을 켜지 못했습니다: {}",
-                        error.localizedDescription()
+                    report(crate::i18n::tr_args(
+                        "ext.error.enable",
+                        &[
+                            ("id", &id),
+                            ("error", &error.localizedDescription().to_string()),
+                        ],
                     ));
                     return;
                 }

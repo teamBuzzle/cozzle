@@ -29,6 +29,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
+use crate::i18n::{tr, tr_args};
+
 /// 감싸기 전 `setUIDelegate:` 구현.
 static ORIGINAL_SET_UI_DELEGATE: OnceLock<Imp> = OnceLock::new();
 
@@ -162,7 +164,7 @@ thread_local! {
 /// 호스트가 없는 불투명 origin(data:, about: 등)은 "이 페이지"다.
 fn origin_title(scheme: &str, host: &str, port: isize) -> String {
     if host.is_empty() {
-        return "이 페이지".into();
+        return tr("dialog.this_page").into();
     }
     let host = if host.contains(':') {
         format!("[{host}]")
@@ -179,7 +181,10 @@ fn origin_title(scheme: &str, host: &str, port: isize) -> String {
 fn page_origin(frame: &AnyObject) -> String {
     // SAFETY: frame은 WKFrameInfo, securityOrigin은 WKSecurityOrigin이다.
     let origin: Option<Retained<AnyObject>> = unsafe { msg_send![frame, securityOrigin] };
-    origin.map_or_else(|| "이 페이지".into(), |origin| security_origin(&origin))
+    origin.map_or_else(
+        || tr("dialog.this_page").into(),
+        |origin| security_origin(&origin),
+    )
 }
 
 /// WKSecurityOrigin을 제목 글로.
@@ -447,7 +452,7 @@ fn present(
     if count >= 2 {
         alert.setShowsSuppressionButton(true);
         if let Some(button) = alert.suppressionButton() {
-            button.setTitle(&NSString::from_str("이 페이지의 대화상자 더 보지 않기"));
+            button.setTitle(&NSString::from_str(tr("dialog.suppress")));
         }
     }
     if let Some(field) = accessory {
@@ -500,9 +505,9 @@ thread_local! {
 /// WKMediaCaptureType(0 카메라, 1 마이크, 2 둘 다)의 이름.
 fn capture_name(kind: isize) -> &'static str {
     match kind {
-        0 => "카메라",
-        1 => "마이크",
-        _ => "카메라와 마이크",
+        0 => tr("dialog.media.camera"),
+        1 => tr("dialog.media.microphone"),
+        _ => tr("dialog.media.camera_and_microphone"),
     }
 }
 
@@ -540,12 +545,12 @@ unsafe extern "C-unwind" fn request_media_capture(
     alert.setMessageText(&NSString::from_str(&origin_title(&scheme, &host, port)));
     let page = frame_url(frame).map_or_else(String::new, |url| format!("{url}\n\n"));
     alert.setInformativeText(&NSString::from_str(&format!(
-        "{page}이 사이트가 {}를 쓰려고 합니다. 고른 답은 Cozzle을 끌 때까지 기억합니다.",
-        capture_name(kind)
+        "{page}{}",
+        tr_args("dialog.media.request", &[("device", &capture_name(kind))])
     )));
     // 첫 버튼(Return)이 거절이라 실수로 허용하지 않는다.
-    alert.addButtonWithTitle(&NSString::from_str("허용 안 함"));
-    alert.addButtonWithTitle(&NSString::from_str("허용"));
+    alert.addButtonWithTitle(&NSString::from_str(tr("dialog.media.deny")));
+    alert.addButtonWithTitle(&NSString::from_str(tr("dialog.media.allow")));
     let handler = handler.copy();
     run_alert_sheet(&alert, window, move |response| {
         let ok = response == NSAlertSecondButtonReturn;
@@ -568,7 +573,7 @@ unsafe extern "C-unwind" fn run_alert(
         webview,
         frame,
         message,
-        &["확인"],
+        &[tr("common.ok")],
         None,
         move |_| handler.call(()),
     );
@@ -588,7 +593,7 @@ unsafe extern "C-unwind" fn run_confirm(
         webview,
         frame,
         message,
-        &["확인", "취소"],
+        &[tr("common.ok"), tr("common.cancel")],
         None,
         move |ok| handler.call((Bool::new(ok),)),
     );
@@ -613,7 +618,7 @@ unsafe extern "C-unwind" fn run_prompt(
         webview,
         frame,
         prompt,
-        &["확인", "취소"],
+        &[tr("common.ok"), tr("common.cancel")],
         Some(&field),
         move |ok| {
             if ok {
@@ -657,6 +662,9 @@ mod tests {
             "http://localhost:3000"
         );
         assert_eq!(origin_title("http", "::1", 8080), "http://[::1]:8080");
-        assert_eq!(origin_title("data", "", 0), "이 페이지");
+        assert_eq!(
+            origin_title("data", "", 0),
+            crate::i18n::tr("dialog.this_page")
+        );
     }
 }
