@@ -130,17 +130,19 @@ When an agent runs `cozzle notify "title" "body"`, the notification goes to the 
 The status bar shows this only while an agent runs in a cozzle terminal. It refreshes every 15 seconds.[^usage]
 
 ```
-● Claude  opus-5-5 · 5시간 77% 남음 · 주간 93% 남음 · 컨텍스트 50% 남음
+● Claude  opus-5-5   5h 77% [■■■■□]   Weekly 93% [■■■■■]   Context 50% [■■■□□]
 ```
 
-(5-hour limit 77% left, weekly 93% left, context 50% left.)
+Each limit and the context get a short name, the percent left and a small battery. The battery fill is the part left: green, orange at 20% or less, red at 10% or less. Hold the pointer on one to see its full name, the percent left and when it resets, such as `Resets in 3h 12m`. The fill moves to a new value in 200 ms, or at once when the system reduce motion setting is on.
+
+Claude shows every limit the status line has: 5-hour, weekly, a weekly limit per model (`seven_day_opus` becomes **Opus weekly**), and extra usage (`spend_limit`, shown as **Extra usage $used/$limit**). Model keys cozzle does not know are left out. Some models, such as Fable, have a weekly limit that the status line does not include yet. cozzle then shows only the model name, and its tooltip says to check the limit with `/usage` in Claude Code.
 
 | Item | Source |
 |---|---|
 | Model | The Claude Code status line (see below). If it is missing or older than the log, the latest session log in that terminal's working folder |
 | Remaining context | The Claude Code status line. Otherwise, the token count of the last response in the same log. For Claude, the window is taken as 200K, or 1M when the model name contains `[1m]` or the count is over 200K (an estimate) |
-| Claude 5-hour and weekly limits | The newest Claude Code status line saved in the last hour, from any session. Without one, the field stays empty |
-| Codex limits | The values in the Codex session log |
+| Claude limits | The newest Claude Code status line saved in the last hour, from any session (`rate_limits`). Without one, the field stays empty |
+| Codex limits | The `rate_limits` values (`primary`, `secondary`) in the Codex session log, with their reset times |
 
 For Claude Code, cozzle starts `claude` with `--settings` that sets its status line command to `cozzle-cli statusline`. That command saves the status line JSON of each session to `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`, then runs your own status line command, if you set one, and shows its output. cozzle reads no sign-in token and sends no request for usage.[^cli]
 

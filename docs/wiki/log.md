@@ -3,6 +3,7 @@
 ## 2026-11-28
 
 * **Update**: Rewrote the Subagents section of AI Agents (EN and KO) and the subagent view row in Workspaces and Tabs: rows open next to the current tab (`⌘`-click for the split pane), the terminal-style live view (`>`, `⏺`, `⎿`, following the end, **Jump to bottom**, read-only badge, the **Done · took** line, copyable text), and teammates in tmux panes opening as a `tmux attach` terminal tab.
+* **Update**: Documented the battery gauges in the status bar on AI Agents: one per limit and for context, fill colors at 20% and 10%, the tooltip with the reset time, every Claude status line limit (per-model weekly and extra usage), and the `/usage` hint for models such as Fable whose limit the status line does not include.
 * **Update**: Documented the **AI Editing** (AI 편집 중) list below the file tree in Right panel: files Claude Code or Codex edited in the last 5 seconds, read from session records.
 * **Update**: Wrote the product name in lowercase (`cozzle`, app bundle `cozzle.app`) on every page. Page file names such as `Cozzle-CLI.md` and the Korean page name `Cozzle 명령` stay, so wiki links keep working.
 * **Update**: Documented **Use Ghostty settings** (Ghostty 설정 따르기) on the Terminal pages: which Ghostty files and keys are read, the **Ghostty** row tag, cozzle values winning over Ghostty, **Reload** and missing fonts.
