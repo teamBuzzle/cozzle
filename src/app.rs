@@ -323,6 +323,8 @@ impl CozzleApp {
         })
         .detach();
         let updater = cx.new(crate::update::Updater::new);
+        // 카드가 뜨고 닫힐 때 웹뷰를 숨기고 다시 보이게 다시 그린다.
+        cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&updater, |this, _, event, cx| match event {
             crate::update::UpdateEvent::Alert {
                 title,
@@ -2319,11 +2321,16 @@ impl CozzleApp {
     }
 
     /// 보는 탭의 웹뷰만 보이게 한다. 운영체제 뷰라 숨기지 않으면 다른 탭 위에 남는다.
+    /// gpui로 띄운 메뉴·팔레트·업데이트 카드가 열려 있으면 웹뷰를 잠깐 숨긴다. 운영체제 뷰는 gpui보다 위에 그려져 덮어 버린다.
     fn show_active_browser(&mut self, cx: &mut Context<Self>) {
+        let covered = self.strip_menu
+            || self.menu.is_some()
+            || self.palette.is_some()
+            || self.updater.read(cx).visible();
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
                 if let Some(browser) = &tab.browser {
-                    let shown = self.is_shown(w, t);
+                    let shown = self.is_shown(w, t) && !covered;
                     browser.update(cx, |b, cx| b.set_shown(shown, cx));
                 }
             }
@@ -4236,9 +4243,6 @@ impl CozzleApp {
         let strip_menu = menu_here.then(|| {
             let menu = div()
                 .id("strip-menu")
-                .absolute()
-                .top(px(BAR_HEIGHT + 4.))
-                .right(px(6.))
                 .w(px(180.))
                 .p(px(4.))
                 .flex()
@@ -4279,7 +4283,12 @@ impl CozzleApp {
                                 .child(keys)
                         }))
                 }));
-            crate::motion::drop_in(menu, "strip-menu-in")
+            // drop_in은 위치를 relative로 바꾸므로 떠 있는 자리는 바깥 칸이 잡는다.
+            div()
+                .absolute()
+                .top(px(BAR_HEIGHT + 4.))
+                .right(px(6.))
+                .child(crate::motion::drop_in(menu, "strip-menu-in"))
         });
 
         let strip = div()

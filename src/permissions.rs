@@ -266,11 +266,10 @@ pub fn intro(
         .items_center()
         .gap(px(10.))
         .rounded(px(8.))
-        // 다른 화면과 구분되게 강조색으로 옅게 칠하고 왼쪽에 굵은 선을 둔다.
-        .bg(rgba(0x4DA3FF26))
+        // 다른 화면과 구분되게 강조색으로 옅게 칠하고 얇은 강조색 테두리를 둔다.
+        .bg(rgba(0x4DA3FF1F))
         .border_1()
-        .border_color(rgba(0x4DA3FF80))
-        .border_l_4()
+        .border_color(rgba(0x4DA3FF59))
         .text_size(px(12.))
         .child(
             svg()
@@ -310,7 +309,7 @@ pub fn intro(
                 .flex()
                 .items_center()
                 .text_color(theme::text_secondary())
-                .hover(|s| s.text_color(rgb(0xFFFFFF)))
+                .hover(|s| s.text_color(theme::text()))
                 .child("나중에")
                 .on_click(dismiss),
         )
