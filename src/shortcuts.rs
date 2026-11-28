@@ -169,8 +169,15 @@ fn extra_bindings() -> Vec<(&'static str, Box<dyn Action>)> {
 /// 이 운영체제에서 쓰는 키.
 fn host_keys(mac: &str) -> String {
     if cfg!(target_os = "macos") {
-        return mac.to_owned();
+        mac.to_owned()
+    } else {
+        other_os_keys(mac)
     }
+}
+
+/// macOS 키를 다른 OS 키로 바꾼다. ⌘은 Ctrl이 되는데, 글자 키의 Ctrl은 터미널이 쓰므로
+/// ⌘X → Ctrl+Shift+X, ⇧⌘X → Ctrl+Alt+Shift+X, ⌥⌘X → Ctrl+Alt+X로 나눠 서로 겹치지 않게 한다.
+fn other_os_keys(mac: &str) -> String {
     let Some(rest) = mac.strip_prefix("cmd-") else {
         return mac.to_owned();
     };
@@ -187,7 +194,7 @@ fn host_keys(mac: &str) -> String {
     if alt || (letter_like && shift) {
         mods.push("alt");
     }
-    if shift || letter_like {
+    if shift || (letter_like && !alt) {
         mods.push("shift");
     }
     format!("{}-{key}", mods.join("-"))
@@ -323,15 +330,18 @@ mod tests {
 
     #[test]
     fn keys_do_not_collide() {
-        let mut keys: Vec<String> = table()
-            .iter()
-            .map(|s| host_keys(&s.mac))
-            .chain(extra_bindings().iter().map(|(k, _)| host_keys(k)))
-            .collect();
-        let count = keys.len();
-        keys.sort();
-        keys.dedup();
-        assert_eq!(keys.len(), count, "단축키가 겹칩니다");
+        // macOS 키와 다른 OS로 바꾼 키 모두 겹치지 않아야 한다.
+        for convert in [str::to_owned as fn(&str) -> String, other_os_keys] {
+            let mut keys: Vec<String> = table()
+                .iter()
+                .map(|s| convert(&s.mac))
+                .chain(extra_bindings().iter().map(|(k, _)| convert(k)))
+                .collect();
+            let count = keys.len();
+            keys.sort();
+            keys.dedup();
+            assert_eq!(keys.len(), count, "단축키가 겹칩니다");
+        }
     }
 
     #[test]
