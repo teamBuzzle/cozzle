@@ -25,6 +25,9 @@ use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
 use crate::workspace::{self as ws_git, Hit, TabKind, Workspace};
 
+#[path = "commands.rs"]
+mod commands;
+
 const SIDEBAR_WIDTH: f32 = 240.;
 const INSPECTOR_WIDTH: f32 = 304.;
 const BAR_HEIGHT: f32 = 38.;
@@ -104,6 +107,26 @@ pub struct CozzleApp {
     /// 보조 키를 누를 때마다 올린다. 늦게 끝난 타이머가 지난 누름에 반응하지 않게 한다.
     hint_press: u64,
     palette: Option<Palette>,
+    /// Cozzle 터미널에 넣는 CLI 환경 변수. 서버를 못 열었으면 비어 있다.
+    ipc_env: Vec<(String, String)>,
+    /// 에이전트가 도는 동안 잠자기를 막는 프로세스.
+    awake: Option<std::process::Child>,
+}
+
+/// Cozzle 터미널에서 claude·codex를 부르면 Cozzle CLI 안내와 권한 옵션을 붙인다.
+/// 셸이 사용자 설정을 다 읽은 뒤에 정의되므로 PATH 순서와 상관없이 이긴다.
+/// 앞의 공백은 셸 기록에 남지 않게 하려는 것이다.
+fn agent_functions() -> &'static str {
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    if shell.ends_with("zsh") || shell.ends_with("bash") || shell.ends_with("/sh") {
+        concat!(
+            " claude() { eval \"command claude $(\"$COZZLE_CLI\" agent-args claude \"$@\")\"; };",
+            " codex() { eval \"command codex $(\"$COZZLE_CLI\" agent-args codex \"$@\")\"; };",
+            " clear\n"
+        )
+    } else {
+        ""
+    }
 }
 
 /// 명령 팔레트. 단축키 표의 모든 동작을 이름으로 찾아 실행한다.
@@ -215,7 +238,28 @@ impl CozzleApp {
             show_hints: None,
             hint_press: 0,
             palette: None,
+            ipc_env: Vec::new(),
+            awake: None,
         };
+        let mut app = app;
+        match crate::ipc::start() {
+            Ok(server) => {
+                app.ipc_env = server.env;
+                let requests = server.requests;
+                cx.spawn_in(window, async move |this, cx| {
+                    while let Ok((request, reply)) = requests.recv().await {
+                        let handled = this.update_in(cx, |this, window, cx| {
+                            this.handle_command(request, reply, window, cx)
+                        });
+                        if handled.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Err(error) => app.alert("Cozzle CLI 서버를 열지 못했습니다", error.to_string(), true),
+        }
         app.reload_sessions(cx);
         Self::watch_usage(cx);
         app
@@ -899,43 +943,80 @@ impl CozzleApp {
 
     /// 보이는 탭에 터미널이 없으면 만든다. 셸은 탭의 작업 폴더에서 시작한다.
     fn ensure_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self
-            .workspaces
-            .get_mut(self.active_workspace)
-            .and_then(|ws| ws.tabs.get_mut(self.active_tab))
-        else {
-            return;
+        let (w, t) = (self.active_workspace, self.active_tab);
+        if self.make_terminal(w, t, window, cx)
+            && let Some(terminal) = self.workspaces[w].tabs[t].terminal.clone()
+        {
+            let focus = terminal.read(cx).focus_handle().clone();
+            focus.focus(window, cx);
+        }
+    }
+
+    /// 터미널 탭에 셸을 띄운다. 새로 띄웠으면 true.
+    /// 셸에는 Cozzle CLI 환경 변수를 넣고, claude·codex 함수를 정의해 Cozzle 안내를 붙인다.
+    pub(super) fn make_terminal(
+        &mut self,
+        w: usize,
+        t: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let font = px(self.settings.terminal_font_size);
+        let env = self.ipc_env.clone();
+        let Some(tab) = self.workspaces.get_mut(w).and_then(|ws| ws.tabs.get_mut(t)) else {
+            return false;
         };
         if tab.terminal.is_some() || tab.kind != TabKind::Shell {
-            return;
+            return false;
         }
         let mut options =
             LocalTerminalOptions::default().with_cwd(WorkingDirectory::Path(tab.cwd.clone()));
+        for (key, value) in &env {
+            options = options.with_env(key.clone(), value.clone());
+        }
+        let mut input = String::new();
+        if !env.is_empty() {
+            options = options.with_env("COZZLE_TAB", tab.id.to_string());
+            input.push_str(agent_functions());
+        }
         if let Some(command) = tab.startup.take() {
-            options = options.with_input(command);
+            input.push_str(&command);
+        }
+        if !input.is_empty() {
+            options = options.with_input(input);
         }
         let terminal =
             cx.new(|cx| TerminalState::local(options, theme::terminal_config(), window, cx));
-        let size = px(self.settings.terminal_font_size);
-        terminal.update(cx, |state, cx| state.set_font_size(size, cx));
+        terminal.update(cx, |state, cx| state.set_font_size(font, cx));
         cx.subscribe(&terminal, Self::on_terminal_event).detach();
         cx.observe(&terminal, |_, _, cx| cx.notify()).detach();
-        let focus = terminal.read(cx).focus_handle().clone();
-        focus.focus(window, cx);
         tab.terminal = Some(terminal);
+        true
     }
 
     /// 보이는 브라우저 탭에 페이지가 없으면 만든다.
     fn ensure_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self
+        let (w, t) = (self.active_workspace, self.active_tab);
+        self.make_browser(w, t, window, cx);
+    }
+
+    /// 브라우저 탭에 웹뷰를 만든다.
+    pub(super) fn make_browser(
+        &mut self,
+        w: usize,
+        t: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Browser>> {
+        let tab = self
             .workspaces
-            .get_mut(self.active_workspace)
-            .and_then(|ws| ws.tabs.get_mut(self.active_tab))
-        else {
-            return;
-        };
-        if tab.kind != TabKind::Browser || tab.browser.is_some() {
-            return;
+            .get_mut(w)
+            .and_then(|ws| ws.tabs.get_mut(t))?;
+        if tab.kind != TabKind::Browser {
+            return None;
+        }
+        if let Some(browser) = &tab.browser {
+            return Some(browser.clone());
         }
         match Browser::open(window, cx) {
             Ok(browser) => {
@@ -948,12 +1029,14 @@ impl CozzleApp {
                     },
                 )
                 .detach();
-                tab.browser = Some(browser);
+                tab.browser = Some(browser.clone());
+                Some(browser)
             }
             Err(error) => {
                 // 다시 그릴 때마다 실패를 되풀이하지 않게 탭을 터미널로 바꾼다.
                 tab.kind = TabKind::Shell;
                 self.alert("브라우저를 열지 못했습니다", error.to_string(), true);
+                None
             }
         }
     }
@@ -1134,6 +1217,7 @@ impl Render for CozzleApp {
         self.ensure_graph(cx);
         self.ensure_browser(window, cx);
         self.show_active_browser(cx);
+        self.update_awake(cx);
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
@@ -1436,7 +1520,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
 }
 
 /// 보조 키를 이만큼 누르고 있어야 단축키 이름표가 뜬다.
-const HINT_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+const HINT_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// 마우스를 올리면 보이는 이름과 단축키.
 struct Tip(SharedString);
@@ -1490,6 +1574,55 @@ fn key_badge(keys: String) -> Div {
         .text_size(px(10.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(keys)
+}
+
+/// 설정 한 줄: 제목, 설명, 오른쪽 스위치.
+fn toggle_row(
+    id: &'static str,
+    title: &'static str,
+    detail: &'static str,
+    on: bool,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(10.))
+        .py(px(8.))
+        .flex()
+        .items_start()
+        .gap(px(12.))
+        .rounded(px(6.))
+        .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+        .on_click(toggle)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(title)
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme::text_muted())
+                        .child(detail),
+                ),
+        )
+        .child(
+            // 스위치: 켜면 버즐 블루, 손잡이가 오른쪽.
+            div()
+                .flex_shrink_0()
+                .mt(px(2.))
+                .w(px(34.))
+                .h(px(20.))
+                .p(px(2.))
+                .rounded_full()
+                .flex()
+                .when(on, |d| d.justify_end().bg(theme::accent()))
+                .when(!on, |d| d.bg(theme::selection()))
+                .child(div().size(px(16.)).rounded_full().bg(rgb(0xFFFFFF))),
+        )
 }
 
 /// 경로 복사·상대 경로 복사·파일 관리자에서 보기. 메뉴 끝에 붙인다.
@@ -2052,9 +2185,37 @@ impl CozzleApp {
             .flex()
             .flex_col()
             .relative()
+            // 보지 않는 터미널도 본문 뒤에 투명하게 그려 둔다. 실제로 그려야 다음 화면이
+            // 만들어져서, CLI의 `tab read`가 백그라운드 터미널도 읽을 수 있다.
+            .children(self.hidden_terminals())
             .child(strip)
             .child(self.render_tab_body(cx))
             .children(strip_menu)
+    }
+
+    fn hidden_terminals(&self) -> Option<Div> {
+        let terminals: Vec<_> = self
+            .workspaces
+            .iter()
+            .enumerate()
+            .flat_map(|(w, ws)| ws.tabs.iter().enumerate().map(move |(t, tab)| (w, t, tab)))
+            .filter(|&(w, t, _)| !(w == self.active_workspace && t == self.active_tab))
+            .filter_map(|(_, _, tab)| tab.terminal.clone())
+            .collect();
+        (!terminals.is_empty()).then(|| {
+            div()
+                .absolute()
+                .top(px(BAR_HEIGHT))
+                .left_0()
+                .size_full()
+                .opacity(0.)
+                .children(terminals.into_iter().map(|terminal| {
+                    div().absolute().size_full().child(Terminal::new(
+                        ("hidden-terminal", terminal.entity_id()),
+                        &terminal,
+                    ))
+                }))
+        })
     }
 
     fn render_tab_body(&self, cx: &Context<Self>) -> AnyElement {
@@ -2717,6 +2878,29 @@ impl CozzleApp {
         div()
             .flex()
             .flex_col()
+            .child(section_label("에이전트"))
+            .child(toggle_row(
+                "bypass-permissions",
+                "권한 확인 없이 실행",
+                "Cozzle에서 연 Claude Code·Codex에 bypassPermissions를 켭니다. 새로 여는 세션부터 적용됩니다.",
+                self.settings.bypass_permissions,
+                cx.listener(|this, _, _, cx| {
+                    this.settings.bypass_permissions = !this.settings.bypass_permissions;
+                    this.settings_error = this.settings.save().err();
+                    cx.notify();
+                }),
+            ))
+            .child(toggle_row(
+                "keep-awake",
+                "작업 중 잠자기 막기",
+                "Claude Code·Codex가 도는 동안 화면이 꺼지거나 잠자기에 들지 않게 합니다.",
+                self.settings.keep_awake,
+                cx.listener(|this, _, _, cx| {
+                    this.settings.keep_awake = !this.settings.keep_awake;
+                    this.settings_error = this.settings.save().err();
+                    cx.notify();
+                }),
+            ))
             .child(section_label("터미널"))
             .child(
                 div()
@@ -2956,6 +3140,41 @@ impl CozzleApp {
 // ── 하단 상태 줄 ─────────────────────────────────────────────
 
 impl CozzleApp {
+    /// 에이전트가 돌고 설정이 켜져 있으면 잠자기를 막고, 아니면 푼다.
+    /// macOS는 caffeinate, Linux는 systemd-inhibit를 쓴다. Cozzle이 죽으면 함께 끝난다.
+    // ponytail: Windows는 아직 막지 않는다. 필요하면 SetThreadExecutionState를 부를 것.
+    fn update_awake(&mut self, cx: &App) {
+        let (claude, codex) = self.running_agents(cx);
+        let need = self.settings.keep_awake && (claude || codex);
+        if need == self.awake.is_some() {
+            return;
+        }
+        if let Some(mut child) = self.awake.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        }
+        let pid = std::process::id().to_string();
+        let command = if cfg!(target_os = "macos") {
+            std::process::Command::new("caffeinate")
+                .args(["-dims", "-w", &pid])
+                .spawn()
+        } else if cfg!(target_os = "linux") {
+            std::process::Command::new("systemd-inhibit")
+                .args([
+                    "--what=idle:sleep",
+                    "--who=Cozzle",
+                    "--why=에이전트 작업 중",
+                    "sleep",
+                    "infinity",
+                ])
+                .spawn()
+        } else {
+            return;
+        };
+        self.awake = command.ok();
+    }
+
     /// Cozzle 터미널에서 지금 돌고 있는 에이전트. (Claude Code, Codex)
     fn running_agents(&self, cx: &App) -> (bool, bool) {
         let mut found = (false, false);

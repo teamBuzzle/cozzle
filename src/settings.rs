@@ -12,12 +12,18 @@ pub const MAX_FONT_SIZE: f32 = 24.;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     pub terminal_font_size: f32,
+    /// Cozzle 터미널에서 연 Claude Code·Codex를 권한 확인 없이 돌린다.
+    pub bypass_permissions: bool,
+    /// 에이전트가 돌고 있는 동안 화면이 꺼지거나 잠자지 않게 한다.
+    pub keep_awake: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             terminal_font_size: DEFAULT_FONT_SIZE,
+            bypass_permissions: true,
+            keep_awake: true,
         }
     }
 }
@@ -42,8 +48,11 @@ impl Settings {
             .as_f64()
             .map_or(DEFAULT_FONT_SIZE, |s| s as f32)
             .clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        let flag = |key: &str| value[key].as_bool().unwrap_or(true);
         Self {
             terminal_font_size: size,
+            bypass_permissions: flag("bypassPermissions"),
+            keep_awake: flag("keepAwake"),
         }
     }
 
@@ -54,6 +63,8 @@ impl Settings {
         }
         let text = serde_json::to_string_pretty(&json!({
             "terminalFontSize": self.terminal_font_size,
+            "bypassPermissions": self.bypass_permissions,
+            "keepAwake": self.keep_awake,
         }))
         .map_err(|e| e.to_string())?;
         fs::write(path, text).map_err(|e| e.to_string())
@@ -75,5 +86,7 @@ mod tests {
             Settings::from_json(&json!({"terminalFontSize": 15.5})).terminal_font_size,
             15.5
         );
+        let off = Settings::from_json(&json!({"bypassPermissions": false}));
+        assert!(!off.bypass_permissions && off.keep_awake);
     }
 }
