@@ -38,7 +38,11 @@ fn main() {
             gpui_cn::init(cx);
             // 입력 칸 같은 구성요소도 앱처럼 어두운 색을 쓴다.
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-            cx.bind_keys(gpui_cn::terminal::default_key_bindings());
+            // 글자 크기는 Cozzle이 모든 터미널에 함께 맞추고 저장한다. ⌘0은 10번째 탭이다.
+            let terminal_keys = gpui_cn::terminal::default_key_bindings()
+                .into_iter()
+                .filter(|binding| !binding.action().name().contains("FontSize"));
+            cx.bind_keys(terminal_keys);
             let bindings = shortcuts::bindings(cx);
             cx.bind_keys(bindings);
             let options = WindowOptions {

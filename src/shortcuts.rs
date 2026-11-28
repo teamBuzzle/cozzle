@@ -1,5 +1,8 @@
-//! 단축키. macOS는 ⌘ 조합, 그 밖은 Ctrl+Shift 조합이다.
-//! Ctrl 하나만 쓰면 셸의 Ctrl+W(낱말 지우기)·Ctrl+L(화면 지우기) 같은 키를 빼앗는다.
+//! 단축키. 모든 버튼과 동작이 여기 표 하나에 있다.
+//! 설정 패널, 명령 팔레트, 버튼 위 키 표시가 모두 이 표를 읽는다.
+//!
+//! macOS는 ⌘ 조합을 쓴다. 그 밖의 운영체제는 ⌘를 Ctrl로 바꾸되, 글자·기호 키는
+//! Shift를 더해 셸의 Ctrl+W(낱말 지우기)·Ctrl+L(화면 지우기) 같은 키를 빼앗지 않는다.
 
 use gpui_kit::{Action, App, KeyBinding, actions};
 
@@ -10,69 +13,193 @@ actions!(
         NewBrowser,
         NewGraph,
         CloseTab,
+        DuplicateTab,
+        RenameTab,
         NextTab,
         PreviousTab,
+        NewWorkspace,
+        CloseWorkspace,
+        ToggleWorkspace,
+        ToggleSidebar,
+        ToggleInspector,
         ShowFiles,
         ShowSourceControl,
         ShowSearch,
         ShowSessions,
         ShowNotifications,
         ShowSettings,
+        ClearNotifications,
+        CommandPalette,
+        Commit,
+        Push,
         FocusAddress,
         Reload,
+        GoBack,
+        GoForward,
+        CycleDevice,
+        FontLarger,
+        FontSmaller,
     ]
 );
 
-/// (macOS 키, 설명, 동작). 설정 패널과 메뉴가 같은 목록을 보여 준다.
-fn table() -> Vec<(&'static str, &'static str, Box<dyn Action>)> {
+/// N번째 탭(0부터). ⌘1~⌘9는 1~9번째, ⌘0은 10번째.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = cozzle, no_json)]
+pub struct SelectTab(pub usize);
+
+/// N번째 워크스페이스(0부터). ⌥1~⌥0.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = cozzle, no_json)]
+pub struct SelectWorkspace(pub usize);
+
+pub struct Shortcut {
+    pub label: String,
+    /// macOS 키. 다른 운영체제 키는 여기서 만든다.
+    mac: String,
+    pub action: Box<dyn Action>,
+    /// 설정 패널 목록에 따로 보일지. 번호 키는 한 줄로 묶어 보인다.
+    pub listed: bool,
+}
+
+impl Shortcut {
+    pub fn keys(&self) -> String {
+        display(&host_keys(&self.mac))
+    }
+}
+
+fn row(label: &str, mac: &str, action: impl Action) -> Shortcut {
+    Shortcut {
+        label: label.to_owned(),
+        mac: mac.to_owned(),
+        action: Box::new(action),
+        listed: true,
+    }
+}
+
+/// 숫자 키 순서. 10번째는 0.
+const DIGITS: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+
+pub fn table() -> Vec<Shortcut> {
+    let mut rows = vec![
+        row("명령 팔레트", "cmd-shift-p", CommandPalette),
+        row("새 탭 (터미널)", "cmd-t", NewTerminal),
+        row("새 브라우저 탭", "cmd-shift-b", NewBrowser),
+        row("새 Git 그래프 탭", "cmd-shift-h", NewGraph),
+        row("탭 닫기", "cmd-w", CloseTab),
+        row("탭 복제", "cmd-shift-d", DuplicateTab),
+        row("탭 이름 바꾸기", "f2", RenameTab),
+        row("다음 탭", "cmd-shift-]", NextTab),
+        row("이전 탭", "cmd-shift-[", PreviousTab),
+        row("새 워크스페이스", "cmd-n", NewWorkspace),
+        row("워크스페이스 닫기", "cmd-shift-w", CloseWorkspace),
+        row("워크스페이스 접기·펴기", "cmd-alt-[", ToggleWorkspace),
+        row("왼쪽 사이드바 접기·펴기", "cmd-b", ToggleSidebar),
+        row("오른쪽 패널 접기·펴기", "cmd-alt-b", ToggleInspector),
+        row("파일", "cmd-shift-e", ShowFiles),
+        row("소스 제어", "cmd-shift-g", ShowSourceControl),
+        row("검색", "cmd-shift-f", ShowSearch),
+        row("세션", "cmd-shift-s", ShowSessions),
+        row("알림", "cmd-shift-n", ShowNotifications),
+        row("알림 모두 지우기", "cmd-alt-k", ClearNotifications),
+        row("설정", "cmd-,", ShowSettings),
+        row("커밋", "cmd-enter", Commit),
+        row("올리기 (push)", "cmd-alt-p", Push),
+        row("브라우저 주소 칸", "cmd-l", FocusAddress),
+        row("브라우저 새로 고침", "cmd-r", Reload),
+        row("브라우저 뒤로", "cmd-[", GoBack),
+        row("브라우저 앞으로", "cmd-]", GoForward),
+        row("브라우저 화면 크기 바꾸기", "cmd-shift-m", CycleDevice),
+        row("터미널 글자 크게", "cmd-=", FontLarger),
+        row("터미널 글자 작게", "cmd--", FontSmaller),
+    ];
+    for (i, digit) in DIGITS.iter().enumerate() {
+        rows.push(Shortcut {
+            listed: false,
+            ..row(
+                &format!("{}번째 탭", i + 1),
+                &format!("cmd-{digit}"),
+                SelectTab(i),
+            )
+        });
+        rows.push(Shortcut {
+            listed: false,
+            ..row(
+                &format!("{}번째 워크스페이스", i + 1),
+                &format!("alt-{digit}"),
+                SelectWorkspace(i),
+            )
+        });
+    }
+    rows
+}
+
+/// 보편 키를 하나 더 건다. 표에는 대표 키 하나만 둔다.
+fn extra_bindings() -> Vec<(&'static str, Box<dyn Action>)> {
     vec![
-        ("cmd-t", "새 터미널 탭", Box::new(NewTerminal)),
-        ("cmd-shift-b", "새 브라우저 탭", Box::new(NewBrowser)),
-        ("cmd-shift-h", "새 Git 그래프 탭", Box::new(NewGraph)),
-        ("cmd-w", "탭 닫기", Box::new(CloseTab)),
-        ("cmd-shift-]", "다음 탭", Box::new(NextTab)),
-        ("cmd-shift-[", "이전 탭", Box::new(PreviousTab)),
-        ("cmd-shift-e", "파일", Box::new(ShowFiles)),
-        ("cmd-shift-g", "소스 제어", Box::new(ShowSourceControl)),
-        ("cmd-shift-f", "검색", Box::new(ShowSearch)),
-        ("cmd-shift-s", "세션", Box::new(ShowSessions)),
-        ("cmd-shift-n", "알림", Box::new(ShowNotifications)),
-        ("cmd-,", "설정", Box::new(ShowSettings)),
-        ("cmd-l", "브라우저 주소 칸", Box::new(FocusAddress)),
-        ("cmd-r", "브라우저 새로 고침", Box::new(Reload)),
+        ("ctrl-tab", Box::new(NextTab)),
+        ("ctrl-shift-tab", Box::new(PreviousTab)),
     ]
 }
 
-/// 이 운영체제에서 쓰는 키. `cmd-t` → `ctrl-shift-t`, `cmd-shift-b` → `ctrl-shift-b`.
+/// 이 운영체제에서 쓰는 키.
 fn host_keys(mac: &str) -> String {
     if cfg!(target_os = "macos") {
         return mac.to_owned();
     }
-    let key = mac.trim_start_matches("cmd-").trim_start_matches("shift-");
-    format!("ctrl-shift-{key}")
+    let Some(rest) = mac.strip_prefix("cmd-") else {
+        return mac.to_owned();
+    };
+    let (shift, key) = match rest.strip_prefix("shift-") {
+        Some(key) => (true, key),
+        None => (false, rest),
+    };
+    let (alt, key) = match key.strip_prefix("alt-") {
+        Some(key) => (true, key),
+        None => (false, key),
+    };
+    let letter_like = key.chars().count() == 1 && !key.chars().all(|c| c.is_ascii_digit());
+    let mut mods = vec!["ctrl"];
+    if alt || (letter_like && shift) {
+        mods.push("alt");
+    }
+    if shift || letter_like {
+        mods.push("shift");
+    }
+    format!("{}-{key}", mods.join("-"))
 }
 
 /// 화면에 적는 모양. macOS는 `⇧⌘B`, 그 밖은 `Ctrl+Shift+B`.
-fn display(keys: &str) -> String {
-    let parts: Vec<&str> = keys.split('-').collect();
-    let (mods, key) = parts.split_at(parts.len() - 1);
-    let key = key[0].to_uppercase();
+pub fn display(keys: &str) -> String {
+    // `cmd--`처럼 키가 '-'이면 끝의 빈 조각이 키다.
+    let (mods, key): (Vec<&str>, String) = match keys.strip_suffix("--") {
+        Some(mods) => (mods.split('-').collect(), "-".to_owned()),
+        None => {
+            let parts: Vec<&str> = keys.split('-').collect();
+            let (mods, key) = parts.split_at(parts.len() - 1);
+            (mods.to_vec(), key[0].to_owned())
+        }
+    };
+    let key = match key.as_str() {
+        "enter" if cfg!(target_os = "macos") => "↩".to_owned(),
+        "enter" => "Enter".to_owned(),
+        k => k.to_uppercase(),
+    };
     if cfg!(target_os = "macos") {
         let mut out = String::new();
-        if mods.contains(&"shift") {
-            out.push('⇧');
-        }
-        if mods.contains(&"cmd") {
-            out.push('⌘');
+        for (name, sign) in [("ctrl", '⌃'), ("alt", '⌥'), ("shift", '⇧'), ("cmd", '⌘')] {
+            if mods.contains(&name) {
+                out.push(sign);
+            }
         }
         out + &key
     } else {
         let mut out: Vec<String> = mods
             .iter()
-            .map(|m| {
-                let mut c = m.chars();
-                c.next()
-                    .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+            .map(|m| match *m {
+                "ctrl" => "Ctrl".to_owned(),
+                "alt" => "Alt".to_owned(),
+                "shift" => "Shift".to_owned(),
+                other => other.to_owned(),
             })
             .collect();
         out.push(key);
@@ -81,28 +208,43 @@ fn display(keys: &str) -> String {
 }
 
 pub fn bindings(cx: &App) -> Vec<KeyBinding> {
-    table()
+    let main = table().into_iter().map(|s| (host_keys(&s.mac), s.action));
+    let extra = extra_bindings()
         .into_iter()
-        .filter_map(|(mac, _, action)| {
-            KeyBinding::load(&host_keys(mac), action, None, false, None, cx).ok()
+        .map(|(keys, action)| (host_keys(keys), action));
+    main.chain(extra)
+        .filter_map(|(keys, action)| KeyBinding::load(&keys, action, None, false, None, cx).ok())
+        .collect()
+}
+
+/// (설명, 화면에 적는 키). 설정 패널 목록.
+pub fn list() -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = table()
+        .into_iter()
+        .filter(|s| s.listed)
+        .map(|s| {
+            let keys = s.keys();
+            (s.label, keys)
         })
-        .collect()
+        .collect();
+    let range = |first: &str, last: &str| {
+        format!(
+            "{}…{}",
+            display(&host_keys(first)),
+            display(&host_keys(last))
+        )
+    };
+    rows.push(("1~10번째 탭".into(), range("cmd-1", "cmd-0")));
+    rows.push(("1~10번째 워크스페이스".into(), range("alt-1", "alt-0")));
+    rows
 }
 
-/// (설명, 화면에 적는 키) 목록.
-pub fn list() -> Vec<(&'static str, String)> {
+/// 한 동작의 화면용 키. 버튼 위에 적는다.
+pub fn hint(label: &str) -> Option<String> {
     table()
         .into_iter()
-        .map(|(mac, label, _)| (label, display(&host_keys(mac))))
-        .collect()
-}
-
-/// 한 동작의 화면용 키. 메뉴 옆에 적는다.
-pub fn hint(label: &str) -> Option<String> {
-    list()
-        .into_iter()
-        .find(|(l, _)| *l == label)
-        .map(|(_, k)| k)
+        .find(|s| s.label == label)
+        .map(|s| s.keys())
 }
 
 #[cfg(test)]
@@ -111,21 +253,34 @@ mod tests {
 
     #[test]
     fn keys_do_not_collide() {
-        let mut keys: Vec<String> = table().iter().map(|(mac, ..)| host_keys(mac)).collect();
+        let mut keys: Vec<String> = table()
+            .iter()
+            .map(|s| host_keys(&s.mac))
+            .chain(extra_bindings().iter().map(|(k, _)| host_keys(k)))
+            .collect();
         let count = keys.len();
         keys.sort();
         keys.dedup();
-        assert_eq!(keys.len(), count);
+        assert_eq!(keys.len(), count, "단축키가 겹칩니다");
+    }
+
+    #[test]
+    fn every_label_is_unique() {
+        let mut labels: Vec<String> = table().into_iter().map(|s| s.label).collect();
+        let count = labels.len();
+        labels.sort();
+        labels.dedup();
+        assert_eq!(labels.len(), count);
     }
 
     #[test]
     fn displays_keys() {
-        let shown = display(&host_keys("cmd-shift-b"));
         if cfg!(target_os = "macos") {
-            assert_eq!(shown, "⇧⌘B");
+            assert_eq!(display("cmd-shift-b"), "⇧⌘B");
             assert_eq!(display("cmd-,"), "⌘,");
-        } else {
-            assert_eq!(shown, "Ctrl+Shift+B");
+            assert_eq!(display("cmd--"), "⌘-");
+            assert_eq!(display("cmd-enter"), "⌘↩");
+            assert_eq!(display("cmd-alt-p"), "⌥⌘P");
         }
     }
 }

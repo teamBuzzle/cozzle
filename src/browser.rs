@@ -1,28 +1,109 @@
-//! 브라우저 탭: 주소 칸과 뒤로·앞으로·새로 고침, 그 아래 운영체제 웹뷰 한 장.
+//! 브라우저 탭: 주소 칸, 뒤로·앞으로·새로 고침, 화면 크기, 그 아래 운영체제 웹뷰 한 장.
 //!
 //! macOS는 WKWebView, Windows는 WebView2, Linux는 WebKitGTK를 쓴다(wry).
 //! 탭 하나가 페이지 하나다. 탭 묶음은 Cozzle의 탭 줄이 맡는다.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_cn::webview::{WebFrame, WebView};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use smol::channel::unbounded;
 
-use crate::theme;
+use crate::{shortcuts, theme};
 
 const BAR_HEIGHT: f32 = 40.;
+
+/// 페이지를 누르면 Cozzle에 알린다. 운영체제 웹뷰를 누르면 gpui는 클릭을 받지 못해
+/// 주소 칸이 포커스를 쥔 채로 남기 때문이다.
+const FOCUS_SCRIPT: &str =
+    "document.addEventListener('mousedown', () => window.ipc.postMessage('focus'), true);";
 
 /// 웹뷰 콜백이 보내는 소식. 콜백 안에서는 상태를 바로 고칠 수 없어 채널로 넘긴다.
 enum Notice {
     Url(String),
     Title(String),
+    PageFocused,
+}
+
+/// 페이지를 어떤 화면 크기로 볼지.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Device {
+    /// 탭을 꽉 채운다.
+    Fit,
+    Mobile,
+    Tablet,
+    Pc,
+    Tv,
+}
+
+impl Device {
+    pub const ALL: [Device; 5] = [
+        Device::Fit,
+        Device::Mobile,
+        Device::Tablet,
+        Device::Pc,
+        Device::Tv,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Device::Fit => "맞춤",
+            Device::Mobile => "모바일 390×844",
+            Device::Tablet => "태블릿 820×1180",
+            Device::Pc => "PC 1440×900",
+            Device::Tv => "TV 1920×1080",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Device::Fit => "maximize",
+            Device::Mobile => "smartphone",
+            Device::Tablet => "tablet",
+            Device::Pc => "monitor",
+            Device::Tv => "tv",
+        }
+    }
+
+    /// CSS 픽셀 크기. 맞춤은 없다.
+    pub fn size(self) -> Option<(f32, f32)> {
+        match self {
+            Device::Fit => None,
+            Device::Mobile => Some((390., 844.)),
+            Device::Tablet => Some((820., 1180.)),
+            Device::Pc => Some((1440., 900.)),
+            Device::Tv => Some((1920., 1080.)),
+        }
+    }
+
+    fn next(self) -> Self {
+        let i = Self::ALL.iter().position(|d| *d == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+}
+
+/// 기기 화면을 페이지 칸에 넣을 배율과 그린 크기. 칸보다 크면 줄이고, 키우지는 않는다.
+pub fn fit(device: (f32, f32), area: (f32, f32)) -> (f32, f32, f32) {
+    let scale = (area.0 / device.0).min(area.1 / device.1).min(1.);
+    (scale, device.0 * scale, device.1 * scale)
 }
 
 pub struct Browser {
     view: Entity<WebView>,
     address: Entity<InputState>,
+    focus: FocusHandle,
     title: Option<String>,
     shown: bool,
+    device: Device,
+    device_menu: bool,
+    /// 지난번에 그린 페이지 칸 크기. 기기 크기를 맞출 때 쓴다.
+    area: Rc<Cell<(f32, f32)>>,
+    zoom: f64,
+    /// ⌘를 누르고 있어 버튼 위에 키를 보일지.
+    hints: bool,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -32,8 +113,15 @@ impl Browser {
     pub fn open(window: &mut Window, cx: &mut App) -> wry::Result<Entity<Self>> {
         let (notices, inbox) = unbounded();
         let titles = notices.clone();
+        let clicks = notices.clone();
         let builder = wry::WebViewBuilder::new()
             .with_url("about:blank")
+            .with_initialization_script(FOCUS_SCRIPT)
+            .with_ipc_handler(move |request| {
+                if request.body() == "focus" {
+                    clicks.try_send(Notice::PageFocused).ok();
+                }
+            })
             .with_navigation_handler(move |url| {
                 if !is_browsable(&url) {
                     return false;
@@ -59,12 +147,18 @@ impl Browser {
     ) -> Self {
         let address = cx
             .new(|cx| InputState::new(window, cx).placeholder("주소나 검색어 (localhost:3000 등)"));
-        let address_sub = cx.subscribe(&address, |this: &mut Self, input, event, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                let url = address_to_url(&input.read(cx).value());
-                this.view.update(cx, |view, _| view.load_url(&url));
-            }
-        });
+        let address_sub = cx.subscribe_in(
+            &address,
+            window,
+            |this: &mut Self, input, event, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let url = address_to_url(&input.read(cx).value());
+                    this.view.update(cx, |view, _| view.load_url(&url));
+                    // 주소를 연 뒤에는 입력 칸에서 빠져나와 페이지를 본다.
+                    this.focus.focus(window, cx);
+                }
+            },
+        );
         let pump = cx.spawn_in(window, async move |this, cx| {
             while let Ok(notice) = inbox.recv().await {
                 let applied = this.update_in(cx, |this, window, cx| {
@@ -78,6 +172,10 @@ impl Browser {
                         }
                         Notice::Title(title) => {
                             this.title = Some(title).filter(|t| !t.trim().is_empty());
+                        }
+                        Notice::PageFocused => {
+                            this.device_menu = false;
+                            this.focus.focus(window, cx);
                         }
                     }
                     cx.notify();
@@ -93,8 +191,14 @@ impl Browser {
         Self {
             view,
             address,
+            focus: cx.focus_handle(),
             title: None,
             shown: true,
+            device: Device::Fit,
+            device_menu: false,
+            area: Rc::new(Cell::new((0., 0.))),
+            zoom: 1.,
+            hints: false,
             _pump: pump,
             _address: address_sub,
         }
@@ -108,8 +212,33 @@ impl Browser {
         self.view.read(cx).raw().reload().ok();
     }
 
+    pub fn back(&self, cx: &mut App) {
+        self.view.update(cx, |view, _| view.back().ok());
+    }
+
+    pub fn forward(&self, cx: &mut App) {
+        self.view.update(cx, |view, _| view.forward().ok());
+    }
+
+    pub fn set_device(&mut self, device: Device, cx: &mut Context<Self>) {
+        self.device = device;
+        self.device_menu = false;
+        cx.notify();
+    }
+
+    pub fn cycle_device(&mut self, cx: &mut Context<Self>) {
+        self.set_device(self.device.next(), cx);
+    }
+
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
+    }
+
+    pub fn set_hints(&mut self, hints: bool, cx: &mut Context<Self>) {
+        if self.hints != hints {
+            self.hints = hints;
+            cx.notify();
+        }
     }
 
     /// 다른 탭을 보는 동안 운영체제 웹뷰를 숨긴다. 숨기지 않으면 다른 탭 위에 남는다.
@@ -119,13 +248,41 @@ impl Browser {
             self.view.read(cx).set_visible(shown).ok();
         }
     }
+
+    /// 기기 크기에 맞춰 페이지 배율을 바꾼다. CSS 너비가 기기 너비가 되도록 줄인다.
+    fn apply_zoom(&mut self, zoom: f64, cx: &App) {
+        if (self.zoom - zoom).abs() > 0.001 {
+            self.zoom = zoom;
+            self.view.read(cx).set_zoom(zoom).ok();
+        }
+    }
+}
+
+/// 버튼 위에 단축키를 띄우는 작은 이름표.
+fn key_badge(label: &str) -> Option<Div> {
+    shortcuts::hint(label).map(|keys| {
+        div()
+            .whitespace_nowrap()
+            .absolute()
+            .top(px(-6.))
+            .right(px(-6.))
+            .px(px(4.))
+            .rounded(px(4.))
+            .bg(theme::accent())
+            .text_color(theme::text())
+            .text_size(px(10.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(keys)
+    })
 }
 
 impl Render for Browser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let button = |id: &'static str, name: &'static str| {
+        let hints = self.hints;
+        let button = |id: &'static str, name: &'static str, label: &'static str| {
             div()
                 .id(id)
+                .relative()
                 .size(px(28.))
                 .flex_shrink_0()
                 .flex()
@@ -133,15 +290,101 @@ impl Render for Browser {
                 .justify_center()
                 .rounded(px(6.))
                 .hover(|s| s.bg(theme::selection()))
+                .tooltip(crate::app::tip(label))
                 .child(
                     svg()
                         .path(format!("icons/{name}.svg"))
                         .size(px(15.))
                         .text_color(theme::text_secondary()),
                 )
+                .when(hints, |b| b.children(key_badge(label)))
         };
+
+        // 기기 크기면 페이지 칸 안에 맞춰 줄이고 가운데 둔다.
+        let (area_w, area_h) = self.area.get();
+        let frame = match self.device.size() {
+            Some(device) if area_w > 0. => {
+                let (scale, w, h) = fit(device, (area_w, area_h));
+                self.apply_zoom(scale as f64, cx);
+                WebFrame::new("browser-page")
+                    .webview(self.view.clone())
+                    .w(px(w))
+                    .h(px(h))
+            }
+            _ => {
+                self.apply_zoom(1., cx);
+                WebFrame::new("browser-page")
+                    .webview(self.view.clone())
+                    .size_full()
+            }
+        };
+        let area = self.area.clone();
+        let entity = cx.entity().downgrade();
+        let measure = canvas(
+            move |bounds, window, _| {
+                let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                if area.get() != size {
+                    area.set(size);
+                    // 크기가 바뀌면 다음 프레임에 다시 맞춘다.
+                    window.refresh();
+                }
+                let _ = &entity;
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+
+        let device_menu = self.device_menu.then(|| {
+            div()
+                .id("device-menu")
+                .absolute()
+                .top(px(BAR_HEIGHT - 2.))
+                .right(px(8.))
+                .w(px(200.))
+                .p(px(4.))
+                .flex()
+                .flex_col()
+                .rounded(px(8.))
+                .bg(theme::sidebar())
+                .border_1()
+                .border_color(theme::border())
+                .shadow_lg()
+                .occlude()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.device_menu = false;
+                    cx.notify();
+                }))
+                .children(Device::ALL.into_iter().map(|device| {
+                    let on = device == self.device;
+                    div()
+                        .id(SharedString::from(format!("device-{device:?}")))
+                        .h(px(26.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .rounded(px(5.))
+                        .when(on, |d| d.bg(theme::selection()))
+                        .hover(|s| s.bg(theme::accent()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.set_device(device, cx);
+                        }))
+                        .child(
+                            svg()
+                                .path(format!("icons/{}.svg", device.icon()))
+                                .size(px(14.))
+                                .text_color(theme::text_secondary()),
+                        )
+                        .child(device.label())
+                }))
+        });
+
         div()
+            .track_focus(&self.focus)
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .child(
@@ -154,30 +397,52 @@ impl Render for Browser {
                     .px(px(8.))
                     .border_b_1()
                     .border_color(theme::border())
-                    .child(button("browser-back", "arrow-left").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.view.update(cx, |view, _| view.back().ok());
-                        },
-                    )))
                     .child(
-                        button("browser-forward", "arrow-right").on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.view.update(cx, |view, _| view.forward().ok());
-                            },
-                        )),
+                        button("browser-back", "arrow-left", "브라우저 뒤로")
+                            .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
                     )
                     .child(
-                        button("browser-reload", "rotate-cw")
+                        button("browser-forward", "arrow-right", "브라우저 앞으로")
+                            .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
+                    )
+                    .child(
+                        button("browser-reload", "rotate-cw", "브라우저 새로 고침")
                             .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                     )
-                    .child(div().flex_1().ml(px(6.)).child(Input::new(&self.address))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .relative()
+                            .mx(px(6.))
+                            .child(Input::new(&self.address))
+                            .when(hints, |d| d.children(key_badge("브라우저 주소 칸"))),
+                    )
+                    .child(
+                        button(
+                            "browser-device",
+                            self.device.icon(),
+                            "브라우저 화면 크기 바꾸기",
+                        )
+                        .when(self.device != Device::Fit, |b| b.bg(theme::selection()))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.device_menu = !this.device_menu;
+                            cx.notify();
+                        })),
+                    ),
             )
             .child(
-                WebFrame::new("browser-page")
-                    .webview(self.view.clone())
+                div()
                     .flex_1()
-                    .min_h(px(0.)),
+                    .min_h(px(0.))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(self.device != Device::Fit, |d| d.bg(theme::tab_strip()))
+                    .child(measure)
+                    .child(frame),
             )
+            .children(device_menu)
     }
 }
 
@@ -217,7 +482,14 @@ fn address_to_url(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::address_to_url;
+    use super::{address_to_url, fit};
+
+    #[test]
+    fn fits_devices_without_growing() {
+        assert_eq!(fit((390., 844.), (1000., 1000.)), (1., 390., 844.));
+        let (scale, w, h) = fit((1920., 1080.), (960., 1080.));
+        assert_eq!((scale, w, h), (0.5, 960., 540.));
+    }
 
     #[test]
     fn turns_text_into_addresses() {

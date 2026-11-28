@@ -15,8 +15,11 @@ use crate::menu::{self, Menu, danger, item, separator};
 use crate::sessions::{self, Agent, Session};
 use crate::settings::{self, Settings};
 use crate::shortcuts::{
-    self, CloseTab, FocusAddress, NewBrowser, NewGraph, NewTerminal, NextTab, PreviousTab, Reload,
-    ShowFiles, ShowNotifications, ShowSearch, ShowSessions, ShowSettings, ShowSourceControl,
+    self, ClearNotifications, CloseTab, CloseWorkspace, CommandPalette, Commit, CycleDevice,
+    DuplicateTab, FocusAddress, FontLarger, FontSmaller, GoBack, GoForward, NewBrowser, NewGraph,
+    NewTerminal, NewWorkspace, NextTab, PreviousTab, Push, Reload, RenameTab, SelectTab,
+    SelectWorkspace, ShowFiles, ShowNotifications, ShowSearch, ShowSessions, ShowSettings,
+    ShowSourceControl, ToggleInspector, ToggleSidebar, ToggleWorkspace,
 };
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
@@ -93,6 +96,17 @@ pub struct CozzleApp {
     /// 이름을 바꾸는 중인 탭과 입력 칸을 보인 자리.
     renaming: Option<(usize, RenamePlace)>,
     rename_input: Entity<InputState>,
+    sidebar_hidden: bool,
+    inspector_hidden: bool,
+    /// ⌘(다른 운영체제는 Ctrl)를 누르고 있어 버튼 위에 단축키를 보일지.
+    show_hints: bool,
+    palette: Option<Palette>,
+}
+
+/// 명령 팔레트. 단축키 표의 모든 동작을 이름으로 찾아 실행한다.
+struct Palette {
+    input: Entity<InputState>,
+    selected: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -193,6 +207,10 @@ impl CozzleApp {
             menu: None,
             renaming: None,
             rename_input,
+            sidebar_hidden: false,
+            inspector_hidden: false,
+            show_hints: false,
+            palette: None,
         };
         app.reload_sessions(cx);
         Self::watch_usage(cx);
@@ -429,6 +447,77 @@ impl CozzleApp {
                     .saturating_sub(1)
                     .min(ws.tabs.len().saturating_sub(1)),
             };
+        }
+    }
+
+    fn active_tab_id(&self) -> Option<usize> {
+        Some(
+            self.workspaces
+                .get(self.active_workspace)?
+                .tabs
+                .get(self.active_tab)?
+                .id,
+        )
+    }
+
+    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("명령 찾기"));
+        cx.subscribe_in(
+            &input,
+            window,
+            |this, input, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.run_palette(window, cx),
+                InputEvent::Change => {
+                    if let Some(palette) = &mut this.palette {
+                        palette.selected = 0;
+                    }
+                    let _ = input;
+                    cx.notify();
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        let focus = input.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        self.palette = Some(Palette { input, selected: 0 });
+        self.menu = None;
+        cx.notify();
+    }
+
+    /// 팔레트 검색어에 맞는 단축키 표의 줄.
+    fn palette_matches(&self, cx: &App) -> Vec<shortcuts::Shortcut> {
+        let Some(palette) = &self.palette else {
+            return Vec::new();
+        };
+        let query = palette.input.read(cx).value().to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        shortcuts::table()
+            .into_iter()
+            .filter(|s| s.label != "명령 팔레트")
+            .filter(|s| {
+                let label = s.label.to_lowercase();
+                words.iter().all(|w| label.contains(w))
+            })
+            .collect()
+    }
+
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    fn run_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.palette.as_ref().map_or(0, |p| p.selected);
+        let action = self
+            .palette_matches(cx)
+            .into_iter()
+            .nth(selected)
+            .map(|s| s.action);
+        self.close_palette(window, cx);
+        if let Some(action) = action {
+            window.dispatch_action(action, cx);
         }
     }
 
@@ -851,6 +940,7 @@ impl CozzleApp {
                 let place = self.workspaces[workspace].name.clone();
                 self.alert(format!("{title} · {place}"), body.to_string(), false);
             }
+            TerminalEvent::ForegroundChanged => {}
             TerminalEvent::Failed(error) => {
                 self.alert("터미널을 시작하지 못했습니다", error.to_string(), true);
             }
@@ -952,13 +1042,49 @@ impl Render for CozzleApp {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        if let Some(browser) = self.active_browser() {
+            let hints = self.show_hints;
+            browser.update(cx, |b, cx| b.set_hints(hints, cx));
+        }
         let context_menu = self
             .menu
             .as_ref()
             .map(|m| menu::render(m, |this: &mut Self, _| this.menu = None, cx));
+        let palette = self.render_palette(cx);
         div()
             .track_focus(&self.focus)
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                let m = event.modifiers;
+                let command = if cfg!(target_os = "macos") {
+                    m.platform
+                } else {
+                    m.control
+                };
+                let only =
+                    command && !m.shift && !m.alt && (cfg!(target_os = "macos") || !m.platform);
+                if this.show_hints != only {
+                    this.show_hints = only;
+                    cx.notify();
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.palette.is_some() {
+                    let count = this.palette_matches(cx).len().max(1);
+                    let key = event.keystroke.key.as_str();
+                    if key == "escape" {
+                        this.close_palette(window, cx);
+                        return;
+                    }
+                    if let Some(p) = &mut this.palette {
+                        match key {
+                            "down" => p.selected = (p.selected + 1) % count,
+                            "up" => p.selected = (p.selected + count - 1) % count,
+                            _ => return,
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
                 if event.keystroke.key != "escape" {
                     return;
                 }
@@ -972,53 +1098,7 @@ impl Render for CozzleApp {
             .size_full()
             .flex()
             .flex_col()
-            .on_action(cx.listener(|this, _: &NewTerminal, window, cx| {
-                this.open_tab_here(TabKind::Shell, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &NewBrowser, window, cx| {
-                this.open_tab_here(TabKind::Browser, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &NewGraph, window, cx| {
-                this.open_tab_here(TabKind::Graph, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                this.close_tab(this.active_tab);
-                this.focus_active(window, cx);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
-            .on_action(
-                cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &ShowFiles, _, cx| this.jump_panel(Panel::Files, cx)))
-            .on_action(cx.listener(|this, _: &ShowSourceControl, _, cx| {
-                this.jump_panel(Panel::SourceControl, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ShowSearch, window, cx| {
-                this.jump_panel(Panel::Search, cx);
-                let focus = this.search_input.read(cx).focus_handle(cx);
-                focus.focus(window, cx);
-            }))
-            .on_action(
-                cx.listener(|this, _: &ShowSessions, _, cx| this.jump_panel(Panel::Sessions, cx)),
-            )
-            .on_action(cx.listener(|this, _: &ShowNotifications, _, cx| {
-                this.jump_panel(Panel::Notifications, cx)
-            }))
-            .on_action(
-                cx.listener(|this, _: &ShowSettings, _, cx| this.jump_panel(Panel::Settings, cx)),
-            )
-            .on_action(cx.listener(|this, _: &FocusAddress, window, cx| {
-                if let Some(browser) = this.active_browser() {
-                    let focus = browser.read(cx).address_focus(cx);
-                    focus.focus(window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &Reload, _, cx| {
-                if let Some(browser) = this.active_browser() {
-                    browser.read(cx).reload(cx);
-                }
-            }))
+            .map(|root| with_actions(root, cx))
             .bg(theme::background())
             .text_color(theme::text())
             .font_family(theme::UI_FONT)
@@ -1028,12 +1108,95 @@ impl Render for CozzleApp {
                     .flex_1()
                     .min_h(px(0.))
                     .flex()
-                    .child(self.render_sidebar(cx))
+                    .when(!self.sidebar_hidden, |row| {
+                        row.child(self.render_sidebar(cx))
+                    })
                     .child(self.render_main(cx))
-                    .child(self.render_inspector(cx)),
+                    .when(!self.inspector_hidden, |row| {
+                        row.child(self.render_inspector(cx))
+                    }),
             )
-            .child(self.render_status_bar())
+            .child(self.render_status_bar(cx))
             .children(context_menu)
+            .children(palette)
+    }
+}
+
+impl CozzleApp {
+    fn render_palette(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let palette = self.palette.as_ref()?;
+        let matches = self.palette_matches(cx);
+        let selected = palette.selected.min(matches.len().saturating_sub(1));
+        Some(
+            deferred(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .justify_center()
+                    .pt(px(72.))
+                    .child(
+                        div()
+                            .id("palette")
+                            .occlude()
+                            .w(px(560.))
+                            .max_h(px(440.))
+                            .flex()
+                            .flex_col()
+                            .p(px(6.))
+                            .rounded(px(10.))
+                            .bg(theme::sidebar())
+                            .border_1()
+                            .border_color(theme::border())
+                            .shadow_lg()
+                            .on_mouse_down_out(
+                                cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
+                            )
+                            .child(Input::new(&palette.input))
+                            .child(
+                                div()
+                                    .id("palette-list")
+                                    .mt(px(6.))
+                                    .flex()
+                                    .flex_col()
+                                    .overflow_y_scroll()
+                                    .when(matches.is_empty(), |d| {
+                                        d.child(note("맞는 명령이 없습니다"))
+                                    })
+                                    .children(matches.into_iter().enumerate().map(|(i, s)| {
+                                        let keys = s.keys();
+                                        div()
+                                            .id(("palette-row", i))
+                                            .h(px(30.))
+                                            .flex_shrink_0()
+                                            .px(px(10.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .rounded(px(6.))
+                                            .when(i == selected, |r| r.bg(theme::accent()))
+                                            .hover(|r| r.bg(theme::selection()))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                if let Some(p) = &mut this.palette {
+                                                    p.selected = i;
+                                                }
+                                                this.run_palette(window, cx);
+                                            }))
+                                            .child(s.label)
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .text_color(theme::text_secondary())
+                                                    .child(keys),
+                                            )
+                                    })),
+                            ),
+                    ),
+            )
+            .with_priority(2),
+        )
     }
 }
 
@@ -1053,6 +1216,199 @@ fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
         TabKind::Browser => ("globe", theme::accent()),
         TabKind::Graph => ("git-graph", theme::graph()),
     }
+}
+
+/// 모든 단축키 동작을 앱 루트에 건다. 단축키 표(`shortcuts`)와 짝이다.
+fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
+    type A = CozzleApp;
+    root.on_action(cx.listener(|this: &mut A, _: &NewTerminal, window, cx| {
+        this.open_tab_here(TabKind::Shell, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &NewBrowser, window, cx| {
+        this.open_tab_here(TabKind::Browser, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &NewGraph, window, cx| {
+        this.open_tab_here(TabKind::Graph, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &CloseTab, window, cx| {
+        this.close_tab(this.active_tab);
+        this.focus_active(window, cx);
+        cx.notify();
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &DuplicateTab, window, cx| {
+        if let Some(id) = this.active_tab_id() {
+            this.duplicate_tab(id, window, cx);
+            cx.notify();
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &RenameTab, window, cx| {
+        if let Some(id) = this.active_tab_id() {
+            this.start_rename(id, RenamePlace::Strip, window, cx);
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
+    .on_action(
+        cx.listener(|this: &mut A, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)),
+    )
+    .on_action(cx.listener(|this: &mut A, action: &SelectTab, window, cx| {
+        let count = this.workspaces[this.active_workspace].tabs.len();
+        if action.0 < count {
+            this.select_tab(this.active_workspace, action.0);
+            this.focus_active(window, cx);
+            cx.notify();
+        }
+    }))
+    .on_action(
+        cx.listener(|this: &mut A, action: &SelectWorkspace, window, cx| {
+            if action.0 < this.workspaces.len() {
+                this.workspaces[action.0].open = true;
+                let tab = if action.0 == this.active_workspace {
+                    this.active_tab
+                } else {
+                    0
+                };
+                this.select_tab(action.0, tab);
+                this.focus_active(window, cx);
+                cx.notify();
+            }
+        }),
+    )
+    .on_action(cx.listener(|this: &mut A, _: &NewWorkspace, _, cx| this.add_workspace(cx)))
+    .on_action(cx.listener(|this: &mut A, _: &CloseWorkspace, window, cx| {
+        this.remove_workspace(this.active_workspace, cx);
+        this.focus_active(window, cx);
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &ToggleWorkspace, _, cx| {
+        let ws = &mut this.workspaces[this.active_workspace];
+        ws.open = !ws.open;
+        cx.notify();
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &ToggleSidebar, _, cx| {
+        this.sidebar_hidden = !this.sidebar_hidden;
+        cx.notify();
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &ToggleInspector, _, cx| {
+        this.inspector_hidden = !this.inspector_hidden;
+        cx.notify();
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &ShowFiles, _, cx| this.jump_panel(Panel::Files, cx)))
+    .on_action(
+        cx.listener(|this: &mut A, _: &ShowSourceControl, window, cx| {
+            this.jump_panel(Panel::SourceControl, cx);
+            let focus = this.commit_input.read(cx).focus_handle(cx);
+            focus.focus(window, cx);
+        }),
+    )
+    .on_action(cx.listener(|this: &mut A, _: &ShowSearch, window, cx| {
+        this.jump_panel(Panel::Search, cx);
+        let focus = this.search_input.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+    }))
+    .on_action(
+        cx.listener(|this: &mut A, _: &ShowSessions, _, cx| this.jump_panel(Panel::Sessions, cx)),
+    )
+    .on_action(cx.listener(|this: &mut A, _: &ShowNotifications, _, cx| {
+        this.jump_panel(Panel::Notifications, cx)
+    }))
+    .on_action(
+        cx.listener(|this: &mut A, _: &ShowSettings, _, cx| this.jump_panel(Panel::Settings, cx)),
+    )
+    .on_action(cx.listener(|this: &mut A, _: &ClearNotifications, _, cx| {
+        this.alerts.clear();
+        this.unread = 0;
+        cx.notify();
+    }))
+    .on_action(
+        cx.listener(|this: &mut A, _: &CommandPalette, window, cx| this.open_palette(window, cx)),
+    )
+    .on_action(cx.listener(|this: &mut A, _: &Commit, _, cx| this.commit(cx)))
+    .on_action(cx.listener(|this: &mut A, _: &Push, _, cx| this.push(cx)))
+    .on_action(cx.listener(|this: &mut A, _: &FocusAddress, window, cx| {
+        if let Some(browser) = this.active_browser() {
+            let focus = browser.read(cx).address_focus(cx);
+            focus.focus(window, cx);
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &Reload, _, cx| {
+        if let Some(browser) = this.active_browser() {
+            browser.read(cx).reload(cx);
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &GoBack, _, cx| {
+        if let Some(browser) = this.active_browser() {
+            browser.update(cx, |b, cx| b.back(cx));
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &GoForward, _, cx| {
+        if let Some(browser) = this.active_browser() {
+            browser.update(cx, |b, cx| b.forward(cx));
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &CycleDevice, _, cx| {
+        if let Some(browser) = this.active_browser() {
+            browser.update(cx, |b, cx| b.cycle_device(cx));
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &FontLarger, _, cx| {
+        this.set_font_size(this.settings.terminal_font_size + 1., cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &FontSmaller, _, cx| {
+        this.set_font_size(this.settings.terminal_font_size - 1., cx)
+    }))
+}
+
+/// 마우스를 올리면 보이는 이름과 단축키.
+struct Tip(SharedString);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .bg(theme::sidebar())
+            .border_1()
+            .border_color(theme::border())
+            .text_size(px(12.))
+            .text_color(theme::text())
+            .font_family(theme::UI_FONT)
+            .child(self.0.clone())
+    }
+}
+
+/// 버튼 툴팁. 단축키 표에 있는 동작이면 키를 함께 적는다.
+pub fn tip(label: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| {
+        let text = match shortcuts::hint(label) {
+            Some(keys) => format!("{label}   {keys}"),
+            None => label.to_owned(),
+        };
+        cx.new(|_| Tip(text.into())).into()
+    }
+}
+
+/// 버튼에 툴팁과 ⌘-누름 키 이름표를 붙인다.
+fn keyed(button: Stateful<Div>, label: &'static str, hints: bool) -> Stateful<Div> {
+    button
+        .relative()
+        .tooltip(tip(label))
+        .when(hints, |b| b.children(shortcuts::hint(label).map(key_badge)))
+}
+
+/// ⌘를 누르고 있을 때 버튼 위에 뜨는 단축키 이름표.
+fn key_badge(keys: String) -> Div {
+    div()
+        .whitespace_nowrap()
+        .absolute()
+        .top(px(-5.))
+        .right(px(-5.))
+        .px(px(4.))
+        .rounded(px(4.))
+        .bg(theme::accent())
+        .text_color(theme::text())
+        .text_size(px(10.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(keys)
 }
 
 /// 경로 복사·상대 경로 복사·파일 관리자에서 보기. 메뉴 끝에 붙인다.
@@ -1100,7 +1456,7 @@ fn copy_entry(label: &'static str, text: String) -> menu::Entry<CozzleApp> {
 /// 탭 종류를 여는 단축키.
 fn kind_hint(kind: TabKind) -> Option<String> {
     shortcuts::hint(match kind {
-        TabKind::Shell => "새 터미널 탭",
+        TabKind::Shell => "새 탭 (터미널)",
         TabKind::Browser => "새 브라우저 탭",
         TabKind::Graph => "새 Git 그래프 탭",
     })
@@ -1210,8 +1566,12 @@ impl CozzleApp {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Cozzle"))
                     .child(drag_area())
                     .child(
-                        icon_button("add-workspace", "plus")
-                            .on_click(cx.listener(|this, _, _, cx| this.add_workspace(cx))),
+                        keyed(
+                            icon_button("add-workspace", "plus"),
+                            "새 워크스페이스",
+                            self.show_hints,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.add_workspace(cx))),
                     ),
             )
             .child(
@@ -1237,6 +1597,12 @@ impl CozzleApp {
     ) -> impl IntoElement {
         let header = div()
             .id(("workspace", index))
+            .relative()
+            .when(self.show_hints && index < 10, |h| {
+                h.children(
+                    shortcuts::hint(&format!("{}번째 워크스페이스", index + 1)).map(key_badge),
+                )
+            })
             .h(px(ROW_HEIGHT))
             .flex()
             .items_center()
@@ -1332,6 +1698,16 @@ impl CozzleApp {
                         .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
                             this.move_tab(dragged, index, tab_index, cx)
                         }))
+                        .relative()
+                        .when(
+                            self.show_hints && index == self.active_workspace && tab_index < 10,
+                            |row| {
+                                row.children(
+                                    shortcuts::hint(&format!("{}번째 탭", tab_index + 1))
+                                        .map(key_badge),
+                                )
+                            },
+                        )
                         .child(icon(icon_name, 14., tint))
                         .child(if renaming {
                             div()
@@ -1361,6 +1737,10 @@ impl CozzleApp {
             .child(
                 div()
                     .id(("new-tab", workspace))
+                    .relative()
+                    .when(self.show_hints && workspace == self.active_workspace, |r| {
+                        r.children(shortcuts::hint("새 탭 (터미널)").map(key_badge))
+                    })
                     .h(px(ROW_HEIGHT))
                     .flex()
                     .items_center()
@@ -1414,6 +1794,9 @@ impl CozzleApp {
                 .h(px(BAR_HEIGHT))
                 .flex_shrink_0()
                 .flex()
+                .when(self.sidebar_hidden && cfg!(target_os = "macos"), |s| {
+                    s.pl(px(TRAFFIC_LIGHT_INSET))
+                })
                 .bg(theme::tab_strip())
                 .child(div().flex_1().min_w(px(0.)).flex().children(
                     ws.tabs.iter().enumerate().map(|(index, tab)| {
@@ -1477,6 +1860,12 @@ impl CozzleApp {
                             .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
                                 this.move_tab(dragged, workspace, index, cx)
                             }))
+                            .when(self.show_hints && index < 10, |t| {
+                                t.children(
+                                    shortcuts::hint(&format!("{}번째 탭", index + 1))
+                                        .map(key_badge),
+                                )
+                            })
                             .child(icon(icon_name, 13., tint))
                             .child(if renaming {
                                 div()
@@ -1493,6 +1882,7 @@ impl CozzleApp {
                             .child(
                                 div()
                                     .id(("close-tab", index))
+                                    .tooltip(tip("탭 닫기"))
                                     .absolute()
                                     .right(px(6.))
                                     .size(px(20.))
@@ -1514,8 +1904,7 @@ impl CozzleApp {
                     }),
                 ))
                 .child(
-                    div()
-                        .id("strip-new-tab")
+                    keyed(div().id("strip-new-tab"), "새 탭 (터미널)", self.show_hints)
                         .w(px(BAR_HEIGHT))
                         .flex_shrink_0()
                         .flex()
@@ -1818,6 +2207,10 @@ impl CozzleApp {
                 let on = panel == self.panel;
                 div()
                     .id(panel.label())
+                    .relative()
+                    .when(self.show_hints, |d| {
+                        d.children(shortcuts::hint(panel.label()).map(key_badge))
+                    })
                     .flex_1()
                     .h(px(22.))
                     .flex()
@@ -1852,26 +2245,30 @@ impl CozzleApp {
                 },
             )
         };
-        let bell = icon_button("notifications", "bell")
-            .relative()
-            .when(self.panel == Panel::Notifications, |b| {
-                b.bg(theme::selection())
-            })
-            .on_click(toggle(Panel::Notifications))
-            .when(self.unread > 0, |b| {
-                b.child(
-                    div()
-                        .absolute()
-                        .top(px(5.))
-                        .right(px(5.))
-                        .size(px(7.))
-                        .rounded_full()
-                        .bg(theme::badge())
-                        .border_2()
-                        .border_color(theme::inspector()),
-                )
-            });
-        let gear = icon_button("settings", "settings")
+        let bell = keyed(
+            icon_button("notifications", "bell"),
+            "알림",
+            self.show_hints,
+        )
+        .relative()
+        .when(self.panel == Panel::Notifications, |b| {
+            b.bg(theme::selection())
+        })
+        .on_click(toggle(Panel::Notifications))
+        .when(self.unread > 0, |b| {
+            b.child(
+                div()
+                    .absolute()
+                    .top(px(5.))
+                    .right(px(5.))
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(theme::badge())
+                    .border_2()
+                    .border_color(theme::inspector()),
+            )
+        });
+        let gear = keyed(icon_button("settings", "settings"), "설정", self.show_hints)
             .when(self.panel == Panel::Settings, |b| b.bg(theme::selection()))
             .on_click(toggle(Panel::Settings));
 
@@ -2039,12 +2436,16 @@ impl CozzleApp {
                             .flex()
                             .gap(px(8.))
                             .child(
-                                button("commit", "커밋", true)
+                                keyed(button("commit", "커밋", true), "커밋", self.show_hints)
                                     .on_click(cx.listener(|this, _, _, cx| this.commit(cx))),
                             )
                             .child(
-                                button("push", "올리기", false)
-                                    .on_click(cx.listener(|this, _, _, cx| this.push(cx))),
+                                keyed(
+                                    button("push", "올리기", false),
+                                    "올리기 (push)",
+                                    self.show_hints,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.push(cx))),
                             ),
                     )
                     .when(self.git_busy, |d| {
@@ -2124,20 +2525,23 @@ impl CozzleApp {
                     .child(section_label("알림"))
                     .when(!self.alerts.is_empty(), |row| {
                         row.child(
-                            div()
-                                .id("clear-alerts")
-                                .px(px(8.))
-                                .py(px(2.))
-                                .mt(px(4.))
-                                .rounded(px(5.))
-                                .text_size(px(11.))
-                                .text_color(theme::text_secondary())
-                                .hover(|s| s.bg(theme::selection()))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.alerts.clear();
-                                    cx.notify();
-                                }))
-                                .child("모두 지우기"),
+                            keyed(
+                                div().id("clear-alerts"),
+                                "알림 모두 지우기",
+                                self.show_hints,
+                            )
+                            .px(px(8.))
+                            .py(px(2.))
+                            .mt(px(4.))
+                            .rounded(px(5.))
+                            .text_size(px(11.))
+                            .text_color(theme::text_secondary())
+                            .hover(|s| s.bg(theme::selection()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.alerts.clear();
+                                cx.notify();
+                            }))
+                            .child("모두 지우기"),
                         )
                     }),
             )
@@ -2213,9 +2617,14 @@ impl CozzleApp {
 
     fn render_settings(&self, cx: &Context<Self>) -> impl IntoElement {
         let size = self.settings.terminal_font_size;
+        let hints = self.show_hints;
         let step = |id: &'static str, label: &'static str, delta: f32| {
-            div()
-                .id(id)
+            let action = if delta > 0. {
+                "터미널 글자 크게"
+            } else {
+                "터미널 글자 작게"
+            };
+            keyed(div().id(id), action, hints)
                 .size(px(26.))
                 .flex()
                 .items_center()
@@ -2471,7 +2880,34 @@ impl CozzleApp {
 // ── 하단 상태 줄 ─────────────────────────────────────────────
 
 impl CozzleApp {
-    fn render_status_bar(&self) -> impl IntoElement {
+    /// Cozzle 터미널에서 지금 돌고 있는 에이전트. (Claude Code, Codex)
+    fn running_agents(&self, cx: &App) -> (bool, bool) {
+        let mut found = (false, false);
+        for terminal in self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter_map(|tab| tab.terminal.as_ref())
+        {
+            let Some(process) = terminal.read(cx).foreground() else {
+                continue;
+            };
+            let words =
+                std::iter::once(process.name()).chain(process.argv().iter().map(String::as_str));
+            for word in words {
+                let name = std::path::Path::new(word)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                found.0 |= name == "claude";
+                found.1 |= name == "codex";
+            }
+        }
+        found
+    }
+
+    fn render_status_bar(&self, cx: &App) -> impl IntoElement {
+        let (claude_on, codex_on) = self.running_agents(cx);
         let agent = |name: &'static str, color: Rgba, usage: &AgentUsage| {
             let mut detail: Vec<String> = Vec::new();
             if let Some(model) = &usage.model {
@@ -2523,8 +2959,13 @@ impl CozzleApp {
                     .flex()
                     .items_center()
                     .gap(px(24.))
-                    .child(agent("Claude", theme::claude(), &self.usage.claude))
-                    .child(agent("Codex", theme::codex(), &self.usage.codex)),
+                    // 에이전트가 Cozzle 터미널에서 돌 때만 보인다.
+                    .when(claude_on, |d| {
+                        d.child(agent("Claude", theme::claude(), &self.usage.claude))
+                    })
+                    .when(codex_on, |d| {
+                        d.child(agent("Codex", theme::codex(), &self.usage.codex))
+                    }),
             )
             .child(
                 div()
