@@ -15,3 +15,10 @@ wry = { version = "0.53.3", package = "lb-wry", features = ["devtools"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+
+# `cargo bundle --release`(cargo-bundle)로 .app을 만들 때 쓴다.
+[package.metadata.bundle]
+name = "Cozzle"
+identifier = "tools.buzzle.cozzle"
+icon = ["assets/icon/cozzle.icns", "assets/icon/cozzle-512.png", "assets/icon/cozzle-1024.png"]
+category = "public.app-category.developer-tools"

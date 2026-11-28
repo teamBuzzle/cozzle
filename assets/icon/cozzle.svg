@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Cozzle</title>
+  <defs>
+    <!-- Buzzle 로고 그라데이션(buzzle-landing/public/bimi/buzzle.svg) -->
+    <linearGradient id="brand" gradientUnits="userSpaceOnUse" x1="265" y1="235" x2="777" y2="747">
+      <stop offset="0" stop-color="#6174FB"/>
+      <stop offset="1" stop-color="#B23AFB"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#F5F6F8"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS 본체: 824x824, 여백 투명 -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#paper)" stroke="#E3E6EB" stroke-width="4"/>
+  <g transform="translate(-9 21)">
+    <!-- 퍼즐 조각: 몸통 + 위·오른쪽 돌기 -->
+    <g fill="url(#brand)">
+      <rect x="265" y="347" width="400" height="400" rx="64"/>
+      <circle cx="465" cy="307" r="72"/>
+      <circle cx="705" cy="547" r="72"/>
+    </g>
+    <!-- 터미널 프롬프트 >_ -->
+    <polyline points="345,470 425,547 345,624" fill="none" stroke="#FFFFFF" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="465" y="596" width="140" height="54" rx="27" fill="#C9CEFD"/>
+  </g>
+</svg>

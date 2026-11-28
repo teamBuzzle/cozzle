@@ -28,6 +28,30 @@ fn workspace_roots() -> Vec<PathBuf> {
         .collect()
 }
 
+/// 개발 실행(`cargo run`)은 .app 번들이 아니라 Dock에 기본 아이콘이 뜬다. 실행 중에 아이콘을 바꿔 준다.
+#[cfg(target_os = "macos")]
+fn set_dock_icon() {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+
+    static ICON: &[u8] = include_bytes!("../assets/icon/cozzle-512.png");
+    // SAFETY: 메인 스레드에서 NSApplication이 만들어진 뒤에 부른다. 이미지는 앱이 끝날 때까지 쓰이므로 해제하지 않는다.
+    unsafe {
+        let data: *mut AnyObject = msg_send![
+            class!(NSData),
+            dataWithBytes: ICON.as_ptr().cast::<std::ffi::c_void>(),
+            length: ICON.len()
+        ];
+        let image: *mut AnyObject = msg_send![class!(NSImage), alloc];
+        let image: *mut AnyObject = msg_send![image, initWithData: data];
+        if image.is_null() {
+            return;
+        }
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, setApplicationIconImage: image];
+    }
+}
+
 fn main() {
     let roots = workspace_roots();
     gpui_kit::application()
@@ -45,6 +69,8 @@ fn main() {
             cx.bind_keys(shortcuts::terminal_key_bindings());
             let bindings = shortcuts::bindings(cx);
             cx.bind_keys(bindings);
+            #[cfg(target_os = "macos")]
+            set_dock_icon();
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("Cozzle".into()),

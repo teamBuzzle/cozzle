@@ -13,6 +13,8 @@ Rust + [gpui](https://www.gpui.rs/). macOS·Windows·Linux 지원 목표.
 cargo run -- <폴더> [<폴더> ...]
 ```
 
+배포용 macOS 앱은 `cargo install cargo-bundle` 후 `cargo bundle --release`로 만든다(`target/release/bundle/osx/Cozzle.app`).
+
 ## 라이선스
 
 MIT 또는 Apache-2.0 중 선택.
