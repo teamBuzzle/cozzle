@@ -324,7 +324,12 @@ impl Browser {
                         Notice::Key(key) => cx.emit(key),
                         Notice::UserScripts(url) => {
                             if let Some(js) = crate::extensions::user_script_code(&url) {
-                                this.view.read(cx).raw().evaluate_script(&js).ok();
+                                // 요청한 뒤 페이지가 다른 주소로 옮겨 갔으면 넣지 않는다(다른 사이트에 스크립트가 들어가지 않게).
+                                let guarded = format!(
+                                    "if (location.href === {}) {{\n{js}\n}}",
+                                    serde_json::Value::from(url.as_str())
+                                );
+                                this.view.read(cx).raw().evaluate_script(&guarded).ok();
                             }
                         }
                         Notice::PageFocused => {
