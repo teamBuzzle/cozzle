@@ -140,6 +140,7 @@ fn menus() -> Vec<Menu> {
             I::os_action("모두 선택", input::SelectAll, OsAction::SelectAll),
             sep(),
             I::action("찾기", input::Search),
+            I::action("찾아 바꾸기", input::Replace),
         ]),
         Menu::new("보기").items([
             I::action("명령 팔레트", CommandPalette),

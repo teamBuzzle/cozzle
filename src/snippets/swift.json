@@ -1,0 +1,65 @@
+{
+  "함수 (func)": {
+    "prefix": "func",
+    "body": [
+      "func ${1:name}(${2}) ${3:-> Void} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "함수"
+  },
+  "struct (struct)": {
+    "prefix": "struct",
+    "body": [
+      "struct ${1:Name} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "struct"
+  },
+  "class (class)": {
+    "prefix": "class",
+    "body": [
+      "class ${1:Name} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "class"
+  },
+  "if let (iflet)": {
+    "prefix": "iflet",
+    "body": [
+      "if let ${1:value} = ${2:optional} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "if let"
+  },
+  "guard let (guard)": {
+    "prefix": "guard",
+    "body": [
+      "guard let ${1:value} = ${2:optional} else {",
+      "\treturn$0",
+      "}"
+    ],
+    "description": "guard let"
+  },
+  "print (pr)": {
+    "prefix": "pr",
+    "body": [
+      "print(${1})"
+    ],
+    "description": "print"
+  },
+  "SwiftUI View (view)": {
+    "prefix": "view",
+    "body": [
+      "struct ${1:ContentView}: View {",
+      "\tvar body: some View {",
+      "\t\t${0:Text(\"Hello\")}",
+      "\t}",
+      "}"
+    ],
+    "description": "SwiftUI View"
+  }
+}

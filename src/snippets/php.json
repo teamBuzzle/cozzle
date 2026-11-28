@@ -1,0 +1,84 @@
+{
+  "<?php (php)": {
+    "prefix": "php",
+    "body": [
+      "<?php",
+      "",
+      "$0"
+    ],
+    "description": "<?php"
+  },
+  "함수 (fn)": {
+    "prefix": "fn",
+    "body": [
+      "function ${1:name}(${2}): ${3:void}",
+      "{",
+      "\t$0",
+      "}"
+    ],
+    "description": "함수"
+  },
+  "클래스 (class)": {
+    "prefix": "class",
+    "body": [
+      "class ${1:${TM_FILENAME_BASE}}",
+      "{",
+      "\t$0",
+      "}"
+    ],
+    "description": "클래스"
+  },
+  "public 메서드 (pubf)": {
+    "prefix": "pubf",
+    "body": [
+      "public function ${1:name}(${2}): ${3:void}",
+      "{",
+      "\t$0",
+      "}"
+    ],
+    "description": "public 메서드"
+  },
+  "if (if)": {
+    "prefix": "if",
+    "body": [
+      "if (${1:condition}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "if"
+  },
+  "foreach (foreach)": {
+    "prefix": "foreach",
+    "body": [
+      "foreach (\\$${1:items} as \\$${2:item}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "foreach"
+  },
+  "echo (echo)": {
+    "prefix": "echo",
+    "body": [
+      "echo ${1};"
+    ],
+    "description": "echo"
+  },
+  "var_dump (vd)": {
+    "prefix": "vd",
+    "body": [
+      "var_dump(${1});"
+    ],
+    "description": "var_dump"
+  },
+  "try catch (try)": {
+    "prefix": "try",
+    "body": [
+      "try {",
+      "\t$1",
+      "} catch (${2:Exception} \\$${3:e}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "try catch"
+  }
+}

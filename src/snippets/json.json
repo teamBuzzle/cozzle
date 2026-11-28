@@ -1,0 +1,27 @@
+{
+  "키와 값 (key)": {
+    "prefix": "key",
+    "body": [
+      "\"${1:key}\": ${2:\"value\"}"
+    ],
+    "description": "키와 값"
+  },
+  "객체 (obj)": {
+    "prefix": "obj",
+    "body": [
+      "\"${1:key}\": {",
+      "\t$0",
+      "}"
+    ],
+    "description": "객체"
+  },
+  "배열 (arr)": {
+    "prefix": "arr",
+    "body": [
+      "\"${1:key}\": [",
+      "\t$0",
+      "]"
+    ],
+    "description": "배열"
+  }
+}

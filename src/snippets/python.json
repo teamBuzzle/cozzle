@@ -1,0 +1,91 @@
+{
+  "함수 (def)": {
+    "prefix": "def",
+    "body": [
+      "def ${1:name}(${2}):",
+      "\t${0:pass}"
+    ],
+    "description": "함수"
+  },
+  "async 함수 (adef)": {
+    "prefix": "adef",
+    "body": [
+      "async def ${1:name}(${2}):",
+      "\t${0:pass}"
+    ],
+    "description": "async 함수"
+  },
+  "클래스 (class)": {
+    "prefix": "class",
+    "body": [
+      "class ${1:Name}:",
+      "\tdef __init__(self${2}):",
+      "\t\t${0:pass}"
+    ],
+    "description": "클래스"
+  },
+  "if (if)": {
+    "prefix": "if",
+    "body": [
+      "if ${1:condition}:",
+      "\t${0:pass}"
+    ],
+    "description": "if"
+  },
+  "for (for)": {
+    "prefix": "for",
+    "body": [
+      "for ${1:item} in ${2:items}:",
+      "\t${0:pass}"
+    ],
+    "description": "for"
+  },
+  "while (while)": {
+    "prefix": "while",
+    "body": [
+      "while ${1:condition}:",
+      "\t${0:pass}"
+    ],
+    "description": "while"
+  },
+  "try except (try)": {
+    "prefix": "try",
+    "body": [
+      "try:",
+      "\t${1:pass}",
+      "except ${2:Exception} as ${3:e}:",
+      "\t${0:raise}"
+    ],
+    "description": "try except"
+  },
+  "with (with)": {
+    "prefix": "with",
+    "body": [
+      "with ${1:open(path)} as ${2:f}:",
+      "\t${0:pass}"
+    ],
+    "description": "with"
+  },
+  "__main__ (main)": {
+    "prefix": "main",
+    "body": [
+      "if __name__ == \"__main__\":",
+      "\t${0:main()}"
+    ],
+    "description": "__main__"
+  },
+  "print (pr)": {
+    "prefix": "pr",
+    "body": [
+      "print($1)"
+    ],
+    "description": "print"
+  },
+  "리스트 컴프리헨션 (lc)": {
+    "prefix": "lc",
+    "body": [
+      "[${1:x} for ${1:x} in ${2:items}]"
+    ],
+    "description": "리스트 컴프리헨션"
+  }
+}

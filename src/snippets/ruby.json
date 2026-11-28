@@ -1,0 +1,45 @@
+{
+  "메서드 (def)": {
+    "prefix": "def",
+    "body": [
+      "def ${1:name}(${2})",
+      "\t$0",
+      "end"
+    ],
+    "description": "메서드"
+  },
+  "클래스 (class)": {
+    "prefix": "class",
+    "body": [
+      "class ${1:Name}",
+      "\t$0",
+      "end"
+    ],
+    "description": "클래스"
+  },
+  "each (each)": {
+    "prefix": "each",
+    "body": [
+      "${1:items}.each do |${2:item}|",
+      "\t$0",
+      "end"
+    ],
+    "description": "each"
+  },
+  "if (if)": {
+    "prefix": "if",
+    "body": [
+      "if ${1:condition}",
+      "\t$0",
+      "end"
+    ],
+    "description": "if"
+  },
+  "puts (puts)": {
+    "prefix": "puts",
+    "body": [
+      "puts ${1}"
+    ],
+    "description": "puts"
+  }
+}

@@ -3,6 +3,7 @@ mod app;
 mod avatar;
 mod browser;
 mod browser_data;
+mod code_editor;
 mod extensions;
 mod graph;
 mod icons;
@@ -18,6 +19,7 @@ mod session;
 mod sessions;
 mod settings;
 mod shortcuts;
+mod snippets;
 mod subagents;
 #[cfg(debug_assertions)]
 mod test_input;
@@ -85,6 +87,10 @@ fn main() {
             cx.bind_keys(shortcuts::find_key_bindings());
             let bindings = shortcuts::bindings(cx);
             cx.bind_keys(bindings);
+            // 편집기 키는 앱 키보다 나중에 걸어 같은 키에서 편집기가 이긴다.
+            let editor_keys = code_editor::key_bindings(cx);
+            cx.bind_keys(editor_keys);
+            code_editor::apply_theme(cx);
             menubar::init(cx);
             // 번들로 돌면 처음 켤 때 운영체제 알림 권한을 묻는다.
             notify::prepare();

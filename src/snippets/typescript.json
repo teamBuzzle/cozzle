@@ -1,0 +1,36 @@
+{
+  "interface (intf)": {
+    "prefix": "intf",
+    "body": [
+      "interface ${1:Name} {",
+      "\t${2:key}: ${3:string};",
+      "}"
+    ],
+    "description": "interface"
+  },
+  "type (type)": {
+    "prefix": "type",
+    "body": [
+      "type ${1:Name} = ${0};"
+    ],
+    "description": "type"
+  },
+  "enum (enum)": {
+    "prefix": "enum",
+    "body": [
+      "enum ${1:Name} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "enum"
+  },
+  "타입 붙은 함수 (tfn)": {
+    "prefix": "tfn",
+    "body": [
+      "function ${1:name}(${2:params}): ${3:void} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "타입 붙은 함수"
+  }
+}

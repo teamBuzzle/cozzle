@@ -1,0 +1,70 @@
+{
+  "함수 (func)": {
+    "prefix": "func",
+    "body": [
+      "func ${1:name}(${2}) ${3:error} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "함수"
+  },
+  "main (main)": {
+    "prefix": "main",
+    "body": [
+      "func main() {",
+      "\t$0",
+      "}"
+    ],
+    "description": "main"
+  },
+  "if err != nil (iferr)": {
+    "prefix": "iferr",
+    "body": [
+      "if err != nil {",
+      "\treturn ${1:err}",
+      "}"
+    ],
+    "description": "if err != nil"
+  },
+  "for (for)": {
+    "prefix": "for",
+    "body": [
+      "for ${1:i} := 0; ${1:i} < ${2:n}; ${1:i}++ {",
+      "\t$0",
+      "}"
+    ],
+    "description": "for"
+  },
+  "for range (forr)": {
+    "prefix": "forr",
+    "body": [
+      "for ${1:_}, ${2:v} := range ${3:items} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "for range"
+  },
+  "struct (st)": {
+    "prefix": "st",
+    "body": [
+      "type ${1:Name} struct {",
+      "\t$0",
+      "}"
+    ],
+    "description": "struct"
+  },
+  "fmt.Printf (pf)": {
+    "prefix": "pf",
+    "body": [
+      "fmt.Printf(\"${1:%v}\\n\", ${2})"
+    ],
+    "description": "fmt.Printf"
+  },
+  "fmt.Println (pl)": {
+    "prefix": "pl",
+    "body": [
+      "fmt.Println(${1})"
+    ],
+    "description": "fmt.Println"
+  }
+}

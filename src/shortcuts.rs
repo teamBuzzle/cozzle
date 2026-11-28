@@ -140,6 +140,11 @@ fn row(label: &str, mac: &str, action: impl Action) -> Shortcut {
     }
 }
 
+/// 키 없이 명령 팔레트에만 보이는 줄.
+pub fn command(label: &str, action: impl Action) -> Shortcut {
+    row(label, "", action)
+}
+
 /// 숫자 키 순서. 10번째는 0.
 const DIGITS: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
 

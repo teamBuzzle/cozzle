@@ -1,0 +1,31 @@
+{
+  "키와 값 (map)": {
+    "prefix": "map",
+    "body": [
+      "${1:key}: ${2:value}"
+    ],
+    "description": "키와 값"
+  },
+  "목록 (list)": {
+    "prefix": "list",
+    "body": [
+      "${1:key}:",
+      "  - ${2:item}"
+    ],
+    "description": "목록"
+  },
+  "GitHub Actions 작업 (gha)": {
+    "prefix": "gha",
+    "body": [
+      "name: ${1:CI}",
+      "on: [push]",
+      "jobs:",
+      "  ${2:build}:",
+      "    runs-on: ${3:ubuntu-latest}",
+      "    steps:",
+      "      - uses: actions/checkout@v4",
+      "      - run: ${0:echo hi}"
+    ],
+    "description": "GitHub Actions 작업"
+  }
+}

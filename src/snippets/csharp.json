@@ -1,0 +1,60 @@
+{
+  "Console.WriteLine (cw)": {
+    "prefix": "cw",
+    "body": [
+      "Console.WriteLine($1);"
+    ],
+    "description": "Console.WriteLine"
+  },
+  "클래스 (class)": {
+    "prefix": "class",
+    "body": [
+      "public class ${1:Name}",
+      "{",
+      "\t$0",
+      "}"
+    ],
+    "description": "클래스"
+  },
+  "속성 (prop)": {
+    "prefix": "prop",
+    "body": [
+      "public ${1:int} ${2:Name} { get; set; }"
+    ],
+    "description": "속성"
+  },
+  "foreach (foreach)": {
+    "prefix": "foreach",
+    "body": [
+      "foreach (var ${1:item} in ${2:items})",
+      "{",
+      "\t$0",
+      "}"
+    ],
+    "description": "foreach"
+  },
+  "if (if)": {
+    "prefix": "if",
+    "body": [
+      "if (${1:condition})",
+      "{",
+      "\t$0",
+      "}"
+    ],
+    "description": "if"
+  },
+  "try catch (try)": {
+    "prefix": "try",
+    "body": [
+      "try",
+      "{",
+      "\t$1",
+      "}",
+      "catch (${2:Exception} ${3:ex})",
+      "{",
+      "\t$0",
+      "}"
+    ],
+    "description": "try catch"
+  }
+}

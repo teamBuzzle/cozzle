@@ -1,0 +1,166 @@
+{
+  "console.log (log)": {
+    "prefix": "log",
+    "body": [
+      "console.log($1);"
+    ],
+    "description": "console.log"
+  },
+  "함수 (fn)": {
+    "prefix": "fn",
+    "body": [
+      "function ${1:name}(${2:params}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "함수"
+  },
+  "화살표 함수 (afn)": {
+    "prefix": "afn",
+    "body": [
+      "const ${1:name} = (${2:params}) => {",
+      "\t$0",
+      "};"
+    ],
+    "description": "화살표 함수"
+  },
+  "async 함수 (asyncfn)": {
+    "prefix": "asyncfn",
+    "body": [
+      "async function ${1:name}(${2:params}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "async 함수"
+  },
+  "if (if)": {
+    "prefix": "if",
+    "body": [
+      "if (${1:condition}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "if"
+  },
+  "if else (ife)": {
+    "prefix": "ife",
+    "body": [
+      "if (${1:condition}) {",
+      "\t$2",
+      "} else {",
+      "\t$0",
+      "}"
+    ],
+    "description": "if else"
+  },
+  "for (for)": {
+    "prefix": "for",
+    "body": [
+      "for (let ${1:i} = 0; ${1:i} < ${2:array}.length; ${1:i}++) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "for"
+  },
+  "for…of (forof)": {
+    "prefix": "forof",
+    "body": [
+      "for (const ${1:item} of ${2:items}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "for…of"
+  },
+  "for…in (forin)": {
+    "prefix": "forin",
+    "body": [
+      "for (const ${1:key} in ${2:object}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "for…in"
+  },
+  "while (while)": {
+    "prefix": "while",
+    "body": [
+      "while (${1:condition}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "while"
+  },
+  "try catch (try)": {
+    "prefix": "try",
+    "body": [
+      "try {",
+      "\t$1",
+      "} catch (${2:error}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "try catch"
+  },
+  "클래스 (class)": {
+    "prefix": "class",
+    "body": [
+      "class ${1:Name} {",
+      "\tconstructor(${2}) {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "클래스"
+  },
+  "import (imp)": {
+    "prefix": "imp",
+    "body": [
+      "import ${2:name} from \"${1:module}\";"
+    ],
+    "description": "import"
+  },
+  "import { } (imd)": {
+    "prefix": "imd",
+    "body": [
+      "import { ${2} } from \"${1:module}\";"
+    ],
+    "description": "import { }"
+  },
+  "export default (exp)": {
+    "prefix": "exp",
+    "body": [
+      "export default ${0};"
+    ],
+    "description": "export default"
+  },
+  "switch (switch)": {
+    "prefix": "switch",
+    "body": [
+      "switch (${1:key}) {",
+      "\tcase ${2:value}:",
+      "\t\t$0",
+      "\t\tbreak;",
+      "\tdefault:",
+      "\t\tbreak;",
+      "}"
+    ],
+    "description": "switch"
+  },
+  "setTimeout (timeout)": {
+    "prefix": "timeout",
+    "body": [
+      "setTimeout(() => {",
+      "\t$0",
+      "}, ${1:1000});"
+    ],
+    "description": "setTimeout"
+  },
+  "Promise (prom)": {
+    "prefix": "prom",
+    "body": [
+      "new Promise((resolve, reject) => {",
+      "\t$0",
+      "});"
+    ],
+    "description": "Promise"
+  }
+}

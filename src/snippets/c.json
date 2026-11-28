@@ -1,0 +1,90 @@
+{
+  "main (main)": {
+    "prefix": "main",
+    "body": [
+      "int main(int argc, char *argv[]) {",
+      "\t$0",
+      "\treturn 0;",
+      "}"
+    ],
+    "description": "main"
+  },
+  "#include <> (inc)": {
+    "prefix": "inc",
+    "body": [
+      "#include <${1:stdio.h}>"
+    ],
+    "description": "#include <>"
+  },
+  "#include \"\" (incl)": {
+    "prefix": "incl",
+    "body": [
+      "#include \"${1:header.h}\""
+    ],
+    "description": "#include \"\""
+  },
+  "printf (pf)": {
+    "prefix": "pf",
+    "body": [
+      "printf(\"${1:%d}\\n\", ${2});"
+    ],
+    "description": "printf"
+  },
+  "if (if)": {
+    "prefix": "if",
+    "body": [
+      "if (${1:condition}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "if"
+  },
+  "for (for)": {
+    "prefix": "for",
+    "body": [
+      "for (int ${1:i} = 0; ${1:i} < ${2:n}; ${1:i}++) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "for"
+  },
+  "while (while)": {
+    "prefix": "while",
+    "body": [
+      "while (${1:condition}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "while"
+  },
+  "struct (struct)": {
+    "prefix": "struct",
+    "body": [
+      "typedef struct ${1:Name} {",
+      "\t$0",
+      "} ${1:Name};"
+    ],
+    "description": "struct"
+  },
+  "헤더 보호 (guard)": {
+    "prefix": "guard",
+    "body": [
+      "#ifndef ${1:HEADER_H}",
+      "#define ${1:HEADER_H}",
+      "",
+      "$0",
+      "",
+      "#endif"
+    ],
+    "description": "헤더 보호"
+  },
+  "함수 (fn)": {
+    "prefix": "fn",
+    "body": [
+      "${1:void} ${2:name}(${3:void}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "함수"
+  }
+}

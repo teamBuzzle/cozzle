@@ -1,0 +1,50 @@
+{
+  "std::cout (cout)": {
+    "prefix": "cout",
+    "body": [
+      "std::cout << ${1} << std::endl;"
+    ],
+    "description": "std::cout"
+  },
+  "클래스 (class)": {
+    "prefix": "class",
+    "body": [
+      "class ${1:Name} {",
+      "public:",
+      "\t${1:Name}();",
+      "\t~${1:Name}();",
+      "",
+      "private:",
+      "\t$0",
+      "};"
+    ],
+    "description": "클래스"
+  },
+  "범위 for (forr)": {
+    "prefix": "forr",
+    "body": [
+      "for (const auto& ${1:item} : ${2:items}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "범위 for"
+  },
+  "namespace (ns)": {
+    "prefix": "ns",
+    "body": [
+      "namespace ${1:name} {",
+      "",
+      "$0",
+      "",
+      "}  // namespace ${1:name}"
+    ],
+    "description": "namespace"
+  },
+  "std::vector (vec)": {
+    "prefix": "vec",
+    "body": [
+      "std::vector<${1:int}> ${2:values};"
+    ],
+    "description": "std::vector"
+  }
+}

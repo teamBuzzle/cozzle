@@ -1,0 +1,34 @@
+{
+  "@mixin (mixin)": {
+    "prefix": "mixin",
+    "body": [
+      "@mixin ${1:name}(${2}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "@mixin"
+  },
+  "@include (inc)": {
+    "prefix": "inc",
+    "body": [
+      "@include ${1:name}($2);"
+    ],
+    "description": "@include"
+  },
+  "@use (use)": {
+    "prefix": "use",
+    "body": [
+      "@use \"${1:module}\";"
+    ],
+    "description": "@use"
+  },
+  "@each (each)": {
+    "prefix": "each",
+    "body": [
+      "@each \\$${1:item} in \\$${2:list} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "@each"
+  }
+}

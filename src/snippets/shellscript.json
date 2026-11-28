@@ -1,0 +1,59 @@
+{
+  "#!/usr/bin/env bash (shebang)": {
+    "prefix": "shebang",
+    "body": [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      "",
+      "$0"
+    ],
+    "description": "#!/usr/bin/env bash"
+  },
+  "if (if)": {
+    "prefix": "if",
+    "body": [
+      "if [[ ${1:condition} ]]; then",
+      "\t$0",
+      "fi"
+    ],
+    "description": "if"
+  },
+  "for (for)": {
+    "prefix": "for",
+    "body": [
+      "for ${1:item} in ${2:items}; do",
+      "\t$0",
+      "done"
+    ],
+    "description": "for"
+  },
+  "while (while)": {
+    "prefix": "while",
+    "body": [
+      "while ${1:condition}; do",
+      "\t$0",
+      "done"
+    ],
+    "description": "while"
+  },
+  "함수 (fn)": {
+    "prefix": "fn",
+    "body": [
+      "${1:name}() {",
+      "\t$0",
+      "}"
+    ],
+    "description": "함수"
+  },
+  "case (case)": {
+    "prefix": "case",
+    "body": [
+      "case \"${1:\\$1}\" in",
+      "\t${2:pattern})",
+      "\t\t$0",
+      "\t\t;;",
+      "esac"
+    ],
+    "description": "case"
+  }
+}

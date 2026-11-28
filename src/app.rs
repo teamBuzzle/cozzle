@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use crate::agent_config;
 use crate::browser::Browser;
+use crate::code_editor;
 use crate::graph::{self, Graph, GraphState};
 use crate::icons;
 use crate::menu::{self, Menu, danger, item, separator};
@@ -1006,6 +1007,22 @@ impl CozzleApp {
 
     fn palette_rows(palette: &Palette, cx: &App) -> Vec<shortcuts::Shortcut> {
         let query = palette.input.read(cx).value().to_lowercase();
+        // `:12`는 보는 편집 탭의 12번째 줄로 간다.
+        if let Some(line) = query.strip_prefix(':') {
+            return line
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n > 0)
+                .map(|n| {
+                    shortcuts::command(
+                        &format!("{n}번째 줄로 가기"),
+                        code_editor::GoToLineNumber(n),
+                    )
+                })
+                .into_iter()
+                .collect();
+        }
         let words: Vec<&str> = query.split_whitespace().collect();
         shortcuts::table()
             .into_iter()
@@ -1467,7 +1484,7 @@ impl CozzleApp {
         Ok(self.workspaces[w].tabs[t].id)
     }
 
-    /// 파일 글을 담은 코드 편집기. 확장자로 구문 강조 언어를 고른다.
+    /// 파일 글을 담은 코드 편집기. 언어·들여쓰기·스니펫은 code_editor가 고른다.
     fn make_editor(
         &self,
         path: &Path,
@@ -1475,27 +1492,18 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<EditorState> {
-        let name = path
-            .extension()
-            .or(path.file_name())
-            .map(|n| n.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        let language = match name.as_str() {
-            "jsx" | "mjs" | "cjs" => "javascript".to_owned(),
-            "mts" | "cts" => "typescript".to_owned(),
-            "htm" => "html".to_owned(),
-            "zsh" => "bash".to_owned(),
-            _ => name,
-        };
-        let editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language(language)
-                .default_value(text)
-        });
+        let project = self
+            .workspaces
+            .iter()
+            .map(|ws| ws.root.as_path())
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.as_os_str().len());
+        let editor = code_editor::new_editor(path, project, text, window, cx);
         cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if !matches!(event, InputEvent::Change) {
                 return;
             }
+            code_editor::after_change(&editor, cx);
             let tab = this
                 .workspaces
                 .iter_mut()
@@ -1531,6 +1539,8 @@ impl CozzleApp {
                 if let Some(tab) = self.tab_mut(id) {
                     tab.editor = Some(editor);
                 }
+                // 복원한 편집 탭도 열자마자 입력을 받는다.
+                self.focus_active(window, cx);
             }
             Err(error) => {
                 self.alert(
@@ -1964,6 +1974,15 @@ impl CozzleApp {
             .clone()
     }
 
+    fn active_editor(&self) -> Option<Entity<EditorState>> {
+        self.workspaces
+            .get(self.active_workspace)?
+            .tabs
+            .get(self.active_tab)?
+            .editor
+            .clone()
+    }
+
     fn active_cwd(&self) -> Option<&Path> {
         let ws = self.workspaces.get(self.active_workspace)?;
         Some(
@@ -2282,6 +2301,23 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         }),
     )
     .on_action(cx.listener(|this: &mut A, _: &NewWorkspace, _, cx| this.add_workspace(cx)))
+    .on_action(
+        cx.listener(|this: &mut A, _: &code_editor::GoToLine, window, cx| {
+            this.open_palette(window, cx);
+            if let Some(palette) = &this.palette {
+                palette
+                    .input
+                    .update(cx, |input, cx| input.set_value(":", window, cx));
+            }
+        }),
+    )
+    .on_action(cx.listener(
+        |this: &mut A, line: &code_editor::GoToLineNumber, window, cx| {
+            if let Some(editor) = this.active_editor() {
+                code_editor::go_to_line(&editor, line.0, window, cx);
+            }
+        },
+    ))
     .on_action(cx.listener(|this: &mut A, _: &CloseWorkspace, window, cx| {
         this.remove_workspace(this.active_workspace, cx);
         this.focus_active(window, cx);
@@ -3809,7 +3845,7 @@ impl CozzleApp {
                 .into_any_element();
         }
         if let Some(editor) = &tab.editor {
-            return div()
+            return code_editor::with_actions(div(), editor)
                 .flex_1()
                 .min_h(px(0.))
                 .child(
@@ -4483,26 +4519,31 @@ impl CozzleApp {
                             panel.child(crate::permissions::settings_panel())
                         }
                         SettingsTab::Browser => panel.child(self.render_browser_settings(cx)),
-                        SettingsTab::Shortcuts => {
-                            panel.children(shortcuts::list().into_iter().map(|(label, keys)| {
-                                div()
-                                    .h(px(24.))
-                                    .px(px(10.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .text_size(px(12.))
-                                    .child(div().text_color(theme::text_secondary()).child(label))
-                                    .child(
-                                        div()
-                                            .px(px(6.))
-                                            .rounded(px(4.))
-                                            .bg(theme::selection())
-                                            .text_size(px(11.))
-                                            .child(keys),
-                                    )
-                            }))
-                        }
+                        SettingsTab::Shortcuts => panel.children(
+                            shortcuts::list()
+                                .into_iter()
+                                .chain(code_editor::key_list())
+                                .map(|(label, keys)| {
+                                    div()
+                                        .h(px(24.))
+                                        .px(px(10.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .text_size(px(12.))
+                                        .child(
+                                            div().text_color(theme::text_secondary()).child(label),
+                                        )
+                                        .child(
+                                            div()
+                                                .px(px(6.))
+                                                .rounded(px(4.))
+                                                .bg(theme::selection())
+                                                .text_size(px(11.))
+                                                .child(keys),
+                                        )
+                                }),
+                        ),
                     }),
                 SharedString::from(format!("settings-{}", self.settings_tab.label())),
                 crate::motion::FADE,

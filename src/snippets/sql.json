@@ -1,0 +1,53 @@
+{
+  "SELECT (sel)": {
+    "prefix": "sel",
+    "body": [
+      "SELECT ${1:*}",
+      "FROM ${2:table}",
+      "WHERE ${3:condition};"
+    ],
+    "description": "SELECT"
+  },
+  "INSERT (ins)": {
+    "prefix": "ins",
+    "body": [
+      "INSERT INTO ${1:table} (${2:columns})",
+      "VALUES (${3:values});"
+    ],
+    "description": "INSERT"
+  },
+  "UPDATE (upd)": {
+    "prefix": "upd",
+    "body": [
+      "UPDATE ${1:table}",
+      "SET ${2:column} = ${3:value}",
+      "WHERE ${4:condition};"
+    ],
+    "description": "UPDATE"
+  },
+  "DELETE (del)": {
+    "prefix": "del",
+    "body": [
+      "DELETE FROM ${1:table}",
+      "WHERE ${2:condition};"
+    ],
+    "description": "DELETE"
+  },
+  "CREATE TABLE (ct)": {
+    "prefix": "ct",
+    "body": [
+      "CREATE TABLE ${1:name} (",
+      "\tid ${2:BIGINT} PRIMARY KEY,",
+      "\t$0",
+      ");"
+    ],
+    "description": "CREATE TABLE"
+  },
+  "JOIN (join)": {
+    "prefix": "join",
+    "body": [
+      "JOIN ${1:table} ON ${2:a.id} = ${3:b.id}"
+    ],
+    "description": "JOIN"
+  }
+}
