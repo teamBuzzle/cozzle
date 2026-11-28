@@ -112,7 +112,7 @@ cozzle notify "完成" "测试通过"
 
 | 时机 | 请求 | 发送内容 |
 |---|---|---|
-| Git 图标签页显示提交作者时 | 从 Gravatar（`gravatar.com/avatar/<md5>`）获取头像；`users.noreply.github.com` 地址则从 GitHub 获取 | 只发送作者邮箱的 MD5 哈希。对于 GitHub noreply 地址，使用地址中本就公开的用户 ID 或登录名。结果（包括"无头像"）缓存在 `~/.cache/cozzle/avatars`，每个地址只请求一次。 |
+| Git 图标签页显示提交作者时 | 从 Gravatar（`gravatar.com/avatar/<md5>`）获取头像；`users.noreply.github.com` 地址从 GitHub（`avatars.githubusercontent.com`、`github.com`）获取。仓库的 `origin` 在 github.com 上时，先用 `GET https://api.github.com/repos/<owner>/<repo>/commits` 查找作者的 GitHub 头像 | Gravatar：只发送作者邮箱的 MD5 哈希。GitHub noreply：地址中本就公开的用户 ID 或登录名。GitHub API：仓库名和提交哈希，不发送邮箱，也不发送登录令牌。头像缓存在 `~/.cache/cozzle/avatars`。"无头像"的结果记住一天；网络错误不记住。 |
 | 在浏览器地址栏输入的不是网址时 | 用这段文字进行 Google 搜索 | 你输入的文字 |
 | cozzle 检查新版本时：启动 10 秒后、之后每 6 小时，以及在菜单中选择“업데이트 확인…”（检查更新）时 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`。点击“立即更新”后，从 `github.com`、`release-assets.githubusercontent.com` 和 `objects.githubusercontent.com` 下载发布的 zip 和 `SHA256SUMS.txt` | 不发送任何内容。没有登录凭据，只带 `User-Agent: cozzle/<version>` 请求头。要停止自动检查，可在 设置 → 智能体 →“업데이트 자동 확인”（自动检查更新）中关闭，或在 `~/.config/cozzle/settings.json` 中写入 `"updateCheck": false`。工作区设置文件无法开启或关闭它。 |
 

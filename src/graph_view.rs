@@ -19,11 +19,14 @@ use crate::theme;
 use crate::workspace::Repo;
 
 const ROW: f32 = 32.;
-const LANE: f32 = 22.;
+const LANE: f32 = 20.;
 /// 그림 왼쪽 여백.
 const PAD: f32 = 10.;
-const AVATAR: f32 = 20.;
-const MERGE_DOT: f32 = 10.;
+/// 작은 커밋 점.
+const NODE: f32 = 9.;
+/// 작성자가 바뀌는 커밋의 점 안 이미지. 바깥에 줄기 색 고리를 두른다.
+const AVATAR: f32 = 18.;
+const AVATAR_RING: f32 = 2.;
 const STROKE: f32 = 2.;
 /// 이보다 넓은 줄기는 잘라서 글이 밀려나지 않게 한다.
 const MAX_LANES: usize = 8;
@@ -89,28 +92,48 @@ impl GraphView {
         view
     }
 
-    /// 작성자마다 한 번씩 뒤에서 프로필 이미지를 받는다. 받는 대로 화면에 나온다.
+    /// 작성자마다 한 번씩 뒤에서 프로필 이미지를 받는다. 캐시에 있는 것은 한꺼번에, 나머지는 받는 대로 화면에 나온다.
     fn load_avatars(&mut self, cx: &mut Context<Self>) {
-        let mut emails: Vec<String> = self
+        // 커밋은 최근 것부터 오므로 처음 만나는 커밋이 그 작성자의 가장 최근 커밋이다.
+        let mut seen = std::collections::HashSet::new();
+        let authors: Vec<(String, String)> = self
             .graph
             .commits
             .iter()
-            .map(|c| c.email.trim().to_lowercase())
-            .filter(|e| !e.is_empty() && !self.avatars.contains_key(e))
+            .map(|c| (avatar::normalize(&c.email), c.hash.clone()))
+            .filter(|(e, _)| !e.is_empty() && !self.avatars.contains_key(e) && seen.insert(e.clone()))
             .collect();
-        emails.sort();
-        emails.dedup();
+        if authors.is_empty() {
+            return;
+        }
+        let root = self.root.clone();
         // ponytail: 한 명씩 차례로 받는다. 작성자가 수백 명인 저장소에서 느리면 몇 개씩 나란히 받을 것.
         cx.spawn(async move |this, cx| {
-            for email in emails {
-                let key = email.clone();
-                let loaded = cx.background_spawn(async move { avatar::load(&key) }).await;
-                let Some((format, bytes)) = loaded else {
+            let (hits, pending) = cx
+                .background_spawn(async move { avatar::plan(&root, authors) })
+                .await;
+            let insert = |this: &mut Self, email: String, (format, bytes): avatar::Avatar| {
+                Rc::make_mut(&mut this.avatars)
+                    .insert(email, Arc::new(Image::from_bytes(format, bytes)));
+            };
+            let alive = this.update(cx, |this, cx| {
+                for (email, avatar) in hits {
+                    insert(this, email, avatar);
+                }
+                cx.notify();
+            });
+            if alive.is_err() {
+                return;
+            }
+            for pending in pending {
+                let loaded = cx
+                    .background_spawn(async move { (avatar::load(&pending), pending.email) })
+                    .await;
+                let (Some(avatar), email) = loaded else {
                     continue;
                 };
                 let alive = this.update(cx, |this, cx| {
-                    Rc::make_mut(&mut this.avatars)
-                        .insert(email, Arc::new(Image::from_bytes(format, bytes)));
+                    insert(this, email, avatar);
                     cx.notify();
                 });
                 if alive.is_err() {
@@ -288,6 +311,41 @@ impl GraphView {
         .detach();
     }
 
+    /// 화면 확인용 상태. 줄마다 제목·작성자·점 모양·줄기 색·이미지를 받았는지·이름표·펼침 정도.
+    pub(crate) fn debug_state(&self) -> serde_json::Value {
+        let rows: Vec<serde_json::Value> = self
+            .graph
+            .commits
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let lane = self.graph.rows[i].lane;
+                let color = theme::LANE_COLORS[lane % theme::LANE_COLORS.len()];
+                serde_json::json!({
+                    "hash": &c.hash[..7.min(c.hash.len())],
+                    "subject": c.subject,
+                    "author": c.author,
+                    "lane": lane,
+                    "lane_color": format!("#{color:06X}"),
+                    "node": if self.graph.avatar_nodes[i] { "avatar" } else { "dot" },
+                    "merge": c.parents.len() > 1,
+                    "head": c.badges.iter().any(|b| b.head),
+                    "avatar_loaded": self.avatars.contains_key(&avatar::normalize(&c.email)),
+                    "refs": c.badges.iter().map(|b| b.name.clone()).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "repo": self.root.display().to_string(),
+            "selected": self.selected,
+            "notice": self.notice.as_ref().map(|n| match n {
+                Ok(t) => serde_json::json!({ "ok": t }),
+                Err(t) => serde_json::json!({ "error": t }),
+            }),
+            "rows": rows,
+        })
+    }
+
     fn graph_width(&self) -> f32 {
         (LANE * self.graph.lanes.min(MAX_LANES) as f32 + PAD * 2.).max(64.)
     }
@@ -306,7 +364,7 @@ fn lane_x(left: Pixels, lane: usize) -> Pixels {
 }
 
 fn avatar_of(avatars: &Avatars, commit: &Commit) -> Option<Arc<Image>> {
-    avatars.get(&commit.email.trim().to_lowercase()).cloned()
+    avatars.get(&avatar::normalize(&commit.email)).cloned()
 }
 
 impl Render for GraphView {
@@ -670,8 +728,8 @@ struct RowContext {
     app: WeakEntity<CozzleApp>,
 }
 
-/// 작성자 원. 프로필 이미지가 있으면 그것을, 없으면 이니셜을 보인다.
-fn avatar_circle(commit: &Commit, image: Option<Arc<Image>>, size: f32, color: Rgba) -> Div {
+/// 작성자 원. 프로필 이미지가 있으면 그것을, 없으면 작성자마다 같은 색 바탕에 이니셜을 보인다.
+fn avatar_circle(commit: &Commit, image: Option<Arc<Image>>, size: f32) -> Div {
     div()
         .size(px(size))
         .flex_shrink_0()
@@ -680,18 +738,34 @@ fn avatar_circle(commit: &Commit, image: Option<Arc<Image>>, size: f32, color: R
         .flex()
         .items_center()
         .justify_center()
-        .bg(color)
+        .bg(author_color(&commit.email))
         .map(|d| match image {
             Some(image) => d.child(img(image).size(px(size)).rounded_full()),
-            None => d
-                .text_size(px((size * 0.45).round()))
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(ON_LANE))
-                .child(graph::initials(&commit.author)),
+            // 작은 원에는 한 글자만 넣는다.
+            None => {
+                let initials = graph::initials(&commit.author);
+                let text = if size < 24. {
+                    initials.chars().take(1).collect()
+                } else {
+                    initials
+                };
+                d.text_size(px((size * 0.5).round().max(10.)))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(ON_LANE))
+                    .child(text)
+            }
         })
 }
 
-/// 한 줄의 줄기 그림과 커밋 점. 줄기는 굵은 곡선, 커밋은 작성자 원, 머지 커밋은 작은 점이다.
+/// 이메일로 정하는 작성자 색. 같은 사람은 어느 줄에서나 같은 색이다.
+fn author_color(email: &str) -> Rgba {
+    let hash = avatar::normalize(email)
+        .bytes()
+        .fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    lane_color(hash as usize)
+}
+
+/// 한 줄의 줄기 그림과 커밋 점. 줄기는 굵은 곡선, 커밋은 줄기 색 점이고 작성자가 바뀌는 곳에만 이미지를 넣는다.
 fn lanes(ctx: &RowContext, index: usize) -> impl IntoElement {
     let commit = &ctx.graph.commits[index];
     let row = ctx.graph.rows[index].clone();
@@ -699,7 +773,6 @@ fn lanes(ctx: &RowContext, index: usize) -> impl IntoElement {
     let visible = |l: usize| l < MAX_LANES;
     let color = lane_color(lane);
     let head = commit.badges.iter().any(|b| b.head);
-    let merge = commit.parents.len() > 1;
 
     let lines = canvas(
         |_, _, _| {},
@@ -734,15 +807,23 @@ fn lanes(ctx: &RowContext, index: usize) -> impl IntoElement {
     .absolute()
     .inset_0();
 
+    let with_avatar = ctx.graph.avatar_nodes[index];
     let dot = visible(lane).then(|| {
-        let ring = if head { 2. } else { 0. };
-        let size = if merge { MERGE_DOT } else { AVATAR };
-        let outer = size + ring * 2.;
-        let inner = if merge {
-            div().size(px(size)).rounded_full().bg(color)
+        let node = if with_avatar {
+            div()
+                .size(px(AVATAR + AVATAR_RING * 2.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(color)
+                .child(avatar_circle(commit, avatar_of(&ctx.avatars, commit), AVATAR))
         } else {
-            avatar_circle(commit, avatar_of(&ctx.avatars, commit), size, color)
+            div().size(px(NODE)).rounded_full().bg(color)
         };
+        let size = if with_avatar { AVATAR + AVATAR_RING * 2. } else { NODE };
+        // 지금 체크아웃한 커밋은 2px 띄운 밝은 고리를 하나 더 두른다.
+        let outer = if head { size + 8. } else { size };
         div()
             .absolute()
             .left(px(PAD + LANE * (lane as f32 + 0.5) - outer / 2.))
@@ -752,8 +833,8 @@ fn lanes(ctx: &RowContext, index: usize) -> impl IntoElement {
             .flex()
             .items_center()
             .justify_center()
-            .when(head, |d| d.bg(theme::text()))
-            .child(inner)
+            .when(head, |d| d.border_2().border_color(theme::text()))
+            .child(node)
     });
 
     div()
@@ -1029,12 +1110,7 @@ impl GraphView {
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(avatar_circle(
-                commit,
-                avatar_of(&self.avatars, commit),
-                32.,
-                color,
-            ))
+            .child(avatar_circle(commit, avatar_of(&self.avatars, commit), 32.))
             .child(
                 div()
                     .flex_1()

@@ -64,10 +64,10 @@ The model and context can also come from the session log, so they still appear. 
 
 ### Avatar does not update
 
-cozzle also remembers "no image" answers, so a person who added a photo later still shows initials. Delete the cache and open the Git graph tab again:
+cozzle keeps downloaded images and remembers a "no image" answer for a day, so a new photo does not show at once. Delete the cache and open the Git graph tab again:
 
 ```sh
-rm ~/.cache/cozzle/avatars/*.none
+rm -r ~/.cache/cozzle/avatars
 ```
 
 ### Browser extensions cannot be installed

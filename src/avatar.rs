@@ -1,37 +1,177 @@
 //! 커밋 작성자 프로필 이미지.
 //!
-//! 외부로 나가는 것은 작성자 이메일의 MD5 해시뿐이다(Gravatar). GitHub noreply 주소
-//! (`<번호>+<로그인>@users.noreply.github.com`)면 주소에 이미 공개된 사용자 번호나 로그인으로 GitHub 프로필 이미지를 받는다.
-//! 받은 이미지는 `~/.cache/cozzle/avatars`에 두고, 없다는 응답도 빈 표시 파일로 남겨 다시 묻지 않는다.
+//! 밖으로 묻는 곳과 보내는 것. HTTPS만 쓰고(넘겨주기도 HTTPS만), 토큰·쿠키·curl 설정 파일은 쓰지 않는다.
+//! - GitHub noreply 주소(`<번호>+<로그인>@users.noreply.github.com`, `<로그인>@users.noreply.github.com`):
+//!   주소에 이미 공개된 번호나 로그인으로 `avatars.githubusercontent.com`·`github.com`에서 이미지를 받는다.
+//! - 저장소 origin이 github.com이면 `api.github.com`에 저장소 이름(소유자/이름)과 커밋 해시를 보내
+//!   그 커밋 작성자의 GitHub 프로필 이미지 주소를 받는다. 이메일은 보내지 않는다.
+//! - 그 밖에는 이메일의 MD5 해시를 Gravatar에 보낸다.
+//!
+//! 받은 이미지는 `~/.cache/cozzle/avatars/<이메일 MD5>`에 둔다. 어디에도 없다는 답은 하루 동안 다시 묻지 않고,
+//! 네트워크가 끊기거나 요청 한도에 걸린 실패는 기억하지 않아 다음에 다시 묻는다.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use gpui_kit::ImageFormat;
 
-/// 이메일로 이미지 주소를 만든다.
-pub fn url(email: &str) -> String {
-    let email = email.trim().to_lowercase();
-    if let Some(user) = email.strip_suffix("@users.noreply.github.com") {
-        return match user.split_once('+') {
-            Some((id, _)) if id.bytes().all(|b| b.is_ascii_digit()) => {
-                format!("https://avatars.githubusercontent.com/u/{id}?s=64")
-            }
-            _ if user.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => {
-                format!("https://github.com/{user}.png?size=64")
-            }
-            _ => gravatar(&email),
-        };
-    }
-    gravatar(&email)
+use crate::workspace as ws_git;
+
+/// 받는 이미지 한 변(픽셀). 화면에는 32 이하로 그린다.
+const SIZE: u32 = 64;
+const MAX_IMAGE: u64 = 1 << 20;
+/// API 응답(커밋 100개) 최대 크기.
+const MAX_JSON: u64 = 4 << 20;
+/// 없다는 답을 다시 묻기까지.
+const RETRY_MISSING: Duration = Duration::from_secs(24 * 60 * 60);
+/// 그래프를 한 번 열 때 커밋 해시로 따로 묻는 최대 수. 인증 없는 API 한도는 시간당 60번이다.
+const MAX_LOOKUPS: usize = 10;
+const NOREPLY: &str = "@users.noreply.github.com";
+const AVATAR_HOST: &str = "https://avatars.githubusercontent.com/";
+
+pub type Avatar = (ImageFormat, Vec<u8>);
+
+/// 비교·해시용 이메일: 앞뒤 공백을 떼고 소문자로.
+pub fn normalize(email: &str) -> String {
+    email.trim().to_lowercase()
 }
 
-fn gravatar(email: &str) -> String {
+/// GitHub noreply 주소면 그 계정의 이미지 주소. `email`은 `normalize`한 것.
+fn noreply_url(email: &str) -> Option<String> {
+    let user = email.strip_suffix(NOREPLY)?;
+    match user.split_once('+') {
+        Some((id, _)) if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) => {
+            Some(format!("{AVATAR_HOST}u/{id}?s={SIZE}"))
+        }
+        None if !user.is_empty()
+            && user.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') =>
+        {
+            Some(format!("https://github.com/{user}.png?size={SIZE}"))
+        }
+        _ => None,
+    }
+}
+
+/// `d=404`: 등록하지 않은 주소에 기본 그림 대신 404를 받아 없음을 가린다.
+fn gravatar_url(email: &str) -> String {
     format!(
-        "https://www.gravatar.com/avatar/{}?s=64&d=404",
+        "https://www.gravatar.com/avatar/{}?s={SIZE}&d=404",
         md5_hex(email.as_bytes())
     )
+}
+
+/// 원격 주소가 github.com 저장소면 `소유자/이름`.
+pub fn github_repo(remote: &str) -> Option<String> {
+    let path = [
+        "https://github.com/",
+        "ssh://git@github.com/",
+        "git@github.com:",
+    ]
+    .iter()
+    .find_map(|p| remote.trim().strip_prefix(p))?;
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let (owner, name) = path.split_once('/')?;
+    let ok = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with('.')
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    };
+    (ok(owner) && ok(name)).then(|| format!("{owner}/{name}"))
+}
+
+fn origin_repo(root: &Path) -> Option<String> {
+    let out = ws_git::quiet_git(root)
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .ok()?;
+    github_repo(&String::from_utf8_lossy(&out.stdout))
+}
+
+enum Got {
+    Body(Vec<u8>),
+    /// 없다는 답(404 등). 하루 동안 기억한다.
+    Missing,
+    /// 네트워크·요청 한도·서버 오류. 기억하지 않는다.
+    Failed,
+}
+
+/// curl로 GET. `-q`로 `~/.curlrc`를 읽지 않아 설정 파일의 헤더·토큰이 섞이지 않는다.
+fn get(url: &str, max: u64, accept: &str) -> Got {
+    let output = Command::new("curl")
+        .args(["-q", "-s", "--proto", "=https", "--proto-redir", "=https", "-L"])
+        .args(["--max-redirs", "3", "--max-time", "8", "--max-filesize"])
+        .arg(max.to_string())
+        .args(["-A", "cozzle", "-H"])
+        .arg(format!("Accept: {accept}"))
+        .args(["-w", "\n%{http_code}", "--", url])
+        .output();
+    let Ok(output) = output else {
+        return Got::Failed;
+    };
+    // 63: 크기 한도를 넘었다. 다시 받아도 같으니 없음으로 둔다.
+    match output.status.code() {
+        Some(0) => {}
+        Some(63) => return Got::Missing,
+        _ => return Got::Failed,
+    }
+    let out = output.stdout;
+    let Some(cut) = out.iter().rposition(|&b| b == b'\n') else {
+        return Got::Failed;
+    };
+    match std::str::from_utf8(&out[cut + 1..]).unwrap_or("") {
+        "200" if cut as u64 <= max => Got::Body(out[..cut].to_vec()),
+        "404" | "409" | "410" | "422" => Got::Missing,
+        _ => Got::Failed,
+    }
+}
+
+/// 이미지면 Some, 없으면 None, 묻지 못했으면 Err.
+fn fetch_image(url: &str) -> Result<Option<Avatar>, ()> {
+    match get(url, MAX_IMAGE, "image/png,image/jpeg") {
+        Got::Body(bytes) => Ok(format(&bytes).map(|f| (f, bytes))),
+        Got::Missing => Ok(None),
+        Got::Failed => Err(()),
+    }
+}
+
+/// `repo`의 커밋 목록(최대 100개)에서 작성자 이메일 → 프로필 이미지 주소.
+/// `sha`가 없으면 기본 브랜치 끝에서부터 읽는다. 묻지 못했으면 Err.
+fn github_authors(repo: &str, sha: Option<&str>) -> Result<HashMap<String, String>, ()> {
+    let mut url = format!("https://api.github.com/repos/{repo}/commits?per_page=100");
+    if let Some(sha) = sha {
+        if sha.is_empty() || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(HashMap::new());
+        }
+        url.push_str("&sha=");
+        url.push_str(sha);
+    }
+    match get(&url, MAX_JSON, "application/vnd.github+json") {
+        Got::Body(body) => Ok(parse_authors(&body)),
+        Got::Missing => Ok(HashMap::new()),
+        Got::Failed => Err(()),
+    }
+}
+
+fn parse_authors(body: &[u8]) -> HashMap<String, String> {
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_slice(body) else {
+        return HashMap::new();
+    };
+    items
+        .iter()
+        .filter_map(|c| {
+            let email = c.pointer("/commit/author/email")?.as_str()?;
+            let url = c.pointer("/author/avatar_url")?.as_str()?;
+            // 받은 주소는 GitHub 이미지 서버일 때만 따른다.
+            let sep = if url.contains('?') { '&' } else { '?' };
+            url.starts_with(AVATAR_HOST)
+                .then(|| (normalize(email), format!("{url}{sep}s={SIZE}")))
+        })
+        .collect()
 }
 
 fn cache_dir() -> Option<PathBuf> {
@@ -41,38 +181,144 @@ fn cache_dir() -> Option<PathBuf> {
     Some(base.join("cozzle/avatars"))
 }
 
-/// 캐시에 있으면 그것을, 없으면 curl로 받아 캐시에 넣는다. 이미지가 없으면 None. 블로킹이므로 뒤에서 부른다.
-pub fn load(email: &str) -> Option<(ImageFormat, Vec<u8>)> {
+/// (이미지 파일, 없음 표시 파일). 이름은 `normalize`한 이메일의 MD5.
+fn cache_paths(email: &str) -> Option<(PathBuf, PathBuf)> {
     let dir = cache_dir()?;
-    let key = md5_hex(email.trim().to_lowercase().as_bytes());
-    let (file, none) = (dir.join(&key), dir.join(format!("{key}.none")));
-    if none.exists() {
-        return None;
+    let key = md5_hex(email.as_bytes());
+    Some((dir.join(&key), dir.join(format!("{key}.none"))))
+}
+
+enum Cached {
+    Hit(Avatar),
+    /// 하루 안에 없다는 답을 받았다.
+    Missing,
+    Unknown,
+}
+
+fn cached(email: &str) -> Cached {
+    let Some((file, none)) = cache_paths(email) else {
+        return Cached::Missing;
+    };
+    if let Ok(bytes) = fs::read(&file)
+        && let Some(f) = format(&bytes)
+    {
+        return Cached::Hit((f, bytes));
     }
-    if let Ok(bytes) = fs::read(&file) {
-        return format(&bytes).map(|f| (f, bytes));
+    let fresh = fs::metadata(&none)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < RETRY_MISSING);
+    if fresh {
+        Cached::Missing
+    } else {
+        Cached::Unknown
     }
-    fs::create_dir_all(&dir).ok()?;
-    let part = dir.join(format!("{key}.part"));
-    let ok = Command::new("curl")
-        .args(["-sfL", "--max-time", "8", "-o"])
-        .arg(&part)
-        .arg(url(email))
-        .status()
-        .is_ok_and(|s| s.success());
-    let bytes = ok.then(|| fs::read(&part).ok()).flatten();
-    let _ = fs::remove_file(&part);
-    match bytes.and_then(|b| format(&b).map(|f| (f, b))) {
-        Some((f, bytes)) => {
-            let _ = fs::write(&file, &bytes);
-            Some((f, bytes))
+}
+
+/// 받아야 할 작성자 하나. `github`는 GitHub API가 알려 준 이미지 주소, Err면 묻지 못했다.
+pub struct Pending {
+    pub email: String,
+    github: Result<Option<String>, ()>,
+}
+
+/// 작성자마다 (이메일, 그 작성자의 가장 최근 커밋 해시)를 받아 캐시에 있는 이미지와 더 받아야 할 것으로 나눈다.
+/// origin이 github.com이면 커밋 목록을 한 번(필요하면 해시마다 몇 번 더) 물어 이미지 주소를 찾아 둔다. 블로킹.
+pub fn plan(root: &Path, authors: Vec<(String, String)>) -> (Vec<(String, Avatar)>, Vec<Pending>) {
+    let mut hits = Vec::new();
+    let mut todo = Vec::new();
+    for (email, sha) in authors {
+        match cached(&email) {
+            Cached::Hit(avatar) => hits.push((email, avatar)),
+            Cached::Missing => {}
+            Cached::Unknown => todo.push((email, sha)),
         }
+    }
+    let needs_api = |e: &String| noreply_url(e).is_none();
+    let repo = todo
+        .iter()
+        .any(|(e, _)| needs_api(e))
+        .then(|| origin_repo(root))
+        .flatten();
+    let mut found = HashMap::new();
+    let mut asked = HashSet::new();
+    let mut failed = false;
+    if let Some(repo) = &repo {
+        match github_authors(repo, None) {
+            Ok(map) => found = map,
+            Err(()) => failed = true,
+        }
+        for (email, sha) in &todo {
+            if failed || asked.len() >= MAX_LOOKUPS {
+                break;
+            }
+            if found.contains_key(email) || !needs_api(email) {
+                continue;
+            }
+            asked.insert(email.clone());
+            match github_authors(repo, Some(sha)) {
+                Ok(map) => {
+                    for (k, v) in map {
+                        found.entry(k).or_insert(v);
+                    }
+                }
+                Err(()) => failed = true,
+            }
+        }
+    }
+    let pending = todo
+        .into_iter()
+        .map(|(email, _)| {
+            let github = match found.get(&email) {
+                Some(url) => Ok(Some(url.clone())),
+                // GitHub 저장소인데 이 작성자를 끝까지 묻지 못했으면 없다고 단정하지 않는다.
+                None if repo.is_some() && needs_api(&email) && !asked.contains(&email) => Err(()),
+                None if failed && asked.contains(&email) => Err(()),
+                None => Ok(None),
+            };
+            Pending { email, github }
+        })
+        .collect();
+    (hits, pending)
+}
+
+/// 이미지를 받아 캐시에 넣는다. noreply면 그 계정 이미지, 아니면 GitHub API가 준 이미지, 그다음 Gravatar.
+/// 모두 없다고 답하면 없음 표시를 남긴다. 블로킹이므로 뒤에서 부른다.
+pub fn load(pending: &Pending) -> Option<Avatar> {
+    let email = &pending.email;
+    let (file, none) = cache_paths(email)?;
+    let (sources, mut failed) = match noreply_url(email) {
+        Some(url) => (vec![url], false),
         None => {
-            // ponytail: 없음 표시는 지우기 전까지 남는다. 나중에 사진을 올린 사람은 캐시를 지워야 보인다.
-            let _ = fs::write(&none, b"");
-            None
+            let github = pending.github.clone();
+            let first = github.clone().ok().flatten();
+            (
+                first.into_iter().chain([gravatar_url(email)]).collect(),
+                github.is_err(),
+            )
+        }
+    };
+    let dir = file.parent()?;
+    fs::create_dir_all(dir).ok()?;
+    for url in sources {
+        match fetch_image(&url) {
+            Ok(Some(avatar)) => {
+                // 다른 창이 반쯤 쓴 파일을 읽지 않게 옆에 쓰고 옮긴다.
+                let part = file.with_extension(format!("{}.part", std::process::id()));
+                if fs::write(&part, &avatar.1).is_ok() {
+                    let _ = fs::rename(&part, &file);
+                }
+                let _ = fs::remove_file(&none);
+                return Some(avatar);
+            }
+            Ok(None) => {}
+            Err(()) => failed = true,
         }
     }
+    if !failed {
+        let _ = fs::write(&none, b"");
+    }
+    None
 }
 
 /// 앞부분 바이트로 PNG·JPEG를 가린다. 그 밖의 형식은 쓰지 않는다.
@@ -150,22 +396,68 @@ mod tests {
     }
 
     #[test]
-    fn picks_avatar_url() {
+    fn normalizes_email() {
+        assert_eq!(normalize("  Kim@Example.COM \n"), "kim@example.com");
+    }
+
+    #[test]
+    fn parses_noreply_forms() {
         assert_eq!(
-            url("123+kim@users.noreply.github.com"),
-            "https://avatars.githubusercontent.com/u/123?s=64"
+            noreply_url("123+kim@users.noreply.github.com").as_deref(),
+            Some("https://avatars.githubusercontent.com/u/123?s=64")
         );
         assert_eq!(
-            url("kim@users.noreply.github.com"),
-            "https://github.com/kim.png?size=64"
+            noreply_url("41898282+github-actions[bot]@users.noreply.github.com").as_deref(),
+            Some("https://avatars.githubusercontent.com/u/41898282?s=64")
         );
         assert_eq!(
-            url(" A@B.c "),
-            format!(
-                "https://www.gravatar.com/avatar/{}?s=64&d=404",
-                md5_hex(b"a@b.c")
-            )
+            noreply_url("kim-lee@users.noreply.github.com").as_deref(),
+            Some("https://github.com/kim-lee.png?size=64")
         );
+        assert_eq!(noreply_url("x+kim@users.noreply.github.com"), None);
+        assert_eq!(noreply_url("../a@users.noreply.github.com"), None);
+        assert_eq!(noreply_url("kim@example.com"), None);
+    }
+
+    #[test]
+    fn gravatar_url_asks_for_404() {
+        // Gravatar 문서의 예: 소문자·공백 없는 주소의 MD5.
+        assert_eq!(
+            gravatar_url(&normalize(" MyEmailAddress@example.com ")),
+            "https://www.gravatar.com/avatar/0bc83cb571cd1c50ba6f3e8a78ef1346?s=64&d=404"
+        );
+    }
+
+    #[test]
+    fn reads_github_remotes() {
+        for remote in [
+            "https://github.com/octocat/Hello-World.git",
+            "https://github.com/octocat/Hello-World",
+            "git@github.com:octocat/Hello-World.git\n",
+            "ssh://git@github.com/octocat/Hello-World.git",
+        ] {
+            assert_eq!(github_repo(remote).as_deref(), Some("octocat/Hello-World"));
+        }
+        assert_eq!(github_repo("https://gitlab.com/a/b.git"), None);
+        assert_eq!(github_repo("https://github.com/a/../b"), None);
+        assert_eq!(github_repo("https://github.com.evil.io/a/b"), None);
+        assert_eq!(github_repo("http://github.com/a/b"), None);
+    }
+
+    #[test]
+    fn maps_api_authors() {
+        let body = br#"[
+            {"commit":{"author":{"email":"Kim@Example.com"}},"author":{"avatar_url":"https://avatars.githubusercontent.com/u/1?v=4"}},
+            {"commit":{"author":{"email":"x@y.z"}},"author":null},
+            {"commit":{"author":{"email":"e@v.il"}},"author":{"avatar_url":"http://evil.example/a.png"}}
+        ]"#;
+        let map = parse_authors(body);
+        assert_eq!(map.len(), 1);
+        assert_eq!(
+            map["kim@example.com"],
+            "https://avatars.githubusercontent.com/u/1?v=4&s=64"
+        );
+        assert!(parse_authors(b"{\"message\":\"rate limit\"}").is_empty());
     }
 
     #[test]

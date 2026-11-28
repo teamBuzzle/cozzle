@@ -56,12 +56,13 @@ cozzle은 로컬에서 돕니다. 계정, 서버, 텔레메트리(사용 통계 
 
 ## 밖으로 나가는 네트워크 요청
 
-cozzle이 스스로 보내는 요청은 프로필 이미지와 업데이트 확인, 두 가지뿐입니다. 둘 다 `curl`로 보냅니다.[^avatar][^update]
+cozzle이 스스로 보내는 요청은 프로필 이미지와 업데이트 확인, 두 가지뿐입니다. 둘 다 `curl`로 보냅니다. 프로필 이미지 요청은 HTTPS만 쓰고(넘겨주기도 HTTPS만), `~/.curlrc`를 읽지 않으며, 응답 크기를 제한합니다(이미지 하나 1MB).[^avatar][^update]
 
 | 언제 | 어디로 | 무엇을 보내나 |
 |---|---|---|
 | Git 그래프 탭에서 커밋 작성자 이미지를 처음 받을 때 | `www.gravatar.com` | 작성자 이메일의 MD5 해시 |
 | 〃 (작성자가 GitHub noreply 주소일 때) | `avatars.githubusercontent.com`, `github.com` | 주소에 이미 들어 있는 GitHub 사용자 번호나 로그인 |
+| 〃 (저장소 `origin`이 github.com일 때) | `GET https://api.github.com/repos/<소유자>/<저장소>/commits?per_page=100`, 찾지 못한 작성자는 10명까지 `&sha=<해시>`로 한 번 더. 받은 주소의 이미지는 `avatars.githubusercontent.com` | 저장소 이름과 커밋 해시. 이메일과 로그인 토큰은 보내지 않습니다 |
 | 켜고 10초 뒤, 그 뒤 6시간마다, 메뉴에서 **업데이트 확인…**을 누를 때 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | 없음. 로그인 정보 없이 `User-Agent: cozzle/<버전>` 헤더만 붙습니다 |
 | 업데이트 카드에서 **지금 업데이트**를 누를 때 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | 없음. 릴리스 zip과 `SHA256SUMS.txt`를 받습니다 |
 

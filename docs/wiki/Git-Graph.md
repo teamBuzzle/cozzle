@@ -26,7 +26,7 @@ Press `⇧⌘H` to open it. The tab shows the latest 1,000 commits of all branch
 | Column | Contents |
 |---|---|
 | Branch/Tag | Labels that point at the commit. Only the first label is shown, and the rest collapse into `+N` |
-| Graph | Lanes and commit dots. A commit dot shows the author's avatar or initials. Merge commits get a small dot |
+| Graph | Lanes and commits. A commit shows the author's avatar in a ring of the lane color where the author changes: at the start of a lane, on a commit with a branch or tag, and when the author differs from the commit above in the same lane. Other commits and merge commits are small dots. The checked-out commit has an extra light ring |
 | Description | The commit subject |
 | Author, date, hash | The date is relative, such as "3일 전" (3 days ago). The hash shows the first 7 characters |
 
@@ -69,15 +69,16 @@ The search covers the start of the hash, the subject, the author name, the autho
 
 ## Avatars
 
-cozzle downloads each commit author's avatar once, in the background, and shows it on the commit dot. If it cannot get one, it shows initials.
+cozzle downloads each commit author's avatar once, in the background. If it cannot get one, it shows the author's initials on a color that stays the same for that author.
 
 | Author email | Asks | What is sent |
 |---|---|---|
-| Regular email | Gravatar | The MD5 hash of the email address |
+| Regular email, repository `origin` on github.com | GitHub API, then Gravatar | The repository name and commit hashes to GitHub; the MD5 hash of the email address to Gravatar |
+| Regular email, other repositories | Gravatar | The MD5 hash of the email address |
 | `<id>+<login>@users.noreply.github.com` | GitHub | The GitHub user ID, already in the address |
 | `<login>@users.noreply.github.com` | GitHub | The GitHub login, already in the address |
 
-cozzle never sends the email address itself.[^avatar] Downloaded images are kept in `~/.cache/cozzle/avatars` (or `$XDG_CACHE_HOME/cozzle/avatars`) and are not downloaded again. cozzle also remembers a "no image" answer and does not ask again. To see the avatar of someone who added a photo later, see [FAQ](FAQ.md#avatar-does-not-update).
+cozzle never sends the email address itself, and sends no sign-in token.[^avatar] For a github.com repository, one request reads the latest 100 commits of the default branch; authors not found there are looked up by their latest commit, up to 10 per graph. Downloaded images are kept in `~/.cache/cozzle/avatars` (or `$XDG_CACHE_HOME/cozzle/avatars`) and are not downloaded again. A "no image" answer is remembered for a day; when the network or the GitHub request limit fails, cozzle asks again next time. To see a new photo right away, see [FAQ](FAQ.md#avatar-does-not-update).
 
 Agents read the same history with `cozzle git log --limit 20`.
 

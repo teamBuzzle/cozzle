@@ -112,7 +112,7 @@ Linux と Windows では `⌘` が `Ctrl` になり、文字キーには修飾�
 
 | いつ | リクエスト | 送信する内容 |
 |---|---|---|
-| Git グラフタブがコミット作成者を表示するとき | Gravatar（`gravatar.com/avatar/<md5>`）のアバター画像、`users.noreply.github.com` のアドレスは GitHub のアバター | 作成者メールアドレスの MD5 ハッシュのみ。GitHub の noreply アドレスでは、アドレスにすでに公開されているユーザー ID またはログイン名を使います。結果（「画像なし」も含む）は `~/.cache/cozzle/avatars` にキャッシュし、アドレスごとに 1 回しか問い合わせません。 |
+| Git グラフタブがコミット作成者を表示するとき | Gravatar（`gravatar.com/avatar/<md5>`）のアバター画像。`users.noreply.github.com` のアドレスは GitHub（`avatars.githubusercontent.com`、`github.com`）。リポジトリの `origin` が github.com のときは、まず `GET https://api.github.com/repos/<owner>/<repo>/commits` で作成者の GitHub アバターを探します | Gravatar：作成者メールアドレスの MD5 ハッシュのみ。GitHub noreply：アドレスにすでに公開されているユーザー ID またはログイン名。GitHub API：リポジトリ名とコミットハッシュ。メールアドレスとサインイントークンは送りません。画像は `~/.cache/cozzle/avatars` にキャッシュします。「画像なし」の応答は 1 日覚えておき、ネットワークエラーは覚えません。 |
 | ブラウザのアドレスバーに URL ではない文字列を入力したとき | その文字列で Google 検索 | 入力した文字列 |
 | cozzle が新しいバージョンを確認するとき。起動の 10 秒後、その後 6 時間ごと、メニューの「업데이트 확인…」（アップデートを確認）を選んだとき | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`。「今すぐアップデート」を押すと、`github.com`、`release-assets.githubusercontent.com`、`objects.githubusercontent.com` からリリースの zip と `SHA256SUMS.txt` をダウンロードします | 何も送りません。認証情報はなく、`User-Agent: cozzle/<version>` ヘッダーだけが付きます。自動確認は 設定 → エージェント →「업데이트 자동 확인」（アップデートを自動確認）をオフにするか、`~/.config/cozzle/settings.json` に `"updateCheck": false` と書くと止まります。ワークスペースの設定ファイルではオン・オフできません。 |
 

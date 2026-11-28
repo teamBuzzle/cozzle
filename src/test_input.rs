@@ -16,6 +16,7 @@
 //! - `scroll x y n` 그 자리에서 휠을 n줄 굴리기(양수면 위로)
 //! - `scroll-log dy` / `jump-bottom` 보는 서브에이전트 진행 탭을 dy 포인트 굴리기(양수면 위로) / "맨 아래로" 누르기
 //! - `open-subagent 이름 [split]` 사이드바 서브에이전트 줄 누르기(`split`이면 ⌘-누르기)
+//! - `dump-graph 경로` 보는 그래프 탭의 상태를 JSON으로 써 두기(화면을 찍지 않고 확인하려고)
 
 use std::time::Duration;
 
@@ -96,6 +97,13 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                         delta: ScrollDelta::Lines(point(0., num(3))),
                         ..Default::default()
                     })),
+                    Some("dump-graph") => {
+                        let target = line["dump-graph".len()..].trim().to_owned();
+                        let state = this.update(cx, |app, cx| app.debug_state(cx));
+                        let Ok(state) = state else { return };
+                        let text = serde_json::to_string_pretty(&state).unwrap_or_default();
+                        let _ = std::fs::write(target, text);
+                    }
                     Some("sh") => {
                         let command = line[2..].trim().to_owned();
                         let _ = std::process::Command::new("sh")

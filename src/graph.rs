@@ -125,6 +125,8 @@ pub fn open(dir: &Path, chosen: Option<PathBuf>) -> Opened {
 pub struct Graph {
     pub commits: Vec<Commit>,
     pub rows: Vec<Row>,
+    /// 커밋 점에 작성자 이미지를 넣을지(`avatar_nodes`).
+    pub avatar_nodes: Vec<bool>,
     /// 가장 넓은 줄의 줄기 수.
     pub lanes: usize,
 }
@@ -133,9 +135,11 @@ impl Graph {
     pub fn new(commits: Vec<Commit>) -> Self {
         let rows = layout(&commits);
         let lanes = rows.iter().map(Row::width).max().unwrap_or(1);
+        let avatar_nodes = avatar_nodes(&commits, &rows);
         Self {
             commits,
             rows,
+            avatar_nodes,
             lanes,
         }
     }
@@ -420,6 +424,36 @@ pub fn layout(commits: &[Commit]) -> Vec<Row> {
         .collect()
 }
 
+/// 커밋 점에 작성자 이미지를 넣을 줄. 같은 줄기를 같은 사람이 이어 쓰면 이미지를 되풀이하지 않는다.
+/// - 머지 커밋은 늘 작은 점.
+/// - 줄기가 시작하는 커밋(위에서 이어지는 선이 없다)과 브랜치·태그가 붙은 커밋은 이미지.
+/// - 그 밖에는 같은 줄기에서 바로 위(머지 커밋은 건너뛴다) 커밋과 작성자가 다를 때만 이미지.
+pub fn avatar_nodes(commits: &[Commit], rows: &[Row]) -> Vec<bool> {
+    // 줄기마다 마지막으로 그린 (머지 아닌) 커밋의 작성자 이메일.
+    let mut last: Vec<Option<String>> = Vec::new();
+    commits
+        .iter()
+        .zip(rows)
+        .map(|(commit, row)| {
+            let lane = row.lane;
+            if last.len() <= lane {
+                last.resize(lane + 1, None);
+            }
+            let tip = !row.top.iter().any(|&(_, to)| to == lane);
+            if tip {
+                last[lane] = None;
+            }
+            if commit.parents.len() > 1 {
+                return false;
+            }
+            let email = commit.email.trim().to_lowercase();
+            let show = tip || !commit.badges.is_empty() || last[lane].as_deref() != Some(&email);
+            last[lane] = Some(email);
+            show
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -552,5 +586,35 @@ mod tests {
         assert_eq!(commits[0].badges.len(), 2);
         assert_eq!(commits[0].email, "t@x.io");
         assert_eq!(commits[0].subject, "feat: x");
+    }
+
+    #[test]
+    fn avatars_only_where_the_author_changes() {
+        let by = |hash: &str, parents: &[&str], email: &str| Commit {
+            email: email.into(),
+            ..commit(hash, parents)
+        };
+        // m: 머지, a·b 줄기 0, c 줄기 1(곁가지), d·e 줄기 0.
+        let commits = vec![
+            by("m", &["a", "c"], "x@a"),
+            by("a", &["b"], "x@a"),
+            by("b", &["d"], "X@A "),
+            by("c", &["d"], "y@a"),
+            by("d", &["e"], "y@a"),
+            by("e", &[], "y@a"),
+        ];
+        let rows = layout(&commits);
+        assert_eq!(
+            avatar_nodes(&commits, &rows),
+            vec![false, true, false, true, true, false]
+        );
+        let mut tagged = commits.clone();
+        tagged[5].badges.push(Badge {
+            name: "v1".into(),
+            kind: RefKind::Tag,
+            head: false,
+            synced: false,
+        });
+        assert!(avatar_nodes(&tagged, &rows)[5]);
     }
 }

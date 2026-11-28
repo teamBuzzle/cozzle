@@ -112,7 +112,7 @@ Linux와 Windows에서는 `⌘`가 `Ctrl`이 되고, 글자 키에는 수정 키
 
 | 언제 | 요청 | 보내는 것 |
 |---|---|---|
-| Git 그래프 탭이 커밋 작성자를 보여 줄 때 | Gravatar(`gravatar.com/avatar/<md5>`) 프로필 이미지, `users.noreply.github.com` 주소는 GitHub 프로필 이미지 | 작성자 이메일의 MD5 해시뿐입니다. GitHub noreply 주소는 주소에 이미 공개된 사용자 번호나 로그인을 씁니다. 결과("이미지 없음" 포함)는 `~/.cache/cozzle/avatars`에 캐시해 주소마다 한 번만 묻습니다. |
+| Git 그래프 탭이 커밋 작성자를 보여 줄 때 | Gravatar(`gravatar.com/avatar/<md5>`) 프로필 이미지. `users.noreply.github.com` 주소는 GitHub(`avatars.githubusercontent.com`, `github.com`). 저장소 `origin`이 github.com이면 먼저 `GET https://api.github.com/repos/<소유자>/<저장소>/commits`로 작성자의 GitHub 프로필 이미지를 찾습니다 | Gravatar: 작성자 이메일의 MD5 해시뿐입니다. GitHub noreply: 주소에 이미 공개된 사용자 번호나 로그인. GitHub API: 저장소 이름과 커밋 해시. 이메일과 로그인 토큰은 보내지 않습니다. 받은 이미지는 `~/.cache/cozzle/avatars`에 캐시합니다. "이미지 없음" 답은 하루 동안 기억하고, 네트워크 오류는 기억하지 않습니다. |
 | 브라우저 주소 칸에 주소가 아닌 글을 입력할 때 | 그 글로 Google 검색 | 입력한 글 |
 | cozzle이 새 버전을 확인할 때. 켜고 10초 뒤, 그 뒤 6시간마다, 메뉴에서 "업데이트 확인…"을 누를 때 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`. **지금 업데이트**를 누르면 `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`에서 릴리스 zip과 `SHA256SUMS.txt`를 받습니다 | 없습니다. 로그인 정보 없이 `User-Agent: cozzle/<버전>` 헤더만 붙습니다. 자동 확인은 설정 → 에이전트 → "업데이트 자동 확인"을 끄거나 `~/.config/cozzle/settings.json`에 `"updateCheck": false`를 적으면 멈춥니다. 워크스페이스 설정 파일로는 켜고 끌 수 없습니다. |
 

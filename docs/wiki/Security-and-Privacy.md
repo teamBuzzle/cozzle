@@ -56,12 +56,13 @@ cozzle runs locally. It has no account, no server and no telemetry (usage data c
 
 ## Outbound network requests
 
-cozzle makes only two kinds of requests on its own: avatar images and the update check. Both use `curl`.[^avatar][^update]
+cozzle makes only two kinds of requests on its own: avatar images and the update check. Both use `curl`. Avatar requests use HTTPS only (redirects too), skip `~/.curlrc`, and cap each answer (1 MB per image).[^avatar][^update]
 
 | When | Where | What is sent |
 |---|---|---|
 | The Git graph tab downloads a commit author's image for the first time | `www.gravatar.com` | The MD5 hash of the author's email |
 | 〃 (when the author has a GitHub noreply address) | `avatars.githubusercontent.com`, `github.com` | The GitHub user ID or login that is already in the address |
+| 〃 (when the repository's `origin` is on github.com) | `GET https://api.github.com/repos/<owner>/<repo>/commits?per_page=100`, then `&sha=<hash>` for up to 10 authors it did not find; the answer's image from `avatars.githubusercontent.com` | The repository name and commit hashes. No email and no sign-in token |
 | 10 seconds after launch, then every 6 hours, and when you choose **Check for Updates…** (업데이트 확인…) in the menu | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | Nothing. The request has no sign-in and only the header `User-Agent: cozzle/<version>` |
 | You click **Update Now** (지금 업데이트) on the update card | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Nothing. cozzle downloads the release zip and `SHA256SUMS.txt` |
 

@@ -2921,6 +2921,25 @@ impl CozzleApp {
         focus.focus(window, cx);
     }
 
+    /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT` `dump`): 보는 탭의 상태를 JSON으로.
+    pub(crate) fn debug_state(&self, cx: &App) -> serde_json::Value {
+        let tab = self
+            .workspaces
+            .get(self.active_workspace)
+            .and_then(|ws| ws.tabs.get(self.active_tab));
+        match tab.and_then(|t| t.graph.as_ref()) {
+            Some(GraphState::Ready(view)) => {
+                serde_json::json!({ "tab": "graph", "graph": view.read(cx).debug_state() })
+            }
+            Some(_) => serde_json::json!({ "tab": "graph", "graph": null }),
+            None => serde_json::json!({
+                "tab": tab.map(|t| t.title.clone()),
+                "active_tab": self.active_tab,
+                "tabs": self.workspaces.get(self.active_workspace).map(|ws| ws.tabs.len()),
+            }),
+        }
+    }
+
     /// 보는 탭이 저장소 고르기 목록이면 그 목록. ↑↓ Enter가 파일 목록 대신 목록으로 가게 한다.
     fn picker_focus(&self, cx: &App) -> Option<FocusHandle> {
         let tab = self
