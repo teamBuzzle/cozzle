@@ -3,6 +3,7 @@
 //! - Homebrew cask: `brew upgrade --cask cozzle`
 //! - winget(Windows): `winget upgrade --id teamBuzzle.Cozzle …`
 //! - 설치 스크립트·직접 받은 앱(macOS): 릴리스 zip을 받아 SHA256SUMS.txt와 서명으로 확인하고 앱 번들을 바꿔 넣는다.
+//! - Linux·winget 밖의 Windows: 실행 중인 파일을 바꾸지 않고 이 운영체제용 릴리스 파일(tar.gz·zip)을 연다(`Unknown`).
 //! - 소스 빌드(`target/` 아래 실행 파일): 자동으로 바꾸지 않는다. `git pull` 뒤 다시 빌드하라고 알린다.
 
 use std::path::{Path, PathBuf};

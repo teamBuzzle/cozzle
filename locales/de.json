@@ -561,6 +561,7 @@
   "update.alert.failed": "Update fehlgeschlagen",
   "update.alert.moved_body": "Keine Schreibrechte für den ursprünglichen Ordner",
   "update.alert.moved_title": "cozzle in ~/Applications installiert",
+  "update.button.download": "Herunterladen",
   "update.button.later": "Später",
   "update.button.release_page": "Release-Seite",
   "update.button.restart": "Neu starten",

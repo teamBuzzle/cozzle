@@ -561,6 +561,7 @@
   "update.alert.failed": "No se pudo actualizar",
   "update.alert.moved_body": "No hay permiso para escribir en la carpeta original",
   "update.alert.moved_title": "cozzle se instaló en ~/Applications",
+  "update.button.download": "Descargar",
   "update.button.later": "Más tarde",
   "update.button.release_page": "Página de la versión",
   "update.button.restart": "Reiniciar",

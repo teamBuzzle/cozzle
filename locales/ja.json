@@ -561,6 +561,7 @@
   "update.alert.failed": "アップデートできませんでした",
   "update.alert.moved_body": "元のフォルダへの書き込み権限がありません",
   "update.alert.moved_title": "cozzle を ~/Applications にインストールしました",
+  "update.button.download": "ダウンロード",
   "update.button.later": "あとで",
   "update.button.release_page": "リリースページ",
   "update.button.restart": "再起動",

@@ -561,6 +561,7 @@
   "update.alert.failed": "无法更新",
   "update.alert.moved_body": "没有写入原文件夹的权限",
   "update.alert.moved_title": "已将 cozzle 安装到 ~/Applications",
+  "update.button.download": "下载",
   "update.button.later": "稍后",
   "update.button.release_page": "发布页面",
   "update.button.restart": "重新启动",

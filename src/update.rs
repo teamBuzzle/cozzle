@@ -39,6 +39,17 @@ const HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
 ];
 
+/// 이 운영체제·아키텍처용 릴리스 파일 이름의 끝. macOS는 이미 나간 판(v0.1.0·v0.2.0)과 같은 이름을 고른다.
+const ASSET_SUFFIX: &str = if cfg!(target_os = "macos") {
+    "-macos-universal.zip"
+} else if cfg!(windows) {
+    "-windows-x86_64.zip"
+} else if cfg!(target_arch = "aarch64") {
+    "-linux-aarch64.tar.gz"
+} else {
+    "-linux-x86_64.tar.gz"
+};
+
 /// (주, 부, 수) 버전.
 pub type Version = (u64, u64, u64);
 
@@ -71,7 +82,7 @@ pub struct Release {
     version: Version,
     notes: String,
     page: String,
-    /// macOS 유니버설 앱 zip.
+    /// 이 운영체제용 파일(`ASSET_SUFFIX`). macOS는 유니버설 앱 zip이다.
     zip: Option<Asset>,
     sums: Option<Asset>,
 }
@@ -160,7 +171,7 @@ fn parse_release(value: &Value) -> Option<Release> {
     let find = |f: &dyn Fn(&str) -> bool| assets.iter().find(|a| f(&a.name)).cloned();
     Some(Release {
         notes: clean_notes(value["body"].as_str().unwrap_or("")),
-        zip: find(&|n| n.ends_with("-macos-universal.zip")),
+        zip: find(&|n| n.ends_with(ASSET_SUFFIX)),
         sums: find(&|n| n == "SHA256SUMS.txt"),
         tag,
         version,
@@ -511,6 +522,10 @@ impl Updater {
         eprintln!("cozzle: 업데이트 설치 방식: {method:?}");
         match method {
             install::Method::Source => return self.set_stage(Stage::Source, cx),
+            // macOS 밖(Linux·winget 밖의 Windows)은 바꿔 넣지 않고 이 운영체제용 파일을 바로 받게 연다.
+            install::Method::Unknown if !cfg!(target_os = "macos") => {
+                return cx.open_url(release.zip.as_ref().map_or(&release.page, |a| &a.url));
+            }
             install::Method::Unknown => return cx.open_url(&release.page),
             _ => {}
         }
@@ -716,8 +731,17 @@ impl Render for Updater {
             .map(|d| match &self.stage {
                 Stage::Available => d
                     .child(
-                        button("update-now", tr("update.button.update_now"), true)
-                            .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
+                        // Linux는 바꿔 넣지 않고 tar.gz를 받게 열 뿐이라 이름도 그렇게 붙인다.
+                        button(
+                            "update-now",
+                            tr(if cfg!(target_os = "linux") {
+                                "update.button.download"
+                            } else {
+                                "update.button.update_now"
+                            }),
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
                     )
                     .child(
                         button("update-page", tr("update.button.view_release"), false)
@@ -818,8 +842,8 @@ impl Render for Updater {
 mod tests {
     // `super::*`는 gpui의 `test` 속성까지 가져와 표준 `#[test]`를 가린다.
     use super::{
-        RELEASES, Value, allowed_url, current, expected_sum, fetch_latest, parse_release,
-        parse_version, plain_line,
+        ASSET_SUFFIX, RELEASES, Value, allowed_url, current, expected_sum, fetch_latest,
+        parse_release, parse_version, plain_line,
     };
     use serde_json::json;
 
@@ -844,6 +868,12 @@ mod tests {
                 {"name": "other.dmg", "size": 1, "browser_download_url": "http://github.com/a"},
                 {"name": "cozzle-v9.0.0-macos-universal.zip", "size": 10,
                  "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/cozzle-v9.0.0-macos-universal.zip"},
+                {"name": "cozzle-v9.0.0-linux-x86_64.tar.gz", "size": 11,
+                 "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/cozzle-v9.0.0-linux-x86_64.tar.gz"},
+                {"name": "cozzle-v9.0.0-linux-aarch64.tar.gz", "size": 12,
+                 "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/cozzle-v9.0.0-linux-aarch64.tar.gz"},
+                {"name": "cozzle-v9.0.0-windows-x86_64.zip", "size": 13,
+                 "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/cozzle-v9.0.0-windows-x86_64.zip"},
                 {"name": "SHA256SUMS.txt", "size": 1,
                  "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/SHA256SUMS.txt"}
             ]
@@ -851,7 +881,12 @@ mod tests {
         .unwrap();
         let r = parse_release(&good).unwrap();
         assert_eq!(r.version, (9, 0, 0));
-        assert_eq!(r.zip.unwrap().size, 10);
+        // 운영체제마다 제 파일을 고른다. macOS는 옛 판도 쓰는 `-macos-universal.zip`이다.
+        let zip = r.zip.unwrap();
+        assert!(zip.name.ends_with(ASSET_SUFFIX));
+        if cfg!(target_os = "macos") {
+            assert_eq!(zip.name, "cozzle-v9.0.0-macos-universal.zip");
+        }
         assert!(r.sums.is_some() && !r.notes.contains('\u{7}'));
         for (key, value) in [
             ("draft", json!(true)),

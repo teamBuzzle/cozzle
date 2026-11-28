@@ -561,6 +561,7 @@
   "update.alert.failed": "업데이트하지 못했습니다",
   "update.alert.moved_body": "원래 폴더에 쓸 권한이 없었습니다",
   "update.alert.moved_title": "cozzle을 ~/Applications에 설치했습니다",
+  "update.button.download": "내려받기",
   "update.button.later": "나중에",
   "update.button.release_page": "릴리스 페이지",
   "update.button.restart": "다시 시작",
