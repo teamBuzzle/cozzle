@@ -1199,8 +1199,8 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) {
         let title = match error {
-            None => format!("{origin}에 로그인 정보를 채웠습니다"),
-            Some(_) => format!("{origin}에 로그인 정보를 채우지 못했습니다"),
+            None => crate::i18n::tr_args("app.login.filled", &[("origin", &origin)]),
+            Some(_) => crate::i18n::tr_args("app.login.fill_failed", &[("origin", &origin)]),
         };
         self.alerts.insert(
             0,
@@ -1496,12 +1496,19 @@ impl CozzleApp {
             let (sender, answer) = smol::channel::bounded(1);
 
             browser.read(cx).ask(
-                "에이전트가 저장한 로그인 정보를 쓰려고 합니다",
-                &format!(
-                    "{origin}에 {username}(으)로 {}. 에이전트는 비밀번호를 보지 못하고, 허락하면 Cozzle을 끌 때까지 이 계정은 다시 묻지 않습니다.",
-                    if otp { "2단계 인증 코드를 채웁니다" } else { "로그인합니다" }
+                crate::i18n::tr("app.login.ask_title"),
+                &crate::i18n::tr_args(
+                    if otp {
+                        "app.login.ask_otp"
+                    } else {
+                        "app.login.ask_sign_in"
+                    },
+                    &[("origin", &origin), ("username", &username)],
                 ),
-                &["허락", "거절"],
+                &[
+                    crate::i18n::tr("app.login.allow"),
+                    crate::i18n::tr("app.login.deny"),
+                ],
                 move |ok| {
                     sender.try_send(ok).ok();
                 },
