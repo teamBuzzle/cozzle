@@ -1,0 +1,628 @@
+//! 편집기에 꽂는 공급자: 완성(서버 + 스니펫 + 기본 완성), 호버, 정의 이동, 진단 변환.
+
+use std::ops::Range;
+use std::rc::Rc;
+use std::str::FromStr;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use gpui_kit::component::input::{
+    CompletionProvider, DefinitionProvider, HoverProvider, Rope, highlight_characters,
+};
+use gpui_kit::{App, Task, Window};
+use lsp_types::{
+    CompletionContext, CompletionItem, CompletionItemKind as Kind, CompletionResponse,
+    CompletionTextEdit, CompletionTriggerKind, InsertTextFormat, TextEdit,
+};
+use serde_json::{Value, json};
+
+use super::Doc;
+use super::convert::{self, Encoding};
+use super::fallback::{self, Candidate};
+
+/// 서버 완성을 기다리는 시간. 넘으면 기본 완성을 먼저 보인다.
+const COMPLETION_WAIT: Duration = Duration::from_millis(400);
+/// 문서가 없는 앞쪽 후보의 설명을 더 받아 오는 데 쓰는 시간.
+const RESOLVE_WAIT: Duration = Duration::from_millis(150);
+const RESOLVE_COUNT: usize = 8;
+const MAX_ITEMS: usize = 200;
+
+pub struct Provider {
+    doc: Rc<Doc>,
+    /// 원래 편집기에 있던 완성 공급자(스니펫 등).
+    inner: Option<Rc<dyn CompletionProvider>>,
+}
+
+impl Provider {
+    pub fn new(doc: Rc<Doc>, inner: Option<Rc<dyn CompletionProvider>>) -> Self {
+        Self { doc, inner }
+    }
+
+    fn trigger_characters(&self) -> Vec<String> {
+        let client = self.doc.client.borrow();
+        let found: Option<Vec<String>> = client
+            .as_ref()
+            .and_then(|c| c.capabilities())
+            .and_then(|caps| caps["completionProvider"]["triggerCharacters"].as_array())
+            .map(|chars| {
+                chars
+                    .iter()
+                    .filter_map(|c| c.as_str().map(str::to_owned))
+                    .collect()
+            });
+        found.unwrap_or_else(|| vec![".".into()])
+    }
+}
+
+/// `query`의 글자가 `label`에 차례로 들어 있으면 점수(낮을수록 앞). 대소문자는 가리지 않는다.
+/// 0: 그대로 시작, 1: 대소문자만 달리 시작, 2: 띄엄띄엄 맞음.
+pub fn fuzzy_score(label: &str, query: &str) -> Option<u8> {
+    if query.is_empty() || label.starts_with(query) {
+        return Some(0);
+    }
+    let lower = label.to_lowercase();
+    let query_lower = query.to_lowercase();
+    if lower.starts_with(&query_lower) {
+        return Some(1);
+    }
+    let mut rest = lower.chars();
+    query_lower
+        .chars()
+        .all(|q| rest.any(|c| c == q))
+        .then_some(2)
+}
+
+/// 메뉴가 넘겨주는 질의는 목록을 연 자리부터라 `console.l`처럼 앞말이 붙는다.
+/// 마지막 식별자만 칠한다.
+pub fn highlight(query: &str, item: &CompletionItem) -> Vec<Range<usize>> {
+    let word = &query[convert::word_start(query, query.len())..];
+    highlight_characters(word, item)
+}
+
+fn kind_label(kind: Option<Kind>) -> &'static str {
+    match kind {
+        Some(Kind::FUNCTION) => "함수",
+        Some(Kind::METHOD) => "메서드",
+        Some(Kind::CONSTRUCTOR) => "생성자",
+        Some(Kind::VARIABLE) => "변수",
+        Some(Kind::FIELD) => "필드",
+        Some(Kind::PROPERTY) => "속성",
+        Some(Kind::CLASS | Kind::STRUCT | Kind::INTERFACE | Kind::ENUM | Kind::TYPE_PARAMETER) => {
+            "타입"
+        }
+        Some(Kind::MODULE) => "모듈",
+        Some(Kind::KEYWORD) => "키워드",
+        Some(Kind::SNIPPET) => "스니펫",
+        Some(Kind::CONSTANT | Kind::ENUM_MEMBER) => "상수",
+        Some(Kind::VALUE | Kind::UNIT) => "값",
+        Some(Kind::FILE | Kind::FOLDER) => "파일",
+        Some(Kind::TEXT) => "단어",
+        _ => "기타",
+    }
+}
+
+/// 목록 줄 앞의 종류 표시.
+fn kind_icon(kind: Option<Kind>) -> &'static str {
+    match kind {
+        Some(Kind::FUNCTION | Kind::METHOD | Kind::CONSTRUCTOR) => "ƒ",
+        Some(Kind::VARIABLE | Kind::VALUE | Kind::UNIT) => "◇",
+        Some(Kind::FIELD | Kind::PROPERTY) => "▫",
+        Some(Kind::CLASS | Kind::STRUCT | Kind::INTERFACE | Kind::ENUM | Kind::TYPE_PARAMETER) => {
+            "◆"
+        }
+        Some(Kind::MODULE | Kind::FILE | Kind::FOLDER) => "▣",
+        Some(Kind::KEYWORD) => "≡",
+        Some(Kind::SNIPPET) => "✂",
+        Some(Kind::CONSTANT | Kind::ENUM_MEMBER) => "●",
+        Some(Kind::TEXT) => "·",
+        _ => "•",
+    }
+}
+
+/// 서버 후보를 편집기가 그대로 넣을 수 있게 바꾼다.
+///
+/// 편집기는 `insert_text`를 커서에 덧붙이기만 하고 스니펫 문법을 모르므로,
+/// 넣을 글과 바꿀 범위를 언제나 `text_edit`(편집기 위치)로 정해 둔다.
+/// 범위는 서버가 준 것을 그대로 쓰고, 없으면 커서 앞 식별자를 바꾼다.
+fn normalize(
+    mut item: CompletionItem,
+    text: &str,
+    word: Range<usize>,
+    encoding: Encoding,
+) -> CompletionItem {
+    let (range, new_text) = match item.text_edit.take() {
+        Some(CompletionTextEdit::Edit(edit)) => (
+            convert::to_offset(text, &edit.range.start, encoding)
+                ..convert::to_offset(text, &edit.range.end, encoding),
+            edit.new_text,
+        ),
+        Some(CompletionTextEdit::InsertAndReplace(edit)) => (
+            convert::to_offset(text, &edit.replace.start, encoding)
+                ..convert::to_offset(text, &edit.replace.end, encoding),
+            edit.new_text,
+        ),
+        None => (
+            word,
+            item.insert_text
+                .clone()
+                .unwrap_or_else(|| item.label.clone()),
+        ),
+    };
+    let new_text = if item.insert_text_format == Some(InsertTextFormat::SNIPPET) {
+        convert::strip_snippet(&new_text)
+    } else {
+        new_text
+    };
+    item.text_edit = Some(CompletionTextEdit::Edit(TextEdit::new(
+        lsp_types::Range::new(
+            convert::to_position(text, range.start, Encoding::Utf32),
+            convert::to_position(text, range.end, Encoding::Utf32),
+        ),
+        new_text,
+    )));
+    item.insert_text = None;
+    item.insert_text_format = Some(InsertTextFormat::PLAIN_TEXT);
+    item
+}
+
+/// 오른쪽 작은 글: 종류와 시그니처.
+fn describe(item: &mut CompletionItem) {
+    let signature = item
+        .detail
+        .clone()
+        .or_else(|| item.label_details.as_ref().and_then(|d| d.detail.clone()))
+        .or_else(|| {
+            item.label_details
+                .as_ref()
+                .and_then(|d| d.description.clone())
+        })
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty() && *s != item.label);
+    let kind = kind_label(item.kind);
+    item.detail = Some(match signature {
+        Some(sig) if sig.chars().count() > 48 => {
+            format!("{kind} · {}…", sig.chars().take(47).collect::<String>())
+        }
+        Some(sig) => format!("{kind} · {sig}"),
+        None => kind.to_owned(),
+    });
+}
+
+/// 서버 후보, 스니펫, 기본 완성을 하나로 모은다.
+///
+/// 질의에 맞는 것만 남기고 (맞은 정도, 출처, 서버 정렬) 순으로 세운다.
+/// 기본 완성은 서버 답이 없거나 비었을 때만 섞는다.
+pub fn merge(
+    text: &str,
+    offset: usize,
+    encoding: Encoding,
+    lsp: Option<Vec<CompletionItem>>,
+    snippets: Vec<CompletionItem>,
+    fallback: Vec<Candidate>,
+) -> Vec<CompletionItem> {
+    let start = convert::word_start(text, offset);
+    let query = &text[start..offset];
+    let mut ranked: Vec<(u8, u8, String, CompletionItem)> = Vec::new();
+    let use_fallback = lsp.as_ref().is_none_or(Vec::is_empty);
+    for item in lsp.unwrap_or_default() {
+        let key = item.filter_text.as_deref().unwrap_or(&item.label);
+        let Some(score) = fuzzy_score(key, query) else {
+            continue;
+        };
+        let sort = item.sort_text.clone().unwrap_or_else(|| item.label.clone());
+        let mut item = normalize(item, text, start..offset, encoding);
+        describe(&mut item);
+        ranked.push((score, 0, sort, item));
+    }
+    for mut item in snippets {
+        let score = fuzzy_score(&item.label, query).unwrap_or(2);
+        if item.kind.is_none() {
+            item.kind = Some(Kind::SNIPPET);
+        }
+        describe(&mut item);
+        let sort = item.label.clone();
+        ranked.push((score, 1, sort, item));
+    }
+    if use_fallback {
+        for candidate in fallback {
+            if ranked.iter().any(|(.., i)| i.label == candidate.label) {
+                continue;
+            }
+            let score = fuzzy_score(&candidate.label, query).unwrap_or(2);
+            let mut item = normalize(
+                CompletionItem {
+                    label: candidate.label.clone(),
+                    kind: Some(candidate.kind),
+                    ..Default::default()
+                },
+                text,
+                start..offset,
+                encoding,
+            );
+            describe(&mut item);
+            ranked.push((score, 2, candidate.label, item));
+        }
+    }
+    ranked.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+    ranked
+        .into_iter()
+        .take(MAX_ITEMS)
+        .map(|(.., mut item)| {
+            // 메뉴는 이름 글만 그려서 종류 표시를 이름 앞에 붙인다. 넣는 글은 text_edit라 바뀌지 않는다.
+            item.label = format!("{} {}", kind_icon(item.kind), item.label);
+            item
+        })
+        .collect()
+}
+
+fn parse_items(result: Value) -> Option<Vec<CompletionItem>> {
+    match serde_json::from_value::<CompletionResponse>(result).ok()? {
+        CompletionResponse::Array(items) => Some(items),
+        CompletionResponse::List(list) => Some(list.items),
+    }
+}
+
+impl CompletionProvider for Provider {
+    fn completions(
+        &self,
+        rope: &Rope,
+        offset: usize,
+        trigger: CompletionContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<CompletionResponse>> {
+        let text = rope.to_string();
+        self.doc.sync(&text);
+        let start = convert::word_start(&text, offset);
+        let query = text[start..offset].to_owned();
+        let encoding = self.doc.encoding();
+
+        let snippets = self
+            .inner
+            .as_ref()
+            .map(|p| p.completions(rope, offset, trigger.clone(), window, cx));
+        let texts = self.doc.open_texts();
+        let fallback = fallback::candidates(self.doc.language, &query, texts.iter().map(|t| &**t));
+
+        let client = self.doc.client().filter(|c| c.is_ready());
+        let request = client.as_ref().map(|client| {
+            let before = text[..offset].chars().last().map(String::from);
+            let context = match before {
+                Some(ch)
+                    if trigger.trigger_kind == CompletionTriggerKind::TRIGGER_CHARACTER
+                        && self.trigger_characters().contains(&ch) =>
+                {
+                    json!({"triggerKind": 2, "triggerCharacter": ch})
+                }
+                _ => json!({"triggerKind": 1}),
+            };
+            client.request(
+                "textDocument/completion",
+                json!({
+                    "textDocument": {"uri": self.doc.uri},
+                    "position": convert::to_position(&text, offset, encoding),
+                    "context": context,
+                }),
+            )
+        });
+        let resolvable = client.as_ref().is_some_and(|c| {
+            c.capabilities()
+                .is_some_and(|caps| caps["completionProvider"]["resolveProvider"] == true)
+        });
+
+        cx.spawn(async move |_| {
+            let mut items = match request {
+                Some(pending) => smol::future::or(async { pending.wait().await.ok() }, async {
+                    smol::Timer::after(COMPLETION_WAIT).await;
+                    None
+                })
+                .await
+                .and_then(parse_items),
+                None => None,
+            };
+            // 앞쪽 후보 중 설명이 없는 것은 completionItem/resolve로 채운다.
+            if let (Some(items), Some(client), true) = (items.as_mut(), &client, resolvable) {
+                let deadline = Instant::now() + RESOLVE_WAIT;
+                let pending: Vec<_> = items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, i)| fuzzy_score(&i.label, &query).is_some())
+                    .filter(|(_, i)| i.documentation.is_none())
+                    .take(RESOLVE_COUNT)
+                    .map(|(ix, i)| (ix, client.request("completionItem/resolve", json!(i))))
+                    .collect();
+                for (ix, request) in pending {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    let resolved = smol::future::or(async { request.wait().await.ok() }, async {
+                        smol::Timer::after(left).await;
+                        None
+                    })
+                    .await
+                    .and_then(|v| serde_json::from_value::<CompletionItem>(v).ok());
+                    if let Some(resolved) = resolved {
+                        let item = &mut items[ix];
+                        item.documentation = resolved.documentation.or(item.documentation.take());
+                        item.detail = item.detail.take().or(resolved.detail);
+                    }
+                }
+            }
+            let snippets = match snippets {
+                Some(task) => match task.await {
+                    Ok(CompletionResponse::Array(items)) => items,
+                    Ok(CompletionResponse::List(list)) => list.items,
+                    Err(_) => vec![],
+                },
+                None => vec![],
+            };
+            Ok(CompletionResponse::Array(merge(
+                &text, offset, encoding, items, snippets, fallback,
+            )))
+        })
+    }
+
+    fn is_completion_trigger(&self, offset: usize, new_text: &str, cx: &mut App) -> bool {
+        let mut chars = new_text.chars();
+        let (Some(ch), None) = (chars.next(), chars.next()) else {
+            return self
+                .inner
+                .as_ref()
+                .is_some_and(|p| p.is_completion_trigger(offset, new_text, cx));
+        };
+        convert::is_word_char(ch)
+            || self.trigger_characters().contains(&ch.to_string())
+            || self
+                .inner
+                .as_ref()
+                .is_some_and(|p| p.is_completion_trigger(offset, new_text, cx))
+    }
+}
+
+/// 서버 답을 기다리는 동안 화면을 막지 않는다. 늦으면 아무것도 보이지 않는다.
+fn ask(
+    doc: &Doc,
+    rope: &Rope,
+    offset: usize,
+    method: &str,
+    cx: &mut App,
+) -> Option<(Task<Option<Value>>, String, Encoding)> {
+    let text = rope.to_string();
+    doc.sync(&text);
+    let client = doc.client().filter(|c| c.is_ready())?;
+    let encoding = doc.encoding();
+    let pending = client.request(
+        method,
+        json!({
+            "textDocument": {"uri": doc.uri},
+            "position": convert::to_position(&text, offset, encoding),
+        }),
+    );
+    let task = cx.spawn(async move |_| {
+        smol::future::or(async { pending.wait().await.ok() }, async {
+            smol::Timer::after(Duration::from_secs(2)).await;
+            None
+        })
+        .await
+        .filter(|v| !v.is_null())
+    });
+    Some((task, text, encoding))
+}
+
+impl HoverProvider for Provider {
+    fn hover(
+        &self,
+        rope: &Rope,
+        offset: usize,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<Option<lsp_types::Hover>>> {
+        let Some((task, ..)) = ask(&self.doc, rope, offset, "textDocument/hover", cx) else {
+            return Task::ready(Ok(None));
+        };
+        cx.spawn(async move |_| {
+            let hover = task
+                .await
+                .and_then(|v| serde_json::from_value::<lsp_types::Hover>(v).ok())
+                .map(|mut h| {
+                    // 범위는 서버 인코딩이라 쓰지 않는다. 편집기가 단어 범위를 쓴다.
+                    h.range = None;
+                    h
+                });
+            Ok(hover)
+        })
+    }
+}
+
+impl DefinitionProvider for Provider {
+    fn definitions(
+        &self,
+        rope: &Rope,
+        offset: usize,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<Vec<lsp_types::LocationLink>>> {
+        let Some((task, text, encoding)) =
+            ask(&self.doc, rope, offset, "textDocument/definition", cx)
+        else {
+            return Task::ready(Ok(vec![]));
+        };
+        let uri = self.doc.uri.clone();
+        cx.spawn(async move |_| {
+            let Some(value) = task.await else {
+                return Ok(vec![]);
+            };
+            Ok(same_file_links(&value, &uri, &text, encoding))
+        })
+    }
+}
+
+/// 정의 답(Location · Location[] · LocationLink[])에서 이 파일 안의 것만 편집기 위치로 바꾼다.
+/// 다른 파일로 가는 이동은 앱이 탭을 열어야 해서 아직 다루지 않는다.
+fn same_file_links(
+    value: &Value,
+    uri: &str,
+    text: &str,
+    encoding: Encoding,
+) -> Vec<lsp_types::LocationLink> {
+    let list = match value {
+        Value::Array(list) => list.clone(),
+        other => vec![other.clone()],
+    };
+    let range = |v: &Value| -> Option<lsp_types::Range> {
+        let r: lsp_types::Range = serde_json::from_value(v.clone()).ok()?;
+        Some(lsp_types::Range::new(
+            convert::to_editor(text, &r.start, encoding),
+            convert::to_editor(text, &r.end, encoding),
+        ))
+    };
+    list.iter()
+        .filter_map(|loc| {
+            let target = loc["targetUri"].as_str().or(loc["uri"].as_str())?;
+            if target != uri {
+                return None;
+            }
+            let full = range(&loc["targetRange"]).or_else(|| range(&loc["range"]))?;
+            let selection = range(&loc["targetSelectionRange"]).unwrap_or(full);
+            Some(lsp_types::LocationLink {
+                origin_selection_range: None,
+                target_uri: lsp_types::Uri::from_str(target).ok()?,
+                target_range: full,
+                target_selection_range: selection,
+            })
+        })
+        .collect()
+}
+
+/// publishDiagnostics의 진단을 편집기 위치로 바꾼다.
+pub fn diagnostics(text: &str, value: &Value, encoding: Encoding) -> Vec<lsp_types::Diagnostic> {
+    serde_json::from_value::<Vec<lsp_types::Diagnostic>>(value.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut d| {
+            d.range = lsp_types::Range::new(
+                convert::to_editor(text, &d.range.start, encoding),
+                convert::to_editor(text, &d.range.end, encoding),
+            );
+            d
+        })
+        .collect()
+}
+
+/// 이 항목을 편집기에 넣으면 나오는 글. 테스트와 문서 설명에 쓴다.
+#[cfg(test)]
+pub fn apply(text: &str, item: &CompletionItem) -> String {
+    let Some(CompletionTextEdit::Edit(edit)) = &item.text_edit else {
+        panic!("text_edit가 없습니다");
+    };
+    let start = convert::to_offset(text, &edit.range.start, Encoding::Utf32);
+    let end = convert::to_offset(text, &edit.range.end, Encoding::Utf32);
+    format!("{}{}{}", &text[..start], edit.new_text, &text[end..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lsp_types::Position;
+
+    fn item(label: &str) -> CompletionItem {
+        CompletionItem {
+            label: label.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn server_range_is_used_as_is() {
+        // `console.l`에서 서버가 `l`만 바꾸라고 하면 `console.log`가 된다.
+        let text = "console.l";
+        let mut log = item("log");
+        log.text_edit = Some(CompletionTextEdit::Edit(TextEdit::new(
+            lsp_types::Range::new(Position::new(0, 8), Position::new(0, 9)),
+            "log".into(),
+        )));
+        let got = merge(text, 9, Encoding::Utf16, Some(vec![log]), vec![], vec![]);
+        assert_eq!(apply(text, &got[0]), "console.log");
+
+        // 범위 없이 insert_text만 주면 커서 앞 식별자를 바꾼다.
+        let mut log = item("log");
+        log.insert_text = Some("log".into());
+        let got = merge(text, 9, Encoding::Utf16, Some(vec![log]), vec![], vec![]);
+        assert_eq!(apply(text, &got[0]), "console.log");
+    }
+
+    #[test]
+    fn snippet_text_drops_placeholders_and_utf16_ranges_convert() {
+        // 앞에 UTF-16 두 단위짜리 글자가 있다.
+        let text = "😀 v.pu";
+        let mut push = item("push");
+        push.insert_text_format = Some(InsertTextFormat::SNIPPET);
+        push.text_edit = Some(CompletionTextEdit::Edit(TextEdit::new(
+            lsp_types::Range::new(Position::new(0, 5), Position::new(0, 7)),
+            "push(${1:value})$0".into(),
+        )));
+        push.kind = Some(Kind::METHOD);
+        push.detail = Some("fn(&mut self, value: T)".into());
+        let got = merge(
+            text,
+            text.len(),
+            Encoding::Utf16,
+            Some(vec![push]),
+            vec![],
+            vec![],
+        );
+        assert_eq!(apply(text, &got[0]), "😀 v.push(value)");
+        assert_eq!(
+            got[0].detail.as_deref(),
+            Some("메서드 · fn(&mut self, value: T)")
+        );
+    }
+
+    #[test]
+    fn filters_orders_and_falls_back() {
+        let text = "fo";
+        let lsp = vec![item("bar"), item("Format"), item("foo"), item("xfxo")];
+        let got = merge(
+            text,
+            2,
+            Encoding::Utf16,
+            Some(lsp),
+            vec![item("for-loop")],
+            vec![],
+        );
+        let labels: Vec<&str> = got
+            .iter()
+            .map(|i| i.label.split_once(' ').unwrap().1)
+            .collect();
+        // 그대로 시작 → 대소문자만 다름 → 띄엄띄엄. 같은 정도면 서버가 스니펫보다 앞.
+        assert_eq!(labels, ["foo", "for-loop", "Format", "xfxo"]);
+        // 스니펫은 종류 표시로 구분하고, 넣는 글(text_edit)은 스니펫 공급자 것을 그대로 둔다.
+        assert_eq!(got[1].label, "✂ for-loop");
+        assert_eq!(got[1].detail.as_deref(), Some("스니펫"));
+
+        let fallback = vec![Candidate {
+            label: "format".into(),
+            kind: Kind::FUNCTION,
+        }];
+        let got = merge(text, 2, Encoding::Utf16, None, vec![], fallback);
+        assert_eq!(apply(text, &got[0]), "format");
+        assert_eq!(got[0].detail.as_deref(), Some("함수"));
+    }
+
+    #[test]
+    fn highlight_uses_last_word() {
+        assert_eq!(highlight("console.lg", &item("log")), vec![0..1, 2..3]);
+    }
+
+    #[test]
+    fn definition_keeps_same_file() {
+        let uri = "file:///a.rs";
+        let text = "fn 가() {}\n";
+        let at = |line: u32, a: u32, b: u32| json!({"start": {"line": line, "character": a}, "end": {"line": line, "character": b}});
+        let value = json!([
+            {"uri": uri, "range": at(0, 3, 4)},
+            {"uri": "file:///b.rs", "range": at(0, 0, 1)},
+        ]);
+        let links = same_file_links(&value, uri, text, Encoding::Utf16);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].target_selection_range.start, Position::new(0, 3));
+    }
+}

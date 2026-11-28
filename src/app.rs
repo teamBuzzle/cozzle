@@ -1979,6 +1979,7 @@ impl CozzleApp {
             .filter(|root| path.starts_with(root))
             .max_by_key(|root| root.as_os_str().len());
         let editor = code_editor::new_editor(path, project, text, window, cx);
+        crate::lsp::attach(&editor, path, project, window, cx);
         cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if !matches!(event, InputEvent::Change) {
                 return;
@@ -3175,6 +3176,7 @@ impl AgentTab {
 enum SettingsTab {
     Agent,
     Terminal,
+    Language,
     Browser,
     Shortcuts,
     Extensions,
@@ -3182,9 +3184,10 @@ enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 6] = [
+    const ALL: [SettingsTab; 7] = [
         SettingsTab::Agent,
         SettingsTab::Terminal,
+        SettingsTab::Language,
         SettingsTab::Browser,
         SettingsTab::Shortcuts,
         SettingsTab::Extensions,
@@ -3195,6 +3198,7 @@ impl SettingsTab {
         match self {
             SettingsTab::Agent => "에이전트",
             SettingsTab::Terminal => "터미널",
+            SettingsTab::Language => "언어",
             SettingsTab::Browser => "브라우저",
             SettingsTab::Shortcuts => "단축키",
             SettingsTab::Extensions => "확장",
@@ -4569,6 +4573,9 @@ impl CozzleApp {
                 .flex_1()
                 .min_h(px(0.))
                 .relative()
+                .flex()
+                .flex_col()
+                .children(crate::lsp::trust_banner(editor))
                 .child(body)
                 .when(markdown, |d| {
                     let ask_remote = tab.markdown_view
@@ -5452,7 +5459,7 @@ impl CozzleApp {
         let user_only_tab = self.settings_scope() == settings::Scope::Workspace
             && matches!(
                 self.settings_tab,
-                SettingsTab::Shortcuts | SettingsTab::Extensions
+                SettingsTab::Shortcuts | SettingsTab::Extensions | SettingsTab::Language
             );
         div()
             .flex()
@@ -5460,7 +5467,7 @@ impl CozzleApp {
             .child(self.render_scope_switch(cx))
             .child(settings_tabs(self.settings_tab, cx))
             .when(user_only_tab, |d| {
-                d.child(note("단축키와 확장은 사용자 설정에서만 바꿉니다"))
+                d.child(note("단축키·확장·언어는 사용자 설정에서만 바꿉니다"))
             })
             .child(crate::motion::appear(
                 div()
@@ -5545,6 +5552,7 @@ impl CozzleApp {
                                     .px(px(10.))
                             })),
                         SettingsTab::Extensions => panel.child(crate::extensions::settings_panel()),
+                        SettingsTab::Language => panel.child(crate::lsp::settings_panel()),
                         SettingsTab::Permissions => {
                             panel.child(crate::permissions::settings_panel())
                         }

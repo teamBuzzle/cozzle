@@ -8,6 +8,7 @@
 //! - `down x y` / `up x y` 왼쪽 버튼, `rdown x y` / `rup x y` 오른쪽 버튼
 //! - `drag x1 y1 x2 y2 steps` 누른 채 프레임마다 한 걸음씩 움직이기
 //! - `key cmd-\` 키 누르기
+//! - `type 글` 글자를 차례로 입력하기
 //! - `wait ms` 쉬기
 //! - `sh 명령` 셸 명령 실행(화면 찍기용)
 
@@ -57,6 +58,26 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                             .arg("-c")
                             .arg(command)
                             .status();
+                    }
+                    // 글자 입력은 키 이벤트로는 들어가지 않아(운영체제 입력기가 넣는다) 글쇠마다 입력으로 넣는다.
+                    Some("type") => {
+                        let text = line[4..].trim_start().to_owned();
+                        let sent = cx.update(|window, cx| {
+                            for ch in text.chars() {
+                                let key: String = if ch == ' ' {
+                                    "space".into()
+                                } else {
+                                    ch.to_string()
+                                };
+                                let key: &'static str = Box::leak(key.into_boxed_str());
+                                if let Ok(keystroke) = Keystroke::parse(key) {
+                                    window.dispatch_keystroke(keystroke, cx);
+                                }
+                            }
+                        });
+                        if sent.is_err() {
+                            return;
+                        }
                     }
                     Some("key") => {
                         let source: &'static str = Box::leak(words[1].to_owned().into_boxed_str());

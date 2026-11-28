@@ -1,0 +1,219 @@
+//! 설치된 언어 서버로 완성 요청·응답을 확인한다. 서버가 없으면 건너뛴다.
+//!
+//! node로 도는 서버는 `COZZLE_LSP_TEST_DIR`(node_modules가 있는 폴더) 아래에
+//! 임시 프로젝트를 만들어 프로젝트 node_modules/.bin 찾기까지 함께 본다.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use lsp_types::CompletionItem;
+use serde_json::{Value, json};
+
+use super::convert::{self, Encoding};
+use super::provider::{self, merge};
+use super::rpc::Client;
+use super::servers;
+
+/// 신뢰하지 않은 폴더에서는 서버를 띄우지 않고 띠로 묻는다. 신뢰하면 띠가 사라지고 서버가 뜬다.
+#[test]
+fn untrusted_folder_starts_no_server() {
+    use super::{Doc, trust, trust_banner_folder, with_registry};
+    let dir = std::env::temp_dir().join(format!("cozzle-lsp-trust-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("a.c");
+    std::fs::write(&file, "int x;\n").unwrap();
+    let started =
+        |dir: &Path| with_registry(|reg| reg.running.keys().any(|(_, root)| root.starts_with(dir)));
+
+    trust::set_for_test(trust::Store::default());
+    let doc = Doc::new(&file, Some(&dir), "int x;\n");
+    assert!(doc.client().is_none());
+    assert!(!started(&dir));
+    assert_eq!(trust_banner_folder(&doc), Some(dir.clone()));
+
+    trust::set_for_test(trust::Store {
+        trusted: vec![dir.clone()],
+        ..Default::default()
+    });
+    assert_eq!(trust_banner_folder(&doc), None);
+    let server = servers::for_language("c").unwrap();
+    if servers::find(server, Some(&dir), &trust::get()).is_some() {
+        assert!(doc.client().is_some());
+        assert!(started(&dir));
+    }
+    drop(doc);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn wait(client: &Arc<Client>, method: &str, params: Value) -> Option<Value> {
+    let pending = client.request(method, params);
+    smol::block_on(smol::future::or(
+        async { pending.wait().await.ok() },
+        async {
+            smol::Timer::after(Duration::from_secs(60)).await;
+            None
+        },
+    ))
+}
+
+/// `text`의 `|` 자리에서 완성을 받아 편집기용으로 합친 목록과, 커서를 뺀 글.
+fn complete(
+    server_id: &str,
+    dir: &Path,
+    file: &str,
+    text: &str,
+) -> Option<(String, Vec<CompletionItem>)> {
+    let server = servers::SERVERS.iter().find(|s| s.id == server_id)?;
+    let path = dir.join(file);
+    let offset = text.find('|').unwrap();
+    let text = text.replacen('|', "", 1);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, &text).unwrap();
+    let root = servers::root_for(server, &path);
+    let Some((program, args)) = servers::find(
+        server,
+        Some(&root),
+        &super::trust::Store {
+            local_servers: true,
+            ..Default::default()
+        },
+    ) else {
+        eprintln!("{server_id}: 서버가 없어 건너뜀");
+        return None;
+    };
+    let client = Client::start(
+        server.id,
+        &program,
+        args,
+        &root,
+        &servers::path_env(),
+        Arc::new(|_, _| {}),
+    )
+    .ok()?;
+    let started = Instant::now();
+    while !client.is_ready() {
+        if client.is_dead() || started.elapsed() > Duration::from_secs(30) {
+            eprintln!("{server_id}: 시작 실패 {:?}", client.error.lock().unwrap());
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let uri = convert::file_uri(&path);
+    let language = servers::language_id(&path).unwrap();
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "languageId": language, "version": 0, "text": text}}),
+    );
+    let encoding = Encoding::from_capabilities(client.capabilities());
+    let position = convert::to_position(&text, offset, encoding);
+    // 서버가 프로젝트를 읽는 동안 빈 목록이 올 수 있어 몇 번 묻는다.
+    let mut items = vec![];
+    for _ in 0..20 {
+        let reply = wait(
+            &client,
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": position, "context": {"triggerKind": 1}}),
+        )?;
+        items = match serde_json::from_value::<lsp_types::CompletionResponse>(reply).ok()? {
+            lsp_types::CompletionResponse::Array(items) => items,
+            lsp_types::CompletionResponse::List(list) => list.items,
+        };
+        if !items.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    client.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
+    let merged = merge(&text, offset, encoding, Some(items), vec![], vec![]);
+    Some((text, merged))
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let base = std::env::var_os("COZZLE_LSP_TEST_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join(format!("cozzle-live-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn applied(text: &str, items: &[CompletionItem], label: &str) -> String {
+    let item = items
+        .iter()
+        .find(|i| {
+            let name = i
+                .label
+                .split_once(' ')
+                .map_or(i.label.as_str(), |(_, n)| n)
+                .trim();
+            name == label || name.starts_with(&format!("{label}("))
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "{label} 없음: {:?}",
+                items.iter().take(20).map(|i| &i.label).collect::<Vec<_>>()
+            )
+        });
+    eprintln!(
+        "{label}: {:?} · {:?}",
+        item.detail,
+        item.documentation.is_some()
+    );
+    provider::apply(text, item)
+}
+
+#[test]
+fn clangd_completes_libc() {
+    let dir = scratch("c");
+    let Some((text, items)) = complete(
+        "c",
+        &dir,
+        "main.c",
+        "#include <stdio.h>\nint main(void) { prin| }\n",
+    ) else {
+        return;
+    };
+    assert!(applied(&text, &items, "printf").contains("{ printf"));
+}
+
+#[test]
+fn typescript_member_completion_replaces_only_the_word() {
+    let dir = scratch("ts");
+    let Some((text, items)) = complete("typescript", &dir, "a.ts", "console.l|\n") else {
+        return;
+    };
+    assert_eq!(applied(&text, &items, "log").trim(), "console.log");
+}
+
+#[test]
+fn pyright_completes_module_members() {
+    let dir = scratch("py");
+    let Some((text, items)) = complete("python", &dir, "a.py", "import os\nos.pa|\n") else {
+        return;
+    };
+    assert_eq!(applied(&text, &items, "path").trim(), "import os\nos.path");
+}
+
+#[test]
+fn rust_analyzer_completes_std() {
+    let dir = scratch("rs");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    let result = complete(
+        "rust",
+        &dir,
+        "src/main.rs",
+        "fn main() { let v: Vec<i32> = Vec::new(); v.pu| }\n",
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let Some((text, items)) = result else {
+        return;
+    };
+    assert!(applied(&text, &items, "push").contains("v.push("));
+}

@@ -12,6 +12,7 @@ mod icons;
 mod ipc;
 #[cfg(target_os = "macos")]
 mod js_dialogs;
+mod lsp;
 mod menu;
 mod menubar;
 mod motion;
@@ -87,6 +88,7 @@ fn main() {
             cx.bind_keys(terminal_keys);
             cx.bind_keys(shortcuts::terminal_key_bindings());
             cx.bind_keys(shortcuts::find_key_bindings());
+            cx.bind_keys(lsp::key_bindings());
             let bindings = shortcuts::bindings(cx);
             cx.bind_keys(bindings);
             // 편집기 키는 앱 키보다 나중에 걸어 같은 키에서 편집기가 이긴다.
@@ -124,6 +126,9 @@ fn main() {
                 cx.new(|cx| CozzleApp::new(roots, window, cx))
             })
             .expect("Cozzle 창을 열지 못했습니다");
-            cx.activate(true);
+            // 화면 확인용 입력 주입(디버그)으로 띄우면 앞으로 올리지 않는다. 사용자 입력이 섞이지 않게.
+            if !(cfg!(debug_assertions) && std::env::var_os("COZZLE_TEST_INPUT").is_some()) {
+                cx.activate(true);
+            }
         });
 }
