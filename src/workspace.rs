@@ -1,6 +1,6 @@
 //! 워크스페이스·탭·파일 트리·Git 상태.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -105,6 +105,10 @@ pub struct Workspace {
     pub open: bool,
     pub expanded: HashSet<PathBuf>,
     pub changes: Vec<Change>,
+    /// 파일 목록이 칠할 Git 상태. 백그라운드에서 읽어 채운다.
+    pub marks: FileMarks,
+    /// 상태를 읽는 중인지. 겹쳐 돌리지 않는다.
+    pub marks_busy: bool,
 }
 
 impl Workspace {
@@ -121,6 +125,8 @@ impl Workspace {
             open: true,
             expanded: HashSet::new(),
             changes,
+            marks: FileMarks::default(),
+            marks_busy: false,
         }
     }
 
@@ -314,6 +320,115 @@ fn parse_status(out: &str) -> Vec<Change> {
         .collect()
 }
 
+/// 파일 목록에 칠할 Git 상태. 경로는 모두 절대 경로다.
+#[derive(Default)]
+pub struct FileMarks {
+    /// 바뀐 파일(또는 통째로 새 폴더)과 상태 글자. M 수정, A 추가, U 새 파일, C 충돌, D 삭제.
+    status: HashMap<PathBuf, char>,
+    /// 안에 바뀐 파일이 있는 폴더와 그중 가장 눈에 띄어야 할 상태 글자.
+    dirs: HashMap<PathBuf, char>,
+    /// Git이 무시하는 파일·폴더. 폴더면 그 안도 모두 무시된다.
+    ignored: HashSet<PathBuf>,
+}
+
+impl FileMarks {
+    /// 파일·폴더 자신의 상태. 새 폴더 안의 항목도 새 파일이다.
+    pub fn status(&self, path: &Path) -> Option<char> {
+        path.ancestors().find_map(|p| {
+            self.status
+                .get(p)
+                .copied()
+                .filter(|code| p == path || *code == 'U')
+        })
+    }
+
+    /// 안에 바뀐 파일이 있는 폴더면 그 상태.
+    pub fn dir_status(&self, dir: &Path) -> Option<char> {
+        self.dirs.get(dir).copied()
+    }
+
+    /// 무시된 폴더 안의 항목도 무시된 것으로 본다.
+    pub fn is_ignored(&self, path: &Path) -> bool {
+        path.ancestors().any(|p| self.ignored.contains(p))
+    }
+}
+
+/// 폴더에 올릴 상태를 고를 때 무엇이 앞서는지.
+fn rank(code: char) -> u8 {
+    match code {
+        'C' => 3,
+        'M' | 'D' => 2,
+        _ => 1,
+    }
+}
+
+/// 하위 .gitignore·.git/info/exclude·전역 excludes를 모두 반영한 상태를 한 번에 읽는다.
+/// Git 저장소가 아니면 비어 있다. 큰 저장소에선 느릴 수 있어 백그라운드에서 부른다.
+pub fn file_marks(root: &Path) -> FileMarks {
+    // 저장소 맨 위를 워크스페이스 경로와 같은 표기로 구한다. 목록의 경로와 그대로 맞춰 보려는 것이다.
+    let Some(prefix) = git(root, &["rev-parse", "--show-prefix"]) else {
+        return FileMarks::default();
+    };
+    let depth = Path::new(prefix.trim_end()).components().count();
+    let Some(top) = root.ancestors().nth(depth) else {
+        return FileMarks::default();
+    };
+    // 백그라운드에서 돌므로 사용자의 git 명령과 index.lock을 다투지 않게 한다.
+    let Some(out) = git(
+        root,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--ignored",
+            "--untracked-files=normal",
+        ],
+    ) else {
+        return FileMarks::default();
+    };
+    parse_marks(top, &out)
+}
+
+fn parse_marks(top: &Path, out: &str) -> FileMarks {
+    let mut marks = FileMarks::default();
+    let mut entries = out.split('\0');
+    while let Some(entry) = entries.next() {
+        if entry.len() < 4 {
+            continue;
+        }
+        let (xy, rel) = entry.split_at(3);
+        let path = top.join(rel.trim_end_matches('/'));
+        let code = match xy.trim_end() {
+            "!!" => {
+                marks.ignored.insert(path);
+                continue;
+            }
+            "??" => 'U',
+            "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => 'C',
+            xy if xy.starts_with('R') || xy.starts_with('C') => {
+                // 이름 바꾼 항목은 옛 경로가 뒤따른다.
+                entries.next();
+                'A'
+            }
+            xy if xy.contains('A') => 'A',
+            xy if xy.contains('D') => 'D',
+            _ => 'M',
+        };
+        for dir in path.ancestors().skip(1) {
+            let slot = marks.dirs.entry(dir.to_path_buf()).or_insert(code);
+            if rank(code) > rank(*slot) {
+                *slot = code;
+            }
+            if dir == top {
+                break;
+            }
+        }
+        marks.status.insert(path, code);
+    }
+    marks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,5 +488,42 @@ mod tests {
             got,
             vec![('M', "src/main.rs"), ('A', "src/app.rs"), ('?', "notes.md")]
         );
+    }
+
+    #[test]
+    fn parses_file_marks() {
+        let top = Path::new("/r");
+        let out = " M src/a.rs\0?? new/\0!! target/\0!! src/x.log\0R  b.rs\0old.rs\0UU c.rs\0";
+        let marks = parse_marks(top, out);
+        assert_eq!(marks.status(Path::new("/r/src/a.rs")), Some('M'));
+        assert_eq!(marks.status(Path::new("/r/new/deep/f.rs")), Some('U'));
+        assert_eq!(marks.status(Path::new("/r/b.rs")), Some('A'));
+        assert_eq!(marks.status(Path::new("/r/old.rs")), None);
+        assert_eq!(marks.status(Path::new("/r/src")), None);
+        assert_eq!(marks.dir_status(Path::new("/r/src")), Some('M'));
+        assert_eq!(marks.dir_status(Path::new("/r")), Some('C'));
+        assert!(marks.is_ignored(Path::new("/r/target/debug/cozzle")));
+        assert!(marks.is_ignored(Path::new("/r/src/x.log")));
+        assert!(!marks.is_ignored(Path::new("/r/src/a.rs")));
+    }
+
+    #[test]
+    fn reads_file_marks_from_git() {
+        let dir = std::env::temp_dir().join(format!("cozzle-marks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        assert!(file_marks(&dir).status.is_empty());
+        git_result(&dir, &["init", "-q"]).unwrap();
+        fs::write(dir.join(".gitignore"), "build/\n").unwrap();
+        fs::write(dir.join("sub/.gitignore"), "*.tmp\n").unwrap();
+        fs::create_dir_all(dir.join("build")).unwrap();
+        fs::write(dir.join("build/out"), "").unwrap();
+        fs::write(dir.join("sub/a.tmp"), "").unwrap();
+        let marks = file_marks(&dir.join("sub"));
+        assert!(marks.is_ignored(&dir.join("build/out")));
+        assert!(marks.is_ignored(&dir.join("sub/a.tmp")));
+        assert_eq!(marks.status(&dir.join(".gitignore")), Some('U'));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

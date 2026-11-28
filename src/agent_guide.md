@@ -7,7 +7,7 @@
 ## 언제 쓰나
 - 웹 화면을 확인·조작해야 할 때: 사용자가 보는 Cozzle 브라우저 탭을 `cozzle browser ...`로 다룬다. 별도 브라우저를 띄우지 말 것.
 - 개발 서버 로그를 보거나 명령을 다른 터미널에서 돌릴 때: `cozzle tab new terminal`, `cozzle tab run`, `cozzle tab read`.
-- 작업이 끝났거나 사용자 확인이 필요할 때: `cozzle notify "제목" "내용"`.
+- 작업이 끝났거나 사용자 확인이 필요할 때: `cozzle notify "제목" "내용"`. 앱 안 알림 목록과 함께 운영체제 알림으로도 뜬다(사용자가 이 탭을 보고 있으면 운영체제 알림은 생략). 사용자가 자리를 비웠을 때 확인이 필요한 일에 쓴다.
 - 사용자에게 파일·코드 위치를 보여줄 때: `cozzle open <파일> --line N`으로 편집 탭에 연다. 경로만 글로 적지 말 것.
 
 ## 브라우저 (기본 대상: 이 워크스페이스에서 보고 있는 브라우저 탭, 없으면 `open`이 새로 연다)
@@ -86,6 +86,6 @@ cozzle workspace list | open <경로> | select <번호> | close <번호>
 cozzle search <검색어>                  # 이 워크스페이스에서 git grep
 cozzle git status | log [--limit 20]
 cozzle panel <files|scm|search|sessions|notifications|settings>
-cozzle notify <제목> [내용]
+cozzle notify <제목> [내용]                # 앱 안 알림 + 운영체제 알림
 cozzle guide                            # 이 설명서
 ```

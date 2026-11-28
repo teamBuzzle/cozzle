@@ -7,6 +7,7 @@ mod ipc;
 #[cfg(target_os = "macos")]
 mod js_dialogs;
 mod menu;
+mod notify;
 mod session;
 mod sessions;
 mod settings;

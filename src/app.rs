@@ -117,6 +117,8 @@ pub struct CozzleApp {
     awake: Option<std::process::Child>,
     /// 저장하지 않은 채 닫으려 한 편집 탭. 한 번 더 닫으면 변경을 버리고 닫는다.
     discard_armed: Option<usize>,
+    /// 창이 앞에 있는지. 앞에서 보고 있는 일은 운영체제 알림으로 띄우지 않는다.
+    window_active: bool,
 }
 
 /// Cozzle 터미널에서 claude·codex를 부르면 Cozzle CLI 안내와 권한 옵션을 붙인다.
@@ -248,6 +250,7 @@ impl CozzleApp {
             ipc_env: Vec::new(),
             awake: None,
             discard_armed: None,
+            window_active: true,
         };
         let mut app = app;
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
@@ -295,7 +298,69 @@ impl CozzleApp {
         }
         app.reload_sessions(cx);
         Self::watch_usage(cx);
+        cx.observe_window_activation(window, |this, window, _| {
+            this.window_active = window.is_window_active();
+        })
+        .detach();
+        // 운영체제 알림을 누르면 Cozzle을 앞으로 올리고 그 탭으로 간다.
+        let clicks = crate::notify::clicks();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(id) = clicks.recv().await {
+                let shown = this.update_in(cx, |this, window, cx| {
+                    if let Some((w, t)) = this.find_tab(id) {
+                        this.select_tab(w, t);
+                        this.focus_active(window, cx);
+                    }
+                    cx.activate(true);
+                    window.activate_window();
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        // ponytail: 파일 감시 없이 몇 초마다 다시 읽는다. 늦게 보이는 게 거슬리면 파일 감시를 붙인다.
+        cx.spawn(async move |this, cx| {
+            loop {
+                if this.update(cx, |this, cx| this.refresh_marks(cx)).is_err() {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(3))
+                    .await;
+            }
+        })
+        .detach();
         app
+    }
+
+    /// 파일 목록이 보이면 그 워크스페이스의 Git 상태를 백그라운드에서 다시 읽는다.
+    fn refresh_marks(&mut self, cx: &mut Context<Self>) {
+        let workspace = self.active_workspace;
+        let Some(ws) = self.workspaces.get_mut(workspace) else {
+            return;
+        };
+        if self.panel != Panel::Files || ws.marks_busy {
+            return;
+        }
+        ws.marks_busy = true;
+        let root = ws.root.clone();
+        cx.spawn(async move |this, cx| {
+            let marks = cx
+                .background_spawn(async move { ws_git::file_marks(&root) })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(ws) = this.workspaces.get_mut(workspace) {
+                    ws.marks = marks;
+                    ws.marks_busy = false;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn reload_sessions(&self, cx: &mut Context<Self>) {
@@ -314,11 +379,33 @@ impl CozzleApp {
     }
 
     fn alert(&mut self, title: impl Into<String>, body: impl Into<String>, failed: bool) {
+        self.alert_at(None, title, body, failed);
+    }
+
+    /// 알림을 남기고 운영체제 알림으로도 띄운다. `tab`은 알림을 낸 탭 번호다.
+    /// 창이 앞에 있고 그 탭(탭이 없으면 창)을 보고 있으면 운영체제 알림은 띄우지 않는다.
+    pub(crate) fn alert_at(
+        &mut self,
+        tab: Option<usize>,
+        title: impl Into<String>,
+        body: impl Into<String>,
+        failed: bool,
+    ) {
+        let (title, body) = (title.into(), body.into());
+        let active_tab = self
+            .workspaces
+            .get(self.active_workspace)
+            .and_then(|ws| ws.tabs.get(self.active_tab))
+            .map(|t| t.id);
+        let watching = self.window_active && tab.is_none_or(|id| active_tab == Some(id));
+        if self.settings.system_notifications && !watching {
+            crate::notify::send(&title, &body, tab);
+        }
         self.alerts.insert(
             0,
             Alert {
-                title: title.into(),
-                body: body.into(),
+                title,
+                body,
                 failed,
                 at: std::time::SystemTime::now(),
             },
@@ -1349,7 +1436,13 @@ impl CozzleApp {
                     title.as_ref()
                 };
                 let place = self.workspaces[workspace].name.clone();
-                self.alert(format!("{title} · {place}"), body.to_string(), false);
+                let id = self.workspaces[workspace].tabs[index].id;
+                self.alert_at(
+                    Some(id),
+                    format!("{title} · {place}"),
+                    body.to_string(),
+                    false,
+                );
             }
             TerminalEvent::ForegroundChanged => {}
             TerminalEvent::Failed(error) => {
@@ -2091,6 +2184,26 @@ fn drag_area() -> Div {
         })
 }
 
+/// 파일 목록의 Git 상태 색. 수정 노랑, 새 파일 초록, 충돌 빨강.
+fn status_color(code: char) -> Rgba {
+    match code {
+        'A' | 'U' => theme::added(),
+        'C' => theme::deleted(),
+        _ => theme::modified(),
+    }
+}
+
+/// 파일 이름 오른쪽 끝에 붙이는 상태 글자.
+fn status_letter(code: char) -> &'static str {
+    match code {
+        'A' => "A",
+        'U' => "U",
+        'C' => "C",
+        'D' => "D",
+        _ => "M",
+    }
+}
+
 fn display_path(path: &Path) -> String {
     let full = path.to_string_lossy().into_owned();
     match std::env::var("HOME") {
@@ -2763,24 +2876,18 @@ impl CozzleApp {
     fn render_files(&self, cx: &Context<Self>) -> impl IntoElement {
         let workspace = self.active_workspace;
         let rows = self.workspaces[workspace].file_rows();
-        let changed: Vec<&str> = self.workspaces[workspace]
-            .changes
-            .iter()
-            .map(|c| c.path.as_str())
-            .collect();
-        let root = self.workspaces[workspace].root.clone();
+        let marks = &self.workspaces[workspace].marks;
 
         div()
             .flex()
             .flex_col()
             .gap(px(1.))
             .children(rows.into_iter().enumerate().map(|(index, row)| {
-                let relative = row
-                    .path
-                    .strip_prefix(&root)
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let is_changed = !row.is_dir && changed.contains(&relative.as_str());
+                // 폴더는 자기 상태가 없으면 안의 변경을 점으로 보인다.
+                let status = marks
+                    .status(&row.path)
+                    .or_else(|| row.is_dir.then(|| marks.dir_status(&row.path)).flatten());
+                let dim = icons::is_hidden(&row.name) || marks.is_ignored(&row.path);
                 let path = row.path.clone();
                 let (menu_path, is_dir) = (row.path.clone(), row.is_dir);
                 let (icon_name, tint) = if row.is_dir {
@@ -2790,7 +2897,7 @@ impl CozzleApp {
                 };
                 div()
                     .id(("file", index))
-                    .when(icons::is_hidden(&row.name), |r| r.opacity(0.5))
+                    .when(dim, |r| r.opacity(0.5))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -2803,11 +2910,13 @@ impl CozzleApp {
                     .items_center()
                     .gap(px(6.))
                     .pl(px(4. + row.depth as f32 * 14.))
+                    .pr(px(6.))
                     .rounded(px(6.))
                     .hover(|s| s.bg(rgba(0xFFFFFF0F)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if is_dir {
                             this.workspaces[workspace].toggle_dir(&path);
+                            this.refresh_marks(cx);
                         } else if let Err(error) = this.open_file(&path, None, window, cx) {
                             this.alert(
                                 "파일을 열지 못했습니다",
@@ -2834,13 +2943,21 @@ impl CozzleApp {
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
-                            .text_color(if is_changed {
-                                theme::modified()
-                            } else {
-                                rgb(0xE5E5EA)
-                            })
+                            .text_color(status.map_or(rgb(0xE5E5EA), status_color))
                             .child(row.name),
                     )
+                    .when_some(status, |r, code| {
+                        let color = status_color(code);
+                        r.child(if row.is_dir {
+                            div().size(px(6.)).rounded_full().bg(color)
+                        } else {
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color)
+                                .child(status_letter(code))
+                        })
+                    })
             }))
     }
 
@@ -3102,6 +3219,18 @@ impl CozzleApp {
                         self.settings.keep_awake,
                         cx.listener(|this, _, _, cx| {
                             this.settings.keep_awake = !this.settings.keep_awake;
+                            this.settings_error = this.settings.save().err();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(toggle_row(
+                        "system-notifications",
+                        "시스템 알림",
+                        "자리를 비웠거나 다른 탭을 볼 때 운영체제 알림으로도 띄우기",
+                        self.settings.system_notifications,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings.system_notifications =
+                                !this.settings.system_notifications;
                             this.settings_error = this.settings.save().err();
                             cx.notify();
                         }),

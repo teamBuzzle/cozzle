@@ -211,7 +211,8 @@ impl CozzleApp {
             }),
             Some("notify") => Answer::Now(match args.word(1) {
                 Some(title) => {
-                    self.alert(title, args.rest(2), false);
+                    let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
+                    self.alert_at(tab, title, args.rest(2), false);
                     cx.notify();
                     Ok(Value::Null)
                 }

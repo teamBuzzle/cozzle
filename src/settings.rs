@@ -16,6 +16,8 @@ pub struct Settings {
     pub bypass_permissions: bool,
     /// 에이전트가 돌고 있는 동안 화면이 꺼지거나 잠자지 않게 한다.
     pub keep_awake: bool,
+    /// 앱 안 알림을 운영체제 알림으로도 띄운다.
+    pub system_notifications: bool,
 }
 
 impl Default for Settings {
@@ -24,6 +26,7 @@ impl Default for Settings {
             terminal_font_size: DEFAULT_FONT_SIZE,
             bypass_permissions: true,
             keep_awake: true,
+            system_notifications: true,
         }
     }
 }
@@ -53,6 +56,7 @@ impl Settings {
             terminal_font_size: size,
             bypass_permissions: flag("bypassPermissions"),
             keep_awake: flag("keepAwake"),
+            system_notifications: flag("systemNotifications"),
         }
     }
 
@@ -65,6 +69,7 @@ impl Settings {
             "terminalFontSize": self.terminal_font_size,
             "bypassPermissions": self.bypass_permissions,
             "keepAwake": self.keep_awake,
+            "systemNotifications": self.system_notifications,
         }))
         .map_err(|e| e.to_string())?;
         fs::write(path, text).map_err(|e| e.to_string())

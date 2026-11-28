@@ -32,7 +32,9 @@ wry = { version = "0.53.3", package = "lb-wry", features = ["devtools"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSResponder", "NSTextField", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSGeometry", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSError", "NSGeometry", "NSString"] }
+# 번들로 돌 때 운영체제 알림 센터에 알림을 띄운다.
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 # `cargo bundle --release`(cargo-bundle)로 .app을 만들 때 쓴다.
 [package.metadata.bundle]
