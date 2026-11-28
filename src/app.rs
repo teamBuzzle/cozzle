@@ -3599,10 +3599,20 @@ impl SettingsTab {
 
 /// 설정 종류를 고르는 밑줄 탭.
 fn settings_tabs(current: SettingsTab, cx: &Context<CozzleApp>) -> Stateful<Div> {
+    // 탭 일곱 개가 기본 패널 넓이에 들어가게 6으로 좁힌다. 더 좁으면 옆으로 밀어 본다.
+    underline_tabs("settings-tabs").children(SettingsTab::ALL.into_iter().map(|tab| {
+        underline_tab(tab.label(), tab == current).on_click(cx.listener(move |this, _, _, cx| {
+            this.settings_tab = tab;
+            cx.notify();
+        }))
+    }))
+}
+
+/// 밑줄 탭 줄. 설정 화면과 에이전트 패널이 같은 모양을 쓴다.
+fn underline_tabs(id: &'static str) -> Stateful<Div> {
     div()
-        .id("settings-tabs")
+        .id(id)
         .flex()
-        // 탭 일곱 개가 기본 패널 넓이에 들어가게 6으로 좁힌다. 더 좁으면 옆으로 밀어 본다.
         .gap(px(6.))
         .overflow_x_scroll()
         .px(px(10.))
@@ -3610,31 +3620,28 @@ fn settings_tabs(current: SettingsTab, cx: &Context<CozzleApp>) -> Stateful<Div>
         .border_b_1()
         .border_color(theme::border())
         .text_size(px(theme::TEXT_SMALL))
-        .children(SettingsTab::ALL.into_iter().map(|tab| {
-            let on = tab == current;
-            div()
-                .id(tab.label())
-                .flex_shrink_0()
-                .py(px(8.))
-                .border_b_2()
-                .border_color(if on {
-                    theme::accent()
-                } else {
-                    rgba(0x00000000)
-                })
-                .text_color(if on {
-                    theme::text()
-                } else {
-                    theme::text_muted()
-                })
-                .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .hover(|d| d.text_color(theme::text()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings_tab = tab;
-                    cx.notify();
-                }))
-                .child(tab.label())
-        }))
+}
+
+/// 밑줄 탭 하나. 고른 탭은 강조색 밑줄과 굵은 글자.
+fn underline_tab(label: &'static str, on: bool) -> Stateful<Div> {
+    div()
+        .id(label)
+        .flex_shrink_0()
+        .py(px(8.))
+        .border_b_2()
+        .border_color(if on {
+            theme::accent()
+        } else {
+            rgba(0x00000000)
+        })
+        .text_color(if on {
+            theme::text()
+        } else {
+            theme::text_muted()
+        })
+        .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+        .hover(|d| d.text_color(theme::text()))
+        .child(label)
 }
 
 /// 설정 한 줄: 제목, 설명(비면 생략), 오른쪽 스위치.
@@ -6552,42 +6559,19 @@ impl CozzleApp {
     }
 
     fn render_agent(&self, cx: &Context<Self>) -> impl IntoElement {
-        let tabs = div()
-            .flex()
-            .gap(px(2.))
-            .p(px(2.))
-            .mx(px(2.))
-            .mt(px(8.))
-            .mb(px(6.))
-            .rounded(px(6.))
-            .bg(theme::segment_track())
+        let tabs = underline_tabs("agent-tabs")
+            .mt(px(4.))
             .children(AgentTab::ALL.into_iter().map(|tab| {
-                let on = tab == self.agent_tab;
-                div()
-                    .id(tab.label())
-                    .flex_1()
-                    .h(px(20.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if on {
-                        rgb(0xFFFFFF)
-                    } else {
-                        theme::text_secondary()
-                    })
-                    .when(on, |s| s.bg(theme::segment_on()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                underline_tab(tab.label(), tab == self.agent_tab).on_click(cx.listener(
+                    move |this, _, _, cx| {
                         this.agent_tab = tab;
                         match tab {
                             AgentTab::Config => this.reload_agent_config(cx),
                             AgentTab::Sessions => this.reload_sessions(cx),
                         }
                         cx.notify();
-                    }))
-                    .child(tab.label())
+                    },
+                ))
             }));
         let body = match self.agent_tab {
             AgentTab::Config => self.render_agent_config(cx).into_any_element(),
