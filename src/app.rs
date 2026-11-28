@@ -161,6 +161,10 @@ pub struct CozzleApp {
     user_settings: Settings,
     user_stamp: Option<std::time::SystemTime>,
     settings_error: Option<String>,
+    /// 설정을 바꾼 뒤 몇 초 보이는 한마디.
+    settings_notice: Option<SettingsNotice>,
+    /// `settings_notice`마다 다른 번호. 늦게 온 지우기가 새 한마디를 지우지 않게 한다.
+    settings_notice_seq: usize,
     /// 브라우저 설정의 사이트 데이터 지우기를 한 번 눌러 확인을 기다리는지.
     confirm_clear_site_data: bool,
     /// 설정 > 브라우저의 로그인 정보 묶음.
@@ -382,6 +386,8 @@ impl CozzleApp {
             user_settings: settings,
             user_stamp: settings::user_stamp(),
             settings_error: None,
+            settings_notice: None,
+            settings_notice_seq: 0,
             confirm_clear_site_data: false,
             logins_panel: cx.new(|_| crate::logins_view::LoginsPanel::default()),
             popups: Vec::new(),
@@ -686,59 +692,108 @@ impl CozzleApp {
         self.write_settings(self.settings_scope(), cx, change);
     }
 
-    /// 설정을 바꿔 저장하고 열린 터미널·브라우저에 반영한다.
-    /// 워크스페이스 쪽은 바뀐 키만 `.cozzle/settings.json`에 남긴다.
+    /// 화면에 보이는 실제 값에 `change`를 해 보고, 바뀐 키마다 `settings::target`이 정한 파일에 쓴다.
+    /// 프로젝트 파일에는 바뀐 키만 남기고, 파일은 프로젝트 값이 처음 생길 때 만든다.
     fn write_settings(
         &mut self,
         scope: settings::Scope,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Settings),
     ) {
-        self.settings_error = match scope {
-            settings::Scope::User => {
-                change(&mut self.user_settings);
-                let saved = self.user_settings.save();
-                self.user_stamp = settings::user_stamp();
-                saved.err()
-            }
-            settings::Scope::Workspace => {
-                let w = self.active_workspace;
-                let before = self.settings_for(w);
-                let mut after = before.clone();
-                change(&mut after);
-                let changes = before.changes(&after);
-                // 사용자 전용 항목과 권한 확인 생략 켜기는 워크스페이스 화면에서 바꿔도 사용자 파일에 쓴다.
-                let global: std::collections::BTreeMap<_, _> = changes
-                    .iter()
-                    .filter(|(key, value)| !settings::allowed(key, value))
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect();
-                let mut error = None;
-                if !global.is_empty() {
-                    self.user_settings = self.user_settings.with_values(&global);
-                    error = self.user_settings.save().err();
-                    self.user_stamp = settings::user_stamp();
-                }
-                let ws = &mut self.workspaces[w];
-                if let Err(e) = ws.settings.update(&ws.root, &changes) {
-                    // 저장을 막고 알린다. 사용자 범위로 바꿀지는 사용자가 설정 화면에서 고른다.
-                    self.alert(
-                        "이 프로젝트 설정을 저장하지 못했습니다",
-                        format!("{e} · 설정 화면 위에서 모든 프로젝트 설정에 저장할 수 있습니다"),
-                        true,
-                    );
-                    error = Some(e);
-                }
-                error
-            }
+        let w = self.active_workspace;
+        let before = self.settings_for(w);
+        let mut after = before.clone();
+        change(&mut after);
+        let changes = before.changes(&after);
+        let scope = if w < self.workspaces.len() {
+            scope
+        } else {
+            settings::Scope::User
         };
+        let targets: Vec<_> = changes
+            .iter()
+            .map(|(key, value)| (key.clone(), settings::target(scope, key, value)))
+            .collect();
+        let global: std::collections::BTreeMap<_, _> = changes
+            .iter()
+            .zip(&targets)
+            .filter(|(_, (_, to))| *to != settings::Target::Project)
+            .map(|((key, value), _)| (key.clone(), value.clone()))
+            .collect();
+        let mut error = None;
+        if !global.is_empty() {
+            self.user_settings = self.user_settings.with_values(&global);
+            error = self.user_settings.save().err();
+            self.user_stamp = settings::user_stamp();
+        }
+        let (mut notice, mut project_error) = (None, None);
+        if let Some(ws) = self.workspaces.get_mut(w) {
+            let existed = ws.settings.exists();
+            if scope == settings::Scope::Workspace {
+                project_error = ws.settings.update(&ws.root, &changes).err();
+                if !existed && ws.settings.exists() {
+                    notice = Some((None, scope_words::CREATED));
+                }
+            }
+            // 고른 곳과 다른 곳에 썼거나, 써도 이 프로젝트 값에 가려 보이지 않을 때 그 줄에 알린다.
+            notice = notice.or_else(|| {
+                targets.iter().rev().find_map(|(key, to)| match to {
+                    settings::Target::Looser => Some((Some(key.clone()), scope_words::SAVED_ALL)),
+                    settings::Target::Global if ws.settings.has(key) => {
+                        Some((Some(key.clone()), scope_words::PROJECT_WINS))
+                    }
+                    _ => None,
+                })
+            });
+        }
+        // 저장을 막고 알린다. 모든 프로젝트에 저장할지는 사용자가 설정 화면 위에서 고른다.
+        if let Some(e) = project_error {
+            self.alert(scope_words::SAVE_FAILED, e.clone(), true);
+            error = Some(e);
+        }
+        self.settings_error = error;
+        if let Some((key, text)) = notice {
+            self.show_settings_notice(key, text, cx);
+        }
         self.apply_settings(cx);
+    }
+
+    /// 설정 줄 밑(`key`)이나 화면 위(`None`)에 한마디를 몇 초 띄운다.
+    fn show_settings_notice(
+        &mut self,
+        key: Option<String>,
+        text: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_notice_seq += 1;
+        let id = self.settings_notice_seq;
+        self.settings_notice = Some(SettingsNotice { key, text, id });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(4))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.settings_notice.as_ref().is_some_and(|n| n.id == id) {
+                    this.settings_notice = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 워크스페이스가 덮어쓴 키를 지워 사용자 값으로 되돌린다.
     fn reset_workspace_setting(&mut self, key: &str, cx: &mut Context<Self>) {
         let ws = &mut self.workspaces[self.active_workspace];
         self.settings_error = ws.settings.reset(&ws.root, key).err();
+        if self
+            .settings_notice
+            .as_ref()
+            .is_some_and(|n| n.key.as_deref() == Some(key))
+        {
+            self.settings_notice = None;
+        }
         self.apply_settings(cx);
     }
 
@@ -5581,19 +5636,11 @@ impl CozzleApp {
 
     fn render_settings(&self, cx: &Context<Self>) -> impl IntoElement {
         let s = self.shown();
-        let user_only_tab = self.settings_scope() == settings::Scope::Workspace
-            && matches!(
-                self.settings_tab,
-                SettingsTab::Shortcuts | SettingsTab::Extensions | SettingsTab::Language
-            );
         div()
             .flex()
             .flex_col()
-            .child(self.render_scope_switch(cx))
             .child(settings_tabs(self.settings_tab, cx))
-            .when(user_only_tab, |d| {
-                d.child(note("단축키·확장·언어 서버는 모든 프로젝트에 적용됩니다"))
-            })
+            .child(self.render_scope_switch(cx))
             .child(crate::motion::appear(
                 div()
                     .flex()
@@ -6898,10 +6945,32 @@ impl CozzleApp {
     }
 }
 
+/// 설정 범위 화면의 말. 다른 곳(번역 키)으로 옮기기 쉽게 한 곳에 둔다.
+/// 범위 이름은 둘뿐이다: "이 프로젝트"(`.cozzle/settings.json`)와 "모든 프로젝트"(`~/.config/cozzle/settings.json`).
+mod scope_words {
+    pub const SAVE_TO: &str = "변경 사항 저장";
+    pub const PROJECT: &str = "이 프로젝트";
+    pub const ALL: &str = "모든 프로젝트";
+    pub const RESET: &str = "모든 프로젝트 값으로";
+    pub const CREATED: &str = ".cozzle/settings.json 만듦";
+    pub const SHOW: &str = "보기";
+    pub const SAVED_ALL: &str = "모든 프로젝트에 저장함";
+    pub const PROJECT_WINS: &str = "이 프로젝트 값이 우선";
+    pub const SAVE_FAILED: &str = "이 프로젝트 설정을 저장하지 못했습니다";
+    pub const READ_FAILED: &str = "파일을 읽지 못해 무시합니다";
+    pub const SAVE_TO_ALL: &str = "모든 프로젝트에 저장하기";
+}
+
+/// 설정을 바꾼 뒤 몇 초 보이는 한마디. `key`가 없으면 화면 위(파일을 만듦)에 보인다.
+struct SettingsNotice {
+    key: Option<String>,
+    text: &'static str,
+    id: usize,
+}
+
 /// 설정의 사용자·워크스페이스 범위.
 impl CozzleApp {
-    /// 설정 화면이 고치는 파일. 워크스페이스가 열려 있으면 기본은 그 프로젝트의 `.cozzle/settings.json`
-    /// (처음 저장할 때 만든다)이고, 사용자가 사용자 범위를 고르면 `~/.config/cozzle/settings.json`이다.
+    /// 바꾼 값을 저장할 곳. 워크스페이스가 열려 있으면 기본은 이 프로젝트(`.cozzle/settings.json`)다.
     fn settings_scope(&self) -> settings::Scope {
         let Some(ws) = self.workspaces.get(self.active_workspace) else {
             return settings::Scope::User;
@@ -6909,108 +6978,151 @@ impl CozzleApp {
         ws.settings_scope.unwrap_or(settings::Scope::Workspace)
     }
 
-    /// 설정 화면의 범위를 바꾼다. 워크스페이스를 처음 고르면 빈 `.cozzle/settings.json`을 만든다.
+    /// 저장할 곳만 바꾼다. 파일은 만들지 않는다(프로젝트 값이 처음 생길 때 만든다).
     fn choose_settings_scope(&mut self, scope: settings::Scope, cx: &mut Context<Self>) {
         self.reload_settings(cx);
         self.settings_error = None;
-        let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
-            return;
-        };
-        ws.settings_scope = Some(scope);
-        if scope == settings::Scope::Workspace {
-            self.settings_error = ws.settings.create(&ws.root).err();
+        if let Some(ws) = self.workspaces.get_mut(self.active_workspace) {
+            ws.settings_scope = Some(scope);
         }
         cx.notify();
     }
 
-    /// 설정 화면에 보일 값. "모든 프로젝트"는 사용자 파일 값, "이 프로젝트"는 프로젝트 값을 덮어쓴 실제 값.
+    /// 설정 화면에 보일 값. 저장할 곳과 상관없이 늘 실제로 쓰이는 값(프로젝트 값이 앞선다).
     fn shown(&self) -> &Settings {
-        match self.settings_scope() {
-            settings::Scope::User => &self.user_settings,
-            settings::Scope::Workspace => &self.settings,
-        }
+        &self.settings
     }
 
-    /// 설정 화면 맨 위의 "이 프로젝트 | 모든 프로젝트" 전환과 그 범위를 풀어 쓴 한 줄.
-    /// 화면의 말은 둘뿐이다: "이 프로젝트"(`.cozzle/settings.json`)와 "모든 프로젝트"(`~/.config/cozzle/settings.json`).
+    /// 설정 화면 맨 위: 바꾼 값을 저장할 곳을 고르는 단추와, 파일을 만들었거나 못 쓸 때의 한 줄.
     fn render_scope_switch(&self, cx: &Context<Self>) -> Div {
-        let ws = self.workspaces.get(self.active_workspace);
+        use scope_words as w;
+        let Some(ws) = self.workspaces.get(self.active_workspace) else {
+            return div();
+        };
+        if self.settings_tab == SettingsTab::Permissions {
+            return div();
+        }
+        // 단축키·확장·언어는 설정 파일 범위가 없다. 늘 모든 프로젝트다.
+        let locked = matches!(
+            self.settings_tab,
+            SettingsTab::Shortcuts | SettingsTab::Extensions | SettingsTab::Language
+        );
         let scope = self.settings_scope();
-        let segment = |to: settings::Scope, label: String| {
-            let on = scope == to;
+        let control = if locked {
             div()
-                .id(match to {
-                    settings::Scope::User => "scope-user",
-                    settings::Scope::Workspace => "scope-workspace",
-                })
-                .flex_1()
-                .min_w(px(0.))
-                .h(px(theme::CONTROL_H))
-                .px(px(8.))
                 .flex()
                 .items_center()
-                .justify_center()
-                .rounded(px(5.))
-                .text_size(px(12.))
-                .when(on, |d| {
-                    d.bg(theme::segment_on())
-                        .text_color(theme::text())
-                        .font_weight(FontWeight::MEDIUM)
-                })
-                .when(!on, |d| {
-                    d.text_color(theme::text_secondary())
-                        .hover(|d| d.text_color(theme::text()))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_settings_scope(to, cx)))
-                .child(div().truncate().child(label))
+                .gap(px(4.))
+                .text_size(px(theme::TEXT_SMALL))
+                .text_color(theme::text_muted())
+                .child(icon("lock", 12., theme::text_muted()))
+                .child(w::ALL)
+        } else {
+            let name = ws.name.clone();
+            div().child(
+                div()
+                    .id("save-target")
+                    .h(px(theme::CONTROL_H))
+                    .pl(px(8.))
+                    .pr(px(4.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(px(theme::RADIUS_CONTROL))
+                    .bg(theme::control())
+                    .hover(|d| d.bg(theme::control_hover()))
+                    .text_size(px(theme::TEXT_SMALL))
+                    .child(match scope {
+                        settings::Scope::Workspace => w::PROJECT,
+                        settings::Scope::User => w::ALL,
+                    })
+                    .child(icon("chevrons-up-down", 12., theme::text_secondary()))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        let entry = |to: settings::Scope, label: String| {
+                            let mark = if scope == to { "✓" } else { "  " };
+                            item(format!("{mark}  {label}"), move |this: &mut Self, _, cx| {
+                                this.choose_settings_scope(to, cx)
+                            })
+                        };
+                        let entries = vec![
+                            entry(
+                                settings::Scope::Workspace,
+                                format!("{} · {name}", w::PROJECT),
+                            ),
+                            entry(settings::Scope::User, w::ALL.into()),
+                        ];
+                        this.open_menu(event.position(), entries, cx);
+                    })),
+            )
         };
-        // 첫 줄은 무슨 뜻인지, 둘째 줄은 어느 파일에 쓰는지. 두 범위 모두 두 줄이라 바꿔도 아래가 흔들리지 않는다.
-        let (meaning, file) = match (scope, ws) {
-            (settings::Scope::Workspace, Some(ws)) => (
-                format!("{}에서만 적용됩니다", ws.name),
-                ".cozzle/settings.json",
-            ),
-            _ => (
-                "프로젝트 값이 없는 항목에 쓰는 기본값입니다".to_owned(),
-                "~/.config/cozzle/settings.json",
-            ),
-        };
-        // 프로젝트 파일을 읽거나 쓰지 못하면 저장을 막고, 모든 프로젝트 쪽에 저장할지는 사용자가 고르게 한다.
-        let problem = match scope {
-            settings::Scope::Workspace => ws
-                .and_then(|ws| ws.settings.error.clone())
-                .map(|e| format!("파일을 읽지 못해 무시합니다: {e}"))
-                .or_else(|| self.settings_error.clone()),
-            settings::Scope::User => None,
-        };
+        let created = self
+            .settings_notice
+            .as_ref()
+            .filter(|n| n.key.is_none() && !locked)
+            .map(|n| {
+                let root = ws.root.clone();
+                crate::motion::appear(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(theme::TEXT_CAPTION))
+                        .text_color(theme::text_secondary())
+                        .child(n.text)
+                        .child(
+                            div()
+                                .id("settings-file-show")
+                                .text_color(theme::accent())
+                                .hover(|d| d.underline())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let file = settings::workspace_file(&root);
+                                    if let Err(e) = this.open_file(&file, None, false, window, cx) {
+                                        this.settings_error = Some(e);
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(w::SHOW),
+                        ),
+                    ("settings-notice", n.id),
+                    crate::motion::FADE,
+                )
+            });
+        // 프로젝트 파일을 읽거나 쓰지 못하면 저장을 막고, 모든 프로젝트에 저장할지는 사용자가 고르게 한다.
+        let problem = (scope == settings::Scope::Workspace && !locked)
+            .then(|| {
+                ws.settings
+                    .error
+                    .clone()
+                    .map(|e| format!("{}: {e}", w::READ_FAILED))
+                    .or_else(|| self.settings_error.clone())
+            })
+            .flatten();
         div()
-            .px(px(10.))
-            .pt(px(10.))
-            .pb(px(8.))
+            .px(px(18.))
+            .pt(px(6.))
+            .pb(px(4.))
             .flex()
             .flex_col()
-            .gap(px(6.))
-            // 프로젝트가 열려 있지 않으면 고를 것이 없다. 설명 줄만 둔다.
-            .when(ws.is_some(), |d| {
-                d.child(
-                    div()
-                        .p(px(2.))
-                        .flex()
-                        .gap(px(2.))
-                        .rounded(px(7.))
-                        .bg(theme::segment_track())
-                        .child(segment(settings::Scope::Workspace, "이 프로젝트".into()))
-                        .child(segment(settings::Scope::User, "모든 프로젝트".into())),
-                )
-            })
+            .gap(px(4.))
             .child(
                 div()
+                    .h(px(theme::ROW_H))
                     .flex()
-                    .flex_col()
-                    .text_size(px(11.))
-                    .text_color(theme::text_muted())
-                    .child(div().text_color(theme::text_secondary()).child(meaning))
-                    .child(div().truncate().child(file)),
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    // 파일을 만들면 몇 초 동안 제목 자리에 알린다. 아래 줄이 밀리지 않는다.
+                    .child(created.map_or_else(
+                        || {
+                            div()
+                                .text_size(px(theme::TEXT_SMALL))
+                                .text_color(theme::text_secondary())
+                                .child(w::SAVE_TO)
+                                .into_any_element()
+                        },
+                        IntoElement::into_any_element,
+                    ))
+                    .child(control),
             )
             .children(problem.map(|e| {
                 div()
@@ -7021,25 +7133,27 @@ impl CozzleApp {
                     .child(
                         div()
                             .id("save-to-user")
-                            .text_size(px(11.))
+                            .text_size(px(theme::TEXT_CAPTION))
                             .text_color(theme::accent())
                             .hover(|d| d.underline())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.choose_settings_scope(settings::Scope::User, cx)
                             }))
-                            .child("모든 프로젝트 설정에 저장하기"),
+                            .child(w::SAVE_TO_ALL),
                     )
             }))
     }
 
-    /// 설정 한 줄 밑에 어느 범위의 값인지 짧게 붙인다. `key`는 settings.json의 키(브라우저는 `browser.zoom`처럼).
+    /// 설정 한 줄 밑에 그 값이 어디서 왔는지 붙인다. `key`는 settings.json의 키(브라우저는 `browser.zoom`처럼).
+    /// 이 프로젝트 값이면 파란 점과 "이 프로젝트". 지우기는 마우스를 올리면 보인다(모든 프로젝트에 저장 중이면 늘 보인다).
+    /// 프로젝트 파일에 둘 수 없는 항목은 자물쇠와 "모든 프로젝트".
     fn scoped(&self, key: &'static str, row: impl IntoElement, cx: &Context<Self>) -> Div {
-        let overridden = self
-            .workspaces
-            .get(self.active_workspace)
-            .is_some_and(|ws| ws.settings.has(key));
-        // 줄 제목 밑에 붙는 작은 표시. 점은 "이 프로젝트 값"에만 붙인다.
-        let tag = |dot: bool, text: &'static str| {
+        use scope_words as w;
+        let base = div().flex().flex_col().child(row);
+        let Some(ws) = self.workspaces.get(self.active_workspace) else {
+            return base;
+        };
+        let line = || {
             div()
                 .px(px(10.))
                 .mt(px(-4.))
@@ -7047,54 +7161,65 @@ impl CozzleApp {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .text_size(px(11.))
-                .text_color(if dot {
-                    theme::accent()
-                } else {
-                    theme::text_muted()
-                })
-                .when(dot, |d| {
-                    d.child(div().size(px(6.)).rounded_full().bg(theme::accent()))
-                })
-                .child(text)
+                .text_size(px(theme::TEXT_CAPTION))
         };
-        let base = div().flex().flex_col().child(row);
-        match self.settings_scope() {
-            settings::Scope::User if overridden => {
-                base.child(tag(true, "이 프로젝트에서는 다른 값"))
-            }
-            settings::Scope::User => base,
-            // 프로젝트 파일에 둘 수 없는 항목. 여기서 바꿔도 모든 프로젝트 쪽에 쓴다.
-            settings::Scope::Workspace if settings::user_only(key) => {
-                base.child(tag(false, "모든 프로젝트에 적용"))
-            }
-            settings::Scope::Workspace if overridden => {
-                base.child(
-                    tag(true, "이 프로젝트 값").child(
+        if settings::user_only(key) {
+            return base.child(
+                line()
+                    .gap(px(4.))
+                    .text_color(theme::text_muted())
+                    .child(icon("lock", 11., theme::text_muted()))
+                    .child(w::ALL),
+            );
+        }
+        let overridden = ws.settings.has(key);
+        let notice = self
+            .settings_notice
+            .as_ref()
+            .filter(|n| n.key.as_deref() == Some(key));
+        if !overridden && notice.is_none() {
+            return base;
+        }
+        let always = self.settings_scope() == settings::Scope::User || notice.is_some();
+        // 프로젝트 값이 있는 줄의 한마디("이 프로젝트 값이 우선")는 "이 프로젝트" 자리에 바꿔 넣는다.
+        let label = |text: &'static str| match notice {
+            Some(n) => crate::motion::appear(
+                div().child(text),
+                ("settings-notice", n.id),
+                crate::motion::FADE,
+            )
+            .into_any_element(),
+            None => div().child(text).into_any_element(),
+        };
+        let tag = line()
+            .when(overridden, |d| {
+                d.text_color(theme::accent())
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(theme::accent()),
+                    )
+                    .child(label(notice.map_or(w::PROJECT, |n| n.text)))
+                    .child(
                         div()
                             .id(key)
                             .ml(px(2.))
                             .text_color(theme::text_muted())
                             .hover(|d| d.text_color(theme::text()).underline())
+                            .when(!always, |d| d.invisible().group_hover(key, |s| s.visible()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.reset_workspace_setting(key, cx)
                             }))
-                            .child("모든 프로젝트 값으로"),
-                    ),
-                )
-            }
-            settings::Scope::Workspace => match settings::safer_value(key) {
-                Some(false) => base.child(tag(
-                    false,
-                    "이 프로젝트에는 끄기만 저장 · 켜면 모든 프로젝트에 적용",
-                )),
-                Some(true) => base.child(tag(
-                    false,
-                    "이 프로젝트에는 켜기만 저장 · 끄면 모든 프로젝트에 적용",
-                )),
-                None => base,
-            },
-        }
+                            .child(w::RESET),
+                    )
+            })
+            .when(!overridden, |d| {
+                d.text_color(theme::text_secondary())
+                    .children(notice.map(|n| label(n.text)))
+            });
+        base.group(key).child(tag)
     }
 }
 

@@ -382,6 +382,29 @@ pub fn user_only(key: &str) -> bool {
     !WORKSPACE_KEYS.contains(&key) && safer_value(key).is_none()
 }
 
+/// 바뀐 값 하나가 실제로 저장되는 곳.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Target {
+    /// 이 프로젝트 파일.
+    Project,
+    /// 모든 프로젝트 파일. 사용자가 고른 대로.
+    Global,
+    /// 프로젝트 파일에 둘 수 없는 키라 고른 곳과 상관없이 모든 프로젝트 파일.
+    Locked,
+    /// 보호 항목을 느슨하게 바꾼 값이라 모든 프로젝트 파일(프로젝트 값은 지운다).
+    Looser,
+}
+
+/// 설정 화면이 `scope`를 고른 채 `key`를 `value`로 바꿀 때 어디에 쓰는지.
+pub fn target(scope: Scope, key: &str, value: &Value) -> Target {
+    match scope {
+        _ if user_only(key) => Target::Locked,
+        Scope::User => Target::Global,
+        Scope::Workspace if allowed(key, value) => Target::Project,
+        Scope::Workspace => Target::Looser,
+    }
+}
+
 /// 설정 JSON을 점으로 이은 키(`browser.zoom`) 한 줄씩으로 편다.
 fn flat(value: &Value) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
@@ -530,6 +553,7 @@ impl Overlay {
 
     /// 바뀐 키(`changes`) 가운데 워크스페이스로 둘 수 있는 것만 덮어쓰기로 남기고 파일에 쓴다.
     /// 둘 수 없는 값은 남기지 않는다(사용자 파일 몫이다). 권한 확인 생략을 켜는 값이면 덮어쓰기를 지운다.
+    /// 덮어쓰는 값이 그대로면 쓰지 않는다. 그래서 파일은 프로젝트 값이 처음 생길 때 만들어진다.
     pub fn update(&mut self, root: &Path, changes: &BTreeMap<String, Value>) -> Result<(), String> {
         let mut values = self.values.clone();
         for (key, value) in changes {
@@ -539,22 +563,20 @@ impl Overlay {
                 values.remove(key);
             }
         }
+        if values == self.values {
+            return Ok(());
+        }
         self.write(root, values)
     }
 
     /// 덮어쓰기를 지워 사용자 값으로 되돌린다.
     pub fn reset(&mut self, root: &Path, key: &str) -> Result<(), String> {
+        if !self.has(key) {
+            return Ok(());
+        }
         let mut values = self.values.clone();
         values.remove(key);
         self.write(root, values)
-    }
-
-    /// 덮어쓰는 값 없이 파일을 만든다. 사용자가 이 워크스페이스 전용 설정을 고를 때만 부른다.
-    pub fn create(&mut self, root: &Path) -> Result<(), String> {
-        if self.exists() {
-            return Ok(());
-        }
-        self.write(root, BTreeMap::new())
     }
 
     /// 파일에 쓰고, 쓰기에 성공했을 때만 값을 바꾼다. 읽지 못한 파일은 덮어쓰지 않는다(사용자가 고칠 내용을 지키려고).
@@ -958,16 +980,81 @@ mod tests {
     }
 
     #[test]
+    fn save_target_follows_scope_and_allowlist() {
+        use Scope::{User, Workspace};
+        // 겉모습 항목은 고른 곳에.
+        assert_eq!(
+            target(Workspace, "terminalFontSize", &json!(18)),
+            Target::Project
+        );
+        assert_eq!(target(User, "terminalFontSize", &json!(18)), Target::Global);
+        // 프로젝트 파일에 둘 수 없는 항목은 어느 쪽을 골라도 모든 프로젝트에.
+        for key in [
+            "terminalShell",
+            "keepAwake",
+            "browser.startPage",
+            "updateCheck",
+        ] {
+            assert_eq!(target(Workspace, key, &json!(true)), Target::Locked);
+            assert_eq!(target(User, key, &json!(true)), Target::Locked);
+        }
+        // 보호 항목은 조이는 값만 이 프로젝트에, 느슨한 값은 모든 프로젝트로 돌린다.
+        assert_eq!(
+            target(Workspace, "bypassPermissions", &json!(false)),
+            Target::Project
+        );
+        assert_eq!(
+            target(Workspace, "bypassPermissions", &json!(true)),
+            Target::Looser
+        );
+        assert_eq!(
+            target(Workspace, "terminalPasteWarning", &json!(false)),
+            Target::Looser
+        );
+        assert_eq!(
+            target(User, "terminalPasteWarning", &json!(false)),
+            Target::Global
+        );
+    }
+
+    #[test]
+    fn file_appears_on_first_project_change_and_looser_value_drops_override() {
+        let root =
+            std::env::temp_dir().join(format!("cozzle-settings-first-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let mut overlay = Overlay::load(&root);
+        // 모든 프로젝트로 가는 값만 바뀌면 파일을 만들지 않는다.
+        let global = BTreeMap::from([
+            ("keepAwake".to_owned(), json!(false)),
+            ("bypassPermissions".to_owned(), json!(true)),
+        ]);
+        overlay.update(&root, &global).unwrap();
+        overlay.reset(&root, "terminalFontSize").unwrap();
+        assert!(!overlay.exists() && !workspace_file(&root).exists());
+        // 프로젝트 값이 처음 생길 때 만든다.
+        let tighter = BTreeMap::from([
+            ("bypassPermissions".to_owned(), json!(false)),
+            ("terminalFontSize".to_owned(), json!(18)),
+        ]);
+        overlay.update(&root, &tighter).unwrap();
+        assert!(overlay.exists() && Overlay::load(&root).has("bypassPermissions"));
+        // 느슨한 값은 프로젝트 값을 지워 모든 프로젝트 값이 보이게 한다.
+        overlay.update(&root, &global).unwrap();
+        assert!(!overlay.has("bypassPermissions") && overlay.has("terminalFontSize"));
+        // 덮어쓰기 지우기.
+        overlay.reset(&root, "terminalFontSize").unwrap();
+        assert!(Overlay::load(&root).values.is_empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     #[cfg(unix)]
-    fn create_makes_empty_file_and_fails_cleanly_when_read_only() {
+    fn fails_cleanly_when_read_only() {
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("cozzle-settings-ro-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        let mut overlay = Overlay::load(&root);
-        overlay.create(&root).unwrap();
-        assert!(overlay.exists() && Overlay::load(&root).values.is_empty());
-        fs::remove_dir_all(root.join(".cozzle")).unwrap();
         // 쓸 수 없는 폴더: 저장은 실패하고 값도 그대로다.
         fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).unwrap();
         let mut overlay = Overlay::load(&root);

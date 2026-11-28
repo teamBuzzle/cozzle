@@ -154,8 +154,8 @@ pub struct Workspace {
     pub marks_busy: bool,
     /// `.cozzle/settings.json`이 사용자 설정을 덮어쓰는 값.
     pub settings: crate::settings::Overlay,
-    /// 설정 화면에서 사용자가 고른 범위. 없으면 파일이 있을 때 워크스페이스, 없을 때 사용자.
-    /// 파일이 생기거나 사라지면 비운다.
+    /// 설정 화면에서 사용자가 고른 저장할 곳. 없으면 워크스페이스(이 프로젝트).
+    /// 파일이 밖에서 생기거나 사라지면 비운다.
     pub settings_scope: Option<crate::settings::Scope>,
 }
 
