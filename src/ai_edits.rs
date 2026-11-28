@@ -47,8 +47,11 @@ pub struct Found {
 #[derive(Default)]
 pub struct Tails {
     offsets: HashMap<PathBuf, (u64, Instant)>,
-    codex: HashMap<PathBuf, (Instant, Option<PathBuf>)>,
+    /// (프로세스 번호, 작업 폴더) → (찾은 때, 그 Codex가 쓰는 기록).
+    codex: HashMap<(Option<u32>, PathBuf), (Instant, Option<PathBuf>)>,
     started: Option<SystemTime>,
+    /// 지난번에 읽은 (프로세스 번호, 기록 파일, 읽은 자리). 화면 상태 덤프가 쓴다.
+    pub watched: Vec<(Option<u32>, PathBuf, u64)>,
 }
 
 impl Tails {
@@ -57,9 +60,12 @@ impl Tails {
         let started = *self.started.get_or_insert_with(SystemTime::now);
         let now = Instant::now();
         let mut found = Vec::new();
+        self.watched.clear();
         for target in targets {
             for file in self.files(target, now) {
                 let lines = self.read_new(&file, started, now);
+                let offset = self.offsets.get(&file).map_or(0, |(o, _)| *o);
+                self.watched.push((target.pid, file.clone(), offset));
                 for line in lines {
                     let paths = match target.agent {
                         Agent::Claude => claude_paths(&line, &target.cwd),
@@ -97,16 +103,21 @@ impl Tails {
                 files
             }
             Agent::Codex => {
+                let key = (target.pid, target.cwd.clone());
                 let cached = self
                     .codex
-                    .get(&target.cwd)
+                    .get(&key)
                     .filter(|(at, _)| now.duration_since(*at) < CODEX_LOOKUP);
                 let file = match cached {
                     Some((_, file)) => file.clone(),
                     None => {
-                        let file = sessions::latest_file(Agent::Codex, &target.cwd)
+                        // 같은 폴더에 Codex가 여럿이어도 탭마다 제 기록을 따라가게 프로세스가 연 파일을 먼저 본다.
+                        let file = target
+                            .pid
+                            .and_then(sessions::codex_pid_session)
+                            .or_else(|| sessions::latest_file(Agent::Codex, &target.cwd))
                             .filter(|p| p.extension().is_some_and(|e| e == "jsonl"));
-                        self.codex.insert(target.cwd.clone(), (now, file.clone()));
+                        self.codex.insert(key, (now, file.clone()));
                         file
                     }
                 };

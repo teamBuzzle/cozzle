@@ -9,14 +9,58 @@ use crate::ai_edits::{Edit, Edits, Tails, Target};
 const POLL: Duration = Duration::from_millis(500);
 /// 아무것도 없을 때 에이전트가 켜졌는지 보는 간격.
 const IDLE: Duration = Duration::from_secs(2);
-/// 묶음이 길어져도 파일 나무를 가리지 않게 이만큼까지만 키운다.
+/// 높이를 정하기 전에는 줄 수만큼 키우되 이만큼까지만.
 const MAX_HEIGHT: f32 = 200.;
+/// 끌어서 줄일 수 있는 가장 낮은 높이(머리 줄과 한두 줄).
+const MIN_HEIGHT: f32 = 60.;
+/// 끌어 올려도 파일 나무에 남기는 높이.
+const TREE_MIN: f32 = 120.;
+/// 나무와 묶음 사이 끌기 손잡이의 높이.
+const DIVIDER: f32 = 5.;
 
 #[derive(Default)]
 pub(super) struct AiEdits {
     pub(super) edits: Edits,
     folded: bool,
+    /// 끌어서 정한 묶음 높이. 없으면 줄 수만큼.
+    pub(super) height: Option<f32>,
+    /// 지난번에 읽은 기록 파일. 화면 상태 덤프가 쓴다.
+    watched: Vec<(Option<u32>, PathBuf, u64)>,
+    /// 지난번에 그린 묶음의 아래 끝(창 안 y). 끌 때 높이를 이 자리에서 잰다.
+    bottom: std::rc::Rc<std::cell::Cell<f32>>,
+    /// 디버그 빌드에서 그린 자리(머리 줄·손잡이·줄). 화면 상태 덤프가 누를 자리를 알려 준다.
+    #[cfg(debug_assertions)]
+    probes: Probes,
 }
+
+impl AiEdits {
+    /// 부모(`relative`)를 꽉 채워 그려진 자리를 적는 조각. 릴리스 빌드에서는 아무것도 하지 않는다.
+    fn probe(&self, name: String) -> AnyElement {
+        #[cfg(debug_assertions)]
+        {
+            let probes = self.probes.clone();
+            canvas(
+                move |bounds, _, _| probes.borrow_mut().push((name, bounds)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element()
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = name;
+            div().into_any_element()
+        }
+    }
+}
+
+/// 그린 자리를 이름과 함께 모은다.
+#[cfg(debug_assertions)]
+type Probes = std::rc::Rc<std::cell::RefCell<Vec<(String, Bounds<Pixels>)>>>;
+
+/// 나무와 "AI 편집 중" 사이 손잡이를 끄는 중.
+pub(super) struct AiResize;
 
 impl CozzleApp {
     pub(super) fn watch_ai_edits(cx: &mut Context<Self>) {
@@ -34,7 +78,9 @@ impl CozzleApp {
                     })
                     .await;
                 tails = back;
+                let watched = tails.watched.clone();
                 let Ok(live) = this.update(cx, |this, cx| {
+                    this.ai.watched = watched;
                     let now = std::time::Instant::now();
                     let mut changed = !found.is_empty();
                     for edit in found {
@@ -76,7 +122,20 @@ impl CozzleApp {
             .collect()
     }
 
-    /// 파일 나무 아래 묶음. 보고 있는 워크스페이스에 줄이 없으면 그리지 않는다.
+    /// 손잡이를 끄는 동안 묶음 높이를 포인터에 맞춘다. 창 전체에 걸려 있다.
+    pub(super) fn drag_ai_edits(
+        &mut self,
+        event: &DragMoveEvent<AiResize>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let bottom = self.ai.bottom.get();
+        let top = f32::from(event.bounds.origin.y) + BAR_HEIGHT * 2. + TREE_MIN;
+        let y = f32::from(event.event.position.y);
+        self.ai.height = Some(ai_height(bottom - y, bottom - top));
+        cx.notify();
+    }
+
     /// 보고 있는 워크스페이스의 줄. 비면 묶음을 그리지 않는다.
     fn shown_ai_edits(&self) -> Option<(&Path, Vec<&Edit>)> {
         let root = &self.workspaces.get(self.active_workspace)?.root;
@@ -92,6 +151,8 @@ impl CozzleApp {
 
     pub(super) fn render_ai_edits(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (root, edits) = self.shown_ai_edits()?;
+        #[cfg(debug_assertions)]
+        self.ai.probes.borrow_mut().clear();
         let live = edits.iter().filter(|e| !e.leaving).count();
         let folded = self.ai.folded;
         let header = div()
@@ -105,6 +166,7 @@ impl CozzleApp {
             .rounded(px(6.))
             .relative()
             .child(crate::motion::hover_fill(theme::row_hover(), 6.))
+            .child(self.ai.probe("header".into()))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.ai.folded = !this.ai.folded;
                 cx.notify();
@@ -132,25 +194,67 @@ impl CozzleApp {
                     .text_color(theme::text_muted())
                     .child(live.to_string()),
             );
+        let height = self.ai.height.filter(|_| !folded);
         let rows = div()
             .id("ai-edits-rows")
-            .max_h(px(MAX_HEIGHT))
+            .map(|d| match height {
+                Some(_) => d.flex_1().min_h(px(0.)),
+                None => d.max_h(px(MAX_HEIGHT)),
+            })
             .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(1.))
             .children(edits.iter().map(|edit| self.ai_edit_row(edit, root, cx)));
+        // 손잡이: 올리면 강조선, 끌면 높이, 두 번 누르면 줄 수만큼으로 돌아간다.
+        let divider = div()
+            .id("ai-edits-resize")
+            .group("ai-edits-resize")
+            .absolute()
+            .top(px(-DIVIDER / 2.))
+            .left_0()
+            .right_0()
+            .h(px(DIVIDER))
+            .flex()
+            .items_center()
+            .cursor_row_resize()
+            .child(self.ai.probe("divider".into()))
+            .child(
+                div()
+                    .w_full()
+                    .h(px(2.))
+                    .group_hover("ai-edits-resize", |s| s.bg(theme::accent())),
+            )
+            .on_drag(AiResize, |_, _, _, cx| cx.new(|_| NoPreview))
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    this.ai.height = None;
+                    cx.notify();
+                }
+            }));
         let section = div()
+            .relative()
             .flex_shrink_0()
             .flex()
             .flex_col()
+            .when_some(height, |d, h| d.h(px(h)))
             .px(px(8.))
             .pt(px(4.))
             .pb(px(8.))
             .border_t_1()
             .border_color(theme::border())
             .child(header)
-            .when(!folded, |d| d.child(rows));
+            .when(!folded, |d| d.child(rows))
+            .child(divider)
+            .child({
+                let bottom = self.ai.bottom.clone();
+                canvas(
+                    move |b, _, _| bottom.set(f32::from(b.origin.y + b.size.height)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0()
+            });
         // 마지막 줄까지 흐려지면 묶음도 함께 흐려진다.
         Some(if live == 0 {
             crate::motion::fade_out(section, "ai-edits-out").into_any_element()
@@ -201,6 +305,7 @@ impl CozzleApp {
             .pr(px(6.))
             .rounded(px(6.))
             .relative()
+            .child(self.ai.probe(format!("row:{name}")))
             .when(!deleted, |r| {
                 r.child(crate::motion::hover_fill(theme::row_hover(), 6.))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -258,6 +363,11 @@ impl CozzleApp {
     }
 }
 
+/// 끌어서 정한 높이를 `room`(나무에 남길 높이를 뺀 자리) 안으로 맞춘다.
+fn ai_height(raw: f32, room: f32) -> f32 {
+    raw.clamp(MIN_HEIGHT, room.max(MIN_HEIGHT))
+}
+
 /// 한 줄에 적는 것. 그리기와 화면 상태 덤프가 함께 쓴다.
 struct RowText {
     name: String,
@@ -294,7 +404,25 @@ fn row_text(edit: &Edit, root: &Path) -> RowText {
 #[cfg(debug_assertions)]
 impl CozzleApp {
     /// `COZZLE_TEST_INPUT`의 `dump`: 화면을 찍지 않고 "AI 편집 중" 묶음을 확인하려고 그리는 값을 JSON으로 낸다.
-    pub(crate) fn test_dump(&self, cx: &App) -> serde_json::Value {
+    pub(crate) fn test_dump(&self, window: &Window, cx: &App) -> serde_json::Value {
+        let size = window.viewport_size();
+        let tabs: Vec<serde_json::Value> = self
+            .workspaces
+            .get(self.active_workspace)
+            .map(|ws| {
+                ws.tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(t, tab)| {
+                        serde_json::json!({
+                            "active": t == self.active_tab,
+                            "file": tab.file.as_ref().map(|f| f.display().to_string()),
+                            "preview": tab.preview,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let files = self.panel == Panel::Files;
         let shown = self.shown_ai_edits().filter(|_| files);
         let rows: Vec<serde_json::Value> = shown
@@ -321,9 +449,26 @@ impl CozzleApp {
                 "title": tr("app.files.ai_edits"),
                 "count": rows.iter().filter(|r| r["leaving"] == false).count(),
                 "folded": self.ai.folded,
+                "height": self.ai.height,
+                "bounds": self.ai.probes.borrow().iter().map(|(name, b)| serde_json::json!({
+                    "name": name,
+                    "x": f32::from(b.origin.x),
+                    "y": f32::from(b.origin.y),
+                    "w": f32::from(b.size.width),
+                    "h": f32::from(b.size.height),
+                })).collect::<Vec<_>>(),
                 "rows": rows,
             },
             "status_bar": self.dump_status_bar(cx),
+            "window": { "width": f32::from(size.width), "height": f32::from(size.height) },
+            "inspector_width": self.inspector_width,
+            "watched": self.ai.watched.iter().map(|(pid, path, offset)| serde_json::json!({
+                "pid": pid,
+                "file": path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                "offset": offset,
+            })).collect::<Vec<_>>(),
+            "status_height": STATUS_HEIGHT,
+            "tabs": tabs,
             "workspace": self.workspaces.get(self.active_workspace).map(|w| w.root.display().to_string()),
             "agents": self.ai_edit_targets(cx).iter().map(|t| serde_json::json!({
                 "agent": t.agent.label(),
@@ -339,5 +484,17 @@ impl CozzleApp {
                     lines[lines.len().saturating_sub(5)..].join("\n")
                 }),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn clamps_divider_height() {
+        assert_eq!(super::ai_height(10., 500.), super::MIN_HEIGHT);
+        assert_eq!(super::ai_height(180., 500.), 180.);
+        assert_eq!(super::ai_height(900., 500.), 500.);
+        // 창이 너무 낮아도 최소 높이는 지킨다.
+        assert_eq!(super::ai_height(100., 20.), super::MIN_HEIGHT);
     }
 }

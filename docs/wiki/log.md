@@ -2,6 +2,7 @@
 
 ## 2026-11-28
 
+* **Update**: Right panel: the AI Editing list has a resizable divider whose height is kept, and each Codex tab follows its own session record.
 * **Update**: Git graph toolbar (Fetch, Pull with mode choice, Push or Publish Branch with ahead/behind counts, Branch, Stash, Pop, Commit, Refresh), the full commit and label right-click menus, and the confirm line for actions that lose work. Rewrote the actions part of Git graph.
 * **Update**: Git graph: pointing at `+N` in the Branch/Tag column unfolds all labels of the row in place.
 * **Update**: Git graph avatars: github.com repositories ask the GitHub API for the author's avatar (repository name and commit hashes only), "no image" is remembered for a day, and commits show an avatar only where the author changes. Updated Git graph, Security and Privacy and FAQ.

@@ -69,7 +69,7 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                         let dumped = cx.update(|window, cx| {
                             let selected = gpui_kit::base::TextSelection::selected_text(window, cx);
                             this.read_with(cx, |app, cx| {
-                                let mut state = app.test_dump(cx);
+                                let mut state = app.test_dump(window, cx);
                                 let mut sub = app.subagent_dump(cx);
                                 sub["selected_text"] = selected.into();
                                 state["subagents"] = sub;

@@ -3483,6 +3483,7 @@ impl Render for CozzleApp {
                 }
             }))
             .on_drag_move(cx.listener(Self::drag_side))
+            .on_drag_move(cx.listener(Self::drag_ai_edits))
             .size_full()
             .flex()
             .flex_col()
@@ -7416,6 +7417,7 @@ impl CozzleApp {
             settings_tab: SettingsTab::ALL
                 .iter()
                 .position(|&t| t == self.settings_tab),
+            ai_edits_height: self.ai.height,
         }
     }
 
@@ -7596,6 +7598,7 @@ impl CozzleApp {
             self.inspector_width = side.width.clamp(INSPECTOR_MIN, SIDE_MAX);
             self.inspector_hidden = side.hidden;
         }
+        self.ai.height = saved.ai_edits_height;
         let saved_split = saved.split.as_ref();
         let mut split_ids = [None, None];
         let mut second_ids = std::collections::BTreeSet::new();

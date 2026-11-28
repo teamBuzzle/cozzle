@@ -72,11 +72,12 @@ Below the tree, **AI Editing** (AI 편집 중) lists the files that Claude Code 
 - Each row shows the file name, its folder in the workspace, and the agent (**Claude** or **Codex**) in the agent's color.
 - Click a row to open the file in a preview tab. A deleted file is struck through.
 - Click the header to collapse the list. The section is hidden when the list is empty.
+- Drag the line above the list to change its height. Double-click the line to fit the rows again. cozzle keeps the height after a restart.
 - Only files inside the workspace folder appear.
 
 cozzle reads the agent's session record, not file changes on disk, so your own edits do not appear:
 - Claude Code: the `Edit`, `MultiEdit`, `Write` and `NotebookEdit` tools, including those of subagents.
-- Codex: file changes from `apply_patch`.
+- Codex: file changes from `apply_patch`. When several Codex sessions run in one folder, each tab follows the session record that its own process has open.
 
 ## Source Control
 

@@ -138,6 +138,95 @@ pub fn claude_pid_info(pid: u32) -> Option<Value> {
     serde_json::from_str(&text).ok()
 }
 
+/// 그 pid(또는 그 아래 프로세스)의 Codex가 열어 둔 세션 기록. Codex는 세션 내내 기록 파일을 열어 둔다.
+/// 실행 파일을 감싼 프로세스가 앞에 설 수 있어 아래 프로세스까지 본다.
+pub fn codex_pid_session(pid: u32) -> Option<PathBuf> {
+    let sessions = codex_dir(&home_dir()?).join("sessions");
+    pid_rollout(pid, &sessions)
+}
+
+fn pid_rollout(pid: u32, sessions: &Path) -> Option<PathBuf> {
+    let sessions = sessions.canonicalize().ok()?;
+    open_files(&with_children(pid))
+        .into_iter()
+        .filter(|p| p.starts_with(&sessions) && is_rollout(p))
+        .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+}
+
+fn is_rollout(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "jsonl")
+        && path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("rollout-"))
+}
+
+/// pid와 그 아래 모든 프로세스.
+fn with_children(pid: u32) -> Vec<u32> {
+    let table = std::process::Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid="])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let pairs: Vec<(u32, u32)> = table
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace().map(|w| w.parse().ok());
+            Some((w.next()??, w.next()??))
+        })
+        .collect();
+    descendants(pid, &pairs)
+}
+
+fn descendants(pid: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
+    let mut out = vec![pid];
+    let mut i = 0;
+    while let Some(&parent) = out.get(i) {
+        out.extend(
+            pairs
+                .iter()
+                .filter(|(_, pp)| *pp == parent)
+                .map(|(p, _)| *p),
+        );
+        i += 1;
+    }
+    out
+}
+
+/// 프로세스들이 열어 둔 파일. Linux는 `/proc`, 그 밖은 `lsof`.
+fn open_files(pids: &[u32]) -> Vec<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return pids
+            .iter()
+            .flat_map(|pid| {
+                fs::read_dir(format!("/proc/{pid}/fd"))
+                    .into_iter()
+                    .flatten()
+            })
+            .flatten()
+            .filter_map(|e| fs::read_link(e.path()).ok())
+            .collect();
+    }
+    let list = pids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    std::process::Command::new("lsof")
+        .args(["-n", "-P", "-a", "-p", &list, "-Fn"])
+        .output()
+        .map(|o| parse_lsof(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default()
+}
+
+/// `lsof -Fn` 출력에서 파일 이름(`n`으로 시작하는 줄).
+fn parse_lsof(text: &str) -> Vec<PathBuf> {
+    text.lines()
+        .filter_map(|l| l.strip_prefix('n'))
+        .filter(|n| n.starts_with('/'))
+        .map(PathBuf::from)
+        .collect()
+}
+
 /// 세션 정보가 가리키는 기록 파일. 폴더 이름을 바꾸는 설정이 있어도 찾게,
 /// 계산한 자리에 없으면 `projects/*/<세션>.jsonl`을 찾아본다.
 pub fn claude_pid_session(info: &Value, cwd: &Path) -> Option<PathBuf> {
@@ -717,6 +806,49 @@ mod tests {
         );
         assert!(agent_of_word("2.1.332").is_none());
         assert!(agent_of_word("-zsh").is_none());
+    }
+
+    #[test]
+    fn finds_codex_rollout_of_process_tree() {
+        let pairs = [(10, 1), (11, 10), (12, 11), (20, 1)];
+        assert_eq!(descendants(10, &pairs), vec![10, 11, 12]);
+        let files = parse_lsof(
+            "p11\nfcwd\nn/w\nf3\nn/h/.codex/sessions/2026/11/28/rollout-a.jsonl\nf4\nnlocalhost:1->x\n",
+        );
+        assert_eq!(
+            files,
+            vec![
+                PathBuf::from("/w"),
+                PathBuf::from("/h/.codex/sessions/2026/11/28/rollout-a.jsonl")
+            ]
+        );
+        assert!(is_rollout(&files[1]));
+        assert!(!is_rollout(Path::new("/h/.codex/sessions/x.jsonl.zst")));
+    }
+
+    #[test]
+    fn finds_rollout_held_open_by_child_process() {
+        // 감싼 셸 아래 프로세스가 기록을 열어 둔다. 다른 기록은 열려 있지 않다.
+        let dir = temp("pid").canonicalize().unwrap();
+        let held = dir.join("rollout-held.jsonl");
+        fs::write(dir.join("rollout-other.jsonl"), "").unwrap();
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("exec 3>>'{}'; sleep 30 & wait", held.display()))
+            .spawn()
+            .unwrap();
+        let mut found = None;
+        for _ in 0..50 {
+            found = pid_rollout(child.id(), &dir);
+            if found.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(found, Some(held));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -22,6 +22,8 @@ pub struct Saved {
     /// 우측 패널에서 보던 구역과 설정 탭(앱의 목록 순서).
     pub panel: Option<usize>,
     pub settings_tab: Option<usize>,
+    /// 파일 패널 아래 "AI 편집 중" 묶음의 높이. 끌어서 정하기 전에는 없다.
+    pub ai_edits_height: Option<f32>,
 }
 
 /// 사이드바 하나의 넓이와 접힘.
@@ -149,6 +151,7 @@ fn to_json(saved: &Saved) -> Value {
         "inspector": saved.inspector.map(side_json),
         "panel": saved.panel,
         "settingsTab": saved.settings_tab,
+        "aiEditsHeight": saved.ai_edits_height,
         "workspaces": saved.workspaces.iter().map(|ws| json!({
             "root": ws.root,
             "open": ws.open,
@@ -238,6 +241,7 @@ fn from_json(value: &Value) -> Option<Saved> {
         inspector: side_from(&value["inspector"]),
         panel: value["panel"].as_u64().map(|n| n as usize),
         settings_tab: value["settingsTab"].as_u64().map(|n| n as usize),
+        ai_edits_height: value["aiEditsHeight"].as_f64().map(|h| h as f32),
     })
 }
 
@@ -477,8 +481,10 @@ mod tests {
             inspector: None,
             panel: Some(5),
             settings_tab: Some(1),
+            ai_edits_height: Some(140.),
         };
         let back = from_json(&to_json(&saved)).unwrap();
+        assert_eq!(back.ai_edits_height, Some(140.));
         assert_eq!(back.active_tab, 1);
         let split = back.split.as_ref().unwrap();
         assert_eq!((split.panes, split.active, split.down), ([1, 0], 1, true));
@@ -548,6 +554,7 @@ mod tests {
             inspector: None,
             panel: Some(5),
             settings_tab: Some(1),
+            ai_edits_height: None,
         };
         let mut back = from_json(&to_json(&saved)).unwrap();
         // session.json에는 터미널 글·편집 글이 들어가지 않는다.
