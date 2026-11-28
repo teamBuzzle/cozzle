@@ -215,6 +215,76 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// git을 돌려 성공하면 표준 출력, 실패하면 오류 메시지를 돌려준다.
+fn git_result(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map_err(|e| format!("git을 실행하지 못했습니다: {e}"))?;
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+    if output.status.success() {
+        Ok(text(&output.stdout))
+    } else {
+        Err(text(&output.stderr))
+    }
+}
+
+/// 검색 결과 한 줄.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub path: String,
+    pub line: usize,
+    pub text: String,
+}
+
+/// 검색 결과를 이만큼만 보여 준다.
+const MAX_HITS: usize = 500;
+
+/// 추적 중이거나 무시되지 않은 새 파일에서 대소문자 구분 없이 글자 그대로 찾는다.
+/// 팀원 누구에게나 있는 git만 쓴다.
+pub fn search(root: &Path, query: &str) -> Result<Vec<Hit>, String> {
+    match git_result(
+        root,
+        &["grep", "-n", "-I", "-i", "-F", "--untracked", "-e", query],
+    ) {
+        Ok(out) => Ok(parse_hits(&out)),
+        // git grep은 찾은 게 없으면 메시지 없이 실패한다.
+        Err(message) if message.is_empty() => Ok(Vec::new()),
+        Err(message) => Err(message),
+    }
+}
+
+fn parse_hits(out: &str) -> Vec<Hit> {
+    out.lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, ':');
+            let path = parts.next()?.to_owned();
+            let line = parts.next()?.parse().ok()?;
+            let text = parts.next()?.trim().chars().take(200).collect();
+            Some(Hit { path, line, text })
+        })
+        .take(MAX_HITS)
+        .collect()
+}
+
+/// 모든 변경을 올리고 커밋한다. 훅은 그대로 돈다.
+pub fn commit_all(root: &Path, message: &str) -> Result<String, String> {
+    git_result(root, &["add", "--all"])?;
+    git_result(root, &["commit", "--message", message])
+}
+
+pub fn push(root: &Path) -> Result<String, String> {
+    git_result(root, &["push"]).map(|out| {
+        if out.is_empty() {
+            "올렸습니다".into()
+        } else {
+            out
+        }
+    })
+}
+
 pub fn git_branch(dir: &Path) -> Option<String> {
     let name = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])?
         .trim()
@@ -253,6 +323,37 @@ fn parse_status(out: &str) -> Vec<Change> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commits_all_changes_and_searches() {
+        let dir = std::env::temp_dir().join(format!("cozzle-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        git_result(&dir, &["init", "-q"]).unwrap();
+        git_result(&dir, &["config", "user.email", "test@example.com"]).unwrap();
+        git_result(&dir, &["config", "user.name", "Test"]).unwrap();
+        fs::write(dir.join("a.txt"), "Hello Cozzle\n").unwrap();
+
+        assert_eq!(search(&dir, "cozzle").unwrap()[0].line, 1);
+        assert!(search(&dir, "없는 낱말").unwrap().is_empty());
+        assert!(commit_all(&dir, "").is_err());
+        commit_all(&dir, "첫 커밋").unwrap();
+        assert!(git_status(&dir).is_empty());
+        assert_eq!(
+            git_result(&dir, &["log", "--format=%s"]).unwrap(),
+            "첫 커밋"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn parses_grep_hits() {
+        let hits = parse_hits("src/a.rs:12:    let x = 1;\nREADME.md:3:a:b");
+        assert_eq!(hits[0].path, "src/a.rs");
+        assert_eq!(hits[0].line, 12);
+        assert_eq!(hits[0].text, "let x = 1;");
+        assert_eq!(hits[1].text, "a:b");
+    }
 
     #[test]
     fn parses_porcelain_status() {

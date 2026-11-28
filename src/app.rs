@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui_cn::terminal::{
     LocalTerminalOptions, Terminal, TerminalEvent, TerminalState, WorkingDirectory,
 };
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -12,7 +13,7 @@ use crate::graph::{self, Graph, GraphState};
 use crate::sessions::{self, Agent, Session};
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
-use crate::workspace::{TabKind, Workspace};
+use crate::workspace::{self as ws_git, Hit, TabKind, Workspace};
 
 const SIDEBAR_WIDTH: f32 = 240.;
 const INSPECTOR_WIDTH: f32 = 304.;
@@ -58,10 +59,33 @@ pub struct CozzleApp {
     new_tab_menu: Option<usize>,
     sessions: Vec<Session>,
     usage: Usage,
+    search_input: Entity<InputState>,
+    /// 마지막 검색의 결과. 검색 중이면 `None`.
+    search: Option<Result<Vec<Hit>, String>>,
+    searched: bool,
+    commit_input: Entity<InputState>,
+    git_busy: bool,
+    /// 마지막 커밋·올리기의 결과.
+    git_result: Option<Result<String, String>>,
 }
 
 impl CozzleApp {
-    pub fn new(roots: Vec<PathBuf>, cx: &mut Context<Self>) -> Self {
+    pub fn new(roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("이 워크스페이스에서 찾기 (Enter)"));
+        cx.subscribe(&search_input, |this, _, event, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.run_search(cx);
+            }
+        })
+        .detach();
+        let commit_input = cx.new(|cx| InputState::new(window, cx).placeholder("커밋 메시지"));
+        cx.subscribe(&commit_input, |this, _, event, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.commit(cx);
+            }
+        })
+        .detach();
         let app = Self {
             workspaces: roots.into_iter().map(Workspace::open).collect(),
             active_workspace: 0,
@@ -70,6 +94,12 @@ impl CozzleApp {
             new_tab_menu: None,
             sessions: Vec::new(),
             usage: Usage::default(),
+            search_input,
+            search: Some(Ok(Vec::new())),
+            searched: false,
+            commit_input,
+            git_busy: false,
+            git_result: None,
         };
         app.reload_sessions(cx);
         Self::watch_usage(cx);
@@ -89,6 +119,86 @@ impl CozzleApp {
             .ok();
         })
         .detach();
+    }
+
+    fn run_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.search_input.read(cx).value().trim().to_owned();
+        if query.is_empty() || self.search.is_none() {
+            return;
+        }
+        let root = self.workspaces[self.active_workspace].root.clone();
+        self.search = None;
+        self.searched = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move { ws_git::search(&root, &query) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.search = Some(found);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn commit(&mut self, cx: &mut Context<Self>) {
+        let message = self.commit_input.read(cx).value().trim().to_owned();
+        if message.is_empty() {
+            self.git_result = Some(Err("커밋 메시지를 적어 주세요".into()));
+            cx.notify();
+            return;
+        }
+        self.run_git(cx, move |root| ws_git::commit_all(root, &message), true);
+    }
+
+    fn push(&mut self, cx: &mut Context<Self>) {
+        self.run_git(cx, ws_git::push, false);
+    }
+
+    /// 커밋·올리기를 뒤에서 돌리고, 끝나면 변경 목록을 다시 읽는다.
+    fn run_git(
+        &mut self,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
+        clear_message: bool,
+    ) {
+        if self.git_busy {
+            return;
+        }
+        let workspace = self.active_workspace;
+        let root = self.workspaces[workspace].root.clone();
+        self.git_busy = true;
+        self.git_result = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { job(&root) }).await;
+            this.update(cx, |this, cx| {
+                if clear_message && result.is_ok() {
+                    this.clear_commit_message(cx);
+                }
+                this.git_busy = false;
+                this.git_result = Some(result);
+                if let Some(ws) = this.workspaces.get_mut(workspace) {
+                    ws.refresh_git();
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn clear_commit_message(&mut self, cx: &mut Context<Self>) {
+        let input = self.commit_input.clone();
+        if let Some(window) = cx.active_window() {
+            window
+                .update(cx, |_, window, cx| {
+                    input.update(cx, |state, cx| state.set_value("", window, cx));
+                })
+                .ok();
+        }
     }
 
     /// 사용량을 지금 한 번, 그 뒤로 1분마다 다시 읽는다.
@@ -363,6 +473,18 @@ fn note(text: &'static str) -> Div {
         .py(px(6.))
         .text_size(px(12.))
         .text_color(theme::text_muted())
+        .child(text)
+}
+
+/// 커밋·검색 결과 한 줄. 실패면 붉게.
+fn status_line(text: String, failed: bool) -> Div {
+    div()
+        .text_size(px(12.))
+        .text_color(if failed {
+            theme::deleted()
+        } else {
+            theme::text_secondary()
+        })
         .child(text)
 }
 
@@ -875,8 +997,8 @@ impl CozzleApp {
 
         let body: AnyElement = match self.panel {
             Panel::Files => self.render_files(cx).into_any_element(),
-            Panel::SourceControl => self.render_changes().into_any_element(),
-            Panel::Search => note("검색은 다음 단계에서 붙입니다.").into_any_element(),
+            Panel::SourceControl => self.render_changes(cx).into_any_element(),
+            Panel::Search => self.render_search().into_any_element(),
             Panel::Sessions => self.render_sessions().into_any_element(),
         };
 
@@ -990,11 +1112,61 @@ impl CozzleApp {
             }))
     }
 
-    fn render_changes(&self) -> impl IntoElement {
+    fn render_changes(&self, cx: &Context<Self>) -> impl IntoElement {
         let ws = &self.workspaces[self.active_workspace];
+        let button = |id: &'static str, label: &'static str, primary: bool| {
+            div()
+                .id(id)
+                .flex_1()
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .font_weight(FontWeight::MEDIUM)
+                .bg(if primary {
+                    theme::accent()
+                } else {
+                    theme::selection()
+                })
+                .text_color(theme::text())
+                .when(self.git_busy, |b| b.opacity(0.5))
+                .child(label)
+        };
         div()
             .flex()
             .flex_col()
+            .child(
+                div()
+                    .px(px(10.))
+                    .pt(px(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(Input::new(&self.commit_input))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(
+                                button("commit", "커밋", true)
+                                    .on_click(cx.listener(|this, _, _, cx| this.commit(cx))),
+                            )
+                            .child(
+                                button("push", "올리기", false)
+                                    .on_click(cx.listener(|this, _, _, cx| this.push(cx))),
+                            ),
+                    )
+                    .when(self.git_busy, |d| {
+                        d.child(status_line("실행 중…".into(), false))
+                    })
+                    .children(self.git_result.as_ref().map(|result| match result {
+                        Ok(out) => {
+                            status_line(out.lines().next().unwrap_or("완료").to_owned(), false)
+                        }
+                        Err(error) => status_line(error.clone(), true),
+                    })),
+            )
             .child(section_label("변경 사항"))
             .when(ws.changes.is_empty(), |d| d.child(note("변경된 파일 없음")))
             .children(ws.changes.iter().map(|change| {
@@ -1025,9 +1197,74 @@ impl CozzleApp {
                             .child(change.label()),
                     )
             }))
-            .child(note(
-                "커밋과 올리기는 직접 누를 때만 실행됩니다. 버튼은 다음 단계에서 붙입니다.",
-            ))
+    }
+
+    fn render_search(&self) -> impl IntoElement {
+        let body: AnyElement = match &self.search {
+            None => note("찾는 중…").into_any_element(),
+            Some(Err(error)) => status_line(error.clone(), true)
+                .px(px(10.))
+                .into_any_element(),
+            Some(Ok(hits)) if hits.is_empty() && self.searched => {
+                note("찾은 결과 없음").into_any_element()
+            }
+            Some(Ok(hits)) => {
+                let mut rows: Vec<AnyElement> = Vec::new();
+                let mut last_path: Option<&str> = None;
+                for hit in hits {
+                    if last_path != Some(hit.path.as_str()) {
+                        last_path = Some(hit.path.as_str());
+                        rows.push(
+                            div()
+                                .px(px(10.))
+                                .pt(px(8.))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate()
+                                .child(hit.path.clone())
+                                .into_any_element(),
+                        );
+                    }
+                    rows.push(
+                        div()
+                            .h(px(22.))
+                            .px(px(10.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(12.))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(32.))
+                                    .text_color(theme::text_muted())
+                                    .font_family(theme::mono_font())
+                                    .child(hit.line.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_color(theme::text_secondary())
+                                    .child(hit.text.clone()),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                div().flex().flex_col().children(rows).into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px(px(10.))
+                    .pt(px(10.))
+                    .child(Input::new(&self.search_input)),
+            )
+            .child(body)
     }
 
     fn render_sessions(&self) -> impl IntoElement {

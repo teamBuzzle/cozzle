@@ -32,6 +32,8 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             gpui_cn::init(cx);
+            // 입력 칸 같은 구성요소도 앱처럼 어두운 색을 쓴다.
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
             cx.bind_keys(gpui_cn::terminal::default_key_bindings());
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
@@ -46,8 +48,8 @@ fn main() {
                 ))),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, move |_, cx| {
-                cx.new(|cx| CozzleApp::new(roots, cx))
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| CozzleApp::new(roots, window, cx))
             })
             .expect("Cozzle 창을 열지 못했습니다");
             cx.activate(true);
