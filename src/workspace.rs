@@ -44,6 +44,19 @@ impl TabKind {
     pub fn is_agent(self) -> bool {
         matches!(self, TabKind::Claude | TabKind::Codex)
     }
+
+    /// 탭이 셸을 연 뒤 바로 입력할 명령. 에이전트가 끝나도 셸은 남는다.
+    pub fn startup_command(self) -> Option<&'static str> {
+        match self {
+            TabKind::Claude => Some("claude\n"),
+            TabKind::Codex => Some("codex\n"),
+            TabKind::Shell | TabKind::Graph => None,
+        }
+    }
+
+    pub fn has_terminal(self) -> bool {
+        self != TabKind::Graph
+    }
 }
 
 pub struct Tab {
@@ -51,6 +64,8 @@ pub struct Tab {
     pub cwd: PathBuf,
     /// 에이전트 탭이 작업 중인 브랜치. 에이전트가 아니면 비운다.
     pub branch: Option<String>,
+    /// 처음 화면에 보일 때 만든다. Git 그래프 탭은 비운다.
+    pub terminal: Option<gpui_kit::Entity<gpui_cn::terminal::TerminalState>>,
 }
 
 impl Tab {
@@ -60,7 +75,12 @@ impl Tab {
         } else {
             None
         };
-        Self { kind, cwd, branch }
+        Self {
+            kind,
+            cwd,
+            branch,
+            terminal: None,
+        }
     }
 }
 

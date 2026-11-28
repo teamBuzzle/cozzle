@@ -2,6 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+use gpui_cn::terminal::{
+    LocalTerminalOptions, Terminal, TerminalEvent, TerminalState, WorkingDirectory,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -140,6 +143,67 @@ impl CozzleApp {
         }
     }
 
+    /// 보이는 탭에 터미널이 없으면 만든다. 셸은 탭의 작업 폴더에서 시작한다.
+    fn ensure_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self
+            .workspaces
+            .get_mut(self.active_workspace)
+            .and_then(|ws| ws.tabs.get_mut(self.active_tab))
+        else {
+            return;
+        };
+        if tab.terminal.is_some() || !tab.kind.has_terminal() {
+            return;
+        }
+        let mut options =
+            LocalTerminalOptions::default().with_cwd(WorkingDirectory::Path(tab.cwd.clone()));
+        if let Some(command) = tab.kind.startup_command() {
+            options = options.with_input(command);
+        }
+        let terminal =
+            cx.new(|cx| TerminalState::local(options, theme::terminal_config(), window, cx));
+        cx.subscribe(&terminal, Self::on_terminal_event).detach();
+        cx.observe(&terminal, |_, _, cx| cx.notify()).detach();
+        let focus = terminal.read(cx).focus_handle().clone();
+        focus.focus(window, cx);
+        tab.terminal = Some(terminal);
+    }
+
+    fn on_terminal_event(
+        &mut self,
+        terminal: Entity<TerminalState>,
+        event: &TerminalEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
+            ws.tabs
+                .iter()
+                .position(|t| t.terminal.as_ref() == Some(&terminal))
+                .map(|t| (w, t))
+        });
+        let Some((workspace, index)) = found else {
+            return;
+        };
+        match event {
+            TerminalEvent::CwdChanged => {
+                if let Some(cwd) = terminal.read(cx).cwd() {
+                    self.workspaces[workspace].tabs[index].cwd = cwd.to_path_buf();
+                }
+            }
+            TerminalEvent::Exited(_) => {
+                let previous = (self.active_workspace, self.active_tab);
+                self.active_workspace = workspace;
+                self.close_tab(index);
+                if previous.0 != workspace {
+                    self.active_workspace = previous.0;
+                    self.active_tab = previous.1;
+                }
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
     fn active_cwd(&self) -> Option<&Path> {
         let ws = self.workspaces.get(self.active_workspace)?;
         Some(
@@ -152,7 +216,8 @@ impl CozzleApp {
 }
 
 impl Render for CozzleApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_terminal(window, cx);
         div()
             .size_full()
             .flex()
@@ -536,15 +601,17 @@ impl CozzleApp {
                 .into_any_element();
         };
 
-        let pending = match tab.kind {
-            TabKind::Graph => "Git 그래프는 다음 단계에서 붙입니다.",
-            _ => "터미널 화면(Ghostty)은 다음 단계에서 붙입니다.",
-        };
+        if let Some(terminal) = &tab.terminal {
+            return div()
+                .flex_1()
+                .min_h(px(0.))
+                .child(Terminal::new(("terminal", terminal.entity_id()), terminal))
+                .into_any_element();
+        }
         div()
             .flex_1()
             .p(px(16.))
             .font_family(theme::mono_font())
-            .text_size(px(13.))
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -553,7 +620,11 @@ impl CozzleApp {
                     .text_color(theme::text_muted())
                     .child(display_path(&tab.cwd)),
             )
-            .child(div().text_color(theme::text_secondary()).child(pending))
+            .child(
+                div()
+                    .text_color(theme::text_secondary())
+                    .child("Git 그래프는 다음 단계에서 붙입니다."),
+            )
             .into_any_element()
     }
 }

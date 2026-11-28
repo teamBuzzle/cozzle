@@ -29,6 +29,8 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            gpui_cn::init(cx);
+            cx.bind_keys(gpui_cn::terminal::default_key_bindings());
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("Cozzle".into()),

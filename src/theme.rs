@@ -76,3 +76,24 @@ pub fn mono_font() -> &'static str {
         "DejaVu Sans Mono"
     }
 }
+
+/// 터미널 색. Ghostty 테마 형식으로 적어서 Ghostty 설정을 그대로 옮겨 올 수 있게 한다.
+const TERMINAL_THEME: &str = "\
+background = #1a1a1c
+foreground = #f2f2f7
+cursor-color = #f2f2f7
+";
+
+pub fn terminal_config() -> gpui_cn::terminal::TerminalConfig {
+    let colors = gpui_cn::terminal::TerminalColors::from_ghostty_theme(TERMINAL_THEME)
+        .expect("기본 터미널 테마는 올바른 형식이다");
+    gpui_cn::terminal::TerminalConfig::default().with_colors(colors)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn terminal_theme_parses() {
+        super::terminal_config();
+    }
+}
