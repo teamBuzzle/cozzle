@@ -52,11 +52,15 @@ pub fn prepare() {
 /// 운영체제 알림 권한 상태.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Allowed,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Denied,
     /// 아직 묻지 않았거나 답을 기다린다.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     NotDetermined,
     /// ad-hoc 서명이라 옛 알림 센터로 띄운다. 허용 여부는 macOS가 알려 주지 않는다.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Legacy,
     /// macOS에서 .app 번들이 아닌 실행 파일로 돈다. 운영체제 알림을 띄우지 않는다.
     Unbundled,

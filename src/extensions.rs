@@ -203,14 +203,9 @@ pub fn user_script_code(url: &str) -> Option<String> {
 
 /// 켜 둔 사용자 스크립트나 확장의 content script가 이 주소에 들어갈 수 있는지.
 /// 로그인 정보를 채울 때 본다(그 코드는 페이지 안에서 돌아 채운 칸을 읽을 수 있다).
+#[cfg(target_os = "macos")]
 pub fn injects_into(url: &str) -> bool {
-    if user_script_code(url).is_some() {
-        return true;
-    }
-    #[cfg(target_os = "macos")]
-    return webkit::injects_into(url);
-    #[cfg(not(target_os = "macos"))]
-    false
+    user_script_code(url).is_some() || webkit::injects_into(url)
 }
 
 /// `cozzle browser extensions`가 보이는 목록.

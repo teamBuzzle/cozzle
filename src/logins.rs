@@ -176,6 +176,7 @@ pub fn remove(origin: &str, username: &str) -> Result<(), String> {
 static AGENT_ALLOWED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// 사용자가 앱 안 확인 시트에서 허락했을 때만 부른다.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn allow_agent(origin: &str, username: &str) {
     let mut allowed = AGENT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner());
     allowed.push((origin.to_owned(), username.to_owned()));

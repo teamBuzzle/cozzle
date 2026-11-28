@@ -35,6 +35,7 @@ const VALUE_FLAGS: &[&str] = &[
 const MAX_UPLOAD: u64 = 25 * 1024 * 1024;
 
 /// `browser screenshot --full`의 최대 높이(CSS 픽셀). 끝없는 페이지에서 그림이 터지지 않게 자른다.
+#[cfg(target_os = "macos")]
 const MAX_SHOT_HEIGHT: f64 = 16_000.;
 
 fn base64(bytes: &[u8]) -> String {

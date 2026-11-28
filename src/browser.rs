@@ -161,6 +161,7 @@ pub fn passkeys_available() -> bool {
 }
 
 /// 채움 여부를 읽는 떨어진 세계 스크립트. 한 스크립트라 채우기(login_fill.js)와 섞여 돌지 않는다.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn filled_check_script(scripted: bool) -> &'static str {
     if scripted {
         "window.__cozzleScripted = true; String(window.__cozzleFilled === true)"
@@ -729,6 +730,7 @@ impl Browser {
     }
 
     /// CSS 픽셀 하나가 웹뷰 포인트 몇인지(화면 크기 맞춤·확대 비율).
+    #[cfg(target_os = "macos")]
     pub fn zoom(&self) -> f64 {
         self.zoom
     }
@@ -1352,6 +1354,7 @@ fn build_view(
 }
 
 /// 저장한 로그인 정보를 채울 무엇.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub enum Fill<'a> {
     Login {
         username: &'a str,
@@ -1380,6 +1383,7 @@ pub fn fill_target_ok(url: &str, loading: bool, origin: &str) -> Result<(), Stri
 
 /// 사용자 스크립트나 확장 content script가 이 주소에 들어갈 수 있으면 채우지 않는다.
 /// 그 코드는 페이지 안에서 돌아 채운 칸을 읽을 수 있다.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn no_injected_scripts(injected: bool) -> Result<(), String> {
     if injected {
         return Err("이 주소에 사용자 스크립트나 확장 스크립트가 들어가서 로그인 정보를 채우지 않았습니다. 설정 > 확장에서 이 사이트에 맞는 것을 끄면 채울 수 있습니다".into());
@@ -1391,6 +1395,7 @@ pub fn no_injected_scripts(injected: bool) -> Result<(), String> {
 pub const LOCKED_AFTER_FILL: &[&str] = &["eval", "html", "storage", "console", "network"];
 
 /// 채우기 스크립트. 인자는 JSON 값으로만 넣는다.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn fill_script(origin: &str, fill: &Fill, submit: bool) -> String {
     let args = match fill {
         Fill::Login { username, password } => serde_json::json!({

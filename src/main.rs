@@ -1,3 +1,6 @@
+// Windows 릴리스 빌드는 창 앱으로 띄워 뒤에 콘솔 창이 같이 뜨지 않게 한다.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod agent_config;
 mod agent_state;
 mod ai_edits;

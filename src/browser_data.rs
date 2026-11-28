@@ -60,9 +60,6 @@ pub use mac::{restore_session_cookies, save_session_cookies};
 #[cfg(not(target_os = "macos"))]
 pub fn save_session_cookies() {}
 
-#[cfg(not(target_os = "macos"))]
-pub fn restore_session_cookies() {}
-
 #[cfg(target_os = "macos")]
 mod mac {
     use std::ptr::{NonNull, null_mut};
