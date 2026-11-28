@@ -2,6 +2,12 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.3.2](https://github.com/teamBuzzle/cozzle/releases/tag/v0.3.2) - 2026-11-28
+
+### Bug fixes
+
+- **update:** 업데이트 카드를 오른쪽 아래 상태 줄 위에 띄운다 ([b3a2652](https://github.com/teamBuzzle/cozzle/commit/b3a26523502e44083a0af3209605087c97fb9f57))
+
 ## [0.3.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.3.1) - 2026-11-28
 
 ### Bug fixes
