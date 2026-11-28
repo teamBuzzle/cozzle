@@ -211,7 +211,7 @@ impl CozzleApp {
         )
         .detach();
         let app = Self {
-            workspaces: roots.into_iter().map(Workspace::open).collect(),
+            workspaces: roots.iter().cloned().map(Workspace::open).collect(),
             active_workspace: 0,
             active_tab: 0,
             panel: Panel::Files,
@@ -242,6 +242,31 @@ impl CozzleApp {
             awake: None,
         };
         let mut app = app;
+        // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
+        if roots.is_empty() {
+            match crate::session::load() {
+                Some(saved) => app.restore_session(&saved),
+                None => app
+                    .workspaces
+                    .extend(std::env::current_dir().ok().map(Workspace::open)),
+            }
+        }
+        cx.on_app_quit(|this, cx| {
+            this.save_session(cx);
+            async {}
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(10))
+                    .await;
+                if this.update(cx, |this, cx| this.save_session(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         match crate::ipc::start() {
             Ok(server) => {
                 app.ipc_env = server.env;
@@ -1030,6 +1055,9 @@ impl CozzleApp {
                 )
                 .detach();
                 tab.browser = Some(browser.clone());
+                if let Some(url) = tab.url.take() {
+                    browser.update(cx, |b, cx| b.navigate(&url, window, cx));
+                }
                 Some(browser)
             }
             Err(error) => {
@@ -3140,6 +3168,112 @@ impl CozzleApp {
 // ── 하단 상태 줄 ─────────────────────────────────────────────
 
 impl CozzleApp {
+    /// 이 터미널에서 지금 도는 에이전트.
+    fn terminal_agent(terminal: &Entity<TerminalState>, cx: &App) -> Option<sessions::Agent> {
+        let process = terminal.read(cx).foreground()?;
+        std::iter::once(process.name())
+            .chain(process.argv().iter().map(String::as_str))
+            .find_map(|word| {
+                match Path::new(word)
+                    .file_name()?
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .as_str()
+                {
+                    "claude" => Some(sessions::Agent::Claude),
+                    "codex" => Some(sessions::Agent::Codex),
+                    _ => None,
+                }
+            })
+    }
+
+    /// 다시 켤 때 복원할 상태를 저장한다.
+    fn save_session(&self, cx: &App) {
+        let workspaces: Vec<crate::session::SavedWorkspace> = self
+            .workspaces
+            .iter()
+            .map(|ws| crate::session::SavedWorkspace {
+                root: ws.root.clone(),
+                open: ws.open,
+                tabs: ws
+                    .tabs
+                    .iter()
+                    .map(|tab| {
+                        let cwd = tab
+                            .terminal
+                            .as_ref()
+                            .and_then(|t| t.read(cx).cwd().map(Path::to_path_buf))
+                            .unwrap_or_else(|| tab.cwd.clone());
+                        let resume = tab.terminal.as_ref().and_then(|t| {
+                            let agent = Self::terminal_agent(t, cx)?;
+                            Some((agent, sessions::latest_id(agent, &cwd)?))
+                        });
+                        crate::session::SavedTab {
+                            kind: tab.kind,
+                            title: tab.title.clone(),
+                            url: tab
+                                .browser
+                                .as_ref()
+                                .map(|b| b.read(cx).url(cx))
+                                .filter(|u| u.starts_with("http")),
+                            cwd,
+                            resume,
+                        }
+                    })
+                    .collect(),
+            })
+            .collect();
+        crate::session::save(&crate::session::Saved {
+            workspaces,
+            active_workspace: self.active_workspace,
+            active_tab: self.active_tab,
+        });
+    }
+
+    fn restore_session(&mut self, saved: &crate::session::Saved) {
+        for ws in &saved.workspaces {
+            if !ws.root.is_dir() {
+                continue;
+            }
+            let mut workspace = Workspace::open(ws.root.clone());
+            workspace.open = ws.open;
+            if !ws.tabs.is_empty() {
+                workspace.tabs = ws
+                    .tabs
+                    .iter()
+                    .map(|saved| {
+                        let cwd = if saved.cwd.is_dir() {
+                            saved.cwd.clone()
+                        } else {
+                            ws.root.clone()
+                        };
+                        let mut tab = crate::workspace::Tab::new(saved.kind, cwd);
+                        tab.title = saved.title.clone();
+                        tab.url = saved.url.clone();
+                        tab.startup = saved
+                            .resume
+                            .as_ref()
+                            .and_then(|(agent, id)| crate::session::resume_command(*agent, id));
+                        tab
+                    })
+                    .collect();
+            }
+            self.workspaces.push(workspace);
+        }
+        if self.workspaces.is_empty() {
+            self.workspaces
+                .extend(std::env::current_dir().ok().map(Workspace::open));
+        }
+        self.active_workspace = saved
+            .active_workspace
+            .min(self.workspaces.len().saturating_sub(1));
+        let tabs = self
+            .workspaces
+            .get(self.active_workspace)
+            .map_or(0, |ws| ws.tabs.len());
+        self.active_tab = saved.active_tab.min(tabs.saturating_sub(1));
+    }
+
     /// 에이전트가 돌고 설정이 켜져 있으면 잠자기를 막고, 아니면 푼다.
     /// macOS는 caffeinate, Linux는 systemd-inhibit를 쓴다. Cozzle이 죽으면 함께 끝난다.
     // ponytail: Windows는 아직 막지 않는다. 필요하면 SetThreadExecutionState를 부를 것.

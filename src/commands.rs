@@ -19,6 +19,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--lines",
     "--max",
     "--limit",
+    "--color",
+    "--label",
 ];
 
 struct Args {
@@ -126,6 +128,51 @@ fn runtime_call(name: &str, args: &[Value]) -> String {
         "(window.__cozzle ? window.__cozzle.{name}({}) : {{ok:false,error:'Cozzle 런타임이 없는 페이지입니다(about: 등)'}})",
         args.join(",")
     )
+}
+
+/// `browser draw` 인자를 런타임의 도형 설명으로 바꾼다.
+fn draw_spec(args: &Args) -> Result<Value, String> {
+    const USAGE: &str = "draw <rect|ellipse|highlight> <x> <y> <w> <h> | draw <box|highlight> <ref|css> | draw <arrow|line> <x1> <y1> <x2> <y2> | draw text <x> <y> <글자> | draw clear  [--color #f00] [--label 글자]";
+    let shape = args.word(2).ok_or(USAGE)?;
+    let number = |i: usize| -> Result<f64, String> {
+        args.word(i)
+            .and_then(|w| w.parse().ok())
+            .ok_or_else(|| USAGE.to_owned())
+    };
+    let mut spec = json!({ "shape": shape });
+    match shape {
+        "clear" => {}
+        "rect" | "ellipse" | "highlight" | "box"
+            if args.word(3).is_some_and(|w| w.parse::<f64>().is_err()) =>
+        {
+            spec["target"] = json!(args.word(3));
+        }
+        "rect" | "ellipse" | "highlight" | "box" => {
+            spec["x"] = json!(number(3)?);
+            spec["y"] = json!(number(4)?);
+            spec["w"] = json!(number(5)?);
+            spec["h"] = json!(number(6)?);
+        }
+        "arrow" | "line" => {
+            spec["x1"] = json!(number(3)?);
+            spec["y1"] = json!(number(4)?);
+            spec["x2"] = json!(number(5)?);
+            spec["y2"] = json!(number(6)?);
+        }
+        "text" => {
+            spec["x"] = json!(number(3)?);
+            spec["y"] = json!(number(4)?);
+            spec["text"] = json!(args.rest(5));
+        }
+        _ => return Err(USAGE.to_owned()),
+    }
+    if let Some(color) = args.flags.get("--color") {
+        spec["color"] = json!(color);
+    }
+    if let Some(label) = args.flags.get("--label") {
+        spec["label"] = json!(label);
+    }
+    Ok(spec)
 }
 
 impl CozzleApp {
@@ -566,6 +613,10 @@ impl CozzleApp {
             "storage" => eval(call("storage", &[]), self, cx),
             "perf" => eval(call("perf", &[]), self, cx),
             "eval" => eval(args.rest(2), self, cx),
+            "draw" => match draw_spec(args) {
+                Ok(spec) => eval(call("draw", &[spec]), self, cx),
+                Err(error) => Answer::Now(Err(error)),
+            },
             "wait" => match args.word(2) {
                 Some(target) => {
                     let js = call("exists", &[json!(args.rest(2))]);

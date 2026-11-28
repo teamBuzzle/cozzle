@@ -27,6 +27,21 @@ cozzle browser device <fit|mobile|tablet|pc|tv>
 작업 순서: `open` → `snapshot` → ref로 `click`/`fill` → 다시 `snapshot`이나 `text`로 결과 확인.
 ref는 페이지가 바뀌면 다시 `snapshot`으로 받는다.
 
+## 화면에 표시하기 (Shottr처럼 페이지 위에 그리기)
+사용자에게 무엇을 보고 있는지, 무엇을 고칠지 보여줄 때 쓴다. 그림은 클릭을 막지 않고 스크롤을 따라간다.
+```
+cozzle browser draw box <ref|css> [--label 글자]        # 요소를 상자로 감싼다(가장 자주 씀)
+cozzle browser draw highlight <ref|css> [--label 글자]  # 요소를 반투명으로 칠한다
+cozzle browser draw rect|ellipse <x> <y> <w> <h> [--label 글자]
+cozzle browser draw arrow|line <x1> <y1> <x2> <y2> [--label 글자]
+cozzle browser draw text <x> <y> <글자>
+cozzle browser draw clear                               # 모두 지운다
+  공통 옵션: --color '#FF2D55'  (좌표는 문서 기준 CSS 픽셀)
+```
+- 좌표를 짐작하지 말고 `snapshot`으로 ref를 받아 `box`·`highlight`로 요소를 가리킨다.
+- 문제를 짚을 때는 상자 + 짧은 이름표(무엇이 문제인지 한 줄)로 표시하고, 다음 표시 전에 `draw clear`로 지운다.
+- 버그 재현·리뷰·디자인 피드백을 사용자에게 설명할 때 글로만 쓰지 말고 화면에 표시한 뒤 `notify`로 알린다.
+
 ## 개발자 도구
 ```
 cozzle browser console [--clear]        # console.* 와 JS 오류
@@ -50,6 +65,11 @@ cozzle tab select | close <id>
 cozzle tab rename <id> <이름>
 cozzle workspace list | open <경로> | select <번호> | close <번호>
 ```
+
+## 알아 둘 것
+- Cozzle을 닫았다 다시 켜면 워크스페이스·탭·브라우저 주소가 복원되고, 돌고 있던 Claude Code·Codex 세션도 `--resume`으로 이어진다.
+- 브라우저 탭은 사용자와 함께 보는 화면이다. 사용자가 보고 있는 탭을 함부로 닫거나 다른 주소로 옮기지 말고, 필요하면 `cozzle tab new browser`로 새 탭을 쓴다.
+- 오래 걸리는 서버·빌드는 `cozzle tab new terminal --name 이름 --run 명령`으로 따로 띄우고 `tab read`로 로그를 본다.
 
 ## 그 밖
 ```

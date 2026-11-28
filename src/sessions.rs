@@ -71,6 +71,44 @@ pub fn load(roots: &[PathBuf]) -> Vec<Session> {
     sessions
 }
 
+/// 이 폴더에서 가장 최근에 쓴 세션 번호. 다시 켤 때 이어서 열려고 쓴다.
+pub fn latest_id(agent: Agent, cwd: &Path) -> Option<String> {
+    let home = home_dir()?;
+    let newest = |files: Vec<PathBuf>| {
+        files
+            .into_iter()
+            .filter_map(|p| Some((fs::metadata(&p).ok()?.modified().ok()?, p)))
+            .max_by_key(|(modified, _)| *modified)
+            .map(|(_, p)| p)
+    };
+    match agent {
+        Agent::Claude => {
+            let files = fs::read_dir(claude_project_dir(&home, cwd))
+                .ok()?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+                .collect();
+            Some(newest(files)?.file_stem()?.to_string_lossy().into_owned())
+        }
+        Agent::Codex => {
+            let mut files = Vec::new();
+            collect_jsonl(&home.join(".codex").join("sessions"), &mut files);
+            let mine: Vec<PathBuf> = files
+                .into_iter()
+                .filter(|p| {
+                    json_lines(p)
+                        .next()
+                        .and_then(|meta| meta.pointer("/payload/cwd")?.as_str().map(PathBuf::from))
+                        .is_some_and(|c| c == cwd)
+                })
+                .collect();
+            let meta = json_lines(&newest(mine)?).next()?;
+            meta.pointer("/payload/id")?.as_str().map(str::to_owned)
+        }
+    }
+}
+
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))

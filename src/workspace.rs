@@ -39,6 +39,8 @@ pub struct Tab {
     pub title: Option<String>,
     /// 터미널이 열리자마자 입력할 명령. 세션을 이어서 열 때 쓴다.
     pub startup: Option<String>,
+    /// 브라우저가 처음 열 주소. 세션을 복원할 때 쓴다.
+    pub url: Option<String>,
     /// 처음 화면에 보일 때 만든다. Git 그래프 탭은 비운다.
     pub terminal: Option<gpui_kit::Entity<gpui_cn::terminal::TerminalState>>,
     /// 브라우저 탭의 페이지. 처음 보일 때 만든다.
@@ -55,6 +57,7 @@ impl Tab {
             cwd,
             title: None,
             startup: None,
+            url: None,
             terminal: None,
             browser: None,
             graph: None,

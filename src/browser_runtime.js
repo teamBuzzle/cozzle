@@ -252,6 +252,106 @@
       };
       return { local: dump(localStorage), session: dump(sessionStorage) };
     },
+    // Shottr처럼 페이지 위에 도형·글자를 그린다. 좌표는 문서 기준 CSS 픽셀이라 스크롤해도 따라간다.
+    // 그림 층은 클릭을 막지 않는다.
+    draw: (spec) => {
+      const NS = "http://www.w3.org/2000/svg";
+      // 화면에 고정한 층 안에 문서 좌표로 그리고, 스크롤만큼 옮긴다.
+      // 페이지 CSS가 html·body 위치를 바꿔도 어긋나지 않는다.
+      let svg = document.getElementById("__cozzle_draw");
+      if (!svg) {
+        svg = document.createElementNS(NS, "svg");
+        svg.id = "__cozzle_draw";
+        svg.setAttribute(
+          "style",
+          "all:initial;position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483647;overflow:visible;opacity:1;filter:none;mix-blend-mode:normal"
+        );
+        const layer = document.createElementNS(NS, "g");
+        layer.id = "__cozzle_layer";
+        svg.appendChild(layer);
+        document.documentElement.appendChild(svg);
+        const follow = () => layer.setAttribute("transform", `translate(${-scrollX},${-scrollY})`);
+        addEventListener("scroll", follow, { passive: true });
+        follow();
+      }
+      const layer = document.getElementById("__cozzle_layer");
+      if (spec.shape === "clear") {
+        layer.replaceChildren();
+        return { ok: true, cleared: true };
+      }
+      const color = spec.color || "#FF2D55";
+      const width = spec.width || 4;
+      const make = (tag, attrs, parent = layer) => {
+        const el = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+        parent.appendChild(el);
+        return el;
+      };
+      // 흰 테두리를 먼저 깔고 그 위에 색 선을 그려 어떤 배경에서도 또렷하게 보이게 한다.
+      const stroke = (tag, attrs) => {
+        const group = make("g", { style: "filter: drop-shadow(0 1px 2px rgba(0,0,0,.55))" });
+        make(tag, { ...attrs, fill: "none", stroke: "#fff", "stroke-width": width + 3, "stroke-linecap": "round", "stroke-linejoin": "round" }, group);
+        make(tag, { ...attrs, fill: "none", stroke: color, "stroke-width": width, "stroke-linecap": "round", "stroke-linejoin": "round" }, group);
+        return group;
+      };
+      const label = (x, y, text) => {
+        if (!text) return;
+        const group = make("g", { style: "filter: drop-shadow(0 1px 3px rgba(0,0,0,.5))" });
+        const size = spec.size || 15;
+        const t = make("text", { x, y, fill: "#fff", "font-size": size, "font-family": "-apple-system, 'Apple SD Gothic Neo', sans-serif", "font-weight": 700 }, group);
+        t.textContent = text;
+        const b = t.getBBox();
+        const bg = make("rect", { x: b.x - 8, y: b.y - 4, width: b.width + 16, height: b.height + 8, rx: 6, fill: color, stroke: "#fff", "stroke-width": 2 }, group);
+        group.insertBefore(bg, t);
+      };
+      let box = null;
+      if (spec.target) {
+        const el = find(spec.target);
+        if (!el) return fail("요소를 찾지 못했습니다: " + spec.target);
+        const r = el.getBoundingClientRect();
+        const pad = spec.shape === "highlight" ? 2 : 6;
+        box = { x: r.left + scrollX - pad, y: r.top + scrollY - pad, w: r.width + pad * 2, h: r.height + pad * 2 };
+      } else if (spec.w !== undefined) {
+        box = { x: spec.x, y: spec.y, w: spec.w, h: spec.h };
+      }
+      // 이름표는 도형 위에 두되, 화면 맨 위에 붙으면 아래로 내린다.
+      const above = (y) => (y - 12 < scrollY + 20 ? y + (box ? box.h : 0) + 26 : y - 12);
+      switch (spec.shape) {
+        case "rect":
+        case "box":
+          stroke("rect", { x: box.x, y: box.y, width: box.w, height: box.h, rx: 8 });
+          label(box.x, above(box.y), spec.label);
+          break;
+        case "highlight":
+          make("rect", { x: box.x, y: box.y, width: box.w, height: box.h, rx: 6, fill: color, "fill-opacity": 0.28 });
+          stroke("rect", { x: box.x, y: box.y, width: box.w, height: box.h, rx: 6 });
+          label(box.x, above(box.y), spec.label);
+          break;
+        case "ellipse":
+          stroke("ellipse", { cx: box.x + box.w / 2, cy: box.y + box.h / 2, rx: box.w / 2, ry: box.h / 2 });
+          label(box.x, above(box.y), spec.label);
+          break;
+        case "line":
+        case "arrow": {
+          stroke("line", { x1: spec.x1, y1: spec.y1, x2: spec.x2, y2: spec.y2 });
+          if (spec.shape === "arrow") {
+            const angle = Math.atan2(spec.y2 - spec.y1, spec.x2 - spec.x1);
+            const head = 18;
+            const point = (a) => `${spec.x2 - head * Math.cos(angle - a)},${spec.y2 - head * Math.sin(angle - a)}`;
+            const tip = make("g", { style: "filter: drop-shadow(0 1px 2px rgba(0,0,0,.55))" });
+            make("polygon", { points: `${spec.x2},${spec.y2} ${point(0.5)} ${point(-0.5)}`, fill: color, stroke: "#fff", "stroke-width": 2, "stroke-linejoin": "round" }, tip);
+          }
+          label(spec.x1, spec.y1 - 12, spec.label);
+          break;
+        }
+        case "text":
+          label(spec.x, spec.y, spec.text);
+          break;
+        default:
+          return fail("모르는 도형입니다: " + spec.shape);
+      }
+      return { ok: true, shape: spec.shape, count: layer.childNodes.length };
+    },
     perf: () => {
       const nav = performance.getEntriesByType("navigation")[0];
       const resources = performance.getEntriesByType("resource");

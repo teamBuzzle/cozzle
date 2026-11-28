@@ -3,6 +3,7 @@ mod browser;
 mod graph;
 mod ipc;
 mod menu;
+mod session;
 mod sessions;
 mod settings;
 mod shortcuts;
@@ -16,18 +17,15 @@ use gpui_kit::*;
 
 use app::CozzleApp;
 
-/// 인자로 받은 폴더들을 워크스페이스로 연다. 인자가 없으면 지금 폴더 하나를 연다.
+/// 인자로 받은 폴더들을 워크스페이스로 연다. 인자가 없으면 지난 세션을 복원하고,
+/// 지난 세션도 없으면 지금 폴더 하나를 연다.
 fn workspace_roots() -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = std::env::args_os()
+    std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
         .filter_map(|path| path.canonicalize().ok())
         .filter(|path| path.is_dir())
-        .collect();
-    if roots.is_empty() {
-        roots.extend(std::env::current_dir().ok());
-    }
-    roots
+        .collect()
 }
 
 fn main() {
