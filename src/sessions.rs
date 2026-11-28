@@ -1,0 +1,236 @@
+//! Claude Code·Codex가 디스크에 남긴 세션 기록을 읽는다.
+//!
+//! Claude Code: `~/.claude/projects/<경로를 '-'로 바꾼 이름>/<세션>.jsonl`
+//! Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (첫 줄 `session_meta`에 cwd)
+
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde_json::Value;
+
+const MAX_SESSIONS: usize = 50;
+const TITLE_CHARS: usize = 80;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Agent {
+    Claude,
+    Codex,
+}
+
+impl Agent {
+    pub fn label(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code",
+            Agent::Codex => "Codex",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Session {
+    pub agent: Agent,
+    pub title: String,
+    pub workspace: String,
+    pub branch: Option<String>,
+    pub modified: SystemTime,
+    pub messages: usize,
+}
+
+pub fn load(roots: &[PathBuf]) -> Vec<Session> {
+    let Some(home) = home_dir() else {
+        return Vec::new();
+    };
+    let mut sessions: Vec<Session> = roots
+        .iter()
+        .flat_map(|root| claude_sessions(&home, root))
+        .chain(codex_sessions(&home, roots))
+        .collect();
+    sessions.sort_by_key(|s| std::cmp::Reverse(s.modified));
+    sessions.truncate(MAX_SESSIONS);
+    sessions
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+fn workspace_name(root: &Path) -> String {
+    root.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Claude Code는 영문자·숫자가 아닌 글자를 모두 '-'로 바꿔 폴더 이름을 만든다.
+fn claude_project_dir(home: &Path, root: &Path) -> PathBuf {
+    let encoded: String = root
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    home.join(".claude").join("projects").join(encoded)
+}
+
+fn claude_sessions(home: &Path, root: &Path) -> Vec<Session> {
+    let Ok(read) = fs::read_dir(claude_project_dir(home, root)) else {
+        return Vec::new();
+    };
+    read.flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .filter_map(|path| read_claude(&path, root))
+        .collect()
+}
+
+fn read_claude(path: &Path, root: &Path) -> Option<Session> {
+    let modified = fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    let mut title = None;
+    let mut branch = None;
+    let mut messages = 0;
+    for value in json_lines(path) {
+        let kind = value.get("type").and_then(Value::as_str);
+        if !matches!(kind, Some("user" | "assistant")) {
+            continue;
+        }
+        messages += 1;
+        if title.is_none()
+            && kind == Some("user")
+            && let Some(text) = value.pointer("/message/content").and_then(Value::as_str)
+        {
+            title = prompt_title(text);
+            branch = value
+                .get("gitBranch")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+        }
+    }
+    Some(Session {
+        agent: Agent::Claude,
+        title: title?,
+        workspace: workspace_name(root),
+        branch: branch.filter(|b| b != "HEAD"),
+        modified,
+        messages,
+    })
+}
+
+fn codex_sessions(home: &Path, roots: &[PathBuf]) -> Vec<Session> {
+    let mut files = Vec::new();
+    collect_jsonl(&home.join(".codex").join("sessions"), &mut files);
+    files
+        .iter()
+        .filter_map(|path| read_codex(path, roots))
+        .collect()
+}
+
+fn collect_jsonl(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(read) = fs::read_dir(dir) else { return };
+    for entry in read.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_jsonl(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "jsonl") {
+            out.push(path);
+        }
+    }
+}
+
+fn read_codex(path: &Path, roots: &[PathBuf]) -> Option<Session> {
+    let mut lines = json_lines(path);
+    let meta = lines.next()?;
+    let cwd = PathBuf::from(meta.pointer("/payload/cwd")?.as_str()?);
+    let root = roots.iter().find(|root| cwd.starts_with(root))?;
+    let modified = fs::metadata(path).and_then(|m| m.modified()).ok()?;
+
+    let mut title = None;
+    let mut messages = 0;
+    for value in lines {
+        if value.pointer("/payload/type").and_then(Value::as_str) != Some("message") {
+            continue;
+        }
+        let role = value.pointer("/payload/role").and_then(Value::as_str);
+        if !matches!(role, Some("user" | "assistant")) {
+            continue;
+        }
+        let text = value
+            .pointer("/payload/content/0/text")
+            .and_then(Value::as_str);
+        let Some(text) = text else { continue };
+        if text.trim_start().starts_with('<') {
+            continue;
+        }
+        messages += 1;
+        if title.is_none() && role == Some("user") {
+            title = prompt_title(text);
+        }
+    }
+    Some(Session {
+        agent: Agent::Codex,
+        title: title?,
+        workspace: workspace_name(root),
+        branch: meta
+            .pointer("/payload/git/branch")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        modified,
+        messages,
+    })
+}
+
+fn json_lines(path: &Path) -> impl Iterator<Item = Value> {
+    File::open(path)
+        .ok()
+        .map(BufReader::new)
+        .into_iter()
+        .flat_map(|reader| reader.lines().map_while(Result::ok))
+        .filter_map(|line| serde_json::from_str(&line).ok())
+}
+
+/// 시스템이 끼워 넣은 `<...>` 메시지는 제목으로 쓰지 않는다.
+fn prompt_title(text: &str) -> Option<String> {
+    let line = text.trim().lines().next()?.trim();
+    if line.is_empty() || line.starts_with('<') {
+        return None;
+    }
+    Some(line.chars().take(TITLE_CHARS).collect())
+}
+
+pub fn time_ago(time: SystemTime) -> String {
+    let secs = SystemTime::now()
+        .duration_since(time)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    match secs {
+        0..60 => "방금".into(),
+        60..3_600 => format!("{}분 전", secs / 60),
+        3_600..86_400 => format!("{}시간 전", secs / 3_600),
+        86_400..172_800 => "어제".into(),
+        _ => format!("{}일 전", secs / 86_400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_claude_project_dir() {
+        let dir = claude_project_dir(Path::new("/h"), Path::new("/Users/me/dev/buzzle-workspace"));
+        assert_eq!(
+            dir,
+            PathBuf::from("/h/.claude/projects/-Users-me-dev-buzzle-workspace")
+        );
+    }
+
+    #[test]
+    fn skips_system_prompts() {
+        assert_eq!(prompt_title("<command-name>x</command-name>"), None);
+        assert_eq!(
+            prompt_title("  블록 검색 고쳐줘\n둘째 줄"),
+            Some("블록 검색 고쳐줘".into())
+        );
+    }
+}

@@ -1,0 +1,18 @@
+# Cozzle
+
+버즐 팀을 위한 에이전트 개발 환경(ADE). 이름은 code + puzzle.
+
+- 좌측: 워크스페이스와 탭 목록
+- 가운데: 터미널, Git 그래프 탭
+- 우측: 파일·소스 제어·검색·세션
+- 하단: Claude·Codex 모델과 사용량, 현재 탭의 작업 디렉터리
+
+Rust + [gpui](https://www.gpui.rs/). macOS·Windows·Linux 지원 목표.
+
+```sh
+cargo run -- <폴더> [<폴더> ...]
+```
+
+## 라이선스
+
+MIT 또는 Apache-2.0 중 선택.

@@ -1,0 +1,885 @@
+//! Cozzle 메인 창: 좌측 워크스페이스, 가운데 탭, 우측 패널, 하단 상태 줄.
+
+use std::path::{Path, PathBuf};
+
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::sessions::{self, Agent, Session};
+use crate::theme;
+use crate::workspace::{TabKind, Workspace};
+
+const SIDEBAR_WIDTH: f32 = 240.;
+const INSPECTOR_WIDTH: f32 = 304.;
+const BAR_HEIGHT: f32 = 38.;
+const ROW_HEIGHT: f32 = 26.;
+const STATUS_HEIGHT: f32 = 26.;
+const TAB_MIN_WIDTH: f32 = 128.;
+/// macOS 신호등 버튼이 차지하는 폭. 그 오른쪽에서 앱 이름을 시작한다.
+const TRAFFIC_LIGHT_INSET: f32 = 78.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Files,
+    SourceControl,
+    Search,
+    Sessions,
+}
+
+impl Panel {
+    const ALL: [Panel; 4] = [
+        Panel::Files,
+        Panel::SourceControl,
+        Panel::Search,
+        Panel::Sessions,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Panel::Files => "파일",
+            Panel::SourceControl => "소스 제어",
+            Panel::Search => "검색",
+            Panel::Sessions => "세션",
+        }
+    }
+}
+
+pub struct CozzleApp {
+    workspaces: Vec<Workspace>,
+    active_workspace: usize,
+    active_tab: usize,
+    panel: Panel,
+    /// 새 탭 메뉴를 펼친 워크스페이스.
+    new_tab_menu: Option<usize>,
+    sessions: Vec<Session>,
+}
+
+impl CozzleApp {
+    pub fn new(roots: Vec<PathBuf>, cx: &mut Context<Self>) -> Self {
+        let app = Self {
+            workspaces: roots.into_iter().map(Workspace::open).collect(),
+            active_workspace: 0,
+            active_tab: 0,
+            panel: Panel::Files,
+            new_tab_menu: None,
+            sessions: Vec::new(),
+        };
+        app.reload_sessions(cx);
+        app
+    }
+
+    fn reload_sessions(&self, cx: &mut Context<Self>) {
+        let roots: Vec<PathBuf> = self.workspaces.iter().map(|w| w.root.clone()).collect();
+        cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_spawn(async move { sessions::load(&roots) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.sessions = loaded;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn add_workspace(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("워크스페이스로 열기".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(root) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.workspaces.push(Workspace::open(root));
+                this.select_tab(this.workspaces.len() - 1, 0);
+                this.reload_sessions(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn select_tab(&mut self, workspace: usize, tab: usize) {
+        self.active_workspace = workspace;
+        self.active_tab = tab;
+        self.new_tab_menu = None;
+    }
+
+    fn open_tab(&mut self, workspace: usize, kind: TabKind) {
+        let ws = &mut self.workspaces[workspace];
+        let cwd = ws.root.clone();
+        ws.tabs.push(crate::workspace::Tab::new(kind, cwd));
+        ws.open = true;
+        let index = ws.tabs.len() - 1;
+        self.select_tab(workspace, index);
+    }
+
+    fn close_tab(&mut self, tab: usize) {
+        let ws = &mut self.workspaces[self.active_workspace];
+        if tab < ws.tabs.len() {
+            ws.tabs.remove(tab);
+        }
+        if self.active_tab >= tab && self.active_tab > 0 {
+            self.active_tab -= 1;
+        }
+    }
+
+    fn show_panel(&mut self, panel: Panel) {
+        self.panel = panel;
+        if panel == Panel::SourceControl {
+            self.workspaces[self.active_workspace].refresh_git();
+        }
+    }
+
+    fn active_cwd(&self) -> Option<&Path> {
+        let ws = self.workspaces.get(self.active_workspace)?;
+        Some(
+            ws.tabs
+                .get(self.active_tab)
+                .map(|t| t.cwd.as_path())
+                .unwrap_or(&ws.root),
+        )
+    }
+}
+
+impl Render for CozzleApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme::background())
+            .text_color(theme::text())
+            .font_family(theme::UI_FONT)
+            .text_size(px(13.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .flex()
+                    .child(self.render_sidebar(cx))
+                    .child(self.render_main(cx))
+                    .child(self.render_inspector(cx)),
+            )
+            .child(self.render_status_bar())
+    }
+}
+
+// ── 공통 조각 ────────────────────────────────────────────────
+
+fn icon(name: &str, size: f32, color: Rgba) -> Svg {
+    svg()
+        .path(format!("icons/{name}.svg"))
+        .size(px(size))
+        .flex_shrink_0()
+        .text_color(color)
+}
+
+fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
+    match kind {
+        TabKind::Shell => ("square-terminal", theme::text_secondary()),
+        TabKind::Claude => ("square-terminal", theme::claude()),
+        TabKind::Codex => ("square-terminal", theme::codex()),
+        TabKind::Graph => ("git-graph", theme::graph()),
+    }
+}
+
+fn icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(28.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .rounded(px(6.))
+        .hover(|s| s.bg(theme::selection()))
+        .child(icon(name, 16., theme::text_secondary()))
+}
+
+fn mono(text: impl Into<SharedString>) -> Div {
+    div()
+        .font_family(theme::mono_font())
+        .text_size(px(11.))
+        .text_color(theme::text_muted())
+        .min_w(px(0.))
+        .truncate()
+        .child(text.into())
+}
+
+fn section_label(text: &'static str) -> Div {
+    div()
+        .px(px(10.))
+        .pt(px(8.))
+        .pb(px(4.))
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::text_muted())
+        .child(text)
+}
+
+fn note(text: &'static str) -> Div {
+    div()
+        .px(px(10.))
+        .py(px(6.))
+        .text_size(px(12.))
+        .text_color(theme::text_muted())
+        .child(text)
+}
+
+/// 창을 끌어 옮길 수 있는 빈 공간.
+fn drag_area() -> Div {
+    div()
+        .flex_1()
+        .h_full()
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+}
+
+fn display_path(path: &Path) -> String {
+    let full = path.to_string_lossy().into_owned();
+    match std::env::var("HOME") {
+        Ok(home) if full.starts_with(&home) => format!("~{}", &full[home.len()..]),
+        _ => full,
+    }
+}
+
+// ── 좌측: 워크스페이스와 탭 목록 ─────────────────────────────
+
+impl CozzleApp {
+    fn render_sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let inset = if cfg!(target_os = "macos") {
+            TRAFFIC_LIGHT_INSET
+        } else {
+            14.
+        };
+        let mut workspaces = Vec::with_capacity(self.workspaces.len());
+        for (index, ws) in self.workspaces.iter().enumerate() {
+            workspaces.push(self.render_workspace(index, ws, cx));
+        }
+        div()
+            .w(px(SIDEBAR_WIDTH))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .bg(theme::sidebar())
+            .border_r_1()
+            .border_color(theme::border())
+            .child(
+                div()
+                    .h(px(BAR_HEIGHT))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .pl(px(inset))
+                    .pr(px(8.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Cozzle"))
+                    .child(drag_area())
+                    .child(
+                        icon_button("add-workspace", "plus")
+                            .on_click(cx.listener(|this, _, _, cx| this.add_workspace(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .id("workspace-list")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .px(px(8.))
+                    .pb(px(8.))
+                    .children(workspaces),
+            )
+    }
+
+    fn render_workspace(
+        &self,
+        index: usize,
+        ws: &Workspace,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let header = div()
+            .id(("workspace", index))
+            .h(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(4.))
+            .rounded(px(6.))
+            .hover(|s| s.bg(theme::selection()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let ws = &mut this.workspaces[index];
+                ws.open = !ws.open;
+                cx.notify();
+            }))
+            .child(icon(
+                if ws.open {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                12.,
+                theme::text_muted(),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(ws.name.clone()),
+            );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .child(header)
+            .when(ws.open, |list| {
+                list.children(ws.tabs.iter().enumerate().map(|(tab_index, tab)| {
+                    let current = index == self.active_workspace && tab_index == self.active_tab;
+                    let (icon_name, tint) = tab_icon(tab.kind);
+                    div()
+                        .id(("sidebar-tab", index * 1000 + tab_index))
+                        .h(px(ROW_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .pl(px(20.))
+                        .pr(px(6.))
+                        .rounded(px(6.))
+                        .when(current, |row| row.bg(theme::selection()))
+                        .when(!current, |row| row.hover(|s| s.bg(rgba(0xFFFFFF0F))))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_tab(index, tab_index);
+                            cx.notify();
+                        }))
+                        .child(icon(icon_name, 14., tint))
+                        .child(div().flex_shrink_0().child(tab.kind.label()))
+                        .children(tab.branch.clone().map(mono))
+                }))
+                .child(self.render_new_tab(index, cx))
+            })
+    }
+
+    fn render_new_tab(&self, workspace: usize, cx: &Context<Self>) -> impl IntoElement {
+        let open = self.new_tab_menu == Some(workspace);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .child(
+                div()
+                    .id(("new-tab", workspace))
+                    .h(px(ROW_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .pl(px(20.))
+                    .rounded(px(6.))
+                    .text_color(theme::text_muted())
+                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.new_tab_menu = if open { None } else { Some(workspace) };
+                        cx.notify();
+                    }))
+                    .child(icon("plus", 14., theme::text_muted()))
+                    .child("새 탭"),
+            )
+            .when(open, |menu| {
+                menu.children(TabKind::ALL.into_iter().map(|kind| {
+                    let (icon_name, tint) = tab_icon(kind);
+                    div()
+                        .id(SharedString::from(format!(
+                            "new-tab-{workspace}-{}",
+                            kind.label()
+                        )))
+                        .h(px(ROW_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .pl(px(40.))
+                        .rounded(px(6.))
+                        .hover(|s| s.bg(theme::selection()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_tab(workspace, kind);
+                            cx.notify();
+                        }))
+                        .child(icon(icon_name, 14., tint))
+                        .child(kind.menu_label())
+                }))
+            })
+    }
+}
+
+// ── 가운데: 탭 줄과 본문 ─────────────────────────────────────
+
+impl CozzleApp {
+    fn render_main(&self, cx: &Context<Self>) -> impl IntoElement {
+        let ws = &self.workspaces[self.active_workspace];
+        let workspace = self.active_workspace;
+
+        let strip =
+            div()
+                .h(px(BAR_HEIGHT))
+                .flex_shrink_0()
+                .flex()
+                .bg(theme::tab_strip())
+                .child(div().flex_1().min_w(px(0.)).flex().children(
+                    ws.tabs.iter().enumerate().map(|(index, tab)| {
+                        let current = index == self.active_tab;
+                        let (icon_name, tint) = tab_icon(tab.kind);
+                        div()
+                            .id(("tab", index))
+                            .flex_1()
+                            .min_w(px(TAB_MIN_WIDTH))
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(6.))
+                            .px(px(30.))
+                            .border_l_1()
+                            .border_color(theme::border())
+                            .bg(if current {
+                                theme::background()
+                            } else {
+                                theme::tab_inactive()
+                            })
+                            .when(!current, |t| t.border_b_1())
+                            .text_color(if current {
+                                theme::text()
+                            } else {
+                                rgb(0xAEAEB2)
+                            })
+                            .when(current, |t| t.font_weight(FontWeight::SEMIBOLD))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.select_tab(workspace, index);
+                                cx.notify();
+                            }))
+                            .child(icon(icon_name, 13., tint))
+                            .child(div().flex_shrink_0().child(tab.kind.label()))
+                            .children(tab.branch.clone().map(mono))
+                            .child(
+                                div()
+                                    .id(("close-tab", index))
+                                    .absolute()
+                                    .right(px(6.))
+                                    .size(px(20.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(5.))
+                                    .invisible()
+                                    .group_hover("tab-strip", |s| s.visible())
+                                    .hover(|s| s.bg(theme::selection()))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.close_tab(index);
+                                        cx.notify();
+                                    }))
+                                    .child(icon("x", 10., theme::text_muted())),
+                            )
+                    }),
+                ))
+                .child(
+                    div()
+                        .id("strip-new-tab")
+                        .w(px(BAR_HEIGHT))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .border_l_1()
+                        .border_b_1()
+                        .border_color(theme::border())
+                        .hover(|s| s.bg(theme::selection()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.new_tab_menu = Some(workspace);
+                            this.workspaces[workspace].open = true;
+                            cx.notify();
+                        }))
+                        .child(icon("plus", 14., theme::text_muted())),
+                )
+                .group("tab-strip");
+
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .child(strip)
+            .child(self.render_tab_body())
+    }
+
+    fn render_tab_body(&self) -> AnyElement {
+        let ws = &self.workspaces[self.active_workspace];
+        let Some(tab) = ws.tabs.get(self.active_tab) else {
+            return div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(theme::text_muted())
+                .child("좌측의 새 탭에서 터미널이나 Git 그래프를 여세요")
+                .into_any_element();
+        };
+
+        let pending = match tab.kind {
+            TabKind::Graph => "Git 그래프는 다음 단계에서 붙입니다.",
+            _ => "터미널 화면(Ghostty)은 다음 단계에서 붙입니다.",
+        };
+        div()
+            .flex_1()
+            .p(px(16.))
+            .font_family(theme::mono_font())
+            .text_size(px(13.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                div()
+                    .text_color(theme::text_muted())
+                    .child(display_path(&tab.cwd)),
+            )
+            .child(div().text_color(theme::text_secondary()).child(pending))
+            .into_any_element()
+    }
+}
+
+// ── 우측: 파일·소스 제어·검색·세션 ───────────────────────────
+
+impl CozzleApp {
+    fn render_inspector(&self, cx: &Context<Self>) -> impl IntoElement {
+        let segments = div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(7.))
+            .bg(theme::segment_track())
+            .children(Panel::ALL.into_iter().map(|panel| {
+                let on = panel == self.panel;
+                div()
+                    .id(panel.label())
+                    .flex_1()
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if on {
+                        rgb(0xFFFFFF)
+                    } else {
+                        theme::text_secondary()
+                    })
+                    .when(on, |s| s.bg(theme::segment_on()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.show_panel(panel);
+                        cx.notify();
+                    }))
+                    .child(panel.label())
+            }));
+
+        let bell = icon_button("notifications", "bell").relative().child(
+            div()
+                .absolute()
+                .top(px(5.))
+                .right(px(5.))
+                .size(px(7.))
+                .rounded_full()
+                .bg(theme::badge())
+                .border_2()
+                .border_color(theme::inspector()),
+        );
+
+        let body: AnyElement = match self.panel {
+            Panel::Files => self.render_files(cx).into_any_element(),
+            Panel::SourceControl => self.render_changes().into_any_element(),
+            Panel::Search => note("검색은 다음 단계에서 붙입니다.").into_any_element(),
+            Panel::Sessions => self.render_sessions().into_any_element(),
+        };
+
+        div()
+            .w(px(INSPECTOR_WIDTH))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .bg(theme::inspector())
+            .border_l_1()
+            .border_color(theme::border())
+            .child(
+                div()
+                    .h(px(BAR_HEIGHT))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .pl(px(10.))
+                    .pr(px(8.))
+                    .child(segments)
+                    .child(div().w(px(4.)))
+                    .child(bell)
+                    .child(icon_button("settings", "settings")),
+            )
+            .child(
+                div()
+                    .id("inspector-body")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .px(px(8.))
+                    .pb(px(8.))
+                    .child(body),
+            )
+    }
+
+    fn render_files(&self, cx: &Context<Self>) -> impl IntoElement {
+        let workspace = self.active_workspace;
+        let rows = self.workspaces[workspace].file_rows();
+        let changed: Vec<&str> = self.workspaces[workspace]
+            .changes
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect();
+        let root = self.workspaces[workspace].root.clone();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .children(rows.into_iter().enumerate().map(|(index, row)| {
+                let relative = row
+                    .path
+                    .strip_prefix(&root)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let is_changed = !row.is_dir && changed.contains(&relative.as_str());
+                let path = row.path.clone();
+                div()
+                    .id(("file", index))
+                    .h(px(24.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .pl(px(4. + row.depth as f32 * 14.))
+                    .rounded(px(6.))
+                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                    .when(row.is_dir, |r| {
+                        r.on_click(cx.listener(move |this, _, _, cx| {
+                            this.workspaces[workspace].toggle_dir(&path);
+                            cx.notify();
+                        }))
+                    })
+                    .child(div().w(px(10.)).flex_shrink_0().when(row.is_dir, |d| {
+                        d.child(icon(
+                            if row.expanded {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            },
+                            10.,
+                            theme::text_muted(),
+                        ))
+                    }))
+                    .child(if row.is_dir {
+                        icon(
+                            if row.expanded {
+                                "folder-open"
+                            } else {
+                                "folder"
+                            },
+                            14.,
+                            theme::accent(),
+                        )
+                    } else {
+                        icon("file", 14., theme::text_muted())
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_color(if is_changed {
+                                theme::modified()
+                            } else {
+                                rgb(0xE5E5EA)
+                            })
+                            .child(row.name),
+                    )
+            }))
+    }
+
+    fn render_changes(&self) -> impl IntoElement {
+        let ws = &self.workspaces[self.active_workspace];
+        div()
+            .flex()
+            .flex_col()
+            .child(section_label("변경 사항"))
+            .when(ws.changes.is_empty(), |d| d.child(note("변경된 파일 없음")))
+            .children(ws.changes.iter().map(|change| {
+                let color = match change.code {
+                    'A' | '?' => theme::added(),
+                    'D' => theme::deleted(),
+                    _ => theme::modified(),
+                };
+                div()
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .child(change.path.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color)
+                            .child(change.label()),
+                    )
+            }))
+            .child(note(
+                "커밋과 올리기는 직접 누를 때만 실행됩니다. 버튼은 다음 단계에서 붙입니다.",
+            ))
+    }
+
+    fn render_sessions(&self) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .when(self.sessions.is_empty(), |d| {
+                d.child(note("세션 기록을 읽는 중이거나 기록이 없습니다."))
+            })
+            .children(self.sessions.iter().map(|session| {
+                let color = match session.agent {
+                    Agent::Claude => theme::claude(),
+                    Agent::Codex => theme::codex(),
+                };
+                let mut meta = format!("{} · {}", session.agent.label(), session.workspace);
+                if let Some(branch) = &session.branch {
+                    meta.push_str(" · ");
+                    meta.push_str(branch);
+                }
+                meta.push_str(&format!(" · 메시지 {}", session.messages));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .px(px(8.))
+                    .py(px(7.))
+                    .rounded(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(color))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(session.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(11.))
+                                    .text_color(theme::text_muted())
+                                    .child(sessions::time_ago(session.modified)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .pl(px(13.))
+                            .text_size(px(11.))
+                            .text_color(theme::text_muted())
+                            .truncate()
+                            .child(meta),
+                    )
+            }))
+    }
+}
+
+// ── 하단 상태 줄 ─────────────────────────────────────────────
+
+impl CozzleApp {
+    fn render_status_bar(&self) -> impl IntoElement {
+        let agent = |name: &'static str, color: Rgba| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(div().size(px(7.)).rounded_full().bg(color))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text())
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .text_color(theme::text_muted())
+                        .child("사용량 연결 전"),
+                )
+        };
+        div()
+            .h(px(STATUS_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(24.))
+            .px(px(14.))
+            .bg(theme::sidebar())
+            .border_t_1()
+            .border_color(theme::border())
+            .text_size(px(11.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(24.))
+                    .child(agent("Claude", theme::claude()))
+                    .child(agent("Codex", theme::codex())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .min_w(px(0.))
+                    .child(icon("folder", 13., theme::accent()))
+                    .child(
+                        div()
+                            .font_family(theme::mono_font())
+                            .text_color(theme::text_secondary())
+                            .truncate()
+                            .child(self.active_cwd().map(display_path).unwrap_or_default()),
+                    ),
+            )
+    }
+}
