@@ -632,14 +632,7 @@ fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
     div()
         .id(id.into())
         .flex_shrink_0()
-        .w(px(34.))
-        .h(px(20.))
-        .p(px(2.))
-        .rounded_full()
-        .flex()
-        .when(on, |d| d.justify_end().bg(theme::accent()))
-        .when(!on, |d| d.bg(theme::selection()))
-        .child(div().size(px(16.)).rounded_full().bg(rgb(0xFFFFFF)))
+        .child(crate::motion::switch(on))
 }
 
 fn section(title: &'static str, action: Stateful<Div>) -> Div {

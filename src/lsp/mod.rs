@@ -612,18 +612,7 @@ pub fn settings_panel() -> Div {
                         "node_modules/.bin처럼 프로젝트에 든 서버 실행 파일. 저장소가 넣어 둔 프로그램이 실행됩니다",
                     )),
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .w(px(28.))
-                    .h(px(16.))
-                    .rounded(px(8.))
-                    .p(px(2.))
-                    .flex()
-                    .when(local, |d| d.justify_end().bg(crate::theme::accent()))
-                    .when(!local, |d| d.bg(crate::theme::segment_track()))
-                    .child(div().size(px(12.)).rounded(px(6.)).bg(gpui_kit::white())),
-            ),
+            .child(crate::motion::switch(local)),
     );
     panel = panel.child(section("언어 서버"));
     for server in servers::SERVERS {

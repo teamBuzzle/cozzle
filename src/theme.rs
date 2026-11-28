@@ -29,6 +29,10 @@ pub fn segment_track() -> Rgba {
 pub fn segment_on() -> Rgba {
     rgba(0xFFFFFF2E)
 }
+/// 꺼진 스위치의 바탕.
+pub fn control_off() -> Rgba {
+    rgba(0x78788052)
+}
 
 pub fn text() -> Rgba {
     rgb(0xF2F2F7)

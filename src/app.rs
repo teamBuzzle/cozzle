@@ -3335,20 +3335,7 @@ fn toggle_row(
                     )
                 }),
         )
-        .child(
-            // 스위치: 켜면 버즐 블루, 손잡이가 오른쪽.
-            div()
-                .flex_shrink_0()
-                .mt(px(2.))
-                .w(px(34.))
-                .h(px(20.))
-                .p(px(2.))
-                .rounded_full()
-                .flex()
-                .when(on, |d| d.justify_end().bg(theme::accent()))
-                .when(!on, |d| d.bg(theme::selection()))
-                .child(div().size(px(16.)).rounded_full().bg(rgb(0xFFFFFF))),
-        )
+        .child(div().mt(px(1.)).child(crate::motion::switch(on)))
 }
 
 /// 설정 한 줄: 제목과 오른쪽 값. 누르면 고르는 메뉴를 연다.

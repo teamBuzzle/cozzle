@@ -275,6 +275,149 @@ impl Element for HoverFill {
     }
 }
 
+/// 켜기·끄기 스위치가 미끄러지는 시간.
+pub const SWITCH: Duration = Duration::from_millis(180);
+
+/// 스위치 크기. 앱의 스위치는 모두 이 크기 하나다.
+const SWITCH_W: f32 = 32.;
+const SWITCH_H: f32 = 18.;
+const KNOB_INSET: f32 = 2.;
+
+/// 켜기·끄기 스위치. 값이 바뀌면 손잡이가 미끄러지고 바탕색이 차오른다.
+/// 누르기는 부모가 받는다. 같은 부모 안에 둘 이상 두려면 부모마다 `id`를 따로 준다.
+pub fn switch(on: bool) -> Switch {
+    Switch { on }
+}
+
+pub struct Switch {
+    on: bool,
+}
+
+#[derive(Clone, Copy)]
+struct SwitchState {
+    on: bool,
+    since: Option<Instant>,
+}
+
+/// 두 색 사이. `t`가 0이면 `a`, 1이면 `b`.
+fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+impl IntoElement for Switch {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Switch {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some("switch".into())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.size.width = px(SWITCH_W).into();
+        style.size.height = px(SWITCH_H).into();
+        style.flex_shrink = 0.;
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let on = self.on;
+        let reduce = cx.reduce_motion();
+        // 처음 그릴 때는 지금 자리 그대로. 값이 바뀐 뒤에만 움직인다.
+        let t = match id {
+            Some(id) => window.with_element_state(id, |state: Option<SwitchState>, _| {
+                let mut state = state.unwrap_or(SwitchState { on, since: None });
+                if state.on != on {
+                    // 미끄러지는 도중에 다시 누르면 지금 자리에서 되돌아간다.
+                    let now = Instant::now();
+                    let left = state
+                        .since
+                        .map_or(Duration::ZERO, |s| SWITCH.saturating_sub(now - s));
+                    state = SwitchState {
+                        on,
+                        since: Some(now - left),
+                    };
+                }
+                let t = match state.since {
+                    Some(since) if !reduce => {
+                        (since.elapsed().as_secs_f32() / SWITCH.as_secs_f32()).min(1.)
+                    }
+                    _ => 1.,
+                };
+                (t, state)
+            }),
+            None => 1.,
+        };
+        if t < 1. {
+            window.request_animation_frame();
+        }
+        // 켜진 정도(0~1).
+        let eased = ease_out(t);
+        let amount = if on { eased } else { 1. - eased };
+        let track = mix(crate::theme::control_off(), crate::theme::accent(), amount);
+        window.paint_quad(fill(bounds, track).corner_radii(px(SWITCH_H / 2.)));
+        let knob = SWITCH_H - KNOB_INSET * 2.;
+        let travel = SWITCH_W - SWITCH_H;
+        let origin = point(
+            bounds.origin.x + px(KNOB_INSET + travel * amount),
+            bounds.origin.y + px(KNOB_INSET),
+        );
+        let knob_bounds = Bounds::new(origin, size(px(knob), px(knob)));
+        // 손잡이 밑의 옅은 그림자.
+        window.paint_quad(
+            fill(
+                Bounds::new(origin + point(px(0.), px(0.5)), knob_bounds.size),
+                rgba(0x00000040),
+            )
+            .corner_radii(px(knob / 2.)),
+        );
+        window.paint_quad(fill(knob_bounds, rgb(0xFFFFFF)).corner_radii(px(knob / 2.)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ease_in, ease_in_out, ease_out};
