@@ -21,6 +21,9 @@ pub const MIN_FONT_SIZE: f32 = 9.;
 pub const MAX_FONT_SIZE: f32 = 24.;
 pub const MIN_LINE_HEIGHT: f32 = 1.;
 pub const MAX_LINE_HEIGHT: f32 = 2.;
+/// 터미널 스크롤 배수의 범위.
+pub const MIN_SCROLL: f32 = 0.1;
+pub const MAX_SCROLL: f32 = 10.;
 
 /// 고르는 설정의 (저장 값, 화면 이름의 번역 키). 첫 항목이 기본값이다.
 pub type Choices = &'static [(&'static str, &'static str)];
@@ -88,6 +91,8 @@ pub struct Settings {
     pub font_weight: &'static str,
     /// 줄 높이 배수. 1이면 글꼴 그대로.
     pub line_height: f32,
+    /// 터미널 스크롤 배수. 1이면 트랙패드는 움직인 만큼, 바퀴는 한 칸에 세 줄.
+    pub scroll_multiplier: f32,
     pub theme: &'static str,
     pub cursor: &'static str,
     pub cursor_blink: bool,
@@ -394,6 +399,7 @@ const WORKSPACE_KEYS: &[&str] = &[
     "terminalFont",
     "terminalFontWeight",
     "terminalLineHeight",
+    "terminalScrollMultiplier",
     "terminalTheme",
     "terminalCursor",
     "terminalCursorBlink",
@@ -743,6 +749,7 @@ impl Settings {
                 MIN_LINE_HEIGHT,
                 MAX_LINE_HEIGHT,
             ),
+            scroll_multiplier: number("terminalScrollMultiplier", 1., MIN_SCROLL, MAX_SCROLL),
             theme: pick(&value["terminalTheme"], THEMES),
             cursor: pick(&value["terminalCursor"], CURSORS),
             cursor_blink: flag("terminalCursorBlink", true),
@@ -850,6 +857,7 @@ impl Settings {
             "terminalFontWeight": self.font_weight,
             // f32를 그대로 쓰면 1.3999…처럼 적힌다.
             "terminalLineHeight": (f64::from(self.line_height) * 10.).round() / 10.,
+            "terminalScrollMultiplier": (f64::from(self.scroll_multiplier) * 100.).round() / 100.,
             "terminalTheme": self.theme,
             "terminalCursor": self.cursor,
             "terminalCursorBlink": self.cursor_blink,
@@ -965,11 +973,15 @@ mod tests {
             "terminalScrollback": "10000",
             "terminalShell": "  ",
             "terminalLineHeight": 5,
+            "terminalScrollMultiplier": 50,
         }));
         assert_eq!((s.theme, s.cursor), ("dark", "bar"));
         assert_eq!(s.engine().scrollback_lines(), Some(10_000));
         assert_eq!(Settings::default().engine().scrollback_lines(), None);
         assert_eq!((s.shell, s.line_height), (None, MAX_LINE_HEIGHT));
+        assert_eq!(s.scroll_multiplier, MAX_SCROLL);
+        assert_eq!(Settings::default().scroll_multiplier, 1.);
+        assert!(allowed("terminalScrollMultiplier", &json!(2)));
         assert_eq!(label(BELLS, "flash"), "화면 깜빡임");
         let changed = Settings {
             font_family: Some("Menlo".into()),

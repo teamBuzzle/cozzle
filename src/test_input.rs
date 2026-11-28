@@ -20,6 +20,7 @@
 //! - `menu-pick 이름표` 열린 우클릭 메뉴에서 그 이름표의 항목 누르기
 //! - `graph-click 단추` 그래프 탭 툴바 단추(fetch·pull·push…)나 confirm·cancel·name-go 누르기
 //! - `dump-restore 파일` 업데이트 복원 상태(탭·터미널 보이는 줄·앞 프로그램·편집 글·업데이트 카드)를 JSON으로 쓰기
+//! - `pan x y 픽셀` 그 자리에서 트랙패드로 픽셀만큼 굴리기(양수면 위로)
 //! - `dump-menu 파일` 열린 우클릭 메뉴 항목과 터미널의 고른 글을 JSON으로 남기기
 
 use std::time::Duration;
@@ -244,6 +245,20 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                             let text = serde_json::to_string_pretty(&value).unwrap_or_default();
                             let _ = std::fs::write(path, text);
                         }
+                    }
+                    // 트랙패드(픽셀) 스크롤. 양수는 위(옛 출력) 쪽. 줄 단위 바퀴는 `scroll`.
+                    Some("pan") => {
+                        // 스크롤은 포인터 자리의 칸이 받는다. 그 자리로 먼저 옮긴다.
+                        events.push(PlatformInput::MouseMove(MouseMoveEvent {
+                            position: at(1),
+                            pressed_button: pressed,
+                            modifiers: Modifiers::default(),
+                        }));
+                        events.push(PlatformInput::Scroll(ScrollEvent {
+                            position: at(1),
+                            delta: ScrollDelta::Pixels(point(px(0.), px(num(3)))),
+                            ..Default::default()
+                        }));
                     }
                     // 열린 우클릭 메뉴와 터미널의 고른 글을 JSON으로 남긴다.
                     Some("dump-menu") => {

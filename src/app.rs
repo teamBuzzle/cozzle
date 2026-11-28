@@ -48,6 +48,8 @@ use tab_motion::DraggedTab;
 mod term_find;
 #[path = "term_link.rs"]
 mod term_link;
+#[path = "term_scroll.rs"]
+mod term_scroll;
 
 const SIDEBAR_WIDTH: f32 = 240.;
 const INSPECTOR_WIDTH: f32 = 304.;
@@ -219,6 +221,7 @@ pub struct CozzleApp {
     /// 터미널 찾기 줄. 한 번에 한 탭에만 띄운다.
     find: Option<term_find::TermFind>,
     term_links: term_link::TermLinks,
+    term_scroll: term_scroll::TermScroll,
     /// 가운데를 둘로 나눠 보고 있으면 두 칸.
     split: Option<split::Split>,
     /// 벨이 울려 잠깐 밝게 보이는 터미널 탭.
@@ -446,6 +449,7 @@ impl CozzleApp {
             close_prompt: None,
             find: None,
             term_links: Default::default(),
+            term_scroll: Default::default(),
             split: None,
             bell_flash: None,
             shell_args_input,
@@ -948,6 +952,7 @@ impl CozzleApp {
                     "selection": t.selected_text(),
                     "mouseReporting": t.frame().modes.mouse_reporting,
                     "alternateScreen": t.frame().modes.alternate_screen,
+                    "scrollOffset": t.frame().scroll.offset,
                 })
             })
             .collect();
@@ -5453,6 +5458,7 @@ impl CozzleApp {
                         this.confirm_paste(&paste_terminal, window, cx);
                     },
                 ))
+                .child(self.scroll_catcher(terminal))
                 .child(Terminal::new(("terminal", terminal.entity_id()), terminal))
                 // 밝은 테마에서도 보이게 버즐 블루로 덮는다.
                 .when(self.bell_flash == Some(tab.id), |d| {

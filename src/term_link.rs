@@ -45,6 +45,11 @@ pub struct TermLinks {
 }
 
 impl TermLinks {
+    /// 터미널마다 잰 글자 칸 크기. 스크롤을 줄로 바꿀 때도 쓴다.
+    pub fn cell_sizes(&self) -> Rc<RefCell<HashMap<EntityId, Measured>>> {
+        self.cells.clone()
+    }
+
     /// 화면 확인용: 지난 그리기의 (격자 왼쪽 위 x, y, 칸 넓이, 칸 높이).
     #[cfg(debug_assertions)]
     pub fn grid(&self, id: EntityId) -> Option<[f32; 4]> {
