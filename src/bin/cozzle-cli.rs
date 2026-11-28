@@ -182,6 +182,28 @@ fn request(addr: &str, token: &str, args: &[String]) -> ExitCode {
 /// 앱은 명령을 부른 셸이 어느 폴더에 있는지 모른다.
 fn absolute_open_path(args: &[String]) -> Vec<String> {
     let mut out = args.to_vec();
+    // `browser upload <ref> <파일>…`의 파일들도 이 셸 기준 절대 경로로 바꾼다.
+    if args.get(..2) == Some(&["browser".to_owned(), "upload".to_owned()]) {
+        let mut words = 0;
+        let mut i = 2;
+        while i < out.len() {
+            if out[i] == "--tab" || out[i] == "--name" || out[i] == "--timeout" {
+                i += 2;
+                continue;
+            }
+            if !out[i].starts_with("--") {
+                words += 1;
+                // 첫 낱말은 파일 칸 ref다.
+                if words > 1
+                    && let Ok(path) = std::path::absolute(&out[i])
+                {
+                    out[i] = path.to_string_lossy().into_owned();
+                }
+            }
+            i += 1;
+        }
+        return out;
+    }
     if args.first().map(String::as_str) != Some("open") {
         return out;
     }

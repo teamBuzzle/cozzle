@@ -36,6 +36,49 @@ enum Notice {
     UserScripts(String),
     /// 운영체제 기본 브라우저로 열 주소.
     External(String),
+    /// 페이지가 새 창(팝업·target=_blank)으로 연 주소. 앱이 새 탭으로 연다.
+    Popup(String),
+    /// (페이지 origin, 로그인 폼이 보이는지)
+    LoginForm(String, bool),
+}
+
+/// 페이지가 새 창으로 열려고 한 주소. 앱이 같은 워크스페이스에 새 브라우저 탭으로 연다.
+pub struct Popup(pub String);
+
+impl EventEmitter<Popup> for Browser {}
+
+/// 사용자가 열쇠 단추로 저장한 로그인 정보를 채웠다(그 사이트 origin). 앱이 알림 목록에 남긴다.
+pub struct LoginFilled(pub String);
+
+impl EventEmitter<LoginFilled> for Browser {}
+
+/// 내려받은 파일 한 건. 모든 탭이 같은 목록을 쓴다.
+struct Download {
+    url: String,
+    path: std::path::PathBuf,
+    /// None이면 아직 받는 중.
+    ok: Option<bool>,
+}
+
+static DOWNLOADS: std::sync::Mutex<Vec<Download>> = std::sync::Mutex::new(Vec::new());
+
+/// 최근 내려받기(오래된 것부터 최대 30건). `browser downloads`가 쓴다.
+pub fn downloads_json() -> serde_json::Value {
+    let list = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
+    serde_json::Value::Array(
+        list.iter()
+            .rev()
+            .take(30)
+            .rev()
+            .map(|d| {
+                serde_json::json!({
+                    "url": d.url.chars().take(200).collect::<String>(),
+                    "path": d.path.display().to_string(),
+                    "state": match d.ok { None => "downloading", Some(true) => "done", Some(false) => "failed" },
+                })
+            })
+            .collect(),
+    )
 }
 
 /// 페이지 안에서 누른 키. 웹뷰가 키보드를 쥐고 있어 앱이 직접 받지 못한 것.
@@ -237,6 +280,10 @@ pub struct Browser {
     /// ⌘를 누르고 있어 버튼 위에 키를 보일지.
     /// 오래 누르고 있는 보조 키. 그 키를 쓰는 버튼에 단축키를 보인다.
     hints: Option<&'static str>,
+    /// 지금 페이지에 로그인 폼이 보일 때, 그 origin에 저장한 로그인들. 있으면 주소 줄에 열쇠 단추를 띄운다.
+    logins: Vec<crate::logins::Login>,
+    /// 로그인이 여럿이라 고를 아이디를 주소 줄에 펼쳤는지.
+    login_menu: bool,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -278,6 +325,13 @@ impl Browser {
                             if let (Some(origin), Some(png)) = (origin, page_favicon(&value)) {
                                 clicks.try_send(Notice::Favicon(origin, png)).ok();
                             }
+                        } else if value["kind"] == "loginform" {
+                            // 열쇠 단추는 실제로 보낸 페이지의 origin 기준이다.
+                            let origin = crate::logins::origin_of(&request.uri().to_string());
+                            let present = value["present"].as_bool().unwrap_or(false);
+                            if let Some(origin) = origin {
+                                clicks.try_send(Notice::LoginForm(origin, present)).ok();
+                            }
                         } else if value["kind"] == "userscripts" {
                             // 주소도 페이지가 적은 값이 아니라 실제로 보낸 페이지에서 얻는다.
                             let url = request.uri().to_string();
@@ -296,14 +350,40 @@ impl Browser {
                     .with_document_title_changed_handler(move |title| {
                         titles.try_send(Notice::Title(title)).ok();
                     })
-                    // 새 창을 여는 링크는 설정에 따라 운영체제 브라우저나 같은 탭에서 연다.
+                    // 새 창을 여는 링크·팝업은 설정에 따라 운영체제 브라우저나 Cozzle 새 탭에서 연다.
+                    // 따로 뜬 운영체제 창은 탭 줄·에이전트 명령이 닿지 않아 만들지 않는다.
                     .with_new_window_req_handler(move |url, _| {
                         let web = url.starts_with("https://") || url.starts_with("http://");
                         if web && external.load(Ordering::Relaxed) {
                             opener.try_send(Notice::External(url)).ok();
-                            wry::NewWindowResponse::Deny
-                        } else {
-                            wry::NewWindowResponse::Allow
+                        } else if web || url == "about:blank" || url.is_empty() {
+                            opener.try_send(Notice::Popup(url)).ok();
+                        }
+                        wry::NewWindowResponse::Deny
+                    })
+                    // 내려받기는 운영체제 내려받기 폴더에 둔다(같은 이름이면 번호를 붙인다).
+                    .with_download_started_handler(|url, path| {
+                        if let Some(dir) = path.parent() {
+                            std::fs::create_dir_all(dir).ok();
+                        }
+                        let mut list = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
+                        list.push(Download {
+                            url,
+                            path: path.clone(),
+                            ok: None,
+                        });
+                        let extra = list.len().saturating_sub(100);
+                        list.drain(..extra);
+                        true
+                    })
+                    .with_download_completed_handler(|url, _, ok| {
+                        let mut list = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(d) = list
+                            .iter_mut()
+                            .rev()
+                            .find(|d| d.url == url && d.ok.is_none())
+                        {
+                            d.ok = Some(ok);
                         }
                     })
             },
@@ -374,6 +454,13 @@ impl Browser {
                         Notice::Url(url) => {
                             // 로그인 뒤에는 대개 페이지를 옮기므로 이때 세션 쿠키를 적어 둔다.
                             crate::browser_data::save_session_cookies();
+                            let moved = this.logins.first().is_some_and(|l| {
+                                crate::logins::origin_of(&url).as_deref() != Some(&l.origin)
+                            });
+                            if moved {
+                                this.logins.clear();
+                                this.login_menu = false;
+                            }
                             let editing = this.address.read(cx).focus_handle(cx).is_focused(window);
                             if !editing {
                                 this.address
@@ -400,6 +487,15 @@ impl Browser {
                             }
                         }
                         Notice::External(url) => cx.open_url(&url),
+                        Notice::Popup(url) => cx.emit(Popup(url)),
+                        Notice::LoginForm(origin, present) => {
+                            this.logins = if present {
+                                crate::logins::for_origin(&origin)
+                            } else {
+                                Vec::new()
+                            };
+                            this.login_menu = false;
+                        }
                         Notice::PageFocused => {
                             this.device_menu = false;
                             this.focus.focus(window, cx);
@@ -431,6 +527,8 @@ impl Browser {
             external_links: Arc::new(AtomicBool::new(false)),
             select_address_on_up: false,
             hints: None,
+            logins: Vec::new(),
+            login_menu: false,
             _pump: pump,
             _address: address_sub,
         }
@@ -458,6 +556,91 @@ impl Browser {
             return failed;
         }
         receiver
+    }
+
+    /// 운영체제 웹뷰(WKWebView) 객체 주소. 대화상자 자동 답처럼 웹뷰마다 따로 두는 것의 열쇠다.
+    #[cfg(target_os = "macos")]
+    pub fn webview_ptr(&self, cx: &App) -> usize {
+        use wry::WebViewExtMacOS as _;
+        objc2::rc::Retained::as_ptr(&self.view.read(cx).raw().webview()) as usize
+    }
+
+    /// 앱이 사용자에게 묻는 시트를 이 탭이 있는 창에 띄운다.
+    #[cfg(target_os = "macos")]
+    pub fn ask(
+        &self,
+        title: &str,
+        message: &str,
+        buttons: &[&str],
+        done: impl FnOnce(bool) + 'static,
+        cx: &App,
+    ) {
+        use wry::WebViewExtMacOS as _;
+        let webview = self.view.read(cx).raw().webview();
+        crate::js_dialogs::ask(&webview, title, message, buttons, done);
+    }
+
+    /// 화면을 PNG로 찍는다. `rect`는 웹뷰 화면 기준 CSS 픽셀(x, y, 너비, 높이)이고 None이면 보이는 화면 전체.
+    #[cfg(target_os = "macos")]
+    pub fn screenshot(
+        &self,
+        rect: Option<(f64, f64, f64, f64)>,
+        done: impl FnOnce(Result<std::path::PathBuf, String>) + 'static,
+        cx: &App,
+    ) {
+        use objc2_foundation::{NSPoint, NSRect, NSSize};
+        use wry::WebViewExtMacOS as _;
+        // CSS 픽셀에 페이지 배율을 곱하면 웹뷰 포인트다.
+        let z = self.zoom;
+        let rect = rect
+            .map(|(x, y, w, h)| NSRect::new(NSPoint::new(x * z, y * z), NSSize::new(w * z, h * z)));
+        let webview = self.view.read(cx).raw().webview();
+        crate::page_shot::take(&webview, rect, done);
+    }
+
+    /// 보이는 화면 전체를 그림(NSImage)으로 찍는다. 문서 전체 찍기가 조각을 이을 때 쓴다.
+    #[cfg(target_os = "macos")]
+    pub fn capture(
+        &self,
+        done: impl FnOnce(Result<objc2::rc::Retained<objc2::runtime::AnyObject>, String>) + 'static,
+        cx: &App,
+    ) {
+        use wry::WebViewExtMacOS as _;
+        let webview = self.view.read(cx).raw().webview();
+        crate::page_shot::capture(&webview, None, done);
+    }
+
+    /// CSS 픽셀 하나가 웹뷰 포인트 몇인지(화면 크기 맞춤·확대 비율).
+    pub fn zoom(&self) -> f64 {
+        self.zoom
+    }
+
+    /// 사용자가 열쇠 단추로 고른 로그인을 이 페이지 폼에 채운다(제출은 사용자가 한다).
+    fn fill_login(&mut self, login: &crate::logins::Login, cx: &mut Context<Self>) {
+        self.login_menu = false;
+        let url = self.url(cx);
+        if crate::logins::origin_of(&url).as_deref() != Some(login.origin.as_str()) {
+            return;
+        }
+        if let Ok(secret) = crate::logins::secret(&login.origin, &login.username) {
+            let js = login_script(&login.origin, &login.username, &secret.password, false);
+            let answer = self.eval(&js, cx);
+            let origin = login.origin.clone();
+            // 채웠으면 앱 알림 목록에 남긴다(누가 언제 채웠는지 사용자가 볼 수 있게).
+            cx.spawn(async move |this, cx| {
+                let filled = answer
+                    .recv()
+                    .await
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                    .is_some_and(|v| v["ok"] == true);
+                if filled {
+                    this.update(cx, |_, cx| cx.emit(LoginFilled(origin))).ok();
+                }
+            })
+            .detach();
+        }
+        cx.notify();
     }
 
     pub fn navigate(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -697,7 +880,33 @@ impl Render for Browser {
                         button("browser-reload", "rotate-cw", "브라우저 새로 고침")
                             .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                     )
-                    .when(!self.device_menu, |bar| {
+                    .when(self.login_menu, |bar| {
+                        bar.child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(2.))
+                                .children(self.logins.iter().enumerate().map(|(i, login)| {
+                                    let login = login.clone();
+                                    div()
+                                        .id(("login-choice", i))
+                                        .h(px(28.))
+                                        .px(px(8.))
+                                        .flex()
+                                        .items_center()
+                                        .rounded(px(6.))
+                                        .text_size(px(12.))
+                                        .hover(|s| s.bg(theme::selection()))
+                                        .child(login.username.clone())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.fill_login(&login, cx)
+                                        }))
+                                })),
+                        )
+                    })
+                    .when(!self.device_menu && !self.login_menu, |bar| {
                         bar.child(
                             div()
                                 .flex_1()
@@ -731,7 +940,23 @@ impl Render for Browser {
                                 .children(key_badge("브라우저 주소 칸", hints)),
                         )
                     })
-                    .when(self.device_menu, |bar| {
+                    .when(!self.logins.is_empty(), |bar| {
+                        bar.child(
+                            button("browser-login", "key-round", "저장한 로그인 정보 채우기")
+                                .when(self.login_menu, |b| b.bg(theme::selection()))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let [only] = this.logins.as_slice() {
+                                        let only = only.clone();
+                                        this.fill_login(&only, cx);
+                                    } else {
+                                        this.login_menu = !this.login_menu;
+                                        this.device_menu = false;
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                    })
+                    .when(self.device_menu && !self.login_menu, |bar| {
                         bar.child(
                             div()
                                 .flex_1()
@@ -749,6 +974,7 @@ impl Render for Browser {
                         .when(self.device != Device::Fit, |b| b.bg(theme::selection()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.device_menu = !this.device_menu;
+                            this.login_menu = false;
                             cx.notify();
                         })),
                     ),
@@ -798,6 +1024,27 @@ fn build_view(
             cx,
         )
     })
+}
+
+/// 로그인 폼을 채우는 스크립트. 페이지 안에서 origin을 한 번 더 확인한다(그사이 다른 사이트로 옮겼을 수 있다).
+/// 비밀값은 이 스크립트로만 페이지에 가고, 결과에는 담기지 않는다.
+pub fn login_script(origin: &str, username: &str, password: &str, submit: bool) -> String {
+    let s = |v: &str| serde_json::Value::from(v).to_string();
+    format!(
+        "(window.__cozzle ? window.__cozzle.login({}, {}, {}, {submit}) : {{ok:false,error:'Cozzle 런타임이 없는 페이지입니다'}})",
+        s(origin),
+        s(username),
+        s(password)
+    )
+}
+
+pub fn otp_script(origin: &str, code: &str, submit: bool) -> String {
+    let s = |v: &str| serde_json::Value::from(v).to_string();
+    format!(
+        "(window.__cozzle ? window.__cozzle.otp({}, {}, {submit}) : {{ok:false,error:'Cozzle 런타임이 없는 페이지입니다'}})",
+        s(origin),
+        s(code)
+    )
 }
 
 fn is_browsable(url: &str) -> bool {

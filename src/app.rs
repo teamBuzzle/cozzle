@@ -161,6 +161,10 @@ pub struct CozzleApp {
     settings_error: Option<String>,
     /// 브라우저 설정의 사이트 데이터 지우기를 한 번 눌러 확인을 기다리는지.
     confirm_clear_site_data: bool,
+    /// 설정 > 브라우저의 로그인 정보 묶음.
+    logins_panel: Entity<crate::logins_view::LoginsPanel>,
+    /// 페이지가 새 창으로 열어 새 탭이 된 것들: (연 탭 id, 새 탭 id, 주소). 오래된 것부터.
+    popups: Vec<(usize, usize, String)>,
     /// 아무것도 포커스를 갖지 않을 때 단축키를 받는 자리.
     focus: FocusHandle,
     menu: Option<Menu<CozzleApp>>,
@@ -372,6 +376,8 @@ impl CozzleApp {
             user_stamp: settings::user_stamp(),
             settings_error: None,
             confirm_clear_site_data: false,
+            logins_panel: cx.new(|_| crate::logins_view::LoginsPanel::default()),
+            popups: Vec::new(),
             focus: cx.focus_handle(),
             menu: None,
             renaming: None,
@@ -2277,6 +2283,22 @@ impl CozzleApp {
                     window,
                     |this, _, key: &crate::browser::PageKey, window, cx| {
                         this.page_key(key, window, cx)
+                    },
+                )
+                .detach();
+                let opener = tab.id;
+                cx.subscribe_in(
+                    &browser,
+                    window,
+                    move |this, _, popup: &crate::browser::Popup, window, cx| {
+                        this.open_popup(opener, popup.0.clone(), window, cx)
+                    },
+                )
+                .detach();
+                cx.subscribe(
+                    &browser,
+                    |this, _, filled: &crate::browser::LoginFilled, cx| {
+                        this.note_login_filled(&filled.0, cx)
                     },
                 )
                 .detach();
@@ -6722,6 +6744,23 @@ impl CozzleApp {
                     browser.external_links,
                     cx.listener(|this, _, _, cx| {
                         this.set_browser_settings(|b| b.external_links = !b.external_links, cx)
+                    }),
+                ),
+                cx,
+            ))
+            .child(self.logins_panel.clone())
+            .child(self.scoped(
+                "browser.agentLoginConfirm",
+                toggle_row(
+                    "agent-login-confirm",
+                    "에이전트가 로그인 정보를 쓸 때 묻기",
+                    "켜면 계정마다 처음 한 번 허락을 받는다. 끄면 바로 채운다. 에이전트는 어느 쪽이든 비밀번호를 보지 못한다",
+                    browser.agent_login_confirm,
+                    cx.listener(|this, _, _, cx| {
+                        this.set_browser_settings(
+                            |b| b.agent_login_confirm = !b.agent_login_confirm,
+                            cx,
+                        )
                     }),
                 ),
                 cx,

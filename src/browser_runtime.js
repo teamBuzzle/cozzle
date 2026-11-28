@@ -48,13 +48,24 @@
     push(logs, MAX_LOGS, { level: "error", text: "unhandled rejection: " + short(e.reason), at: Date.now() })
   );
 
-  // fetch·XHR 요청을 모은다.
+  // fetch·XHR 요청을 모은다. 진행 중인 요청 수와 마지막으로 바뀐 때는 `wait --network-idle`이 쓴다.
+  let inflight = 0;
+  let netChanged = Date.now();
+  const netStart = () => {
+    inflight++;
+    netChanged = Date.now();
+  };
+  const netEnd = () => {
+    inflight = Math.max(0, inflight - 1);
+    netChanged = Date.now();
+  };
   const originalFetch = window.fetch && window.fetch.bind(window);
   if (originalFetch) {
     window.fetch = async (input, init) => {
       const started = performance.now();
       const method = (init && init.method) || (input && input.method) || "GET";
       const url = typeof input === "string" ? input : (input && input.url) || String(input);
+      netStart();
       try {
         const response = await originalFetch(input, init);
         push(net, MAX_NET, { type: "fetch", method, url, status: response.status, ms: Math.round(performance.now() - started) });
@@ -62,6 +73,8 @@
       } catch (error) {
         push(net, MAX_NET, { type: "fetch", method, url, status: 0, ms: Math.round(performance.now() - started), error: short(error, 200) });
         throw error;
+      } finally {
+        netEnd();
       }
     };
   }
@@ -74,32 +87,71 @@
   XMLHttpRequest.prototype.send = function (...args) {
     const info = this.__cozzle || {};
     const started = performance.now();
-    this.addEventListener("loadend", () =>
-      push(net, MAX_NET, { type: "xhr", method: info.method, url: info.url, status: this.status, ms: Math.round(performance.now() - started) })
-    );
+    netStart();
+    this.addEventListener("loadend", () => {
+      netEnd();
+      push(net, MAX_NET, { type: "xhr", method: info.method, url: info.url, status: this.status, ms: Math.round(performance.now() - started) });
+    });
     return send.apply(this, args);
   };
 
   const INTERACTIVE =
-    "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],[role=combobox],[role=textbox],[contenteditable=''],[contenteditable=true],[onclick],[tabindex]:not([tabindex='-1'])";
+    "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],[role=combobox],[role=textbox],[role=slider],[contenteditable=''],[contenteditable=true],[onclick],[draggable=true],[tabindex]:not([tabindex='-1'])";
 
+  // 이 문서와, 스크립트로 들여다볼 수 있는 같은 origin iframe 문서들. 다른 origin iframe은 따로 모은다.
+  const frames = () => {
+    const docs = [document];
+    const blocked = [];
+    for (let i = 0; i < docs.length && docs.length < 30; i++) {
+      for (const frame of docs[i].querySelectorAll("iframe,frame")) {
+        let inner = null;
+        try {
+          inner = frame.contentDocument;
+        } catch (_) {}
+        if (inner && inner.documentElement) docs.push(inner);
+        else blocked.push((frame.getAttribute("src") || "").slice(0, 160));
+      }
+    }
+    return { docs, blocked };
+  };
+  const viewOf = (el) => el.ownerDocument.defaultView || window;
   const visible = (el) => {
+    if (!el.isConnected) return false;
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return false;
-    const style = getComputedStyle(el);
+    const style = viewOf(el).getComputedStyle(el);
     return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
   };
+  // 요소가 들어 있는 창(iframe이면 그 iframe) 화면 안에 보이는지.
+  const onScreen = (el) => {
+    const r = el.getBoundingClientRect();
+    const view = viewOf(el);
+    return r.bottom > 0 && r.right > 0 && r.top < view.innerHeight && r.left < view.innerWidth;
+  };
+  const clean = (text) => (text || "").replace(/\s+/g, " ").trim();
   const nameOf = (el) => {
+    const labelled = el.getAttribute("aria-labelledby");
+    const byId =
+      labelled &&
+      labelled
+        .split(/\s+/)
+        .map((id) => el.ownerDocument.getElementById(id))
+        .filter(Boolean)
+        .map((n) => n.innerText)
+        .join(" ");
     const label =
       el.getAttribute("aria-label") ||
+      byId ||
       (el.labels && el.labels[0] && el.labels[0].innerText) ||
       el.getAttribute("placeholder") ||
       el.getAttribute("title") ||
       el.getAttribute("alt") ||
-      el.innerText ||
-      el.value ||
+      (el.tagName !== "SELECT" && el.tagName !== "INPUT" && el.tagName !== "TEXTAREA" && el.innerText) ||
+      (el.tagName === "INPUT" && /^(submit|button|reset)$/.test(el.type) && el.value) ||
+      el.getAttribute("name") ||
+      el.id ||
       "";
-    return label.replace(/\s+/g, " ").trim().slice(0, 80);
+    return clean(label).slice(0, 80);
   };
   const roleOf = (el) => {
     const role = el.getAttribute("role");
@@ -109,20 +161,169 @@
     if (tag === "input") return "input:" + (el.type || "text");
     return tag;
   };
+  // ref는 DOM에 표시를 남기지 않고 여기 적어 둔다. 프레임워크가 요소를 새로 그려 원래 요소가 사라지면
+  // 같은 역할·이름의 요소가 하나뿐일 때 그 요소로 다시 잇는다(조금 바뀐 페이지에서도 ref가 그대로 쓰이게).
+  const refs = new Map();
+  const refByEl = new WeakMap();
+  const signature = (el) => roleOf(el) + "|" + nameOf(el);
   const refOf = (el) => {
-    if (!el.dataset.cozzleRef) el.dataset.cozzleRef = "e" + nextRef++;
-    return el.dataset.cozzleRef;
-  };
-  const find = (target) => {
-    const byRef = document.querySelector(`[data-cozzle-ref="${target}"]`);
-    if (byRef) return byRef;
-    try {
-      return document.querySelector(target);
-    } catch (_) {
-      return null;
+    let ref = refByEl.get(el);
+    if (!ref) {
+      ref = "e" + nextRef++;
+      refByEl.set(el, ref);
     }
+    refs.set(ref, { el: new WeakRef(el), sig: signature(el) });
+    return ref;
+  };
+  const interactive = () => frames().docs.flatMap((doc) => [...doc.querySelectorAll(INTERACTIVE)]);
+  const byRef = (ref) => {
+    const entry = refs.get(ref);
+    if (!entry) return null;
+    const el = entry.el.deref();
+    if (el && el.isConnected) return el;
+    const again = interactive().filter((c) => visible(c) && !refByEl.get(c) && signature(c) === entry.sig);
+    if (again.length !== 1) return null;
+    refByEl.set(again[0], ref);
+    entry.el = new WeakRef(again[0]);
+    return again[0];
+  };
+  // ref(e3), `text:글자`(그 글자를 이름으로 가진 요소), CSS 선택자 순으로 찾는다. 같은 origin iframe 안도 본다.
+  const find = (target) => {
+    target = String(target || "");
+    if (/^e\d+$/.test(target)) return byRef(target);
+    if (target.startsWith("text:")) {
+      const want = clean(target.slice(5)).toLowerCase();
+      const hits = interactive().filter((el) => visible(el) && nameOf(el).toLowerCase().includes(want));
+      return hits.find((el) => nameOf(el).toLowerCase() === want) || hits[0] || null;
+    }
+    for (const doc of frames().docs) {
+      try {
+        const el = doc.querySelector(target);
+        if (el) return el;
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
   };
   const fail = (message) => ({ ok: false, error: message });
+  // 찾지 못했을 때 에이전트가 고칠 수 있게 무엇이 틀렸는지와 다음 명령을 알려 준다.
+  const missing = (target) => {
+    target = String(target || "");
+    if (!target) return fail("대상을 주세요: ref(e3), text:글자, CSS 선택자 중 하나");
+    if (/^e\d+$/.test(target))
+      return fail(`ref ${target}를 찾지 못했습니다. 페이지가 바뀌어 요소가 사라졌습니다 — \`cozzle browser snapshot\`으로 ref를 다시 받으세요`);
+    if (target.startsWith("text:"))
+      return fail(`이름에 "${target.slice(5)}"가 든 보이는 요소가 없습니다. \`cozzle browser snapshot\`으로 이름을 확인하세요`);
+    try {
+      document.querySelector(target);
+    } catch (_) {
+      return fail(`CSS 선택자가 잘못되었습니다: ${target}. ref(e3)나 text:글자도 쓸 수 있습니다`);
+    }
+    const blocked = frames().blocked;
+    const hint = blocked.length ? ` 다른 origin iframe(${blocked.slice(0, 3).join(", ")}) 안은 볼 수 없습니다 — 그 주소를 \`browser open\`으로 따로 여세요.` : "";
+    return fail(`선택자에 맞는 요소가 없습니다: ${target}.${hint} \`cozzle browser snapshot\`으로 ref를 받으세요`);
+  };
+  const describe = (el) => `${roleOf(el)} "${nameOf(el)}"`;
+  const hidden = (el, target) =>
+    fail(`${target}(${describe(el)})는 화면에 보이지 않습니다(숨김·크기 0). 메뉴를 먼저 열거나 \`cozzle browser scroll ${target}\` 뒤 다시 하세요`);
+  // 보이는 요소를 찾아 화면 가운데로 옮긴다. 못 찾으면 `{error}`.
+  const reach = (target) => {
+    const el = find(target);
+    if (!el) return { error: missing(target) };
+    if (!visible(el)) return { error: hidden(el, target) };
+    el.scrollIntoView({ block: "center", inline: "center" });
+    return { el };
+  };
+  const center = (el) => {
+    const r = el.getBoundingClientRect();
+    return { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+  };
+  const mouse = (el, type, at, extra = {}) => {
+    const View = viewOf(el);
+    const init = { bubbles: true, cancelable: true, composed: true, view: View, ...at, ...extra };
+    let Ctor = View.MouseEvent;
+    if (type.startsWith("pointer") && View.PointerEvent) {
+      Ctor = View.PointerEvent;
+      Object.assign(init, { pointerId: 1, pointerType: "mouse", isPrimary: true });
+    }
+    return el.dispatchEvent(new Ctor(type, init));
+  };
+  // React 같은 프레임워크가 바뀐 값을 알아채도록 원래 setter를 부른다.
+  const setValue = (el, value) => {
+    const View = viewOf(el);
+    const proto =
+      el.tagName === "TEXTAREA" ? View.HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? View.HTMLSelectElement.prototype : View.HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  // 포커스된 요소. 같은 origin iframe 안으로 들어간다.
+  const focused = () => {
+    let el = document.activeElement;
+    while (el && (el.tagName === "IFRAME" || el.tagName === "FRAME")) {
+      let inner = null;
+      try {
+        inner = el.contentDocument && el.contentDocument.activeElement;
+      } catch (_) {}
+      if (!inner) break;
+      el = inner;
+    }
+    return el;
+  };
+  const KEY_CODES = { Enter: "Enter", Tab: "Tab", Escape: "Escape", Backspace: "Backspace", Delete: "Delete", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", " ": "Space", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown" };
+  const KEY_NUMBERS = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, " ": 32 };
+  const codeOf = (key) => KEY_CODES[key] || (/^[a-z]$/i.test(key) ? "Key" + key.toUpperCase() : /^[0-9]$/.test(key) ? "Digit" + key : "");
+  const keyEvent = (el, type, key, mods = {}) => {
+    const keyCode = KEY_NUMBERS[key] || (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
+    return el.dispatchEvent(
+      new (viewOf(el).KeyboardEvent)(type, { key, code: codeOf(key), keyCode, which: keyCode, charCode: type === "keypress" ? key.charCodeAt(0) : 0, bubbles: true, cancelable: true, composed: true, ...mods })
+    );
+  };
+  // 로그인 폼 칸. 맨 위 문서만 본다(iframe에는 비밀번호를 넣지 않는다 — 다른 사이트일 수 있다).
+  const loginFields = () => {
+    const inputs = [...document.querySelectorAll("input")].filter((i) => visible(i) && !i.disabled && !i.readOnly);
+    const password = inputs.find((i) => i.type === "password" && !/new-password/.test(i.autocomplete));
+    const userish = (i) => /^(text|email|tel)$/.test(i.type);
+    const scope = password && password.form ? inputs.filter((i) => i.form === password.form) : inputs;
+    const before = password ? scope.filter((i) => i.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING) : scope;
+    const username =
+      scope.find((i) => userish(i) && /username|email/.test(i.autocomplete)) ||
+      before.filter(userish).filter((i) => /user|login|email|mail|id|account|아이디|이메일/i.test(i.name + " " + i.id + " " + nameOf(i))).pop() ||
+      before.filter(userish).pop();
+    return { password, username };
+  };
+  const submitForm = (el) => {
+    const form = el.form;
+    if (!form) {
+      keyEvent(el, "keydown", "Enter");
+      keyEvent(el, "keyup", "Enter");
+      return "enter";
+    }
+    const button = form.querySelector("button[type=submit],input[type=submit],button:not([type])");
+    if (button) button.click();
+    else if (form.requestSubmit) form.requestSubmit();
+    else form.submit();
+    return "submit";
+  };
+  // 로그인 폼이 보이면 앱에 알려 주소 줄에 열쇠 단추를 띄운다. 바뀔 때만 보낸다.
+  let loginShown = false;
+  const reportLoginForm = () => {
+    const now = !!loginFields().password;
+    if (now !== loginShown) {
+      loginShown = now;
+      post({ kind: "loginform", present: now });
+    }
+  };
+  const watchLoginForm = () => {
+    if (window.top !== window || !document.documentElement) return;
+    let timer = 0;
+    reportLoginForm();
+    new MutationObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(reportLoginForm, 400);
+    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["type", "style", "class", "hidden"] });
+  };
 
   // 페이지가 키보드를 쥐고 있어도 Cozzle 단축키와 ⌘ 누름이 앱에 닿게 넘긴다.
   // 편집 키(⌘C·⌘V·⌘X·⌘A·⌘Z)는 페이지가 그대로 쓴다.
@@ -174,6 +375,8 @@
   }
   if (document.readyState === "complete") sendFavicon();
   else window.addEventListener("load", sendFavicon, { once: true });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watchLoginForm, { once: true });
+  else watchLoginForm();
   const mods = (e) => ({ cmd: e.metaKey, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey });
   for (const type of ["keydown", "keyup"]) {
     window.addEventListener(
@@ -209,66 +412,218 @@
       return out;
     },
     // 에이전트가 고를 수 있는 요소 목록. 각 요소에 ref(e1, e2…)를 붙인다.
+    // 지금 화면에 보이는 요소를 먼저 담고, 남은 자리에 스크롤해야 보이는 요소(offscreen)를 담는다.
     snapshot: (limit = 300) => {
-      const elements = [];
-      for (const el of document.querySelectorAll(INTERACTIVE)) {
-        if (elements.length >= limit) break;
-        if (!visible(el)) continue;
-        const item = { ref: refOf(el), role: roleOf(el), name: nameOf(el) };
-        if (el.tagName === "A") item.href = el.getAttribute("href").slice(0, 120);
-        if ("value" in el && el.tagName !== "BUTTON" && el.value) item.value = String(el.value).slice(0, 80);
-        if (el.checked) item.checked = true;
-        if (el.disabled) item.disabled = true;
-        elements.push(item);
+      const { docs, blocked } = frames();
+      const shown = [];
+      const below = [];
+      for (const [frame, doc] of docs.entries()) {
+        for (const el of doc.querySelectorAll(INTERACTIVE)) {
+          if (!visible(el)) continue;
+          (onScreen(el) ? shown : below).push([frame, el]);
+        }
       }
-      const headings = [...document.querySelectorAll("h1,h2,h3")]
+      const total = shown.length + below.length;
+      const picked = shown.concat(below).slice(0, limit);
+      const elements = picked.map(([frame, el]) => {
+        const item = { ref: refOf(el), role: roleOf(el), name: nameOf(el) };
+        if (el.tagName === "A") item.href = (el.getAttribute("href") || "").slice(0, 120);
+        // 비밀번호 칸의 값은 내보내지 않는다.
+        if (el.tagName === "SELECT") {
+          const option = el.selectedOptions[0];
+          if (option) item.value = clean(option.textContent).slice(0, 80);
+          item.options = [...el.options].slice(0, 15).map((o) => clean(o.textContent).slice(0, 40));
+        } else if ("value" in el && el.tagName !== "BUTTON" && !/^(password|checkbox|radio)$/.test(el.type) && el.value) item.value = String(el.value).slice(0, 80);
+        if (el.type === "password" && el.value) item.filled = true;
+        if (el.checked || el.getAttribute("aria-checked") === "true") item.checked = true;
+        if (el.disabled) item.disabled = true;
+        if (!onScreen(el)) item.offscreen = true;
+        if (frame) item.frame = frame;
+        return item;
+      });
+      const headings = docs
+        .flatMap((doc) => [...doc.querySelectorAll("h1,h2,h3")])
         .filter(visible)
         .slice(0, 30)
-        .map((h) => h.tagName.toLowerCase() + " " + h.innerText.replace(/\s+/g, " ").trim().slice(0, 80));
-      return { url: location.href, title: document.title, headings, elements };
+        .map((h) => h.tagName.toLowerCase() + " " + clean(h.innerText).slice(0, 80));
+      const out = { url: location.href, title: document.title, scroll: `${Math.round(scrollY)}/${document.documentElement.scrollHeight}`, headings, elements };
+      if (total > picked.length) out.more = `${total - picked.length}개 더 있음 — --max를 늘리거나 scroll 뒤 다시 snapshot`;
+      if (blocked.length) out.crossOriginFrames = blocked.slice(0, 10);
+      return out;
     },
     text: (max = 8000) => {
-      const text = (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n").trim();
-      return text.length > max ? text.slice(0, max) + "\n…(" + (text.length - max) + "자 더 있음)" : text;
+      const parts = frames().docs.map((doc, i) => (i ? "\n[iframe]\n" : "") + (doc.body ? doc.body.innerText : ""));
+      const text = parts.join("").replace(/\n{3,}/g, "\n\n").trim();
+      return text.length > max ? text.slice(0, max) + "\n…(" + (text.length - max) + "자 더 있음, --max로 늘리세요)" : text;
     },
     html: (selector, max = 20000) => {
       const el = selector ? find(selector) : document.documentElement;
-      if (!el) return fail("요소를 찾지 못했습니다: " + selector);
+      if (!el) return missing(selector);
       const html = el.outerHTML;
       return html.length > max ? html.slice(0, max) + "…" : html;
     },
     click: (target) => {
-      const el = find(target);
-      if (!el) return fail("요소를 찾지 못했습니다: " + target);
-      el.scrollIntoView({ block: "center" });
-      el.focus && el.focus();
+      const { el, error } = reach(target);
+      if (error) return error;
+      const at = center(el);
+      for (const type of ["pointerover", "mouseover", "pointerdown", "mousedown"]) mouse(el, type, at, { buttons: 1 });
+      el.focus && el.focus({ preventScroll: true });
+      for (const type of ["pointerup", "mouseup"]) mouse(el, type, at);
       el.click();
       return { ok: true, clicked: refOf(el), name: nameOf(el) };
     },
+    hover: (target) => {
+      const { el, error } = reach(target);
+      if (error) return error;
+      const at = center(el);
+      for (const type of ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointermove", "mousemove"]) mouse(el, type, at);
+      return { ok: true, hovered: refOf(el), name: nameOf(el) };
+    },
     fill: (target, value) => {
-      const el = find(target);
-      if (!el) return fail("요소를 찾지 못했습니다: " + target);
-      el.scrollIntoView({ block: "center" });
-      el.focus && el.focus();
+      const { el, error } = reach(target);
+      if (error) return error;
+      el.focus && el.focus({ preventScroll: true });
       if (el.isContentEditable) {
         el.textContent = value;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      } else if (el.tagName === "SELECT") {
+        return window.__cozzle.select(target, value);
+      } else if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
+        if (/^(checkbox|radio)$/.test(el.type)) return fail(`${target}는 ${el.type}입니다. \`cozzle browser check ${target}\`를 쓰세요`);
+        if (el.type === "file") return fail(`${target}는 파일 칸입니다. \`cozzle browser upload ${target} <파일>\`을 쓰세요`);
+        setValue(el, value);
       } else {
-        // React 같은 프레임워크가 바뀐 값을 알아채도록 원래 setter를 부른다.
-        const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-        const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
-        setter.call(el, value);
+        return fail(`${target}(${describe(el)})는 입력 칸이 아닙니다. 입력 칸을 snapshot에서 찾거나, 직접 만든 입력이면 click 뒤 \`cozzle browser type <글자>\`를 쓰세요`);
       }
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
       return { ok: true, filled: refOf(el) };
     },
-    press: (key) => {
-      const el = document.activeElement || document.body;
-      for (const type of ["keydown", "keypress", "keyup"]) {
-        el.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }));
+    // 옵션을 값이나 보이는 이름으로 고른다.
+    select: (target, wanted) => {
+      const { el, error } = reach(target);
+      if (error) return error;
+      if (el.tagName !== "SELECT")
+        return fail(`${target}(${describe(el)})는 <select>가 아닙니다. 직접 만든 목록이면 click으로 펼친 뒤 옵션을 click하세요`);
+      const options = [...el.options];
+      const label = (o) => clean(o.textContent);
+      const want = clean(wanted);
+      const option =
+        options.find((o) => o.value === wanted) ||
+        options.find((o) => label(o) === want) ||
+        options.find((o) => label(o).toLowerCase().includes(want.toLowerCase()));
+      if (!option) return fail(`"${wanted}" 옵션이 없습니다. 고를 수 있는 것: ${options.slice(0, 20).map(label).join(", ")}`);
+      if (option.disabled) return fail(`"${label(option)}" 옵션은 고를 수 없게 막혀 있습니다`);
+      el.focus && el.focus({ preventScroll: true });
+      setValue(el, option.value);
+      return { ok: true, selected: option.value, label: label(option) };
+    },
+    check: (target, on) => {
+      const { el, error } = reach(target);
+      if (error) return error;
+      const state = () => (el.tagName === "INPUT" ? el.checked : el.getAttribute("aria-checked") === "true");
+      const toggles = (el.tagName === "INPUT" && /^(checkbox|radio)$/.test(el.type)) || /^(checkbox|switch|radio|menuitemcheckbox)$/.test(el.getAttribute("role") || "");
+      if (!toggles) {
+        // 라벨을 가리켰으면 그 칸을 쓴다.
+        const control = el.control || el.querySelector("input[type=checkbox],input[type=radio],[role=checkbox],[role=switch]");
+        if (control && control !== el) return window.__cozzle.check(refOf(control), on);
+        return fail(`${target}(${describe(el)})는 체크박스·라디오·스위치가 아닙니다`);
       }
-      if (key === "Enter" && el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
+      if (on === false && el.type === "radio") return fail("라디오 단추는 끌 수 없습니다. 같은 묶음의 다른 단추를 check하세요");
+      if (state() !== on) window.__cozzle.click(refOf(el));
+      if (state() !== on) return fail(`${target}의 상태가 바뀌지 않았습니다(페이지가 막음). snapshot으로 확인하세요`);
+      return { ok: true, checked: state() };
+    },
+    // 포커스된 칸에 글자를 하나씩 친다. 글자마다 keydown·keypress·input·keyup이 일어난다.
+    type: (text) => {
+      const el = focused();
+      if (!el || el === document.body || el === document.documentElement)
+        return fail("포커스된 입력 칸이 없습니다. 먼저 `cozzle browser click <ref>`로 입력 칸을 누르세요");
+      const doc = el.ownerDocument;
+      const editable = el.isContentEditable || ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && !el.readOnly && !el.disabled);
+      for (const ch of [...text]) {
+        if (ch === "\n") {
+          window.__cozzle.press("Enter");
+          continue;
+        }
+        if (!keyEvent(el, "keydown", ch)) continue;
+        if (!keyEvent(el, "keypress", ch) || !editable) {
+          keyEvent(el, "keyup", ch);
+          continue;
+        }
+        // execCommand는 실제 입력처럼 beforeinput·input을 일으키고 커서 자리에 넣는다.
+        if (!doc.execCommand("insertText", false, ch)) setValue(el, (el.value || "") + ch);
+        keyEvent(el, "keyup", ch);
+      }
+      return { ok: true, typed: [...text].length, target: describe(el), editable };
+    },
+    press: (key) => {
+      const el = focused() || document.body;
+      const mods = {};
+      const parts = key.split("+");
+      key = parts.pop();
+      for (const m of parts) mods[{ ctrl: "ctrlKey", control: "ctrlKey", shift: "shiftKey", alt: "altKey", option: "altKey", meta: "metaKey", cmd: "metaKey" }[m.toLowerCase()] || "x"] = true;
+      const go = keyEvent(el, "keydown", key, mods);
+      if (key.length === 1 || key === "Enter") keyEvent(el, "keypress", key, mods);
+      keyEvent(el, "keyup", key, mods);
+      if (go && key === "Enter" && el.form && el.tagName !== "TEXTAREA") el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
       return { ok: true, key, target: el.tagName.toLowerCase() };
+    },
+    // 끌어다 놓기. draggable 요소는 HTML 끌어 놓기 이벤트, 나머지는 포인터·마우스를 움직이는 이벤트로 한다.
+    drag: (from, to) => {
+      const a = reach(from);
+      if (a.error) return a.error;
+      const target = find(to);
+      if (!target) return missing(to);
+      const source = a.el;
+      const start = center(source);
+      const end = center(target);
+      if (source.draggable) {
+        const data = new DataTransfer();
+        const drag = (el, type, at) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: data, ...at }));
+        drag(source, "dragstart", start);
+        drag(source, "drag", start);
+        drag(target, "dragenter", end);
+        drag(target, "dragover", end);
+        drag(target, "drop", end);
+        drag(source, "dragend", end);
+        return { ok: true, mode: "html5", from: refOf(source), to: refOf(target) };
+      }
+      mouse(source, "pointerdown", start, { buttons: 1 });
+      mouse(source, "mousedown", start, { buttons: 1 });
+      const steps = 8;
+      for (let i = 1; i <= steps; i++) {
+        const at = { clientX: start.clientX + ((end.clientX - start.clientX) * i) / steps, clientY: start.clientY + ((end.clientY - start.clientY) * i) / steps };
+        const under = source.ownerDocument.elementFromPoint(at.clientX, at.clientY) || target;
+        mouse(under, "pointermove", at, { buttons: 1 });
+        mouse(under, "mousemove", at, { buttons: 1 });
+      }
+      mouse(target, "pointerup", end);
+      mouse(target, "mouseup", end);
+      return { ok: true, mode: "pointer", from: refOf(source), to: refOf(target) };
+    },
+    // 앱이 읽어 준 파일(base64)을 파일 칸에 넣거나, 파일 칸이 아니면 그 요소에 끌어다 놓는다.
+    upload: (target, files) => {
+      const el = find(target);
+      if (!el) return missing(target);
+      const input = el.matches("input[type=file]") ? el : (el.control && el.control.matches("input[type=file]") && el.control) || el.querySelector("input[type=file]");
+      const data = new DataTransfer();
+      for (const f of files) {
+        const raw = atob(f.data);
+        const bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        data.items.add(new File([bytes], f.name, { type: f.type, lastModified: Date.now() }));
+      }
+      if (input) {
+        if (!input.multiple && files.length > 1) return fail("이 파일 칸은 파일 하나만 받습니다");
+        input.files = data.files;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return { ok: true, mode: "input", files: files.map((f) => f.name), count: input.files.length };
+      }
+      if (!visible(el)) return hidden(el, target);
+      el.scrollIntoView({ block: "center" });
+      const at = center(el);
+      for (const type of ["dragenter", "dragover", "drop"]) el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: data, ...at }));
+      return { ok: true, mode: "drop", files: files.map((f) => f.name) };
     },
     scroll: (where) => {
       if (where === "top") window.scrollTo(0, 0);
@@ -277,16 +632,88 @@
       else if (where === "down") window.scrollBy(0, window.innerHeight * 0.8);
       else {
         const el = find(where);
-        if (!el) return fail("요소를 찾지 못했습니다: " + where);
+        if (!el) return missing(where);
         el.scrollIntoView({ block: "center" });
       }
-      return { ok: true, y: Math.round(window.scrollY), height: document.documentElement.scrollHeight };
+      const height = document.documentElement.scrollHeight;
+      return { ok: true, y: Math.round(window.scrollY), height, atBottom: window.scrollY + window.innerHeight >= height - 2 };
     },
     // 선택자에 맞는 요소나 글이 보이면 true.
     exists: (target) => {
-      if (target.startsWith("text:")) return (document.body ? document.body.innerText : "").includes(target.slice(5));
+      if (target.startsWith("text:")) return frames().docs.some((doc) => (doc.body ? doc.body.innerText : "").includes(target.slice(5)));
       const el = find(target);
       return !!el && visible(el);
+    },
+    // 문서를 다 읽었고 fetch·XHR이 quiet ms 동안 없으면 true.
+    idle: (quiet = 500) => document.readyState === "complete" && inflight === 0 && Date.now() - netChanged >= quiet,
+    // 주소가 패턴에 맞으면 true. `*`가 있으면 전체 맞춤(glob), 없으면 들어 있기만 하면 된다.
+    urlIs: (pattern) => {
+      if (!pattern.includes("*")) return location.href.includes(pattern);
+      const source = pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+      return new RegExp("^" + source + "$").test(location.href);
+    },
+    // 요소 영역(문서 기준이 아닌 웹뷰 화면 기준 CSS 픽셀). 스크린샷 --selector가 쓴다.
+    rect: (target) => {
+      const { el, error } = reach(target);
+      if (error) return error;
+      const r = el.getBoundingClientRect();
+      let x = r.left;
+      let y = r.top;
+      // 같은 origin iframe 안 요소면 iframe 자리만큼 옮긴다.
+      for (let view = viewOf(el); view !== window && view.frameElement; view = view.parent) {
+        const f = view.frameElement.getBoundingClientRect();
+        x += f.left;
+        y += f.top;
+      }
+      return { ok: true, x, y, w: r.width, h: r.height };
+    },
+    // 문서 전체 크기. 스크린샷 --full이 쓴다.
+    pageSize: () => ({ w: Math.max(document.documentElement.scrollWidth, innerWidth), h: Math.max(document.documentElement.scrollHeight, innerHeight), vw: innerWidth, vh: innerHeight, y: scrollY }),
+    // 로그인 폼을 채운다. 앱이 이 탭 주소의 origin과 저장한 origin이 같을 때만 부른다.
+    // 결과에는 비밀값을 넣지 않는다.
+    login: (origin, username, password, submit) => {
+      if (location.origin !== origin) return fail("페이지가 다른 사이트로 바뀌어 채우지 않았습니다");
+      const { username: user, password: pass } = loginFields();
+      if (!user && !pass) return fail("이 페이지에서 아이디·비밀번호 칸을 찾지 못했습니다. 로그인 단추를 눌러 폼을 연 뒤 다시 하세요");
+      const filled = [];
+      if (user) {
+        user.focus();
+        setValue(user, username);
+        filled.push("username");
+      }
+      if (pass) {
+        pass.focus();
+        setValue(pass, password);
+        filled.push("password");
+      }
+      const out = { ok: true, filled };
+      if (!pass) out.next = "아이디만 채웠습니다. 다음 단추를 누른 뒤 `cozzle browser login`을 다시 부르면 비밀번호를 채웁니다";
+      if (submit) out.submitted = submitForm(pass || user);
+      return out;
+    },
+    // 2단계 인증 코드 칸을 채운다. 한 칸짜리와 숫자마다 칸이 나뉜 폼 모두.
+    otp: (origin, code, submit) => {
+      if (location.origin !== origin) return fail("페이지가 다른 사이트로 바뀌어 채우지 않았습니다");
+      const inputs = [...document.querySelectorAll("input")].filter((i) => visible(i) && !i.disabled && !i.readOnly && /^(text|tel|number|password|)$/.test(i.type));
+      const single =
+        inputs.find((i) => i.autocomplete === "one-time-code") ||
+        inputs.find((i) => /otp|totp|2fa|mfa|one.?time|verification|auth.?code|security.?code|인증/i.test(i.name + " " + i.id + " " + nameOf(i)) && i.maxLength !== 1);
+      const boxes = inputs.filter((i) => i.maxLength === 1);
+      let last;
+      if (single) {
+        single.focus();
+        setValue(single, code);
+        last = single;
+      } else if (boxes.length >= code.length) {
+        boxes.slice(0, code.length).forEach((box, i) => {
+          box.focus();
+          setValue(box, code[i]);
+        });
+        last = boxes[code.length - 1];
+      } else return fail("2단계 인증 코드 칸을 찾지 못했습니다. 코드 입력 화면인지 snapshot으로 확인하세요");
+      const out = { ok: true, filled: single ? "single" : "boxes" };
+      if (submit) out.submitted = submitForm(last);
+      return out;
     },
     storage: () => {
       const dump = (store) => {
@@ -356,7 +783,7 @@
       let box = null;
       if (spec.target) {
         const el = find(spec.target);
-        if (!el) return fail("요소를 찾지 못했습니다: " + spec.target);
+        if (!el) return missing(spec.target);
         const r = el.getBoundingClientRect();
         const pad = spec.shape === "highlight" ? 2 : 6;
         box = { x: r.left + scrollX - pad, y: r.top + scrollY - pad, w: r.width + pad * 2, h: r.height + pad * 2 };

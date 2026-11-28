@@ -24,7 +24,123 @@ const VALUE_FLAGS: &[&str] = &[
     "--line",
     "--direction",
     "--repo",
+    "--url",
+    "--gone",
+    "--selector",
+    "--account",
+    "--text",
 ];
+
+/// `browser upload`로 한 번에 넣을 수 있는 파일 크기 합. 파일은 base64 글로 페이지에 넘어간다.
+const MAX_UPLOAD: u64 = 25 * 1024 * 1024;
+
+/// `browser screenshot --full`의 최대 높이(CSS 픽셀). 끝없는 페이지에서 그림이 터지지 않게 자른다.
+const MAX_SHOT_HEIGHT: f64 = 16_000.;
+
+fn base64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() {
+                A[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// 파일 이름 끝으로 짐작한 MIME 종류. 페이지가 파일 종류를 따지는 경우가 많다.
+fn mime_of(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("svg") => "image/svg+xml",
+        Some("pdf") => "application/pdf",
+        Some("txt" | "log" | "md") => "text/plain",
+        Some("csv") => "text/csv",
+        Some("json") => "application/json",
+        Some("html" | "htm") => "text/html",
+        Some("zip") => "application/zip",
+        Some("mp4") => "video/mp4",
+        Some("mp3") => "audio/mpeg",
+        _ => "application/octet-stream",
+    }
+}
+
+/// `browser upload`의 파일들을 읽어 페이지에 넘길 `[{name,type,data(base64)}]`로 만든다.
+/// 경로는 CLI가 부른 셸 기준 절대 경로로 바꿔 보낸다.
+fn read_uploads(paths: &[String]) -> Result<Value, String> {
+    let mut total = 0;
+    let mut files = Vec::new();
+    for path in paths {
+        let path = Path::new(path);
+        let meta = std::fs::metadata(path)
+            .map_err(|e| format!("파일을 열지 못했습니다: {} ({e})", path.display()))?;
+        if !meta.is_file() {
+            return Err(format!("파일이 아닙니다: {}", path.display()));
+        }
+        total += meta.len();
+        if total > MAX_UPLOAD {
+            return Err(format!(
+                "올릴 파일이 너무 큽니다(합 {}MB 넘음). 더 작은 파일로 나누세요",
+                MAX_UPLOAD / 1024 / 1024
+            ));
+        }
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        files.push(json!({ "type": mime_of(&name), "name": name, "data": base64(&bytes) }));
+    }
+    Ok(Value::Array(files))
+}
+
+/// 로그인 채우기 결과에서 아는 값만 남긴다. 페이지 스크립트가 결과를 바꿔치기해
+/// 비밀번호·인증 코드를 에이전트에게 흘리지 못하게 한다.
+fn scrub(result: Result<Value, String>, secrets: &[&str]) -> Result<Value, String> {
+    let leaks = |text: &str| secrets.iter().any(|s| !s.is_empty() && text.contains(s));
+    match result {
+        Ok(value) if value["ok"] == true => {
+            let known = |key: &str, allowed: &[&str]| -> Value {
+                match &value[key] {
+                    Value::String(s) if allowed.contains(&s.as_str()) => json!(s),
+                    Value::Array(items) => Value::Array(
+                        items
+                            .iter()
+                            .filter(|i| i.as_str().is_some_and(|s| allowed.contains(&s)))
+                            .cloned()
+                            .collect(),
+                    ),
+                    _ => Value::Null,
+                }
+            };
+            let mut out = json!({
+                "filled": known("filled", &["username", "password", "single", "boxes"]),
+                "submitted": known("submitted", &["submit", "enter"]),
+            });
+            if !value["next"].is_null() {
+                out["next"] = json!(
+                    "아이디만 채웠습니다. 다음 단추를 누른 뒤 `cozzle browser login`을 다시 부르면 비밀번호를 채웁니다"
+                );
+            }
+            Ok(out)
+        }
+        Ok(_) => Err("페이지가 채우기에 알 수 없는 답을 했습니다".into()),
+        Err(error) if leaks(&error) => Err("페이지가 채우기를 거부했습니다".into()),
+        Err(error) => Err(error),
+    }
+}
 
 struct Args {
     words: Vec<String>,
@@ -657,6 +773,21 @@ impl CozzleApp {
         if op == "extensions" {
             return Answer::Now(Ok(crate::extensions::list_json()));
         }
+        // 모든 탭이 같은 내려받기 폴더·목록을 쓴다.
+        if op == "downloads" {
+            return Answer::Now(Ok(crate::browser::downloads_json()));
+        }
+        if op == "tabs" {
+            return Answer::Now(Ok(self.browser_tabs_json(cx)));
+        }
+        // 저장한 로그인 목록(사이트·아이디만). 비밀번호는 내보내지 않는다.
+        if op == "logins" {
+            let current = self
+                .target_browser(args, caller)
+                .and_then(|(w, t)| self.workspaces[w].tabs[t].browser.clone())
+                .and_then(|b| crate::logins::origin_of(&b.read(cx).url(cx)));
+            return Answer::Now(Ok(crate::logins::list_json(current.as_deref())));
+        }
         // open은 대상 브라우저 탭을 다시 쓰고, 없거나 `--new`면 새로 만든다.
         let target = if op == "open" && args.has("--new") {
             None
@@ -702,10 +833,12 @@ impl CozzleApp {
                 if url.is_empty() {
                     return Answer::Now(Err("browser open <url>".into()));
                 }
+                // 지금 페이지에 표시를 남겨, 새 페이지가 뜨기 전의 옛 페이지를 "다 읽음"으로 보지 않게 한다.
+                drop(browser.read(cx).eval("window.__cozzleLeaving = true", cx));
                 browser.update(cx, |b, cx| b.navigate(&url, window, cx));
                 self.wait_reply(
                     &browser,
-                    "document.readyState === 'complete' && location.href !== 'about:blank'".into(),
+                    "document.readyState === 'complete' && location.href !== 'about:blank' && !window.__cozzleLeaving".into(),
                     timeout,
                     true,
                     tab_id,
@@ -744,11 +877,56 @@ impl CozzleApp {
                 Answer::Now(Ok(Value::Null))
             }
             "cookies" => Answer::Now(Ok(browser.read(cx).cookies(cx))),
-            "snapshot" => eval(
-                call("snapshot", &[json!(args.number("--limit", 300))]),
-                self,
-                cx,
-            ),
+            "snapshot" => {
+                let max = args.number("--max", args.number("--limit", 300));
+                eval(call("snapshot", &[json!(max)]), self, cx)
+            }
+            "hover" => match args.word(2) {
+                Some(target) => eval(call("hover", &[json!(target)]), self, cx),
+                None => Answer::Now(Err("hover <ref|css|text:글자>".into())),
+            },
+            "select" => match args.word(2) {
+                Some(target) if args.words.len() > 3 => eval(
+                    call("select", &[json!(target), json!(args.rest(3))]),
+                    self,
+                    cx,
+                ),
+                _ => Answer::Now(Err("select <ref|css> <옵션 값|보이는 이름>".into())),
+            },
+            op @ ("check" | "uncheck") => match args.word(2) {
+                Some(target) => eval(
+                    call("check", &[json!(target), json!(op == "check")]),
+                    self,
+                    cx,
+                ),
+                None => Answer::Now(Err(format!("{op} <ref|css>"))),
+            },
+            "type" => match args.rest(2) {
+                text if text.is_empty() => Answer::Now(Err(
+                    "type <글자>  (포커스된 칸에 친다. 먼저 click <ref>)".into(),
+                )),
+                text => eval(call("type", &[json!(text)]), self, cx),
+            },
+            "drag" => match (args.word(2), args.word(3)) {
+                (Some(from), Some(to)) => eval(call("drag", &[json!(from), json!(to)]), self, cx),
+                _ => Answer::Now(Err("drag <끌 ref|css> <놓을 ref|css>".into())),
+            },
+            "upload" => match (args.word(2), args.words.get(3..)) {
+                (Some(target), Some(paths)) if !paths.is_empty() => match read_uploads(paths) {
+                    Ok(files) => eval(call("upload", &[json!(target), files]), self, cx),
+                    Err(error) => Answer::Now(Err(error)),
+                },
+                _ => Answer::Now(Err("upload <파일 칸 ref|css> <파일>…".into())),
+            },
+            "screenshot" => {
+                self.screenshot_reply(&browser, args, timeout, reply, cx);
+                Answer::Later
+            }
+            "dialog" => Answer::Now(self.dialog_command(&browser, args, cx)),
+            op @ ("login" | "otp") => {
+                let w = place.0;
+                self.agent_login(op == "otp", &browser, args, w, timeout, reply, cx)
+            }
             "text" => eval(call("text", &[json!(args.number("--max", 8000))]), self, cx),
             "html" => eval(
                 call(
@@ -762,8 +940,30 @@ impl CozzleApp {
                 cx,
             ),
             "click" => match args.word(2) {
-                Some(target) => eval(call("click", &[json!(target)]), self, cx),
-                None => Answer::Now(Err("click <ref|css>".into())),
+                Some(target) => {
+                    // 누른 뒤 잠깐 기다려 새 창(팝업)이 열렸으면 그 탭을 함께 알린다.
+                    let before = self.popups.len();
+                    self.eval_then(
+                        &browser,
+                        call("click", &[json!(target)]),
+                        timeout,
+                        600,
+                        reply,
+                        cx,
+                        move |result, this, _| {
+                            let mut value = result?;
+                            if let Some((_, id, url)) = this.popups[before.min(this.popups.len())..]
+                                .iter()
+                                .find(|(opener, _, _)| *opener == tab_id)
+                            {
+                                value["popup"] = json!({ "tab": id, "url": url });
+                            }
+                            Ok(value)
+                        },
+                    );
+                    Answer::Later
+                }
+                None => Answer::Now(Err("click <ref|css|text:글자>".into())),
             },
             "fill" => match args.word(2) {
                 Some(target) => eval(
@@ -792,15 +992,24 @@ impl CozzleApp {
                 Ok(spec) => eval(call("draw", &[spec]), self, cx),
                 Err(error) => Answer::Now(Err(error)),
             },
-            "wait" => match args.word(2) {
-                Some(target) => {
-                    let js = call("exists", &[json!(args.rest(2))]);
-                    let _ = target;
-                    self.wait_reply(&browser, js, timeout, false, tab_id, reply, cx);
-                    Answer::Later
-                }
-                None => Answer::Now(Err("wait <css|text:글자>".into())),
-            },
+            "wait" => {
+                let js = if args.has("--network-idle") {
+                    call("idle", &[json!(500)])
+                } else if let Some(pattern) = args.flags.get("--url") {
+                    call("urlIs", &[json!(pattern)])
+                } else if let Some(gone) = args.flags.get("--gone") {
+                    format!("!{}", call("exists", &[json!(gone)]))
+                } else if args.word(2).is_some() {
+                    call("exists", &[json!(args.rest(2))])
+                } else {
+                    return Answer::Now(Err(
+                        "wait <css|ref|text:글자> | --network-idle | --url <패턴> | --gone <css>  [--timeout ms]"
+                            .into(),
+                    ));
+                };
+                self.wait_reply(&browser, js, timeout, false, tab_id, reply, cx);
+                Answer::Later
+            }
             other => Answer::Now(Err(format!("모르는 browser 명령입니다: {other}"))),
         }
     }
@@ -814,23 +1023,403 @@ impl CozzleApp {
         reply: Reply,
         cx: &mut Context<Self>,
     ) {
+        self.eval_then(browser, js, timeout, 0, reply, cx, |result, _, _| result);
+    }
+
+    /// 스크립트를 돌리고 `settle`ms 더 기다린 뒤 `then`으로 결과를 고쳐 답한다.
+    #[allow(clippy::too_many_arguments)]
+    fn eval_then(
+        &self,
+        browser: &Entity<Browser>,
+        js: String,
+        timeout: u64,
+        settle: u64,
+        reply: Reply,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(Result<Value, String>, &mut Self, &mut Context<Self>) -> Result<Value, String>
+        + 'static,
+    ) {
         let answer = browser.read(cx).eval(&js, cx);
-        cx.spawn(async move |_, cx| {
-            let timer = cx
-                .background_executor()
-                .timer(Duration::from_millis(timeout));
-            let text = smol::future::or(async { answer.recv().await.ok() }, async {
-                timer.await;
-                None
-            })
-            .await;
-            let result = text.map_or_else(
-                || Err("페이지가 응답하지 않았습니다(시간 초과)".to_owned()),
-                |t| interpret(&t),
-            );
+        #[cfg(target_os = "macos")]
+        let webview = browser.read(cx).webview_ptr(cx);
+        cx.spawn(async move |this, cx| {
+            // 스크립트가 띄운 대화상자는 답할 때까지 스크립트를 멈춘다. 그동안 기다리지 않고 알려 준다.
+            let started = std::time::Instant::now();
+            let result = loop {
+                let tick = cx.background_executor().timer(Duration::from_millis(250));
+                let text = smol::future::or(async { Some(answer.recv().await.ok()) }, async {
+                    tick.await;
+                    None
+                })
+                .await;
+                if let Some(text) = text {
+                    break text.map_or_else(|| Err("페이지가 답하지 않았습니다".into()), |t| interpret(&t));
+                }
+                #[cfg(target_os = "macos")]
+                if let Some(dialog) = crate::js_dialogs::open_json(webview) {
+                    break Ok(json!({
+                        "ok": true,
+                        "dialog": dialog,
+                        "note": "대화상자가 떠서 페이지가 멈춰 있습니다. `cozzle browser dialog accept|dismiss [--text 글자]`로 답하세요",
+                    }));
+                }
+                if started.elapsed() > Duration::from_millis(timeout) {
+                    break Err("페이지가 응답하지 않았습니다(시간 초과)".to_owned());
+                }
+            };
+            if settle > 0 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(settle))
+                    .await;
+            }
+            let result = this
+                .update(cx, |this, cx| then(result, this, cx))
+                .unwrap_or_else(|_| Err("앱이 닫혔습니다".into()));
             reply.try_send(result).ok();
         })
         .detach();
+    }
+
+    /// 모든 워크스페이스의 브라우저 탭. 팝업으로 열린 탭은 연 탭(opener)을 적는다.
+    fn browser_tabs_json(&self, cx: &App) -> Value {
+        let mut out = Vec::new();
+        for (w, ws) in self.workspaces.iter().enumerate() {
+            for (t, tab) in ws.tabs.iter().enumerate() {
+                if tab.kind != TabKind::Browser {
+                    continue;
+                }
+                let (url, title) = tab.browser.as_ref().map_or_else(
+                    || (tab.url.clone().unwrap_or_default(), String::new()),
+                    |b| {
+                        let b = b.read(cx);
+                        (b.url(cx), b.title().unwrap_or_default().to_owned())
+                    },
+                );
+                let opener = self
+                    .popups
+                    .iter()
+                    .find(|(_, id, _)| *id == tab.id)
+                    .map(|(opener, _, _)| *opener);
+                out.push(json!({
+                    "id": tab.id,
+                    "workspace": w + 1,
+                    "url": url,
+                    "title": title,
+                    "visible": self.visibility(w, t),
+                    "opener": opener,
+                }));
+            }
+        }
+        Value::Array(out)
+    }
+
+    /// 저장한 로그인 정보를 채웠다고 앱 알림 목록에만 남긴다(운영체제 알림은 띄우지 않는다).
+    pub(super) fn note_login_filled(&mut self, origin: &str, cx: &mut Context<Self>) {
+        self.alerts.insert(
+            0,
+            Alert {
+                title: format!("{origin}에 로그인 정보를 채웠습니다"),
+                body: String::new(),
+                failed: false,
+                at: std::time::SystemTime::now(),
+            },
+        );
+        self.alerts.truncate(MAX_ALERTS);
+        if self.panel != Panel::Notifications {
+            self.unread += 1;
+        }
+        cx.notify();
+    }
+
+    /// 페이지가 새 창으로 연 주소를 연 탭과 같은 워크스페이스의 새 브라우저 탭으로 연다.
+    /// 사용자가 연 탭을 보고 있었으면 새 탭으로 옮긴다(링크를 누른 사람이 결과를 보게).
+    pub(super) fn open_popup(
+        &mut self,
+        opener: usize,
+        url: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((w, t)) = self.find_tab(opener) else {
+            return;
+        };
+        let mut tab =
+            crate::workspace::Tab::new(TabKind::Browser, self.workspaces[w].tabs[t].cwd.clone());
+        tab.url = (!url.is_empty() && url != "about:blank").then(|| url.clone());
+        let id = tab.id;
+        self.workspaces[w].tabs.push(tab);
+        let new = self.workspaces[w].tabs.len() - 1;
+        self.make_browser(w, new, window, cx);
+        self.popups.push((opener, id, url));
+        if self.popups.len() > 100 {
+            self.popups.remove(0);
+        }
+        if self.is_shown(w, t) {
+            self.select_tab(w, new);
+        }
+        cx.notify();
+    }
+
+    /// `browser screenshot [--full] [--selector css]`. 찍은 PNG 경로를 답한다.
+    fn screenshot_reply(
+        &self,
+        browser: &Entity<Browser>,
+        args: &Args,
+        timeout: u64,
+        reply: Reply,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (browser, args, timeout, cx);
+            reply
+                .try_send(Err("스크린샷은 macOS에서만 지원합니다".into()))
+                .ok();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let measure = if let Some(target) = args.flags.get("--selector") {
+                Some(runtime_call("rect", &[json!(target)]))
+            } else if args.has("--full") {
+                Some(runtime_call("pageSize", &[]))
+            } else {
+                None
+            };
+            let failed = reply.clone();
+            let answer = measure.map(|js| browser.read(cx).eval(&js, cx));
+            let self_browser = browser.clone();
+            let browser = browser.clone();
+            let shoot = move |rect, clipped: bool, cx: &mut App| {
+                browser.read(cx).screenshot(
+                    rect,
+                    move |result| {
+                        let result = result.map(|path| {
+                            let mut out = json!({ "path": path.display().to_string() });
+                            if clipped {
+                                out["clipped"] = json!(format!(
+                                    "페이지가 길어 위에서 {MAX_SHOT_HEIGHT}px까지만 찍었습니다"
+                                ));
+                            }
+                            out
+                        });
+                        reply.try_send(result).ok();
+                    },
+                    cx,
+                )
+            };
+            let Some(answer) = answer else {
+                shoot(None, false, cx);
+                return;
+            };
+            let full = !args.flags.contains_key("--selector");
+            let target = full.then(|| self_browser.clone());
+            cx.spawn(async move |_, cx| {
+                let value = match wait_answer(answer, timeout, cx).await {
+                    Ok(value) => value,
+                    Err(error) => {
+                        failed.try_send(Err(error)).ok();
+                        return;
+                    }
+                };
+                let n = |k: &str| value[k].as_f64().unwrap_or(0.);
+                let Some(browser) = target else {
+                    let rect = (n("x"), n("y"), n("w"), n("h"));
+                    cx.update(|cx| shoot(Some(rect), false, cx));
+                    return;
+                };
+                // WebKit은 웹뷰에 보이는 영역만 그려서, 한 화면씩 스크롤하며 찍어 잇는다.
+                let result = stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await;
+                let result = result.map(|(path, clipped)| {
+                    let mut out = json!({ "path": path.display().to_string() });
+                    if clipped {
+                        out["clipped"] = json!(format!(
+                            "페이지가 길어 위에서 {MAX_SHOT_HEIGHT}px까지만 찍었습니다"
+                        ));
+                    }
+                    out
+                });
+                failed.try_send(result).ok();
+            })
+            .detach();
+        }
+    }
+
+    /// `browser dialog [accept|dismiss [--text 글자]]`. 인자가 없으면 지난 대화상자 목록.
+    fn dialog_command(
+        &self,
+        browser: &Entity<Browser>,
+        args: &Args,
+        cx: &App,
+    ) -> Result<Value, String> {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (browser, args, cx);
+            Err("대화상자 다루기는 macOS에서만 지원합니다".into())
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let webview = browser.read(cx).webview_ptr(cx);
+            match args.word(2) {
+                None | Some("list") => Ok(crate::js_dialogs::history_json(webview)),
+                Some(op @ ("accept" | "dismiss")) => {
+                    let text = args.flags.get("--text").cloned();
+                    // 이미 떠 있으면 그것에 바로 답한다.
+                    if crate::js_dialogs::answer_open(webview, op == "accept", text.as_deref()) {
+                        return Ok(json!({ "answered": op }));
+                    }
+                    crate::js_dialogs::answer_next(webview, op == "accept", text);
+                    Ok(
+                        json!({ "next": op, "note": "이 탭에 다음에 뜨는 대화상자 하나에만 이렇게 답합니다. 대화상자를 띄우는 동작을 이제 하세요" }),
+                    )
+                }
+                Some(other) => Err(format!(
+                    "dialog [accept|dismiss] [--text 글자] — 모르는 값: {other}"
+                )),
+            }
+        }
+    }
+
+    /// `browser login|otp [--account 아이디] [--submit]`. 저장한 로그인 정보로 앱이 직접 채운다.
+    /// 비밀번호·인증 코드는 에이전트에게 돌려주지 않는다. 지금 탭 origin과 정확히 같은 항목만 쓴다.
+    #[allow(clippy::too_many_arguments)]
+    fn agent_login(
+        &mut self,
+        otp: bool,
+        browser: &Entity<Browser>,
+        args: &Args,
+        w: usize,
+        timeout: u64,
+        reply: Reply,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let url = browser.read(cx).url(cx);
+        let Some(origin) = crate::logins::origin_of(&url).filter(|_| url.contains("://")) else {
+            return Answer::Now(Err(format!(
+                "이 탭 주소({url})는 http·https 사이트가 아닙니다. 먼저 로그인 페이지를 여세요"
+            )));
+        };
+        let mut found = crate::logins::for_origin(&origin);
+        if otp {
+            found.retain(|l| l.totp);
+        }
+        if let Some(account) = args.flags.get("--account") {
+            found.retain(|l| &l.username == account);
+        }
+        let login = match found.as_slice() {
+            [one] => one.clone(),
+            [] => {
+                let what = if otp {
+                    "2단계 인증 비밀값을 저장한 로그인"
+                } else {
+                    "저장된 로그인 정보"
+                };
+                return Answer::Now(Err(format!(
+                    "{origin}에 {what}가 없습니다(하위 도메인·http/https가 다르면 다른 사이트입니다). `cozzle browser logins`로 목록을 보고, 없으면 `cozzle notify`로 사용자에게 로그인을 부탁하세요"
+                )));
+            }
+            many => {
+                let names: Vec<&str> = many.iter().map(|l| l.username.as_str()).collect();
+                return Answer::Now(Err(format!(
+                    "{origin}에 계정이 여럿입니다: {}. --account <아이디>로 고르세요",
+                    names.join(", ")
+                )));
+            }
+        };
+        let submit = args.has("--submit");
+        #[cfg(target_os = "macos")]
+        let (origin, username) = (login.origin.clone(), login.username.clone());
+        let target = browser.clone();
+        #[cfg(target_os = "macos")]
+        let refusal = reply.clone();
+        let run = move |this: &mut Self, cx: &mut Context<Self>| {
+            let secret = match crate::logins::secret(&login.origin, &login.username) {
+                Ok(secret) => secret,
+                Err(error) => {
+                    reply.try_send(Err(error)).ok();
+                    return;
+                }
+            };
+            let (js, code) = if otp {
+                match crate::logins::totp_now(&secret.totp) {
+                    Ok(code) => (
+                        crate::browser::otp_script(&login.origin, &code, submit),
+                        code,
+                    ),
+                    Err(error) => {
+                        reply.try_send(Err(error)).ok();
+                        return;
+                    }
+                }
+            } else {
+                let js = crate::browser::login_script(
+                    &login.origin,
+                    &login.username,
+                    &secret.password,
+                    submit,
+                );
+                (js, String::new())
+            };
+            let secrets = [secret.password, secret.totp, code];
+            let site = login.origin.clone();
+            this.eval_then(
+                &target,
+                js,
+                timeout,
+                0,
+                reply,
+                cx,
+                move |result, this, cx| {
+                    let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
+                    let result = scrub(result, &secrets);
+                    if result.as_ref().is_ok_and(|v| !v["filled"].is_null()) {
+                        this.note_login_filled(&site, cx);
+                    }
+                    result
+                },
+            );
+        };
+        let ask = self.settings_for(w).browser.agent_login_confirm && !login.agent_allowed;
+        if !ask {
+            run(self, cx);
+            return Answer::Later;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            run(self, cx);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let (sender, answer) = smol::channel::bounded(1);
+
+            browser.read(cx).ask(
+                "에이전트가 저장한 로그인 정보를 쓰려고 합니다",
+                &format!(
+                    "{origin}에 {username}(으)로 {}. 에이전트는 비밀번호를 보지 못하고, 허락하면 이 계정은 다시 묻지 않습니다.",
+                    if otp { "2단계 인증 코드를 채웁니다" } else { "로그인합니다" }
+                ),
+                &["허락", "거절"],
+                move |ok| {
+                    sender.try_send(ok).ok();
+                },
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                let ok = answer.recv().await.unwrap_or(false);
+                this.update(cx, |this, cx| {
+                    if ok {
+                        crate::logins::allow_agent(&origin, &username).ok();
+                        run(this, cx);
+                    } else {
+                        refusal
+                            .try_send(Err("사용자가 로그인 정보 사용을 거절했습니다. `cozzle notify`로 사용자에게 직접 로그인을 부탁하세요".into()))
+                            .ok();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+        Answer::Later
     }
 
     /// 조건 스크립트가 참이 될 때까지 0.25초마다 확인한다. `info`면 끝난 뒤 주소·제목을 답한다.
@@ -862,7 +1451,9 @@ impl CozzleApp {
                             })
                         }))
                     } else {
-                        Err(format!("{}ms 안에 나타나지 않았습니다", timeout))
+                        Err(format!(
+                            "{timeout}ms 안에 조건이 맞지 않았습니다. --timeout을 늘리거나 snapshot·screenshot으로 지금 화면을 확인하세요"
+                        ))
                     };
                     reply.try_send(result).ok();
                     return;
@@ -882,6 +1473,78 @@ fn not_a_repo<'a>(rel: &str, rels: impl Iterator<Item = &'a str>) -> String {
         "{rel}: 워크스페이스의 Git 저장소가 아닙니다. 고를 수 있는 것: {}",
         rels.collect::<Vec<_>>().join(", ")
     )
+}
+
+/// 웹뷰 스크립트 답을 시간 안에 받아 값으로 바꾼다.
+async fn wait_answer(
+    answer: smol::channel::Receiver<String>,
+    timeout: u64,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    let timer = cx
+        .background_executor()
+        .timer(Duration::from_millis(timeout));
+    let text = smol::future::or(async { answer.recv().await.ok() }, async {
+        timer.await;
+        None
+    })
+    .await;
+    text.map_or_else(
+        || Err("페이지가 응답하지 않았습니다(시간 초과)".to_owned()),
+        |t| interpret(&t),
+    )
+}
+
+/// 문서 전체를 한 화면씩 스크롤하며 찍어 한 장으로 잇고, 원래 스크롤 자리로 돌려 둔다.
+/// (경로, 너무 길어 잘랐는지). 화면에 붙어 있는 머리글 같은 요소는 조각마다 다시 찍힌다.
+#[cfg(target_os = "macos")]
+async fn stitch_page(
+    browser: &Entity<Browser>,
+    height: f64,
+    view: f64,
+    restore: f64,
+    timeout: u64,
+    cx: &mut AsyncApp,
+) -> Result<(PathBuf, bool), String> {
+    let total = height.min(MAX_SHOT_HEIGHT);
+    let zoom = cx.update(|cx| browser.read(cx).zoom());
+    let mut parts = Vec::new();
+    let mut top = 0.;
+    let result = loop {
+        let js = format!("(window.scrollTo(0, {top}), window.scrollY)");
+        let answer = cx.update(|cx| browser.read(cx).eval(&js, cx));
+        let actual = match wait_answer(answer, timeout, cx).await {
+            Ok(value) => value.as_f64().unwrap_or(top),
+            Err(error) => break Err(error),
+        };
+        // 스크롤한 뒤 화면이 다시 그려질 틈을 준다.
+        cx.background_executor()
+            .timer(Duration::from_millis(150))
+            .await;
+        let (sender, image) = smol::channel::bounded(1);
+        cx.update(|cx| {
+            browser.read(cx).capture(
+                move |result| {
+                    sender.try_send(result).ok();
+                },
+                cx,
+            )
+        });
+        match image.recv().await {
+            Ok(Ok(image)) => parts.push((image, actual * zoom)),
+            Ok(Err(error)) => break Err(error),
+            Err(_) => break Err("화면을 찍지 못했습니다".into()),
+        }
+        if actual + view >= total - 1. || actual < top - 1. || view <= 0. {
+            break Ok(());
+        }
+        top = actual + view;
+    };
+    let back = format!("window.scrollTo(0, {restore})");
+    cx.update(|cx| browser.read(cx).eval(&back, cx));
+    result?;
+    let path = crate::page_shot::stitch(&parts, total * zoom)?;
+    Ok((path, height > MAX_SHOT_HEIGHT))
 }
 
 #[cfg(test)]

@@ -259,10 +259,141 @@ fn run_alert_sheet(
     alert.beginSheetModalForWindow_completionHandler(&window, Some(&handler));
 }
 
+/// 에이전트가 `browser dialog accept|dismiss`로 걸어 둔 다음 대화상자의 답. 웹뷰(포인터)마다 한 번 쓴다.
+struct Auto {
+    accept: bool,
+    text: Option<String>,
+}
+
+/// 지난 대화상자 한 건. 에이전트가 `browser dialog`로 무엇이 떴고 어떻게 넘어갔는지 본다.
+struct Record {
+    kind: &'static str,
+    origin: String,
+    message: String,
+    answer: String,
+}
+
+/// 지금 떠 있는 대화상자. 에이전트가 `browser dialog accept|dismiss`로 바로 닫을 수 있다.
+struct Open {
+    alert: Retained<NSAlert>,
+    field: Option<Retained<NSTextField>>,
+    kind: &'static str,
+    message: String,
+}
+
+const MAX_RECORDS: usize = 20;
+
+thread_local! {
+    static OPEN: RefCell<HashMap<usize, Open>> = RefCell::new(HashMap::new());
+    /// 에이전트가 `answer_open`으로 닫은 대화상자(기록에 누가 답했는지 적으려고).
+    static CLOSED_BY_AGENT: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    static AUTO: RefCell<HashMap<usize, Auto>> = RefCell::new(HashMap::new());
+    static RECORDS: RefCell<HashMap<usize, Vec<Record>>> = RefCell::new(HashMap::new());
+}
+
+/// 그 웹뷰에 지금 떠 있는 대화상자(종류·글).
+pub fn open_json(webview: usize) -> Option<serde_json::Value> {
+    OPEN.with_borrow(|o| {
+        o.get(&webview)
+            .map(|d| serde_json::json!({ "kind": d.kind, "message": d.message }))
+    })
+}
+
+/// 그 웹뷰에 떠 있는 대화상자에 답하고 닫는다. 떠 있는 것이 없으면 false.
+pub fn answer_open(webview: usize, accept: bool, text: Option<&str>) -> bool {
+    let Some((alert, field)) =
+        OPEN.with_borrow(|o| o.get(&webview).map(|d| (d.alert.clone(), d.field.clone())))
+    else {
+        return false;
+    };
+    if let (Some(field), Some(text)) = (field, text) {
+        field.setStringValue(&NSString::from_str(text));
+    }
+    // NSAlertFirstButtonReturn(확인) = 1000, 두 번째 단추(취소) = 1001.
+    let code = if accept { 1000 } else { 1001 };
+    CLOSED_BY_AGENT.with_borrow_mut(|s| s.insert(webview));
+    let window = alert.window();
+    // SAFETY: 메인 스레드에서 부른다.
+    let mtm = unsafe { MainThreadMarker::new_unchecked() };
+    match window.sheetParent() {
+        Some(parent) => parent.endSheet_returnCode(&window, code),
+        None => objc2_app_kit::NSApplication::sharedApplication(mtm).stopModalWithCode(code),
+    }
+    true
+}
+
+/// 그 웹뷰의 다음 대화상자 하나에 띄우지 않고 답한다. 보이는 탭에도 적용된다.
+pub fn answer_next(webview: usize, accept: bool, text: Option<String>) {
+    AUTO.with_borrow_mut(|a| a.insert(webview, Auto { accept, text }));
+}
+
+/// 그 웹뷰에서 뜬 대화상자(오래된 것부터, 최근 20개)와 아직 쓰지 않은 자동 답.
+pub fn history_json(webview: usize) -> serde_json::Value {
+    let dialogs: Vec<serde_json::Value> = RECORDS.with_borrow(|r| {
+        r.get(&webview)
+            .into_iter()
+            .flatten()
+            .map(|d| {
+                serde_json::json!({ "kind": d.kind, "origin": d.origin, "message": d.message, "answer": d.answer })
+            })
+            .collect()
+    });
+    let pending = AUTO.with_borrow(|a| {
+        a.get(&webview)
+            .map(|p| if p.accept { "accept" } else { "dismiss" })
+    });
+    serde_json::json!({ "open": open_json(webview), "dialogs": dialogs, "pendingAnswer": pending })
+}
+
+fn record(webview: usize, kind: &'static str, origin: &str, message: &NSString, answer: &str) {
+    let message: String = message.to_string().chars().take(300).collect();
+    RECORDS.with_borrow_mut(|r| {
+        let list = r.entry(webview).or_default();
+        list.push(Record {
+            kind,
+            origin: origin.to_owned(),
+            message,
+            answer: answer.to_owned(),
+        });
+        if list.len() > MAX_RECORDS {
+            list.remove(0);
+        }
+    });
+}
+
+/// 앱이 사용자에게 묻는 시트(웹 페이지가 띄운 것이 아님). 그 웹뷰가 있는 창에 붙인다.
+/// `done(첫 단추를 눌렀는지)`. 창이 없으면 `done(false)`.
+pub fn ask(
+    webview: &AnyObject,
+    title: &str,
+    message: &str,
+    buttons: &[&str],
+    done: impl FnOnce(bool) + 'static,
+) {
+    // SAFETY: 메인 스레드에서 부른다. webview는 WKWebView(NSView)다.
+    let mtm = unsafe { MainThreadMarker::new_unchecked() };
+    let window: Option<Retained<NSWindow>> = unsafe { msg_send![webview, window] };
+    let Some(window) = window else {
+        done(false);
+        return;
+    };
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(&NSString::from_str(message));
+    for title in buttons {
+        alert.addButtonWithTitle(&NSString::from_str(title));
+    }
+    run_alert_sheet(&alert, window, move |response| {
+        done(response == NSAlertFirstButtonReturn)
+    });
+}
+
 /// 대화상자를 띄우고 `done(첫 버튼을 눌렀는지)`를 부른다.
+/// 에이전트가 답을 걸어 두었으면 띄우지 않고 그 답으로 넘긴다(prompt는 `text`를 칸에 넣고).
 /// 보이지 않는 탭이거나 "더 보지 않기"를 고른 origin이면 띄우지 않고 `done(false)`(기본값)다.
 /// 숨은 탭에서 띄우면 사용자가 보지 않는 페이지가 지금 보는 탭을 막기 때문이다.
 fn present(
+    kind: &'static str,
     webview: &AnyObject,
     frame: &AnyObject,
     message: &NSString,
@@ -271,8 +402,28 @@ fn present(
     done: impl FnOnce(bool) + 'static,
 ) {
     let origin = page_origin(frame);
+    let key = webview as *const AnyObject as usize;
+    if let Some(auto) = AUTO.with_borrow_mut(|a| a.remove(&key)) {
+        if let (Some(field), Some(text)) = (accessory, &auto.text) {
+            field.setStringValue(&NSString::from_str(text));
+        }
+        let answer = if auto.accept {
+            "accepted (에이전트)"
+        } else {
+            "dismissed (에이전트)"
+        };
+        record(key, kind, &origin, message, answer);
+        done(auto.accept);
+        return;
+    }
     let muted = SHOWN.with_borrow(|s| s.muted.contains(&origin));
     let Some(window) = visible_window(webview).filter(|_| !muted) else {
+        let why = if muted {
+            "더 보지 않기"
+        } else {
+            "숨은 탭 기본값"
+        };
+        record(key, kind, &origin, message, &format!("dismissed ({why})"));
         done(false);
         return;
     };
@@ -304,16 +455,37 @@ fn present(
         alert.window().setInitialFirstResponder(Some(field));
     }
 
+    OPEN.with_borrow_mut(|o| {
+        o.insert(
+            key,
+            Open {
+                alert: alert.clone(),
+                field: accessory.map(objc2::Message::retain),
+                kind,
+                message: message.to_string().chars().take(300).collect(),
+            },
+        )
+    });
+    let message = NSString::from_str(&message.to_string());
     let finish = {
         let alert = alert.clone();
         move |response: NSModalResponse| {
+            OPEN.with_borrow_mut(|o| o.remove(&key));
             let mute = alert
                 .suppressionButton()
                 .is_some_and(|b| b.state() == NSControlStateValueOn);
+            let ok = response == NSAlertFirstButtonReturn;
+            let by = if CLOSED_BY_AGENT.with_borrow_mut(|s| s.remove(&key)) {
+                "에이전트"
+            } else {
+                "사용자"
+            };
+            let answer = format!("{} ({by})", if ok { "accepted" } else { "dismissed" });
+            record(key, kind, &origin, &message, &answer);
             if mute {
                 SHOWN.with_borrow_mut(|s| s.muted.insert(origin));
             }
-            done(response == NSAlertFirstButtonReturn);
+            done(ok);
         }
     };
     run_alert_sheet(&alert, window, finish);
@@ -391,9 +563,15 @@ unsafe extern "C-unwind" fn run_alert(
     handler: &Block<dyn Fn()>,
 ) {
     let handler = handler.copy();
-    present(webview, frame, message, &["확인"], None, move |_| {
-        handler.call(())
-    });
+    present(
+        "alert",
+        webview,
+        frame,
+        message,
+        &["확인"],
+        None,
+        move |_| handler.call(()),
+    );
 }
 
 unsafe extern "C-unwind" fn run_confirm(
@@ -406,6 +584,7 @@ unsafe extern "C-unwind" fn run_confirm(
 ) {
     let handler = handler.copy();
     present(
+        "confirm",
         webview,
         frame,
         message,
@@ -430,6 +609,7 @@ unsafe extern "C-unwind" fn run_prompt(
     field.setFrame(NSRect::new(NSPoint::new(0., 0.), NSSize::new(280., 24.)));
     let value = field.clone();
     present(
+        "prompt",
         webview,
         frame,
         prompt,

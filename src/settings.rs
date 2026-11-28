@@ -157,6 +157,8 @@ pub struct BrowserSettings {
     pub zoom: f64,
     /// 새 창으로 여는 링크를 운영체제 기본 브라우저로 연다. 끄면 같은 탭에서 연다.
     pub external_links: bool,
+    /// 에이전트가 저장한 로그인 정보를 처음 쓰는 계정에서 사용자에게 묻는다. 기본은 묻지 않고 바로 채운다.
+    pub agent_login_confirm: bool,
 }
 
 /// 브라우저 Device::name과 같은 이름들.
@@ -172,6 +174,7 @@ impl Default for BrowserSettings {
             device: "fit".into(),
             zoom: 1.,
             external_links: false,
+            agent_login_confirm: false,
         }
     }
 }
@@ -201,6 +204,9 @@ impl BrowserSettings {
             external_links: value["externalLinks"]
                 .as_bool()
                 .unwrap_or(default.external_links),
+            agent_login_confirm: value["agentLoginConfirm"]
+                .as_bool()
+                .unwrap_or(default.agent_login_confirm),
         }
     }
 
@@ -211,6 +217,7 @@ impl BrowserSettings {
             "device": self.device,
             "zoom": self.zoom,
             "externalLinks": self.external_links,
+            "agentLoginConfirm": self.agent_login_confirm,
         })
     }
 }
@@ -356,6 +363,7 @@ const SAFER_ONLY: &[(&str, bool)] = &[
     ("bypassPermissions", false),
     ("terminalPasteWarning", true),
     ("terminalConfirmClose", true),
+    ("browser.agentLoginConfirm", true),
 ];
 
 /// 워크스페이스 파일이 이 값을 덮어쓸 수 있는지.
@@ -757,8 +765,12 @@ mod tests {
             device: "mobile".into(),
             zoom: 1.25,
             external_links: true,
+            agent_login_confirm: true,
         };
         assert_eq!(BrowserSettings::from_json(&browser.to_json()), browser);
+        // 워크스페이스 파일은 로그인 확인을 켜기만 한다.
+        assert!(super::allowed("browser.agentLoginConfirm", &json!(true)));
+        assert!(!super::allowed("browser.agentLoginConfirm", &json!(false)));
         // 웹 주소가 아닌 시작 페이지와 고를 수 없는 배율은 버린다.
         let odd =
             BrowserSettings::from_json(&json!({"startPage": "file:///etc/passwd", "zoom": 9}));

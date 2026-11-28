@@ -12,11 +12,15 @@ mod icons;
 mod ipc;
 #[cfg(target_os = "macos")]
 mod js_dialogs;
+mod logins;
+mod logins_view;
 mod lsp;
 mod menu;
 mod menubar;
 mod motion;
 mod notify;
+#[cfg(target_os = "macos")]
+mod page_shot;
 mod permissions;
 mod session;
 mod sessions;
