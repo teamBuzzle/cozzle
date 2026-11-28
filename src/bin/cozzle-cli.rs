@@ -119,6 +119,14 @@ fn main() -> ExitCode {
         statusline();
         return ExitCode::SUCCESS;
     }
+    // 안내는 앱에 묻지 않으니 Cozzle 밖에서도 보인다.
+    if matches!(
+        args.first().map(String::as_str),
+        Some("guide" | "help" | "--help" | "-h")
+    ) {
+        print!("{GUIDE}");
+        return ExitCode::SUCCESS;
+    }
     i18n::set(settings::Settings::load().language);
     let (Ok(addr), Ok(token)) = (std::env::var("COZZLE_ADDR"), std::env::var("COZZLE_TOKEN"))
     else {
