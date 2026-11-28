@@ -17,6 +17,9 @@ sources:
   - id: settings
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
     title: "src/settings.rs"
+  - id: workspace
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/workspace.rs
+    title: "src/workspace.rs"
 ---
 
 [English](Terminal.md) | 한국어
@@ -33,6 +36,18 @@ sources:
 - 프로그램이 돌고 있는 탭은 한 번 더 닫아야 닫힙니다. 설정 → 터미널 → **실행 중이면 닫기 확인**으로 끕니다.
 
 보지 않는 터미널도 뒤에서 계속 돕니다. 에이전트는 `cozzle tab read`로 백그라운드 터미널 화면도 읽습니다.
+
+## 탭 이름
+
+터미널 탭 이름은 그 안에서 도는 프로그램을 따릅니다. 탭 줄, 왼쪽 사이드바, `cozzle tab list`에 모두 같은 이름이 보입니다.[^workspace] 예를 들어 Claude Code를 켜면 탭 이름이 **Claude Code**가 되고, 프로그램이 끝나 셸로 돌아오면 다시 **터미널**이 됩니다.
+
+이름은 아래 순서로 정합니다.
+
+1. 직접 붙인 이름(탭을 두 번 누르거나 `cozzle tab rename`)
+2. 알려진 프로그램: `claude` → **Claude Code**, `codex` → **Codex**, `vim` → **Vim**, `nvim` → **Neovim**, `ssh web1` → **ssh web1**. 패키지 실행기는 **npm run dev**, **pnpm dev**, **cargo run**, **python manage.py runserver**처럼 짧게 씁니다. `node`나 `python`으로 도는 프로그램은 스크립트 이름을 씁니다.
+3. 프로그램이 정한 제목(OSC 0·2). 폴더 경로면 쓰지 않습니다.
+4. 프로그램 파일 이름(예: **htop**)
+5. 셸 프롬프트에서는 **터미널**
 
 ## 터미널에서 찾기
 
@@ -104,3 +119,4 @@ Cozzle 터미널 안에서만 아래가 준비됩니다.
 [^term-find]: [src/term_find.rs](../../src/term_find.rs)
 [^shortcuts]: [src/shortcuts.rs](../../src/shortcuts.rs)
 [^settings]: [src/settings.rs](../../src/settings.rs)
+[^workspace]: [src/workspace.rs](../../src/workspace.rs)

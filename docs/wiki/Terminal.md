@@ -17,6 +17,9 @@ sources:
   - id: settings
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
     title: "src/settings.rs"
+  - id: workspace
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/workspace.rs
+    title: "src/workspace.rs"
 ---
 
 English | [한국어](Terminal-ko.md)
@@ -33,6 +36,18 @@ Terminal tabs are drawn by the Ghostty engine.[^readme] The shell starts in the 
 - A tab with a running program closes only on the second try. To turn this off, go to Settings → Terminal → **Confirm close while running** (실행 중이면 닫기 확인).
 
 Terminals keep running when you are not looking at them. Agents read background terminals with `cozzle tab read`.
+
+## Tab name
+
+A terminal tab is named after the program running in it, in the tab strip, in the left sidebar and in `cozzle tab list`.[^workspace] For example, starting Claude Code names the tab **Claude Code**. When the program exits and the shell is back, the tab is named **터미널** again.
+
+The name is chosen in this order:
+
+1. The name you gave the tab (double-click the tab, or `cozzle tab rename`).
+2. A known program: `claude` → **Claude Code**, `codex` → **Codex**, `vim` → **Vim**, `nvim` → **Neovim**, `ssh web1` → **ssh web1**, and package runners in short form, such as **npm run dev**, **pnpm dev**, **cargo run** or **python manage.py runserver**. Programs started through `node` or `python` are named after their script.
+3. The title the program set (OSC 0 or 2), unless it is a folder path.
+4. The program's file name, such as **htop**.
+5. **터미널** while the shell is at its prompt.
 
 ## Find in the terminal
 
@@ -104,3 +119,4 @@ When the shell starts, Cozzle types these function definitions and clears the sc
 [^term-find]: [src/term_find.rs](../../src/term_find.rs)
 [^shortcuts]: [src/shortcuts.rs](../../src/shortcuts.rs)
 [^settings]: [src/settings.rs](../../src/settings.rs)
+[^workspace]: [src/workspace.rs](../../src/workspace.rs)
