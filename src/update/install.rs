@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::i18n::{tr, tr_args};
+
 use super::{Asset, MAX_DOWNLOAD, MAX_SMALL, expected_sum, fetch_to, sha256, work_dir};
 
 /// 번들 식별자. 서명이 없는(ad-hoc) 빌드는 새 앱이 이 값과 같은지로 확인한다.
@@ -199,7 +201,7 @@ pub fn run(
         }
         Method::Script { app } | Method::App { app } => {
             let (Some(zip), Some(sums)) = (zip, sums) else {
-                return Err("릴리스에 zip이나 SHA256SUMS.txt가 없습니다".into());
+                return Err(tr("update.error.missing_assets").into());
             };
             let installed = replace_app(app, zip, sums, tx)?;
             if matches!(method, Method::Script { .. }) {
@@ -207,9 +209,7 @@ pub fn run(
             }
             Ok(installed)
         }
-        Method::Source | Method::Unknown => {
-            Err("이 설치 방식은 자동으로 업데이트하지 않습니다".into())
-        }
+        Method::Source | Method::Unknown => Err(tr("update.error.manual_install").into()),
     }
 }
 
@@ -223,7 +223,12 @@ fn run_logged(program: &Path, args: &[&str], tx: &Tx) -> Result<(), String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("{}을(를) 실행하지 못했습니다: {e}", program.display()))?;
+        .map_err(|e| {
+            tr_args(
+                "update.error.run_failed",
+                &[("program", &program.display()), ("error", &e)],
+            )
+        })?;
     let stderr = child.stderr.take();
     let errors = std::thread::spawn(move || {
         let mut text = String::new();
@@ -252,33 +257,32 @@ fn run_logged(program: &Path, args: &[&str], tx: &Tx) -> Result<(), String> {
 /// 릴리스 asset을 받아 SHA256SUMS.txt와 맞춰 본다. 맞지 않으면 지운다.
 fn download_verified(asset: &Asset, sums: &Asset, tx: &Tx) -> Result<PathBuf, String> {
     if asset.size > MAX_DOWNLOAD {
-        return Err("파일이 너무 큽니다".into());
+        return Err(tr("update.error.too_large").into());
     }
     let dir = work_dir()?;
-    step(tx, "확인 파일 받는 중");
+    step(tx, tr("update.step.fetch_sums"));
     let sums_file = dir.join(format!("SHA256SUMS-{}.txt", std::process::id()));
     let code = fetch_to(&sums.url, &sums_file, MAX_SMALL, false, &|_| {});
     let sums_text = std::fs::read_to_string(&sums_file).unwrap_or_default();
     let _ = std::fs::remove_file(&sums_file);
     if code? != 200 {
-        return Err("SHA256SUMS.txt를 받지 못했습니다".into());
+        return Err(tr("update.error.sums_failed").into());
     }
-    let expected = expected_sum(&sums_text, &asset.name)
-        .ok_or("SHA256SUMS.txt에 받을 파일의 해시가 없습니다")?;
+    let expected = expected_sum(&sums_text, &asset.name).ok_or(tr("update.error.no_hash"))?;
     let part = dir.join(format!("{}.part", asset.name));
     let _ = std::fs::remove_file(&part);
-    step(tx, "내려받는 중");
+    step(tx, tr("update.step.downloading"));
     let code = fetch_to(&asset.url, &part, MAX_DOWNLOAD, true, &|got| {
         let _ = tx.send_blocking(Progress::Bytes(got, asset.size));
     });
-    step(tx, "체크섬 확인 중");
+    step(tx, tr("update.step.verifying_checksum"));
     let checked = match code {
         Ok(200) => match sha256(&part) {
             Ok(actual) if actual == expected => Ok(()),
-            Ok(_) => Err("체크섬이 맞지 않아 받은 파일을 지웠습니다".to_owned()),
+            Ok(_) => Err(tr("update.error.checksum_mismatch").to_owned()),
             Err(e) => Err(e),
         },
-        Ok(code) => Err(format!("파일을 받지 못했습니다 ({code})")),
+        Ok(code) => Err(tr_args("update.error.download_failed", &[("code", &code)])),
         Err(e) => Err(e),
     };
     if let Err(e) = checked {
@@ -322,10 +326,13 @@ fn bundle_id(app: &Path) -> Option<String> {
 /// 새 앱이 지금 앱과 같은 곳에서 왔는지. 지금 앱이 팀 서명이면 새 앱도 서명이 온전하고 팀이 같아야 하고,
 /// 서명이 없으면(ad-hoc) 번들 식별자가 같아야 한다.
 fn same_origin(current: &Path, new: &Path) -> Result<(), String> {
-    let new_id = bundle_id(new).ok_or("새 앱의 번들 식별자를 읽지 못했습니다")?;
+    let new_id = bundle_id(new).ok_or(tr("update.error.no_bundle_id"))?;
     let want = bundle_id(current).unwrap_or_else(|| BUNDLE_ID.to_owned());
     if new_id != want {
-        return Err(format!("새 앱의 번들 식별자가 다릅니다 ({new_id})"));
+        return Err(tr_args(
+            "update.error.bundle_id_mismatch",
+            &[("id", &new_id)],
+        ));
     }
     if let (Some(team), _) = signature(current) {
         let verified = tool(
@@ -335,10 +342,10 @@ fn same_origin(current: &Path, new: &Path) -> Result<(), String> {
         )
         .is_ok_and(|o| o.status.success());
         if !verified {
-            return Err("새 앱의 서명을 확인하지 못했습니다".into());
+            return Err(tr("update.error.signature_unreadable").into());
         }
         if signature(new).0.as_deref() != Some(team.as_str()) {
-            return Err("새 앱의 서명 팀이 다릅니다".into());
+            return Err(tr("update.error.team_mismatch").into());
         }
     }
     Ok(())
@@ -354,7 +361,7 @@ fn writable(dir: &Path) -> bool {
 /// zip을 받아 확인하고 `app` 자리에 새 앱을 바꿔 넣는다.
 fn replace_app(app: &Path, zip: &Asset, sums: &Asset, tx: &Tx) -> Result<Installed, String> {
     let file = download_verified(zip, sums, tx)?;
-    step(tx, "압축 푸는 중");
+    step(tx, tr("update.step.unzipping"));
     let unpacked = work_dir()?.join(format!("unpacked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&unpacked);
     let result = (|| {
@@ -365,17 +372,17 @@ fn replace_app(app: &Path, zip: &Asset, sums: &Asset, tx: &Tx) -> Result<Install
             .status()
             .is_ok_and(|s| s.success());
         if !ok {
-            return Err("zip을 풀지 못했습니다".to_owned());
+            return Err(tr("update.error.unzip_failed").to_owned());
         }
         let new = std::fs::read_dir(&unpacked)
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
             .map(|e| e.path())
             .find(|p| p.extension().is_some_and(|e| e == "app"))
-            .ok_or("zip 안에 앱이 없습니다")?;
-        step(tx, "서명 확인 중");
+            .ok_or(tr("update.error.no_app_in_zip"))?;
+        step(tx, tr("update.step.verifying_signature"));
         same_origin(app, &new)?;
-        step(tx, "앱 바꾸는 중");
+        step(tx, tr("update.step.replacing"));
         swap(&new, app)
     })();
     let _ = std::fs::remove_file(&file);
@@ -394,7 +401,7 @@ fn swap(new: &Path, target: &Path) -> Result<Installed, String> {
         target = dir.join("Cozzle.app");
         moved = true;
     }
-    let dir = target.parent().ok_or("앱 폴더를 찾지 못했습니다")?;
+    let dir = target.parent().ok_or(tr("update.error.no_app_folder"))?;
     let pid = std::process::id();
     let staging = dir.join(format!(".Cozzle-new-{pid}.app"));
     let old = dir.join(format!(".Cozzle-old-{pid}.app"));
@@ -406,19 +413,19 @@ fn swap(new: &Path, target: &Path) -> Result<Installed, String> {
         .is_ok_and(|s| s.success());
     if !copied {
         let _ = std::fs::remove_dir_all(&staging);
-        return Err("새 앱을 복사하지 못했습니다".into());
+        return Err(tr("update.error.copy_failed").into());
     }
     let had_old = target.exists();
     if had_old && let Err(e) = std::fs::rename(&target, &old) {
         let _ = std::fs::remove_dir_all(&staging);
-        return Err(format!("지금 앱을 옮기지 못했습니다: {e}"));
+        return Err(tr_args("update.error.move_old_failed", &[("error", &e)]));
     }
     if let Err(e) = std::fs::rename(&staging, &target) {
         if had_old {
             let _ = std::fs::rename(&old, &target);
         }
         let _ = std::fs::remove_dir_all(&staging);
-        return Err(format!("새 앱을 넣지 못했습니다: {e}"));
+        return Err(tr_args("update.error.place_new_failed", &[("error", &e)]));
     }
     if had_old {
         let _ = std::fs::remove_dir_all(&old);

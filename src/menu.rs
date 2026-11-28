@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::i18n::tr;
 use crate::theme;
 
 type Run<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
@@ -154,10 +155,10 @@ pub fn render<T: 'static>(
 /// 파일 관리자에서 보기. 운영체제마다 부르는 이름이 다르다.
 pub fn reveal_label() -> &'static str {
     if cfg!(target_os = "macos") {
-        "Finder에서 보기"
+        tr("menu.reveal.finder")
     } else if cfg!(target_os = "windows") {
-        "탐색기에서 보기"
+        tr("menu.reveal.explorer")
     } else {
-        "파일 관리자에서 보기"
+        tr("menu.reveal.file_manager")
     }
 }

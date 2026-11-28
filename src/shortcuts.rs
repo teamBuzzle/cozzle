@@ -6,6 +6,8 @@
 
 use gpui_kit::{Action, App, KeyBinding, actions};
 
+use crate::i18n::{tr, tr_args};
+
 actions!(
     cozzle,
     [
@@ -151,56 +153,96 @@ const DIGITS: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
 
 pub fn table() -> Vec<Shortcut> {
     let mut rows = vec![
-        row("명령 팔레트", "cmd-shift-p", CommandPalette),
-        row("새 탭 (터미널)", "cmd-t", NewTerminal),
-        row("새 브라우저 탭", "cmd-shift-b", NewBrowser),
-        row("새 Git 그래프 탭", "cmd-shift-h", NewGraph),
-        row("탭 닫기", "cmd-w", CloseTab),
-        row("탭 복제", "cmd-shift-d", DuplicateTab),
-        row("탭 이름 바꾸기", "f2", RenameTab),
-        row("다음 탭", "cmd-shift-]", NextTab),
-        row("이전 탭", "cmd-shift-[", PreviousTab),
-        row("새 워크스페이스", "cmd-n", NewWorkspace),
-        row("워크스페이스 닫기", "cmd-shift-w", CloseWorkspace),
-        row("워크스페이스 접기·펴기", "cmd-alt-[", ToggleWorkspace),
-        row("왼쪽 사이드바 접기·펴기", "cmd-b", ToggleSidebar),
-        row("오른쪽 패널 접기·펴기", "cmd-alt-b", ToggleInspector),
-        row("파일", "cmd-shift-e", ShowFiles),
-        row("소스 제어", "cmd-shift-g", ShowSourceControl),
-        row("검색", "cmd-shift-f", ShowSearch),
-        row("에이전트", "cmd-shift-s", ShowAgent),
-        row("알림", "cmd-shift-n", ShowNotifications),
-        row("알림 모두 지우기", "cmd-alt-k", ClearNotifications),
-        row("설정", "cmd-,", ShowSettings),
-        row("커밋", "cmd-enter", Commit),
-        row("올리기 (push)", "cmd-alt-p", Push),
-        row("브라우저 주소 칸", "cmd-l", FocusAddress),
-        row("브라우저 새로 고침", "cmd-r", Reload),
-        row("브라우저 뒤로", "cmd-[", GoBack),
-        row("브라우저 앞으로", "cmd-]", GoForward),
-        row("브라우저 화면 크기 바꾸기", "cmd-shift-m", CycleDevice),
-        row("파일 저장", "cmd-s", SaveFile),
-        row("마크다운 보기·편집 전환", "cmd-shift-v", ToggleMarkdownView),
-        row("화면 나누기·합치기", "cmd-\\", ToggleSplit),
-        row("왼쪽(위) 칸으로", "cmd-alt-left", FocusLeftPane),
-        row("오른쪽(아래) 칸으로", "cmd-alt-right", FocusRightPane),
-        row("터미널에서 찾기", "cmd-f", FindInTerminal),
+        row(
+            tr("shortcuts.command_palette"),
+            "cmd-shift-p",
+            CommandPalette,
+        ),
+        row(tr("shortcuts.new_terminal_tab"), "cmd-t", NewTerminal),
+        row(tr("shortcuts.new_browser_tab"), "cmd-shift-b", NewBrowser),
+        row(tr("shortcuts.new_graph_tab"), "cmd-shift-h", NewGraph),
+        row(tr("common.close_tab"), "cmd-w", CloseTab),
+        row(tr("shortcuts.duplicate_tab"), "cmd-shift-d", DuplicateTab),
+        row(tr("shortcuts.rename_tab"), "f2", RenameTab),
+        row(tr("shortcuts.next_tab"), "cmd-shift-]", NextTab),
+        row(tr("shortcuts.previous_tab"), "cmd-shift-[", PreviousTab),
+        row(tr("shortcuts.new_workspace"), "cmd-n", NewWorkspace),
+        row(
+            tr("shortcuts.close_workspace"),
+            "cmd-shift-w",
+            CloseWorkspace,
+        ),
+        row(
+            tr("shortcuts.toggle_workspace"),
+            "cmd-alt-[",
+            ToggleWorkspace,
+        ),
+        row(tr("shortcuts.toggle_sidebar"), "cmd-b", ToggleSidebar),
+        row(
+            tr("shortcuts.toggle_inspector"),
+            "cmd-alt-b",
+            ToggleInspector,
+        ),
+        row(tr("shortcuts.show_files"), "cmd-shift-e", ShowFiles),
+        row(
+            tr("shortcuts.show_source_control"),
+            "cmd-shift-g",
+            ShowSourceControl,
+        ),
+        row(tr("shortcuts.show_search"), "cmd-shift-f", ShowSearch),
+        row(tr("shortcuts.show_agent"), "cmd-shift-s", ShowAgent),
+        row(
+            tr("shortcuts.show_notifications"),
+            "cmd-shift-n",
+            ShowNotifications,
+        ),
+        row(
+            tr("shortcuts.clear_notifications"),
+            "cmd-alt-k",
+            ClearNotifications,
+        ),
+        row(tr("shortcuts.settings"), "cmd-,", ShowSettings),
+        row(tr("shortcuts.commit"), "cmd-enter", Commit),
+        row(tr("shortcuts.push"), "cmd-alt-p", Push),
+        row(tr("shortcuts.focus_address"), "cmd-l", FocusAddress),
+        row(tr("shortcuts.reload"), "cmd-r", Reload),
+        row(tr("shortcuts.go_back"), "cmd-[", GoBack),
+        row(tr("shortcuts.go_forward"), "cmd-]", GoForward),
+        row(tr("shortcuts.cycle_device"), "cmd-shift-m", CycleDevice),
+        row(tr("shortcuts.save_file"), "cmd-s", SaveFile),
+        row(
+            tr("shortcuts.toggle_markdown_view"),
+            "cmd-shift-v",
+            ToggleMarkdownView,
+        ),
+        row(tr("shortcuts.toggle_split"), "cmd-\\", ToggleSplit),
+        row(
+            tr("shortcuts.focus_left_pane"),
+            "cmd-alt-left",
+            FocusLeftPane,
+        ),
+        row(
+            tr("shortcuts.focus_right_pane"),
+            "cmd-alt-right",
+            FocusRightPane,
+        ),
+        row(tr("shortcuts.find_in_terminal"), "cmd-f", FindInTerminal),
     ];
     // 앱·창 다루기는 macOS 관례 키. 다른 운영체제는 창 관리자가 맡는다.
     if cfg!(target_os = "macos") {
         rows.extend([
-            row("Cozzle 종료", "cmd-q", Quit),
-            row("Cozzle 가리기", "cmd-h", Hide),
-            row("기타 가리기", "cmd-alt-h", HideOthers),
-            row("창 최소화", "cmd-m", Minimize),
-            row("전체 화면", "cmd-ctrl-f", ToggleFullScreen),
+            row(tr("shortcuts.quit"), "cmd-q", Quit),
+            row(tr("shortcuts.hide"), "cmd-h", Hide),
+            row(tr("shortcuts.hide_others"), "cmd-alt-h", HideOthers),
+            row(tr("shortcuts.minimize"), "cmd-m", Minimize),
+            row(tr("shortcuts.full_screen"), "cmd-ctrl-f", ToggleFullScreen),
         ]);
     }
     for (i, digit) in DIGITS.iter().enumerate() {
         rows.push(Shortcut {
             listed: false,
             ..row(
-                &format!("{}번째 탭", i + 1),
+                &tr_args("shortcuts.select_tab", &[("n", &(i + 1))]),
                 &format!("cmd-{digit}"),
                 SelectTab(i),
             )
@@ -208,7 +250,7 @@ pub fn table() -> Vec<Shortcut> {
         rows.push(Shortcut {
             listed: false,
             ..row(
-                &format!("{}번째 워크스페이스", i + 1),
+                &tr_args("shortcuts.select_workspace", &[("n", &(i + 1))]),
                 &format!("alt-{digit}"),
                 SelectWorkspace(i),
             )
@@ -325,8 +367,11 @@ pub fn list() -> Vec<(String, String)> {
             display(&host_keys(last))
         )
     };
-    rows.push(("1~10번째 탭".into(), range("cmd-1", "cmd-0")));
-    rows.push(("1~10번째 워크스페이스".into(), range("alt-1", "alt-0")));
+    rows.push((tr("shortcuts.tabs_range").into(), range("cmd-1", "cmd-0")));
+    rows.push((
+        tr("shortcuts.workspaces_range").into(),
+        range("alt-1", "alt-0"),
+    ));
     rows
 }
 

@@ -6,6 +6,7 @@ use gpui_cn::terminal::actions::{DecreaseFontSize, IncreaseFontSize};
 use gpui_kit::component::input;
 use gpui_kit::*;
 
+use crate::i18n::{tr, tr_args};
 use crate::shortcuts::*;
 
 const WIKI: &str = "https://github.com/teamBuzzle/cozzle/wiki";
@@ -65,7 +66,7 @@ fn about() {
             ns("Cozzle"),
             ns(env!("CARGO_PKG_VERSION")),
             ns(""),
-            ns("© team Buzzle · MIT 라이선스"),
+            ns(tr("menu.about.copyright")),
         ];
         let key_ptrs: Vec<*const AnyObject> = keys
             .iter()
@@ -106,93 +107,102 @@ fn with_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) {
 fn menus() -> Vec<Menu> {
     use MenuItem as I;
     let sep = I::separator;
-    let tabs = (0..9).map(|i| I::action(format!("{}번째 탭", i + 1), SelectTab(i)));
+    let tabs = (0..9).map(|i| {
+        I::action(
+            tr_args("shortcuts.select_tab", &[("n", &(i + 1))]),
+            SelectTab(i),
+        )
+    });
     vec![
         // 첫 메뉴 이름은 macOS가 앱 이름으로 바꿔 적는다.
         Menu::new("Cozzle").items([
-            I::action("Cozzle에 관하여", About),
-            I::action("업데이트 확인…", crate::update::CheckForUpdates),
+            I::action(tr("menu.app.about"), About),
+            I::action(tr("menu.app.check_updates"), crate::update::CheckForUpdates),
             sep(),
-            I::action("설정…", ShowSettings),
+            I::action(tr("menu.app.settings"), ShowSettings),
             sep(),
-            I::os_submenu("서비스", SystemMenuType::Services),
+            I::os_submenu(tr("menu.app.services"), SystemMenuType::Services),
             sep(),
-            I::action("Cozzle 가리기", Hide),
-            I::action("기타 가리기", HideOthers),
-            I::action("모두 보기", ShowAll),
+            I::action(tr("shortcuts.hide"), Hide),
+            I::action(tr("shortcuts.hide_others"), HideOthers),
+            I::action(tr("menu.app.show_all"), ShowAll),
             sep(),
-            I::action("Cozzle 종료", Quit),
+            I::action(tr("shortcuts.quit"), Quit),
         ]),
-        Menu::new("파일").items([
-            I::action("새 터미널 탭", NewTerminal),
-            I::action("새 브라우저 탭", NewBrowser),
-            I::action("새 Git 그래프 탭", NewGraph),
+        Menu::new(tr("menu.file.title")).items([
+            I::action(tr("menu.file.new_terminal_tab"), NewTerminal),
+            I::action(tr("shortcuts.new_browser_tab"), NewBrowser),
+            I::action(tr("shortcuts.new_graph_tab"), NewGraph),
             sep(),
-            I::action("워크스페이스 열기…", NewWorkspace),
-            I::action("워크스페이스 닫기", CloseWorkspace),
+            I::action(tr("menu.file.open_workspace"), NewWorkspace),
+            I::action(tr("shortcuts.close_workspace"), CloseWorkspace),
             sep(),
-            I::action("저장", SaveFile),
+            I::action(tr("common.save"), SaveFile),
             sep(),
-            I::action("탭 닫기", CloseTab),
+            I::action(tr("common.close_tab"), CloseTab),
         ]),
         // 웹뷰는 cut: 같은 표준 명령을 직접 받고, 터미널·입력 칸은 gpui 동작으로 받는다.
-        Menu::new("편집").items([
-            I::os_action("실행 취소", input::Undo, OsAction::Undo),
-            I::os_action("다시 실행", input::Redo, OsAction::Redo),
+        Menu::new(tr("menu.edit.title")).items([
+            I::os_action(tr("menu.edit.undo"), input::Undo, OsAction::Undo),
+            I::os_action(tr("menu.edit.redo"), input::Redo, OsAction::Redo),
             sep(),
-            I::os_action("잘라내기", input::Cut, OsAction::Cut),
-            I::os_action("복사", input::Copy, OsAction::Copy),
-            I::os_action("붙여넣기", input::Paste, OsAction::Paste),
-            I::os_action("모두 선택", input::SelectAll, OsAction::SelectAll),
+            I::os_action(tr("menu.edit.cut"), input::Cut, OsAction::Cut),
+            I::os_action(tr("common.copy"), input::Copy, OsAction::Copy),
+            I::os_action(tr("common.paste"), input::Paste, OsAction::Paste),
+            I::os_action(
+                tr("common.select_all"),
+                input::SelectAll,
+                OsAction::SelectAll,
+            ),
             sep(),
-            I::action("찾기", input::Search),
-            I::action("찾아 바꾸기", input::Replace),
+            I::action(tr("menu.edit.find"), input::Search),
+            I::action(tr("menu.edit.replace"), input::Replace),
         ]),
-        Menu::new("보기").items([
-            I::action("명령 팔레트", CommandPalette),
+        Menu::new(tr("menu.view.title")).items([
+            I::action(tr("shortcuts.command_palette"), CommandPalette),
             sep(),
-            I::action("왼쪽 사이드바 접기·펴기", ToggleSidebar),
-            I::action("오른쪽 패널 접기·펴기", ToggleInspector),
-            I::action("워크스페이스 접기·펴기", ToggleWorkspace),
-            I::action("화면 나누기·합치기", ToggleSplit),
-            I::action("왼쪽(위) 칸으로", FocusLeftPane),
-            I::action("오른쪽(아래) 칸으로", FocusRightPane),
+            I::action(tr("shortcuts.toggle_sidebar"), ToggleSidebar),
+            I::action(tr("shortcuts.toggle_inspector"), ToggleInspector),
+            I::action(tr("shortcuts.toggle_workspace"), ToggleWorkspace),
+            I::action(tr("shortcuts.toggle_split"), ToggleSplit),
+            I::action(tr("shortcuts.focus_left_pane"), FocusLeftPane),
+            I::action(tr("shortcuts.focus_right_pane"), FocusRightPane),
             sep(),
-            I::action("파일", ShowFiles),
-            I::action("소스 제어", ShowSourceControl),
-            I::action("검색", ShowSearch),
-            I::action("에이전트", ShowAgent),
-            I::action("알림", ShowNotifications),
+            I::action(tr("shortcuts.show_files"), ShowFiles),
+            I::action(tr("shortcuts.show_source_control"), ShowSourceControl),
+            I::action(tr("shortcuts.show_search"), ShowSearch),
+            I::action(tr("shortcuts.show_agent"), ShowAgent),
+            I::action(tr("shortcuts.show_notifications"), ShowNotifications),
             sep(),
-            I::action("터미널 글자 크게", IncreaseFontSize),
-            I::action("터미널 글자 작게", DecreaseFontSize),
+            I::action(tr("menu.view.font_larger"), IncreaseFontSize),
+            I::action(tr("menu.view.font_smaller"), DecreaseFontSize),
             // 전체 화면 항목은 macOS가 이 메뉴 끝에 스스로 붙인다.
         ]),
-        Menu::new("이동").items([
-            I::action("다음 탭", NextTab),
-            I::action("이전 탭", PreviousTab),
-            I::submenu(Menu::new("탭으로 가기").items(tabs)),
+        Menu::new(tr("menu.go.title")).items([
+            I::action(tr("shortcuts.next_tab"), NextTab),
+            I::action(tr("shortcuts.previous_tab"), PreviousTab),
+            I::submenu(Menu::new(tr("menu.go.tabs")).items(tabs)),
             sep(),
-            I::action("탭 복제", DuplicateTab),
-            I::action("탭 이름 바꾸기", RenameTab),
+            I::action(tr("shortcuts.duplicate_tab"), DuplicateTab),
+            I::action(tr("shortcuts.rename_tab"), RenameTab),
             sep(),
-            I::action("브라우저 뒤로", GoBack),
-            I::action("브라우저 앞으로", GoForward),
-            I::action("브라우저 새로 고침", Reload),
-            I::action("브라우저 주소 칸", FocusAddress),
-            I::action("브라우저 화면 크기 바꾸기", CycleDevice),
+            I::action(tr("shortcuts.go_back"), GoBack),
+            I::action(tr("shortcuts.go_forward"), GoForward),
+            I::action(tr("shortcuts.reload"), Reload),
+            I::action(tr("shortcuts.focus_address"), FocusAddress),
+            I::action(tr("shortcuts.cycle_device"), CycleDevice),
         ]),
-        Menu::new("창").items([
-            I::action("최소화", Minimize),
-            I::action("확대/축소", Zoom),
+        Menu::new(tr("menu.window.title")).items([
+            I::action(tr("menu.window.minimize"), Minimize),
+            I::action(tr("menu.window.zoom"), Zoom),
             sep(),
-            I::action("모두 앞으로 가져오기", BringAllToFront),
+            I::action(tr("menu.window.bring_all_to_front"), BringAllToFront),
         ]),
-        Menu::new("도움말").items([
-            I::action("Cozzle 위키", OpenWiki),
-            I::action("문제 제보…", ReportIssue),
+        Menu::new(tr("menu.help.title")).items([
+            I::action(tr("menu.help.wiki"), OpenWiki),
+            I::action(tr("menu.help.report_issue"), ReportIssue),
             sep(),
-            I::action("단축키 보기", ShowShortcuts),
+            I::action(tr("menu.help.shortcuts"), ShowShortcuts),
         ]),
     ]
 }

@@ -7,6 +7,7 @@
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::i18n::{tr, tr_args};
 use crate::notify;
 use crate::theme;
 
@@ -24,10 +25,10 @@ enum State {
 
 fn state_label(state: Option<State>) -> (&'static str, Rgba) {
     match state {
-        Some(State::Allowed) => ("허용됨", theme::added()),
-        Some(State::Denied) => ("꺼짐", theme::deleted()),
-        Some(State::NotAsked) => ("묻기 전", theme::modified()),
-        None => ("확인 못 함", theme::text_muted()),
+        Some(State::Allowed) => (tr("perm.state.allowed"), theme::added()),
+        Some(State::Denied) => (tr("perm.state.denied"), theme::deleted()),
+        Some(State::NotAsked) => (tr("perm.state.not_asked"), theme::modified()),
+        None => (tr("perm.state.unknown"), theme::text_muted()),
     }
 }
 
@@ -109,7 +110,9 @@ fn primary_button(id: &'static str, label: &'static str) -> Stateful<Div> {
 }
 
 /// 실행 파일로 돌 때 권한 창·알림이 이름도 아이콘도 없이 보이는 까닭.
-const UNBUNDLED: &str = "권한·알림은 Cozzle.app으로 실행해야 Cozzle 이름과 아이콘으로 보입니다";
+fn unbundled_text() -> &'static str {
+    tr("perm.unbundled")
+}
 /// 저장소에서 Cozzle.app을 만들어 여는 명령.
 const BUNDLE_COMMAND: &str = "scripts/bundle-dev.sh release";
 
@@ -120,9 +123,9 @@ fn unbundled() -> bool {
 
 fn copy_command_button(id: &'static str, primary: bool) -> Stateful<Div> {
     let base = if primary {
-        primary_button(id, "명령 복사")
+        primary_button(id, tr("perm.copy_command"))
     } else {
-        button(id, "명령 복사")
+        button(id, tr("perm.copy_command"))
     };
     base.on_click(|_, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(BUNDLE_COMMAND.into()))
@@ -130,7 +133,7 @@ fn copy_command_button(id: &'static str, primary: bool) -> Stateful<Div> {
 }
 
 fn settings_button(id: &'static str, url: String) -> Stateful<Div> {
-    button(id, "설정 열기").on_click(move |_, _, cx| cx.open_url(&url))
+    button(id, tr("perm.open_settings")).on_click(move |_, _, cx| cx.open_url(&url))
 }
 
 /// 한 줄: 이름·상태·설명, 오른쪽 버튼.
@@ -173,16 +176,16 @@ fn notification_row() -> Div {
     let status = notify::status();
     let (state, detail) = match status {
         notify::Status::Fallback => (
-            ("운영체제 명령", theme::text_secondary()),
-            "에이전트가 끝나거나 입력을 기다릴 때",
+            (tr("perm.notify.os_command"), theme::text_secondary()),
+            tr("perm.notify.detail"),
         ),
         notify::Status::Legacy => (
-            ("이전 방식", theme::text_secondary()),
-            "ad-hoc 서명 빌드라 이전 알림 센터로 띄웁니다. 허용은 시스템 설정에서",
+            (tr("perm.notify.legacy"), theme::text_secondary()),
+            tr("perm.notify.legacy_detail"),
         ),
         notify::Status::Unbundled => (
-            ("앱 안에만", theme::modified()),
-            "실행 파일로 돌아 운영체제 알림을 띄우지 않습니다",
+            (tr("perm.notify.in_app"), theme::modified()),
+            tr("perm.notify.unbundled_detail"),
         ),
         status => (
             state_label(Some(match status {
@@ -190,17 +193,17 @@ fn notification_row() -> Div {
                 notify::Status::Denied => State::Denied,
                 _ => State::NotAsked,
             })),
-            "에이전트가 끝나거나 입력을 기다릴 때",
+            tr("perm.notify.detail"),
         ),
     };
     let action = match status {
-        notify::Status::NotDetermined => {
-            Some(button("perm-notify", "권한 요청").on_click(|_, _, _| notify::request()))
-        }
+        notify::Status::NotDetermined => Some(
+            button("perm-notify", tr("perm.notify.request")).on_click(|_, _, _| notify::request()),
+        ),
         notify::Status::Fallback | notify::Status::Unbundled => None,
         _ => Some(settings_button("perm-notify", NOTIFICATIONS.into())),
     };
-    row("알림", Some(state), detail, action)
+    row(tr("perm.notify.title"), Some(state), detail, action)
 }
 
 /// 설정의 "권한" 탭.
@@ -212,21 +215,13 @@ pub fn settings_panel() -> Div {
                 .py(px(6.))
                 .text_size(px(12.))
                 .text_color(theme::text_muted())
-                .child("이 운영체제에서는 따로 허용할 권한이 없습니다"),
+                .child(tr("perm.none_needed")),
         );
     }
     let privacy = |name: &str| format!("{PRIVACY}{name}");
     div()
         .flex()
         .flex_col()
-        .child(
-            div()
-                .px(px(10.))
-                .pb(px(4.))
-                .text_size(px(11.))
-                .text_color(theme::text_muted())
-                .child("터미널에서 실행한 프로그램의 권한도 Cozzle 이름으로 묻습니다"),
-        )
         .when(unbundled(), |d| {
             d.child(
                 div()
@@ -242,12 +237,15 @@ pub fn settings_panel() -> Div {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().text_color(theme::modified()).child(UNBUNDLED))
+                            .child(div().text_color(theme::modified()).child(unbundled_text()))
                             .child(
                                 div()
                                     .text_size(px(11.))
                                     .text_color(theme::text_muted())
-                                    .child(format!("저장소에서 {BUNDLE_COMMAND}")),
+                                    .child(tr_args(
+                                        "perm.bundle_hint",
+                                        &[("command", &BUNDLE_COMMAND)],
+                                    )),
                             ),
                     )
                     .child(copy_command_button("perm-bundle", false)),
@@ -255,27 +253,27 @@ pub fn settings_panel() -> Div {
         })
         .child(notification_row())
         .child(row(
-            "전체 디스크 접근",
+            tr("perm.disk.title"),
             Some(state_label(full_disk_access())),
-            "선택. 터미널에서 ~/Library 같은 보호된 폴더를 쓸 때",
+            tr("perm.disk.detail"),
             Some(settings_button("perm-disk", privacy("AllFiles"))),
         ))
         .child(row(
-            "카메라",
+            tr("perm.camera.title"),
             Some(state_label(capture(true))),
-            "웹 페이지는 사이트마다 Cozzle이 먼저 묻습니다",
+            tr("perm.capture.detail"),
             Some(settings_button("perm-camera", privacy("Camera"))),
         ))
         .child(row(
-            "마이크",
+            tr("perm.mic.title"),
             Some(state_label(capture(false))),
-            "웹 페이지는 사이트마다 Cozzle이 먼저 묻습니다",
+            tr("perm.capture.detail"),
             Some(settings_button("perm-mic", privacy("Microphone"))),
         ))
         .child(row(
-            "자동화",
+            tr("perm.automation.title"),
             None,
-            "프로그램이 다른 앱을 제어할 때 앱마다 묻습니다",
+            tr("perm.automation.detail"),
             Some(settings_button("perm-automation", privacy("Automation"))),
         ))
 }
@@ -290,22 +288,23 @@ pub fn intro(
     // 알림을 아직 묻지 않았거나 꺼 두었으면 그것이 주 버튼이다. 아니면 권한 설정이 주 버튼이다.
     let notify_action = match notify::status() {
         notify::Status::Unbundled => Some(copy_command_button("intro-bundle", true)),
-        notify::Status::NotDetermined => {
-            Some(primary_button("intro-notify", "알림 허용").on_click(|_, _, _| notify::request()))
-        }
+        notify::Status::NotDetermined => Some(
+            primary_button("intro-notify", tr("perm.intro.allow_notifications"))
+                .on_click(|_, _, _| notify::request()),
+        ),
         notify::Status::Denied => Some(
-            primary_button("intro-notify", "알림 설정 열기")
+            primary_button("intro-notify", tr("perm.intro.open_notifications"))
                 .on_click(|_, _, cx| cx.open_url(NOTIFICATIONS)),
         ),
         _ => None,
     };
     let open_button = if notify_action.is_some() {
-        button("intro-open", "권한 설정")
+        button("intro-open", tr("perm.intro.open_permissions"))
     } else {
-        primary_button("intro-open", "권한 설정")
+        primary_button("intro-open", tr("perm.intro.open_permissions"))
     };
     let disk = (!unbundled && full_disk_access() != Some(State::Allowed)).then(|| {
-        button("intro-disk", "전체 디스크 접근 열기")
+        button("intro-disk", tr("perm.intro.open_disk"))
             .on_click(|_, _, cx| cx.open_url(&format!("{PRIVACY}AllFiles")))
     });
     div()
@@ -339,13 +338,17 @@ pub fn intro(
                     div()
                         .text_size(px(13.))
                         .font_weight(FontWeight::BOLD)
-                        .child("Cozzle에 권한이 필요합니다"),
+                        .child(tr("perm.intro.title")),
                 )
-                .child(div().text_color(theme::text_secondary()).child(if unbundled {
-                    format!("{UNBUNDLED}. 저장소에서 {BUNDLE_COMMAND}로 실행하세요.")
-                } else {
-                    "알림을 허용해야 에이전트가 끝났을 때 알 수 있습니다. 터미널에서 ~/Library 같은 보호된 폴더를 쓰려면 전체 디스크 접근도 허용하세요(선택).".to_owned()
-                })),
+                .child(
+                    div()
+                        .text_color(theme::text_secondary())
+                        .child(if unbundled {
+                            tr_args("perm.intro.unbundled_body", &[("command", &BUNDLE_COMMAND)])
+                        } else {
+                            tr("perm.intro.body").to_owned()
+                        }),
+                ),
         )
         .children(notify_action)
         .children(disk)
@@ -360,7 +363,7 @@ pub fn intro(
                 .items_center()
                 .text_color(theme::text_secondary())
                 .hover(|s| s.text_color(theme::text()))
-                .child("나중에")
+                .child(tr("perm.intro.later"))
                 .on_click(dismiss),
         )
 }

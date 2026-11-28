@@ -1,6 +1,6 @@
 //! 새 버전 알림. GitHub Releases의 최신 릴리스를 확인해 지금보다 새 버전이면 우측 위 카드로 알린다.
 //! 켜고 10초 뒤 한 번, 그 뒤 6시간마다 확인한다(설정의 "업데이트 자동 확인"). 메뉴의 "업데이트 확인…"은 언제든 바로 확인한다.
-//! "지금 업데이트"는 설치 방식(Homebrew·winget·설치 스크립트·직접 받은 앱)을 알아내 그 방식대로 설치하고 다시 켠다(`install`).
+//! tr("update.button.update_now")는 설치 방식(Homebrew·winget·설치 스크립트·직접 받은 앱)을 알아내 그 방식대로 설치하고 다시 켠다(`install`).
 //!
 //! 보안: 릴리스 응답은 믿지 않는 입력이다. 주소는 정해 둔 GitHub 호스트의 HTTPS만, 리다이렉트도 한 단계씩 확인해 따라가고,
 //! 파일 이름·크기를 검사한다. 릴리스 노트는 글자로만 그린다(링크를 열지 않는다).
@@ -13,6 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
+use crate::i18n::{tr, tr_args};
 use crate::theme;
 
 mod install;
@@ -235,7 +236,7 @@ fn fetch_to(
     let mut url = url.to_owned();
     for _ in 0..5 {
         if !allowed_url(&url) {
-            return Err(format!("허용하지 않은 주소입니다: {url}"));
+            return Err(tr_args("update.error.blocked_url", &[("url", &url)]));
         }
         let mut command = Command::new("curl");
         command
@@ -263,7 +264,7 @@ fn fetch_to(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("curl을 실행하지 못했습니다: {e}"))?;
+            .map_err(|e| tr_args("update.error.curl_failed", &[("error", &e)]))?;
         loop {
             if child.try_wait().map_err(|e| e.to_string())?.is_some() {
                 break;
@@ -272,7 +273,7 @@ fn fetch_to(
             if got > max {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("파일이 너무 큽니다".into());
+                return Err(tr("update.error.too_large").into());
             }
             progress(got);
             std::thread::sleep(Duration::from_millis(150));
@@ -291,7 +292,7 @@ fn fetch_to(
         }
         return Ok(code);
     }
-    Err("리다이렉트가 너무 많습니다".into())
+    Err(tr("update.error.too_many_redirects").into())
 }
 
 /// 내려받은 파일을 둘 곳.
@@ -311,7 +312,7 @@ fn fetch_latest() -> Result<Option<Release>, String> {
     match code? {
         200 => {}
         404 => return Ok(None),
-        code => return Err(format!("GitHub가 {code}을(를) 돌려주었습니다")),
+        code => return Err(tr_args("update.error.github_status", &[("code", &code)])),
     }
     let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     Ok(parse_release(&value))
@@ -338,7 +339,7 @@ fn sha256(path: &Path) -> Result<String, String> {
         .next()
         .filter(|_| out.status.success())
         .map(str::to_ascii_lowercase)
-        .ok_or_else(|| "해시를 셈하지 못했습니다".into())
+        .ok_or_else(|| tr("update.error.hash_failed").into())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -483,8 +484,11 @@ impl Updater {
         if self.announced.as_deref() != Some(release.tag.as_str()) {
             self.announced = Some(release.tag.clone());
             cx.emit(UpdateEvent::Alert {
-                title: format!("Cozzle {} 버전이 나왔습니다", show(release.version)),
-                body: "업데이트 창에서 바로 받을 수 있습니다".into(),
+                title: tr_args(
+                    "update.alert.available",
+                    &[("version", &show(release.version))],
+                ),
+                body: tr("update.alert.available_body").into(),
                 failed: false,
             });
         }
@@ -510,7 +514,7 @@ impl Updater {
             install::Method::Unknown => return cx.open_url(&release.page),
             _ => {}
         }
-        self.set_stage(Stage::Working("준비 중".into(), None), cx);
+        self.set_stage(Stage::Working(tr("update.step.preparing").into(), None), cx);
         let (tx, rx) = smol::channel::unbounded();
         std::thread::spawn(move || {
             let done = install::run(&method, release.zip.as_ref(), release.sums.as_ref(), &tx);
@@ -547,9 +551,8 @@ impl Updater {
             Progress::Done(Ok(installed)) => {
                 if installed.moved {
                     cx.emit(UpdateEvent::Alert {
-                        title: "Cozzle을 ~/Applications에 설치했습니다".into(),
-                        body: "원래 폴더에 쓸 권한이 없어 사용자 응용 프로그램 폴더에 넣었습니다"
-                            .into(),
+                        title: tr("update.alert.moved_title").into(),
+                        body: tr("update.alert.moved_body").into(),
                         failed: false,
                     });
                 }
@@ -562,7 +565,7 @@ impl Updater {
             }
             Progress::Done(Err(error)) => {
                 cx.emit(UpdateEvent::Alert {
-                    title: "업데이트하지 못했습니다".into(),
+                    title: tr("update.alert.failed").into(),
                     body: error.clone(),
                     failed: true,
                 });
@@ -670,12 +673,15 @@ impl Render for Updater {
             .map(|r| show(r.version))
             .unwrap_or_default();
         let title = match &self.stage {
-            Stage::UpToDate => format!("최신 버전입니다 (Cozzle {now})"),
-            Stage::CheckFailed(_) => "업데이트를 확인하지 못했습니다".to_owned(),
-            Stage::Working(..) => format!("Cozzle {new} 설치 중"),
-            Stage::Installed => format!("Cozzle {new}을(를) 설치했습니다"),
-            Stage::Failed(_) => format!("Cozzle {new}을(를) 설치하지 못했습니다"),
-            _ => format!("Cozzle {new} 버전이 나왔습니다 (지금 {now})"),
+            Stage::UpToDate => tr_args("update.title.up_to_date", &[("version", &now)]),
+            Stage::CheckFailed(_) => tr("update.title.check_failed").to_owned(),
+            Stage::Working(..) => tr_args("update.title.installing", &[("version", &new)]),
+            Stage::Installed => tr_args("update.title.installed", &[("version", &new)]),
+            Stage::Failed(_) => tr_args("update.title.install_failed", &[("version", &new)]),
+            _ => tr_args(
+                "update.title.available",
+                &[("version", &new), ("current", &now)],
+            ),
         };
         let detail: Option<(String, bool)> = match &self.stage {
             Stage::CheckFailed(e) | Stage::Failed(e) => Some((e.clone(), true)),
@@ -689,15 +695,8 @@ impl Render for Updater {
                 false,
             )),
             Stage::Working(step, _) => Some((step.clone(), false)),
-            Stage::Installed => Some((
-                "다시 켜면 새 버전으로 열립니다. 열린 탭은 그대로 돌아옵니다.".into(),
-                false,
-            )),
-            Stage::Source => Some((
-                "소스에서 빌드한 Cozzle은 자동으로 바꾸지 않습니다. git pull 뒤 다시 빌드하세요."
-                    .into(),
-                false,
-            )),
+            Stage::Installed => Some((tr("update.detail.installed").into(), false)),
+            Stage::Source => Some((tr("update.detail.source").into(), false)),
             _ => None,
         };
         let progress = match &self.stage {
@@ -717,43 +716,43 @@ impl Render for Updater {
             .map(|d| match &self.stage {
                 Stage::Available => d
                     .child(
-                        button("update-now", "지금 업데이트", true)
+                        button("update-now", tr("update.button.update_now"), true)
                             .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
                     )
                     .child(
-                        button("update-page", "릴리스 보기", false)
+                        button("update-page", tr("update.button.view_release"), false)
                             .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
                     )
                     .child(
-                        button("update-later", "나중에", false)
+                        button("update-later", tr("update.button.later"), false)
                             .on_click(cx.listener(|this, _, _, cx| this.later(cx))),
                     ),
                 Stage::Failed(_) => d
                     .child(
-                        button("update-retry", "다시 시도", true)
+                        button("update-retry", tr("update.button.retry"), true)
                             .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
                     )
                     .child(
-                        button("update-page", "릴리스 페이지", false)
+                        button("update-page", tr("update.button.release_page"), false)
                             .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
                     ),
                 Stage::Working(..) => d,
                 Stage::Installed => d.child(
-                    button("update-restart", "다시 시작", true)
+                    button("update-restart", tr("update.button.restart"), true)
                         .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
                 ),
                 Stage::Source => d
                     .child(
-                        button("update-page", "릴리스 보기", false)
+                        button("update-page", tr("update.button.view_release"), false)
                             .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
                     )
                     .child(
-                        button("update-ok", "확인", false).on_click(
+                        button("update-ok", tr("common.ok"), false).on_click(
                             cx.listener(|this, _, _, cx| this.set_stage(Stage::Hidden, cx)),
                         ),
                     ),
                 _ => d.child(
-                    button("update-ok", "확인", false)
+                    button("update-ok", tr("common.ok"), false)
                         .on_click(cx.listener(|this, _, _, cx| this.set_stage(Stage::Hidden, cx))),
                 ),
             });
