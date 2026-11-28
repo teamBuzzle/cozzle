@@ -493,6 +493,8 @@ impl CozzleApp {
         dragged: &DraggedTab,
         cx: &mut Context<Self>,
     ) {
+        // 끌어 옮긴 탭은 계속 둘 탭이다(미리보기 탭이면 고정한다).
+        self.pin_tab(dragged.id);
         let foreign = self.motion.foreign.take();
         let drag = self.motion.drag.take();
         if let Some((over, at)) =
@@ -525,6 +527,8 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 끌어 옮긴 탭은 계속 둘 탭이다(미리보기 탭이면 고정한다).
+        self.pin_tab(dragged.id);
         self.motion.drag = None;
         self.motion.foreign = None;
         self.motion.zone = None;
@@ -569,6 +573,8 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 끌어 옮긴 탭은 계속 둘 탭이다(미리보기 탭이면 고정한다).
+        self.pin_tab(dragged.id);
         self.motion.drag = None;
         if let Some(zone) = self.motion.zone.take() {
             self.split_dropped(dragged.id, zone);

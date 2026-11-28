@@ -53,6 +53,8 @@ pub struct SavedTab {
     pub file: Option<PathBuf>,
     /// 터미널에서 돌던 에이전트와 그 세션 번호.
     pub resume: Option<(Agent, String)>,
+    /// 편집 탭이 미리보기 탭이었는지.
+    pub preview: bool,
 }
 
 fn path() -> Option<PathBuf> {
@@ -112,6 +114,7 @@ fn to_json(saved: &Saved) -> Value {
                 "title": tab.title,
                 "url": tab.url,
                 "file": tab.file,
+                "preview": tab.preview,
                 "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
@@ -166,6 +169,7 @@ fn from_json(value: &Value) -> Option<Saved> {
                             url: text(&tab["url"]),
                             file: text(&tab["file"]).map(PathBuf::from),
                             resume,
+                            preview: tab["preview"].as_bool().unwrap_or(false),
                         })
                     })
                     .collect(),
@@ -236,6 +240,7 @@ mod tests {
                         url: None,
                         file: None,
                         resume: Some((Agent::Claude, "abc-123".into())),
+                        preview: false,
                     },
                     SavedTab {
                         kind: TabKind::Browser,
@@ -244,6 +249,7 @@ mod tests {
                         url: Some("http://localhost:3000".into()),
                         file: None,
                         resume: None,
+                        preview: false,
                     },
                     SavedTab {
                         kind: TabKind::Editor,
@@ -252,6 +258,7 @@ mod tests {
                         url: None,
                         file: Some("/tmp/a/main.rs".into()),
                         resume: None,
+                        preview: true,
                     },
                 ],
             }],
@@ -289,7 +296,7 @@ mod tests {
         assert_eq!(tabs[0].resume.as_ref().unwrap().1, "abc-123");
         assert_eq!(tabs[1].url.as_deref(), Some("http://localhost:3000"));
         assert!(!back.workspaces[0].open);
-        assert!(tabs[2].kind == TabKind::Editor);
+        assert!(tabs[2].kind == TabKind::Editor && tabs[2].preview && !tabs[0].preview);
         assert_eq!(
             tabs[2].file.as_deref(),
             Some(std::path::Path::new("/tmp/a/main.rs"))

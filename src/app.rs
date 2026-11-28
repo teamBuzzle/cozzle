@@ -22,7 +22,8 @@ use crate::shortcuts::{
     DuplicateTab, FocusAddress, FocusLeftPane, FocusRightPane, GoBack, GoForward, NewBrowser,
     NewGraph, NewTerminal, NewWorkspace, NextTab, PreviousTab, Push, Reload, RenameTab, SaveFile,
     SelectTab, SelectWorkspace, ShowAgent, ShowFiles, ShowNotifications, ShowSearch, ShowSettings,
-    ShowShortcuts, ShowSourceControl, ToggleInspector, ToggleSidebar, ToggleSplit, ToggleWorkspace,
+    ShowShortcuts, ShowSourceControl, ToggleInspector, ToggleMarkdownView, ToggleSidebar,
+    ToggleSplit, ToggleWorkspace,
 };
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
@@ -1204,6 +1205,17 @@ impl CozzleApp {
     }
 
     /// 같은 워크스페이스 안에서 탭을 끌어 놓은 자리로 옮긴다.
+    /// 미리보기 탭이면 고정 탭으로 바꾼다. 바꿨으면 true.
+    fn pin_tab(&mut self, id: usize) -> bool {
+        match self.tab_mut(id) {
+            Some(tab) if tab.preview => {
+                tab.preview = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn move_tab(
         &mut self,
         dragged: &DraggedTab,
@@ -1218,6 +1230,8 @@ impl CozzleApp {
         if dragged.index >= ws.tabs.len() {
             return;
         }
+        // 끌어 옮긴 탭은 계속 둘 탭이다.
+        ws.tabs[dragged.index].preview = false;
         let active_id = ws.tabs.get(self.active_tab).map(|t| t.id);
         let tab = ws.tabs.remove(dragged.index);
         ws.tabs.insert(to.min(ws.tabs.len()), tab);
@@ -1431,11 +1445,14 @@ impl CozzleApp {
     }
 
     /// 파일을 편집 탭으로 열고 그 탭으로 간다. 이미 열린 파일이면 그 탭으로 간다.
+    /// `preview`면 워크스페이스의 미리보기 탭에 바꿔 연다(없으면 미리보기 탭을 새로 만든다).
+    /// 고정으로 열면(`preview`가 false) 이미 열린 미리보기 탭도 고정한다.
     /// `line`은 1부터 센다. 연 탭의 id를 돌려준다.
     pub(super) fn open_file(
         &mut self,
         path: &Path,
         line: Option<u32>,
+        preview: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<usize, String> {
@@ -1449,7 +1466,12 @@ impl CozzleApp {
                 .map(|t| (w, t))
         });
         let (w, t) = match open {
-            Some(place) => place,
+            Some((w, t)) => {
+                if !preview {
+                    self.workspaces[w].tabs[t].preview = false;
+                }
+                (w, t)
+            }
             None => {
                 let text = ws_git::read_text(&path)?;
                 // 파일이 든 워크스페이스에 연다. 어디에도 없으면 지금 워크스페이스.
@@ -1463,13 +1485,30 @@ impl CozzleApp {
                 let cwd = path
                     .parent()
                     .map_or_else(|| self.workspaces[w].root.clone(), Path::to_path_buf);
-                let mut tab = crate::workspace::Tab::new(TabKind::Editor, cwd);
-                tab.editor = Some(self.make_editor(&path, text, window, cx));
-                tab.file = Some(path);
+                let editor = self.make_editor(&path, text, window, cx);
+                let reuse = preview
+                    .then(|| self.workspaces[w].tabs.iter().position(|tab| tab.preview))
+                    .flatten();
                 let ws = &mut self.workspaces[w];
-                ws.tabs.push(tab);
+                let t = match reuse {
+                    Some(t) => t,
+                    None => {
+                        ws.tabs
+                            .push(crate::workspace::Tab::new(TabKind::Editor, cwd.clone()));
+                        ws.tabs.len() - 1
+                    }
+                };
+                let tab = &mut ws.tabs[t];
+                tab.cwd = cwd;
+                tab.title = None;
+                tab.dirty = false;
+                tab.preview = preview;
+                tab.markdown_view = code_editor::is_markdown(&path);
+                tab.modified = ws_git::modified_time(&path);
+                tab.editor = Some(editor);
+                tab.file = Some(path);
                 ws.open = true;
-                (w, ws.tabs.len() - 1)
+                (w, t)
             }
         };
         self.select_tab(w, t);
@@ -1513,6 +1552,7 @@ impl CozzleApp {
                 && !tab.dirty
             {
                 tab.dirty = true;
+                tab.preview = false;
                 cx.notify();
             }
         })
@@ -1538,6 +1578,7 @@ impl CozzleApp {
                 let editor = self.make_editor(&file, text, window, cx);
                 if let Some(tab) = self.tab_mut(id) {
                     tab.editor = Some(editor);
+                    tab.modified = ws_git::modified_time(&file);
                 }
                 // 복원한 편집 탭도 열자마자 입력을 받는다.
                 self.focus_active(window, cx);
@@ -1555,29 +1596,35 @@ impl CozzleApp {
 
     /// 보는 편집 탭의 글을 파일에 쓴다.
     fn save_file(&mut self, cx: &mut Context<Self>) {
-        let workspace = self.active_workspace;
-        let Some(tab) = self
-            .workspaces
-            .get_mut(workspace)
-            .and_then(|ws| ws.tabs.get_mut(self.active_tab))
-        else {
-            return;
-        };
-        let (Some(file), Some(editor)) = (tab.file.clone(), tab.editor.clone()) else {
-            return;
-        };
-        match std::fs::write(&file, editor.read(cx).value().as_bytes()) {
-            Ok(()) => {
-                tab.dirty = false;
-                self.workspaces[workspace].refresh_git();
-            }
-            Err(error) => self.alert(
+        if let Some(id) = self.active_tab_id()
+            && let Err((file, error)) = self.save_tab(id, cx)
+        {
+            self.alert(
                 "파일을 저장하지 못했습니다",
                 format!("{} · {error}", display_path(&file)),
                 true,
-            ),
+            );
         }
         cx.notify();
+    }
+
+    /// 편집 탭 하나를 저장한다. 저장하면 미리보기 탭도 고정 탭이 된다.
+    fn save_tab(&mut self, id: usize, cx: &mut Context<Self>) -> Result<(), (PathBuf, String)> {
+        let Some((w, t)) = self.find_tab(id) else {
+            return Ok(());
+        };
+        let tab = &self.workspaces[w].tabs[t];
+        let (Some(file), Some(editor)) = (tab.file.clone(), tab.editor.clone()) else {
+            return Ok(());
+        };
+        std::fs::write(&file, editor.read(cx).value().as_bytes())
+            .map_err(|error| (file.clone(), error.to_string()))?;
+        let tab = &mut self.workspaces[w].tabs[t];
+        tab.dirty = false;
+        tab.preview = false;
+        tab.modified = ws_git::modified_time(&file);
+        self.workspaces[w].refresh_git();
+        Ok(())
     }
 
     fn show_panel(&mut self, panel: Panel) {
@@ -1940,7 +1987,7 @@ impl CozzleApp {
                 }
                 return;
             }
-            Some(tab) if tab.editor.is_some() => {
+            Some(tab) if tab.editor.is_some() && !tab.markdown_view => {
                 tab.editor.as_ref().map(|e| e.read(cx).focus_handle(cx))
             }
             _ => None,
@@ -2301,6 +2348,21 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         }),
     )
     .on_action(cx.listener(|this: &mut A, _: &NewWorkspace, _, cx| this.add_workspace(cx)))
+    .on_action(
+        cx.listener(|this: &mut A, _: &ToggleMarkdownView, window, cx| {
+            let viewing = this
+                .workspaces
+                .get(this.active_workspace)
+                .and_then(|ws| ws.tabs.get(this.active_tab))
+                .is_some_and(|tab| tab.markdown_view);
+            this.set_markdown_view(!viewing, window, cx);
+        }),
+    )
+    .on_action(cx.listener(
+        |this: &mut A, link: &code_editor::OpenMarkdownLink, window, cx| {
+            this.open_markdown_link(link, window, cx)
+        },
+    ))
     .on_action(
         cx.listener(|this: &mut A, _: &code_editor::GoToLine, window, cx| {
             this.open_palette(window, cx);
@@ -3260,7 +3322,9 @@ impl CozzleApp {
                             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                                 this.select_tab(index, tab_index);
                                 if event.click_count() >= 2 {
-                                    this.start_rename(tab_id, RenamePlace::Sidebar, window, cx);
+                                    if !this.pin_tab(tab_id) {
+                                        this.start_rename(tab_id, RenamePlace::Sidebar, window, cx);
+                                    }
                                 } else {
                                     this.focus_active(window, cx);
                                 }
@@ -3313,6 +3377,9 @@ impl CozzleApp {
                                     .flex_1()
                                     .min_w(px(0.))
                                     .truncate()
+                                    .when(tab.preview, |d| {
+                                        d.italic().text_color(theme::text_muted())
+                                    })
                                     .child(label)
                                     .into_any_element()
                             })
@@ -3622,12 +3689,14 @@ impl CozzleApp {
                                         move |this, event: &ClickEvent, window, cx| {
                                             this.select_tab(workspace, index);
                                             if event.click_count() >= 2 {
-                                                this.start_rename(
-                                                    tab_id,
-                                                    RenamePlace::Strip,
-                                                    window,
-                                                    cx,
-                                                );
+                                                if !this.pin_tab(tab_id) {
+                                                    this.start_rename(
+                                                        tab_id,
+                                                        RenamePlace::Strip,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
                                             } else {
                                                 this.focus_active(window, cx);
                                             }
@@ -3677,6 +3746,9 @@ impl CozzleApp {
                                         div()
                                             .min_w(px(0.))
                                             .truncate()
+                                            .when(tab.preview, |d| {
+                                                d.italic().text_color(theme::text_muted())
+                                            })
                                             .child(label)
                                             .into_any_element()
                                     })
@@ -3845,15 +3917,35 @@ impl CozzleApp {
                 .into_any_element();
         }
         if let Some(editor) = &tab.editor {
+            let markdown = tab.file.as_deref().is_some_and(code_editor::is_markdown);
+            let body = if markdown && tab.markdown_view {
+                let base = tab.file.as_deref().and_then(Path::parent);
+                div()
+                    .size_full()
+                    .px(px(32.))
+                    .pt(px(16.))
+                    .text_size(px(14.))
+                    .child(code_editor::markdown_view(
+                        tab.id,
+                        editor.read(cx).value(),
+                        base.map(Path::to_path_buf).unwrap_or_default(),
+                    ))
+                    .into_any_element()
+            } else {
+                Editor::new(editor)
+                    .bordered(false)
+                    .font_family(theme::mono_font())
+                    .size_full()
+                    .into_any_element()
+            };
             return code_editor::with_actions(div(), editor)
                 .flex_1()
                 .min_h(px(0.))
-                .child(
-                    Editor::new(editor)
-                        .bordered(false)
-                        .font_family(theme::mono_font())
-                        .size_full(),
-                )
+                .relative()
+                .child(body)
+                .when(markdown, |d| {
+                    d.child(self.render_markdown_switch(tab.markdown_view, cx))
+                })
                 .into_any_element();
         }
         if tab.kind == TabKind::Subagent {
@@ -3929,6 +4021,101 @@ impl CozzleApp {
             }
             Some(GraphState::Loading) | None => message("커밋을 읽는 중…".into()),
         }
+    }
+}
+
+impl CozzleApp {
+    /// 마크다운 탭 오른쪽 위의 "보기 | 편집" 전환.
+    fn render_markdown_switch(&self, viewing: bool, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .absolute()
+            .top(px(8.))
+            .right(px(16.))
+            .flex()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(7.))
+            .bg(theme::segment_track())
+            .children(
+                [("보기", true), ("편집", false)]
+                    .into_iter()
+                    .map(|(label, view)| {
+                        let on = view == viewing;
+                        div()
+                            .id(label)
+                            .h(px(22.))
+                            .px(px(10.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(5.))
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if on {
+                                rgb(0xFFFFFF)
+                            } else {
+                                theme::text_secondary()
+                            })
+                            .when(on, |s| s.bg(theme::segment_on()))
+                            .tooltip(tip("마크다운 보기·편집 전환"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_markdown_view(view, window, cx);
+                            }))
+                            .child(label)
+                    }),
+            )
+    }
+
+    /// 보는 마크다운 탭을 문서 보기(`true`) 또는 편집으로 바꾼다.
+    fn set_markdown_view(&mut self, view: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.active_tab_id() else {
+            return;
+        };
+        if let Some(tab) = self.tab_mut(id)
+            && tab.file.as_deref().is_some_and(code_editor::is_markdown)
+        {
+            tab.markdown_view = view;
+        }
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// 마크다운 링크. 웹 주소는 링크 설정대로 브라우저 탭이나 기본 브라우저로,
+    /// 상대 경로는 문서 폴더 기준 파일을 편집 탭으로 연다.
+    fn open_markdown_link(
+        &mut self,
+        link: &code_editor::OpenMarkdownLink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let url = link.url.trim();
+        if url.starts_with('#') || url.is_empty() {
+            return;
+        }
+        if url.starts_with("http://") || url.starts_with("https://") {
+            if self.settings.links == "cozzle" {
+                let cwd = self.workspaces[self.active_workspace].root.clone();
+                self.open_tab_at(TabKind::Browser, cwd, None, window, cx);
+                let (w, t) = (self.active_workspace, self.active_tab);
+                self.workspaces[w].tabs[t].url = Some(url.to_owned());
+            } else {
+                cx.open_url(url);
+            }
+            cx.notify();
+            return;
+        }
+        if url.contains("://") || url.starts_with("mailto:") {
+            cx.open_url(url);
+            return;
+        }
+        let path = link.base.join(url.split('#').next().unwrap_or(url));
+        if let Err(error) = self.open_file(&path, None, true, window, cx) {
+            self.alert(
+                "링크를 열지 못했습니다",
+                format!("{} · {error}", display_path(&path)),
+                true,
+            );
+        }
+        cx.notify();
     }
 }
 
@@ -4145,11 +4332,13 @@ impl CozzleApp {
                     .rounded(px(6.))
                     .relative()
                     .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         if is_dir {
                             this.workspaces[workspace].toggle_dir(&path);
                             this.refresh_marks(cx);
-                        } else if let Err(error) = this.open_file(&path, None, window, cx) {
+                        } else if let Err(error) =
+                            this.open_file(&path, None, event.click_count() < 2, window, cx)
+                        {
                             this.alert(
                                 "파일을 열지 못했습니다",
                                 format!("{} · {error}", display_path(&path)),
@@ -5060,7 +5249,7 @@ impl CozzleApp {
     }
 
     fn open_config_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(error) = self.open_file(path, None, window, cx) {
+        if let Err(error) = self.open_file(path, None, true, window, cx) {
             self.alert(
                 "파일을 열지 못했습니다",
                 format!("{} · {error}", display_path(path)),
@@ -5204,6 +5393,7 @@ impl CozzleApp {
                             file: tab.file.clone(),
                             cwd,
                             resume,
+                            preview: tab.preview,
                         }
                     })
                     .collect(),
@@ -5263,6 +5453,9 @@ impl CozzleApp {
                         tab.title = saved.title.clone();
                         tab.url = saved.url.clone();
                         tab.file = saved.file.clone();
+                        tab.preview = saved.preview;
+                        tab.markdown_view =
+                            saved.file.as_deref().is_some_and(code_editor::is_markdown);
                         tab.startup = saved
                             .resume
                             .as_ref()

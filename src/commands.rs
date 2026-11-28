@@ -207,7 +207,7 @@ impl CozzleApp {
             Some("open") => Answer::Now(match args.word(1) {
                 Some(file) => {
                     let line = args.flags.get("--line").and_then(|n| n.parse().ok());
-                    self.open_file(Path::new(file), line, window, cx)
+                    self.open_file(Path::new(file), line, false, window, cx)
                         .map(|id| json!({ "id": id, "kind": "editor" }))
                 }
                 None => Err("open <파일> [--line N]".into()),

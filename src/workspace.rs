@@ -59,6 +59,13 @@ pub struct Tab {
     pub editor: Option<gpui_kit::Entity<gpui_kit::component::input::EditorState>>,
     /// 저장하지 않은 변경이 있는지.
     pub dirty: bool,
+    /// 미리보기 탭. 파일 목록에서 한 번 누른 파일을 열고, 다른 파일을 누르면 그 자리에 바뀐다.
+    /// 고치거나 저장하거나 두 번 누르거나 옮기면 고정 탭이 된다. 워크스페이스에 하나.
+    pub preview: bool,
+    /// 마크다운 편집 탭을 렌더링한 문서로 보는지. 끄면 글을 고친다.
+    pub markdown_view: bool,
+    /// 편집기에 읽어 들이거나 저장한 때의 파일 수정 시각. 디스크에서 바뀐 것을 알아챈다.
+    pub modified: Option<std::time::SystemTime>,
     /// 터미널 앞에서 셸이 아닌 프로그램이 돌고 있는지. 닫기 전에 묻는다.
     pub busy: bool,
 }
@@ -83,9 +90,17 @@ impl Tab {
             file: None,
             editor: None,
             dirty: false,
+            preview: false,
+            markdown_view: false,
+            modified: None,
             busy: false,
         }
     }
+}
+
+/// 파일의 수정 시각. 못 읽으면 None.
+pub fn modified_time(path: &Path) -> Option<std::time::SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 /// 편집 탭이 여는 가장 큰 파일.

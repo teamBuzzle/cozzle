@@ -10,9 +10,11 @@ use std::rc::Rc;
 use gpui_kit::component::input::{
     CompletionProvider, EditorState, IndentInline, Position, Replace, Rope, RopeExt as _, TabSize,
 };
+use gpui_kit::component::text::TextView;
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Div, Entity, EntityId, InteractiveElement as _,
-    KeyBinding, KeyBindingContextPredicate, Task, Window, actions,
+    Action, App, AppContext as _, Context, Div, Entity, EntityId, ImageSource,
+    InteractiveElement as _, KeyBinding, KeyBindingContextPredicate, SharedString, Task, Window,
+    actions,
 };
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
@@ -182,6 +184,45 @@ pub fn language_id(path: &Path) -> &'static str {
         (_, "sh" | "bash" | "zsh") => "shellscript",
         _ => "text",
     }
+}
+
+/// 마크다운 문서의 링크를 눌렀다. 앱이 브라우저 탭·외부 브라우저·편집 탭 중 하나로 연다.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = cozzle_editor, no_json)]
+pub struct OpenMarkdownLink {
+    pub url: String,
+    /// 문서가 든 폴더. 상대 경로 링크를 여기서 찾는다.
+    pub base: PathBuf,
+}
+
+/// 마크다운 문서 보기. 상대 경로 이미지는 문서 폴더에서 읽는다.
+pub fn markdown_view(id: usize, text: SharedString, base: PathBuf) -> TextView {
+    let images = base.clone();
+    TextView::markdown(("markdown-view", id), text)
+        .scrollable(true)
+        .selectable(true)
+        .image_source(move |uri| {
+            let uri = uri.to_string();
+            if uri.contains("://") || uri.starts_with("data:") {
+                ImageSource::from(uri)
+            } else {
+                ImageSource::from(images.join(uri.trim_start_matches("./")))
+            }
+        })
+        .on_link_click(move |url, _, window, cx| {
+            window.dispatch_action(
+                Box::new(OpenMarkdownLink {
+                    url: url.to_string(),
+                    base: base.clone(),
+                }),
+                cx,
+            );
+        })
+}
+
+/// 렌더링한 문서로 먼저 보여 줄 마크다운 파일인지.
+pub fn is_markdown(path: &Path) -> bool {
+    language_id(path) == "markdown"
 }
 
 /// gpui-kit 구문 강조 문법 이름. 문법이 없는 언어는 가까운 문법을 빌린다.
