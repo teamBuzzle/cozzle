@@ -243,17 +243,25 @@ impl CozzleApp {
         tab_id: usize,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some((_, agents)) = self.sub.lists.get(&tab_id) else {
+        let Some((_, all)) = self.sub.lists.get(&tab_id) else {
             return Vec::new();
         };
-        let folded = self.sub.folded.contains(&tab_id);
-        let running = agents.iter().filter(|a| a.state == State::Running).count();
         let viewing = self
             .workspaces
             .get(self.active_workspace)
             .and_then(|ws| ws.tabs.get(self.active_tab))
             .filter(|t| t.kind == TabKind::Subagent)
             .and_then(|t| t.file.clone());
+        // 끝난 서브에이전트는 사이드바에서 뺀다. 지금 진행 탭으로 보고 있는 것만 남긴다.
+        let agents: Vec<&Subagent> = all
+            .iter()
+            .filter(|a| a.state == State::Running || viewing.as_ref() == Some(&a.path))
+            .collect();
+        if agents.is_empty() {
+            return Vec::new();
+        }
+        let folded = self.sub.folded.contains(&tab_id);
+        let running = agents.iter().filter(|a| a.state == State::Running).count();
         let header = div()
             .id(("subagents", tab_id))
             .h(px(SUB_ROW_HEIGHT))
