@@ -25,7 +25,7 @@ Press `⇧⌘H` to open it. The tab shows the latest 1,000 commits of all branch
 
 | Column | Contents |
 |---|---|
-| Branch/Tag | Labels that point at the commit. Only the first label is shown, and the rest collapse into `+N` |
+| Branch/Tag | Labels that point at the commit. Only the first label is shown, and the rest collapse into `+N`. Point at `+N` to unfold all labels of that row in place, over the graph; they fold again when the pointer leaves |
 | Graph | Lanes and commits. A commit shows the author's avatar in a ring of the lane color where the author changes: at the start of a lane, on a commit with a branch or tag, and when the author differs from the commit above in the same lane. Other commits and merge commits are small dots. The checked-out commit has an extra light ring |
 | Description | The commit subject |
 | Author, date, hash | The date is relative, such as "3일 전" (3 days ago). The hash shows the first 7 characters |

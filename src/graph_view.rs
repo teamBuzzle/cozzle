@@ -15,6 +15,7 @@ use crate::avatar;
 use crate::graph::{self, Badge, Commit, Detail, Graph, RefKind};
 use crate::i18n::{tr, tr_args};
 use crate::menu::{self, item};
+use crate::motion::Fold;
 use crate::theme;
 use crate::workspace::Repo;
 
@@ -36,6 +37,8 @@ const AUTHOR_WIDTH: f32 = 130.;
 const DATE_WIDTH: f32 = 100.;
 const HASH_WIDTH: f32 = 60.;
 const DETAIL_HEIGHT: f32 = 280.;
+/// 이름표 칸을 펼칠 때 더 늘어날 수 있는 폭.
+const REFS_EXPAND: f32 = 560.;
 /// 밝은 줄기 색 위에 올리는 글자 색.
 const ON_LANE: u32 = 0x111114;
 
@@ -62,6 +65,10 @@ pub(crate) struct GraphView {
     tab: usize,
     /// 탭 폴더 아래에서 찾은 저장소들. 있으면 머리에서 다른 것으로 바꿀 수 있다.
     repos: Vec<Repo>,
+    /// 마우스를 올려 이름표를 모두 펼친 줄과 접히는 중인 줄.
+    refs_open: Option<usize>,
+    refs_closing: Option<usize>,
+    refs_fold: Fold,
 }
 
 impl GraphView {
@@ -87,6 +94,9 @@ impl GraphView {
             branch_input: None,
             hits: None,
             notice: None,
+            refs_open: None,
+            refs_closing: None,
+            refs_fold: Fold::default(),
         };
         view.load_avatars(cx);
         view
@@ -332,6 +342,7 @@ impl GraphView {
                     "head": c.badges.iter().any(|b| b.head),
                     "avatar_loaded": self.avatars.contains_key(&avatar::normalize(&c.email)),
                     "refs": c.badges.iter().map(|b| b.name.clone()).collect::<Vec<_>>(),
+                    "refs_expanded": self.refs_amount(i),
                 })
             })
             .collect();
@@ -342,8 +353,34 @@ impl GraphView {
                 Ok(t) => serde_json::json!({ "ok": t }),
                 Err(t) => serde_json::json!({ "error": t }),
             }),
+            "refs_open": self.refs_open,
             "rows": rows,
         })
+    }
+
+    /// 이름표 칸에 마우스가 들어오면 펼치고, 나가면 접는다.
+    fn hover_refs(&mut self, index: usize, hovered: bool, cx: &mut Context<Self>) {
+        if hovered && self.refs_open != Some(index) {
+            self.refs_closing = None;
+            self.refs_open = Some(index);
+        } else if !hovered && self.refs_open == Some(index) {
+            self.refs_closing = self.refs_open.take();
+        } else {
+            return;
+        }
+        self.refs_fold.start(cx);
+        cx.notify();
+    }
+
+    /// 이름표 칸이 펼쳐진 정도(0~1).
+    fn refs_amount(&self, index: usize) -> f32 {
+        if self.refs_open == Some(index) {
+            self.refs_fold.amount(true)
+        } else if self.refs_closing == Some(index) {
+            self.refs_fold.amount(false)
+        } else {
+            0.
+        }
     }
 
     fn graph_width(&self) -> f32 {
@@ -387,12 +424,20 @@ impl Render for GraphView {
                 .into_any_element();
         }
         self.ensure_inputs(window, cx);
+        if self.refs_fold.running() {
+            window.request_animation_frame();
+        }
         let ctx = Rc::new(RowContext {
             graph: self.graph.clone(),
             avatars: self.avatars.clone(),
             hits: self.hits.clone(),
             selected: self.selected,
             width: self.graph_width(),
+            refs: [self.refs_open, self.refs_closing]
+                .into_iter()
+                .flatten()
+                .map(|i| (i, self.refs_amount(i)))
+                .collect(),
             view: cx.entity().downgrade(),
             app: self.app.clone(),
         });
@@ -724,6 +769,8 @@ struct RowContext {
     hits: Option<Rc<Vec<bool>>>,
     selected: Option<usize>,
     width: f32,
+    /// 이름표 칸이 펼쳐진 줄과 펼쳐진 정도.
+    refs: Vec<(usize, f32)>,
     view: WeakEntity<GraphView>,
     app: WeakEntity<CozzleApp>,
 }
@@ -976,19 +1023,51 @@ fn commit_menu(
     entries
 }
 
-/// 브랜치/태그 열 한 칸. 첫 이름표만 보이고 나머지는 `+N`으로 접는다(상세 패널에 모두 나온다).
-fn refs_cell(commit: &Commit, color: Rgba, ctx: &RowContext) -> impl IntoElement {
+/// 브랜치/태그 열 한 칸. 첫 이름표만 보이고 나머지는 `+N`으로 접는다.
+/// 넘치는 칸에 마우스를 올리면 그 자리에서 오른쪽으로 펼쳐 모든 이름표를 줄기 그림 위에 보인다.
+fn refs_cell(commit: &Commit, index: usize, color: Rgba, ctx: &RowContext) -> impl IntoElement {
     let more = commit.badges.len().saturating_sub(1);
-    div()
-        .flex_shrink_0()
-        .w(px(REFS_WIDTH))
+    let amount = ctx
+        .refs
+        .iter()
+        .find(|(i, _)| *i == index)
+        .map_or(0., |(_, a)| *a);
+    let open = amount > 0.;
+    let view = ctx.view.clone();
+    let labels = div()
+        .id(("graph-refs", index))
+        .absolute()
+        .left_0()
+        .top(px((ROW - 26.) / 2.))
+        .h(px(26.))
+        .max_w(px(REFS_WIDTH + REFS_EXPAND * amount))
         .pl(px(12.))
+        .pr(px(if open { 6. } else { 0. }))
         .flex()
         .items_center()
         .gap(px(4.))
         .overflow_hidden()
-        .children(commit.badges.first().map(|b| badge(b, color, ctx)))
+        .rounded(px(6.))
+        .when(open, |d| {
+            d.bg(theme::background())
+                .border_1()
+                .border_color(faded(theme::border(), amount))
+                .shadow_lg()
+        })
         .when(more > 0, |d| {
+            d.on_hover(move |hovered, _, cx| {
+                view.update(cx, |v, cx| v.hover_refs(index, *hovered, cx))
+                    .ok();
+            })
+        })
+        .map(|d| {
+            if open {
+                d.children(commit.badges.iter().map(|b| badge(b, color, ctx)))
+            } else {
+                d.children(commit.badges.first().map(|b| badge(b, color, ctx)))
+            }
+        })
+        .when(more > 0 && !open, |d| {
             d.child(
                 div()
                     .flex_shrink_0()
@@ -1002,7 +1081,14 @@ fn refs_cell(commit: &Commit, color: Rgba, ctx: &RowContext) -> impl IntoElement
                     .text_color(theme::text_secondary())
                     .child(format!("+{more}")),
             )
-        })
+        });
+    div()
+        .relative()
+        .flex_shrink_0()
+        .w(px(REFS_WIDTH))
+        .h_full()
+        // 펼친 칸은 줄기 그림보다 나중에 그려 위에 올라온다.
+        .child(deferred(labels).with_priority(1))
 }
 
 fn graph_row(ctx: &RowContext, index: usize) -> AnyElement {
@@ -1036,7 +1122,7 @@ fn graph_row(ctx: &RowContext, index: usize) -> AnyElement {
             app.update(cx, |this, cx| this.open_menu(event.position, entries, cx))
                 .ok();
         })
-        .child(refs_cell(commit, color, ctx))
+        .child(refs_cell(commit, index, color, ctx))
         .child(lanes(ctx, index))
         .child(
             div()
