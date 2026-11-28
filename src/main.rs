@@ -3,6 +3,7 @@ mod browser;
 mod graph;
 mod sessions;
 mod settings;
+mod shortcuts;
 mod theme;
 mod usage;
 mod workspace;
@@ -37,6 +38,8 @@ fn main() {
             // 입력 칸 같은 구성요소도 앱처럼 어두운 색을 쓴다.
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
             cx.bind_keys(gpui_cn::terminal::default_key_bindings());
+            let bindings = shortcuts::bindings(cx);
+            cx.bind_keys(bindings);
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("Cozzle".into()),

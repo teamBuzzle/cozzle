@@ -13,6 +13,10 @@ use crate::browser::Browser;
 use crate::graph::{self, Graph, GraphState};
 use crate::sessions::{self, Agent, Session};
 use crate::settings::{self, Settings};
+use crate::shortcuts::{
+    self, CloseTab, FocusAddress, NewBrowser, NewGraph, NewTerminal, NextTab, PreviousTab, Reload,
+    ShowFiles, ShowNotifications, ShowSearch, ShowSessions, ShowSettings, ShowSourceControl,
+};
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
 use crate::workspace::{self as ws_git, Hit, TabKind, Workspace};
@@ -82,6 +86,8 @@ pub struct CozzleApp {
     unread: usize,
     settings: Settings,
     settings_error: Option<String>,
+    /// 아무것도 포커스를 갖지 않을 때 단축키를 받는 자리.
+    focus: FocusHandle,
 }
 
 /// 알림 한 건. 터미널 프로그램의 알림, 비정상 종료, 커밋·올리기 결과.
@@ -131,6 +137,7 @@ impl CozzleApp {
             unread: 0,
             settings: Settings::load(),
             settings_error: None,
+            focus: cx.focus_handle(),
         };
         app.reload_sessions(cx);
         Self::watch_usage(cx);
@@ -508,6 +515,62 @@ impl CozzleApp {
         cx.notify();
     }
 
+    fn open_tab_here(&mut self, kind: TabKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.strip_menu = false;
+        self.open_tab(self.active_workspace, kind);
+        // 새 터미널은 다시 그릴 때 만들어지며 그때 포커스를 받는다.
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// 지금 워크스페이스 안에서 탭을 앞뒤로 옮긴다. 끝에서 반대쪽으로 돈다.
+    fn step_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.workspaces[self.active_workspace].tabs.len() as isize;
+        if count == 0 {
+            return;
+        }
+        let next = (self.active_tab as isize + step).rem_euclid(count) as usize;
+        self.select_tab(self.active_workspace, next);
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// 단축키로 패널을 연다. 이미 열려 있어도 닫지 않는다.
+    fn jump_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.show_panel(panel);
+        cx.notify();
+    }
+
+    /// 보는 탭으로 키 입력을 옮긴다. 터미널은 터미널, 브라우저는 주소 칸, 그 밖은 앱 루트.
+    /// 숨은 탭의 요소가 포커스를 쥐고 있으면 단축키가 어디에도 닿지 않는다.
+    fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self
+            .workspaces
+            .get(self.active_workspace)
+            .and_then(|ws| ws.tabs.get(self.active_tab));
+        let focus = match tab {
+            Some(tab) if tab.terminal.is_some() => tab
+                .terminal
+                .as_ref()
+                .map(|t| t.read(cx).focus_handle().clone()),
+            Some(tab) if tab.browser.is_some() => {
+                tab.browser.as_ref().map(|b| b.read(cx).address_focus(cx))
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| self.focus.clone());
+        focus.focus(window, cx);
+    }
+
+    fn active_browser(&self) -> Option<Entity<Browser>> {
+        self.workspaces
+            .get(self.active_workspace)?
+            .tabs
+            .get(self.active_tab)?
+            .browser
+            .clone()
+    }
+
     fn active_cwd(&self) -> Option<&Path> {
         let ws = self.workspaces.get(self.active_workspace)?;
         Some(
@@ -525,10 +588,61 @@ impl Render for CozzleApp {
         self.ensure_graph(cx);
         self.ensure_browser(window, cx);
         self.show_active_browser(cx);
+        if window.focused(cx).is_none() {
+            self.focus.focus(window, cx);
+        }
         div()
+            .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()
+            .on_action(cx.listener(|this, _: &NewTerminal, window, cx| {
+                this.open_tab_here(TabKind::Shell, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NewBrowser, window, cx| {
+                this.open_tab_here(TabKind::Browser, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NewGraph, window, cx| {
+                this.open_tab_here(TabKind::Graph, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                this.close_tab(this.active_tab);
+                this.focus_active(window, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ShowFiles, _, cx| this.jump_panel(Panel::Files, cx)))
+            .on_action(cx.listener(|this, _: &ShowSourceControl, _, cx| {
+                this.jump_panel(Panel::SourceControl, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowSearch, window, cx| {
+                this.jump_panel(Panel::Search, cx);
+                let focus = this.search_input.read(cx).focus_handle(cx);
+                focus.focus(window, cx);
+            }))
+            .on_action(
+                cx.listener(|this, _: &ShowSessions, _, cx| this.jump_panel(Panel::Sessions, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ShowNotifications, _, cx| {
+                this.jump_panel(Panel::Notifications, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &ShowSettings, _, cx| this.jump_panel(Panel::Settings, cx)),
+            )
+            .on_action(cx.listener(|this, _: &FocusAddress, window, cx| {
+                if let Some(browser) = this.active_browser() {
+                    let focus = browser.read(cx).address_focus(cx);
+                    focus.focus(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Reload, _, cx| {
+                if let Some(browser) = this.active_browser() {
+                    browser.read(cx).reload(cx);
+                }
+            }))
             .bg(theme::background())
             .text_color(theme::text())
             .font_family(theme::UI_FONT)
@@ -562,6 +676,15 @@ fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
         TabKind::Browser => ("globe", theme::accent()),
         TabKind::Graph => ("git-graph", theme::graph()),
     }
+}
+
+/// 탭 종류를 여는 단축키.
+fn kind_hint(kind: TabKind) -> Option<String> {
+    shortcuts::hint(match kind {
+        TabKind::Shell => "새 터미널 탭",
+        TabKind::Browser => "새 브라우저 탭",
+        TabKind::Graph => "새 Git 그래프 탭",
+    })
 }
 
 /// 탭 이름. 브라우저 탭은 페이지 제목을 쓴다.
@@ -742,8 +865,9 @@ impl CozzleApp {
                         .rounded(px(6.))
                         .when(current, |row| row.bg(theme::selection()))
                         .when(!current, |row| row.hover(|s| s.bg(rgba(0xFFFFFF0F))))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             this.select_tab(index, tab_index);
+                            this.focus_active(window, cx);
                             cx.notify();
                         }))
                         .child(icon(icon_name, 14., tint))
@@ -850,8 +974,9 @@ impl CozzleApp {
                                 rgb(0xAEAEB2)
                             })
                             .when(current, |t| t.font_weight(FontWeight::SEMIBOLD))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.select_tab(workspace, index);
+                                this.focus_active(window, cx);
                                 cx.notify();
                             }))
                             .child(icon(icon_name, 13., tint))
@@ -869,9 +994,10 @@ impl CozzleApp {
                                     .invisible()
                                     .group_hover("tab-strip", |s| s.visible())
                                     .hover(|s| s.bg(theme::selection()))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
                                         this.close_tab(index);
+                                        this.focus_active(window, cx);
                                         cx.notify();
                                     }))
                                     .child(icon("x", 10., theme::text_muted())),
@@ -936,7 +1062,13 @@ impl CozzleApp {
                             cx.notify();
                         }))
                         .child(icon(icon_name, 14., tint))
-                        .child(kind.label())
+                        .child(div().flex_1().child(kind.label()))
+                        .children(kind_hint(kind).map(|keys| {
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme::text_muted())
+                                .child(keys)
+                        }))
                 }))
         });
 
@@ -1538,6 +1670,25 @@ impl CozzleApp {
                 }),
             )
             .child(note("설정은 ~/.config/cozzle/settings.json 에 저장됩니다."))
+            .child(section_label("단축키"))
+            .children(shortcuts::list().into_iter().map(|(label, keys)| {
+                div()
+                    .h(px(24.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(12.))
+                    .child(div().text_color(theme::text_secondary()).child(label))
+                    .child(
+                        div()
+                            .px(px(6.))
+                            .rounded(px(4.))
+                            .bg(theme::selection())
+                            .text_size(px(11.))
+                            .child(keys),
+                    )
+            }))
     }
 
     fn render_search(&self) -> impl IntoElement {

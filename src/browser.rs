@@ -100,6 +100,14 @@ impl Browser {
         }
     }
 
+    pub fn address_focus(&self, cx: &App) -> FocusHandle {
+        self.address.read(cx).focus_handle(cx)
+    }
+
+    pub fn reload(&self, cx: &App) {
+        self.view.read(cx).raw().reload().ok();
+    }
+
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
     }
@@ -158,11 +166,10 @@ impl Render for Browser {
                             },
                         )),
                     )
-                    .child(button("browser-reload", "rotate-cw").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.view.read(cx).raw().reload().ok();
-                        },
-                    )))
+                    .child(
+                        button("browser-reload", "rotate-cw")
+                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                    )
                     .child(div().flex_1().ml(px(6.)).child(Input::new(&self.address))),
             )
             .child(
