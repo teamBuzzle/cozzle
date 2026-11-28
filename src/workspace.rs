@@ -636,7 +636,7 @@ fn parse_status(out: &str) -> Vec<Change> {
 /// 파일 목록에 칠할 Git 상태. 경로는 모두 절대 경로다.
 #[derive(Default)]
 pub struct FileMarks {
-    /// 바뀐 파일(또는 통째로 새 폴더)과 상태 글자. M 수정, A 추가, U 새 파일, C 충돌, D 삭제.
+    /// 바뀐 파일(또는 통째로 새 폴더)과 상태 글자. M 수정, A 추가, U 새 파일, C 충돌, D 삭제, R 이름 바꿈.
     status: HashMap<PathBuf, char>,
     /// 안에 바뀐 파일이 있는 폴더와 그중 가장 눈에 띄어야 할 상태 글자.
     dirs: HashMap<PathBuf, char>,
@@ -663,6 +663,20 @@ impl FileMarks {
     /// 무시된 폴더 안의 항목도 무시된 것으로 본다.
     pub fn is_ignored(&self, path: &Path) -> bool {
         path.ancestors().any(|p| self.ignored.contains(p))
+    }
+
+    /// 파일 목록 한 줄에 붙일 표시: (상태 글자, 폴더 점인지). 파일은 글자, 바뀐 것이 든 폴더는 점이다.
+    /// 무시된 항목은 무시가 시작된 줄에만 `I`를 붙인다(그 안은 흐리게만 보인다).
+    pub fn row_mark(&self, path: &Path, is_dir: bool) -> Option<(char, bool)> {
+        let own = self
+            .status(path)
+            .or_else(|| self.ignored.contains(path).then_some('I'));
+        match (own, is_dir) {
+            (Some('I'), _) => Some(('I', false)),
+            (Some(code), false) => Some((code, false)),
+            (own, true) => own.or_else(|| self.dir_status(path)).map(|c| (c, true)),
+            (None, false) => None,
+        }
     }
 }
 
@@ -733,9 +747,9 @@ fn parse_marks(top: &Path, out: &str) -> FileMarks {
             "??" => 'U',
             "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => 'C',
             xy if xy.starts_with('R') || xy.starts_with('C') => {
-                // 이름 바꾼 항목은 옛 경로가 뒤따른다.
+                // 이름 바꾼(복사한) 항목은 옛 경로가 뒤따른다. 복사본은 새로 더한 파일이다.
                 entries.next();
-                'A'
+                if xy.starts_with('R') { 'R' } else { 'A' }
             }
             xy if xy.contains('A') => 'A',
             xy if xy.contains('D') => 'D',
@@ -1113,7 +1127,7 @@ mod tests {
         let marks = parse_marks(top, out);
         assert_eq!(marks.status(Path::new("/r/src/a.rs")), Some('M'));
         assert_eq!(marks.status(Path::new("/r/new/deep/f.rs")), Some('U'));
-        assert_eq!(marks.status(Path::new("/r/b.rs")), Some('A'));
+        assert_eq!(marks.status(Path::new("/r/b.rs")), Some('R'));
         assert_eq!(marks.status(Path::new("/r/old.rs")), None);
         assert_eq!(marks.status(Path::new("/r/src")), None);
         assert_eq!(marks.dir_status(Path::new("/r/src")), Some('M'));
@@ -1121,6 +1135,29 @@ mod tests {
         assert!(marks.is_ignored(Path::new("/r/target/debug/cozzle")));
         assert!(marks.is_ignored(Path::new("/r/src/x.log")));
         assert!(!marks.is_ignored(Path::new("/r/src/a.rs")));
+    }
+
+    #[test]
+    fn marks_rows_with_letters_and_folder_dots() {
+        let top = Path::new("/r");
+        let out = " M src/a.rs\0 D src/gone.rs\0?? new/\0!! target/\0R  b.rs\0old.rs\0C  c2.rs\0c.rs\0UU d.rs\0";
+        let marks = parse_marks(top, out);
+        let mark = |p: &str, dir: bool| marks.row_mark(Path::new(p), dir);
+        assert_eq!(mark("/r/src/a.rs", false), Some(('M', false)));
+        assert_eq!(mark("/r/src/gone.rs", false), Some(('D', false)));
+        assert_eq!(mark("/r/b.rs", false), Some(('R', false)));
+        assert_eq!(mark("/r/c2.rs", false), Some(('A', false)));
+        assert_eq!(mark("/r/d.rs", false), Some(('C', false)));
+        assert_eq!(mark("/r/new/f.rs", false), Some(('U', false)));
+        assert_eq!(mark("/r/src/same.rs", false), None);
+        // 폴더는 안에서 가장 눈에 띄어야 할 상태를 점으로 올린다. 수정·삭제는 새 파일보다, 충돌은 모두보다 앞선다.
+        assert_eq!(mark("/r/src", true), Some(('M', true)));
+        assert_eq!(mark("/r", true), Some(('C', true)));
+        assert_eq!(mark("/r/new", true), Some(('U', true)));
+        assert_eq!(mark("/r/docs", true), None);
+        // 무시는 시작된 줄에만 I. 그 안은 표시 없이 흐리게만.
+        assert_eq!(mark("/r/target", true), Some(('I', false)));
+        assert_eq!(mark("/r/target/debug", true), None);
     }
 
     #[test]

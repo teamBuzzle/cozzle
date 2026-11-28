@@ -644,5 +644,13 @@
   "ws.tab.shell": "Terminal",
   "ws.tab.subagent": "Subagent",
   "term.menu.find": "Suchen …",
-  "term.menu.new_tab_here": "Neuer Terminal-Tab hier"
+  "term.menu.new_tab_here": "Neuer Terminal-Tab hier",
+  "files.status.modified": "Geändert",
+  "files.status.added": "Zum Index hinzugefügt",
+  "files.status.untracked": "Nicht verfolgt (neue Datei)",
+  "files.status.deleted": "Gelöscht",
+  "files.status.renamed": "Umbenannt",
+  "files.status.conflict": "Merge-Konflikt",
+  "files.status.ignored": "Von Git ignoriert",
+  "files.status.contains": "Enthält Änderungen"
 }

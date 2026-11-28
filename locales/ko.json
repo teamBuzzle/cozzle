@@ -644,5 +644,13 @@
   "ws.tab.shell": "터미널",
   "ws.tab.subagent": "서브에이전트",
   "term.menu.find": "찾기…",
-  "term.menu.new_tab_here": "여기서 새 터미널 탭"
+  "term.menu.new_tab_here": "여기서 새 터미널 탭",
+  "files.status.modified": "수정함",
+  "files.status.added": "커밋할 목록에 더함",
+  "files.status.untracked": "추적하지 않는 새 파일",
+  "files.status.deleted": "삭제함",
+  "files.status.renamed": "이름 바꿈",
+  "files.status.conflict": "병합 충돌",
+  "files.status.ignored": "Git이 무시함",
+  "files.status.contains": "안에 바뀐 파일이 있음"
 }

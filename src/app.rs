@@ -959,6 +959,32 @@ impl CozzleApp {
         json!({"menu": entries, "terminals": terminals})
     }
 
+    /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT`): 파일 목록의 줄마다 상태 글자(폴더는 점)와 도움말.
+    #[cfg(debug_assertions)]
+    pub(crate) fn dump_file_rows(&self) -> serde_json::Value {
+        use serde_json::json;
+        let Some(ws) = self.workspaces.get(self.active_workspace) else {
+            return json!([]);
+        };
+        let rows: Vec<_> = ws
+            .file_rows()
+            .into_iter()
+            .map(|row| {
+                let mark = ws.marks.row_mark(&row.path, row.is_dir);
+                let own = ws.marks.status(&row.path);
+                json!({
+                    "name": row.name,
+                    "dir": row.is_dir,
+                    "letter": mark.filter(|m| !m.1).map(|(c, _)| status_mark(c).0),
+                    "dot": mark.is_some_and(|m| m.1),
+                    "tip": mark.map(|(c, dot)| tr(if dot { folder_dot_tip(own) } else { status_mark(c).2 })),
+                    "dimmed": icons::is_hidden(&row.name) || ws.marks.is_ignored(&row.path),
+                })
+            })
+            .collect();
+        json!(rows)
+    }
+
     /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT`): 터미널 설정 줄과 열린 터미널의 실제 값.
     #[cfg(debug_assertions)]
     pub(crate) fn dump_terminal_state(&self, cx: &App) -> serde_json::Value {
@@ -4467,23 +4493,25 @@ fn drag_area() -> Div {
         })
 }
 
-/// 파일 목록의 Git 상태 색. 수정 노랑, 새 파일 초록, 충돌 빨강.
-fn status_color(code: char) -> Rgba {
+/// 파일 목록의 Git 상태: (이름 끝에 붙이는 글자, 이름·글자 색, 도움말 풍선의 번역 키).
+/// 흔히 쓰는 편집기 표기를 따른다. 수정 노랑, 추가·새 파일·이름 바꿈 초록, 삭제·충돌 빨강, 무시 흐리게.
+fn status_mark(code: char) -> (&'static str, Rgba, &'static str) {
     match code {
-        'A' | 'U' => theme::added(),
-        'C' => theme::deleted(),
-        _ => theme::modified(),
+        'A' => ("A", theme::added(), "files.status.added"),
+        'U' => ("U", theme::added(), "files.status.untracked"),
+        'R' => ("R", theme::added(), "files.status.renamed"),
+        'D' => ("D", theme::deleted(), "files.status.deleted"),
+        'C' => ("C", theme::deleted(), "files.status.conflict"),
+        'I' => ("I", theme::text_muted(), "files.status.ignored"),
+        _ => ("M", theme::modified(), "files.status.modified"),
     }
 }
 
-/// 파일 이름 오른쪽 끝에 붙이는 상태 글자.
-fn status_letter(code: char) -> &'static str {
-    match code {
-        'A' => "A",
-        'U' => "U",
-        'C' => "C",
-        'D' => "D",
-        _ => "M",
+/// 폴더 점의 도움말 풍선. 폴더 자신이 새 폴더면 그 뜻, 아니면 안에 바뀐 것이 있다는 뜻.
+fn folder_dot_tip(own: Option<char>) -> &'static str {
+    match own {
+        Some(code) => status_mark(code).2,
+        None => "files.status.contains",
     }
 }
 
@@ -5849,10 +5877,9 @@ impl CozzleApp {
             .flex_col()
             .gap(px(1.))
             .children(rows.into_iter().enumerate().map(|(index, row)| {
-                // 폴더는 자기 상태가 없으면 안의 변경을 점으로 보인다.
-                let status = marks
-                    .status(&row.path)
-                    .or_else(|| row.is_dir.then(|| marks.dir_status(&row.path)).flatten());
+                // 파일은 상태 글자, 바뀐 것이 든 폴더는 점. 무시가 시작된 줄은 I.
+                let mark = marks.row_mark(&row.path, row.is_dir);
+                let own = marks.status(&row.path);
                 let dim = icons::is_hidden(&row.name) || marks.is_ignored(&row.path);
                 let path = row.path.clone();
                 let (menu_path, is_dir) = (row.path.clone(), row.is_dir);
@@ -5912,19 +5939,28 @@ impl CozzleApp {
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
-                            .text_color(status.map_or(rgb(0xE5E5EA), status_color))
+                            .text_color(mark.map_or(rgb(0xE5E5EA), |(code, _)| status_mark(code).1))
                             .child(row.name),
                     )
-                    .when_some(status, |r, code| {
-                        let color = status_color(code);
-                        r.child(if row.is_dir {
-                            div().size(px(6.)).rounded_full().bg(color)
+                    .when_some(mark, |r, (code, dot)| {
+                        let (letter, color, key) = status_mark(code);
+                        let tip_key = if dot { folder_dot_tip(own) } else { key };
+                        let mark = div()
+                            .id(("file-status", index))
+                            .flex_shrink_0()
+                            .tooltip(tip(tr(tip_key)));
+                        r.child(if dot {
+                            // 점은 작아 마우스를 올리기 어려워 둘레를 넓혀 받는다.
+                            mark.size(px(14.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(div().size(px(6.)).rounded_full().bg(color))
                         } else {
-                            div()
-                                .text_size(px(11.))
+                            mark.text_size(px(theme::TEXT_CAPTION))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(color)
-                                .child(status_letter(code))
+                                .child(letter)
                         })
                     })
             }))
@@ -8525,6 +8561,37 @@ mod tests {
     #[test]
     fn quotes_paths_for_the_shell() {
         assert_eq!(super::shell_quote("/a b/it's.png"), r"'/a b/it'\''s.png'");
+    }
+
+    #[test]
+    fn git_status_letters_colors_and_tips() {
+        use super::{folder_dot_tip, status_mark};
+        use crate::theme;
+        let got: Vec<_> = "MAUDRCI"
+            .chars()
+            .map(|c| {
+                let (letter, color, key) = status_mark(c);
+                (letter, color, key)
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("M", theme::modified(), "files.status.modified"),
+                ("A", theme::added(), "files.status.added"),
+                ("U", theme::added(), "files.status.untracked"),
+                ("D", theme::deleted(), "files.status.deleted"),
+                ("R", theme::added(), "files.status.renamed"),
+                ("C", theme::deleted(), "files.status.conflict"),
+                ("I", theme::text_muted(), "files.status.ignored"),
+            ]
+        );
+        assert_eq!(folder_dot_tip(None), "files.status.contains");
+        assert_eq!(folder_dot_tip(Some('U')), "files.status.untracked");
+        // 모든 도움말 키에 글이 있다(없으면 키가 그대로 보인다).
+        for key in got.iter().map(|g| g.2).chain(["files.status.contains"]) {
+            assert_ne!(crate::i18n::tr(key), key);
+        }
     }
 
     #[test]

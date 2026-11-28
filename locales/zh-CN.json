@@ -644,5 +644,13 @@
   "ws.tab.shell": "终端",
   "ws.tab.subagent": "子代理",
   "term.menu.find": "查找…",
-  "term.menu.new_tab_here": "在此新建终端标签页"
+  "term.menu.new_tab_here": "在此新建终端标签页",
+  "files.status.modified": "已修改",
+  "files.status.added": "已添加到暂存区",
+  "files.status.untracked": "未跟踪(新文件)",
+  "files.status.deleted": "已删除",
+  "files.status.renamed": "已重命名",
+  "files.status.conflict": "合并冲突",
+  "files.status.ignored": "被 Git 忽略",
+  "files.status.contains": "包含更改"
 }
