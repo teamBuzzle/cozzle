@@ -20,7 +20,7 @@ use crate::shortcuts::{
     DuplicateTab, FocusAddress, GoBack, GoForward, NewBrowser, NewGraph, NewTerminal, NewWorkspace,
     NextTab, PreviousTab, Push, Reload, RenameTab, SaveFile, SelectTab, SelectWorkspace, ShowFiles,
     ShowNotifications, ShowSearch, ShowSessions, ShowSettings, ShowSourceControl, ToggleInspector,
-    ToggleSidebar, ToggleWorkspace,
+    ToggleSidebar, ToggleSplit, ToggleWorkspace,
 };
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
@@ -30,6 +30,8 @@ use crate::workspace::{self as ws_git, Hit, TabKind, Workspace};
 mod commands;
 #[path = "graph_view.rs"]
 pub(crate) mod graph_view;
+#[path = "split.rs"]
+mod split;
 
 const SIDEBAR_WIDTH: f32 = 240.;
 const INSPECTOR_WIDTH: f32 = 304.;
@@ -119,6 +121,8 @@ pub struct CozzleApp {
     discard_armed: Option<usize>,
     /// 창이 앞에 있는지. 앞에서 보고 있는 일은 운영체제 알림으로 띄우지 않는다.
     window_active: bool,
+    /// 가운데를 둘로 나눠 보고 있으면 두 칸.
+    split: Option<split::Split>,
 }
 
 /// Cozzle 터미널에서 claude·codex를 부르면 Cozzle CLI 안내와 권한 옵션을 붙인다.
@@ -251,6 +255,7 @@ impl CozzleApp {
             awake: None,
             discard_armed: None,
             window_active: true,
+            split: None,
         };
         let mut app = app;
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
@@ -968,6 +973,7 @@ impl CozzleApp {
                 },
             ));
         }
+        entries.extend(self.split_entries(workspace, id));
         let _ = cx;
         entries
     }
@@ -1360,7 +1366,7 @@ impl CozzleApp {
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
                 if let Some(browser) = &tab.browser {
-                    let shown = w == self.active_workspace && t == self.active_tab;
+                    let shown = self.is_shown(w, t);
                     browser.update(cx, |b, cx| b.set_shown(shown, cx));
                 }
             }
@@ -1542,10 +1548,12 @@ impl CozzleApp {
 
 impl Render for CozzleApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_split();
         self.ensure_terminal(window, cx);
         self.ensure_graph(cx);
         self.ensure_browser(window, cx);
         self.ensure_editor(window, cx);
+        self.ensure_partner(window, cx);
         self.show_active_browser(cx);
         self.update_awake(cx);
         if window.focused(cx).is_none() {
@@ -1856,6 +1864,11 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         }
     }))
     .on_action(cx.listener(|this: &mut A, _: &SaveFile, _, cx| this.save_file(cx)))
+    .on_action(cx.listener(|this: &mut A, _: &ToggleSplit, window, cx| {
+        this.toggle_split();
+        this.focus_active(window, cx);
+        cx.notify();
+    }))
     .on_action(cx.listener(|this: &mut A, _: &CycleDevice, _, cx| {
         if let Some(browser) = this.active_browser() {
             browser.update(cx, |b, cx| b.cycle_device(cx));
@@ -2653,7 +2666,7 @@ impl CozzleApp {
             // 만들어져서, CLI의 `tab read`가 백그라운드 터미널도 읽을 수 있다.
             .children(self.hidden_terminals())
             .child(strip)
-            .child(self.render_tab_body(cx))
+            .child(self.render_body(cx))
             .children(strip_menu)
     }
 
@@ -2663,7 +2676,7 @@ impl CozzleApp {
             .iter()
             .enumerate()
             .flat_map(|(w, ws)| ws.tabs.iter().enumerate().map(move |(t, tab)| (w, t, tab)))
-            .filter(|&(w, t, _)| !(w == self.active_workspace && t == self.active_tab))
+            .filter(|&(w, t, _)| !self.is_shown(w, t))
             .filter_map(|(_, _, tab)| tab.terminal.clone())
             .collect();
         (!terminals.is_empty()).then(|| {
@@ -2682,9 +2695,9 @@ impl CozzleApp {
         })
     }
 
-    fn render_tab_body(&self, cx: &Context<Self>) -> AnyElement {
+    fn render_tab_body(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let ws = &self.workspaces[self.active_workspace];
-        let Some(tab) = ws.tabs.get(self.active_tab) else {
+        let Some(tab) = ws.tabs.get(index) else {
             return div()
                 .flex_1()
                 .flex()
@@ -3524,11 +3537,14 @@ impl CozzleApp {
             workspaces,
             active_workspace: self.active_workspace,
             active_tab: self.active_tab,
+            split: self.saved_split(),
         });
     }
 
     fn restore_session(&mut self, saved: &crate::session::Saved) {
-        for ws in &saved.workspaces {
+        let saved_split = saved.split.as_ref();
+        let mut split_ids = [None, None];
+        for (w, ws) in saved.workspaces.iter().enumerate() {
             if !ws.root.is_dir() {
                 continue;
             }
@@ -3538,12 +3554,13 @@ impl CozzleApp {
                 workspace.tabs = ws
                     .tabs
                     .iter()
+                    .enumerate()
                     // 그새 지워진 파일의 편집 탭은 되살리지 않는다.
-                    .filter(|saved| {
+                    .filter(|(_, saved)| {
                         saved.kind != TabKind::Editor
                             || saved.file.as_ref().is_some_and(|f| f.is_file())
                     })
-                    .map(|saved| {
+                    .map(|(index, saved)| {
                         let cwd = if saved.cwd.is_dir() {
                             saved.cwd.clone()
                         } else {
@@ -3557,6 +3574,13 @@ impl CozzleApp {
                             .resume
                             .as_ref()
                             .and_then(|(agent, id)| crate::session::resume_command(*agent, id));
+                        if let Some(split) = saved_split.filter(|s| s.workspace == w) {
+                            for (pane, &at) in split.panes.iter().enumerate() {
+                                if at == index {
+                                    split_ids[pane] = Some(tab.id);
+                                }
+                            }
+                        }
                         tab
                     })
                     .collect();
@@ -3575,6 +3599,14 @@ impl CozzleApp {
             .get(self.active_workspace)
             .map_or(0, |ws| ws.tabs.len());
         self.active_tab = saved.active_tab.min(tabs.saturating_sub(1));
+        if let (Some(split), [Some(first), Some(second)]) = (saved_split, split_ids) {
+            self.split = Some(split::Split {
+                panes: [first, second],
+                active: split.active,
+                down: split.down,
+                ratio: split.ratio,
+            });
+        }
     }
 
     /// 에이전트가 돌고 설정이 켜져 있으면 잠자기를 막고, 아니면 푼다.

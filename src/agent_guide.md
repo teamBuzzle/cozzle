@@ -6,13 +6,17 @@
 
 ## 언제 쓰나
 - 웹 화면을 확인·조작해야 할 때: 사용자가 보는 Cozzle 브라우저 탭을 `cozzle browser ...`로 다룬다. 별도 브라우저를 띄우지 말 것.
-- 개발 서버 로그를 보거나 명령을 다른 터미널에서 돌릴 때: `cozzle tab new terminal`, `cozzle tab run`, `cozzle tab read`.
+- 개발 서버 로그를 보거나 명령을 다른 터미널에서 돌릴 때: `cozzle tab new terminal --name 이름`, `cozzle tab run`, `cozzle tab read`.
+- 사용자가 지금 봐야 하는 화면(결과 페이지, 재현 화면, 리뷰 대상)을 보일 때: `--split`으로 지금 화면 옆 칸에 보인다.
 - 작업이 끝났거나 사용자 확인이 필요할 때: `cozzle notify "제목" "내용"`. 앱 안 알림 목록과 함께 운영체제 알림으로도 뜬다(사용자가 이 탭을 보고 있으면 운영체제 알림은 생략). 사용자가 자리를 비웠을 때 확인이 필요한 일에 쓴다.
 - 사용자에게 파일·코드 위치를 보여줄 때: `cozzle open <파일> --line N`으로 편집 탭에 연다. 경로만 글로 적지 말 것.
 
-## 브라우저 (기본 대상: 이 워크스페이스에서 보고 있는 브라우저 탭, 없으면 `open`이 새로 연다)
+## 브라우저 (기본 대상: 이 워크스페이스에서 보고 있는 브라우저 탭, 없으면 마지막 브라우저 탭. 하나도 없으면 `open`이 새로 연다)
 ```
-cozzle browser open <url> [--focus]     # 주소 열기(탭 없으면 새로), 로드 완료까지 기다림
+cozzle browser open <url> [--split] [--new] [--name 이름]
+                                        # 주소 열기(기본 대상 탭을 다시 씀), 로드 완료까지 기다림
+                                        #  --split: 지금 화면 옆 칸에 보인다  --new: 새 탭에 연다
+                                        #  --name: 그 이름의 브라우저 탭을 쓰고, 없으면 그 이름으로 새로 연다
 cozzle browser snapshot                 # 클릭·입력 가능한 요소 목록. 각 요소에 ref(e1, e2…)
 cozzle browser click <ref|css>
 cozzle browser fill <ref|css> <text>    # input·textarea·select·contenteditable
@@ -25,6 +29,7 @@ cozzle browser info                     # url, title, 화면 크기
 cozzle browser back | forward | reload
 cozzle browser device <fit|mobile|tablet|pc|tv>
 ```
+모든 browser 명령은 `--tab <id>`나 `--name 이름`으로 대상 탭을 고를 수 있다.
 작업 순서: `open` → `snapshot` → ref로 `click`/`fill` → 다시 `snapshot`이나 `text`로 결과 확인.
 ref는 페이지가 바뀌면 다시 `snapshot`으로 받는다.
 
@@ -66,8 +71,14 @@ cozzle open <파일> [--line N]           # 가운데 편집 탭에 연다. 이�
 ## 탭·워크스페이스
 ```
 cozzle status                           # 워크스페이스와 탭 전체
-cozzle tab list
-cozzle tab new <terminal|browser|graph> [--cwd 경로] [--name 이름] [--run 명령] [--focus]
+cozzle tab list                         # visible: main(보이는 첫 칸)·split(옆 칸)·hidden
+cozzle tab new <terminal|browser|graph> [--cwd 경로] [--name 이름] [--run 명령] [--split] [--new] [--focus]
+                                        # 탭만 만들고 사용자가 보는 화면은 바꾸지 않는다
+                                        #  --name: 같은 이름·종류 탭이 있으면 그 탭을 다시 쓴다(reused: true)
+                                        #          터미널은 셸이 놀고 있을 때만 다시 쓰고, --run은 그 탭에서 돈다
+                                        #  --new: 같은 이름이 있어도 새로 만든다  --split: 옆 칸에 보인다
+cozzle tab split <id> [--direction right|down]  # 그 탭을 지금 화면 옆 칸에 보인다
+cozzle tab unsplit                      # 나누기를 닫는다(탭은 그대로)
 cozzle tab run <id|self> <명령>         # 터미널에 명령 입력 후 Enter
 cozzle tab send <id|self> <글자>        # Enter 없이 입력
 cozzle tab read <id|self> [--lines 40]  # 터미널 화면 글자
@@ -78,8 +89,12 @@ cozzle workspace list | open <경로> | select <번호> | close <번호>
 
 ## 알아 둘 것
 - Cozzle을 닫았다 다시 켜면 워크스페이스·탭·브라우저 주소가 복원되고, 돌고 있던 Claude Code·Codex 세션도 `--resume`으로 이어진다.
-- 브라우저 탭은 사용자와 함께 보는 화면이다. 사용자가 보고 있는 탭을 함부로 닫거나 다른 주소로 옮기지 말고, 필요하면 `cozzle tab new browser`로 새 탭을 쓴다.
-- 오래 걸리는 서버·빌드는 `cozzle tab new terminal --name 이름 --run 명령`으로 따로 띄우고 `tab read`로 로그를 본다.
+- 탭을 무한히 늘리지 않는다. 탭을 만들기 전에 `cozzle tab list`로 다시 쓸 탭부터 찾는다. 같은 용도면 늘 같은 `--name`을 붙여 다시 쓰고(`tab new ... --name dev-server`, `browser open <url> --name preview`), 다 쓴 임시 탭은 `cozzle tab close <id>`로 닫는다.
+- 사용자가 지금 봐야 하는 화면(결과 페이지, 재현 화면, 리뷰 대상)은 `--split`으로 옆 칸에 보인다(`browser open <url> --split`, `tab split <id>`). 사용자가 보던 화면은 그대로 남는다.
+- 사용자가 안 봐도 되는 것(개발 서버 로그, 빌드, 테스트)은 탭만 만들고 화면을 바꾸지 않는다. `--focus`·`--split`을 쓰지 않는다.
+- `--focus`는 사용자가 보던 화면을 바꿔 버린다. 사용자가 그 탭으로 옮겨 달라고 했을 때만 쓴다.
+- 브라우저 탭은 사용자와 함께 보는 화면이다. 사용자가 보고 있는 탭을 함부로 닫지 말고, 사용자가 보던 페이지를 지켜야 하면 `--name`이나 `--new`로 다른 탭에 연다.
+- 오래 걸리는 서버·빌드는 `cozzle tab new terminal --name 이름 --run 명령`으로 따로 띄우고 `tab read`로 로그를 본다. 같은 이름의 터미널에서 서버가 아직 돌고 있으면 새 탭이 생기므로, 먼저 `tab read`로 이미 돌고 있는지 본다.
 
 ## 그 밖
 ```

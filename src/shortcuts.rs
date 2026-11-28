@@ -38,6 +38,7 @@ actions!(
         GoForward,
         CycleDevice,
         SaveFile,
+        ToggleSplit,
     ]
 );
 
@@ -136,6 +137,7 @@ pub fn table() -> Vec<Shortcut> {
         row("브라우저 앞으로", "cmd-]", GoForward),
         row("브라우저 화면 크기 바꾸기", "cmd-shift-m", CycleDevice),
         row("파일 저장", "cmd-s", SaveFile),
+        row("화면 나누기·합치기", "cmd-\\", ToggleSplit),
     ];
     for (i, digit) in DIGITS.iter().enumerate() {
         rows.push(Shortcut {
@@ -360,6 +362,7 @@ mod tests {
             assert!(find(&["shift", "cmd"], "b").is_some());
             assert!(find(&["alt"], "2").is_some());
             assert!(find(&["cmd"], "q").is_none());
+            assert!(find(&["cmd"], "\\").is_some());
         }
     }
 

@@ -22,6 +22,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--color",
     "--label",
     "--line",
+    "--direction",
 ];
 
 struct Args {
@@ -89,6 +90,15 @@ fn parse_kind(name: &str) -> Option<TabKind> {
         "graph" | "git" | "그래프" => TabKind::Graph,
         _ => return None,
     })
+}
+
+/// `--direction right|down`. 없으면 오른쪽.
+fn split_down(args: &Args) -> Result<bool, String> {
+    match args.flags.get("--direction").map(String::as_str) {
+        None | Some("right" | "오른쪽") => Ok(false),
+        Some("down" | "아래") => Ok(true),
+        Some(other) => Err(format!("--direction은 right나 down입니다: {other}")),
+    }
 }
 
 fn parse_panel(name: &str) -> Option<Panel> {
@@ -186,6 +196,7 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) {
         let args = Args::parse(&request.args);
+        self.sync_split();
         let caller = request.tab.and_then(|id| self.find_tab(id));
         let answer = match args.word(0) {
             Some("status") => Answer::Now(Ok(self.status_json(cx))),
@@ -242,6 +253,7 @@ impl CozzleApp {
             "title": tab_label(tab, cx).to_string(),
             "cwd": tab.cwd.display().to_string(),
             "active": w == self.active_workspace && t == self.active_tab,
+            "visible": self.visibility(w, t),
         })
     }
 
@@ -301,6 +313,9 @@ impl CozzleApp {
                 None => Err("tab new <terminal|browser|graph>".into()),
                 Some(kind) => {
                     let w = self.caller_workspace(caller);
+                    if let Some(t) = self.reusable_tab(w, kind, args, cx) {
+                        return Answer::Now(self.show_tab(w, t, true, args, window, cx));
+                    }
                     let cwd = args
                         .flags
                         .get("--cwd")
@@ -309,17 +324,12 @@ impl CozzleApp {
                     let mut tab = crate::workspace::Tab::new(kind, cwd);
                     tab.title = args.flags.get("--name").cloned();
                     tab.startup = args.flags.get("--run").map(|c| format!("{c}\n"));
-                    let id = tab.id;
                     self.workspaces[w].tabs.push(tab);
                     let t = self.workspaces[w].tabs.len() - 1;
                     // 사용자가 보지 않는 탭이어도 바로 돌게 만든다.
                     self.make_terminal(w, t, window, cx);
                     self.make_browser(w, t, window, cx);
-                    if args.has("--focus") {
-                        self.select_tab(w, t);
-                        self.focus_active(window, cx);
-                    }
-                    Ok(json!({ "id": id, "kind": kind_name(kind) }))
+                    self.show_tab(w, t, false, args, window, cx)
                 }
             },
             Some(op @ ("run" | "send")) => {
@@ -361,6 +371,20 @@ impl CozzleApp {
                 self.close_tabs(w, |_, tab| tab == id);
                 Value::Null
             }),
+            Some("split") => match (args.word(2), split_down(args)) {
+                (_, Err(error)) => Err(error),
+                (None, _) => Err("tab split <id> [--direction right|down]".into()),
+                (Some(_), Ok(down)) => self.resolve_tab(args.word(2), caller).and_then(|(w, t)| {
+                    let id = self.workspaces[w].tabs[t].id;
+                    self.split_with(id, down)?;
+                    self.sync_split();
+                    Ok(self.tab_json(w, t, cx))
+                }),
+            },
+            Some("unsplit") => {
+                self.split = None;
+                Ok(Value::Null)
+            }
             Some("rename") => self.resolve_tab(args.word(2), caller).map(|(w, t)| {
                 let name = args.rest(3);
                 self.workspaces[w].tabs[t].title = (!name.is_empty()).then_some(name);
@@ -369,6 +393,67 @@ impl CozzleApp {
             Some(other) => Err(format!("모르는 tab 명령입니다: {other}")),
         };
         Answer::Now(result)
+    }
+
+    /// `tab new`이 다시 쓸 탭. `--name`이 같고 종류가 같은 탭이며, 터미널은 셸이 놀고 있어야 한다.
+    /// `--new`면 다시 쓰지 않는다.
+    fn reusable_tab(&self, w: usize, kind: TabKind, args: &Args, cx: &App) -> Option<usize> {
+        let name = args.flags.get("--name")?;
+        if args.has("--new") {
+            return None;
+        }
+        self.workspaces[w].tabs.iter().position(|tab| {
+            tab.kind == kind
+                && tab.title.as_ref() == Some(name)
+                && (kind != TabKind::Shell
+                    || match &tab.terminal {
+                        Some(terminal) => {
+                            terminal.read(cx).foreground().is_some_and(|p| p.is_shell())
+                        }
+                        // 아직 셸을 띄우지 않은 탭은 이어서 열 명령이 없을 때만 쓴다.
+                        None => tab.startup.is_none(),
+                    })
+        })
+    }
+
+    /// `tab new`이 만들거나 다시 쓴 탭에 `--run`·`--split`·`--focus`를 적용하고 답을 만든다.
+    fn show_tab(
+        &mut self,
+        w: usize,
+        t: usize,
+        reused: bool,
+        args: &Args,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        let id = self.workspaces[w].tabs[t].id;
+        if reused && let Some(command) = args.flags.get("--run") {
+            self.make_terminal(w, t, window, cx);
+            if let Some(terminal) = self.workspaces[w].tabs[t].terminal.clone() {
+                let text = format!("{command}\r");
+                terminal.update(cx, |state, cx| state.send_text(text, cx));
+            }
+        }
+        let mut note = None;
+        if args.has("--split") {
+            note = split_down(args)
+                .and_then(|down| self.split_with(id, down))
+                .err();
+        } else if args.has("--focus") {
+            self.select_tab(w, t);
+            self.focus_active(window, cx);
+        }
+        self.sync_split();
+        let mut answer = json!({
+            "id": id,
+            "kind": kind_name(self.workspaces[w].tabs[t].kind),
+            "reused": reused,
+            "visible": self.visibility(w, t),
+        });
+        if let Some(note) = note {
+            answer["split_error"] = json!(note);
+        }
+        Ok(answer)
     }
 
     fn workspace_command(
@@ -482,6 +567,12 @@ impl CozzleApp {
         }
         let w = self.caller_workspace(caller);
         let tabs = &self.workspaces[w].tabs;
+        if let Some(name) = args.flags.get("--name") {
+            return tabs
+                .iter()
+                .position(|t| t.kind == TabKind::Browser && t.title.as_ref() == Some(name))
+                .map(|t| (w, t));
+        }
         if w == self.active_workspace
             && tabs
                 .get(self.active_tab)
@@ -503,13 +594,19 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Answer {
         let op = args.word(1).unwrap_or("info");
-        // open은 브라우저 탭이 없으면 만든다.
-        let place = match self.target_browser(args, caller) {
+        // open은 대상 브라우저 탭을 다시 쓰고, 없거나 `--new`면 새로 만든다.
+        let target = if op == "open" && args.has("--new") {
+            None
+        } else {
+            self.target_browser(args, caller)
+        };
+        let place = match target {
             Some(place) => place,
             None if op == "open" => {
                 let w = self.caller_workspace(caller);
-                let tab =
+                let mut tab =
                     crate::workspace::Tab::new(TabKind::Browser, self.workspaces[w].root.clone());
+                tab.title = args.flags.get("--name").cloned();
                 self.workspaces[w].tabs.push(tab);
                 (w, self.workspaces[w].tabs.len() - 1)
             }
@@ -522,10 +619,14 @@ impl CozzleApp {
         let Some(browser) = self.make_browser(place.0, place.1, window, cx) else {
             return Answer::Now(Err("브라우저를 만들지 못했습니다".into()));
         };
-        if args.has("--focus") {
+        let tab_id = self.workspaces[place.0].tabs[place.1].id;
+        if args.has("--split") {
+            if let Err(error) = split_down(args).and_then(|down| self.split_with(tab_id, down)) {
+                return Answer::Now(Err(error));
+            }
+        } else if args.has("--focus") {
             self.select_tab(place.0, place.1);
         }
-        let tab_id = self.workspaces[place.0].tabs[place.1].id;
         let timeout = args.number("--timeout", 15_000);
         let call = |name: &str, values: &[Value]| runtime_call(name, values);
         let eval = |js: String, this: &mut Self, cx: &mut Context<Self>| {

@@ -12,6 +12,16 @@ pub struct Saved {
     pub workspaces: Vec<SavedWorkspace>,
     pub active_workspace: usize,
     pub active_tab: usize,
+    pub split: Option<SavedSplit>,
+}
+
+/// 나눠 보던 두 칸. 탭은 워크스페이스 안의 순서로 적는다.
+pub struct SavedSplit {
+    pub workspace: usize,
+    pub panes: [usize; 2],
+    pub active: usize,
+    pub down: bool,
+    pub ratio: f32,
 }
 
 pub struct SavedWorkspace {
@@ -69,6 +79,13 @@ fn to_json(saved: &Saved) -> Value {
     json!({
         "activeWorkspace": saved.active_workspace,
         "activeTab": saved.active_tab,
+        "split": saved.split.as_ref().map(|s| json!({
+            "workspace": s.workspace,
+            "panes": s.panes,
+            "active": s.active,
+            "down": s.down,
+            "ratio": s.ratio,
+        })),
         "workspaces": saved.workspaces.iter().map(|ws| json!({
             "root": ws.root,
             "open": ws.open,
@@ -130,6 +147,19 @@ fn from_json(value: &Value) -> Option<Saved> {
         workspaces,
         active_workspace: value["activeWorkspace"].as_u64().unwrap_or(0) as usize,
         active_tab: value["activeTab"].as_u64().unwrap_or(0) as usize,
+        split: split_from_json(&value["split"]),
+    })
+}
+
+fn split_from_json(value: &Value) -> Option<SavedSplit> {
+    let index = |v: &Value| v.as_u64().map(|n| n as usize);
+    let panes = value["panes"].as_array()?;
+    Some(SavedSplit {
+        workspace: index(&value["workspace"])?,
+        panes: [index(panes.first()?)?, index(panes.get(1)?)?],
+        active: index(&value["active"]).unwrap_or(0).min(1),
+        down: value["down"].as_bool().unwrap_or(false),
+        ratio: value["ratio"].as_f64().unwrap_or(0.5) as f32,
     })
 }
 
@@ -190,9 +220,19 @@ mod tests {
             }],
             active_workspace: 0,
             active_tab: 1,
+            split: Some(SavedSplit {
+                workspace: 0,
+                panes: [1, 0],
+                active: 1,
+                down: true,
+                ratio: 0.3,
+            }),
         };
         let back = from_json(&to_json(&saved)).unwrap();
         assert_eq!(back.active_tab, 1);
+        let split = back.split.as_ref().unwrap();
+        assert_eq!((split.panes, split.active, split.down), ([1, 0], 1, true));
+        assert!((split.ratio - 0.3).abs() < 1e-6);
         let tabs = &back.workspaces[0].tabs;
         assert_eq!(tabs[0].resume.as_ref().unwrap().1, "abc-123");
         assert_eq!(tabs[1].url.as_deref(), Some("http://localhost:3000"));
