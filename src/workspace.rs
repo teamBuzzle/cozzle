@@ -286,13 +286,60 @@ pub fn quiet_git(dir: &Path) -> Command {
             "core.sshCommand=",
             "-c",
             "credential.helper=",
+            "-c",
+            "core.gitProxy=",
+            "-c",
+            "protocol.allow=never",
         ])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         // 저장소의 .gitattributes 대신 빈 트리에서 속성을 읽게 해, 저장소가 정한 filter·textconv
         // 명령(filter.<이름>.clean 등)이 뒤에서 돌지 않게 한다(git 2.40+).
-        .env("GIT_ATTR_SOURCE", "4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+        .env(
+            "GIT_ATTR_SOURCE",
+            "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        );
+    // .git/info/attributes는 위 설정으로 막히지 않으므로, 설정에 정의된 filter 드라이버를
+    // 이름마다 비운다. 설정 읽기 자체는 명령을 실행하지 않는다.
+    for name in filter_drivers(dir) {
+        for key in ["clean", "smudge", "process"] {
+            command.arg("-c").arg(format!("filter.{name}.{key}="));
+        }
+        command
+            .arg("-c")
+            .arg(format!("filter.{name}.required=false"));
+    }
     command
+}
+
+/// 저장소 설정(포함 파일 포함)에 정의된 filter 드라이버 이름.
+fn filter_drivers(dir: &Path) -> Vec<String> {
+    let Ok(output) = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "config",
+            "--get-regexp",
+            r"^filter\..*\.(clean|smudge|process)$",
+        ])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+    else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let key = line.split_whitespace().next()?;
+            let rest = key.strip_prefix("filter.")?;
+            Some(rest.rsplit_once('.')?.0.to_owned())
+        })
+        // `-c` 값에 넣을 수 없는 이름은 버린다(공백·= 등).
+        .filter(|n| !n.is_empty() && !n.contains(['=', ' ', '\t', '\n']))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
@@ -884,6 +931,42 @@ mod tests {
             let _ = crate::graph::load(&repo);
             assert!(!marker.exists());
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn background_reads_skip_filter_drivers() {
+        let dir = std::env::temp_dir().join(format!("cozzle-filter-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("r")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let repo = dir.join("r");
+        let marker = dir.join("ran");
+        git_result(&repo, &["init", "-q"]).unwrap();
+        fs::write(repo.join("a.txt"), "a").unwrap();
+        git_result(&repo, &["add", "a.txt"]).unwrap();
+        git_result(
+            &repo,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "i",
+            ],
+        )
+        .unwrap();
+        // .git/info/attributes는 GIT_ATTR_SOURCE로 막히지 않아 드라이버를 이름으로 비워야 한다.
+        fs::write(repo.join(".git/info/attributes"), "* filter=evil\n").unwrap();
+        let clean = format!("touch {}; cat", marker.display());
+        git_result(&repo, &["config", "filter.evil.clean", &clean]).unwrap();
+        fs::write(repo.join("a.txt"), "changed").unwrap();
+
+        let _ = read_repo(&dir, repo.clone());
+        let _ = file_marks(&dir);
+        assert!(!marker.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 }
