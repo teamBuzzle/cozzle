@@ -87,6 +87,26 @@ pub fn detect() -> Method {
     detect_from(&exe, brew.as_deref(), marker.as_ref())
 }
 
+/// 소스 빌드로 돌 때 열 수 있는 설치된 앱. 설치 스크립트 표식, 그다음 흔한 자리.
+pub fn installed_copy() -> Option<PathBuf> {
+    let marker: Option<Value> = std::fs::read_to_string(install_json())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok());
+    let marked = marker
+        .as_ref()
+        .and_then(|m| m["path"].as_str())
+        .map(PathBuf::from);
+    let home = home();
+    marked
+        .into_iter()
+        .chain(
+            [PathBuf::from("/Applications"), home.join("Applications")]
+                .into_iter()
+                .flat_map(|dir| [dir.join("cozzle.app"), dir.join("Cozzle.app")]),
+        )
+        .find(|app| app.join("Contents/Info.plist").is_file())
+}
+
 fn is_source(exe: &Path) -> bool {
     let parts: Vec<_> = exe.components().map(|c| c.as_os_str()).collect();
     parts
@@ -471,7 +491,7 @@ impl Relaunch {
         let pid = std::process::id().to_string();
         let mut command = if cfg!(windows) {
             let mut c = Command::new(&self.app);
-            c.env_remove("COZZLE_TEST_INPUT");
+            c.env_remove("COZZLE_TEST_UPDATE");
             c
         } else {
             let mut c = Command::new("/bin/sh");
@@ -482,26 +502,42 @@ impl Relaunch {
                 "sh",
                 &pid,
             ]);
+            // `open`은 제 환경을 새 앱에 물려준다. 다시 켠 앱이 또 설치하지 않게 뺀다.
+            c.args(["/usr/bin/open", "-n"])
+                .env_remove("COZZLE_TEST_UPDATE");
             if super::test_input().is_some() {
-                // 화면 확인: 앞으로 띄우지 않게 `open` 대신 실행 파일을 바로 띄우고, 같은 환경(HOME)을 물려준다.
-                let exe = std::env::current_exe()
-                    .ok()
-                    .and_then(|e| {
-                        e.file_name()
-                            .map(|n| self.app.join("Contents/MacOS").join(n))
-                    })
-                    .unwrap_or_default();
-                c.arg(exe).env_remove("COZZLE_TEST_INPUT");
-            } else {
-                c.args(["/usr/bin/open", "-n"]).arg(&self.app);
+                // 화면 확인: 앞으로 띄우지 않고(-g) 같은 시험 환경을 물려준다.
+                // 입력 파일은 `<파일>.after`로 바꿔 지난 입력을 되풀이하지 않고, 출력은 `<파일>.log`에 남긴다.
+                c.arg("-g");
+                for key in ["HOME", "PATH", "SHELL", "COZZLE_UPDATE_URL"] {
+                    if let Ok(value) = std::env::var(key) {
+                        c.arg("--env").arg(format!("{key}={value}"));
+                    }
+                }
+                if let Ok(input) = std::env::var("COZZLE_TEST_INPUT") {
+                    c.arg("--env")
+                        .arg(format!("COZZLE_TEST_INPUT={input}.after"));
+                    c.args([
+                        "--stdout",
+                        &format!("{input}.log"),
+                        "--stderr",
+                        &format!("{input}.log"),
+                    ]);
+                }
             }
+            c.arg(&self.app);
             c
         };
-        let _ = command
+        let spawned = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
+        eprintln!(
+            "cozzle: 다시 켜기 {}: {:?}",
+            self.app.display(),
+            spawned.map(|c| c.id())
+        );
     }
 }
 

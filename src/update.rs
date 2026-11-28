@@ -22,6 +22,9 @@ actions!(cozzle, [CheckForUpdates]);
 
 const API: &str = "https://api.github.com/repos/teamBuzzle/cozzle/releases/latest";
 const RELEASES: &str = "https://github.com/teamBuzzle/cozzle/releases";
+/// README의 설치 명령과 같은 스크립트.
+const INSTALL_SCRIPT: &str =
+    "https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh";
 /// 켠 뒤 첫 확인까지 기다리는 시간. 켜는 동안 일을 늘리지 않으려고.
 const FIRST_DELAY: Duration = Duration::from_secs(10);
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -99,11 +102,12 @@ fn override_url() -> Option<String> {
     None
 }
 
-/// 화면 확인용 입력(`install`·`later`). 디버그 빌드에서만 읽는다.
+/// 화면 확인용으로 단추를 누른 것처럼 한다(`install`·`restart`·`later`). 디버그 빌드에서만 읽는다.
+/// `restart`는 설치한 뒤 멈출 프로그램을 모두 다시 돌리기로 하고 다시 켠다.
 fn test_input() -> Option<String> {
     #[cfg(debug_assertions)]
     {
-        std::env::var("COZZLE_TEST_INPUT").ok()
+        std::env::var("COZZLE_TEST_UPDATE").ok()
     }
     #[cfg(not(debug_assertions))]
     None
@@ -353,15 +357,18 @@ fn sha256(path: &Path) -> Result<String, String> {
         .ok_or_else(|| tr("update.error.hash_failed").into())
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 enum Stage {
+    #[default]
     Hidden,
     /// 새 버전을 찾았다.
     Available,
     /// 설치하는 중. 단계 이름과 (받은 바이트, 전체 바이트).
     Working(String, Option<(u64, u64)>),
-    /// 설치를 마치고 다시 켜기를 기다린다(저장 확인 창에서 취소했을 때 남는다).
-    Installed,
+    /// 새 앱을 디스크에 바꿔 넣었다. 지금 다시 켜거나 다음에 끌 때 적용한다.
+    Ready,
+    /// 다시 켜면 멈출 프로그램을 보이고 확인을 받는다.
+    Confirm(Vec<Interrupted>),
     /// 소스에서 빌드한 cozzle이라 자동으로 바꾸지 않는다.
     Source,
     Failed(String),
@@ -369,6 +376,83 @@ enum Stage {
     UpToDate,
     /// 메뉴에서 확인했는데 실패했다.
     CheckFailed(String),
+}
+
+/// 다시 켜면 멈추는 터미널 프로그램 하나. 앱이 채운다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Interrupted {
+    pub tab: usize,
+    /// 탭 이름.
+    pub place: String,
+    /// 프로그램 이름.
+    pub program: String,
+    /// 다시 켠 뒤 같은 탭에서 다시 돌릴 명령. 에이전트는 None(세션을 이어서 연다).
+    pub rerun: Option<String>,
+    pub checked: bool,
+}
+
+/// 업데이트 카드의 상태 흐름. 화면과 떼어 시험한다.
+#[derive(Debug, Default)]
+struct Flow {
+    stage: Stage,
+    /// 새 앱을 디스크에 넣었다. 다음에 켜면 새 버전이다.
+    staged: bool,
+}
+
+impl Flow {
+    /// 확인해도 되는지. 바꿔 넣은 뒤에는 자동 확인을 하지 않는다(다시 설치하지 않게).
+    fn may_check(&self, manual: bool) -> bool {
+        !matches!(
+            self.stage,
+            Stage::Working(..) | Stage::Ready | Stage::Confirm(_)
+        ) && (manual || !self.staged)
+    }
+
+    fn installed(&mut self) {
+        self.stage = Stage::Ready;
+        self.staged = true;
+    }
+
+    /// 다음에 끌 때 적용한다. 새 앱은 이미 디스크에 있으니 카드만 닫는다.
+    fn defer(&mut self) {
+        self.stage = Stage::Hidden;
+    }
+
+    /// 다시 켜기를 부탁받았다. 멈출 프로그램이 없으면 바로 다시 켤 명령 목록(빈 것)을 돌려준다.
+    fn ask(&mut self, items: Vec<Interrupted>) -> Option<Vec<(usize, String)>> {
+        if items.is_empty() {
+            return Some(Vec::new());
+        }
+        self.stage = Stage::Confirm(items);
+        None
+    }
+
+    fn toggle(&mut self, index: usize) {
+        if let Stage::Confirm(items) = &mut self.stage
+            && let Some(item) = items.get_mut(index)
+            && item.rerun.is_some()
+        {
+            item.checked = !item.checked;
+        }
+    }
+
+    /// 확인했다. 고른 명령을 돌려주고, 끝내기가 취소돼도 다시 시작 단추가 남게 Ready로 둔다.
+    fn confirm(&mut self) -> Vec<(usize, String)> {
+        let Stage::Confirm(items) = std::mem::replace(&mut self.stage, Stage::Ready) else {
+            return Vec::new();
+        };
+        items
+            .into_iter()
+            .filter(|i| i.checked)
+            .filter_map(|i| Some((i.tab, i.rerun?)))
+            .collect()
+    }
+
+    fn cancel(&mut self) {
+        if matches!(self.stage, Stage::Confirm(_)) {
+            self.stage = Stage::Ready;
+        }
+    }
 }
 
 /// 앱에 맡기는 일. 알림 목록·운영체제 알림과 사용자 설정 쓰기는 앱이 한다.
@@ -380,13 +464,17 @@ pub enum UpdateEvent {
     },
     /// "나중에"를 누른 버전 태그를 사용자 설정에 쓴다. 더 새 버전이 나올 때까지 자동으로 띄우지 않는다.
     Later(String),
-    /// 새 버전을 설치했으니 다시 켠다. 앱은 저장하지 않은 탭을 먼저 묻고 끝낸다.
+    /// 다시 켜기를 눌렀다. 앱은 멈출 프로그램을 모아 `Updater::ask`로 돌려준다.
     Restart,
+    /// 확인을 마쳤으니 상태를 저장하고 새 앱으로 다시 켠다. (탭, 다시 돌릴 명령)
+    RestartNow(Vec<(usize, String)>),
+    /// 터미널 탭을 열어 이 명령을 돌린다(소스 빌드에서 설치하기).
+    RunInTerminal(String),
 }
 
 pub struct Updater {
     release: Option<Release>,
-    stage: Stage,
+    flow: Flow,
     /// 운영체제 알림까지 띄운 버전. 같은 버전을 6시간마다 다시 알리지 않는다.
     announced: Option<String>,
     checking: bool,
@@ -394,6 +482,8 @@ pub struct Updater {
     relaunch: Option<install::Relaunch>,
     /// 상태가 바뀔 때마다 올린다. 늦게 끝난 "최신 버전" 카드 닫기 타이머가 새 카드를 닫지 않게.
     generation: u64,
+    /// 소스 빌드일 때 열 수 있는 설치된 앱.
+    installed_copy: Option<PathBuf>,
 }
 
 impl EventEmitter<UpdateEvent> for Updater {}
@@ -420,7 +510,8 @@ impl Updater {
         Self {
             relaunch: None,
             release: None,
-            stage: Stage::Hidden,
+            flow: Flow::default(),
+            installed_copy: None,
             announced: None,
             checking: false,
             generation: 0,
@@ -428,7 +519,7 @@ impl Updater {
     }
 
     fn set_stage(&mut self, stage: Stage, cx: &mut Context<Self>) {
-        self.stage = stage;
+        self.flow.stage = stage;
         self.generation += 1;
         cx.notify();
     }
@@ -437,8 +528,11 @@ impl Updater {
     /// 자동 확인은 실패를 기록만 한다.
     pub fn check(&mut self, manual: bool, cx: &mut Context<Self>) {
         let settings = crate::settings::Settings::load();
+        if manual && self.flow.staged && self.flow.stage == Stage::Hidden {
+            return self.set_stage(Stage::Ready, cx);
+        }
         if self.checking
-            || matches!(self.stage, Stage::Working(..) | Stage::Installed)
+            || !self.flow.may_check(manual)
             || (!manual && !(settings.update_check && auto_allowed()))
         {
             return;
@@ -507,7 +601,7 @@ impl Updater {
         self.set_stage(Stage::Available, cx);
         // 화면 확인용: 디버그 빌드에서 앱을 앞으로 띄우지 않고 단추를 누른 것처럼 한다.
         match test_input().as_deref() {
-            Some("install") => self.install(cx),
+            Some("install" | "restart") => self.install(cx),
             Some("later") => self.later(cx),
             _ => {}
         }
@@ -521,7 +615,10 @@ impl Updater {
         let method = install::detect();
         eprintln!("cozzle: 업데이트 설치 방식: {method:?}");
         match method {
-            install::Method::Source => return self.set_stage(Stage::Source, cx),
+            install::Method::Source => {
+                self.installed_copy = install::installed_copy();
+                return self.set_stage(Stage::Source, cx);
+            }
             // macOS 밖(Linux·winget 밖의 Windows)은 바꿔 넣지 않고 이 운영체제용 파일을 바로 받게 연다.
             install::Method::Unknown if !cfg!(target_os = "macos") => {
                 return cx.open_url(release.zip.as_ref().map_or(&release.page, |a| &a.url));
@@ -550,15 +647,15 @@ impl Updater {
         use install::Progress;
         match message {
             Progress::Step(step) => {
-                let bytes = match &self.stage {
+                let bytes = match &self.flow.stage {
                     Stage::Working(_, bytes) => *bytes,
                     _ => None,
                 };
-                self.stage = Stage::Working(step, bytes);
+                self.flow.stage = Stage::Working(step, bytes);
                 cx.notify();
             }
             Progress::Bytes(got, total) => {
-                if let Stage::Working(_, bytes) = &mut self.stage {
+                if let Stage::Working(_, bytes) = &mut self.flow.stage {
                     *bytes = Some((got, total));
                 }
                 cx.notify();
@@ -575,8 +672,11 @@ impl Updater {
                     at: std::time::Instant::now(),
                     app: installed.app,
                 });
-                self.set_stage(Stage::Installed, cx);
-                self.restart(cx);
+                self.flow.installed();
+                self.set_stage(Stage::Ready, cx);
+                if test_input().as_deref() == Some("restart") {
+                    self.restart(cx);
+                }
             }
             Progress::Done(Err(error)) => {
                 cx.emit(UpdateEvent::Alert {
@@ -589,12 +689,68 @@ impl Updater {
         }
     }
 
-    /// 새 앱으로 다시 켠다. 저장 확인 창에서 취소하면 카드에 다시 시작 단추가 남는다.
+    /// 화면 확인용(디버그 `dump`): 카드 상태.
+    #[cfg(debug_assertions)]
+    pub fn debug_stage(&self) -> String {
+        format!("{:?} staged={}", self.flow.stage, self.flow.staged)
+    }
+
+    /// 다시 켜기를 부탁한다. 앱이 멈출 프로그램을 모아 `ask`를 부른다.
     fn restart(&mut self, cx: &mut Context<Self>) {
-        if let Some(relaunch) = &mut self.relaunch {
-            relaunch.at = std::time::Instant::now();
+        if self.relaunch.is_some() {
             cx.emit(UpdateEvent::Restart);
         }
+    }
+
+    /// 앱이 모은 멈출 프로그램. 없으면 바로 다시 켜고, 있으면 카드에서 확인을 받는다.
+    pub fn ask(&mut self, items: Vec<Interrupted>, cx: &mut Context<Self>) {
+        match self.flow.ask(items) {
+            Some(rerun) => self.restart_now(rerun, cx),
+            None => {
+                self.generation += 1;
+                cx.notify();
+                if test_input().as_deref() == Some("restart") {
+                    let rerun = self.flow.confirm();
+                    self.restart_now(rerun, cx);
+                }
+            }
+        }
+    }
+
+    fn restart_now(&mut self, rerun: Vec<(usize, String)>, cx: &mut Context<Self>) {
+        if let Some(relaunch) = &mut self.relaunch {
+            relaunch.at = std::time::Instant::now();
+            cx.emit(UpdateEvent::RestartNow(rerun));
+        }
+    }
+
+    /// 다음에 끌 때 적용한다. 새 앱은 이미 바꿔 넣었으니 끄고 켜면 새 버전이다.
+    fn defer(&mut self, cx: &mut Context<Self>) {
+        self.flow.defer();
+        self.generation += 1;
+        cx.notify();
+    }
+
+    /// 소스 빌드에서: 설치된 앱을 연다. 지금 앱은 끄지 않는다.
+    fn open_installed(&mut self, cx: &mut Context<Self>) {
+        if let Some(app) = &self.installed_copy {
+            let _ = Command::new("/usr/bin/open")
+                .arg("-n")
+                .arg(app)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
+        self.set_stage(Stage::Hidden, cx);
+    }
+
+    /// 소스 빌드에서: 설치 스크립트를 보이는 터미널 탭에서 돌린다.
+    fn install_in_terminal(&mut self, cx: &mut Context<Self>) {
+        cx.emit(UpdateEvent::RunInTerminal(format!(
+            "curl -fsSL {INSTALL_SCRIPT} | sh\n"
+        )));
+        self.set_stage(Stage::Hidden, cx);
     }
 
     fn open_page(&mut self, cx: &mut Context<Self>) {
@@ -611,6 +767,77 @@ impl Updater {
             cx.emit(UpdateEvent::Later(release.tag.clone()));
         }
         self.set_stage(Stage::Hidden, cx);
+    }
+
+    /// 다시 켜면 멈출 프로그램 목록. 다시 돌릴 수 있는 명령은 고를 수 있다.
+    fn render_interrupted(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Stage::Confirm(items) = &self.flow.stage else {
+            return None;
+        };
+        Some(
+            div()
+                .id("update-interrupted")
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .text_size(px(12.))
+                .children(items.iter().enumerate().map(|(i, item)| {
+                    let note = match &item.rerun {
+                        Some(command) => {
+                            tr_args("update.interrupted.rerun", &[("command", command)])
+                        }
+                        None => tr("update.interrupted.resume").to_owned(),
+                    };
+                    div()
+                        .id(("update-item", i))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .p(px(6.))
+                        .rounded(px(6.))
+                        .bg(theme::background())
+                        .when(item.rerun.is_some(), |d| {
+                            d.cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.flow.toggle(i);
+                                    cx.notify();
+                                }))
+                        })
+                        .child(
+                            div()
+                                .size(px(14.))
+                                .flex_shrink_0()
+                                .rounded(px(3.))
+                                .border_1()
+                                .border_color(theme::border())
+                                .when(item.rerun.is_none(), |d| d.invisible())
+                                .when(item.checked, |d| {
+                                    d.bg(theme::accent()).border_color(theme::accent())
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w(px(0.))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_color(theme::text())
+                                        .child(format!("{} · {}", item.program, item.place)),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_color(theme::text_secondary())
+                                        .child(note),
+                                ),
+                        )
+                }))
+                .into_any_element(),
+        )
     }
 
     /// 릴리스 노트. 길면 카드 안에서 스크롤한다.
@@ -678,7 +905,7 @@ fn megabytes(bytes: u64) -> String {
 
 impl Render for Updater {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.stage == Stage::Hidden {
+        if self.flow.stage == Stage::Hidden {
             return div().absolute().into_any_element();
         }
         let now = show(current());
@@ -687,18 +914,19 @@ impl Render for Updater {
             .as_ref()
             .map(|r| show(r.version))
             .unwrap_or_default();
-        let title = match &self.stage {
+        let title = match &self.flow.stage {
             Stage::UpToDate => tr_args("update.title.up_to_date", &[("version", &now)]),
             Stage::CheckFailed(_) => tr("update.title.check_failed").to_owned(),
             Stage::Working(..) => tr_args("update.title.installing", &[("version", &new)]),
-            Stage::Installed => tr_args("update.title.installed", &[("version", &new)]),
+            Stage::Ready => tr("update.title.ready").to_owned(),
+            Stage::Confirm(_) => tr("update.title.confirm").to_owned(),
             Stage::Failed(_) => tr_args("update.title.install_failed", &[("version", &new)]),
             _ => tr_args(
                 "update.title.available",
                 &[("version", &new), ("current", &now)],
             ),
         };
-        let detail: Option<(String, bool)> = match &self.stage {
+        let detail: Option<(String, bool)> = match &self.flow.stage {
             Stage::CheckFailed(e) | Stage::Failed(e) => Some((e.clone(), true)),
             Stage::Working(step, Some((got, total))) if *total > 0 => Some((
                 format!(
@@ -710,17 +938,26 @@ impl Render for Updater {
                 false,
             )),
             Stage::Working(step, _) => Some((step.clone(), false)),
-            Stage::Installed => Some((tr("update.detail.installed").into(), false)),
-            Stage::Source => Some((tr("update.detail.source").into(), false)),
+            Stage::Ready => Some((tr_args("update.detail.ready", &[("version", &new)]), false)),
+            Stage::Confirm(_) => Some((tr("update.detail.confirm").into(), false)),
+            Stage::Source => Some((
+                tr(if self.installed_copy.is_some() {
+                    "update.detail.source_installed"
+                } else {
+                    "update.detail.source"
+                })
+                .into(),
+                false,
+            )),
             _ => None,
         };
-        let progress = match &self.stage {
+        let progress = match &self.flow.stage {
             Stage::Working(_, Some((got, total))) if *total > 0 => {
                 Some((*got as f32 / *total as f32).clamp(0., 1.))
             }
             _ => None,
         };
-        let notes = match (&self.stage, &release) {
+        let notes = match (&self.flow.stage, &release) {
             (Stage::Available, Some(r)) => Self::render_notes(&r.notes),
             _ => None,
         };
@@ -728,7 +965,7 @@ impl Render for Updater {
             .flex()
             .flex_wrap()
             .gap(px(6.))
-            .map(|d| match &self.stage {
+            .map(|d| match &self.flow.stage {
                 Stage::Available => d
                     .child(
                         // Linux는 바꿔 넣지 않고 tar.gz를 받게 열 뿐이라 이름도 그렇게 붙인다.
@@ -761,19 +998,56 @@ impl Render for Updater {
                             .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
                     ),
                 Stage::Working(..) => d,
-                Stage::Installed => d.child(
-                    button("update-restart", tr("update.button.restart"), true)
-                        .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
-                ),
+                Stage::Ready => d
+                    .child(
+                        button("update-restart", tr("update.button.restart"), true)
+                            .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
+                    )
+                    .child(
+                        button("update-on-quit", tr("update.button.on_quit"), false)
+                            .on_click(cx.listener(|this, _, _, cx| this.defer(cx))),
+                    ),
+                Stage::Confirm(_) => d
+                    .child(
+                        button("update-confirm", tr("update.button.restart"), true).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let rerun = this.flow.confirm();
+                                this.restart_now(rerun, cx);
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        button("update-cancel", tr("common.cancel"), false).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.flow.cancel();
+                                cx.notify();
+                            },
+                        )),
+                    ),
                 Stage::Source => d
+                    .map(|d| {
+                        if self.installed_copy.is_some() {
+                            d.child(
+                                button(
+                                    "update-open-installed",
+                                    tr("update.button.open_installed"),
+                                    true,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.open_installed(cx))),
+                            )
+                        } else {
+                            d.child(
+                                button("update-install-script", tr("update.button.install"), true)
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.install_in_terminal(cx)),
+                                    ),
+                            )
+                        }
+                    })
                     .child(
                         button("update-page", tr("update.button.view_release"), false)
                             .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
-                    )
-                    .child(
-                        button("update-ok", tr("common.ok"), false).on_click(
-                            cx.listener(|this, _, _, cx| this.set_stage(Stage::Hidden, cx)),
-                        ),
                     ),
                 _ => d.child(
                     button("update-ok", tr("common.ok"), false)
@@ -825,6 +1099,7 @@ impl Render for Updater {
                     )
             }))
             .children(notes)
+            .children(self.render_interrupted(cx))
             .child(buttons);
         deferred(
             div()
@@ -842,10 +1117,53 @@ impl Render for Updater {
 mod tests {
     // `super::*`는 gpui의 `test` 속성까지 가져와 표준 `#[test]`를 가린다.
     use super::{
-        ASSET_SUFFIX, RELEASES, Value, allowed_url, current, expected_sum, fetch_latest,
-        parse_release, parse_version, plain_line,
+        ASSET_SUFFIX, Flow, Interrupted, RELEASES, Stage, Value, allowed_url, current,
+        expected_sum, fetch_latest, parse_release, parse_version, plain_line,
     };
     use serde_json::json;
+
+    #[test]
+    fn staging_flow() {
+        let mut flow = Flow::default();
+        assert!(flow.may_check(false));
+        flow.stage = Stage::Working("받는 중".into(), None);
+        assert!(!flow.may_check(true));
+        flow.installed();
+        assert_eq!(flow.stage, Stage::Ready);
+        assert!(!flow.may_check(false) && !flow.may_check(true));
+        // 끌 때 적용: 카드만 닫고 자동 확인은 다시 하지 않는다(같은 버전을 또 받지 않게).
+        flow.defer();
+        assert_eq!(flow.stage, Stage::Hidden);
+        assert!(flow.staged && !flow.may_check(false) && flow.may_check(true));
+        // 멈출 프로그램이 없으면 바로 다시 켠다.
+        flow.stage = Stage::Ready;
+        assert_eq!(flow.ask(Vec::new()), Some(Vec::new()));
+        let item = |tab, rerun: Option<&str>| Interrupted {
+            tab,
+            place: "w · t".into(),
+            program: "npm".into(),
+            rerun: rerun.map(str::to_owned),
+            checked: rerun.is_some(),
+        };
+        let items = vec![
+            item(1, Some("npm run dev")),
+            item(2, None),
+            item(3, Some("make")),
+        ];
+        assert_eq!(flow.ask(items), None);
+        assert!(matches!(flow.stage, Stage::Confirm(_)));
+        flow.toggle(2);
+        flow.toggle(1); // 에이전트(다시 돌릴 명령 없음)는 고를 수 없다.
+        flow.toggle(9);
+        flow.cancel();
+        assert_eq!(flow.stage, Stage::Ready);
+        flow.ask(vec![item(1, Some("npm run dev")), item(3, Some("make"))]);
+        flow.toggle(1);
+        assert_eq!(flow.confirm(), vec![(1, "npm run dev".to_owned())]);
+        // 끝내기가 취소돼도 다시 시작 단추가 남는다.
+        assert_eq!(flow.stage, Stage::Ready);
+        assert_eq!(flow.confirm(), Vec::new());
+    }
 
     #[test]
     fn versions_compare() {

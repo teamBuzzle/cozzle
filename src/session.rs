@@ -1,4 +1,7 @@
 //! 종료했다가 다시 켤 때 복원할 상태. `~/.config/cozzle/session.json`에 둔다.
+//!
+//! 업데이트로 다시 켤 때만 `restore.json`(0600)을 함께 남긴다: 터미널 스크롤백 글, 저장하지 않은 편집 글,
+//! 다시 돌릴 명령. 다음에 켜서 읽으면 지운다. 터미널 출력을 디스크에 쓰는 곳은 이 파일뿐이다.
 
 use std::fs;
 use std::path::PathBuf;
@@ -16,6 +19,9 @@ pub struct Saved {
     /// 좌측 사이드바와 우측 패널. 예전 파일에는 없다.
     pub sidebar: Option<Side>,
     pub inspector: Option<Side>,
+    /// 우측 패널에서 보던 구역과 설정 탭(앱의 목록 순서).
+    pub panel: Option<usize>,
+    pub settings_tab: Option<usize>,
 }
 
 /// 사이드바 하나의 넓이와 접힘.
@@ -57,14 +63,46 @@ pub struct SavedTab {
     pub resume: Option<(Agent, String)>,
     /// 편집 탭이 미리보기 탭이었는지.
     pub preview: bool,
+    /// 편집 탭의 커서(줄, 칸). 다시 열면 그 자리로 간다.
+    pub cursor: Option<(u32, u32)>,
+    /// 업데이트로 다시 켤 때만 채운다(`restore.json`).
+    pub restore: Restore,
+}
+
+/// 업데이트로 다시 켤 때 탭 하나가 넘겨받는 것.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Restore {
+    /// 터미널의 마지막 줄들. 새 프롬프트 앞에 흐리게 다시 보인다.
+    pub scrollback: Vec<String>,
+    /// 저장하지 않은 편집 글.
+    pub buffer: Option<String>,
+    /// 같은 탭에서 다시 돌릴 명령(줄 바꿈 없이).
+    pub rerun: Option<String>,
+}
+
+impl Restore {
+    pub fn is_empty(&self) -> bool {
+        self == &Restore::default()
+    }
+}
+
+/// 다시 켤 때 터미널마다 남기는 스크롤백 줄 수.
+pub const SCROLLBACK_LINES: usize = 1000;
+
+fn dir() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(PathBuf::from(home).join(".config/cozzle"))
 }
 
 fn path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join(".config/cozzle/session.json"))
+    Some(dir()?.join("session.json"))
 }
 
-fn kind_name(kind: TabKind) -> &'static str {
+fn restore_path() -> Option<PathBuf> {
+    Some(dir()?.join("restore.json"))
+}
+
+pub fn kind_name(kind: TabKind) -> &'static str {
     match kind {
         TabKind::Shell => "terminal",
         TabKind::Browser => "browser",
@@ -107,6 +145,8 @@ fn to_json(saved: &Saved) -> Value {
         })),
         "sidebar": saved.sidebar.map(side_json),
         "inspector": saved.inspector.map(side_json),
+        "panel": saved.panel,
+        "settingsTab": saved.settings_tab,
         "workspaces": saved.workspaces.iter().map(|ws| json!({
             "root": ws.root,
             "open": ws.open,
@@ -117,6 +157,7 @@ fn to_json(saved: &Saved) -> Value {
                 "url": tab.url,
                 "file": tab.file,
                 "preview": tab.preview,
+                "cursor": tab.cursor.map(|(l, c)| [l, c]),
                 "repo": tab.repo,
                 "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
             })).collect::<Vec<_>>(),
@@ -174,6 +215,10 @@ fn from_json(value: &Value) -> Option<Saved> {
                             repo: text(&tab["repo"]).map(PathBuf::from),
                             resume,
                             preview: tab["preview"].as_bool().unwrap_or(false),
+                            cursor: tab["cursor"].as_array().and_then(|c| {
+                                Some((c.first()?.as_u64()? as u32, c.get(1)?.as_u64()? as u32))
+                            }),
+                            restore: Restore::default(),
                         })
                     })
                     .collect(),
@@ -187,7 +232,120 @@ fn from_json(value: &Value) -> Option<Saved> {
         split: split_from_json(&value["split"]),
         sidebar: side_from(&value["sidebar"]),
         inspector: side_from(&value["inspector"]),
+        panel: value["panel"].as_u64().map(|n| n as usize),
+        settings_tab: value["settingsTab"].as_u64().map(|n| n as usize),
     })
+}
+
+/// `restore.json` 내용. 탭은 session.json의 (워크스페이스, 탭) 순서로 적는다.
+fn restore_json(saved: &Saved) -> Value {
+    let tabs: Vec<Value> = saved
+        .workspaces
+        .iter()
+        .enumerate()
+        .flat_map(|(w, ws)| ws.tabs.iter().enumerate().map(move |(t, tab)| (w, t, tab)))
+        .filter(|(_, _, tab)| !tab.restore.is_empty())
+        .map(|(w, t, tab)| {
+            json!({
+                "w": w,
+                "t": t,
+                "scrollback": tab.restore.scrollback,
+                "buffer": tab.restore.buffer,
+                "rerun": tab.restore.rerun,
+            })
+        })
+        .collect();
+    json!({ "version": 1, "tabs": tabs })
+}
+
+/// `restore.json`을 탭에 붙인다. 모양이 다른 항목은 버린다.
+fn merge_restore(saved: &mut Saved, value: &Value) {
+    if value["version"].as_u64() != Some(1) {
+        return;
+    }
+    for entry in value["tabs"].as_array().into_iter().flatten() {
+        let (Some(w), Some(t)) = (entry["w"].as_u64(), entry["t"].as_u64()) else {
+            continue;
+        };
+        let Some(tab) = saved
+            .workspaces
+            .get_mut(w as usize)
+            .and_then(|ws| ws.tabs.get_mut(t as usize))
+        else {
+            continue;
+        };
+        let text = |v: &Value| v.as_str().map(str::to_owned);
+        tab.restore = Restore {
+            scrollback: entry["scrollback"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|l| l.as_str().map(str::to_owned))
+                .collect(),
+            buffer: text(&entry["buffer"]),
+            rerun: text(&entry["rerun"]).filter(|c| !c.contains(['\n', '\r'])),
+        };
+    }
+}
+
+/// 남에게 보이지 않게(0600) 임시 파일에 쓰고 바꿔 끼운다.
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let temp = path.with_extension("tmp");
+    let _ = fs::remove_file(&temp);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&temp)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    fs::rename(temp, path)
+}
+
+/// 업데이트로 다시 켜기 직전에 부른다. session.json과 restore.json을 같은 탭 순서로 쓴다.
+pub fn save_with_restore(saved: &Saved) -> std::io::Result<()> {
+    save(saved);
+    let path = restore_path().ok_or(std::io::ErrorKind::NotFound)?;
+    write_private(&path, &restore_json(saved).to_string())
+}
+
+/// 복원을 마쳤으면 지운다. 저장하지 않은 글은 이미 편집 탭에 들어 있다.
+pub fn clear_restore() {
+    if let Some(path) = restore_path() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// 새 프롬프트 앞에 다시 보일 글: 머리 줄, 흐린 줄들, 색 되돌리기.
+pub fn replay_text(header: &str, lines: &[String]) -> String {
+    let mut out = String::from("\x1b[2m");
+    for line in lines {
+        // 제어 문자는 빼서 옛 출력이 터미널 상태를 바꾸지 못하게 한다.
+        out.extend(line.chars().filter(|c| !c.is_control()));
+        out.push_str("\r\n");
+    }
+    out.push_str(header);
+    out.push_str("\x1b[0m\r\n");
+    out
+}
+
+/// 다시 보일 글을 0600 파일로 남긴다. 셸이 읽고 바로 지운다.
+pub fn write_replay(tab: usize, text: &str) -> Option<PathBuf> {
+    let path = dir()?
+        .join("restore")
+        .join(format!("replay-{}-{tab}.txt", std::process::id()));
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir_all(parent).ok()?;
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o700)).ok()?;
+    }
+    write_private(&path, text).ok()?;
+    Some(path)
 }
 
 fn split_from_json(value: &Value) -> Option<SavedSplit> {
@@ -210,7 +368,14 @@ fn split_from_json(value: &Value) -> Option<SavedSplit> {
 
 pub fn load() -> Option<Saved> {
     let text = fs::read_to_string(path()?).ok()?;
-    from_json(&serde_json::from_str(&text).ok()?)
+    let mut saved = from_json(&serde_json::from_str(&text).ok()?)?;
+    if let Some(value) = restore_path()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    {
+        merge_restore(&mut saved, &value);
+    }
+    Some(saved)
 }
 
 /// 저장에 실패해도 앱은 계속 돈다. 다음 저장 때 다시 시도한다.
@@ -246,6 +411,8 @@ mod tests {
                         repo: None,
                         resume: Some((Agent::Claude, "abc-123".into())),
                         preview: false,
+                        cursor: None,
+                        restore: Restore::default(),
                     },
                     SavedTab {
                         kind: TabKind::Browser,
@@ -256,6 +423,8 @@ mod tests {
                         repo: None,
                         resume: None,
                         preview: false,
+                        cursor: None,
+                        restore: Restore::default(),
                     },
                     SavedTab {
                         kind: TabKind::Editor,
@@ -266,6 +435,8 @@ mod tests {
                         repo: None,
                         resume: None,
                         preview: true,
+                        cursor: None,
+                        restore: Restore::default(),
                     },
                     SavedTab {
                         kind: TabKind::Graph,
@@ -276,6 +447,8 @@ mod tests {
                         repo: Some("/tmp/a/sub".into()),
                         resume: None,
                         preview: false,
+                        cursor: None,
+                        restore: Restore::default(),
                     },
                 ],
             }],
@@ -294,6 +467,8 @@ mod tests {
                 hidden: true,
             }),
             inspector: None,
+            panel: Some(5),
+            settings_tab: Some(1),
         };
         let back = from_json(&to_json(&saved)).unwrap();
         assert_eq!(back.active_tab, 1);
@@ -322,6 +497,92 @@ mod tests {
             tabs[3].repo.as_deref(),
             Some(std::path::Path::new("/tmp/a/sub"))
         );
+    }
+
+    #[test]
+    fn restore_round_trips_scrollback_and_unsaved_buffers() {
+        let tab = |kind, restore| SavedTab {
+            kind,
+            cwd: "/tmp/a".into(),
+            title: None,
+            url: None,
+            file: Some("/tmp/a/x.rs".into()),
+            repo: None,
+            resume: None,
+            preview: false,
+            cursor: Some((12, 3)),
+            restore,
+        };
+        let shell = Restore {
+            scrollback: vec!["$ npm run dev".into(), "ready on :3000".into()],
+            buffer: None,
+            rerun: Some("npm run dev".into()),
+        };
+        let editor = Restore {
+            buffer: Some("fn main() {}\n// 고친 글".into()),
+            ..Restore::default()
+        };
+        let saved = Saved {
+            workspaces: vec![SavedWorkspace {
+                root: "/tmp/a".into(),
+                open: true,
+                tabs: vec![
+                    tab(TabKind::Shell, shell.clone()),
+                    tab(TabKind::Browser, Restore::default()),
+                    tab(TabKind::Editor, editor.clone()),
+                ],
+            }],
+            active_workspace: 0,
+            active_tab: 2,
+            split: None,
+            sidebar: None,
+            inspector: None,
+            panel: Some(5),
+            settings_tab: Some(1),
+        };
+        let mut back = from_json(&to_json(&saved)).unwrap();
+        // session.json에는 터미널 글·편집 글이 들어가지 않는다.
+        let session = to_json(&saved).to_string();
+        assert!(!session.contains("ready on") && !session.contains("고친 글"));
+        merge_restore(&mut back, &restore_json(&saved));
+        let tabs = &back.workspaces[0].tabs;
+        assert_eq!(tabs[0].restore, shell);
+        assert!(tabs[1].restore.is_empty());
+        assert_eq!(tabs[2].restore, editor);
+        assert_eq!(tabs[2].cursor, Some((12, 3)));
+        assert_eq!((back.panel, back.settings_tab), (Some(5), Some(1)));
+        // 다른 판의 파일과 줄 바꿈이 든 명령은 받지 않는다.
+        let mut other = from_json(&to_json(&saved)).unwrap();
+        merge_restore(
+            &mut other,
+            &json!({"version": 2, "tabs": [{"w": 0, "t": 0, "rerun": "x"}]}),
+        );
+        assert!(other.workspaces[0].tabs[0].restore.is_empty());
+        merge_restore(
+            &mut other,
+            &json!({"version": 1, "tabs": [{"w": 0, "t": 0, "rerun": "a\nb"}, {"w": 9, "t": 0}]}),
+        );
+        assert_eq!(other.workspaces[0].tabs[0].restore.rerun, None);
+    }
+
+    #[test]
+    fn replay_is_dimmed_and_inert() {
+        let text = replay_text("--", &["a\x1b]0;evil\x07b".into(), "c".into()]);
+        assert_eq!(text, "\x1b[2ma]0;evilb\r\nc\r\n--\x1b[0m\r\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_files_are_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("cozzle-restore-{}", std::process::id()));
+        let path = dir.join("restore.json");
+        write_private(&path, "{}").unwrap();
+        write_private(&path, "{\"a\":1}").unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"a\":1}");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -110,19 +110,35 @@ async fn wait_frame(
 
 /// 스크롤백 맨 위부터 한 화면씩 넘기며 줄을 모으고 보던 자리로 돌아온다.
 /// 도중에 새 출력이 오면 터미널이 맨 아래로 가므로 거기까지만 모은다.
+/// `from` 줄부터 모은다(앞은 빈 줄). `nudge`면 그리지 않는(숨은) 탭도 넘길 때마다 화면 한 장을 내게 한다.
 async fn scan(
     terminal: &Entity<TerminalState>,
     origin: Origin,
+    from: usize,
+    nudge: bool,
     cx: &mut AsyncApp,
 ) -> Vec<Arc<TerminalRow>> {
     let scroll = |request, cx: &mut AsyncApp| {
-        terminal.update(cx, |s, cx| s.scroll(request, cx));
+        terminal.update(cx, |s, cx| {
+            s.scroll(request, cx);
+            if nudge {
+                s.set_visible(false, cx);
+                s.set_visible(true, cx);
+            }
+        });
     };
     let total = terminal.read_with(cx, |s, _| s.frame().scroll.total_rows);
     let blank = Arc::new(TerminalRow::default());
     let mut rows = vec![blank; total];
     scroll(ScrollRequest::Top, cx);
     let mut frame = wait_frame(terminal, cx, |f| f.scroll.offset == 0).await;
+    if from > 0 {
+        scroll(ScrollRequest::Lines(from as isize), cx);
+        frame = wait_frame(terminal, cx, |f| {
+            f.scroll.offset > 0 || f.scroll.at_bottom()
+        })
+        .await;
+    }
     loop {
         for (i, row) in frame.rows.iter().enumerate() {
             if let Some(slot) = rows.get_mut(frame.scroll.offset + i) {
@@ -150,6 +166,34 @@ async fn scan(
     })
     .await;
     rows
+}
+
+/// 스크롤백 끝 `lines`줄의 글. 줄 끝 공백과 끝의 빈 줄은 뺀다. 업데이트로 다시 켜기 전에 모은다.
+pub(super) async fn tail(
+    terminal: &Entity<TerminalState>,
+    lines: usize,
+    cx: &mut AsyncApp,
+) -> Vec<String> {
+    // 그리지 않던 탭의 화면은 오래됐을 수 있어 새 화면을 한 장 받고 시작한다.
+    let revision = terminal.update(cx, |s, cx| {
+        s.set_visible(false, cx);
+        s.set_visible(true, cx);
+        s.frame().revision
+    });
+    wait_frame(terminal, cx, |f| f.revision != revision).await;
+    let (origin, total) =
+        terminal.read_with(cx, |s, _| (Origin::of(s), s.frame().scroll.total_rows));
+    let from = total.saturating_sub(lines);
+    let rows = scan(terminal, origin, from, true, cx).await;
+    let mut text: Vec<String> = rows
+        .iter()
+        .skip(from)
+        .map(|row| row.text.trim_end().to_owned())
+        .collect();
+    while text.last().is_some_and(String::is_empty) {
+        text.pop();
+    }
+    text
 }
 
 /// 모으기 전에 보던 자리.
@@ -259,7 +303,7 @@ impl CozzleApp {
         let terminal = find.terminal.clone();
         let origin = Origin::of(terminal.read(cx));
         let task = cx.spawn_in(window, async move |this, cx| {
-            let rows = scan(&terminal, origin, cx).await;
+            let rows = scan(&terminal, origin, 0, false, cx).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Some(find) = this.find.as_mut() {
                     find.rows = rows;

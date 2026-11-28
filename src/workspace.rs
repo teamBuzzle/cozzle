@@ -77,6 +77,12 @@ pub struct Tab {
     pub busy: bool,
     /// tmux 창에 붙어 보는 터미널 탭이면 그 창(`subagents::Pane::key`). 같은 팀원을 다시 누르면 이 탭으로 간다.
     pub attach: Option<String>,
+    /// 업데이트로 다시 켰을 때: 터미널 새 프롬프트 앞에 흐리게 다시 보일 줄들.
+    pub replay: Vec<String>,
+    /// 업데이트로 다시 켰을 때: 저장하지 않았던 편집 글. 편집기를 만들 때 파일 대신 쓴다.
+    pub recovered: Option<String>,
+    /// 편집기를 만들면 커서를 둘 자리(줄, 칸).
+    pub cursor: Option<(u32, u32)>,
 }
 
 impl Tab {
@@ -111,6 +117,9 @@ impl Tab {
             modified: None,
             busy: false,
             attach: None,
+            replay: Vec::new(),
+            recovered: None,
+            cursor: None,
         }
     }
 }
@@ -136,6 +145,51 @@ pub fn program_title(name: &str, argv: &[String]) -> Option<(String, bool)> {
     // 셸이 돌리는 스크립트(`bash deploy.sh`)는 스크립트 이름. `-c`로 넘긴 명령은 셸 그대로 둔다.
     let script = words[1..].iter().find(|w| !w.starts_with('-'))?;
     (!words.contains(&"-c")).then(|| (base(script), false))
+}
+
+/// 터미널 앞 프로그램을 다시 켠 뒤 같은 탭에서 다시 돌릴 명령. 셸에 그대로 넣을 수 있게 인용한다.
+/// 스크립트를 실행한 인터프리터(`node /opt/homebrew/bin/npm run dev`)는 PATH의 이름(`npm run dev`)으로 되돌린다.
+/// `on_path`는 이름을 PATH에서 찾는다. 제어 문자가 든 인자는 받지 않는다.
+pub fn rerun_command(argv: &[String], on_path: impl Fn(&str) -> Option<PathBuf>) -> Option<String> {
+    let mut words: Vec<String> = match argv {
+        [] => return None,
+        // node가 process.title로 인자 0을 통째로 바꾼 꼴.
+        [one] if one.contains(' ') => one.split_whitespace().map(str::to_owned).collect(),
+        _ => argv.to_vec(),
+    };
+    if words.iter().any(|w| w.chars().any(char::is_control)) {
+        return None;
+    }
+    let same = |a: &Path, b: &Path| {
+        a.canonicalize().unwrap_or(a.into()) == b.canonicalize().unwrap_or(b.into())
+    };
+    let on_path_as = |word: &str| {
+        let name = base(word);
+        let found = on_path(&name)?;
+        (Path::new(word).is_absolute() && same(&found, Path::new(word))).then_some(name)
+    };
+    let interpreter = matches!(
+        base(&words[0]).as_str(),
+        "node" | "python" | "python3" | "ruby" | "perl" | "bun"
+    );
+    if interpreter && let Some(name) = words.get(1).and_then(|w| on_path_as(w)) {
+        words.remove(0);
+        words[0] = name;
+    } else if let Some(name) = on_path_as(&words[0]) {
+        words[0] = name;
+    }
+    let quote = |w: &String| {
+        let plain = !w.is_empty()
+            && w.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_./:=@%+,-".contains(c));
+        if plain {
+            w.clone()
+        } else {
+            format!("'{}'", w.replace('\'', r"'\''"))
+        }
+    };
+    let command = words.iter().map(quote).collect::<Vec<_>>().join(" ");
+    (command.len() <= 1000).then_some(command)
 }
 
 /// 경로를 뗀 이름. 로그인 셸의 `-zsh`도 `zsh`로.
@@ -876,6 +930,40 @@ fn parse_branch(line: &str) -> (String, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_rerun_commands() {
+        let on_path = |name: &str| match name {
+            "npm" => Some(PathBuf::from("/opt/homebrew/bin/npm")),
+            "cargo" => Some(PathBuf::from("/Users/a/.cargo/bin/cargo")),
+            _ => None,
+        };
+        let r = |argv: &[&str]| {
+            let argv: Vec<String> = argv.iter().map(|a| (*a).to_owned()).collect();
+            rerun_command(&argv, on_path)
+        };
+        assert_eq!(
+            r(&["node", "/opt/homebrew/bin/npm", "run", "dev"]).as_deref(),
+            Some("npm run dev")
+        );
+        assert_eq!(r(&["npm run dev"]).as_deref(), Some("npm run dev"));
+        assert_eq!(
+            r(&["/Users/a/.cargo/bin/cargo", "watch", "-x", "run"]).as_deref(),
+            Some("cargo watch -x run")
+        );
+        // PATH의 것과 다른 실행 파일은 경로 그대로.
+        assert_eq!(r(&["/tmp/npm", "x"]).as_deref(), Some("/tmp/npm x"));
+        assert_eq!(
+            r(&["python3", "manage.py", "runserver"]).as_deref(),
+            Some("python3 manage.py runserver")
+        );
+        assert_eq!(
+            r(&["echo", "it's $HOME"]).as_deref(),
+            Some(r"echo 'it'\''s $HOME'")
+        );
+        assert_eq!(r(&["sh", "-c", "a\nb"]), None);
+        assert_eq!(r(&[]), None);
+    }
 
     #[test]
     fn names_terminal_programs() {

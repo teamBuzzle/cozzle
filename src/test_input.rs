@@ -19,6 +19,7 @@
 //! - `dump-graph 경로` 보는 그래프 탭의 상태를 JSON으로 써 두기(화면을 찍지 않고 확인하려고)
 //! - `menu-pick 이름표` 열린 우클릭 메뉴에서 그 이름표의 항목 누르기
 //! - `graph-click 단추` 그래프 탭 툴바 단추(fetch·pull·push…)나 confirm·cancel·name-go 누르기
+//! - `dump-restore 파일` 업데이트 복원 상태(탭·터미널 보이는 줄·앞 프로그램·편집 글·업데이트 카드)를 JSON으로 쓰기
 
 use std::time::Duration;
 
@@ -74,6 +75,18 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                         });
                         let Ok(Ok(state)) = dumped else { return };
                         let _ = std::fs::write(target, state.to_string());
+                    }
+                    Some("dump-restore") => {
+                        let path = line["dump-restore".len()..].trim().to_owned();
+                        // 그리지 않는(가려진) 창의 터미널도 새 화면을 내게 하고 잠깐 기다린다.
+                        let _ = this.update(cx, |app, cx| app.debug_refresh(cx));
+                        cx.background_executor()
+                            .timer(Duration::from_millis(300))
+                            .await;
+                        let state = this.update(cx, |app, cx| app.restore_dump(cx));
+                        if let Ok(state) = state {
+                            let _ = std::fs::write(path, state.to_string());
+                        }
                     }
                     Some("draw") => {
                         let _ = cx.update(|window, cx| window.draw(cx).clear(cx));

@@ -83,6 +83,15 @@ enum Panel {
 }
 
 impl Panel {
+    /// 세션에 적는 순서.
+    const SAVED: [Panel; 6] = [
+        Panel::Files,
+        Panel::SourceControl,
+        Panel::Search,
+        Panel::Agent,
+        Panel::Notifications,
+        Panel::Settings,
+    ];
     const ALL: [Panel; 4] = [
         Panel::Files,
         Panel::SourceControl,
@@ -348,26 +357,36 @@ impl CozzleApp {
         let updater = cx.new(crate::update::Updater::new);
         // 카드가 뜨고 닫힐 때 웹뷰를 숨기고 다시 보이게 다시 그린다.
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(&updater, |this, _, event, cx| match event {
-            crate::update::UpdateEvent::Alert {
-                title,
-                body,
-                failed,
-            } => {
-                this.alert(title.clone(), body.clone(), *failed);
-                cx.notify();
-            }
-            crate::update::UpdateEvent::Later(tag) => {
-                let tag = tag.clone();
-                this.write_settings(settings::Scope::User, cx, |s| s.update_later = Some(tag));
-            }
-            // 종료(⌘Q)와 같다: 저장하지 않은 탭이 있으면 먼저 묻는다. 새 앱은 끝날 때 업데이터가 띄운다.
-            crate::update::UpdateEvent::Restart => {
-                if this.confirm_exit(CloseThen::Quit, cx) {
-                    cx.quit();
+        cx.subscribe_in(
+            &updater,
+            window,
+            |this, updater, event, window, cx| match event {
+                crate::update::UpdateEvent::Alert {
+                    title,
+                    body,
+                    failed,
+                } => {
+                    this.alert(title.clone(), body.clone(), *failed);
+                    cx.notify();
                 }
-            }
-        })
+                crate::update::UpdateEvent::Later(tag) => {
+                    let tag = tag.clone();
+                    this.write_settings(settings::Scope::User, cx, |s| s.update_later = Some(tag));
+                }
+                // 멈출 프로그램을 모아 카드에서 확인받는다. 저장하지 않은 글은 묻지 않고 복원 파일에 남긴다.
+                crate::update::UpdateEvent::Restart => {
+                    let items = this.interrupted(cx);
+                    updater.update(cx, |u, cx| u.ask(items, cx));
+                }
+                crate::update::UpdateEvent::RestartNow(rerun) => {
+                    this.restart_for_update(rerun.clone(), window, cx)
+                }
+                crate::update::UpdateEvent::RunInTerminal(command) => {
+                    let cwd = this.workspaces[this.active_workspace].root.clone();
+                    this.open_tab_at(TabKind::Shell, cwd, Some(command.clone()), window, cx);
+                }
+            },
+        )
         .detach();
         let app = Self {
             workspaces: roots.iter().cloned().map(Workspace::open).collect(),
@@ -538,6 +557,29 @@ impl CozzleApp {
         Self::watch_subagents(cx);
         Self::watch_ai_edits(cx);
         Self::watch_agent_config(cx);
+        // 업데이트로 다시 켰으면 다시 돌릴 명령·이어 열 세션이 있는 터미널을 보지 않아도 바로 띄운다.
+        let restored = roots.is_empty();
+        cx.defer_in(window, move |this: &mut Self, window, cx| {
+            let start: Vec<(usize, usize)> = this
+                .workspaces
+                .iter()
+                .enumerate()
+                .flat_map(|(w, ws)| {
+                    ws.tabs
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, t)| t.startup.is_some() || !t.replay.is_empty())
+                        .map(move |(t, _)| (w, t))
+                })
+                .collect();
+            for (w, t) in start {
+                this.make_terminal(w, t, window, cx);
+            }
+            // 폴더를 받아 켰으면 복원하지 않았으니 다음 복원을 위해 남겨 둔다.
+            if restored {
+                crate::session::clear_restore();
+            }
+        });
         app
     }
 
@@ -2357,12 +2399,31 @@ impl CozzleApp {
             return;
         }
         let (id, file) = (tab.id, tab.file.clone().unwrap_or_default());
-        match ws_git::read_text(&file) {
+        let recovered = tab.recovered.clone();
+        let cursor = tab.cursor;
+        let read = match recovered.clone() {
+            Some(text) => Ok(text),
+            None => ws_git::read_text(&file),
+        };
+        match read {
             Ok(text) => {
                 let editor = self.make_editor(&file, text, window, cx);
+                if let Some((line, column)) = cursor {
+                    editor.update(cx, |state, cx| {
+                        state.set_cursor_position(
+                            gpui_kit::component::input::Position::new(line, column),
+                            window,
+                            cx,
+                        )
+                    });
+                }
                 if let Some(tab) = self.tab_mut(id) {
                     tab.editor = Some(editor);
                     tab.modified = ws_git::modified_time(&file);
+                    // 저장하지 않았던 글은 고친 탭으로 되살린다.
+                    tab.dirty = recovered.is_some();
+                    tab.recovered = None;
+                    tab.cursor = None;
                 }
                 // 복원한 편집 탭도 열자마자 입력을 받는다.
                 self.focus_active(window, cx);
@@ -2541,7 +2602,23 @@ impl CozzleApp {
             if let Some(root) = root {
                 options = options.with_env("COZZLE_WORKSPACE", root.to_string_lossy().into_owned());
             }
-            input.push_str(agent_functions());
+            let functions = agent_functions();
+            let replay = std::mem::take(&mut tab.replay);
+            let file = (!replay.is_empty() && !functions.is_empty())
+                .then(|| {
+                    let text = crate::session::replay_text(tr("app.terminal.restored"), &replay);
+                    crate::session::write_replay(tab.id, &text)
+                })
+                .flatten();
+            match file.and_then(|f| f.to_str().map(str::to_owned)) {
+                // 함수 정의를 지우는 clear 뒤에 옛 화면을 보이고 파일은 바로 지운다.
+                Some(file) => {
+                    let quoted = format!("'{}'", file.replace('\'', r"'\''"));
+                    input.push_str(functions.trim_end_matches(" clear\n"));
+                    input.push_str(&format!(" clear; cat -- {quoted}; rm -f -- {quoted}\n"));
+                }
+                None => input.push_str(functions),
+            }
         }
         if let Some(command) = tab.startup.take() {
             input.push_str(&command);
@@ -7038,6 +7115,11 @@ impl CozzleApp {
     /// 다시 켤 때 복원할 상태를 저장한다.
     fn save_session(&self, cx: &App) {
         crate::browser_data::save_session_cookies();
+        crate::session::save(&self.saved_state(cx));
+    }
+
+    /// 다시 켤 때 복원할 상태.
+    fn saved_state(&self, cx: &App) -> crate::session::Saved {
         let workspaces: Vec<crate::session::SavedWorkspace> = self
             .workspaces
             .iter()
@@ -7071,12 +7153,17 @@ impl CozzleApp {
                             cwd,
                             resume,
                             preview: tab.preview,
+                            cursor: tab.editor.as_ref().map(|e| {
+                                let at = e.read(cx).cursor_position();
+                                (at.line, at.character)
+                            }),
+                            restore: Default::default(),
                         }
                     })
                     .collect(),
             })
             .collect();
-        crate::session::save(&crate::session::Saved {
+        crate::session::Saved {
             workspaces,
             active_workspace: self.active_workspace,
             active_tab: self.active_tab,
@@ -7089,10 +7176,174 @@ impl CozzleApp {
                 width: self.inspector_width,
                 hidden: self.inspector_hidden,
             }),
-        });
+            panel: Panel::SAVED.iter().position(|&p| p == self.panel),
+            settings_tab: SettingsTab::ALL
+                .iter()
+                .position(|&t| t == self.settings_tab),
+        }
+    }
+
+    /// 화면 확인용(디버그 `dump`): 그리지 않는 터미널도 새 화면을 한 장 내게 한다.
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_refresh(&self, cx: &mut App) {
+        for terminal in self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter_map(|t| t.terminal.clone())
+        {
+            terminal.update(cx, |s, cx| {
+                s.set_visible(false, cx);
+                s.set_visible(true, cx);
+            });
+        }
+    }
+
+    /// 화면 확인용 상태(디버그 `dump-restore`). 화면을 찍지 않고 탭·터미널 줄·편집 글을 본다.
+    #[cfg(debug_assertions)]
+    pub(crate) fn restore_dump(&self, cx: &App) -> serde_json::Value {
+        let tabs = |ws: &Workspace| -> Vec<serde_json::Value> {
+            ws.tabs
+                .iter()
+                .map(|tab| {
+                    let terminal = tab.terminal.as_ref().map(|t| t.read(cx));
+                    serde_json::json!({
+                        "id": tab.id,
+                        "kind": crate::session::kind_name(tab.kind),
+                        "title": tab.title,
+                        "cwd": terminal.and_then(|t| t.cwd()).unwrap_or(&tab.cwd),
+                        "url": tab.browser.as_ref().map(|b| b.read(cx).url(cx)),
+                        "file": tab.file,
+                        "dirty": tab.dirty,
+                        "recovered": tab.recovered,
+                        "foreground": terminal.and_then(|t| t.foreground()).map(|p| p.argv().to_vec()),
+                        "rows": terminal.map(|t| t.frame().rows.iter().map(|r| r.text.trim_end().to_owned()).collect::<Vec<_>>()),
+                        "editor": tab.editor.as_ref().map(|e| e.read(cx).value().to_string()),
+                        "cursor": tab.editor.as_ref().map(|e| { let p = e.read(cx).cursor_position(); [p.line, p.character] }),
+                    })
+                })
+                .collect()
+        };
+        serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "pid": std::process::id(),
+            "update": self.updater.read(cx).debug_stage(),
+            "activeWorkspace": self.active_workspace,
+            "activeTab": self.active_tab,
+            "split": self.split.is_some(),
+            "panel": Panel::SAVED.iter().position(|&p| p == self.panel),
+            "settingsTab": SettingsTab::ALL.iter().position(|&t| t == self.settings_tab),
+            "workspaces": self.workspaces.iter().map(|ws| serde_json::json!({
+                "name": ws.name,
+                "root": ws.root,
+                "tabs": tabs(ws),
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    /// 업데이트로 다시 켜면 멈출 터미널 프로그램.
+    fn interrupted(&self, cx: &App) -> Vec<crate::update::Interrupted> {
+        let mut out = Vec::new();
+        for ws in &self.workspaces {
+            for tab in &ws.tabs {
+                let Some(terminal) = &tab.terminal else {
+                    continue;
+                };
+                let Some(process) = terminal.read(cx).foreground().filter(|p| !p.is_shell()) else {
+                    continue;
+                };
+                let program = crate::workspace::program_title(process.name(), process.argv())
+                    .map_or_else(|| process.name().to_owned(), |(name, _)| name);
+                // ponytail: 앱의 PATH로 찾는다. 못 찾으면 절대 경로 그대로 다시 돌린다(그래도 돈다).
+                let on_path = |name: &str| {
+                    std::env::split_paths(&std::env::var_os("PATH")?)
+                        .map(|dir| dir.join(name))
+                        .find(|p| p.is_file())
+                };
+                let rerun = match Self::terminal_agent(terminal, cx) {
+                    Some(_) => None,
+                    None => {
+                        crate::workspace::rerun_command(process.argv(), on_path).or_else(|| {
+                            crate::workspace::rerun_command(&[process.name().to_owned()], on_path)
+                        })
+                    }
+                };
+                out.push(crate::update::Interrupted {
+                    tab: tab.id,
+                    place: format!(
+                        "{} · {}",
+                        ws.name,
+                        tab_name(tab).unwrap_or_else(|| tab.kind.label().into())
+                    ),
+                    program,
+                    checked: rerun.is_some(),
+                    rerun,
+                });
+            }
+        }
+        out
+    }
+
+    /// 업데이트로 다시 켠다. 터미널 스크롤백 끝·저장하지 않은 글·다시 돌릴 명령을 restore.json에 남기고 끝낸다.
+    /// 복원 파일을 못 쓰면 끝내지 않는다(저장하지 않은 글을 잃지 않게).
+    fn restart_for_update(
+        &mut self,
+        rerun: Vec<(usize, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let terminals: Vec<(usize, Entity<TerminalState>)> = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter_map(|t| Some((t.id, t.terminal.clone()?)))
+            .collect();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut scrollback = std::collections::HashMap::new();
+            for (id, terminal) in terminals {
+                let lines = term_find::tail(&terminal, crate::session::SCROLLBACK_LINES, cx).await;
+                scrollback.insert(id, lines);
+            }
+            let _ = this.update(cx, |this, cx| {
+                let mut saved = this.saved_state(cx);
+                for (ws, saved_ws) in this.workspaces.iter().zip(&mut saved.workspaces) {
+                    for (tab, saved_tab) in ws.tabs.iter().zip(&mut saved_ws.tabs) {
+                        let restore = &mut saved_tab.restore;
+                        restore.scrollback = scrollback.remove(&tab.id).unwrap_or_default();
+                        if tab.dirty {
+                            restore.buffer =
+                                tab.editor.as_ref().map(|e| e.read(cx).value().to_string());
+                        }
+                        if saved_tab.resume.is_none() {
+                            restore.rerun = rerun
+                                .iter()
+                                .find(|(id, _)| *id == tab.id)
+                                .map(|(_, c)| c.clone());
+                        }
+                    }
+                }
+                match crate::session::save_with_restore(&saved) {
+                    Ok(()) => {
+                        this.discard_all();
+                        cx.quit();
+                    }
+                    Err(error) => {
+                        this.alert(tr("app.alert.restore_failed"), error.to_string(), true);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     fn restore_session(&mut self, saved: &crate::session::Saved) {
+        if let Some(&panel) = saved.panel.and_then(|i| Panel::SAVED.get(i)) {
+            self.panel = panel;
+        }
+        if let Some(&tab) = saved.settings_tab.and_then(|i| SettingsTab::ALL.get(i)) {
+            self.settings_tab = tab;
+        }
         if let Some(side) = saved.sidebar {
             self.sidebar_width = side.width.clamp(SIDE_MIN, SIDE_MAX);
             self.sidebar_hidden = side.hidden;
@@ -7116,9 +7367,11 @@ impl CozzleApp {
                     .iter()
                     .enumerate()
                     // 그새 지워진 파일의 편집 탭·서브에이전트 보기는 되살리지 않는다.
+                    // 저장하지 않은 글이 있는 편집 탭은 파일이 없어도 되살린다.
                     .filter(|(_, saved)| {
                         !matches!(saved.kind, TabKind::Editor | TabKind::Subagent)
                             || saved.file.as_ref().is_some_and(|f| f.is_file())
+                            || (saved.kind == TabKind::Editor && saved.restore.buffer.is_some())
                     })
                     .map(|(index, saved)| {
                         let cwd = if saved.cwd.is_dir() {
@@ -7137,7 +7390,11 @@ impl CozzleApp {
                         tab.startup = saved
                             .resume
                             .as_ref()
-                            .and_then(|(agent, id)| crate::session::resume_command(*agent, id));
+                            .and_then(|(agent, id)| crate::session::resume_command(*agent, id))
+                            .or_else(|| saved.restore.rerun.as_ref().map(|c| format!("{c}\n")));
+                        tab.replay = saved.restore.scrollback.clone();
+                        tab.recovered = saved.restore.buffer.clone();
+                        tab.cursor = saved.cursor;
                         if let Some(split) = saved_split.filter(|s| s.workspace == w) {
                             for (pane, &at) in split.panes.iter().enumerate() {
                                 if at == index {
