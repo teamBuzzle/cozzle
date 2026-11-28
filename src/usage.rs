@@ -320,6 +320,13 @@ fn fetch_plan() -> Option<String> {
 /// Claude Code가 저장한 OAuth 접근 토큰. macOS는 키체인, 그 밖은 `<설정 폴더>/.credentials.json`.
 /// 토큰은 사용량 요청 말고는 어디에도 내보내지 않는다(출력·기록·파일 금지).
 fn oauth_token() -> Option<String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // 키체인이 거절하면(허용하지 않음·접근 목록에 없음) 이번 실행 동안 다시 묻지 않는다.
+    // 계속 물으면 5분마다 암호 창이 뜬다.
+    static REFUSED: AtomicBool = AtomicBool::new(false);
+    if REFUSED.load(Ordering::Relaxed) {
+        return None;
+    }
     let json = if cfg!(target_os = "macos") {
         let out = std::process::Command::new("security")
             .args(["find-generic-password", "-a", &keychain_account(), "-s"])
@@ -331,6 +338,10 @@ fn oauth_token() -> Option<String> {
             .stderr(std::process::Stdio::null())
             .output()
             .ok()?;
+        if !out.status.success() {
+            REFUSED.store(true, Ordering::Relaxed);
+            return None;
+        }
         String::from_utf8(out.stdout).ok()?
     } else {
         let claude = sessions::claude_dir(&sessions::home_dir()?);
