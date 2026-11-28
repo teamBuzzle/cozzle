@@ -16,6 +16,8 @@ pub enum TabKind {
     Graph,
     /// 파일 편집. 새 탭 메뉴에는 없고 파일 목록·`cozzle open`으로만 연다.
     Editor,
+    /// 서브에이전트 진행 보기. 사이드바의 서브에이전트 행으로만 연다. `file`이 그 기록 파일이다.
+    Subagent,
 }
 
 impl TabKind {
@@ -27,6 +29,7 @@ impl TabKind {
             TabKind::Browser => "브라우저",
             TabKind::Graph => "Git 그래프",
             TabKind::Editor => "편집기",
+            TabKind::Subagent => "서브에이전트",
         }
     }
 }

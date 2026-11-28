@@ -63,6 +63,7 @@ fn kind_name(kind: TabKind) -> &'static str {
         TabKind::Browser => "browser",
         TabKind::Graph => "graph",
         TabKind::Editor => "editor",
+        TabKind::Subagent => "subagent",
     }
 }
 
@@ -143,6 +144,7 @@ fn from_json(value: &Value) -> Option<Saved> {
                             "browser" => TabKind::Browser,
                             "graph" => TabKind::Graph,
                             "editor" => TabKind::Editor,
+                            "subagent" => TabKind::Subagent,
                             _ => return None,
                         };
                         let resume = tab["resume"].as_object().and_then(|r| {

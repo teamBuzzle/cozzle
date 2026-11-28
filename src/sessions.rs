@@ -87,7 +87,7 @@ pub fn latest_id(agent: Agent, cwd: &Path) -> Option<String> {
 pub fn latest_file(agent: Agent, cwd: &Path) -> Option<PathBuf> {
     let home = home_dir()?;
     let files: Vec<PathBuf> = match agent {
-        Agent::Claude => fs::read_dir(claude_project_dir(&home, cwd))
+        Agent::Claude => fs::read_dir(claude_project_dir(&claude_dir(&home), cwd))
             .ok()?
             .flatten()
             .map(|e| e.path())
@@ -130,7 +130,7 @@ pub fn agent_of_word(word: &str) -> Option<Agent> {
     }
 }
 
-fn home_dir() -> Option<PathBuf> {
+pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
@@ -142,18 +142,25 @@ fn workspace_name(root: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Claude Code 설정·기록 폴더. Claude Code처럼 `CLAUDE_CONFIG_DIR`가 있으면 그것을 쓴다.
+pub fn claude_dir(home: &Path) -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map_or_else(|| home.join(".claude"), PathBuf::from)
+}
+
 /// Claude Code는 영문자·숫자가 아닌 글자를 모두 '-'로 바꿔 폴더 이름을 만든다.
-fn claude_project_dir(home: &Path, root: &Path) -> PathBuf {
+pub fn claude_project_dir(claude: &Path, root: &Path) -> PathBuf {
     let encoded: String = root
         .to_string_lossy()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    home.join(".claude").join("projects").join(encoded)
+    claude.join("projects").join(encoded)
 }
 
 fn claude_sessions(home: &Path, root: &Path) -> Vec<Session> {
-    let Ok(read) = fs::read_dir(claude_project_dir(home, root)) else {
+    let Ok(read) = fs::read_dir(claude_project_dir(&claude_dir(home), root)) else {
         return Vec::new();
     };
     read.flatten()
@@ -266,7 +273,7 @@ fn read_codex(path: &Path, roots: &[PathBuf]) -> Option<Session> {
     })
 }
 
-fn json_lines(path: &Path) -> impl Iterator<Item = Value> {
+pub fn json_lines(path: &Path) -> impl Iterator<Item = Value> {
     File::open(path)
         .ok()
         .map(BufReader::new)
@@ -327,7 +334,10 @@ mod tests {
 
     #[test]
     fn encodes_claude_project_dir() {
-        let dir = claude_project_dir(Path::new("/h"), Path::new("/Users/me/dev/buzzle-workspace"));
+        let dir = claude_project_dir(
+            Path::new("/h/.claude"),
+            Path::new("/Users/me/dev/buzzle-workspace"),
+        );
         assert_eq!(
             dir,
             PathBuf::from("/h/.claude/projects/-Users-me-dev-buzzle-workspace")

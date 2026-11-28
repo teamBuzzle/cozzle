@@ -13,6 +13,7 @@ mod session;
 mod sessions;
 mod settings;
 mod shortcuts;
+mod subagents;
 mod theme;
 mod usage;
 mod workspace;

@@ -80,6 +80,7 @@ fn kind_name(kind: TabKind) -> &'static str {
         TabKind::Browser => "browser",
         TabKind::Graph => "graph",
         TabKind::Editor => "editor",
+        TabKind::Subagent => "subagent",
     }
 }
 
@@ -211,6 +212,10 @@ impl CozzleApp {
                 }
                 None => Err("open <파일> [--line N]".into()),
             }),
+            Some("agents") => Answer::Now(
+                self.resolve_tab(args.word(1), caller)
+                    .map(|(w, t)| self.subagents_json(w, t, cx)),
+            ),
             Some("search") => Answer::Now(self.search_command(&args, caller)),
             Some("git") => Answer::Now(self.git_command(&args, caller)),
             Some("panel") => Answer::Now(match args.word(1).and_then(parse_panel) {

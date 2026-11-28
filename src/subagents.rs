@@ -1,0 +1,383 @@
+//! Claude Code가 띄운 서브에이전트(Agent·Task 도구)의 목록과 진행 기록.
+//!
+//! - 탭의 Claude Code 프로세스는 `<설정 폴더>/sessions/<pid>.json`에 세션 번호와 작업 폴더를 남긴다.
+//! - 서브에이전트 기록: `<설정 폴더>/projects/<폴더>/<세션>/subagents/agent-<id>.jsonl`,
+//!   설명·종류·끝났는지는 옆의 `agent-<id>.meta.json`에 있다. 워크플로가 띄운 것은 `subagents/workflows/<이름>/` 아래.
+//!
+//! 기록 파일만 읽는다. 서브에이전트 프로세스를 만들거나 끄지 않는다.
+//! Codex 기록에는 하위 에이전트가 따로 남지 않아 Claude Code만 다룬다.
+
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use serde_json::Value;
+
+use crate::sessions::{self, Agent};
+
+/// 끝났다는 표시 없이 이만큼 기록이 멈추면 멈춘 것으로 본다. 긴 빌드 하나를 기다리는 동안은 넘지 않게 넉넉히 잡는다.
+const STALE: Duration = Duration::from_secs(10 * 60);
+/// 진행 보기가 기록 끝에서 읽는 크기.
+const LOG_TAIL: u64 = 512 << 10;
+/// 진행 보기에 남기는 항목 수.
+const MAX_ENTRIES: usize = 300;
+const SUMMARY_CHARS: usize = 160;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum State {
+    Running,
+    Done,
+    /// 끝났다는 표시 없이 오래 멈췄다. 중간에 꺼졌을 수 있다.
+    Stopped,
+}
+
+impl State {
+    pub fn label(self) -> &'static str {
+        match self {
+            State::Running => "실행 중",
+            State::Done => "완료",
+            State::Stopped => "멈춤",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Subagent {
+    pub id: String,
+    /// 띄울 때 붙인 설명. 없으면 종류.
+    pub name: String,
+    pub kind: String,
+    pub state: State,
+    pub started: SystemTime,
+    /// 시작부터 끝날 때(도는 중이면 지금)까지.
+    pub elapsed: Duration,
+    pub path: PathBuf,
+}
+
+/// 이 터미널의 Claude Code 프로세스가 쓰는 세션 기록 파일.
+/// 프로세스가 남긴 세션 정보가 없으면 그 폴더에서 가장 최근 기록으로 어림한다.
+pub fn session_file(pid: u32, cwd: &Path) -> Option<PathBuf> {
+    let claude = sessions::claude_dir(&sessions::home_dir()?);
+    let info = fs::read_to_string(claude.join("sessions").join(format!("{pid}.json")))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    if let Some(info) = info
+        && let Some(id) = info["sessionId"].as_str()
+        && safe_id(id)
+    {
+        let dir = info["cwd"].as_str().map_or(cwd, Path::new);
+        return Some(sessions::claude_project_dir(&claude, dir).join(format!("{id}.jsonl")));
+    }
+    sessions::latest_file(Agent::Claude, cwd)
+}
+
+fn safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// 세션이 띄운 서브에이전트 전부. 먼저 띄운 것이 앞. 설명 파일만 읽어 가볍다.
+pub fn list(session: &Path) -> Vec<Subagent> {
+    let mut files = Vec::new();
+    collect(&session.with_extension("").join("subagents"), &mut files);
+    let now = SystemTime::now();
+    let mut agents: Vec<Subagent> = files
+        .into_iter()
+        .filter_map(|path| read(path, now))
+        .collect();
+    agents.sort_by_key(|a| a.started);
+    agents
+}
+
+fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(read) = fs::read_dir(dir) else { return };
+    for entry in read.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect(&path, out);
+        } else if path.extension().is_some_and(|e| e == "jsonl")
+            && path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("agent-"))
+        {
+            out.push(path);
+        }
+    }
+}
+
+fn read(path: PathBuf, now: SystemTime) -> Option<Subagent> {
+    let stem = path.file_stem()?.to_string_lossy().into_owned();
+    let meta: Value = fs::read_to_string(path.with_extension("meta.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null);
+    let file = fs::metadata(&path).ok()?;
+    let modified = file.modified().ok()?;
+    let started = file.created().unwrap_or(modified);
+    let state = if meta["finished"] == true {
+        State::Done
+    } else if now.duration_since(modified).unwrap_or_default() > STALE {
+        State::Stopped
+    } else {
+        State::Running
+    };
+    let end = if state == State::Running {
+        now
+    } else {
+        modified
+    };
+    let kind = meta["agentType"].as_str().unwrap_or("agent").to_owned();
+    let name = meta["description"]
+        .as_str()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| kind.clone(), str::to_owned);
+    Some(Subagent {
+        id: stem.trim_start_matches("agent-").to_owned(),
+        name,
+        kind,
+        state,
+        started,
+        elapsed: end.duration_since(started).unwrap_or_default(),
+        path,
+    })
+}
+
+/// 경과 시간을 짧게. 12초, 3분 5초, 1시간 20분.
+pub fn elapsed_label(elapsed: Duration) -> String {
+    let secs = elapsed.as_secs();
+    match secs {
+        0..60 => format!("{secs}초"),
+        60..3_600 => format!("{}분 {}초", secs / 60, secs % 60),
+        _ => format!("{}시간 {}분", secs / 3_600, secs % 3_600 / 60),
+    }
+}
+
+/// 진행 보기 한 줄.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Entry {
+    /// 서브에이전트가 받은 요청(사용자 메시지).
+    Prompt(String),
+    /// 서브에이전트의 답.
+    Text(String),
+    Tool {
+        name: String,
+        summary: String,
+    },
+    Result {
+        summary: String,
+        failed: bool,
+    },
+}
+
+/// 서브에이전트 기록의 진행. 맨 앞 요청과 기록 끝부분만 읽는다.
+pub fn log(path: &Path) -> Vec<Entry> {
+    let Ok(mut file) = File::open(path) else {
+        return Vec::new();
+    };
+    let len = file.metadata().map_or(0, |m| m.len());
+    let start = len.saturating_sub(LOG_TAIL);
+    let mut entries = Vec::new();
+    if start > 0 {
+        // 첫 줄이 처음 받은 요청이다.
+        let mut first = String::new();
+        BufReader::new(&file).read_line(&mut first).ok();
+        if let Ok(value) = serde_json::from_str::<Value>(&first) {
+            entries.extend(record_entries(&value));
+        }
+        entries.push(Entry::Text("… (앞부분 생략)".into()));
+    }
+    let mut bytes = Vec::new();
+    if file.seek(SeekFrom::Start(start)).is_ok() {
+        file.read_to_end(&mut bytes).ok();
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    // 중간에서 잘린 첫 줄은 버린다.
+    let text = if start > 0 {
+        text.split_once('\n').map_or("", |(_, rest)| rest)
+    } else {
+        &text
+    };
+    let tail: Vec<Entry> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .flat_map(|value| record_entries(&value))
+        .collect();
+    let skip = tail.len().saturating_sub(MAX_ENTRIES);
+    entries.extend(tail.into_iter().skip(skip));
+    entries
+}
+
+fn record_entries(value: &Value) -> Vec<Entry> {
+    let role = value["type"].as_str().unwrap_or_default();
+    if role != "user" && role != "assistant" {
+        return Vec::new();
+    }
+    let content = &value["message"]["content"];
+    if let Some(text) = content.as_str() {
+        return clean(text).map(Entry::Prompt).into_iter().collect();
+    }
+    let Some(items) = content.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| match item["type"].as_str()? {
+            "text" => {
+                let text = clean(item["text"].as_str()?)?;
+                Some(if role == "user" {
+                    Entry::Prompt(text)
+                } else {
+                    Entry::Text(text)
+                })
+            }
+            "tool_use" => Some(Entry::Tool {
+                name: item["name"].as_str()?.to_owned(),
+                summary: tool_summary(&item["input"]),
+            }),
+            "tool_result" => {
+                let text = match &item["content"] {
+                    Value::String(text) => text.clone(),
+                    Value::Array(parts) => parts
+                        .iter()
+                        .filter_map(|p| p["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    _ => String::new(),
+                };
+                Some(Entry::Result {
+                    summary: first_line(&text),
+                    failed: item["is_error"] == true,
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// 시스템이 끼워 넣은 `<system-reminder>` 덩어리를 걷어 낸다.
+fn clean(text: &str) -> Option<String> {
+    let mut rest = text.trim();
+    while rest.starts_with("<system-reminder>") {
+        rest = rest
+            .split_once("</system-reminder>")
+            .map_or("", |(_, after)| after)
+            .trim_start();
+    }
+    (!rest.is_empty()).then(|| rest.to_owned())
+}
+
+/// 도구 입력에서 사람이 알아볼 한 줄.
+fn tool_summary(input: &Value) -> String {
+    [
+        "description",
+        "command",
+        "file_path",
+        "path",
+        "pattern",
+        "url",
+        "query",
+        "prompt",
+    ]
+    .iter()
+    .find_map(|key| input[key].as_str())
+    .map(first_line)
+    .unwrap_or_default()
+}
+
+fn first_line(text: &str) -> String {
+    let line = text.trim().lines().next().unwrap_or_default().trim();
+    let mut out: String = line.chars().take(SUMMARY_CHARS).collect();
+    if line.chars().count() > SUMMARY_CHARS {
+        out.push('…');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cozzle-sub-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn lists_subagents_with_state() {
+        let dir = temp_dir("list");
+        let session = dir.join("s1.jsonl");
+        fs::write(&session, "").unwrap();
+        let subs = dir.join("s1").join("subagents");
+        fs::create_dir_all(subs.join("workflows").join("wf")).unwrap();
+        fs::write(subs.join("agent-a1.jsonl"), "{}\n").unwrap();
+        fs::write(
+            subs.join("agent-a1.meta.json"),
+            r#"{"agentType":"general-purpose","description":"로그인 버그 찾기","finished":true}"#,
+        )
+        .unwrap();
+        fs::write(subs.join("workflows/wf/agent-a2.jsonl"), "{}\n").unwrap();
+        fs::write(
+            subs.join("workflows/wf/agent-a2.meta.json"),
+            r#"{"agentType":"Explore"}"#,
+        )
+        .unwrap();
+        fs::write(subs.join("other.jsonl"), "{}\n").unwrap();
+        let mut agents = list(&session);
+        fs::remove_dir_all(&dir).unwrap();
+        agents.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(agents.len(), 2);
+        assert_eq!(agents[0].name, "로그인 버그 찾기");
+        assert_eq!(agents[0].state, State::Done);
+        assert_eq!(agents[1].name, "Explore");
+        assert_eq!(agents[1].state, State::Running);
+    }
+
+    #[test]
+    fn reads_progress() {
+        let dir = temp_dir("log");
+        let path = dir.join("agent-a1.jsonl");
+        let lines = [
+            r#"{"type":"user","message":{"content":"<system-reminder>x</system-reminder>\n설정 화면 고쳐줘"}}"#,
+            r#"{"type":"attachment"}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"..."},{"type":"tool_use","name":"Bash","input":{"command":"cargo test\n--all","description":"테스트 실행"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok\nmore","is_error":false}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"실패"}],"is_error":true}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"다 고쳤다"}]}}"#,
+        ];
+        fs::write(&path, lines.join("\n")).unwrap();
+        let entries = log(&path);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            entries,
+            vec![
+                Entry::Prompt("설정 화면 고쳐줘".into()),
+                Entry::Tool {
+                    name: "Bash".into(),
+                    summary: "테스트 실행".into()
+                },
+                Entry::Result {
+                    summary: "ok".into(),
+                    failed: false
+                },
+                Entry::Result {
+                    summary: "실패".into(),
+                    failed: true
+                },
+                Entry::Text("다 고쳤다".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn labels_elapsed() {
+        assert_eq!(elapsed_label(Duration::from_secs(12)), "12초");
+        assert_eq!(elapsed_label(Duration::from_secs(185)), "3분 5초");
+        assert_eq!(elapsed_label(Duration::from_secs(4_800)), "1시간 20분");
+    }
+}

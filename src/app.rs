@@ -32,6 +32,8 @@ mod commands;
 pub(crate) mod graph_view;
 #[path = "split.rs"]
 mod split;
+#[path = "subagent_view.rs"]
+mod subagent_view;
 
 const SIDEBAR_WIDTH: f32 = 240.;
 const INSPECTOR_WIDTH: f32 = 304.;
@@ -152,6 +154,8 @@ pub struct CozzleApp {
     bell_flash: Option<usize>,
     /// 설정의 셸 인자 칸.
     shell_args_input: Entity<InputState>,
+    /// 탭마다 띄운 서브에이전트와 진행 보기.
+    sub: subagent_view::Subagents,
 }
 
 /// Cozzle 터미널에서 claude·codex를 부르면 Cozzle CLI 안내와 권한 옵션을 붙인다.
@@ -323,6 +327,7 @@ impl CozzleApp {
             split: None,
             bell_flash: None,
             shell_args_input,
+            sub: Default::default(),
         };
         let mut app = app;
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
@@ -405,6 +410,7 @@ impl CozzleApp {
             }
         })
         .detach();
+        Self::watch_subagents(cx);
         app
     }
 
@@ -1103,7 +1109,7 @@ impl CozzleApp {
         };
         let source = &self.workspaces[w].tabs[t];
         // 같은 파일을 두 탭에서 따로 고치면 한쪽 변경이 덮이므로 편집 탭은 복제하지 않는다.
-        if source.kind == TabKind::Editor {
+        if matches!(source.kind, TabKind::Editor | TabKind::Subagent) {
             return;
         }
         let mut copy = crate::workspace::Tab::new(source.kind, source.cwd.clone());
@@ -1745,6 +1751,7 @@ impl Render for CozzleApp {
         self.ensure_browser(window, cx);
         self.ensure_editor(window, cx);
         self.ensure_partner(window, cx);
+        self.ensure_subagent_log();
         self.show_active_browser(cx);
         self.update_awake(cx);
         if window.focused(cx).is_none() {
@@ -1914,6 +1921,7 @@ fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
         TabKind::Browser => ("globe", theme::accent()),
         TabKind::Graph => ("git-graph", theme::graph()),
         TabKind::Editor => ("file-code", theme::text_secondary()),
+        TabKind::Subagent => ("bot", theme::claude()),
     }
 }
 
@@ -2437,7 +2445,7 @@ fn kind_hint(kind: TabKind) -> Option<String> {
         TabKind::Shell => "새 탭 (터미널)",
         TabKind::Browser => "새 브라우저 탭",
         TabKind::Graph => "새 Git 그래프 탭",
-        TabKind::Editor => return None,
+        TabKind::Editor | TabKind::Subagent => return None,
     })
 }
 
@@ -2780,13 +2788,13 @@ impl CozzleApp {
             .gap(px(1.))
             .child(header)
             .when(ws.open, |list| {
-                list.children(ws.tabs.iter().enumerate().map(|(tab_index, tab)| {
+                list.children(ws.tabs.iter().enumerate().flat_map(|(tab_index, tab)| {
                     let current = index == self.active_workspace && tab_index == self.active_tab;
                     let visual = tab_visual(tab, 14., cx);
                     let tab_id = tab.id;
                     let label = tab_label(tab, cx);
                     let renaming = self.renaming == Some((tab_id, RenamePlace::Sidebar));
-                    div()
+                    let row = div()
                         .id(("sidebar-tab", tab_id))
                         .h(px(ROW_HEIGHT))
                         .flex()
@@ -2855,7 +2863,9 @@ impl CozzleApp {
                                 .truncate()
                                 .child(label)
                                 .into_any_element()
-                        })
+                        });
+                    std::iter::once(row.into_any_element())
+                        .chain(self.subagent_rows(index, tab_id, cx))
                 }))
                 .child(self.render_new_tab(index, cx))
             })
@@ -3198,6 +3208,9 @@ impl CozzleApp {
                         .size_full(),
                 )
                 .into_any_element();
+        }
+        if tab.kind == TabKind::Subagent {
+            return self.render_subagent(tab, cx);
         }
         if let Some(terminal) = &tab.terminal {
             let (menu_terminal, cwd) = (terminal.clone(), tab.cwd.clone());
@@ -4213,9 +4226,9 @@ impl CozzleApp {
                     .tabs
                     .iter()
                     .enumerate()
-                    // 그새 지워진 파일의 편집 탭은 되살리지 않는다.
+                    // 그새 지워진 파일의 편집 탭·서브에이전트 보기는 되살리지 않는다.
                     .filter(|(_, saved)| {
-                        saved.kind != TabKind::Editor
+                        !matches!(saved.kind, TabKind::Editor | TabKind::Subagent)
                             || saved.file.as_ref().is_some_and(|f| f.is_file())
                     })
                     .map(|(index, saved)| {
