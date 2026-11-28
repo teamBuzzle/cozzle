@@ -2,6 +2,13 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.3.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.3.1) - 2026-11-28
+
+### Bug fixes
+
+- 설치 스크립트 출력을 영어로 바꾸고 폴더 상태를 점 대신 글자로 보인다 ([e628e90](https://github.com/teamBuzzle/cozzle/commit/e628e906f7f9520921ee708a1249c5fda68c3e06))
+- **files:** 셸 명령으로 고친 파일도 AI 편집 중 목록에 보인다 ([4f47de1](https://github.com/teamBuzzle/cozzle/commit/4f47de19d80de74af3bf2b556ba2b5ae6c77387b))
+
 ## [0.3.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.3.0) - 2026-11-28
 
 ### Features
