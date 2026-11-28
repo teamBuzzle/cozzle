@@ -1,0 +1,533 @@
+//! 터미널 안 찾기. 터미널 위 오른쪽에 찾기 줄을 띄우고 스크롤백까지 찾는다.
+//!
+//! 터미널 엔진은 화면에 보이는 줄만 내주므로, 찾기를 열 때 맨 위부터 한 화면씩
+//! 넘기며 줄을 모으고 원래 자리로 돌아온다. 찾은 곳은 글자 칸 위에 색을 덮어 보인다.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_cn::terminal::frame::{TerminalFrame, TerminalRow};
+use gpui_cn::terminal::input::ScrollRequest;
+
+use super::*;
+use crate::shortcuts::{FindInTerminal, FindNext, FindPrevious, ToggleFindCase};
+
+/// 찾은 곳 하나. 줄 바꿈으로 이어진 줄에 걸치면 줄마다 한 조각.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    /// (스크롤백 맨 위에서 센 줄, 시작 칸, 끝 칸(제외)).
+    pub parts: Vec<(usize, u16, u16)>,
+}
+
+impl Hit {
+    fn row(&self) -> usize {
+        self.parts[0].0
+    }
+}
+
+pub struct TermFind {
+    /// 찾기 줄을 띄운 탭.
+    pub tab: usize,
+    terminal: Entity<TerminalState>,
+    pub input: Entity<InputState>,
+    case: bool,
+    rows: Vec<Arc<TerminalRow>>,
+    hits: Vec<Hit>,
+    current: Option<usize>,
+    /// 줄을 모으는 중이면 그 일과 모으기 전 자리. 찾기를 닫으면 멈추고 자리로 돌아간다.
+    scan: Option<(Task<()>, Origin)>,
+    /// 글자 칸 크기와 격자 둘레 여백.
+    cell: Size<Pixels>,
+    inset: Pixels,
+}
+
+/// 줄들에서 `needle`을 찾는다. 줄 바꿈으로 이어진 줄은 한 줄로 본다.
+pub fn find_hits(rows: &[Arc<TerminalRow>], needle: &str, case: bool) -> Vec<Hit> {
+    let fold = |c: char| {
+        if case {
+            c
+        } else {
+            c.to_lowercase().next().unwrap_or(c)
+        }
+    };
+    let needle: Vec<char> = needle.chars().map(fold).collect();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    // (글자, 줄, 칸, 넓이)
+    let mut line: Vec<(char, usize, u16, u16)> = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        for cell in row.cells.iter().filter(|c| !c.spacer) {
+            let text = row.text.get(cell.text.clone()).unwrap_or_default();
+            for ch in text.chars() {
+                line.push((fold(ch), index, cell.column, u16::from(cell.width.max(1))));
+            }
+        }
+        if row.soft_wrapped && index + 1 < rows.len() {
+            continue;
+        }
+        let mut start = 0;
+        while start + needle.len() <= line.len() {
+            let window = &line[start..start + needle.len()];
+            if window.iter().map(|c| c.0).eq(needle.iter().copied()) {
+                let mut parts: Vec<(usize, u16, u16)> = Vec::new();
+                for &(_, row, column, width) in window {
+                    match parts.last_mut() {
+                        Some(part) if part.0 == row => part.2 = part.2.max(column + width),
+                        _ => parts.push((row, column, column + width)),
+                    }
+                }
+                hits.push(Hit { parts });
+                start += needle.len();
+            } else {
+                start += 1;
+            }
+        }
+        line.clear();
+    }
+    hits
+}
+
+/// 다음 프레임이 조건에 맞을 때까지 기다린다. 오래 걸리면 지금 프레임을 돌려준다.
+async fn wait_frame(
+    terminal: &Entity<TerminalState>,
+    cx: &mut AsyncApp,
+    ready: impl Fn(&TerminalFrame) -> bool,
+) -> Arc<TerminalFrame> {
+    for _ in 0..50 {
+        let frame = terminal.read_with(cx, |s, _| s.frame().clone());
+        if ready(&frame) {
+            return frame;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(10))
+            .await;
+    }
+    terminal.read_with(cx, |s, _| s.frame().clone())
+}
+
+/// 스크롤백 맨 위부터 한 화면씩 넘기며 줄을 모으고 보던 자리로 돌아온다.
+/// 도중에 새 출력이 오면 터미널이 맨 아래로 가므로 거기까지만 모은다.
+async fn scan(
+    terminal: &Entity<TerminalState>,
+    origin: Origin,
+    cx: &mut AsyncApp,
+) -> Vec<Arc<TerminalRow>> {
+    let scroll = |request, cx: &mut AsyncApp| {
+        terminal.update(cx, |s, cx| s.scroll(request, cx));
+    };
+    let total = terminal.read_with(cx, |s, _| s.frame().scroll.total_rows);
+    let blank = Arc::new(TerminalRow::default());
+    let mut rows = vec![blank; total];
+    scroll(ScrollRequest::Top, cx);
+    let mut frame = wait_frame(terminal, cx, |f| f.scroll.offset == 0).await;
+    loop {
+        for (i, row) in frame.rows.iter().enumerate() {
+            if let Some(slot) = rows.get_mut(frame.scroll.offset + i) {
+                *slot = row.clone();
+            }
+        }
+        if frame.scroll.at_bottom() {
+            break;
+        }
+        let before = frame.scroll.offset;
+        scroll(
+            ScrollRequest::Lines(frame.scroll.viewport_rows as isize),
+            cx,
+        );
+        frame = wait_frame(terminal, cx, |f| f.scroll.offset != before).await;
+        if frame.scroll.offset == before {
+            break;
+        }
+    }
+    terminal.update(cx, |s, cx| origin.restore(s, cx));
+    // 돌아온 화면을 기준으로 고른 곳을 보이게 하려고 기다린다.
+    wait_frame(terminal, cx, |f| match origin {
+        Origin::Bottom => f.scroll.at_bottom(),
+        Origin::Offset(offset) => f.scroll.offset == offset,
+    })
+    .await;
+    rows
+}
+
+/// 모으기 전에 보던 자리.
+#[derive(Clone, Copy)]
+enum Origin {
+    Bottom,
+    Offset(usize),
+}
+
+impl Origin {
+    fn of(state: &TerminalState) -> Self {
+        let scroll = state.frame().scroll;
+        if scroll.at_bottom() {
+            Origin::Bottom
+        } else {
+            Origin::Offset(scroll.offset)
+        }
+    }
+
+    fn restore(self, state: &mut TerminalState, cx: &mut Context<TerminalState>) {
+        match self {
+            Origin::Bottom => state.scroll(ScrollRequest::Bottom, cx),
+            Origin::Offset(offset) => {
+                state.scroll(ScrollRequest::Top, cx);
+                state.scroll(ScrollRequest::Lines(offset as isize), cx);
+            }
+        }
+    }
+}
+
+impl CozzleApp {
+    /// 터미널 칸에 찾기 동작과 찾기 줄·강조를 붙인다.
+    pub(super) fn with_find(
+        &self,
+        body: Div,
+        tab: usize,
+        terminal: &Entity<TerminalState>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let open = terminal.clone();
+        let body = body
+            .on_action(cx.listener(move |this, _: &FindInTerminal, window, cx| {
+                this.open_find(tab, &open, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FindNext, window, cx| this.step_find(1, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &FindPrevious, window, cx| this.step_find(-1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ToggleFindCase, window, cx| {
+                this.toggle_find_case(window, cx)
+            }));
+        let Some(find) = self.find.as_ref().filter(|f| f.tab == tab) else {
+            return body;
+        };
+        body.child(self.find_marks(find, cx))
+            .child(self.find_bar(find, cx))
+    }
+
+    fn open_find(
+        &mut self,
+        tab: usize,
+        terminal: &Entity<TerminalState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.find.as_ref().is_none_or(|f| f.tab != tab) {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("터미널에서 찾기"));
+            cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+                InputEvent::Change => this.run_find(window, cx),
+                InputEvent::PressEnter { shift, .. } => {
+                    this.step_find(if *shift { -1 } else { 1 }, window, cx)
+                }
+                _ => {}
+            })
+            .detach();
+            self.find = Some(TermFind {
+                tab,
+                terminal: terminal.clone(),
+                input,
+                case: false,
+                rows: Vec::new(),
+                hits: Vec::new(),
+                current: None,
+                scan: None,
+                cell: Size::default(),
+                inset: px(0.),
+            });
+        }
+        let Some(find) = &self.find else {
+            return;
+        };
+        let input = find.input.clone();
+        input.update(cx, |input, cx| input.select_all(window, cx));
+        input.read(cx).focus_handle(cx).focus(window, cx);
+        self.scan_find(window, cx);
+    }
+
+    /// 스크롤백을 다시 모은 뒤 찾는다.
+    fn scan_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(find) = self.find.as_mut() else {
+            return;
+        };
+        if find.scan.is_some() {
+            return;
+        }
+        let terminal = find.terminal.clone();
+        let origin = Origin::of(terminal.read(cx));
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let rows = scan(&terminal, origin, cx).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Some(find) = this.find.as_mut() {
+                    find.rows = rows;
+                    find.scan = None;
+                    this.run_find(window, cx);
+                }
+            });
+        });
+        find.scan = Some((task, origin));
+        cx.notify();
+    }
+
+    /// 모아 둔 줄에서 다시 찾고, 보던 화면에서 가장 가까운 곳을 고른다.
+    fn run_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(find) = self.find.as_mut() else {
+            return;
+        };
+        let needle = find.input.read(cx).value().to_string();
+        find.hits = find_hits(&find.rows, &needle, find.case);
+        let state = find.terminal.read(cx);
+        let appearance = state
+            .appearance()
+            .clone()
+            .with_font_size(state.font_size(cx));
+        let bottom = {
+            let scroll = state.frame().scroll;
+            scroll.offset + scroll.viewport_rows
+        };
+        (find.cell, find.inset) = appearance.measure(window, cx);
+        // 보던 화면 아래 끝에서 위로 가장 가까운 곳. 없으면 맨 끝.
+        find.current = find
+            .hits
+            .iter()
+            .rposition(|h| h.row() < bottom)
+            .or_else(|| find.hits.len().checked_sub(1));
+        self.reveal_find(cx);
+        cx.notify();
+    }
+
+    fn step_find(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(find) = self.find.as_mut() else {
+            return;
+        };
+        // 찾기를 연 뒤 늘어난 출력이 있으면 다시 모은다.
+        let total = find.terminal.read(cx).frame().scroll.total_rows;
+        if total != find.rows.len() && find.scan.is_none() {
+            return self.scan_find(window, cx);
+        }
+        let count = find.hits.len() as isize;
+        if count == 0 {
+            return;
+        }
+        let next = find
+            .current
+            .map_or(0, |c| (c as isize + step).rem_euclid(count));
+        find.current = Some(next as usize);
+        self.reveal_find(cx);
+        cx.notify();
+    }
+
+    fn toggle_find_case(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(find) = self.find.as_mut() {
+            find.case = !find.case;
+            self.run_find(window, cx);
+        }
+    }
+
+    /// 고른 곳이 화면 밖이면 그 줄이 가운데 오게 스크롤한다.
+    fn reveal_find(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = self.find.as_ref() else {
+            return;
+        };
+        let Some(hit) = find.current.and_then(|c| find.hits.get(c)) else {
+            return;
+        };
+        let scroll = find.terminal.read(cx).frame().scroll;
+        let row = hit.row();
+        if row >= scroll.offset && row < scroll.offset + scroll.viewport_rows {
+            return;
+        }
+        let lines = row as isize - scroll.offset as isize - scroll.viewport_rows as isize / 2;
+        find.terminal
+            .update(cx, |s, cx| s.scroll(ScrollRequest::Lines(lines), cx));
+    }
+
+    pub(super) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(find) = self.find.take() {
+            if let Some((_, origin)) = find.scan {
+                find.terminal.update(cx, |s, cx| origin.restore(s, cx));
+            }
+            find.terminal
+                .read(cx)
+                .focus_handle()
+                .clone()
+                .focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// 보이는 줄의 찾은 곳에 색을 덮는다. 고른 곳은 더 진하게.
+    fn find_marks(&self, find: &TermFind, cx: &Context<Self>) -> Div {
+        let scroll = find.terminal.read(cx).frame().scroll;
+        let visible = scroll.offset..scroll.offset + scroll.viewport_rows;
+        let (cell, inset) = (find.cell, find.inset);
+        let marks = find.hits.iter().enumerate().flat_map(|(i, hit)| {
+            let current = find.current == Some(i);
+            hit.parts
+                .iter()
+                .filter(|part| visible.contains(&part.0))
+                .map(move |&(row, start, end)| {
+                    div()
+                        .absolute()
+                        .left(inset + cell.width * f32::from(start))
+                        .top(inset + cell.height * (row - scroll.offset) as f32)
+                        .w(cell.width * f32::from(end - start))
+                        .h(cell.height)
+                        .rounded(px(2.))
+                        .bg(if current {
+                            rgba(0xFF9F0A99)
+                        } else {
+                            rgba(0xFFD60A55)
+                        })
+                })
+                .collect::<Vec<_>>()
+        });
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .children(marks)
+    }
+
+    fn find_bar(&self, find: &TermFind, cx: &Context<Self>) -> impl IntoElement {
+        let needle_empty = find.input.read(cx).value().is_empty();
+        let count = if find.scan.is_some() {
+            "찾는 중…".to_owned()
+        } else if needle_empty {
+            String::new()
+        } else if find.hits.is_empty() {
+            "없음".to_owned()
+        } else {
+            format!("{}/{}", find.current.map_or(0, |c| c + 1), find.hits.len())
+        };
+        let button = |id: &'static str, name: &'static str, on: bool| {
+            div()
+                .id(id)
+                .size(px(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .when(on, |d| d.bg(theme::accent()))
+                .hover(|d| d.bg(theme::selection()))
+                .child(icon(
+                    name,
+                    14.,
+                    if on {
+                        theme::text()
+                    } else {
+                        theme::text_secondary()
+                    },
+                ))
+        };
+        div()
+            .id("terminal-find")
+            .key_context("TerminalFind")
+            // macOS는 메뉴 막대가 ⇧⌘G를 키 바인딩보다 먼저 소스 제어로 보낸다.
+            // 찾기 줄에서는 그것을 이전 찾기로 받는다.
+            .capture_action(cx.listener(|this, _: &ShowSourceControl, window, cx| {
+                cx.stop_propagation();
+                this.step_find(-1, window, cx);
+            }))
+            .absolute()
+            .top(px(6.))
+            .right(px(14.))
+            .w(px(340.))
+            .p(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .rounded(px(8.))
+            .bg(theme::sidebar())
+            .border_1()
+            .border_color(theme::border())
+            .shadow_lg()
+            .text_size(px(12.))
+            // 입력 칸이 Esc를 그냥 넘기므로 여기서 먼저 받아 닫는다.
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.close_find(window, cx);
+                }
+            }))
+            .child(div().flex_1().min_w(px(0.)).child(Input::new(&find.input)))
+            .child(
+                div()
+                    .min_w(px(44.))
+                    .flex()
+                    .justify_center()
+                    .text_color(theme::text_muted())
+                    .child(count),
+            )
+            .child(
+                button("find-case", "case-sensitive", find.case)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_find_case(window, cx))),
+            )
+            .child(
+                button("find-prev", "chevron-up", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.step_find(-1, window, cx))),
+            )
+            .child(
+                button("find-next", "chevron-down", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.step_find(1, window, cx))),
+            )
+            .child(
+                button("find-close", "x", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::find_hits;
+    use gpui_cn::terminal::frame::{CellSpan, TerminalRow};
+
+    /// 글자 하나가 칸 하나인 줄. `wide`의 글자는 두 칸을 쓴다.
+    fn row(text: &str, wrapped: bool) -> Arc<TerminalRow> {
+        let mut row = TerminalRow::default();
+        let mut cells = Vec::new();
+        let mut column = 0;
+        for (at, ch) in text.char_indices() {
+            let width = if ch.is_ascii() { 1 } else { 2 };
+            let mut cell = CellSpan::default();
+            cell.text = at..at + ch.len_utf8();
+            cell.column = column;
+            cell.width = width;
+            cells.push(cell);
+            if width == 2 {
+                let mut spacer = CellSpan::default();
+                spacer.column = column + 1;
+                spacer.spacer = true;
+                cells.push(spacer);
+            }
+            column += u16::from(width);
+        }
+        row.text = text.into();
+        row.cells = cells.into();
+        row.soft_wrapped = wrapped;
+        Arc::new(row)
+    }
+
+    #[test]
+    fn finds_across_rows_cases_and_wide_characters() {
+        let rows = [
+            row("Error: one", false),
+            row("an err", true),
+            row("or here 오류 err", false),
+        ];
+        let hits = find_hits(&rows, "error", false);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].parts, vec![(0, 0, 5)]);
+        // 줄 바꿈으로 이어진 줄에 걸친 곳은 두 조각.
+        assert_eq!(hits[1].parts, vec![(1, 3, 6), (2, 0, 2)]);
+        assert_eq!(find_hits(&rows, "error", true).len(), 1);
+        // 넓은 글자 뒤의 칸 번호.
+        assert_eq!(find_hits(&rows, "류 e", false)[0].parts, vec![(2, 10, 14)]);
+        assert!(find_hits(&rows, "", false).is_empty());
+    }
+}

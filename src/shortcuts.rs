@@ -51,6 +51,10 @@ actions!(
         BringAllToFront,
         OpenWiki,
         ReportIssue,
+        FindInTerminal,
+        FindNext,
+        FindPrevious,
+        ToggleFindCase,
     ]
 );
 
@@ -80,6 +84,25 @@ pub fn terminal_key_bindings() -> Vec<KeyBinding> {
         .map(|(keys, text)| KeyBinding::new(keys, TerminalKeys(text), context))
         .collect()
 }
+
+/// 터미널 찾기 줄의 키. 찾기 줄에 포커스가 있을 때만 걸린다.
+/// ⇧⌘G는 표의 소스 제어와 같은 키지만 이 자리에서는 이전 찾기가 이긴다.
+pub fn find_key_bindings() -> Vec<KeyBinding> {
+    let [next, previous, case] = FIND_KEYS;
+    let context = Some("TerminalFind");
+    vec![
+        KeyBinding::new(next, FindNext, context),
+        KeyBinding::new(previous, FindPrevious, context),
+        KeyBinding::new(case, ToggleFindCase, context),
+    ]
+}
+
+/// 다음·이전 찾기, 대소문자 구분. macOS 밖은 `host_keys`로 바꾼 키와 같다.
+const FIND_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
+    ["cmd-g", "cmd-shift-g", "cmd-alt-c"]
+} else {
+    ["ctrl-shift-g", "ctrl-alt-shift-g", "ctrl-alt-c"]
+};
 
 /// N번째 탭(0부터). ⌘1~⌘9는 1~9번째, ⌘0은 10번째.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
@@ -150,6 +173,7 @@ pub fn table() -> Vec<Shortcut> {
         row("브라우저 화면 크기 바꾸기", "cmd-shift-m", CycleDevice),
         row("파일 저장", "cmd-s", SaveFile),
         row("화면 나누기·합치기", "cmd-\\", ToggleSplit),
+        row("터미널에서 찾기", "cmd-f", FindInTerminal),
     ];
     // 앱·창 다루기는 macOS 관례 키. 다른 운영체제는 창 관리자가 맡는다.
     if cfg!(target_os = "macos") {
@@ -365,6 +389,14 @@ mod tests {
             keys.sort();
             keys.dedup();
             assert_eq!(keys.len(), count, "단축키가 겹칩니다");
+        }
+    }
+
+    #[test]
+    fn find_keys_follow_the_host_rule() {
+        let mac = ["cmd-g", "cmd-shift-g", "cmd-alt-c"];
+        for (key, mac) in FIND_KEYS.iter().zip(mac) {
+            assert_eq!(*key, host_keys(mac));
         }
     }
 

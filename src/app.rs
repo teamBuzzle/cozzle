@@ -35,6 +35,8 @@ pub(crate) mod graph_view;
 mod split;
 #[path = "subagent_view.rs"]
 mod subagent_view;
+#[path = "term_find.rs"]
+mod term_find;
 
 const SIDEBAR_WIDTH: f32 = 240.;
 const INSPECTOR_WIDTH: f32 = 304.;
@@ -155,6 +157,8 @@ pub struct CozzleApp {
     awake: Option<std::process::Child>,
     /// 저장하지 않은 채 닫으려 한 편집 탭. 한 번 더 닫으면 변경을 버리고 닫는다.
     discard_armed: Option<usize>,
+    /// 터미널 찾기 줄. 한 번에 한 탭에만 띄운다.
+    find: Option<term_find::TermFind>,
     /// 창이 앞에 있는지. 앞에서 보고 있는 일은 운영체제 알림으로 띄우지 않는다.
     window_active: bool,
     /// 가운데를 둘로 나눠 보고 있으면 두 칸.
@@ -336,6 +340,7 @@ impl CozzleApp {
             ipc_env: Vec::new(),
             awake: None,
             discard_armed: None,
+            find: None,
             window_active: true,
             split: None,
             bell_flash: None,
@@ -3371,8 +3376,16 @@ impl CozzleApp {
                 .child(Terminal::new(("terminal", terminal.entity_id()), terminal))
                 // 밝은 테마에서도 보이게 버즐 블루로 덮는다.
                 .when(self.bell_flash == Some(tab.id), |d| {
-                    d.child(div().absolute().size_full().bg(rgba(0x4DA3FF40)))
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .bg(rgba(0x4DA3FF40)),
+                    )
                 })
+                .map(|d| self.with_find(d, tab.id, terminal, cx))
                 .into_any_element();
         }
         let message = |text: String| {

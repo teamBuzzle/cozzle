@@ -77,6 +77,7 @@ fn main() {
                 .filter(|binding| !binding.action().name().contains("ResetFontSize"));
             cx.bind_keys(terminal_keys);
             cx.bind_keys(shortcuts::terminal_key_bindings());
+            cx.bind_keys(shortcuts::find_key_bindings());
             let bindings = shortcuts::bindings(cx);
             cx.bind_keys(bindings);
             menubar::init(cx);
