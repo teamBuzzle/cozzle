@@ -6,6 +6,10 @@
 
 cozzle 是一个智能体开发环境（ADE，Agentic Development Environment）：在同一个原生窗口里，你和编码智能体（Claude Code、Codex）共享终端、浏览器、Git 历史和文件。由 Buzzle 团队使用 Rust 和 [gpui](https://www.gpui.rs/) 开发。
 
+<p align="center"><img src="assets/screenshots/main-window.png" alt="终端、文件树和状态栏"></p>
+
+<p align="center"><img src="assets/screenshots/graph-tab.png" alt="Git 图标签页"></p>
+
 ## 安装
 
 macOS(Apple 芯片和 Intel)。在终端中运行:

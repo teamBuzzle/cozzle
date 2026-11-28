@@ -23,6 +23,7 @@
 //! - `pan x y 픽셀` 그 자리에서 트랙패드로 픽셀만큼 굴리기(양수면 위로)
 //! - `dump-files 파일` 파일 목록 줄의 상태 글자·점·도움말을 JSON으로 남기기
 //! - `dump-menu 파일` 열린 우클릭 메뉴 항목과 터미널의 고른 글을 JSON으로 남기기
+//! - `shot 파일` 창이 그린 한 프레임을 PNG로 쓰기(`shot` 기능으로 빌드했을 때만, 화면 녹화 없이)
 
 use std::time::Duration;
 
@@ -89,6 +90,25 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                         let state = this.update(cx, |app, cx| app.restore_dump(cx));
                         if let Ok(state) = state {
                             let _ = std::fs::write(path, state.to_string());
+                        }
+                    }
+                    // 화면을 녹화하지 않는다. 창이 그린 장면을 다시 그려(화면에 내보내지 않고) 그 픽셀을 PNG로 쓴다.
+                    #[cfg(feature = "shot")]
+                    Some("shot") => {
+                        let target = line["shot".len()..].trim().to_owned();
+                        let shot = cx.update(|window, cx| {
+                            window.draw(cx).clear(cx);
+                            window.render_to_image()
+                        });
+                        match shot {
+                            Ok(Ok(image)) => match image.save(&target) {
+                                Ok(()) => {
+                                    eprintln!("shot {target}: {}x{}", image.width(), image.height())
+                                }
+                                Err(err) => eprintln!("shot {target}: {err}"),
+                            },
+                            Ok(Err(err)) => eprintln!("shot {target}: {err}"),
+                            Err(err) => eprintln!("shot {target}: {err}"),
                         }
                     }
                     Some("draw") => {

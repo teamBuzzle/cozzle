@@ -6,6 +6,10 @@
 
 cozzle ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environment): ein einziges natives Fenster, in dem du und deine Coding-Agenten (Claude Code und Codex) Terminals, einen Browser, die Git-Historie und Dateien gemeinsam nutzen. Entwickelt wird es vom Team Buzzle in Rust mit [gpui](https://www.gpui.rs/).
 
+<p align="center"><img src="assets/screenshots/main-window.png" alt="Terminal, Dateibaum und Statusleiste"></p>
+
+<p align="center"><img src="assets/screenshots/graph-tab.png" alt="Git-Graph-Tab"></p>
+
 ## Installation
 
 macOS (Apple Silicon und Intel). Im Terminal ausführen:
