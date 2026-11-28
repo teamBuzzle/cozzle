@@ -5950,19 +5950,13 @@ impl CozzleApp {
                             .id(("file-status", index))
                             .flex_shrink_0()
                             .tooltip(tip(tr(tip_key)));
-                        r.child(if dot {
-                            // 점은 작아 마우스를 올리기 어려워 둘레를 넓혀 받는다.
-                            mark.size(px(14.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(div().size(px(6.)).rounded_full().bg(color))
-                        } else {
+                        // 폴더도 점 대신 글자를 붙여 뜻이 보이게 한다.
+                        r.child(
                             mark.text_size(px(theme::TEXT_CAPTION))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(color)
-                                .child(letter)
-                        })
+                                .child(letter),
+                        )
                     })
             }))
     }

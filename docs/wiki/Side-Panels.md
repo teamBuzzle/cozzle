@@ -45,7 +45,7 @@ The right panel works on the current workspace. Choose a section with the icon t
 - Click a folder to expand or collapse it. Click a file to open it in an [editor tab](File-Editor.md).
 - Hidden files (names that start with a dot) and files and folders that Git ignores (`.gitignore` and similar) are dimmed. Items inside an ignored folder are dimmed too.[^workspace]
 - Changed files have a colored name and a status letter at the right edge, as is conventional in code editors. Hover over a letter to see what it means.
-- A folder that contains changes shows a dot in the color of its most important change: a conflict first, then modified or deleted, then new files. Hover over the dot to see "Contains changes".
+- A folder that contains changes shows the letter of its most important change (C, then M or D, then U or A) in that color. Hover over the letter to see "Contains changes".
 
 | Letter | Color | Meaning |
 |---|---|---|
