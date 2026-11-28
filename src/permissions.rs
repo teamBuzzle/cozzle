@@ -89,6 +89,24 @@ fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
         .child(label)
 }
 
+/// 꼭 해야 하는 일을 누르게 하는 채운 버튼.
+fn primary_button(id: &'static str, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .px(px(10.))
+        .h(px(26.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .bg(theme::accent())
+        .text_size(px(12.))
+        .text_color(rgb(0xFFFFFF))
+        .font_weight(FontWeight::SEMIBOLD)
+        .hover(|s| s.bg(rgb(0x6BB4FF)))
+        .child(label)
+}
+
 fn settings_button(id: &'static str, url: String) -> Stateful<Div> {
     button(id, "설정 열기").on_click(move |_, _, cx| cx.open_url(&url))
 }
@@ -217,15 +235,21 @@ pub fn intro(
     open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
+    // 알림을 아직 묻지 않았거나 꺼 두었으면 그것이 주 버튼이다. 아니면 권한 설정이 주 버튼이다.
     let notify_action = match notify::status() {
         notify::Status::NotDetermined => {
-            Some(button("intro-notify", "알림 허용").on_click(|_, _, _| notify::request()))
+            Some(primary_button("intro-notify", "알림 허용").on_click(|_, _, _| notify::request()))
         }
         notify::Status::Denied => Some(
-            button("intro-notify", "알림 설정 열기")
+            primary_button("intro-notify", "알림 설정 열기")
                 .on_click(|_, _, cx| cx.open_url(NOTIFICATIONS)),
         ),
         _ => None,
+    };
+    let open_button = if notify_action.is_some() {
+        button("intro-open", "권한 설정")
+    } else {
+        primary_button("intro-open", "권한 설정")
     };
     let disk = (full_disk_access() != Some(State::Allowed)).then(|| {
         button("intro-disk", "전체 디스크 접근 열기")
@@ -233,15 +257,28 @@ pub fn intro(
     });
     div()
         .flex_shrink_0()
-        .px(px(12.))
-        .py(px(8.))
+        .mx(px(8.))
+        .mb(px(6.))
+        .pl(px(10.))
+        .pr(px(10.))
+        .py(px(10.))
         .flex()
         .items_center()
-        .gap(px(8.))
-        .bg(theme::sidebar())
-        .border_t_1()
-        .border_color(theme::border())
+        .gap(px(10.))
+        .rounded(px(8.))
+        // 다른 화면과 구분되게 강조색으로 옅게 칠하고 왼쪽에 굵은 선을 둔다.
+        .bg(rgba(0x4DA3FF26))
+        .border_1()
+        .border_color(rgba(0x4DA3FF80))
+        .border_l_4()
         .text_size(px(12.))
+        .child(
+            svg()
+                .path("icons/shield-alert.svg")
+                .size(px(20.))
+                .flex_shrink_0()
+                .text_color(theme::accent()),
+        )
         .child(
             div()
                 .flex_1()
@@ -249,15 +286,32 @@ pub fn intro(
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Cozzle 권한"))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::BOLD)
+                        .child("Cozzle에 권한이 필요합니다"),
+                )
                 .child(
                     div()
                         .text_color(theme::text_secondary())
-                        .child("에이전트 알림을 받으려면 알림을, 터미널에서 ~/Library 같은 보호된 폴더를 쓰려면 전체 디스크 접근(선택)을 허용하세요."),
+                        .child("알림을 허용해야 에이전트가 끝났을 때 알 수 있습니다. 터미널에서 ~/Library 같은 보호된 폴더를 쓰려면 전체 디스크 접근도 허용하세요(선택)."),
                 ),
         )
         .children(notify_action)
         .children(disk)
-        .child(button("intro-open", "권한 설정").on_click(open))
-        .child(button("intro-later", "나중에").on_click(dismiss))
+        .child(open_button.on_click(open))
+        .child(
+            div()
+                .id("intro-later")
+                .flex_shrink_0()
+                .px(px(6.))
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .text_color(theme::text_secondary())
+                .hover(|s| s.text_color(rgb(0xFFFFFF)))
+                .child("나중에")
+                .on_click(dismiss),
+        )
 }
