@@ -1,0 +1,152 @@
+[English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | **Português (Brasil)**
+
+<p align="center"><img src="assets/icon/cozzle-512.png" width="96" alt="Ícone do Cozzle"></p>
+
+# Cozzle
+
+O Cozzle é um ambiente de desenvolvimento agêntico (ADE, Agentic Development Environment): uma única janela nativa em que você e seus agentes de programação (Claude Code e Codex) compartilham terminais, um navegador, o histórico do Git e os arquivos. É desenvolvido pelo time Buzzle em Rust com [gpui](https://www.gpui.rs/). O nome vem de code + puzzle.
+
+## Recursos
+
+**Workspaces e abas**
+- Abra várias pastas de projeto como workspaces. Cada workspace tem suas próprias abas: terminal, navegador, grafo do Git e editor de arquivos.
+- A barra lateral esquerda lista workspaces e abas. O painel direito tem Arquivos, Controle de versão, Busca, Sessões, Notificações e Configurações.
+- Os ícones das abas mostram o favicon do site nas abas de navegador e o programa em execução nas abas de terminal.
+- A paleta de comandos (`⇧⌘P`) executa qualquer ação pelo nome.
+
+**Terminal**
+- As abas de terminal rodam sobre o motor de terminal Ghostty (via `gpui-cn`).
+- Tamanho de fonte ajustável, e as teclas de edição de linha do macOS (`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`) são convertidas no que o shell entende.
+
+**Navegador integrado**
+- As abas de navegador usam a web view do sistema operacional (WKWebView no macOS).
+- Tamanhos de tela predefinidos: ajustar, celular 390×844, tablet 820×1180, PC 1440×900, TV 1920×1080.
+- Inspetor web, além de console, rede, armazenamento, cookies e desempenho, que os agentes podem consultar.
+- Os agentes podem desenhar caixas, destaques, setas e rótulos sobre a página para mostrar do que estão falando. Os desenhos não bloqueiam cliques e acompanham a rolagem.
+
+**Git**
+- Aba de grafo do Git: trilhas de commits, colunas de branches e tags, busca, detalhes do commit, troca para uma branch, tag ou commit e criação de branch. Operações destrutivas (reset, push forçado, exclusão de branch) ficaram de fora de propósito.
+- Painel de controle de versão: ver alterações, fazer commit de todas as alterações (`⌘↩`) e push.
+- Avatares dos autores no grafo (veja em [Acesso à rede](#network-access) exatamente o que é enviado).
+
+**Arquivos e busca**
+- Árvore de arquivos com ícones; arquivos ocultos aparecem esmaecidos.
+- Abas de edição com realce de sintaxe para Rust, TypeScript/TSX, JavaScript, Python, Go, HTML, CSS, JSON, TOML, YAML, Markdown e Bash. Salve com `⌘S`; ao fechar uma aba com alterações não salvas, é preciso fechá-la de novo para descartá-las. Arquivos com mais de 2 MB e arquivos binários não são abertos.
+- O painel de busca executa `git grep` em todo o workspace (arquivos rastreados e não rastreados).
+
+**Integração com Claude Code e Codex**
+- Ao rodar `claude` ou `codex` em um terminal do Cozzle (zsh, bash ou sh), o Cozzle passa ao agente o guia da CLI do Cozzle (`--append-system-prompt` no Claude Code, `developer_instructions` no Codex), para que ele saiba que pode controlar o navegador, os terminais e o editor. Subcomandos como `claude mcp` ou `codex login` não são alterados.
+- A barra de status mostra o modelo de cada agente em execução, a janela de contexto restante e os limites restantes do plano (5 horas e semanal).
+- O painel de sessões lista as sessões recentes do Claude Code e do Codex no workspace e permite retomá-las.
+- Restauração de sessão: feche e reabra o Cozzle e seus workspaces, abas e endereços do navegador voltam; as sessões de agentes que estavam rodando continuam com `--resume`.
+- Manter acordado: enquanto um agente está rodando, o Cozzle impede que a máquina entre em repouso (`caffeinate` no macOS, `systemd-inhibit` no Linux). Pode ser desativado.
+- Pular confirmações de permissão: uma chave que inicia o Claude Code com `--permission-mode bypassPermissions` e o Codex com `--dangerously-bypass-approvals-and-sandbox`. **Vem ativada por padrão**; desative em Configurações (veja [Por que empresas podem confiar no Cozzle](#enterprise)).
+
+## CLI do Cozzle para agentes
+
+Dentro de um terminal do Cozzle, o comando `cozzle` controla o app. Os agentes recebem o guia completo automaticamente ([`src/agent_guide.md`](src/agent_guide.md)); você pode exibi-lo com `cozzle guide`.
+
+```sh
+cozzle browser open http://localhost:3000   # abre na aba de navegador compartilhada e espera carregar
+cozzle browser snapshot                     # elementos clicáveis com refs (e1, e2, ...)
+cozzle browser click e3
+cozzle browser fill e5 "hello@example.com"
+cozzle browser draw box e7 --label "Este botão está vazando"
+cozzle browser console                      # saída do console e erros de JS
+cozzle tab new terminal --name dev --run "pnpm dev"
+cozzle tab read 4 --lines 40
+cozzle open src/main.rs --line 42           # mostra um arquivo em uma aba de edição
+cozzle notify "Pronto" "Os testes passaram"
+```
+
+A saída é [TOON](https://github.com/toon-format/toon), uma notação compacta de JSON que economiza tokens. Erros vão para o stderr com código de saída 1. Por exemplo, `cozzle tab list` imprime:
+
+```
+[2]{id,workspace,kind,title,cwd,active}:
+  3,1,terminal,zsh,/Users/me/app,true
+  4,1,browser,"localhost:3000",/Users/me/app,false
+```
+
+## Atalhos de teclado
+
+| Ação | macOS |
+|---|---|
+| Paleta de comandos | `⇧⌘P` |
+| Nova aba de terminal / navegador / grafo do Git | `⌘T` / `⇧⌘B` / `⇧⌘H` |
+| Fechar / duplicar / renomear aba | `⌘W` / `⇧⌘D` / `F2` |
+| Próxima aba / aba anterior | `⇧⌘]` / `⇧⌘[` (também `⌃⇥` / `⌃⇧⇥`) |
+| Ir para a aba 1–10 / workspace 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
+| Novo workspace / fechar | `⌘N` / `⇧⌘W` |
+| Mostrar/ocultar barra lateral esquerda / painel direito | `⌘B` / `⌥⌘B` |
+| Arquivos / Controle de versão / Busca / Sessões | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Notificações / limpar todas | `⇧⌘N` / `⌥⌘K` |
+| Configurações | `⌘,` |
+| Commit / push | `⌘↩` / `⌥⌘P` |
+| Navegador: barra de endereço / recarregar / voltar / avançar | `⌘L` / `⌘R` / `⌘[` / `⌘]` |
+| Navegador: alternar tamanho de tela | `⇧⌘M` |
+| Salvar arquivo | `⌘S` |
+
+No Linux e no Windows, `⌘` vira `Ctrl`, e as teclas de letra ganham um modificador extra para que atalhos do shell como `Ctrl+W` e `Ctrl+L` continuem funcionando. O painel de Configurações mostra as teclas exatas do seu sistema.
+
+<a id="enterprise"></a>
+## Por que empresas podem confiar no Cozzle
+
+**Local em primeiro lugar.** O Cozzle roda inteiramente na sua máquina. Não há conta nem servidor do Cozzle, e ele não envia seu código, arquivos, saída de terminal ou prompts para lugar nenhum. O que seus agentes enviam aos próprios provedores fica entre você e essas ferramentas; o Cozzle não intermedeia nem registra nada disso.
+
+**Sem telemetria.** O código do Cozzle não tem analytics, rastreamento de uso nem relatório de falhas. Você mesmo pode conferir: todas as requisições de saída estão listadas abaixo.
+
+<a id="network-access"></a>
+**Acesso à rede, na íntegra.** Fora as páginas que você (ou um agente) abre em uma aba de navegador, o Cozzle faz apenas estas requisições:
+
+| Quando | Requisição | O que é enviado |
+|---|---|---|
+| O Claude Code está rodando em um terminal do Cozzle | `GET https://api.anthropic.com/api/oauth/usage`, no máximo uma vez a cada 5 minutos, para mostrar os limites do plano | Seu próprio token OAuth do Claude Code, lido sob demanda do Keychain do macOS (ou de `~/.claude/.credentials.json` nos outros sistemas). O token é passado ao `curl` pela entrada padrão, então nunca aparece na lista de processos. O Cozzle não o salva. |
+| Uma aba de grafo do Git mostra os autores dos commits | Imagem de avatar do Gravatar (`gravatar.com/avatar/<md5>`), ou do GitHub para endereços `users.noreply.github.com` | Apenas o hash MD5 do e-mail do autor. Em endereços noreply do GitHub, o id de usuário ou login que já é público no próprio endereço. Os resultados (inclusive "sem imagem") ficam em cache em `~/.cache/cozzle/avatars`, então cada endereço é consultado uma única vez. |
+| Você digita na barra de endereço algo que não é um endereço | Busca no Google por esse texto | O texto digitado |
+
+**A CLI é local e restrita.** Ao iniciar, o Cozzle escuta apenas em `127.0.0.1`, numa porta livre aleatória, e gera um token aleatório de 48 caracteres a partir da fonte de aleatoriedade do sistema. O endereço e o token são entregues só aos terminais que o Cozzle abre, por variáveis de ambiente. Requisições sem o token correto são recusadas, e o tamanho das requisições é limitado. O link `cozzle` fica em um diretório exclusivo do usuário com permissão `0700`, não em uma pasta temporária compartilhada.
+
+**Nenhum segredo em texto puro.** O Cozzle grava apenas `~/.config/cozzle/settings.json` (tamanho da fonte e duas chaves liga/desliga) e `~/.config/cozzle/session.json` (caminhos dos workspaces, abas, endereços do navegador e ids de sessão dos agentes para a restauração). O Cozzle não grava tokens, senhas nem chaves.
+
+**Você controla as permissões dos agentes.** Pular confirmações de permissão vem ativado por padrão, para ganhar velocidade. Para exigir aprovações, desligue a chave em Configurações ou defina `"bypassPermissions": false` em `~/.config/cozzle/settings.json`. Isso vale para todas as sessões do Claude Code e do Codex iniciadas depois. As flags que você passa por conta própria sempre têm prioridade.
+
+**Ações de Git conservadoras.** A interface do Git não oferece reset, push forçado nem exclusão de branch. Nomes de branch, tag ou digitados que começam com `-` são recusados, para que o Git não os leia como opções.
+
+**Código aberto e auditável.** O Cozzle usa a licença MIT. O app inteiro é uma única base de código em Rust que você pode ler, compilar e auditar.
+
+## Compilar a partir do código-fonte
+
+É preciso uma toolchain estável e recente do Rust (edition 2024).
+
+```sh
+git clone https://github.com/teamBuzzle/cozzle.git
+cd cozzle
+cargo build --release                        # gera target/release/cozzle e target/release/cozzle-cli
+./target/release/cozzle <folder> [<folder> ...]   # abre pastas como workspaces; sem argumentos, restaura a última sessão
+```
+
+Pacote de app para macOS:
+
+```sh
+cargo install cargo-bundle
+cargo bundle --release                       # target/release/bundle/osx/Cozzle.app
+cp target/release/cozzle-cli target/release/bundle/osx/Cozzle.app/Contents/MacOS/
+```
+
+A CLI `cozzle` só fica disponível nos terminais do Cozzle quando o `cozzle-cli` está ao lado do executável do app; por isso a etapa de cópia.
+
+## Plataformas suportadas
+
+- **macOS**: a plataforma principal. O Cozzle é desenvolvido e usado diariamente no macOS.
+- **Linux e Windows**: o código tem ramificações por plataforma (navegador com WebKitGTK / WebView2, atalhos baseados em Ctrl, `systemd-inhibit` no Linux), mas esses builds ainda não são testados com regularidade. A integração com agentes exige zsh, bash ou sh.
+- Por enquanto, a interface está em coreano.
+
+## Contribuições / Feedback
+
+O Cozzle é desenvolvido pelo time Buzzle, e pull requests de fora do time não são aceitos (são fechados automaticamente). A forma de ajudar é pelas issues: [abra uma](https://github.com/teamBuzzle/cozzle/issues/new/choose) como relato de bug, pedido de recurso ou dúvida. As dúvidas podem ser escritas em qualquer idioma. Os guias de uso ficam na [wiki](https://github.com/teamBuzzle/cozzle/wiki).
+
+Relate vulnerabilidades de segurança de forma privada por um [aviso de segurança](https://github.com/teamBuzzle/cozzle/security/advisories/new), e não em uma issue pública. Veja [SECURITY.md](SECURITY.md) e [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licença
+
+MIT. Veja [LICENSE](LICENSE).

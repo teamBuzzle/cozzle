@@ -1,0 +1,152 @@
+[English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | **Español** | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md)
+
+<p align="center"><img src="assets/icon/cozzle-512.png" width="96" alt="Icono de Cozzle"></p>
+
+# Cozzle
+
+Cozzle es un entorno de desarrollo agéntico (ADE, Agentic Development Environment): una sola ventana nativa en la que tú y tus agentes de programación (Claude Code y Codex) compartís terminales, un navegador, el historial de Git y los archivos. Lo desarrolla el equipo de Buzzle en Rust con [gpui](https://www.gpui.rs/). El nombre viene de code + puzzle.
+
+## Funciones
+
+**Espacios de trabajo y pestañas**
+- Abre varias carpetas de proyecto como espacios de trabajo. Cada uno tiene sus propias pestañas: terminal, navegador, grafo de Git y editor de archivos.
+- La barra lateral izquierda muestra los espacios de trabajo y las pestañas. El panel derecho tiene Archivos, Control de código fuente, Búsqueda, Sesiones, Notificaciones y Ajustes.
+- Los iconos de pestaña muestran el favicon del sitio en las pestañas de navegador y el programa en ejecución en las de terminal.
+- La paleta de comandos (`⇧⌘P`) ejecuta cualquier acción por su nombre.
+
+**Terminal**
+- Las pestañas de terminal usan el motor de terminal Ghostty (a través de `gpui-cn`).
+- Tamaño de fuente ajustable, y las teclas de edición de línea de macOS (`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`) se traducen a lo que entiende la shell.
+
+**Navegador integrado**
+- Las pestañas de navegador usan la vista web del sistema operativo (WKWebView en macOS).
+- Tamaños de pantalla predefinidos: ajustar, móvil 390×844, tableta 820×1180, PC 1440×900, TV 1920×1080.
+- Inspector web, además de consola, red, almacenamiento, cookies y rendimiento, que los agentes pueden consultar.
+- Los agentes pueden dibujar recuadros, resaltados, flechas y etiquetas sobre la página para mostrarte a qué se refieren. Los dibujos no bloquean los clics y siguen el desplazamiento.
+
+**Git**
+- Pestaña de grafo de Git: carriles de commits, columnas de ramas y etiquetas, búsqueda, detalle del commit, cambio a una rama, etiqueta o commit, y creación de ramas. Las operaciones destructivas (reset, push forzado, borrar ramas) se han dejado fuera a propósito.
+- Panel de control de código fuente: ver cambios, hacer commit de todos los cambios (`⌘↩`) y push.
+- Avatares de los autores en el grafo (en [Acceso a la red](#network-access) se detalla exactamente qué se envía).
+
+**Archivos y búsqueda**
+- Árbol de archivos con iconos; los archivos ocultos aparecen atenuados.
+- Pestañas de edición con resaltado de sintaxis para Rust, TypeScript/TSX, JavaScript, Python, Go, HTML, CSS, JSON, TOML, YAML, Markdown y Bash. Guarda con `⌘S`; si cierras una pestaña con cambios sin guardar, hay que cerrarla otra vez para descartarlos. No se abren archivos de más de 2 MB ni binarios.
+- El panel de búsqueda ejecuta `git grep` en todo el espacio de trabajo (archivos con y sin seguimiento).
+
+**Integración con Claude Code y Codex**
+- Al ejecutar `claude` o `codex` en una terminal de Cozzle (zsh, bash o sh), Cozzle le pasa al agente la guía de la CLI de Cozzle (`--append-system-prompt` en Claude Code, `developer_instructions` en Codex), para que sepa que puede manejar el navegador, las terminales y el editor. Los subcomandos como `claude mcp` o `codex login` no se tocan.
+- La barra de estado muestra el modelo de cada agente en ejecución, la ventana de contexto restante y los límites restantes del plan (5 horas y semanal).
+- El panel de sesiones lista las sesiones recientes de Claude Code y Codex del espacio de trabajo y permite reanudarlas.
+- Restauración de sesión: cierra y vuelve a abrir Cozzle y recuperarás tus espacios de trabajo, pestañas y direcciones del navegador; las sesiones de agentes que estaban en marcha continúan con `--resume`.
+- Mantener despierto: mientras un agente está en marcha, Cozzle evita que el equipo entre en reposo (`caffeinate` en macOS, `systemd-inhibit` en Linux). Se puede desactivar.
+- Omitir confirmaciones de permisos: un interruptor que inicia Claude Code con `--permission-mode bypassPermissions` y Codex con `--dangerously-bypass-approvals-and-sandbox`. **Está activado por defecto**; puedes desactivarlo en Ajustes (consulta [Por qué las empresas pueden confiar en Cozzle](#enterprise)).
+
+## CLI de Cozzle para agentes
+
+Dentro de una terminal de Cozzle, el comando `cozzle` controla la aplicación. Los agentes reciben la guía completa automáticamente ([`src/agent_guide.md`](src/agent_guide.md)); puedes mostrarla con `cozzle guide`.
+
+```sh
+cozzle browser open http://localhost:3000   # abre en la pestaña de navegador compartida y espera a que cargue
+cozzle browser snapshot                     # elementos clicables con refs (e1, e2, ...)
+cozzle browser click e3
+cozzle browser fill e5 "hello@example.com"
+cozzle browser draw box e7 --label "Este botón se desborda"
+cozzle browser console                      # salida de consola y errores de JS
+cozzle tab new terminal --name dev --run "pnpm dev"
+cozzle tab read 4 --lines 40
+cozzle open src/main.rs --line 42           # muestra un archivo en una pestaña de edición
+cozzle notify "Listo" "Las pruebas pasan"
+```
+
+La salida usa [TOON](https://github.com/toon-format/toon), una notación compacta de JSON que ahorra tokens. Los errores van a stderr con código de salida 1. Por ejemplo, `cozzle tab list` imprime:
+
+```
+[2]{id,workspace,kind,title,cwd,active}:
+  3,1,terminal,zsh,/Users/me/app,true
+  4,1,browser,"localhost:3000",/Users/me/app,false
+```
+
+## Atajos de teclado
+
+| Acción | macOS |
+|---|---|
+| Paleta de comandos | `⇧⌘P` |
+| Nueva pestaña de terminal / navegador / grafo de Git | `⌘T` / `⇧⌘B` / `⇧⌘H` |
+| Cerrar / duplicar / renombrar pestaña | `⌘W` / `⇧⌘D` / `F2` |
+| Pestaña siguiente / anterior | `⇧⌘]` / `⇧⌘[` (también `⌃⇥` / `⌃⇧⇥`) |
+| Ir a la pestaña 1–10 / espacio de trabajo 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
+| Nuevo espacio de trabajo / cerrarlo | `⌘N` / `⇧⌘W` |
+| Mostrar u ocultar barra lateral izquierda / panel derecho | `⌘B` / `⌥⌘B` |
+| Archivos / Control de código fuente / Búsqueda / Sesiones | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Notificaciones / borrar todas | `⇧⌘N` / `⌥⌘K` |
+| Ajustes | `⌘,` |
+| Commit / push | `⌘↩` / `⌥⌘P` |
+| Navegador: barra de direcciones / recargar / atrás / adelante | `⌘L` / `⌘R` / `⌘[` / `⌘]` |
+| Navegador: cambiar tamaño de pantalla | `⇧⌘M` |
+| Guardar archivo | `⌘S` |
+
+En Linux y Windows, `⌘` pasa a ser `Ctrl`, y las teclas de letra llevan un modificador extra para que atajos de la shell como `Ctrl+W` y `Ctrl+L` sigan funcionando. El panel de Ajustes muestra las teclas exactas de tu sistema.
+
+<a id="enterprise"></a>
+## Por qué las empresas pueden confiar en Cozzle
+
+**Local primero.** Cozzle se ejecuta por completo en tu equipo. No hay cuenta de Cozzle ni servidor de Cozzle, y no sube tu código, archivos, salida de terminal ni prompts a ningún sitio. Lo que tus agentes envían a sus propios proveedores queda entre tú y esas herramientas; Cozzle no lo intermedia ni lo registra.
+
+**Sin telemetría.** El código de Cozzle no contiene analítica, seguimiento de uso ni informes de fallos. Puedes comprobarlo tú mismo: todas las peticiones salientes están listadas abajo.
+
+<a id="network-access"></a>
+**Acceso a la red, al completo.** Aparte de las páginas que tú (o un agente) abráis en una pestaña de navegador, Cozzle solo hace estas peticiones:
+
+| Cuándo | Petición | Qué se envía |
+|---|---|---|
+| Claude Code se está ejecutando en una terminal de Cozzle | `GET https://api.anthropic.com/api/oauth/usage`, como máximo una vez cada 5 minutos, para mostrar los límites del plan | Tu propio token OAuth de Claude Code, leído cuando hace falta del Llavero de macOS (o de `~/.claude/.credentials.json` en otros sistemas). El token se pasa a `curl` por la entrada estándar, así que nunca aparece en la lista de procesos. Cozzle no lo guarda. |
+| Una pestaña de grafo de Git muestra autores de commits | Imagen de avatar de Gravatar (`gravatar.com/avatar/<md5>`), o de GitHub para direcciones `users.noreply.github.com` | Solo el hash MD5 del correo del autor. En direcciones noreply de GitHub, el id de usuario o login que ya es público en la propia dirección. Los resultados (incluido "sin imagen") se guardan en caché en `~/.cache/cozzle/avatars`, de modo que cada dirección se consulta una sola vez. |
+| Escribes en la barra de direcciones algo que no es una dirección | Búsqueda en Google de ese texto | El texto que escribiste |
+
+**La CLI es local y acotada.** Al arrancar, Cozzle escucha solo en `127.0.0.1`, en un puerto libre aleatorio, y genera un token aleatorio de 48 caracteres a partir de la fuente de aleatoriedad del sistema. La dirección y el token se entregan únicamente a las terminales que abre Cozzle, mediante variables de entorno. Las peticiones sin el token correcto se rechazan y el tamaño de las peticiones está limitado. El enlace `cozzle` vive en un directorio propio del usuario con permisos `0700`, no en una carpeta temporal compartida.
+
+**Ningún secreto en texto plano.** Cozzle solo escribe `~/.config/cozzle/settings.json` (tamaño de fuente y dos interruptores) y `~/.config/cozzle/session.json` (rutas de los espacios de trabajo, pestañas, direcciones del navegador e ids de sesión de los agentes para restaurarlos). Cozzle no escribe tokens, contraseñas ni claves.
+
+**Tú controlas los permisos de los agentes.** Omitir las confirmaciones de permisos está activado por defecto para ganar velocidad. Para exigir aprobaciones, desactiva el interruptor en Ajustes o pon `"bypassPermissions": false` en `~/.config/cozzle/settings.json`. Se aplica a todas las sesiones de Claude Code y Codex que se inicien después. Las opciones que pases tú mismo siempre tienen prioridad.
+
+**Acciones de Git prudentes.** La interfaz de Git no ofrece reset, push forzado ni borrado de ramas. Los nombres de rama, etiqueta o los introducidos a mano que empiezan por `-` se rechazan, para que Git no los interprete como opciones.
+
+**Código abierto y auditable.** Cozzle tiene licencia MIT. Toda la aplicación es un único código base en Rust que puedes leer, compilar y auditar por tu cuenta.
+
+## Compilar desde el código fuente
+
+Necesitas una versión estable reciente de la toolchain de Rust (edition 2024).
+
+```sh
+git clone https://github.com/teamBuzzle/cozzle.git
+cd cozzle
+cargo build --release                        # genera target/release/cozzle y target/release/cozzle-cli
+./target/release/cozzle <folder> [<folder> ...]   # abre carpetas como espacios de trabajo; sin argumentos restaura la última sesión
+```
+
+Paquete de aplicación para macOS:
+
+```sh
+cargo install cargo-bundle
+cargo bundle --release                       # target/release/bundle/osx/Cozzle.app
+cp target/release/cozzle-cli target/release/bundle/osx/Cozzle.app/Contents/MacOS/
+```
+
+La CLI `cozzle` solo está disponible en las terminales de Cozzle cuando `cozzle-cli` está junto al ejecutable de la aplicación; de ahí el paso de copia.
+
+## Plataformas compatibles
+
+- **macOS**: la plataforma principal. Cozzle se desarrolla y se usa a diario en macOS.
+- **Linux y Windows**: el código tiene ramas específicas por plataforma (navegador con WebKitGTK / WebView2, atajos basados en Ctrl, `systemd-inhibit` en Linux), pero estas compilaciones todavía no se prueban con regularidad. La integración con agentes requiere zsh, bash o sh.
+- Por ahora la interfaz está en coreano.
+
+## Contribuir / Comentarios
+
+Cozzle lo desarrolla el equipo de Buzzle y no se aceptan pull requests de fuera del equipo (se cierran automáticamente). La forma de ayudar son los issues: [abre uno](https://github.com/teamBuzzle/cozzle/issues/new/choose) como informe de error, solicitud de función o pregunta. Las preguntas se pueden escribir en cualquier idioma. Las guías de uso están en la [wiki](https://github.com/teamBuzzle/cozzle/wiki).
+
+Informa de las vulnerabilidades de seguridad de forma privada mediante un [aviso de seguridad](https://github.com/teamBuzzle/cozzle/security/advisories/new), no en un issue público. Consulta [SECURITY.md](SECURITY.md) y [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licencia
+
+MIT. Consulta [LICENSE](LICENSE).

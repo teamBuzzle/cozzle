@@ -1,0 +1,152 @@
+[English](README.md) | **한국어** | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md)
+
+<p align="center"><img src="assets/icon/cozzle-512.png" width="96" alt="Cozzle 아이콘"></p>
+
+# Cozzle
+
+Cozzle은 에이전트 개발 환경(ADE, Agentic Development Environment)입니다. 사용자와 코딩 에이전트(Claude Code, Codex)가 네이티브 창 하나에서 터미널·브라우저·Git 기록·파일을 함께 씁니다. 버즐 팀이 Rust와 [gpui](https://www.gpui.rs/)로 만들었고, 이름은 code + puzzle에서 왔습니다.
+
+## 기능
+
+**워크스페이스와 탭**
+- 프로젝트 폴더 여러 개를 워크스페이스로 엽니다. 워크스페이스마다 터미널·브라우저·Git 그래프·파일 편집 탭을 따로 둡니다.
+- 왼쪽 사이드바에는 워크스페이스와 탭 목록이, 오른쪽 패널에는 파일·소스 제어·검색·세션·알림·설정이 있습니다.
+- 탭 아이콘은 브라우저 탭이면 사이트 파비콘, 터미널 탭이면 지금 돌고 있는 프로그램을 보여 줍니다.
+- 명령 팔레트(`⇧⌘P`)에서 모든 동작을 이름으로 찾아 실행합니다.
+
+**터미널**
+- 터미널 탭은 Ghostty 터미널 엔진(`gpui-cn`)으로 돕니다.
+- 글자 크기를 바꿀 수 있고, macOS 줄 편집 키(`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`)를 셸이 알아듣는 키로 바꿔 보냅니다.
+
+**내장 브라우저**
+- 브라우저 탭은 운영체제 웹뷰(macOS는 WKWebView)를 씁니다.
+- 화면 크기 프리셋: 맞춤, 모바일 390×844, 태블릿 820×1180, PC 1440×900, TV 1920×1080.
+- 웹 검사기, 그리고 에이전트가 읽을 수 있는 콘솔·네트워크·저장소·쿠키·성능 정보.
+- 에이전트가 페이지 위에 상자·강조·화살표·이름표를 그려 무엇을 말하는지 보여 줍니다. 그림은 클릭을 막지 않고 스크롤을 따라갑니다.
+
+**Git**
+- Git 그래프 탭: 커밋 줄기, 브랜치·태그 열, 검색, 커밋 상세, 브랜치·태그·커밋으로 전환, 브랜치 만들기. 되돌릴 수 없는 동작(reset, 강제 푸시, 브랜치 삭제)은 일부러 넣지 않았습니다.
+- 소스 제어 패널: 변경 사항 확인, 전체 커밋(`⌘↩`), 푸시.
+- 그래프의 작성자 프로필 이미지(무엇을 보내는지는 [네트워크 접근](#network-access) 참고).
+
+**파일과 검색**
+- 파일 아이콘이 붙은 파일 트리. 숨김 파일은 흐리게 보입니다.
+- 편집 탭은 Rust, TypeScript/TSX, JavaScript, Python, Go, HTML, CSS, JSON, TOML, YAML, Markdown, Bash 구문을 강조합니다. `⌘S`로 저장하고, 저장하지 않은 탭을 닫으면 한 번 더 닫아야 변경을 버립니다. 2MB가 넘는 파일과 바이너리 파일은 열지 않습니다.
+- 검색 패널은 워크스페이스 전체에서 `git grep`을 돌립니다(추적·미추적 파일 모두).
+
+**Claude Code·Codex 통합**
+- Cozzle 터미널(zsh, bash, sh)에서 `claude`나 `codex`를 실행하면 Cozzle CLI 안내를 에이전트에게 넘깁니다(Claude Code는 `--append-system-prompt`, Codex는 `developer_instructions`). 그래서 에이전트가 브라우저·터미널·편집기를 직접 다룰 수 있다는 걸 압니다. `claude mcp`, `codex login` 같은 하위 명령은 건드리지 않습니다.
+- 상태 줄에 돌고 있는 에이전트의 모델, 남은 컨텍스트, 남은 요금제 한도(5시간·주간)를 보여 줍니다.
+- 세션 패널에서 이 워크스페이스의 최근 Claude Code·Codex 세션을 보고 이어서 엽니다.
+- 세션 복원: Cozzle을 껐다 켜면 워크스페이스·탭·브라우저 주소가 돌아오고, 돌던 에이전트 세션은 `--resume`으로 이어집니다.
+- 잠자기 방지: 에이전트가 도는 동안 컴퓨터가 잠들지 않게 합니다(macOS `caffeinate`, Linux `systemd-inhibit`). 끌 수 있습니다.
+- 권한 확인 생략: Claude Code는 `--permission-mode bypassPermissions`, Codex는 `--dangerously-bypass-approvals-and-sandbox`로 띄우는 토글입니다. **기본값은 켜짐**이고 설정에서 끌 수 있습니다([기업이 Cozzle을 믿고 쓸 수 있는 이유](#enterprise) 참고).
+
+## 에이전트용 Cozzle CLI
+
+Cozzle 터미널 안에서는 `cozzle` 명령으로 앱을 다룹니다. 에이전트는 전체 안내([`src/agent_guide.md`](src/agent_guide.md))를 자동으로 받고, `cozzle guide`로 직접 볼 수도 있습니다.
+
+```sh
+cozzle browser open http://localhost:3000   # 함께 보는 브라우저 탭에서 열고 로드까지 기다림
+cozzle browser snapshot                     # 클릭할 수 있는 요소와 ref(e1, e2, ...)
+cozzle browser click e3
+cozzle browser fill e5 "hello@example.com"
+cozzle browser draw box e7 --label "버튼이 넘침"
+cozzle browser console                      # 콘솔 출력과 JS 오류
+cozzle tab new terminal --name dev --run "pnpm dev"
+cozzle tab read 4 --lines 40
+cozzle open src/main.rs --line 42           # 편집 탭에 파일을 열어 보여 줌
+cozzle notify "완료" "테스트 통과"
+```
+
+출력은 토큰을 아끼는 JSON 표기인 [TOON](https://github.com/toon-format/toon)입니다. 오류는 stderr와 종료 코드 1로 알립니다. 예를 들어 `cozzle tab list`는 이렇게 찍힙니다.
+
+```
+[2]{id,workspace,kind,title,cwd,active}:
+  3,1,terminal,zsh,/Users/me/app,true
+  4,1,browser,"localhost:3000",/Users/me/app,false
+```
+
+## 단축키
+
+| 동작 | macOS |
+|---|---|
+| 명령 팔레트 | `⇧⌘P` |
+| 새 터미널 / 브라우저 / Git 그래프 탭 | `⌘T` / `⇧⌘B` / `⇧⌘H` |
+| 탭 닫기 / 복제 / 이름 바꾸기 | `⌘W` / `⇧⌘D` / `F2` |
+| 다음 / 이전 탭 | `⇧⌘]` / `⇧⌘[` (`⌃⇥` / `⌃⇧⇥`도 가능) |
+| 1–10번째 탭 / 워크스페이스 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
+| 새 워크스페이스 / 닫기 | `⌘N` / `⇧⌘W` |
+| 왼쪽 사이드바 / 오른쪽 패널 접기·펴기 | `⌘B` / `⌥⌘B` |
+| 파일 / 소스 제어 / 검색 / 세션 | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| 알림 / 모두 지우기 | `⇧⌘N` / `⌥⌘K` |
+| 설정 | `⌘,` |
+| 커밋 / 푸시 | `⌘↩` / `⌥⌘P` |
+| 브라우저: 주소 칸 / 새로 고침 / 뒤로 / 앞으로 | `⌘L` / `⌘R` / `⌘[` / `⌘]` |
+| 브라우저: 화면 크기 바꾸기 | `⇧⌘M` |
+| 파일 저장 | `⌘S` |
+
+Linux와 Windows에서는 `⌘`가 `Ctrl`이 되고, 글자 키에는 수정 키가 하나 더 붙어 `Ctrl+W`, `Ctrl+L` 같은 셸 키를 그대로 쓸 수 있습니다. 정확한 키는 설정 패널에 나옵니다.
+
+<a id="enterprise"></a>
+## 기업이 Cozzle을 믿고 쓸 수 있는 이유
+
+**로컬 우선.** Cozzle은 사용자 컴퓨터 안에서만 돕니다. Cozzle 계정도 Cozzle 서버도 없고, 코드·파일·터미널 출력·프롬프트를 어디에도 올리지 않습니다. 에이전트가 자기 제공자에게 보내는 내용은 사용자와 그 도구 사이의 일이고, Cozzle은 그것을 중계하거나 기록하지 않습니다.
+
+**텔레메트리 없음.** Cozzle 소스에는 분석·사용 추적·충돌 보고 코드가 없습니다. 밖으로 나가는 요청은 아래에 전부 적었으니 직접 확인할 수 있습니다.
+
+<a id="network-access"></a>
+**네트워크 접근 전체 목록.** 사용자(또는 에이전트)가 브라우저 탭에서 여는 페이지 말고는 이 요청만 합니다.
+
+| 언제 | 요청 | 보내는 것 |
+|---|---|---|
+| Cozzle 터미널에서 Claude Code가 돌 때 | 요금제 한도를 보여 주려고 `GET https://api.anthropic.com/api/oauth/usage`, 최대 5분에 한 번 | 사용자 자신의 Claude Code OAuth 토큰. 필요할 때마다 macOS 키체인(그 밖의 OS는 `~/.claude/.credentials.json`)에서 읽습니다. 토큰은 표준 입력으로만 `curl`에 넘겨 프로세스 목록에 보이지 않고, Cozzle은 이를 저장하지 않습니다. |
+| Git 그래프 탭이 커밋 작성자를 보여 줄 때 | Gravatar(`gravatar.com/avatar/<md5>`) 프로필 이미지, `users.noreply.github.com` 주소는 GitHub 프로필 이미지 | 작성자 이메일의 MD5 해시뿐입니다. GitHub noreply 주소는 주소에 이미 공개된 사용자 번호나 로그인을 씁니다. 결과("이미지 없음" 포함)는 `~/.cache/cozzle/avatars`에 캐시해 주소마다 한 번만 묻습니다. |
+| 브라우저 주소 칸에 주소가 아닌 글을 입력할 때 | 그 글로 Google 검색 | 입력한 글 |
+
+**CLI는 로컬 전용이고 범위가 좁습니다.** Cozzle은 켜질 때 `127.0.0.1`의 빈 포트 하나에서만 받고, 운영체제 난수로 48자 토큰을 만듭니다. 주소와 토큰은 Cozzle이 연 터미널에만 환경 변수로 넘깁니다. 토큰이 맞지 않는 요청은 거절하고, 요청 크기에도 상한이 있습니다. `cozzle` 링크는 공용 임시 폴더가 아니라 권한 `0700`인 사용자 전용 폴더에 둡니다.
+
+**비밀값을 평문으로 저장하지 않습니다.** Cozzle이 쓰는 파일은 `~/.config/cozzle/settings.json`(글자 크기와 켜고 끄는 설정 두 개)과 `~/.config/cozzle/session.json`(복원용 워크스페이스 경로·탭·브라우저 주소·에이전트 세션 id)뿐입니다. 토큰·비밀번호·키는 쓰지 않습니다.
+
+**에이전트 권한은 사용자가 정합니다.** 권한 확인 생략은 속도를 위해 기본으로 켜져 있습니다. 승인을 받게 하려면 설정에서 스위치를 끄거나 `~/.config/cozzle/settings.json`에 `"bypassPermissions": false`를 넣으세요. 그 뒤로 시작하는 모든 Claude Code·Codex 세션에 적용됩니다. 사용자가 직접 넘긴 옵션이 늘 우선합니다.
+
+**보수적인 Git 동작.** Git 화면에는 reset, 강제 푸시, 브랜치 삭제가 없습니다. `-`로 시작하는 브랜치·태그·입력 이름은 거절해 Git이 옵션으로 읽지 못하게 합니다.
+
+**감사할 수 있는 오픈 소스.** Cozzle은 MIT 라이선스입니다. 앱 전체가 Rust 코드베이스 하나라 직접 읽고 빌드하고 감사할 수 있습니다.
+
+## 소스에서 빌드
+
+최신 안정 Rust 툴체인(edition 2024)이 필요합니다.
+
+```sh
+git clone https://github.com/teamBuzzle/cozzle.git
+cd cozzle
+cargo build --release                        # target/release/cozzle과 target/release/cozzle-cli를 만듦
+./target/release/cozzle <폴더> [<폴더> ...]   # 폴더를 워크스페이스로 엶. 인자가 없으면 지난 세션 복원
+```
+
+macOS 앱 번들:
+
+```sh
+cargo install cargo-bundle
+cargo bundle --release                       # target/release/bundle/osx/Cozzle.app
+cp target/release/cozzle-cli target/release/bundle/osx/Cozzle.app/Contents/MacOS/
+```
+
+`cozzle` CLI는 `cozzle-cli`가 앱 실행 파일 옆에 있어야 Cozzle 터미널에서 쓸 수 있어서 복사 단계가 있습니다.
+
+## 지원 플랫폼
+
+- **macOS**: 주력 플랫폼입니다. Cozzle은 macOS에서 개발하고 매일 씁니다.
+- **Linux·Windows**: 코드에 플랫폼 분기(WebKitGTK / WebView2 브라우저, Ctrl 기반 단축키, Linux의 `systemd-inhibit`)는 있지만 아직 꾸준히 시험하지는 않습니다. 에이전트 통합에는 zsh, bash, sh 중 하나가 필요합니다.
+- 화면 언어는 현재 한국어입니다.
+
+## 기여 / 의견
+
+Cozzle은 버즐 팀이 만들며, 팀 밖에서 온 PR은 받지 않습니다(자동으로 닫힙니다). 대신 이슈로 도와주세요. 버그 리포트·기능 요청·문의 중 하나로 [이슈를 열면](https://github.com/teamBuzzle/cozzle/issues/new/choose) 됩니다. 문의는 어느 나라 말로 써도 괜찮습니다. 사용법은 [위키](https://github.com/teamBuzzle/cozzle/wiki)에 있습니다.
+
+보안 문제는 공개 이슈가 아니라 [비공개 보안 권고](https://github.com/teamBuzzle/cozzle/security/advisories/new)로 알려 주세요. [SECURITY.md](SECURITY.md)와 [CONTRIBUTING.md](CONTRIBUTING.md)를 참고하세요.
+
+## 라이선스
+
+MIT. [LICENSE](LICENSE)를 보세요.

@@ -1,0 +1,152 @@
+[English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | **简体中文** | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md)
+
+<p align="center"><img src="assets/icon/cozzle-512.png" width="96" alt="Cozzle 图标"></p>
+
+# Cozzle
+
+Cozzle 是一个智能体开发环境（ADE，Agentic Development Environment）：在同一个原生窗口里，你和编码智能体（Claude Code、Codex）共享终端、浏览器、Git 历史和文件。由 Buzzle 团队使用 Rust 和 [gpui](https://www.gpui.rs/) 开发，名字来自 code + puzzle。
+
+## 功能
+
+**工作区与标签页**
+- 可以把多个项目文件夹作为工作区打开。每个工作区有自己的终端、浏览器、Git 图和文件编辑标签页。
+- 左侧边栏列出工作区和标签页；右侧面板包含文件、源代码管理、搜索、会话、通知和设置。
+- 标签页图标：浏览器标签页显示网站 favicon，终端标签页显示正在运行的程序。
+- 命令面板（`⇧⌘P`）可以按名称搜索并执行任意操作。
+
+**终端**
+- 终端标签页基于 Ghostty 终端引擎（通过 `gpui-cn`）。
+- 可调整字号，并把 macOS 行编辑快捷键（`⌘←`、`⌘→`、`⌘⌫`、`⌥←`、`⌥→`、`⌥⌫`）转换成 shell 能识别的按键。
+
+**内置浏览器**
+- 浏览器标签页使用操作系统自带的 WebView（macOS 上为 WKWebView）。
+- 视口预设：自适应、手机 390×844、平板 820×1180、PC 1440×900、电视 1920×1080。
+- 网页检查器，以及智能体可以读取的控制台、网络、存储、Cookie 和性能信息。
+- 智能体可以在页面上绘制方框、高亮、箭头和标签，直观地指出它在说什么。绘制内容不会挡住点击，并随页面滚动。
+
+**Git**
+- Git 图标签页：提交泳道、分支和标签列、搜索、提交详情、切换到分支/标签/提交、创建分支。刻意不提供不可撤销的操作（reset、强制推送、删除分支）。
+- 源代码管理面板：查看改动、提交全部改动（`⌘↩`）、推送。
+- 图中显示提交作者头像（具体发送了什么见[网络访问](#network-access)）。
+
+**文件与搜索**
+- 带文件图标的文件树，隐藏文件以淡色显示。
+- 编辑标签页支持 Rust、TypeScript/TSX、JavaScript、Python、Go、HTML、CSS、JSON、TOML、YAML、Markdown、Bash 的语法高亮。用 `⌘S` 保存；关闭有未保存改动的标签页时，需要再关闭一次才会丢弃改动。超过 2 MB 的文件和二进制文件不会打开。
+- 搜索面板在整个工作区运行 `git grep`（包括已跟踪和未跟踪的文件）。
+
+**Claude Code 与 Codex 集成**
+- 在 Cozzle 终端（zsh、bash 或 sh）中运行 `claude` 或 `codex` 时，Cozzle 会把 Cozzle CLI 指南传给智能体（Claude Code 用 `--append-system-prompt`，Codex 用 `developer_instructions`），让智能体知道它可以操作浏览器、终端和编辑器。`claude mcp`、`codex login` 等子命令保持原样。
+- 状态栏显示正在运行的智能体的模型、剩余上下文窗口和套餐剩余额度（5 小时和每周）。
+- 会话面板列出当前工作区最近的 Claude Code 和 Codex 会话，并可以恢复。
+- 会话恢复：退出后重新打开 Cozzle，工作区、标签页和浏览器地址都会恢复，之前运行中的智能体会话通过 `--resume` 继续。
+- 防止休眠：智能体运行期间阻止电脑休眠（macOS 用 `caffeinate`，Linux 用 `systemd-inhibit`），可以关闭。
+- 跳过权限确认：一个开关，以 `--permission-mode bypassPermissions` 启动 Claude Code，以 `--dangerously-bypass-approvals-and-sandbox` 启动 Codex。**默认开启**，可以在设置中关闭（见[企业为什么可以放心使用 Cozzle](#enterprise)）。
+
+## 面向智能体的 Cozzle CLI
+
+在 Cozzle 终端里，可以用 `cozzle` 命令控制应用。智能体会自动获得完整指南（[`src/agent_guide.md`](src/agent_guide.md)），你也可以用 `cozzle guide` 查看。
+
+```sh
+cozzle browser open http://localhost:3000   # 在共享的浏览器标签页中打开，并等待加载完成
+cozzle browser snapshot                     # 可点击元素及其 ref（e1, e2, ...）
+cozzle browser click e3
+cozzle browser fill e5 "hello@example.com"
+cozzle browser draw box e7 --label "按钮溢出了"
+cozzle browser console                      # 控制台输出和 JS 错误
+cozzle tab new terminal --name dev --run "pnpm dev"
+cozzle tab read 4 --lines 40
+cozzle open src/main.rs --line 42           # 在编辑标签页中打开文件给用户看
+cozzle notify "完成" "测试通过"
+```
+
+输出格式是 [TOON](https://github.com/toon-format/toon)，一种节省 token 的紧凑 JSON 表示法。错误写入 stderr，退出码为 1。例如 `cozzle tab list` 的输出：
+
+```
+[2]{id,workspace,kind,title,cwd,active}:
+  3,1,terminal,zsh,/Users/me/app,true
+  4,1,browser,"localhost:3000",/Users/me/app,false
+```
+
+## 键盘快捷键
+
+| 操作 | macOS |
+|---|---|
+| 命令面板 | `⇧⌘P` |
+| 新建终端 / 浏览器 / Git 图标签页 | `⌘T` / `⇧⌘B` / `⇧⌘H` |
+| 关闭 / 复制 / 重命名标签页 | `⌘W` / `⇧⌘D` / `F2` |
+| 下一个 / 上一个标签页 | `⇧⌘]` / `⇧⌘[`（也可用 `⌃⇥` / `⌃⇧⇥`） |
+| 第 1–10 个标签页 / 工作区 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
+| 新建 / 关闭工作区 | `⌘N` / `⇧⌘W` |
+| 折叠/展开左侧边栏 / 右侧面板 | `⌘B` / `⌥⌘B` |
+| 文件 / 源代码管理 / 搜索 / 会话 | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| 通知 / 全部清除 | `⇧⌘N` / `⌥⌘K` |
+| 设置 | `⌘,` |
+| 提交 / 推送 | `⌘↩` / `⌥⌘P` |
+| 浏览器：地址栏 / 刷新 / 后退 / 前进 | `⌘L` / `⌘R` / `⌘[` / `⌘]` |
+| 浏览器：切换视口尺寸 | `⇧⌘M` |
+| 保存文件 | `⌘S` |
+
+在 Linux 和 Windows 上，`⌘` 换成 `Ctrl`，字母键会额外加一个修饰键，这样 `Ctrl+W`、`Ctrl+L` 等 shell 快捷键仍然可用。具体按键以设置面板中的显示为准。
+
+<a id="enterprise"></a>
+## 企业为什么可以放心使用 Cozzle
+
+**本地优先。** Cozzle 完全在你的机器上运行。没有 Cozzle 账号，没有 Cozzle 服务器，不会把你的代码、文件、终端输出或提示词上传到任何地方。智能体发给其自身服务商的内容，是你与这些工具之间的事；Cozzle 不代理、也不记录。
+
+**没有遥测。** Cozzle 的源码中没有任何分析、使用跟踪或崩溃上报代码。所有对外请求都列在下面，你可以自行核实。
+
+<a id="network-access"></a>
+**完整的网络访问清单。** 除了你（或智能体）在浏览器标签页中打开的页面，Cozzle 只会发出以下请求：
+
+| 时机 | 请求 | 发送内容 |
+|---|---|---|
+| Cozzle 终端中正在运行 Claude Code 时 | 为显示套餐额度，请求 `GET https://api.anthropic.com/api/oauth/usage`，最多每 5 分钟一次 | 你自己的 Claude Code OAuth token，在需要时从 macOS 钥匙串（其他系统为 `~/.claude/.credentials.json`）读取。token 只通过标准输入传给 `curl`，因此不会出现在进程列表中。Cozzle 不会保存它。 |
+| Git 图标签页显示提交作者时 | 从 Gravatar（`gravatar.com/avatar/<md5>`）获取头像；`users.noreply.github.com` 地址则从 GitHub 获取 | 只发送作者邮箱的 MD5 哈希。对于 GitHub noreply 地址，使用地址中本就公开的用户 ID 或登录名。结果（包括"无头像"）缓存在 `~/.cache/cozzle/avatars`，每个地址只请求一次。 |
+| 在浏览器地址栏输入的不是网址时 | 用这段文字进行 Google 搜索 | 你输入的文字 |
+
+**CLI 仅限本地，范围受控。** Cozzle 启动时只在 `127.0.0.1` 的一个随机空闲端口上监听，并用操作系统随机源生成 48 个字符的 token。地址和 token 只通过环境变量传给 Cozzle 打开的终端。token 不对的请求会被拒绝，请求大小也有上限。`cozzle` 链接放在权限为 `0700` 的用户专属目录，而不是共享的临时目录。
+
+**不以明文保存机密。** Cozzle 只写入 `~/.config/cozzle/settings.json`（字号和两个开关）和 `~/.config/cozzle/session.json`（用于恢复的工作区路径、标签页、浏览器地址和智能体会话 ID）。Cozzle 不会写入任何 token、密码或密钥。
+
+**智能体权限由你决定。** 为了效率，跳过权限确认默认开启。如果需要审批，可以在设置中关闭开关，或在 `~/.config/cozzle/settings.json` 中设置 `"bypassPermissions": false`。此后启动的所有 Claude Code 和 Codex 会话都会生效。你自己传入的参数始终优先。
+
+**保守的 Git 操作。** Git 界面不提供 reset、强制推送或删除分支。以 `-` 开头的分支名、标签名或输入的名称会被拒绝，避免被 Git 当作选项解析。
+
+**开源，可审计。** Cozzle 采用 MIT 许可证。整个应用就是一个 Rust 代码库，你可以自己阅读、构建和审计。
+
+## 从源码构建
+
+需要较新的稳定版 Rust 工具链（edition 2024）。
+
+```sh
+git clone https://github.com/teamBuzzle/cozzle.git
+cd cozzle
+cargo build --release                        # 生成 target/release/cozzle 和 target/release/cozzle-cli
+./target/release/cozzle <folder> [<folder> ...]   # 把文件夹作为工作区打开；不带参数则恢复上次会话
+```
+
+macOS 应用包：
+
+```sh
+cargo install cargo-bundle
+cargo bundle --release                       # target/release/bundle/osx/Cozzle.app
+cp target/release/cozzle-cli target/release/bundle/osx/Cozzle.app/Contents/MacOS/
+```
+
+只有当 `cozzle-cli` 与应用可执行文件在同一目录时，Cozzle 终端里才能使用 `cozzle` CLI，所以需要这一步复制。
+
+## 平台支持
+
+- **macOS**：主要平台。Cozzle 在 macOS 上开发并日常使用。
+- **Linux 和 Windows**：代码中有平台分支（WebKitGTK / WebView2 浏览器、基于 Ctrl 的快捷键、Linux 上的 `systemd-inhibit`），但这些构建目前还没有定期测试。智能体集成需要 zsh、bash 或 sh。
+- 目前界面语言为韩语。
+
+## 贡献 / 反馈
+
+Cozzle 由 Buzzle 团队开发，不接受团队外部的 Pull Request（会被自动关闭）。欢迎通过 Issue 帮助我们：以错误报告、功能请求或问题咨询的形式[提交 Issue](https://github.com/teamBuzzle/cozzle/issues/new/choose)。咨询可以用任何语言书写。使用说明见 [Wiki](https://github.com/teamBuzzle/cozzle/wiki)。
+
+安全漏洞请不要公开提交 Issue，而是通过[非公开安全公告](https://github.com/teamBuzzle/cozzle/security/advisories/new)报告。详见 [SECURITY.md](SECURITY.md) 和 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 许可证
+
+MIT。见 [LICENSE](LICENSE)。

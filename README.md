@@ -1,20 +1,152 @@
+**English** | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md)
+
+<p align="center"><img src="assets/icon/cozzle-512.png" width="96" alt="Cozzle icon"></p>
+
 # Cozzle
 
-버즐 팀을 위한 에이전트 개발 환경(ADE). 이름은 code + puzzle.
+Cozzle is an Agentic Development Environment (ADE): one native window where you and your coding agents (Claude Code and Codex) share terminals, a browser, Git history and files. It is built by team Buzzle in Rust with [gpui](https://www.gpui.rs/). The name is code + puzzle.
 
-- 좌측: 워크스페이스와 탭 목록
-- 가운데: 터미널, 브라우저, Git 그래프 탭
-- 우측: 파일·소스 제어·검색·세션, 알림·설정
-- 하단: Claude·Codex 모델과 사용량, 현재 탭의 작업 디렉터리
+## Features
 
-Rust + [gpui](https://www.gpui.rs/). macOS·Windows·Linux 지원 목표.
+**Workspaces and tabs**
+- Open several project folders as workspaces. Each workspace has its own tabs: terminal, browser, Git graph and file editor.
+- The left sidebar lists workspaces and tabs. The right panel has Files, Source Control, Search, Sessions, Notifications and Settings.
+- Tab icons show the site favicon for browser tabs and the running program for terminal tabs.
+- Command palette (`⇧⌘P`) runs any action by name.
+
+**Terminal**
+- Terminal tabs run on the Ghostty terminal engine (via `gpui-cn`).
+- Adjustable font size, and macOS line-editing keys (`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`) mapped to what the shell understands.
+
+**Built-in browser**
+- Browser tabs use the operating system's web view (WKWebView on macOS).
+- Viewport presets: fit, mobile 390×844, tablet 820×1180, PC 1440×900, TV 1920×1080.
+- Web inspector, plus console, network, storage, cookie and performance readouts that agents can query.
+- Agents can draw boxes, highlights, arrows and labels on top of the page to show you what they mean. Drawings do not block clicks and follow scrolling.
+
+**Git**
+- Git graph tab: commit lanes, branch and tag columns, search, commit details, switching to a branch, tag or commit, and creating a branch. Destructive operations (reset, force push, branch deletion) are intentionally left out.
+- Source Control panel: see changes, commit all changes (`⌘↩`) and push.
+- Author avatars in the graph (see [Network access](#network-access) for exactly what is sent).
+
+**Files and search**
+- File tree with file icons; hidden files are dimmed.
+- Editor tabs with syntax highlighting for Rust, TypeScript/TSX, JavaScript, Python, Go, HTML, CSS, JSON, TOML, YAML, Markdown and Bash. Save with `⌘S`; closing a tab with unsaved changes asks you to close it again before discarding them. Files over 2 MB and binary files are not opened.
+- Search panel runs `git grep` across the workspace (tracked and untracked files).
+
+**Claude Code and Codex integration**
+- When you run `claude` or `codex` in a Cozzle terminal (zsh, bash or sh), Cozzle passes the Cozzle CLI guide to the agent (`--append-system-prompt` for Claude Code, `developer_instructions` for Codex), so the agent knows it can drive the browser, terminals and editor. Subcommands such as `claude mcp` or `codex login` are left untouched.
+- Status bar shows each running agent's model, remaining context window and remaining plan limits (5-hour and weekly).
+- Sessions panel lists recent Claude Code and Codex sessions for the workspace and resumes them.
+- Session restore: quit and reopen Cozzle and your workspaces, tabs and browser addresses come back, and agent sessions that were running continue with `--resume`.
+- Keep awake: while an agent is running, Cozzle stops the machine from sleeping (`caffeinate` on macOS, `systemd-inhibit` on Linux). Can be turned off.
+- Skip permission prompts: a toggle that starts Claude Code with `--permission-mode bypassPermissions` and Codex with `--dangerously-bypass-approvals-and-sandbox`. **It is on by default**; turn it off in Settings (see [Why enterprises can trust Cozzle](#enterprise)).
+
+## Cozzle CLI for agents
+
+Inside a Cozzle terminal, the `cozzle` command controls the app. Agents get the full guide automatically ([`src/agent_guide.md`](src/agent_guide.md)); you can print it with `cozzle guide`.
 
 ```sh
-cargo run -- <폴더> [<폴더> ...]
+cozzle browser open http://localhost:3000   # open in the shared browser tab, wait for load
+cozzle browser snapshot                     # clickable elements with refs (e1, e2, ...)
+cozzle browser click e3
+cozzle browser fill e5 "hello@example.com"
+cozzle browser draw box e7 --label "This button overflows"
+cozzle browser console                      # console output and JS errors
+cozzle tab new terminal --name dev --run "pnpm dev"
+cozzle tab read 4 --lines 40
+cozzle open src/main.rs --line 42           # show a file in an editor tab
+cozzle notify "Done" "Tests pass"
 ```
 
-배포용 macOS 앱은 `cargo install cargo-bundle` 후 `cargo bundle --release`로 만든다(`target/release/bundle/osx/Cozzle.app`).
+Output is [TOON](https://github.com/toon-format/toon), a compact JSON notation that saves tokens. Errors go to stderr with exit code 1. For example, `cozzle tab list` prints:
 
-## 라이선스
+```
+[2]{id,workspace,kind,title,cwd,active}:
+  3,1,terminal,zsh,/Users/me/app,true
+  4,1,browser,"localhost:3000",/Users/me/app,false
+```
 
-MIT. [LICENSE](LICENSE) 참고.
+## Keyboard shortcuts
+
+| Action | macOS |
+|---|---|
+| Command palette | `⇧⌘P` |
+| New terminal / browser / Git graph tab | `⌘T` / `⇧⌘B` / `⇧⌘H` |
+| Close / duplicate / rename tab | `⌘W` / `⇧⌘D` / `F2` |
+| Next / previous tab | `⇧⌘]` / `⇧⌘[` (also `⌃⇥` / `⌃⇧⇥`) |
+| Go to tab 1–10 / workspace 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
+| New / close workspace | `⌘N` / `⇧⌘W` |
+| Toggle left sidebar / right panel | `⌘B` / `⌥⌘B` |
+| Files / Source Control / Search / Sessions | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Notifications / clear all | `⇧⌘N` / `⌥⌘K` |
+| Settings | `⌘,` |
+| Commit / push | `⌘↩` / `⌥⌘P` |
+| Browser: address bar / reload / back / forward | `⌘L` / `⌘R` / `⌘[` / `⌘]` |
+| Browser: cycle viewport size | `⇧⌘M` |
+| Save file | `⌘S` |
+
+On Linux and Windows, `⌘` becomes `Ctrl`, and letter keys get an extra modifier so shell keys such as `Ctrl+W` and `Ctrl+L` keep working. The Settings panel shows the exact keys for your system.
+
+<a id="enterprise"></a>
+## Why enterprises can trust Cozzle
+
+**Local first.** Cozzle runs entirely on your machine. It has no Cozzle account, no Cozzle server, and it does not upload your code, files, terminal output or prompts anywhere. What your agents send to their own providers is between you and those tools; Cozzle does not proxy or log it.
+
+**No telemetry.** Cozzle's source contains no analytics, usage tracking or crash reporting. You can check this yourself: every outbound request is listed below.
+
+<a id="network-access"></a>
+**Network access, in full.** Apart from pages you (or an agent) open in a browser tab, Cozzle makes only these requests:
+
+| When | Request | What is sent |
+|---|---|---|
+| Claude Code is running in a Cozzle terminal | `GET https://api.anthropic.com/api/oauth/usage`, at most once every 5 minutes, to show plan limits | Your own Claude Code OAuth token, read on demand from the macOS Keychain (or `~/.claude/.credentials.json` elsewhere). The token is passed to `curl` through standard input, so it never appears in the process list. Cozzle does not save it. |
+| A Git graph tab shows commit authors | Avatar image from Gravatar (`gravatar.com/avatar/<md5>`), or from GitHub for `users.noreply.github.com` addresses | Only the MD5 hash of the author email. For GitHub noreply addresses, the user id or login that is already public in the address. Results (including "no image") are cached in `~/.cache/cozzle/avatars`, so each address is asked once. |
+| You type words that are not an address into the browser address bar | Google search for that text | The text you typed. |
+
+**The CLI is local and scoped.** On launch Cozzle listens on `127.0.0.1` only, on a random free port, and creates a random 48-character token from the OS random source. The address and token are given only to terminals that Cozzle opens, through environment variables. Requests without the right token are rejected, and request size is capped. The `cozzle` link lives in a per-user directory with `0700` permissions, not a shared temp folder.
+
+**No secrets stored in plain text.** Cozzle stores only `~/.config/cozzle/settings.json` (font size and two on/off switches) and `~/.config/cozzle/session.json` (workspace paths, tabs, browser addresses and agent session ids for restore). No tokens, passwords or keys are written by Cozzle.
+
+**You control agent permissions.** Skipping permission prompts is on by default for speed. To require approvals, turn off the switch in Settings, or set `"bypassPermissions": false` in `~/.config/cozzle/settings.json`. It applies to every Claude Code and Codex session started afterwards. Flags you pass yourself always win.
+
+**Conservative Git actions.** The Git UI does not offer reset, force push or branch deletion. Branch, tag or entered names that start with `-` are refused, so they cannot be read by Git as options.
+
+**Open source, auditable.** Cozzle is MIT licensed. The whole app is a single Rust codebase you can read, build and audit yourself.
+
+## Build from source
+
+Requires a recent stable Rust toolchain (edition 2024).
+
+```sh
+git clone https://github.com/teamBuzzle/cozzle.git
+cd cozzle
+cargo build --release                        # builds target/release/cozzle and target/release/cozzle-cli
+./target/release/cozzle <folder> [<folder> ...]   # open folders as workspaces; no argument restores the last session
+```
+
+macOS app bundle:
+
+```sh
+cargo install cargo-bundle
+cargo bundle --release                       # target/release/bundle/osx/Cozzle.app
+cp target/release/cozzle-cli target/release/bundle/osx/Cozzle.app/Contents/MacOS/
+```
+
+The `cozzle` CLI is available in Cozzle terminals only when `cozzle-cli` sits next to the app binary, hence the copy step.
+
+## Platform support
+
+- **macOS**: the primary platform. Cozzle is developed and used daily on macOS.
+- **Linux and Windows**: the code has platform branches (WebKitGTK / WebView2 browser, Ctrl-based shortcuts, `systemd-inhibit` on Linux), but these builds are not regularly tested yet. Agent integration requires zsh, bash or sh.
+- The interface is currently in Korean.
+
+## Contributing / Feedback
+
+Cozzle is built by the Buzzle team, and pull requests from outside the team are not accepted (they are closed automatically). Issues are the way to help: [open one](https://github.com/teamBuzzle/cozzle/issues/new/choose) as a bug report, a feature request or a question. Questions can be written in any language. How-to guides live in the [wiki](https://github.com/teamBuzzle/cozzle/wiki).
+
+Please report security vulnerabilities privately through a [security advisory](https://github.com/teamBuzzle/cozzle/security/advisories/new), not a public issue. See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
