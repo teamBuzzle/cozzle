@@ -2,12 +2,31 @@
 
 use std::path::{Path, PathBuf};
 
+use gpui_cn::terminal::{
+    LocalTerminalOptions, Terminal, TerminalEvent, TerminalState, WorkingDirectory,
+};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::browser::Browser;
+use crate::graph::{self, Graph, GraphState};
+use crate::menu::{self, Menu, danger, item, separator};
 use crate::sessions::{self, Agent, Session};
+use crate::settings::{self, Settings};
+use crate::shortcuts::{
+    self, ClearNotifications, CloseTab, CloseWorkspace, CommandPalette, Commit, CycleDevice,
+    DuplicateTab, FocusAddress, GoBack, GoForward, NewBrowser, NewGraph, NewTerminal, NewWorkspace,
+    NextTab, PreviousTab, Push, Reload, RenameTab, SelectTab, SelectWorkspace, ShowFiles,
+    ShowNotifications, ShowSearch, ShowSessions, ShowSettings, ShowSourceControl, ToggleInspector,
+    ToggleSidebar, ToggleWorkspace,
+};
 use crate::theme;
-use crate::workspace::{TabKind, Workspace};
+use crate::usage::{self, AgentUsage, Usage};
+use crate::workspace::{self as ws_git, Hit, TabKind, Workspace};
+
+#[path = "commands.rs"]
+mod commands;
 
 const SIDEBAR_WIDTH: f32 = 240.;
 const INSPECTOR_WIDTH: f32 = 304.;
@@ -24,6 +43,10 @@ enum Panel {
     SourceControl,
     Search,
     Sessions,
+    /// 상단 벨 버튼. 구역 버튼 줄에는 없다.
+    Notifications,
+    /// 상단 톱니 버튼. 구역 버튼 줄에는 없다.
+    Settings,
 }
 
 impl Panel {
@@ -40,6 +63,8 @@ impl Panel {
             Panel::SourceControl => "소스 제어",
             Panel::Search => "검색",
             Panel::Sessions => "세션",
+            Panel::Notifications => "알림",
+            Panel::Settings => "설정",
         }
     }
 }
@@ -52,19 +77,218 @@ pub struct CozzleApp {
     /// 새 탭 메뉴를 펼친 워크스페이스.
     new_tab_menu: Option<usize>,
     sessions: Vec<Session>,
+    usage: Usage,
+    search_input: Entity<InputState>,
+    /// 마지막 검색의 결과. 검색 중이면 `None`.
+    search: Option<Result<Vec<Hit>, String>>,
+    searched: bool,
+    commit_input: Entity<InputState>,
+    git_busy: bool,
+    /// 마지막 커밋·올리기의 결과.
+    git_result: Option<Result<String, String>>,
+    /// 탭 줄 오른쪽 + 메뉴를 펼쳤는지.
+    strip_menu: bool,
+    /// 새것이 앞.
+    alerts: Vec<Alert>,
+    unread: usize,
+    settings: Settings,
+    settings_error: Option<String>,
+    /// 아무것도 포커스를 갖지 않을 때 단축키를 받는 자리.
+    focus: FocusHandle,
+    menu: Option<Menu<CozzleApp>>,
+    /// 이름을 바꾸는 중인 탭과 입력 칸을 보인 자리.
+    renaming: Option<(usize, RenamePlace)>,
+    rename_input: Entity<InputState>,
+    sidebar_hidden: bool,
+    inspector_hidden: bool,
+    /// ⌘(다른 운영체제는 Ctrl)를 누르고 있어 버튼 위에 단축키를 보일지.
+    /// 오래 누르고 있는 보조 키(⌘ 또는 ⌥). 그 키를 쓰는 버튼 위에 단축키를 보인다.
+    show_hints: Option<&'static str>,
+    /// 보조 키를 누를 때마다 올린다. 늦게 끝난 타이머가 지난 누름에 반응하지 않게 한다.
+    hint_press: u64,
+    palette: Option<Palette>,
+    settings_tab: SettingsTab,
+    /// Cozzle 터미널에 넣는 CLI 환경 변수. 서버를 못 열었으면 비어 있다.
+    ipc_env: Vec<(String, String)>,
+    /// 에이전트가 도는 동안 잠자기를 막는 프로세스.
+    awake: Option<std::process::Child>,
 }
 
+/// Cozzle 터미널에서 claude·codex를 부르면 Cozzle CLI 안내와 권한 옵션을 붙인다.
+/// 셸이 사용자 설정을 다 읽은 뒤에 정의되므로 PATH 순서와 상관없이 이긴다.
+/// 앞의 공백은 셸 기록에 남지 않게 하려는 것이다.
+fn agent_functions() -> &'static str {
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    if shell.ends_with("zsh") || shell.ends_with("bash") || shell.ends_with("/sh") {
+        concat!(
+            " claude() { eval \"command claude $(\"$COZZLE_CLI\" agent-args claude \"$@\")\"; };",
+            " codex() { eval \"command codex $(\"$COZZLE_CLI\" agent-args codex \"$@\")\"; };",
+            " clear\n"
+        )
+    } else {
+        ""
+    }
+}
+
+/// 명령 팔레트. 단축키 표의 모든 동작을 이름으로 찾아 실행한다.
+struct Palette {
+    input: Entity<InputState>,
+    selected: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RenamePlace {
+    Sidebar,
+    Strip,
+}
+
+/// 끌고 있는 탭.
+#[derive(Clone)]
+struct DraggedTab {
+    workspace: usize,
+    index: usize,
+    label: SharedString,
+}
+
+/// 끄는 동안 포인터를 따라다니는 탭 이름표.
+struct DragPreview(SharedString);
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(10.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .bg(theme::selection())
+            .border_1()
+            .border_color(theme::accent())
+            .text_color(theme::text())
+            .text_size(px(12.))
+            .font_family(theme::UI_FONT)
+            .child(self.0.clone())
+    }
+}
+
+/// 알림 한 건. 터미널 프로그램의 알림, 비정상 종료, 커밋·올리기 결과.
+struct Alert {
+    title: String,
+    body: String,
+    failed: bool,
+    at: std::time::SystemTime,
+}
+
+/// 알림을 이만큼만 남긴다.
+const MAX_ALERTS: usize = 100;
+
 impl CozzleApp {
-    pub fn new(roots: Vec<PathBuf>, cx: &mut Context<Self>) -> Self {
+    pub fn new(roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("이 워크스페이스에서 찾기 (Enter)"));
+        cx.subscribe(&search_input, |this, _, event, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.run_search(cx);
+            }
+        })
+        .detach();
+        let commit_input = cx.new(|cx| InputState::new(window, cx).placeholder("커밋 메시지"));
+        cx.subscribe(&commit_input, |this, _, event, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.commit(cx);
+            }
+        })
+        .detach();
+        let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("탭 이름"));
+        cx.subscribe_in(
+            &rename_input,
+            window,
+            |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    this.commit_rename(cx);
+                    this.focus_active(window, cx);
+                }
+                InputEvent::Blur => this.commit_rename(cx),
+                _ => {}
+            },
+        )
+        .detach();
         let app = Self {
-            workspaces: roots.into_iter().map(Workspace::open).collect(),
+            workspaces: roots.iter().cloned().map(Workspace::open).collect(),
             active_workspace: 0,
             active_tab: 0,
             panel: Panel::Files,
             new_tab_menu: None,
             sessions: Vec::new(),
+            usage: Usage::default(),
+            search_input,
+            search: Some(Ok(Vec::new())),
+            searched: false,
+            commit_input,
+            git_busy: false,
+            git_result: None,
+            strip_menu: false,
+            alerts: Vec::new(),
+            unread: 0,
+            settings: Settings::load(),
+            settings_error: None,
+            focus: cx.focus_handle(),
+            menu: None,
+            renaming: None,
+            rename_input,
+            sidebar_hidden: false,
+            inspector_hidden: false,
+            show_hints: None,
+            hint_press: 0,
+            palette: None,
+            settings_tab: SettingsTab::Agent,
+            ipc_env: Vec::new(),
+            awake: None,
         };
+        let mut app = app;
+        // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
+        if roots.is_empty() {
+            match crate::session::load() {
+                Some(saved) => app.restore_session(&saved),
+                None => app
+                    .workspaces
+                    .extend(std::env::current_dir().ok().map(Workspace::open)),
+            }
+        }
+        cx.on_app_quit(|this, cx| {
+            this.save_session(cx);
+            async {}
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(10))
+                    .await;
+                if this.update(cx, |this, cx| this.save_session(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        match crate::ipc::start() {
+            Ok(server) => {
+                app.ipc_env = server.env;
+                let requests = server.requests;
+                cx.spawn_in(window, async move |this, cx| {
+                    while let Ok((request, reply)) = requests.recv().await {
+                        let handled = this.update_in(cx, |this, window, cx| {
+                            this.handle_command(request, reply, window, cx)
+                        });
+                        if handled.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Err(error) => app.alert("Cozzle CLI 서버를 열지 못했습니다", error.to_string(), true),
+        }
         app.reload_sessions(cx);
+        Self::watch_usage(cx);
         app
     }
 
@@ -79,6 +303,150 @@ impl CozzleApp {
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    fn alert(&mut self, title: impl Into<String>, body: impl Into<String>, failed: bool) {
+        self.alerts.insert(
+            0,
+            Alert {
+                title: title.into(),
+                body: body.into(),
+                failed,
+                at: std::time::SystemTime::now(),
+            },
+        );
+        self.alerts.truncate(MAX_ALERTS);
+        if self.panel != Panel::Notifications {
+            self.unread += 1;
+        }
+    }
+
+    fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        let size = size.clamp(settings::MIN_FONT_SIZE, settings::MAX_FONT_SIZE);
+        self.settings.terminal_font_size = size;
+        self.settings_error = self.settings.save().err();
+        for terminal in self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter_map(|tab| tab.terminal.clone())
+        {
+            terminal.update(cx, |state, cx| state.set_font_size(px(size), cx));
+        }
+        cx.notify();
+    }
+
+    fn run_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.search_input.read(cx).value().trim().to_owned();
+        if query.is_empty() || self.search.is_none() {
+            return;
+        }
+        let root = self.workspaces[self.active_workspace].root.clone();
+        self.search = None;
+        self.searched = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move { ws_git::search(&root, &query) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.search = Some(found);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn commit(&mut self, cx: &mut Context<Self>) {
+        let message = self.commit_input.read(cx).value().trim().to_owned();
+        if message.is_empty() {
+            self.git_result = Some(Err("커밋 메시지를 적어 주세요".into()));
+            cx.notify();
+            return;
+        }
+        self.run_git(cx, move |root| ws_git::commit_all(root, &message), true);
+    }
+
+    fn push(&mut self, cx: &mut Context<Self>) {
+        self.run_git(cx, ws_git::push, false);
+    }
+
+    /// 커밋·올리기를 뒤에서 돌리고, 끝나면 변경 목록을 다시 읽는다.
+    fn run_git(
+        &mut self,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
+        clear_message: bool,
+    ) {
+        if self.git_busy {
+            return;
+        }
+        let workspace = self.active_workspace;
+        let root = self.workspaces[workspace].root.clone();
+        self.git_busy = true;
+        self.git_result = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { job(&root) }).await;
+            this.update(cx, |this, cx| {
+                if clear_message && result.is_ok() {
+                    this.clear_commit_message(cx);
+                }
+                this.git_busy = false;
+                let (title, body, failed) = match &result {
+                    Ok(out) => (
+                        "Git 완료",
+                        out.lines().next().unwrap_or("완료").to_owned(),
+                        false,
+                    ),
+                    Err(error) => ("Git 실패", error.clone(), true),
+                };
+                this.alert(title, body, failed);
+                this.git_result = Some(result);
+                if let Some(ws) = this.workspaces.get_mut(workspace) {
+                    ws.refresh_git();
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn clear_commit_message(&mut self, cx: &mut Context<Self>) {
+        let input = self.commit_input.clone();
+        if let Some(window) = cx.active_window() {
+            window
+                .update(cx, |_, window, cx| {
+                    input.update(cx, |state, cx| state.set_value("", window, cx));
+                })
+                .ok();
+        }
+    }
+
+    /// 사용량을 지금 한 번, 그 뒤로 1분마다 다시 읽는다.
+    fn watch_usage(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let loaded = cx.background_spawn(async { usage::load() }).await;
+                let alive = this
+                    .update(cx, |this, cx| {
+                        if this.usage != loaded {
+                            this.usage = loaded;
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(60))
+                    .await;
+            }
         })
         .detach();
     }
@@ -124,20 +492,742 @@ impl CozzleApp {
     }
 
     fn close_tab(&mut self, tab: usize) {
-        let ws = &mut self.workspaces[self.active_workspace];
-        if tab < ws.tabs.len() {
-            ws.tabs.remove(tab);
-        }
-        if self.active_tab >= tab && self.active_tab > 0 {
-            self.active_tab -= 1;
+        self.close_tabs(self.active_workspace, |i, _| i == tab);
+    }
+
+    /// 조건에 맞는 탭을 닫는다. 보던 탭이 닫히면 그 앞 탭을 본다.
+    fn close_tabs(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool) {
+        let Some(ws) = self.workspaces.get_mut(workspace) else {
+            return;
+        };
+        let active_id = (workspace == self.active_workspace)
+            .then(|| ws.tabs.get(self.active_tab).map(|t| t.id))
+            .flatten();
+        let mut index = 0;
+        let mut first_closed = None;
+        ws.tabs.retain(|tab| {
+            let keep = !close(index, tab.id);
+            if !keep {
+                first_closed.get_or_insert(index);
+            }
+            index += 1;
+            keep
+        });
+        if workspace == self.active_workspace {
+            self.active_tab = match active_id.and_then(|id| ws.tabs.iter().position(|t| t.id == id))
+            {
+                Some(position) => position,
+                None => first_closed
+                    .unwrap_or(0)
+                    .saturating_sub(1)
+                    .min(ws.tabs.len().saturating_sub(1)),
+            };
         }
     }
 
+    fn active_tab_id(&self) -> Option<usize> {
+        Some(
+            self.workspaces
+                .get(self.active_workspace)?
+                .tabs
+                .get(self.active_tab)?
+                .id,
+        )
+    }
+
+    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("명령 찾기"));
+        cx.subscribe_in(
+            &input,
+            window,
+            |this, input, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.run_palette(window, cx),
+                InputEvent::Change => {
+                    if let Some(palette) = &mut this.palette {
+                        palette.selected = 0;
+                    }
+                    let _ = input;
+                    cx.notify();
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        let focus = input.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        self.palette = Some(Palette { input, selected: 0 });
+        self.menu = None;
+        cx.notify();
+    }
+
+    /// 팔레트 검색어에 맞는 단축키 표의 줄.
+    fn palette_matches(&self, cx: &App) -> Vec<shortcuts::Shortcut> {
+        let Some(palette) = &self.palette else {
+            return Vec::new();
+        };
+        let query = palette.input.read(cx).value().to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        shortcuts::table()
+            .into_iter()
+            .filter(|s| s.label != "명령 팔레트")
+            .filter(|s| {
+                let label = s.label.to_lowercase();
+                words.iter().all(|w| label.contains(w))
+            })
+            .collect()
+    }
+
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    fn run_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.palette.as_ref().map_or(0, |p| p.selected);
+        let action = self
+            .palette_matches(cx)
+            .into_iter()
+            .nth(selected)
+            .map(|s| s.action);
+        self.close_palette(window, cx);
+        if let Some(action) = action {
+            window.dispatch_action(action, cx);
+        }
+    }
+
+    /// 보조 키 하나만 누르고 일정 시간 버티면 단축키 이름표를 보인다. 떼면 바로 숨긴다.
+    fn on_modifiers(&mut self, m: Modifiers, cx: &mut Context<Self>) {
+        let (command_name, option_name) = shortcuts::modifier_names();
+        let command = if cfg!(target_os = "macos") {
+            m.platform
+        } else {
+            m.control
+        };
+        let other_command = !cfg!(target_os = "macos") && m.platform;
+        let held = match (command, m.alt, m.shift || other_command) {
+            (true, false, false) => Some(command_name),
+            (false, true, false) => Some(option_name),
+            _ => None,
+        };
+        self.hint_press += 1;
+        if self.show_hints.take().is_some() {
+            cx.notify();
+        }
+        let Some(held) = held else { return };
+        let press = self.hint_press;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HINT_DELAY).await;
+            this.update(cx, |this, cx| {
+                if this.hint_press == press {
+                    this.show_hints = Some(held);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 웹뷰가 받은 키를 앱 단축키처럼 처리한다.
+    fn page_key(
+        &mut self,
+        key: &crate::browser::PageKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let command = if cfg!(target_os = "macos") {
+            key.cmd
+        } else {
+            key.ctrl
+        };
+        let Some(name) = &key.key else {
+            let modifiers = Modifiers {
+                platform: key.cmd,
+                control: key.ctrl,
+                alt: key.alt,
+                shift: key.shift,
+                function: false,
+            };
+            self.on_modifiers(modifiers, cx);
+            return;
+        };
+        let mut mods = Vec::new();
+        if command {
+            mods.push(if cfg!(target_os = "macos") {
+                "cmd"
+            } else {
+                "ctrl"
+            });
+        }
+        if key.shift {
+            mods.push("shift");
+        }
+        if key.alt {
+            mods.push("alt");
+        }
+        if key.ctrl && cfg!(target_os = "macos") {
+            mods.push("ctrl");
+        }
+        if let Some(action) = shortcuts::find(&mods, name) {
+            window.dispatch_action(action, cx);
+        }
+    }
+
+    /// 지금 누르고 있는 보조 키로 부르는 동작이면 그 이름표.
+    fn held_badge(&self, label: &str) -> Option<Div> {
+        shortcuts::held_hint(label, self.show_hints?).map(key_badge)
+    }
+
+    fn find_tab(&self, id: usize) -> Option<(usize, usize)> {
+        self.workspaces
+            .iter()
+            .enumerate()
+            .find_map(|(w, ws)| ws.tabs.iter().position(|t| t.id == id).map(|t| (w, t)))
+    }
+
+    fn tab_mut(&mut self, id: usize) -> Option<&mut crate::workspace::Tab> {
+        self.workspaces
+            .iter_mut()
+            .flat_map(|ws| ws.tabs.iter_mut())
+            .find(|t| t.id == id)
+    }
+
+    fn open_menu(
+        &mut self,
+        at: Point<Pixels>,
+        entries: Vec<menu::Entry<Self>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = Some(Menu { at, entries });
+        cx.notify();
+    }
+
+    fn start_rename(
+        &mut self,
+        id: usize,
+        place: RenamePlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((w, t)) = self.find_tab(id) else {
+            return;
+        };
+        let current = tab_label(&self.workspaces[w].tabs[t], cx).to_string();
+        self.renaming = Some((id, place));
+        self.rename_input.update(cx, |input, cx| {
+            input.set_value(current, window, cx);
+            input.select_all(window, cx);
+        });
+        let focus = self.rename_input.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// 입력한 이름을 붙인다. 비우면 원래 이름으로 돌아간다.
+    fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        let Some((id, _)) = self.renaming.take() else {
+            return;
+        };
+        let name = self.rename_input.read(cx).value().trim().to_owned();
+        if let Some(tab) = self.tab_mut(id) {
+            tab.title = (!name.is_empty()).then_some(name);
+        }
+        cx.notify();
+    }
+
+    /// 같은 워크스페이스 안에서 탭을 끌어 놓은 자리로 옮긴다.
+    fn move_tab(
+        &mut self,
+        dragged: &DraggedTab,
+        workspace: usize,
+        to: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if dragged.workspace != workspace || dragged.index == to {
+            return;
+        }
+        let ws = &mut self.workspaces[workspace];
+        if dragged.index >= ws.tabs.len() {
+            return;
+        }
+        let active_id = ws.tabs.get(self.active_tab).map(|t| t.id);
+        let tab = ws.tabs.remove(dragged.index);
+        ws.tabs.insert(to.min(ws.tabs.len()), tab);
+        if workspace == self.active_workspace
+            && let Some(position) = active_id.and_then(|id| ws.tabs.iter().position(|t| t.id == id))
+        {
+            self.active_tab = position;
+        }
+        cx.notify();
+    }
+
+    fn remove_workspace(&mut self, workspace: usize, cx: &mut Context<Self>) {
+        if self.workspaces.len() <= 1 {
+            return;
+        }
+        for tab in &self.workspaces[workspace].tabs {
+            if let Some(browser) = &tab.browser {
+                browser.update(cx, |b, cx| b.set_shown(false, cx));
+            }
+        }
+        self.workspaces.remove(workspace);
+        if self.active_workspace == workspace {
+            self.active_workspace = workspace.min(self.workspaces.len() - 1);
+            self.active_tab = 0;
+        } else if self.active_workspace > workspace {
+            self.active_workspace -= 1;
+        }
+        self.reload_sessions(cx);
+        cx.notify();
+    }
+
+    // ── 우클릭 메뉴 내용 ──
+
+    fn tab_menu(
+        &self,
+        workspace: usize,
+        index: usize,
+        place: RenamePlace,
+        cx: &App,
+    ) -> Vec<menu::Entry<Self>> {
+        let Some(tab) = self
+            .workspaces
+            .get(workspace)
+            .and_then(|ws| ws.tabs.get(index))
+        else {
+            return Vec::new();
+        };
+        let id = tab.id;
+        let cwd = tab.cwd.clone();
+        let count = self.workspaces[workspace].tabs.len();
+        let mut entries = vec![
+            item("이름 바꾸기", move |this: &mut Self, window, cx| {
+                this.start_rename(id, place, window, cx)
+            }),
+            item("복제", move |this: &mut Self, window, cx| {
+                this.duplicate_tab(id, window, cx)
+            }),
+        ];
+        if let Some(browser) = &tab.browser {
+            let browser = browser.clone();
+            entries.push(item("새로 고침", move |_: &mut Self, _, cx| {
+                browser.read(cx).reload(cx)
+            }));
+        }
+        entries.extend(path_entries(cwd, None, "작업 폴더 경로 복사"));
+        entries.push(separator());
+        entries.push(item("탭 닫기", move |this: &mut Self, window, cx| {
+            if let Some((w, _)) = this.find_tab(id) {
+                this.close_tabs(w, |_, tab| tab == id);
+                this.focus_active(window, cx);
+            }
+        }));
+        if count > 1 {
+            entries.push(danger(
+                "다른 탭 모두 닫기",
+                move |this: &mut Self, window, cx| {
+                    if let Some((w, _)) = this.find_tab(id) {
+                        this.close_tabs(w, |_, tab| tab != id);
+                        this.focus_active(window, cx);
+                    }
+                },
+            ));
+        }
+        if index + 1 < count {
+            entries.push(danger(
+                "오른쪽 탭 모두 닫기",
+                move |this: &mut Self, window, cx| {
+                    if let Some((w, t)) = this.find_tab(id) {
+                        this.close_tabs(w, |i, _| i > t);
+                        this.focus_active(window, cx);
+                    }
+                },
+            ));
+        }
+        let _ = cx;
+        entries
+    }
+
+    fn duplicate_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((w, t)) = self.find_tab(id) else {
+            return;
+        };
+        let source = &self.workspaces[w].tabs[t];
+        let mut copy = crate::workspace::Tab::new(source.kind, source.cwd.clone());
+        copy.title = source.title.clone();
+        self.workspaces[w].tabs.insert(t + 1, copy);
+        self.select_tab(w, t + 1);
+        self.focus_active(window, cx);
+    }
+
+    fn workspace_menu(&self, workspace: usize) -> Vec<menu::Entry<Self>> {
+        let root = self.workspaces[workspace].root.clone();
+        let mut entries: Vec<menu::Entry<Self>> = TabKind::ALL
+            .into_iter()
+            .map(|kind| {
+                item(
+                    format!("새 {} 탭", kind.label()),
+                    move |this: &mut Self, window, cx| {
+                        this.open_tab(workspace, kind);
+                        this.focus_active(window, cx);
+                    },
+                )
+            })
+            .collect();
+        entries.extend(path_entries(root, None, "경로 복사"));
+        if self.workspaces.len() > 1 {
+            entries.push(separator());
+            entries.push(danger(
+                "워크스페이스 닫기",
+                move |this: &mut Self, _, cx| this.remove_workspace(workspace, cx),
+            ));
+        }
+        entries
+    }
+
+    fn file_menu(&self, path: PathBuf, is_dir: bool) -> Vec<menu::Entry<Self>> {
+        let root = self.workspaces[self.active_workspace].root.clone();
+        let mut entries = Vec::new();
+        if is_dir {
+            let dir = path.clone();
+            entries.push(item(
+                "여기서 터미널 열기",
+                move |this: &mut Self, window, cx| {
+                    this.open_tab_at(TabKind::Shell, dir.clone(), None, window, cx)
+                },
+            ));
+        } else {
+            let file = path.clone();
+            entries.push(item(
+                "기본 앱으로 열기",
+                move |_: &mut Self, _, cx| cx.open_with_system(&file),
+            ));
+        }
+        entries.extend(path_entries(path, Some(root), "경로 복사"));
+        entries
+    }
+
+    /// 지금 워크스페이스에 탭을 열고 그 탭으로 간다.
+    fn open_tab_at(
+        &mut self,
+        kind: TabKind,
+        cwd: PathBuf,
+        startup: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let workspace = self.active_workspace;
+        let mut tab = crate::workspace::Tab::new(kind, cwd);
+        tab.startup = startup;
+        let ws = &mut self.workspaces[workspace];
+        ws.tabs.push(tab);
+        ws.open = true;
+        let index = ws.tabs.len() - 1;
+        self.select_tab(workspace, index);
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    fn terminal_menu(
+        &self,
+        terminal: Entity<TerminalState>,
+        cwd: PathBuf,
+        cx: &App,
+    ) -> Vec<menu::Entry<Self>> {
+        let mut entries = Vec::new();
+        if terminal.read(cx).has_selection() {
+            let t = terminal.clone();
+            entries.push(item("복사", move |_: &mut Self, _, cx| {
+                t.update(cx, |s, cx| s.copy(cx))
+            }));
+        }
+        let t = terminal.clone();
+        entries.push(item("붙여넣기", move |_: &mut Self, _, cx| {
+            t.update(cx, |s, cx| s.paste(cx))
+        }));
+        let t = terminal.clone();
+        entries.push(item("모두 선택", move |_: &mut Self, _, cx| {
+            t.update(cx, |s, cx| s.select_all(cx))
+        }));
+        let t = terminal;
+        entries.push(item("화면 지우기", move |_: &mut Self, _, cx| {
+            t.update(cx, |s, cx| s.clear(cx))
+        }));
+        entries.extend(path_entries(cwd, None, "작업 폴더 경로 복사"));
+        entries
+    }
+
     fn show_panel(&mut self, panel: Panel) {
+        if panel == Panel::Notifications {
+            self.unread = 0;
+        }
         self.panel = panel;
         if panel == Panel::SourceControl {
             self.workspaces[self.active_workspace].refresh_git();
         }
+    }
+
+    /// 보이는 탭에 터미널이 없으면 만든다. 셸은 탭의 작업 폴더에서 시작한다.
+    fn ensure_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (w, t) = (self.active_workspace, self.active_tab);
+        if self.make_terminal(w, t, window, cx)
+            && let Some(terminal) = self.workspaces[w].tabs[t].terminal.clone()
+        {
+            let focus = terminal.read(cx).focus_handle().clone();
+            focus.focus(window, cx);
+        }
+    }
+
+    /// 터미널 탭에 셸을 띄운다. 새로 띄웠으면 true.
+    /// 셸에는 Cozzle CLI 환경 변수를 넣고, claude·codex 함수를 정의해 Cozzle 안내를 붙인다.
+    pub(super) fn make_terminal(
+        &mut self,
+        w: usize,
+        t: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let font = px(self.settings.terminal_font_size);
+        let env = self.ipc_env.clone();
+        let Some(tab) = self.workspaces.get_mut(w).and_then(|ws| ws.tabs.get_mut(t)) else {
+            return false;
+        };
+        if tab.terminal.is_some() || tab.kind != TabKind::Shell {
+            return false;
+        }
+        let mut options =
+            LocalTerminalOptions::default().with_cwd(WorkingDirectory::Path(tab.cwd.clone()));
+        for (key, value) in &env {
+            options = options.with_env(key.clone(), value.clone());
+        }
+        let mut input = String::new();
+        if !env.is_empty() {
+            options = options.with_env("COZZLE_TAB", tab.id.to_string());
+            input.push_str(agent_functions());
+        }
+        if let Some(command) = tab.startup.take() {
+            input.push_str(&command);
+        }
+        if !input.is_empty() {
+            options = options.with_input(input);
+        }
+        let terminal =
+            cx.new(|cx| TerminalState::local(options, theme::terminal_config(), window, cx));
+        terminal.update(cx, |state, cx| state.set_font_size(font, cx));
+        cx.subscribe(&terminal, Self::on_terminal_event).detach();
+        cx.observe(&terminal, |_, _, cx| cx.notify()).detach();
+        tab.terminal = Some(terminal);
+        true
+    }
+
+    /// 보이는 브라우저 탭에 페이지가 없으면 만든다.
+    fn ensure_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (w, t) = (self.active_workspace, self.active_tab);
+        self.make_browser(w, t, window, cx);
+    }
+
+    /// 브라우저 탭에 웹뷰를 만든다.
+    pub(super) fn make_browser(
+        &mut self,
+        w: usize,
+        t: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Browser>> {
+        let tab = self
+            .workspaces
+            .get_mut(w)
+            .and_then(|ws| ws.tabs.get_mut(t))?;
+        if tab.kind != TabKind::Browser {
+            return None;
+        }
+        if let Some(browser) = &tab.browser {
+            return Some(browser.clone());
+        }
+        match Browser::open(window, cx) {
+            Ok(browser) => {
+                cx.observe(&browser, |_, _, cx| cx.notify()).detach();
+                cx.subscribe_in(
+                    &browser,
+                    window,
+                    |this, _, key: &crate::browser::PageKey, window, cx| {
+                        this.page_key(key, window, cx)
+                    },
+                )
+                .detach();
+                tab.browser = Some(browser.clone());
+                if let Some(url) = tab.url.take() {
+                    browser.update(cx, |b, cx| b.navigate(&url, window, cx));
+                }
+                Some(browser)
+            }
+            Err(error) => {
+                // 다시 그릴 때마다 실패를 되풀이하지 않게 탭을 터미널로 바꾼다.
+                tab.kind = TabKind::Shell;
+                self.alert("브라우저를 열지 못했습니다", error.to_string(), true);
+                None
+            }
+        }
+    }
+
+    /// 보는 탭의 웹뷰만 보이게 한다. 운영체제 뷰라 숨기지 않으면 다른 탭 위에 남는다.
+    fn show_active_browser(&mut self, cx: &mut Context<Self>) {
+        for (w, ws) in self.workspaces.iter().enumerate() {
+            for (t, tab) in ws.tabs.iter().enumerate() {
+                if let Some(browser) = &tab.browser {
+                    let shown = w == self.active_workspace && t == self.active_tab;
+                    browser.update(cx, |b, cx| b.set_shown(shown, cx));
+                }
+            }
+        }
+    }
+
+    /// 보이는 Git 그래프 탭의 커밋을 아직 안 읽었으면 뒤에서 읽는다.
+    fn ensure_graph(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self
+            .workspaces
+            .get_mut(self.active_workspace)
+            .and_then(|ws| ws.tabs.get_mut(self.active_tab))
+        else {
+            return;
+        };
+        if tab.kind != TabKind::Graph || tab.graph.is_some() {
+            return;
+        }
+        tab.graph = Some(GraphState::Loading);
+        let (id, root) = (tab.id, tab.cwd.clone());
+        cx.spawn(async move |this, cx| {
+            let loaded = cx.background_spawn(async move { graph::load(&root) }).await;
+            this.update(cx, |this, cx| {
+                let tab = this
+                    .workspaces
+                    .iter_mut()
+                    .flat_map(|ws| ws.tabs.iter_mut())
+                    .find(|t| t.id == id);
+                if let Some(tab) = tab {
+                    tab.graph = Some(match loaded {
+                        Ok(commits) => GraphState::Ready(std::rc::Rc::new(Graph::new(commits))),
+                        Err(error) => GraphState::Failed(error),
+                    });
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn on_terminal_event(
+        &mut self,
+        terminal: Entity<TerminalState>,
+        event: &TerminalEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
+            ws.tabs
+                .iter()
+                .position(|t| t.terminal.as_ref() == Some(&terminal))
+                .map(|t| (w, t))
+        });
+        let Some((workspace, index)) = found else {
+            return;
+        };
+        match event {
+            TerminalEvent::CwdChanged => {
+                if let Some(cwd) = terminal.read(cx).cwd() {
+                    self.workspaces[workspace].tabs[index].cwd = cwd.to_path_buf();
+                }
+            }
+            TerminalEvent::Notification { title, body } => {
+                let title = if title.is_empty() {
+                    "터미널 알림"
+                } else {
+                    title.as_ref()
+                };
+                let place = self.workspaces[workspace].name.clone();
+                self.alert(format!("{title} · {place}"), body.to_string(), false);
+            }
+            TerminalEvent::ForegroundChanged => {}
+            TerminalEvent::Failed(error) => {
+                self.alert("터미널을 시작하지 못했습니다", error.to_string(), true);
+            }
+            TerminalEvent::Exited(status) => {
+                if status.is_abnormal() {
+                    let code = status.code().map_or("신호".into(), |c| c.to_string());
+                    self.alert(
+                        "터미널이 비정상 종료됐습니다",
+                        format!("{} · 종료 코드 {code}", self.workspaces[workspace].name),
+                        true,
+                    );
+                }
+                let previous = (self.active_workspace, self.active_tab);
+                self.active_workspace = workspace;
+                self.close_tab(index);
+                if previous.0 != workspace {
+                    self.active_workspace = previous.0;
+                    self.active_tab = previous.1;
+                }
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn open_tab_here(&mut self, kind: TabKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.strip_menu = false;
+        self.open_tab(self.active_workspace, kind);
+        // 새 터미널은 다시 그릴 때 만들어지며 그때 포커스를 받는다.
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// 지금 워크스페이스 안에서 탭을 앞뒤로 옮긴다. 끝에서 반대쪽으로 돈다.
+    fn step_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.workspaces[self.active_workspace].tabs.len() as isize;
+        if count == 0 {
+            return;
+        }
+        let next = (self.active_tab as isize + step).rem_euclid(count) as usize;
+        self.select_tab(self.active_workspace, next);
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// 단축키로 패널을 연다. 이미 열려 있어도 닫지 않는다.
+    fn jump_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.show_panel(panel);
+        cx.notify();
+    }
+
+    /// 보는 탭으로 키 입력을 옮긴다. 터미널은 터미널, 브라우저는 주소 칸, 그 밖은 앱 루트.
+    /// 숨은 탭의 요소가 포커스를 쥐고 있으면 단축키가 어디에도 닿지 않는다.
+    fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self
+            .workspaces
+            .get(self.active_workspace)
+            .and_then(|ws| ws.tabs.get(self.active_tab));
+        let focus = match tab {
+            Some(tab) if tab.terminal.is_some() => tab
+                .terminal
+                .as_ref()
+                .map(|t| t.read(cx).focus_handle().clone()),
+            Some(tab) if tab.browser.is_some() => {
+                tab.browser.as_ref().map(|b| b.read(cx).address_focus(cx))
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| self.focus.clone());
+        focus.focus(window, cx);
+    }
+
+    fn active_browser(&self) -> Option<Entity<Browser>> {
+        self.workspaces
+            .get(self.active_workspace)?
+            .tabs
+            .get(self.active_tab)?
+            .browser
+            .clone()
     }
 
     fn active_cwd(&self) -> Option<&Path> {
@@ -152,11 +1242,67 @@ impl CozzleApp {
 }
 
 impl Render for CozzleApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_terminal(window, cx);
+        self.ensure_graph(cx);
+        self.ensure_browser(window, cx);
+        self.show_active_browser(cx);
+        self.update_awake(cx);
+        if window.focused(cx).is_none() {
+            self.focus.focus(window, cx);
+        }
+        if let Some(browser) = self.active_browser() {
+            let hints = self.show_hints;
+            browser.update(cx, |b, cx| b.set_hints(hints, cx));
+        }
+        let context_menu = self
+            .menu
+            .as_ref()
+            .map(|m| menu::render(m, |this: &mut Self, _| this.menu = None, cx));
+        let palette = self.render_palette(cx);
         div()
+            .track_focus(&self.focus)
+            .on_mouse_move(|event: &MouseMoveEvent, _, _| {
+                if event.pressed_button == Some(MouseButton::Left) {
+                    window_drag::update();
+                }
+            })
+            .on_mouse_up(MouseButton::Left, |_, _, _| window_drag::end())
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                this.on_modifiers(event.modifiers, cx)
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.palette.is_some() {
+                    let count = this.palette_matches(cx).len().max(1);
+                    let key = event.keystroke.key.as_str();
+                    if key == "escape" {
+                        this.close_palette(window, cx);
+                        return;
+                    }
+                    if let Some(p) = &mut this.palette {
+                        match key {
+                            "down" => p.selected = (p.selected + 1) % count,
+                            "up" => p.selected = (p.selected + count - 1) % count,
+                            _ => return,
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+                if this.menu.take().is_some() {
+                    cx.notify();
+                } else if this.renaming.take().is_some() {
+                    this.focus_active(window, cx);
+                    cx.notify();
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()
+            .map(|root| with_actions(root, cx))
             .bg(theme::background())
             .text_color(theme::text())
             .font_family(theme::UI_FONT)
@@ -166,11 +1312,95 @@ impl Render for CozzleApp {
                     .flex_1()
                     .min_h(px(0.))
                     .flex()
-                    .child(self.render_sidebar(cx))
+                    .when(!self.sidebar_hidden, |row| {
+                        row.child(self.render_sidebar(cx))
+                    })
                     .child(self.render_main(cx))
-                    .child(self.render_inspector(cx)),
+                    .when(!self.inspector_hidden, |row| {
+                        row.child(self.render_inspector(cx))
+                    }),
             )
-            .child(self.render_status_bar())
+            .child(self.render_status_bar(cx))
+            .children(context_menu)
+            .children(palette)
+    }
+}
+
+impl CozzleApp {
+    fn render_palette(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let palette = self.palette.as_ref()?;
+        let matches = self.palette_matches(cx);
+        let selected = palette.selected.min(matches.len().saturating_sub(1));
+        Some(
+            deferred(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .justify_center()
+                    .pt(px(72.))
+                    .child(
+                        div()
+                            .id("palette")
+                            .occlude()
+                            .w(px(560.))
+                            .max_h(px(440.))
+                            .flex()
+                            .flex_col()
+                            .p(px(6.))
+                            .rounded(px(10.))
+                            .bg(theme::sidebar())
+                            .border_1()
+                            .border_color(theme::border())
+                            .shadow_lg()
+                            .on_mouse_down_out(
+                                cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
+                            )
+                            .child(Input::new(&palette.input))
+                            .child(
+                                div()
+                                    .id("palette-list")
+                                    .mt(px(6.))
+                                    .flex()
+                                    .flex_col()
+                                    .overflow_y_scroll()
+                                    .when(matches.is_empty(), |d| {
+                                        d.child(note("맞는 명령이 없습니다"))
+                                    })
+                                    .children(matches.into_iter().enumerate().map(|(i, s)| {
+                                        let keys = s.keys();
+                                        div()
+                                            .id(("palette-row", i))
+                                            .h(px(30.))
+                                            .flex_shrink_0()
+                                            .px(px(10.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .rounded(px(6.))
+                                            .when(i == selected, |r| r.bg(theme::accent()))
+                                            .hover(|r| r.bg(theme::selection()))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                if let Some(p) = &mut this.palette {
+                                                    p.selected = i;
+                                                }
+                                                this.run_palette(window, cx);
+                                            }))
+                                            .child(s.label)
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .text_color(theme::text_secondary())
+                                                    .child(keys),
+                                            )
+                                    })),
+                            ),
+                    ),
+            )
+            .with_priority(2),
+        )
     }
 }
 
@@ -187,10 +1417,471 @@ fn icon(name: &str, size: f32, color: Rgba) -> Svg {
 fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
     match kind {
         TabKind::Shell => ("square-terminal", theme::text_secondary()),
-        TabKind::Claude => ("square-terminal", theme::claude()),
-        TabKind::Codex => ("square-terminal", theme::codex()),
+        TabKind::Browser => ("globe", theme::accent()),
         TabKind::Graph => ("git-graph", theme::graph()),
     }
+}
+
+/// 모든 단축키 동작을 앱 루트에 건다. 단축키 표(`shortcuts`)와 짝이다.
+fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
+    type A = CozzleApp;
+    root.on_action(cx.listener(|this: &mut A, _: &NewTerminal, window, cx| {
+        this.open_tab_here(TabKind::Shell, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &NewBrowser, window, cx| {
+        this.open_tab_here(TabKind::Browser, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &NewGraph, window, cx| {
+        this.open_tab_here(TabKind::Graph, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &CloseTab, window, cx| {
+        this.close_tab(this.active_tab);
+        this.focus_active(window, cx);
+        cx.notify();
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &DuplicateTab, window, cx| {
+        if let Some(id) = this.active_tab_id() {
+            this.duplicate_tab(id, window, cx);
+            cx.notify();
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &RenameTab, window, cx| {
+        if let Some(id) = this.active_tab_id() {
+            this.start_rename(id, RenamePlace::Strip, window, cx);
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
+    .on_action(
+        cx.listener(|this: &mut A, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)),
+    )
+    .on_action(cx.listener(|this: &mut A, action: &SelectTab, window, cx| {
+        let count = this.workspaces[this.active_workspace].tabs.len();
+        if action.0 < count {
+            this.select_tab(this.active_workspace, action.0);
+            this.focus_active(window, cx);
+            cx.notify();
+        }
+    }))
+    .on_action(
+        cx.listener(|this: &mut A, action: &SelectWorkspace, window, cx| {
+            if action.0 < this.workspaces.len() {
+                this.workspaces[action.0].open = true;
+                let tab = if action.0 == this.active_workspace {
+                    this.active_tab
+                } else {
+                    0
+                };
+                this.select_tab(action.0, tab);
+                this.focus_active(window, cx);
+                cx.notify();
+            }
+        }),
+    )
+    .on_action(
+        cx.listener(|this: &mut A, action: &shortcuts::TerminalKeys, _, cx| {
+            let terminal = this
+                .workspaces
+                .get(this.active_workspace)
+                .and_then(|ws| ws.tabs.get(this.active_tab))
+                .and_then(|tab| tab.terminal.clone());
+            if let Some(terminal) = terminal {
+                terminal.update(cx, |state, cx| state.send_text(action.0, cx));
+            }
+        }),
+    )
+    .on_action(cx.listener(|this: &mut A, _: &NewWorkspace, _, cx| this.add_workspace(cx)))
+    .on_action(cx.listener(|this: &mut A, _: &CloseWorkspace, window, cx| {
+        this.remove_workspace(this.active_workspace, cx);
+        this.focus_active(window, cx);
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &ToggleWorkspace, _, cx| {
+        let ws = &mut this.workspaces[this.active_workspace];
+        ws.open = !ws.open;
+        cx.notify();
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &ToggleSidebar, _, cx| {
+        this.sidebar_hidden = !this.sidebar_hidden;
+        cx.notify();
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &ToggleInspector, _, cx| {
+        this.inspector_hidden = !this.inspector_hidden;
+        cx.notify();
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &ShowFiles, _, cx| this.jump_panel(Panel::Files, cx)))
+    .on_action(
+        cx.listener(|this: &mut A, _: &ShowSourceControl, window, cx| {
+            this.jump_panel(Panel::SourceControl, cx);
+            let focus = this.commit_input.read(cx).focus_handle(cx);
+            focus.focus(window, cx);
+        }),
+    )
+    .on_action(cx.listener(|this: &mut A, _: &ShowSearch, window, cx| {
+        this.jump_panel(Panel::Search, cx);
+        let focus = this.search_input.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+    }))
+    .on_action(
+        cx.listener(|this: &mut A, _: &ShowSessions, _, cx| this.jump_panel(Panel::Sessions, cx)),
+    )
+    .on_action(cx.listener(|this: &mut A, _: &ShowNotifications, _, cx| {
+        this.jump_panel(Panel::Notifications, cx)
+    }))
+    .on_action(
+        cx.listener(|this: &mut A, _: &ShowSettings, _, cx| this.jump_panel(Panel::Settings, cx)),
+    )
+    .on_action(cx.listener(|this: &mut A, _: &ClearNotifications, _, cx| {
+        this.alerts.clear();
+        this.unread = 0;
+        cx.notify();
+    }))
+    .on_action(
+        cx.listener(|this: &mut A, _: &CommandPalette, window, cx| this.open_palette(window, cx)),
+    )
+    .on_action(cx.listener(|this: &mut A, _: &Commit, _, cx| this.commit(cx)))
+    .on_action(cx.listener(|this: &mut A, _: &Push, _, cx| this.push(cx)))
+    .on_action(cx.listener(|this: &mut A, _: &FocusAddress, window, cx| {
+        if let Some(browser) = this.active_browser() {
+            let focus = browser.read(cx).address_focus(cx);
+            focus.focus(window, cx);
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &Reload, _, cx| {
+        if let Some(browser) = this.active_browser() {
+            browser.read(cx).reload(cx);
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &GoBack, _, cx| {
+        if let Some(browser) = this.active_browser() {
+            browser.update(cx, |b, cx| b.back(cx));
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &GoForward, _, cx| {
+        if let Some(browser) = this.active_browser() {
+            browser.update(cx, |b, cx| b.forward(cx));
+        }
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &CycleDevice, _, cx| {
+        if let Some(browser) = this.active_browser() {
+            browser.update(cx, |b, cx| b.cycle_device(cx));
+        }
+    }))
+}
+
+/// 보조 키를 이만큼 누르고 있어야 단축키 이름표가 뜬다.
+const HINT_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// 마우스를 올리면 보이는 이름과 단축키.
+struct Tip(SharedString);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .bg(theme::sidebar())
+            .border_1()
+            .border_color(theme::border())
+            .text_size(px(12.))
+            .text_color(theme::text())
+            .font_family(theme::UI_FONT)
+            .child(self.0.clone())
+    }
+}
+
+/// 버튼 툴팁. 단축키 표에 있는 동작이면 키를 함께 적는다.
+pub fn tip(label: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| {
+        let text = match shortcuts::hint(label) {
+            Some(keys) => format!("{label}   {keys}"),
+            None => label.to_owned(),
+        };
+        cx.new(|_| Tip(text.into())).into()
+    }
+}
+
+/// 버튼에 툴팁과 ⌘-누름 키 이름표를 붙인다.
+fn keyed(button: Stateful<Div>, label: &'static str, held: Option<&'static str>) -> Stateful<Div> {
+    button.relative().tooltip(tip(label)).children(
+        held.and_then(|held| shortcuts::held_hint(label, held))
+            .map(key_badge),
+    )
+}
+
+/// ⌘를 누르고 있을 때 버튼 위에 뜨는 단축키 이름표.
+fn key_badge(keys: String) -> Div {
+    div()
+        .whitespace_nowrap()
+        .absolute()
+        .top(px(1.))
+        .right(px(1.))
+        .px(px(4.))
+        .rounded(px(4.))
+        .bg(theme::accent())
+        .text_color(theme::text())
+        .text_size(px(10.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(keys)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsTab {
+    Agent,
+    Terminal,
+    Shortcuts,
+}
+
+impl SettingsTab {
+    const ALL: [SettingsTab; 3] = [
+        SettingsTab::Agent,
+        SettingsTab::Terminal,
+        SettingsTab::Shortcuts,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            SettingsTab::Agent => "에이전트",
+            SettingsTab::Terminal => "터미널",
+            SettingsTab::Shortcuts => "단축키",
+        }
+    }
+}
+
+/// 설정 종류를 고르는 밑줄 탭.
+fn settings_tabs(current: SettingsTab, cx: &Context<CozzleApp>) -> Div {
+    div()
+        .flex()
+        .gap(px(16.))
+        .px(px(10.))
+        .mb(px(8.))
+        .border_b_1()
+        .border_color(theme::border())
+        .children(SettingsTab::ALL.into_iter().map(|tab| {
+            let on = tab == current;
+            div()
+                .id(tab.label())
+                .py(px(8.))
+                .border_b_2()
+                .border_color(if on {
+                    theme::accent()
+                } else {
+                    rgba(0x00000000)
+                })
+                .text_color(if on {
+                    theme::text()
+                } else {
+                    theme::text_muted()
+                })
+                .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .hover(|d| d.text_color(theme::text()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings_tab = tab;
+                    cx.notify();
+                }))
+                .child(tab.label())
+        }))
+}
+
+/// 설정 한 줄: 제목, 설명, 오른쪽 스위치.
+fn toggle_row(
+    id: &'static str,
+    title: &'static str,
+    detail: &'static str,
+    on: bool,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(10.))
+        .py(px(8.))
+        .flex()
+        .items_start()
+        .gap(px(12.))
+        .rounded(px(6.))
+        .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+        .on_click(toggle)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(title)
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme::text_muted())
+                        .child(detail),
+                ),
+        )
+        .child(
+            // 스위치: 켜면 버즐 블루, 손잡이가 오른쪽.
+            div()
+                .flex_shrink_0()
+                .mt(px(2.))
+                .w(px(34.))
+                .h(px(20.))
+                .p(px(2.))
+                .rounded_full()
+                .flex()
+                .when(on, |d| d.justify_end().bg(theme::accent()))
+                .when(!on, |d| d.bg(theme::selection()))
+                .child(div().size(px(16.)).rounded_full().bg(rgb(0xFFFFFF))),
+        )
+}
+
+/// 경로 복사·상대 경로 복사·파일 관리자에서 보기. 메뉴 끝에 붙인다.
+fn path_entries(
+    path: PathBuf,
+    root: Option<PathBuf>,
+    copy_label: &'static str,
+) -> Vec<menu::Entry<CozzleApp>> {
+    let mut entries = vec![separator()];
+    let full = path.to_string_lossy().into_owned();
+    entries.push(item(copy_label, move |_: &mut CozzleApp, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(full.clone()))
+    }));
+    if let Some(relative) = root.and_then(|r| {
+        path.strip_prefix(r)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+    }) {
+        entries.push(item(
+            "상대 경로 복사",
+            move |_: &mut CozzleApp, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(relative.clone()))
+            },
+        ));
+    }
+    entries.push(item(
+        menu::reveal_label(),
+        move |_: &mut CozzleApp, _, cx| cx.reveal_path(&path),
+    ));
+    entries
+}
+
+fn copy_entry_owned(label: String, text: String) -> menu::Entry<CozzleApp> {
+    item(label, move |_: &mut CozzleApp, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+    })
+}
+
+fn copy_entry(label: &'static str, text: String) -> menu::Entry<CozzleApp> {
+    item(label, move |_: &mut CozzleApp, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+    })
+}
+
+/// 창 이동. 운영체제 창 끌기는 꺼 두었다(제목 표시줄 높이의 탭을 끌면 창이 딸려와서).
+/// 빈 영역을 누르면 여기서 마우스 위치만큼 창을 직접 옮긴다.
+mod window_drag {
+    #[cfg(target_os = "macos")]
+    mod mac {
+        use std::cell::Cell;
+
+        use objc2::encode::{Encode, Encoding};
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Point {
+            x: f64,
+            y: f64,
+        }
+        unsafe impl Encode for Point {
+            const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+        }
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Rect {
+            origin: Point,
+            size: Point,
+        }
+        unsafe impl Encode for Rect {
+            const ENCODING: Encoding =
+                Encoding::Struct("CGRect", &[Point::ENCODING, Point::ENCODING]);
+        }
+
+        thread_local! {
+            /// (누른 곳 마우스 x, y, 그때 창 x, y)
+            static START: Cell<Option<(f64, f64, f64, f64)>> = const { Cell::new(None) };
+        }
+
+        fn window() -> *mut AnyObject {
+            unsafe {
+                let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                msg_send![app, keyWindow]
+            }
+        }
+
+        fn mouse() -> Point {
+            unsafe { msg_send![class!(NSEvent), mouseLocation] }
+        }
+
+        pub fn begin() {
+            let window = window();
+            if window.is_null() {
+                return;
+            }
+            let frame: Rect = unsafe { msg_send![window, frame] };
+            let at = mouse();
+            START.set(Some((at.x, at.y, frame.origin.x, frame.origin.y)));
+        }
+
+        pub fn update() {
+            let Some((mx, my, x, y)) = START.get() else {
+                return;
+            };
+            let window = window();
+            if window.is_null() {
+                return;
+            }
+            let at = mouse();
+            let origin = Point {
+                x: x + at.x - mx,
+                y: y + at.y - my,
+            };
+            unsafe {
+                let _: () = msg_send![window, setFrameOrigin: origin];
+            }
+        }
+
+        pub fn end() {
+            START.set(None);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub use mac::{begin, end, update};
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn begin() {}
+    #[cfg(not(target_os = "macos"))]
+    pub fn update() {}
+    #[cfg(not(target_os = "macos"))]
+    pub fn end() {}
+}
+
+/// 탭 종류를 여는 단축키.
+fn kind_hint(kind: TabKind) -> Option<String> {
+    shortcuts::hint(match kind {
+        TabKind::Shell => "새 탭 (터미널)",
+        TabKind::Browser => "새 브라우저 탭",
+        TabKind::Graph => "새 Git 그래프 탭",
+    })
+}
+
+/// 탭 이름. 브라우저 탭은 페이지 제목을 쓴다.
+fn tab_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
+    if let Some(title) = &tab.title {
+        return title.clone().into();
+    }
+    tab.browser
+        .as_ref()
+        .and_then(|b| b.read(cx).title().map(|t| SharedString::from(t.to_owned())))
+        .unwrap_or_else(|| tab.kind.label().into())
 }
 
 fn icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {
@@ -204,16 +1895,6 @@ fn icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {
         .rounded(px(6.))
         .hover(|s| s.bg(theme::selection()))
         .child(icon(name, 16., theme::text_secondary()))
-}
-
-fn mono(text: impl Into<SharedString>) -> Div {
-    div()
-        .font_family(theme::mono_font())
-        .text_size(px(11.))
-        .text_color(theme::text_muted())
-        .min_w(px(0.))
-        .truncate()
-        .child(text.into())
 }
 
 fn section_label(text: &'static str) -> Div {
@@ -236,12 +1917,27 @@ fn note(text: &'static str) -> Div {
         .child(text)
 }
 
+/// 커밋·검색 결과 한 줄. 실패면 붉게.
+fn status_line(text: String, failed: bool) -> Div {
+    div()
+        .text_size(px(12.))
+        .text_color(if failed {
+            theme::deleted()
+        } else {
+            theme::text_secondary()
+        })
+        .child(text)
+}
+
 /// 창을 끌어 옮길 수 있는 빈 공간.
 fn drag_area() -> Div {
     div()
         .flex_1()
         .h_full()
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+        .on_mouse_down(MouseButton::Left, |_, window, _| {
+            // 탭을 끈 뒤 놓은 자리가 창 밖이면 이동 잠금이 남을 수 있어 여기서 푼다.
+            window.start_window_move();
+        })
 }
 
 fn display_path(path: &Path) -> String {
@@ -284,8 +1980,12 @@ impl CozzleApp {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Cozzle"))
                     .child(drag_area())
                     .child(
-                        icon_button("add-workspace", "plus")
-                            .on_click(cx.listener(|this, _, _, cx| this.add_workspace(cx))),
+                        keyed(
+                            icon_button("add-workspace", "plus"),
+                            "새 워크스페이스",
+                            self.show_hints,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.add_workspace(cx))),
                     ),
             )
             .child(
@@ -311,6 +2011,10 @@ impl CozzleApp {
     ) -> impl IntoElement {
         let header = div()
             .id(("workspace", index))
+            .relative()
+            .when(self.show_hints.is_some() && index < 10, |h| {
+                h.children(self.held_badge(&format!("{}번째 워크스페이스", index + 1)))
+            })
             .h(px(ROW_HEIGHT))
             .flex()
             .items_center()
@@ -323,6 +2027,13 @@ impl CozzleApp {
                 ws.open = !ws.open;
                 cx.notify();
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let entries = this.workspace_menu(index);
+                    this.open_menu(event.position, entries, cx);
+                }),
+            )
             .child(icon(
                 if ws.open {
                     "chevron-down"
@@ -350,8 +2061,11 @@ impl CozzleApp {
                 list.children(ws.tabs.iter().enumerate().map(|(tab_index, tab)| {
                     let current = index == self.active_workspace && tab_index == self.active_tab;
                     let (icon_name, tint) = tab_icon(tab.kind);
+                    let tab_id = tab.id;
+                    let label = tab_label(tab, cx);
+                    let renaming = self.renaming == Some((tab_id, RenamePlace::Sidebar));
                     div()
-                        .id(("sidebar-tab", index * 1000 + tab_index))
+                        .id(("sidebar-tab", tab_id))
                         .h(px(ROW_HEIGHT))
                         .flex()
                         .items_center()
@@ -361,13 +2075,65 @@ impl CozzleApp {
                         .rounded(px(6.))
                         .when(current, |row| row.bg(theme::selection()))
                         .when(!current, |row| row.hover(|s| s.bg(rgba(0xFFFFFF0F))))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                             this.select_tab(index, tab_index);
+                            if event.click_count() >= 2 {
+                                this.start_rename(tab_id, RenamePlace::Sidebar, window, cx);
+                            } else {
+                                this.focus_active(window, cx);
+                            }
                             cx.notify();
                         }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                let entries =
+                                    this.tab_menu(index, tab_index, RenamePlace::Sidebar, cx);
+                                this.open_menu(event.position, entries, cx);
+                            }),
+                        )
+                        .on_drag(
+                            DraggedTab {
+                                workspace: index,
+                                index: tab_index,
+                                label: label.clone(),
+                            },
+                            |tab, _, _, cx| cx.new(|_| DragPreview(tab.label.clone())),
+                        )
+                        .drag_over::<DraggedTab>(move |style, dragged, _, _| {
+                            if dragged.workspace == index {
+                                style.bg(theme::selection())
+                            } else {
+                                style
+                            }
+                        })
+                        .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                            this.move_tab(dragged, index, tab_index, cx)
+                        }))
+                        .relative()
+                        .when(
+                            self.show_hints.is_some()
+                                && index == self.active_workspace
+                                && tab_index < 10,
+                            |row| {
+                                row.children(self.held_badge(&format!("{}번째 탭", tab_index + 1)))
+                            },
+                        )
                         .child(icon(icon_name, 14., tint))
-                        .child(div().flex_shrink_0().child(tab.kind.label()))
-                        .children(tab.branch.clone().map(mono))
+                        .child(if renaming {
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(Input::new(&self.rename_input))
+                                .into_any_element()
+                        } else {
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
+                                .child(label)
+                                .into_any_element()
+                        })
                 }))
                 .child(self.render_new_tab(index, cx))
             })
@@ -382,6 +2148,11 @@ impl CozzleApp {
             .child(
                 div()
                     .id(("new-tab", workspace))
+                    .relative()
+                    .when(
+                        self.show_hints.is_some() && workspace == self.active_workspace,
+                        |r| r.children(self.held_badge("새 탭 (터미널)")),
+                    )
                     .h(px(ROW_HEIGHT))
                     .flex()
                     .items_center()
@@ -417,7 +2188,7 @@ impl CozzleApp {
                             cx.notify();
                         }))
                         .child(icon(icon_name, 14., tint))
-                        .child(kind.menu_label())
+                        .child(kind.label())
                 }))
             })
     }
@@ -435,13 +2206,19 @@ impl CozzleApp {
                 .h(px(BAR_HEIGHT))
                 .flex_shrink_0()
                 .flex()
+                .when(self.sidebar_hidden && cfg!(target_os = "macos"), |s| {
+                    s.pl(px(TRAFFIC_LIGHT_INSET))
+                })
                 .bg(theme::tab_strip())
                 .child(div().flex_1().min_w(px(0.)).flex().children(
                     ws.tabs.iter().enumerate().map(|(index, tab)| {
                         let current = index == self.active_tab;
                         let (icon_name, tint) = tab_icon(tab.kind);
+                        let tab_id = tab.id;
+                        let label = tab_label(tab, cx);
+                        let renaming = self.renaming == Some((tab_id, RenamePlace::Strip));
                         div()
-                            .id(("tab", index))
+                            .id(("tab", tab_id))
                             .flex_1()
                             .min_w(px(TAB_MIN_WIDTH))
                             .relative()
@@ -464,16 +2241,57 @@ impl CozzleApp {
                                 rgb(0xAEAEB2)
                             })
                             .when(current, |t| t.font_weight(FontWeight::SEMIBOLD))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                                 this.select_tab(workspace, index);
+                                if event.click_count() >= 2 {
+                                    this.start_rename(tab_id, RenamePlace::Strip, window, cx);
+                                } else {
+                                    this.focus_active(window, cx);
+                                }
                                 cx.notify();
                             }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                    let entries =
+                                        this.tab_menu(workspace, index, RenamePlace::Strip, cx);
+                                    this.open_menu(event.position, entries, cx);
+                                }),
+                            )
+                            .on_drag(
+                                DraggedTab {
+                                    workspace,
+                                    index,
+                                    label: label.clone(),
+                                },
+                                |tab, _, _, cx| cx.new(|_| DragPreview(tab.label.clone())),
+                            )
+                            .drag_over::<DraggedTab>(|style, _, _, _| {
+                                style.border_l_2().border_color(theme::accent())
+                            })
+                            .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                                this.move_tab(dragged, workspace, index, cx)
+                            }))
+                            .when(self.show_hints.is_some() && index < 10, |t| {
+                                t.children(self.held_badge(&format!("{}번째 탭", index + 1)))
+                            })
                             .child(icon(icon_name, 13., tint))
-                            .child(div().flex_shrink_0().child(tab.kind.label()))
-                            .children(tab.branch.clone().map(mono))
+                            .child(if renaming {
+                                div()
+                                    .w(px(140.))
+                                    .child(Input::new(&self.rename_input))
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .child(label)
+                                    .into_any_element()
+                            })
                             .child(
                                 div()
                                     .id(("close-tab", index))
+                                    .tooltip(tip("탭 닫기"))
                                     .absolute()
                                     .right(px(6.))
                                     .size(px(20.))
@@ -484,9 +2302,10 @@ impl CozzleApp {
                                     .invisible()
                                     .group_hover("tab-strip", |s| s.visible())
                                     .hover(|s| s.bg(theme::selection()))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
                                         this.close_tab(index);
+                                        this.focus_active(window, cx);
                                         cx.notify();
                                     }))
                                     .child(icon("x", 10., theme::text_muted())),
@@ -494,8 +2313,7 @@ impl CozzleApp {
                     }),
                 ))
                 .child(
-                    div()
-                        .id("strip-new-tab")
+                    keyed(div().id("strip-new-tab"), "새 탭 (터미널)", self.show_hints)
                         .w(px(BAR_HEIGHT))
                         .flex_shrink_0()
                         .flex()
@@ -505,25 +2323,102 @@ impl CozzleApp {
                         .border_b_1()
                         .border_color(theme::border())
                         .hover(|s| s.bg(theme::selection()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.new_tab_menu = Some(workspace);
-                            this.workspaces[workspace].open = true;
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.strip_menu = !this.strip_menu;
                             cx.notify();
                         }))
                         .child(icon("plus", 14., theme::text_muted())),
                 )
                 .group("tab-strip");
 
+        // 탭 줄 + 버튼 아래로 펼치는 탭 종류 메뉴.
+        let strip_menu = self.strip_menu.then(|| {
+            div()
+                .id("strip-menu")
+                .absolute()
+                .top(px(BAR_HEIGHT + 4.))
+                .right(px(6.))
+                .w(px(180.))
+                .p(px(4.))
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .rounded(px(8.))
+                .bg(theme::sidebar())
+                .border_1()
+                .border_color(theme::border())
+                .shadow_lg()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.strip_menu = false;
+                    cx.notify();
+                }))
+                .children(TabKind::ALL.into_iter().map(|kind| {
+                    let (icon_name, tint) = tab_icon(kind);
+                    div()
+                        .id(SharedString::from(format!("strip-menu-{}", kind.label())))
+                        .h(px(ROW_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .rounded(px(5.))
+                        .hover(|s| s.bg(theme::selection()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.strip_menu = false;
+                            this.open_tab(workspace, kind);
+                            cx.notify();
+                        }))
+                        .child(icon(icon_name, 14., tint))
+                        .child(div().flex_1().child(kind.label()))
+                        .children(kind_hint(kind).map(|keys| {
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme::text_muted())
+                                .child(keys)
+                        }))
+                }))
+        });
+
         div()
             .flex_1()
             .min_w(px(0.))
             .flex()
             .flex_col()
+            .relative()
+            // 보지 않는 터미널도 본문 뒤에 투명하게 그려 둔다. 실제로 그려야 다음 화면이
+            // 만들어져서, CLI의 `tab read`가 백그라운드 터미널도 읽을 수 있다.
+            .children(self.hidden_terminals())
             .child(strip)
-            .child(self.render_tab_body())
+            .child(self.render_tab_body(cx))
+            .children(strip_menu)
     }
 
-    fn render_tab_body(&self) -> AnyElement {
+    fn hidden_terminals(&self) -> Option<Div> {
+        let terminals: Vec<_> = self
+            .workspaces
+            .iter()
+            .enumerate()
+            .flat_map(|(w, ws)| ws.tabs.iter().enumerate().map(move |(t, tab)| (w, t, tab)))
+            .filter(|&(w, t, _)| !(w == self.active_workspace && t == self.active_tab))
+            .filter_map(|(_, _, tab)| tab.terminal.clone())
+            .collect();
+        (!terminals.is_empty()).then(|| {
+            div()
+                .absolute()
+                .top(px(BAR_HEIGHT))
+                .left_0()
+                .size_full()
+                .opacity(0.)
+                .children(terminals.into_iter().map(|terminal| {
+                    div().absolute().size_full().child(Terminal::new(
+                        ("hidden-terminal", terminal.entity_id()),
+                        &terminal,
+                    ))
+                }))
+        })
+    }
+
+    fn render_tab_body(&self, cx: &Context<Self>) -> AnyElement {
         let ws = &self.workspaces[self.active_workspace];
         let Some(tab) = ws.tabs.get(self.active_tab) else {
             return div()
@@ -536,26 +2431,201 @@ impl CozzleApp {
                 .into_any_element();
         };
 
-        let pending = match tab.kind {
-            TabKind::Graph => "Git 그래프는 다음 단계에서 붙입니다.",
-            _ => "터미널 화면(Ghostty)은 다음 단계에서 붙입니다.",
+        if let Some(browser) = &tab.browser {
+            return div()
+                .flex_1()
+                .min_h(px(0.))
+                .child(browser.clone())
+                .into_any_element();
+        }
+        if let Some(terminal) = &tab.terminal {
+            let (menu_terminal, cwd) = (terminal.clone(), tab.cwd.clone());
+            return div()
+                .flex_1()
+                .min_h(px(0.))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        let entries = this.terminal_menu(menu_terminal.clone(), cwd.clone(), cx);
+                        this.open_menu(event.position, entries, cx);
+                    }),
+                )
+                .child(Terminal::new(("terminal", terminal.entity_id()), terminal))
+                .into_any_element();
+        }
+        let message = |text: String| {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(theme::text_muted())
+                .child(text)
+                .into_any_element()
         };
-        div()
-            .flex_1()
-            .p(px(16.))
-            .font_family(theme::mono_font())
-            .text_size(px(13.))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .text_color(theme::text_muted())
-                    .child(display_path(&tab.cwd)),
-            )
-            .child(div().text_color(theme::text_secondary()).child(pending))
-            .into_any_element()
+        match &tab.graph {
+            Some(GraphState::Ready(graph)) if graph.commits.is_empty() => {
+                message("아직 커밋이 없습니다".into())
+            }
+            Some(GraphState::Ready(graph)) => render_graph(graph.clone(), cx.entity().downgrade()),
+            Some(GraphState::Failed(error)) => {
+                message(format!("Git 기록을 읽지 못했습니다: {error}"))
+            }
+            Some(GraphState::Loading) | None => message("커밋을 읽는 중…".into()),
+        }
     }
+}
+
+const GRAPH_ROW: f32 = 28.;
+const LANE_WIDTH: f32 = 14.;
+/// 이보다 넓은 줄기는 잘라서 글이 밀려나지 않게 한다.
+const MAX_LANES: usize = 8;
+
+fn lane_color(lane: usize) -> Rgba {
+    rgb(theme::LANE_COLORS[lane % theme::LANE_COLORS.len()])
+}
+
+fn render_graph(graph: std::rc::Rc<Graph>, app: WeakEntity<CozzleApp>) -> AnyElement {
+    let lanes = graph.lanes.min(MAX_LANES);
+    let count = graph.commits.len();
+    uniform_list("git-graph", count, move |range, _, _| {
+        range
+            .map(|i| graph_row(&graph, i, lanes, app.clone()))
+            .collect::<Vec<_>>()
+    })
+    .flex_1()
+    .min_h(px(0.))
+    .py(px(6.))
+    .into_any_element()
+}
+
+fn graph_row(graph: &Graph, index: usize, lanes: usize, app: WeakEntity<CozzleApp>) -> AnyElement {
+    let commit = &graph.commits[index];
+    let menu_commit = commit.clone();
+    let row = graph.rows[index].clone();
+    let lines = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let x = |lane: usize| bounds.left() + px(LANE_WIDTH * (lane as f32 + 0.5) + 8.);
+            let (top, bottom) = (bounds.top(), bounds.bottom());
+            let mid = top + (bottom - top) / 2.;
+            let visible = |lane: usize| lane < MAX_LANES;
+            let segments = row
+                .top
+                .iter()
+                .map(|&(a, b)| (a, b, top, mid, a))
+                .chain(row.bottom.iter().map(|&(a, b)| (a, b, mid, bottom, b)));
+            for (from, to, y0, y1, tint) in segments {
+                if !visible(from) || !visible(to) {
+                    continue;
+                }
+                let mut path = PathBuilder::stroke(px(1.5));
+                path.move_to(point(x(from), y0));
+                if from == to {
+                    path.line_to(point(x(to), y1));
+                } else {
+                    path.curve_to(point(x(to), y1), point(x(from), y1));
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, lane_color(tint));
+                }
+            }
+            if visible(row.lane) {
+                let dot = Bounds::centered_at(point(x(row.lane), mid), size(px(8.), px(8.)));
+                window.paint_quad(fill(dot, lane_color(row.lane)).corner_radii(px(4.)));
+            }
+        },
+    )
+    .w(px(LANE_WIDTH * lanes as f32 + 16.))
+    .h_full()
+    .flex_shrink_0();
+
+    div()
+        .h(px(GRAPH_ROW))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .pr(px(16.))
+        .hover(|s| s.bg(theme::selection()))
+        .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+            let commit = menu_commit.clone();
+            app.update(cx, |this, cx| {
+                let mut entries = vec![
+                    copy_entry("커밋 해시 복사", commit.hash.clone()),
+                    copy_entry("짧은 해시 복사", commit.hash.chars().take(7).collect()),
+                    copy_entry("제목 복사", commit.subject.clone()),
+                ];
+                let names: Vec<String> = graph::badges(&commit.refs)
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .filter(|name| !name.starts_with("tag: ") && name != "HEAD")
+                    .collect();
+                if !names.is_empty() {
+                    entries.push(separator());
+                    for name in names {
+                        entries.push(copy_entry_owned(format!("브랜치 이름 복사: {name}"), name));
+                    }
+                }
+                this.open_menu(event.position, entries, cx);
+            })
+            .ok();
+        })
+        .child(lines)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .children(graph::badges(&commit.refs).into_iter().map(|(name, head)| {
+                    div()
+                        .flex_shrink_0()
+                        .px(px(6.))
+                        .rounded(px(4.))
+                        .text_size(px(11.))
+                        .bg(if head {
+                            theme::accent()
+                        } else {
+                            theme::selection()
+                        })
+                        .text_color(theme::text())
+                        .child(name)
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .child(commit.subject.clone()),
+                ),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .w(px(120.))
+                .truncate()
+                .text_color(theme::text_secondary())
+                .child(commit.author.clone()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .w(px(96.))
+                .text_color(theme::text_muted())
+                .child(commit.when.clone()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .font_family(theme::mono_font())
+                .text_size(px(11.))
+                .text_color(theme::text_muted())
+                .child(commit.hash[..7.min(commit.hash.len())].to_owned()),
+        )
+        .into_any_element()
 }
 
 // ── 우측: 파일·소스 제어·검색·세션 ───────────────────────────
@@ -574,6 +2644,10 @@ impl CozzleApp {
                 let on = panel == self.panel;
                 div()
                     .id(panel.label())
+                    .relative()
+                    .when(self.show_hints.is_some(), |d| {
+                        d.children(self.held_badge(panel.label()))
+                    })
                     .flex_1()
                     .h(px(22.))
                     .flex()
@@ -595,23 +2669,53 @@ impl CozzleApp {
                     .child(panel.label())
             }));
 
-        let bell = icon_button("notifications", "bell").relative().child(
-            div()
-                .absolute()
-                .top(px(5.))
-                .right(px(5.))
-                .size(px(7.))
-                .rounded_full()
-                .bg(theme::badge())
-                .border_2()
-                .border_color(theme::inspector()),
-        );
+        let toggle = |panel: Panel| {
+            cx.listener(
+                move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                    let next = if this.panel == panel {
+                        Panel::Files
+                    } else {
+                        panel
+                    };
+                    this.show_panel(next);
+                    cx.notify();
+                },
+            )
+        };
+        let bell = keyed(
+            icon_button("notifications", "bell"),
+            "알림",
+            self.show_hints,
+        )
+        .relative()
+        .when(self.panel == Panel::Notifications, |b| {
+            b.bg(theme::selection())
+        })
+        .on_click(toggle(Panel::Notifications))
+        .when(self.unread > 0, |b| {
+            b.child(
+                div()
+                    .absolute()
+                    .top(px(5.))
+                    .right(px(5.))
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(theme::badge())
+                    .border_2()
+                    .border_color(theme::inspector()),
+            )
+        });
+        let gear = keyed(icon_button("settings", "settings"), "설정", self.show_hints)
+            .when(self.panel == Panel::Settings, |b| b.bg(theme::selection()))
+            .on_click(toggle(Panel::Settings));
 
         let body: AnyElement = match self.panel {
             Panel::Files => self.render_files(cx).into_any_element(),
-            Panel::SourceControl => self.render_changes().into_any_element(),
-            Panel::Search => note("검색은 다음 단계에서 붙입니다.").into_any_element(),
-            Panel::Sessions => self.render_sessions().into_any_element(),
+            Panel::SourceControl => self.render_changes(cx).into_any_element(),
+            Panel::Search => self.render_search(cx).into_any_element(),
+            Panel::Sessions => self.render_sessions(cx).into_any_element(),
+            Panel::Notifications => self.render_alerts(cx).into_any_element(),
+            Panel::Settings => self.render_settings(cx).into_any_element(),
         };
 
         div()
@@ -634,7 +2738,7 @@ impl CozzleApp {
                     .child(segments)
                     .child(div().w(px(4.)))
                     .child(bell)
-                    .child(icon_button("settings", "settings")),
+                    .child(gear),
             )
             .child(
                 div()
@@ -670,8 +2774,16 @@ impl CozzleApp {
                     .unwrap_or_default();
                 let is_changed = !row.is_dir && changed.contains(&relative.as_str());
                 let path = row.path.clone();
+                let (menu_path, is_dir) = (row.path.clone(), row.is_dir);
                 div()
                     .id(("file", index))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            let entries = this.file_menu(menu_path.clone(), is_dir);
+                            this.open_menu(event.position, entries, cx);
+                        }),
+                    )
                     .h(px(24.))
                     .flex()
                     .items_center()
@@ -724,11 +2836,65 @@ impl CozzleApp {
             }))
     }
 
-    fn render_changes(&self) -> impl IntoElement {
+    fn render_changes(&self, cx: &Context<Self>) -> impl IntoElement {
         let ws = &self.workspaces[self.active_workspace];
+        let button = |id: &'static str, label: &'static str, primary: bool| {
+            div()
+                .id(id)
+                .flex_1()
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .font_weight(FontWeight::MEDIUM)
+                .bg(if primary {
+                    theme::accent()
+                } else {
+                    theme::selection()
+                })
+                .text_color(theme::text())
+                .when(self.git_busy, |b| b.opacity(0.5))
+                .child(label)
+        };
         div()
             .flex()
             .flex_col()
+            .child(
+                div()
+                    .px(px(10.))
+                    .pt(px(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(Input::new(&self.commit_input))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(
+                                keyed(button("commit", "커밋", true), "커밋", self.show_hints)
+                                    .on_click(cx.listener(|this, _, _, cx| this.commit(cx))),
+                            )
+                            .child(
+                                keyed(
+                                    button("push", "올리기", false),
+                                    "올리기 (push)",
+                                    self.show_hints,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.push(cx))),
+                            ),
+                    )
+                    .when(self.git_busy, |d| {
+                        d.child(status_line("실행 중…".into(), false))
+                    })
+                    .children(self.git_result.as_ref().map(|result| match result {
+                        Ok(out) => {
+                            status_line(out.lines().next().unwrap_or("완료").to_owned(), false)
+                        }
+                        Err(error) => status_line(error.clone(), true),
+                    })),
+            )
             .child(section_label("변경 사항"))
             .when(ws.changes.is_empty(), |d| d.child(note("변경된 파일 없음")))
             .children(ws.changes.iter().map(|change| {
@@ -737,12 +2903,35 @@ impl CozzleApp {
                     'D' => theme::deleted(),
                     _ => theme::modified(),
                 };
+                let file = ws.root.join(&change.path);
+                let root = ws.root.clone();
                 div()
                     .h(px(26.))
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .px(px(6.))
+                    .rounded(px(6.))
+                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            let mut entries = Vec::new();
+                            if file.is_file() {
+                                let open = file.clone();
+                                entries.push(item(
+                                    "기본 앱으로 열기",
+                                    move |_: &mut Self, _, cx| cx.open_with_system(&open),
+                                ));
+                            }
+                            entries.extend(path_entries(
+                                file.clone(),
+                                Some(root.clone()),
+                                "경로 복사",
+                            ));
+                            this.open_menu(event.position, entries, cx);
+                        }),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -759,12 +2948,304 @@ impl CozzleApp {
                             .child(change.label()),
                     )
             }))
-            .child(note(
-                "커밋과 올리기는 직접 누를 때만 실행됩니다. 버튼은 다음 단계에서 붙입니다.",
-            ))
     }
 
-    fn render_sessions(&self) -> impl IntoElement {
+    fn render_alerts(&self, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(section_label("알림"))
+                    .when(!self.alerts.is_empty(), |row| {
+                        row.child(
+                            keyed(
+                                div().id("clear-alerts"),
+                                "알림 모두 지우기",
+                                self.show_hints,
+                            )
+                            .px(px(8.))
+                            .py(px(2.))
+                            .mt(px(4.))
+                            .rounded(px(5.))
+                            .text_size(px(11.))
+                            .text_color(theme::text_secondary())
+                            .hover(|s| s.bg(theme::selection()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.alerts.clear();
+                                cx.notify();
+                            }))
+                            .child("모두 지우기"),
+                        )
+                    }),
+            )
+            .when(self.alerts.is_empty(), |d| {
+                d.child(note(
+                    "터미널 알림, 비정상 종료, 커밋·올리기 결과가 여기 모입니다.",
+                ))
+            })
+            .children(self.alerts.iter().enumerate().map(|(index, alert)| {
+                let text = if alert.body.is_empty() {
+                    alert.title.clone()
+                } else {
+                    format!("{}\n{}", alert.title, alert.body)
+                };
+                div()
+                    .rounded(px(6.))
+                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            let entries = vec![
+                                copy_entry("내용 복사", text.clone()),
+                                separator(),
+                                danger("이 알림 지우기", move |this: &mut Self, _, _| {
+                                    if index < this.alerts.len() {
+                                        this.alerts.remove(index);
+                                    }
+                                }),
+                            ];
+                            this.open_menu(event.position, entries, cx);
+                        }),
+                    )
+                    .px(px(10.))
+                    .py(px(6.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if alert.failed {
+                                        theme::deleted()
+                                    } else {
+                                        theme::text()
+                                    })
+                                    .child(alert.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(11.))
+                                    .text_color(theme::text_muted())
+                                    .child(sessions::time_ago(alert.at)),
+                            ),
+                    )
+                    .when(!alert.body.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme::text_secondary())
+                                .child(alert.body.clone()),
+                        )
+                    })
+            }))
+    }
+
+    fn render_settings(&self, cx: &Context<Self>) -> impl IntoElement {
+        let size = self.settings.terminal_font_size;
+        let step = |id: &'static str, label: &'static str, delta: f32| {
+            div()
+                .id(id)
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .bg(theme::selection())
+                .font_weight(FontWeight::SEMIBOLD)
+                .hover(|s| s.bg(theme::segment_on()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_font_size(this.settings.terminal_font_size + delta, cx);
+                }))
+                .child(label)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(settings_tabs(self.settings_tab, cx))
+            .map(|panel| match self.settings_tab {
+                SettingsTab::Agent => panel
+                    .child(toggle_row(
+                        "bypass-permissions",
+                        "권한 확인 없이 실행",
+                        "새로 여는 Claude Code·Codex부터 적용",
+                        self.settings.bypass_permissions,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings.bypass_permissions = !this.settings.bypass_permissions;
+                            this.settings_error = this.settings.save().err();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(toggle_row(
+                        "keep-awake",
+                        "작업 중 잠자기 막기",
+                        "Claude Code·Codex가 도는 동안",
+                        self.settings.keep_awake,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings.keep_awake = !this.settings.keep_awake;
+                            this.settings_error = this.settings.save().err();
+                            cx.notify();
+                        }),
+                    )),
+                SettingsTab::Terminal => panel
+                    .child(
+                        div()
+                            .h(px(36.))
+                            .px(px(10.))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child("글자 크기")
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(step("font-smaller", "−", -1.))
+                                    .child(
+                                        div()
+                                            .w(px(36.))
+                                            .flex()
+                                            .justify_center()
+                                            .font_family(theme::mono_font())
+                                            .child(format!("{size:.0}")),
+                                    )
+                                    .child(step("font-larger", "+", 1.)),
+                            ),
+                    )
+                    .children(self.settings_error.clone().map(|e| {
+                        status_line(format!("설정을 저장하지 못했습니다: {e}"), true).px(px(10.))
+                    })),
+                SettingsTab::Shortcuts => {
+                    panel.children(shortcuts::list().into_iter().map(|(label, keys)| {
+                        div()
+                            .h(px(24.))
+                            .px(px(10.))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(px(12.))
+                            .child(div().text_color(theme::text_secondary()).child(label))
+                            .child(
+                                div()
+                                    .px(px(6.))
+                                    .rounded(px(4.))
+                                    .bg(theme::selection())
+                                    .text_size(px(11.))
+                                    .child(keys),
+                            )
+                    }))
+                }
+            })
+    }
+
+    fn render_search(&self, cx: &Context<Self>) -> impl IntoElement {
+        let body: AnyElement = match &self.search {
+            None => note("찾는 중…").into_any_element(),
+            Some(Err(error)) => status_line(error.clone(), true)
+                .px(px(10.))
+                .into_any_element(),
+            Some(Ok(hits)) if hits.is_empty() && self.searched => {
+                note("찾은 결과 없음").into_any_element()
+            }
+            Some(Ok(hits)) => {
+                let mut rows: Vec<AnyElement> = Vec::new();
+                let mut last_path: Option<&str> = None;
+                for hit in hits {
+                    if last_path != Some(hit.path.as_str()) {
+                        last_path = Some(hit.path.as_str());
+                        rows.push(
+                            div()
+                                .px(px(10.))
+                                .pt(px(8.))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate()
+                                .child(hit.path.clone())
+                                .into_any_element(),
+                        );
+                    }
+                    let file = self.workspaces[self.active_workspace].root.join(&hit.path);
+                    let root = self.workspaces[self.active_workspace].root.clone();
+                    let place = format!("{}:{}", hit.path, hit.line);
+                    let line_text = hit.text.clone();
+                    rows.push(
+                        div()
+                            .h(px(22.))
+                            .px(px(10.))
+                            .rounded(px(6.))
+                            .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                    let open = file.clone();
+                                    let mut entries = vec![
+                                        item(
+                                            "기본 앱으로 열기",
+                                            move |_: &mut Self, _, cx| cx.open_with_system(&open),
+                                        ),
+                                        separator(),
+                                        copy_entry("파일:줄 복사", place.clone()),
+                                        copy_entry("줄 내용 복사", line_text.clone()),
+                                    ];
+                                    entries.extend(path_entries(
+                                        file.clone(),
+                                        Some(root.clone()),
+                                        "경로 복사",
+                                    ));
+                                    this.open_menu(event.position, entries, cx);
+                                }),
+                            )
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(12.))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(32.))
+                                    .text_color(theme::text_muted())
+                                    .font_family(theme::mono_font())
+                                    .child(hit.line.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_color(theme::text_secondary())
+                                    .child(hit.text.clone()),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                div().flex().flex_col().children(rows).into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px(px(10.))
+                    .pt(px(10.))
+                    .child(Input::new(&self.search_input)),
+            )
+            .child(body)
+    }
+
+    fn render_sessions(&self, cx: &Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
@@ -783,6 +3264,7 @@ impl CozzleApp {
                     meta.push_str(branch);
                 }
                 meta.push_str(&format!(" · 메시지 {}", session.messages));
+                let menu_session = session.clone();
                 div()
                     .flex()
                     .flex_col()
@@ -790,6 +3272,33 @@ impl CozzleApp {
                     .px(px(8.))
                     .py(px(7.))
                     .rounded(px(6.))
+                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            let session = menu_session.clone();
+                            let mut entries = Vec::new();
+                            if let Some(command) = session.resume_command() {
+                                let cwd = session.cwd.clone();
+                                entries.push(item(
+                                    "이 세션 이어서 열기",
+                                    move |this: &mut Self, window, cx| {
+                                        this.open_tab_at(
+                                            TabKind::Shell,
+                                            cwd.clone(),
+                                            Some(command.clone()),
+                                            window,
+                                            cx,
+                                        )
+                                    },
+                                ));
+                                entries.push(separator());
+                            }
+                            entries.push(copy_entry("제목 복사", session.title.clone()));
+                            entries.push(copy_entry("세션 번호 복사", session.id.clone()));
+                            this.open_menu(event.position, entries, cx);
+                        }),
+                    )
                     .child(
                         div()
                             .flex()
@@ -827,8 +3336,192 @@ impl CozzleApp {
 // ── 하단 상태 줄 ─────────────────────────────────────────────
 
 impl CozzleApp {
-    fn render_status_bar(&self) -> impl IntoElement {
-        let agent = |name: &'static str, color: Rgba| {
+    /// 이 터미널에서 지금 도는 에이전트.
+    fn terminal_agent(terminal: &Entity<TerminalState>, cx: &App) -> Option<sessions::Agent> {
+        let process = terminal.read(cx).foreground()?;
+        std::iter::once(process.name())
+            .chain(process.argv().iter().map(String::as_str))
+            .find_map(|word| {
+                match Path::new(word)
+                    .file_name()?
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .as_str()
+                {
+                    "claude" => Some(sessions::Agent::Claude),
+                    "codex" => Some(sessions::Agent::Codex),
+                    _ => None,
+                }
+            })
+    }
+
+    /// 다시 켤 때 복원할 상태를 저장한다.
+    fn save_session(&self, cx: &App) {
+        let workspaces: Vec<crate::session::SavedWorkspace> = self
+            .workspaces
+            .iter()
+            .map(|ws| crate::session::SavedWorkspace {
+                root: ws.root.clone(),
+                open: ws.open,
+                tabs: ws
+                    .tabs
+                    .iter()
+                    .map(|tab| {
+                        let cwd = tab
+                            .terminal
+                            .as_ref()
+                            .and_then(|t| t.read(cx).cwd().map(Path::to_path_buf))
+                            .unwrap_or_else(|| tab.cwd.clone());
+                        let resume = tab.terminal.as_ref().and_then(|t| {
+                            let agent = Self::terminal_agent(t, cx)?;
+                            Some((agent, sessions::latest_id(agent, &cwd)?))
+                        });
+                        crate::session::SavedTab {
+                            kind: tab.kind,
+                            title: tab.title.clone(),
+                            url: tab
+                                .browser
+                                .as_ref()
+                                .map(|b| b.read(cx).url(cx))
+                                .filter(|u| u.starts_with("http")),
+                            cwd,
+                            resume,
+                        }
+                    })
+                    .collect(),
+            })
+            .collect();
+        crate::session::save(&crate::session::Saved {
+            workspaces,
+            active_workspace: self.active_workspace,
+            active_tab: self.active_tab,
+        });
+    }
+
+    fn restore_session(&mut self, saved: &crate::session::Saved) {
+        for ws in &saved.workspaces {
+            if !ws.root.is_dir() {
+                continue;
+            }
+            let mut workspace = Workspace::open(ws.root.clone());
+            workspace.open = ws.open;
+            if !ws.tabs.is_empty() {
+                workspace.tabs = ws
+                    .tabs
+                    .iter()
+                    .map(|saved| {
+                        let cwd = if saved.cwd.is_dir() {
+                            saved.cwd.clone()
+                        } else {
+                            ws.root.clone()
+                        };
+                        let mut tab = crate::workspace::Tab::new(saved.kind, cwd);
+                        tab.title = saved.title.clone();
+                        tab.url = saved.url.clone();
+                        tab.startup = saved
+                            .resume
+                            .as_ref()
+                            .and_then(|(agent, id)| crate::session::resume_command(*agent, id));
+                        tab
+                    })
+                    .collect();
+            }
+            self.workspaces.push(workspace);
+        }
+        if self.workspaces.is_empty() {
+            self.workspaces
+                .extend(std::env::current_dir().ok().map(Workspace::open));
+        }
+        self.active_workspace = saved
+            .active_workspace
+            .min(self.workspaces.len().saturating_sub(1));
+        let tabs = self
+            .workspaces
+            .get(self.active_workspace)
+            .map_or(0, |ws| ws.tabs.len());
+        self.active_tab = saved.active_tab.min(tabs.saturating_sub(1));
+    }
+
+    /// 에이전트가 돌고 설정이 켜져 있으면 잠자기를 막고, 아니면 푼다.
+    /// macOS는 caffeinate, Linux는 systemd-inhibit를 쓴다. Cozzle이 죽으면 함께 끝난다.
+    // ponytail: Windows는 아직 막지 않는다. 필요하면 SetThreadExecutionState를 부를 것.
+    fn update_awake(&mut self, cx: &App) {
+        let (claude, codex) = self.running_agents(cx);
+        let need = self.settings.keep_awake && (claude || codex);
+        if need == self.awake.is_some() {
+            return;
+        }
+        if let Some(mut child) = self.awake.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        }
+        let pid = std::process::id().to_string();
+        let command = if cfg!(target_os = "macos") {
+            std::process::Command::new("caffeinate")
+                .args(["-dims", "-w", &pid])
+                .spawn()
+        } else if cfg!(target_os = "linux") {
+            std::process::Command::new("systemd-inhibit")
+                .args([
+                    "--what=idle:sleep",
+                    "--who=Cozzle",
+                    "--why=에이전트 작업 중",
+                    "sleep",
+                    "infinity",
+                ])
+                .spawn()
+        } else {
+            return;
+        };
+        self.awake = command.ok();
+    }
+
+    /// Cozzle 터미널에서 지금 돌고 있는 에이전트. (Claude Code, Codex)
+    fn running_agents(&self, cx: &App) -> (bool, bool) {
+        let mut found = (false, false);
+        for terminal in self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter_map(|tab| tab.terminal.as_ref())
+        {
+            let Some(process) = terminal.read(cx).foreground() else {
+                continue;
+            };
+            let words =
+                std::iter::once(process.name()).chain(process.argv().iter().map(String::as_str));
+            for word in words {
+                let name = std::path::Path::new(word)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                found.0 |= name == "claude";
+                found.1 |= name == "codex";
+            }
+        }
+        found
+    }
+
+    fn render_status_bar(&self, cx: &App) -> impl IntoElement {
+        let (claude_on, codex_on) = self.running_agents(cx);
+        let agent = |name: &'static str, color: Rgba, usage: &AgentUsage| {
+            let mut detail: Vec<String> = Vec::new();
+            if let Some(model) = &usage.model {
+                detail.push(model.trim_start_matches("claude-").to_owned());
+            }
+            if let Some((percent, minutes)) = usage.limit {
+                detail.push(format!(
+                    "{} 한도 {percent:.0}%",
+                    usage::window_label(minutes)
+                ));
+            }
+            if usage.tokens > 0 {
+                detail.push(format!("24시간 {} 토큰", usage::compact(usage.tokens)));
+            }
+            if detail.is_empty() {
+                detail.push("최근 24시간 기록 없음".into());
+            }
             div()
                 .flex()
                 .items_center()
@@ -843,7 +3536,7 @@ impl CozzleApp {
                 .child(
                     div()
                         .text_color(theme::text_muted())
-                        .child("사용량 연결 전"),
+                        .child(detail.join(" · ")),
                 )
         };
         div()
@@ -863,8 +3556,13 @@ impl CozzleApp {
                     .flex()
                     .items_center()
                     .gap(px(24.))
-                    .child(agent("Claude", theme::claude()))
-                    .child(agent("Codex", theme::codex())),
+                    // 에이전트가 Cozzle 터미널에서 돌 때만 보인다.
+                    .when(claude_on, |d| {
+                        d.child(agent("Claude", theme::claude(), &self.usage.claude))
+                    })
+                    .when(codex_on, |d| {
+                        d.child(agent("Codex", theme::codex(), &self.usage.codex))
+                    }),
             )
             .child(
                 div()

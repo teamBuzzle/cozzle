@@ -1,0 +1,194 @@
+//! 종료했다가 다시 켤 때 복원할 상태. `~/.config/cozzle/session.json`에 둔다.
+
+use std::fs;
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
+use crate::sessions::Agent;
+use crate::workspace::TabKind;
+
+pub struct Saved {
+    pub workspaces: Vec<SavedWorkspace>,
+    pub active_workspace: usize,
+    pub active_tab: usize,
+}
+
+pub struct SavedWorkspace {
+    pub root: PathBuf,
+    pub open: bool,
+    pub tabs: Vec<SavedTab>,
+}
+
+pub struct SavedTab {
+    pub kind: TabKind,
+    pub cwd: PathBuf,
+    pub title: Option<String>,
+    /// 브라우저 탭이 보던 주소.
+    pub url: Option<String>,
+    /// 터미널에서 돌던 에이전트와 그 세션 번호.
+    pub resume: Option<(Agent, String)>,
+}
+
+fn path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(PathBuf::from(home).join(".config/cozzle/session.json"))
+}
+
+fn kind_name(kind: TabKind) -> &'static str {
+    match kind {
+        TabKind::Shell => "terminal",
+        TabKind::Browser => "browser",
+        TabKind::Graph => "graph",
+    }
+}
+
+fn agent_name(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude => "claude",
+        Agent::Codex => "codex",
+    }
+}
+
+/// 세션을 이어서 여는 명령. 번호에 셸 특수 문자가 있으면 만들지 않는다.
+pub fn resume_command(agent: Agent, id: &str) -> Option<String> {
+    let safe = !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    safe.then(|| match agent {
+        Agent::Claude => format!("claude --resume {id}\n"),
+        Agent::Codex => format!("codex resume {id}\n"),
+    })
+}
+
+fn to_json(saved: &Saved) -> Value {
+    json!({
+        "activeWorkspace": saved.active_workspace,
+        "activeTab": saved.active_tab,
+        "workspaces": saved.workspaces.iter().map(|ws| json!({
+            "root": ws.root,
+            "open": ws.open,
+            "tabs": ws.tabs.iter().map(|tab| json!({
+                "kind": kind_name(tab.kind),
+                "cwd": tab.cwd,
+                "title": tab.title,
+                "url": tab.url,
+                "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
+            })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn from_json(value: &Value) -> Option<Saved> {
+    let text = |v: &Value| v.as_str().map(str::to_owned);
+    let workspaces = value["workspaces"]
+        .as_array()?
+        .iter()
+        .filter_map(|ws| {
+            Some(SavedWorkspace {
+                root: PathBuf::from(ws["root"].as_str()?),
+                open: ws["open"].as_bool().unwrap_or(true),
+                tabs: ws["tabs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|tab| {
+                        let kind = match tab["kind"].as_str()? {
+                            "terminal" => TabKind::Shell,
+                            "browser" => TabKind::Browser,
+                            "graph" => TabKind::Graph,
+                            _ => return None,
+                        };
+                        let resume = tab["resume"].as_object().and_then(|r| {
+                            let agent = match r.get("agent")?.as_str()? {
+                                "claude" => Agent::Claude,
+                                "codex" => Agent::Codex,
+                                _ => return None,
+                            };
+                            Some((agent, r.get("id")?.as_str()?.to_owned()))
+                        });
+                        Some(SavedTab {
+                            kind,
+                            cwd: PathBuf::from(tab["cwd"].as_str().unwrap_or_default()),
+                            title: text(&tab["title"]),
+                            url: text(&tab["url"]),
+                            resume,
+                        })
+                    })
+                    .collect(),
+            })
+        })
+        .collect::<Vec<_>>();
+    (!workspaces.is_empty()).then(|| Saved {
+        workspaces,
+        active_workspace: value["activeWorkspace"].as_u64().unwrap_or(0) as usize,
+        active_tab: value["activeTab"].as_u64().unwrap_or(0) as usize,
+    })
+}
+
+pub fn load() -> Option<Saved> {
+    let text = fs::read_to_string(path()?).ok()?;
+    from_json(&serde_json::from_str(&text).ok()?)
+}
+
+/// 저장에 실패해도 앱은 계속 돈다. 다음 저장 때 다시 시도한다.
+pub fn save(saved: &Saved) {
+    let Some(path) = path() else { return };
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    // 반쯤 쓴 파일을 읽지 않게 임시 파일에 쓰고 바꿔 끼운다.
+    let temp = path.with_extension("json.tmp");
+    if fs::write(&temp, to_json(saved).to_string()).is_ok() {
+        let _ = fs::rename(temp, path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips() {
+        let saved = Saved {
+            workspaces: vec![SavedWorkspace {
+                root: "/tmp/a".into(),
+                open: false,
+                tabs: vec![
+                    SavedTab {
+                        kind: TabKind::Shell,
+                        cwd: "/tmp/a/src".into(),
+                        title: Some("dev".into()),
+                        url: None,
+                        resume: Some((Agent::Claude, "abc-123".into())),
+                    },
+                    SavedTab {
+                        kind: TabKind::Browser,
+                        cwd: "/tmp/a".into(),
+                        title: None,
+                        url: Some("http://localhost:3000".into()),
+                        resume: None,
+                    },
+                ],
+            }],
+            active_workspace: 0,
+            active_tab: 1,
+        };
+        let back = from_json(&to_json(&saved)).unwrap();
+        assert_eq!(back.active_tab, 1);
+        let tabs = &back.workspaces[0].tabs;
+        assert_eq!(tabs[0].resume.as_ref().unwrap().1, "abc-123");
+        assert_eq!(tabs[1].url.as_deref(), Some("http://localhost:3000"));
+        assert!(!back.workspaces[0].open);
+    }
+
+    #[test]
+    fn refuses_unsafe_resume_ids() {
+        assert_eq!(
+            resume_command(Agent::Claude, "a-1").unwrap(),
+            "claude --resume a-1\n"
+        );
+        assert!(resume_command(Agent::Codex, "x; rm -rf ~").is_none());
+    }
+}

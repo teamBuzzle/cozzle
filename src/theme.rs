@@ -76,3 +76,27 @@ pub fn mono_font() -> &'static str {
         "DejaVu Sans Mono"
     }
 }
+
+/// Git 그래프 줄기 색. 줄기 번호로 돌려 쓴다.
+pub const LANE_COLORS: [u32; 6] = [0x0A84FF, 0x30D158, 0xFF9F0A, 0xBF5AF2, 0xFF375F, 0x64D2FF];
+
+/// 터미널 색. Ghostty 테마 형식으로 적어서 Ghostty 설정을 그대로 옮겨 올 수 있게 한다.
+const TERMINAL_THEME: &str = "\
+background = #1a1a1c
+foreground = #f2f2f7
+cursor-color = #f2f2f7
+";
+
+pub fn terminal_config() -> gpui_cn::terminal::TerminalConfig {
+    let colors = gpui_cn::terminal::TerminalColors::from_ghostty_theme(TERMINAL_THEME)
+        .expect("기본 터미널 테마는 올바른 형식이다");
+    gpui_cn::terminal::TerminalConfig::default().with_colors(colors)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn terminal_theme_parses() {
+        super::terminal_config();
+    }
+}

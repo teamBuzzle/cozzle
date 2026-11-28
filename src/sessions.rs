@@ -36,6 +36,25 @@ pub struct Session {
     pub branch: Option<String>,
     pub modified: SystemTime,
     pub messages: usize,
+    /// 도구가 붙인 세션 번호. 이어서 열 때 쓴다.
+    pub id: String,
+    /// 세션을 시작한 폴더.
+    pub cwd: PathBuf,
+}
+
+impl Session {
+    /// 터미널에 입력하면 이 세션을 이어서 여는 명령. 번호에 셸 특수 문자가 있으면 만들지 않는다.
+    pub fn resume_command(&self) -> Option<String> {
+        let safe = !self.id.is_empty()
+            && self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        safe.then(|| match self.agent {
+            Agent::Claude => format!("claude --resume {}\n", self.id),
+            Agent::Codex => format!("codex resume {}\n", self.id),
+        })
+    }
 }
 
 pub fn load(roots: &[PathBuf]) -> Vec<Session> {
@@ -50,6 +69,44 @@ pub fn load(roots: &[PathBuf]) -> Vec<Session> {
     sessions.sort_by_key(|s| std::cmp::Reverse(s.modified));
     sessions.truncate(MAX_SESSIONS);
     sessions
+}
+
+/// 이 폴더에서 가장 최근에 쓴 세션 번호. 다시 켤 때 이어서 열려고 쓴다.
+pub fn latest_id(agent: Agent, cwd: &Path) -> Option<String> {
+    let home = home_dir()?;
+    let newest = |files: Vec<PathBuf>| {
+        files
+            .into_iter()
+            .filter_map(|p| Some((fs::metadata(&p).ok()?.modified().ok()?, p)))
+            .max_by_key(|(modified, _)| *modified)
+            .map(|(_, p)| p)
+    };
+    match agent {
+        Agent::Claude => {
+            let files = fs::read_dir(claude_project_dir(&home, cwd))
+                .ok()?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+                .collect();
+            Some(newest(files)?.file_stem()?.to_string_lossy().into_owned())
+        }
+        Agent::Codex => {
+            let mut files = Vec::new();
+            collect_jsonl(&home.join(".codex").join("sessions"), &mut files);
+            let mine: Vec<PathBuf> = files
+                .into_iter()
+                .filter(|p| {
+                    json_lines(p)
+                        .next()
+                        .and_then(|meta| meta.pointer("/payload/cwd")?.as_str().map(PathBuf::from))
+                        .is_some_and(|c| c == cwd)
+                })
+                .collect();
+            let meta = json_lines(&newest(mine)?).next()?;
+            meta.pointer("/payload/id")?.as_str().map(str::to_owned)
+        }
+    }
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -114,6 +171,8 @@ fn read_claude(path: &Path, root: &Path) -> Option<Session> {
         branch: branch.filter(|b| b != "HEAD"),
         modified,
         messages,
+        id: path.file_stem()?.to_string_lossy().into_owned(),
+        cwd: root.to_path_buf(),
     })
 }
 
@@ -177,6 +236,12 @@ fn read_codex(path: &Path, roots: &[PathBuf]) -> Option<Session> {
             .map(str::to_string),
         modified,
         messages,
+        id: meta
+            .pointer("/payload/id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        cwd,
     })
 }
 
@@ -215,6 +280,29 @@ pub fn time_ago(time: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_command_refuses_unsafe_ids() {
+        let mut session = Session {
+            agent: Agent::Claude,
+            title: String::new(),
+            workspace: String::new(),
+            branch: None,
+            modified: SystemTime::UNIX_EPOCH,
+            messages: 0,
+            id: "3031c0fd-222b".into(),
+            cwd: PathBuf::new(),
+        };
+        assert_eq!(
+            session.resume_command().unwrap(),
+            "claude --resume 3031c0fd-222b\n"
+        );
+        session.id = "x; rm -rf ~".into();
+        assert_eq!(session.resume_command(), None);
+        session.agent = Agent::Codex;
+        session.id = "019f".into();
+        assert_eq!(session.resume_command().unwrap(), "codex resume 019f\n");
+    }
 
     #[test]
     fn encodes_claude_project_dir() {
