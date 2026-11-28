@@ -11,6 +11,7 @@ use std::sync::Arc;
 use gpui_cn::terminal::frame::TerminalRow;
 
 use super::*;
+use crate::i18n::tr;
 
 /// 주소로 보는 가장 긴 길이. 이상한 출력이 끝없는 주소를 만들지 않게 한다.
 const MAX_URL: usize = 2048;
@@ -238,16 +239,16 @@ impl CozzleApp {
         let (open, copy) = (url.clone(), url.clone());
         vec![
             item(
-                "Cozzle 브라우저에서 열기",
+                tr("term.link.open_in_cozzle"),
                 move |this: &mut Self, window, cx| {
                     this.open_in_browser_tab(url.clone(), window, cx)
                 },
             ),
             item(
-                "기본 브라우저에서 열기",
+                tr("term.link.open_in_default"),
                 move |_: &mut Self, _, cx| cx.open_url(&open),
             ),
-            item("주소 복사", move |_: &mut Self, _, cx| {
+            item(tr("term.link.copy_url"), move |_: &mut Self, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
             }),
         ]

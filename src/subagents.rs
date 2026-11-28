@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
+use crate::i18n::{tr, tr_args};
 use crate::sessions::{self, Agent};
 
 /// 끝났다는 표시 없이 이만큼 기록이 멈추면 멈춘 것으로 본다. 긴 빌드 하나를 기다리는 동안은 넘지 않게 넉넉히 잡는다.
@@ -38,6 +39,15 @@ impl State {
             State::Running => "실행 중",
             State::Done => "완료",
             State::Stopped => "멈춤",
+        }
+    }
+
+    /// 화면에 적는 이름. `label`은 `cozzle` CLI로 나가는 값이라 한국어로 둔다.
+    pub fn title(self) -> &'static str {
+        match self {
+            State::Running => tr("agent.subagent.running"),
+            State::Done => tr("agent.subagent.done"),
+            State::Stopped => tr("agent.subagent.stopped"),
         }
     }
 }
@@ -140,6 +150,17 @@ pub fn elapsed_label(elapsed: Duration) -> String {
     }
 }
 
+/// 화면에 적는 경과 시간. `elapsed_label`은 CLI로 나가는 값이다.
+pub fn elapsed_text(elapsed: Duration) -> String {
+    let secs = elapsed.as_secs();
+    let (h, m, s) = (secs / 3_600, secs % 3_600 / 60, secs % 60);
+    match secs {
+        0..60 => tr_args("agent.elapsed.secs", &[("s", &s)]),
+        60..3_600 => tr_args("agent.elapsed.mins", &[("m", &m), ("s", &s)]),
+        _ => tr_args("agent.elapsed.hours", &[("h", &h), ("m", &m)]),
+    }
+}
+
 /// 진행 보기 한 줄.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Entry {
@@ -172,7 +193,7 @@ pub fn log(path: &Path) -> Vec<Entry> {
         if let Ok(value) = serde_json::from_str::<Value>(&first) {
             entries.extend(record_entries(&value));
         }
-        entries.push(Entry::Text("… (앞부분 생략)".into()));
+        entries.push(Entry::Text(tr("agent.subagent.log_truncated").into()));
     }
     let mut bytes = Vec::new();
     if file.seek(SeekFrom::Start(start)).is_ok() {

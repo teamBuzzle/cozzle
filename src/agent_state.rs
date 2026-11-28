@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::i18n::tr;
 use crate::sessions;
 
 /// 입력 대기로 바뀐 뒤 알림을 띄우기까지 기다리는 시간.
@@ -23,8 +24,8 @@ pub enum State {
 impl State {
     pub fn label(&self) -> &'static str {
         match self {
-            State::Busy => "작업 중",
-            State::Waiting(_) => "입력 대기",
+            State::Busy => tr("agent.state.busy"),
+            State::Waiting(_) => tr("agent.state.waiting"),
         }
     }
 }

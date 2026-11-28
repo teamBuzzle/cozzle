@@ -10,6 +10,7 @@ use gpui_cn::terminal::frame::{TerminalFrame, TerminalRow};
 use gpui_cn::terminal::input::ScrollRequest;
 
 use super::*;
+use crate::i18n::tr;
 use crate::shortcuts::{FindInTerminal, FindNext, FindPrevious, ToggleFindCase};
 
 /// 찾은 곳 하나. 줄 바꿈으로 이어진 줄에 걸치면 줄마다 한 조각.
@@ -215,7 +216,8 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) {
         if self.find.as_ref().is_none_or(|f| f.tab != tab) {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("터미널에서 찾기"));
+            let input =
+                cx.new(|cx| InputState::new(window, cx).placeholder(tr("term.find.placeholder")));
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
                 InputEvent::Change => this.run_find(window, cx),
                 InputEvent::PressEnter { shift, .. } => {
@@ -394,11 +396,11 @@ impl CozzleApp {
     fn find_bar(&self, find: &TermFind, cx: &Context<Self>) -> impl IntoElement {
         let needle_empty = find.input.read(cx).value().is_empty();
         let count = if find.scan.is_some() {
-            "찾는 중…".to_owned()
+            tr("term.find.searching").to_owned()
         } else if needle_empty {
             String::new()
         } else if find.hits.is_empty() {
-            "없음".to_owned()
+            tr("term.find.none").to_owned()
         } else {
             format!("{}/{}", find.current.map_or(0, |c| c + 1), find.hits.len())
         };

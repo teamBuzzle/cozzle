@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
+use crate::i18n::{tr, tr_args};
 use crate::sessions::{self, Agent};
 
 /// 기록 끝에서 거꾸로 읽어 볼 크기. 앞에서 못 찾으면 다음 크기로 다시 읽는다.
@@ -324,10 +325,10 @@ fn left(used: u64, window: u64) -> f64 {
 /// 한도 기간을 사람이 읽는 말로.
 pub fn window_label(minutes: u64) -> String {
     match minutes {
-        10_080 => "주간".into(),
-        43_200 => "월간".into(),
-        m if m >= 60 && m % 60 == 0 => format!("{}시간", m / 60),
-        m => format!("{m}분"),
+        10_080 => tr("usage.window.weekly").into(),
+        43_200 => tr("usage.window.monthly").into(),
+        m if m >= 60 && m % 60 == 0 => tr_args("usage.window.hours", &[("n", &(m / 60))]),
+        m => tr_args("usage.window.mins", &[("n", &m)]),
     }
 }
 

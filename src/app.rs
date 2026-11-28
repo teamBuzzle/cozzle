@@ -6371,12 +6371,12 @@ impl CozzleApp {
             }));
         let root = div().flex().flex_col().child(switch);
         let Some((ws_root, items)) = &self.agent_config else {
-            return root.child(note(text::LOADING));
+            return root.child(note(text::loading()));
         };
         let tool = self.agent_tool;
         let groups = agent_config::panel_groups(items, tool);
         if groups.is_empty() {
-            return root.child(note(text::EMPTY));
+            return root.child(note(text::empty()));
         }
         let mut list = div().flex().flex_col().gap(px(1.)).px(px(4.));
         for group in groups {
@@ -6534,7 +6534,7 @@ impl CozzleApp {
                                     }
                                     cx.notify();
                                 }))
-                                .child(text::OVERRIDES)
+                                .child(text::overrides())
                                 .child(icon(
                                     if shadow_open {
                                         "chevron-down"

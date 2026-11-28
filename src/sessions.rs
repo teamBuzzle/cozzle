@@ -16,6 +16,8 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
+use crate::i18n::{tr, tr_args};
+
 const MAX_SESSIONS: usize = 50;
 const TITLE_CHARS: usize = 80;
 /// Claude Code 기록은 수백 MB가 되기도 한다. 목록에는 앞부분과 끝부분만 읽는다.
@@ -533,11 +535,11 @@ pub fn time_ago(time: SystemTime) -> String {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     match secs {
-        0..60 => "방금".into(),
-        60..3_600 => format!("{}분 전", secs / 60),
-        3_600..86_400 => format!("{}시간 전", secs / 3_600),
-        86_400..172_800 => "어제".into(),
-        _ => format!("{}일 전", secs / 86_400),
+        0..60 => tr("sessions.ago.now").into(),
+        60..3_600 => tr_args("sessions.ago.mins", &[("n", &(secs / 60))]),
+        3_600..86_400 => tr_args("sessions.ago.hours", &[("n", &(secs / 3_600))]),
+        86_400..172_800 => tr("sessions.ago.yesterday").into(),
+        _ => tr_args("sessions.ago.days", &[("n", &(secs / 86_400))]),
     }
 }
 

@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::*;
+use crate::i18n::{tr, tr_args};
 
 /// 나눠 보는 두 칸.
 pub(super) struct Split {
@@ -72,10 +73,10 @@ fn clamp_ratio(ratio: f32) -> f32 {
 /// 칸 이름. 사이드바 표시와 메뉴에 쓴다.
 pub(super) fn pane_name(down: bool, pane: usize) -> &'static str {
     match (down, pane) {
-        (false, 0) => "왼쪽",
-        (false, _) => "오른쪽",
-        (true, 0) => "위",
-        (true, _) => "아래",
+        (false, 0) => tr("split.pane.left"),
+        (false, _) => tr("split.pane.right"),
+        (true, 0) => tr("split.pane.top"),
+        (true, _) => tr("split.pane.bottom"),
     }
 }
 
@@ -369,7 +370,7 @@ impl CozzleApp {
             id
         };
         if let Err(error) = self.split_with(id, down) {
-            self.alert("나눠 보지 못했습니다", error, true);
+            self.alert(tr("split.alert.failed"), error, true);
         }
     }
 
@@ -402,19 +403,27 @@ impl CozzleApp {
         match (pane, self.active_split()) {
             (Some(pane), Some(split)) => {
                 let other = 1 - pane;
-                let label = format!("{} 칸으로 옮기기", pane_name(split.down, other));
+                let label = tr_args(
+                    "split.menu.move_to_pane",
+                    &[("pane", &pane_name(split.down, other))],
+                );
                 entries.push(item(label, move |this: &mut Self, window, cx| {
                     this.move_to_pane(id, other, None);
                     this.focus_active(window, cx);
                 }));
-                entries.push(item("나누기 닫기", |this: &mut Self, window, cx| {
-                    this.split = None;
-                    this.focus_active(window, cx);
-                }));
+                entries.push(item(
+                    tr("split.menu.close"),
+                    |this: &mut Self, window, cx| {
+                        this.split = None;
+                        this.focus_active(window, cx);
+                    },
+                ));
             }
             _ => {
-                for (label, down) in [("오른쪽에 나눠 보기", false), ("아래에 나눠 보기", true)]
-                {
+                for (label, down) in [
+                    (tr("split.menu.split_right"), false),
+                    (tr("split.menu.split_down"), true),
+                ] {
                     entries.push(item(label, move |this: &mut Self, window, cx| {
                         this.split_or_open(id, down);
                         this.focus_active(window, cx);

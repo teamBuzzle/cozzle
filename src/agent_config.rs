@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::i18n::tr_args;
+
 /// 설명으로 보일 글자 수.
 const DETAIL_CHARS: usize = 140;
 /// 앞부분만 읽는다. 머리말(frontmatter)과 첫 줄이면 충분하다.
@@ -401,7 +403,11 @@ impl Out {
         let local = &value["projects"][root.to_string_lossy().as_ref()]["mcpServers"];
         for (scope, servers, detail) in [
             (Scope::User, &value["mcpServers"], shown.clone()),
-            (Scope::Project, local, format!("{shown} · 로컬")),
+            (
+                Scope::Project,
+                local,
+                tr_args("agent.detail.local", &[("path", &shown)]),
+            ),
         ] {
             for name in servers.as_object().into_iter().flat_map(|o| o.keys()) {
                 self.push(
@@ -431,8 +437,11 @@ impl Out {
                 .map(|text| parse_codex_config(&text).model)
                 .unwrap_or_default();
             let detail = match model {
-                Some(model) => format!("프로필 {name} · 모델 {model}"),
-                None => format!("프로필 {name}"),
+                Some(model) => tr_args(
+                    "agent.detail.profile_model",
+                    &[("name", &name), ("model", &model)],
+                ),
+                None => tr_args("agent.detail.profile", &[("name", &name)]),
             };
             let shown = self.shown(&file);
             self.push(
@@ -467,13 +476,16 @@ impl Out {
         let count = |key: &str| perms[key].as_array().map_or(0, Vec::len);
         let (allow, ask, deny) = (count("allow"), count("ask"), count("deny"));
         if allow + ask + deny > 0 {
-            parts.push(format!("권한 허용 {allow}·확인 {ask}·거부 {deny}"));
+            parts.push(tr_args(
+                "agent.detail.permissions",
+                &[("allow", &allow), ("ask", &ask), ("deny", &deny)],
+            ));
         }
         if let Some(mode) = perms["defaultMode"].as_str() {
-            parts.push(format!("기본 모드 {mode}"));
+            parts.push(tr_args("agent.detail.default_mode", &[("mode", &mode)]));
         }
         if let Some(total) = hook_count(&value) {
-            parts.push(format!("훅 {total}개"));
+            parts.push(tr_args("agent.detail.hooks", &[("n", &total)]));
         }
         if let Some(env) = value["env"].as_object().filter(|e| !e.is_empty()) {
             let keys: Vec<&str> = env.keys().map(String::as_str).collect();
@@ -484,7 +496,7 @@ impl Out {
             parts.push(format!("MCP {}", names.join(", ")));
         }
         if let Some(plugins) = value["enabledPlugins"].as_object() {
-            parts.push(format!("플러그인 {}개", plugins.len()));
+            parts.push(tr_args("agent.detail.plugins", &[("n", &plugins.len())]));
         }
         let name = self.shown(&path);
         self.hooks(Tool::Claude, scope, &value, &path);
@@ -537,7 +549,7 @@ impl Out {
             Kind::Settings,
             scope,
             name,
-            format!("훅 {total}개"),
+            tr_args("agent.detail.hooks", &[("n", &total)]),
             path,
         );
     }
@@ -625,10 +637,13 @@ impl Out {
         let shown = self.shown(&path);
         let mut parts = Vec::new();
         if let Some(model) = &config.model {
-            parts.push(format!("모델 {model}"));
+            parts.push(tr_args("agent.detail.model", &[("model", model)]));
         }
         if !config.mcp.is_empty() {
-            parts.push(format!("MCP {}개", config.mcp.len()));
+            parts.push(tr_args(
+                "agent.detail.mcp_count",
+                &[("n", &config.mcp.len())],
+            ));
         }
         self.push(
             Tool::Codex,
@@ -726,24 +741,43 @@ impl Out {
 /// 구성 탭 글. 한곳에 모아 둔다(번역할 때 여기만 본다).
 pub mod text {
     use super::Scope;
+    use crate::i18n::tr;
 
-    pub const LOADING: &str = "읽는 중";
-    pub const EMPTY: &str = "불러올 구성이 없습니다";
-    pub const OVERRIDES: &str = "덮어씀";
-    pub const RULES: &str = "규칙";
-    pub const SKILLS: &str = "스킬";
-    pub const SUBAGENTS: &str = "서브에이전트";
-    pub const COMMANDS: &str = "명령";
-    pub const MCP: &str = "MCP";
-    pub const HOOKS: &str = "훅";
+    pub fn loading() -> &'static str {
+        tr("agent.config.loading")
+    }
+    pub fn empty() -> &'static str {
+        tr("agent.config.empty")
+    }
+    pub fn overrides() -> &'static str {
+        tr("agent.config.overrides")
+    }
+    pub fn rules() -> &'static str {
+        tr("agent.config.rules")
+    }
+    pub fn skills() -> &'static str {
+        tr("agent.config.skills")
+    }
+    pub fn subagents() -> &'static str {
+        tr("agent.config.subagents")
+    }
+    pub fn commands() -> &'static str {
+        tr("agent.config.commands")
+    }
+    pub fn mcp() -> &'static str {
+        "MCP"
+    }
+    pub fn hooks() -> &'static str {
+        tr("agent.config.hooks")
+    }
 
     pub fn scope(scope: Scope) -> &'static str {
         match scope {
-            Scope::Project => "프로젝트",
-            Scope::Parent => "상위 폴더",
-            Scope::User => "사용자",
-            Scope::Managed => "관리",
-            Scope::Plugin => "플러그인",
+            Scope::Project => tr("agent.config.scope.project"),
+            Scope::Parent => tr("agent.config.scope.parent"),
+            Scope::User => tr("agent.config.scope.user"),
+            Scope::Managed => tr("agent.config.scope.managed"),
+            Scope::Plugin => tr("agent.config.scope.plugin"),
         }
     }
 }
@@ -780,19 +814,19 @@ impl Item {
 /// 한 도구가 이 폴더에서 읽는 것. 빈 묶음은 뺀다.
 /// 스킬·서브에이전트·명령·MCP는 같은 이름이면 하나만 쓰이므로 이기는 것만 줄로 두고 나머지는 `shadowed`에 담는다.
 pub fn panel_groups(items: &[Item], tool: Tool) -> Vec<Group<'_>> {
-    const GROUPS: [(&str, &[Kind], bool); 6] = [
-        (text::RULES, &[Kind::Instructions, Kind::Rule], false),
-        (text::SKILLS, &[Kind::Skill], true),
-        (text::SUBAGENTS, &[Kind::Agent], true),
+    let groups: [(&str, &[Kind], bool); 6] = [
+        (text::rules(), &[Kind::Instructions, Kind::Rule], false),
+        (text::skills(), &[Kind::Skill], true),
+        (text::subagents(), &[Kind::Agent], true),
         (
-            text::COMMANDS,
+            text::commands(),
             &[Kind::Command, Kind::Prompt, Kind::Workflow],
             true,
         ),
-        (text::MCP, &[Kind::Mcp], true),
-        (text::HOOKS, &[Kind::Hook], false),
+        (text::mcp(), &[Kind::Mcp], true),
+        (text::hooks(), &[Kind::Hook], false),
     ];
-    GROUPS
+    groups
         .iter()
         .filter_map(|&(label, kinds, single)| {
             let mut of: Vec<&Item> = items
@@ -1165,7 +1199,7 @@ mod tests {
         let items = load_with_home(&root, Some(&home), true);
         let groups = panel_groups(&items, Tool::Claude);
         let labels: Vec<&str> = groups.iter().map(|g| g.label).collect();
-        assert_eq!(labels, [text::SKILLS, text::SUBAGENTS, text::HOOKS]);
+        assert_eq!(labels, [text::skills(), text::subagents(), text::hooks()]);
         let skills = &groups[0].rows;
         assert_eq!(skills.len(), 2, "pr 하나 + p:tidy");
         assert_eq!(skills[0].item.scope, Scope::User);

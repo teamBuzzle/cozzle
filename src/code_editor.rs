@@ -22,6 +22,7 @@ use lsp_types::{
     Documentation, MarkupContent, MarkupKind, TextEdit,
 };
 
+use crate::i18n::{tr, tr_args};
 use crate::snippets::{self, Expansion, Snippet};
 
 actions!(
@@ -53,41 +54,61 @@ fn key_table() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
         (
             "cmd-/",
             "ctrl-/",
-            "줄 주석 넣기·빼기",
+            tr("editor.key.toggle_comment"),
             Box::new(ToggleComment),
         ),
-        ("alt-up", "alt-up", "줄 위로 옮기기", Box::new(MoveLineUp)),
+        (
+            "alt-up",
+            "alt-up",
+            tr("editor.key.move_line_up"),
+            Box::new(MoveLineUp),
+        ),
         (
             "alt-down",
             "alt-down",
-            "줄 아래로 옮기기",
+            tr("editor.key.move_line_down"),
             Box::new(MoveLineDown),
         ),
         (
             "shift-alt-up",
             "shift-alt-up",
-            "줄 위로 복제",
+            tr("editor.key.duplicate_line_up"),
             Box::new(DuplicateLineUp),
         ),
         (
             "shift-alt-down",
             "shift-alt-down",
-            "줄 아래로 복제",
+            tr("editor.key.duplicate_line_down"),
             Box::new(DuplicateLineDown),
         ),
         (
             "cmd-d",
             "ctrl-d",
-            "다음 같은 낱말 더 고르기",
+            tr("editor.key.select_next"),
             Box::new(SelectNextOccurrence),
         ),
-        ("ctrl-g", "ctrl-g", "줄로 가기", Box::new(GoToLine)),
-        ("cmd-alt-f", "ctrl-h", "찾아 바꾸기", Box::new(Replace)),
-        ("tab", "tab", "스니펫 펼치기·다음 자리", Box::new(TabKey)),
+        (
+            "ctrl-g",
+            "ctrl-g",
+            tr("editor.key.go_to_line"),
+            Box::new(GoToLine),
+        ),
+        (
+            "cmd-alt-f",
+            "ctrl-h",
+            tr("editor.key.replace"),
+            Box::new(Replace),
+        ),
+        (
+            "tab",
+            "tab",
+            tr("editor.key.snippet_next"),
+            Box::new(TabKey),
+        ),
         (
             "shift-tab",
             "shift-tab",
-            "스니펫 앞 자리",
+            tr("editor.key.snippet_prev"),
             Box::new(ShiftTabKey),
         ),
     ]
@@ -132,7 +153,10 @@ pub fn key_list() -> Vec<(String, String)> {
             } else {
                 other
             };
-            (format!("편집기: {label}"), crate::shortcuts::display(keys))
+            (
+                tr_args("editor.key.list_label", &[("label", &label)]),
+                crate::shortcuts::display(keys),
+            )
         })
         .collect()
 }

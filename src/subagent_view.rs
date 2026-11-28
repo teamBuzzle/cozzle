@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use super::*;
+use crate::i18n::{tr, tr_args};
 use crate::subagents::{self, Entry, State, Subagent};
 
 /// 목록과 진행을 다시 읽는 간격.
@@ -284,13 +285,13 @@ impl CozzleApp {
             .child(
                 div()
                     .flex_1()
-                    .child(format!("서브에이전트 {}", agents.len())),
+                    .child(tr_args("agent.subagent.header", &[("n", &agents.len())])),
             )
             .when(running > 0, |row| {
                 row.child(
                     div()
                         .text_color(theme::accent())
-                        .child(format!("{running}개 실행 중")),
+                        .child(tr_args("agent.subagent.running_count", &[("n", &running)])),
                 )
             });
         let mut rows = vec![header.into_any_element()];
@@ -344,8 +345,8 @@ impl CozzleApp {
                             let tip = format!(
                                 "{} · {} · {}",
                                 agent.kind,
-                                agent.state.label(),
-                                subagents::elapsed_label(agent.elapsed)
+                                agent.state.title(),
+                                subagents::elapsed_text(agent.elapsed)
                             );
                             move |_, cx| cx.new(|_| Tip(tip.clone().into())).into()
                         })
@@ -371,7 +372,7 @@ impl CozzleApp {
                                 .flex_shrink_0()
                                 .text_size(px(11.))
                                 .text_color(theme::text_muted())
-                                .child(subagents::elapsed_label(agent.elapsed)),
+                                .child(subagents::elapsed_text(agent.elapsed)),
                         ),
                     appear,
                 )
@@ -402,16 +403,16 @@ impl CozzleApp {
             format!(
                 "{} · {} · {}",
                 a.kind,
-                a.state.label(),
-                subagents::elapsed_label(a.elapsed)
+                a.state.title(),
+                subagents::elapsed_text(a.elapsed)
             )
         });
         let log = self.sub.logs.get(&tab.id);
         let entries = log.map(|(entries, _)| entries);
         let body = match entries {
-            None => vec![muted("기록을 읽는 중…".into()).into_any_element()],
+            None => vec![muted(tr("agent.subagent.log_loading").into()).into_any_element()],
             Some(entries) if entries.is_empty() => {
-                vec![muted("아직 기록이 없습니다".into()).into_any_element()]
+                vec![muted(tr("agent.subagent.log_empty").into()).into_any_element()]
             }
             Some(entries) => entries.iter().map(entry_view).collect(),
         };
@@ -440,9 +441,7 @@ impl CozzleApp {
                         div()
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
-                            .child(
-                                detail.unwrap_or_else(|| "보기 전용 · 기록 파일만 읽습니다".into()),
-                            ),
+                            .child(detail.unwrap_or_else(|| tr("agent.subagent.read_only").into())),
                     ),
             )
             .child(
@@ -481,7 +480,7 @@ fn entry_view(entry: &Entry) -> AnyElement {
                     .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_muted())
-                    .child("요청"),
+                    .child(tr("agent.subagent.prompt")),
             )
             .child(
                 div()
@@ -525,7 +524,7 @@ fn entry_view(entry: &Entry) -> AnyElement {
                 theme::text_muted()
             })
             .child(if summary.is_empty() {
-                "↳ (빈 결과)".to_owned()
+                tr("agent.subagent.empty_result").to_owned()
             } else {
                 format!("↳ {summary}")
             })

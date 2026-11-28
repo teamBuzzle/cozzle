@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::i18n::{tr, tr_args};
 use crate::workspace::{self as ws_git, Repo};
 
 /// 한 번에 읽는 커밋 수.
@@ -102,7 +103,7 @@ pub fn open(dir: &Path, chosen: Option<PathBuf>) -> Opened {
     let repo = match (chosen, inside) {
         (Some(c), _) if ws_git::repo_top(&c).is_some() => c,
         (Some(c), _) => {
-            return Opened::Failed(format!("Git 저장소가 아닙니다: {}", c.display()));
+            return Opened::Failed(tr_args("graph.error.not_repo", &[("path", &c.display())]));
         }
         (None, Some(top)) => top,
         (None, None) => match repos.len() {
@@ -151,7 +152,7 @@ pub fn load(root: &Path) -> Result<Vec<Commit>, String> {
             &format!("--format=%H{SEP}%P{SEP}%D{SEP}%an{SEP}%ae{SEP}%ar{SEP}%s"),
         ])
         .output()
-        .map_err(|e| format!("git을 실행하지 못했습니다: {e}"))?;
+        .map_err(|e| tr_args("graph.error.git_failed", &[("error", &e)]))?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
@@ -282,14 +283,14 @@ pub fn git(root: &Path, args: &[&str]) -> Result<(), String> {
         .iter()
         .find(|a| a.starts_with('-') && !matches!(**a, "--track" | "--detach"))
     {
-        return Err(format!("'-'로 시작하는 이름은 쓸 수 없습니다: {bad}"));
+        return Err(tr_args("graph.error.dash_arg", &[("name", &bad)]));
     }
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
         .args(args)
         .output()
-        .map_err(|e| format!("git을 실행하지 못했습니다: {e}"))?;
+        .map_err(|e| tr_args("graph.error.git_failed", &[("error", &e)]))?;
     if output.status.success() {
         Ok(())
     } else {
@@ -323,12 +324,12 @@ pub fn detail(root: &Path, hash: &str) -> Result<Detail, String> {
             hash,
         ])
         .output()
-        .map_err(|e| format!("git을 실행하지 못했습니다: {e}"))?;
+        .map_err(|e| tr_args("graph.error.git_failed", &[("error", &e)]))?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
     parse_detail(&String::from_utf8_lossy(&output.stdout))
-        .ok_or_else(|| "커밋 내용을 읽지 못했습니다".into())
+        .ok_or_else(|| tr("graph.error.detail_failed").into())
 }
 
 fn parse_detail(text: &str) -> Option<Detail> {

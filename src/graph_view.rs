@@ -13,6 +13,7 @@ use gpui_kit::*;
 use super::{CozzleApp, copy_entry, copy_entry_owned, icon, separator};
 use crate::avatar;
 use crate::graph::{self, Badge, Commit, Detail, Graph, RefKind};
+use crate::i18n::{tr, tr_args};
 use crate::menu::{self, item};
 use crate::theme;
 use crate::workspace::Repo;
@@ -122,10 +123,8 @@ impl GraphView {
 
     fn ensure_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.is_none() {
-            let input = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("제목·작성자·해시·브랜치로 찾기 (Enter: 다음)")
-            });
+            let input = cx
+                .new(|cx| InputState::new(window, cx).placeholder(tr("graph.search_placeholder")));
             cx.subscribe(&input, |this, _, event, cx| match event {
                 InputEvent::Change => {
                     this.refresh_hits(cx);
@@ -138,8 +137,8 @@ impl GraphView {
             self.search = Some(input);
         }
         if self.branch_input.is_none() {
-            let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("새 브랜치 이름 (Enter)"));
+            let input = cx
+                .new(|cx| InputState::new(window, cx).placeholder(tr("graph.branch_placeholder")));
             cx.subscribe_in(&input, window, |this, _, event, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
                     this.create_branch(window, cx);
@@ -224,14 +223,18 @@ impl GraphView {
             RefKind::Tag => vec!["switch".into(), "--detach".into(), name.clone()],
             RefKind::Detached => return,
         };
-        self.run_git(args, format!("{name}(으)로 체크아웃했습니다"), cx);
+        self.run_git(
+            args,
+            tr_args("graph.notice.checked_out", &[("name", &name)]),
+            cx,
+        );
     }
 
     fn checkout_commit(&mut self, hash: String, cx: &mut Context<Self>) {
         let short: String = hash.chars().take(7).collect();
         self.run_git(
             vec!["switch".into(), "--detach".into(), hash],
-            format!("{short} 커밋으로 체크아웃했습니다(HEAD 분리)"),
+            tr_args("graph.notice.checked_out_detached", &[("hash", &short)]),
             cx,
         );
     }
@@ -245,13 +248,13 @@ impl GraphView {
             return;
         }
         if name.starts_with('-') {
-            self.notice = Some(Err("브랜치 이름은 '-'로 시작할 수 없습니다".into()));
+            self.notice = Some(Err(tr("graph.error.branch_dash").into()));
             cx.notify();
             return;
         }
         input.update(cx, |state, cx| state.set_value("", window, cx));
         let hash = self.graph.commits[index].hash.clone();
-        let done = format!("{name} 브랜치를 만들었습니다");
+        let done = tr_args("graph.notice.branch_created", &[("name", &name)]);
         self.run_git(vec!["branch".into(), name, hash], done, cx);
     }
 
@@ -321,7 +324,7 @@ impl Render for GraphView {
                         .items_center()
                         .justify_center()
                         .text_color(theme::text_muted())
-                        .child("아직 커밋이 없습니다"),
+                        .child(tr("graph.empty")),
                 )
                 .into_any_element();
         }
@@ -388,9 +391,9 @@ impl GraphView {
                         theme::text_secondary()
                     })
                     .child(if n == 0 {
-                        "맞는 커밋 없음".to_owned()
+                        tr("graph.search.no_match").to_owned()
                     } else {
-                        format!("{n}개 일치")
+                        tr_args("graph.search.matches", &[("n", &n)])
                     })
             }))
             .child(div().flex_1())
@@ -542,15 +545,13 @@ impl Render for RepoPicker {
                 div()
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("그래프를 볼 저장소를 고르세요"),
+                    .child(tr("graph.pick.title")),
             )
             .child(
                 div()
                     .text_size(px(12.))
                     .text_color(theme::text_muted())
-                    .child(format!(
-                        "이 폴더는 Git 저장소가 아니고, 안에 저장소가 {count}개 있습니다 · ↑↓ Enter"
-                    )),
+                    .child(tr_args("graph.pick.count", &[("count", &count)])),
             )
             .child(
                 div()
@@ -650,12 +651,12 @@ fn header(graph_width: f32) -> impl IntoElement {
         .pr(px(16.))
         .border_b_1()
         .border_color(theme::border())
-        .child(cell("브랜치/태그").w(px(REFS_WIDTH)).pl(px(12.)))
-        .child(cell("그래프").w(px(graph_width)).pl(px(PAD)))
-        .child(cell("설명").flex_1().min_w(px(0.)))
-        .child(cell("작성자").w(px(AUTHOR_WIDTH)))
-        .child(cell("날짜").w(px(DATE_WIDTH)))
-        .child(cell("해시").w(px(HASH_WIDTH)))
+        .child(cell(tr("graph.col.refs")).w(px(REFS_WIDTH)).pl(px(12.)))
+        .child(cell(tr("graph.col.graph")).w(px(graph_width)).pl(px(PAD)))
+        .child(cell(tr("graph.col.subject")).flex_1().min_w(px(0.)))
+        .child(cell(tr("graph.col.author")).w(px(AUTHOR_WIDTH)))
+        .child(cell(tr("graph.col.date")).w(px(DATE_WIDTH)))
+        .child(cell(tr("graph.col.hash")).w(px(HASH_WIDTH)))
 }
 
 /// 목록의 줄을 그릴 때 함께 넘기는 것.
@@ -814,7 +815,7 @@ fn badge_menu(badge: &Badge, view: &WeakEntity<GraphView>) -> Vec<menu::Entry<Co
     if !badge.head && badge.kind != RefKind::Detached {
         let (badge, view) = (badge.clone(), view.clone());
         entries.push(item(
-            format!("체크아웃: {}", badge.name),
+            tr_args("graph.menu.checkout_ref", &[("name", &badge.name)]),
             move |_: &mut CozzleApp, _, cx| {
                 view.update(cx, |v, cx| v.checkout(&badge, cx)).ok();
             },
@@ -822,9 +823,9 @@ fn badge_menu(badge: &Badge, view: &WeakEntity<GraphView>) -> Vec<menu::Entry<Co
     }
     if badge.kind != RefKind::Detached {
         let label = if badge.kind == RefKind::Tag {
-            "태그 이름 복사"
+            tr("graph.menu.copy_tag")
         } else {
-            "브랜치 이름 복사"
+            tr("graph.menu.copy_branch")
         };
         entries.push(copy_entry(label, badge.name.clone()));
     }
@@ -838,14 +839,17 @@ fn commit_menu(
     view: &WeakEntity<GraphView>,
 ) -> Vec<menu::Entry<CozzleApp>> {
     let mut entries = vec![
-        copy_entry("커밋 해시 복사", commit.hash.clone()),
-        copy_entry("짧은 해시 복사", commit.hash.chars().take(7).collect()),
-        copy_entry("제목 복사", commit.subject.clone()),
+        copy_entry(tr("graph.menu.copy_hash"), commit.hash.clone()),
+        copy_entry(
+            tr("graph.menu.copy_short_hash"),
+            commit.hash.chars().take(7).collect(),
+        ),
+        copy_entry(tr("graph.menu.copy_subject"), commit.subject.clone()),
         separator(),
     ];
     let (hash, v) = (commit.hash.clone(), view.clone());
     entries.push(item(
-        "이 커밋 체크아웃(HEAD 분리)",
+        tr("graph.menu.checkout_commit"),
         move |_: &mut CozzleApp, _, cx| {
             v.update(cx, |v, cx| v.checkout_commit(hash.clone(), cx))
                 .ok();
@@ -853,7 +857,7 @@ fn commit_menu(
     ));
     let v = view.clone();
     entries.push(item(
-        "여기서 브랜치 만들기…",
+        tr("graph.menu.branch_here"),
         move |_: &mut CozzleApp, window, cx| {
             v.update(cx, |v, cx| {
                 v.open(index, cx);
@@ -876,14 +880,14 @@ fn commit_menu(
             if !b.head {
                 let (badge, v) = (b.clone(), view.clone());
                 entries.push(item(
-                    format!("체크아웃: {}", b.name),
+                    tr_args("graph.menu.checkout_ref", &[("name", &b.name)]),
                     move |_: &mut CozzleApp, _, cx| {
                         v.update(cx, |v, cx| v.checkout(&badge, cx)).ok();
                     },
                 ));
             }
             entries.push(copy_entry_owned(
-                format!("이름 복사: {}", b.name),
+                tr_args("graph.menu.copy_ref_name", &[("name", &b.name)]),
                 b.name.clone(),
             ));
         }
@@ -1055,7 +1059,7 @@ impl GraphView {
                                     .child(muted(detail.date.clone()))
                             })
                             .when(commit.parents.len() > 1, |d| {
-                                d.child(muted("머지 커밋".into()))
+                                d.child(muted(tr("graph.detail.merge").into()))
                             }),
                     ),
             )
@@ -1106,7 +1110,7 @@ impl GraphView {
                             this.checkout_commit(hash.clone(), cx)
                         }),
                     )
-                    .child("이 커밋 체크아웃"),
+                    .child(tr("graph.detail.checkout")),
             )
             .children(
                 self.branch_input
@@ -1121,13 +1125,13 @@ impl GraphView {
                             this.create_branch(window, cx)
                         }),
                     )
-                    .child("브랜치 만들기"),
+                    .child(tr("graph.detail.create_branch")),
             );
 
         let body: AnyElement = match &self.detail {
-            None => muted("커밋 내용을 읽는 중…".into()).into_any_element(),
+            None => muted(tr("graph.detail.loading").into()).into_any_element(),
             Some(Err(error)) => {
-                muted(format!("커밋 내용을 읽지 못했습니다: {error}")).into_any_element()
+                muted(tr_args("graph.detail.load_failed", &[("error", error)])).into_any_element()
             }
             Some(Ok(detail)) => {
                 let message = detail
@@ -1142,8 +1146,8 @@ impl GraphView {
                     .flex_col()
                     .gap(px(2.))
                     .child(muted(match detail.files.len() {
-                        0 => "바뀐 파일 없음".into(),
-                        n => format!("바뀐 파일 {n}개"),
+                        0 => tr("graph.detail.no_files").into(),
+                        n => tr_args("graph.detail.files", &[("n", &n)]),
                     }))
                     .children(detail.files.iter().map(file_row));
                 div()
@@ -1156,7 +1160,8 @@ impl GraphView {
                             .text_color(theme::text_secondary())
                             .whitespace_normal()
                             .when(message.is_empty(), |d| {
-                                d.text_color(theme::text_muted()).child("본문 없음")
+                                d.text_color(theme::text_muted())
+                                    .child(tr("graph.detail.no_body"))
                             })
                             .children(
                                 message
@@ -1198,7 +1203,7 @@ fn file_row(file: &graph::FileChange) -> impl IntoElement {
         div()
             .flex_shrink_0()
             .text_color(color)
-            .child(n.map_or("바이너리".into(), |n| format!("{sign}{n}")))
+            .child(n.map_or(tr("graph.detail.binary").into(), |n| format!("{sign}{n}")))
     };
     div()
         .flex()

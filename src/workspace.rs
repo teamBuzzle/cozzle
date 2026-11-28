@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::i18n::{tr, tr_args};
+
 /// 한 워크스페이스의 파일 트리가 한 번에 펼칠 수 있는 최대 줄 수.
 /// 거대한 node_modules를 펼쳐도 화면이 멈추지 않게 막는다.
 const MAX_FILE_ROWS: usize = 2000;
@@ -25,11 +27,11 @@ impl TabKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            TabKind::Shell => "터미널",
-            TabKind::Browser => "브라우저",
-            TabKind::Graph => "Git 그래프",
-            TabKind::Editor => "편집기",
-            TabKind::Subagent => "서브에이전트",
+            TabKind::Shell => tr("ws.tab.shell"),
+            TabKind::Browser => tr("ws.tab.browser"),
+            TabKind::Graph => tr("ws.tab.graph"),
+            TabKind::Editor => tr("ws.tab.editor"),
+            TabKind::Subagent => tr("ws.tab.subagent"),
         }
     }
 }
@@ -237,19 +239,19 @@ const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
 /// 편집 탭에 띄울 글을 읽는다. 너무 크거나 글자가 아닌 파일은 열지 않는다.
 pub fn read_text(path: &Path) -> Result<String, String> {
     let size = fs::metadata(path)
-        .map_err(|e| format!("파일을 읽지 못했습니다: {e}"))?
+        .map_err(|e| tr_args("ws.file.read_failed", &[("error", &e)]))?
         .len();
     if size > MAX_EDIT_BYTES {
-        return Err(format!(
-            "{:.1}MB라 열지 않습니다 (2MB까지)",
-            size as f64 / 1024. / 1024.
+        return Err(tr_args(
+            "ws.file.too_large",
+            &[("size", &format!("{:.1}", size as f64 / 1024. / 1024.))],
         ));
     }
-    let bytes = fs::read(path).map_err(|e| format!("파일을 읽지 못했습니다: {e}"))?;
+    let bytes = fs::read(path).map_err(|e| tr_args("ws.file.read_failed", &[("error", &e)]))?;
     if bytes.contains(&0) {
-        return Err("글자 파일이 아닙니다".into());
+        return Err(tr("ws.file.not_text").into());
     }
-    String::from_utf8(bytes).map_err(|_| "UTF-8 글자 파일이 아닙니다".into())
+    String::from_utf8(bytes).map_err(|_| tr("ws.file.not_utf8").into())
 }
 
 pub struct Workspace {
@@ -377,6 +379,17 @@ impl Change {
             _ => "수정",
         }
     }
+
+    /// 화면에 적는 이름. `label`은 `cozzle` CLI로 나가는 값이라 한국어로 둔다.
+    pub fn title(&self) -> &'static str {
+        match self.code {
+            'A' => tr("ws.change.added"),
+            'D' => tr("ws.change.deleted"),
+            'R' => tr("ws.change.renamed"),
+            '?' => tr("ws.change.untracked"),
+            _ => tr("ws.change.modified"),
+        }
+    }
 }
 
 /// 사용자가 누르지 않았는데 뒤에서 도는 읽기 전용 git. 남의 저장소 `.git/config`가
@@ -476,7 +489,7 @@ fn git_result(dir: &Path, args: &[&str]) -> Result<String, String> {
 fn run(mut command: Command) -> Result<String, String> {
     let output = command
         .output()
-        .map_err(|e| format!("git을 실행하지 못했습니다: {e}"))?;
+        .map_err(|e| tr_args("ws.git.run_failed", &[("error", &e)]))?;
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
     if output.status.success() {
         Ok(text(&output.stdout))
@@ -531,7 +544,7 @@ pub fn commit_all(root: &Path, message: &str) -> Result<String, String> {
 pub fn push(root: &Path) -> Result<String, String> {
     git_result(root, &["push"]).map(|out| {
         if out.is_empty() {
-            "올렸습니다".into()
+            tr("ws.git.pushed").into()
         } else {
             out
         }
