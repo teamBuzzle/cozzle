@@ -95,9 +95,9 @@ impl Doc {
     fn new(path: &Path, project: Option<&Path>, text: &str) -> Self {
         let language = servers::language_id(path).unwrap_or("plaintext");
         let mut server = servers::for_language(language).map(|s| (s, servers::root_for(s, path)));
+        // 신뢰 단위: 워크스페이스 폴더, 없으면 파일이 든 폴더. 서버 루트(상위일 수 있다)는 쓰지 않는다.
         let folder = project
             .map(Path::to_path_buf)
-            .or_else(|| server.as_ref().map(|(_, root)| root.clone()))
             .unwrap_or_else(|| path.parent().unwrap_or(path).to_path_buf());
         // 서버 루트가 워크스페이스 밖(상위 폴더)이면 신뢰하지 않은 곳까지 읽지 않게 워크스페이스로 줄인다.
         if let Some((_, root)) = server.as_mut()
@@ -170,13 +170,13 @@ impl Doc {
             if reg.restarts.get(&key).copied().unwrap_or(0) > MAX_RESTARTS {
                 return None;
             }
-            let (program, args) = servers::find(server, Some(&self.folder), &store)?;
+            let (program, args) = servers::find(server, Some(&self.folder), Some(root), &store)?;
             match Client::start(
                 server.id,
                 &program,
                 args,
                 root,
-                &servers::path_env(),
+                &servers::path_env(Some(&self.folder), &store),
                 Arc::new(route_diagnostics),
             ) {
                 Ok(client) => {
@@ -381,9 +381,13 @@ thread_local! {
 }
 
 /// 신뢰를 물어야 하는 폴더: 언어 서버가 맡는 파일이고 그 폴더를 아직 정하지 않았을 때.
+/// 홈·`/` 같은 너무 넓은 폴더는 묻지 않고 기본 완성만 쓴다.
 fn trust_banner_folder(doc: &Doc) -> Option<PathBuf> {
     doc.server.as_ref()?;
     let folder = &doc.folder;
+    if !trust::trustable(folder) {
+        return None;
+    }
     let decided = trust::get().is_trusted(folder) || DECLINED.with(|d| d.borrow().contains(folder));
     (!decided).then(|| folder.clone())
 }
@@ -392,10 +396,8 @@ fn trust_banner_folder(doc: &Doc) -> Option<PathBuf> {
 pub fn trust_banner(editor: &Entity<EditorState>) -> Option<Stateful<Div>> {
     let doc = DOCS.with(|docs| docs.borrow().get(&editor.entity_id())?.upgrade())?;
     let folder = trust_banner_folder(&doc)?;
-    let name = folder
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| folder.display().to_string());
+    // 어느 폴더를 믿는지 헷갈리지 않게 전체 경로를 보인다.
+    let full = folder.display().to_string();
     let (yes, no) = (folder.clone(), folder);
     Some(
         div()
@@ -415,13 +417,19 @@ pub fn trust_banner(editor: &Entity<EditorState>) -> Option<Stateful<Div>> {
                     .flex_1()
                     .min_w(px(0.))
                     .truncate()
-                    .child(format!("'{name}' 폴더를 신뢰하고 언어 기능을 켤까요?")),
-            )
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(crate::theme::text_muted())
-                    .child("프로젝트 코드가 실행될 수 있습니다"),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        "이 폴더를 신뢰하고 언어 기능을 켤까요? 프로젝트 코드가 실행될 수 있습니다",
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(crate::theme::text_muted())
+                            .font_family(crate::theme::mono_font())
+                            .truncate()
+                            .child(full),
+                    ),
             )
             .child(
                 banner_button("lsp-trust-yes", "신뢰", true).on_click(move |_, window, _| {
@@ -465,6 +473,9 @@ fn small_button(id: SharedString, label: &'static str) -> Stateful<Div> {
 
 /// 폴더를 신뢰 목록에 넣는다. 그 안의 문서는 다음 완성부터 서버를 쓴다.
 fn trust(folder: &Path) {
+    if !trust::trustable(folder) {
+        return;
+    }
     let folder = folder.to_path_buf();
     let _ = trust::update(|store| {
         if !store.is_trusted(&folder) {
@@ -616,7 +627,7 @@ pub fn settings_panel() -> Div {
     );
     panel = panel.child(section("언어 서버"));
     for server in servers::SERVERS {
-        let found = servers::find(server, None, &store);
+        let found = servers::find(server, None, None, &store);
         let (state, color) = if running.contains(&server.id) {
             ("실행 중".to_owned(), crate::theme::added())
         } else if let Some(error) = failures.get(server.id) {

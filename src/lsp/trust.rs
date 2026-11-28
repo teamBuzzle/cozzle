@@ -54,10 +54,29 @@ impl Store {
         })
     }
 
-    /// `folder`가 신뢰한 폴더이거나 그 안에 있다.
+    /// `folder`가 신뢰한 폴더이거나 그 안에 있다. 너무 넓은 폴더는 목록에 있어도 신뢰로 치지 않는다.
     pub fn is_trusted(&self, folder: &Path) -> bool {
-        self.trusted.iter().any(|t| folder.starts_with(t))
+        trustable(folder)
+            && self
+                .trusted
+                .iter()
+                .any(|t| trustable(t) && folder.starts_with(t))
     }
+}
+
+/// 신뢰 대상이 될 수 있는 폴더. `/`, 홈, 홈의 상위(`/Users`), 최상위 한 단계 폴더
+/// (`/tmp`, `/opt` 등)는 그 아래 모든 저장소를 한꺼번에 믿게 되므로 받지 않는다.
+pub fn trustable(folder: &Path) -> bool {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    trustable_with_home(folder, home.as_deref())
+}
+
+fn trustable_with_home(folder: &Path, home: Option<&Path>) -> bool {
+    let depth = folder
+        .components()
+        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+        .count();
+    folder.is_absolute() && depth >= 2 && !home.is_some_and(|h| h.starts_with(folder))
 }
 
 fn path() -> Option<PathBuf> {
@@ -120,5 +139,28 @@ mod tests {
         // 상대 경로 신뢰는 받지 않고, 로컬 서버는 기본 끔.
         let odd = Store::from_json(&json!({"trusted": ["rel"]}));
         assert!(odd.trusted.is_empty() && !odd.local_servers);
+    }
+
+    #[test]
+    fn top_level_folders_are_not_trustable() {
+        let home = Some(Path::new("/Users/me"));
+        for wide in ["/", "/Users", "/Users/me", "/tmp", "/opt", "rel/a"] {
+            assert!(!trustable_with_home(Path::new(wide), home), "{wide}");
+        }
+        for ok in [
+            "/Users/me/dev",
+            "/Users/me/dev/app",
+            "/private/tmp",
+            "/opt/work",
+        ] {
+            assert!(trustable_with_home(Path::new(ok), home), "{ok}");
+        }
+        // 목록에 `/`나 홈이 들어 있어도 그 아래를 신뢰로 치지 않는다.
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap();
+        let store = Store {
+            trusted: vec![PathBuf::from("/"), home.clone()],
+            ..Store::default()
+        };
+        assert!(!store.is_trusted(&home.join("some/repo")));
     }
 }

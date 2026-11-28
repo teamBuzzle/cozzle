@@ -15,10 +15,14 @@ use super::provider::{self, merge};
 use super::rpc::Client;
 use super::servers;
 
+/// 신뢰 값은 프로세스 전체가 함께 쓰므로 신뢰 테스트끼리는 차례로 돈다.
+static TRUST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// 신뢰하지 않은 폴더에서는 서버를 띄우지 않고 띠로 묻는다. 신뢰하면 띠가 사라지고 서버가 뜬다.
 #[test]
 fn untrusted_folder_starts_no_server() {
     use super::{Doc, trust, trust_banner_folder, with_registry};
+    let _guard = TRUST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("cozzle-lsp-trust-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("a.c");
@@ -38,12 +42,44 @@ fn untrusted_folder_starts_no_server() {
     });
     assert_eq!(trust_banner_folder(&doc), None);
     let server = servers::for_language("c").unwrap();
-    if servers::find(server, Some(&dir), &trust::get()).is_some() {
+    if servers::find(server, Some(&dir), None, &trust::get()).is_some() {
         assert!(doc.client().is_some());
         assert!(started(&dir));
     }
     drop(doc);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 워크스페이스가 없으면 서버 루트(상위 폴더일 수 있다)가 아니라 파일이 든 폴더만 신뢰 대상이고,
+/// 홈 같은 넓은 폴더는 묻지도 띄우지도 않는다.
+#[test]
+fn trust_unit_is_file_folder_and_never_too_wide() {
+    use super::{Doc, trust, trust_banner_folder};
+    let _guard = TRUST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let base = std::env::temp_dir().join(format!("cozzle-lsp-unit-{}", std::process::id()));
+    let file = base.join("crate/src/main.rs");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // 서버 루트 표시는 위쪽에 있다.
+    std::fs::write(base.join("Cargo.toml"), "").unwrap();
+    trust::set_for_test(trust::Store::default());
+    let doc = Doc::new(&file, None, "fn main() {}\n");
+    assert_eq!(doc.folder, base.join("crate/src"));
+    assert_eq!(trust_banner_folder(&doc), Some(base.join("crate/src")));
+    // 서버 루트도 신뢰 단위 안으로 줄인다.
+    assert!(doc.server.as_ref().unwrap().1.starts_with(&doc.folder));
+    drop(doc);
+
+    // 홈을 워크스페이스로 열면 띠도 서버도 없다. 목록에 홈이 있어도 마찬가지.
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap();
+    trust::set_for_test(trust::Store {
+        trusted: vec![home.clone()],
+        ..Default::default()
+    });
+    let doc = Doc::new(&home.join("a.c"), Some(&home), "int x;\n");
+    assert_eq!(trust_banner_folder(&doc), None);
+    assert!(doc.client().is_none());
+    drop(doc);
+    std::fs::remove_dir_all(&base).unwrap();
 }
 
 fn wait(client: &Arc<Client>, method: &str, params: Value) -> Option<Value> {
@@ -71,14 +107,13 @@ fn complete(
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, &text).unwrap();
     let root = servers::root_for(server, &path);
-    let Some((program, args)) = servers::find(
-        server,
-        Some(&root),
-        &super::trust::Store {
-            local_servers: true,
-            ..Default::default()
-        },
-    ) else {
+    // 워크스페이스는 테스트 폴더의 부모(COZZLE_LSP_TEST_DIR, node_modules가 있는 곳)로 본다.
+    let workspace = dir.parent().unwrap_or(dir);
+    let store = super::trust::Store {
+        local_servers: true,
+        ..Default::default()
+    };
+    let Some((program, args)) = servers::find(server, Some(workspace), Some(&root), &store) else {
         eprintln!("{server_id}: 서버가 없어 건너뜀");
         return None;
     };
@@ -87,7 +122,7 @@ fn complete(
         &program,
         args,
         &root,
-        &servers::path_env(),
+        &servers::path_env(Some(workspace), &store),
         Arc::new(|_, _| {}),
     )
     .ok()?;

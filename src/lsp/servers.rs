@@ -206,9 +206,19 @@ pub fn search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// 서버 프로세스에 줄 PATH. node로 도는 서버가 `node`를 찾게 한다.
-pub fn path_env() -> String {
-    std::env::join_paths(search_dirs())
+/// 실행 파일을 찾아도 되는 폴더. 워크스페이스 안 서버를 허용하지 않았으면 상대 경로와
+/// 워크스페이스 안 폴더를 뺀다(저장소가 넣어 둔 `node`·서버가 대신 돌지 않게).
+fn allowed_dirs(workspace: Option<&Path>, store: &Store) -> Vec<PathBuf> {
+    let mut dirs = search_dirs();
+    if !store.local_servers {
+        dirs.retain(|d| d.is_absolute() && !workspace.is_some_and(|w| d.starts_with(w)));
+    }
+    dirs
+}
+
+/// 서버 프로세스에 줄 PATH. node로 도는 서버가 `node`를 찾게 한다. `find`와 같이 거른다.
+pub fn path_env(workspace: Option<&Path>, store: &Store) -> String {
+    std::env::join_paths(allowed_dirs(workspace, store))
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
@@ -222,9 +232,12 @@ fn user_override(server: &Server, store: &Store) -> Option<PathBuf> {
 /// 쓸 실행 파일과 인자. 사용자 설정 → PATH와 흔한 위치 → (허용했으면) 워크스페이스 node_modules/.bin.
 ///
 /// `workspace` 안에 있는 폴더와 상대 경로 PATH 항목은 허용하지 않았으면 건너뛴다.
+/// 허용했을 때도 node_modules/.bin은 서버 루트(`root`)에서 워크스페이스 폴더까지만 올라가며
+/// 찾고, 워크스페이스 밖(홈·상위 폴더)은 보지 않는다.
 pub fn find(
     server: &Server,
     workspace: Option<&Path>,
+    root: Option<&Path>,
     store: &Store,
 ) -> Option<(PathBuf, &'static [&'static str])> {
     if let Some(path) = user_override(server, store) {
@@ -238,18 +251,18 @@ pub fn find(
             .1;
         return Some((path, args));
     }
-    let mut dirs = search_dirs();
-    if !store.local_servers {
-        dirs.retain(|d| d.is_absolute() && !workspace.is_some_and(|w| d.starts_with(w)));
-    }
+    let dirs = allowed_dirs(workspace, store);
     for (bin, args) in server.commands {
         if let Some(path) = dirs.iter().map(|d| d.join(bin)).find(|p| p.is_file()) {
             return Some((path, args));
         }
     }
     let workspace = workspace.filter(|_| store.local_servers)?;
+    let start = root
+        .filter(|r| r.starts_with(workspace))
+        .unwrap_or(workspace);
     // 전역 설치가 없을 때만 프로젝트에 설치된 서버를 쓴다.
-    for dir in workspace.ancestors() {
+    for dir in start.ancestors().take_while(|d| d.starts_with(workspace)) {
         for (bin, args) in server.commands {
             let path = dir.join("node_modules/.bin").join(bin);
             if path.is_file() {
@@ -295,30 +308,63 @@ mod tests {
     #[test]
     fn workspace_binaries_need_opt_in() {
         let base = std::env::temp_dir().join(format!("cozzle-lsp-local-{}", std::process::id()));
-        let bin = base.join("node_modules/.bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("yaml-language-server"), "").unwrap();
+        let place = |dir: &Path| {
+            let bin = dir.join("node_modules/.bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("yaml-language-server"), "").unwrap();
+            bin.join("yaml-language-server")
+        };
+        // 워크스페이스 바깥(상위 폴더)에 둔 서버.
+        let bin = place(&base);
+        let workspace = base.join("ws");
+        let root = workspace.join("pkg");
+        std::fs::create_dir_all(&root).unwrap();
         let yaml = for_language("yaml").unwrap();
         let mut store = Store::default();
         // 전역 설치가 없는 서버라 기본으로는 찾지 못해야 한다.
-        if find(yaml, Some(&base), &store).is_none() {
+        if find(yaml, Some(&workspace), Some(&root), &store).is_none() {
             store.local_servers = true;
+            // 허용해도 워크스페이스 위로는 올라가지 않는다.
+            assert_eq!(find(yaml, Some(&workspace), Some(&root), &store), None);
+            // 워크스페이스 안(서버 루트에서 워크스페이스까지)은 찾는다.
+            let inside = place(&workspace);
             assert_eq!(
-                find(yaml, Some(&base), &store).map(|(p, _)| p),
-                Some(bin.join("yaml-language-server"))
+                find(yaml, Some(&workspace), Some(&root), &store).map(|(p, _)| p),
+                Some(inside)
+            );
+            let nearer = place(&root);
+            assert_eq!(
+                find(yaml, Some(&workspace), Some(&root), &store).map(|(p, _)| p),
+                Some(nearer)
+            );
+            // 서버 루트가 워크스페이스 밖이면 워크스페이스에서 시작한다.
+            assert_eq!(
+                find(yaml, Some(&workspace), Some(&base), &store).map(|(p, _)| p),
+                Some(workspace.join("node_modules/.bin/yaml-language-server"))
             );
         }
         // 사용자 설정의 절대 경로는 허용 없이도 쓴다.
         let store = Store {
-            servers: [(
-                "yaml".to_owned(),
-                bin.join("yaml-language-server").display().to_string(),
-            )]
-            .into(),
+            servers: [("yaml".to_owned(), bin.display().to_string())].into(),
             ..Store::default()
         };
-        assert!(find(yaml, None, &store).is_some());
+        assert!(find(yaml, None, None, &store).is_some());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn child_path_drops_workspace_dirs_unless_allowed() {
+        // 찾기 폴더 하나를 워크스페이스로 본다.
+        let Some(dir) = search_dirs().into_iter().find(|d| d.is_absolute()) else {
+            return;
+        };
+        let split = |s: String| std::env::split_paths(&s).collect::<Vec<_>>();
+        let mut store = Store::default();
+        let path = split(path_env(Some(&dir), &store));
+        assert!(!path.iter().any(|p| p.starts_with(&dir)));
+        assert!(path.iter().all(|p| p.is_absolute()));
+        store.local_servers = true;
+        assert!(split(path_env(Some(&dir), &store)).contains(&dir));
     }
 
     #[test]
