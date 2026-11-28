@@ -229,6 +229,13 @@ pub struct FileChange {
 
 /// 그래프 탭에서 부르는 git 명령(체크아웃·브랜치 만들기). 실패하면 git이 남긴 말을 돌려준다.
 pub fn git(root: &Path, args: &[&str]) -> Result<(), String> {
+    // 브랜치·태그 이름이나 입력한 이름이 `-`로 시작하면 git이 옵션으로 읽는다. 우리가 넣는 옵션만 허용한다.
+    if let Some(bad) = args
+        .iter()
+        .find(|a| a.starts_with('-') && !matches!(**a, "--track" | "--detach"))
+    {
+        return Err(format!("'-'로 시작하는 이름은 쓸 수 없습니다: {bad}"));
+    }
     let output = Command::new("git")
         .arg("-C")
         .arg(root)

@@ -4,6 +4,8 @@ mod browser;
 mod graph;
 mod icons;
 mod ipc;
+#[cfg(target_os = "macos")]
+mod js_dialogs;
 mod menu;
 mod session;
 mod sessions;
@@ -89,6 +91,10 @@ fn main() {
                 ))),
                 ..Default::default()
             };
+            // 브라우저 탭의 alert·confirm·prompt를 NSAlert로 띄운다.
+            // 지난 세션의 브라우저 탭이 창과 함께 열리므로 창보다 먼저 건다.
+            #[cfg(target_os = "macos")]
+            js_dialogs::install();
             gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| CozzleApp::new(roots, window, cx))
             })
