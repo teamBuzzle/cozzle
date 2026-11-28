@@ -23,6 +23,9 @@ sources:
   - id: notify
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/notify.rs
     title: "src/notify.rs"
+  - id: file-ops
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/file_ops.rs
+    title: "src/file_ops.rs"
 ---
 
 English | [한국어](Side-Panels-ko.md)
@@ -59,10 +62,28 @@ The right panel works on the current workspace. Choose a section with the icon t
 
 - cozzle reads the Git status when you expand a folder, and every 3 seconds while the file list is visible. Outside a Git repository there are no colors.
 - The tree shows at most 2,000 rows at a time, so expanding a large `node_modules` does not freeze the screen.
-- Context menu
-  - Folder: **Open terminal here** (여기서 터미널 열기)
-  - File: **Open with default app** (기본 앱으로 열기)
-  - Both: **Copy path** (경로 복사), **Copy relative path** (상대 경로 복사), **Show in Finder** (Finder에서 보기)
+### Context menu
+
+Right-click a file or folder to change it without a terminal.[^app] On a file, **New File…**, **New Folder…**, **Open Terminal Here** and **Paste** work in the folder that holds the file.
+
+| Item | What it does |
+|---|---|
+| **New File…** (새 파일…), **New Folder…** (새 폴더…) | Shows a name field in the tree. Press `Enter` to create, `Escape` to cancel. A new file opens in an editor tab. |
+| **Open** (열기) | Files only. Opens the file in an editor tab that stays open. |
+| **Open to the Side** (옆 칸에 열기) | Files only, while the workspace is in [split view](Workspaces-and-Tabs.md#split-view). Opens the file in the other pane. |
+| **Open in Default App** (기본 앱으로 열기) | Files only. |
+| **Open Terminal Here** (여기서 터미널 열기) | Opens a terminal tab in that folder. |
+| **Cut** (잘라내기), **Copy** (복사), **Paste** (붙여넣기) | Moves or copies the item into another folder. **Paste** shows only after **Cut** or **Copy**. A cut item is pasted once. |
+| **Duplicate** (복제) | Copies the item next to itself. |
+| **Copy Path** (경로 복사), **Copy Relative Path** (상대 경로 복사), **Show in Finder** (Finder에서 보기) | On Linux and Windows the last item opens the system file manager. |
+| **Rename…** (이름 바꾸기…) | Turns the name into a field. Press `Enter` to rename, `Escape` to cancel. |
+| **Delete** (삭제) | Asks first, then moves the item to the Trash. On Linux it uses `gio trash`. |
+
+- When a name is taken, a pasted or duplicated item gets ` copy`, ` copy 2` and so on before the extension, for example `main copy.rs`.[^file-ops]
+- A name cannot be empty, `.` or `..`, and cannot contain `/` or `\`.
+- cozzle changes only items inside the workspace folder. It also refuses folders that are links to somewhere outside.
+- After a rename or move, editor tabs of those files follow the new path. After a delete, their editor tabs close. A tab with unsaved changes stays open, and saving it creates the file again.
+- Errors appear in [Notifications](#notifications).
 
 ### AI Editing
 
@@ -165,3 +186,4 @@ Notifications that arrive while you are not viewing this section add to the unre
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^sessions]: [src/sessions.rs](../../src/sessions.rs)
 [^notify]: [src/notify.rs](../../src/notify.rs)
+[^file-ops]: [src/file_ops.rs](../../src/file_ops.rs)

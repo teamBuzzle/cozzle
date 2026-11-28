@@ -4,6 +4,7 @@
 
 * **Update**: Status bar usage batteries show the percent inside the battery, and the new **Usage gauge** (사용량 표시, `usageDisplay`) setting switches between **Remaining** and **Used**. Updated AI Agents and Settings.
 * **Update**: Terminal pages: a shell waiting at its prompt does not count as a running program for the close confirmation.
+* **Update**: Right panel: the file tree context menu (new file and folder, open, open to the side, cut, copy, paste, duplicate, rename in place, delete to the Trash, open terminal here), the ` copy` names for collisions, name rules and the workspace-only limit.
 * **Update**: Right panel: the AI Editing list has a resizable divider whose height is kept, and each Codex tab follows its own session record.
 * **Update**: Git graph toolbar (Fetch, Pull with mode choice, Push or Publish Branch with ahead/behind counts, Branch, Stash, Pop, Commit, Refresh), the full commit and label right-click menus, and the confirm line for actions that lose work. Rewrote the actions part of Git graph.
 * **Update**: Git graph: pointing at `+N` in the Branch/Tag column unfolds all labels of the row in place.

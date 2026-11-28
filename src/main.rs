@@ -10,6 +10,7 @@ mod browser;
 mod browser_data;
 mod code_editor;
 mod extensions;
+mod file_ops;
 mod ghostty;
 mod git_ops;
 mod graph;

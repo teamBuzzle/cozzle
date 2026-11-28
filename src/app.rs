@@ -200,6 +200,11 @@ pub struct CozzleApp {
     /// 이름을 바꾸는 중인 탭과 입력 칸을 보인 자리.
     renaming: Option<(usize, RenamePlace)>,
     rename_input: Entity<InputState>,
+    /// 파일 목록에서 이름을 적는 중인 줄.
+    file_edit: Option<FileEdit>,
+    file_input: Entity<InputState>,
+    /// 파일 목록에서 잘라내거나 복사해 둔 항목. 참이면 잘라내기다.
+    file_clip: Option<(PathBuf, bool)>,
     sidebar_hidden: bool,
     inspector_hidden: bool,
     sidebar_width: f32,
@@ -279,6 +284,17 @@ struct Palette {
     selected: usize,
 }
 
+/// 파일 목록에서 이름을 적는 일.
+#[derive(Clone, PartialEq)]
+enum FileEdit {
+    Rename(PathBuf),
+    /// `dir` 안에 새 파일(`is_dir`면 폴더)을 만든다.
+    Create {
+        dir: PathBuf,
+        is_dir: bool,
+    },
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RenamePlace {
     Sidebar,
@@ -340,6 +356,21 @@ impl CozzleApp {
                     this.focus_active(window, cx);
                 }
                 InputEvent::Blur => this.commit_rename(cx),
+                _ => {}
+            },
+        )
+        .detach();
+        let file_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("app.files.name_placeholder")));
+        cx.subscribe_in(
+            &file_input,
+            window,
+            |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    this.commit_file_edit(window, cx);
+                    this.focus_active(window, cx);
+                }
+                InputEvent::Blur => this.commit_file_edit(window, cx),
                 _ => {}
             },
         )
@@ -436,6 +467,9 @@ impl CozzleApp {
             menu: None,
             renaming: None,
             rename_input,
+            file_edit: None,
+            file_input,
+            file_clip: None,
             sidebar_hidden: false,
             inspector_hidden: false,
             sidebar_width: SIDEBAR_WIDTH,
@@ -2262,26 +2296,300 @@ impl CozzleApp {
         entries
     }
 
+    /// 파일 목록 우클릭 메뉴. 파일이면 그 파일이 든 폴더에 새로 만들고 붙여 넣는다.
     fn file_menu(&self, path: PathBuf, is_dir: bool) -> Vec<menu::Entry<Self>> {
         let root = self.workspaces[self.active_workspace].root.clone();
+        let dir = if is_dir {
+            path.clone()
+        } else {
+            path.parent()
+                .map_or_else(|| root.clone(), Path::to_path_buf)
+        };
         let mut entries = Vec::new();
-        if is_dir {
-            let dir = path.clone();
+        for (label, make_dir) in [
+            (tr("app.files.new_file"), false),
+            (tr("app.files.new_folder"), true),
+        ] {
+            let dir = dir.clone();
+            entries.push(item(label, move |this: &mut Self, window, cx| {
+                let edit = FileEdit::Create {
+                    dir: dir.clone(),
+                    is_dir: make_dir,
+                };
+                this.start_file_edit(edit, window, cx)
+            }));
+        }
+        entries.push(separator());
+        if !is_dir {
+            let file = path.clone();
             entries.push(item(
-                tr("app.menu.open_terminal_here"),
+                tr("app.files.open"),
                 move |this: &mut Self, window, cx| {
-                    this.open_tab_at(TabKind::Shell, dir.clone(), None, window, cx)
+                    this.open_file_from_menu(&file, false, window, cx)
                 },
             ));
-        } else {
+            if self.active_split().is_some() {
+                let file = path.clone();
+                entries.push(item(
+                    tr("app.files.open_side"),
+                    move |this: &mut Self, window, cx| {
+                        this.open_file_from_menu(&file, true, window, cx)
+                    },
+                ));
+            }
             let file = path.clone();
             entries.push(item(
                 tr("common.open_default_app"),
                 move |_: &mut Self, _, cx| cx.open_with_system(&file),
             ));
         }
-        entries.extend(path_entries(path, Some(root), tr("common.copy_path")));
+        let here = dir.clone();
+        entries.push(item(
+            tr("app.menu.open_terminal_here"),
+            move |this: &mut Self, window, cx| {
+                this.open_tab_at(TabKind::Shell, here.clone(), None, window, cx)
+            },
+        ));
+        entries.push(separator());
+        for (label, cut) in [(tr("app.files.cut"), true), (tr("common.copy"), false)] {
+            let from = path.clone();
+            entries.push(item(label, move |this: &mut Self, _, _| {
+                this.file_clip = Some((from.clone(), cut));
+            }));
+        }
+        if self.file_clip.is_some() {
+            let into = dir.clone();
+            entries.push(item(tr("common.paste"), move |this: &mut Self, _, cx| {
+                this.paste_file(into.clone(), cx)
+            }));
+        }
+        let from = path.clone();
+        entries.push(item(
+            tr("app.files.duplicate"),
+            move |this: &mut Self, _, cx| {
+                let root = this.workspaces[this.active_workspace].root.clone();
+                let parent = from
+                    .parent()
+                    .map_or_else(|| root.clone(), Path::to_path_buf);
+                let done = crate::file_ops::paste(&root, &from, &parent, false);
+                this.after_file_change(done.map(|_| ()), cx);
+            },
+        ));
+        entries.extend(path_entries(
+            path.clone(),
+            Some(root),
+            tr("common.copy_path"),
+        ));
+        entries.push(separator());
+        let target = path.clone();
+        entries.push(item(
+            tr("app.files.rename"),
+            move |this: &mut Self, window, cx| {
+                this.start_file_edit(FileEdit::Rename(target.clone()), window, cx)
+            },
+        ));
+        entries.push(danger(
+            tr("app.files.delete"),
+            move |this: &mut Self, window, cx| this.confirm_trash(path.clone(), window, cx),
+        ));
         entries
+    }
+
+    /// 파일 목록 메뉴의 열기. `side`면 나눠 보는 옆 칸에 연다.
+    fn open_file_from_menu(
+        &mut self,
+        path: &Path,
+        side: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let other = side
+            .then(|| self.active_split().map(|s| 1 - s.active))
+            .flatten();
+        match self.open_file(path, None, false, window, cx) {
+            Ok(id) => {
+                if let Some(other) = other
+                    && self.find_tab(id).and_then(|(w, t)| self.pane_of(w, t)) != Some(other)
+                {
+                    self.move_to_pane(id, other, None);
+                    self.focus_active(window, cx);
+                }
+            }
+            Err(error) => self.alert(
+                tr("common.open_file_failed"),
+                format!("{} · {error}", display_path(path)),
+                true,
+            ),
+        }
+        cx.notify();
+    }
+
+    /// 파일 목록 줄에 이름 칸을 띄운다. 새로 만들면 그 폴더를 펼친다.
+    fn start_file_edit(&mut self, edit: FileEdit, window: &mut Window, cx: &mut Context<Self>) {
+        let value = match &edit {
+            FileEdit::Rename(path) => path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            FileEdit::Create { dir, .. } => {
+                let ws = &mut self.workspaces[self.active_workspace];
+                if *dir != ws.root {
+                    ws.expanded.insert(dir.clone());
+                }
+                String::new()
+            }
+        };
+        self.file_edit = Some(edit);
+        self.file_input.update(cx, |input, cx| {
+            input.set_value(value, window, cx);
+            input.select_all(window, cx);
+        });
+        let focus = self.file_input.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// 적은 이름으로 만들거나 바꾼다. 비우거나 그대로면 아무것도 하지 않는다.
+    fn commit_file_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.file_edit.take() else {
+            return;
+        };
+        let name = self.file_input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            cx.notify();
+            return;
+        }
+        let root = self.workspaces[self.active_workspace].root.clone();
+        let done = match edit {
+            FileEdit::Rename(path) => {
+                if path
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy() == name)
+                {
+                    cx.notify();
+                    return;
+                }
+                let real = path.canonicalize().ok();
+                crate::file_ops::rename(&root, &path, &name)
+                    .map(|to| self.follow_move(&path, real, &to))
+            }
+            FileEdit::Create { dir, is_dir } => crate::file_ops::create(&root, &dir, &name, is_dir)
+                .map(|made| {
+                    if !is_dir {
+                        self.open_file_from_menu(&made, false, window, cx);
+                    }
+                }),
+        };
+        self.after_file_change(done, cx);
+    }
+
+    /// 옮기거나 이름을 바꾼 뒤 펼친 폴더·편집 탭·잘라 둔 항목의 경로를 따라 바꾼다.
+    /// 편집 탭은 실제 경로를 쓰므로 `from_real`은 옮기기 전에 구해 둔다.
+    fn follow_move(&mut self, from: &Path, from_real: Option<PathBuf>, to: &Path) {
+        use crate::file_ops::repath;
+        let to_real = to.canonicalize().ok();
+        for ws in &mut self.workspaces {
+            ws.expanded = ws.expanded.drain().map(|p| repath(&p, from, to)).collect();
+            let (Some(a), Some(b)) = (&from_real, &to_real) else {
+                continue;
+            };
+            for tab in ws.tabs.iter_mut().filter(|t| t.kind == TabKind::Editor) {
+                if let Some(file) = tab.file.as_ref().filter(|f| f.starts_with(a)) {
+                    let moved = repath(file, a, b);
+                    if let Some(parent) = moved.parent() {
+                        tab.cwd = parent.to_path_buf();
+                    }
+                    tab.file = Some(moved);
+                }
+            }
+        }
+        if let Some((clip, _)) = &mut self.file_clip {
+            *clip = repath(clip, from, to);
+        }
+    }
+
+    /// 잘라내거나 복사해 둔 항목을 `dir` 안에 붙여 넣는다. 잘라낸 것은 한 번만 붙는다.
+    fn paste_file(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        let Some((from, cut)) = self.file_clip.clone() else {
+            return;
+        };
+        let root = self.workspaces[self.active_workspace].root.clone();
+        let real = from.canonicalize().ok();
+        let done = crate::file_ops::paste(&root, &from, &dir, cut).map(|to| {
+            if cut {
+                self.file_clip = None;
+                self.follow_move(&from, real, &to);
+            }
+            if dir != root {
+                self.workspaces[self.active_workspace].expanded.insert(dir);
+            }
+        });
+        self.after_file_change(done, cx);
+    }
+
+    /// 휴지통으로 보낼지 묻는다.
+    fn confirm_trash(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &tr_args("app.files.delete_confirm", &[("name", &name)]),
+            Some(tr("app.files.delete_detail")),
+            &[tr("app.files.delete"), tr("common.cancel")],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, |this, cx| this.trash_file(&path, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// 휴지통으로 보낸다. 그 안의 파일을 연 편집 탭은 닫는다.
+    /// 저장하지 않은 탭은 글을 잃지 않게 남긴다(저장하면 파일이 다시 생긴다).
+    fn trash_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let root = self.workspaces[self.active_workspace].root.clone();
+        let real = path.canonicalize().ok();
+        let done = crate::file_ops::trash(&root, path).map(|()| {
+            for w in 0..self.workspaces.len() {
+                let ws = &mut self.workspaces[w];
+                ws.expanded.retain(|p| !p.starts_with(path));
+                let gone: Vec<usize> = ws
+                    .tabs
+                    .iter()
+                    .filter(|t| !t.dirty)
+                    .filter(|t| {
+                        real.as_ref()
+                            .is_some_and(|r| t.file.as_ref().is_some_and(|f| f.starts_with(r)))
+                    })
+                    .map(|t| t.id)
+                    .collect();
+                if !gone.is_empty() {
+                    self.close_tabs(w, |_, id| gone.contains(&id));
+                }
+            }
+            if self
+                .file_clip
+                .as_ref()
+                .is_some_and(|(c, _)| c.starts_with(path))
+            {
+                self.file_clip = None;
+            }
+        });
+        self.after_file_change(done, cx);
+    }
+
+    /// 파일을 바꾼 뒤: 실패는 알림으로 띄우고, Git 상태를 다시 읽는다. 목록은 그릴 때 다시 읽는다.
+    fn after_file_change(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+        if let Err(error) = done {
+            self.alert(tr("app.files.failed"), error, true);
+        }
+        self.workspaces[self.active_workspace].repos_stale = true;
+        self.refresh_marks(cx);
+        cx.notify();
     }
 
     /// 지금 워크스페이스에 탭을 열고 그 탭으로 간다.
@@ -3477,7 +3785,7 @@ impl Render for CozzleApp {
                 if this.menu.is_some() {
                     this.close_menu(cx);
                     cx.notify();
-                } else if this.renaming.take().is_some() {
+                } else if this.renaming.take().is_some() || this.file_edit.take().is_some() {
                     this.focus_active(window, cx);
                     cx.notify();
                 }
@@ -5872,12 +6180,47 @@ impl CozzleApp {
         let workspace = self.active_workspace;
         let rows = self.workspaces[workspace].file_rows();
         let marks = &self.workspaces[workspace].marks;
+        let root = &self.workspaces[workspace].root;
+        // 새로 만들 이름 칸은 그 폴더 줄 바로 아래(워크스페이스 폴더면 맨 위)에 둔다.
+        let creating = match &self.file_edit {
+            Some(FileEdit::Create { dir, is_dir }) => Some((dir.clone(), *is_dir)),
+            _ => None,
+        };
+        let new_row = |depth: usize, is_dir: bool| {
+            let (icon_name, tint) = if is_dir {
+                icons::folder("", true)
+            } else {
+                icons::file("")
+            };
+            div()
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .pl(px(4. + depth as f32 * 14.))
+                .pr(px(6.))
+                .child(div().w(px(10.)).flex_shrink_0())
+                .child(icon(icon_name, 14., rgb(tint)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(Input::new(&self.file_input)),
+                )
+                .into_any_element()
+        };
+        let top = creating
+            .as_ref()
+            .filter(|(dir, _)| dir == root)
+            .map(|(_, is_dir)| new_row(0, *is_dir));
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(1.))
-            .children(rows.into_iter().enumerate().map(|(index, row)| {
+        div().flex().flex_col().gap(px(1.)).children(top).children(
+            rows.into_iter().enumerate().flat_map(|(index, row)| {
+                let below = creating
+                    .as_ref()
+                    .filter(|(dir, _)| row.is_dir && *dir == row.path)
+                    .map(|(_, is_dir)| new_row(row.depth + 1, *is_dir));
+                let renaming = self.file_edit == Some(FileEdit::Rename(row.path.clone()));
                 // 파일은 상태 글자, 바뀐 것이 든 폴더는 점. 무시가 시작된 줄은 I.
                 let mark = marks.row_mark(&row.path, row.is_dir);
                 let own = marks.status(&row.path);
@@ -5889,7 +6232,7 @@ impl CozzleApp {
                 } else {
                     icons::file(&row.name)
                 };
-                div()
+                let element = div()
                     .id(("file", index))
                     .when(dim, |r| r.opacity(0.5))
                     .on_mouse_down(
@@ -5909,6 +6252,10 @@ impl CozzleApp {
                     .relative()
                     .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        // 이름 칸을 누른 것은 줄을 누른 것으로 보지 않는다.
+                        if this.file_edit == Some(FileEdit::Rename(path.clone())) {
+                            return;
+                        }
                         if is_dir {
                             this.workspaces[workspace].toggle_dir(&path);
                             this.refresh_marks(cx);
@@ -5935,14 +6282,19 @@ impl CozzleApp {
                         ))
                     }))
                     .child(icon(icon_name, 14., rgb(tint)))
-                    .child(
+                    .child(if renaming {
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(Input::new(&self.file_input))
+                    } else {
                         div()
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
                             .text_color(mark.map_or(rgb(0xE5E5EA), |(code, _)| status_mark(code).1))
-                            .child(row.name),
-                    )
+                            .child(row.name)
+                    })
                     .when_some(mark, |r, (code, dot)| {
                         let (letter, color, key) = status_mark(code);
                         let tip_key = if dot { folder_dot_tip(own) } else { key };
@@ -5957,8 +6309,10 @@ impl CozzleApp {
                                 .text_color(color)
                                 .child(letter),
                         )
-                    })
-            }))
+                    });
+                std::iter::once(element.into_any_element()).chain(below)
+            }),
+        )
     }
 
     /// 워크스페이스 안의 저장소마다 묶음 하나. 바뀐 게 있는 저장소가 위, 없는 것은 접혀 아래.
