@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_cn::webview::{WebFrame, WebView};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -13,6 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use smol::channel::unbounded;
 
+use crate::settings::{BrowserSettings, SearchEngine};
 use crate::{shortcuts, theme};
 
 const BAR_HEIGHT: f32 = 40.;
@@ -32,6 +34,8 @@ enum Notice {
     Key(PageKey),
     /// 문서를 다 읽은 페이지 주소. 맞는 사용자 스크립트를 넣는다.
     UserScripts(String),
+    /// 운영체제 기본 브라우저로 열 주소.
+    External(String),
 }
 
 /// 페이지 안에서 누른 키. 웹뷰가 키보드를 쥐고 있어 앱이 직접 받지 못한 것.
@@ -223,6 +227,13 @@ pub struct Browser {
     /// 지난번에 그린 페이지 칸 크기. 기기 크기를 맞출 때 쓴다.
     area: Rc<Cell<(f32, f32)>>,
     zoom: f64,
+    /// 설정의 확대 비율. 기기 크기에 맞춘 배율에 곱한다.
+    base_zoom: f64,
+    search: SearchEngine,
+    /// 새 창 링크를 운영체제 브라우저로 열지. 웹뷰 콜백이 읽어서 Arc다.
+    external_links: Arc<AtomicBool>,
+    /// 주소 칸을 누른 순간 포커스가 없었으면 손을 뗄 때 주소 전체를 고른다.
+    select_address_on_up: bool,
     /// ⌘를 누르고 있어 버튼 위에 키를 보일지.
     /// 오래 누르고 있는 보조 키. 그 키를 쓰는 버튼에 단축키를 보인다.
     hints: Option<&'static str>,
@@ -232,55 +243,109 @@ pub struct Browser {
 
 impl Browser {
     /// 빈 페이지 하나로 연다. 운영체제가 웹뷰를 만들지 못하면 그 이유를 돌려준다.
-    pub fn open(window: &mut Window, cx: &mut App) -> wry::Result<Entity<Self>> {
+    pub fn open(
+        settings: &BrowserSettings,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> wry::Result<Entity<Self>> {
         let (notices, inbox) = unbounded();
         let titles = notices.clone();
         let clicks = notices.clone();
+        let opener = notices.clone();
         let secret = crate::ipc::token();
-        let builder = wry::WebViewBuilder::new()
-            .with_url("about:blank")
-            .with_initialization_script(format!(
-                "{FOCUS_SCRIPT}\n{}",
-                include_str!("browser_runtime.js").replace("__COZZLE_SECRET__", &secret)
-            ))
-            .with_ipc_handler(move |request| {
-                let body = request.body();
-                if body == "focus" {
-                    clicks.try_send(Notice::PageFocused).ok();
-                    return;
-                }
-                let Some(value) = page_message(body, &secret) else {
-                    return;
-                };
-                if value["kind"] == "favicon" {
-                    // origin은 페이지가 적어 보낸 값이 아니라 실제로 보낸 페이지 주소에서 얻는다.
-                    let origin = origin_of(&request.uri().to_string());
-                    if let (Some(origin), Some(png)) = (origin, page_favicon(&value)) {
-                        clicks.try_send(Notice::Favicon(origin, png)).ok();
-                    }
-                } else if value["kind"] == "userscripts" {
-                    // 주소도 페이지가 적은 값이 아니라 실제로 보낸 페이지에서 얻는다.
-                    let url = request.uri().to_string();
-                    clicks.try_send(Notice::UserScripts(url)).ok();
-                } else if let Some(key) = page_key(&value) {
-                    clicks.try_send(Notice::Key(key)).ok();
-                }
-            })
-            .with_navigation_handler(move |url| {
-                if !is_browsable(&url) {
-                    return false;
-                }
-                notices.try_send(Notice::Url(url)).ok();
-                true
-            })
-            .with_document_title_changed_handler(move |title| {
-                titles.try_send(Notice::Title(title)).ok();
-            })
-            // 새 창을 여는 링크는 같은 탭에서 연다.
-            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Allow);
-        let view = WebView::build(crate::extensions::with_extensions(builder), window, cx)?;
+        let external_links = Arc::new(AtomicBool::new(settings.external_links));
+        let external = external_links.clone();
+        let view = build_view(
+            move |builder| {
+                crate::extensions::with_extensions(builder)
+                    .with_url("about:blank")
+                    .with_initialization_script(format!(
+                        "{FOCUS_SCRIPT}\n{}",
+                        include_str!("browser_runtime.js").replace("__COZZLE_SECRET__", &secret)
+                    ))
+                    .with_ipc_handler(move |request| {
+                        let body = request.body();
+                        if body == "focus" {
+                            clicks.try_send(Notice::PageFocused).ok();
+                            return;
+                        }
+                        let Some(value) = page_message(body, &secret) else {
+                            return;
+                        };
+                        if value["kind"] == "favicon" {
+                            // origin은 페이지가 적어 보낸 값이 아니라 실제로 보낸 페이지 주소에서 얻는다.
+                            let origin = origin_of(&request.uri().to_string());
+                            if let (Some(origin), Some(png)) = (origin, page_favicon(&value)) {
+                                clicks.try_send(Notice::Favicon(origin, png)).ok();
+                            }
+                        } else if value["kind"] == "userscripts" {
+                            // 주소도 페이지가 적은 값이 아니라 실제로 보낸 페이지에서 얻는다.
+                            let url = request.uri().to_string();
+                            clicks.try_send(Notice::UserScripts(url)).ok();
+                        } else if let Some(key) = page_key(&value) {
+                            clicks.try_send(Notice::Key(key)).ok();
+                        }
+                    })
+                    .with_navigation_handler(move |url| {
+                        if !is_browsable(&url) {
+                            return false;
+                        }
+                        notices.try_send(Notice::Url(url)).ok();
+                        true
+                    })
+                    .with_document_title_changed_handler(move |title| {
+                        titles.try_send(Notice::Title(title)).ok();
+                    })
+                    // 새 창을 여는 링크는 설정에 따라 운영체제 브라우저나 같은 탭에서 연다.
+                    .with_new_window_req_handler(move |url, _| {
+                        let web = url.starts_with("https://") || url.starts_with("http://");
+                        if web && external.load(Ordering::Relaxed) {
+                            opener.try_send(Notice::External(url)).ok();
+                            wry::NewWindowResponse::Deny
+                        } else {
+                            wry::NewWindowResponse::Allow
+                        }
+                    })
+            },
+            window,
+            cx,
+        )?;
         let view = cx.new(|_| view);
-        Ok(cx.new(|cx| Self::create(view, inbox, window, cx)))
+        let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
+        browser.update(cx, |b, cx| {
+            b.external_links = external_links;
+            b.search = settings.search;
+            b.device = Device::parse(&settings.device).unwrap_or(Device::Fit);
+            b.base_zoom = settings.zoom;
+            cx.notify();
+        });
+        Ok(browser)
+    }
+
+    /// 바뀐 설정을 이미 연 탭에 반영한다. 화면 크기와 시작 페이지는 새 탭부터다.
+    pub fn apply_settings(&mut self, settings: &BrowserSettings, cx: &mut Context<Self>) {
+        self.search = settings.search;
+        self.base_zoom = settings.zoom;
+        self.external_links
+            .store(settings.external_links, Ordering::Relaxed);
+        cx.notify();
+    }
+
+    /// 주소 칸에 키 입력을 주고 주소 전체를 고른다.
+    /// 웹뷰가 운영체제 키보드 포커스를 쥐고 있으면 gpui 포커스만 옮겨서는 글자가 페이지로 가므로,
+    /// 운영체제 포커스도 앱 화면으로 돌린다.
+    pub fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.view.read(cx).raw().focus_parent().ok();
+        self.address.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+    }
+
+    /// 사이트 데이터(쿠키·localStorage·IndexedDB·캐시)를 모두 지운다. 모든 탭이 같은 저장소를 쓴다.
+    pub fn clear_site_data(&self, cx: &App) -> wry::Result<()> {
+        crate::browser_data::forget_session_cookies();
+        self.view.read(cx).raw().clear_all_browsing_data()
     }
 
     fn create(
@@ -289,14 +354,13 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let address = cx
-            .new(|cx| InputState::new(window, cx).placeholder("주소나 검색어 (localhost:3000 등)"));
+        let address = cx.new(|cx| InputState::new(window, cx).placeholder("검색어 또는 주소 입력"));
         let address_sub = cx.subscribe_in(
             &address,
             window,
             |this: &mut Self, input, event, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
-                    let url = address_to_url(&input.read(cx).value());
+                    let url = address_to_url(&input.read(cx).value(), this.search);
                     this.view.update(cx, |view, _| view.load_url(&url));
                     // 주소를 연 뒤에는 입력 칸에서 빠져나와 페이지를 본다.
                     this.focus.focus(window, cx);
@@ -308,6 +372,8 @@ impl Browser {
                 let applied = this.update_in(cx, |this, window, cx| {
                     match notice {
                         Notice::Url(url) => {
+                            // 로그인 뒤에는 대개 페이지를 옮기므로 이때 세션 쿠키를 적어 둔다.
+                            crate::browser_data::save_session_cookies();
                             let editing = this.address.read(cx).focus_handle(cx).is_focused(window);
                             if !editing {
                                 this.address
@@ -315,6 +381,7 @@ impl Browser {
                             }
                         }
                         Notice::Title(title) => {
+                            crate::browser_data::save_session_cookies();
                             this.title = Some(title).filter(|t| !t.trim().is_empty());
                         }
                         Notice::Favicon(origin, png) => {
@@ -332,6 +399,7 @@ impl Browser {
                                 this.view.read(cx).raw().evaluate_script(&guarded).ok();
                             }
                         }
+                        Notice::External(url) => cx.open_url(&url),
                         Notice::PageFocused => {
                             this.device_menu = false;
                             this.focus.focus(window, cx);
@@ -358,14 +426,14 @@ impl Browser {
             device_menu: false,
             area: Rc::new(Cell::new((0., 0.))),
             zoom: 1.,
+            base_zoom: 1.,
+            search: SearchEngine::Google,
+            external_links: Arc::new(AtomicBool::new(false)),
+            select_address_on_up: false,
             hints: None,
             _pump: pump,
             _address: address_sub,
         }
-    }
-
-    pub fn address_focus(&self, cx: &App) -> FocusHandle {
-        self.address.read(cx).focus_handle(cx)
     }
 
     pub fn reload(&self, cx: &App) {
@@ -393,7 +461,7 @@ impl Browser {
     }
 
     pub fn navigate(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let url = address_to_url(url);
+        let url = address_to_url(url, self.search);
         self.view.update(cx, |view, _| view.load_url(&url));
         self.address
             .update(cx, |input, cx| input.set_value(url, window, cx));
@@ -541,14 +609,14 @@ impl Render for Browser {
         let frame = match self.device.size() {
             Some(device) if area_w > 0. => {
                 let (scale, w, h) = fit(device, (area_w, area_h));
-                self.apply_zoom(scale as f64, cx);
+                self.apply_zoom(scale as f64 * self.base_zoom, cx);
                 WebFrame::new("browser-page")
                     .webview(self.view.clone())
                     .w(px(w))
                     .h(px(h))
             }
             _ => {
-                self.apply_zoom(1., cx);
+                self.apply_zoom(self.base_zoom, cx);
                 WebFrame::new("browser-page")
                     .webview(self.view.clone())
                     .size_full()
@@ -635,6 +703,30 @@ impl Render for Browser {
                                 .flex_1()
                                 .relative()
                                 .mx(px(6.))
+                                .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                                    this.select_address_on_up =
+                                        !this.address.read(cx).focus_handle(cx).is_focused(window);
+                                }))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        // 페이지가 키보드를 쥐고 있으면 글자가 주소 칸으로 오지 않는다.
+                                        this.view.read(cx).raw().focus_parent().ok();
+                                    }),
+                                )
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, window, cx| {
+                                        // 처음 누르면 주소 전체를 고른다. 끌어서 고른 범위는 그대로 둔다.
+                                        if std::mem::take(&mut this.select_address_on_up) {
+                                            this.address.update(cx, |input, cx| {
+                                                if input.selected_range().is_empty() {
+                                                    input.select_all(window, cx);
+                                                }
+                                            });
+                                        }
+                                    }),
+                                )
                                 .child(Input::new(&self.address))
                                 .children(key_badge("브라우저 주소 칸", hints)),
                         )
@@ -676,6 +768,38 @@ impl Render for Browser {
     }
 }
 
+/// 웹뷰를 만든다. macOS는 기본 저장소(디스크에 남는다)를 쓰고, 첫 탭 전에 지난 세션 쿠키를 되돌린다.
+#[cfg(target_os = "macos")]
+fn build_view(
+    configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>,
+    window: &mut Window,
+    cx: &mut App,
+) -> wry::Result<WebView> {
+    crate::browser_data::restore_session_cookies();
+    WebView::build(configure(wry::WebViewBuilder::new()), window, cx)
+}
+
+/// 웹뷰를 만든다. Windows·Linux는 데이터 폴더를 주지 않으면 실행 파일 옆에 두거나 쿠키를 남기지 않아,
+/// 모든 탭이 같은 Cozzle 데이터 폴더를 쓰게 한다.
+#[cfg(not(target_os = "macos"))]
+fn build_view(
+    configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>,
+    window: &mut Window,
+    cx: &mut App,
+) -> wry::Result<WebView> {
+    thread_local! {
+        static CONTEXT: std::cell::RefCell<wry::WebContext> =
+            std::cell::RefCell::new(wry::WebContext::new(crate::browser_data::data_dir()));
+    }
+    CONTEXT.with_borrow_mut(|context| {
+        WebView::build(
+            configure(wry::WebViewBuilder::new_with_web_context(context)),
+            window,
+            cx,
+        )
+    })
+}
+
 fn is_browsable(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     lower.starts_with("https://") || lower.starts_with("http://") || lower == "about:blank"
@@ -683,7 +807,7 @@ fn is_browsable(url: &str) -> bool {
 
 /// 주소 칸에 적은 글을 주소로 바꾼다.
 /// `localhost:3000`·IP는 http, 점이 든 낱말은 https, 나머지는 검색.
-fn address_to_url(text: &str) -> String {
+fn address_to_url(text: &str, search: SearchEngine) -> String {
     let text = text.trim();
     let one_word = !text.contains(char::is_whitespace);
     let host = text.split(['/', '?', '#']).next().unwrap_or_default();
@@ -706,14 +830,15 @@ fn address_to_url(text: &str) -> String {
                 _ => format!("%{byte:02X}"),
             })
             .collect();
-        format!("https://www.google.com/search?q={query}")
+        format!("{}{query}", search.prefix())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        address_to_url, base64_decode, fit, origin_of, page_favicon, page_message, same_origin,
+        SearchEngine, address_to_url, base64_decode, fit, origin_of, page_favicon, page_message,
+        same_origin,
     };
 
     #[test]
@@ -770,6 +895,7 @@ mod tests {
 
     #[test]
     fn turns_text_into_addresses() {
+        let address_to_url = |text: &str| address_to_url(text, SearchEngine::Google);
         assert_eq!(address_to_url("localhost:3000"), "http://localhost:3000");
         assert_eq!(
             address_to_url("127.0.0.1:8080/a"),
@@ -780,6 +906,10 @@ mod tests {
         assert_eq!(
             address_to_url("버즐 빌더"),
             "https://www.google.com/search?q=%EB%B2%84%EC%A6%90+%EB%B9%8C%EB%8D%94"
+        );
+        assert_eq!(
+            super::address_to_url("a b", SearchEngine::Naver),
+            "https://search.naver.com/search.naver?query=a+b"
         );
     }
 }

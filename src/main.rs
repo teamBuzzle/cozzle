@@ -2,6 +2,7 @@ mod agent_config;
 mod app;
 mod avatar;
 mod browser;
+mod browser_data;
 mod extensions;
 mod graph;
 mod icons;

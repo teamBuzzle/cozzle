@@ -130,6 +130,8 @@ pub struct CozzleApp {
     unread: usize,
     settings: Settings,
     settings_error: Option<String>,
+    /// 브라우저 설정의 사이트 데이터 지우기를 한 번 눌러 확인을 기다리는지.
+    confirm_clear_site_data: bool,
     /// 아무것도 포커스를 갖지 않을 때 단축키를 받는 자리.
     focus: FocusHandle,
     menu: Option<Menu<CozzleApp>>,
@@ -318,6 +320,7 @@ impl CozzleApp {
             unread: 0,
             settings,
             settings_error: None,
+            confirm_clear_site_data: false,
             focus: cx.focus_handle(),
             menu: None,
             renaming: None,
@@ -1525,7 +1528,7 @@ impl CozzleApp {
         if let Some(browser) = &tab.browser {
             return Some(browser.clone());
         }
-        match Browser::open(window, cx) {
+        match Browser::open(&self.settings.browser, window, cx) {
             Ok(browser) => {
                 cx.observe(&browser, |_, _, cx| cx.notify()).detach();
                 cx.subscribe_in(
@@ -1537,7 +1540,8 @@ impl CozzleApp {
                 )
                 .detach();
                 tab.browser = Some(browser.clone());
-                if let Some(url) = tab.url.take() {
+                let start = self.settings.browser.start_page.clone();
+                if let Some(url) = tab.url.take().or(start) {
                     browser.update(cx, |b, cx| b.navigate(&url, window, cx));
                 }
                 Some(browser)
@@ -1769,7 +1773,10 @@ impl CozzleApp {
                 .as_ref()
                 .map(|t| t.read(cx).focus_handle().clone()),
             Some(tab) if tab.browser.is_some() => {
-                tab.browser.as_ref().map(|b| b.read(cx).address_focus(cx))
+                if let Some(browser) = &tab.browser {
+                    browser.update(cx, |b, cx| b.focus_address(window, cx));
+                }
+                return;
             }
             Some(tab) if tab.editor.is_some() => {
                 tab.editor.as_ref().map(|e| e.read(cx).focus_handle(cx))
@@ -2135,8 +2142,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     .on_action(cx.listener(|this: &mut A, _: &Push, _, cx| this.push(cx)))
     .on_action(cx.listener(|this: &mut A, _: &FocusAddress, window, cx| {
         if let Some(browser) = this.active_browser() {
-            let focus = browser.read(cx).address_focus(cx);
-            focus.focus(window, cx);
+            browser.update(cx, |b, cx| b.focus_address(window, cx));
         }
     }))
     .on_action(cx.listener(|this: &mut A, _: &Reload, _, cx| {
@@ -2246,14 +2252,16 @@ impl AgentTab {
 enum SettingsTab {
     Agent,
     Terminal,
+    Browser,
     Shortcuts,
     Extensions,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 4] = [
+    const ALL: [SettingsTab; 5] = [
         SettingsTab::Agent,
         SettingsTab::Terminal,
+        SettingsTab::Browser,
         SettingsTab::Shortcuts,
         SettingsTab::Extensions,
     ];
@@ -2262,6 +2270,7 @@ impl SettingsTab {
         match self {
             SettingsTab::Agent => "에이전트",
             SettingsTab::Terminal => "터미널",
+            SettingsTab::Browser => "브라우저",
             SettingsTab::Shortcuts => "단축키",
             SettingsTab::Extensions => "확장",
         }
@@ -3872,6 +3881,7 @@ impl CozzleApp {
                     }),
                 ),
                 SettingsTab::Extensions => panel.child(crate::extensions::settings_panel()),
+                SettingsTab::Browser => panel.child(self.render_browser_settings(cx)),
                 SettingsTab::Shortcuts => {
                     panel.children(shortcuts::list().into_iter().map(|(label, keys)| {
                         div()
@@ -4459,6 +4469,7 @@ impl CozzleApp {
 
     /// 다시 켤 때 복원할 상태를 저장한다.
     fn save_session(&self, cx: &App) {
+        crate::browser_data::save_session_cookies();
         let workspaces: Vec<crate::session::SavedWorkspace> = self
             .workspaces
             .iter()
@@ -4723,6 +4734,225 @@ impl CozzleApp {
                             .truncate()
                             .child(self.active_cwd().map(display_path).unwrap_or_default()),
                     ),
+            )
+    }
+}
+
+/// 설정의 브라우저 탭.
+impl CozzleApp {
+    /// 브라우저 설정을 바꿔 저장하고 열린 브라우저 탭에 반영한다.
+    fn set_browser_settings(
+        &mut self,
+        change: impl FnOnce(&mut crate::settings::BrowserSettings),
+        cx: &mut Context<Self>,
+    ) {
+        change(&mut self.settings.browser);
+        self.settings_error = self.settings.save().err();
+        let settings = self.settings.browser.clone();
+        for tab in self.workspaces.iter().flat_map(|ws| &ws.tabs) {
+            if let Some(browser) = &tab.browser {
+                browser.update(cx, |b, cx| b.apply_settings(&settings, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 열린 브라우저 탭 아무거나. 사이트 데이터는 모든 탭이 같은 저장소라 하나로 지운다.
+    fn any_browser(&self) -> Option<Entity<Browser>> {
+        self.workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .find_map(|tab| tab.browser.clone())
+    }
+
+    fn clear_site_data(&mut self, cx: &mut Context<Self>) {
+        self.confirm_clear_site_data = false;
+        match self.any_browser() {
+            Some(browser) => match browser.read(cx).clear_site_data(cx) {
+                Ok(()) => self.alert(
+                    "사이트 데이터를 지웠습니다",
+                    "로그인도 모두 풀립니다",
+                    false,
+                ),
+                Err(error) => {
+                    self.alert("사이트 데이터를 지우지 못했습니다", error.to_string(), true)
+                }
+            },
+            None => self.alert(
+                "사이트 데이터를 지우지 못했습니다",
+                "브라우저 탭을 하나 연 뒤 다시 누르세요",
+                true,
+            ),
+        }
+        cx.notify();
+    }
+
+    fn render_browser_settings(&self, cx: &Context<Self>) -> Div {
+        use crate::browser::Device;
+        use crate::settings::{SearchEngine, ZOOM_STEPS};
+
+        let browser = &self.settings.browser;
+        let row = |title: &'static str| {
+            div()
+                .px(px(10.))
+                .py(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(title)
+        };
+        let chip = |id: SharedString, label: SharedString, on: bool| {
+            div()
+                .id(id)
+                .h(px(26.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .when(on, |d| d.bg(theme::accent()))
+                .when(!on, |d| {
+                    d.bg(theme::selection())
+                        .hover(|s| s.bg(theme::segment_on()))
+                })
+                .child(label)
+        };
+        let chips = || div().flex().flex_wrap().gap(px(4.));
+
+        let search = chips().children(SearchEngine::ALL.into_iter().map(|engine| {
+            chip(
+                format!("search-{}", engine.name()).into(),
+                engine.label().into(),
+                engine == browser.search,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set_browser_settings(|b| b.search = engine, cx)
+            }))
+        }));
+
+        let current = self
+            .active_browser()
+            .map(|b| b.read(cx).url(cx))
+            .filter(|url| url.starts_with("http://") || url.starts_with("https://"));
+        let start = chips()
+            .child(
+                chip(
+                    "start-blank".into(),
+                    "빈 페이지".into(),
+                    browser.start_page.is_none(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.set_browser_settings(|b| b.start_page = None, cx)
+                })),
+            )
+            .children(
+                browser
+                    .start_page
+                    .clone()
+                    .map(|url| chip("start-url".into(), url.into(), true)),
+            )
+            .children(
+                current
+                    .filter(|url| browser.start_page.as_ref() != Some(url))
+                    .map(|url| {
+                        chip("start-current".into(), "지금 보는 주소로".into(), false).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                let url = url.clone();
+                                this.set_browser_settings(|b| b.start_page = Some(url), cx)
+                            }),
+                        )
+                    }),
+            );
+
+        let device = chips().children(Device::ALL.into_iter().map(|device| {
+            chip(
+                format!("default-device-{}", device.name()).into(),
+                device.label().into(),
+                device.name() == browser.device,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set_browser_settings(|b| b.device = device.name().into(), cx)
+            }))
+        }));
+
+        let zoom = chips().children(ZOOM_STEPS.into_iter().map(|step| {
+            chip(
+                format!("zoom-{step}").into(),
+                format!("{:.0}%", step * 100.).into(),
+                (step - browser.zoom).abs() < 0.001,
+            )
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.set_browser_settings(|b| b.zoom = step, cx)),
+            )
+        }));
+
+        let clear = if self.confirm_clear_site_data {
+            chips()
+                .child(
+                    chip(
+                        "clear-site-data-confirm".into(),
+                        "모두 지우기".into(),
+                        false,
+                    )
+                    .bg(theme::deleted())
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_site_data(cx))),
+                )
+                .child(
+                    chip("clear-site-data-cancel".into(), "취소".into(), false).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.confirm_clear_site_data = false;
+                            cx.notify();
+                        }),
+                    ),
+                )
+        } else {
+            chips().child(
+                chip(
+                    "clear-site-data".into(),
+                    "쿠키·사이트 데이터 지우기".into(),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm_clear_site_data = true;
+                    cx.notify();
+                })),
+            )
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .child(row("검색 엔진").child(search))
+            .child(row("새 탭 시작 페이지").child(start))
+            .child(row("새 탭 화면 크기").child(device))
+            .child(row("확대 비율").child(zoom))
+            .child(toggle_row(
+                "external-links",
+                "새 창 링크를 기본 브라우저로 열기",
+                "끄면 같은 탭에서 연다",
+                browser.external_links,
+                cx.listener(|this, _, _, cx| {
+                    this.set_browser_settings(|b| b.external_links = !b.external_links, cx)
+                }),
+            ))
+            .child(
+                row("사이트 데이터")
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme::text_muted())
+                            .child(if self.confirm_clear_site_data {
+                                "모든 사이트의 로그인이 풀립니다"
+                            } else {
+                                "로그인·쿠키·저장된 데이터"
+                            }),
+                    )
+                    .child(clear),
+            )
+            .children(
+                self.settings_error.clone().map(|e| {
+                    status_line(format!("설정을 저장하지 못했습니다: {e}"), true).px(px(10.))
+                }),
             )
     }
 }

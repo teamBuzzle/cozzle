@@ -84,6 +84,128 @@ pub struct Settings {
     pub keep_awake: bool,
     /// 앱 안 알림을 운영체제 알림으로도 띄운다.
     pub system_notifications: bool,
+    pub browser: BrowserSettings,
+}
+
+/// 주소 칸에 주소가 아닌 글을 넣었을 때 찾을 곳.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SearchEngine {
+    Google,
+    Bing,
+    DuckDuckGo,
+    Naver,
+}
+
+impl SearchEngine {
+    pub const ALL: [SearchEngine; 4] = [
+        SearchEngine::Google,
+        SearchEngine::Bing,
+        SearchEngine::DuckDuckGo,
+        SearchEngine::Naver,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SearchEngine::Google => "Google",
+            SearchEngine::Bing => "Bing",
+            SearchEngine::DuckDuckGo => "DuckDuckGo",
+            SearchEngine::Naver => "네이버",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SearchEngine::Google => "google",
+            SearchEngine::Bing => "bing",
+            SearchEngine::DuckDuckGo => "duckduckgo",
+            SearchEngine::Naver => "naver",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|engine| engine.name() == name)
+    }
+
+    /// 검색어를 붙이기 전 주소.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            SearchEngine::Google => "https://www.google.com/search?q=",
+            SearchEngine::Bing => "https://www.bing.com/search?q=",
+            SearchEngine::DuckDuckGo => "https://duckduckgo.com/?q=",
+            SearchEngine::Naver => "https://search.naver.com/search.naver?query=",
+        }
+    }
+}
+
+/// 브라우저 탭 설정.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrowserSettings {
+    /// 주소 칸에 주소가 아닌 글을 넣으면 찾을 곳.
+    pub search: SearchEngine,
+    /// 새 브라우저 탭이 여는 주소. None이면 빈 페이지.
+    pub start_page: Option<String>,
+    /// 새 브라우저 탭의 화면 크기 이름(`fit`·`mobile` 등, 브라우저의 Device::name).
+    pub device: String,
+    /// 페이지 확대 비율(1.0 = 100%).
+    pub zoom: f64,
+    /// 새 창으로 여는 링크를 운영체제 기본 브라우저로 연다. 끄면 같은 탭에서 연다.
+    pub external_links: bool,
+}
+
+/// 브라우저 Device::name과 같은 이름들.
+const DEVICES: [&str; 5] = ["fit", "mobile", "tablet", "pc", "tv"];
+
+pub const ZOOM_STEPS: [f64; 7] = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75];
+
+impl Default for BrowserSettings {
+    fn default() -> Self {
+        Self {
+            search: SearchEngine::Google,
+            start_page: None,
+            device: "fit".into(),
+            zoom: 1.,
+            external_links: false,
+        }
+    }
+}
+
+impl BrowserSettings {
+    fn from_json(value: &Value) -> Self {
+        let default = Self::default();
+        let start_page = value["startPage"]
+            .as_str()
+            .map(str::trim)
+            .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
+            .map(str::to_owned);
+        Self {
+            search: value["searchEngine"]
+                .as_str()
+                .and_then(SearchEngine::parse)
+                .unwrap_or(default.search),
+            start_page,
+            device: value["device"]
+                .as_str()
+                .filter(|name| DEVICES.contains(name))
+                .map_or(default.device, str::to_owned),
+            zoom: value["zoom"]
+                .as_f64()
+                .filter(|z| ZOOM_STEPS.contains(z))
+                .unwrap_or(default.zoom),
+            external_links: value["externalLinks"]
+                .as_bool()
+                .unwrap_or(default.external_links),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "searchEngine": self.search.name(),
+            "startPage": self.start_page,
+            "device": self.device,
+            "zoom": self.zoom,
+            "externalLinks": self.external_links,
+        })
+    }
 }
 
 impl Default for Settings {
@@ -161,6 +283,7 @@ impl Settings {
             bypass_permissions: flag("bypassPermissions", true),
             keep_awake: flag("keepAwake", true),
             system_notifications: flag("systemNotifications", true),
+            browser: BrowserSettings::from_json(&value["browser"]),
         }
     }
 
@@ -195,6 +318,7 @@ impl Settings {
             "bypassPermissions": self.bypass_permissions,
             "keepAwake": self.keep_awake,
             "systemNotifications": self.system_notifications,
+            "browser": self.browser.to_json(),
         })
     }
 
@@ -248,6 +372,18 @@ mod tests {
         );
         let off = Settings::from_json(&json!({"bypassPermissions": false}));
         assert!(!off.bypass_permissions && off.keep_awake);
+        let browser = BrowserSettings {
+            search: SearchEngine::Naver,
+            start_page: Some("https://buzzle.tools".into()),
+            device: "mobile".into(),
+            zoom: 1.25,
+            external_links: true,
+        };
+        assert_eq!(BrowserSettings::from_json(&browser.to_json()), browser);
+        // 웹 주소가 아닌 시작 페이지와 고를 수 없는 배율은 버린다.
+        let odd =
+            BrowserSettings::from_json(&json!({"startPage": "file:///etc/passwd", "zoom": 9}));
+        assert_eq!(odd, BrowserSettings::default());
     }
 
     #[test]

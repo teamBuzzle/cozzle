@@ -33,6 +33,18 @@ cozzle browser device <fit|mobile|tablet|pc|tv>
 작업 순서: `open` → `snapshot` → ref로 `click`/`fill` → 다시 `snapshot`이나 `text`로 결과 확인.
 ref는 페이지가 바뀌면 다시 `snapshot`으로 받는다.
 
+### 로그인
+- Cozzle 브라우저는 모든 탭이 쿠키·localStorage·IndexedDB를 함께 쓰고, 앱을 껐다 켜도 남는다(로그인 세션 쿠키 포함).
+  사용자가 한 번 로그인해 두면 에이전트도 그 세션으로 페이지를 쓸 수 있다.
+- 로그인이 필요한 페이지면 비밀번호를 묻거나 대신 입력하지 말고 `cozzle notify "로그인 필요" "Cozzle 브라우저에서 <사이트>에 로그인해 주세요"`로 부탁한 뒤,
+  `cozzle browser wait`나 `info`로 로그인이 끝났는지 확인하고 이어 간다.
+- 로그인 상태는 `cozzle browser cookies`(HttpOnly 포함)로 본다. 쿠키를 지우거나 고치지 말 것 — 사용자의 로그인이 풀린다.
+
+### 대화상자 (alert·confirm·prompt)
+- 보이는 탭의 대화상자는 사용자가 답해야 페이지가 이어진다. 에이전트가 띄우는 흐름이면 사용자에게 알린다.
+- 숨은 탭(사용자가 보고 있지 않은 탭)의 대화상자는 띄우지 않고 기본값으로 넘긴다: alert는 무시, confirm은 false, prompt는 null.
+  confirm에서 "확인"을 거쳐야 하는 흐름을 시험할 때는 그 탭을 보이게(`open --focus`) 한 뒤 사용자에게 눌러 달라고 하거나, 테스트에서 `window.confirm`을 바꿔 둔다.
+
 ## 화면에 표시하기 (페이지 위에 그리기)
 사용자에게 무엇을 보고 있는지, 무엇을 고칠지 보여줄 때 쓴다. 그림은 클릭을 막지 않고 스크롤을 따라간다.
 ```
