@@ -53,7 +53,7 @@ const MAX_FAVICON_SIDE: u32 = 256;
 /// 페이지의 다른 스크립트도 `window.ipc`를 부를 수 있어서, 비밀값 없이는 단축키 등을 흉내 낼 수 있다.
 fn page_message(body: &str, secret: &str) -> Option<serde_json::Value> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
-    (value["secret"].as_str() == Some(secret)).then_some(value)
+    (value["secret"].as_str() == Some(secret)).then(|| value["m"].clone())
 }
 
 /// `{kind:'favicon', png:'<base64>'}`이면 PNG 바이트. 너무 크거나 PNG가 아니면 None.
@@ -728,7 +728,9 @@ mod tests {
         assert!(page_favicon(&message(b"not a png at all, no header here")).is_none());
         assert!(page_favicon(&serde_json::json!({"kind": "key", "key": "a"})).is_none());
         assert!(page_message(r#"{"secret":"x","kind":"key"}"#, "y").is_none());
-        assert!(page_message(r#"{"secret":"y","kind":"key"}"#, "y").is_some());
+        assert!(
+            page_message(r#"{"secret":"y","m":{"kind":"key"}}"#, "y").unwrap()["kind"] == "key"
+        );
         assert_eq!(
             origin_of("https://a.b:8080/x?y").as_deref(),
             Some("https://a.b:8080")

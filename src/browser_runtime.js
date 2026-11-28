@@ -136,7 +136,9 @@
   };
   const post = (message) => {
     try {
-      ipcPost(stringify({ ...message, secret: SECRET }));
+      // 비밀값은 JSON.stringify에 넘기지 않는다. 페이지가 Object.prototype.toJSON 등을 심어
+      // 직렬화하는 객체를 엿볼 수 있어서, 비밀값은 + 연산으로만 붙인다.
+      ipcPost('{"secret":"' + SECRET + '","m":' + stringify(message) + "}");
     } catch (_) {}
   };
   // 탭 아이콘으로 쓸 파비콘. gpui는 ICO를 못 그려서 여기서 32×32 PNG로 바꿔 넘긴다.
