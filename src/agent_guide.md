@@ -128,7 +128,7 @@ cozzle agents [id|self]                 # 그 탭 Claude Code가 띄운 서브�
 ```
 cozzle agent config                     # 이 워크스페이스에 걸린 Claude Code·Codex 구성 목록
 ```
-- 열: tool(claude|codex), kind(instructions|settings|skill|command|prompt|agent|rule|mcp|plugin), scope(project|parent|user), name, detail, path.
+- 열: tool(claude|codex), kind(instructions|settings|skill|command|prompt|agent|output-style|workflow|agent-memory|rule|mcp|plugin), scope(project|parent|user|managed), name, detail, path. managed는 관리자 정책 설정(managed-settings)이다.
 - 작업을 시작할 때 이 프로젝트에 어떤 스킬·규칙·지침(CLAUDE.md·AGENTS.md 체인)·MCP 서버가 있는지 한 번에 확인할 때 쓴다. 필요한 파일은 path로 읽는다.
 - 설정·MCP는 이름과 개수만 나온다. env·토큰 같은 비밀값은 나오지 않으니 파일을 열어 사용자에게 보이거나 출력하지 말 것.
 - 사용자에게 보여 줄 때는 `cozzle panel agent`(우측 에이전트 패널의 구성 탭)를 연다.

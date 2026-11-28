@@ -49,6 +49,9 @@ pub enum Kind {
     Command,
     Prompt,
     Agent,
+    OutputStyle,
+    Workflow,
+    Memory,
     Rule,
     Mcp,
     Plugin,
@@ -63,6 +66,9 @@ impl Kind {
             Kind::Command => "명령",
             Kind::Prompt => "프롬프트",
             Kind::Agent => "에이전트",
+            Kind::OutputStyle => "출력 스타일",
+            Kind::Workflow => "워크플로",
+            Kind::Memory => "에이전트 메모리",
             Kind::Rule => "규칙",
             Kind::Mcp => "MCP 서버",
             Kind::Plugin => "플러그인",
@@ -77,6 +83,9 @@ impl Kind {
             Kind::Command => "command",
             Kind::Prompt => "prompt",
             Kind::Agent => "agent",
+            Kind::OutputStyle => "output-style",
+            Kind::Workflow => "workflow",
+            Kind::Memory => "agent-memory",
             Kind::Rule => "rule",
             Kind::Mcp => "mcp",
             Kind::Plugin => "plugin",
@@ -92,6 +101,8 @@ pub enum Scope {
     Parent,
     /// 홈의 `~/.claude`·`~/.codex`.
     User,
+    /// 관리자가 깐 정책 설정. 사용자 설정보다 앞선다.
+    Managed,
 }
 
 impl Scope {
@@ -100,6 +111,7 @@ impl Scope {
             Scope::Project => "프로젝트",
             Scope::Parent => "상위 폴더",
             Scope::User => "사용자 전역",
+            Scope::Managed => "관리 정책",
         }
     }
 
@@ -108,6 +120,7 @@ impl Scope {
             Scope::Project => "project",
             Scope::Parent => "parent",
             Scope::User => "user",
+            Scope::Managed => "managed",
         }
     }
 }
@@ -136,14 +149,55 @@ impl Item {
     }
 }
 
-pub fn load(root: &Path) -> Vec<Item> {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from);
-    load_with_home(root, home.as_deref())
+/// 사용자 전역 구성 자리. Claude Code·Codex처럼 `CLAUDE_CONFIG_DIR`·`CODEX_HOME`을 따른다.
+struct UserDirs {
+    home: PathBuf,
+    claude: PathBuf,
+    codex: PathBuf,
+    /// 사용자 범위 MCP 서버가 적힌 `.claude.json`.
+    claude_json: PathBuf,
+    managed: Vec<PathBuf>,
 }
 
-pub fn load_with_home(root: &Path, home: Option<&Path>) -> Vec<Item> {
+#[cfg(test)]
+impl UserDirs {
+    fn plain(home: &Path) -> Self {
+        Self {
+            home: home.to_owned(),
+            claude: home.join(".claude"),
+            codex: home.join(".codex"),
+            claude_json: home.join(".claude.json"),
+            managed: Vec::new(),
+        }
+    }
+}
+
+pub fn load(root: &Path) -> Vec<Item> {
+    let dirs = crate::sessions::home_dir().map(|home| {
+        let config = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty());
+        let claude = crate::sessions::claude_dir(&home);
+        UserDirs {
+            claude_json: if config.is_some() {
+                claude.join(".claude.json")
+            } else {
+                home.join(".claude.json")
+            },
+            codex: crate::sessions::codex_dir(&home),
+            claude,
+            managed: crate::sessions::claude_managed_settings(),
+            home,
+        }
+    });
+    load_with(root, dirs.as_ref())
+}
+
+#[cfg(test)]
+fn load_with_home(root: &Path, home: Option<&Path>) -> Vec<Item> {
+    load_with(root, home.map(UserDirs::plain).as_ref())
+}
+
+fn load_with(root: &Path, dirs: Option<&UserDirs>) -> Vec<Item> {
+    let home = dirs.map(|d| d.home.as_path());
     let mut out = Out {
         root: root.to_owned(),
         home: home.map(Path::to_owned),
@@ -175,15 +229,20 @@ pub fn load_with_home(root: &Path, home: Option<&Path>) -> Vec<Item> {
         out.skills(Tool::Codex, scope, &dir.join(".agents/skills"));
     }
     out.walk_instructions();
-    if let Some(home) = home {
-        let claude = home.join(".claude");
+    if let Some(dirs) = dirs {
+        let claude = &dirs.claude;
         out.instructions(Tool::Claude, Scope::User, claude.join("CLAUDE.md"));
-        out.claude_dir(Scope::User, &claude);
+        out.claude_dir(Scope::User, claude);
         out.plugins(&claude.join("plugins/installed_plugins.json"));
-        let codex = home.join(".codex");
+        out.claude_json(&dirs.claude_json, root);
+        for path in &dirs.managed {
+            out.settings(Scope::Managed, path.clone());
+        }
+        let codex = &dirs.codex;
         out.instructions(Tool::Codex, Scope::User, codex.join("AGENTS.md"));
-        out.codex_dir(Scope::User, &codex);
-        out.skills(Tool::Codex, Scope::User, &home.join(".agents/skills"));
+        out.codex_dir(Scope::User, codex);
+        out.codex_profiles(codex);
+        out.skills(Tool::Codex, Scope::User, &dirs.home.join(".agents/skills"));
     }
     let mut seen = HashSet::new();
     let mut items = out.items;
@@ -293,7 +352,103 @@ impl Out {
         self.skills(Tool::Claude, scope, &dir.join("skills"));
         self.markdown_files(Tool::Claude, Kind::Command, scope, &dir.join("commands"));
         self.markdown_files(Tool::Claude, Kind::Agent, scope, &dir.join("agents"));
+        self.markdown_files(
+            Tool::Claude,
+            Kind::OutputStyle,
+            scope,
+            &dir.join("output-styles"),
+        );
+        self.workflows(scope, &dir.join("workflows"));
+        self.agent_memory(scope, &dir.join("agent-memory"));
         self.rules(Tool::Claude, scope, &dir.join("rules"));
+    }
+
+    /// `workflows/<이름>.js`. 세션에서 `/<이름>`으로 실행한다.
+    fn workflows(&mut self, scope: Scope, dir: &Path) {
+        for file in sorted_entries(dir) {
+            if file.extension().and_then(|e| e.to_str()) != Some("js") || !file.is_file() {
+                continue;
+            }
+            let name = file
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let detail = first_line(head(&file).trim_start_matches(['/', '*', ' ']));
+            self.push(Tool::Claude, Kind::Workflow, scope, name, detail, file);
+        }
+    }
+
+    /// `agent-memory/<에이전트>/MEMORY.md`. 서브에이전트가 스스로 적어 두는 기억이다.
+    fn agent_memory(&mut self, scope: Scope, dir: &Path) {
+        for entry in sorted_entries(dir) {
+            let file = entry.join("MEMORY.md");
+            if !file.is_file() {
+                continue;
+            }
+            let name = entry
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let detail = first_line(&head(&file));
+            self.push(Tool::Claude, Kind::Memory, scope, name, detail, file);
+        }
+    }
+
+    /// `~/.claude.json`의 MCP 서버 이름. 사용자 범위(`mcpServers`)와
+    /// 이 워크스페이스에만 건 로컬 범위(`projects.<경로>.mcpServers`). 값은 비밀일 수 있어 읽지 않는다.
+    fn claude_json(&mut self, path: &Path, root: &Path) {
+        let Some(value) = read_json(path) else {
+            return;
+        };
+        let shown = self.shown(path);
+        let local = &value["projects"][root.to_string_lossy().as_ref()]["mcpServers"];
+        for (scope, servers, detail) in [
+            (Scope::User, &value["mcpServers"], shown.clone()),
+            (Scope::Project, local, format!("{shown} · 로컬")),
+        ] {
+            for name in servers.as_object().into_iter().flat_map(|o| o.keys()) {
+                self.push(
+                    Tool::Claude,
+                    Kind::Mcp,
+                    scope,
+                    name.clone(),
+                    detail.clone(),
+                    path.to_owned(),
+                );
+            }
+        }
+    }
+
+    /// Codex 프로필 `<CODEX_HOME>/<이름>.config.toml`. `codex --profile <이름>`이 위에 얹는다.
+    fn codex_profiles(&mut self, codex: &Path) {
+        for file in sorted_entries(codex) {
+            let Some(name) = file
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".config.toml"))
+                .filter(|n| !n.is_empty())
+            else {
+                continue;
+            };
+            let model = fs::read_to_string(&file)
+                .map(|text| parse_codex_config(&text).model)
+                .unwrap_or_default();
+            let detail = match model {
+                Some(model) => format!("프로필 {name} · 모델 {model}"),
+                None => format!("프로필 {name}"),
+            };
+            let shown = self.shown(&file);
+            self.push(
+                Tool::Codex,
+                Kind::Settings,
+                Scope::User,
+                shown,
+                detail,
+                file,
+            );
+        }
     }
 
     fn codex_dir(&mut self, scope: Scope, dir: &Path) {
@@ -301,6 +456,7 @@ impl Out {
             return;
         }
         self.codex_config(scope, dir.join("config.toml"));
+        self.codex_hooks(scope, dir.join("hooks.json"));
         self.markdown_files(Tool::Codex, Kind::Prompt, scope, &dir.join("prompts"));
         self.skills(Tool::Codex, scope, &dir.join("skills"));
         self.rules(Tool::Codex, scope, &dir.join("rules"));
@@ -321,13 +477,7 @@ impl Out {
         if let Some(mode) = perms["defaultMode"].as_str() {
             parts.push(format!("기본 모드 {mode}"));
         }
-        if let Some(hooks) = value["hooks"].as_object() {
-            let total: usize = hooks
-                .values()
-                .filter_map(Value::as_array)
-                .flatten()
-                .map(|m| m["hooks"].as_array().map_or(1, Vec::len))
-                .sum();
+        if let Some(total) = hook_count(&value) {
             parts.push(format!("훅 {total}개"));
         }
         if let Some(env) = value["env"].as_object().filter(|e| !e.is_empty()) {
@@ -348,6 +498,22 @@ impl Out {
             scope,
             name,
             parts.join(" · "),
+            path,
+        );
+    }
+
+    /// Codex `hooks.json`. Claude Code 설정과 같은 `{"hooks":{"<사건>":[{"hooks":[…]}]}}` 모양이다.
+    fn codex_hooks(&mut self, scope: Scope, path: PathBuf) {
+        let Some(total) = read_json(&path).and_then(|v| hook_count(&v)) else {
+            return;
+        };
+        let name = self.shown(&path);
+        self.push(
+            Tool::Codex,
+            Kind::Settings,
+            scope,
+            name,
+            format!("훅 {total}개"),
             path,
         );
     }
@@ -548,6 +714,19 @@ fn table_name(rest: &str) -> String {
     }
 }
 
+/// 설정의 `hooks`에 걸린 훅 수. 없으면 None.
+fn hook_count(value: &Value) -> Option<usize> {
+    let hooks = value["hooks"].as_object()?;
+    Some(
+        hooks
+            .values()
+            .filter_map(Value::as_array)
+            .flatten()
+            .map(|m| m["hooks"].as_array().map_or(1, Vec::len))
+            .sum(),
+    )
+}
+
 fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
     let mut entries: Vec<PathBuf> = fs::read_dir(dir)
         .into_iter()
@@ -701,6 +880,31 @@ mod tests {
             "model = \"m\"\n[mcp_servers.s]\n",
         );
         write(home.join(".codex/prompts/plan.md"), "계획");
+        write(home.join(".codex/fast.config.toml"), "model = \"mini\"\n");
+        write(
+            home.join(".codex/hooks.json"),
+            r#"{"hooks":{"Stop":[{"hooks":[{"command":"x"}]}]}}"#,
+        );
+        write(
+            home.join(".claude/output-styles/brief.md"),
+            "---\ndescription: 짧게\n---\n",
+        );
+        write(
+            home.join(".claude/workflows/ship.js"),
+            "// 배포한다\nexport default 1;\n",
+        );
+        write(
+            home.join(".claude/agent-memory/reviewer/MEMORY.md"),
+            "# 리뷰 기억",
+        );
+        write(
+            home.join(".claude.json"),
+            &format!(
+                r#"{{"oauthAccount":{{"emailAddress":"secret@x"}},"mcpServers":{{"global":{{"env":{{"K":"sk-json-secret"}}}}}},
+                    "projects":{{"{}":{{"mcpServers":{{"local-one":{{}}}}}}}}}}"#,
+                root.display()
+            ),
+        );
 
         let items = load_with_home(&root, Some(&home));
         let find = |kind: Kind, name: &str| {
@@ -736,6 +940,16 @@ mod tests {
             "모델 m · MCP 1개"
         );
         assert_eq!(find(Kind::Prompt, "plan").tool, Tool::Codex);
+        assert_eq!(
+            find(Kind::Settings, "~/.codex/fast.config.toml").detail,
+            "프로필 fast · 모델 mini"
+        );
+        assert_eq!(find(Kind::Settings, "~/.codex/hooks.json").detail, "훅 1개");
+        assert_eq!(find(Kind::OutputStyle, "brief").detail, "짧게");
+        assert_eq!(find(Kind::Workflow, "ship").detail, "배포한다");
+        assert_eq!(find(Kind::Memory, "reviewer").detail, "리뷰 기억");
+        assert_eq!(find(Kind::Mcp, "global").scope, Scope::User);
+        assert_eq!(find(Kind::Mcp, "local-one").scope, Scope::Project);
         assert!(
             !items
                 .iter()

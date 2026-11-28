@@ -1,10 +1,16 @@
 //! Claude Code·Codex가 디스크에 남긴 세션 기록을 읽는다.
 //!
 //! Claude Code: `~/.claude/projects/<경로를 '-'로 바꾼 이름>/<세션>.jsonl`
-//! Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (첫 줄 `session_meta`에 cwd)
+//! Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (첫 줄 `session_meta`에 cwd).
+//! 오래된 Codex 기록은 `.jsonl.zst`로 압축된다.
+//!
+//! 터미널에서 도는 Claude Code는 `<설정 폴더>/sessions/<pid>.json`에 자기 세션 번호를 남긴다.
+//! 복원·사용량은 이것을 먼저 쓰고, 없을 때만 그 폴더의 최근 대화 기록으로 어림한다.
+//! `claude -p`·SDK가 남긴 기록과 `codex exec` 기록은 어림할 때 빼고 목록에도 넣지 않는다.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -12,6 +18,12 @@ use serde_json::Value;
 
 const MAX_SESSIONS: usize = 50;
 const TITLE_CHARS: usize = 80;
+/// Claude Code 기록은 수백 MB가 되기도 한다. 목록에는 앞부분과 끝부분만 읽는다.
+const HEAD_LINES: usize = 64;
+const HEAD_BYTES: usize = 4 << 20;
+const TITLE_TAIL: u64 = 256 << 10;
+/// Claude Code가 프로젝트 폴더 이름을 자르는 길이. 넘으면 뒤에 해시를 붙인다.
+const PROJECT_NAME_MAX: usize = 200;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Agent {
@@ -35,7 +47,8 @@ pub struct Session {
     pub workspace: String,
     pub branch: Option<String>,
     pub modified: SystemTime,
-    pub messages: usize,
+    /// 메시지 수. 기록이 커서 다 읽지 않는 Claude Code는 None.
+    pub messages: Option<usize>,
     /// 도구가 붙인 세션 번호. 이어서 열 때 쓴다.
     pub id: String,
     /// 세션을 시작한 폴더.
@@ -45,12 +58,7 @@ pub struct Session {
 impl Session {
     /// 터미널에 입력하면 이 세션을 이어서 여는 명령. 번호에 셸 특수 문자가 있으면 만들지 않는다.
     pub fn resume_command(&self) -> Option<String> {
-        let safe = !self.id.is_empty()
-            && self
-                .id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        safe.then(|| match self.agent {
+        safe_id(&self.id).then(|| match self.agent {
             Agent::Claude => format!("claude --resume {}\n", self.id),
             Agent::Codex => format!("codex resume {}\n", self.id),
         })
@@ -64,14 +72,26 @@ pub fn load(roots: &[PathBuf]) -> Vec<Session> {
     let mut sessions: Vec<Session> = roots
         .iter()
         .flat_map(|root| claude_sessions(&home, root))
-        .chain(codex_sessions(&home, roots))
+        .chain(codex_sessions(&codex_dir(&home), roots))
         .collect();
     sessions.sort_by_key(|s| std::cmp::Reverse(s.modified));
     sessions.truncate(MAX_SESSIONS);
     sessions
 }
 
-/// 이 폴더에서 가장 최근에 쓴 세션 번호. 다시 켤 때 이어서 열려고 쓴다.
+/// 다시 켤 때 이어서 열 세션 번호. Claude Code는 터미널 앞 프로세스 `pid`가 남긴 세션을 먼저 쓴다.
+pub fn resume_id(agent: Agent, pid: Option<u32>, cwd: &Path) -> Option<String> {
+    if agent == Agent::Claude
+        && let Some(info) = pid.and_then(claude_pid_info)
+    {
+        // 세션 정보가 있으면 그 세션만 믿는다. 아직 기록이 없으면 이어 열 것도 없다.
+        let path = claude_pid_session(&info, cwd).filter(|p| p.is_file())?;
+        return Some(path.file_stem()?.to_string_lossy().into_owned());
+    }
+    latest_id(agent, cwd)
+}
+
+/// 이 폴더에서 가장 최근에 쓴 대화형 세션 번호.
 pub fn latest_id(agent: Agent, cwd: &Path) -> Option<String> {
     let path = latest_file(agent, cwd)?;
     match agent {
@@ -83,35 +103,65 @@ pub fn latest_id(agent: Agent, cwd: &Path) -> Option<String> {
     }
 }
 
-/// 이 폴더에서 가장 최근에 고친 세션 기록 파일.
+/// 이 폴더에서 가장 최근에 고친 대화형 세션 기록 파일.
+/// `claude -p`·SDK 기록과 `codex exec` 기록은 뺀다.
 pub fn latest_file(agent: Agent, cwd: &Path) -> Option<PathBuf> {
     let home = home_dir()?;
-    let files: Vec<PathBuf> = match agent {
-        Agent::Claude => fs::read_dir(claude_project_dir(&claude_dir(&home), cwd))
-            .ok()?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-            .collect(),
+    let files = match agent {
+        Agent::Claude => claude_files(&claude_project_dir(&claude_dir(&home), cwd)),
         Agent::Codex => {
             let mut files = Vec::new();
-            collect_jsonl(&home.join(".codex").join("sessions"), &mut files);
+            collect_jsonl(&codex_dir(&home).join("sessions"), &mut files);
             files
-                .into_iter()
-                .filter(|p| {
-                    json_lines(p)
-                        .next()
-                        .and_then(|meta| meta.pointer("/payload/cwd")?.as_str().map(PathBuf::from))
-                        .is_some_and(|c| c == cwd)
-                })
-                .collect()
         }
     };
-    files
+    let mut files: Vec<(SystemTime, PathBuf)> = files
         .into_iter()
         .filter_map(|p| Some((fs::metadata(&p).ok()?.modified().ok()?, p)))
-        .max_by_key(|(modified, _)| *modified)
-        .map(|(_, p)| p)
+        .collect();
+    files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    // 새것부터 앞부분만 읽어 보므로 보통 한두 개에서 끝난다.
+    files.into_iter().map(|(_, p)| p).find(|p| match agent {
+        Agent::Claude => claude_interactive(p),
+        Agent::Codex => json_lines(p).next().is_some_and(|meta| {
+            codex_interactive(&meta) && meta_cwd(&meta).is_some_and(|c| c == cwd)
+        }),
+    })
+}
+
+/// `<설정 폴더>/sessions/<pid>.json`. 그 pid가 Claude Code일 때만 있다.
+pub fn claude_pid_info(pid: u32) -> Option<Value> {
+    let claude = claude_dir(&home_dir()?);
+    let text = fs::read_to_string(claude.join("sessions").join(format!("{pid}.json"))).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// 세션 정보가 가리키는 기록 파일. 폴더 이름을 바꾸는 설정이 있어도 찾게,
+/// 계산한 자리에 없으면 `projects/*/<세션>.jsonl`을 찾아본다.
+pub fn claude_pid_session(info: &Value, cwd: &Path) -> Option<PathBuf> {
+    let id = info["sessionId"].as_str().filter(|id| safe_id(id))?;
+    let claude = claude_dir(&home_dir()?);
+    let dir = info["cwd"].as_str().map_or(cwd, Path::new);
+    let file = format!("{id}.jsonl");
+    let path = claude_project_dir(&claude, dir).join(&file);
+    if path.is_file() {
+        return Some(path);
+    }
+    fs::read_dir(claude.join("projects"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path().join(&file))
+        .find(|p| p.is_file())
+        .or(Some(path))
+}
+
+/// 셸에 그대로 넣어도 되는 세션 번호.
+pub fn safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// 프로세스 이름이나 인자 하나가 가리키는 에이전트.
@@ -149,68 +199,227 @@ pub fn claude_dir(home: &Path) -> PathBuf {
         .map_or_else(|| home.join(".claude"), PathBuf::from)
 }
 
+/// 관리자가 까는 Claude Code 정책 설정 폴더. 사용자 설정보다 앞선다.
+pub fn claude_managed_dir() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/Library/Application Support/ClaudeCode")
+    } else if cfg!(windows) {
+        PathBuf::from(r"C:\Program Files\ClaudeCode")
+    } else {
+        PathBuf::from("/etc/claude-code")
+    }
+}
+
+/// 정책 설정 파일들. `managed-settings.json`과 `managed-settings.d/*.json`(이름 순).
+pub fn claude_managed_settings() -> Vec<PathBuf> {
+    let dir = claude_managed_dir();
+    let mut drop_ins: Vec<PathBuf> = fs::read_dir(dir.join("managed-settings.d"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
+    drop_ins.sort();
+    std::iter::once(dir.join("managed-settings.json"))
+        .chain(drop_ins)
+        .filter(|p| p.is_file())
+        .collect()
+}
+
+/// Codex 설정·기록 폴더. Codex처럼 `CODEX_HOME`이 있으면 그것을 쓴다.
+pub fn codex_dir(home: &Path) -> PathBuf {
+    std::env::var_os("CODEX_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map_or_else(|| home.join(".codex"), PathBuf::from)
+}
+
 /// Claude Code는 영문자·숫자가 아닌 글자를 모두 '-'로 바꿔 폴더 이름을 만든다.
+/// 200자를 넘으면 잘라서 해시를 붙이는데, 해시는 내부 구현이라 따라 하지 않고 앞 200자가 같은 폴더를 찾는다.
+/// 설정 폴더를 바꿔 쓰면서 `CLAUDE_CODE_PROJECT_DIR_NAME`을 주면 Claude Code가 그 이름을 쓴다.
 pub fn claude_project_dir(claude: &Path, root: &Path) -> PathBuf {
+    let projects = claude.join("projects");
+    if std::env::var_os("CLAUDE_CONFIG_DIR").is_some()
+        && let Some(name) = std::env::var("CLAUDE_CODE_PROJECT_DIR_NAME")
+            .ok()
+            .filter(|n| n.len() <= 64 && safe_id(n))
+    {
+        return projects.join(name);
+    }
+    project_dir_in(&projects, root)
+}
+
+fn project_dir_in(projects: &Path, root: &Path) -> PathBuf {
     let encoded: String = root
         .to_string_lossy()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    claude.join("projects").join(encoded)
+    if encoded.chars().count() <= PROJECT_NAME_MAX {
+        return projects.join(encoded);
+    }
+    let prefix: String = encoded.chars().take(PROJECT_NAME_MAX).collect::<String>() + "-";
+    fs::read_dir(projects)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(&prefix))
+        })
+        .unwrap_or_else(|| projects.join(prefix))
 }
 
-fn claude_sessions(home: &Path, root: &Path) -> Vec<Session> {
-    let Ok(read) = fs::read_dir(claude_project_dir(&claude_dir(home), root)) else {
-        return Vec::new();
-    };
-    read.flatten()
+/// 프로젝트 폴더 안의 세션 기록. 이름이 세션 번호(UUID)인 것만 받는다.
+/// `<세션>.orphaned-<시각>-<꼬리>.jsonl` 같은 곁가지 기록은 뺀다.
+fn claude_files(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
-        .filter_map(|path| read_claude(&path, root))
+        .filter(|path| {
+            path.extension().is_some_and(|ext| ext == "jsonl")
+                && path
+                    .file_stem()
+                    .is_some_and(|stem| is_uuid(&stem.to_string_lossy()))
+        })
         .collect()
 }
 
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// 사람이 터미널에서 연 세션인지. `claude -p`·SDK 기록은 `entrypoint`가 `sdk-…`다.
+/// 표시가 없는 옛 기록은 대화형으로 본다.
+fn claude_interactive(path: &Path) -> bool {
+    !sdk_entry(&claude_head(path))
+}
+
+fn sdk_entry(head: &[Value]) -> bool {
+    head.iter()
+        .find_map(|v| v["entrypoint"].as_str())
+        .is_some_and(|entry| entry.starts_with("sdk"))
+}
+
+/// 기록 앞부분의 JSON 줄들. 줄 수와 바이트를 함께 제한한다.
+fn claude_head(path: &Path) -> Vec<Value> {
+    let Ok(file) = File::open(path) else {
+        return Vec::new();
+    };
+    let mut read = 0;
+    BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .take(HEAD_LINES)
+        .take_while(|line| {
+            read += line.len();
+            read <= HEAD_BYTES
+        })
+        .filter_map(|line| serde_json::from_str(&line).ok())
+        .collect()
+}
+
+/// 기록 끝부분에서 마지막으로 붙은 제목.
+fn claude_tail_title(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(TITLE_TAIL)))
+        .ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let lines: Vec<Value> = String::from_utf8_lossy(&bytes)
+        .lines()
+        .rev()
+        .filter(|l| l.contains("-title\""))
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    claude_title(&lines)
+}
+
+/// 사용자가 붙인 이름(`custom-title`)이 자동 제목(`ai-title`)보다 앞선다. 앞의 줄이 이긴다.
+fn claude_title(lines: &[Value]) -> Option<String> {
+    [("custom-title", "customTitle"), ("ai-title", "aiTitle")]
+        .iter()
+        .find_map(|(kind, key)| {
+            lines
+                .iter()
+                .find(|v| v["type"] == *kind)
+                .and_then(|v| v[*key].as_str())
+                .and_then(prompt_title)
+        })
+}
+
+fn claude_sessions(home: &Path, root: &Path) -> Vec<Session> {
+    claude_files(&claude_project_dir(&claude_dir(home), root))
+        .iter()
+        .filter_map(|path| read_claude(path, root))
+        .collect()
+}
+
+/// 앞부분에서 첫 사용자 메시지·브랜치를, 끝부분에서 제목을 읽는다. 기록 전체는 읽지 않는다.
 fn read_claude(path: &Path, root: &Path) -> Option<Session> {
     let modified = fs::metadata(path).and_then(|m| m.modified()).ok()?;
-    let mut title = None;
-    let mut branch = None;
-    let mut messages = 0;
-    for value in json_lines(path) {
-        let kind = value.get("type").and_then(Value::as_str);
-        if !matches!(kind, Some("user" | "assistant")) {
-            continue;
-        }
-        messages += 1;
-        if title.is_none()
-            && kind == Some("user")
-            && let Some(text) = value.pointer("/message/content").and_then(Value::as_str)
-        {
-            title = prompt_title(text);
-            branch = value
-                .get("gitBranch")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-        }
+    let head = claude_head(path);
+    if sdk_entry(&head) {
+        return None;
     }
+    let first = head.iter().find_map(|value| {
+        if value["type"] != "user" {
+            return None;
+        }
+        let title = prompt_title(value.pointer("/message/content")?.as_str()?)?;
+        Some((title, value["gitBranch"].as_str().map(str::to_owned)))
+    });
+    let title = claude_tail_title(path)
+        .or_else(|| claude_title(&head))
+        .or_else(|| first.as_ref().map(|(t, _)| t.clone()))?;
     Some(Session {
         agent: Agent::Claude,
-        title: title?,
+        title,
         workspace: workspace_name(root),
-        branch: branch.filter(|b| b != "HEAD"),
+        branch: first.and_then(|(_, b)| b).filter(|b| b != "HEAD"),
         modified,
-        messages,
+        messages: None,
         id: path.file_stem()?.to_string_lossy().into_owned(),
         cwd: root.to_path_buf(),
     })
 }
 
-fn codex_sessions(home: &Path, roots: &[PathBuf]) -> Vec<Session> {
+fn codex_sessions(codex: &Path, roots: &[PathBuf]) -> Vec<Session> {
     let mut files = Vec::new();
-    collect_jsonl(&home.join(".codex").join("sessions"), &mut files);
+    collect_jsonl(&codex.join("sessions"), &mut files);
+    let names = codex_thread_names(codex);
     files
         .iter()
-        .filter_map(|path| read_codex(path, roots))
+        .filter_map(|path| read_codex(path, roots, &names))
         .collect()
+}
+
+/// `session_index.jsonl`의 세션 번호 → 이름. 같은 번호는 나중 줄이 이긴다.
+fn codex_thread_names(codex: &Path) -> HashMap<String, String> {
+    json_lines(&codex.join("session_index.jsonl"))
+        .filter_map(|v| {
+            let name = prompt_title(v["thread_name"].as_str()?)?;
+            Some((v["id"].as_str()?.to_owned(), name))
+        })
+        .collect()
+}
+
+/// `codex exec`가 남긴 비대화형 기록이 아닌지.
+fn codex_interactive(meta: &Value) -> bool {
+    let payload = &meta["payload"];
+    payload["source"] != "exec" && payload["originator"] != "codex_exec"
+}
+
+fn meta_cwd(meta: &Value) -> Option<PathBuf> {
+    meta.pointer("/payload/cwd")?.as_str().map(PathBuf::from)
 }
 
 fn collect_jsonl(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -219,20 +428,30 @@ fn collect_jsonl(dir: &Path, out: &mut Vec<PathBuf>) {
         let path = entry.path();
         if path.is_dir() {
             collect_jsonl(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "jsonl") {
+        } else if path.extension().is_some_and(|ext| ext == "jsonl")
+            || path.to_string_lossy().ends_with(".jsonl.zst")
+        {
             out.push(path);
         }
     }
 }
 
-fn read_codex(path: &Path, roots: &[PathBuf]) -> Option<Session> {
+fn read_codex(path: &Path, roots: &[PathBuf], names: &HashMap<String, String>) -> Option<Session> {
     let mut lines = json_lines(path);
     let meta = lines.next()?;
-    let cwd = PathBuf::from(meta.pointer("/payload/cwd")?.as_str()?);
+    if !codex_interactive(&meta) {
+        return None;
+    }
+    let cwd = meta_cwd(&meta)?;
     let root = roots.iter().find(|root| cwd.starts_with(root))?;
     let modified = fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    let id = meta
+        .pointer("/payload/id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
 
-    let mut title = None;
+    let mut title = names.get(&id).cloned();
     let mut messages = 0;
     for value in lines {
         if value.pointer("/payload/type").and_then(Value::as_str) != Some("message") {
@@ -263,19 +482,26 @@ fn read_codex(path: &Path, roots: &[PathBuf]) -> Option<Session> {
             .and_then(Value::as_str)
             .map(str::to_string),
         modified,
-        messages,
-        id: meta
-            .pointer("/payload/id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
+        messages: Some(messages),
+        id,
         cwd,
     })
 }
 
+/// JSON 줄 기록을 앞에서부터 읽는다. `.zst`면 풀면서 읽는다.
 pub fn json_lines(path: &Path) -> impl Iterator<Item = Value> {
+    let zst = path.extension().is_some_and(|e| e == "zst");
     File::open(path)
         .ok()
+        .and_then(|file| -> Option<Box<dyn Read>> {
+            if zst {
+                Some(Box::new(
+                    ruzstd::decoding::StreamingDecoder::new(file).ok()?,
+                ))
+            } else {
+                Some(Box::new(file))
+            }
+        })
         .map(BufReader::new)
         .into_iter()
         .flat_map(|reader| reader.lines().map_while(Result::ok))
@@ -309,6 +535,14 @@ pub fn time_ago(time: SystemTime) -> String {
 mod tests {
     use super::*;
 
+    fn temp(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("cozzle-sessions-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn resume_command_refuses_unsafe_ids() {
         let mut session = Session {
@@ -317,7 +551,7 @@ mod tests {
             workspace: String::new(),
             branch: None,
             modified: SystemTime::UNIX_EPOCH,
-            messages: 0,
+            messages: None,
             id: "3031c0fd-222b".into(),
             cwd: PathBuf::new(),
         };
@@ -345,6 +579,123 @@ mod tests {
     }
 
     #[test]
+    fn finds_truncated_long_project_dir() {
+        let projects = temp("long");
+        let root = PathBuf::from(format!("/{}", "a".repeat(250)));
+        let cut = format!("-{}", "a".repeat(199));
+        fs::create_dir_all(projects.join(format!("{cut}-x1y2z3"))).unwrap();
+        assert_eq!(
+            project_dir_in(&projects, &root),
+            projects.join(format!("{cut}-x1y2z3"))
+        );
+        let _ = fs::remove_dir_all(projects);
+    }
+
+    #[test]
+    fn keeps_only_uuid_named_claude_logs() {
+        let dir = temp("uuid");
+        let id = "3031c0fd-222b-42bc-b61d-8e2423459ebb";
+        for name in [
+            format!("{id}.jsonl"),
+            format!("{id}.orphaned-20261101-abc.jsonl"),
+            format!("{id}.jsonl.superseded-1"),
+        ] {
+            fs::write(dir.join(name), "").unwrap();
+        }
+        assert_eq!(claude_files(&dir), vec![dir.join(format!("{id}.jsonl"))]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn claude_title_and_non_interactive() {
+        let dir = temp("title");
+        let path = dir.join("3031c0fd-222b-42bc-b61d-8e2423459ebb.jsonl");
+        let lines = [
+            r#"{"type":"user","entrypoint":"cli","gitBranch":"main","message":{"content":"첫 질문"}}"#,
+            r#"{"type":"ai-title","aiTitle":"옛 제목"}"#,
+            r#"{"type":"ai-title","aiTitle":"새 제목"}"#,
+        ];
+        fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let session = read_claude(&path, &dir).unwrap();
+        assert_eq!(session.title, "새 제목");
+        assert_eq!(session.branch.as_deref(), Some("main"));
+        assert!(claude_interactive(&path));
+
+        let custom = format!(
+            "{}\n{}\n",
+            lines.join("\n"),
+            r#"{"type":"custom-title","customTitle":"내 이름"}"#
+        );
+        fs::write(&path, custom).unwrap();
+        assert_eq!(read_claude(&path, &dir).unwrap().title, "내 이름");
+
+        fs::write(
+            &path,
+            r#"{"type":"user","entrypoint":"sdk-cli","message":{"content":"hi"}}"#,
+        )
+        .unwrap();
+        assert!(!claude_interactive(&path));
+        assert!(read_claude(&path, &dir).is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn codex_skips_exec_and_uses_thread_name() {
+        let dir = temp("codex");
+        let meta = |source: &str| {
+            format!(
+                r#"{{"type":"session_meta","payload":{{"id":"t1","cwd":"{}","source":"{source}"}}}}"#,
+                dir.display()
+            )
+        };
+        let line = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"질문"}]}}"#;
+        let path = dir.join("rollout-1.jsonl");
+        fs::write(&path, format!("{}\n{line}\n", meta("cli"))).unwrap();
+        let mut names = HashMap::new();
+        let roots = [dir.clone()];
+        assert_eq!(read_codex(&path, &roots, &names).unwrap().title, "질문");
+        names.insert("t1".to_owned(), "이름".to_owned());
+        let session = read_codex(&path, &roots, &names).unwrap();
+        assert_eq!(
+            (session.title.as_str(), session.messages),
+            ("이름", Some(1))
+        );
+        fs::write(&path, format!("{}\n{line}\n", meta("exec"))).unwrap();
+        assert!(read_codex(&path, &roots, &names).is_none());
+
+        fs::write(
+            dir.join("session_index.jsonl"),
+            "{\"id\":\"t1\",\"thread_name\":\"a\"}\n{\"id\":\"t1\",\"thread_name\":\"b\"}\n",
+        )
+        .unwrap();
+        assert_eq!(codex_thread_names(&dir)["t1"], "b");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reads_zstd_rollout() {
+        // `zstd` 명령으로 압축한 두 줄짜리 기록. 명령이 없으면 건너뛴다.
+        let dir = temp("zst");
+        let text = "{\"a\":1}\n{\"b\":2}\n";
+        let raw = dir.join("rollout.jsonl");
+        fs::write(&raw, text).unwrap();
+        let ok = std::process::Command::new("zstd")
+            .args(["-q", "-f"])
+            .arg(&raw)
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            let zst = dir.join("rollout.jsonl.zst");
+            let values: Vec<Value> = json_lines(&zst).collect();
+            assert_eq!(values.len(), 2);
+            let mut found = Vec::new();
+            collect_jsonl(&dir, &mut found);
+            assert!(found.contains(&zst));
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn recognizes_agent_processes() {
         assert!(agent_of_word("claude") == Some(Agent::Claude));
         assert!(agent_of_word("/opt/homebrew/bin/codex") == Some(Agent::Codex));
@@ -363,5 +714,51 @@ mod tests {
             prompt_title("  블록 검색 고쳐줘\n둘째 줄"),
             Some("블록 검색 고쳐줘".into())
         );
+    }
+
+    /// 실제 기록으로 목록·짝짓기가 되는지 본다. 제목 같은 내용은 찍지 않고 개수와 걸린 시간만 찍는다.
+    /// 폴더는 `COZZLE_SCAN_ROOT`(없으면 지금 폴더). `cargo test -- --ignored --nocapture real_sessions`.
+    #[test]
+    #[ignore]
+    fn real_sessions() {
+        let root = std::env::var_os("COZZLE_SCAN_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::current_dir().unwrap());
+        let started = std::time::Instant::now();
+        let list = load(std::slice::from_ref(&root));
+        let claude = list.iter().filter(|s| s.agent == Agent::Claude).count();
+        println!(
+            "세션 {}개(Claude {claude}) {:?}",
+            list.len(),
+            started.elapsed()
+        );
+        assert!(
+            list.iter()
+                .all(|s| s.agent == Agent::Codex || is_uuid(&s.id))
+        );
+        // 살아 있는 Claude Code 프로세스의 세션 정보로 복원 번호를 고르는지.
+        let sessions = claude_dir(&home_dir().unwrap()).join("sessions");
+        for entry in fs::read_dir(sessions).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(pid) = name.strip_suffix(".json").and_then(|p| p.parse().ok()) else {
+                continue;
+            };
+            let info = claude_pid_info(pid).unwrap();
+            let cwd = PathBuf::from(info["cwd"].as_str().unwrap_or_default());
+            let id = resume_id(Agent::Claude, Some(pid), &cwd);
+            let expected = claude_pid_session(&info, &cwd)
+                .filter(|p| p.is_file())
+                .map(|_| info["sessionId"].as_str().unwrap().to_owned());
+            assert_eq!(id, expected);
+            println!(
+                "pid {pid}: {} {}",
+                info["kind"].as_str().unwrap_or("?"),
+                if id.is_some() {
+                    "세션 일치"
+                } else {
+                    "기록 없음"
+                }
+            );
+        }
     }
 }

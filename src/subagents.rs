@@ -58,25 +58,9 @@ pub struct Subagent {
 /// 이 터미널의 Claude Code 프로세스가 쓰는 세션 기록 파일.
 /// 프로세스가 남긴 세션 정보가 없으면 그 폴더에서 가장 최근 기록으로 어림한다.
 pub fn session_file(pid: u32, cwd: &Path) -> Option<PathBuf> {
-    let claude = sessions::claude_dir(&sessions::home_dir()?);
-    let info = fs::read_to_string(claude.join("sessions").join(format!("{pid}.json")))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    if let Some(info) = info
-        && let Some(id) = info["sessionId"].as_str()
-        && safe_id(id)
-    {
-        let dir = info["cwd"].as_str().map_or(cwd, Path::new);
-        return Some(sessions::claude_project_dir(&claude, dir).join(format!("{id}.jsonl")));
-    }
-    sessions::latest_file(Agent::Claude, cwd)
-}
-
-fn safe_id(id: &str) -> bool {
-    !id.is_empty()
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    sessions::claude_pid_info(pid)
+        .and_then(|info| sessions::claude_pid_session(&info, cwd))
+        .or_else(|| sessions::latest_file(Agent::Claude, cwd))
 }
 
 /// 세션이 띄운 서브에이전트 전부. 먼저 띄운 것이 앞. 설명 파일만 읽어 가볍다.

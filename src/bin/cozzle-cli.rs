@@ -13,18 +13,34 @@ use serde_json::{Value, json};
 #[allow(dead_code)]
 mod settings;
 
+#[path = "../agent_bin.rs"]
+#[allow(dead_code)]
+mod agent_bin;
+
 const GUIDE: &str = include_str!("../agent_guide.md");
 
 /// 사용자가 하위 명령을 부르면 손대지 않는다. 대화 세션을 열 때만 안내와 권한 옵션을 붙인다.
+/// Claude Code 2.1.332 `claude --help`와 도움말에 안 나오는 하위 명령(remote-control과 그 별칭, daemon 등)까지 넣었다.
+/// `remote-control` 앞에 다른 옵션이 붙으면 Claude Code가 오류로 끝낸다.
 const CLAUDE_SUBCOMMANDS: &[&str] = &[
     "agents",
     "attach",
     "auth",
     "auto-mode",
+    "bridge",
     "config",
+    "daemon",
+    "design-login",
     "doctor",
+    "edit-chrome-settings",
+    "edit-hook",
+    "edit-memory-settings",
+    "edit-permission-rules",
+    "edit-sandbox-settings",
+    "edit-skill-overrides",
     "gateway",
     "import",
+    "import-conversations",
     "install",
     "kill",
     "logs",
@@ -32,31 +48,54 @@ const CLAUDE_SUBCOMMANDS: &[&str] = &[
     "migrate-installer",
     "plugin",
     "plugins",
+    "project",
     "purge",
+    "rc",
+    "remote",
+    "remote-control",
     "respawn",
     "rm",
+    "sandbox",
+    "self-hosted-agent-proxy",
+    "self-hosted-runner",
     "setup-token",
     "stop",
+    "sync",
     "ultrareview",
     "update",
     "upgrade",
+    "workspace-trust",
+    "worktree-hook",
     "-v",
     "--version",
     "-h",
     "--help",
 ];
+/// Codex 0.169 `codex --help`의 관리용 하위 명령. 대화를 여는 `exec`·`review`·`resume`·`fork`·`agents`는
+/// 안내를 붙여야 하니 넣지 않는다(루트 옵션은 하위 명령 앞에 붙어도 된다).
 const CODEX_SUBCOMMANDS: &[&str] = &[
     "login",
     "logout",
     "mcp",
-    "mcp-server",
+    "plugin",
     "app-server",
+    "remote-control",
+    "app",
     "completion",
+    "update",
+    "doctor",
     "sandbox",
     "debug",
     "apply",
     "a",
+    "queue",
+    "archive",
+    "delete",
+    "migrate-rollouts",
+    "migrate-nfs-db",
+    "unarchive",
     "cloud",
+    "exec-server",
     "features",
     "help",
     "-V",
@@ -221,21 +260,43 @@ fn quote(arg: &str) -> String {
     format!("'{}'", arg.replace('\'', r"'\''"))
 }
 
-/// Cozzle 터미널의 `claude`·`codex` 함수가 부른다. 실제 실행할 인자 전체를 셸 인용 형태로 낸다.
+/// Cozzle 터미널의 `claude`·`codex` 함수가 부른다. 실행 파일과 인자 전체를 셸 인용 형태로 낸다.
+/// 실행 파일이 PATH에 없으면 알려진 설치 자리의 경로를 쓴다. 사용자 PATH는 건드리지 않는다.
 fn agent_args(args: &[String]) -> String {
     let Some((agent, user)) = args.split_first() else {
         return String::new();
+    };
+    let program = match agent_bin::on_path(agent) {
+        Some(_) => format!("command {}", quote(agent)),
+        None => quote(
+            &agent_bin::known(agent)
+                .map_or_else(|| agent.clone(), |p| p.to_string_lossy().into_owned()),
+        ),
     };
     // 워크스페이스 파일은 권한 확인 생략을 끄기만 할 수 있다(settings::allowed).
     let bypass = settings::Settings::load()
         .with_overlay(&settings::Overlay::load(&workspace_root()))
         .bypass_permissions;
+    let mut out = vec![program];
+    out.extend(inject(agent, user, bypass).iter().map(|a| quote(a)));
+    out.join(" ")
+}
+
+/// 사용자 인자 앞에 Cozzle 안내와 권한 옵션을 붙인 인자 목록.
+fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
     let first = user.first().map(String::as_str).unwrap_or_default();
     let has = |flags: &[&str]| user.iter().any(|a| flags.contains(&a.as_str()));
     let mut out: Vec<String> = Vec::new();
-    match agent.as_str() {
+    match agent {
         "claude" if !CLAUDE_SUBCOMMANDS.contains(&first) => {
-            out.extend(["--append-system-prompt".into(), GUIDE.into()]);
+            // 파일로 넘기면 사용자가 준 `--append-system-prompt`와 합쳐진다(Claude Code 2.1.283부터).
+            match guide_file() {
+                Some(path) => out.extend([
+                    "--append-system-prompt-file".into(),
+                    path.to_string_lossy().into_owned(),
+                ]),
+                None => out.extend(["--append-system-prompt".into(), GUIDE.into()]),
+            }
             if bypass && !has(&["--permission-mode", "--dangerously-skip-permissions"]) {
                 out.extend(["--permission-mode".into(), "bypassPermissions".into()]);
             }
@@ -253,7 +314,36 @@ fn agent_args(args: &[String]) -> String {
         _ => {}
     }
     out.extend(user.iter().cloned());
-    out.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ")
+    out
+}
+
+/// 안내 글을 Cozzle 캐시 폴더의 고정 파일에 둔다. 내용이 같으면 다시 쓰지 않는다.
+/// 사용자만 읽고 쓰게(0600) 만들고, 다른 데서 바꿔 두었으면 새로 쓴다.
+fn guide_file() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))?;
+    let dir = base.join("cozzle");
+    let path = dir.join("agent-guide.md");
+    if std::fs::read(&path).is_ok_and(|old| old == GUIDE.as_bytes()) {
+        return Some(path);
+    }
+    std::fs::create_dir_all(&dir).ok()?;
+    let part = dir.join(format!("agent-guide.{}.part", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = options
+        .open(&part)
+        .and_then(|mut file| file.write_all(GUIDE.as_bytes()))
+        .and_then(|()| std::fs::rename(&part, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+        return None;
+    }
+    Some(path)
 }
 
 #[cfg(test)]
@@ -281,10 +371,23 @@ mod tests {
     fn leaves_subcommands_alone() {
         let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            agent_args(&args(&["claude", "mcp", "list"])),
-            "'mcp' 'list'"
+            inject("claude", &args(&["mcp", "list"]), true),
+            args(&["mcp", "list"])
         );
-        assert!(agent_args(&args(&["claude", "fix it"])).contains("--append-system-prompt"));
-        assert!(agent_args(&args(&["codex"])).contains("developer_instructions="));
+        // 옵션이 앞에 붙으면 실패하던 하위 명령.
+        for sub in ["remote-control", "rc", "daemon", "self-hosted-runner"] {
+            assert_eq!(inject("claude", &args(&[sub]), true), args(&[sub]));
+        }
+        let chat = inject("claude", &args(&["fix it"]), true);
+        assert!(chat.iter().any(|a| a.starts_with("--append-system-prompt")));
+        assert_eq!(chat.last().unwrap(), "fix it");
+        assert!(chat.contains(&"bypassPermissions".to_owned()));
+        assert!(
+            inject("codex", &[], false)
+                .iter()
+                .any(|a| a.starts_with("developer_instructions="))
+        );
+        assert_eq!(inject("codex", &args(&["doctor"]), true), args(&["doctor"]));
+        assert!(agent_args(&args(&["codex", "x"])).ends_with("'x'"));
     }
 }

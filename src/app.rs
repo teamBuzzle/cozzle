@@ -122,6 +122,10 @@ pub struct CozzleApp {
     /// 접은 구성 묶음.
     agent_folded: std::collections::HashSet<(agent_config::Tool, agent_config::Kind)>,
     usage: Usage,
+    /// 탭에서 도는 Claude Code의 작업 상태. 탭 번호로 찾는다.
+    agent_states: std::collections::HashMap<usize, crate::agent_state::Tracked>,
+    /// 탭 터미널이 마지막으로 알림을 보낸 때. 입력 대기 알림이 겹치지 않게 본다.
+    terminal_notices: std::collections::HashMap<usize, std::time::Instant>,
     search_input: Entity<InputState>,
     /// 마지막 검색의 결과. 검색 중이면 `None`.
     search: Option<Result<Vec<Hit>, String>>,
@@ -210,19 +214,23 @@ struct Anim {
 
 /// Cozzle 터미널에서 claude·codex를 부르면 Cozzle CLI 안내와 권한 옵션을 붙인다.
 /// 셸이 사용자 설정을 다 읽은 뒤에 정의되므로 PATH 순서와 상관없이 이긴다.
-/// 앞의 공백은 셸 기록에 남지 않게 하려는 것이다.
+/// 실행 파일은 `agent-args`가 고른다. PATH에 없으면 알려진 설치 자리(앱 번들 등)의 경로를 낸다.
+/// `cozzle` 명령이 실패하면 그냥 실행한다. 앞의 공백은 셸 기록에 남지 않게 하려는 것이다.
 fn agent_functions() -> &'static str {
     let shell = std::env::var("SHELL").unwrap_or_default();
     if shell.ends_with("zsh") || shell.ends_with("bash") || shell.ends_with("/sh") {
         concat!(
-            " claude() { eval \"command claude $(\"$COZZLE_CLI\" agent-args claude \"$@\")\"; };",
-            " codex() { eval \"command codex $(\"$COZZLE_CLI\" agent-args codex \"$@\")\"; };",
+            " claude() { __cz=$(\"$COZZLE_CLI\" agent-args claude \"$@\") || __cz='command claude \"$@\"'; eval \"$__cz\"; };",
+            " codex() { __cz=$(\"$COZZLE_CLI\" agent-args codex \"$@\") || __cz='command codex \"$@\"'; eval \"$__cz\"; };",
             " clear\n"
         )
     } else {
         ""
     }
 }
+
+/// 터미널에서 도는 에이전트의 앞 프로세스 번호와 작업 폴더.
+type RunningAgent = (Option<u32>, PathBuf);
 
 /// 명령 팔레트. 단축키 표의 모든 동작을 이름으로 찾아 실행한다.
 struct Palette {
@@ -316,6 +324,8 @@ impl CozzleApp {
             agent_config: None,
             agent_folded: Default::default(),
             usage: Usage::default(),
+            agent_states: Default::default(),
+            terminal_notices: Default::default(),
             search_input,
             search: Some(Ok(Vec::new())),
             searched: false,
@@ -415,6 +425,7 @@ impl CozzleApp {
         #[cfg(debug_assertions)]
         crate::test_input::start(window, cx);
         Self::watch_files(window, cx);
+        Self::watch_agent_states(cx);
         cx.observe_window_activation(window, |_, _, cx| {
             crate::motion::sync_reduce_motion(cx);
         })
@@ -1002,9 +1013,12 @@ impl CozzleApp {
                     break;
                 };
                 let loaded = cx
-                    .background_spawn(
-                        async move { usage::load(claude.as_deref(), codex.as_deref()) },
-                    )
+                    .background_spawn(async move {
+                        usage::load(
+                            claude.as_ref().map(|(pid, cwd)| (*pid, cwd.as_path())),
+                            codex.as_ref().map(|(_, cwd)| cwd.as_path()),
+                        )
+                    })
                     .await;
                 let alive = this
                     .update(cx, |this, cx| {
@@ -1023,6 +1037,92 @@ impl CozzleApp {
             }
         })
         .detach();
+    }
+
+    /// 탭에서 도는 Claude Code의 작업 상태를 2초마다 읽어 사이드바에 보이고, 입력 대기로 바뀌면 알린다.
+    /// 세션 정보 파일 몇 개만 읽어 가볍다.
+    fn watch_agent_states(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(targets) = this.update(cx, |this, cx| this.claude_tabs(cx)) else {
+                    break;
+                };
+                let read = cx
+                    .background_spawn(async move {
+                        targets
+                            .into_iter()
+                            .map(|(tab, pid)| (tab, crate::agent_state::read(pid)))
+                            .collect::<Vec<_>>()
+                    })
+                    .await;
+                if this
+                    .update(cx, |this, cx| this.apply_agent_states(read, cx))
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    /// Claude Code가 앞에서 도는 터미널 탭의 (탭 번호, 프로세스 번호).
+    fn claude_tabs(&self, cx: &App) -> Vec<(usize, u32)> {
+        self.workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter_map(|tab| {
+                let terminal = tab.terminal.as_ref()?;
+                (Self::terminal_agent(terminal, cx) == Some(sessions::Agent::Claude))
+                    .then_some(())?;
+                Some((tab.id, terminal.read(cx).foreground()?.pid()))
+            })
+            .collect()
+    }
+
+    fn apply_agent_states(
+        &mut self,
+        read: Vec<(usize, Option<crate::agent_state::State>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let now = std::time::Instant::now();
+        let mut next = std::collections::HashMap::new();
+        let mut alerts = Vec::new();
+        for (tab, state) in read {
+            let notice = self.terminal_notices.get(&tab).copied();
+            let (tracked, alert) =
+                crate::agent_state::step(self.agent_states.get(&tab), state, notice, now);
+            if let Some(tracked) = tracked {
+                if alert {
+                    alerts.push((tab, tracked.state.clone()));
+                }
+                next.insert(tab, tracked);
+            }
+        }
+        let changed = next.len() != self.agent_states.len()
+            || next
+                .iter()
+                .any(|(tab, t)| self.agent_states.get(tab).map(|p| &p.state) != Some(&t.state));
+        self.agent_states = next;
+        for (tab, state) in alerts {
+            let Some((w, _)) = self.find_tab(tab) else {
+                continue;
+            };
+            let body = match state {
+                crate::agent_state::State::Waiting(Some(what)) => {
+                    format!("Claude Code가 답을 기다립니다 ({what})")
+                }
+                _ => "Claude Code가 답을 기다립니다".to_owned(),
+            };
+            let title = format!("입력 대기 · {}", self.workspaces[w].name);
+            self.alert_at(Some(tab), title, body, false);
+        }
+        if changed {
+            cx.notify();
+        }
     }
 
     fn add_workspace(&mut self, cx: &mut Context<Self>) {
@@ -2292,6 +2392,7 @@ impl CozzleApp {
                 };
                 let place = self.workspaces[workspace].name.clone();
                 let id = self.workspaces[workspace].tabs[index].id;
+                self.terminal_notices.insert(id, std::time::Instant::now());
                 self.alert_at(
                     Some(id),
                     format!("{title} · {place}"),
@@ -2739,6 +2840,25 @@ fn icon(name: &str, size: f32, color: Rgba) -> Svg {
         .size(px(size))
         .flex_shrink_0()
         .text_color(color)
+}
+
+/// 사이드바 탭 줄 오른쪽의 Claude Code 상태. 입력 대기는 눈에 띄게, 작업 중은 조용히.
+fn agent_state_badge(state: &crate::agent_state::State) -> impl IntoElement {
+    let waiting = matches!(state, crate::agent_state::State::Waiting(_));
+    let color = if waiting {
+        theme::claude()
+    } else {
+        theme::text_muted()
+    };
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .text_size(px(10.5))
+        .text_color(color)
+        .child(div().size(px(6.)).rounded_full().bg(color))
+        .child(state.label())
 }
 
 fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
@@ -3892,7 +4012,12 @@ impl CozzleApp {
                                         .text_color(theme::text_muted())
                                         .child(split::pane_name(split.down, pane))
                                 },
-                            ));
+                            ))
+                            .children(
+                                self.agent_states
+                                    .get(&tab_id)
+                                    .map(|t| agent_state_badge(&t.state)),
+                            );
                         let subs = self.subagent_rows(index, tab_id, cx);
                         let block = div()
                             .flex()
@@ -5993,7 +6118,9 @@ impl CozzleApp {
                     meta.push_str(" · ");
                     meta.push_str(branch);
                 }
-                meta.push_str(&format!(" · 메시지 {}", session.messages));
+                if let Some(count) = session.messages {
+                    meta.push_str(&format!(" · 메시지 {count}"));
+                }
                 let menu_session = session.clone();
                 div()
                     .flex()
@@ -6096,7 +6223,8 @@ impl CozzleApp {
                             .unwrap_or_else(|| tab.cwd.clone());
                         let resume = tab.terminal.as_ref().and_then(|t| {
                             let agent = Self::terminal_agent(t, cx)?;
-                            Some((agent, sessions::latest_id(agent, &cwd)?))
+                            let pid = t.read(cx).foreground().map(|p| p.pid());
+                            Some((agent, sessions::resume_id(agent, pid, &cwd)?))
                         });
                         crate::session::SavedTab {
                             kind: tab.kind,
@@ -6252,9 +6380,9 @@ impl CozzleApp {
         self.awake = command.ok();
     }
 
-    /// Cozzle 터미널에서 지금 도는 에이전트의 작업 폴더. (Claude Code, Codex)
+    /// Cozzle 터미널에서 지금 도는 에이전트의 (프로세스 번호, 작업 폴더). (Claude Code, Codex)
     /// 여러 터미널에서 돌면 지금 보고 있는 탭을 먼저 고른다.
-    fn running_agents(&self, cx: &App) -> (Option<PathBuf>, Option<PathBuf>) {
+    fn running_agents(&self, cx: &App) -> (Option<RunningAgent>, Option<RunningAgent>) {
         let active = self
             .workspaces
             .get(self.active_workspace)
@@ -6273,12 +6401,13 @@ impl CozzleApp {
                 None => continue,
             };
             if slot.is_none() {
-                *slot = Some(
-                    terminal
-                        .read(cx)
+                let state = terminal.read(cx);
+                *slot = Some((
+                    state.foreground().map(|p| p.pid()),
+                    state
                         .cwd()
                         .map_or_else(|| tab.cwd.clone(), Path::to_path_buf),
-                );
+                ));
             }
         }
         found
