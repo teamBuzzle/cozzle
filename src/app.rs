@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use crate::sessions::{self, Agent, Session};
 use crate::theme;
+use crate::usage::{self, AgentUsage, Usage};
 use crate::workspace::{TabKind, Workspace};
 
 const SIDEBAR_WIDTH: f32 = 240.;
@@ -55,6 +56,7 @@ pub struct CozzleApp {
     /// 새 탭 메뉴를 펼친 워크스페이스.
     new_tab_menu: Option<usize>,
     sessions: Vec<Session>,
+    usage: Usage,
 }
 
 impl CozzleApp {
@@ -66,8 +68,10 @@ impl CozzleApp {
             panel: Panel::Files,
             new_tab_menu: None,
             sessions: Vec::new(),
+            usage: Usage::default(),
         };
         app.reload_sessions(cx);
+        Self::watch_usage(cx);
         app
     }
 
@@ -82,6 +86,30 @@ impl CozzleApp {
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// 사용량을 지금 한 번, 그 뒤로 1분마다 다시 읽는다.
+    fn watch_usage(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let loaded = cx.background_spawn(async { usage::load() }).await;
+                let alive = this
+                    .update(cx, |this, cx| {
+                        if this.usage != loaded {
+                            this.usage = loaded;
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(60))
+                    .await;
+            }
         })
         .detach();
     }
@@ -899,7 +927,23 @@ impl CozzleApp {
 
 impl CozzleApp {
     fn render_status_bar(&self) -> impl IntoElement {
-        let agent = |name: &'static str, color: Rgba| {
+        let agent = |name: &'static str, color: Rgba, usage: &AgentUsage| {
+            let mut detail: Vec<String> = Vec::new();
+            if let Some(model) = &usage.model {
+                detail.push(model.trim_start_matches("claude-").to_owned());
+            }
+            if let Some((percent, minutes)) = usage.limit {
+                detail.push(format!(
+                    "{} 한도 {percent:.0}%",
+                    usage::window_label(minutes)
+                ));
+            }
+            if usage.tokens > 0 {
+                detail.push(format!("24시간 {} 토큰", usage::compact(usage.tokens)));
+            }
+            if detail.is_empty() {
+                detail.push("최근 24시간 기록 없음".into());
+            }
             div()
                 .flex()
                 .items_center()
@@ -914,7 +958,7 @@ impl CozzleApp {
                 .child(
                     div()
                         .text_color(theme::text_muted())
-                        .child("사용량 연결 전"),
+                        .child(detail.join(" · ")),
                 )
         };
         div()
@@ -934,8 +978,8 @@ impl CozzleApp {
                     .flex()
                     .items_center()
                     .gap(px(24.))
-                    .child(agent("Claude", theme::claude()))
-                    .child(agent("Codex", theme::codex())),
+                    .child(agent("Claude", theme::claude(), &self.usage.claude))
+                    .child(agent("Codex", theme::codex(), &self.usage.codex)),
             )
             .child(
                 div()

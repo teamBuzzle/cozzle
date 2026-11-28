@@ -1,6 +1,7 @@
 mod app;
 mod sessions;
 mod theme;
+mod usage;
 mod workspace;
 
 use std::path::PathBuf;
