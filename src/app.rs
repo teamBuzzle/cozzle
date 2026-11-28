@@ -6689,16 +6689,13 @@ impl CozzleApp {
 
 /// 설정의 사용자·워크스페이스 범위.
 impl CozzleApp {
-    /// 설정 화면이 고치는 파일. 사용자가 고른 것이 없으면 워크스페이스 파일이 있을 때 워크스페이스, 없으면 사용자.
+    /// 설정 화면이 고치는 파일. 워크스페이스가 열려 있으면 기본은 그 프로젝트의 `.cozzle/settings.json`
+    /// (처음 저장할 때 만든다)이고, 사용자가 사용자 범위를 고르면 `~/.config/cozzle/settings.json`이다.
     fn settings_scope(&self) -> settings::Scope {
         let Some(ws) = self.workspaces.get(self.active_workspace) else {
             return settings::Scope::User;
         };
-        ws.settings_scope.unwrap_or(if ws.settings.exists() {
-            settings::Scope::Workspace
-        } else {
-            settings::Scope::User
-        })
+        ws.settings_scope.unwrap_or(settings::Scope::Workspace)
     }
 
     /// 설정 화면의 범위를 바꾼다. 워크스페이스를 처음 고르면 빈 `.cozzle/settings.json`을 만든다.
