@@ -4714,6 +4714,12 @@ fn auto_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
             (None, None) => {}
         }
     }
+    // 하위 저장소가 여럿인 폴더의 그래프는 보고 있는 저장소 이름을 붙인다.
+    if let Some(crate::graph::GraphState::Ready(view)) = &tab.graph
+        && let Some(repo) = view.read(cx).repo_name()
+    {
+        return format!("{} · {repo}", tab.kind.label()).into();
+    }
     tab.kind.label().into()
 }
 

@@ -106,6 +106,14 @@ enum NamePurpose {
 }
 
 impl GraphView {
+    /// 탭 폴더 아래 저장소가 여럿일 때 보고 있는 저장소 이름. 하나뿐이면 None.
+    pub(crate) fn repo_name(&self) -> Option<String> {
+        if self.repos.len() < 2 {
+            return None;
+        }
+        Some(self.root.file_name()?.to_string_lossy().into_owned())
+    }
+
     pub(crate) fn new(
         graph: Graph,
         root: PathBuf,
