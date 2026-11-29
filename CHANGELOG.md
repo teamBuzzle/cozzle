@@ -2,6 +2,12 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.9.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.9.0) - 2026-11-29
+
+### Features
+
+- **agent:** Codex 하위 에이전트와 서브에이전트가 띄운 것을 사이드바에 보이고, 표시 없는 Claude Code 세션을 시작 시각으로 찾는다 ([2441fa3](https://github.com/teamBuzzle/cozzle/commit/2441fa332550ecb15a5659322d9522901bd6c952))
+
 ## [0.8.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.8.0) - 2026-11-29
 
 ### Features
