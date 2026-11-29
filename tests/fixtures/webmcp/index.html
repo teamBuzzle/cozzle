@@ -18,6 +18,12 @@
     annotations: { readOnlyHint: true },
     execute: async ({ a, b }) => ({ content: [{ type: "text", text: String(a + b) }] }),
   });
+  mc.registerTool({
+    name: "big",
+    description: "Returns n bytes of text.",
+    inputSchema: { type: "object", required: ["n"], properties: { n: { type: "number" } } },
+    execute: async ({ n }) => ({ content: [{ type: "text", text: "x".repeat(n) }] }),
+  });
   mc.registerTool({ name: "fails", description: "Always throws.", execute: async () => { throw new Error("boom"); } });
   mc.registerTool({ name: "slow", description: "Never finishes.", execute: (input, { signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => { window.checks.aborted = true; reject(signal.reason); })) });
   mc.registerTool({

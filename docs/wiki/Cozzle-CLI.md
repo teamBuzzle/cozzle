@@ -152,12 +152,12 @@ cozzle browser extensions               # installed extensions and user scripts
 
 ```
 cozzle browser tools                       # name, title, description, inputSchema, annotations, frame, origin
-cozzle browser call <tool> [json-object]   # runs the tool; returns content (or value)
+cozzle browser call <tool> [json-object] [--max 65536]   # runs the tool; returns content (or value)
 ```
 
 - Only https and localhost pages have tools. `tools` lists tools of the tab's origin, including same-origin frames (`frame` is the frame number from `snapshot`), up to 100.
 - `call` checks the input against `inputSchema` (`type`, `required`, `enum`, `properties`, `items`, `additionalProperties: false`) before it runs the tool. Input is one JSON object, 64 KB at most; without input the tool gets `{}`.
-- The result is the tool's `content` array, or its value as `value`. Results over 64 KB are cut and get `truncated: true`. A thrown error exits with code 1.
+- The result is the tool's `content` array, or its value as `value`. Results over 64 KB (or `--max <bytes>`, up to 8 MB) show their start with `truncated: true`, the full size in `bytes` and `path`, a JSON file with the whole result in `~/.cache/cozzle/tool-results` (only you can read it; files go after a day or past the newest 50). Results over 8 MB are cut there too, and `note` says so. A thrown error exits with code 1.
 - `call` waits for `--timeout` (15000 ms by default) and then cancels the tool. While the tool waits for the user (`requestUserInteraction`), cozzle notifies the user and waits up to 10 minutes.
 - Every result has `untrusted`: names, descriptions and results come from the website.
 - After cozzle fills a saved login on the page, `tools` and `call` are blocked until the page navigates.[^commands]

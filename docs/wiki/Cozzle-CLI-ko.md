@@ -150,12 +150,12 @@ cozzle browser extensions               # 설치한 확장·사용자 스크립�
 
 ```
 cozzle browser tools                       # name, title, description, inputSchema, annotations, frame, origin
-cozzle browser call <도구> [JSON 객체]      # 도구를 돌리고 content(또는 value)를 돌려줌
+cozzle browser call <도구> [JSON 객체] [--max 65536]      # 도구를 돌리고 content(또는 value)를 돌려줌
 ```
 
 - 도구는 https·localhost 페이지에만 있습니다. `tools`는 탭과 같은 origin의 도구를 같은 origin 프레임까지 100개까지 보입니다(`frame`은 `snapshot`의 프레임 번호).
 - `call`은 도구를 돌리기 전에 입력이 `inputSchema`(`type`, `required`, `enum`, `properties`, `items`, `additionalProperties: false`)에 맞는지 봅니다. 입력은 JSON 객체 하나, 64 KB까지이고, 없으면 `{}`를 넘깁니다.
-- 결과는 도구의 `content` 배열이고, 없으면 값을 `value`로 줍니다. 64 KB를 넘으면 잘리고 `truncated: true`가 붙습니다. 도구가 오류를 던지면 종료 코드 1입니다.
+- 결과는 도구의 `content` 배열이고, 없으면 값을 `value`로 줍니다. 64 KB(또는 `--max <바이트>`, 8 MB까지)를 넘으면 앞부분과 `truncated: true`, 전체 크기 `bytes`, 결과 전체를 담은 JSON 파일 `path`(`~/.cache/cozzle/tool-results`, 나만 읽을 수 있고 하루가 지나거나 최근 50개 밖이면 지워짐)를 줍니다. 8 MB를 넘는 결과는 파일에서도 잘리고 `note`가 알려 줍니다. 도구가 오류를 던지면 종료 코드 1입니다.
 - `call`은 `--timeout`(기본 15000ms)까지 기다린 뒤 도구를 취소합니다. 도구가 사용자 입력(`requestUserInteraction`)을 기다리면 사용자에게 알림을 보내고 10분까지 기다립니다.
 - 결과에는 늘 `untrusted`가 붙습니다. 이름·설명·결과는 웹사이트가 준 값입니다.
 - 그 페이지에 저장한 로그인을 채웠으면 다른 페이지로 옮길 때까지 `tools`·`call`이 막힙니다.[^commands]

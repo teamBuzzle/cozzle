@@ -882,8 +882,10 @@ impl CozzleApp {
             // 채운 비밀번호를 읽어 결과로 돌려줄 수 없다. 목록만 볼 때는 표시하지 않는다.
             let check = browser.read(cx).filled_check(call.is_some(), cx);
             let (browser, reply) = (browser.clone(), reply.clone());
+            let max = (args.number("--max", crate::webmcp::MAX_RESULT as u64) as usize)
+                .min(crate::webmcp::MAX_FULL);
             cx.spawn(async move |this, cx| {
-                let result = webmcp_run(this, browser, tab_id, call, timeout, check, cx).await;
+                let result = webmcp_run(this, browser, tab_id, call, timeout, max, check, cx).await;
                 reply.try_send(result).ok();
             })
             .detach();
@@ -1833,12 +1835,15 @@ const TOOL_USER_WAIT: Duration = Duration::from_secs(600);
 
 /// `browser tools`·`browser call`. 채운 문서인지 먼저 보고, 페이지 세계의 도구 목록을 읽어 거른 뒤
 /// (`call`이면) 입력을 스키마로 검사하고 도구를 시작해 끝날 때까지 물어본다.
+/// 결과가 `max` 바이트를 넘으면 앞부분만 보이고 전체는 파일로 두어 경로를 함께 돌려준다.
+#[allow(clippy::too_many_arguments)]
 async fn webmcp_run(
     this: WeakEntity<CozzleApp>,
     browser: Entity<Browser>,
     tab_id: usize,
     call: Option<(String, Value)>,
     timeout: u64,
+    max: usize,
     filled: smol::channel::Receiver<String>,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
@@ -1944,9 +1949,25 @@ async fn webmcp_run(
                     "frame": frame,
                     "origin": origin,
                 });
-                let shaped = crate::webmcp::result(text, state["truncated"] == true);
+                let cut_by_page = state["truncated"] == true;
+                let shaped = crate::webmcp::result(text, cut_by_page, max);
                 for (k, v) in shaped.as_object().into_iter().flatten() {
                     out[k] = v.clone();
+                }
+                if shaped["truncated"] == true {
+                    match crate::webmcp::save(text) {
+                        Ok(path) => out["path"] = json!(path.display().to_string()),
+                        Err(error) => out["saveError"] = json!(error),
+                    }
+                    out["note"] = json!(if cut_by_page {
+                        format!(
+                            "result over {} MB: the file holds its first {} MB",
+                            crate::webmcp::MAX_FULL >> 20,
+                            crate::webmcp::MAX_FULL >> 20
+                        )
+                    } else {
+                        "the file at path holds the full result; or rerun with --max <bytes>".into()
+                    });
                 }
                 return Ok(out);
             }

@@ -16,8 +16,13 @@ const MAX_DESCRIPTION: usize = 2000;
 const MAX_SCHEMA: usize = 16 * 1024;
 /// 도구에 넘기는 입력 JSON 글 최대 길이.
 pub const MAX_INPUT: usize = 64 * 1024;
-/// 에이전트에게 돌려주는 결과 JSON 글 최대 길이(페이지 쪽도 자르지만 다시 자른다).
+/// 에이전트에게 바로 보이는 결과 JSON 글의 기본 최대 길이(`--max`로 바꾼다). 넘으면 전체는 파일로 둔다.
 pub const MAX_RESULT: usize = 64 * 1024;
+/// 페이지가 넘길 수 있는 결과 글 최대 길이(browser_webmcp.js의 MAX_RESULT와 같다).
+pub const MAX_FULL: usize = 8 * 1024 * 1024;
+/// 결과 파일을 남겨 두는 시간과 개수. 넘은 것은 새로 쓸 때 지운다.
+const KEEP_FILES: usize = 50;
+const KEEP_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 /// 스키마를 따라 내려가는 최대 깊이. 깊게 중첩한 스키마로 앱 스택을 채우지 못하게 한다.
 const MAX_DEPTH: usize = 32;
 
@@ -168,10 +173,10 @@ fn check(schema: &Value, value: &Value, path: &str, depth: usize) -> Result<(), 
 }
 
 /// 도구가 돌려준 JSON 글을 에이전트에게 보일 값으로 바꾼다. `content` 배열이 있으면 그것을, 없으면 값 그대로.
-/// 너무 길거나 페이지가 잘랐으면 앞부분만 글로 보이고 `truncated`를 붙인다.
-pub fn result(text: &str, truncated: bool) -> Value {
-    if truncated || text.len() > MAX_RESULT {
-        return json!({ "text": cut(text, MAX_RESULT), "truncated": true });
+/// `max`보다 길거나 페이지가 잘랐으면 앞부분만 글로 보이고 `truncated`와 전체 길이를 붙인다.
+pub fn result(text: &str, truncated: bool, max: usize) -> Value {
+    if truncated || text.len() > max {
+        return json!({ "text": cut(text, max), "truncated": true, "bytes": text.len() });
     }
     let value: Value = serde_json::from_str(text).unwrap_or_else(|_| json!(text));
     match value.get("content") {
@@ -183,6 +188,66 @@ pub fn result(text: &str, truncated: bool) -> Value {
             out
         }
         _ => json!({ "value": value }),
+    }
+}
+
+/// 잘린 결과 전체를 사용자 전용 캐시 폴더(`~/.cache/cozzle/tool-results`)에 JSON 파일로 쓰고 경로를 돌려준다.
+/// 페이지 데이터라 폴더는 0700, 파일은 0600으로 둔다.
+pub fn save(text: &str) -> Result<std::path::PathBuf, String> {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))
+        .ok_or("캐시 폴더를 찾지 못했습니다")?;
+    save_in(&base.join("cozzle/tool-results"), text)
+}
+
+fn save_in(dir: &std::path::Path, text: &str) -> Result<std::path::PathBuf, String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    prune(dir);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default();
+    let path = dir.join(format!(
+        "call-{stamp}-{}.json",
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = std::fs::OpenOptions::new();
+    file.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+        file.mode(0o600);
+    }
+    std::io::Write::write_all(
+        &mut file.open(&path).map_err(|e| e.to_string())?,
+        text.as_bytes(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// 하루 넘은 결과 파일과 최근 `KEEP_FILES`개 밖의 것을 지운다.
+fn prune(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    let now = std::time::SystemTime::now();
+    for (i, (when, path)) in files.iter().enumerate() {
+        let old = now.duration_since(*when).is_ok_and(|age| age > KEEP_AGE);
+        if i >= KEEP_FILES || old {
+            std::fs::remove_file(path).ok();
+        }
     }
 }
 
@@ -251,12 +316,38 @@ mod tests {
     #[test]
     fn caps_and_shapes_results() {
         let content = r#"{"content":[{"type":"text","text":"3 items"}]}"#;
-        assert_eq!(result(content, false)["content"][0]["text"], "3 items");
-        assert_eq!(result("42", false)["value"], 42);
+        assert_eq!(
+            result(content, false, MAX_RESULT)["content"][0]["text"],
+            "3 items"
+        );
+        assert_eq!(result("42", false, MAX_RESULT)["value"], 42);
         let big = format!("\"{}\"", "가".repeat(MAX_RESULT));
-        let out = result(&big, false);
+        let out = result(&big, false, MAX_RESULT);
         assert_eq!(out["truncated"], true);
+        assert_eq!(out["bytes"], big.len());
         assert!(out["text"].as_str().unwrap().len() <= MAX_RESULT);
-        assert_eq!(result("{\"a\":", true)["truncated"], true);
+        // --max를 늘리면 같은 결과가 잘리지 않는다.
+        assert_eq!(
+            result(&big, false, big.len())["value"],
+            json!(&big[1..big.len() - 1])
+        );
+        assert_eq!(result("{\"a\":", true, MAX_RESULT)["truncated"], true);
+    }
+
+    #[test]
+    fn saves_full_results_privately() {
+        let home = std::env::temp_dir().join(format!("cozzle-tool-results-{}", std::process::id()));
+        let path = save_in(&home, "{\"a\":1}").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":1}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode =
+                |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&path), 0o600);
+            assert_eq!(mode(path.parent().unwrap()), 0o700);
+        }
+        assert_ne!(save_in(&home, "x").unwrap(), path);
+        std::fs::remove_dir_all(&home).ok();
     }
 }

@@ -35,6 +35,15 @@ cozzle browser eval 'NaN' > nan.txt 2>&1
 cozzle browser eval 'new Date(0)' > date.txt 2>&1
 cozzle browser eval '[1, NaN, Infinity]' > arr.txt 2>&1
 cozzle browser eval '(() => { const o = {}; o.o = o; return o; })()' > cyc.txt 2>&1
+# 아주 깊게 중첩한 값도 앱을 끝내지 않는다.
+cozzle browser eval '(() => { let o = 1; for (let i = 0; i < 100000; i++) o = [o]; return o; })()' > deep.txt 2>&1
+# 큰 결과는 앞부분과 전체 파일 경로를 돌려주고, --max를 늘리면 그대로 받는다.
+cozzle browser call big '{"n":300000}' > big.txt 2>&1
+# 결과 파일은 50개만 남아 아래 잇단 호출이 지우므로 지금 크기를 적어 둔다.
+wc -c < "\$(sed -n 's/^path: "*\([^"]*\)"*\$/\1/p' big.txt)" > bigsize.txt 2>&1
+cozzle browser call big '{"n":300000}' --max 400000 > bigmax.txt 2>&1
+# 큰 결과를 잇달아 불러도 앱이 살아 있다.
+i=0; while [ \$i -lt 120 ]; do cozzle browser call big '{"n":200000}' > /dev/null 2>&1 || echo \$i >> many.fail; i=\$((i + 1)); done
 cozzle browser eval '1 + 1' > alive.txt 2>&1
 cozzle browser console > console.txt 2>&1
 touch done
@@ -74,5 +83,8 @@ grep -q 'x: 1' echo.txt || fail "같은 origin 프레임 도구"
 grep -q '"sameObject":true' checks.txt && grep -q '"badName":"InvalidStateError"' checks.txt \
   && grep -q '"duplicate":"InvalidStateError"' checks.txt && grep -q '"aborted":true' checks.txt || fail "페이지 쪽 API"
 grep -q '\[webmcp\] call add' console.txt || fail "console 기록"
+grep -q 'truncated: true' big.txt && grep -q 'bytes: ' big.txt && [ "$(cat bigsize.txt)" -gt 300000 ] || fail "큰 결과 파일"
+! grep -q 'truncated' bigmax.txt && [ "$(wc -c < bigmax.txt)" -gt 300000 ] || fail "--max"
+[ ! -e many.fail ] || fail "잇단 큰 결과 호출"
 grep -q '2' alive.txt && kill -0 $pid 2>/dev/null || fail "JSON으로 못 바꾸는 eval 결과 뒤 앱이 살아 있지 않음"
 echo "check-webmcp: ok"

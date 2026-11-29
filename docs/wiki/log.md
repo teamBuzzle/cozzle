@@ -2,8 +2,9 @@
 
 ## 2026-11-29
 
+* **Update**: Browser (EN and KO): a tab shown in cozzle stays visible to the page (`document.visibilityState`, animation frames, CSS transitions) while another window covers cozzle.
+* **Update**: Cozzle CLI (EN and KO): `browser call` results over 64 KB or `--max <bytes>` (up to 8 MB) return `truncated`, `bytes` and `path`, a private JSON file with the full result.
 * **Update**: Browser and Cozzle CLI (EN and KO): the address bar and `cozzle browser info`/`tabs` show the address of the page that is shown, not one still loading or one whose load was cancelled; `open`, `back`, `forward` and `reload` wait for the page and fail with the reason when the load is cancelled, fails or leaves the page unchanged.
-
 * **Update**: Cozzle CLI, Terminal and Security and Privacy (EN and KO): terminals that outlive a restart keep working with `cozzle`. The app writes its address, token, process ID and start time to `app.json` (mode 600) in the terminal host folder (mode 700) and deletes it on quit; the CLI falls back to it when the old address does not answer or the token is refused, only after the ownership, permission, link, loopback and live-process checks. Persistent terminals get `COZZLE_TERM`, which the app maps to the current tab for `self`. The token is no longer described as never written to a file.
 * **Update**: Cozzle CLI (EN and KO): `browser draw box|highlight` stays on its element inside scrolling boxes, same-origin iframes (border and padding counted) and fixed elements, and with page zoom and device sizes.
 * **Update**: Cozzle CLI (EN and KO) `tab new`: tabs that agents create in the background do not change what the user sees or where they type. Behind it, right-click menus no longer blank the page of a browser tab, and a new window opened by an agent `click` stays a background tab.

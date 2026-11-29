@@ -13,8 +13,9 @@
   const NAME = /^[A-Za-z0-9_.-]{1,128}$/;
   // waitForToolsUntil 약속이 끝나지 않아도 이만큼 지나면 준비된 것으로 본다(명세는 구현이 정한다).
   const READY_MS = 10000;
-  // 결과 글 최대 길이. 페이지가 큰 결과로 앱과 에이전트를 채우지 못하게 여기서 먼저 자른다.
-  const MAX_RESULT = 256 * 1024;
+  // 결과 글 최대 길이. 페이지가 큰 결과로 앱을 채우지 못하게 여기서 먼저 자른다.
+  // 에이전트에게는 앱이 더 짧게 보이고 전체는 파일로 둔다(webmcp.rs의 MAX_FULL과 같다).
+  const MAX_RESULT = 8 * 1024 * 1024;
   const MAX_TOOLS = 200;
   const tools = new Map();
   const waiting = new Set();
