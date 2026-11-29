@@ -58,6 +58,7 @@
   "app.alerts.clear_one": "Clear This Notification",
   "app.alerts.copy_text": "Copy Text",
   "app.alerts.empty": "No notifications",
+  "app.alerts.gone": "Already closed",
   "app.alerts.tab_closed": "Tab closed",
   "app.browser_settings.agent_login_confirm": "Ask before agents use saved logins",
   "app.browser_settings.agent_login_confirm_detail": "On: asks once per account · Off: fills right away · Agents never see passwords",

@@ -58,6 +58,7 @@
   "app.alerts.clear_one": "이 알림 지우기",
   "app.alerts.copy_text": "내용 복사",
   "app.alerts.empty": "알림 없음",
+  "app.alerts.gone": "이미 닫혔습니다",
   "app.alerts.tab_closed": "탭이 닫혔습니다",
   "app.browser_settings.agent_login_confirm": "에이전트가 로그인 정보를 쓸 때 묻기",
   "app.browser_settings.agent_login_confirm_detail": "켜면 계정마다 처음 한 번 묻고, 끄면 바로 채움 · 에이전트는 비밀번호를 보지 못함",

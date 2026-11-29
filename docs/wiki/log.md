@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-11-29
+
+* **Update**: Right panel: clicking a notification in the list or in Notification Center goes to the screen it came from (tab, editor tab, Git graph or Source Control, workspace, Settings, update card), closed targets show **Tab closed** or **Already closed**, and notifications from an earlier run keep only file, repository and workspace targets. Corrected the operating system notification fallbacks on macOS.
+
 ## 2026-11-28
 
 * **Update**: Status bar usage batteries show the percent inside the battery, and the new **Usage gauge** (사용량 표시, `usageDisplay`) setting switches between **Remaining** and **Used**. Updated AI Agents and Settings.

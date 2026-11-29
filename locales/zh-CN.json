@@ -58,6 +58,7 @@
   "app.alerts.clear_one": "清除此通知",
   "app.alerts.copy_text": "拷贝文本",
   "app.alerts.empty": "没有通知",
+  "app.alerts.gone": "已关闭",
   "app.alerts.tab_closed": "标签页已关闭",
   "app.browser_settings.agent_login_confirm": "代理使用存储的登录信息前询问",
   "app.browser_settings.agent_login_confirm_detail": "开启：每个账户首次询问 · 关闭：直接填写 · 代理始终看不到密码",

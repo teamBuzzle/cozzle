@@ -175,10 +175,29 @@ cozzle creates a notification when:
 Operating system notifications:
 - Every notification also appears as an operating system notification, even when you are viewing its tab.
 - To turn them off, go to [Settings](Settings.md) → Agent → **System notifications** (시스템 알림). They are on by default. Click **Test notification** (알림 테스트) next to it to check that operating system notifications appear.
-- When cozzle runs as a macOS app bundle, it uses Notification Center, and clicking a notification takes you to its tab. cozzle asks for notification permission the first time it starts.
-- When cozzle is not a bundle, or Notification Center refuses (for example, for an unsigned build), macOS uses `osascript`. Linux uses `notify-send` and Windows uses a PowerShell toast.
+- When cozzle runs as a macOS app bundle, it uses Notification Center. If Notification Center refuses the signature (for example, for an ad-hoc signed build), cozzle uses the older notification center. cozzle asks for notification permission the first time it starts.
+- When cozzle runs as a plain executable on macOS (not an app bundle), it shows no operating system notification. The notification stays in the list.
+- Linux uses `notify-send` and Windows uses a PowerShell toast. Clicking these does not move you inside cozzle.
 
-Notifications that arrive while you are not viewing this section add to the unread count on the bell button. cozzle keeps the latest 100. Click **Clear all** (모두 지우기) or press `⌥⌘K` to empty the list. Right-click a notification for **Copy text** (내용 복사) and **Delete this notification** (이 알림 지우기).
+### Clicking a notification
+
+Click a notification in the list, or in macOS Notification Center, to go to the screen it came from. cozzle switches to its workspace, selects the tab (and shows its pane when the view is split), focuses it and marks the notification as read.
+
+| Notification | Click goes to |
+|---|---|
+| A terminal program, an agent waiting for input, `cozzle notify` from a terminal tab | That tab |
+| A file changed on disk, a file failed to open or save | The editor tab of that file, or the file list of its workspace |
+| A commit or push result | The Git graph tab of that repository, or Source Control |
+| A Git graph action | That Git graph tab |
+| A terminal that exited abnormally, a file action that failed | That workspace |
+| Project settings that cozzle ignored or could not save | Settings |
+| A new version, an update that failed | The update card |
+
+- A row you can click shows a pointer and a hover color. Other rows, such as **Test notification**, have neither.
+- If the tab or workspace is closed, the row shows **Tab closed** (탭이 닫혔습니다) or **Already closed** (이미 닫혔습니다) and you cannot click it.
+- Tab numbers start again each time cozzle starts. An operating system notification left from an earlier run only brings cozzle to the front, unless it points to a file, a repository or a workspace.
+
+Notifications that arrive while you are not viewing this section put an unread dot on the bell button. cozzle keeps the latest 100. Click **Clear all** (모두 지우기) or press `⌥⌘K` to empty the list. Right-click a notification for **Copy text** (내용 복사) and **Delete this notification** (이 알림 지우기).
 
 [^app]: [src/app.rs](../../src/app.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)

@@ -362,7 +362,7 @@ impl GraphView {
         self.prompt = None;
         self.notice = None;
         cx.notify();
-        let root = self.root.clone();
+        let (root, tab) = (self.root.clone(), self.tab);
         cx.spawn(async move |this, cx| {
             let (result, commits, status) = cx
                 .background_spawn(async move {
@@ -382,7 +382,12 @@ impl GraphView {
                         this.notice = Some(Ok(title.clone()));
                         this.app
                             .update(cx, |app, cx| {
-                                app.alert(title, out, false);
+                                app.alert_at(
+                                    Some(crate::notify::Target::Tab(tab)),
+                                    title,
+                                    out,
+                                    false,
+                                );
                                 cx.notify();
                             })
                             .ok();

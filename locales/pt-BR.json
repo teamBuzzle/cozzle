@@ -58,6 +58,7 @@
   "app.alerts.clear_one": "Limpar Esta Notificação",
   "app.alerts.copy_text": "Copiar Texto",
   "app.alerts.empty": "Nenhuma notificação",
+  "app.alerts.gone": "Já foi fechado",
   "app.alerts.tab_closed": "Aba fechada",
   "app.browser_settings.agent_login_confirm": "Perguntar antes de agentes usarem logins salvos",
   "app.browser_settings.agent_login_confirm_detail": "Ativado: pergunta uma vez por conta · Desativado: preenche na hora · Os agentes nunca veem as senhas",

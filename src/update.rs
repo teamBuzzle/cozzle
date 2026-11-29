@@ -761,6 +761,17 @@ impl Updater {
         cx.open_url(&page);
     }
 
+    /// 업데이트 알림을 눌렀다. 닫은 카드를 다시 띄우고, 찾은 버전이 없으면 메뉴의 확인처럼 다시 확인한다.
+    pub fn reveal(&mut self, cx: &mut Context<Self>) {
+        if self.flow.stage != Stage::Hidden {
+            return;
+        }
+        if self.release.is_some() && !self.flow.staged {
+            return self.set_stage(Stage::Available, cx);
+        }
+        self.check(true, cx);
+    }
+
     /// 이 버전은 더 새 버전이 나올 때까지 자동으로 띄우지 않는다. 메뉴의 "업데이트 확인…"으로는 다시 볼 수 있다.
     fn later(&mut self, cx: &mut Context<Self>) {
         if let Some(release) = &self.release {

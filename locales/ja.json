@@ -58,6 +58,7 @@
   "app.alerts.clear_one": "この通知を消去",
   "app.alerts.copy_text": "テキストをコピー",
   "app.alerts.empty": "通知はありません",
+  "app.alerts.gone": "すでに閉じられています",
   "app.alerts.tab_closed": "タブが閉じられました",
   "app.browser_settings.agent_login_confirm": "エージェントが保存済みログインを使う前に確認",
   "app.browser_settings.agent_login_confirm_detail": "オン: アカウントごとに最初の1回確認 · オフ: すぐに入力 · エージェントはパスワードを見られません",

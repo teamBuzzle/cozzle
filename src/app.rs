@@ -33,6 +33,8 @@ use crate::workspace::{self as ws_git, Hit, TabKind, Workspace};
 
 #[path = "ai_edits_view.rs"]
 mod ai_edits_view;
+#[path = "alerts.rs"]
+mod alerts;
 #[path = "commands.rs"]
 mod commands;
 #[path = "graph_view.rs"]
@@ -71,7 +73,7 @@ const TAB_MIN_WIDTH: f32 = 128.;
 /// macOS 신호등 버튼이 차지하는 폭. 그 오른쪽에서 앱 이름을 시작한다.
 const TRAFFIC_LIGHT_INSET: f32 = 78.;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Panel {
     Files,
     SourceControl,
@@ -169,9 +171,8 @@ pub struct CozzleApp {
     strip_menu: bool,
     /// 새것이 앞.
     alerts: Vec<Alert>,
-    unread: usize,
-    /// 눌렀는데 탭이 닫혀 있던 알림(`Alert::at`). 잠깐 "탭이 닫혔습니다"를 보인다.
-    closed_alert: Option<std::time::SystemTime>,
+    /// 다음 알림 번호. 운영체제 알림을 누르면 이 번호로 목록의 알림을 찾아 읽음으로 칠한다.
+    alert_seq: u64,
     /// 보고 있는 워크스페이스의 실제 설정(기본값 ← 사용자 ← 워크스페이스).
     settings: Settings,
     /// `settings`를 어느 워크스페이스 기준으로 셈했는지.
@@ -324,12 +325,14 @@ fn side_width(raw: f32, min: f32, room: f32) -> Option<f32> {
 
 /// 알림 한 건. 터미널 프로그램의 알림, 비정상 종료, 커밋·올리기 결과.
 struct Alert {
+    id: u64,
     title: String,
     body: String,
     failed: bool,
     at: std::time::SystemTime,
-    /// 알림을 낸 탭 번호. 누르면 그 탭으로 간다. 탭은 닫혔을 수 있어 누를 때 찾는다.
-    tab: Option<usize>,
+    /// 누르면 갈 곳. 탭·워크스페이스는 닫혔을 수 있어 누를 때·그릴 때 찾는다.
+    target: Option<crate::notify::Target>,
+    read: bool,
 }
 
 /// 알림을 이만큼만 남긴다.
@@ -400,7 +403,12 @@ impl CozzleApp {
                     body,
                     failed,
                 } => {
-                    this.alert(title.clone(), body.clone(), *failed);
+                    this.alert_at(
+                        Some(crate::notify::Target::Update),
+                        title.clone(),
+                        body.clone(),
+                        *failed,
+                    );
                     cx.notify();
                 }
                 crate::update::UpdateEvent::Later(tag) => {
@@ -449,8 +457,7 @@ impl CozzleApp {
             shortcut_target: None,
             strip_menu: false,
             alerts: Vec::new(),
-            unread: 0,
-            closed_alert: None,
+            alert_seq: 0,
             settings: settings.clone(),
             settings_root: None,
             user_settings: settings,
@@ -562,14 +569,12 @@ impl CozzleApp {
             crate::motion::sync_reduce_motion(cx);
         })
         .detach();
-        // 운영체제 알림을 누르면 cozzle을 앞으로 올리고 그 탭으로 간다(탭 없는 알림은 앞으로만).
+        // 운영체제 알림을 누르면 cozzle을 앞으로 올리고 그 알림이 가리키는 곳으로 간다(갈 곳 없는 알림은 앞으로만).
         let clicks = crate::notify::clicks();
         cx.spawn_in(window, async move |this, cx| {
-            while let Ok(tab) = clicks.recv().await {
+            while let Ok(click) = clicks.recv().await {
                 let shown = this.update_in(cx, |this, window, cx| {
-                    if let Some(tab) = tab {
-                        this.jump_to_alert_tab(tab, window, cx);
-                    }
+                    this.open_click(click, window, cx);
                     cx.activate(true);
                     window.activate_window();
                     cx.notify();
@@ -715,83 +720,6 @@ impl CozzleApp {
         .detach();
     }
 
-    fn alert(&mut self, title: impl Into<String>, body: impl Into<String>, failed: bool) {
-        self.alert_at(None, title, body, failed);
-    }
-
-    /// 알림을 남기고 운영체제 알림으로도 띄운다. `tab`은 알림을 낸 탭 번호다.
-    pub(crate) fn alert_at(
-        &mut self,
-        tab: Option<usize>,
-        title: impl Into<String>,
-        body: impl Into<String>,
-        failed: bool,
-    ) {
-        let (title, body) = (title.into(), body.into());
-        // 사용자가 보고 있어도 운영체제 알림은 늘 띄운다. 끄려면 설정의 시스템 알림을 끈다.
-        if self.settings.system_notifications {
-            crate::notify::send(&title, &body, tab);
-        }
-        self.alerts.insert(
-            0,
-            Alert {
-                title,
-                body,
-                failed,
-                at: std::time::SystemTime::now(),
-                tab,
-            },
-        );
-        self.alerts.truncate(MAX_ALERTS);
-        if self.panel != Panel::Notifications {
-            self.unread += 1;
-        }
-    }
-
-    /// 알림을 낸 탭으로 간다. 탭이 아직 있으면 참이다. 탭 번호는 운영체제 알림에서도 오므로 꼭 찾아본다.
-    fn jump_to_alert_tab(
-        &mut self,
-        tab: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some((w, t)) = self.find_tab(tab) else {
-            return false;
-        };
-        self.select_tab(w, t);
-        self.focus_active(window, cx);
-        cx.notify();
-        true
-    }
-
-    /// 앱 안 알림 목록의 한 줄을 눌렀다. 탭이 닫혔으면 잠깐 알려 주기만 한다.
-    fn open_alert(
-        &mut self,
-        at: std::time::SystemTime,
-        tab: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.jump_to_alert_tab(tab, window, cx) {
-            return;
-        }
-        self.closed_alert = Some(at);
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(1800))
-                .await;
-            this.update(cx, |this, cx| {
-                if this.closed_alert == Some(at) {
-                    this.closed_alert = None;
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
         let size = size.clamp(settings::MIN_FONT_SIZE, settings::MAX_FONT_SIZE);
         self.change_settings(cx, |s| s.terminal_font_size = size);
@@ -858,7 +786,11 @@ impl CozzleApp {
         }
         // 저장을 막고 알린다. 모든 프로젝트에 저장할지는 사용자가 설정 화면 위에서 고른다.
         if let Some(e) = project_error {
-            self.alert(scope_words::save_failed(), e.clone(), true);
+            let target = self
+                .workspaces
+                .get(w)
+                .map(|ws| crate::notify::Target::Settings(ws.root.clone()));
+            self.alert_at(target, scope_words::save_failed(), e.clone(), true);
             error = Some(e);
         }
         self.settings_error = error;
@@ -1163,11 +1095,13 @@ impl CozzleApp {
             ws.settings.reported = true;
             if let Some(error) = &ws.settings.error {
                 problems.push((
+                    ws.root.clone(),
                     tr_args("app.alert.project_settings_ignored", &[("name", &ws.name)]),
                     error.clone(),
                 ));
             } else if !ws.settings.ignored.is_empty() {
                 problems.push((
+                    ws.root.clone(),
                     tr_args(
                         "app.alert.project_settings_partly_ignored",
                         &[("name", &ws.name)],
@@ -1179,8 +1113,13 @@ impl CozzleApp {
                 ));
             }
         }
-        for (title, body) in problems {
-            self.alert(title, body, true);
+        for (root, title, body) in problems {
+            self.alert_at(
+                Some(crate::notify::Target::Settings(root)),
+                title,
+                body,
+                true,
+            );
         }
         if changed {
             self.apply_settings(cx);
@@ -1375,7 +1314,13 @@ impl CozzleApp {
             } else {
                 tr("app.git.many_repos")
             };
-            self.alert(tr("app.git.no_target"), body, true);
+            let root = self.workspaces[w].root.clone();
+            self.alert_at(
+                Some(crate::notify::Target::Git(root)),
+                tr("app.git.no_target"),
+                body,
+                true,
+            );
             cx.notify();
         }
         target
@@ -1390,7 +1335,8 @@ impl CozzleApp {
             .unwrap_or_default();
         if message.is_empty() {
             if self.panel != Panel::SourceControl {
-                self.alert(
+                self.alert_at(
+                    Some(crate::notify::Target::Git(repo.clone())),
                     tr_args("app.git.not_committed", &[("repo", &repo_name(&repo))]),
                     tr("app.git.need_message"),
                     true,
@@ -1445,7 +1391,12 @@ impl CozzleApp {
                     ),
                     Err(error) => (tr("app.git.failed"), error.clone(), true),
                 };
-                this.alert(format!("{title} · {}", repo_name(&repo)), body, failed);
+                this.alert_at(
+                    Some(crate::notify::Target::Git(repo.clone())),
+                    format!("{title} · {}", repo_name(&repo)),
+                    body,
+                    failed,
+                );
                 this.git_result.insert(repo, result);
                 if let Some(ws) = this.workspaces.get_mut(workspace) {
                     ws.repos_stale = true;
@@ -1588,7 +1539,7 @@ impl CozzleApp {
                 "app.agent.waiting_title",
                 &[("name", &self.workspaces[w].name)],
             );
-            self.alert_at(Some(tab), title, body, false);
+            self.alert_at(Some(crate::notify::Target::Tab(tab)), title, body, false);
         }
         if changed {
             cx.notify();
@@ -1786,7 +1737,8 @@ impl CozzleApp {
         if asks_save && choice == 0 {
             for id in dirty {
                 if let Err((file, error)) = self.save_tab(*id, cx) {
-                    self.alert(
+                    self.alert_at(
+                        Some(crate::notify::Target::File(file.clone())),
                         tr("app.close.save_failed"),
                         format!("{} · {error}", display_path(&file)),
                         true,
@@ -2415,7 +2367,8 @@ impl CozzleApp {
                     self.focus_active(window, cx);
                 }
             }
-            Err(error) => self.alert(
+            Err(error) => self.alert_at(
+                Some(crate::notify::Target::File(path.to_path_buf())),
                 tr("common.open_file_failed"),
                 format!("{} · {error}", display_path(path)),
                 true,
@@ -2585,7 +2538,13 @@ impl CozzleApp {
     /// 파일을 바꾼 뒤: 실패는 알림으로 띄우고, Git 상태를 다시 읽는다. 목록은 그릴 때 다시 읽는다.
     fn after_file_change(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
         if let Err(error) = done {
-            self.alert(tr("app.files.failed"), error, true);
+            let root = self.workspaces[self.active_workspace].root.clone();
+            self.alert_at(
+                Some(crate::notify::Target::Workspace(root)),
+                tr("app.files.failed"),
+                error,
+                true,
+            );
         }
         self.workspaces[self.active_workspace].repos_stale = true;
         self.refresh_marks(cx);
@@ -2917,7 +2876,8 @@ impl CozzleApp {
                 self.focus_active(window, cx);
             }
             Err(error) => {
-                self.alert(
+                self.alert_at(
+                    Some(crate::notify::Target::File(file.clone())),
                     tr("common.open_file_failed"),
                     format!("{} · {error}", display_path(&file)),
                     true,
@@ -2964,7 +2924,8 @@ impl CozzleApp {
                 tab.modified = Some(now);
             }
             if dirty {
-                self.alert(
+                self.alert_at(
+                    Some(crate::notify::Target::File(file.clone())),
                     tr("app.alert.file_changed"),
                     tr_args(
                         "app.alert.file_changed_detail",
@@ -2997,7 +2958,8 @@ impl CozzleApp {
         if let Some(id) = self.active_tab_id()
             && let Err((file, error)) = self.save_tab(id, cx)
         {
-            self.alert(
+            self.alert_at(
+                Some(crate::notify::Target::File(file.clone())),
                 tr("app.alert.file_save_failed"),
                 format!("{} · {error}", display_path(&file)),
                 true,
@@ -3027,7 +2989,7 @@ impl CozzleApp {
 
     fn show_panel(&mut self, panel: Panel) {
         if panel == Panel::Notifications {
-            self.unread = 0;
+            self.mark_alerts_read();
         }
         if panel != self.panel {
             self.anim.panel_from = Some(self.panel);
@@ -3222,8 +3184,13 @@ impl CozzleApp {
                 .detach();
                 cx.subscribe(
                     &browser,
-                    |this, _, filled: &crate::browser::LoginFilled, cx| {
-                        this.note_login_filled(&filled.origin, filled.error.as_deref(), cx)
+                    move |this, _, filled: &crate::browser::LoginFilled, cx| {
+                        this.note_login_filled(
+                            Some(opener),
+                            &filled.origin,
+                            filled.error.as_deref(),
+                            cx,
+                        )
                     },
                 )
                 .detach();
@@ -3237,7 +3204,13 @@ impl CozzleApp {
             Err(error) => {
                 // 다시 그릴 때마다 실패를 되풀이하지 않게 탭을 터미널로 바꾼다.
                 tab.kind = TabKind::Shell;
-                self.alert(tr("app.alert.browser_failed"), error.to_string(), true);
+                let id = tab.id;
+                self.alert_at(
+                    Some(crate::notify::Target::Tab(id)),
+                    tr("app.alert.browser_failed"),
+                    error.to_string(),
+                    true,
+                );
                 None
             }
         }
@@ -3374,7 +3347,7 @@ impl CozzleApp {
                 let id = self.workspaces[workspace].tabs[index].id;
                 self.terminal_notices.insert(id, std::time::Instant::now());
                 self.alert_at(
-                    Some(id),
+                    Some(crate::notify::Target::Tab(id)),
                     format!("{title} · {place}"),
                     body.to_string(),
                     false,
@@ -3389,14 +3362,24 @@ impl CozzleApp {
             TerminalEvent::TitleChanged => {}
             TerminalEvent::Bell => self.ring_bell(self.workspaces[workspace].tabs[index].id, cx),
             TerminalEvent::Failed(error) => {
-                self.alert(tr("app.terminal.start_failed"), error.to_string(), true);
+                let id = self.workspaces[workspace].tabs[index].id;
+                self.alert_at(
+                    Some(crate::notify::Target::Tab(id)),
+                    tr("app.terminal.start_failed"),
+                    error.to_string(),
+                    true,
+                );
             }
             TerminalEvent::Exited(status) => {
                 if status.is_abnormal() {
                     let code = status
                         .code()
                         .map_or(tr("app.terminal.signal").into(), |c| c.to_string());
-                    self.alert(
+                    // 끝난 탭은 곧 닫히므로 그 워크스페이스로 간다.
+                    self.alert_at(
+                        Some(crate::notify::Target::Workspace(
+                            self.workspaces[workspace].root.clone(),
+                        )),
                         tr("app.terminal.abnormal_exit"),
                         tr_args(
                             "app.terminal.exit_code",
@@ -4136,7 +4119,6 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     )
     .on_action(cx.listener(|this: &mut A, _: &ClearNotifications, _, cx| {
         this.alerts.clear();
-        this.unread = 0;
         cx.notify();
     }))
     .on_action(
@@ -5990,7 +5972,8 @@ impl CozzleApp {
                     Err(tr("app.link.outside").to_owned())
                 };
                 if let Err(error) = result {
-                    self.alert(
+                    self.alert_at(
+                        Some(crate::notify::Target::File(path.clone())),
                         tr("app.link.open_failed"),
                         format!("{} · {error}", display_path(&path)),
                         true,
@@ -6108,7 +6091,7 @@ impl CozzleApp {
             b.bg(theme::selection())
         })
         .on_click(toggle(Panel::Notifications))
-        .when(self.unread > 0, |b| {
+        .when(self.has_unread(), |b| {
             b.child(
                 div()
                     .absolute()
@@ -6268,7 +6251,8 @@ impl CozzleApp {
                         } else if let Err(error) =
                             this.open_file(&path, None, event.click_count() < 2, window, cx)
                         {
-                            this.alert(
+                            this.alert_at(
+                                Some(crate::notify::Target::File(path.clone())),
                                 tr("common.open_file_failed"),
                                 format!("{} · {error}", display_path(&path)),
                                 true,
@@ -6636,18 +6620,27 @@ impl CozzleApp {
                     .at
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(index, |d| d.as_nanos() as usize);
-                let at = alert.at;
-                let closed = self.closed_alert == Some(at);
+                // 갈 곳이 아직 있는 알림만 누를 수 있다. 닫혀 갈 곳이 없어졌으면 그렇다고 적는다.
+                let target = alert
+                    .target
+                    .clone()
+                    .filter(|t| alerts::resolve(t, &self.workspaces).is_some());
+                let gone = match (&alert.target, &target) {
+                    (Some(crate::notify::Target::Tab(_)), None) => {
+                        Some(tr("app.alerts.tab_closed"))
+                    }
+                    (Some(_), None) => Some(tr("app.alerts.gone")),
+                    _ => None,
+                };
                 let row = div()
                     .id(("alert", stamp))
                     .rounded(px(6.))
                     .relative()
-                    .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
-                    // 탭에서 온 알림은 누르면 그 탭으로 간다.
-                    .when_some(alert.tab, |row, tab| {
+                    .when_some(target, |row, target| {
                         row.cursor_pointer()
+                            .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_alert(at, tab, window, cx);
+                                this.go_to(&target, window, cx);
                             }))
                     })
                     .on_mouse_down(
@@ -6703,12 +6696,12 @@ impl CozzleApp {
                                 .child(alert.body.clone()),
                         )
                     })
-                    .when(closed, |d| {
+                    .when_some(gone, |d, gone| {
                         d.child(
                             div()
                                 .text_size(px(12.))
-                                .text_color(theme::modified())
-                                .child(tr("app.alerts.tab_closed")),
+                                .text_color(theme::text_muted())
+                                .child(gone),
                         )
                     });
                 crate::motion::drop_in(row, ("alert-in", stamp))
@@ -7596,7 +7589,8 @@ impl CozzleApp {
 
     fn open_config_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(error) = self.open_file(path, None, true, window, cx) {
-            self.alert(
+            self.alert_at(
+                Some(crate::notify::Target::File(path.to_path_buf())),
                 tr("common.open_file_failed"),
                 format!("{} · {error}", display_path(path)),
                 true,
@@ -7939,7 +7933,12 @@ impl CozzleApp {
                         cx.quit();
                     }
                     Err(error) => {
-                        this.alert(tr("app.alert.restore_failed"), error.to_string(), true);
+                        this.alert_at(
+                            Some(crate::notify::Target::Update),
+                            tr("app.alert.restore_failed"),
+                            error.to_string(),
+                            true,
+                        );
                         cx.notify();
                     }
                 }

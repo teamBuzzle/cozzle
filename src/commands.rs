@@ -360,7 +360,9 @@ impl CozzleApp {
             }),
             Some("notify") => Answer::Now(match args.word(1) {
                 Some(title) => {
-                    let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
+                    // 부른 탭이 있으면 누르면 그 탭으로 간다.
+                    let tab = caller
+                        .map(|(w, t)| crate::notify::Target::Tab(self.workspaces[w].tabs[t].id));
                     self.alert_at(tab, title, args.rest(2), false);
                     cx.notify();
                     Ok(Value::Null)
@@ -1195,6 +1197,7 @@ impl CozzleApp {
     /// 채우지 못했으면 그 까닭을 남긴다.
     pub(super) fn note_login_filled(
         &mut self,
+        tab: Option<usize>,
         origin: &str,
         error: Option<&str>,
         cx: &mut Context<Self>,
@@ -1203,20 +1206,13 @@ impl CozzleApp {
             None => crate::i18n::tr_args("app.login.filled", &[("origin", &origin)]),
             Some(_) => crate::i18n::tr_args("app.login.fill_failed", &[("origin", &origin)]),
         };
-        self.alerts.insert(
-            0,
-            Alert {
-                title,
-                body: error.unwrap_or_default().to_owned(),
-                failed: error.is_some(),
-                at: std::time::SystemTime::now(),
-                tab: None,
-            },
+        let target = tab.map(crate::notify::Target::Tab);
+        self.push_alert(
+            target,
+            title,
+            error.unwrap_or_default().to_owned(),
+            error.is_some(),
         );
-        self.alerts.truncate(MAX_ALERTS);
-        if self.panel != Panel::Notifications {
-            self.unread += 1;
-        }
         cx.notify();
     }
 
@@ -1466,6 +1462,17 @@ impl CozzleApp {
             };
             let secrets = [secret.password.clone(), secret.totp.clone(), code.clone()];
             let site = login.origin.clone();
+            // 채운 브라우저 탭. 알림을 누르면 그 탭으로 간다.
+            let tab = this
+                .workspaces
+                .iter()
+                .flat_map(|ws| &ws.tabs)
+                .find(|t| {
+                    t.browser
+                        .as_ref()
+                        .is_some_and(|b| b.entity_id() == target.entity_id())
+                })
+                .map(|t| t.id);
             this.answer_then(
                 &target,
                 answer,
@@ -1477,8 +1484,8 @@ impl CozzleApp {
                     let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
                     let result = scrub(result, &secrets);
                     match &result {
-                        Ok(_) => this.note_login_filled(&site, None, cx),
-                        Err(error) => this.note_login_filled(&site, Some(error), cx),
+                        Ok(_) => this.note_login_filled(tab, &site, None, cx),
+                        Err(error) => this.note_login_filled(tab, &site, Some(error), cx),
                     }
                     result
                 },

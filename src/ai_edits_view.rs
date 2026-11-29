@@ -310,7 +310,8 @@ impl CozzleApp {
                 r.child(crate::motion::hover_fill(theme::row_hover(), 6.))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Err(error) = this.open_file(&path, None, true, window, cx) {
-                            this.alert(
+                            this.alert_at(
+                                Some(crate::notify::Target::File(path.clone())),
                                 tr("common.open_file_failed"),
                                 format!("{} · {error}", display_path(&path)),
                                 true,
