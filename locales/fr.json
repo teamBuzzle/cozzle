@@ -156,6 +156,8 @@
   "app.login.ask_title": "Un agent souhaite utiliser des identifiants enregistrés",
   "app.login.deny": "Refuser",
   "app.login.fill_failed": "Impossible de saisir les identifiants sur {origin}",
+  "app.webmcp.needs_user": "Un outil de la page vous attend",
+  "app.webmcp.needs_user_body": "{tool} sur {origin} attend votre action dans l'onglet du navigateur",
   "app.login.filled": "Identifiants saisis sur {origin}",
   "app.lsp.install_tab": "Installer le serveur {name}",
   "app.markdown.edit": "Modifier",

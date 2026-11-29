@@ -156,6 +156,8 @@
   "app.login.ask_title": "Um agente quer usar dados de login salvos",
   "app.login.deny": "Negar",
   "app.login.fill_failed": "Não foi possível preencher os dados de login em {origin}",
+  "app.webmcp.needs_user": "Uma ferramenta da página precisa de você",
+  "app.webmcp.needs_user_body": "{tool} em {origin} está aguardando sua ação na aba do navegador",
   "app.login.filled": "Dados de login preenchidos em {origin}",
   "app.lsp.install_tab": "Instalar servidor de {name}",
   "app.markdown.edit": "Editar",

@@ -156,6 +156,8 @@
   "app.login.ask_title": "Un agente quiere usar datos de inicio de sesión guardados",
   "app.login.deny": "Denegar",
   "app.login.fill_failed": "No se pudieron rellenar los datos de inicio de sesión en {origin}",
+  "app.webmcp.needs_user": "Una herramienta de la página te necesita",
+  "app.webmcp.needs_user_body": "{tool} en {origin} espera tu respuesta en la pestaña del navegador",
   "app.login.filled": "Datos de inicio de sesión rellenados en {origin}",
   "app.lsp.install_tab": "Instalar servidor de {name}",
   "app.markdown.edit": "Editar",

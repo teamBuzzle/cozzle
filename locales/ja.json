@@ -156,6 +156,8 @@
   "app.login.ask_title": "エージェントが保存済みのサインイン情報を使おうとしています",
   "app.login.deny": "拒否",
   "app.login.fill_failed": "{origin} にサインイン情報を入力できませんでした",
+  "app.webmcp.needs_user": "ページのツールが待っています",
+  "app.webmcp.needs_user_body": "{origin} の {tool} がブラウザタブで入力を待っています",
   "app.login.filled": "{origin} にサインイン情報を入力しました",
   "app.lsp.install_tab": "{name} サーバをインストール",
   "app.markdown.edit": "編集",

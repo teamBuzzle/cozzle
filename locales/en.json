@@ -156,6 +156,8 @@
   "app.login.ask_title": "An agent wants to use saved sign-in info",
   "app.login.deny": "Deny",
   "app.login.fill_failed": "Couldn't fill sign-in info on {origin}",
+  "app.webmcp.needs_user": "A page tool needs you",
+  "app.webmcp.needs_user_body": "{tool} on {origin} is waiting for your input in the browser tab",
   "app.login.filled": "Filled sign-in info on {origin}",
   "app.lsp.install_tab": "Install {name} Server",
   "app.markdown.edit": "Edit",

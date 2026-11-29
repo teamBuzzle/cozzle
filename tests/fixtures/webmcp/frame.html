@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebMCP frame</title>
+<script>
+  // 같은 origin이면 frame_echo, 다른 origin(?name=…)이면 그 이름으로 등록한다. 다른 origin 도구는 보이면 안 된다.
+  const name = new URLSearchParams(location.search).get("name") || "frame_echo";
+  document.modelContext.registerTool({ name, description: "Echoes the input.", execute: async (input) => input });
+</script>

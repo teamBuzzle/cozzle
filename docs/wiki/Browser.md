@@ -1,9 +1,9 @@
 ---
 type: Guide
 title: "Browser"
-description: "How to use browser tabs: the address bar, viewport sizes, staying signed in, dialogs, extensions and developer tools."
+description: "How to use browser tabs: the address bar, viewport sizes, staying signed in, dialogs, extensions, page tools (WebMCP) and developer tools."
 tags: [browser]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-29T09:00:00Z" }
 sources:
   - id: settings
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
@@ -20,6 +20,9 @@ sources:
   - id: agent-guide
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md
     title: "src/agent_guide.md"
+  - id: webmcp
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_webmcp.js
+    title: "src/browser_webmcp.js"
 ---
 
 English | [한국어](Browser-ko.md)
@@ -113,6 +116,22 @@ Agents can only list them, with `cozzle browser extensions`. If a page looks dif
 - Web inspector: open it with `cozzle browser devtools`.
 - Agents inspect the page with `cozzle browser console` (console output and JS errors, latest 500), `network` (fetch and XHR, latest 300), `storage`, `cookies`, `perf` and `eval`. See [cozzle CLI](Cozzle-CLI.md#developer-tools).
 
+## Page tools (WebMCP)
+
+Some websites offer tools for AI agents with WebMCP, a draft standard of the W3C Web Machine Learning Community Group. cozzle gives every https and localhost page `document.modelContext` (the 2026-11-24 draft), so these sites can register tools in cozzle tabs. Agents then use the tools instead of clicking through the page:[^webmcp]
+
+```sh
+cozzle browser tools                                   # tools of the current page
+cozzle browser call search_flights '{"from":"ICN","to":"NRT"}'
+```
+
+- The tool runs in the page, as if the site's own button ran it. cozzle checks the input against the tool's schema first.
+- Only tools of the page's own origin and its same-origin frames are shown. Tools in frames from other sites are not.
+- When a tool asks for your input, cozzle sends a notification (**A page tool needs you**) and the agent waits up to 10 minutes.
+- Each call is listed in `cozzle browser console` (`[webmcp] call ...`).
+- Tool calls follow the same rules as clicks: after an agent call, passkey requests on that page are blocked until you click or type yourself, and after cozzle fills a saved login, `tools` and `call` are blocked on that page.
+- Tool names, descriptions and results come from the website. cozzle marks them as untrusted data for the agent.
+
 ## Draw on the page
 
 Agents use drawing to point at a problem on screen. Drawings do not block clicks and follow scrolling.
@@ -138,3 +157,4 @@ Shapes: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text` and `clea
 [^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
+[^webmcp]: [src/browser_webmcp.js](../../src/browser_webmcp.js), [src/webmcp.rs](../../src/webmcp.rs)

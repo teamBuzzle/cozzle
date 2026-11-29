@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebMCP test</title>
+<!-- scripts/check-webmcp.sh가 연다. 같은 origin iframe과 다른 origin iframe(?other=포트)을 함께 둔다. -->
+<h1>WebMCP test</h1>
+<iframe id="same" src="frame.html"></iframe>
+<iframe id="other"></iframe>
+<script>
+  const other = new URLSearchParams(location.search).get("other");
+  if (other) document.getElementById("other").src = other + "/frame.html?name=cross_origin_tool";
+  const mc = document.modelContext;
+  window.checks = { sameObject: navigator.modelContext === mc };
+  mc.registerTool({
+    name: "add",
+    title: "Add numbers",
+    description: "Adds a and b.",
+    inputSchema: { type: "object", required: ["a", "b"], properties: { a: { type: "number" }, b: { type: "number" } } },
+    annotations: { readOnlyHint: true },
+    execute: async ({ a, b }) => ({ content: [{ type: "text", text: String(a + b) }] }),
+  });
+  mc.registerTool({ name: "fails", description: "Always throws.", execute: async () => { throw new Error("boom"); } });
+  mc.registerTool({ name: "slow", description: "Never finishes.", execute: (input, { signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => { window.checks.aborted = true; reject(signal.reason); })) });
+  mc.registerTool({
+    name: "ask",
+    description: "Waits for the user.",
+    execute: (input, client) => client.requestUserInteraction(() => new Promise((r) => setTimeout(() => r("answered"), 1500))),
+  });
+  mc.registerTool({ name: "bad name", description: "x", execute: () => 1 }).catch((e) => (window.checks.badName = e.name));
+  mc.registerTool({ name: "add", description: "dup", execute: () => 1 }).catch((e) => (window.checks.duplicate = e.name));
+  const ac = new AbortController();
+  mc.registerTool({ name: "gone", description: "Unregistered at once.", execute: () => 1 }, { signal: ac.signal });
+  ac.abort();
+</script>

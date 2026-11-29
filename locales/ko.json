@@ -156,6 +156,8 @@
   "app.login.ask_title": "에이전트가 저장한 로그인 정보를 쓰려고 합니다",
   "app.login.deny": "거절",
   "app.login.fill_failed": "{origin}에 로그인 정보를 채우지 못했습니다",
+  "app.webmcp.needs_user": "페이지 도구가 기다립니다",
+  "app.webmcp.needs_user_body": "{origin}의 {tool} 도구가 브라우저 탭에서 입력을 기다립니다",
   "app.login.filled": "{origin}에 로그인 정보를 채웠습니다",
   "app.lsp.install_tab": "{name} 서버 설치",
   "app.markdown.edit": "편집",

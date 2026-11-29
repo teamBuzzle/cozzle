@@ -156,6 +156,8 @@
   "app.login.ask_title": "代理想要使用已存储的登录信息",
   "app.login.deny": "拒绝",
   "app.login.fill_failed": "未能在 {origin} 填写登录信息",
+  "app.webmcp.needs_user": "页面工具在等待您",
+  "app.webmcp.needs_user_body": "{origin} 上的 {tool} 正在浏览器标签页中等待您的输入",
   "app.login.filled": "已在 {origin} 填写登录信息",
   "app.lsp.install_tab": "安装 {name} 服务器",
   "app.markdown.edit": "编辑",

@@ -156,6 +156,8 @@
   "app.login.ask_title": "Ein Agent möchte gespeicherte Anmeldedaten verwenden",
   "app.login.deny": "Ablehnen",
   "app.login.fill_failed": "Anmeldedaten konnten auf {origin} nicht eingetragen werden",
+  "app.webmcp.needs_user": "Ein Seitenwerkzeug wartet auf dich",
+  "app.webmcp.needs_user_body": "{tool} auf {origin} wartet im Browser-Tab auf deine Eingabe",
   "app.login.filled": "Anmeldedaten auf {origin} eingetragen",
   "app.lsp.install_tab": "{name}-Server installieren",
   "app.markdown.edit": "Bearbeiten",

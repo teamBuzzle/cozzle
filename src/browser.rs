@@ -419,6 +419,12 @@ impl Browser {
                             ),
                         false,
                     )
+                    // WebMCP `document.modelContext`. 사이트가 도구를 등록하려면 페이지 세계에 있어야 하고,
+                    // 같은 origin iframe 도구도 보이게 모든 프레임에 넣는다. 비밀값은 넣지 않는다.
+                    .with_initialization_script_for_main_only(
+                        include_str!("browser_webmcp.js"),
+                        false,
+                    )
                     .with_ipc_handler(move |request| {
                         let body = request.body();
                         if body == "focus" {
@@ -1392,7 +1398,10 @@ pub fn no_injected_scripts(injected: bool) -> Result<(), String> {
 }
 
 /// 로그인 정보를 채운 문서에서 막는 명령. 칸 값이나 그 값을 담은 요청·로그를 읽을 수 있는 것들이다.
-pub const LOCKED_AFTER_FILL: &[&str] = &["eval", "html", "storage", "console", "network"];
+/// WebMCP 도구(`tools`·`call`)도 막는다. 페이지 도구는 칸 값을 결과로 돌려줄 수 있다.
+pub const LOCKED_AFTER_FILL: &[&str] = &[
+    "eval", "html", "storage", "console", "network", "tools", "call",
+];
 
 /// 채우기 스크립트. 인자는 JSON 값으로만 넣는다.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -1528,7 +1537,9 @@ mod tests {
         let js = include_str!("login_fill.js");
         assert!(js.contains("if (value.ok) window.__cozzleFilled = true;"));
         assert!(js.contains("if (window.__cozzleScripted)"));
-        for op in ["eval", "html", "storage", "console", "network"] {
+        for op in [
+            "eval", "html", "storage", "console", "network", "tools", "call",
+        ] {
             assert!(super::LOCKED_AFTER_FILL.contains(&op), "{op}");
         }
     }

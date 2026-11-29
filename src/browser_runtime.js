@@ -17,6 +17,8 @@
   const logs = [];
   const net = [];
   let nextRef = 1;
+  let nextCall = 1;
+  const toolCalls = new Map();
 
   const short = (value, max = 500) => {
     let text;
@@ -779,6 +781,60 @@
           return fail("모르는 도형입니다: " + spec.shape);
       }
       return { ok: true, shape: spec.shape, count: layer.childNodes.length };
+    },
+    // 페이지가 WebMCP로 등록한 도구(browser_webmcp.js). frames()가 들여다볼 수 있는 같은 origin 문서만 본다.
+    // 다른 origin iframe의 도구는 여기에 나오지 않는다. 값은 모두 페이지가 준 것이라 앱이 다시 거른다.
+    tools: () => {
+      const out = [];
+      let ready = true;
+      for (const [frame, doc] of frames().docs.entries()) {
+        const view = doc.defaultView;
+        try {
+          const listed = view && view.__cozzleTools && view.__cozzleTools.list();
+          if (!listed) continue;
+          if (!listed.ready) ready = false;
+          for (const tool of listed.tools.slice(0, 200)) out.push({ ...tool, frame, origin: view.origin });
+        } catch (_) {}
+        if (out.length >= 200) break;
+      }
+      return { ready, tools: out };
+    },
+    toolStart: (frame, name, input) => {
+      const doc = frames().docs[frame];
+      const view = doc && doc.defaultView;
+      if (!view || !view.__cozzleTools) return fail("그 프레임이 사라졌습니다. `cozzle browser tools`로 다시 보세요");
+      const started = view.__cozzleTools.start(name, input);
+      if (!started || started.ok !== true) return fail((started && started.error) || "도구를 시작하지 못했습니다");
+      const key = "t" + nextCall++;
+      toolCalls.set(key, { tools: view.__cozzleTools, id: started.call, name });
+      push(logs, MAX_LOGS, { level: "info", text: short(`[webmcp] call ${name} (frame ${frame})`), at: Date.now() });
+      return { ok: true, call: key };
+    },
+    toolPoll: (key) => {
+      const call = toolCalls.get(key);
+      if (!call) return { state: "gone" };
+      let state;
+      try {
+        state = call.tools.poll(call.id);
+      } catch (_) {
+        state = { state: "gone" };
+      }
+      if (state.state !== "running") {
+        toolCalls.delete(key);
+        push(logs, MAX_LOGS, { level: state.state === "done" ? "info" : "error", text: short(`[webmcp] ${call.name}: ${state.state}`), at: Date.now() });
+      }
+      return state;
+    },
+    toolCancel: (key) => {
+      const call = toolCalls.get(key);
+      if (!call) return false;
+      toolCalls.delete(key);
+      push(logs, MAX_LOGS, { level: "error", text: short(`[webmcp] ${call.name}: cancelled`), at: Date.now() });
+      try {
+        return call.tools.cancel(call.id);
+      } catch (_) {
+        return false;
+      }
     },
     perf: () => {
       const nav = performance.getEntriesByType("navigation")[0];

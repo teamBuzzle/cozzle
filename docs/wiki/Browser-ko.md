@@ -1,9 +1,9 @@
 ---
 type: Guide
 title: "브라우저"
-description: "브라우저 탭의 주소 칸, 화면 크기, 로그인 유지, 대화상자, 확장, 개발자 도구를 다룹니다."
+description: "브라우저 탭의 주소 칸, 화면 크기, 로그인 유지, 대화상자, 확장, 페이지 도구(WebMCP), 개발자 도구를 다룹니다."
 tags: [browser]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-29T09:00:00Z" }
 sources:
   - id: settings
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
@@ -20,6 +20,9 @@ sources:
   - id: agent-guide
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md
     title: "src/agent_guide.md"
+  - id: webmcp
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_webmcp.js
+    title: "src/browser_webmcp.js"
 ---
 
 [English](Browser.md) | 한국어
@@ -113,6 +116,22 @@ Enter를 누르면 포커스가 페이지로 옮겨 갑니다.
 - 웹 검사기: `cozzle browser devtools`로 엽니다.
 - 에이전트는 `cozzle browser console`(console 출력과 JS 오류, 최근 500건), `network`(fetch·XHR, 최근 300건), `storage`, `cookies`, `perf`, `eval`로 페이지를 살핍니다. [cozzle 명령](Cozzle-CLI-ko.md#개발자-도구)
 
+## 페이지 도구 (WebMCP)
+
+어떤 웹사이트는 W3C Web Machine Learning Community Group의 표준 초안인 WebMCP로 AI 에이전트용 도구를 내놓습니다. cozzle은 https·localhost 페이지마다 `document.modelContext`(2026-11-24 초안)를 넣어 두므로, 이런 사이트는 cozzle 탭에서도 도구를 등록합니다. 에이전트는 페이지를 하나하나 누르는 대신 그 도구를 씁니다.[^webmcp]
+
+```sh
+cozzle browser tools                                   # 지금 페이지의 도구
+cozzle browser call search_flights '{"from":"ICN","to":"NRT"}'
+```
+
+- 도구는 사이트의 단추를 누른 것처럼 페이지 안에서 돕니다. cozzle은 먼저 입력이 도구 스키마에 맞는지 봅니다.
+- 페이지와 같은 origin의 문서·프레임 도구만 보입니다. 다른 사이트 프레임의 도구는 보이지 않습니다.
+- 도구가 사용자 입력을 기다리면 cozzle이 알림(**페이지 도구가 기다립니다**)을 보내고, 에이전트는 10분까지 기다립니다.
+- 호출은 `cozzle browser console`에 `[webmcp] call ...`로 남습니다.
+- 도구 호출은 클릭과 같은 규칙을 따릅니다. 에이전트가 부른 페이지의 패스키 요청은 사용자가 직접 누르거나 칠 때까지 막히고, 저장한 로그인을 채운 페이지에서는 `tools`·`call`이 막힙니다.
+- 도구 이름·설명·결과는 웹사이트가 준 값입니다. cozzle은 에이전트에게 믿지 않는 데이터라고 표시해 넘깁니다.
+
 ## 페이지 위에 그리기
 
 에이전트가 문제 자리를 화면에 직접 표시하는 기능입니다. 그림은 클릭을 막지 않고 스크롤을 따라갑니다.
@@ -138,3 +157,4 @@ cozzle browser draw clear
 [^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
+[^webmcp]: [src/browser_webmcp.js](../../src/browser_webmcp.js), [src/webmcp.rs](../../src/webmcp.rs)

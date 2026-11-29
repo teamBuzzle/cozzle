@@ -47,6 +47,7 @@ mod test_input;
 mod theme;
 mod update;
 mod usage;
+mod webmcp;
 mod workspace;
 
 use std::path::PathBuf;

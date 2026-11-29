@@ -3,7 +3,7 @@ type: Reference
 title: "cozzle CLI"
 description: "Reference for every cozzle command that controls the app from a cozzle terminal."
 tags: [cli, agents]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-29T09:00:00Z" }
 sources:
   - id: cli
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/bin/cozzle-cli.rs
@@ -139,6 +139,20 @@ cozzle browser extensions               # installed extensions and user scripts
 - After the page changes, get new refs with `snapshot`.
 - Page commands fail on pages without the cozzle runtime, such as `about:` pages.
 - `extensions` only lists items: `supported`, and for extensions `id`, `name`, `version`, `enabled` and `action`, and for user scripts `file`, `name`, `match` and `enabled`. The user installs them in Settings.[^extensions]
+
+### Page tools (WebMCP)
+
+```
+cozzle browser tools                       # name, title, description, inputSchema, annotations, frame, origin
+cozzle browser call <tool> [json-object]   # runs the tool; returns content (or value)
+```
+
+- Only https and localhost pages have tools. `tools` lists tools of the tab's origin, including same-origin frames (`frame` is the frame number from `snapshot`), up to 100.
+- `call` checks the input against `inputSchema` (`type`, `required`, `enum`, `properties`, `items`, `additionalProperties: false`) before it runs the tool. Input is one JSON object, 64 KB at most; without input the tool gets `{}`.
+- The result is the tool's `content` array, or its value as `value`. Results over 64 KB are cut and get `truncated: true`. A thrown error exits with code 1.
+- `call` waits for `--timeout` (15000 ms by default) and then cancels the tool. While the tool waits for the user (`requestUserInteraction`), cozzle notifies the user and waits up to 10 minutes.
+- Every result has `untrusted`: names, descriptions and results come from the website.
+- After cozzle fills a saved login on the page, `tools` and `call` are blocked until the page navigates.[^commands]
 
 ### Draw on the page
 
