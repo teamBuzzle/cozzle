@@ -42,6 +42,9 @@ mod sessions;
 #[allow(dead_code)]
 mod agent_state;
 
+#[path = "../rebase_todo.rs"]
+mod rebase_todo;
+
 const GUIDE: &str = include_str!("../agent_guide.md");
 
 /// 사용자가 하위 명령을 부르면 손대지 않는다. 대화 세션을 열 때만 안내와 권한 옵션을 붙인다.
@@ -145,6 +148,22 @@ fn main() -> ExitCode {
     #[cfg(unix)]
     if args.first().map(String::as_str) == Some("pty-host") {
         return pty_host::run();
+    }
+    // 그래프 탭의 커밋 고쳐 쓰기에서 git이 편집기로 부른다. 숨은 명령이라 안내에 적지 않는다.
+    if let Some(cmd @ ("rebase-todo" | "rebase-message")) = args.first().map(String::as_str) {
+        i18n::set(settings::Settings::load().language);
+        let done = if cmd == "rebase-todo" {
+            rebase_todo::edit_todo(&args[1..])
+        } else {
+            rebase_todo::write_message(&args[1..])
+        };
+        return match done {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("cozzle: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     // 안내는 앱에 묻지 않으니 cozzle 밖에서도 보인다.
     if matches!(

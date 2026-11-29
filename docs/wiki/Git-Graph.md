@@ -37,7 +37,7 @@ Press `⇧⌘H` to open it. The tab shows the latest 1,000 commits of all branch
 | Author, date, hash | The date is relative, such as "3일 전" (3 days ago). The hash shows the first 7 characters |
 
 - Labels take the color of their lane. Icons distinguish local branches, remote branches and tags.
-- A local and a remote branch with the same name on the same commit share one label. Refs such as `origin/HEAD` and stash are hidden.
+- A local and a remote branch with the same name on the same commit share one label. Refs such as `origin/HEAD` are hidden. Each stash entry (`stash@{n}`) shows as a label with a box icon on the commit it was made on, instead of its own row.
 - With more than 8 lanes, the graph is cut so that the text does not shift.
 
 ## Details panel
@@ -80,7 +80,7 @@ Commands run as normal `git`, so your hooks and credential helpers apply. cozzle
 
 ## Right-click menus
 
-Menus are split into groups by lines. An item that the current state does not allow stays in the menu, dimmed (for example **Pull** without an upstream, or **Merge** and **Reset** while `HEAD` is detached). Use `↑`/`↓` to move, `Enter` to run and `Esc` to close.
+Menus are split into groups by lines. An item that the current state does not allow stays in the menu, dimmed, and pointing at it shows why (for example **Pull** shows "No upstream", **Merge** and **Reset** show "HEAD is detached"). Use `↑`/`↓` to move, `Enter` to run and `Esc` to close.
 
 Commit row:
 
@@ -88,6 +88,7 @@ Commit row:
 |---|---|
 | Check out and create | **Check Out This Commit (Detached HEAD)**, **Create Branch Here…**, **Create Tag Here…** (lightweight), **Create Annotated Tag Here…** (the tag message is the tag name, so no editor opens) |
 | Change the current branch | **Cherry-Pick**, **Revert** (merge commits use the first parent), **Merge `<branch>` into** the current branch (when the row is the tip of a branch that is not checked out), **Rebase** the current branch onto this commit, **Reset Current Branch to Here ▸** → **Soft**, **Mixed** or **Hard** (Hard asks first) |
+| Rewrite the current branch | **Edit Message…**, **Squash into Parent…**, **Drop Commit…** (see [Squash, drop and edit message](#squash-drop-and-edit-message)) |
 | Compare | **Compare with Working Tree**, **Select for Compare**, then on another row **Compare with `<hash>`**. The details panel lists the files that differ |
 | Copy and open | **Copy Commit Hash**, **Copy Short Hash**, **Copy Message**, **Copy Author** (`Name <email>`), **Open on GitHub** (`origin` on github.com only; opens `…/commit/<hash>` in a cozzle browser tab) |
 | Labels on the row | Check out or copy the name of each branch and tag on that row |
@@ -111,7 +112,29 @@ Label (only the items that fit the label kind are shown):
 | **Delete…** | ✓ (dimmed for the current branch) | | ✓ | `git branch -d`/`-D`, `git tag -d` |
 | **Delete on** the remote… | when on the remote | ✓ | ✓ | `git push <remote> --delete` |
 
-Not in the menus: squash and drop (they need an editor for the rebase todo list), patch files and stash entries (stashes are not drawn in the graph; use **Stash** and **Pop** on the toolbar).
+Stash label:
+
+| Item | Git command |
+|---|---|
+| **Apply Stash** | `git stash apply stash@{n}` |
+| **Pop Stash** | `git stash pop stash@{n}` |
+| **Show Changes** | Lists the stashed files in the details panel (`git diff <base> stash@{n}`) |
+| **Create Branch from Stash…** | `git stash branch <name> stash@{n}` |
+| **Copy Message** | |
+| **Drop Stash…** (asks first) | `git stash drop stash@{n}` |
+
+The toolbar **Stash** and **Pop** stay as they are. Patch files are not offered.
+
+### Squash, drop and edit message
+
+These rewrite commits on the current branch with `git rebase -i`, without opening an editor: cozzle sets `cozzle-cli` as the sequence editor and the message editor, and it changes only the one line for that commit. Hooks run as usual.
+
+- **Edit Message…** and **Squash into Parent…** open a message box under the toolbar. For a squash it starts with the parent's message, a blank line and this commit's message. `⌘↩` or the button runs it.
+- **Drop Commit…** asks first.
+- They are dimmed, with the reason, while `HEAD` is detached, for a commit that is not on the current branch, for a merge commit, for squashing the first commit, and while a rebase is stopped. Merge commits between the commit and `HEAD` are refused when you pick the item.
+- Uncommitted changes are put aside and restored (`--autostash`).
+- If the commit is already on a remote branch, the confirm line or the message box says that you will need to force push.
+- If a later commit conflicts, the rebase stops and a line under the toolbar offers **Continue** (`git rebase --continue`, after you resolve and stage the conflicts) and **Abort** (`git rebase --abort`).
 
 Names for new branches, tags and renames are typed in a line under the toolbar and checked with `git check-ref-format`. Names that start with `-` are refused.
 
@@ -124,6 +147,7 @@ These actions show a line under the toolbar that says what will be lost, and run
 - **Delete…** a branch: if it has commits that are not in `HEAD`, it is deleted with `git branch -D` and the line says so
 - **Delete on** the remote, and deleting a tag
 - **Force Push (With Lease)…**: runs `git push --force-with-lease`. Plain `--force` is never used
+- **Drop Commit…**, and **Drop Stash…**
 
 ## Conflicts
 

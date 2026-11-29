@@ -138,6 +138,40 @@ pub enum Op {
         branch: String,
         upstream: String,
     },
+    /// 치워 둔 변경(`stash@{n}`) 하나를 다룬다.
+    StashApply(String),
+    StashPop(String),
+    StashDrop(String),
+    StashBranch {
+        name: String,
+        stash: String,
+    },
+    /// 현재 브랜치의 커밋 하나를 지우거나, 부모와 합치거나, 메시지를 고친다(`git rebase -i`).
+    Rewrite {
+        kind: Rewrite,
+        hash: String,
+        message: Option<String>,
+    },
+    RebaseContinue,
+    RebaseAbort,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rewrite {
+    Drop,
+    /// 부모 커밋에 합친다.
+    Squash,
+    Reword,
+}
+
+impl Rewrite {
+    fn verb(self) -> &'static str {
+        match self {
+            Rewrite::Drop => "drop",
+            Rewrite::Squash => "squash",
+            Rewrite::Reword => "reword",
+        }
+    }
 }
 
 impl Op {
@@ -235,6 +269,18 @@ impl Op {
             Op::SetUpstream { branch, upstream } => {
                 build(&[Opt("branch"), Opt("-u"), Val(upstream), Val(branch)])
             }
+            Op::StashApply(stash) => build(&[Opt("stash"), Opt("apply"), Val(stash)]),
+            Op::StashPop(stash) => build(&[Opt("stash"), Opt("pop"), Val(stash)]),
+            Op::StashDrop(stash) => build(&[Opt("stash"), Opt("drop"), Val(stash)]),
+            Op::StashBranch { name, stash } => {
+                build(&[Opt("stash"), Opt("branch"), Val(name), Val(stash)])
+            }
+            // 실제로는 `rewrite`가 기준 커밋을 찾아 돌린다. 여기 것은 확인 칸 덤프용이다.
+            Op::Rewrite { kind, hash, .. } => {
+                build(&[Opt("rebase"), Opt("-i"), Opt(kind.verb()), Val(hash)])
+            }
+            Op::RebaseContinue => build(&[Opt("rebase"), Opt("--continue")]),
+            Op::RebaseAbort => build(&[Opt("rebase"), Opt("--abort")]),
         }
     }
 }
@@ -254,16 +300,220 @@ fn check(value: &str) -> Result<(), String> {
 }
 
 /// 사용자의 git으로 돌린다. 성공하면 git이 남긴 첫 줄, 실패하면 오류(인증 문제면 안내를 붙인다).
+/// 편집기는 띄우지 않는다(`GIT_EDITOR=true`): 리베이스를 이어 갈 때 등은 git이 쓴 메시지를 그대로 쓴다.
 pub fn run(root: &Path, op: &Op) -> Result<String, String> {
+    if let Op::Rewrite {
+        kind,
+        hash,
+        message,
+    } = op
+    {
+        return rewrite(root, *kind, hash, message.as_deref());
+    }
     let args = op.args()?;
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
         .args(&args)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_EDITOR", "true")
         .stdin(Stdio::null())
         .output();
     finish(output)
+}
+
+/// 멈춘 리베이스(충돌)를 이어 간다. 충돌을 푼 파일은 먼저 스테이지해야 한다.
+// 충돌을 푸는 화면과 테스트가 부른다.
+#[allow(dead_code)]
+pub fn rebase_continue(root: &Path) -> Result<String, String> {
+    run(root, &Op::RebaseContinue)
+}
+
+/// 멈춘 리베이스를 그만두고 시작 전으로 돌아간다.
+// 충돌을 푸는 화면과 테스트가 부른다.
+#[allow(dead_code)]
+pub fn rebase_abort(root: &Path) -> Result<String, String> {
+    run(root, &Op::RebaseAbort)
+}
+
+/// 앱 실행 파일 옆의 `cozzle-cli`.
+pub fn cli_path() -> Option<std::path::PathBuf> {
+    let name = if cfg!(windows) {
+        "cozzle-cli.exe"
+    } else {
+        "cozzle-cli"
+    };
+    let path = std::env::current_exe().ok()?.parent()?.join(name);
+    path.is_file().then_some(path)
+}
+
+/// 읽기만 하는 git 질문. 실패하면 None.
+fn ask(root: &Path, args: &[&str]) -> Option<String> {
+    let o = ws_git::quiet_git(root).args(args).output().ok()?;
+    o.status
+        .success()
+        .then(|| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+}
+
+/// 리베이스가 멈춰 있는지(`rebase-merge`·`rebase-apply` 폴더).
+pub fn rebasing(root: &Path) -> bool {
+    ["rebase-merge", "rebase-apply"].iter().any(|name| {
+        ask(root, &["rev-parse", "--git-path", name]).is_some_and(|p| root.join(p).is_dir())
+    })
+}
+
+/// 고쳐 쓰기 전에 알아낸 것.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RewritePlan {
+    /// 전체 해시.
+    pub hash: String,
+    /// 리베이스를 시작할 커밋. 맨 처음 커밋까지 가면 None(`--root`).
+    pub base: Option<String>,
+    /// 원격 브랜치에 이미 들어간 커밋이라 고치면 강제 푸시가 필요하다.
+    pub pushed: bool,
+    /// 합치기·고치기의 처음 메시지.
+    pub message: String,
+}
+
+/// 고쳐 쓸 수 있는지 보고 계획을 세운다. 분리된 HEAD, 현재 브랜치에 없는 커밋, 범위 안의 병합 커밋,
+/// 멈춘 리베이스는 거절한다. 커밋하지 않은 변경은 `--autostash`가 치워 두었다 되돌린다.
+pub fn plan_rewrite(root: &Path, kind: Rewrite, hash: &str) -> Result<RewritePlan, String> {
+    check(hash)?;
+    if rebasing(root) {
+        return Err(tr("graph.reason.rebasing").into());
+    }
+    if ask(root, &["symbolic-ref", "-q", "HEAD"]).is_none() {
+        return Err(tr("graph.reason.detached").into());
+    }
+    let full = ask(
+        root,
+        &["rev-parse", "--verify", "-q", &format!("{hash}^{{commit}}")],
+    )
+    .ok_or_else(|| tr_args("graph.error.bad_name", &[("name", &hash)]))?;
+    if !merged(root, &full) {
+        return Err(tr("graph.reason.not_on_branch").into());
+    }
+    let parent = ask(root, &["rev-parse", "--verify", "-q", &format!("{full}^")]);
+    let base = match kind {
+        Rewrite::Squash => {
+            let parent = parent.ok_or_else(|| tr("graph.reason.no_parent").to_owned())?;
+            ask(
+                root,
+                &["rev-parse", "--verify", "-q", &format!("{parent}^")],
+            )
+        }
+        _ => parent,
+    };
+    let range = base
+        .as_ref()
+        .map_or_else(|| "HEAD".to_owned(), |b| format!("{b}..HEAD"));
+    if ask(root, &["rev-list", "--merges", "--count", &range]).is_none_or(|n| n != "0") {
+        return Err(tr("graph.reason.merges").into());
+    }
+    let pushed = ask(
+        root,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--contains",
+            &full,
+            "refs/remotes",
+        ],
+    )
+    .is_some_and(|t| !t.is_empty());
+    let message = match kind {
+        Rewrite::Drop => String::new(),
+        Rewrite::Reword => message(root, &full).unwrap_or_default(),
+        Rewrite::Squash => format!(
+            "{}\n\n{}",
+            message(root, &format!("{full}^")).unwrap_or_default(),
+            message(root, &full).unwrap_or_default()
+        ),
+    };
+    Ok(RewritePlan {
+        hash: full,
+        base,
+        pushed,
+        message,
+    })
+}
+
+/// 셸이 글자 그대로 읽게 작은따옴표로 감싼다. git은 편집기 값을 셸로 돌린다.
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// 할 일·메시지를 둘 나만 읽는 임시 폴더(0700). 같은 이름이 이미 있으면 만들지 않는다.
+fn private_temp() -> std::io::Result<std::path::PathBuf> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("cozzle-rebase-{}-{nanos}", std::process::id()));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&dir)?;
+    Ok(dir)
+}
+
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(text.as_bytes())
+}
+
+/// `git rebase -i`를 편집기 없이 돌린다. 할 일 목록은 `cozzle-cli rebase-todo`가, 메시지는
+/// `cozzle-cli rebase-message`가 쓴다. 충돌로 멈추면 오류로 돌려주고 리베이스는 멈춘 채 둔다.
+fn rewrite(
+    root: &Path,
+    kind: Rewrite,
+    hash: &str,
+    message: Option<&str>,
+) -> Result<String, String> {
+    rewrite_with(root, kind, hash, message, cli_path())
+}
+
+fn rewrite_with(
+    root: &Path,
+    kind: Rewrite,
+    hash: &str,
+    message: Option<&str>,
+    cli: Option<std::path::PathBuf>,
+) -> Result<String, String> {
+    let plan = plan_rewrite(root, kind, hash)?;
+    if kind != Rewrite::Drop && message.is_none_or(|m| m.trim().is_empty()) {
+        return Err(tr("graph.error.message_empty").into());
+    }
+    let cli = cli.ok_or_else(|| tr("graph.error.no_cli").to_owned())?;
+    let cli = shell_quote(&cli.to_string_lossy());
+    let failed = |e: std::io::Error| tr_args("graph.error.git_failed", &[("error", &e)]);
+    let dir = private_temp().map_err(failed)?;
+    let result = (|| {
+        let (plan_file, message_file) = (dir.join("plan"), dir.join("message"));
+        write_private(&plan_file, &format!("{} {}\n", kind.verb(), plan.hash)).map_err(failed)?;
+        let mut command = Command::new("git");
+        command
+            .arg("-C")
+            .arg(root)
+            .args(["rebase", "-i", "--autostash", "--no-autosquash"])
+            .arg(plan.base.as_deref().unwrap_or("--root"))
+            .env("GIT_SEQUENCE_EDITOR", format!("{cli} rebase-todo"))
+            .env("GIT_EDITOR", format!("{cli} rebase-message"))
+            .env(crate::rebase_todo::PLAN_ENV, &plan_file)
+            .env_remove(crate::rebase_todo::MESSAGE_ENV)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null());
+        if let Some(message) = message.filter(|_| kind != Rewrite::Drop) {
+            write_private(&message_file, &format!("{}\n", message.trim_end())).map_err(failed)?;
+            command.env(crate::rebase_todo::MESSAGE_ENV, &message_file);
+        }
+        finish(command.output())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
 }
 
 /// git이 끝난 결과를 `run`과 같은 꼴로 바꾼다.
@@ -480,6 +730,8 @@ pub struct Status {
     pub remote: Option<String>,
     /// origin이 github.com이면 `소유자/이름`.
     pub github: Option<String>,
+    /// 리베이스가 충돌로 멈춰 있다.
+    pub rebasing: bool,
 }
 
 pub fn status(root: &Path) -> Status {
@@ -532,6 +784,7 @@ pub fn status(root: &Path) -> Status {
         remote,
         github,
         branch,
+        rebasing: rebasing(root),
     }
 }
 
@@ -922,6 +1175,195 @@ mod tests {
             tag: false,
         });
         assert!(!has(&bare, "refs/heads/side"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn out(dir: &Path, args: &[&str]) -> String {
+        let o = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    }
+
+    /// 임시 저장소와 로컬 bare 원격. 작성자·서명 설정은 저장소에 적어 사용자 설정과 무관하게 돈다.
+    fn scratch(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let base = std::env::temp_dir().join(format!("cozzle-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (bare, work) = (base.join("remote.git"), base.join("work"));
+        for d in [&bare, &work] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        git(&bare, &["init", "-q", "--bare"]);
+        git(&work, &["init", "-q"]);
+        for (k, v) in [
+            ("user.name", "t"),
+            ("user.email", "t@t"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git(&work, &["config", k, v]);
+        }
+        git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        (base, work)
+    }
+
+    fn commit_file(work: &Path, file: &str, text: &str, message: &str) {
+        std::fs::write(work.join(file), text).unwrap();
+        git(work, &["add", file]);
+        git(work, &["commit", "-q", "-m", message]);
+    }
+
+    fn subjects(work: &Path) -> Vec<String> {
+        out(work, &["log", "--format=%s"])
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// 테스트 실행 파일(target/<profile>/deps/…) 옆 폴더의 cozzle-cli.
+    fn test_cli() -> Option<std::path::PathBuf> {
+        let exe = std::env::current_exe().ok()?;
+        let cli = exe.parent()?.parent()?.join("cozzle-cli");
+        assert!(cli.is_file(), "cargo build first: {}", cli.display());
+        Some(cli)
+    }
+
+    /// 합치기(메시지 합침)·메시지 고치기·지우기를 편집기 없이 하고, 거절할 것은 거절한다.
+    #[test]
+    fn rewrites_commits_without_an_editor() {
+        let (base, work) = scratch("rewrite");
+        commit_file(&work, "a.txt", "1\n", "a");
+        commit_file(&work, "b.txt", "2\n", "b");
+        git(&work, &["push", "-q", "-u", "origin", "main"]);
+        commit_file(&work, "c.txt", "3\n", "c");
+        commit_file(&work, "d.txt", "4\n", "d");
+        let rewrite = |kind, rev: &str, message: Option<&str>| {
+            rewrite_with(
+                &work,
+                kind,
+                &out(&work, &["rev-parse", rev]),
+                message,
+                test_cli(),
+            )
+        };
+
+        // 이미 올린 커밋은 강제 푸시가 필요하다고 알린다.
+        assert!(plan_rewrite(&work, Rewrite::Drop, "HEAD~2").unwrap().pushed);
+        let plan = plan_rewrite(&work, Rewrite::Squash, "HEAD").unwrap();
+        assert!(!plan.pushed);
+        assert_eq!(plan.message, "c\n\nd");
+        // 맨 처음 커밋은 합칠 부모가 없다.
+        assert!(plan_rewrite(&work, Rewrite::Squash, "HEAD~3").is_err());
+        assert!(rewrite(Rewrite::Squash, "HEAD", Some("  ")).is_err());
+
+        rewrite(Rewrite::Squash, "HEAD", Some("c+d\n\nbody")).unwrap();
+        assert_eq!(subjects(&work), ["c+d", "b", "a"]);
+        assert_eq!(out(&work, &["log", "-1", "--format=%B"]), "c+d\n\nbody");
+        assert!(work.join("d.txt").exists());
+
+        rewrite(Rewrite::Reword, "HEAD~1", Some("b2")).unwrap();
+        assert_eq!(subjects(&work), ["c+d", "b2", "a"]);
+
+        // 커밋하지 않은 변경은 치워 두었다 되돌린다.
+        std::fs::write(work.join("a.txt"), "dirty\n").unwrap();
+        rewrite(Rewrite::Drop, "HEAD~1", None).unwrap();
+        assert_eq!(subjects(&work), ["c+d", "a"]);
+        assert!(!work.join("b.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(work.join("a.txt")).unwrap(),
+            "dirty\n"
+        );
+        git(&work, &["checkout", "-q", "--", "a.txt"]);
+
+        // 분리된 HEAD, 다른 브랜치의 커밋, 범위 안의 병합 커밋은 거절한다.
+        git(&work, &["switch", "-q", "--detach", "HEAD"]);
+        assert_eq!(
+            plan_rewrite(&work, Rewrite::Drop, "HEAD"),
+            Err(tr("graph.reason.detached").into())
+        );
+        git(&work, &["switch", "-q", "-c", "side"]);
+        commit_file(&work, "s.txt", "s\n", "s");
+        git(&work, &["switch", "-q", "main"]);
+        assert_eq!(
+            plan_rewrite(&work, Rewrite::Drop, "side"),
+            Err(tr("graph.reason.not_on_branch").into())
+        );
+        git(&work, &["merge", "-q", "--no-ff", "-m", "m", "side"]);
+        assert_eq!(
+            plan_rewrite(&work, Rewrite::Drop, "HEAD~1"),
+            Err(tr("graph.reason.merges").into())
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 지운 커밋 뒤 커밋이 충돌하면 리베이스가 멈추고, 그만두면 처음으로 돌아간다.
+    #[test]
+    fn rewrite_conflict_stops_and_aborts() {
+        let (base, work) = scratch("rewrite-conflict");
+        commit_file(&work, "f.txt", "1\n", "one");
+        commit_file(&work, "f.txt", "2\n", "two");
+        commit_file(&work, "f.txt", "3\n", "three");
+        let head = out(&work, &["rev-parse", "HEAD"]);
+        let two = out(&work, &["rev-parse", "HEAD~1"]);
+        assert!(!rebasing(&work));
+        assert!(rewrite_with(&work, Rewrite::Drop, &two, None, test_cli()).is_err());
+        assert!(rebasing(&work) && status(&work).rebasing);
+        assert_eq!(
+            plan_rewrite(&work, Rewrite::Drop, &head),
+            Err(tr("graph.reason.rebasing").into())
+        );
+        rebase_abort(&work).unwrap();
+        assert!(!rebasing(&work));
+        assert_eq!(out(&work, &["rev-parse", "HEAD"]), head);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 치워 둔 변경을 그래프 이름표로 읽고 적용·꺼내기·브랜치로 꺼내기·버리기를 한다.
+    #[test]
+    fn stash_entries_round_trip() {
+        let (base, work) = scratch("stash");
+        commit_file(&work, "a.txt", "1\n", "a");
+        let dirty = |text: &str| std::fs::write(work.join("a.txt"), text).unwrap();
+        let read = || std::fs::read_to_string(work.join("a.txt")).unwrap();
+        let ok = |op: Op| run(&work, &op).unwrap_or_else(|e| panic!("{op:?}: {e}"));
+        let stash = || "stash@{0}".to_owned();
+
+        dirty("x\n");
+        ok(Op::Stash);
+        assert_eq!(read(), "1\n");
+        let commits = crate::graph::load(&work).unwrap();
+        // stash 커밋은 줄로 나오지 않고 바탕 커밋의 이름표가 된다.
+        assert_eq!(commits.len(), 1);
+        assert!(
+            commits[0]
+                .badges
+                .iter()
+                .any(|b| b.kind == crate::graph::RefKind::Stash && b.name == "stash@{0}")
+        );
+        assert!(message(&work, "stash@{0}").unwrap().contains("WIP on main"));
+
+        ok(Op::StashApply(stash()));
+        assert_eq!(read(), "x\n");
+        git(&work, &["checkout", "-q", "--", "a.txt"]);
+        ok(Op::StashPop(stash()));
+        assert_eq!(read(), "x\n");
+        assert_eq!(status(&work).stashes, 0);
+
+        ok(Op::Stash);
+        ok(Op::StashBranch {
+            name: "from-stash".into(),
+            stash: stash(),
+        });
+        assert_eq!(status(&work).branch.as_deref(), Some("from-stash"));
+        assert_eq!(read(), "x\n");
+
+        ok(Op::Stash);
+        assert_eq!(status(&work).stashes, 1);
+        ok(Op::StashDrop(stash()));
+        assert_eq!(status(&work).stashes, 0);
+        assert!(Op::StashDrop("--all".into()).args().is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 

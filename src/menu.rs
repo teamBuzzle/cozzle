@@ -18,6 +18,8 @@ pub enum Entry<T> {
         keys: Option<SharedString>,
         /// 흐리게 보이고 누를 수 없다.
         disabled: bool,
+        /// 흐린 까닭. 마우스를 올리면 풍선 도움말로 보인다.
+        reason: Option<SharedString>,
         run: Run<T>,
     },
     Separator,
@@ -32,6 +34,7 @@ pub fn item<T>(
         danger: false,
         keys: None,
         disabled: false,
+        reason: None,
         run: Rc::new(run),
     }
 }
@@ -43,6 +46,7 @@ pub fn with_keys<T>(entry: Entry<T>, keys: impl Into<SharedString>) -> Entry<T> 
             label,
             danger,
             disabled,
+            reason,
             run,
             ..
         } => Entry::Item {
@@ -50,6 +54,7 @@ pub fn with_keys<T>(entry: Entry<T>, keys: impl Into<SharedString>) -> Entry<T> 
             danger,
             keys: Some(keys.into()),
             disabled,
+            reason,
             run,
         },
         separator => separator,
@@ -58,6 +63,11 @@ pub fn with_keys<T>(entry: Entry<T>, keys: impl Into<SharedString>) -> Entry<T> 
 
 /// `off`면 흐리게 두고 누를 수 없게 한다.
 pub fn disabled_if<T>(entry: Entry<T>, off: bool) -> Entry<T> {
+    disabled_for(entry, off.then_some(""))
+}
+
+/// 까닭이 있으면 흐리게 두고, 마우스를 올리면 그 까닭을 보인다. 빈 글이면 까닭 없이 흐리게만 둔다.
+pub fn disabled_for<T>(entry: Entry<T>, reason: Option<&str>) -> Entry<T> {
     match entry {
         Entry::Item {
             label,
@@ -69,7 +79,10 @@ pub fn disabled_if<T>(entry: Entry<T>, off: bool) -> Entry<T> {
             label,
             danger,
             keys,
-            disabled: off,
+            disabled: reason.is_some(),
+            reason: reason
+                .filter(|r| !r.is_empty())
+                .map(|r| SharedString::from(r.to_owned())),
             run,
         },
         separator => separator,
@@ -87,6 +100,7 @@ pub fn danger<T>(
             danger: true,
             keys: None,
             disabled: false,
+            reason: None,
             run,
         },
         separator => separator,
@@ -184,6 +198,7 @@ pub fn render<T: 'static>(
                 danger,
                 keys,
                 disabled,
+                reason,
                 run,
             } => {
                 let run = run.clone();
@@ -211,6 +226,9 @@ pub fn render<T: 'static>(
                     .when(!disabled, |d| {
                         d.child(crate::motion::hover_fill(theme::accent(), 5.))
                             .hover(|s| s.text_color(theme::text()))
+                    })
+                    .when_some(reason.clone().filter(|_| !leaving), |d, reason| {
+                        d.tooltip(move |_, cx| cx.new(|_| crate::app::Tip(reason.clone())).into())
                     })
                     .when(!leaving && !disabled, |d| {
                         d.on_click(cx.listener(move |this, _, window, cx| {
@@ -291,7 +309,7 @@ pub fn reveal_label() -> &'static str {
 #[cfg(test)]
 mod tests {
     // `gpui_kit::*`의 `test` 매크로가 `#[test]`를 가리지 않게 하나씩 가져온다.
-    use super::{Entry, Menu, disabled_if, item, separator};
+    use super::{Entry, Menu, disabled_for, disabled_if, item, separator};
     use gpui_kit::{point, px};
 
     #[test]
@@ -312,5 +330,27 @@ mod tests {
         menu.step(false);
         assert_eq!(menu.selected, Some(3));
         assert!(menu.chosen().is_some());
+    }
+
+    #[test]
+    fn disabled_items_carry_their_reason() {
+        let reason = |e: Entry<()>| match e {
+            Entry::Item {
+                disabled, reason, ..
+            } => (disabled, reason.map(|r| r.to_string())),
+            Entry::Separator => unreachable!(),
+        };
+        assert_eq!(
+            reason(disabled_for(item("a", |_, _, _| {}), Some("no remote"))),
+            (true, Some("no remote".into()))
+        );
+        assert_eq!(
+            reason(disabled_for(item("a", |_, _, _| {}), None)),
+            (false, None)
+        );
+        assert_eq!(
+            reason(disabled_if(item("a", |_, _, _| {}), true)),
+            (true, None)
+        );
     }
 }

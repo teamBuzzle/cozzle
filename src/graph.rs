@@ -54,6 +54,8 @@ pub enum RefKind {
     Tag,
     /// 브랜치 없이 체크아웃한 HEAD.
     Detached,
+    /// 치워 둔 변경(`stash@{n}`). 치울 때 HEAD였던 커밋에 붙는다.
+    Stash,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -148,6 +150,8 @@ pub fn load(root: &Path) -> Result<Vec<Commit>, String> {
     let output = ws_git::quiet_git(root)
         .args([
             "log",
+            // 치워 둔 변경은 커밋 줄 대신 바탕 커밋의 이름표로 보인다.
+            "--exclude=refs/stash",
             "--all",
             "--topo-order",
             "--decorate=full",
@@ -159,7 +163,36 @@ pub fn load(root: &Path) -> Result<Vec<Commit>, String> {
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
-    Ok(parse(&String::from_utf8_lossy(&output.stdout)))
+    let mut commits = parse(&String::from_utf8_lossy(&output.stdout));
+    let stashes = ws_git::quiet_git(root)
+        .args(["stash", "list", &format!("--format=%gd{SEP}%P")])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    for (name, base) in parse_stashes(&stashes) {
+        // ponytail: 읽은 커밋 밖(오래된 바탕)의 stash는 보이지 않는다. 툴바 꺼내기는 그대로 된다.
+        if let Some(commit) = commits.iter_mut().find(|c| c.hash == base) {
+            commit.badges.push(Badge {
+                name,
+                kind: RefKind::Stash,
+                head: false,
+                synced: false,
+            });
+        }
+    }
+    Ok(commits)
+}
+
+/// `stash list --format=%gd<SEP>%P` → (`stash@{n}`, 바탕 커밋).
+fn parse_stashes(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, parents) = line.split_once(SEP)?;
+            let base = parents.split_whitespace().next()?;
+            name.starts_with("stash@{")
+                .then(|| (name.to_owned(), base.to_owned()))
+        })
+        .collect()
 }
 
 fn parse(text: &str) -> Vec<Commit> {
@@ -558,6 +591,18 @@ mod tests {
             ]
         );
         assert_eq!(badges(&["HEAD"])[0].kind, RefKind::Detached);
+    }
+
+    #[test]
+    fn stashes_sit_on_their_base_commit() {
+        let text = format!("stash@{{0}}{SEP}aaa bbb\nstash@{{1}}{SEP}ccc ddd eee\nbad\n");
+        assert_eq!(
+            parse_stashes(&text),
+            [
+                ("stash@{0}".to_owned(), "aaa".to_owned()),
+                ("stash@{1}".to_owned(), "ccc".to_owned())
+            ]
+        );
     }
 
     #[test]

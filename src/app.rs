@@ -938,8 +938,9 @@ impl CozzleApp {
                     label,
                     keys,
                     disabled,
+                    reason,
                     ..
-                } => json!({"label": label.as_ref(), "keys": keys.as_ref().map(|k| k.as_ref()), "disabled": disabled}),
+                } => json!({"label": label.as_ref(), "keys": keys.as_ref().map(|k| k.as_ref()), "disabled": disabled, "reason": reason.as_ref().map(|r| r.as_ref())}),
             })
             .collect();
         let terminals: Vec<_> = self
@@ -4500,7 +4501,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
 const HINT_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// 마우스를 올리면 보이는 이름과 단축키.
-struct Tip(SharedString);
+pub(crate) struct Tip(pub(crate) SharedString);
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

@@ -338,6 +338,11 @@ impl GraphView {
     }
 
     /// 툴바 아래 충돌 띠와 파일 목록. 진행 중인 동작도 충돌도 없으면 None.
+    /// 충돌 띠가 떠 있는지. 떠 있으면 그 띠에 이어 가기·중단이 있다.
+    pub(super) fn has_conflict_banner(&self) -> bool {
+        self.conflict.state.op.is_some()
+    }
+
     pub(super) fn render_conflicts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = &self.conflict.state;
         let op = s.op?;

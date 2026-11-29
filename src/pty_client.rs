@@ -202,17 +202,6 @@ fn build(
     }
 }
 
-/// 호스트를 띄울 `cozzle-cli`. 앱 실행 파일 옆에 있다.
-fn cli() -> Option<PathBuf> {
-    let name = if cfg!(windows) {
-        "cozzle-cli.exe"
-    } else {
-        "cozzle-cli"
-    };
-    let path = std::env::current_exe().ok()?.parent()?.join(name);
-    path.is_file().then_some(path)
-}
-
 /// 호스트를 쓸 수 있는지: 소켓을 둘 안전한 사용자 폴더가 있다. 없으면 터미널을 앱 안에서 돌린다.
 pub fn available() -> bool {
     pty_proto::private_dir().is_ok()
@@ -258,7 +247,8 @@ fn connect() -> io::Result<UnixStream> {
 /// 앱과 따로 도는 호스트를 띄운다. 새 세션으로 떼어 앱이 끝나도 남는다.
 fn start_host() -> io::Result<()> {
     use std::os::unix::process::CommandExt;
-    let cli = cli().ok_or(io::ErrorKind::NotFound)?;
+    // 호스트는 앱 실행 파일 옆의 `cozzle-cli`가 띄운다.
+    let cli = crate::git_ops::cli_path().ok_or(io::ErrorKind::NotFound)?;
     let mut command = std::process::Command::new(cli);
     command
         .arg("pty-host")
