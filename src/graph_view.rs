@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -80,6 +81,8 @@ pub(crate) struct GraphView {
     prompt: Option<Prompt>,
     /// 고른 커밋과 작업 트리의 차이. 읽는 중이면 Some(None).
     compare: Option<Option<Result<Vec<graph::FileChange>, String>>>,
+    /// 마지막으로 저절로 가져오기를 시작한 때. 탭을 빠르게 오갈 때 다시 가져오지 않게 한다.
+    last_fetch: Option<Instant>,
 }
 
 /// 툴바 아래 한 줄로 묻는 것.
@@ -144,6 +147,7 @@ impl GraphView {
             pull_mode: None,
             prompt: None,
             compare: None,
+            last_fetch: None,
         };
         view.load_avatars(cx);
         view.load_status(cx);
@@ -314,26 +318,36 @@ impl GraphView {
         .detach();
     }
 
-    /// 그래프·상태·프로필 이미지를 다시 읽는다.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+    /// 그래프가 보이게 됐을 때(탭을 열거나 고르거나, 가려졌던 칸·워크스페이스가 다시 보이거나, 창이 다시 앞에 올 때)
+    /// 뒤에서 가져오고 그래프·상태를 다시 읽는다. 다른 동작이 돌거나 확인 칸이 열려 있거나 방금 가져왔으면 건너뛴다.
+    /// 실패(오프라인·인증)는 툴바 아래 한 줄로만 알린다.
+    pub(crate) fn auto_fetch(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let blocked = self.busy.is_some() || self.prompt.is_some();
+        if !git_ops::fetch_due(self.last_fetch, now, blocked) {
             return;
         }
-        self.busy = Some(tr("graph.action.refresh").into());
-        self.notice = None;
+        self.last_fetch = Some(now);
+        self.busy = Some(tr("graph.action.fetch").into());
         cx.notify();
         let root = self.root.clone();
         cx.spawn(async move |this, cx| {
-            let (commits, status) = cx
-                .background_spawn(async move { (graph::load(&root), git_ops::status(&root)) })
+            let (fetched, commits, status) = cx
+                .background_spawn(async move {
+                    let fetched = git_ops::quiet_fetch(&root);
+                    (fetched, graph::load(&root), git_ops::status(&root))
+                })
                 .await;
             this.update(cx, |this, cx| {
                 this.busy = None;
                 this.status = Some(status);
-                match commits {
-                    Ok(commits) => this.replace_graph(commits, cx),
-                    Err(error) => this.notice = Some(Err(error)),
+                // 바뀐 것이 없으면 고른 커밋과 상세를 그대로 둔다.
+                if let Ok(commits) = commits
+                    && commits != this.graph.commits
+                {
+                    this.replace_graph(commits, cx);
                 }
+                this.notice = fetched.err().map(Err);
                 cx.notify();
             })
             .ok();
@@ -366,7 +380,17 @@ impl GraphView {
         cx.spawn(async move |this, cx| {
             let (result, commits, status) = cx
                 .background_spawn(async move {
-                    let result = git_ops::run(&root, &op);
+                    // 저장소를 바꾸기 전에 먼저 가져온다. 실패해도 로컬 동작은 그대로 돌리고,
+                    // 원격과 주고받는 동작(올리기·당기기)은 가져오기 오류를 보이고 멈춘다.
+                    let fetched = if op.fetch_first() {
+                        git_ops::quiet_fetch(&root)
+                    } else {
+                        Ok(())
+                    };
+                    let result = match fetched {
+                        Err(error) if op.needs_remote() => Err(error),
+                        _ => git_ops::run(&root, &op),
+                    };
                     (result, graph::load(&root), git_ops::status(&root))
                 })
                 .await;
@@ -873,12 +897,6 @@ impl GraphView {
                 label: tr("graph.action.commit").into(),
                 enabled: true,
             },
-            Action {
-                id: "refresh",
-                icon: "refresh-cw",
-                label: tr("graph.action.refresh").into(),
-                enabled: idle,
-            },
         ]
     }
 
@@ -932,7 +950,6 @@ impl GraphView {
             "stash" => self.run_op(Op::Stash, tr("graph.action.stash").into(), cx),
             "pop" => self.run_op(Op::Pop, tr("graph.action.pop").into(), cx),
             "commit" => self.open_commit_box(window, cx),
-            "refresh" => self.refresh(cx),
             _ => {}
         }
     }

@@ -315,7 +315,6 @@
   "graph.action.publish": "发布分支",
   "graph.action.pull": "拉取",
   "graph.action.push": "推送",
-  "graph.action.refresh": "刷新",
   "graph.action.stash": "储藏",
   "graph.branch_placeholder": "新分支名称（Enter）",
   "graph.busy": "{action}…",

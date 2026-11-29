@@ -315,7 +315,6 @@
   "graph.action.publish": "Publicar rama",
   "graph.action.pull": "Pull",
   "graph.action.push": "Push",
-  "graph.action.refresh": "Actualizar",
   "graph.action.stash": "Guardar (stash)",
   "graph.branch_placeholder": "Nombre de la nueva rama (Intro)",
   "graph.busy": "{action}…",

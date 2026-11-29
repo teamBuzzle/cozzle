@@ -7,6 +7,7 @@
 
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::i18n::{tr, tr_args};
 use crate::workspace as ws_git;
@@ -248,8 +249,13 @@ pub fn run(root: &Path, op: &Op) -> Result<String, String> {
         .args(&args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
-        .output()
-        .map_err(|e| tr_args("graph.error.git_failed", &[("error", &e)]))?;
+        .output();
+    finish(output)
+}
+
+/// git이 끝난 결과를 `run`과 같은 꼴로 바꾼다.
+fn finish(output: std::io::Result<std::process::Output>) -> Result<String, String> {
+    let output = output.map_err(|e| tr_args("graph.error.git_failed", &[("error", &e)]))?;
     let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_owned();
     let (out, err) = (text(&output.stdout), text(&output.stderr));
     if output.status.success() {
@@ -265,6 +271,135 @@ pub fn run(root: &Path, op: &Op) -> Result<String, String> {
         error = format!("{error}\n{}", tr("graph.error.auth"));
     }
     Err(error)
+}
+
+/// 가져오기를 다시 하기 전에 기다리는 시간. 탭을 빠르게 오가도 가져오기가 줄줄이 돌지 않게 한다.
+pub const FETCH_GAP: Duration = Duration::from_secs(15);
+
+/// 그래프가 보일 때 저절로 가져올 차례인지. 다른 동작이 돌거나 확인 칸이 열려 있으면(`blocked`),
+/// 또는 마지막 가져오기를 시작한 지 `FETCH_GAP`이 안 지났으면 건너뛴다.
+pub fn fetch_due(last: Option<Instant>, now: Instant, blocked: bool) -> bool {
+    !blocked && last.is_none_or(|t| now.saturating_duration_since(t) >= FETCH_GAP)
+}
+
+impl Op {
+    /// 원격과 주고받아야 하는 동작. 앞선 가져오기가 실패하면(오프라인·인증) 돌리지 않는다.
+    pub fn needs_remote(&self) -> bool {
+        matches!(
+            self,
+            Op::Fetch
+                | Op::Pull(_)
+                | Op::Push
+                | Op::Publish { .. }
+                | Op::ForcePush { .. }
+                | Op::PushRef { .. }
+                | Op::DeleteRemote { .. }
+        )
+    }
+
+    /// 돌리기 전에 먼저 가져올 동작. 가져오기 자신과 강제 푸시는 빼다: 강제 푸시 앞에서 가져오면
+    /// 원격 추적 브랜치가 새것으로 바뀌어 `--force-with-lease`가 남의 커밋을 지키지 못한다.
+    pub fn fetch_first(&self) -> bool {
+        !matches!(self, Op::Fetch | Op::ForcePush { .. })
+    }
+}
+
+/// 원격과 이야기할 때 명령을 실행하는 설정. `quiet_fetch`가 저장소 몫을 지운다.
+const EXEC_KEYS: &str =
+    r"^(credential\..*helper|core\.sshcommand|core\.askpass|protocol\..*\.allow)$";
+
+/// 사용자가 누르지 않아도 도는 가져오기(그래프가 보일 때, 동작 앞). `quiet_git` 위에서 돌려 훅·fsmonitor 등이
+/// 꺼진 채로, 원격과 이야기하는 데 필요한 것만 다시 연다. 원격이 없으면 아무것도 하지 않는다.
+pub fn quiet_fetch(root: &Path) -> Result<(), String> {
+    let remotes = ws_git::quiet_git(root)
+        .arg("remote")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let remotes: Vec<&str> = remotes
+        .lines()
+        .filter(|r| !r.is_empty() && !r.starts_with('-'))
+        .collect();
+    if remotes.is_empty() {
+        return Ok(());
+    }
+    let config = ws_git::quiet_git(root)
+        .args(["config", "--show-scope", "-z", "--get-regexp", EXEC_KEYS])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let overrides = fetch_overrides(&config);
+    // 원격마다 따로 가져온다. `remote.<이름>.uploadpack`은 여러 값이 쌓이고 git이 첫 값(저장소 것)을 쓰므로
+    // `-c`로는 못 이긴다. 명령줄의 `--upload-pack`은 설정을 이긴다.
+    let mut first_error = None;
+    for remote in remotes {
+        let mut command = ws_git::quiet_git(root);
+        for pair in &overrides {
+            command.arg("-c").arg(pair);
+        }
+        command
+            .args([
+                "fetch",
+                "--prune",
+                "--no-recurse-submodules",
+                "--quiet",
+                "--upload-pack=git-upload-pack",
+                remote,
+            ])
+            .stdin(Stdio::null());
+        if let Err(error) = finish(command.output()) {
+            first_error.get_or_insert(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+/// `git config --show-scope -z --get-regexp` 출력에서 가져오기에 덧붙일 `-c` 값들.
+/// 저장소(local·worktree) 설정이 명령을 끼워 넣지 못하게 그 키를 비우거나 기본값으로 두고,
+/// 사용자 몫(전역·시스템·git 내장) 값은 같은 순서로 되살린다. 전송은 https·http·ssh·git·file만 연다.
+fn fetch_overrides(config: &str) -> Vec<String> {
+    let mut parts = config.split_terminator('\0');
+    let mut entries: Vec<(&str, &str, &str)> = Vec::new();
+    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
+        let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+        entries.push((scope, key, value));
+    }
+    let trusted = |scope: &str| !matches!(scope, "local" | "worktree" | "command");
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    // `quiet_git`이 비워 둔 두 키는 저장소에 없어도 사용자 값이나 기본값으로 되돌린다.
+    let keys = ["credential.helper", "core.sshcommand"]
+        .into_iter()
+        .chain(entries.iter().map(|e| e.1));
+    for key in keys {
+        if key.starts_with("protocol.") || !seen.insert(key) {
+            continue;
+        }
+        let mine: Vec<&str> = entries
+            .iter()
+            .filter(|(scope, k, _)| *k == key && trusted(scope))
+            .map(|(_, _, v)| *v)
+            .collect();
+        if key.starts_with("credential.") {
+            // 여러 값이 쌓이는 키라 빈 값으로 목록을 비운 뒤 사용자 것만 다시 쌓는다.
+            out.push(format!("{key}="));
+            out.extend(mine.iter().map(|v| format!("{key}={v}")));
+        } else {
+            // 하나만 쓰는 키는 마지막 값이 이긴다. 비우면 ssh·upload-pack을 못 찾으므로 기본값을 둔다.
+            let default = if key == "core.sshcommand" { "ssh" } else { "" };
+            out.push(format!("{key}={}", mine.last().copied().unwrap_or(default)));
+        }
+    }
+    // 이름별 허용(`protocol.ext.allow` 같은)이 `protocol.allow=never`를 이기므로 모두 막고 쓸 전송만 연다.
+    for &(_, key, _) in &entries {
+        if key.starts_with("protocol.") && seen.insert(key) {
+            out.push(format!("{key}=never"));
+        }
+    }
+    for name in ["https", "http", "ssh", "git", "file"] {
+        out.push(format!("protocol.{name}.allow=always"));
+    }
+    out
 }
 
 fn needs_auth(error: &str) -> bool {
@@ -555,5 +690,163 @@ mod tests {
             "fatal: could not read Username for 'https://example.com': terminal prompts disabled"
         ));
         assert!(!needs_auth("error: failed to push some refs"));
+    }
+
+    #[test]
+    fn debounces_fetch() {
+        let now = Instant::now();
+        assert!(fetch_due(None, now, false));
+        assert!(!fetch_due(None, now, true));
+        assert!(!fetch_due(Some(now), now + Duration::from_secs(14), false));
+        assert!(fetch_due(Some(now), now + FETCH_GAP, false));
+        // 시계가 거꾸로 가도 터지지 않고 기다린다.
+        assert!(!fetch_due(Some(now + Duration::from_secs(5)), now, false));
+    }
+
+    #[test]
+    fn remote_actions_need_a_fetch() {
+        let remote = [
+            Op::Pull(PullMode::Merge),
+            Op::Push,
+            Op::Publish {
+                remote: "o".into(),
+                branch: "b".into(),
+            },
+            Op::PushRef {
+                remote: "o".into(),
+                name: "v1".into(),
+                tag: true,
+            },
+            Op::DeleteRemote {
+                remote: "o".into(),
+                name: "b".into(),
+                tag: false,
+            },
+        ];
+        for op in &remote {
+            assert!(op.needs_remote() && op.fetch_first(), "{op:?}");
+        }
+        let local = [
+            Op::NewBranch("b".into()),
+            Op::Stash,
+            Op::Pop,
+            Op::Checkout("b".into()),
+            Op::Track("o/b".into()),
+            Op::TagAt {
+                name: "v".into(),
+                hash: "h".into(),
+            },
+            Op::DeleteTag("v".into()),
+            Op::Merge("b".into()),
+            Op::Rebase("b".into()),
+            Op::Reset {
+                mode: ResetMode::Hard,
+                hash: "h".into(),
+            },
+            Op::SetUpstream {
+                branch: "b".into(),
+                upstream: "o/b".into(),
+            },
+        ];
+        for op in &local {
+            assert!(!op.needs_remote() && op.fetch_first(), "{op:?}");
+        }
+        let force = Op::ForcePush {
+            remote: "o".into(),
+            branch: "b".into(),
+        };
+        assert!(force.needs_remote() && !force.fetch_first());
+        assert!(!Op::Fetch.fetch_first());
+    }
+
+    #[test]
+    fn overrides_keep_only_user_commands() {
+        let config = "command\0credential.helper\n\0unknown\0credential.helper\nosxkeychain\0\
+            local\0credential.helper\n!evil\0local\0credential.https://x.helper\n!evil\0\
+            local\0core.sshcommand\ntouch x\0local\0core.askpass\ntouch y\0\
+            local\0protocol.ext.allow\nalways\0";
+        let out = fetch_overrides(config);
+        let has = |s: &str| out.iter().any(|o| o == s);
+        assert!(has("credential.helper=") && has("credential.helper=osxkeychain"));
+        assert!(has("credential.https://x.helper="));
+        assert!(has("core.sshcommand=ssh") && has("core.askpass="));
+        assert!(has("protocol.ext.allow=never") && has("protocol.file.allow=always"));
+        assert!(
+            !out.iter()
+                .any(|o| o.contains("evil") || o.contains("touch"))
+        );
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// 로컬 bare 원격만 쓴다. 저장소 설정에 심은 명령이 하나도 돌지 않고 가져오기는 된다.
+    #[test]
+    fn quiet_fetch_ignores_repo_commands() {
+        let base = std::env::temp_dir().join(format!("cozzle-fetch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (bare, src, work) = (base.join("remote.git"), base.join("src"), base.join("work"));
+        for d in [&bare, &src, &work] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        git(&bare, &["init", "-q", "--bare"]);
+        git(&src, &["init", "-q"]);
+        git(&src, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        git(&src, &["push", "-q", bare.to_str().unwrap(), "main"]);
+        git(&work, &["init", "-q"]);
+        // 원격이 없으면 아무것도 하지 않는다.
+        assert_eq!(quiet_fetch(&work), Ok(()));
+        git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        let pwned = |n: &str| base.join(n);
+        let config = format!(
+            "[core]\n\tsshCommand = touch {a}\n\tfsmonitor = touch {b}\n\
+             [credential]\n\thelper = !touch {c}\n\
+             [remote \"origin\"]\n\tuploadpack = touch {d}; git-upload-pack\n",
+            a = pwned("a").display(),
+            b = pwned("b").display(),
+            c = pwned("c").display(),
+            d = pwned("d").display(),
+        );
+        let path = work.join(".git/config");
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str(&config);
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(quiet_fetch(&work), Ok(()));
+        assert!(work.join(".git/refs/remotes/origin/main").exists());
+        // ext:: 전송은 저장소가 허용해도 막힌다.
+        git(
+            &work,
+            &[
+                "remote",
+                "add",
+                "evil",
+                &format!("ext::sh -c touch% {}", pwned("e").display()),
+            ],
+        );
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("[protocol \"ext\"]\n\tallow = always\n");
+        std::fs::write(&path, text).unwrap();
+        assert!(quiet_fetch(&work).is_err());
+        for n in ["a", "b", "c", "d", "e"] {
+            assert!(!pwned(n).exists(), "{n}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

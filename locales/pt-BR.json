@@ -315,7 +315,6 @@
   "graph.action.publish": "Publicar branch",
   "graph.action.pull": "Pull",
   "graph.action.push": "Push",
-  "graph.action.refresh": "Atualizar",
   "graph.action.stash": "Stash",
   "graph.branch_placeholder": "Nome do novo branch (Enter)",
   "graph.busy": "{action}…",

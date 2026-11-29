@@ -4,6 +4,7 @@
 
 * **Update**: Right panel: clicking a notification in the list or in Notification Center goes to the screen it came from (tab, editor tab, Git graph or Source Control, workspace, Settings, update card), closed targets show **Tab closed** or **Already closed**, and notifications from an earlier run keep only file, repository and workspace targets. Corrected the operating system notification fallbacks on macOS.
 * **Update**: AI Agents (EN and KO) Subagents: subagents of the tab's live Claude Code process stay running until marked finished, subagents without a log yet (such as ones in their own worktree) show from their description file, and the 10-minute stopped rule applies only to subagents from an earlier process.
+* **Update**: Git graph: removed the **Refresh** button, and documented the automatic fetch when the graph becomes visible (15-second gap), the fetch before every action (not before Fetch or Force Push), what happens when it fails, and the repository config it ignores.
 
 ## 2026-11-28
 

@@ -315,7 +315,6 @@
   "graph.action.publish": "브랜치 올리기",
   "graph.action.pull": "당기기",
   "graph.action.push": "올리기",
-  "graph.action.refresh": "새로 고침",
   "graph.action.stash": "치워 두기",
   "graph.branch_placeholder": "새 브랜치 이름 (Enter)",
   "graph.busy": "{action}…",

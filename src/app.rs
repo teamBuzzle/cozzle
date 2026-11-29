@@ -195,6 +195,8 @@ pub struct CozzleApp {
     logins_panel: Entity<crate::logins_view::LoginsPanel>,
     /// 페이지가 새 창으로 열어 새 탭이 된 것들: (연 탭 id, 새 탭 id, 주소). 오래된 것부터.
     popups: Vec<(usize, usize, String)>,
+    /// 지난번 그릴 때 보이던 Git 그래프. 새로 보이게 된 그래프만 가져오게 한다.
+    shown_graphs: Vec<EntityId>,
     /// 아무것도 포커스를 갖지 않을 때 단축키를 받는 자리.
     focus: FocusHandle,
     menu: Option<Menu<CozzleApp>>,
@@ -470,6 +472,7 @@ impl CozzleApp {
             confirm_clear_site_data: false,
             logins_panel: cx.new(|_| crate::logins_view::LoginsPanel::default()),
             popups: Vec::new(),
+            shown_graphs: Vec::new(),
             focus: cx.focus_handle(),
             menu: None,
             renaming: None,
@@ -565,8 +568,14 @@ impl CozzleApp {
         crate::test_input::start(window, cx);
         Self::watch_files(window, cx);
         Self::watch_agent_states(cx);
-        cx.observe_window_activation(window, |_, _, cx| {
+        cx.observe_window_activation(window, |this, window, cx| {
             crate::motion::sync_reduce_motion(cx);
+            // 창이 다시 앞에 오면 보이는 그래프를 가져온다(너무 잦으면 그래프 쪽에서 건너뛴다).
+            if window.is_window_active() {
+                for view in this.visible_graphs() {
+                    view.update(cx, |v, cx| v.auto_fetch(cx));
+                }
+            }
         })
         .detach();
         // 운영체제 알림을 누르면 cozzle을 앞으로 올리고 그 알림이 가리키는 곳으로 간다(갈 곳 없는 알림은 앞으로만).
@@ -3286,6 +3295,39 @@ impl CozzleApp {
         .detach();
     }
 
+    /// 지금 보이는(보는 탭이거나 나눈 옆 칸) 다 읽은 Git 그래프들.
+    fn visible_graphs(&self) -> Vec<Entity<graph_view::GraphView>> {
+        self.workspaces
+            .iter()
+            .enumerate()
+            .flat_map(|(w, ws)| ws.tabs.iter().enumerate().map(move |(t, tab)| (w, t, tab)))
+            .filter(|&(w, t, _)| self.is_shown(w, t))
+            .filter_map(|(_, _, tab)| match &tab.graph {
+                Some(GraphState::Ready(view)) => Some(view.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 지난번에 안 보이다 이번에 보이게 된 그래프(새로 연 탭, 고른 탭, 다시 보인 칸·워크스페이스)를 가져온다.
+    /// 그리는 도중이라 다음 차례에 부른다.
+    fn watch_graphs(&mut self, cx: &mut Context<Self>) {
+        let shown = self.visible_graphs();
+        let ids: Vec<EntityId> = shown.iter().map(|v| v.entity_id()).collect();
+        let fresh: Vec<_> = shown
+            .into_iter()
+            .filter(|v| !self.shown_graphs.contains(&v.entity_id()))
+            .collect();
+        self.shown_graphs = ids;
+        if !fresh.is_empty() {
+            cx.defer(move |cx| {
+                for view in fresh {
+                    view.update(cx, |v, cx| v.auto_fetch(cx));
+                }
+            });
+        }
+    }
+
     /// 그래프 탭이 볼 저장소를 바꾸고 다시 읽는다. 고른 것은 세션에 남는다.
     pub(crate) fn choose_graph_repo(&mut self, tab: usize, repo: PathBuf, cx: &mut Context<Self>) {
         if let Some(tab) = self.tab_mut(tab) {
@@ -3671,6 +3713,7 @@ impl Render for CozzleApp {
         self.settle_drag(cx);
         self.ensure_terminal(window, cx);
         self.ensure_graph(cx);
+        self.watch_graphs(cx);
         self.prepare_source_control(window, cx);
         self.ensure_browser(window, cx);
         self.ensure_editor(window, cx);

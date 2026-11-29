@@ -3,7 +3,7 @@ type: Guide
 title: "Git graph"
 description: "How to read the Git graph tab, fetch, pull and push from its toolbar, use the commit and label menus, and search commits."
 tags: [git]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-29T09:00:00Z" }
 sources:
   - id: graph
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/graph_view.rs
@@ -59,9 +59,19 @@ The buttons right of the search box act on the repository the tab shows (with ne
 | **Branch** (브랜치) | `git switch -c <name>` | Always |
 | **Stash** (치워 두기) / **Pop** (꺼내기) | `git stash push` / `git stash pop` | Tracked files changed / a stash exists |
 | **Commit** (커밋) | Opens Source Control and puts the cursor in this repository's commit box | Always |
-| **Refresh** (새로 고침) | Reads the history and the status again | Always |
 
 `↑N` and `↓N` are the commits ahead of and behind the upstream. While a command runs, a progress line shows under the toolbar and the window stays usable. On success a notification appears; on failure the error shows in that line.
+
+## Automatic fetch
+
+The graph stays current without a refresh button. cozzle runs `git fetch --all --prune` in the background and then reads the history and the status again:
+
+- when the Git graph becomes visible: you open the tab, select it, show its split pane or workspace again, or bring the cozzle window to the front while the graph is visible. If a fetch started less than 15 seconds ago, or another command or a confirm line is open, it is skipped.
+- before every toolbar or menu action that changes the repository, except **Fetch** and **Force Push (With Lease)…**. A fetch right before a force push would update the remote branch the lease compares with, so the lease could no longer protect commits on the remote.
+
+If that fetch fails (offline, no sign-in, no remote), local actions such as checkout, branch, tag, stash, merge or reset still run. Actions that talk to the remote (Pull, Push, Publish Branch, **Push to**, **Delete on** the remote) stop and show the fetch error in the line under the toolbar. A failed background fetch shows only that line, never a dialog.
+
+The automatic fetch does not run commands from the repository's own Git config: hooks, `core.sshCommand`, `core.askPass`, credential helpers and `remote.<name>.uploadpack` set in the repository are ignored (each remote is fetched with `--upload-pack=git-upload-pack`), and only the `https`, `http`, `ssh`, `git` and `file` transports are allowed. Credential helpers and SSH settings from your global Git config still apply. Submodules are not fetched.[^ops]
 
 Commands run as normal `git`, so your hooks and credential helpers apply. cozzle never shows a password prompt: if Git needs to sign in, the error says to run the command in a terminal tab.
 

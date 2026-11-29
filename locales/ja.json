@@ -315,7 +315,6 @@
   "graph.action.publish": "ブランチを公開",
   "graph.action.pull": "プル",
   "graph.action.push": "プッシュ",
-  "graph.action.refresh": "更新",
   "graph.action.stash": "スタッシュ",
   "graph.branch_placeholder": "新規ブランチ名 (Enter)",
   "graph.busy": "{action}…",
