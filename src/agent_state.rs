@@ -236,6 +236,15 @@ pub fn edit_files(dir: &Path, pid: u32) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
+/// 그 pid의 Claude Code 훅이 알려 준 세션 기록 경로. 같은 pid가 여러 세션을 거쳤으면 가장 최근 것.
+pub fn hook_transcript(pid: u32) -> Option<std::path::PathBuf> {
+    hook_records(&sessions::statusline_dir()?)
+        .filter(|(_, r)| has_pid(r, pid))
+        .max_by_key(|(_, r)| r["at"].as_u64().unwrap_or(0))
+        .and_then(|(_, r)| r["transcript"].as_str().map(std::path::PathBuf::from))
+        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+}
+
 /// 훅 상태 파일과 그 내용.
 fn hook_records(dir: &Path) -> impl Iterator<Item = (std::path::PathBuf, Value)> {
     std::fs::read_dir(dir)

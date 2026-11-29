@@ -21,7 +21,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::Value;
 
 use crate::i18n::{tr, tr_args};
-use crate::sessions::{self, Agent};
+use crate::sessions;
 
 /// 끝났다는 표시 없이 이만큼 기록이 멈추면 멈춘 것으로 본다. 긴 빌드 하나를 기다리는 동안은 넘지 않게 넉넉히 잡는다.
 const STALE: Duration = Duration::from_secs(10 * 60);
@@ -122,13 +122,14 @@ fn quote(arg: &str) -> String {
 /// 프로세스가 남긴 세션 정보가 없으면 그 폴더에서 가장 최근 기록으로 어림한다.
 pub fn session_file(pid: u32, cwd: &Path) -> Option<PathBuf> {
     sessions::claude_pid_info(pid)
-        // 프로세스 정보 파일이 없는 판도 있다. 실행 인자의 세션 번호로 찾는다.
+        .and_then(|info| sessions::claude_pid_session(&info, cwd))
+        // 프로세스 정보 파일이 없는 판도 있다. cozzle 훅이 적어 둔 기록, 그다음 실행 인자의 세션 번호로 찾는다.
+        .or_else(|| crate::agent_state::hook_transcript(pid))
         .or_else(|| {
             let id = sessions::claude_arg_session(&sessions::process_args(pid)?)?;
-            Some(serde_json::json!({ "sessionId": id }))
+            sessions::claude_pid_session(&serde_json::json!({ "sessionId": id }), cwd)
         })
-        .and_then(|info| sessions::claude_pid_session(&info, cwd))
-        .or_else(|| sessions::latest_file(Agent::Claude, cwd))
+    // 폴더의 가장 최근 기록으로 짐작하지 않는다. 같은 폴더에 Claude가 여럿이면 다른 탭의 세션을 가리킨다.
 }
 
 /// 그 pid 프로세스가 시작한 시각. 프로세스가 없으면 `None`.
