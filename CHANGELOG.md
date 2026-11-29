@@ -2,6 +2,26 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.6.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.6.0) - 2026-11-29
+
+### Features
+
+- **browser:** WebMCP 페이지 도구를 에이전트가 쓰게 한다 ([123eb0a](https://github.com/teamBuzzle/cozzle/commit/123eb0ac06f1ba6ec34de119c8859419b2e713fe))
+- **browser:** 에이전트가 받은 로그인을 저장하고 여러 단계 로그인을 한 번에 끝낸다 ([2497b2c](https://github.com/teamBuzzle/cozzle/commit/2497b2cb1454eaf1cfaa26324a4323be12b6fc43))
+
+### Bug fixes
+
+- **graph:** 저절로 도는 가져오기는 https·ssh만 쓰고 git 프록시 명령을 막는다 ([b27c938](https://github.com/teamBuzzle/cozzle/commit/b27c938f7effa55e8f4e528b982dad4f9451c9e5))
+- 창 자리·크기·모양을 세션에 적어 다시 켤 때(업데이트 뒤 포함) 그대로 연다 ([471b974](https://github.com/teamBuzzle/cozzle/commit/471b974bf714502d252e3c980376466a4af58b6d))
+- **agents:** Claude·codex를 띄울 때 셸이 물려받은 세션 표시 변수를 지운다 ([071278b](https://github.com/teamBuzzle/cozzle/commit/071278b06adabec62b9ac090acbc04f121a06284))
+- **agents:** 서브에이전트 보기 머리 줄을 앱 글꼴로 다시 짜고 기록 파일이 없을 때 알린다 ([93c75d6](https://github.com/teamBuzzle/cozzle/commit/93c75d6e6be83eb39ad60736b9f568389a7c4c33))
+- **browser:** 페이지 도구를 부른 문서에는 로그인 정보를 채우지 않는다 ([896a65e](https://github.com/teamBuzzle/cozzle/commit/896a65e3ca9dab07fb0a4ca84e1d528f4b08fff2))
+- **files:** AI 편집 중 목록이 Claude Code 훅의 편집 기록도 읽는다 ([6b926ce](https://github.com/teamBuzzle/cozzle/commit/6b926ce27c06f78617ea137e31ae9c73105be6df))
+
+### Documentation
+
+- **agent:** 페이지 도구를 부른 뒤에는 로그인을 채우지 않는다고 안내한다 ([d358a91](https://github.com/teamBuzzle/cozzle/commit/d358a91113cd23db379b8655e220ecfe0f28ca41))
+
 ## [0.5.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.5.0) - 2026-11-29
 
 ### Features
