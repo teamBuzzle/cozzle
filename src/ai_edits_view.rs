@@ -492,6 +492,26 @@ impl CozzleApp {
                 "pid": t.pid,
                 "cwd": t.cwd.display().to_string(),
             })).collect::<Vec<_>>(),
+            // 탭마다 터미널 스크롤 자리(offset은 보이는 첫 줄, 휠로 위로 가면 줄어든다)와 모드.
+            "terminals": self.workspaces.get(self.active_workspace)
+                .map(|w| w.tabs.iter().enumerate()
+                    .filter_map(|(t, tab)| tab.terminal.as_ref().map(|term| (t, term)))
+                    .map(|(t, term)| {
+                        let frame = term.read(cx).frame();
+                        let (s, m) = (frame.scroll, frame.modes);
+                        serde_json::json!({
+                            "tab": t,
+                            "shown": self.is_shown(self.active_workspace, t),
+                            "offset": s.offset,
+                            "total": s.total_rows,
+                            "rows": s.viewport_rows,
+                            "at_bottom": s.at_bottom(),
+                            "mouse_reporting": m.mouse_reporting,
+                            "alternate_screen": m.alternate_screen,
+                            "grid": self.term_links.grid(term.entity_id()),
+                        })
+                    })
+                    .collect::<Vec<_>>()),
             "terminal": self.workspaces.get(self.active_workspace)
                 .and_then(|w| w.tabs.get(self.active_tab))
                 .and_then(|t| t.terminal.as_ref())
