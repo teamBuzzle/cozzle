@@ -675,5 +675,15 @@
   "files.status.renamed": "이름 바꿈",
   "files.status.conflict": "병합 충돌",
   "files.status.ignored": "Git이 무시함",
-  "files.status.contains": "안에 바뀐 파일이 있음"
+  "files.status.contains": "안에 바뀐 파일이 있음",
+  "agent.state.done": "마침",
+  "agent.state.busy_tip": "에이전트가 일하는 중입니다",
+  "agent.state.waiting_tip": "에이전트가 답을 기다립니다. 탭을 열어 답하세요",
+  "agent.state.waiting_tip_what": "에이전트가 답을 기다립니다: {what}",
+  "agent.state.done_tip": "보지 않는 사이 일을 마쳤습니다. 탭을 열면 사라집니다",
+  "app.tab.branch_tip": "작업 폴더 브랜치: {branch}",
+  "app.tab.detached_tip": "브랜치 없이 커밋 {sha}에 있습니다",
+  "app.workspace.close_confirm": "‘{name}’ 워크스페이스를 닫을까요?",
+  "app.workspace.close_tabs": "탭 {n}개가 닫힙니다.",
+  "app.workspace.close_running": "그중 {n}개에서 도는 프로그램도 멈춥니다."
 }

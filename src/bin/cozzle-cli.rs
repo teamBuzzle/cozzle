@@ -38,6 +38,10 @@ mod pty_host;
 #[allow(dead_code)]
 mod sessions;
 
+#[path = "../agent_state.rs"]
+#[allow(dead_code)]
+mod agent_state;
+
 const GUIDE: &str = include_str!("../agent_guide.md");
 
 /// 사용자가 하위 명령을 부르면 손대지 않는다. 대화 세션을 열 때만 안내와 권한 옵션을 붙인다.
@@ -130,6 +134,11 @@ fn main() -> ExitCode {
     // Claude Code가 상태 줄마다 부른다. 무슨 일이 있어도 Claude Code 화면을 깨지 않게 늘 성공으로 끝낸다.
     if args.first().map(String::as_str) == Some("statusline") {
         statusline();
+        return ExitCode::SUCCESS;
+    }
+    // Claude Code 훅. 작업을 막지 않게 아무것도 찍지 않고 늘 성공으로 끝낸다.
+    if args.first().map(String::as_str) == Some("agent-hook") {
+        agent_hook(args.get(1).map(String::as_str));
         return ExitCode::SUCCESS;
     }
     // 앱이 띄우는 터미널 호스트. 앱을 다시 켜도 셸이 살아 있게 한다.
@@ -371,7 +380,7 @@ fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
             if !user
                 .iter()
                 .any(|a| a == "--settings" || a.starts_with("--settings="))
-                && let Some(settings) = status_line_settings()
+                && let Some(settings) = claude_settings()
             {
                 out.extend(["--settings".into(), settings]);
             }
@@ -392,14 +401,55 @@ fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
     out
 }
 
-/// 상태 줄을 `cozzle statusline`으로 바꾸는 `--settings` JSON. 사용자 statusLine의 `padding` 등은 그대로 둔다.
-/// (`--settings`의 statusLine은 사용자 설정을 덮으니, 원래 명령은 `statusline`이 찾아 대신 돌린다.)
-fn status_line_settings() -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
+/// 탭 상태를 알리는 훅을 거는 Claude Code 이벤트. 오래된 판도 아는 것만 쓴다.
+const HOOK_EVENTS: &[&str] = &[
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "Notification",
+    "Stop",
+    "SessionStart",
+    "SessionEnd",
+];
+/// 훅 하나가 끝나기를 Claude Code가 기다리는 최대 시간(초).
+const HOOK_TIMEOUT: u64 = 5;
+
+/// 상태 줄을 `cozzle statusline`으로 바꾸고 탭 상태 훅을 거는 `--settings` JSON.
+/// 사용자 statusLine의 `padding` 등은 그대로 둔다.
+/// (`--settings`의 statusLine은 사용자 설정을 덮으니, 원래 명령은 `statusline`이 찾아 대신 돌린다.
+/// 훅은 설정 단계마다 합쳐지니 사용자 훅은 그대로 돈다.)
+fn claude_settings() -> Option<String> {
+    let exe = quote(&std::env::current_exe().ok()?.to_string_lossy());
     let mut line = claude_status_line().unwrap_or_else(|| json!({}));
     line["type"] = "command".into();
-    line["command"] = format!("{} statusline", quote(&exe.to_string_lossy())).into();
-    Some(json!({ "statusLine": line }).to_string())
+    line["command"] = format!("{exe} statusline").into();
+    // `$PPID`는 훅을 돌리는 셸의 부모, 곧 Claude Code다. 앱이 탭 프로세스와 맞춰 본다.
+    let handler = json!([{ "hooks": [{
+        "type": "command",
+        "command": format!("{exe} agent-hook \"$PPID\""),
+        "timeout": HOOK_TIMEOUT,
+    }] }]);
+    let hooks: serde_json::Map<String, Value> = HOOK_EVENTS
+        .iter()
+        .map(|event| ((*event).to_owned(), handler.clone()))
+        .collect();
+    Some(json!({ "statusLine": line, "hooks": hooks }).to_string())
+}
+
+/// `agent-hook [<Claude Code pid>]`: 훅 입력을 읽어 탭 상태 파일을 고친다. 오류는 모두 숨긴다.
+fn agent_hook(ppid: Option<&str>) {
+    let mut input = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut input);
+    let Ok(value) = serde_json::from_slice::<Value>(&input) else {
+        return;
+    };
+    let mut pids: Vec<u32> = ppid.and_then(|p| p.parse().ok()).into_iter().collect();
+    // 셸이 이 명령으로 바로 바뀌었으면 우리 부모가 Claude Code다.
+    #[cfg(unix)]
+    pids.push(std::os::unix::process::parent_id());
+    if let Some(dir) = sessions::statusline_dir() {
+        agent_state::apply_hook(&dir, &value, &pids);
+    }
 }
 
 /// 사용자의 statusLine 설정. 정책 → 사용자 순으로 앞선다.
@@ -464,26 +514,7 @@ fn save_status(dir: &std::path::Path, value: &Value, input: &[u8]) {
     }) else {
         return;
     };
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    if builder.create(dir).is_err() {
-        return;
-    }
-    let path = dir.join(format!("{id}.json"));
-    let part = dir.join(format!("{id}.{}.part", std::process::id()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let written = options
-        .open(&part)
-        .and_then(|mut file| file.write_all(input))
-        .and_then(|()| std::fs::rename(&part, &path));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
+    agent_state::write_private(dir, &format!("{id}.json"), input);
     let now = std::time::SystemTime::now();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let old = entry
@@ -610,6 +641,12 @@ mod tests {
                 .unwrap()
                 .ends_with("' statusline")
         );
+        // 상태 훅은 cozzle 명령만 부르고, 사용자 훅과 합쳐지게 이벤트마다 하나씩 건다.
+        let hook = line["hooks"]["Notification"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        assert!(hook.starts_with('\'') && hook.ends_with("' agent-hook \"$PPID\""));
+        assert_eq!(line["hooks"].as_object().unwrap().len(), HOOK_EVENTS.len());
         // 사용자가 준 `--settings`는 건드리지 않는다.
         let own = inject("claude", &args(&["--settings", "{}"]), false);
         assert_eq!(own.iter().filter(|a| *a == "--settings").count(), 1);

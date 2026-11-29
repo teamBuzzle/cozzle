@@ -29,9 +29,9 @@ A workspace is one folder. Tabs belong to a workspace, and a new tab starts in t
 | Open | Click **New workspace** (새 워크스페이스) in the sidebar or press `⌘N`, then choose a folder |
 | Switch | Click one of its tabs, or press `⌥1`…`⌥0` (1st to 10th) |
 | Collapse or expand | Click the workspace name in the sidebar, or press `⌥⌘[` (current workspace) |
-| Close | Right-click → **Close workspace** (워크스페이스 닫기), or press `⇧⌘W` |
+| Close | Point at the workspace name and click its ×, right-click → **Close workspace** (워크스페이스 닫기), or press `⇧⌘W` |
 
-You cannot close the last workspace.[^app]
+You cannot close the last workspace. The × in the sidebar always asks first, and the question names the workspace, its number of tabs and how many of them run a program. If an editor tab has unsaved changes, cozzle then asks whether to save them.[^app]
 
 Right-click a workspace name for **New terminal tab** (새 터미널 탭), **New browser tab** (새 브라우저 탭), **New Git graph tab** (새 Git 그래프 탭), **Copy path** (경로 복사) and **Show in Finder** (Finder에서 보기; Explorer on Windows, the file manager on Linux).
 
@@ -60,6 +60,8 @@ Tab icons follow the content. A browser tab shows the page favicon. A terminal t
 | Go to tab N | `⌘1`…`⌘9`, `⌘0` (10th) |
 | Close | `⌘W`, the tab's × button, or right-click → **Close tab** (탭 닫기) |
 
+- The sidebar tab row shows × when you point at it, and always on the tab you are viewing. A tab with no running program (a shell waiting at its prompt) closes at once. If a program runs or an editor tab has unsaved changes, cozzle asks first, the same as `⌘W`.
+- Agent tab rows also show the branch and the agent status. See [AI agents](AI-Agents.md#see-agent-status-in-the-sidebar).
 - A tab without a custom name shows its type. A browser tab shows the page title, and an editor tab shows the file name.
 - An editor tab with unsaved changes has `●` before its name.
 - Editor tabs cannot be duplicated, because editing the same file in two tabs would overwrite one set of changes.

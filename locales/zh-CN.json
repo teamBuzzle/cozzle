@@ -675,5 +675,15 @@
   "files.status.renamed": "已重命名",
   "files.status.conflict": "合并冲突",
   "files.status.ignored": "被 Git 忽略",
-  "files.status.contains": "包含更改"
+  "files.status.contains": "包含更改",
+  "agent.state.done": "已完成",
+  "agent.state.busy_tip": "智能体正在工作",
+  "agent.state.waiting_tip": "智能体在等待你的输入。打开标签页回答",
+  "agent.state.waiting_tip_what": "智能体在等待你的输入：{what}",
+  "agent.state.done_tip": "在你离开时已完成。打开标签页即可清除",
+  "app.tab.branch_tip": "工作文件夹分支：{branch}",
+  "app.tab.detached_tip": "分离的 HEAD，位于提交 {sha}",
+  "app.workspace.close_confirm": "要关闭工作区“{name}”吗？",
+  "app.workspace.close_tabs": "将关闭 {n} 个标签页。",
+  "app.workspace.close_running": "其中 {n} 个中正在运行的程序也会停止。"
 }

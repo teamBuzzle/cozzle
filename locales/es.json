@@ -675,5 +675,15 @@
   "files.status.renamed": "Renombrado",
   "files.status.conflict": "Conflicto de fusión",
   "files.status.ignored": "Ignorado por Git",
-  "files.status.contains": "Contiene cambios"
+  "files.status.contains": "Contiene cambios",
+  "agent.state.done": "Listo",
+  "agent.state.busy_tip": "El agente está trabajando",
+  "agent.state.waiting_tip": "El agente necesita tu respuesta. Abre la pestaña para responder",
+  "agent.state.waiting_tip_what": "El agente necesita tu respuesta: {what}",
+  "agent.state.done_tip": "Terminó mientras no mirabas. Abrir la pestaña lo quita",
+  "app.tab.branch_tip": "Rama de la carpeta de trabajo: {branch}",
+  "app.tab.detached_tip": "HEAD separado en el commit {sha}",
+  "app.workspace.close_confirm": "¿Cerrar el espacio de trabajo «{name}»?",
+  "app.workspace.close_tabs": "Pestañas que se cerrarán: {n}.",
+  "app.workspace.close_running": "Se detendrán los programas que se ejecutan en {n} de ellas."
 }

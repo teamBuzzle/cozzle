@@ -675,5 +675,15 @@
   "files.status.renamed": "名前を変更",
   "files.status.conflict": "マージの競合",
   "files.status.ignored": "Git で無視",
-  "files.status.contains": "変更されたファイルを含む"
+  "files.status.contains": "変更されたファイルを含む",
+  "agent.state.done": "完了",
+  "agent.state.busy_tip": "エージェントが作業中です",
+  "agent.state.waiting_tip": "エージェントが入力を待っています。タブを開いて答えてください",
+  "agent.state.waiting_tip_what": "エージェントが入力を待っています: {what}",
+  "agent.state.done_tip": "見ていない間に作業を終えました。タブを開くと消えます",
+  "app.tab.branch_tip": "作業フォルダのブランチ: {branch}",
+  "app.tab.detached_tip": "ブランチなしでコミット {sha} にいます",
+  "app.workspace.close_confirm": "ワークスペース「{name}」を閉じますか？",
+  "app.workspace.close_tabs": "タブ {n} 個が閉じます。",
+  "app.workspace.close_running": "そのうち {n} 個で動いているプログラムも止まります。"
 }

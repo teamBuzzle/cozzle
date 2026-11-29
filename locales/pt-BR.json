@@ -675,5 +675,15 @@
   "files.status.renamed": "Renomeado",
   "files.status.conflict": "Conflito de mesclagem",
   "files.status.ignored": "Ignorado pelo Git",
-  "files.status.contains": "Contém alterações"
+  "files.status.contains": "Contém alterações",
+  "agent.state.done": "Concluído",
+  "agent.state.busy_tip": "O agente está trabalhando",
+  "agent.state.waiting_tip": "O agente precisa da sua resposta. Abra a aba para responder",
+  "agent.state.waiting_tip_what": "O agente precisa da sua resposta: {what}",
+  "agent.state.done_tip": "Terminou enquanto você não olhava. Abrir a aba limpa isto",
+  "app.tab.branch_tip": "Branch da pasta de trabalho: {branch}",
+  "app.tab.detached_tip": "HEAD desanexado no commit {sha}",
+  "app.workspace.close_confirm": "Fechar o espaço de trabalho “{name}”?",
+  "app.workspace.close_tabs": "Abas que serão fechadas: {n}.",
+  "app.workspace.close_running": "Os programas em execução em {n} delas serão encerrados."
 }

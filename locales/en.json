@@ -25,7 +25,7 @@
   "agent.elapsed.mins": "{m}m {s}s",
   "agent.elapsed.secs": "{s}s",
   "agent.state.busy": "Working",
-  "agent.state.waiting": "Waiting for Input",
+  "agent.state.waiting": "Needs Input",
   "agent.subagent.done": "Done",
   "agent.subagent.empty_result": "(empty result)",
   "agent.subagent.finished": "Done · took {t}",
@@ -675,5 +675,15 @@
   "files.status.renamed": "Renamed",
   "files.status.conflict": "Merge conflict",
   "files.status.ignored": "Ignored by Git",
-  "files.status.contains": "Contains changes"
+  "files.status.contains": "Contains changes",
+  "agent.state.done": "Done",
+  "agent.state.busy_tip": "The agent is working",
+  "agent.state.waiting_tip": "The agent needs your input. Open the tab to answer",
+  "agent.state.waiting_tip_what": "The agent needs your input: {what}",
+  "agent.state.done_tip": "Finished while you were away. Opening the tab clears this",
+  "app.tab.branch_tip": "Working folder branch: {branch}",
+  "app.tab.detached_tip": "Detached HEAD at commit {sha}",
+  "app.workspace.close_confirm": "Close the “{name}” workspace?",
+  "app.workspace.close_tabs": "Open tabs that will close: {n}.",
+  "app.workspace.close_running": "Programs running in {n} of them will stop."
 }

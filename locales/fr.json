@@ -675,5 +675,15 @@
   "files.status.renamed": "Renommé",
   "files.status.conflict": "Conflit de fusion",
   "files.status.ignored": "Ignoré par Git",
-  "files.status.contains": "Contient des modifications"
+  "files.status.contains": "Contient des modifications",
+  "agent.state.done": "Terminé",
+  "agent.state.busy_tip": "L’agent travaille",
+  "agent.state.waiting_tip": "L’agent attend votre réponse. Ouvrez l’onglet pour répondre",
+  "agent.state.waiting_tip_what": "L’agent attend votre réponse : {what}",
+  "agent.state.done_tip": "Terminé pendant votre absence. Ouvrir l’onglet efface ceci",
+  "app.tab.branch_tip": "Branche du dossier de travail : {branch}",
+  "app.tab.detached_tip": "HEAD détaché au commit {sha}",
+  "app.workspace.close_confirm": "Fermer l’espace de travail « {name} » ?",
+  "app.workspace.close_tabs": "Onglets qui seront fermés : {n}.",
+  "app.workspace.close_running": "Les programmes en cours dans {n} d’entre eux s’arrêteront."
 }

@@ -23,6 +23,9 @@ sources:
   - id: usage
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/usage.rs
     title: "src/usage.rs"
+  - id: agent-state
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_state.rs
+    title: "src/agent_state.rs, src/workspace.rs, src/app.rs"
 ---
 
 [English](AI-Agents.md) | 한국어
@@ -125,6 +128,20 @@ cozzle 터미널에서 Claude Code나 Codex가 도는 동안 화면이 꺼지거
 
 에이전트가 `cozzle notify "제목" "내용"`을 부르면 cozzle 알림 목록에 남고 운영체제 알림으로도 뜹니다. 에이전트 안내에는 진행 상황마다 보내지 말고, 완료와 확인 요청에만 쓰라고 적혀 있습니다. 끄는 법은 [알림](Side-Panels-ko.md#알림)에 있습니다.[^notify]
 
+## 사이드바에서 에이전트 상태 보기
+
+Claude Code나 Codex가 도는 사이드바 탭 줄에는 그 터미널 작업 폴더의 Git 브랜치(예: `main`)가 보입니다. 워크트리는 자기 브랜치를 보여 줍니다. 브랜치 없이 커밋에 있으면(detached HEAD) 커밋 앞 7자를 보입니다. 마우스를 올리면 전체 내용이 도움말로 뜹니다.[^agent-state]
+
+Claude Code 탭 줄에는 에이전트가 무엇을 하는지도 보입니다.
+
+| 표시 | 뜻 |
+|---|---|
+| 숨 쉬는 점과 **작업 중** | 에이전트가 일하는 중입니다. 동작 줄이기를 켜면 점이 멈춰 있습니다 |
+| Claude 색의 **입력 대기** | 권한 확인처럼 사용자의 답을 기다립니다. 도움말에 무엇을 묻는지 나옵니다. Claude Code가 먼저 알림을 보내지 않았으면 1.5초 뒤 cozzle도 알립니다 |
+| 체크와 **마침** | 다른 탭을 보는 사이 일을 마쳤습니다. 그 탭을 열면 사라집니다 |
+
+상태는 Claude Code가 `<설정 폴더>/sessions/<pid>.json`을 남기면 그것을 읽습니다. 없으면 훅을 씁니다. [상태 줄](#사용량컨텍스트-표시)을 정하는 같은 `--settings`에 `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart`, `SessionEnd` 이벤트의 `cozzle-cli agent-hook` 훅을 붙입니다. 사용자 훅도 그대로 함께 돕니다. 이 훅은 아무것도 찍지 않고 늘 성공으로 끝나 Claude Code 동작을 바꾸지 않습니다. `Esc`로 멈추면 훅이 오지 않아, 세션 기록의 마지막 차례가 중단인지도 봅니다. 상태는 2초마다 확인합니다.[^cli]
+
 ## 사용량·컨텍스트 표시
 
 에이전트가 cozzle 터미널에서 돌 때만 하단 상태 줄에 나옵니다. 15초마다 새로 읽습니다.[^usage]
@@ -173,3 +190,4 @@ dev 서버를 새 터미널 탭에서 띄우고, 오류가 나면 로그를 읽�
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^notify]: [src/notify.rs](../../src/notify.rs)
 [^usage]: [src/usage.rs](../../src/usage.rs)
+[^agent-state]: [src/agent_state.rs](../../src/agent_state.rs), [src/workspace.rs](../../src/workspace.rs), [src/app.rs](../../src/app.rs)

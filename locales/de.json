@@ -675,5 +675,15 @@
   "files.status.renamed": "Umbenannt",
   "files.status.conflict": "Merge-Konflikt",
   "files.status.ignored": "Von Git ignoriert",
-  "files.status.contains": "Enthält Änderungen"
+  "files.status.contains": "Enthält Änderungen",
+  "agent.state.done": "Fertig",
+  "agent.state.busy_tip": "Der Agent arbeitet",
+  "agent.state.waiting_tip": "Der Agent braucht deine Eingabe. Öffne den Tab, um zu antworten",
+  "agent.state.waiting_tip_what": "Der Agent braucht deine Eingabe: {what}",
+  "agent.state.done_tip": "Fertig geworden, während du weg warst. Öffnen des Tabs blendet das aus",
+  "app.tab.branch_tip": "Branch des Arbeitsordners: {branch}",
+  "app.tab.detached_tip": "Losgelöster HEAD bei Commit {sha}",
+  "app.workspace.close_confirm": "Workspace „{name}“ schließen?",
+  "app.workspace.close_tabs": "Tabs, die geschlossen werden: {n}.",
+  "app.workspace.close_running": "In {n} davon laufende Programme werden beendet."
 }

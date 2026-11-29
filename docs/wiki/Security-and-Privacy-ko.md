@@ -86,6 +86,8 @@ cozzle은 Claude Code 로그인 토큰도 키체인도 읽지 않고, 사용량 
 
 네트워크는 쓰지 않습니다. Codex 사용량은 Codex 세션 기록에서 읽습니다.
 
+사이드바의 에이전트 상태를 위해 같은 `--settings`에 `cozzle-cli agent-hook`(cozzle CLI 자신의 경로를 따옴표로 감싼 것)을 부르는 훅도 붙입니다. Claude Code가 훅 JSON을 넘기면, 명령은 상태(작업 중·대기·쉼), 기다리는 내용, Claude Code 프로세스 번호, 세션 기록 경로만 같은 폴더의 `<session_id>.state`에 남깁니다(권한 600). 아무것도 찍지 않고 다른 것을 돌리지 않으며, 세션이 끝나면 파일을 지웁니다.
+
 ## cozzle CLI 통로
 
 - 앱은 `127.0.0.1`(이 컴퓨터 안)의 빈 포트만 엽니다. 다른 컴퓨터에서는 닿지 않습니다.
@@ -132,7 +134,7 @@ cozzle은 Claude·Codex 토큰과 키를 저장하지 않습니다. 다만 브�
 | `~/.config/cozzle/session.json` | 워크스페이스 경로, 탭 이름·작업 폴더, 브라우저 주소, 편집 파일 경로, 에이전트 세션 번호, 화면 나누기·사이드바 상태 |
 | 운영체제 웹뷰 저장소 | 사이트 쿠키, localStorage, IndexedDB. macOS는 `~/Library/WebKit/<앱 이름>`, `~/Library/HTTPStorages/<앱 이름>`. Windows·Linux는 사용자 데이터 폴더 아래 cozzle 폴더 |
 | `~/.config/cozzle/logins.json` | 브라우저에 저장한 로그인 목록. 사이트 origin, 아이디, 메모, 2단계 인증 비밀값이 있는지. 비밀번호는 없습니다 |
-| `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/` | 세션마다 최근 Claude Code 상태 줄 JSON(권한 600). 7일 동안 바뀌지 않으면 지웁니다 |
+| `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/` | 세션마다 최근 Claude Code 상태 줄 JSON과 에이전트 상태(`.state`)(권한 600). 7일 동안 바뀌지 않으면 지웁니다 |
 | `~/.config/cozzle/browser-session-cookies.plist` | 브라우저 세션 쿠키(macOS). 본인만 읽을 수 있습니다(권한 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | 설치한 확장·사용자 스크립트와 꺼 둔 목록 |
 | `~/.cache/cozzle/avatars/` | 프로필 이미지. 파일 이름은 이메일의 MD5 해시 |

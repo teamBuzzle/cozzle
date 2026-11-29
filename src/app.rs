@@ -147,6 +147,10 @@ pub struct CozzleApp {
     usage: Usage,
     /// 탭에서 도는 Claude Code의 작업 상태. 탭 번호로 찾는다.
     agent_states: std::collections::HashMap<usize, crate::agent_state::Tracked>,
+    /// 보지 않는 사이 일을 마친 에이전트 탭. 그 탭을 보면 지운다.
+    agent_done: std::collections::HashSet<usize>,
+    /// 에이전트 탭 작업 폴더의 (브랜치, 떨어진 HEAD인지). 상태와 함께 읽는다.
+    tab_branches: std::collections::HashMap<usize, (String, bool)>,
     /// 탭 터미널이 마지막으로 알림을 보낸 때. 입력 대기 알림이 겹치지 않게 본다.
     terminal_notices: std::collections::HashMap<usize, std::time::Instant>,
     search_input: Entity<InputState>,
@@ -446,6 +450,8 @@ impl CozzleApp {
             agent_shadow_open: Default::default(),
             usage: Usage::default(),
             agent_states: Default::default(),
+            agent_done: Default::default(),
+            tab_branches: Default::default(),
             terminal_notices: Default::default(),
             search_input,
             search: Some(Ok(Vec::new())),
@@ -1466,24 +1472,42 @@ impl CozzleApp {
         .detach();
     }
 
-    /// 탭에서 도는 Claude Code의 작업 상태를 2초마다 읽어 사이드바에 보이고, 입력 대기로 바뀌면 알린다.
-    /// 세션 정보 파일 몇 개만 읽어 가볍다.
+    /// 탭에서 도는 에이전트의 작업 상태와 작업 폴더 브랜치를 2초마다 읽어 사이드바에 보이고,
+    /// 입력 대기로 바뀌면 알린다. 상태 파일 몇 개와 `HEAD`만 읽어 가볍다.
     fn watch_agent_states(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok(targets) = this.update(cx, |this, cx| this.claude_tabs(cx)) else {
+                let Ok(targets) = this.update(cx, |this, cx| this.agent_tabs(cx)) else {
                     break;
                 };
-                let read = cx
+                let (read, branches): (Vec<_>, Vec<_>) = cx
                     .background_spawn(async move {
                         targets
                             .into_iter()
-                            .map(|(tab, pid)| (tab, crate::agent_state::read(pid)))
-                            .collect::<Vec<_>>()
+                            .map(|(tab, claude, cwd)| {
+                                let state = claude.and_then(crate::agent_state::read);
+                                let branch = cwd.and_then(|d| crate::workspace::head_branch(&d));
+                                ((tab, claude.map(|_| state)), (tab, branch))
+                            })
+                            .unzip()
                     })
                     .await;
+                let read: Vec<_> = read
+                    .into_iter()
+                    .filter_map(|(tab, state)| Some((tab, state?)))
+                    .collect();
                 if this
-                    .update(cx, |this, cx| this.apply_agent_states(read, cx))
+                    .update(cx, |this, cx| {
+                        let branches: std::collections::HashMap<_, _> = branches
+                            .into_iter()
+                            .filter_map(|(tab, b)| Some((tab, b?)))
+                            .collect();
+                        if this.tab_branches != branches {
+                            this.tab_branches = branches;
+                            cx.notify();
+                        }
+                        this.apply_agent_states(read, cx)
+                    })
                     .is_err()
                 {
                     break;
@@ -1496,18 +1520,29 @@ impl CozzleApp {
         .detach();
     }
 
-    /// Claude Code가 앞에서 도는 터미널 탭의 (탭 번호, 프로세스 번호).
-    fn claude_tabs(&self, cx: &App) -> Vec<(usize, u32)> {
+    /// 에이전트가 앞에서 도는 터미널 탭의 (탭 번호, Claude Code면 프로세스 번호, 작업 폴더).
+    fn agent_tabs(&self, cx: &App) -> Vec<(usize, Option<u32>, Option<PathBuf>)> {
         self.workspaces
             .iter()
             .flat_map(|ws| &ws.tabs)
             .filter_map(|tab| {
                 let terminal = tab.terminal.as_ref()?;
-                (Self::terminal_agent(terminal, cx) == Some(sessions::Agent::Claude))
-                    .then_some(())?;
-                Some((tab.id, terminal.read(cx).foreground()?.pid()))
+                let agent = Self::terminal_agent(terminal, cx)?;
+                let state = terminal.read(cx);
+                let pid = (agent == sessions::Agent::Claude)
+                    .then(|| state.foreground().map(|p| p.pid()))
+                    .flatten();
+                Some((tab.id, pid, state.cwd().map(Path::to_path_buf)))
             })
             .collect()
+    }
+
+    /// 그 탭이 지금 화면에 보이는지(보는 탭이나 나눠 보는 옆 칸).
+    fn tab_shown(&self, id: usize) -> bool {
+        self.active_tab_id() == Some(id)
+            || self
+                .split_partner()
+                .is_some_and(|(w, t)| self.workspaces[w].tabs[t].id == id)
     }
 
     fn apply_agent_states(
@@ -1518,7 +1553,24 @@ impl CozzleApp {
         let now = std::time::Instant::now();
         let mut next = std::collections::HashMap::new();
         let mut alerts = Vec::new();
+        let before = self.agent_done.clone();
+        // 본 탭과 없어진 탭의 마침 표시는 지운다.
+        let tabs: Vec<usize> = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .map(|t| t.id)
+            .collect();
+        let mut done = std::mem::take(&mut self.agent_done);
+        done.retain(|id| tabs.contains(id) && !self.tab_shown(*id));
+        self.agent_done = done;
         for (tab, state) in read {
+            // 일하다 멈췄는데 그 탭을 안 보고 있으면 마쳤다고 표시한다. 다시 일하면 지운다.
+            if state.is_some() {
+                self.agent_done.remove(&tab);
+            } else if self.agent_states.contains_key(&tab) && !self.tab_shown(tab) {
+                self.agent_done.insert(tab);
+            }
             let notice = self.terminal_notices.get(&tab).copied();
             let (tracked, alert) =
                 crate::agent_state::step(self.agent_states.get(&tab), state, notice, now);
@@ -1529,7 +1581,8 @@ impl CozzleApp {
                 next.insert(tab, tracked);
             }
         }
-        let changed = next.len() != self.agent_states.len()
+        let changed = before != self.agent_done
+            || next.len() != self.agent_states.len()
             || next
                 .iter()
                 .any(|(tab, t)| self.agent_states.get(tab).map(|p| &p.state) != Some(&t.state));
@@ -1655,13 +1708,9 @@ impl CozzleApp {
                 .flat_map(|ws| ws.tabs.iter())
                 .collect(),
         };
-        let dirty = tabs.iter().filter(|t| t.dirty).map(|t| t.id).collect();
-        let busy = tabs
-            .iter()
-            .filter(|t| confirm_busy && t.busy && !t.dirty)
-            .map(|t| t.id)
-            .collect();
-        (dirty, busy)
+        let flags: Vec<(usize, bool, bool)> =
+            tabs.iter().map(|t| (t.id, t.dirty, t.busy)).collect();
+        split_confirm(&flags, confirm_busy)
     }
 
     fn needs_confirm(&self, then: &CloseThen) -> bool {
@@ -2122,6 +2171,48 @@ impl CozzleApp {
             self.remove_workspace_now(workspace, cx);
         }
         cx.notify();
+    }
+
+    /// 사이드바의 닫기 단추. 워크스페이스는 늘 먼저 묻는다(이름, 탭 수, 도는 프로그램 수).
+    /// 닫기로 하면 저장 안 한 편집 탭만 저장할지 한 번 더 묻는다.
+    fn ask_remove_workspace(
+        &mut self,
+        workspace: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ws) = self.workspaces.get(workspace) else {
+            return;
+        };
+        let message = tr_args("app.workspace.close_confirm", &[("name", &ws.name)]);
+        let detail =
+            workspace_close_detail(ws.tabs.len(), ws.tabs.iter().filter(|t| t.busy).count());
+        let root = ws.root.clone();
+        let answers = [
+            PromptButton::ok(tr("app.workspace.close")),
+            PromptButton::cancel(tr("common.cancel")),
+        ];
+        let answer = window.prompt(PromptLevel::Warning, &message, Some(&detail), &answers, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if !matches!(answer.await, Ok(0)) {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                // 묻는 사이 순서가 바뀌었을 수 있어 폴더로 다시 찾는다.
+                let Some(w) = this.workspaces.iter().position(|ws| ws.root == root) else {
+                    return;
+                };
+                let then = CloseThen::Workspace(w);
+                if this.tabs_to_confirm(&then).0.is_empty() {
+                    this.remove_workspace_now(w, cx);
+                } else {
+                    this.close_prompt.get_or_insert(then);
+                }
+                this.focus_active(window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn remove_workspace_now(&mut self, workspace: usize, cx: &mut Context<Self>) {
@@ -3963,23 +4054,81 @@ fn icon(name: &str, size: f32, color: Rgba) -> Svg {
         .text_color(color)
 }
 
-/// 사이드바 탭 줄 오른쪽의 Claude Code 상태. 입력 대기는 눈에 띄게, 작업 중은 조용히.
-fn agent_state_badge(state: &crate::agent_state::State) -> impl IntoElement {
-    let waiting = matches!(state, crate::agent_state::State::Waiting(_));
-    let color = if waiting {
-        theme::claude()
-    } else {
-        theme::text_muted()
-    };
-    div()
+/// 사이드바 탭 줄 오른쪽의 Claude Code 상태. 입력 대기는 눈에 띄게, 작업 중은 숨 쉬는 점으로 조용히,
+/// 보지 않는 사이 마쳤으면 체크로. 마우스를 올리면 무엇인지 적는다.
+fn agent_state_badge(
+    tab: usize,
+    state: Option<&crate::agent_state::State>,
+    done: bool,
+) -> Option<AnyElement> {
+    use crate::agent_state::State;
+    let base = div()
+        .id(("agent-state", tab))
         .flex_none()
         .flex()
         .items_center()
         .gap(px(4.))
-        .text_size(px(theme::TEXT_CAPTION))
-        .text_color(color)
-        .child(div().size(px(6.)).rounded_full().bg(color))
-        .child(state.label())
+        .text_size(px(theme::TEXT_CAPTION));
+    let badge = match state {
+        Some(State::Waiting(what)) => {
+            let tip = match what {
+                Some(what) => tr_args("agent.state.waiting_tip_what", &[("what", what)]),
+                None => tr("agent.state.waiting_tip").to_owned(),
+            };
+            base.text_color(theme::claude())
+                .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
+                .child(div().size(px(6.)).rounded_full().bg(theme::claude()))
+                .child(State::Waiting(None).label())
+        }
+        Some(State::Busy) => {
+            // 일하는 동안 점이 숨 쉰다. "동작 줄이기"면 멈춘 채 그린다.
+            let dot = div()
+                .size(px(6.))
+                .rounded_full()
+                .bg(theme::text_muted())
+                .with_animation(
+                    ("agent-busy", tab),
+                    Animation::new(crate::motion::PULSE)
+                        .repeat()
+                        .with_easing(crate::motion::ease_in_out),
+                    |d, t| d.opacity(1. - 0.6 * (t * std::f32::consts::PI).sin()),
+                );
+            base.text_color(theme::text_muted())
+                .tooltip(tip(tr("agent.state.busy_tip")))
+                .child(dot)
+                .child(State::Busy.label())
+        }
+        None if done => base
+            .text_color(theme::added())
+            .tooltip(tip(tr("agent.state.done_tip")))
+            .child(icon("check", 11., theme::added()))
+            .child(tr("agent.state.done")),
+        None => return None,
+    };
+    Some(badge.into_any_element())
+}
+
+/// 사이드바 에이전트 탭 줄의 작업 폴더 브랜치. 좁으면 먼저 줄어든다.
+fn tab_branch_badge(tab: usize, branch: &(String, bool)) -> impl IntoElement {
+    let (name, detached) = branch;
+    let text = if *detached {
+        tr_args("app.tab.detached_tip", &[("sha", name)])
+    } else {
+        tr_args("app.tab.branch_tip", &[("branch", name)])
+    };
+    div()
+        .id(("tab-branch", tab))
+        .flex_shrink_1()
+        .min_w(px(0.))
+        .max_w(px(110.))
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .text_size(px(10.))
+        .text_color(theme::text_muted())
+        .tooltip(move |_, cx| cx.new(|_| Tip(text.clone().into())).into())
+        .child(icon("git-branch", 10., theme::text_muted()))
+        .child(div().min_w(px(0.)).truncate().child(name.clone()))
 }
 
 fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
@@ -4673,6 +4822,28 @@ pub(super) enum CloseThen {
     Window,
 }
 
+/// 닫을 탭 (번호, 저장 안 함, 프로그램이 돎) 중 확인할 탭: (저장 안 한 탭, 프로그램이 도는 탭).
+/// 둘 다 비면 묻지 않고 바로 닫는다. 프로그램 확인은 설정으로 끌 수 있다.
+fn split_confirm(tabs: &[(usize, bool, bool)], confirm_busy: bool) -> (Vec<usize>, Vec<usize>) {
+    let dirty = tabs.iter().filter(|t| t.1).map(|t| t.0).collect();
+    let busy = tabs
+        .iter()
+        .filter(|t| confirm_busy && t.2 && !t.1)
+        .map(|t| t.0)
+        .collect();
+    (dirty, busy)
+}
+
+/// 워크스페이스 닫기 확인 창의 설명: 탭 수와, 있으면 도는 프로그램 수.
+fn workspace_close_detail(tabs: usize, running: usize) -> String {
+    let mut detail = tr_args("app.workspace.close_tabs", &[("n", &tabs)]);
+    if running > 0 {
+        detail.push(' ');
+        detail.push_str(&tr_args("app.workspace.close_running", &[("n", &running)]));
+    }
+    detail
+}
+
 fn tab_name(tab: &crate::workspace::Tab) -> Option<String> {
     tab.title.clone().or_else(|| {
         tab.file
@@ -5122,7 +5293,30 @@ impl CozzleApp {
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(ws.name.clone()),
-            );
+            )
+            // 하나 남은 워크스페이스는 닫지 않는다(`remove_workspace`).
+            .when(self.workspaces.len() > 1, |h| {
+                let group = SharedString::from(format!("workspace-header-{index}"));
+                h.group(group.clone()).child(
+                    div()
+                        .id(("close-workspace", index))
+                        .flex_none()
+                        .size(px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(5.))
+                        .tooltip(tip(tr("app.workspace.close")))
+                        .invisible()
+                        .group_hover(group, |s| s.visible())
+                        .hover(|s| s.bg(theme::selection()))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.ask_remove_workspace(index, window, cx);
+                        }))
+                        .child(icon("x", 10., theme::text_muted())),
+                )
+            });
 
         // 접고 펴는 동안은 높이를 줄이고 늘린다. 줄 수로 펼친 높이를 어림한다.
         let fold = self
@@ -5158,6 +5352,7 @@ impl CozzleApp {
                         let tab_id = tab.id;
                         let label = tab_label(tab, cx);
                         let renaming = self.renaming == Some((tab_id, RenamePlace::Sidebar));
+                        let row_group = SharedString::from(format!("sidebar-tab-{tab_id}"));
                         let row = div()
                             .id(("sidebar-tab", tab_id))
                             .h(px(ROW_HEIGHT))
@@ -5245,9 +5440,39 @@ impl CozzleApp {
                                 },
                             ))
                             .children(
-                                self.agent_states
+                                self.tab_branches
                                     .get(&tab_id)
-                                    .map(|t| agent_state_badge(&t.state)),
+                                    .map(|b| tab_branch_badge(tab_id, b)),
+                            )
+                            .children(agent_state_badge(
+                                tab_id,
+                                self.agent_states.get(&tab_id).map(|t| &t.state),
+                                self.agent_done.contains(&tab_id) && !current,
+                            ))
+                            // 닫기 단추는 마우스를 올린 줄과 보는 줄에만 보인다. 자리는 늘 잡아 두어 줄이 흔들리지 않는다.
+                            .group(row_group.clone())
+                            .child(
+                                div()
+                                    .id(("sidebar-close-tab", tab_id))
+                                    .flex_none()
+                                    .size(px(18.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(5.))
+                                    .tooltip(tip(tr("common.close_tab")))
+                                    .when(!current, |d| {
+                                        d.invisible().group_hover(row_group, |s| s.visible())
+                                    })
+                                    .hover(|s| s.bg(theme::selection()))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        // 도는 프로그램·저장 안 한 글이 있으면 닫기 확인을 거친다.
+                                        this.close_tabs(index, |_, id| id == tab_id);
+                                        this.focus_active(window, cx);
+                                        cx.notify();
+                                    }))
+                                    .child(icon("x", 10., theme::text_muted())),
                             );
                         let subs = self.subagent_rows(index, tab_id, cx);
                         let block = div()
@@ -8981,6 +9206,22 @@ fn shell_quote(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn closes_idle_tabs_without_asking() {
+        // (번호, 저장 안 함, 프로그램이 돎). 쉬는 셸은 돎이 아니다(터미널이 정한다).
+        let tabs = [(1, false, false), (2, true, true), (3, false, true)];
+        assert_eq!(super::split_confirm(&tabs[..1], true), (vec![], vec![]));
+        assert_eq!(super::split_confirm(&tabs, true), (vec![2], vec![3]));
+        // 프로그램 확인을 끄면 저장 안 한 탭만 묻는다.
+        assert_eq!(super::split_confirm(&tabs, false), (vec![2], vec![]));
+        // 테스트 언어는 한국어다(`i18n::set` 전).
+        assert_eq!(super::workspace_close_detail(3, 0), "탭 3개가 닫힙니다.");
+        assert_eq!(
+            super::workspace_close_detail(3, 1),
+            "탭 3개가 닫힙니다. 그중 1개에서 도는 프로그램도 멈춥니다."
+        );
+    }
+
     #[test]
     fn quotes_paths_for_the_shell() {
         assert_eq!(super::shell_quote("/a b/it's.png"), r"'/a b/it'\''s.png'");

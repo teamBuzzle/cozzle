@@ -944,9 +944,72 @@ fn parse_branch(line: &str) -> (String, u32, u32) {
     (name.to_owned(), count("ahead "), count("behind "))
 }
 
+/// 폴더가 든 저장소의 지금 브랜치. git을 돌리지 않고 `HEAD` 파일만 읽어 자주 불러도 가볍다.
+/// 워크트리·서브모듈의 `.git` 파일은 `gitdir:`을 따라간다. 떨어진 HEAD면 (커밋 앞 7자, true).
+pub fn head_branch(dir: &Path) -> Option<(String, bool)> {
+    let dot_git = dir
+        .ancestors()
+        .map(|d| d.join(".git"))
+        .find(|p| p.exists())?;
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        let text = fs::read_to_string(&dot_git).ok()?;
+        let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+        dot_git.parent()?.join(target)
+    };
+    parse_head(&fs::read_to_string(git_dir.join("HEAD")).ok()?)
+}
+
+fn parse_head(text: &str) -> Option<(String, bool)> {
+    let text = text.trim();
+    if let Some(name) = text.strip_prefix("ref:") {
+        let name = name.trim();
+        let short = name.strip_prefix("refs/heads/").unwrap_or(name);
+        return (!short.is_empty()).then(|| (short.to_owned(), false));
+    }
+    (text.len() >= 7 && text.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| (text[..7].to_owned(), true))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_head_without_git() {
+        assert_eq!(
+            parse_head("ref: refs/heads/feat/x\n"),
+            Some(("feat/x".into(), false))
+        );
+        assert_eq!(
+            parse_head("0123456789abcdef0123456789abcdef01234567\n"),
+            Some(("0123456".into(), true))
+        );
+        assert_eq!(parse_head("garbage"), None);
+        let dir = std::env::temp_dir().join(format!("cozzle-head-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("repo/.git/worktrees/wt")).unwrap();
+        fs::create_dir_all(dir.join("wt/src")).unwrap();
+        fs::write(dir.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(
+            dir.join("repo/.git/worktrees/wt/HEAD"),
+            "ref: refs/heads/topic\n",
+        )
+        .unwrap();
+        fs::write(dir.join("wt/.git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
+        fs::create_dir_all(dir.join("repo/sub")).unwrap();
+        assert_eq!(
+            head_branch(&dir.join("repo/sub")),
+            Some(("main".into(), false))
+        );
+        // 워크트리는 자기 브랜치를 따른다.
+        assert_eq!(
+            head_branch(&dir.join("wt/src")),
+            Some(("topic".into(), false))
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn builds_rerun_commands() {
