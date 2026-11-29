@@ -64,7 +64,7 @@ const SIDE_SNAP: f32 = 120.;
 const CENTER_MIN: f32 = 320.;
 /// 사이드바 가장자리의 끌기 손잡이 폭.
 const HANDLE_WIDTH: f32 = 5.;
-const BAR_HEIGHT: f32 = 38.;
+const BAR_HEIGHT: f32 = 30.;
 const ROW_HEIGHT: f32 = 26.;
 const STATUS_HEIGHT: f32 = 26.;
 const TAB_MIN_WIDTH: f32 = 128.;
@@ -8124,8 +8124,13 @@ impl CozzleApp {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .child(div().size(px(7.)).rounded_full().bg(color))
+                .gap(px(6.))
+                // 점 대신 탭에서 쓰는 그 프로그램 아이콘을 쓴다.
+                .child(icon(
+                    crate::icons::program(&name.to_ascii_lowercase()).map_or("terminal", |i| i.0),
+                    12.,
+                    color,
+                ))
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)

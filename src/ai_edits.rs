@@ -84,7 +84,8 @@ impl Tails {
                             Shell::End(id) => {
                                 if let Some(at) = self.shells.remove(&id) {
                                     // 기록 시각과 파일 시각의 어긋남을 조금 봐준다.
-                                    let since = at.checked_sub(Duration::from_secs(1)).unwrap_or(at);
+                                    let since =
+                                        at.checked_sub(Duration::from_secs(1)).unwrap_or(at);
                                     paths.extend(changed_since(&target.root, since));
                                 }
                             }
@@ -322,7 +323,10 @@ fn parse_time(text: &str) -> Option<SystemTime> {
     let (h, min, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
     let millis = match text.get(19..20) {
         Some(".") => {
-            let frac: String = text[20..].chars().take_while(char::is_ascii_digit).collect();
+            let frac: String = text[20..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
             format!("{frac:0<3}").get(..3)?.parse::<u64>().ok()?
         }
         _ => 0,
@@ -339,7 +343,16 @@ fn parse_time(text: &str) -> Option<SystemTime> {
 }
 
 /// 셸 명령이 고친 파일을 찾을 때 들어가지 않는 폴더.
-const SKIP_DIRS: [&str; 8] = [".git", "node_modules", "target", ".next", "dist", "build", ".turbo", ".pnpm-store"];
+const SKIP_DIRS: [&str; 8] = [
+    ".git",
+    "node_modules",
+    "target",
+    ".next",
+    "dist",
+    "build",
+    ".turbo",
+    ".pnpm-store",
+];
 /// 한 번에 살펴보는 항목 수 상한. 큰 워크스페이스에서 멈추지 않게 한다.
 const WALK_LIMIT: usize = 50_000;
 
@@ -521,27 +534,44 @@ mod tests {
     fn shell_commands_and_files_they_touch() {
         let t = parse_time("2026-11-28T13:35:48.120Z").unwrap();
         assert_eq!(
-            t.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis(),
+            t.duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
             1_795_872_948_120
         );
-        assert_eq!(parse_time("1970-01-01T00:00:01Z"), Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1)));
+        assert_eq!(
+            parse_time("1970-01-01T00:00:01Z"),
+            Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1))
+        );
         assert_eq!(parse_time("nope"), None);
         let bash = r#"{"type":"assistant","timestamp":"1970-01-01T00:00:01Z","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"sed -i x a"}},{"type":"tool_use","id":"r1","name":"Read","input":{}}]}}"#;
         assert_eq!(
             shell_events(bash, Agent::Claude),
-            vec![Shell::Start("b1".into(), SystemTime::UNIX_EPOCH + Duration::from_secs(1))]
+            vec![Shell::Start(
+                "b1".into(),
+                SystemTime::UNIX_EPOCH + Duration::from_secs(1)
+            )]
         );
         let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":"ok"}]}}"#;
-        assert_eq!(shell_events(result, Agent::Claude), vec![Shell::End("b1".into())]);
+        assert_eq!(
+            shell_events(result, Agent::Claude),
+            vec![Shell::End("b1".into())]
+        );
         let call = r#"{"timestamp":"1970-01-01T00:00:02Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{}","call_id":"c1"}}"#;
         assert_eq!(
             shell_events(call, Agent::Codex),
-            vec![Shell::Start("c1".into(), SystemTime::UNIX_EPOCH + Duration::from_secs(2))]
+            vec![Shell::Start(
+                "c1".into(),
+                SystemTime::UNIX_EPOCH + Duration::from_secs(2)
+            )]
         );
         let other = r#"{"timestamp":"1970-01-01T00:00:02Z","type":"response_item","payload":{"type":"function_call","name":"find_symbol","call_id":"c2"}}"#;
         assert!(shell_events(other, Agent::Codex).is_empty());
         let out = r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"x"}}"#;
-        assert_eq!(shell_events(out, Agent::Codex), vec![Shell::End("c1".into())]);
+        assert_eq!(
+            shell_events(out, Agent::Codex),
+            vec![Shell::End("c1".into())]
+        );
 
         // 명령 뒤에 바뀐 파일만, 건너뛰는 폴더는 빼고.
         let dir = temp("shell");
@@ -552,7 +582,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         std::fs::write(dir.join("src/new.rs"), "x").unwrap();
         std::fs::write(dir.join("node_modules/x/i.js"), "x").unwrap();
-        let old = std::fs::File::options().write(true).open(dir.join("old.txt")).unwrap();
+        let old = std::fs::File::options()
+            .write(true)
+            .open(dir.join("old.txt"))
+            .unwrap();
         old.set_modified(since - Duration::from_secs(60)).unwrap();
         assert_eq!(changed_since(&dir, since), vec![dir.join("src/new.rs")]);
         std::fs::remove_dir_all(&dir).unwrap();

@@ -123,7 +123,7 @@ fn main() {
                 titlebar: Some(TitlebarOptions {
                     title: Some("cozzle".into()),
                     appears_transparent: cfg!(target_os = "macos"),
-                    traffic_light_position: Some(point(px(14.), px(13.))),
+                    traffic_light_position: Some(point(px(12.), px(9.))),
                 }),
                 // 제목 표시줄 높이의 탭을 끌 때 창이 딸려오지 않게 운영체제 창 끌기를 끈다.
                 // 창 이동은 빈 영역에서 cozzle이 직접 한다(app::window_drag).

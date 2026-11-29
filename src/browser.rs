@@ -18,7 +18,7 @@ use crate::i18n::tr;
 use crate::settings::{BrowserSettings, SearchEngine};
 use crate::{shortcuts, theme};
 
-const BAR_HEIGHT: f32 = 40.;
+const BAR_HEIGHT: f32 = 32.;
 
 /// 페이지를 누르면 cozzle에 알린다. 운영체제 웹뷰를 누르면 gpui는 클릭을 받지 못해
 /// 주소 칸이 포커스를 쥔 채로 남기 때문이다.
