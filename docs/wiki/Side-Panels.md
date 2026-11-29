@@ -26,6 +26,9 @@ sources:
   - id: notify
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/notify.rs
     title: "src/notify.rs"
+  - id: agent-state
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_state.rs
+    title: "src/agent_state.rs"
   - id: file-ops
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/file_ops.rs
     title: "src/file_ops.rs"
@@ -236,6 +239,11 @@ cozzle creates a notification when:
 - a commit or push finishes, or a file fails to open or save,
 - an agent runs `cozzle notify "title" "body"`.
 
+Notification language:
+- Claude Code and Codex send their notifications in English only. cozzle shows the ones it knows, such as "Claude needs your permission to use Bash" or Codex's "Approval requested: …", in the cozzle UI language, with the tool name or command kept as sent. Text it does not know stays as sent.[^agent-state]
+- Claude Code sends "Claude is waiting for your input" when a finished turn has been idle for a minute. cozzle shows it as a finished notice ("Claude has finished"), not as a request for input, and skips it when that tab already had a notification in the last 90 seconds.
+- Agents are told to write `cozzle notify` titles and bodies in the language you use with them, or in the cozzle UI language.
+
 Operating system notifications:
 - Every notification also appears as an operating system notification, even when you are viewing its tab.
 - To turn them off, go to [Settings](Settings.md) → Agent → **System notifications** (시스템 알림). They are on by default. Click **Test notification** (알림 테스트) next to it to check that operating system notifications appear.
@@ -269,6 +277,7 @@ Unread notifications have an accent bar at the left and a bold title. Read ones 
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^sessions]: [src/sessions.rs](../../src/sessions.rs)
 [^notify]: [src/notify.rs](../../src/notify.rs)
+[^agent-state]: [src/agent_state.rs](../../src/agent_state.rs), [locales/en.json](../../locales/en.json)
 [^file-ops]: [src/file_ops.rs](../../src/file_ops.rs)
 [^scm]: [src/scm_view.rs](../../src/scm_view.rs), [src/scm.rs](../../src/scm.rs)
 [^search]: [src/search.rs](../../src/search.rs)

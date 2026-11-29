@@ -133,7 +133,7 @@ While Claude Code or Codex runs in a cozzle terminal, the screen does not turn o
 
 ## Get notified when work is done
 
-When an agent runs `cozzle notify "title" "body"`, the notification goes to the cozzle list and also appears as an operating system notification. The agent guide tells agents to use it only for finished work and requests for confirmation, not for every progress step. To turn it off, see [Notifications](Side-Panels.md#notifications).[^notify]
+When an agent runs `cozzle notify "title" "body"`, the notification goes to the cozzle list and also appears as an operating system notification. The agent guide tells agents to use it only for finished work and requests for confirmation, not for every progress step, and to write the title and body in the language you use with them (or the cozzle UI language from `cozzle settings get language`). English notifications that Claude Code and Codex send themselves are shown in the cozzle UI language when cozzle knows the text. To turn it off, see [Notifications](Side-Panels.md#notifications).[^notify]
 
 ## See agent status in the sidebar
 
@@ -144,7 +144,7 @@ The row also shows what the agent is doing:
 | Badge | Meaning |
 |---|---|
 | Blue **Working** (작업 중) with a pulsing dot | The agent is working. With reduce motion on, the dot stays still |
-| Yellow **Needs Input** (입력 대기) | The agent waits for you, for example for a permission. The tooltip shows what it asks. cozzle also sends a notification after 1.5 seconds, unless Claude Code already sent one. Claude Code only |
+| Yellow **Needs Input** (입력 대기) | The agent waits for you, for example for a permission. The tooltip shows what it asks, in the cozzle UI language when cozzle knows the text. When it asks for a permission or an answer, cozzle also sends a notification after 1.5 seconds, unless Claude Code already sent one. An idle prompt after a finished turn is not a wait. Claude Code only |
 | Green **Done** (마침) with a check | The agent finished while you looked at another tab. It goes away when you open the tab |
 
 cozzle reads the state from `<config folder>/sessions/<pid>.json` when Claude Code writes it. Otherwise it uses hooks: the same `--settings` that sets the [status line](#usage-and-context-display) also adds a `cozzle-cli agent-hook` hook for `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart` and `SessionEnd`. Claude Code runs these together with your own hooks. The hook prints nothing and always succeeds, so it never changes what Claude Code does. A stop with `Esc` sends no hook, so cozzle also checks whether the last turn in the session log is an interruption. A `SessionStart` after a compaction keeps the current state. The status is checked every 2 seconds.[^cli]

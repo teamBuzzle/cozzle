@@ -195,12 +195,12 @@ pub fn init(dir: &Path) -> Result<String, String> {
 pub fn ignore(root: &Path, rel: &str) -> Result<String, String> {
     // 줄바꿈이 든 이름은 규칙 여러 줄이 되어 버린다.
     if rel.contains(['\n', '\r']) {
-        return Err("invalid path".into());
+        return Err(tr("app.git.invalid_path").into());
     }
     let file = root.join(".gitignore");
     // 저장소가 `.gitignore`를 링크로 두어 저장소 밖 파일에 쓰게 하지 못하게 한다.
     if fs::symlink_metadata(&file).is_ok_and(|m| !m.is_file()) {
-        return Err(".gitignore is not a regular file".into());
+        return Err(tr("app.git.gitignore_not_file").into());
     }
     let mut text = fs::read_to_string(&file).unwrap_or_default();
     if !text.is_empty() && !text.ends_with('\n') {

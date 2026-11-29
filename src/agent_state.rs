@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_args};
 use crate::sessions;
 
 /// 입력 대기로 바뀐 뒤 알림을 띄우기까지 기다리는 시간.
@@ -22,14 +22,18 @@ const SETTLE: Duration = Duration::from_millis(1500);
 pub enum State {
     Busy,
     /// 사용자의 답을 기다린다. 무엇을 기다리는지 적혀 있으면 함께 둔다.
-    Waiting(Option<String>),
+    /// `asks`는 권한·질문처럼 정말 답해야 하는 대기인지다. 이때만 입력 대기 알림을 띄운다.
+    Waiting {
+        what: Option<String>,
+        asks: bool,
+    },
 }
 
 impl State {
     pub fn label(&self) -> &'static str {
         match self {
             State::Busy => tr("agent.state.busy"),
-            State::Waiting(_) => tr("agent.state.waiting"),
+            State::Waiting { .. } => tr("agent.state.waiting"),
         }
     }
 }
@@ -46,14 +50,238 @@ pub fn read(pid: u32) -> Option<Option<State>> {
 fn parse(info: &Value) -> Option<State> {
     match info["status"].as_str()? {
         "busy" => Some(State::Busy),
-        "waiting" => Some(State::Waiting(
-            info["waitingFor"]
+        "waiting" => {
+            let what = info["waitingFor"]
                 .as_str()
                 .map(str::trim)
                 .filter(|w| !w.is_empty())
-                .map(str::to_owned),
-        )),
+                .map(str::to_owned);
+            waiting(what, None)
+        }
         _ => None,
+    }
+}
+
+/// 기다림 상태. `typed`는 훅 알림 종류가 권한·질문이라고 알렸는지(None이면 모름)다.
+/// 종류를 모르면 글로 가른다. 끝난 차례를 알리는 글(오래 쉬면 오는 알림)은 쉬는 것으로 본다.
+fn waiting(what: Option<String>, typed: Option<bool>) -> Option<State> {
+    let kind = what.as_deref().map_or(Kind::Other, kind);
+    if typed.is_none() && kind == Kind::Done {
+        return None;
+    }
+    let asks = typed.unwrap_or(matches!(kind, Kind::Permission | Kind::Answer));
+    Some(State::Waiting { what, asks })
+}
+
+/// 에이전트가 보내는 글의 뜻.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// 도구·네트워크·편집 권한을 묻는다.
+    Permission,
+    /// 질문·계획 승인처럼 답을 기다린다.
+    Answer,
+    /// 차례를 마쳤다(오래 쉬면 오는 알림 포함).
+    Done,
+    /// 그 밖의 알림, 또는 모르는 글.
+    Other,
+}
+
+/// Claude Code·Codex가 영어로만 보내는 알림 글(영어 틀, 키, 뜻). `{이름}` 자리는 아무 글이나 받는다.
+/// 틀은 설치된 판의 실행 파일에서 찾은 그대로다(Claude Code 2.1.332, Codex 0.169). 좁은 틀을 앞에 둔다.
+const AGENT_TEXTS: &[(&str, &str, Kind)] = &[
+    // Claude Code
+    (
+        "Claude is waiting for your input",
+        "agent.notice.idle",
+        Kind::Done,
+    ),
+    (
+        "Claude needs your permission",
+        "agent.notice.permission",
+        Kind::Permission,
+    ),
+    (
+        "Claude needs your permission to use {tool}",
+        "agent.notice.permission_tool",
+        Kind::Permission,
+    ),
+    (
+        "Claude Code needs your input",
+        "agent.notice.input",
+        Kind::Answer,
+    ),
+    (
+        "Claude Code needs your approval for the plan",
+        "agent.notice.plan_approval",
+        Kind::Answer,
+    ),
+    (
+        "Claude Code wants to enter plan mode",
+        "agent.notice.plan_enter",
+        Kind::Answer,
+    ),
+    (
+        "An MCP server needs your input",
+        "agent.notice.mcp_input",
+        Kind::Answer,
+    ),
+    (
+        "A sandboxed command needs network access",
+        "agent.notice.sandbox_network",
+        Kind::Permission,
+    ),
+    (
+        "Claude wants to use your browser",
+        "agent.notice.browser",
+        Kind::Permission,
+    ),
+    (
+        "Claude wants to use your computer",
+        "agent.notice.computer",
+        Kind::Permission,
+    ),
+    (
+        "Claude is done using your computer",
+        "agent.notice.computer_done",
+        Kind::Other,
+    ),
+    (
+        "Claude Code login successful",
+        "agent.notice.login_ok",
+        Kind::Other,
+    ),
+    (
+        "Claude proposed a session goal",
+        "agent.notice.goal",
+        Kind::Answer,
+    ),
+    (
+        "{name} needs your input: {needs}",
+        "agent.notice.named_input_what",
+        Kind::Answer,
+    ),
+    (
+        "{name} needs your input",
+        "agent.notice.named_input",
+        Kind::Answer,
+    ),
+    (
+        "{name} needs permission for {tool}",
+        "agent.notice.named_permission",
+        Kind::Permission,
+    ),
+    (
+        "{name} needs network access to {host}",
+        "agent.notice.named_network",
+        Kind::Permission,
+    ),
+    ("{name} finished", "agent.notice.named_finished", Kind::Done),
+    ("{name} failed", "agent.notice.named_failed", Kind::Other),
+    // Codex
+    ("Agent turn complete", "agent.notice.turn_done", Kind::Done),
+    (
+        "Approval requested by {server}",
+        "agent.notice.approve_server",
+        Kind::Permission,
+    ),
+    (
+        "Approval requested: {command}",
+        "agent.notice.approve_command",
+        Kind::Permission,
+    ),
+    (
+        "Codex wants to edit {count} files",
+        "agent.notice.edit_files",
+        Kind::Permission,
+    ),
+    (
+        "Codex wants to edit {target}",
+        "agent.notice.edit_file",
+        Kind::Permission,
+    ),
+    (
+        "Plan mode prompt: {title}",
+        "agent.notice.plan_prompt",
+        Kind::Answer,
+    ),
+];
+
+/// Claude Code가 세션 정보 파일의 `waitingFor`에 적는 짧은 까닭. 입력 대기 문장 안에 넣는다.
+const WAIT_REASONS: &[(&str, &str, Kind)] = &[
+    ("input needed", "agent.reason.input_needed", Kind::Answer),
+    ("dialog open", "agent.reason.dialog_open", Kind::Answer),
+    ("goal proposal", "agent.reason.goal_proposal", Kind::Answer),
+    (
+        "sandbox request",
+        "agent.reason.sandbox_request",
+        Kind::Permission,
+    ),
+];
+
+/// 틀에 맞으면 (`{이름}`, 값) 목록. 값은 비지 않아야 하고 `{count}`는 숫자만 받는다.
+fn fill<'p, 't>(pattern: &'p str, text: &'t str) -> Option<Vec<(&'p str, &'t str)>> {
+    let mut parts = pattern.split('{').peekable();
+    let mut rest = text.strip_prefix(parts.next()?)?;
+    let mut args = Vec::new();
+    while let Some(part) = parts.next() {
+        let (name, literal) = part.split_once('}')?;
+        let end = if parts.peek().is_none() {
+            rest.strip_suffix(literal)?.len()
+        } else {
+            // 값이 한 글자 이상이어야 하므로 다음 글은 둘째 글자부터 찾는다.
+            let skip = rest.chars().next()?.len_utf8();
+            skip + rest[skip..].find(literal)?
+        };
+        let value = &rest[..end];
+        if value.is_empty() || (name == "count" && !value.bytes().all(|b| b.is_ascii_digit())) {
+            return None;
+        }
+        args.push((name, value));
+        rest = &rest[end + literal.len()..];
+    }
+    rest.is_empty().then_some(args)
+}
+
+fn lookup(text: &str) -> Option<(&'static str, Kind, Vec<(&'static str, &str)>)> {
+    let text = text.trim();
+    AGENT_TEXTS
+        .iter()
+        .chain(WAIT_REASONS)
+        .find_map(|(pattern, key, kind)| Some((*key, *kind, fill(pattern, text)?)))
+}
+
+/// 알림 글의 뜻. 모르는 글은 `Other`.
+pub fn kind(text: &str) -> Kind {
+    lookup(text).map_or(Kind::Other, |(_, kind, _)| kind)
+}
+
+/// 아는 알림 글이면 지금 언어로, 모르는 글은 그대로.
+pub fn localize(text: &str) -> String {
+    match lookup(text) {
+        Some((key, _, args)) => {
+            let args: Vec<(&str, &dyn std::fmt::Display)> = args
+                .iter()
+                .map(|(name, value)| (*name, value as &dyn std::fmt::Display))
+                .collect();
+            tr_args(key, &args)
+        }
+        None => text.to_owned(),
+    }
+}
+
+/// 입력 대기 알림의 본문. 아는 알림 문장은 번역해 그대로 쓰고, 짧은 까닭·모르는 글은 문장 안에 넣는다.
+#[allow(dead_code)] // 앱만 쓴다.
+pub fn waiting_body(what: Option<&str>) -> String {
+    match what {
+        Some(what)
+            if AGENT_TEXTS
+                .iter()
+                .any(|(pattern, ..)| fill(pattern, what.trim()).is_some()) =>
+        {
+            localize(what)
+        }
+        Some(what) => tr_args("app.agent.waiting_what", &[("what", &localize(what))]),
+        None => tr("app.agent.waiting").to_owned(),
     }
 }
 
@@ -265,7 +493,7 @@ fn has_pid(record: &Value, pid: u32) -> bool {
         .is_some_and(|p| p.iter().any(|p| p.as_u64() == Some(pid.into())))
 }
 
-/// 훅 이벤트가 뜻하는 (상태, 기다리는 것). 상태는 `busy`·`waiting`·`idle`·`end`.
+/// 훅 이벤트가 뜻하는 (상태, 기다리는 것). 상태는 `busy`·`asking`·`waiting`·`idle`·`end`.
 #[allow(dead_code)]
 fn hook_event(input: &Value) -> Option<(&'static str, Option<String>)> {
     match input["hook_event_name"].as_str()? {
@@ -283,14 +511,15 @@ fn hook_event(input: &Value) -> Option<(&'static str, Option<String>)> {
             match input["notification_type"].as_str() {
                 // 오래 쉬면 오는 알림은 이미 끝난 차례다.
                 Some("idle_prompt") => Some(("idle", None)),
-                // 종류를 안 주는 판은 알림이 곧 기다림이었다.
                 Some(
                     "permission_prompt"
                     | "elicitation_dialog"
                     | "elicitation_url_dialog"
                     | "agent_needs_input",
-                )
-                | None => Some(("waiting", message)),
+                ) => Some(("asking", message)),
+                // 종류를 안 주는 판은 글로 가른다. 끝난 차례를 알리는 글이면 쉬는 것이다.
+                None if message.as_deref().map(kind) == Some(Kind::Done) => Some(("idle", None)),
+                None => Some(("waiting", message)),
                 Some(_) => None,
             }
         }
@@ -313,9 +542,9 @@ fn hook_state(dir: &Path, pid: u32) -> Option<Option<State>> {
             None
         }
         "busy" => Some(State::Busy),
-        "waiting" => Some(State::Waiting(
-            record["message"].as_str().map(str::to_owned),
-        )),
+        // `asking`은 알림 종류가 권한·질문이라고 알린 기다림, `waiting`은 종류를 모르는 기다림이다.
+        "asking" => waiting(record["message"].as_str().map(str::to_owned), Some(true)),
+        "waiting" => waiting(record["message"].as_str().map(str::to_owned), None),
         _ => None,
     })
 }
@@ -448,7 +677,7 @@ pub struct Tracked {
 }
 
 /// 새로 읽은 상태로 갱신한다. 입력 대기 알림을 띄울 때면 참을 함께 돌려준다.
-/// 같은 입력 대기에는 한 번만 띄우고, 대기로 바뀐 뒤 터미널 알림(`notice`)이 왔으면 띄우지 않는다.
+/// 권한·질문 대기에만, 같은 대기에는 한 번만 띄우고, 대기로 바뀐 뒤 터미널 알림(`notice`)이 왔으면 띄우지 않는다.
 pub fn step(
     prev: Option<&Tracked>,
     state: Option<State>,
@@ -458,8 +687,8 @@ pub fn step(
     let Some(state) = state else {
         return (None, false);
     };
-    let waiting = matches!(state, State::Waiting(_));
-    let Some(prev) = prev.filter(|p| matches!(p.state, State::Waiting(_)) == waiting) else {
+    let waiting = matches!(state, State::Waiting { .. });
+    let Some(prev) = prev.filter(|p| matches!(p.state, State::Waiting { .. }) == waiting) else {
         let tracked = Tracked {
             state,
             since: now,
@@ -467,14 +696,14 @@ pub fn step(
         };
         return (Some(tracked), false);
     };
-    let alert = waiting
-        && !prev.alerted
-        && now.duration_since(prev.since) >= SETTLE
-        && notice.is_none_or(|at| at < prev.since);
+    // 권한·질문이 아닌 기다림(무엇을 기다리는지 모르는 것)에는 알림을 띄우지 않는다.
+    let asks = matches!(state, State::Waiting { asks: true, .. });
+    let settled = asks && now.duration_since(prev.since) >= SETTLE;
+    let alert = settled && !prev.alerted && notice.is_none_or(|at| at < prev.since);
     let tracked = Tracked {
         state,
         since: prev.since,
-        alerted: prev.alerted || (waiting && now.duration_since(prev.since) >= SETTLE),
+        alerted: prev.alerted || settled,
     };
     (Some(tracked), alert)
 }
@@ -492,7 +721,25 @@ mod tests {
         );
         assert_eq!(
             info(serde_json::json!({"status": "waiting", "waitingFor": "input needed"})),
-            Some(State::Waiting(Some("input needed".into())))
+            Some(State::Waiting {
+                what: Some("input needed".into()),
+                asks: true
+            })
+        );
+        // 무엇을 기다리는지 모르면 표시만 하고 알림은 띄우지 않는다.
+        assert_eq!(
+            info(serde_json::json!({"status": "waiting"})),
+            Some(State::Waiting {
+                what: None,
+                asks: false
+            })
+        );
+        // 끝난 차례를 알리는 글은 쉬는 것이다.
+        assert_eq!(
+            info(
+                serde_json::json!({"status": "waiting", "waitingFor": "Claude is waiting for your input"})
+            ),
+            None
         );
         assert_eq!(info(serde_json::json!({"status": "idle"})), None);
         assert_eq!(info(serde_json::json!({"status": "shell"})), None);
@@ -539,9 +786,10 @@ mod tests {
         );
         assert_eq!(
             hook_state(&dir, 41),
-            Some(Some(State::Waiting(Some(
-                "Claude needs your permission to use Bash".into()
-            ))))
+            Some(Some(State::Waiting {
+                what: Some("Claude needs your permission to use Bash".into()),
+                asks: true
+            }))
         );
         // 모르는 알림은 상태를 바꾸지 않는다.
         hook(
@@ -550,7 +798,38 @@ mod tests {
         );
         assert!(matches!(
             hook_state(&dir, 41),
-            Some(Some(State::Waiting(_)))
+            Some(Some(State::Waiting { asks: true, .. }))
+        ));
+        // 종류가 권한·질문이면 모르는 글이어도 답해야 하는 기다림이다.
+        hook(
+            "Notification",
+            serde_json::json!({"notification_type": "elicitation_dialog", "message": "Pick one"}),
+        );
+        assert!(matches!(
+            hook_state(&dir, 41),
+            Some(Some(State::Waiting { asks: true, .. }))
+        ));
+        // 종류를 안 주는 판: 쉬는 알림 글은 쉬는 것, 권한 글은 기다림이다.
+        hook(
+            "Notification",
+            serde_json::json!({"message": "Claude is waiting for your input"}),
+        );
+        assert_eq!(hook_state(&dir, 41), Some(None));
+        hook(
+            "Notification",
+            serde_json::json!({"message": "Claude needs your permission to use Read"}),
+        );
+        assert!(matches!(
+            hook_state(&dir, 41),
+            Some(Some(State::Waiting { asks: true, .. }))
+        ));
+        hook(
+            "Notification",
+            serde_json::json!({"message": "Something else"}),
+        );
+        assert!(matches!(
+            hook_state(&dir, 41),
+            Some(Some(State::Waiting { asks: false, .. }))
         ));
         hook("PostToolUse", none.clone());
         assert_eq!(hook_state(&dir, 41), Some(Some(State::Busy)));
@@ -723,7 +1002,7 @@ mod tests {
     #[test]
     fn alerts_once_per_wait() {
         let t0 = Instant::now();
-        let wait = || Some(State::Waiting(None));
+        let wait = wait_asking;
         let (a, alert) = step(None, wait(), None, t0);
         assert!(!alert);
         // 아직 기다리는 중이 아니다.
@@ -747,9 +1026,33 @@ mod tests {
     }
 
     #[test]
+    fn no_alert_unless_it_asks() {
+        let t0 = Instant::now();
+        let vague = || {
+            Some(State::Waiting {
+                what: None,
+                asks: false,
+            })
+        };
+        let (a, _) = step(None, vague(), None, t0);
+        let (a, alert) = step(a.as_ref(), vague(), None, t0 + Duration::from_secs(2));
+        assert!(!alert);
+        // 같은 대기가 뒤늦게 권한 요청이 되면 그때 띄운다.
+        let (_, alert) = step(a.as_ref(), wait_asking(), None, t0 + Duration::from_secs(3));
+        assert!(alert);
+    }
+
+    fn wait_asking() -> Option<State> {
+        Some(State::Waiting {
+            what: None,
+            asks: true,
+        })
+    }
+
+    #[test]
     fn yields_to_terminal_notification() {
         let t0 = Instant::now();
-        let wait = || Some(State::Waiting(None));
+        let wait = wait_asking;
         let (a, _) = step(None, wait(), None, t0);
         let notice = Some(t0 + Duration::from_millis(300));
         let (a, alert) = step(a.as_ref(), wait(), notice, t0 + Duration::from_secs(2));
@@ -796,7 +1099,10 @@ mod tests {
     fn reported_state_comes_first() {
         let t0 = Instant::now();
         let ms = |n: u64| t0 + Duration::from_millis(n);
-        let wait = State::Waiting(Some("x".into()));
+        let wait = State::Waiting {
+            what: Some("x".into()),
+            asks: false,
+        };
         let mut s = Streaming::default();
         // 출력이 없어도 알린 상태를 따른다.
         assert_eq!(decide(Some(Some(State::Busy)), &s, t0), Some(State::Busy));
@@ -811,5 +1117,204 @@ mod tests {
         assert_eq!(decide(Some(None), &s, ms(2_000)), None);
         assert_eq!(decide(Some(None), &s, ms(8_000)), Some(State::Busy));
         assert_eq!(decide(None, &s, ms(8_000)), Some(State::Busy));
+    }
+
+    #[test]
+    fn matches_agent_texts() {
+        // 틀마다 맞는 글 하나와 그 자리 값. 테스트 언어는 한국어다.
+        let cases: &[(&str, &str, &[(&str, &str)])] = &[
+            ("Claude is waiting for your input", "agent.notice.idle", &[]),
+            (
+                "Claude needs your permission",
+                "agent.notice.permission",
+                &[],
+            ),
+            (
+                "Claude needs your permission to use Bash",
+                "agent.notice.permission_tool",
+                &[("tool", "Bash")],
+            ),
+            (
+                "Claude needs your permission to use mcp__x__y",
+                "agent.notice.permission_tool",
+                &[("tool", "mcp__x__y")],
+            ),
+            ("Claude Code needs your input", "agent.notice.input", &[]),
+            (
+                "Claude Code needs your approval for the plan",
+                "agent.notice.plan_approval",
+                &[],
+            ),
+            (
+                "Claude Code wants to enter plan mode",
+                "agent.notice.plan_enter",
+                &[],
+            ),
+            (
+                "An MCP server needs your input",
+                "agent.notice.mcp_input",
+                &[],
+            ),
+            (
+                "A sandboxed command needs network access",
+                "agent.notice.sandbox_network",
+                &[],
+            ),
+            (
+                "Claude wants to use your browser",
+                "agent.notice.browser",
+                &[],
+            ),
+            (
+                "Claude wants to use your computer",
+                "agent.notice.computer",
+                &[],
+            ),
+            (
+                "Claude is done using your computer",
+                "agent.notice.computer_done",
+                &[],
+            ),
+            ("Claude Code login successful", "agent.notice.login_ok", &[]),
+            ("Claude proposed a session goal", "agent.notice.goal", &[]),
+            (
+                "tester needs your input: choose: A or B",
+                "agent.notice.named_input_what",
+                &[("name", "tester"), ("needs", "choose: A or B")],
+            ),
+            (
+                "Review agent needs your input",
+                "agent.notice.named_input",
+                &[("name", "Review agent")],
+            ),
+            (
+                "tester needs permission for Bash",
+                "agent.notice.named_permission",
+                &[("name", "tester"), ("tool", "Bash")],
+            ),
+            (
+                "tester needs network access to a host",
+                "agent.notice.named_network",
+                &[("name", "tester"), ("host", "a host")],
+            ),
+            (
+                "tester finished",
+                "agent.notice.named_finished",
+                &[("name", "tester")],
+            ),
+            (
+                "tester failed",
+                "agent.notice.named_failed",
+                &[("name", "tester")],
+            ),
+            ("Agent turn complete", "agent.notice.turn_done", &[]),
+            (
+                "Approval requested by github",
+                "agent.notice.approve_server",
+                &[("server", "github")],
+            ),
+            (
+                "Approval requested: cargo test",
+                "agent.notice.approve_command",
+                &[("command", "cargo test")],
+            ),
+            (
+                "Codex wants to edit 3 files",
+                "agent.notice.edit_files",
+                &[("count", "3")],
+            ),
+            (
+                "Codex wants to edit src/a.rs",
+                "agent.notice.edit_file",
+                &[("target", "src/a.rs")],
+            ),
+            (
+                "Codex wants to edit my files",
+                "agent.notice.edit_file",
+                &[("target", "my files")],
+            ),
+            (
+                "Plan mode prompt: Ship it?",
+                "agent.notice.plan_prompt",
+                &[("title", "Ship it?")],
+            ),
+            ("input needed", "agent.reason.input_needed", &[]),
+            ("dialog open", "agent.reason.dialog_open", &[]),
+            ("goal proposal", "agent.reason.goal_proposal", &[]),
+            ("sandbox request", "agent.reason.sandbox_request", &[]),
+        ];
+        for (text, key, args) in cases {
+            let (found, _, got) = lookup(text).unwrap_or_else(|| panic!("못 맞춤: {text}"));
+            assert_eq!(found, *key, "{text}");
+            assert_eq!(got, *args, "{text}");
+            assert_ne!(localize(text), *text, "번역 안 됨: {text}");
+        }
+        // 모든 틀이 위에서 한 번 이상 맞았다.
+        for (_, key, _) in AGENT_TEXTS.iter().chain(WAIT_REASONS) {
+            assert!(
+                cases.iter().any(|(_, k, _)| k == key),
+                "시험 없는 틀: {key}"
+            );
+        }
+        assert_eq!(
+            localize("Claude needs your permission to use Bash"),
+            "Claude가 Bash 사용 권한을 요청합니다"
+        );
+        assert_eq!(
+            localize("  Claude is waiting for your input\n"),
+            "Claude가 작업을 마쳤습니다"
+        );
+    }
+
+    #[test]
+    fn unknown_texts_pass_through() {
+        for text in [
+            "",
+            "Build finished in 3s, see log",
+            "Claude needs your permission to use ",
+            "Approval requested:",
+            "finished",
+            "Codex wants to edit ",
+            "빌드 끝",
+        ] {
+            assert_eq!(localize(text), text);
+            assert_eq!(kind(text), Kind::Other, "{text}");
+        }
+    }
+
+    #[test]
+    fn classifies_agent_texts() {
+        assert_eq!(kind("Claude is waiting for your input"), Kind::Done);
+        assert_eq!(kind("Agent turn complete"), Kind::Done);
+        assert_eq!(kind("tester finished"), Kind::Done);
+        assert_eq!(
+            kind("Claude needs your permission to use Bash"),
+            Kind::Permission
+        );
+        assert_eq!(kind("Approval requested: rm -rf build"), Kind::Permission);
+        assert_eq!(kind("Codex wants to edit 2 files"), Kind::Permission);
+        assert_eq!(kind("Claude Code needs your input"), Kind::Answer);
+        assert_eq!(kind("Plan mode prompt: Go?"), Kind::Answer);
+        assert_eq!(kind("dialog open"), Kind::Answer);
+        assert_eq!(kind("Claude Code login successful"), Kind::Other);
+        assert_eq!(kind("tester failed"), Kind::Other);
+    }
+
+    #[test]
+    fn waiting_body_reads_naturally() {
+        assert_eq!(
+            waiting_body(Some("input needed")),
+            tr_args("app.agent.waiting_what", &[("what", &"입력 필요")])
+        );
+        // 알림 문장은 문장 그대로 쓴다(겹친 "기다립니다 (… 요청합니다)"가 되지 않게).
+        assert_eq!(
+            waiting_body(Some("Claude needs your permission to use Bash")),
+            "Claude가 Bash 사용 권한을 요청합니다"
+        );
+        assert_eq!(
+            waiting_body(Some("custom text")),
+            tr_args("app.agent.waiting_what", &[("what", &"custom text")])
+        );
+        assert_eq!(waiting_body(None), tr("app.agent.waiting"));
     }
 }

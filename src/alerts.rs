@@ -78,6 +78,9 @@ impl CozzleApp {
         failed: bool,
     ) {
         let (title, body) = (title.into(), body.into());
+        if let Some(Target::Tab(id)) = &target {
+            self.tab_alerts.insert(*id, std::time::Instant::now());
+        }
         // 사용자가 보고 있어도 운영체제 알림은 늘 띄운다. 끄려면 설정의 시스템 알림을 끈다.
         if self.settings.system_notifications {
             crate::notify::send(&title, &body, self.alert_seq, target.as_ref());

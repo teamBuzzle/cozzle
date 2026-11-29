@@ -23,6 +23,7 @@ UI labels below are given in English. The user's UI may be in another language, 
 - Browser tabs are shared with the user. Do not close the tab they are looking at; open another with `--name` or `--new` when you need to keep their page.
 - When you point the user at a file or line, open it with `cozzle open <file> --line N` instead of only writing the path.
 - When you finish or need the user's input, send `cozzle notify "<title>" "<body>"`. It goes to the in-app list and, unless the user turned system notifications off, to the OS. Send it for completions and requests only, not progress.
+- Write the title and body in the language the user writes to you in, because cozzle shows them as you send them. If the conversation does not show it, use the cozzle UI language from `cozzle settings get language` (a code such as `ko` or `de`; `system` means the OS language).
 - Workspaces, tabs and browser URLs are restored when cozzle restarts, and running Claude Code and Codex sessions resume with `--resume`.
 </tabs>
 
@@ -70,7 +71,7 @@ When you need to sign in to a site, follow these steps. Pass the same `--tab <id
 3. Run `cozzle browser logins` (site and username only; `matchesTab` says whether it is that tab's site), then run `cozzle browser login --account <username> --submit` once. It waits for loading and handles username-first forms (username, next, password, submit) in one call; `result` is `submitted`, `needs-2fa` or, without `--submit`, `filled`/`username-only`.
 4. If `result` is `needs-2fa`, run `cozzle browser otp --submit`; cozzle generates and fills the code.
 5. After the login the page navigates to a new document, and `eval` and the other commands work again. Check the result with `snapshot` or `text`.
-6. If no login is saved for the site and the user gave you credentials for it (asking you to sign in or save them), save them first with `printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <username> --password-stdin` (add `--totp-secret-stdin` and put the 2FA secret on a second line if given), then continue with step 3. Otherwise ask with `cozzle notify "Login needed" "Please sign in to <site> in the cozzle browser"` and `wait` for the login to finish.
+6. If no login is saved for the site and the user gave you credentials for it (asking you to sign in or save them), save them first with `printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <username> --password-stdin` (add `--totp-secret-stdin` and put the 2FA secret on a second line if given), then continue with step 3. Otherwise ask with `cozzle notify "<login needed>" "<sign in to the site in the cozzle browser>"`, written in the user's language, and `wait` for the login to finish.
 Security rules, because the agent must never hold the user's credentials:
 - You never receive passwords or codes. cozzle fills them in an isolated script world and returns only which field kinds it filled. Never ask the user for a password, read a password field (screen, `eval`, `html`), or `fill`/`type` one yourself.
 - After a fill, `eval`, `html`, `storage`, `console`, `network`, `tools` and `call` are blocked on that page until it navigates away; use `snapshot`, `text` and `wait`. `snapshot` always shows password and code fields as `filled` only.

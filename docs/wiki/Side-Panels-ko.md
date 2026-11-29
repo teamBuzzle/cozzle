@@ -26,6 +26,9 @@ sources:
   - id: notify
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/notify.rs
     title: "src/notify.rs"
+  - id: agent-state
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_state.rs
+    title: "src/agent_state.rs"
   - id: file-ops
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/file_ops.rs
     title: "src/file_ops.rs"
@@ -236,6 +239,11 @@ cozzle 안 알림을 모으고, 운영체제 알림으로도 띄웁니다.[^noti
 - 커밋·올리기 결과, 파일 열기·저장 실패
 - 에이전트가 `cozzle notify "제목" "내용"`을 부를 때
 
+알림 언어:
+- Claude Code와 Codex는 알림을 영어로만 보냅니다. cozzle은 아는 알림("Claude needs your permission to use Bash", Codex의 "Approval requested: …" 등)을 cozzle 화면 언어로 바꿔 보이고, 도구 이름·명령은 받은 그대로 둡니다. 모르는 글은 그대로 보입니다.[^agent-state]
+- Claude Code는 차례를 마치고 1분 동안 쉬면 "Claude is waiting for your input"을 보냅니다. cozzle은 이것을 입력 요청이 아니라 마침 알림("Claude가 작업을 마쳤습니다")으로 보이고, 그 탭에 90초 안에 다른 알림이 있었으면 띄우지 않습니다.
+- 에이전트 안내에는 `cozzle notify`의 제목·내용을 사용자가 쓰는 언어(모르면 cozzle 화면 언어)로 쓰라고 적혀 있습니다.
+
 운영체제 알림:
 - 모든 알림이 운영체제 알림으로도 뜹니다. 그 탭을 보고 있어도 뜹니다.
 - [설정](Settings-ko.md) → 에이전트 → **시스템 알림**으로 끕니다. 기본값은 켜짐입니다. 같은 자리의 **알림 테스트** 버튼으로 운영체제 알림이 뜨는지 확인합니다.
@@ -269,6 +277,7 @@ cozzle 안 알림을 모으고, 운영체제 알림으로도 띄웁니다.[^noti
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^sessions]: [src/sessions.rs](../../src/sessions.rs)
 [^notify]: [src/notify.rs](../../src/notify.rs)
+[^agent-state]: [src/agent_state.rs](../../src/agent_state.rs), [locales/ko.json](../../locales/ko.json)
 [^file-ops]: [src/file_ops.rs](../../src/file_ops.rs)
 [^scm]: [src/scm_view.rs](../../src/scm_view.rs), [src/scm.rs](../../src/scm.rs)
 [^search]: [src/search.rs](../../src/search.rs)

@@ -2,6 +2,8 @@
 
 ## 2026-11-29
 
+* **Update**: Right panel Notifications and AI Agents (EN and KO): Claude Code and Codex notifications that cozzle knows are shown in the cozzle UI language (tool names and commands kept); Claude Code's idle "Claude is waiting for your input" is a finished notice, skipped when the tab had a notification in the last 90 seconds, and no longer counts as **Needs Input**; cozzle's own waiting notification is sent only for permission and question waits; agents write `cozzle notify` text in the user's language.
+
 * **Update**: AI Agents (EN and KO) Subagents: Codex sub-agents (`spawn_agent`, one log per sub-agent linked by `parent_thread_id`) appear under the Codex tab with running/done/stopped from turn marks and open in the subagent view; nested subagents sit under their parent, indented; a Claude Code tab without a session file, hook record or `--resume` gets the one log first written after its start in that folder, never one another process may own. FAQ: Codex limit removed, resumed-in-place limit added. Cozzle CLI: `cozzle agents` covers Codex and adds `parent`.
 
 * **Update**: Right panel Notifications (EN and KO): unread rows have an accent bar and a bold title, read rows are dimmed, opening the list no longer marks everything read, and **Mark All as Read** (모두 읽음) marks them all. Getting Started: update card buttons sit at the bottom right with the main button rightmost. Workspaces and Tabs: the split border drags either way and each pane keeps at least 15%.

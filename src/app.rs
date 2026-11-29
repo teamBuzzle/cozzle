@@ -57,6 +57,8 @@ mod term_link;
 #[path = "term_scroll.rs"]
 mod term_scroll;
 
+/// 탭에 알림을 띄운 뒤 이만큼 안에 온 "마쳤다" 터미널 알림은 보내지 않는다.
+const DONE_QUIET: std::time::Duration = std::time::Duration::from_secs(90);
 const SIDEBAR_WIDTH: f32 = 240.;
 const INSPECTOR_WIDTH: f32 = 304.;
 /// 끌어서 바꾸는 사이드바 넓이의 범위.
@@ -159,6 +161,8 @@ pub struct CozzleApp {
     tab_branches: std::collections::HashMap<usize, (String, bool)>,
     /// 탭 터미널이 마지막으로 알림을 보낸 때. 입력 대기 알림이 겹치지 않게 본다.
     terminal_notices: std::collections::HashMap<usize, std::time::Instant>,
+    /// 탭을 가리키는 알림을 마지막으로 띄운 때. 마쳤다는 터미널 알림이 겹치지 않게 본다.
+    tab_alerts: std::collections::HashMap<usize, std::time::Instant>,
     /// 우측 검색 패널.
     search: search_view::SearchUi,
     /// 저장소마다 따로 적는 커밋 메시지 칸. 소스 제어 패널을 그릴 때 만든다.
@@ -458,6 +462,7 @@ impl CozzleApp {
             agent_done: Default::default(),
             tab_branches: Default::default(),
             terminal_notices: Default::default(),
+            tab_alerts: Default::default(),
             search,
             commit_inputs: Default::default(),
             scm: Default::default(),
@@ -1588,12 +1593,11 @@ impl CozzleApp {
             let Some((w, _)) = self.find_tab(tab) else {
                 continue;
             };
-            let body = match state {
-                crate::agent_state::State::Waiting(Some(what)) => {
-                    tr_args("app.agent.waiting_what", &[("what", &what)])
-                }
-                _ => tr("app.agent.waiting").to_owned(),
+            let what = match &state {
+                crate::agent_state::State::Waiting { what, .. } => what.as_deref(),
+                crate::agent_state::State::Busy => None,
             };
+            let body = crate::agent_state::waiting_body(what);
             let title = tr_args(
                 "app.agent.waiting_title",
                 &[("name", &self.workspaces[w].name)],
@@ -3566,18 +3570,31 @@ impl CozzleApp {
                 }
             }
             TerminalEvent::Notification { title, body } => {
+                use crate::agent_state::{Kind, kind, localize};
+                let id = self.workspaces[workspace].tabs[index].id;
+                let now = std::time::Instant::now();
+                // 마쳤다는 알림(Claude Code가 오래 쉬면 보내는 "입력을 기다린다" 포함)은 그 탭에 방금
+                // 다른 알림을 띄웠으면 보내지 않는다. 쉬는 알림은 마친 지 60초 뒤에 오므로 그보다 넉넉히 본다.
+                let done = kind(body) == Kind::Done || kind(title) == Kind::Done;
+                if done
+                    && self
+                        .tab_alerts
+                        .get(&id)
+                        .is_some_and(|at| now.duration_since(*at) < DONE_QUIET)
+                {
+                    return;
+                }
                 let title = if title.is_empty() {
-                    tr("app.terminal.notification")
+                    tr("app.terminal.notification").to_owned()
                 } else {
-                    title.as_ref()
+                    localize(title)
                 };
                 let place = self.workspaces[workspace].name.clone();
-                let id = self.workspaces[workspace].tabs[index].id;
-                self.terminal_notices.insert(id, std::time::Instant::now());
+                self.terminal_notices.insert(id, now);
                 self.alert_at(
                     Some(crate::notify::Target::Tab(id)),
                     format!("{title} · {place}"),
-                    body.to_string(),
+                    localize(body),
                     false,
                 );
             }
@@ -4192,15 +4209,18 @@ fn agent_state_badge(
         .gap(px(4.))
         .text_size(px(theme::TEXT_CAPTION));
     let badge = match state {
-        Some(State::Waiting(what)) => {
+        Some(state @ State::Waiting { what, .. }) => {
             let tip = match what {
-                Some(what) => tr_args("agent.state.waiting_tip_what", &[("what", what)]),
+                Some(what) => tr_args(
+                    "agent.state.waiting_tip_what",
+                    &[("what", &crate::agent_state::localize(what))],
+                ),
                 None => tr("agent.state.waiting_tip").to_owned(),
             };
             base.text_color(theme::modified())
                 .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
                 .child(div().size(px(6.)).rounded_full().bg(theme::modified()))
-                .child(State::Waiting(None).label())
+                .child(state.label())
         }
         Some(State::Busy) => {
             // 일하는 동안 점이 숨 쉰다. "동작 줄이기"면 멈춘 채 그린다.
