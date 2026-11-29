@@ -136,9 +136,9 @@ For Claude Code, the row also shows what the agent is doing:
 
 | Badge | Meaning |
 |---|---|
-| **Working** (작업 중) with a pulsing dot | The agent is working. With reduce motion on, the dot stays still |
-| **Needs Input** (입력 대기) in the Claude color | The agent waits for you, for example for a permission. The tooltip shows what it asks. cozzle also sends a notification after 1.5 seconds, unless Claude Code already sent one |
-| **Done** (마침) with a check | The agent finished while you looked at another tab. It goes away when you open the tab |
+| Blue **Working** (작업 중) with a pulsing dot | The agent is working. With reduce motion on, the dot stays still |
+| Yellow **Needs Input** (입력 대기) | The agent waits for you, for example for a permission. The tooltip shows what it asks. cozzle also sends a notification after 1.5 seconds, unless Claude Code already sent one |
+| Green **Done** (마침) with a check | The agent finished while you looked at another tab. It goes away when you open the tab |
 
 cozzle reads the state from `<config folder>/sessions/<pid>.json` when Claude Code writes it. Otherwise it uses hooks: the same `--settings` that sets the [status line](#usage-and-context-display) also adds a `cozzle-cli agent-hook` hook for `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart` and `SessionEnd`. Claude Code runs these together with your own hooks. The hook prints nothing and always succeeds, so it never changes what Claude Code does. A stop with `Esc` sends no hook, so cozzle also checks whether the last turn in the session log is an interruption. The status is checked every 2 seconds.[^cli]
 

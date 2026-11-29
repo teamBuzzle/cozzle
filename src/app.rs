@@ -4021,8 +4021,8 @@ fn icon(name: &str, size: f32, color: Rgba) -> Svg {
         .text_color(color)
 }
 
-/// 사이드바 탭 줄 오른쪽의 Claude Code 상태. 입력 대기는 눈에 띄게, 작업 중은 숨 쉬는 점으로 조용히,
-/// 보지 않는 사이 마쳤으면 체크로. 마우스를 올리면 무엇인지 적는다.
+/// 사이드바 탭 줄 오른쪽의 Claude Code 상태. 색으로 가린다: 작업 중 파랑(숨 쉬는 점), 입력 대기 노랑,
+/// 보지 않는 사이 마쳤으면 초록 체크. 마우스를 올리면 무엇인지 적는다.
 fn agent_state_badge(
     tab: usize,
     state: Option<&crate::agent_state::State>,
@@ -4042,9 +4042,9 @@ fn agent_state_badge(
                 Some(what) => tr_args("agent.state.waiting_tip_what", &[("what", what)]),
                 None => tr("agent.state.waiting_tip").to_owned(),
             };
-            base.text_color(theme::claude())
+            base.text_color(theme::modified())
                 .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
-                .child(div().size(px(6.)).rounded_full().bg(theme::claude()))
+                .child(div().size(px(6.)).rounded_full().bg(theme::modified()))
                 .child(State::Waiting(None).label())
         }
         Some(State::Busy) => {
@@ -4052,7 +4052,7 @@ fn agent_state_badge(
             let dot = div()
                 .size(px(6.))
                 .rounded_full()
-                .bg(theme::text_muted())
+                .bg(theme::accent())
                 .with_animation(
                     ("agent-busy", tab),
                     Animation::new(crate::motion::PULSE)
@@ -4060,7 +4060,7 @@ fn agent_state_badge(
                         .with_easing(crate::motion::ease_in_out),
                     |d, t| d.opacity(1. - 0.6 * (t * std::f32::consts::PI).sin()),
                 );
-            base.text_color(theme::text_muted())
+            base.text_color(theme::accent())
                 .tooltip(tip(tr("agent.state.busy_tip")))
                 .child(dot)
                 .child(State::Busy.label())
@@ -5421,16 +5421,6 @@ impl CozzleApp {
                                     .child(label)
                                     .into_any_element()
                             })
-                            // 나눠 보는 워크스페이스면 탭이 든 칸을 작게 적는다.
-                            .children(self.pane_of(index, tab_index).zip(self.split.as_ref()).map(
-                                |(pane, split)| {
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_size(px(10.))
-                                        .text_color(theme::text_muted())
-                                        .child(split::pane_name(split.down, pane))
-                                },
-                            ))
                             .children(
                                 self.tab_branches
                                     .get(&tab_id)
