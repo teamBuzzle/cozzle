@@ -42,6 +42,7 @@ mod settings;
 mod shortcuts;
 mod snippets;
 mod subagents;
+mod term_activity;
 #[cfg(debug_assertions)]
 mod test_input;
 mod theme;

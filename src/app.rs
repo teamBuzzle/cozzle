@@ -149,8 +149,10 @@ pub struct CozzleApp {
     /// 가려진 같은 이름 항목까지 펼친 줄(도구, 묶음, 이름).
     agent_shadow_open: std::collections::HashSet<(agent_config::Tool, &'static str, String)>,
     usage: Usage,
-    /// 탭에서 도는 Claude Code의 작업 상태. 탭 번호로 찾는다.
+    /// 탭에서 도는 에이전트(Claude Code·Codex)의 작업 상태. 탭 번호로 찾는다.
     agent_states: std::collections::HashMap<usize, crate::agent_state::Tracked>,
+    /// 에이전트 탭의 터미널 출력 흐름. 상태를 알리지 않는 에이전트의 작업 중을 가늠한다.
+    agent_streams: std::collections::HashMap<usize, crate::agent_state::Streaming>,
     /// 보지 않는 사이 일을 마친 에이전트 탭. 그 탭을 보면 지운다.
     agent_done: std::collections::HashSet<usize>,
     /// 에이전트 탭 작업 폴더의 (브랜치, 떨어진 HEAD인지). 상태와 함께 읽는다.
@@ -450,6 +452,7 @@ impl CozzleApp {
             agent_shadow_open: Default::default(),
             usage: Usage::default(),
             agent_states: Default::default(),
+            agent_streams: Default::default(),
             agent_done: Default::default(),
             tab_branches: Default::default(),
             terminal_notices: Default::default(),
@@ -574,6 +577,28 @@ impl CozzleApp {
         crate::test_input::start(window, cx);
         Self::watch_files(window, cx);
         Self::watch_agent_states(cx);
+        // 터미널에 누른 키는 그 탭의 입력으로 적는다. 바로 뒤의 메아리를 에이전트의 일로 치지 않게 한다.
+        let weak = cx.weak_entity();
+        cx.intercept_keystrokes(move |_, window, cx| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let focused = this
+                .read(cx)
+                .workspaces
+                .iter()
+                .flat_map(|ws| &ws.tabs)
+                .find(|t| {
+                    t.terminal
+                        .as_ref()
+                        .is_some_and(|term| term.read(cx).focus_handle().is_focused(window))
+                })
+                .map(|t| t.id);
+            if let Some(id) = focused {
+                crate::term_activity::note_input(id);
+            }
+        })
+        .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             crate::motion::sync_reduce_motion(cx);
             // 창이 다시 앞에 오면 보이는 그래프를 가져온다(너무 잦으면 그래프 쪽에서 건너뛴다).
@@ -1446,15 +1471,11 @@ impl CozzleApp {
                             .map(|(tab, claude, cwd)| {
                                 let state = claude.and_then(crate::agent_state::read);
                                 let branch = cwd.and_then(|d| crate::workspace::head_branch(&d));
-                                ((tab, claude.map(|_| state)), (tab, branch))
+                                ((tab, state), (tab, branch))
                             })
                             .unzip()
                     })
                     .await;
-                let read: Vec<_> = read
-                    .into_iter()
-                    .filter_map(|(tab, state)| Some((tab, state?)))
-                    .collect();
                 if this
                     .update(cx, |this, cx| {
                         let branches: std::collections::HashMap<_, _> = branches
@@ -1506,11 +1527,12 @@ impl CozzleApp {
 
     fn apply_agent_states(
         &mut self,
-        read: Vec<(usize, Option<crate::agent_state::State>)>,
+        read: Vec<(usize, Option<Option<crate::agent_state::State>>)>,
         cx: &mut Context<Self>,
     ) {
         let now = std::time::Instant::now();
         let mut next = std::collections::HashMap::new();
+        let mut streams = std::collections::HashMap::new();
         let mut alerts = Vec::new();
         let before = self.agent_done.clone();
         // 본 탭과 없어진 탭의 마침 표시는 지운다.
@@ -1523,7 +1545,16 @@ impl CozzleApp {
         let mut done = std::mem::take(&mut self.agent_done);
         done.retain(|id| tabs.contains(id) && !self.tab_shown(*id));
         self.agent_done = done;
-        for (tab, state) in read {
+        for (tab, reported) in read {
+            let times = crate::term_activity::times(tab);
+            let stream = crate::agent_state::stream_step(
+                self.agent_streams.get(&tab).copied().unwrap_or_default(),
+                times.output,
+                times.input,
+                now,
+            );
+            streams.insert(tab, stream);
+            let state = crate::agent_state::decide(reported, &stream, now);
             // 일하다 멈췄는데 그 탭을 안 보고 있으면 마쳤다고 표시한다. 다시 일하면 지운다.
             if state.is_some() {
                 self.agent_done.remove(&tab);
@@ -1546,6 +1577,7 @@ impl CozzleApp {
                 .iter()
                 .any(|(tab, t)| self.agent_states.get(tab).map(|p| &p.state) != Some(&t.state));
         self.agent_states = next;
+        self.agent_streams = streams;
         for (tab, state) in alerts {
             let Some((w, _)) = self.find_tab(tab) else {
                 continue;
@@ -3143,14 +3175,25 @@ impl CozzleApp {
         if !input.is_empty() {
             options = options.with_input(input);
         }
+        // 출력이 오고 간 때를 적는 원천으로 감싼다(`term_activity`).
+        let id = tab.id;
         let terminal = match Self::host_source(tab, &options, replay_file, persistent) {
             #[cfg(unix)]
-            Some(source) => {
+            Some(inner) => {
+                let source = crate::term_activity::Tap { tab: id, inner };
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime());
                 cx.new(|cx| TerminalState::new(engine, config, window, cx))
             }
-            _ => cx.new(|cx| TerminalState::local(options, config, window, cx)),
+            _ => {
+                let inner = gpui_cn::terminal::LocalPty::new(options.clone());
+                let source = crate::term_activity::Tap { tab: id, inner };
+                // TerminalState::local과 같은 엔진이다.
+                let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
+                    .with_abnormal_exit_runtime(options.abnormal_exit_runtime())
+                    .with_input(options.input().to_vec());
+                cx.new(|cx| TerminalState::new(engine, config, window, cx))
+            }
         };
         terminal.update(cx, |state, cx| state.set_font_size(font, cx));
         cx.subscribe(&terminal, Self::on_terminal_event).detach();
@@ -3466,6 +3509,10 @@ impl CozzleApp {
                     error.to_string(),
                     true,
                 );
+            }
+            TerminalEvent::Focused => {
+                crate::term_activity::note_input(self.workspaces[workspace].tabs[index].id);
+                return;
             }
             TerminalEvent::Exited(status) => {
                 if status.is_abnormal() {
@@ -4021,7 +4068,7 @@ fn icon(name: &str, size: f32, color: Rgba) -> Svg {
         .text_color(color)
 }
 
-/// 사이드바 탭 줄 오른쪽의 Claude Code 상태. 색으로 가린다: 작업 중 파랑(숨 쉬는 점), 입력 대기 노랑,
+/// 사이드바 탭 줄 오른쪽의 에이전트 상태. 색으로 가린다: 작업 중 파랑(숨 쉬는 점), 입력 대기 노랑,
 /// 보지 않는 사이 마쳤으면 초록 체크. 마우스를 올리면 무엇인지 적는다.
 fn agent_state_badge(
     tab: usize,

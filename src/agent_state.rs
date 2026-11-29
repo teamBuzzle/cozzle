@@ -3,6 +3,7 @@
 //! Claude Code는 `<설정 폴더>/sessions/<pid>.json`의 `status`(`busy`·`waiting`·`idle`·`shell`)와
 //! `waitingFor`(예: `input needed`)를 갱신한다. 이 파일이 없는 판(예: `--resume`으로 연 세션)도 있어,
 //! cozzle이 붙인 훅(`cozzle agent-hook`)이 남기는 `<상태 폴더>/<세션 id>.state`를 함께 읽는다.
+//! 둘 다 없는 탭(훅을 붙이기 전에 띄운 Claude Code, Codex)은 터미널 출력이 이어지는지로 작업 중을 가늠한다.
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -33,11 +34,11 @@ impl State {
     }
 }
 
-/// 그 pid의 Claude Code 상태. 작업 중·입력 대기가 아니면 None.
+/// 그 pid의 Claude Code가 알린 상태. 바깥 None은 알린 것이 없음, 안쪽 None은 쉬는 중.
 /// 세션 정보 파일에 상태가 적혀 있으면 그것을, 없으면 훅이 남긴 상태를 따른다.
-pub fn read(pid: u32) -> Option<State> {
+pub fn read(pid: u32) -> Option<Option<State>> {
     match sessions::claude_pid_info(pid) {
-        Some(info) if info["status"].is_string() => parse(&info),
+        Some(info) if info["status"].is_string() => Some(parse(&info)),
         _ => hook_state(&sessions::statusline_dir()?, pid),
     }
 }
@@ -260,6 +261,8 @@ fn has_pid(record: &Value, pid: u32) -> bool {
 fn hook_event(input: &Value) -> Option<(&'static str, Option<String>)> {
     match input["hook_event_name"].as_str()? {
         "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => Some(("busy", None)),
+        // 대화 압축 뒤의 SessionStart는 차례 한가운데서 온다. 쉬는 것으로 바꾸지 않는다.
+        "SessionStart" if input["source"] == "compact" => None,
         "Stop" | "SessionStart" => Some(("idle", None)),
         "SessionEnd" => Some(("end", None)),
         "Notification" => {
@@ -286,12 +289,12 @@ fn hook_event(input: &Value) -> Option<(&'static str, Option<String>)> {
     }
 }
 
-/// 그 pid가 남긴 훅 상태 중 가장 새것.
-fn hook_state(dir: &Path, pid: u32) -> Option<State> {
+/// 그 pid가 남긴 훅 상태 중 가장 새것. 훅이 남긴 것이 없으면 None.
+fn hook_state(dir: &Path, pid: u32) -> Option<Option<State>> {
     let (_, record) = hook_records(dir)
         .filter(|(_, r)| has_pid(r, pid))
         .max_by_key(|(_, r)| r["at"].as_u64().unwrap_or(0))?;
-    match record["state"].as_str()? {
+    Some(match record["state"].as_str().unwrap_or_default() {
         // Esc로 멈추면 훅이 오지 않는다. 기록 끝의 중단 표시로 안다.
         "busy"
             if record["transcript"]
@@ -305,6 +308,59 @@ fn hook_state(dir: &Path, pid: u32) -> Option<State> {
             record["message"].as_str().map(str::to_owned),
         )),
         _ => None,
+    })
+}
+
+/// 출력이 이만큼 안에 왔으면 이번 확인에서 출력이 있었다고 본다.
+const OUTPUT_FRESH: Duration = Duration::from_millis(1800);
+/// 출력이 이만큼 끊기면 쉬는 것으로 돌아간다.
+const OUTPUT_SILENT: Duration = Duration::from_secs(3);
+/// 입력·크기 바꿈 뒤 이만큼 안의 출력은 메아리·다시 그림이라 일로 치지 않는다.
+const ECHO: Duration = Duration::from_millis(300);
+/// 작업 중으로 보려면 출력이 이어진 확인 횟수. 한 번 튄 출력에 깜박이지 않게 한다.
+const STREAM_POLLS: u32 = 2;
+/// 훅이 쉰다고 했어도 출력이 이만큼 이어지면 작업 중으로 본다(놓친 훅).
+const HOOK_OVERRIDE: Duration = Duration::from_secs(5);
+
+/// 확인할 때마다 이어 세는 탭 출력.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Streaming {
+    polls: u32,
+    since: Option<Instant>,
+}
+
+/// 마지막 출력(`output`)과 입력(`input`) 시각으로 출력 흐름을 갱신한다.
+pub fn stream_step(
+    prev: Streaming,
+    output: Option<Instant>,
+    input: Option<Instant>,
+    now: Instant,
+) -> Streaming {
+    let Some(output) = output.filter(|o| now.duration_since(*o) < OUTPUT_SILENT) else {
+        return Streaming::default();
+    };
+    let echo = input.is_some_and(|i| output.checked_duration_since(i).is_some_and(|d| d <= ECHO));
+    if now.duration_since(output) > OUTPUT_FRESH || echo {
+        return prev;
+    }
+    Streaming {
+        polls: prev.polls + 1,
+        since: prev.since.or(Some(now)),
+    }
+}
+
+/// 보일 상태. 알린 상태가 앞서고, 입력 대기는 알린 것만 따른다.
+/// 알린 것이 없으면 출력 흐름으로, 쉰다고 했는데 출력이 오래 이어지면 작업 중으로 본다.
+pub fn decide(reported: Option<Option<State>>, stream: &Streaming, now: Instant) -> Option<State> {
+    let streaming = stream.polls >= STREAM_POLLS;
+    match reported {
+        Some(Some(state)) => Some(state),
+        Some(None) => (streaming
+            && stream
+                .since
+                .is_some_and(|t| now.duration_since(t) >= HOOK_OVERRIDE))
+        .then_some(State::Busy),
+        None => streaming.then_some(State::Busy),
     }
 }
 
@@ -453,7 +509,7 @@ mod tests {
         };
         let none = serde_json::json!({});
         hook("UserPromptSubmit", none.clone());
-        assert_eq!(hook_state(&dir, 42), Some(State::Busy));
+        assert_eq!(hook_state(&dir, 42), Some(Some(State::Busy)));
         // 다른 프로세스의 상태는 따르지 않는다.
         assert_eq!(hook_state(&dir, 7), None);
         #[cfg(unix)]
@@ -474,20 +530,29 @@ mod tests {
         );
         assert_eq!(
             hook_state(&dir, 41),
-            Some(State::Waiting(Some(
+            Some(Some(State::Waiting(Some(
                 "Claude needs your permission to use Bash".into()
-            )))
+            ))))
         );
         // 모르는 알림은 상태를 바꾸지 않는다.
         hook(
             "Notification",
             serde_json::json!({"notification_type": "auth_success"}),
         );
-        assert!(matches!(hook_state(&dir, 41), Some(State::Waiting(_))));
+        assert!(matches!(
+            hook_state(&dir, 41),
+            Some(Some(State::Waiting(_)))
+        ));
         hook("PostToolUse", none.clone());
-        assert_eq!(hook_state(&dir, 41), Some(State::Busy));
+        assert_eq!(hook_state(&dir, 41), Some(Some(State::Busy)));
+        // 대화 압축 뒤 SessionStart는 일하는 중을 지우지 않는다.
+        hook("SessionStart", serde_json::json!({"source": "compact"}));
+        assert_eq!(hook_state(&dir, 41), Some(Some(State::Busy)));
         hook("Stop", none.clone());
-        assert_eq!(hook_state(&dir, 41), None);
+        assert_eq!(hook_state(&dir, 41), Some(None));
+        hook("UserPromptSubmit", none.clone());
+        hook("SessionStart", serde_json::json!({"source": "clear"}));
+        assert_eq!(hook_state(&dir, 41), Some(None));
         hook(
             "SessionEnd",
             serde_json::json!({"reason": "prompt_input_exit"}),
@@ -683,5 +748,59 @@ mod tests {
         let (_, alert) = step(a.as_ref(), wait(), notice, t0 + Duration::from_secs(4));
         assert!(!alert);
         assert!(step(None, None, None, t0).0.is_none());
+    }
+
+    #[test]
+    fn output_stream_debounces_and_ignores_echo() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let poll = |s: Streaming, out: u64, input: Option<u64>, now: u64| {
+            stream_step(s, Some(ms(out)), input.map(ms), ms(now))
+        };
+        let busy = |s: &Streaming, now: u64| decide(None, s, ms(now)) == Some(State::Busy);
+        // 한 번 튄 출력은 작업 중이 아니고, 두 번 이어지면 작업 중이다.
+        let s = poll(Streaming::default(), 9_900, None, 10_000);
+        assert!(!busy(&s, 10_000));
+        let s = poll(s, 11_950, None, 12_000);
+        assert!(busy(&s, 12_000));
+        // 확인 사이 잠깐 조용해도 3초 전에는 그대로 둔다.
+        let s2 = poll(s, 12_000, None, 14_500);
+        assert!(busy(&s2, 14_500));
+        // 3초 넘게 조용하면 쉰다.
+        let s2 = poll(s2, 12_000, None, 15_100);
+        assert!(!busy(&s2, 15_100));
+        assert_eq!(stream_step(s, None, None, ms(16_000)), Streaming::default());
+
+        // 키를 누른 직후의 출력(메아리)은 세지 않는다.
+        let mut s = Streaming::default();
+        for t in [20_000, 22_000, 24_000] {
+            s = poll(s, t + 20, Some(t), t + 100);
+        }
+        assert!(!busy(&s, 24_100));
+        // 키를 누른 뒤에도 출력이 이어지면 센다.
+        let s = poll(Streaming::default(), 30_900, Some(30_000), 31_000);
+        let s = poll(s, 32_900, Some(30_000), 33_000);
+        assert!(busy(&s, 33_000));
+    }
+
+    #[test]
+    fn reported_state_comes_first() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let wait = State::Waiting(Some("x".into()));
+        let mut s = Streaming::default();
+        // 출력이 없어도 알린 상태를 따른다.
+        assert_eq!(decide(Some(Some(State::Busy)), &s, t0), Some(State::Busy));
+        assert_eq!(decide(Some(Some(wait.clone())), &s, t0), Some(wait.clone()));
+        assert_eq!(decide(Some(None), &s, t0), None);
+        for t in (0..=8_000).step_by(2_000) {
+            s = stream_step(s, Some(ms(t)), None, ms(t));
+        }
+        // 출력이 흘러도 입력 대기는 그대로다.
+        assert_eq!(decide(Some(Some(wait.clone())), &s, ms(8_000)), Some(wait));
+        // 쉰다는 훅은 출력이 5초 넘게 이어지기 전까지 따른다.
+        assert_eq!(decide(Some(None), &s, ms(2_000)), None);
+        assert_eq!(decide(Some(None), &s, ms(8_000)), Some(State::Busy));
+        assert_eq!(decide(None, &s, ms(8_000)), Some(State::Busy));
     }
 }
