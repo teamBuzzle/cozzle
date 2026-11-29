@@ -2,6 +2,17 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.10.2](https://github.com/teamBuzzle/cozzle/releases/tag/v0.10.2) - 2026-11-29
+
+### Bug fixes
+
+- **cli:** 앱을 다시 켠 뒤 살아남은 터미널에서도 cozzle 명령이 새 앱을 찾는다 ([0229fba](https://github.com/teamBuzzle/cozzle/commit/0229fba45de2a9abf04db239e50f0646f79866c8))
+- **sidebar:** 보고 있는 워크스페이스에 닫기 단추를 늘 보이고 마지막 하나는 흐리게 까닭을 알린다 ([ebf60b8](https://github.com/teamBuzzle/cozzle/commit/ebf60b82b5d01216be51ae96be36a15f868b9312))
+- **browser:** Draw 상자가 안쪽 스크롤·iframe·고정 요소·확대에서도 요소에 붙어 있게 한다 ([c96d532](https://github.com/teamBuzzle/cozzle/commit/c96d5320c51363619c8ead565931b6fd1df2302f))
+- **browser:** 뒤에서 여는 탭과 에이전트 브라우저 명령이 사용자 화면·키 입력을 빼앗지 않게 하고 메뉴가 열려도 페이지를 숨기지 않는다 ([b56c674](https://github.com/teamBuzzle/cozzle/commit/b56c6743c3623b1a22b561f72bb308351007dae1))
+- **browser:** 주소는 실제로 연 문서 주소로 보이고 open이 취소·실패한 이동을 오류로 답한다 ([66233e9](https://github.com/teamBuzzle/cozzle/commit/66233e93f499ec2e4c871d50508267df6ed24b90))
+- **ui:** 나눠 보기 경계를 브라우저 옆에서도 끌고, 넘치는 탭 줄은 아이콘으로 줄인 뒤 가로로 굴린다 ([2821323](https://github.com/teamBuzzle/cozzle/commit/2821323d43a07eb5d83b1ceed3eed5c85d902e6a))
+
 ## [0.10.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.10.1) - 2026-11-29
 
 ### Bug fixes
