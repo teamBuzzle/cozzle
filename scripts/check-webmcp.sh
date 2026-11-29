@@ -30,6 +30,12 @@ cozzle browser call ask --timeout 1000 > ask.txt 2>&1; echo \$? > ask.code
 cozzle browser call frame_echo '{"x":1}' > echo.txt 2>&1
 cozzle browser call cross_origin_tool > cross.txt 2>&1; echo \$? > cross.code
 cozzle browser eval 'JSON.stringify(window.checks)' > checks.txt 2>&1
+# JSON으로 못 바꾸는 값을 돌려도 앱이 꺼지지 않는다(예전에는 패닉으로 앱이 끝났다).
+cozzle browser eval 'NaN' > nan.txt 2>&1
+cozzle browser eval 'new Date(0)' > date.txt 2>&1
+cozzle browser eval '[1, NaN, Infinity]' > arr.txt 2>&1
+cozzle browser eval '(() => { const o = {}; o.o = o; return o; })()' > cyc.txt 2>&1
+cozzle browser eval '1 + 1' > alive.txt 2>&1
 cozzle browser console > console.txt 2>&1
 touch done
 RUN
@@ -68,4 +74,5 @@ grep -q 'x: 1' echo.txt || fail "같은 origin 프레임 도구"
 grep -q '"sameObject":true' checks.txt && grep -q '"badName":"InvalidStateError"' checks.txt \
   && grep -q '"duplicate":"InvalidStateError"' checks.txt && grep -q '"aborted":true' checks.txt || fail "페이지 쪽 API"
 grep -q '\[webmcp\] call add' console.txt || fail "console 기록"
+grep -q '2' alive.txt && kill -0 $pid 2>/dev/null || fail "JSON으로 못 바꾸는 eval 결과 뒤 앱이 살아 있지 않음"
 echo "check-webmcp: ok"

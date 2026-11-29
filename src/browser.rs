@@ -170,6 +170,66 @@ fn filled_check_script(scripted: bool) -> &'static str {
     }
 }
 
+/// WebKit이 돌려준 JavaScript 결과를 JSON 글로. 문자열·수·참거짓·null·배열·객체는 그대로,
+/// JSON에 없는 값(NaN·무한대·날짜 등)은 null이나 설명 글로 바꾼다. 어떤 값이어도 패닉하지 않는다.
+#[cfg(target_os = "macos")]
+unsafe fn js_value_json(value: &objc2::runtime::AnyObject) -> String {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use objc2_foundation::NSString;
+    let is = |name: &str| {
+        AnyClass::get(&std::ffi::CString::new(name).unwrap_or_default())
+            .is_some_and(|c| unsafe { msg_send![value, isKindOfClass: c] })
+    };
+    let description = || -> String {
+        let text: Option<Retained<NSString>> = unsafe { msg_send![value, description] };
+        text.map(|t| t.to_string()).unwrap_or_default()
+    };
+    if is("NSNull") {
+        return "null".into();
+    }
+    if is("NSString") {
+        return serde_json::Value::String(description()).to_string();
+    }
+    if is("NSNumber") {
+        let kind: *const std::ffi::c_char = unsafe { msg_send![value, objCType] };
+        let kind = (!kind.is_null())
+            .then(|| unsafe { std::ffi::CStr::from_ptr(kind) }.to_bytes().to_vec())
+            .unwrap_or_default();
+        if kind == b"c" || kind == b"B" {
+            let b: Bool = unsafe { msg_send![value, boolValue] };
+            return b.as_bool().to_string();
+        }
+        let n: f64 = unsafe { msg_send![value, doubleValue] };
+        return serde_json::Number::from_f64(n).map_or("null".into(), |n| n.to_string());
+    }
+    if is("NSArray") || is("NSDictionary") {
+        let Some(json) = AnyClass::get(c"NSJSONSerialization") else {
+            return "null".into();
+        };
+        // 검사를 먼저 해야 한다. 맞지 않는 값을 바꾸려 하면 예외가 나 앱이 끝난다.
+        let valid: Bool = unsafe { msg_send![json, isValidJSONObject: value] };
+        if valid.as_bool() {
+            let data: Option<Retained<AnyObject>> = unsafe {
+                msg_send![json, dataWithJSONObject: value, options: 0usize, error: std::ptr::null_mut::<*mut AnyObject>()]
+            };
+            if let Some(data) = data {
+                let len: usize = unsafe { msg_send![&*data, length] };
+                let bytes: *const u8 = unsafe { msg_send![&*data, bytes] };
+                if !bytes.is_null() {
+                    let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
+                    return String::from_utf8_lossy(slice).into_owned();
+                }
+            }
+        }
+        // JSON으로 못 바꾸는 배열·객체(NaN을 품거나 자기 자신을 가리키는 것)는 설명 글도 만들지 않는다.
+        // 자기를 품은 객체의 설명은 끝없이 돌아 앱이 멈춘다.
+        return serde_json::Value::String("[unserializable]".into()).to_string();
+    }
+    serde_json::Value::String(description()).to_string()
+}
+
 /// 에이전트 명령 직전에 페이지에 알린다. 그 뒤로는 사용자가 직접 누르기 전까지 패스키 요청을 막고,
 /// `script`(에이전트가 보낸 스크립트)면 그 문서가 끝날 때까지 막는다(browser_passkeys.js).
 fn agent_mark_script(script: bool) -> String {
@@ -666,6 +726,30 @@ impl Browser {
     /// 페이지에서 JavaScript를 돌리고 결과(JSON 글)를 받는다.
     pub fn eval(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
         let (sender, receiver) = smol::channel::bounded(1);
+        // 웹뷰 라이브러리의 콜백은 결과를 JSON으로 못 바꾸면(NaN·날짜·순환 객체 등) 패닉해 앱을 끈다.
+        // macOS에서는 결과를 직접 받아 어떤 값이든 안전하게 JSON 글로 바꾼다.
+        #[cfg(target_os = "macos")]
+        {
+            use wry::WebViewExtMacOS as _;
+            let webview = self.view.read(cx).raw().webview();
+            let block = block2::RcBlock::new(
+                move |result: *mut objc2::runtime::AnyObject, _error: *mut objc2::runtime::AnyObject| {
+                    // SAFETY: WebKit이 넘긴 결과 객체를 메인 스레드에서 읽기만 한다.
+                    let text = unsafe { result.as_ref() }.map(|v| unsafe { js_value_json(v) }).unwrap_or_default();
+                    sender.try_send(text).ok();
+                },
+            );
+            // SAFETY: WKWebView 공개 API를 메인 스레드에서 부른다.
+            unsafe {
+                let _: () = objc2::msg_send![
+                    &*webview,
+                    evaluateJavaScript: &*objc2_foundation::NSString::from_str(js),
+                    completionHandler: &*block
+                ];
+            }
+            return receiver;
+        }
+        #[allow(unreachable_code)]
         let sent = self
             .view
             .read(cx)
@@ -864,12 +948,15 @@ impl Browser {
                 block2::RcBlock::new(move |result: *mut AnyObject, error: *mut AnyObject| {
                     let text = match (result.as_ref(), error.as_ref()) {
                         (Some(result), _) => {
-                            let text: Retained<NSString> = objc2::msg_send![result, description];
-                            text.to_string()
+                            // 설명이 없는 객체도 있어 Option으로 받는다(없으면 패닉해 앱이 끝난다).
+                            let text: Option<Retained<NSString>> =
+                                objc2::msg_send![result, description];
+                            text.map(|t| t.to_string()).unwrap_or_default()
                         }
                         (None, Some(error)) => {
-                            let text: Retained<NSString> =
+                            let text: Option<Retained<NSString>> =
                                 objc2::msg_send![error, localizedDescription];
+                            let text = text.map(|t| t.to_string()).unwrap_or_default();
                             fail(&format!("채우기 스크립트가 실패했습니다: {text}"))
                         }
                         (None, None) => fail("채우기 스크립트가 답하지 않았습니다"),
