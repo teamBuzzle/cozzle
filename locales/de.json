@@ -59,6 +59,7 @@
   "app.alerts.copy_text": "Text kopieren",
   "app.alerts.empty": "Keine Mitteilungen",
   "app.alerts.gone": "Bereits geschlossen",
+  "app.alerts.mark_all_read": "Alle als gelesen markieren",
   "app.alerts.tab_closed": "Tab geschlossen",
   "app.browser_settings.agent_login_confirm": "Fragen, bevor Agents gesicherte Logins nutzen",
   "app.browser_settings.agent_login_confirm_detail": "Ein: fragt einmal pro Konto · Aus: trägt sofort ein · Agenten sehen nie Passwörter",

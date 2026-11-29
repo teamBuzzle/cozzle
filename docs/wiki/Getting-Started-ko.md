@@ -155,6 +155,8 @@ cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/sess
 
 소스 빌드(`target/…`)는 스스로 업데이트하지 않습니다. 카드에 설치된 cozzle이 있으면 **설치된 앱 열기**, 없으면 설치 스크립트를 새 터미널 탭에서 돌리는 **설치하기**가 보입니다.
 
+업데이트 카드(최신 버전, 새 버전, 설치 중, 준비됨, 멈출 프로그램 목록, 실패, 소스 빌드)의 단추는 모두 오른쪽 아래에 있고, **지금 업데이트**·**다시 시작**·**확인** 같은 주 단추가 맨 오른쪽입니다.
+
 다음: [워크스페이스와 탭](Workspaces-and-Tabs-ko.md)
 
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)

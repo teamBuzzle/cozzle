@@ -102,7 +102,8 @@ impl CozzleApp {
                 failed,
                 at: std::time::SystemTime::now(),
                 target,
-                read: self.panel == Panel::Notifications,
+                // 목록이 열려 있어도 읽지 않음으로 둔다. 읽음은 누르거나 "모두 읽음"으로만 바꾼다.
+                read: false,
             },
         );
         self.alert_seq += 1;
@@ -156,9 +157,16 @@ impl CozzleApp {
         }
     }
 
-    /// 읽지 않은 알림이 있는지. 벨 버튼에 점을 찍는다.
-    pub(super) fn has_unread(&self) -> bool {
-        self.alerts.iter().any(|a| !a.read)
+    /// 읽지 않은 알림 수. 벨 버튼 점과 "모두 읽음" 단추가 쓴다.
+    pub(super) fn unread_count(&self) -> usize {
+        unread(&self.alerts)
+    }
+
+    /// 목록에서 누른 알림 하나를 읽음으로 칠한다.
+    pub(super) fn mark_alert_read(&mut self, id: u64) {
+        if let Some(alert) = self.alerts.iter_mut().find(|a| a.id == id) {
+            alert.read = true;
+        }
     }
 
     pub(super) fn mark_alerts_read(&mut self) {
@@ -168,14 +176,36 @@ impl CozzleApp {
     }
 }
 
+fn unread(alerts: &[Alert]) -> usize {
+    alerts.iter().filter(|a| !a.read).count()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Jump, Panel, Target, resolve};
+    use super::{Alert, Jump, Panel, Target, resolve, unread};
     use crate::workspace::{Tab, TabKind, Workspace};
     use std::path::PathBuf;
 
     fn workspace(root: &str) -> Workspace {
         Workspace::open(PathBuf::from(root))
+    }
+
+    #[test]
+    fn counts_only_unread_alerts() {
+        let alert = |id, read| Alert {
+            id,
+            title: String::new(),
+            body: String::new(),
+            failed: false,
+            at: std::time::SystemTime::UNIX_EPOCH,
+            target: None,
+            read,
+        };
+        let mut list = vec![alert(0, false), alert(1, true), alert(2, false)];
+        assert_eq!(unread(&list), 2);
+        list[0].read = true;
+        assert_eq!(unread(&list), 1);
+        assert_eq!(unread(&[]), 0);
     }
 
     #[test]

@@ -923,6 +923,12 @@ fn button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div>
         .child(label)
 }
 
+/// 단추 줄 순서: 보조 단추들 뒤에 주 단추. 같은 쪽끼리는 적은 순서 그대로다.
+fn primary_last<T>(mut buttons: Vec<(bool, T)>) -> Vec<T> {
+    buttons.sort_by_key(|(primary, _)| *primary);
+    buttons.into_iter().map(|(_, b)| b).collect()
+}
+
 fn megabytes(bytes: u64) -> String {
     format!("{:.1}MB", bytes as f64 / 1_048_576.)
 }
@@ -985,99 +991,116 @@ impl Render for Updater {
             (Stage::Available, Some(r)) => Self::render_notes(&r.notes),
             _ => None,
         };
+        let actions = match &self.flow.stage {
+            Stage::Available => vec![
+                // Linux는 바꿔 넣지 않고 tar.gz를 받게 열 뿐이라 이름도 그렇게 붙인다.
+                (
+                    true,
+                    button(
+                        "update-now",
+                        tr(if cfg!(target_os = "linux") {
+                            "update.button.download"
+                        } else {
+                            "update.button.update_now"
+                        }),
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
+                ),
+                (
+                    false,
+                    button("update-page", tr("update.button.view_release"), false)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
+                ),
+                (
+                    false,
+                    button("update-later", tr("update.button.later"), false)
+                        .on_click(cx.listener(|this, _, _, cx| this.later(cx))),
+                ),
+            ],
+            Stage::Failed(_) => vec![
+                (
+                    true,
+                    button("update-retry", tr("update.button.retry"), true)
+                        .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
+                ),
+                (
+                    false,
+                    button("update-page", tr("update.button.release_page"), false)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
+                ),
+            ],
+            Stage::Working(..) => Vec::new(),
+            Stage::Ready => vec![
+                (
+                    true,
+                    button("update-restart", tr("update.button.restart"), true)
+                        .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
+                ),
+                (
+                    false,
+                    button("update-on-quit", tr("update.button.on_quit"), false)
+                        .on_click(cx.listener(|this, _, _, cx| this.defer(cx))),
+                ),
+            ],
+            Stage::Confirm(_) => vec![
+                (
+                    true,
+                    button("update-confirm", tr("update.button.restart"), true).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            let rerun = this.flow.confirm();
+                            this.restart_now(rerun, cx);
+                            cx.notify();
+                        }),
+                    ),
+                ),
+                (
+                    false,
+                    button("update-cancel", tr("common.cancel"), false).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.flow.cancel();
+                            cx.notify();
+                        },
+                    )),
+                ),
+            ],
+            Stage::Source => vec![
+                if self.installed_copy.is_some() {
+                    (
+                        true,
+                        button(
+                            "update-open-installed",
+                            tr("update.button.open_installed"),
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open_installed(cx))),
+                    )
+                } else {
+                    (
+                        true,
+                        button("update-install-script", tr("update.button.install"), true)
+                            .on_click(cx.listener(|this, _, _, cx| this.install_in_terminal(cx))),
+                    )
+                },
+                (
+                    false,
+                    button("update-page", tr("update.button.view_release"), false)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
+                ),
+            ],
+            _ => vec![(
+                false,
+                button("update-ok", tr("common.ok"), false)
+                    .on_click(cx.listener(|this, _, _, cx| this.set_stage(Stage::Hidden, cx))),
+            )],
+        };
+        // 모든 단계에서 단추는 카드 오른쪽 아래, 주 단추가 맨 오른쪽이다.
         let buttons = div()
             .flex()
             .flex_wrap()
+            .justify_end()
             .gap(px(6.))
-            .map(|d| match &self.flow.stage {
-                Stage::Available => d
-                    .child(
-                        // Linux는 바꿔 넣지 않고 tar.gz를 받게 열 뿐이라 이름도 그렇게 붙인다.
-                        button(
-                            "update-now",
-                            tr(if cfg!(target_os = "linux") {
-                                "update.button.download"
-                            } else {
-                                "update.button.update_now"
-                            }),
-                            true,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
-                    )
-                    .child(
-                        button("update-page", tr("update.button.view_release"), false)
-                            .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
-                    )
-                    .child(
-                        button("update-later", tr("update.button.later"), false)
-                            .on_click(cx.listener(|this, _, _, cx| this.later(cx))),
-                    ),
-                Stage::Failed(_) => d
-                    .child(
-                        button("update-retry", tr("update.button.retry"), true)
-                            .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
-                    )
-                    .child(
-                        button("update-page", tr("update.button.release_page"), false)
-                            .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
-                    ),
-                Stage::Working(..) => d,
-                Stage::Ready => d
-                    .child(
-                        button("update-restart", tr("update.button.restart"), true)
-                            .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
-                    )
-                    .child(
-                        button("update-on-quit", tr("update.button.on_quit"), false)
-                            .on_click(cx.listener(|this, _, _, cx| this.defer(cx))),
-                    ),
-                Stage::Confirm(_) => d
-                    .child(
-                        button("update-confirm", tr("update.button.restart"), true).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                let rerun = this.flow.confirm();
-                                this.restart_now(rerun, cx);
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        button("update-cancel", tr("common.cancel"), false).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.flow.cancel();
-                                cx.notify();
-                            },
-                        )),
-                    ),
-                Stage::Source => d
-                    .map(|d| {
-                        if self.installed_copy.is_some() {
-                            d.child(
-                                button(
-                                    "update-open-installed",
-                                    tr("update.button.open_installed"),
-                                    true,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.open_installed(cx))),
-                            )
-                        } else {
-                            d.child(
-                                button("update-install-script", tr("update.button.install"), true)
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.install_in_terminal(cx)),
-                                    ),
-                            )
-                        }
-                    })
-                    .child(
-                        button("update-page", tr("update.button.view_release"), false)
-                            .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
-                    ),
-                _ => d.child(
-                    button("update-ok", tr("common.ok"), false)
-                        .on_click(cx.listener(|this, _, _, cx| this.set_stage(Stage::Hidden, cx))),
-                ),
-            });
+            .children(primary_last(actions));
         let card = div()
             .id("update-card")
             .occlude()
@@ -1143,7 +1166,7 @@ mod tests {
     // `super::*`는 gpui의 `test` 속성까지 가져와 표준 `#[test]`를 가린다.
     use super::{
         ASSET_SUFFIX, Flow, Interrupted, RELEASES, Stage, Value, allowed_url, arch_suffix, current,
-        expected_sum, fetch_latest, parse_release, parse_version, plain_line,
+        expected_sum, fetch_latest, parse_release, parse_version, plain_line, primary_last,
     };
     use serde_json::json;
 
@@ -1188,6 +1211,13 @@ mod tests {
         // 끝내기가 취소돼도 다시 시작 단추가 남는다.
         assert_eq!(flow.stage, Stage::Ready);
         assert_eq!(flow.confirm(), Vec::new());
+    }
+
+    #[test]
+    fn primary_button_goes_right() {
+        let row = primary_last(vec![(true, "update"), (false, "page"), (false, "later")]);
+        assert_eq!(row, vec!["page", "later", "update"]);
+        assert_eq!(primary_last(vec![(false, "ok")]), vec!["ok"]);
     }
 
     #[test]

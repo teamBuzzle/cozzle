@@ -59,6 +59,7 @@
   "app.alerts.copy_text": "Copier le texte",
   "app.alerts.empty": "Aucune notification",
   "app.alerts.gone": "Déjà fermé",
+  "app.alerts.mark_all_read": "Tout marquer comme lu",
   "app.alerts.tab_closed": "Onglet fermé",
   "app.browser_settings.agent_login_confirm": "Demander avant que les agents utilisent des identifiants enregistrés",
   "app.browser_settings.agent_login_confirm_detail": "Activé : demande une fois par compte · Désactivé : saisit directement · Les agents ne voient jamais les mots de passe",

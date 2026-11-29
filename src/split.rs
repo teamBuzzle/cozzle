@@ -26,6 +26,9 @@ pub(super) struct Split {
     seen: usize,
     /// 지난번 맞출 때 칸마다 보이던 탭의 자리. 보이던 탭이 닫히면 그 앞 탭을 보인다.
     at: [usize; 2],
+    /// 디버그 빌드에서 지난번 그린 두 칸 전체 자리. 화면 상태 덤프가 경계를 누를 자리를 알려 준다.
+    #[cfg(debug_assertions)]
+    pub bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
 }
 
 impl Split {
@@ -44,6 +47,8 @@ impl Split {
             ratio: clamp_ratio(ratio),
             seen: newest_tab_id(),
             at: [0, 0],
+            #[cfg(debug_assertions)]
+            bounds: Default::default(),
         }
     }
 }
@@ -68,6 +73,16 @@ const MIN_RATIO: f32 = 0.15;
 
 fn clamp_ratio(ratio: f32) -> f32 {
     ratio.clamp(MIN_RATIO, 1. - MIN_RATIO)
+}
+
+/// 끄는 포인터 자리를 첫 칸 몫으로 바꾼다. 칸이 움직여도 늘 두 칸 전체(`bounds`)를 기준으로 잰다.
+fn ratio_at(down: bool, position: Point<Pixels>, bounds: Bounds<Pixels>) -> f32 {
+    let ratio = if down {
+        (position.y - bounds.origin.y) / bounds.size.height
+    } else {
+        (position.x - bounds.origin.x) / bounds.size.width
+    };
+    clamp_ratio(ratio)
 }
 
 /// 칸 이름. 사이드바 표시와 메뉴에 쓴다.
@@ -539,56 +554,55 @@ impl CozzleApp {
                         .children(self.motion.pane_overlay(pane)),
                 )
         };
-        // 칸 사이는 얇은 구분선 하나. 잡기 쉽게 둘레 몇 포인트도 함께 잡히게 한다.
+        // 칸 사이는 얇은 구분선 하나.
         let handle = div()
             .id("split-handle")
             .flex_shrink_0()
             .bg(theme::border())
-            .relative()
             .map(|h| {
                 if down {
                     h.h(px(1.)).w_full()
                 } else {
                     h.w(px(1.)).h_full()
                 }
+            });
+        // 잡기 쉽게 구분선 둘레 몇 포인트도 잡히게 하는 손잡이. 둘째 칸보다 뒤에(위에) 그리고 가린다.
+        // 구분선 안에 두면 둘째 칸이 그 위를 덮어, 구분선 오른쪽(아래쪽) 반을 누르면 그 칸의 터미널(마우스를
+        // 쓰는 프로그램)·탭 줄이 누름을 먼저 가져가 끌기가 시작되지 않았다.
+        let share = relative(split.ratio);
+        let grip = div()
+            .id("split-grip")
+            .absolute()
+            .occlude()
+            .map(|g| {
+                if down {
+                    g.left_0()
+                        .right_0()
+                        .top(share)
+                        .mt(px(-3.))
+                        .h(px(7.))
+                        .cursor_row_resize()
+                } else {
+                    g.top_0()
+                        .bottom_0()
+                        .left(share)
+                        .ml(px(-3.))
+                        .w(px(7.))
+                        .cursor_col_resize()
+                }
             })
-            .child(
-                div()
-                    .id("split-grip")
-                    .absolute()
-                    .map(|g| {
-                        if down {
-                            g.left_0()
-                                .right_0()
-                                .top(px(-3.))
-                                .h(px(7.))
-                                .cursor_row_resize()
-                        } else {
-                            g.top_0()
-                                .bottom_0()
-                                .left(px(-3.))
-                                .w(px(7.))
-                                .cursor_col_resize()
-                        }
-                    })
-                    .on_drag(SplitHandle, |handle, _, _, cx| cx.new(|_| handle.clone())),
-            );
+            .on_drag(SplitHandle, |handle, _, _, cx| cx.new(|_| handle.clone()));
         div()
             .id("split")
             .flex_1()
             .min_h(px(0.))
             .flex()
+            .relative()
             .when(down, |d| d.flex_col())
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<SplitHandle>, _, cx| {
-                    let b = event.bounds;
-                    let ratio = if down {
-                        (event.event.position.y - b.origin.y) / b.size.height
-                    } else {
-                        (event.event.position.x - b.origin.x) / b.size.width
-                    };
                     if let Some(split) = &mut this.split {
-                        split.ratio = clamp_ratio(ratio);
+                        split.ratio = ratio_at(down, event.event.position, event.bounds);
                         cx.notify();
                     }
                 }),
@@ -596,20 +610,58 @@ impl CozzleApp {
             .child(pane(0))
             .child(handle)
             .child(pane(1))
+            .child(grip)
+            .children(self.split_probe(split))
             .into_any_element()
+    }
+
+    /// 디버그 빌드에서 두 칸 전체 자리를 적는 조각. 릴리스 빌드에서는 없다.
+    fn split_probe(&self, split: &Split) -> Option<AnyElement> {
+        #[cfg(debug_assertions)]
+        {
+            let bounds = split.bounds.clone();
+            Some(
+                canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0()
+                    .into_any_element(),
+            )
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = split;
+            None
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BTreeSet, clamp_ratio, partition};
+    use super::{BTreeSet, clamp_ratio, partition, ratio_at};
     use crate::workspace::TabKind;
+    use gpui_kit::{Bounds, point, px, size};
 
     #[test]
     fn keeps_panes_visible() {
         assert_eq!(clamp_ratio(0.5), 0.5);
         assert_eq!(clamp_ratio(0.), 0.15);
         assert_eq!(clamp_ratio(2.), 0.85);
+    }
+
+    #[test]
+    fn drag_ratio_follows_pointer_both_ways() {
+        // 두 칸 전체가 x 100, 넓이 400이다.
+        let b = Bounds::new(point(px(100.), px(50.)), size(px(400.), px(200.)));
+        let at = |x: f32, y: f32| point(px(x), px(y));
+        assert_eq!(ratio_at(false, at(300., 0.), b), 0.5);
+        // 오른쪽으로 끌면 커지고 왼쪽으로 끌면 작아진다. 끝은 15%에서 멈춘다.
+        assert_eq!(ratio_at(false, at(400., 0.), b), 0.75);
+        assert_eq!(ratio_at(false, at(200., 0.), b), 0.25);
+        assert_eq!(ratio_at(false, at(900., 0.), b), 0.85);
+        assert_eq!(ratio_at(false, at(0., 0.), b), 0.15);
+        // 아래로 나누면 높이로 잰다.
+        assert_eq!(ratio_at(true, at(0., 200.), b), 0.75);
+        assert_eq!(ratio_at(true, at(0., 100.), b), 0.25);
     }
 
     #[test]

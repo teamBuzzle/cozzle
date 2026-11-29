@@ -155,6 +155,8 @@ If you turned the terminal host off, cozzle lists the programs that will stop be
 
 A source build (`target/…`) does not update itself. Its card offers **Open Installed App** (설치된 앱 열기) when cozzle is installed, or **Install** (설치하기), which runs the install script in a new terminal tab.
 
+On every update card (up to date, new version, installing, ready, the list of programs that will stop, failed, source build), the buttons sit at the bottom right, and the main one, such as **Update Now**, **Restart** or **OK**, is the rightmost.
+
 Next: [Workspaces and tabs](Workspaces-and-Tabs.md)
 
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)

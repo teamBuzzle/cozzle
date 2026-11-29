@@ -3086,9 +3086,6 @@ impl CozzleApp {
     }
 
     fn show_panel(&mut self, panel: Panel) {
-        if panel == Panel::Notifications {
-            self.mark_alerts_read();
-        }
         if panel != self.panel {
             self.anim.panel_from = Some(self.panel);
         }
@@ -6410,7 +6407,7 @@ impl CozzleApp {
             b.bg(theme::selection())
         })
         .on_click(toggle(Panel::Notifications))
-        .when(self.has_unread(), |b| {
+        .when(self.unread_count() > 0, |b| {
             b.child(
                 div()
                     .absolute()
@@ -6640,27 +6637,52 @@ impl CozzleApp {
                     .items_center()
                     .justify_between()
                     .child(section_label(tr("shortcuts.show_notifications")))
-                    .when(!self.alerts.is_empty(), |row| {
-                        row.child(
-                            keyed(
-                                div().id("clear-alerts"),
-                                tr("shortcuts.clear_notifications"),
-                                self.show_hints,
-                            )
-                            .px(px(8.))
-                            .py(px(2.))
-                            .mt(px(4.))
-                            .rounded(px(5.))
-                            .text_size(px(11.))
-                            .text_color(theme::text_secondary())
-                            .hover(|s| s.bg(theme::selection()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.alerts.clear();
-                                cx.notify();
-                            }))
-                            .child(tr("app.clear_all")),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .when(self.unread_count() > 0, |row| {
+                                row.child(
+                                    div()
+                                        .id("read-alerts")
+                                        .px(px(8.))
+                                        .py(px(2.))
+                                        .mt(px(4.))
+                                        .rounded(px(5.))
+                                        .text_size(px(11.))
+                                        .text_color(theme::text_secondary())
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(theme::selection()))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.mark_alerts_read();
+                                            cx.notify();
+                                        }))
+                                        .child(tr("app.alerts.mark_all_read")),
+                                )
+                            })
+                            .when(!self.alerts.is_empty(), |row| {
+                                row.child(
+                                    keyed(
+                                        div().id("clear-alerts"),
+                                        tr("shortcuts.clear_notifications"),
+                                        self.show_hints,
+                                    )
+                                    .px(px(8.))
+                                    .py(px(2.))
+                                    .mt(px(4.))
+                                    .rounded(px(5.))
+                                    .text_size(px(11.))
+                                    .text_color(theme::text_secondary())
+                                    .hover(|s| s.bg(theme::selection()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.alerts.clear();
+                                        cx.notify();
+                                    }))
+                                    .child(tr("app.clear_all")),
+                                )
+                            }),
+                    ),
             )
             .when(self.alerts.is_empty(), |d| {
                 d.child(note(tr("app.alerts.empty")))
@@ -6688,16 +6710,36 @@ impl CozzleApp {
                     (Some(_), None) => Some(tr("app.alerts.gone")),
                     _ => None,
                 };
+                let (id, unread) = (alert.id, !alert.read);
+                // 누르면 읽음으로 칠하고, 갈 곳이 있으면 그리로 간다.
+                let clickable = unread || target.is_some();
                 let row = div()
                     .id(("alert", stamp))
                     .rounded(px(6.))
                     .relative()
-                    .when_some(target, |row, target| {
+                    .when(clickable, |row| {
                         row.cursor_pointer()
                             .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.go_to(&target, window, cx);
+                                this.mark_alert_read(id);
+                                match &target {
+                                    Some(target) => this.go_to(target, window, cx),
+                                    None => cx.notify(),
+                                }
                             }))
+                    })
+                    // 읽지 않은 알림은 왼쪽 강조 막대와 진한 제목, 읽은 알림은 흐린 글로 가른다.
+                    .when(unread, |row| {
+                        row.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top(px(6.))
+                                .bottom(px(6.))
+                                .w(px(3.))
+                                .rounded(px(2.))
+                                .bg(theme::accent()),
+                        )
                     })
                     .on_mouse_down(
                         MouseButton::Right,
@@ -6728,11 +6770,11 @@ impl CozzleApp {
                                 div()
                                     .min_w(px(0.))
                                     .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if alert.failed {
-                                        theme::deleted()
-                                    } else {
-                                        theme::text()
+                                    .when(unread, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                    .text_color(match (alert.failed, unread) {
+                                        (true, _) => theme::deleted(),
+                                        (false, true) => theme::text(),
+                                        (false, false) => theme::text_muted(),
                                     })
                                     .child(alert.title.clone()),
                             )
@@ -6748,7 +6790,11 @@ impl CozzleApp {
                         d.child(
                             div()
                                 .text_size(px(12.))
-                                .text_color(theme::text_secondary())
+                                .text_color(if unread {
+                                    theme::text_secondary()
+                                } else {
+                                    theme::text_muted()
+                                })
                                 .child(alert.body.clone()),
                         )
                     })

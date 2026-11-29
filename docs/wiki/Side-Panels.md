@@ -261,7 +261,7 @@ Click a notification in the list, or in macOS Notification Center, to go to the 
 - If the tab or workspace is closed, the row shows **Tab closed** (탭이 닫혔습니다) or **Already closed** (이미 닫혔습니다) and you cannot click it.
 - Tab numbers start again each time cozzle starts. An operating system notification left from an earlier run only brings cozzle to the front, unless it points to a file, a repository or a workspace.
 
-Notifications that arrive while you are not viewing this section put an unread dot on the bell button. cozzle keeps the latest 100. Click **Clear all** (모두 지우기) or press `⌥⌘K` to empty the list. Right-click a notification for **Copy text** (내용 복사) and **Delete this notification** (이 알림 지우기).
+Unread notifications have an accent bar at the left and a bold title. Read ones are dimmed. A notification stays unread, even while the list is open, until you click it (in the list or in Notification Center) or click **Mark All as Read** (모두 읽음) at the top of the list. The bell button shows a dot while any notification is unread. cozzle keeps the latest 100. Click **Clear all** (모두 지우기) or press `⌥⌘K` to empty the list. Right-click a notification for **Copy text** (내용 복사) and **Delete this notification** (이 알림 지우기).
 
 [^app]: [src/app.rs](../../src/app.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)

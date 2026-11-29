@@ -2,6 +2,8 @@
 
 ## 2026-11-29
 
+* **Update**: Right panel Notifications (EN and KO): unread rows have an accent bar and a bold title, read rows are dimmed, opening the list no longer marks everything read, and **Mark All as Read** (모두 읽음) marks them all. Getting Started: update card buttons sit at the bottom right with the main button rightmost. Workspaces and Tabs: the split border drags either way and each pane keeps at least 15%.
+
 * **Update**: AI Agents (EN and KO) sidebar status: tabs without a Claude Code session file or hook (older Claude Code, `--resume`, Codex) show **Working** from terminal output (two checks in a row, back after 3 seconds of quiet, typing, resize and focus ignored), a hook that says idle gives way to output that keeps coming for more than 5 seconds, and a `SessionStart` after compaction keeps the state.
 * **Update**: Terminal (EN and KO): clicking a web address (plain text or an OSC 8 link) opens the menu and `⌘`-click opens the default browser, also while a program that uses the mouse, such as Claude Code, is running; that click no longer goes to the program.
 * **Update**: Git graph right-click menus (EN and KO) are now tables: grouped commit menu with annotated tags, merge of a branch tip, rebase onto a commit, **Reset ▸**, **Select for Compare** / **Compare with `<hash>`**, **Copy Author** and **Open on GitHub** in a cozzle browser tab; label menus add **Fetch**, **Push and Track**, **Create Branch Here…**, **Compare with HEAD** and GitHub links for branches and tags. Items the state forbids stay dimmed, and menus move with `↑`/`↓`, `Enter`, `Esc`. Squash, drop, patches and stash entries are not offered.

@@ -81,7 +81,7 @@ Split the center into two panes to see two tabs of the same workspace at once.[^
 
 1. Right-click the tab that you want in the second pane.
 2. Click **Split right** (오른쪽에 나눠 보기) or **Split down** (아래에 나눠 보기).
-3. Drag the border between the panes to change the ratio.
+3. Drag the border between the panes, either way, to change the ratio. Each pane keeps at least 15%.
 
 `⌘\` (`Ctrl+Shift+\` outside macOS) turns the split on and off. When it turns on, it shows the next tab (or the previous one, if there is no next tab) in the right pane.
 
