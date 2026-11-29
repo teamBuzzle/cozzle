@@ -2,6 +2,12 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.6.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.6.1) - 2026-11-29
+
+### Bug fixes
+
+- **browser:** 로그인 저장 허락과 채우기 허락을 따로 묻는다 ([803c9a1](https://github.com/teamBuzzle/cozzle/commit/803c9a12ce69f177f47889c012a36a60147802a9))
+
 ## [0.6.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.6.0) - 2026-11-29
 
 ### Features
