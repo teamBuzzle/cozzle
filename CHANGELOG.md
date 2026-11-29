@@ -2,6 +2,13 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.10.3](https://github.com/teamBuzzle/cozzle/releases/tag/v0.10.3) - 2026-11-29
+
+### Bug fixes
+
+- **browser:** 다른 창에 가려져도 보이는 탭의 페이지가 hidden이 되어 rAF·CSS 전환이 멈추지 않게 한다 ([c8df5e0](https://github.com/teamBuzzle/cozzle/commit/c8df5e0e23ec146e62ec4cf53a004e41fccacc33))
+- **browser:** Browser call의 큰 결과를 잘라 버리지 않고 전체를 파일로 주며 --max로 길이를 고른다 ([c4b36ba](https://github.com/teamBuzzle/cozzle/commit/c4b36ba325c06c6db30d860b267f96fc28acfb0f))
+
 ## [0.10.2](https://github.com/teamBuzzle/cozzle/releases/tag/v0.10.2) - 2026-11-29
 
 ### Bug fixes
