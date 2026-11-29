@@ -23,6 +23,9 @@ sources:
   - id: webmcp
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_webmcp.js
     title: "src/browser_webmcp.js"
+  - id: logins
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/logins.rs
+    title: "src/logins.rs"
 ---
 
 [English](Browser.md) | 한국어
@@ -80,6 +83,15 @@ Enter를 누르면 포커스가 페이지로 옮겨 갑니다.
 - 모두 지우려면 [설정](Settings-ko.md#브라우저) → 브라우저 → **쿠키·사이트 데이터 지우기**를 누르고 **모두 지우기**로 한 번 더 확인합니다. 모든 사이트의 로그인이 풀립니다.
 
 에이전트는 사용자가 로그인해 둔 세션으로 페이지를 씁니다. 에이전트 안내에는 비밀번호를 묻거나 대신 입력하지 말고, 사용자에게 로그인을 부탁하라고 적혀 있습니다.[^agent-guide]
+
+### 저장한 로그인
+
+설정 → 브라우저 → **로그인 정보**에 사이트별 아이디·비밀번호를 둡니다. 비밀번호는 macOS 키체인에만 있습니다.[^logins]
+
+- 에이전트는 `cozzle browser login --submit`으로 저장한 로그인을 채웁니다. 탭의 사이트(scheme·host·port)가 저장한 사이트와 정확히 같을 때만 채우고, 에이전트는 비밀번호를 보지 못합니다. 아이디를 먼저 받는 폼이면 아이디를 넣고 다음 화면으로 넘겨 비밀번호까지 한 번에 채웁니다.
+- 사이트·아이디·비밀번호를 에이전트에게 주고 로그인하거나 저장해 달라고 하면, 에이전트가 `cozzle browser login save`로 저장합니다. 에이전트는 새 로그인만 더할 수 있고, 있는 로그인을 고치거나 지우거나 읽지 못합니다. 그런 일은 설정에서 직접 합니다.
+- 채울 때와 저장할 때마다 알림에 남습니다. 저장하면 "에이전트가 로그인을 저장했습니다: <사이트> · <아이디>"가 뜨고, 누르면 로그인 정보 목록이 열립니다.
+- **에이전트가 로그인 정보를 쓸 때 묻기**를 켜면, 에이전트가 계정을 채우거나 저장하기 전에 브라우저 탭에서 묻습니다. 계정마다 cozzle을 끌 때까지 한 번입니다.
 
 ### 패스키
 
@@ -158,3 +170,4 @@ cozzle browser draw clear
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
 [^webmcp]: [src/browser_webmcp.js](../../src/browser_webmcp.js), [src/webmcp.rs](../../src/webmcp.rs)
+[^logins]: [src/logins.rs](../../src/logins.rs)

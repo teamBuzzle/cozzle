@@ -179,20 +179,103 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        _ => request(&addr, &token, &args),
+        Some("browser")
+            if args.get(1).map(String::as_str) == Some("login")
+                && args.get(2).map(String::as_str) == Some("save") =>
+        {
+            use std::io::IsTerminal as _;
+            let stdin = std::io::stdin();
+            match login_secret(&args[3..], stdin.is_terminal(), stdin.lock()) {
+                Ok(secret) => request(&addr, &token, &args, Some(secret)),
+                Err(error) => {
+                    eprintln!("cozzle: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        _ => request(&addr, &token, &args, None),
     }
 }
 
-fn request(addr: &str, token: &str, args: &[String]) -> ExitCode {
+/// 표준 입력으로 받는 비밀값의 최대 크기.
+const MAX_SECRET: u64 = 64 * 1024;
+
+/// `browser login save`의 비밀번호를 표준 입력에서만 받는다. 명령 인자는 `ps`로 누구나 볼 수 있어
+/// `--password 값`은 거절한다. `--totp-secret-stdin`이면 둘째 줄이 2단계 인증 비밀값이다.
+/// 돌려주는 값과 오류 글에는 받은 글을 다시 싣지 않는다.
+fn login_secret(args: &[String], tty: bool, input: impl std::io::Read) -> Result<Value, String> {
+    use std::io::Read as _;
+    use zeroize::Zeroize as _;
+    let in_argv = |a: &String| {
+        (a.starts_with("--password") && a != "--password-stdin")
+            || (a.starts_with("--totp") && a != "--totp-secret-stdin")
+    };
+    if args.iter().any(in_argv) {
+        return Err(i18n::tr("cli.login_password_argv").into());
+    }
+    if !args.iter().any(|a| a == "--password-stdin") || tty {
+        return Err(i18n::tr("cli.login_need_stdin").into());
+    }
+    let with_totp = args.iter().any(|a| a == "--totp-secret-stdin");
+    let mut bytes = Vec::new();
+    let read = input.take(MAX_SECRET).read_to_end(&mut bytes);
+    let mut text = match read.map(|_| String::from_utf8(bytes)) {
+        Ok(Ok(text)) => text,
+        Ok(Err(error)) => {
+            error.into_bytes().zeroize();
+            return Err(i18n::tr("cli.login_bad_input").into());
+        }
+        Err(_) => return Err(i18n::tr("cli.login_bad_input").into()),
+    };
+    // `echo`처럼 끝에 붙은 줄바꿈 하나는 비밀번호가 아니다.
+    let body = text.strip_suffix('\n').unwrap_or(&text);
+    let body = body.strip_suffix('\r').unwrap_or(body);
+    let parts = match (with_totp, body.split_once('\n')) {
+        (true, Some((password, totp))) => Some((password.trim_end_matches('\r'), totp.trim())),
+        (false, None) => Some((body, "")),
+        _ => None,
+    };
+    let secret = parts.map(|(password, totp)| json!({ "password": password, "totp": totp }));
+    text.zeroize();
+    secret.ok_or_else(|| {
+        i18n::tr(if with_totp {
+            "cli.login_totp_line"
+        } else {
+            "cli.login_one_line"
+        })
+        .into()
+    })
+}
+
+/// 보낸 요청 안의 비밀값 글을 메모리에서 지운다.
+fn wipe_secret(body: &mut Value) {
+    use zeroize::Zeroize as _;
+    if let Some(Value::Object(secret)) = body.get_mut("secret") {
+        for value in secret.values_mut() {
+            if let Value::String(text) = value {
+                text.zeroize();
+            }
+        }
+    }
+}
+
+fn request(addr: &str, token: &str, args: &[String], secret: Option<Value>) -> ExitCode {
     let args = absolute_open_path(args);
-    let body = json!({
+    let mut body = json!({
         "token": token,
         "tab": std::env::var("COZZLE_TAB").ok(),
         "args": args,
     });
+    if let Some(secret) = secret {
+        body["secret"] = secret;
+    }
+    let mut text = body.to_string();
+    wipe_secret(&mut body);
     let response = TcpStream::connect(addr)
         .and_then(|mut stream| {
-            writeln!(stream, "{body}")?;
+            let sent = writeln!(stream, "{text}");
+            zeroize::Zeroize::zeroize(&mut text);
+            sent?;
             let mut line = String::new();
             BufReader::new(stream).read_line(&mut line)?;
             Ok(line)
@@ -685,6 +768,38 @@ mod tests {
         assert!(agent_args(&args(&["codex", "x"])).ends_with("'x'"));
         #[cfg(unix)]
         assert!(agent_args(&args(&["codex", "x"])).starts_with("env -u CLAUDECODE "));
+    }
+
+    #[test]
+    fn login_save_takes_password_only_from_stdin() {
+        let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        let base = ["--site", "https://a.test", "--username", "me"];
+        // 비밀번호를 인자로 주면 읽지도 않고 거절하고, 오류에 그 값을 싣지 않는다.
+        for bad in [
+            &["--password", "hunter2"][..],
+            &["--password=hunter2"],
+            &["--password-stdin", "--totp-secret", "JBSW"],
+        ] {
+            let args = words(&[&base[..], bad].concat());
+            let error = login_secret(&args, false, &b"x"[..]).unwrap_err();
+            assert!(!error.contains("hunter2") && !error.contains("JBSW"));
+        }
+        let args = words(&[&base[..], &["--password-stdin"]].concat());
+        // 터미널에서 직접 치게 기다리지 않는다.
+        assert!(login_secret(&args, true, &b"pw"[..]).is_err());
+        assert!(login_secret(&words(&base), false, &b"pw"[..]).is_err());
+        let secret = login_secret(&args, false, &b"p w\n"[..]).unwrap();
+        assert_eq!(secret, json!({ "password": "p w", "totp": "" }));
+        let error = login_secret(&args, false, &b"hunter2\nmore"[..]).unwrap_err();
+        assert!(!error.contains("hunter2"));
+        let args = words(&[&base[..], &["--password-stdin", "--totp-secret-stdin"]].concat());
+        let secret = login_secret(&args, false, &b"pw\r\nJBSW Y3DP\n"[..]).unwrap();
+        assert_eq!(secret, json!({ "password": "pw", "totp": "JBSW Y3DP" }));
+        assert!(login_secret(&args, false, &b"pw"[..]).is_err());
+        // 보낸 뒤에는 요청 안의 비밀값을 지운다.
+        let mut body = json!({ "args": ["browser"], "secret": secret });
+        wipe_secret(&mut body);
+        assert!(!body.to_string().contains("pw"));
     }
 
     #[test]

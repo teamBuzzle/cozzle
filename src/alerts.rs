@@ -52,7 +52,7 @@ pub(super) fn resolve(target: &Target, workspaces: &[Workspace]) -> Option<Jump>
                 }),
             )
         }
-        Target::Settings(root) => {
+        Target::Settings(root) | Target::Logins(root) => {
             workspace_of(root, workspaces).map(|w| Jump::Workspace(w, Some(Panel::Settings)))
         }
         Target::Update => Some(Jump::Update),
@@ -120,6 +120,9 @@ impl CozzleApp {
                 self.focus_active(window, cx);
             }
             Some(Jump::Workspace(w, panel)) => {
+                if matches!(target, Target::Logins(_)) {
+                    self.settings_tab = SettingsTab::Browser;
+                }
                 if w != self.active_workspace {
                     self.select_tab(w, 0);
                     self.focus_active(window, cx);

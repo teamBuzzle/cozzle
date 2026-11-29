@@ -811,6 +811,24 @@ impl Browser {
         }
     }
 
+    /// 지금 문서에 비밀번호 칸·2단계 인증 코드 칸이 보이는지 본다(답: `{ok,password,otp}`). 칸 값은 읽지 않는다.
+    /// 여러 단계 로그인이 다음 화면을 기다릴 때 쓴다.
+    pub fn probe_login(&self, origin: &str, cx: &App) -> smol::channel::Receiver<String> {
+        #[cfg(target_os = "macos")]
+        {
+            let args = serde_json::json!({ "origin": origin, "mode": "probe" });
+            let js = include_str!("login_fill.js").replace("__ARGS__", &args.to_string());
+            self.eval_isolated(&js, cx)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (origin, cx);
+            let (sender, receiver) = smol::channel::bounded(1);
+            sender.try_send(r#"{"ok":false}"#.into()).ok();
+            receiver
+        }
+    }
+
     /// 페이지 스크립트와 떨어진 스크립트 세계(WKContentWorld)의 맨 위 문서에서 돌린다.
     /// 그 세계의 전역·함수는 페이지나 `browser eval`이 보거나 바꿀 수 없다. 스크립트는 글을 돌려줘야 한다.
     #[cfg(target_os = "macos")]
@@ -1366,6 +1384,10 @@ pub enum Fill<'a> {
         username: &'a str,
         password: &'a str,
     },
+    /// 아이디를 먼저 받은 폼의 다음 화면. 비밀번호 칸만 채운다(아이디를 엉뚱한 칸에 넣지 않게).
+    Password {
+        password: &'a str,
+    },
     Otp {
         code: &'a str,
     },
@@ -1409,6 +1431,9 @@ fn fill_script(origin: &str, fill: &Fill, submit: bool) -> String {
     let args = match fill {
         Fill::Login { username, password } => serde_json::json!({
             "origin": origin, "mode": "login", "username": username, "password": password, "submit": submit,
+        }),
+        Fill::Password { password } => serde_json::json!({
+            "origin": origin, "mode": "password", "password": password, "submit": submit,
         }),
         Fill::Otp { code } => {
             serde_json::json!({ "origin": origin, "mode": "otp", "code": code, "submit": submit })
@@ -1536,7 +1561,7 @@ mod tests {
         // (새 문서면 사라진다), 앱은 그 표시를 물어 막는다.
         let js = include_str!("login_fill.js");
         assert!(js.contains("if (value.ok) window.__cozzleFilled = true;"));
-        assert!(js.contains("if (window.__cozzleScripted)"));
+        assert!(js.contains("if (a.mode !== \"probe\" && window.__cozzleScripted)"));
         for op in [
             "eval", "html", "storage", "console", "network", "tools", "call",
         ] {

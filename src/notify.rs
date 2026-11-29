@@ -23,6 +23,8 @@ pub enum Target {
     Git(PathBuf),
     /// 워크스페이스 폴더의 설정 화면.
     Settings(PathBuf),
+    /// 그 워크스페이스 설정 화면의 브라우저 > 로그인 정보.
+    Logins(PathBuf),
     /// 업데이트 카드.
     Update,
 }
@@ -68,6 +70,7 @@ fn encode(launch: &str, alert: u64, target: Option<&Target>) -> String {
         Some(Target::Workspace(path)) => ("workspace", path.to_string_lossy().into_owned()),
         Some(Target::Git(path)) => ("git", path.to_string_lossy().into_owned()),
         Some(Target::Settings(path)) => ("settings", path.to_string_lossy().into_owned()),
+        Some(Target::Logins(path)) => ("logins", path.to_string_lossy().into_owned()),
         Some(Target::Update) => ("update", String::new()),
     };
     format!("{launch}\n{alert}\n{kind}\n{value}")
@@ -91,6 +94,7 @@ fn decode(text: &str, launch: &str) -> Click {
         "workspace" => path().map(Target::Workspace),
         "git" => path().map(Target::Git),
         "settings" => path().map(Target::Settings),
+        "logins" => path().map(Target::Logins),
         "update" => Some(Target::Update),
         _ => None,
     };
@@ -546,6 +550,7 @@ mod tests {
             Some(Target::Workspace(PathBuf::from("/ws"))),
             Some(Target::Git(PathBuf::from("/ws/repo"))),
             Some(Target::Settings(PathBuf::from("/ws"))),
+            Some(Target::Logins(PathBuf::from("/ws"))),
             Some(Target::Update),
         ] {
             let click = decode(&encode("L", 9, target.as_ref()), "L");

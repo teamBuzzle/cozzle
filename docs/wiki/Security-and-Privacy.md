@@ -128,6 +128,8 @@ cozzle never stores Claude or Codex tokens or keys. Like any browser, browser ta
 
 Saved browser logins keep their passwords and two-factor (TOTP) secrets only in the macOS Keychain, as cozzle's own generic password items with the service name `Cozzle Browser Login`. cozzle never reads Keychain items that other apps saved.[^logins]
 
+When an agent saves a login you gave it (`cozzle browser login save`), the password travels only on the command's standard input and then over the local `cozzle` connection (127.0.0.1, with the per-run token that only cozzle terminals get) to the app, which writes it to the Keychain. cozzle refuses passwords given as command arguments, because other programs can see arguments. The password is not put in the command's output, notifications or error messages, and cozzle clears its copies from memory after the save. Agents can only add new logins: a site and username that already exist are refused, and there is no agent command to edit, delete or read saved passwords.
+
 | File | Contents |
 |---|---|
 | `~/.config/cozzle/settings.json` | Terminal and browser settings, agent switches |

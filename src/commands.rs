@@ -29,6 +29,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--selector",
     "--account",
     "--text",
+    "--site",
+    "--username",
 ];
 
 /// `browser upload`로 한 번에 넣을 수 있는 파일 크기 합. 파일은 base64 글로 페이지에 넘어간다.
@@ -132,7 +134,7 @@ fn scrub(result: Result<Value, String>, secrets: &[&str]) -> Result<Value, Strin
             });
             if !value["next"].is_null() {
                 out["next"] = json!(
-                    "아이디만 채웠습니다. 다음 단추를 누른 뒤 `cozzle browser login`을 다시 부르면 비밀번호를 채웁니다"
+                    "아이디만 채웠습니다. `cozzle browser login --submit`이면 다음으로 넘겨 비밀번호까지 한 번에 채웁니다"
                 );
             }
             Ok(out)
@@ -306,6 +308,40 @@ fn draw_spec(args: &Args) -> Result<Value, String> {
     Ok(spec)
 }
 
+/// 브라우저 명령이 다룰 탭(워크스페이스, 탭 자리). 모든 브라우저 하위 명령이 이 하나로 고른다.
+/// `--tab <id>`는 그 탭만(브라우저 탭이 아니면 없음), `--name`은 부른 워크스페이스에서 그 이름을 붙인
+/// 브라우저 탭만 본다. 이름은 `--name`·이름 바꾸기로만 붙고 페이지 제목을 따라가지 않는다.
+/// 둘 다 없으면 보고 있는 브라우저 탭, 그다음 그 워크스페이스의 마지막 브라우저 탭이다.
+fn pick_browser(
+    workspaces: &[Workspace],
+    active: (usize, usize),
+    w: usize,
+    args: &Args,
+) -> Option<(usize, usize)> {
+    let browser = |(w, t): (usize, usize)| workspaces[w].tabs[t].kind == TabKind::Browser;
+    if let Some(id) = args.flags.get("--tab") {
+        let id: usize = id.parse().ok()?;
+        return workspaces
+            .iter()
+            .enumerate()
+            .find_map(|(w, ws)| ws.tabs.iter().position(|t| t.id == id).map(|t| (w, t)))
+            .filter(|&place| browser(place));
+    }
+    let tabs = &workspaces.get(w)?.tabs;
+    if let Some(name) = args.flags.get("--name") {
+        return tabs
+            .iter()
+            .position(|t| t.kind == TabKind::Browser && t.title.as_ref() == Some(name))
+            .map(|t| (w, t));
+    }
+    if active.0 == w && tabs.get(active.1).is_some() && browser(active) {
+        return Some(active);
+    }
+    tabs.iter()
+        .rposition(|t| t.kind == TabKind::Browser)
+        .map(|t| (w, t))
+}
+
 impl CozzleApp {
     pub(super) fn handle_command(
         &mut self,
@@ -315,10 +351,14 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) {
         let args = Args::parse(&request.args);
+        let mut secret = request.secret;
         self.sync_split();
         let caller = request.tab.and_then(|id| self.find_tab(id));
         let answer = match args.word(0) {
             Some("status") => Answer::Now(Ok(self.status_json(cx))),
+            Some("browser") if args.word(1) == Some("login") && args.word(2) == Some("save") => {
+                self.agent_save_login(&args, caller, secret.take(), reply.clone(), cx)
+            }
             Some("tab") => self.tab_command(&args, caller, window, cx),
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
             Some("browser") => self.browser_command(&args, caller, reply.clone(), window, cx),
@@ -376,6 +416,10 @@ impl CozzleApp {
         };
         if let Answer::Now(result) = answer {
             reply.try_send(result).ok();
+        }
+        // 다른 명령에 실려 온 비밀값은 쓰지 않고 지운다.
+        if let Some(mut secret) = secret {
+            secret.wipe();
         }
         cx.notify();
     }
@@ -740,27 +784,12 @@ impl CozzleApp {
         args: &Args,
         caller: Option<(usize, usize)>,
     ) -> Option<(usize, usize)> {
-        if let Some(id) = args.flags.get("--tab") {
-            return id.parse().ok().and_then(|id| self.find_tab(id));
-        }
-        let w = self.caller_workspace(caller);
-        let tabs = &self.workspaces[w].tabs;
-        if let Some(name) = args.flags.get("--name") {
-            return tabs
-                .iter()
-                .position(|t| t.kind == TabKind::Browser && t.title.as_ref() == Some(name))
-                .map(|t| (w, t));
-        }
-        if w == self.active_workspace
-            && tabs
-                .get(self.active_tab)
-                .is_some_and(|t| t.kind == TabKind::Browser)
-        {
-            return Some((w, self.active_tab));
-        }
-        tabs.iter()
-            .rposition(|t| t.kind == TabKind::Browser)
-            .map(|t| (w, t))
+        pick_browser(
+            &self.workspaces,
+            (self.active_workspace, self.active_tab),
+            self.caller_workspace(caller),
+            args,
+        )
     }
 
     fn browser_command(
@@ -1143,31 +1172,10 @@ impl CozzleApp {
         let webview = browser.read(cx).webview_ptr(cx);
         #[cfg(not(target_os = "macos"))]
         let _ = browser;
+        #[cfg(not(target_os = "macos"))]
+        let webview = 0;
         cx.spawn(async move |this, cx| {
-            // 스크립트가 띄운 대화상자는 답할 때까지 스크립트를 멈춘다. 그동안 기다리지 않고 알려 준다.
-            let started = std::time::Instant::now();
-            let result = loop {
-                let tick = cx.background_executor().timer(Duration::from_millis(250));
-                let text = smol::future::or(async { Some(answer.recv().await.ok()) }, async {
-                    tick.await;
-                    None
-                })
-                .await;
-                if let Some(text) = text {
-                    break text.map_or_else(|| Err("페이지가 답하지 않았습니다".into()), |t| interpret(&t));
-                }
-                #[cfg(target_os = "macos")]
-                if let Some(dialog) = crate::js_dialogs::open_json(webview) {
-                    break Ok(json!({
-                        "ok": true,
-                        "dialog": dialog,
-                        "note": "대화상자가 떠서 페이지가 멈춰 있습니다. `cozzle browser dialog accept|dismiss [--text 글자]`로 답하세요",
-                    }));
-                }
-                if started.elapsed() > Duration::from_millis(timeout) {
-                    break Err("페이지가 응답하지 않았습니다(시간 초과)".to_owned());
-                }
-            };
+            let result = answer_or_dialog(answer, timeout, webview, cx).await;
             if settle > 0 {
                 cx.background_executor()
                     .timer(Duration::from_millis(settle))
@@ -1441,9 +1449,10 @@ impl CozzleApp {
             && !crate::logins::agent_allowed(&login.origin, &login.username);
         let run = move |this: &mut Self, cx: &mut Context<Self>| {
             // 허락을 기다리는 사이 탭이 옮겨 갔을 수 있어, 비밀값을 꺼내기 전에 탭 주소를 다시 본다.
+            // 아직 열리는 중이면 채우기 전에 기다리므로 여기서는 사이트만 본다.
             let checked = {
                 let b = target.read(cx);
-                crate::browser::fill_target_ok(&b.url(cx), b.loading(cx), &login.origin)
+                crate::browser::fill_target_ok(&b.url(cx), false, &login.origin)
             };
             let secret =
                 checked.and_then(|_| crate::logins::secret(&login.origin, &login.username));
@@ -1454,35 +1463,6 @@ impl CozzleApp {
                     return;
                 }
             };
-            let code = if otp {
-                match crate::logins::totp_now(&secret.totp) {
-                    Ok(code) => code,
-                    Err(error) => {
-                        reply.try_send(Err(error)).ok();
-                        return;
-                    }
-                }
-            } else {
-                String::new()
-            };
-            let fill = if otp {
-                crate::browser::Fill::Otp { code: &code }
-            } else {
-                crate::browser::Fill::Login {
-                    username: &login.username,
-                    password: &secret.password,
-                }
-            };
-            let answer = target.update(cx, |b, cx| b.fill_saved(&login.origin, &fill, submit, cx));
-            let answer = match answer {
-                Ok(answer) => answer,
-                Err(error) => {
-                    reply.try_send(Err(error)).ok();
-                    return;
-                }
-            };
-            let secrets = [secret.password.clone(), secret.totp.clone(), code.clone()];
-            let site = login.origin.clone();
             // 채운 브라우저 탭. 알림을 누르면 그 탭으로 간다.
             let tab = this
                 .workspaces
@@ -1494,23 +1474,26 @@ impl CozzleApp {
                         .is_some_and(|b| b.entity_id() == target.entity_id())
                 })
                 .map(|t| t.id);
-            this.answer_then(
-                &target,
-                answer,
+            let job = LoginJob {
+                browser: target,
+                origin: login.origin,
+                username: login.username,
+                secret,
+                otp,
+                submit,
                 timeout,
-                0,
-                reply,
-                cx,
-                move |result, this, cx| {
-                    let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
-                    let result = scrub(result, &secrets);
-                    match &result {
-                        Ok(_) => this.note_login_filled(tab, &site, None, cx),
-                        Err(error) => this.note_login_filled(tab, &site, Some(error), cx),
-                    }
-                    result
-                },
-            );
+            };
+            cx.spawn(async move |this, cx| {
+                let site = job.origin.clone();
+                let result = drive_login(job, cx).await;
+                this.update(cx, |this, cx| match &result {
+                    Ok(_) => this.note_login_filled(tab, &site, None, cx),
+                    Err(error) => this.note_login_filled(tab, &site, Some(error), cx),
+                })
+                .ok();
+                reply.try_send(result).ok();
+            })
+            .detach();
         };
         if !ask {
             run(self, cx);
@@ -1552,6 +1535,124 @@ impl CozzleApp {
                     } else {
                         refusal
                             .try_send(Err("사용자가 로그인 정보 사용을 거절했습니다. `cozzle notify`로 사용자에게 직접 로그인을 부탁하세요".into()))
+                            .ok();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+        Answer::Later
+    }
+
+    /// `browser login save --site <origin> --username <아이디> --password-stdin`.
+    /// 에이전트가 사용자에게 받은 로그인을 새로 저장만 한다. 있는 로그인은 바꾸거나 지우지 못한다.
+    /// 비밀번호는 CLI가 표준 입력으로 받아 요청의 `secret`으로만 오고, 답·알림·오류에 싣지 않는다.
+    /// "에이전트가 로그인 정보를 쓸 때 묻기"가 켜져 있으면 저장도 사용자의 허락을 받는다.
+    fn agent_save_login(
+        &mut self,
+        args: &Args,
+        caller: Option<(usize, usize)>,
+        secret: Option<crate::logins::Secret>,
+        reply: Reply,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let Some(mut secret) = secret else {
+            return Answer::Now(Err(
+                "비밀번호는 표준 입력으로만 받습니다: printf '%s' \"$PASSWORD\" | cozzle browser login save --site <origin> --username <아이디> --password-stdin".into(),
+            ));
+        };
+        // 비밀번호를 낱말로 잘못 넘겼을 수 있어 그 값을 오류에 되풀이하지 않는다.
+        if args.words.len() > 3 {
+            secret.wipe();
+            return Answer::Now(Err(
+                "login save는 --site·--username·--password-stdin만 받습니다. 남는 인자를 빼세요"
+                    .into(),
+            ));
+        }
+        if !crate::logins::SUPPORTED {
+            secret.wipe();
+            return Answer::Now(Err(crate::i18n::tr("logins.unsupported").into()));
+        }
+        let site = args.flags.get("--site").map_or("", String::as_str);
+        let username = args.flags.get("--username").map_or("", String::as_str);
+        let login = match crate::logins::check_new(site, username, &secret, &crate::logins::load())
+        {
+            Ok(login) => login,
+            Err(error) => {
+                secret.wipe();
+                return Answer::Now(Err(error));
+            }
+        };
+        let root = self.workspaces[self.caller_workspace(caller)].root.clone();
+        let w = self.caller_workspace(caller);
+        let ask = self.settings_for(w).browser.agent_login_confirm;
+        let (origin, user) = (login.origin.clone(), login.username.clone());
+        #[cfg(target_os = "macos")]
+        let (site, username) = (origin.clone(), user.clone());
+        let saved = reply.clone();
+        let run = move |this: &mut Self, cx: &mut Context<Self>| {
+            let result = crate::logins::add_new(login, secret).map(|()| {
+                this.push_alert(
+                    Some(crate::notify::Target::Logins(root)),
+                    crate::i18n::tr_args(
+                        "app.login.saved",
+                        &[("origin", &origin), ("username", &user)],
+                    ),
+                    String::new(),
+                    false,
+                );
+                cx.notify();
+                json!({ "saved": true, "origin": origin, "username": user })
+            });
+            saved.try_send(result).ok();
+        };
+        if !ask {
+            run(self, cx);
+            return Answer::Later;
+        }
+        // 허락 시트는 브라우저 탭 창에 띄운다. 로그인할 사이트를 먼저 열게 한다.
+        let Some(browser) = self
+            .target_browser(args, caller)
+            .and_then(|(w, t)| self.workspaces[w].tabs[t].browser.clone())
+        else {
+            return Answer::Now(Err(
+                "\"에이전트가 로그인 정보를 쓸 때 묻기\"가 켜져 있어 사용자의 허락이 필요합니다. 먼저 `cozzle browser open <로그인 페이지>`로 사이트를 연 뒤 다시 저장하세요".into(),
+            ));
+        };
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = browser;
+            run(self, cx);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let (sender, answer) = smol::channel::bounded(1);
+            browser.read(cx).ask(
+                crate::i18n::tr("app.login.ask_save_title"),
+                &crate::i18n::tr_args(
+                    "app.login.ask_save",
+                    &[("origin", &site), ("username", &username)],
+                ),
+                &[
+                    crate::i18n::tr("app.login.allow"),
+                    crate::i18n::tr("app.login.deny"),
+                ],
+                move |ok| {
+                    sender.try_send(ok).ok();
+                },
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                let ok = answer.recv().await.unwrap_or(false);
+                this.update(cx, |this, cx| {
+                    if ok {
+                        // 저장을 허락했으면 곧이어 채우기를 다시 묻지 않는다.
+                        crate::logins::allow_agent(&site, &username);
+                        run(this, cx);
+                    } else {
+                        reply
+                            .try_send(Err("사용자가 로그인 저장을 거절했습니다".into()))
                             .ok();
                     }
                 })
@@ -1812,6 +1913,245 @@ fn not_a_repo<'a>(rel: &str, rels: impl Iterator<Item = &'a str>) -> String {
     )
 }
 
+/// 웹뷰 스크립트 답을 기다린다. 스크립트가 띄운 대화상자는 답할 때까지 스크립트를 멈추므로,
+/// 그동안 기다리지 않고 대화상자를 알려 준다. `webview`는 `Browser::webview_ptr`(macOS 밖에서는 쓰지 않는다).
+async fn answer_or_dialog(
+    answer: smol::channel::Receiver<String>,
+    timeout: u64,
+    webview: usize,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = webview;
+    let started = std::time::Instant::now();
+    loop {
+        let tick = cx.background_executor().timer(Duration::from_millis(250));
+        let text = smol::future::or(async { Some(answer.recv().await.ok()) }, async {
+            tick.await;
+            None
+        })
+        .await;
+        if let Some(text) = text {
+            return text.map_or_else(
+                || Err("페이지가 답하지 않았습니다".into()),
+                |t| interpret(&t),
+            );
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(dialog) = crate::js_dialogs::open_json(webview) {
+            return Ok(json!({
+                "ok": true,
+                "dialog": dialog,
+                "note": "대화상자가 떠서 페이지가 멈춰 있습니다. `cozzle browser dialog accept|dismiss [--text 글자]`로 답하세요",
+            }));
+        }
+        if started.elapsed() > Duration::from_millis(timeout) {
+            return Err("페이지가 응답하지 않았습니다(시간 초과)".to_owned());
+        }
+    }
+}
+
+/// `browser login|otp` 한 번에 해야 할 일. 비밀값은 끝나면 지운다.
+struct LoginJob {
+    browser: Entity<Browser>,
+    origin: String,
+    username: String,
+    secret: crate::logins::Secret,
+    otp: bool,
+    submit: bool,
+    timeout: u64,
+}
+
+/// 여러 단계 로그인에서 지금 있는 곳.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LoginPhase {
+    /// 처음 채우기 전. 페이지가 다 열리기를 기다린다.
+    Start,
+    /// 아이디만 넣고 다음으로 넘겼다. 같은 사이트에 비밀번호 칸이 나오기를 기다린다.
+    AfterUsername,
+    /// 비밀번호까지 넣고 제출했다. 값은 페이지가 이동 없이 머문 것을 연달아 본 횟수.
+    AfterSubmit(u32),
+}
+
+/// 한 번 들여다본 페이지. 칸 여부는 같은 사이트이고 다 열렸을 때만 본다.
+#[derive(Clone, Copy, Debug, Default)]
+struct LoginPage {
+    loading: bool,
+    same_origin: bool,
+    password: bool,
+    otp: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum LoginStep {
+    Wait,
+    /// 아이디·비밀번호(또는 인증 코드)를 채운다.
+    Fill,
+    /// 다음 단계 화면에 비밀번호만 채운다.
+    FillPassword,
+    Done(&'static str),
+    Fail(&'static str),
+}
+
+/// 들여다보는 간격.
+const LOGIN_POLL_MS: u64 = 300;
+/// 제출 뒤 페이지가 이만큼 연달아 머물면 끝난 것으로 본다(약 1.5초).
+const LOGIN_SETTLED: u32 = 5;
+
+const NO_PASSWORD_STEP: &str = "아이디를 넣고 다음으로 넘겼지만 시간 안에 비밀번호 칸이 나오지 않았습니다. snapshot으로 화면(오류 글·추가 확인)을 보고, 필요하면 --timeout을 늘려 `cozzle browser login --submit`을 다시 부르세요";
+
+const OTHER_SITE_STEP: &str = "아이디를 넣고 넘어간 페이지가 저장한 사이트와 달라 비밀번호를 채우지 않았습니다(사이트가 정확히 같을 때만 채웁니다). 사용자에게 로그인을 부탁하세요";
+
+/// 여러 단계 로그인의 다음 할 일. 채우기 자체의 사이트·eval 검사는 `fill_saved`와 채우기 스크립트가 매번 다시 한다.
+fn next_login_step(phase: LoginPhase, page: LoginPage, timed_out: bool) -> LoginStep {
+    use LoginStep::*;
+    match phase {
+        LoginPhase::Start if page.loading && !timed_out => Wait,
+        // 시간이 다 됐는데 아직 열리는 중이면 `fill_saved`가 그 까닭으로 거절한다.
+        LoginPhase::Start => Fill,
+        LoginPhase::AfterUsername if page.loading && timed_out => Fail(NO_PASSWORD_STEP),
+        LoginPhase::AfterUsername if page.loading => Wait,
+        LoginPhase::AfterUsername if !page.same_origin => Fail(OTHER_SITE_STEP),
+        LoginPhase::AfterUsername if page.password => FillPassword,
+        LoginPhase::AfterUsername if page.otp => Done("needs-2fa"),
+        LoginPhase::AfterUsername if timed_out => Fail(NO_PASSWORD_STEP),
+        LoginPhase::AfterUsername => Wait,
+        // 다른 사이트로 옮겨 갔으면 로그인 뒤 이동으로 본다.
+        LoginPhase::AfterSubmit(_) if !page.loading && !page.same_origin => Done("submitted"),
+        LoginPhase::AfterSubmit(_) if !page.loading && page.otp && !page.password => {
+            Done("needs-2fa")
+        }
+        LoginPhase::AfterSubmit(n) if timed_out || (!page.loading && n >= LOGIN_SETTLED) => {
+            Done("submitted")
+        }
+        LoginPhase::AfterSubmit(_) => Wait,
+    }
+}
+
+/// 저장한 로그인으로 한 번에 끝까지 로그인한다. 아이디 먼저 받는 폼은 아이디를 넣고 다음으로 넘긴 뒤
+/// 같은 사이트에 비밀번호 칸이 나오면 비밀번호를 넣고 제출한다. 페이지가 열리는 중이면 기다린다.
+/// 채울 때마다 `fill_saved`가 사이트·로딩·주입 스크립트를, 채우기 스크립트가 eval 표시를 다시 본다.
+/// 답에는 비밀값이 없다(`scrub`).
+async fn drive_login(mut job: LoginJob, cx: &mut AsyncApp) -> Result<Value, String> {
+    let result = drive_login_steps(&job, cx).await;
+    job.secret.wipe();
+    result
+}
+
+async fn drive_login_steps(job: &LoginJob, cx: &mut AsyncApp) -> Result<Value, String> {
+    let mut code = if job.otp {
+        crate::logins::totp_now(&job.secret.totp)?
+    } else {
+        String::new()
+    };
+    let result = login_steps(job, &code, cx).await;
+    zeroize::Zeroize::zeroize(&mut code);
+    result
+}
+
+async fn login_steps(job: &LoginJob, code: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    #[cfg(target_os = "macos")]
+    let webview = cx.update(|cx| job.browser.read(cx).webview_ptr(cx));
+    #[cfg(not(target_os = "macos"))]
+    let webview = 0;
+    let secrets = [job.secret.password.as_str(), job.secret.totp.as_str(), code];
+    let deadline = std::time::Instant::now() + Duration::from_millis(job.timeout);
+    let left = || {
+        deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .as_millis() as u64
+    };
+    let finish = |filled: &[Value], submitted: &Value, result: &str| json!({ "filled": filled, "submitted": submitted, "result": result });
+    let mut phase = LoginPhase::Start;
+    let mut filled: Vec<Value> = Vec::new();
+    let mut submitted = Value::Null;
+    loop {
+        let timed_out = left() == 0;
+        let (url, loading) = cx.update(|cx| {
+            let b = job.browser.read(cx);
+            (b.url(cx), b.loading(cx))
+        });
+        let same_origin = crate::logins::origin_of(&url)
+            .filter(|_| url.contains("://"))
+            .is_some_and(|now| now == job.origin);
+        let mut page = LoginPage {
+            loading,
+            same_origin,
+            ..Default::default()
+        };
+        if phase != LoginPhase::Start && !loading && same_origin {
+            let probe = cx.update(|cx| job.browser.read(cx).probe_login(&job.origin, cx));
+            if let Ok(value) = wait_answer(probe, 2000, cx).await {
+                page.password = value["password"] == true;
+                page.otp = value["otp"] == true;
+            }
+        }
+        if let LoginPhase::AfterSubmit(n) = phase {
+            phase = LoginPhase::AfterSubmit(if loading { 0 } else { n + 1 });
+        }
+        let fill_password = match next_login_step(phase, page, timed_out) {
+            LoginStep::Wait => {
+                cx.background_executor()
+                    .timer(Duration::from_millis(LOGIN_POLL_MS))
+                    .await;
+                continue;
+            }
+            LoginStep::Done(result) => return Ok(finish(&filled, &submitted, result)),
+            LoginStep::Fail(error) => return Err(error.to_owned()),
+            LoginStep::Fill => false,
+            LoginStep::FillPassword => true,
+        };
+        let fill = if job.otp {
+            crate::browser::Fill::Otp { code }
+        } else if fill_password {
+            crate::browser::Fill::Password {
+                password: &job.secret.password,
+            }
+        } else {
+            crate::browser::Fill::Login {
+                username: &job.username,
+                password: &job.secret.password,
+            }
+        };
+        let answer = cx.update(|cx| {
+            job.browser
+                .update(cx, |b, cx| b.fill_saved(&job.origin, &fill, job.submit, cx))
+        })?;
+        let value = scrub(
+            answer_or_dialog(answer, left().max(1000), webview, cx).await,
+            &secrets,
+        )?;
+        match &value["filled"] {
+            Value::Array(items) => filled.extend(items.iter().cloned()),
+            Value::Null => {}
+            other => filled.push(other.clone()),
+        }
+        submitted = value["submitted"].clone();
+        let username_only = !value["next"].is_null();
+        if job.otp {
+            let result = if job.submit { "submitted" } else { "filled" };
+            return Ok(finish(&filled, &submitted, result));
+        }
+        if !job.submit {
+            let result = if username_only {
+                "username-only"
+            } else {
+                "filled"
+            };
+            let mut out = finish(&filled, &submitted, result);
+            if username_only {
+                out["next"] = value["next"].clone();
+            }
+            return Ok(out);
+        }
+        phase = if username_only {
+            LoginPhase::AfterUsername
+        } else {
+            LoginPhase::AfterSubmit(0)
+        };
+    }
+}
+
 /// 웹뷰 스크립트 답을 시간 안에 받아 값으로 바꾼다.
 async fn wait_answer(
     answer: smol::channel::Receiver<String>,
@@ -1886,8 +2226,153 @@ async fn stitch_page(
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, interpret};
+    use super::{
+        Args, LOGIN_SETTLED, LoginPage, LoginPhase, LoginStep, interpret, next_login_step,
+        pick_browser,
+    };
+    use crate::workspace::{Tab, TabKind, Workspace};
     use serde_json::json;
+
+    fn args(raw: &[&str]) -> Args {
+        Args::parse(&raw.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn browser_target_honors_tab_and_name() {
+        let mut ws = Workspace::open("/nowhere/a".into());
+        ws.tabs.clear();
+        let mut tab = |kind, title: Option<&str>| {
+            let mut tab = Tab::new(kind, ws.root.clone());
+            tab.title = title.map(str::to_owned);
+            ws.tabs.push(tab);
+            ws.tabs.last().unwrap().id
+        };
+        let shell = tab(TabKind::Shell, None);
+        let login = tab(TabKind::Browser, Some("buzzle"));
+        let other = tab(TabKind::Browser, None);
+        let list = vec![ws];
+        // 보고 있는 탭은 셸, 마지막 브라우저 탭은 `other`. `--tab`은 그와 상관없이 그 탭이다.
+        let active = (0, 0);
+        let pick = |raw: &[&str]| pick_browser(&list, active, 0, &args(raw));
+        let login_id = login.to_string();
+        assert_eq!(
+            pick(&["browser", "login", "--tab", &login_id]),
+            Some((0, 1))
+        );
+        assert_eq!(
+            pick(&[
+                "browser",
+                "login",
+                "--account",
+                "me",
+                "--submit",
+                "--tab",
+                &login_id
+            ]),
+            Some((0, 1))
+        );
+        assert_eq!(pick(&["browser", "otp", "--tab", &login_id]), Some((0, 1)));
+        assert_eq!(
+            pick(&["browser", "logins", "--tab", &other.to_string()]),
+            Some((0, 2))
+        );
+        // 없는 탭·브라우저가 아닌 탭은 다른 탭으로 대신하지 않는다.
+        assert_eq!(pick(&["browser", "login", "--tab", "999"]), None);
+        assert_eq!(
+            pick(&["browser", "login", "--tab", &shell.to_string()]),
+            None
+        );
+        // 이름은 붙인 이름으로만 찾는다.
+        assert_eq!(
+            pick(&["browser", "login", "--name", "buzzle"]),
+            Some((0, 1))
+        );
+        assert_eq!(pick(&["browser", "login", "--name", "nope"]), None);
+        assert_eq!(pick(&["browser", "login"]), Some((0, 2)));
+        assert_eq!(
+            pick_browser(&list, (0, 1), 0, &args(&["browser"])),
+            Some((0, 1))
+        );
+    }
+
+    #[test]
+    fn multi_step_login_decisions() {
+        let page = |loading, same_origin, password, otp| LoginPage {
+            loading,
+            same_origin,
+            password,
+            otp,
+        };
+        use LoginPhase::*;
+        use LoginStep::*;
+        // 열리는 중이면 거절하지 않고 기다리고, 시간이 다 되면 채우기가 까닭을 알린다.
+        assert_eq!(
+            next_login_step(Start, page(true, true, false, false), false),
+            Wait
+        );
+        assert_eq!(
+            next_login_step(Start, page(false, true, false, false), false),
+            Fill
+        );
+        assert_eq!(
+            next_login_step(Start, page(true, true, false, false), true),
+            Fill
+        );
+        // 아이디 먼저 받는 폼: 비밀번호 칸이 나올 때까지 기다린다.
+        let after = AfterUsername;
+        assert_eq!(
+            next_login_step(after, page(true, true, false, false), false),
+            Wait
+        );
+        assert_eq!(
+            next_login_step(after, page(false, true, false, false), false),
+            Wait
+        );
+        assert_eq!(
+            next_login_step(after, page(false, true, true, false), false),
+            FillPassword
+        );
+        assert_eq!(
+            next_login_step(after, page(false, true, false, true), false),
+            Done("needs-2fa")
+        );
+        assert!(matches!(
+            next_login_step(after, page(false, true, false, false), true),
+            Fail(_)
+        ));
+        // 다른 사이트로 넘어가면 비밀번호를 넣지 않는다.
+        assert!(matches!(
+            next_login_step(after, page(false, false, true, false), false),
+            Fail(_)
+        ));
+        // 제출 뒤: 2단계 인증 화면, 다른 곳으로 이동, 한동안 그대로.
+        let sent = AfterSubmit(1);
+        assert_eq!(
+            next_login_step(sent, page(false, true, false, true), false),
+            Done("needs-2fa")
+        );
+        assert_eq!(
+            next_login_step(sent, page(false, false, false, false), false),
+            Done("submitted")
+        );
+        assert_eq!(
+            next_login_step(sent, page(true, true, true, false), false),
+            Wait
+        );
+        assert_eq!(
+            next_login_step(sent, page(false, true, true, false), false),
+            Wait
+        );
+        let settled = AfterSubmit(LOGIN_SETTLED);
+        assert_eq!(
+            next_login_step(settled, page(false, true, true, false), false),
+            Done("submitted")
+        );
+        assert_eq!(
+            next_login_step(sent, page(true, true, false, false), true),
+            Done("submitted")
+        );
+    }
 
     #[test]
     fn parses_args_and_flags() {

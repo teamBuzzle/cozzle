@@ -17,6 +17,9 @@ pub struct Request {
     pub args: Vec<String>,
     /// 명령을 보낸 cozzle 탭.
     pub tab: Option<usize>,
+    /// `browser login save`가 표준 입력으로 받은 비밀값. 인자(`args`)에 두지 않아
+    /// 명령 줄처럼 다루는 곳(로그·오류 글)에 섞이지 않는다.
+    pub secret: Option<crate::logins::Secret>,
 }
 
 pub type Reply = smol::channel::Sender<Result<Value, String>>;
@@ -118,10 +121,12 @@ fn serve(stream: TcpStream, expected: &str, sender: &smol::channel::Sender<(Requ
     let read = BufReader::new(stream.try_clone().expect("소켓 복제"))
         .take(MAX_REQUEST)
         .read_line(&mut line);
-    let response = match read
+    let parsed = read
         .map_err(|e| e.to_string())
-        .and_then(|_| parse(&line, expected))
-    {
+        .and_then(|_| parse(&line, expected));
+    // 요청 줄에 비밀번호가 실려 왔을 수 있어 읽은 뒤 지운다.
+    zeroize::Zeroize::zeroize(&mut line);
+    let response = match parsed {
         Err(error) => Err(error),
         Ok(request) => {
             let (reply, answer) = smol::channel::bounded(1);
@@ -143,7 +148,7 @@ fn serve(stream: TcpStream, expected: &str, sender: &smol::channel::Sender<(Requ
 }
 
 fn parse(line: &str, expected: &str) -> Result<Request, String> {
-    let value: Value =
+    let mut value: Value =
         serde_json::from_str(line).map_err(|e| format!("요청 형식이 잘못됐습니다: {e}"))?;
     if value["token"].as_str() != Some(expected) {
         return Err("토큰이 맞지 않습니다. cozzle 터미널 안에서만 쓸 수 있습니다".to_owned());
@@ -157,7 +162,19 @@ fn parse(line: &str, expected: &str) -> Result<Request, String> {
         })
         .unwrap_or_default();
     let tab = value["tab"].as_str().and_then(|t| t.parse().ok());
-    Ok(Request { args, tab })
+    // 글을 복사하지 않고 꺼내 와 비밀값이 한 군데에만 남게 한다.
+    let mut raw = value["secret"].take();
+    let secret = raw.is_object().then(|| {
+        let mut take = |key: &str| match raw[key].take() {
+            Value::String(text) => text,
+            _ => String::new(),
+        };
+        crate::logins::Secret {
+            password: take("password"),
+            totp: take("totp"),
+        }
+    });
+    Ok(Request { args, tab, secret })
 }
 
 #[cfg(test)]
@@ -170,6 +187,14 @@ mod tests {
         let ok = parse(r#"{"token":"y","args":["tab","list"],"tab":"3"}"#, "y").unwrap();
         assert_eq!(ok.args, vec!["tab", "list"]);
         assert_eq!(ok.tab, Some(3));
+        assert!(ok.secret.is_none());
+        let saved = parse(
+            r#"{"token":"y","args":["browser","login","save"],"secret":{"password":"pw"}}"#,
+            "y",
+        )
+        .unwrap();
+        assert_eq!(saved.secret.unwrap().password, "pw");
+        assert!(!saved.args.iter().any(|a| a.contains("pw")));
     }
 
     #[test]

@@ -11,8 +11,8 @@
   };
   if (window.top !== window || location.origin !== a.origin)
     return done({ ok: false, error: "페이지가 다른 사이트로 바뀌어 채우지 않았습니다" });
-  if (window.__cozzleScripted)
-    return done({ ok: false, error: "에이전트가 `browser eval`로 손댄 페이지라 로그인 정보를 채우지 않았습니다. `cozzle browser reload`로 다시 연 뒤 하세요" });
+  if (a.mode !== "probe" && window.__cozzleScripted)
+    return done({ ok: false, error: "에이전트가 `browser eval`로 손댄 페이지라 로그인 정보를 채우지 않았습니다. `cozzle browser reload`로 다시 연 뒤, 그 페이지에 eval·html을 돌리기 전에 `cozzle browser login`을 먼저 부르세요" });
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);
@@ -40,12 +40,15 @@
     return "submit";
   };
   const inputs = [...document.querySelectorAll("input")].filter((i) => visible(i) && !i.disabled && !i.readOnly);
+  const fields = inputs.filter((i) => /^(text|tel|number|password|)$/.test(i.type));
+  const single =
+    fields.find((i) => i.autocomplete === "one-time-code") ||
+    fields.find((i) => /otp|totp|2fa|mfa|one.?time|verification|auth.?code|security.?code|인증/i.test(name(i)) && i.maxLength !== 1);
+  const boxes = fields.filter((i) => i.maxLength === 1);
+  const password = inputs.find((i) => i.type === "password" && !/new-password/.test(i.autocomplete) && i.autocomplete !== "one-time-code");
+  // 여러 단계 로그인이 다음 화면을 기다릴 때 칸이 있는지만 본다. 값은 읽지 않고 채움 표시도 남기지 않는다.
+  if (a.mode === "probe") return JSON.stringify({ ok: true, password: !!password, otp: !!single || boxes.length >= 4 });
   if (a.mode === "otp") {
-    const fields = inputs.filter((i) => /^(text|tel|number|password|)$/.test(i.type));
-    const single =
-      fields.find((i) => i.autocomplete === "one-time-code") ||
-      fields.find((i) => /otp|totp|2fa|mfa|one.?time|verification|auth.?code|security.?code|인증/i.test(name(i)) && i.maxLength !== 1);
-    const boxes = fields.filter((i) => i.maxLength === 1);
     let last;
     if (single) {
       put(single, a.code);
@@ -58,7 +61,13 @@
     if (a.submit) out.submitted = submit(last);
     return done(out);
   }
-  const password = inputs.find((i) => i.type === "password" && !/new-password/.test(i.autocomplete));
+  if (a.mode === "password") {
+    if (!password) return done({ ok: false, error: "다음 화면에서 비밀번호 칸을 찾지 못했습니다. snapshot으로 화면을 확인하세요" });
+    put(password, a.password);
+    const out = { ok: true, filled: ["password"] };
+    if (a.submit) out.submitted = submit(password);
+    return done(out);
+  }
   const userish = (i) => /^(text|email|tel)$/.test(i.type);
   const scope = password && password.form ? inputs.filter((i) => i.form === password.form) : inputs;
   const before = password ? scope.filter((i) => i.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING) : scope;

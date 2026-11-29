@@ -17,6 +17,9 @@ sources:
   - id: extensions
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/extensions.rs
     title: "src/extensions.rs"
+  - id: logins
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/logins.rs
+    title: "src/logins.rs"
   - id: agent-config
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_config.rs
     title: "src/agent_config.rs"
@@ -110,8 +113,8 @@ cozzle workspace close <number>    # the last one is never closed
 
 cozzle picks the target tab in this order:[^commands]
 
-1. The tab given with `--tab <id>`
-2. The browser tab named with `--name <name>` in this workspace
+1. The tab given with `--tab <id>` (only that tab; if it is not a browser tab, the command fails)
+2. The browser tab named with `--name <name>` in this workspace (the name you gave it, not the page title)
 3. The browser tab you are viewing in this workspace
 4. The last browser tab in this workspace
 
@@ -153,6 +156,20 @@ cozzle browser call <tool> [json-object]   # runs the tool; returns content (or 
 - `call` waits for `--timeout` (15000 ms by default) and then cancels the tool. While the tool waits for the user (`requestUserInteraction`), cozzle notifies the user and waits up to 10 minutes.
 - Every result has `untrusted`: names, descriptions and results come from the website.
 - After cozzle fills a saved login on the page, `tools` and `call` are blocked until the page navigates.[^commands]
+
+### Saved logins
+
+```
+cozzle browser logins                   # site and username only, matchesTab
+cozzle browser login [--account name] [--submit]   # fill from the Keychain
+cozzle browser otp [--submit]           # generate and fill the two-factor code
+printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <name> --password-stdin [--totp-secret-stdin]
+```
+
+- `login --submit` signs in with one call. It waits for the page to load, and on forms that ask for the username first it fills the username, goes to the next screen, waits for the password field on the same site, fills it and submits. `result` is `submitted` or `needs-2fa` (then run `otp --submit`); without `--submit` it is `filled` or `username-only`.
+- `login` and `otp` never return the password or code. They refuse pages where an agent ran `eval`; reload the page and call `login` before any `eval` or `html`.
+- `login save` stores a login the user gave the agent. The password comes only from standard input; `--password` and other secrets in arguments are refused, because other programs can see arguments. With `--totp-secret-stdin`, the second line is the two-factor secret. The site is stored as its origin, as in Settings.
+- `login save` only creates new entries. A site and username that already exist are refused, and agents cannot edit, delete or read saved logins. Each save appears in Notifications, and clicking it opens Settings → Browser → **Logins**. With **Ask before agents use saved logins** (에이전트가 로그인 정보를 쓸 때 묻기) on, the save waits for your approval in the browser tab.[^logins]
 
 ### Draw on the page
 
@@ -245,4 +262,5 @@ cozzle notify "Please check" "The pay button is cut off on mobile"
 [^commands]: [src/commands.rs](../../src/commands.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
+[^logins]: [src/logins.rs](../../src/logins.rs)
 [^cli]: [src/bin/cozzle-cli.rs](../../src/bin/cozzle-cli.rs)

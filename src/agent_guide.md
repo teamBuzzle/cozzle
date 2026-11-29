@@ -32,7 +32,7 @@ Default target: the browser tab being viewed in this workspace, else the workspa
 
 Workflow:
 1. Observe: `snapshot` lists interactive elements with refs (e1, e2...). When layout, color or overlap matters, take a `screenshot` and read the PNG.
-2. Act: target elements by ref or `text:<label>`, not guessed coordinates or long CSS.
+2. Act: target elements by ref or `text:<label>`, not guessed coordinates or long CSS. Use `eval` to read values, not to inject polyfills or patch page APIs, because the page then behaves differently for the user and saved-login filling is blocked on it.
 3. Verify: after an action that changes the page, `wait` (element, URL or network), then check with `snapshot` or `text`. Report what you observed, not what you expect.
 - Refs die on navigation; on "ref not found", take a new `snapshot`. Re-rendering on the same page keeps them.
 - Search: `open`, `fill` the box, `press Enter`, `wait --network-idle`, then `snapshot` (link hrefs) or `text`.
@@ -63,18 +63,20 @@ Extensions: when a page looks unexpected (borders, banners, blocked ads) or a sc
 
 <saved_logins>
 All browser tabs share cookies, localStorage and IndexedDB, and these persist across restarts, so a session the user signed in once stays usable.
-When a login page appears:
-1. Run `cozzle browser logins` (site and username only; `matchesTab` says whether it is the current tab's site).
-2. If one matches, run `cozzle browser login [--account <username>] [--submit]`; cozzle fills username and password from the keychain. For username-first forms, press next and call it again.
-3. For a 2FA code screen, run `cozzle browser otp [--submit]`; cozzle generates and fills the code.
-4. If nothing is saved or filling fails, ask with `cozzle notify "Login needed" "Please sign in to <site> in the cozzle browser"` and `wait` for the login to finish.
+When you need to sign in to a site, follow these steps. Pass the same `--tab <id>` (from `cozzle browser tabs`) to every command in the flow, because a `--name` may be reused for another page.
+1. Open or navigate to the login page and `wait` for it.
+2. Do not run `eval`, `html` or `storage` on a login page before signing in, because `eval` blocks filling on that page until it reloads. If filling says the page was touched by `eval`, `reload`, then call `login` before any `eval` or `html`.
+3. Run `cozzle browser logins` (site and username only; `matchesTab` says whether it is that tab's site), then run `cozzle browser login --account <username> --submit` once. It waits for loading and handles username-first forms (username, next, password, submit) in one call; `result` is `submitted`, `needs-2fa` or, without `--submit`, `filled`/`username-only`.
+4. If `result` is `needs-2fa`, run `cozzle browser otp --submit`; cozzle generates and fills the code.
+5. After the login the page navigates to a new document, and `eval` and the other commands work again. Check the result with `snapshot` or `text`.
+6. If no login is saved for the site and the user gave you credentials for it (asking you to sign in or save them), save them first with `printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <username> --password-stdin` (add `--totp-secret-stdin` and put the 2FA secret on a second line if given), then continue with step 3. Otherwise ask with `cozzle notify "Login needed" "Please sign in to <site> in the cozzle browser"` and `wait` for the login to finish.
 Security rules, because the agent must never hold the user's credentials:
 - You never receive passwords or codes. cozzle fills them in an isolated script world and returns only which field kinds it filled. Never ask the user for a password, read a password field (screen, `eval`, `html`), or `fill`/`type` one yourself.
 - After a fill, `eval`, `html`, `storage`, `console`, `network`, `tools` and `call` are blocked on that page until it navigates away; use `snapshot`, `text` and `wait`. `snapshot` always shows password and code fields as `filled` only.
-- cozzle fills only when the tab's origin (scheme, host, port) exactly matches the saved site; other subdomains or http/https count as other sites (phishing protection). It never fills cross-origin iframe forms, pages still loading (`wait` first), pages where you ran `eval` (`reload`, then `login`), or URLs that user or extension scripts run on (`reload`; if an extension is the cause, ask the user).
+- cozzle fills only when the tab's origin (scheme, host, port) exactly matches the saved site; other subdomains or http/https count as other sites (phishing protection), and it checks this again before each step of a multi-step form. It never fills cross-origin iframe forms, pages still loading after `--timeout`, pages where you ran `eval` (`reload`, then `login`), or URLs that user or extension scripts run on (`reload`; if an extension is the cause, ask the user).
 - Each fill is recorded in the in-app notifications. If the user enabled "Ask before agents use saved logins", each account waits for the user's approval the first time after cozzle starts.
 - Check login state with `cozzle browser cookies` (includes HttpOnly). Do not delete or edit cookies, because that signs the user out.
-- Only the user adds, edits or removes saved logins (Settings > Browser > Saved logins); there is no agent command.
+- When you save credentials the user gave you, pass the password only on stdin with `--password-stdin` as shown above, never as an argument, in a file or in a log, because arguments are visible to other processes; do not repeat it back to the user. `login save` only creates a new entry: it refuses a site and username that already exist, and there is no agent command to edit, delete or read saved passwords, so ask the user for that (Settings > Browser > Logins). Each save is recorded in the in-app notifications, and with "Ask before agents use saved logins" on it waits for the user's approval (open the site in a browser tab first).
 </saved_logins>
 
 <passkeys>
@@ -138,7 +140,8 @@ cozzle browser wait --network-idle        # loaded and no fetch/XHR for 0.5 s
 cozzle browser dialog [list]              # open dialog and history (macOS)
 cozzle browser dialog accept|dismiss [--text <text>]  # answer the open one, else the next one in this tab
 cozzle browser downloads                  # url, saved path, state (OS Downloads folder)
-cozzle browser logins | login [--account <username>] [--submit] | otp [--submit]
+cozzle browser logins | login [--account <username>] [--submit] | otp [--submit]  # login --submit completes username-first forms; result: submitted|needs-2fa
+printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <username> --password-stdin [--totp-secret-stdin]  # new entries only; 2FA secret on line 2
 cozzle browser draw box|highlight <ref|css> [--label <text>]
 cozzle browser draw rect|ellipse <x> <y> <w> <h> [--label <text>]
 cozzle browser draw arrow|line <x1> <y1> <x2> <y2> [--label <text>]

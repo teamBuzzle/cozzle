@@ -23,6 +23,9 @@ sources:
   - id: webmcp
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_webmcp.js
     title: "src/browser_webmcp.js"
+  - id: logins
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/logins.rs
+    title: "src/logins.rs"
 ---
 
 English | [한국어](Browser-ko.md)
@@ -80,6 +83,15 @@ All browser tabs share cookies, localStorage and IndexedDB, and the data survive
 - To remove everything, go to [Settings](Settings.md#browser) → Browser, click **Clear cookies and site data** (쿠키·사이트 데이터 지우기), and confirm with **Clear all** (모두 지우기). This signs you out of every site.
 
 Agents use the session you signed in with. The agent guide tells them not to ask for or type passwords, and to ask you to sign in instead.[^agent-guide]
+
+### Saved logins
+
+Settings → Browser → **Logins** (로그인 정보) keeps a username and password per site. The password stays in the macOS Keychain.[^logins]
+
+- An agent fills a saved login with `cozzle browser login --submit`. cozzle fills it only when the tab's site (scheme, host, port) is exactly the saved site, and the agent never sees the password. On forms that ask for the username first, cozzle fills the username, goes to the next screen and fills the password in the same call.
+- When you give an agent a site, username and password and ask it to sign in or save them, it saves them with `cozzle browser login save`. The agent can only add new logins. It cannot change, delete or read existing ones; do that yourself in Settings.
+- Each fill and each save appears in Notifications. A save shows "An agent saved a login: <site> · <username>"; click it to open the Logins list.
+- With **Ask before agents use saved logins** (에이전트가 로그인 정보를 쓸 때 묻기) on, cozzle asks you in the browser tab before an agent fills or saves an account, once per account until cozzle quits.
 
 ### Passkeys
 
@@ -158,3 +170,4 @@ Shapes: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text` and `clea
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
 [^webmcp]: [src/browser_webmcp.js](../../src/browser_webmcp.js), [src/webmcp.rs](../../src/webmcp.rs)
+[^logins]: [src/logins.rs](../../src/logins.rs)

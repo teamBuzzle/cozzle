@@ -36,6 +36,15 @@ pub struct Secret {
     pub totp: String,
 }
 
+impl Secret {
+    /// 다 쓴 비밀값을 메모리에서 0으로 덮는다. 칸을 옮겨 쓰는 곳이 있어 Drop 대신 직접 부른다.
+    pub fn wipe(&mut self) {
+        use zeroize::Zeroize as _;
+        self.password.zeroize();
+        self.totp.zeroize();
+    }
+}
+
 fn path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
     Some(PathBuf::from(home).join(".config/cozzle/logins.json"))
@@ -134,12 +143,7 @@ pub fn upsert(
     secret: Option<Secret>,
 ) -> Result<(), String> {
     let mut list = load();
-    let clash = list.iter().any(|l| {
-        l.origin == login.origin
-            && l.username == login.username
-            && old != Some((l.origin.as_str(), l.username.as_str()))
-    });
-    if clash {
+    if clashes(&list, &login, old) {
         return Err(crate::i18n::tr("logins.error.duplicate").into());
     }
     let moved = old.filter(|(o, u)| (*o, *u) != (login.origin.as_str(), login.username.as_str()));
@@ -149,9 +153,15 @@ pub fn upsert(
         _ => None,
     };
     let mut login = login;
-    if let Some(secret) = &secret {
+    if let Some(mut secret) = secret {
         login.totp = !secret.totp.trim().is_empty();
-        keychain::set(&service(), &account(&login.origin, &login.username), secret)?;
+        let saved = keychain::set(
+            &service(),
+            &account(&login.origin, &login.username),
+            &secret,
+        );
+        secret.wipe();
+        saved?;
     }
     if let Some((o, u)) = moved {
         keychain::delete(&service(), &account(o, u)).ok();
@@ -161,6 +171,52 @@ pub fn upsert(
         None => list.push(login),
     }
     save(&list)
+}
+
+/// 같은 사이트·아이디가 이미 있는지. `old`(고치는 항목 자신)는 빼고 본다.
+fn clashes(list: &[Login], login: &Login, old: Option<(&str, &str)>) -> bool {
+    list.iter().any(|l| {
+        l.origin == login.origin
+            && l.username == login.username
+            && old != Some((l.origin.as_str(), l.username.as_str()))
+    })
+}
+
+/// 에이전트가 저장하려는 새 로그인을 검사한다. 설정 화면과 같이 사이트를 origin으로 바꾸고,
+/// 같은 사이트·아이디가 있으면 거절한다(에이전트는 있는 로그인을 바꾸지 못한다).
+/// 오류 글에는 비밀값을 넣지 않는다.
+pub fn check_new(
+    site: &str,
+    username: &str,
+    secret: &Secret,
+    existing: &[Login],
+) -> Result<Login, String> {
+    let origin = origin_of(site).ok_or(crate::i18n::tr("logins.error.bad_site"))?;
+    let username = username.trim();
+    if username.is_empty() {
+        return Err(crate::i18n::tr("logins.error.need_username").into());
+    }
+    if secret.password.is_empty() {
+        return Err(crate::i18n::tr("logins.error.need_password").into());
+    }
+    if !secret.totp.trim().is_empty() {
+        totp_now(&secret.totp)?;
+    }
+    let login = Login {
+        origin,
+        username: username.to_owned(),
+        note: String::new(),
+        totp: !secret.totp.trim().is_empty(),
+    };
+    if clashes(existing, &login, None) {
+        return Err(crate::i18n::tr("logins.error.agent_exists").into());
+    }
+    Ok(login)
+}
+
+/// 에이전트가 준 새 로그인을 저장한다. 묻는 사이 같은 항목이 생겼으면 `upsert`가 다시 거절한다.
+pub fn add_new(login: Login, secret: Secret) -> Result<(), String> {
+    upsert(None, login, Some(secret))
 }
 
 pub fn remove(origin: &str, username: &str) -> Result<(), String> {
@@ -237,10 +293,12 @@ mod keychain {
     // 항목은 cozzle이 만들므로 키체인 접근 목록(ACL)에 cozzle이 들어가 이후 읽을 때 묻지 않는다.
     // 서명이 바뀐 실행 파일(새로 빌드한 것)은 macOS가 다른 앱으로 보아 한 번 다시 묻는다.
     pub fn set(service: &str, account: &str, secret: &Secret) -> Result<(), String> {
+        let mut bytes = encode(secret);
         let result = match test_keychain() {
-            Some(keychain) => keychain.set_generic_password(service, account, &encode(secret)),
-            None => passwords::set_generic_password(service, account, &encode(secret)),
+            Some(keychain) => keychain.set_generic_password(service, account, &bytes),
+            None => passwords::set_generic_password(service, account, &bytes),
         };
+        zeroize::Zeroize::zeroize(&mut bytes);
         result.map_err(|e| crate::i18n::tr_args("logins.error.keychain_save", &[("error", &e)]))
     }
 
@@ -392,7 +450,62 @@ fn hmac_sha1(key: &[u8], message: &[u8]) -> [u8; 20] {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_allowed, allow_agent, base32_decode, origin_of, parse, totp_at};
+    use super::{
+        Login, Secret, agent_allowed, allow_agent, base32_decode, check_new, origin_of, parse,
+        totp_at,
+    };
+
+    #[test]
+    fn agent_save_checks_site_and_refuses_overwrite() {
+        let secret = |password: &str, totp: &str| Secret {
+            password: password.into(),
+            totp: totp.into(),
+        };
+        let existing = vec![Login {
+            origin: "https://bank.test".into(),
+            username: "me".into(),
+            note: String::new(),
+            totp: false,
+        }];
+        // 설정 화면처럼 origin으로 바꾼다.
+        let login =
+            check_new("Bank.test:443/login", " you ", &secret("pw", ""), &existing).unwrap();
+        assert_eq!(login.origin, "https://bank.test");
+        assert_eq!(login.username, "you");
+        assert!(!login.totp);
+        let login = check_new("http://localhost:3000", "me", &secret("pw", ""), &existing).unwrap();
+        assert_eq!(login.origin, "http://localhost:3000");
+        // 이상한 사이트·빈 아이디·빈 비밀번호는 받지 않는다.
+        for site in [
+            "ftp://bank.test",
+            "https://evil.test@bank.test",
+            "https://",
+            "",
+        ] {
+            assert!(check_new(site, "me", &secret("pw", ""), &existing).is_err());
+        }
+        assert!(check_new("https://a.test", "  ", &secret("pw", ""), &existing).is_err());
+        assert!(check_new("https://a.test", "me", &secret("", ""), &existing).is_err());
+        // 있는 로그인은 덮어쓰지 못한다. 하위 도메인·http는 다른 사이트다.
+        assert!(check_new("https://bank.test/", "me", &secret("new", ""), &existing).is_err());
+        assert!(check_new("https://www.bank.test", "me", &secret("pw", ""), &existing).is_ok());
+        // 2단계 인증 비밀값은 저장 전에 검사하고, 오류에 비밀값이 나오지 않는다.
+        let bad = check_new(
+            "https://a.test",
+            "me",
+            &secret("hunter2", "not base32!"),
+            &existing,
+        );
+        let error = bad.unwrap_err();
+        assert!(!error.contains("hunter2") && !error.contains("not base32"));
+        let ok = check_new(
+            "https://a.test",
+            "me",
+            &secret("pw", "JBSWY3DPEHPK3PXP"),
+            &existing,
+        );
+        assert!(ok.unwrap().totp);
+    }
 
     #[test]
     fn file_cannot_forge_agent_consent() {
