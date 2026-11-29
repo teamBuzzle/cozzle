@@ -279,11 +279,16 @@ impl CozzleApp {
             edit.path.hash(&mut hasher);
             hasher.finish() as usize
         };
-        let dot = div().size(px(6.)).rounded_full().bg(color);
+        // 상태 줄·탭과 같은 프로그램 아이콘으로 누가 고쳤는지 보인다.
+        let dot = div().flex_none().child(icon(
+            crate::icons::program(&label.to_ascii_lowercase()).map_or("terminal", |i| i.0),
+            11.,
+            color,
+        ));
         let dot = if edit.leaving {
             dot.into_any_element()
         } else {
-            // 새로 고친 동안 점이 은은하게 숨 쉰다. "동작 줄이기"면 멈춘 채 그린다.
+            // 새로 고친 동안 아이콘이 은은하게 숨 쉰다. "동작 줄이기"면 멈춘 채 그린다.
             dot.with_animation(
                 ("ai-edit-pulse", key),
                 Animation::new(crate::motion::PULSE)

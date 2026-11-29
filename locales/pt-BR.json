@@ -39,7 +39,6 @@
   "agent.subagent.read_only": "Somente leitura",
   "agent.subagent.read_only_badge": "Somente leitura · subagentes não recebem entrada",
   "agent.subagent.running": "Em execução",
-  "agent.subagent.running_count": "{n} em execução",
   "agent.subagent.stopped": "Parado",
   "app.agent.waiting": "O Claude Code está aguardando sua resposta",
   "app.agent.waiting_title": "Aguardando resposta · {name}",

@@ -39,7 +39,6 @@
   "agent.subagent.read_only": "보기 전용",
   "agent.subagent.read_only_badge": "읽기 전용 · 서브에이전트는 입력을 받지 않습니다",
   "agent.subagent.running": "실행 중",
-  "agent.subagent.running_count": "{n}개 실행 중",
   "agent.subagent.stopped": "멈춤",
   "app.agent.waiting": "Claude Code가 답을 기다립니다",
   "app.agent.waiting_title": "입력 대기 · {name}",

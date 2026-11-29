@@ -39,7 +39,6 @@
   "agent.subagent.read_only": "只读",
   "agent.subagent.read_only_badge": "只读 · 子代理不接受输入",
   "agent.subagent.running": "运行中",
-  "agent.subagent.running_count": "{n} 个运行中",
   "agent.subagent.stopped": "已停止",
   "app.agent.waiting": "Claude Code 正在等待你的回答",
   "app.agent.waiting_title": "等待输入 · {name}",

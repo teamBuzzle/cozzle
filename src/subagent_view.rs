@@ -447,7 +447,6 @@ impl CozzleApp {
             return Vec::new();
         }
         let folded = self.sub.folded.contains(&tab_id);
-        let running = agents.iter().filter(|a| a.state == State::Running).count();
         let header = div()
             .id(("subagents", tab_id))
             .h(px(SUB_ROW_HEIGHT))
@@ -480,14 +479,7 @@ impl CozzleApp {
                 div()
                     .flex_1()
                     .child(tr_args("agent.subagent.header", &[("n", &agents.len())])),
-            )
-            .when(running > 0, |row| {
-                row.child(
-                    div()
-                        .text_color(theme::accent())
-                        .child(tr_args("agent.subagent.running_count", &[("n", &running)])),
-                )
-            });
+            );
         let mut rows = vec![header.into_any_element()];
         if folded {
             return rows;

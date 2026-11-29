@@ -39,7 +39,6 @@
   "agent.subagent.read_only": "読み出し専用",
   "agent.subagent.read_only_badge": "読み取り専用 · サブエージェントは入力を受け付けません",
   "agent.subagent.running": "実行中",
-  "agent.subagent.running_count": "{n} 個実行中",
   "agent.subagent.stopped": "停止",
   "app.agent.waiting": "Claude Code が回答を待っています",
   "app.agent.waiting_title": "入力待ち · {name}",

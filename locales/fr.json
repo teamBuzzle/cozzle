@@ -39,7 +39,6 @@
   "agent.subagent.read_only": "Lecture seule",
   "agent.subagent.read_only_badge": "Lecture seule · les sous-agents n'acceptent pas de saisie",
   "agent.subagent.running": "En cours",
-  "agent.subagent.running_count": "{n} en cours",
   "agent.subagent.stopped": "Arrêté",
   "app.agent.waiting": "Claude Code attend votre réponse",
   "app.agent.waiting_title": "En attente de saisie · {name}",

@@ -39,7 +39,6 @@
   "agent.subagent.read_only": "Read-only",
   "agent.subagent.read_only_badge": "Read-only · subagents don't take input",
   "agent.subagent.running": "Running",
-  "agent.subagent.running_count": "{n} running",
   "agent.subagent.stopped": "Stopped",
   "app.agent.waiting": "Claude Code is waiting for your answer",
   "app.agent.waiting_title": "Waiting for input · {name}",
