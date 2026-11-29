@@ -5,6 +5,8 @@
 //!   주소에 이미 공개된 번호나 로그인으로 `avatars.githubusercontent.com`·`github.com`에서 이미지를 받는다.
 //! - 저장소 origin이 github.com이면 `api.github.com`에 저장소 이름(소유자/이름)과 커밋 해시를 보내
 //!   그 커밋 작성자의 GitHub 프로필 이미지 주소를 받는다. 이메일은 보내지 않는다.
+//!   사용자가 로그인해 둔 `gh`가 있으면 그것으로 묻는다. 비공개 저장소도 보이고 요청 한도도 넉넉하다.
+//!   cozzle은 토큰을 읽지 않는다. `gh`가 없거나 실패하면 로그인 없이 묻는다.
 //! - 그 밖에는 이메일의 MD5 해시를 Gravatar에 보낸다.
 //!
 //! 받은 이미지는 `~/.cache/cozzle/avatars/<이메일 MD5>`에 둔다. 어디에도 없다는 답은 하루 동안 다시 묻지 않고,
@@ -158,10 +160,57 @@ fn github_authors(repo: &str, sha: Option<&str>) -> Result<HashMap<String, Strin
         url.push_str("&sha=");
         url.push_str(sha);
     }
+    if let Some(body) = gh_api(&url["https://api.github.com/".len()..]) {
+        return Ok(parse_authors(&body));
+    }
     match get(&url, MAX_JSON, "application/vnd.github+json") {
         Got::Body(body) => Ok(parse_authors(&body)),
         Got::Missing => Ok(HashMap::new()),
         Got::Failed => Err(()),
+    }
+}
+
+/// 사용자의 `gh`로 GET. 없거나, 로그인하지 않았거나, 실패하면 None.
+fn gh_api(path: &str) -> Option<Vec<u8>> {
+    // 앱을 독에서 켜면 PATH가 짧아 흔한 설치 자리도 본다.
+    let dirs = std::env::var_os("PATH").unwrap_or_default();
+    let gh = std::env::split_paths(&dirs)
+        .chain(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from))
+        .map(|dir| dir.join("gh"))
+        .find(|p| p.is_file())?;
+    let mut child = Command::new(gh)
+        .args(["api", "--method", "GET", "--", path])
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    // 멈춘 `gh`가 그래프를 붙잡지 않게 시간을 넘기면 끝낸다.
+    let reader = std::thread::spawn(move || {
+        let mut body = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(&mut out, MAX_JSON + 1), &mut body)
+            .ok()
+            .map(|_| body)
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let body = reader.join().ok()??;
+                return (status.success() && body.len() as u64 <= MAX_JSON).then_some(body);
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
     }
 }
 
