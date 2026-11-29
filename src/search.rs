@@ -342,11 +342,24 @@ pub fn replace_file(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let temp = file.with_file_name(format!(".{name}.cozzle-replace"));
-    let written = std::fs::write(&temp, next.as_bytes())
-        .and_then(|()| std::fs::metadata(&file))
-        .and_then(|meta| std::fs::set_permissions(&temp, meta.permissions()))
-        .and_then(|()| std::fs::rename(&temp, &file));
+    // 미리 놓인 같은 이름(링크 포함)을 따라 쓰지 않게 새 파일로만 만든다(create_new = O_EXCL).
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp = file.with_file_name(format!(
+        ".{name}.{}-{nonce}.cozzle-replace",
+        std::process::id()
+    ));
+    let written = std::fs::metadata(&file).and_then(|meta| {
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        std::io::Write::write_all(&mut out, next.as_bytes())?;
+        out.set_permissions(meta.permissions())?;
+        out.sync_all()?;
+        std::fs::rename(&temp, &file)
+    });
     if let Err(error) = written {
         let _ = std::fs::remove_file(&temp);
         return Err(error.to_string());
