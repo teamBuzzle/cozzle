@@ -2,6 +2,18 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.8.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.8.0) - 2026-11-29
+
+### Features
+
+- **graph:** 충돌을 읽고 확실한 덩어리는 AI 없이 저절로 푼다 ([02b1347](https://github.com/teamBuzzle/cozzle/commit/02b1347cc938360d5fc47b4238f09ce0131a23dd))
+- **graph:** 그래프에서 충돌을 보고 이어 가기·건너뛰기·중단과 덩어리별 해결을 한다 ([b9e9f3b](https://github.com/teamBuzzle/cozzle/commit/b9e9f3b6c926cc1867f0b01bc95a5a936a43aed4))
+- **graph:** 커밋 합치기·지우기·메시지 고치기, stash 이름표 메뉴, 흐린 항목의 까닭 ([87a0b4a](https://github.com/teamBuzzle/cozzle/commit/87a0b4af2b55158d328f5ac4e387bb9e4f12fe3a))
+
+### Documentation
+
+- **agent:** 사용자가 브라우저를 말하면 cozzle 브라우저를 쓰게 안내한다 ([6f95fbc](https://github.com/teamBuzzle/cozzle/commit/6f95fbcbe6db34e5526fde790e5ac96fd4bbdd78))
+
 ## [0.7.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.7.0) - 2026-11-29
 
 ### Features
