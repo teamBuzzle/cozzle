@@ -2,6 +2,12 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.10.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.10.1) - 2026-11-29
+
+### Bug fixes
+
+- **browser:** JSON으로 못 바꾸는 eval 결과에 앱이 패닉으로 꺼지지 않게 결과를 직접 받는다 ([5ff8600](https://github.com/teamBuzzle/cozzle/commit/5ff86001ca33a473b84c0ec1f67af60298460826))
+
 ## [0.10.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.10.0) - 2026-11-29
 
 ### Features
