@@ -2,6 +2,8 @@
 
 ## 2026-11-29
 
+* **Update**: AI Agents (EN and KO) Subagents: Codex sub-agents (`spawn_agent`, one log per sub-agent linked by `parent_thread_id`) appear under the Codex tab with running/done/stopped from turn marks and open in the subagent view; nested subagents sit under their parent, indented; a Claude Code tab without a session file, hook record or `--resume` gets the one log first written after its start in that folder, never one another process may own. FAQ: Codex limit removed, resumed-in-place limit added. Cozzle CLI: `cozzle agents` covers Codex and adds `parent`.
+
 * **Update**: Right panel Notifications (EN and KO): unread rows have an accent bar and a bold title, read rows are dimmed, opening the list no longer marks everything read, and **Mark All as Read** (모두 읽음) marks them all. Getting Started: update card buttons sit at the bottom right with the main button rightmost. Workspaces and Tabs: the split border drags either way and each pane keeps at least 15%.
 
 * **Update**: Git graph (EN and KO) new **Conflicts** section: the bar for a stopped merge, rebase (with step), cherry-pick, revert or stash pop with **Continue**, **Skip** and **Abort**; per-file accept current/incoming/both, keep/delete, mark resolved and lock-file regenerate hint; the per-conflict view with base text and **Edit Manually**; the editor bar; `zdiff3`, `rerere` and `histogram` for operations the graph starts; the certain-only automatic resolution with undo; and the optional `mergiraf` syntax-aware merge.

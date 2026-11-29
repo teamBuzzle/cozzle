@@ -1,6 +1,6 @@
 //! 사이드바 탭 아래 서브에이전트 목록과 서브에이전트 진행 보기 탭.
 //!
-//! - 서브에이전트(Agent·Task 도구)는 Claude Code 프로세스 안에서 돌아 터미널이 없다.
+//! - 서브에이전트(Claude Code의 Agent·Task 도구, Codex의 하위 에이전트)는 에이전트 프로세스 안에서 돌아 터미널이 없다.
 //!   진행 보기는 기록 파일을 터미널처럼 그린다: 고정폭 글꼴, 터미널 색, 새 줄을 따라 내려가기.
 //! - tmux 창에서 도는 팀원은 진짜 터미널이 있다. 누르면 그 창에 `tmux attach`로 붙는 터미널 탭을 연다.
 //!
@@ -19,11 +19,15 @@ use crate::subagents::{self, Entry, State, Subagent};
 const LIVE: Duration = Duration::from_millis(400);
 /// 목록은 `LIVE` 몇 번에 한 번(약 3초) 다시 읽는다.
 const LIST_EVERY: u32 = 8;
+/// 서브에이전트가 띄운 것을 한 단계마다 들여 쓰는 폭.
+const SUB_INDENT: f32 = 12.;
+/// 들여 쓰기는 이 단계까지만. 사이드바가 좁다.
+const SUB_INDENT_MAX: usize = 3;
 /// 맨 아래에서 이만큼 안이면 따라 내려가는 중으로 본다.
 const FOLLOW_SLACK: f32 = 8.;
 pub(super) const SUB_ROW_HEIGHT: f32 = 22.;
 
-/// 탭 id, 그 탭에서 새로 읽은 (세션 기록, 서브에이전트들), 그 탭 Claude Code 프로세스가 시작한 시각.
+/// 탭 id, 그 탭에서 새로 읽은 (세션 기록, 서브에이전트들), 그 탭 에이전트 프로세스가 시작한 시각.
 type Lists = Vec<(usize, Option<(PathBuf, Vec<Subagent>)>, Option<SystemTime>)>;
 /// 보기 탭 id, 다시 읽은 서브에이전트, 기록 파일 표시, 바뀌었으면 새 진행.
 type Reads = Vec<(usize, Option<Subagent>, Stamp, Option<Vec<Entry>>)>;
@@ -105,12 +109,12 @@ impl CozzleApp {
                                 targets
                                     .into_iter()
                                     .map(|(tab, process, known)| {
-                                        let leader = process
-                                            .as_ref()
-                                            .and_then(|(pid, _)| subagents::process_started(*pid));
+                                        let leader = process.as_ref().and_then(|(_, pid, _)| {
+                                            subagents::process_started(*pid)
+                                        });
                                         let session = process
-                                            .and_then(|(pid, cwd)| {
-                                                subagents::session_file(pid, &cwd)
+                                            .and_then(|(agent, pid, cwd)| {
+                                                subagents::tab_session(agent, pid, &cwd)
                                             })
                                             .or(known);
                                         let list = session.map(|s| {
@@ -145,24 +149,18 @@ impl CozzleApp {
         .detach();
     }
 
-    /// 목록을 읽을 대상: 각 터미널 탭의 (탭 id, Claude Code 프로세스와 작업 폴더, 지난번 세션 기록).
+    /// 목록을 읽을 대상: 각 터미널 탭의 (탭 id, 에이전트 종류·프로세스·작업 폴더, 지난번 세션 기록).
     #[allow(clippy::type_complexity)]
-    fn subagent_targets(&self, cx: &App) -> Vec<(usize, Option<(u32, PathBuf)>, Option<PathBuf>)> {
+    fn subagent_targets(
+        &self,
+        cx: &App,
+    ) -> Vec<(usize, Option<(Agent, u32, PathBuf)>, Option<PathBuf>)> {
         let mut targets = Vec::new();
         for tab in self.workspaces.iter().flat_map(|ws| &ws.tabs) {
             let Some(terminal) = &tab.terminal else {
                 continue;
             };
-            let process = (Self::terminal_agent(terminal, cx) == Some(Agent::Claude))
-                .then(|| {
-                    let state = terminal.read(cx);
-                    let pid = state.foreground()?.pid();
-                    let cwd = state
-                        .cwd()
-                        .map_or_else(|| tab.cwd.clone(), Path::to_path_buf);
-                    Some((pid, cwd))
-                })
-                .flatten();
+            let process = Self::tab_agent_process(tab, terminal, cx);
             let known = self.sub.lists.get(&tab.id).map(|(s, _)| s.clone());
             if process.is_some() || known.is_some() {
                 targets.push((tab.id, process, known));
@@ -194,7 +192,22 @@ impl CozzleApp {
             .collect()
     }
 
-    /// 그 기록 파일의 서브에이전트를 띄운 탭의 Claude Code 프로세스가 시작한 시각.
+    /// 터미널 앞에서 도는 Claude Code·Codex와 그 pid, 작업 폴더.
+    fn tab_agent_process(
+        tab: &crate::workspace::Tab,
+        terminal: &Entity<TerminalState>,
+        cx: &App,
+    ) -> Option<(Agent, u32, PathBuf)> {
+        let agent = Self::terminal_agent(terminal, cx)?;
+        let state = terminal.read(cx);
+        let pid = state.foreground()?.pid();
+        let cwd = state
+            .cwd()
+            .map_or_else(|| tab.cwd.clone(), Path::to_path_buf);
+        Some((agent, pid, cwd))
+    }
+
+    /// 그 기록 파일의 서브에이전트를 띄운 탭의 에이전트 프로세스가 시작한 시각.
     fn leader_of(&self, path: &Path) -> Option<SystemTime> {
         self.sub
             .lists
@@ -327,24 +340,18 @@ impl CozzleApp {
         }
     }
 
-    /// `cozzle agents [탭]`: 그 탭 Claude Code의 서브에이전트. 기다리지 않고 지금 기록을 읽는다.
+    /// `cozzle agents [탭]`: 그 탭 Claude Code·Codex의 서브에이전트. 기다리지 않고 지금 기록을 읽는다.
     pub(super) fn subagents_json(&self, w: usize, t: usize, cx: &App) -> serde_json::Value {
         let tab = &self.workspaces[w].tabs[t];
         let process = tab
             .terminal
             .as_ref()
-            .filter(|terminal| Self::terminal_agent(terminal, cx) == Some(Agent::Claude))
-            .and_then(|terminal| {
-                let state = terminal.read(cx);
-                let cwd = state
-                    .cwd()
-                    .map_or_else(|| tab.cwd.clone(), Path::to_path_buf);
-                Some((state.foreground()?.pid(), cwd))
-            });
+            .and_then(|terminal| Self::tab_agent_process(tab, terminal, cx));
         let leader = process
             .as_ref()
-            .and_then(|(pid, _)| subagents::process_started(*pid));
-        let process = process.and_then(|(pid, cwd)| subagents::session_file(pid, &cwd));
+            .and_then(|(_, pid, _)| subagents::process_started(*pid));
+        let process =
+            process.and_then(|(agent, pid, cwd)| subagents::tab_session(agent, pid, &cwd));
         let agents = process
             .or_else(|| self.sub.lists.get(&tab.id).map(|(s, _)| s.clone()))
             .map(|session| subagents::list(&session, leader))
@@ -359,6 +366,7 @@ impl CozzleApp {
                         "kind": a.kind,
                         "state": a.state.label(),
                         "elapsed": subagents::elapsed_label(a.elapsed),
+                        "parent": a.parent,
                     })
                 })
                 .collect(),
@@ -423,15 +431,12 @@ impl CozzleApp {
             .and_then(tab_view_key)
     }
 
-    /// 사이드바에 남길 서브에이전트. 끝난 것은 빼고 지금 보고 있는 것만 남긴다.
-    fn sidebar_agents(&self, tab_id: usize) -> Vec<&Subagent> {
+    /// 사이드바에 남길 서브에이전트와 들여 쓸 단계.
+    fn sidebar_agents(&self, tab_id: usize) -> Vec<(&Subagent, usize)> {
         let Some((_, all)) = self.sub.lists.get(&tab_id) else {
             return Vec::new();
         };
-        let viewing = self.viewing_key();
-        all.iter()
-            .filter(|a| a.state == State::Running || viewing.as_ref() == Some(&view_key(a)))
-            .collect()
+        sidebar_rows(all, self.viewing_key().as_deref())
     }
 
     /// 사이드바 탭 행 아래의 서브에이전트 목록. 접으면 머리 줄만 남는다.
@@ -484,7 +489,7 @@ impl CozzleApp {
         if folded {
             return rows;
         }
-        for agent in agents {
+        for (agent, indent) in agents {
             let current = viewing.as_ref() == Some(&view_key(agent));
             let mark = match (agent.state, &agent.pane) {
                 (_, Some(_)) => icon("terminal", 11., theme::accent()).into_any_element(),
@@ -519,7 +524,7 @@ impl CozzleApp {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .pl(px(40.))
+                        .pl(px(40. + SUB_INDENT * indent as f32))
                         .pr(px(6.))
                         .rounded(px(6.))
                         .text_size(px(12.))
@@ -864,9 +869,10 @@ impl CozzleApp {
                 let rows: Vec<_> = self
                     .sidebar_agents(tab.id)
                     .into_iter()
-                    .map(|a| {
+                    .map(|(a, indent)| {
                         json!({
                             "name": a.name,
+                            "indent": indent,
                             "kind": a.kind,
                             "state": a.state.label(),
                             "pane": a.pane.as_ref().map(|p| p.attach_command()),
@@ -942,6 +948,31 @@ impl CozzleApp {
             cx.notify();
         }
     }
+}
+
+/// 사이드바 줄: 끝난 것은 빼고 지금 보고 있는 것만 남긴다. `all`은 부모 뒤에 자식이 오는 순서(`subagents::list`)다.
+/// 들여 쓰기는 보이는 조상 줄 수만큼이라, 부모 줄이 빠지면 자식이 그만큼 왼쪽으로 온다.
+fn sidebar_rows<'a>(all: &'a [Subagent], viewing: Option<&str>) -> Vec<(&'a Subagent, usize)> {
+    let shown: Vec<&Subagent> = all
+        .iter()
+        .filter(|a| a.state == State::Running || viewing == Some(view_key(a).as_str()))
+        .collect();
+    let ids: HashSet<&str> = shown.iter().map(|a| a.id.as_str()).collect();
+    shown
+        .iter()
+        .map(|a| {
+            let mut indent = 0;
+            let mut at = a.parent.as_deref();
+            while let Some(parent) = at.filter(|p| ids.contains(p) && indent < SUB_INDENT_MAX) {
+                indent += 1;
+                at = all
+                    .iter()
+                    .find(|x| x.id == parent)
+                    .and_then(|x| x.parent.as_deref());
+            }
+            (*a, indent)
+        })
+        .collect()
 }
 
 /// 열린 탭이 보이는 서브에이전트. `view_key`와 맞춰 본다.
@@ -1045,8 +1076,95 @@ fn entry_lines(entry: &Entry, tone: &Tone, out: &mut Vec<Line>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{empty_note, follow_after_scroll};
+    use super::{State, Subagent, empty_note, follow_after_scroll, sidebar_rows};
     use gpui_kit::px;
+    use std::time::{Duration, SystemTime};
+
+    fn agent(id: &str, parent: Option<&str>, state: State) -> Subagent {
+        Subagent {
+            id: id.into(),
+            name: id.into(),
+            kind: "general-purpose".into(),
+            state,
+            started: SystemTime::UNIX_EPOCH,
+            elapsed: Duration::ZERO,
+            path: format!("/s/agent-{id}.jsonl").into(),
+            pane: None,
+            parent: parent.map(str::to_owned),
+            depth: 1 + u32::from(parent.is_some()),
+        }
+    }
+
+    #[test]
+    fn sidebar_shows_running_and_viewed_with_indent() {
+        let all = [
+            agent("a", None, State::Running),
+            agent("a1", Some("a"), State::Running),
+            agent("a2", Some("a"), State::Done),
+            agent("b", None, State::Done),
+            agent("b1", Some("b"), State::Running),
+        ];
+        let rows: Vec<(&str, usize)> = sidebar_rows(&all, None)
+            .into_iter()
+            .map(|(a, i)| (a.id.as_str(), i))
+            .collect();
+        // 끝난 부모(b)가 빠지면 그 자식은 맨 왼쪽으로 온다.
+        assert_eq!(rows, [("a", 0), ("a1", 1), ("b1", 0)]);
+        // 보고 있는 것은 끝났어도 남는다.
+        let viewed = sidebar_rows(&all, Some("/s/agent-a2.jsonl"));
+        assert!(viewed.iter().any(|(a, i)| a.id == "a2" && *i == 1));
+    }
+
+    /// 실제 Claude Code 기록 꼴: 도는 동안 설명 파일에 `finished`가 없고, 기록은 자라거나
+    /// (따로 떼어 낸 작업 폴더에서 뒤에서 도는 것은) 아직 없다. 끝나면 `finished: true`가 붙고 사이드바에서 빠진다.
+    #[test]
+    fn running_claude_subagent_shows_until_finished() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("cozzle-sidebar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let session = dir.join("s1.jsonl");
+        let subs = dir.join("s1").join("subagents");
+        fs::create_dir_all(&subs).unwrap();
+        fs::write(&session, "").unwrap();
+        let leader = SystemTime::now() - Duration::from_secs(60);
+        let fg = r#"{"agentType":"Explore","description":"버그 찾기","toolUseId":"t1","spawnDepth":1,"requestShape":"foreground"}"#;
+        fs::write(subs.join("agent-a1.meta.json"), fg).unwrap();
+        fs::write(subs.join("agent-a1.jsonl"), "{\"type\":\"user\"}\n").unwrap();
+        let bg = r#"{"agentType":"general-purpose","description":"사이드바 고치기","worktreePath":"/tmp/wt/agent-a2","spawnedWithWorktree":true,"spawnDepth":1,"requestShape":"background"}"#;
+        fs::write(subs.join("agent-a2.meta.json"), bg).unwrap();
+        let child = r#"{"agentType":"general-purpose","description":"하위 일","parentAgentId":"a2","spawnDepth":2,"requestShape":"background"}"#;
+        fs::write(subs.join("agent-a3.meta.json"), child).unwrap();
+        let names = |agents: &[Subagent]| -> Vec<(String, usize)> {
+            sidebar_rows(agents, None)
+                .into_iter()
+                .map(|(a, i)| (a.name.clone(), i))
+                .collect()
+        };
+        let running = crate::subagents::list(&session, Some(leader));
+        assert!(running.iter().all(|a| a.state == State::Running));
+        assert_eq!(
+            names(&running),
+            [
+                ("버그 찾기".to_owned(), 0),
+                ("사이드바 고치기".to_owned(), 0),
+                ("하위 일".to_owned(), 1)
+            ]
+        );
+        // 기록이 자라도 같은 줄이다.
+        let log = subs.join("agent-a1.jsonl");
+        fs::write(&log, "{\"type\":\"user\"}\n{\"type\":\"assistant\"}\n").unwrap();
+        assert_eq!(crate::subagents::list(&session, Some(leader)).len(), 3);
+        // 끝나면 Claude Code가 설명 파일에 `finished`를 붙인다.
+        let done = |path: &str, text: &str| {
+            let text = text.trim_end_matches('}').to_owned() + r#","finished":true}"#;
+            fs::write(subs.join(path), text).unwrap();
+        };
+        done("agent-a1.meta.json", fg);
+        done("agent-a3.meta.json", child);
+        let after = crate::subagents::list(&session, Some(leader));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names(&after), [("사이드바 고치기".to_owned(), 0)]);
+    }
 
     #[test]
     fn follows_until_scrolled_up() {

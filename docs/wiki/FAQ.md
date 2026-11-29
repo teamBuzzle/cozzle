@@ -118,7 +118,7 @@ Git refuses a checkout that conflicts with uncommitted changes. Its message appe
 **Agents**
 - Claude's remaining context is an estimate. The window is taken as 200K, or 1M when the model name contains `[1m]` or the count is over 200K.
 - Search shows up to 500 lines, notifications up to 100, and the session list up to 50.
-- Only Claude Code subagents appear. Codex logs do not record subagents separately.
+- A Claude Code tab that left no session file, hook record or `--resume` and later resumed an older session from inside Claude Code shows no subagents, because nothing on disk ties that session to the process.
 
 ## Other questions
 

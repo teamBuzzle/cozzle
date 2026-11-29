@@ -93,7 +93,7 @@ Passkeys (WebAuthn) are the user's to use. When a site asks for one, do not clic
 </files>
 
 <subagents>
-- Subagents you start with Claude Code's Agent (Task) tool appear under this tab in the user's left sidebar; clicking one opens a tab showing its requests, tool calls, results and last answer.
+- Subagents you start with Claude Code's Agent (Task) tool or Codex's `spawn_agent` appear under this tab in the user's left sidebar, nested under the subagent that started them; clicking one opens a tab showing its requests, tool calls, results and last answer.
 - The list shows the Agent tool's `description`, so write a short task summary in the user's language (for example "Find login bug cause"), not an identifier or long sentence.
 - The view only reads the transcript; closing it does not stop the subagent.
 </subagents>
@@ -167,7 +167,7 @@ cozzle tab select <id> | close <id> | rename <id> <name>
 cozzle workspace list | open <path> | select <n> | close <n>
 Other:
 cozzle open <file> [--line N]             # editor tab; switches to it if already open
-cozzle agents [id|self]                   # subagents of that tab's Claude Code (name, type, state, elapsed)
+cozzle agents [id|self]                   # subagents of that tab's Claude Code or Codex (name, type, state, elapsed, parent)
 cozzle agent config
 cozzle settings [list|get <key>] [--scope user|workspace]  # no scope: effective (default < user < workspace); workspace: only overridden keys; keys as in settings.json (terminalFontSize, browser.zoom)
 cozzle search <query>                     # git grep in this workspace

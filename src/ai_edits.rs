@@ -23,7 +23,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::Value;
 
 use crate::agent_state::{self, HookEdit};
-use crate::sessions::{self, Agent};
+use crate::sessions::{self, parse_time, Agent};
 
 /// 마지막 편집 뒤 목록에 남는 시간.
 pub const TTL: Duration = Duration::from_secs(5);
@@ -398,35 +398,6 @@ fn shell_root(cwd: Option<&Path>, root: &Path) -> PathBuf {
         .take_while(|dir| *dir != real)
         .find(|dir| dir.join(".git").exists())
         .map_or_else(|| root.to_path_buf(), Path::to_path_buf)
-}
-
-/// `2026-11-28T13:35:48.123Z` 꼴(UTC)의 시각.
-fn parse_time(text: &str) -> Option<SystemTime> {
-    let num = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
-    if text.get(4..5)? != "-" || text.get(10..11)? != "T" {
-        return None;
-    }
-    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
-    let (h, min, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
-    let millis = match text.get(19..20) {
-        Some(".") => {
-            let frac: String = text[20..]
-                .chars()
-                .take_while(char::is_ascii_digit)
-                .collect();
-            format!("{frac:0<3}").get(..3)?.parse::<u64>().ok()?
-        }
-        _ => 0,
-    };
-    // 그레고리력 날짜를 1970-01-01부터의 날 수로 바꾼다.
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    let secs = u64::try_from(days * 86_400 + h * 3600 + min * 60 + sec).ok()?;
-    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs) + Duration::from_millis(millis))
 }
 
 /// 셸 명령이 고친 파일을 찾을 때 들어가지 않는 폴더.

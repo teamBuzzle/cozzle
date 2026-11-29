@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
@@ -153,7 +153,7 @@ fn pid_rollout(pid: u32, sessions: &Path) -> Option<PathBuf> {
         .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
 }
 
-fn is_rollout(path: &Path) -> bool {
+pub fn is_rollout(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "jsonl")
         && path
             .file_name()
@@ -425,6 +425,27 @@ fn is_uuid(text: &str) -> bool {
         })
 }
 
+/// 이 폴더의 대화형 세션 기록과 처음 쓰인 시각(시각이 붙은 첫 줄). 앞부분만 읽는다.
+pub fn claude_session_starts(cwd: &Path) -> Vec<(SystemTime, PathBuf)> {
+    let Some(home) = home_dir() else {
+        return Vec::new();
+    };
+    claude_files(&claude_project_dir(&claude_dir(&home), cwd))
+        .into_iter()
+        .filter_map(|path| {
+            let head = claude_head(&path);
+            if sdk_entry(&head) {
+                return None;
+            }
+            let at = head
+                .iter()
+                .find_map(|v| v["timestamp"].as_str())
+                .and_then(parse_time)?;
+            Some((at, path))
+        })
+        .collect()
+}
+
 /// 사람이 터미널에서 연 세션인지. `claude -p`·SDK 기록은 `entrypoint`가 `sdk-…`다.
 /// 표시가 없는 옛 기록은 대화형으로 본다.
 fn claude_interactive(path: &Path) -> bool {
@@ -644,6 +665,35 @@ fn prompt_title(text: &str) -> Option<String> {
         return None;
     }
     Some(line.chars().take(TITLE_CHARS).collect())
+}
+
+/// `2026-11-28T13:35:48.123Z` 꼴(UTC)의 시각.
+pub fn parse_time(text: &str) -> Option<SystemTime> {
+    let num = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
+    if text.get(4..5)? != "-" || text.get(10..11)? != "T" {
+        return None;
+    }
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, min, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    let millis = match text.get(19..20) {
+        Some(".") => {
+            let frac: String = text[20..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            format!("{frac:0<3}").get(..3)?.parse::<u64>().ok()?
+        }
+        _ => 0,
+    };
+    // 그레고리력 날짜를 1970-01-01부터의 날 수로 바꾼다.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = u64::try_from(days * 86_400 + h * 3600 + min * 60 + sec).ok()?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs) + Duration::from_millis(millis))
 }
 
 pub fn time_ago(time: SystemTime) -> String {

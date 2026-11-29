@@ -10,9 +10,15 @@
 //!   `<설정 폴더>/teams/session-<세션 앞 8자>/config.json`의 `members[].tmuxPaneId`에 창 번호가 있다.
 //!   리더가 tmux 밖이면 창은 리더 pid로 이름 붙인 tmux 서버 `claude-swarm-<pid>`에 있다.
 //!
+//! - 서브에이전트가 띄운 서브에이전트는 설명 파일의 `parentAgentId`·`spawnDepth`로 부모 아래에 둔다.
+//!
+//! Codex: 하위 에이전트(`spawn_agent`)는 따로 된 세션 기록(`rollout-*.jsonl`)에 남는다.
+//! 첫 줄 `session_meta`의 `source.subagent.thread_spawn.parent_thread_id`가 띄운 쪽 세션 번호다.
+//! 끝났는지는 그 기록의 마지막 차례 표시(`task_started`·`task_complete`·`turn_aborted`)로 본다.
+//!
 //! 기록 파일만 읽는다. 서브에이전트 프로세스를 만들거나 끄지 않는다.
-//! Codex 기록에는 하위 에이전트가 따로 남지 않아 Claude Code만 다룬다.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -32,6 +38,10 @@ const MAX_ENTRIES: usize = 300;
 const SUMMARY_CHARS: usize = 160;
 /// 도구 결과에서 보이는 줄 수. 나머지는 "+N줄"로 줄인다.
 const RESULT_LINES: usize = 3;
+/// `ps`의 시작 시각은 초 단위다. 세션 기록 첫 줄 시각과 견줄 때 이만큼 너그럽게 본다.
+const START_SLACK: Duration = Duration::from_secs(2);
+/// Codex 하위 에이전트 기록은 띄운 쪽 세션보다 늦게 생긴다. 그보다 이만큼 앞서 고친 기록은 열어 보지 않는다.
+const CODEX_SCAN_SLACK: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
@@ -73,6 +83,10 @@ pub struct Subagent {
     pub path: PathBuf,
     /// tmux 창에서 도는 팀원이면 그 창. 누르면 진행 보기 대신 `tmux attach`로 붙는다.
     pub pane: Option<Pane>,
+    /// 이것을 띄운 서브에이전트의 `id`. 세션이 바로 띄웠으면 `None`.
+    pub parent: Option<String>,
+    /// 세션이 바로 띄운 것이 1.
+    pub depth: u32,
 }
 
 /// 팀원이 도는 tmux 창.
@@ -118,9 +132,21 @@ fn quote(arg: &str) -> String {
     format!("'{}'", arg.replace('\'', r"'\''"))
 }
 
+/// 터미널 앞에서 도는 에이전트가 쓰는 세션 기록. Codex는 세션 내내 열어 둔 기록 파일로 찾는다.
+pub fn tab_session(agent: sessions::Agent, pid: u32, cwd: &Path) -> Option<PathBuf> {
+    match agent {
+        sessions::Agent::Claude => session_file(pid, cwd),
+        sessions::Agent::Codex => sessions::codex_pid_session(pid),
+    }
+}
+
 /// 이 터미널의 Claude Code 프로세스가 쓰는 세션 기록 파일.
-/// 프로세스가 남긴 세션 정보가 없으면 그 폴더에서 가장 최근 기록으로 어림한다.
 pub fn session_file(pid: u32, cwd: &Path) -> Option<PathBuf> {
+    known_session(pid, cwd).or_else(|| session_by_start(pid, cwd))
+}
+
+/// 프로세스가 남긴 표시로 찾은 세션 기록.
+fn known_session(pid: u32, cwd: &Path) -> Option<PathBuf> {
     sessions::claude_pid_info(pid)
         .and_then(|info| sessions::claude_pid_session(&info, cwd))
         // 프로세스 정보 파일이 없는 판도 있다. cozzle 훅이 적어 둔 기록, 그다음 실행 인자의 세션 번호로 찾는다.
@@ -130,6 +156,135 @@ pub fn session_file(pid: u32, cwd: &Path) -> Option<PathBuf> {
             sessions::claude_pid_session(&serde_json::json!({ "sessionId": id }), cwd)
         })
     // 폴더의 가장 최근 기록으로 짐작하지 않는다. 같은 폴더에 Claude가 여럿이면 다른 탭의 세션을 가리킨다.
+}
+
+/// 표시를 남기지 않은 Claude Code(0.5.0 전에 띄운 것 등)의 세션: 그 폴더 기록 중 첫 줄 시각이
+/// 이 프로세스가 시작한 뒤이고, 그 사이에 같은 폴더의 다른 Claude Code가 시작하지 않은 것.
+/// 그런 기록이 꼭 하나일 때만 고른다. 다른 프로세스가 쓰는 것으로 알려진 기록은 빼서 두 탭이 한 세션을 갖지 않게 한다.
+// ponytail: 찾을 때마다 `ps`·`lsof`를 한 번씩 부른다. 표시 없는 탭이 많아 느려지면 pid별로 기억해 둔다.
+fn session_by_start(pid: u32, cwd: &Path) -> Option<PathBuf> {
+    let home = sessions::home_dir()?;
+    let claude = sessions::claude_dir(&home);
+    let dir = sessions::claude_project_dir(&claude, cwd);
+    let mut same: Vec<(u32, SystemTime)> = claude_processes()
+        .into_iter()
+        .filter(|(_, _, c)| {
+            c.as_deref()
+                .is_some_and(|c| sessions::claude_project_dir(&claude, c) == dir)
+        })
+        .map(|(p, start, _)| (p, start))
+        .collect();
+    if !same.iter().any(|(p, _)| *p == pid) {
+        same.push((pid, process_started(pid)?));
+    }
+    let claimed: Vec<PathBuf> = same
+        .iter()
+        .filter(|(p, _)| *p != pid)
+        .filter_map(|(p, _)| known_session(*p, cwd))
+        .collect();
+    let files = sessions::claude_session_starts(cwd)
+        .into_iter()
+        .filter(|(_, path)| !claimed.contains(path))
+        .collect();
+    pick_by_start(pid, &same, files)
+}
+
+/// `files`(첫 줄 시각, 기록) 중 `pid`가 띄운 것으로 가릴 수 있는 기록. 꼭 하나일 때만.
+fn pick_by_start(
+    pid: u32,
+    procs: &[(u32, SystemTime)],
+    files: Vec<(SystemTime, PathBuf)>,
+) -> Option<PathBuf> {
+    let mut ours = files
+        .into_iter()
+        .filter(|(at, _)| owner(procs, *at) == Some(pid));
+    let (_, path) = ours.next()?;
+    ours.next().is_none().then_some(path)
+}
+
+/// `at`에 처음 쓰인 기록을 띄웠을 프로세스: 그보다 앞서 시작한 것 중 가장 늦은 것.
+/// 시작 시각이 서로 가까워 가릴 수 없으면 `None`.
+fn owner(procs: &[(u32, SystemTime)], at: SystemTime) -> Option<u32> {
+    let mut before: Vec<&(u32, SystemTime)> = procs
+        .iter()
+        .filter(|(_, start)| *start <= at + START_SLACK)
+        .collect();
+    before.sort_by_key(|(_, start)| std::cmp::Reverse(*start));
+    match before.as_slice() {
+        [first, second, ..] if first.1 <= second.1 + START_SLACK => None,
+        [first, ..] => Some(first.0),
+        [] => None,
+    }
+}
+
+/// 지금 도는 Claude Code 프로세스들: (pid, 시작 시각, 작업 폴더).
+fn claude_processes() -> Vec<(u32, SystemTime, Option<PathBuf>)> {
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-A", "-o", "pid=,etime=,comm="])
+        .output()
+    else {
+        return Vec::new();
+    };
+    let now = SystemTime::now();
+    let procs: Vec<(u32, SystemTime)> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid = words.next()?.parse().ok()?;
+            let etime = parse_etime(words.next()?)?;
+            let comm = words.collect::<Vec<_>>().join(" ");
+            if sessions::agent_of_word(&comm) != Some(sessions::Agent::Claude) {
+                return None;
+            }
+            Some((pid, now.checked_sub(Duration::from_secs(etime))?))
+        })
+        .collect();
+    let pids: Vec<u32> = procs.iter().map(|(p, _)| *p).collect();
+    let cwds = process_cwds(&pids);
+    procs
+        .into_iter()
+        .map(|(pid, start)| {
+            let cwd = cwds.iter().find(|(p, _)| *p == pid).map(|(_, c)| c.clone());
+            (pid, start, cwd)
+        })
+        .collect()
+}
+
+/// 프로세스들의 작업 폴더. Linux는 `/proc`, 그 밖은 `lsof`.
+fn process_cwds(pids: &[u32]) -> Vec<(u32, PathBuf)> {
+    if pids.is_empty() {
+        return Vec::new();
+    }
+    if cfg!(target_os = "linux") {
+        return pids
+            .iter()
+            .filter_map(|p| Some((*p, fs::read_link(format!("/proc/{p}/cwd")).ok()?)))
+            .collect();
+    }
+    let list = pids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    std::process::Command::new("lsof")
+        .args(["-n", "-P", "-a", "-d", "cwd", "-p", &list, "-Fpn"])
+        .output()
+        .map(|o| parse_lsof_cwds(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default()
+}
+
+/// `lsof -Fpn` 출력: `p<pid>` 줄 다음에 그 프로세스의 `n<경로>` 줄.
+fn parse_lsof_cwds(text: &str) -> Vec<(u32, PathBuf)> {
+    let mut pid = None;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if let Some(p) = line.strip_prefix('p') {
+            pid = p.parse().ok();
+        } else if let (Some(p), Some(n)) = (pid, line.strip_prefix('n')) {
+            out.push((p, PathBuf::from(n)));
+        }
+    }
+    out
 }
 
 /// 그 pid 프로세스가 시작한 시각. 프로세스가 없으면 `None`.
@@ -156,9 +311,21 @@ fn parse_etime(text: &str) -> Option<u64> {
     Some(days * 86_400 + secs)
 }
 
-/// 세션이 띄운 서브에이전트 전부. 먼저 띄운 것이 앞. 설명 파일만 읽어 가볍다.
-/// `leader`는 이 세션을 돌리는 살아 있는 Claude Code 프로세스가 시작한 시각이다.
+/// 세션이 띄운 서브에이전트 전부. 먼저 띄운 것이 앞이고, 서브에이전트가 띄운 것은 부모 바로 뒤에 온다.
+/// `leader`는 이 세션을 돌리는 살아 있는 Claude Code·Codex 프로세스가 시작한 시각이다.
+/// `session`이 Codex 세션 기록(`rollout-*.jsonl`)이면 Codex 하위 에이전트를 찾는다.
 pub fn list(session: &Path, leader: Option<SystemTime>) -> Vec<Subagent> {
+    let mut agents = if sessions::is_rollout(session) {
+        codex_list(session, leader)
+    } else {
+        claude_list(session, leader)
+    };
+    agents.sort_by_key(|a| a.started);
+    tree_order(agents)
+}
+
+/// Claude Code 세션의 서브에이전트. 설명 파일만 읽어 가볍다.
+fn claude_list(session: &Path, leader: Option<SystemTime>) -> Vec<Subagent> {
     let dir = session.with_extension("").join("subagents");
     let mut files = Vec::new();
     collect(&dir, &mut files);
@@ -180,12 +347,48 @@ pub fn list(session: &Path, leader: Option<SystemTime>) -> Vec<Subagent> {
         .filter_map(|path| read(path, now, leader))
         .collect();
     agents.extend(teammates(session, now));
-    agents.sort_by_key(|a| a.started);
     agents
+}
+
+/// 부모 바로 뒤에 그 자식들이 오게 늘어놓는다. 같은 부모끼리는 지금 순서를 지킨다.
+/// 부모가 목록에 없으면 맨 위 단계로 둔다.
+fn tree_order(agents: Vec<Subagent>) -> Vec<Subagent> {
+    let n = agents.len();
+    let ids: HashSet<&str> = agents.iter().map(|a| a.id.as_str()).collect();
+    let mut stack: Vec<usize> = (0..n)
+        .rev()
+        .filter(|&i| {
+            agents[i]
+                .parent
+                .as_deref()
+                .is_none_or(|p| !ids.contains(p) || p == agents[i].id)
+        })
+        .collect();
+    let mut seen = vec![false; n];
+    let mut order = Vec::with_capacity(n);
+    while let Some(i) = stack.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        order.push(i);
+        let id = agents[i].id.as_str();
+        stack.extend(
+            (0..n)
+                .rev()
+                .filter(|&j| !seen[j] && agents[j].parent.as_deref() == Some(id)),
+        );
+    }
+    // 서로를 부모로 가리키는 고리도 빠뜨리지 않는다.
+    order.extend((0..n).filter(|&i| !seen[i]));
+    let mut slots: Vec<Option<Subagent>> = agents.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|i| slots[i].take()).collect()
 }
 
 /// 한 서브에이전트만 다시 읽는다. 진행 보기가 자주 읽는다.
 pub fn agent(path: &Path, leader: Option<SystemTime>) -> Option<Subagent> {
+    if sessions::is_rollout(path) {
+        return read_codex(path, SystemTime::now(), leader);
+    }
     read(path.to_path_buf(), SystemTime::now(), leader)
 }
 
@@ -242,6 +445,8 @@ fn teammates(session: &Path, now: SystemTime) -> Vec<Subagent> {
                     socket: socket.clone(),
                     id: m.pane,
                 }),
+                parent: None,
+                depth: 1,
             }
         })
         .collect()
@@ -341,18 +546,7 @@ fn read(path: PathBuf, now: SystemTime, leader: Option<SystemTime>) -> Option<Su
         .or_else(|| file.created().ok())
         .unwrap_or(modified)
         .min(modified);
-    // 띄운 시각이 지금 프로세스보다 늦으면 이 프로세스가 띄운 것이다. 기록이 조용해도 아직 돈다.
-    // 초 단위 경과 시간이라 조금 너그럽게 본다.
-    let ours = leader.is_some_and(|leader| started + Duration::from_secs(2) >= leader);
-    let state = if meta["finished"] == true {
-        State::Done
-    } else if ours {
-        State::Running
-    } else if now.duration_since(modified).unwrap_or_default() > STALE {
-        State::Stopped
-    } else {
-        State::Running
-    };
+    let state = live_state(meta["finished"] == true, started, modified, now, leader);
     let end = if state == State::Running {
         now
     } else {
@@ -373,7 +567,227 @@ fn read(path: PathBuf, now: SystemTime, leader: Option<SystemTime>) -> Option<Su
         elapsed: end.duration_since(started).unwrap_or_default(),
         path,
         pane: None,
+        parent: meta["parentAgentId"]
+            .as_str()
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned),
+        depth: meta["spawnDepth"]
+            .as_u64()
+            .and_then(|d| u32::try_from(d).ok())
+            .unwrap_or(1)
+            .max(1),
     })
+}
+
+/// 도는지·끝났는지. 끝났다는 표시가 없으면 이 프로세스가 띄운 것은 돌고, 이어 연 세션의 옛것은 기록이 멈추면 멈춘 것이다.
+fn live_state(
+    finished: bool,
+    started: SystemTime,
+    modified: SystemTime,
+    now: SystemTime,
+    leader: Option<SystemTime>,
+) -> State {
+    // 띄운 시각이 지금 프로세스보다 늦으면 이 프로세스가 띄운 것이다. 기록이 조용해도 아직 돈다.
+    // 초 단위 경과 시간이라 조금 너그럽게 본다.
+    let ours = leader.is_some_and(|leader| started + START_SLACK >= leader);
+    if finished {
+        State::Done
+    } else if ours {
+        State::Running
+    } else if now.duration_since(modified).unwrap_or_default() > STALE {
+        State::Stopped
+    } else {
+        State::Running
+    }
+}
+
+/// Codex 세션이 띄운 하위 에이전트 전부(하위 에이전트가 띄운 것까지).
+/// 세션 기록은 `<sessions>/YYYY/MM/DD/` 아래에 있어 기록에서 네 단계 위가 `sessions` 폴더다.
+fn codex_list(session: &Path, leader: Option<SystemTime>) -> Vec<Subagent> {
+    let Some(root) = first_json(session) else {
+        return Vec::new();
+    };
+    let Some(root_id) = root.pointer("/payload/id").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let Some(dir) = session.ancestors().nth(4) else {
+        return Vec::new();
+    };
+    let since = codex_started(&root, session)
+        .and_then(|t| t.checked_sub(CODEX_SCAN_SLACK))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut files = Vec::new();
+    codex_rollouts(dir, since, &mut files);
+    // 하위 에이전트 기록만 남기고 (기록, 세션 번호, 띄운 쪽 번호)로.
+    let spawned: Vec<(PathBuf, String, String)> = files
+        .into_iter()
+        .filter(|p| p != session)
+        .filter_map(|p| {
+            let meta = first_json(&p)?;
+            let (parent, ..) = codex_spawn(&meta)?;
+            let id = meta.pointer("/payload/id")?.as_str()?.to_owned();
+            Some((p, id, parent))
+        })
+        .collect();
+    // 이 세션에서 시작해 띄운 쪽을 따라 내려간다. 고리가 있어도 한 번씩만 넣는다.
+    let mut ours: HashSet<String> = HashSet::from([root_id.to_owned()]);
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (_, id, parent) in &spawned {
+            if ours.contains(parent) && ours.insert(id.clone()) {
+                grew = true;
+            }
+        }
+    }
+    let now = SystemTime::now();
+    spawned
+        .into_iter()
+        .filter(|(_, id, _)| id != root_id && ours.contains(id))
+        .filter_map(|(path, ..)| {
+            let mut agent = read_codex(&path, now, leader)?;
+            // 세션이 바로 띄운 것은 부모 줄이 없다.
+            agent.parent = agent.parent.filter(|p| p != root_id);
+            Some(agent)
+        })
+        .collect()
+}
+
+/// `dir` 아래의 Codex 세션 기록 중 `since` 뒤에 고친 것. 압축된 옛 기록은 보지 않는다.
+fn codex_rollouts(dir: &Path, since: SystemTime, out: &mut Vec<PathBuf>) {
+    let Ok(read) = fs::read_dir(dir) else { return };
+    for entry in read.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            codex_rollouts(&path, since, out);
+        } else if sessions::is_rollout(&path)
+            && entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t >= since)
+        {
+            out.push(path);
+        }
+    }
+}
+
+/// 하위 에이전트 기록의 `session_meta`에서 (띄운 쪽 세션 번호, 단계, 별명, 역할).
+fn codex_spawn(meta: &Value) -> Option<(String, u32, Option<String>, Option<String>)> {
+    if meta["type"] != "session_meta" {
+        return None;
+    }
+    let spawn = meta.pointer("/payload/source/subagent/thread_spawn")?;
+    let text = |key: &str| {
+        spawn[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    };
+    let depth = spawn["depth"]
+        .as_u64()
+        .and_then(|d| u32::try_from(d).ok())
+        .unwrap_or(1)
+        .max(1);
+    Some((
+        text("parent_thread_id")?,
+        depth,
+        text("agent_nickname"),
+        text("agent_role").or_else(|| text("agent_type")),
+    ))
+}
+
+/// Codex 세션이 시작한 시각. 첫 줄의 시각, 없으면 파일이 생긴 시각.
+fn codex_started(meta: &Value, path: &Path) -> Option<SystemTime> {
+    meta.pointer("/payload/timestamp")
+        .or_else(|| meta.get("timestamp"))
+        .and_then(Value::as_str)
+        .and_then(sessions::parse_time)
+        .or_else(|| fs::metadata(path).ok()?.created().ok())
+}
+
+fn read_codex(path: &Path, now: SystemTime, leader: Option<SystemTime>) -> Option<Subagent> {
+    let meta = first_json(path)?;
+    let (parent, depth, nickname, role) = codex_spawn(&meta)?;
+    let id = meta.pointer("/payload/id")?.as_str()?.to_owned();
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let started = codex_started(&meta, path).unwrap_or(modified).min(modified);
+    // 마지막 차례 표시: 시작이면 도는 중, 끝이면 완료, 끊겼으면 멈춤. 일을 더 받으면 다시 시작이 붙는다.
+    let last = tail_lines(path, LOG_TAIL)
+        .into_iter()
+        .rev()
+        .filter(|v| v["type"] == "event_msg")
+        .find_map(|v| match v["payload"]["type"].as_str()? {
+            t @ ("task_started" | "turn_started" | "task_complete" | "turn_complete"
+            | "turn_aborted") => Some(t.to_owned()),
+            _ => None,
+        });
+    let state = match last.as_deref() {
+        Some("task_complete" | "turn_complete") => State::Done,
+        Some("turn_aborted") => State::Stopped,
+        _ => live_state(false, started, modified, now, leader),
+    };
+    let end = if state == State::Running {
+        now
+    } else {
+        modified
+    };
+    let kind = role.unwrap_or_else(|| "agent".to_owned());
+    // 별명이 없으면 맡긴 일의 첫 줄을 이름으로 쓴다.
+    let name = nickname
+        .or_else(|| {
+            sessions::json_lines(path)
+                .take(64)
+                .flat_map(|v| codex_entries(&v))
+                .find_map(|e| match e {
+                    Entry::Prompt(text) => Some(first_line(&text)),
+                    _ => None,
+                })
+        })
+        .unwrap_or_else(|| kind.clone());
+    Some(Subagent {
+        id,
+        name,
+        kind,
+        state,
+        started,
+        elapsed: end.duration_since(started).unwrap_or_default(),
+        path: path.to_path_buf(),
+        pane: None,
+        parent: Some(parent),
+        depth,
+    })
+}
+
+/// 첫 줄 JSON. Codex 첫 줄에는 긴 지침이 들어 있어 줄 하나만 읽는다.
+fn first_json(path: &Path) -> Option<Value> {
+    let mut line = String::new();
+    BufReader::new(File::open(path).ok()?)
+        .read_line(&mut line)
+        .ok()?;
+    serde_json::from_str(&line).ok()
+}
+
+/// 기록 끝 `max` 바이트의 JSON 줄들. 중간에서 잘린 첫 줄은 버린다.
+fn tail_lines(path: &Path, max: u64) -> Vec<Value> {
+    let Ok(mut file) = File::open(path) else {
+        return Vec::new();
+    };
+    let len = file.metadata().map_or(0, |m| m.len());
+    let start = len.saturating_sub(max);
+    let mut bytes = Vec::new();
+    if file.seek(SeekFrom::Start(start)).is_err() || file.read_to_end(&mut bytes).is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let text = if start > 0 {
+        text.split_once('\n').map_or("", |(_, rest)| rest)
+    } else {
+        &text
+    };
+    text.lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
 }
 
 /// 경과 시간을 짧게. 12초, 3분 5초, 1시간 20분.
@@ -416,8 +830,13 @@ pub enum Entry {
     },
 }
 
-/// 서브에이전트 기록의 진행. 맨 앞 요청과 기록 끝부분만 읽는다.
+/// 서브에이전트 기록의 진행. 맨 앞 요청과 기록 끝부분만 읽는다. Codex 기록도 같은 꼴로 푼다.
 pub fn log(path: &Path) -> Vec<Entry> {
+    let entries_of: fn(&Value) -> Vec<Entry> = if sessions::is_rollout(path) {
+        codex_entries
+    } else {
+        record_entries
+    };
     let Ok(mut file) = File::open(path) else {
         return Vec::new();
     };
@@ -429,7 +848,7 @@ pub fn log(path: &Path) -> Vec<Entry> {
         let mut first = String::new();
         BufReader::new(&file).read_line(&mut first).ok();
         if let Ok(value) = serde_json::from_str::<Value>(&first) {
-            entries.extend(record_entries(&value));
+            entries.extend(entries_of(&value));
         }
         entries.push(Entry::Text(tr("agent.subagent.log_truncated").into()));
     }
@@ -447,7 +866,7 @@ pub fn log(path: &Path) -> Vec<Entry> {
     let tail: Vec<Entry> = text
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .flat_map(|value| record_entries(&value))
+        .flat_map(|value| entries_of(&value))
         .collect();
     let skip = tail.len().saturating_sub(MAX_ENTRIES);
     entries.extend(tail.into_iter().skip(skip));
@@ -481,26 +900,119 @@ fn record_entries(value: &Value) -> Vec<Entry> {
                 name: item["name"].as_str()?.to_owned(),
                 summary: tool_summary(&item["input"]),
             }),
-            "tool_result" => {
-                let text = match &item["content"] {
-                    Value::String(text) => text.clone(),
-                    Value::Array(parts) => parts
-                        .iter()
-                        .filter_map(|p| p["text"].as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                    _ => String::new(),
-                };
-                let all: Vec<&str> = text.trim().lines().collect();
-                Some(Entry::Result {
-                    lines: all.iter().take(RESULT_LINES).map(|l| clip(l)).collect(),
-                    more: all.len().saturating_sub(RESULT_LINES),
-                    failed: item["is_error"] == true,
-                })
-            }
+            "tool_result" => Some(result_entry(
+                &content_text(&item["content"]),
+                item["is_error"] == true,
+            )),
             _ => None,
         })
         .collect()
+}
+
+/// 글이거나 `[{"text": ...}]` 조각들인 내용.
+fn content_text(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|p| p["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// 도구 결과의 앞 몇 줄.
+fn result_entry(text: &str, failed: bool) -> Entry {
+    let all: Vec<&str> = text.trim().lines().collect();
+    Entry::Result {
+        lines: all.iter().take(RESULT_LINES).map(|l| clip(l)).collect(),
+        more: all.len().saturating_sub(RESULT_LINES),
+        failed,
+    }
+}
+
+/// Codex 기록 한 줄(`response_item`)의 진행. 끼워 넣은 지침·환경 메시지와 생각은 뺀다.
+fn codex_entries(value: &Value) -> Vec<Entry> {
+    if value["type"] != "response_item" {
+        return Vec::new();
+    }
+    let item = &value["payload"];
+    let name = || item["name"].as_str().unwrap_or("tool").to_owned();
+    match item["type"].as_str().unwrap_or_default() {
+        "message" => {
+            let user = match item["role"].as_str() {
+                Some("user") => true,
+                Some("assistant") => false,
+                _ => return Vec::new(),
+            };
+            item["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|part| part["text"].as_str())
+                .map(str::trim)
+                .filter(|text| {
+                    !text.is_empty()
+                        && !(user && (text.starts_with('<') || text.starts_with("# AGENTS.md")))
+                })
+                .map(|text| {
+                    if user {
+                        Entry::Prompt(text.to_owned())
+                    } else {
+                        Entry::Text(text.to_owned())
+                    }
+                })
+                .collect()
+        }
+        "function_call" => {
+            let input = item["arguments"]
+                .as_str()
+                .and_then(|a| serde_json::from_str(a).ok())
+                .unwrap_or(Value::Null);
+            vec![Entry::Tool {
+                name: name(),
+                summary: tool_summary(&input),
+            }]
+        }
+        // 고칠 파일 묶음(`apply_patch`) 같은 날것 입력. 머리 줄을 건너뛴 첫 줄을 보인다.
+        "custom_tool_call" => vec![Entry::Tool {
+            name: name(),
+            summary: item["input"]
+                .as_str()
+                .and_then(|input| {
+                    input
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty() && *l != "*** Begin Patch")
+                })
+                .map(clip)
+                .unwrap_or_default(),
+        }],
+        "function_call_output" | "custom_tool_call_output" => {
+            let output = &item["output"];
+            let text = match output {
+                Value::Object(_) => content_text(&output["content"]),
+                other => content_text(other),
+            };
+            vec![codex_result(&text)]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// 명령 결과 앞의 머리(`Chunk ID`·`Wall time`·종료 코드·`Output:`)를 떼고, 0이 아닌 종료 코드는 실패로 본다.
+fn codex_result(text: &str) -> Entry {
+    let (head, body) = match text.find("\nOutput:") {
+        Some(at) => (&text[..at], &text[at + "\nOutput:".len()..]),
+        None => ("", text),
+    };
+    let failed = head
+        .lines()
+        .find_map(|l| l.strip_prefix("Process exited with code "))
+        .and_then(|code| code.trim().parse::<i64>().ok())
+        .is_some_and(|code| code != 0);
+    result_entry(body, failed)
 }
 
 /// 시스템이 끼워 넣은 `<system-reminder>` 덩어리를 걷어 낸다.
@@ -518,6 +1030,7 @@ fn clean(text: &str) -> Option<String> {
 /// 도구 입력에서 사람이 알아볼 한 줄. Claude Code 화면처럼 명령·파일을 설명보다 먼저 쓴다.
 fn tool_summary(input: &Value) -> String {
     [
+        "cmd",
         "command",
         "file_path",
         "path",
@@ -528,8 +1041,15 @@ fn tool_summary(input: &Value) -> String {
         "prompt",
     ]
     .iter()
-    .find_map(|key| input[key].as_str())
-    .map(first_line)
+    .find_map(|key| match &input[key] {
+        Value::String(text) => Some(first_line(text)),
+        // Codex의 옛 `shell` 도구는 명령을 인자 배열로 넘긴다.
+        Value::Array(parts) => {
+            let words: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();
+            (!words.is_empty()).then(|| first_line(&words.join(" ")))
+        }
+        _ => None,
+    })
     .unwrap_or_default()
 }
 
@@ -720,6 +1240,209 @@ mod tests {
             "'tmux' 'attach-session' '-r' '-t' '%2'"
         );
         assert_eq!(quote("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn nested_agents_follow_parent() {
+        let dir = temp_dir("nested");
+        let session = dir.join("s1.jsonl");
+        fs::write(&session, "").unwrap();
+        let subs = dir.join("s1").join("subagents");
+        fs::create_dir_all(&subs).unwrap();
+        let meta = [
+            ("p", r#"{"agentType":"general-purpose","description":"부모","spawnDepth":1}"#),
+            ("q", r#"{"agentType":"Explore","description":"다른 것"}"#),
+            (
+                "c",
+                r#"{"agentType":"general-purpose","description":"자식","parentAgentId":"p","spawnDepth":2}"#,
+            ),
+        ];
+        for (id, text) in meta {
+            fs::write(subs.join(format!("agent-{id}.meta.json")), text).unwrap();
+            // 띄운 순서가 파일 시각으로 갈리게 조금씩 띄운다.
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let agents = list(&session, None);
+        fs::remove_dir_all(&dir).unwrap();
+        let ids: Vec<(&str, Option<&str>, u32)> = agents
+            .iter()
+            .map(|a| (a.id.as_str(), a.parent.as_deref(), a.depth))
+            .collect();
+        assert_eq!(ids, [("p", None, 1), ("c", Some("p"), 2), ("q", None, 1)]);
+    }
+
+    #[test]
+    fn maps_session_by_process_start() {
+        let t = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        let procs = [(1, t(100)), (2, t(200)), (3, t(300))];
+        let file = |s: u64, name: &str| (t(s), PathBuf::from(name));
+        // 1이 띄운 뒤 2가 시작하기 전에 생긴 기록만 1의 것이다.
+        assert_eq!(
+            pick_by_start(1, &procs, vec![file(150, "a"), file(250, "b")]),
+            Some(PathBuf::from("a"))
+        );
+        // 아직 아무것도 쓰지 않았으면, 나중에 시작한 다른 탭의 기록을 가져가지 않는다.
+        assert_eq!(pick_by_start(1, &procs, vec![file(250, "b")]), None);
+        // 이어 연 옛 세션(시작 전 기록)은 고르지 않는다.
+        assert_eq!(pick_by_start(3, &procs, vec![file(50, "old")]), None);
+        // 둘 이상이면 가리지 않는다.
+        assert_eq!(
+            pick_by_start(3, &procs, vec![file(310, "x"), file(320, "y")]),
+            None
+        );
+        // 거의 같이 시작한 두 프로세스는 어느 쪽 기록인지 모른다.
+        let close = [(1, t(100)), (2, t(101))];
+        assert_eq!(pick_by_start(2, &close, vec![file(150, "a")]), None);
+        assert_eq!(pick_by_start(1, &close, vec![file(150, "a")]), None);
+        // `ps` 시각이 초 단위라 시작 바로 뒤에 쓴 기록도 받는다.
+        assert_eq!(
+            pick_by_start(2, &procs, vec![file(199, "now")]),
+            Some(PathBuf::from("now"))
+        );
+    }
+
+    #[test]
+    fn parses_lsof_cwds() {
+        let text = "p10\nfcwd\nn/w/a\np20\nfcwd\nn/w/b dir\n";
+        assert_eq!(
+            parse_lsof_cwds(text),
+            [(10, PathBuf::from("/w/a")), (20, PathBuf::from("/w/b dir"))]
+        );
+    }
+
+    fn codex_meta(id: &str, at: &str, spawn: Option<(&str, u32, Option<&str>)>) -> String {
+        let source = match spawn {
+            Some((parent, depth, nick)) => serde_json::json!({"subagent": {"thread_spawn": {
+                "parent_thread_id": parent, "depth": depth,
+                "agent_nickname": nick, "agent_role": "explorer"}}}),
+            None => serde_json::json!("cli"),
+        };
+        serde_json::json!({"timestamp": at, "type": "session_meta", "payload": {
+            "id": id, "timestamp": at, "cwd": "/w", "source": source,
+            "base_instructions": {"text": "긴 지침"}}})
+        .to_string()
+    }
+
+    fn turn(kind: &str) -> String {
+        format!(r#"{{"type":"event_msg","payload":{{"type":"{kind}","turn_id":"t"}}}}"#)
+    }
+
+    #[test]
+    fn lists_codex_subagents() {
+        let dir = temp_dir("codex");
+        let day = dir.join("sessions/2020/01/01");
+        fs::create_dir_all(&day).unwrap();
+        let write = |name: &str, lines: &[String]| {
+            let path = day.join(format!("rollout-2020-01-01T00-00-00-{name}.jsonl"));
+            fs::write(&path, lines.join("\n") + "\n").unwrap();
+            path
+        };
+        let root = write("root", &[codex_meta("root", "2020-01-01T00:00:00.000Z", None)]);
+        let prompt = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"로그인 버그 찾아"}]}}"#;
+        let worker = write(
+            "c1",
+            &[
+                codex_meta("c1", "2020-01-01T00:00:01.000Z", Some(("root", 1, Some("Euler")))),
+                prompt.into(),
+                turn("task_started"),
+            ],
+        );
+        write(
+            "c2",
+            &[
+                codex_meta("c2", "2020-01-01T00:00:03.000Z", Some(("root", 1, None))),
+                prompt.into(),
+                turn("task_started"),
+                turn("task_complete"),
+            ],
+        );
+        write(
+            "c3",
+            &[
+                codex_meta("c3", "2020-01-01T00:00:02.000Z", Some(("c1", 2, None))),
+                turn("task_started"),
+                turn("turn_aborted"),
+            ],
+        );
+        // 다른 세션이 띄운 것은 넣지 않는다.
+        write(
+            "x",
+            &[codex_meta("x", "2020-01-01T00:00:01.000Z", Some(("other", 1, None)))],
+        );
+        let agents = list(&root, Some(SystemTime::UNIX_EPOCH));
+        let rows: Vec<(&str, &str, Option<&str>, u32, State)> = agents
+            .iter()
+            .map(|a| (a.id.as_str(), a.name.as_str(), a.parent.as_deref(), a.depth, a.state))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("c1", "Euler", None, 1, State::Running),
+                ("c3", "explorer", Some("c1"), 2, State::Stopped),
+                ("c2", "로그인 버그 찾아", None, 1, State::Done),
+            ]
+        );
+        assert_eq!(agents[0].kind, "explorer");
+        // 일을 다 하면 완료로 바뀐다.
+        let mut text = fs::read_to_string(&worker).unwrap();
+        text.push_str(&(turn("task_complete") + "\n"));
+        fs::write(&worker, text).unwrap();
+        let done = agent(&worker, Some(SystemTime::UNIX_EPOCH));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(done.unwrap().state, State::Done);
+    }
+
+    #[test]
+    fn reads_codex_progress() {
+        let dir = temp_dir("codex-log");
+        let path = dir.join("rollout-2020-01-01T00-00-00-c1.jsonl");
+        let lines = [
+            codex_meta("c1", "2020-01-01T00:00:01.000Z", Some(("root", 1, None))),
+            r##"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /w"}]}}"##.into(),
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}]}}"#.into(),
+            r#"{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"규칙"}]}}"#.into(),
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"테스트 고쳐"}]}}"#.into(),
+            r#"{"type":"response_item","payload":{"type":"reasoning","summary":[]}}"#.into(),
+            r#"{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"cargo test\\n--all\",\"workdir\":\"/w\"}","call_id":"a"}}"#.into(),
+            r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":"Chunk ID: 1\nWall time: 0.1 seconds\nProcess exited with code 101\nOutput:\nfailed\n1\n2\n3"}}"#.into(),
+            r#"{"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"ls\"]}","call_id":"b"}}"#.into(),
+            r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"b","output":"Process exited with code 0\nOutput:\nok"}}"#.into(),
+            r#"{"type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch\n*** Update File: src/a.rs\n@@","call_id":"c"}}"#.into(),
+            r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"다 고쳤다"}]}}"#.into(),
+            turn("task_complete"),
+        ];
+        fs::write(&path, lines.join("\n")).unwrap();
+        let entries = log(&path);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            entries,
+            vec![
+                Entry::Prompt("테스트 고쳐".into()),
+                Entry::Tool {
+                    name: "exec_command".into(),
+                    summary: "cargo test".into()
+                },
+                Entry::Result {
+                    lines: vec!["failed".into(), "1".into(), "2".into()],
+                    more: 1,
+                    failed: true
+                },
+                Entry::Tool {
+                    name: "shell".into(),
+                    summary: "bash -lc ls".into()
+                },
+                Entry::Result {
+                    lines: vec!["ok".into()],
+                    more: 0,
+                    failed: false
+                },
+                Entry::Tool {
+                    name: "apply_patch".into(),
+                    summary: "*** Update File: src/a.rs".into()
+                },
+                Entry::Text("다 고쳤다".into()),
+            ]
+        );
     }
 
     #[test]
