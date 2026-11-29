@@ -24,6 +24,36 @@ pub struct Saved {
     pub settings_tab: Option<usize>,
     /// 파일 패널 아래 "AI 편집 중" 묶음의 높이. 끌어서 정하기 전에는 없다.
     pub ai_edits_height: Option<f32>,
+    /// 창 자리·크기와 모양. 다시 켤 때(업데이트 뒤 포함) 그대로 연다. 예전 파일에는 없다.
+    pub window: Option<SavedWindow>,
+}
+
+/// 창 자리(화면 좌표, 논리 픽셀)와 모양.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SavedWindow {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// "windowed" · "maximized" · "fullscreen"
+    pub mode: &'static str,
+}
+
+fn window_from(v: &Value) -> Option<SavedWindow> {
+    let num = |k: &str| v[k].as_f64().map(|n| n as f32).filter(|n| n.is_finite());
+    let (width, height) = (num("width")?, num("height")?);
+    let mode = match v["mode"].as_str() {
+        Some("maximized") => "maximized",
+        Some("fullscreen") => "fullscreen",
+        _ => "windowed",
+    };
+    (width >= 200. && height >= 150.).then_some(SavedWindow {
+        x: num("x")?,
+        y: num("y")?,
+        width,
+        height,
+        mode,
+    })
 }
 
 /// 사이드바 하나의 넓이와 접힘.
@@ -152,6 +182,9 @@ fn to_json(saved: &Saved) -> Value {
         "panel": saved.panel,
         "settingsTab": saved.settings_tab,
         "aiEditsHeight": saved.ai_edits_height,
+        "window": saved.window.map(|w| json!({
+            "x": w.x, "y": w.y, "width": w.width, "height": w.height, "mode": w.mode,
+        })),
         "workspaces": saved.workspaces.iter().map(|ws| json!({
             "root": ws.root,
             "open": ws.open,
@@ -242,6 +275,7 @@ fn from_json(value: &Value) -> Option<Saved> {
         panel: value["panel"].as_u64().map(|n| n as usize),
         settings_tab: value["settingsTab"].as_u64().map(|n| n as usize),
         ai_edits_height: value["aiEditsHeight"].as_f64().map(|h| h as f32),
+        window: window_from(&value["window"]),
     })
 }
 
@@ -482,9 +516,17 @@ mod tests {
             panel: Some(5),
             settings_tab: Some(1),
             ai_edits_height: Some(140.),
+            window: Some(SavedWindow {
+                x: 10.,
+                y: 20.,
+                width: 1200.,
+                height: 800.,
+                mode: "maximized",
+            }),
         };
         let back = from_json(&to_json(&saved)).unwrap();
         assert_eq!(back.ai_edits_height, Some(140.));
+        assert_eq!(back.window, saved.window);
         assert_eq!(back.active_tab, 1);
         let split = back.split.as_ref().unwrap();
         assert_eq!((split.panes, split.active, split.down), ([1, 0], 1, true));
@@ -555,6 +597,7 @@ mod tests {
             panel: Some(5),
             settings_tab: Some(1),
             ai_edits_height: None,
+            window: None,
         };
         let mut back = from_json(&to_json(&saved)).unwrap();
         // session.json에는 터미널 글·편집 글이 들어가지 않는다.

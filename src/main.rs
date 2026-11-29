@@ -110,6 +110,24 @@ fn inherited_agent_var(name: &str) -> bool {
     )
 }
 
+/// 지난번 창 자리·모양. 그 자리가 지금 연결된 화면과 겹치지 않으면(모니터를 뺐을 때) 쓰지 않는다.
+fn restored_bounds(cx: &gpui_kit::App) -> Option<WindowBounds> {
+    let w = session::load()?.window?;
+    let bounds = Bounds::new(point(px(w.x), px(w.y)), size(px(w.width), px(w.height)));
+    let visible = cx.displays().iter().any(|d| {
+        let screen = d.bounds();
+        screen.intersects(&bounds)
+    });
+    if !visible {
+        return None;
+    }
+    Some(match w.mode {
+        "maximized" => WindowBounds::Maximized(bounds),
+        "fullscreen" => WindowBounds::Fullscreen(bounds),
+        _ => WindowBounds::Windowed(bounds),
+    })
+}
+
 fn main() {
     // 스레드가 생기기 전에 지운다. 터미널·다시 켜기·자식 프로세스 모두 여기서 환경을 물려받는다.
     for (name, _) in std::env::vars_os() {
@@ -158,11 +176,9 @@ fn main() {
                 // 제목 표시줄 높이의 탭을 끌 때 창이 딸려오지 않게 운영체제 창 끌기를 끈다.
                 // 창 이동은 빈 영역에서 cozzle이 직접 한다(app::window_drag).
                 is_movable: !cfg!(target_os = "macos"),
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1440.), px(900.)),
-                    cx,
-                ))),
+                window_bounds: Some(restored_bounds(cx).unwrap_or_else(|| {
+                    WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(900.)), cx))
+                })),
                 ..Default::default()
             };
             // 브라우저 탭의 alert·confirm·prompt를 NSAlert로 띄운다.

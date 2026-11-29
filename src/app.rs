@@ -249,6 +249,8 @@ pub struct CozzleApp {
     sub: subagent_view::Subagents,
     /// 파일 패널 아래 "AI 편집 중" 목록.
     ai: ai_edits_view::AiEdits,
+    /// 지난번에 그린 창 자리·모양. 세션에 적어 다시 켤 때 그대로 연다.
+    window_state: Option<crate::session::SavedWindow>,
     /// 움직이는 중인 화면 조각.
     anim: Anim,
     /// 탭 끌기와 탭 자리 움직임.
@@ -502,6 +504,7 @@ impl CozzleApp {
             shell_args_input,
             sub: Default::default(),
             ai: Default::default(),
+            window_state: None,
             anim: Anim::default(),
             motion: Default::default(),
             updater,
@@ -3760,6 +3763,7 @@ impl CozzleApp {
 
 impl Render for CozzleApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window_state = Some(saved_window(window.window_bounds()));
         self.sync_settings();
         self.sync_split();
         self.settle_drag(cx);
@@ -4852,6 +4856,21 @@ fn tab_visual(tab: &crate::workspace::Tab, size: f32, cx: &App) -> AnyElement {
 }
 
 /// 탭 이름. 저장하지 않은 편집 탭은 앞에 점을 붙인다.
+fn saved_window(bounds: WindowBounds) -> crate::session::SavedWindow {
+    let (b, mode) = match bounds {
+        WindowBounds::Windowed(b) => (b, "windowed"),
+        WindowBounds::Maximized(b) => (b, "maximized"),
+        WindowBounds::Fullscreen(b) => (b, "fullscreen"),
+    };
+    crate::session::SavedWindow {
+        x: f32::from(b.origin.x),
+        y: f32::from(b.origin.y),
+        width: f32::from(b.size.width),
+        height: f32::from(b.size.height),
+        mode,
+    }
+}
+
 fn tab_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
     let name = tab_name(tab)
         .map(SharedString::from)
@@ -7660,6 +7679,7 @@ impl CozzleApp {
                 .iter()
                 .position(|&t| t == self.settings_tab),
             ai_edits_height: self.ai.height,
+            window: self.window_state,
         }
     }
 
