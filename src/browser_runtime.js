@@ -247,6 +247,152 @@
     const r = el.getBoundingClientRect();
     return { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
   };
+  // 요소 영역을 맨 위 창 화면 기준 CSS 픽셀로 잰다. 같은 origin iframe 안이면 그 iframe의 내용 자리
+  // (테두리·안쪽 여백 안쪽)만큼 옮긴다.
+  const screenBox = (el) => {
+    const r = el.getBoundingClientRect();
+    let x = r.left;
+    let y = r.top;
+    for (let view = viewOf(el); view !== window && view.frameElement; view = view.parent) {
+      const frame = view.frameElement;
+      const f = frame.getBoundingClientRect();
+      const style = view.parent.getComputedStyle(frame);
+      x += f.left + frame.clientLeft + parseFloat(style.paddingLeft);
+      y += f.top + frame.clientTop + parseFloat(style.paddingTop);
+    }
+    return { x, y, w: r.width, h: r.height };
+  };
+
+  // 그림(draw). 그린 것을 적어 두고 매 프레임 화면 좌표로 다시 재서, 바뀌었을 때만 그림 층을 새로 그린다.
+  // 요소에 붙인 상자는 안쪽 스크롤 상자·iframe·고정 요소·움직이는 요소를 따라가고, 좌표 그림은 문서 기준
+  // CSS 픽셀에 남는다. 그림 층은 문서 안에 두어 문서 스크롤은 브라우저가 바로 따라가게 한다.
+  // ponytail: 그림이 있는 동안 매 프레임 요소 영역을 잰다. 그림이 수십 개라 느려지면 움직인 요소만 다시 재게 바꾼다.
+  const NS = "http://www.w3.org/2000/svg";
+  const SHAPES = ["rect", "box", "highlight", "ellipse", "line", "arrow", "text"];
+  // 페이지 CSS가 그림 층을 건드리지 못하게 모두 되돌린다. 100px 상자는 원점과 배율(html 변형)을 재는 데 쓴다.
+  const LAYER_STYLE = "all:initial;position:absolute;left:0;top:0;width:100px;height:100px;overflow:visible;pointer-events:none;z-index:2147483647";
+  // 단색 선에 부드러운 그림자만 둔다. 밝은 배경·어두운 배경 모두에서 떠 보인다.
+  const SHADOW = "filter: drop-shadow(0 2px 5px rgba(0,0,0,.35))";
+  const drawings = [];
+  let painted = "";
+  let ticking = false;
+  const tick = () => {
+    if (!drawings.length) {
+      ticking = false;
+      return;
+    }
+    paint();
+    requestAnimationFrame(tick);
+  };
+  // 스크롤(안쪽 상자 포함, 캡처로 받는다)·크기 바뀜에도 바로 다시 잰다. 창이 가려져 프레임이 멈춰도
+  // 스크롤 이벤트는 오므로 이것만으로 따라간다. 문서마다 한 번만 단다.
+  const followed = new WeakSet();
+  const follow = (doc) => {
+    if (followed.has(doc)) return;
+    followed.add(doc);
+    const again = () => drawings.length && paint();
+    doc.addEventListener("scroll", again, { capture: true, passive: true });
+    if (doc.defaultView) doc.defaultView.addEventListener("resize", again, { passive: true });
+  };
+  // 그림 하나를 화면 좌표의 도형으로 푼다. 대상 요소가 사라졌으면 null.
+  const resolve = ({ spec, el }) => {
+    const shape = spec.shape;
+    let box = null;
+    if (spec.target) {
+      if (!el || !el.isConnected) return null;
+      const r = screenBox(el);
+      const pad = shape === "highlight" ? 2 : 6;
+      box = { x: r.x - pad, y: r.y - pad, w: r.w + pad * 2, h: r.h + pad * 2 };
+    } else if (spec.w !== undefined) {
+      box = { x: spec.x - scrollX, y: spec.y - scrollY, w: spec.w, h: spec.h };
+    }
+    // 이름표는 도형 위에 두되, 화면 맨 위에 붙으면 아래로 내린다.
+    const above = () => (box.y - 12 < 20 ? box.y + box.h + 26 : box.y - 12);
+    const out = { shape, color: spec.color || "#FF2D55", width: spec.width || 4, size: spec.size || 15, box };
+    if (shape === "line" || shape === "arrow") {
+      out.line = { x1: spec.x1 - scrollX, y1: spec.y1 - scrollY, x2: spec.x2 - scrollX, y2: spec.y2 - scrollY };
+      if (spec.label) out.label = { x: out.line.x1, y: out.line.y1 - 12, text: spec.label };
+    } else if (shape === "text") {
+      out.label = { x: spec.x - scrollX, y: spec.y - scrollY, text: spec.text };
+    } else if (spec.label) {
+      out.label = { x: box.x, y: above(), text: spec.label };
+    }
+    return out;
+  };
+  const paint = () => {
+    let svg = document.getElementById("__cozzle_draw");
+    if (!drawings.length) {
+      if (svg) svg.remove();
+      painted = "";
+      return;
+    }
+    if (!svg) {
+      svg = document.createElementNS(NS, "svg");
+      svg.id = "__cozzle_draw";
+      const g = document.createElementNS(NS, "g");
+      g.id = "__cozzle_layer";
+      svg.appendChild(g);
+      painted = "";
+    }
+    // 바뀐 것이 없으면 DOM을 건드리지 않는다(페이지의 MutationObserver가 매 프레임 깨지 않게).
+    if (svg.parentNode !== document.documentElement) document.documentElement.appendChild(svg);
+    if (svg.getAttribute("style") !== LAYER_STYLE) svg.setAttribute("style", LAYER_STYLE);
+    for (const d of drawings) if (d.spec.target && !(d.el && d.el.isConnected)) d.el = find(d.spec.target);
+    // 화면 좌표를 그림 층 좌표로 바꾼다. 층의 실제 원점·배율을 재므로 html 위치·여백·변형이 있어도 맞는다.
+    const o = svg.getBoundingClientRect();
+    const sx = o.width / 100 || 1;
+    const sy = o.height / 100 || 1;
+    const X = (x) => +((x - o.left) / sx).toFixed(2);
+    const Y = (y) => +((y - o.top) / sy).toFixed(2);
+    const shapes = drawings.map(resolve).filter(Boolean).map((s) => {
+      if (s.box) s.box = { x: X(s.box.x), y: Y(s.box.y), w: +(s.box.w / sx).toFixed(2), h: +(s.box.h / sy).toFixed(2) };
+      if (s.line) s.line = { x1: X(s.line.x1), y1: Y(s.line.y1), x2: X(s.line.x2), y2: Y(s.line.y2) };
+      if (s.label) s.label = { ...s.label, x: X(s.label.x), y: Y(s.label.y) };
+      return s;
+    });
+    const key = JSON.stringify(shapes);
+    if (key === painted) return;
+    painted = key;
+    const layer = svg.firstChild;
+    layer.replaceChildren();
+    for (const s of shapes) render(layer, s);
+  };
+  const render = (layer, { shape, color, width, size, box, line, label }) => {
+    const make = (tag, attrs, parent = layer) => {
+      const el = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      parent.appendChild(el);
+      return el;
+    };
+    const stroke = (tag, attrs) => {
+      const group = make("g", { style: SHADOW });
+      make(tag, { ...attrs, fill: "none", stroke: color, "stroke-width": width, "stroke-linecap": "round", "stroke-linejoin": "round" }, group);
+    };
+    if (shape === "rect" || shape === "box") stroke("rect", { x: box.x, y: box.y, width: box.w, height: box.h, rx: 8 });
+    if (shape === "highlight") {
+      make("rect", { x: box.x, y: box.y, width: box.w, height: box.h, rx: 6, fill: color, "fill-opacity": 0.28 });
+      stroke("rect", { x: box.x, y: box.y, width: box.w, height: box.h, rx: 6 });
+    }
+    if (shape === "ellipse") stroke("ellipse", { cx: box.x + box.w / 2, cy: box.y + box.h / 2, rx: box.w / 2, ry: box.h / 2 });
+    if (line) {
+      stroke("line", line);
+      if (shape === "arrow") {
+        const angle = Math.atan2(line.y2 - line.y1, line.x2 - line.x1);
+        const head = 18;
+        const point = (a) => `${line.x2 - head * Math.cos(angle - a)},${line.y2 - head * Math.sin(angle - a)}`;
+        const tip = make("g", { style: SHADOW });
+        make("polygon", { points: `${line.x2},${line.y2} ${point(0.5)} ${point(-0.5)}`, fill: color, stroke: color, "stroke-width": 2, "stroke-linejoin": "round" }, tip);
+      }
+    }
+    if (label && label.text) {
+      const group = make("g", { style: SHADOW });
+      const t = make("text", { x: label.x, y: label.y, fill: "#fff", "font-size": size, "font-family": "-apple-system, 'Apple SD Gothic Neo', sans-serif", "font-weight": 700 }, group);
+      t.textContent = label.text;
+      const b = t.getBBox();
+      const bg = make("rect", { x: b.x - 8, y: b.y - 4, width: b.width + 16, height: b.height + 8, rx: 6, fill: color }, group);
+      group.insertBefore(bg, t);
+    }
+  };
   const mouse = (el, type, at, extra = {}) => {
     const View = viewOf(el);
     const init = { bubbles: true, cancelable: true, composed: true, view: View, ...at, ...extra };
@@ -656,16 +802,7 @@
     rect: (target) => {
       const { el, error } = reach(target);
       if (error) return error;
-      const r = el.getBoundingClientRect();
-      let x = r.left;
-      let y = r.top;
-      // 같은 origin iframe 안 요소면 iframe 자리만큼 옮긴다.
-      for (let view = viewOf(el); view !== window && view.frameElement; view = view.parent) {
-        const f = view.frameElement.getBoundingClientRect();
-        x += f.left;
-        y += f.top;
-      }
-      return { ok: true, x, y, w: r.width, h: r.height };
+      return { ok: true, ...screenBox(el) };
     },
     // 문서 전체 크기. 스크린샷 --full이 쓴다.
     pageSize: () => ({ w: Math.max(document.documentElement.scrollWidth, innerWidth), h: Math.max(document.documentElement.scrollHeight, innerHeight), vw: innerWidth, vh: innerHeight, y: scrollY }),
@@ -680,107 +817,28 @@
       };
       return { local: dump(localStorage), session: dump(sessionStorage) };
     },
-    // 페이지 위에 도형·글자를 그린다. 좌표는 문서 기준 CSS 픽셀이라 스크롤해도 따라간다.
+    // 페이지 위에 도형·글자를 그린다. 좌표는 문서 기준 CSS 픽셀, ref·선택자로 그린 상자는 그 요소를 따라간다.
     // 그림 층은 클릭을 막지 않는다.
     draw: (spec) => {
-      const NS = "http://www.w3.org/2000/svg";
-      // 그림 층을 문서 안에 두어 페이지와 함께 스크롤되게 한다(스크롤 이벤트로 따라가면 한 박자 늦다).
-      // 페이지 CSS가 html 위치를 옮겨도 어긋나지 않게, 그릴 때마다 실제 원점을 재서 보정한다.
-      let svg = document.getElementById("__cozzle_draw");
-      if (!svg) {
-        svg = document.createElementNS(NS, "svg");
-        svg.id = "__cozzle_draw";
-        const layer = document.createElementNS(NS, "g");
-        layer.id = "__cozzle_layer";
-        svg.appendChild(layer);
-        document.documentElement.appendChild(svg);
-      }
-      const doc = document.documentElement;
-      svg.setAttribute(
-        "style",
-        `all:initial;position:absolute;left:0;top:0;width:${Math.max(doc.scrollWidth, innerWidth)}px;height:${Math.max(doc.scrollHeight, innerHeight)}px;pointer-events:none;z-index:2147483647;overflow:visible;opacity:1;filter:none;mix-blend-mode:normal;transform:none`
-      );
-      const origin = svg.getBoundingClientRect();
-      const dx = origin.left + scrollX;
-      const dy = origin.top + scrollY;
-      if (dx || dy) svg.style.transform = `translate(${-dx}px, ${-dy}px)`;
-      const layer = document.getElementById("__cozzle_layer");
       if (spec.shape === "clear") {
-        layer.replaceChildren();
+        drawings.length = 0;
+        paint();
         return { ok: true, cleared: true };
       }
-      const color = spec.color || "#FF2D55";
-      const width = spec.width || 4;
-      const make = (tag, attrs, parent = layer) => {
-        const el = document.createElementNS(NS, tag);
-        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
-        parent.appendChild(el);
-        return el;
-      };
-      // 단색 선에 부드러운 그림자만 둔다. 밝은 배경·어두운 배경 모두에서 떠 보인다.
-      const SHADOW = "filter: drop-shadow(0 2px 5px rgba(0,0,0,.35))";
-      const stroke = (tag, attrs) => {
-        const group = make("g", { style: SHADOW });
-        make(tag, { ...attrs, fill: "none", stroke: color, "stroke-width": width, "stroke-linecap": "round", "stroke-linejoin": "round" }, group);
-        return group;
-      };
-      const label = (x, y, text) => {
-        if (!text) return;
-        const group = make("g", { style: SHADOW });
-        const size = spec.size || 15;
-        const t = make("text", { x, y, fill: "#fff", "font-size": size, "font-family": "-apple-system, 'Apple SD Gothic Neo', sans-serif", "font-weight": 700 }, group);
-        t.textContent = text;
-        const b = t.getBBox();
-        const bg = make("rect", { x: b.x - 8, y: b.y - 4, width: b.width + 16, height: b.height + 8, rx: 6, fill: color }, group);
-        group.insertBefore(bg, t);
-      };
-      let box = null;
+      if (!SHAPES.includes(spec.shape)) return fail("모르는 도형입니다: " + spec.shape);
+      let el = null;
       if (spec.target) {
-        const el = find(spec.target);
+        el = find(spec.target);
         if (!el) return missing(spec.target);
-        const r = el.getBoundingClientRect();
-        const pad = spec.shape === "highlight" ? 2 : 6;
-        box = { x: r.left + scrollX - pad, y: r.top + scrollY - pad, w: r.width + pad * 2, h: r.height + pad * 2 };
-      } else if (spec.w !== undefined) {
-        box = { x: spec.x, y: spec.y, w: spec.w, h: spec.h };
       }
-      // 이름표는 도형 위에 두되, 화면 맨 위에 붙으면 아래로 내린다.
-      const above = (y) => (y - 12 < scrollY + 20 ? y + (box ? box.h : 0) + 26 : y - 12);
-      switch (spec.shape) {
-        case "rect":
-        case "box":
-          stroke("rect", { x: box.x, y: box.y, width: box.w, height: box.h, rx: 8 });
-          label(box.x, above(box.y), spec.label);
-          break;
-        case "highlight":
-          make("rect", { x: box.x, y: box.y, width: box.w, height: box.h, rx: 6, fill: color, "fill-opacity": 0.28 });
-          stroke("rect", { x: box.x, y: box.y, width: box.w, height: box.h, rx: 6 });
-          label(box.x, above(box.y), spec.label);
-          break;
-        case "ellipse":
-          stroke("ellipse", { cx: box.x + box.w / 2, cy: box.y + box.h / 2, rx: box.w / 2, ry: box.h / 2 });
-          label(box.x, above(box.y), spec.label);
-          break;
-        case "line":
-        case "arrow": {
-          stroke("line", { x1: spec.x1, y1: spec.y1, x2: spec.x2, y2: spec.y2 });
-          if (spec.shape === "arrow") {
-            const angle = Math.atan2(spec.y2 - spec.y1, spec.x2 - spec.x1);
-            const head = 18;
-            const point = (a) => `${spec.x2 - head * Math.cos(angle - a)},${spec.y2 - head * Math.sin(angle - a)}`;
-            const tip = make("g", { style: SHADOW });
-            make("polygon", { points: `${spec.x2},${spec.y2} ${point(0.5)} ${point(-0.5)}`, fill: color, stroke: color, "stroke-width": 2, "stroke-linejoin": "round" }, tip);
-          }
-          label(spec.x1, spec.y1 - 12, spec.label);
-          break;
-        }
-        case "text":
-          label(spec.x, spec.y, spec.text);
-          break;
-        default:
-          return fail("모르는 도형입니다: " + spec.shape);
+      drawings.push({ spec, el });
+      for (const doc of frames().docs) follow(doc);
+      paint();
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(tick);
       }
-      return { ok: true, shape: spec.shape, count: layer.childNodes.length };
+      return { ok: true, shape: spec.shape, count: drawings.length };
     },
     // 페이지가 WebMCP로 등록한 도구(browser_webmcp.js). frames()가 들여다볼 수 있는 같은 origin 문서만 본다.
     // 다른 origin iframe의 도구는 여기에 나오지 않는다. 값은 모두 페이지가 준 것이라 앱이 다시 거른다.

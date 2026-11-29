@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>draw fixture</title>
+<style>
+  /* 그림 층이 어긋나기 쉬운 경우를 한 쪽에 모은다: html 위치·여백, body 여백, 변형된 상자, 안쪽 스크롤, iframe, 고정 요소. */
+  html { position: relative; margin-top: 30px; }
+  body { position: relative; margin: 40px 0 0 25px; height: 3000px; font: 14px sans-serif; }
+  .t { position: absolute; width: 120px; height: 40px; background: #cde; }
+  #plain { left: 60px; top: 700px; }
+  #moved { position: absolute; left: 200px; top: 800px; transform: translate(37px, 13px) scale(1.5); transform-origin: 0 0; }
+  #moved .t { left: 10px; top: 10px; }
+  #scroller { position: absolute; left: 60px; top: 950px; width: 300px; height: 200px; overflow: auto; border: 3px solid #999; }
+  #scroller .t { left: 20px; top: 300px; }
+  #scroller .pad { height: 900px; }
+  #frame { position: absolute; left: 400px; top: 650px; width: 300px; height: 250px; border: 5px solid #999; padding: 7px; }
+  #fixed { position: fixed; left: 30px; top: 60px; }
+</style>
+<div class="t" id="plain"></div>
+<div id="moved"><div class="t" id="inmoved"></div></div>
+<div id="scroller"><div class="pad"></div><div class="t" id="inscroll"></div></div>
+<iframe id="frame" src="frame.html"></iframe>
+<div class="t" id="fixed"></div>
+<script src="check.js"></script>

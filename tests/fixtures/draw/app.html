@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>draw app fixture</title>
+<style>
+  /* 문서는 스크롤하지 않고 앱 상자가 스크롤하는 페이지. html에 확대(zoom)도 건다. */
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  html { zoom: 0.8; }
+  #app { height: 100%; overflow: auto; }
+  #app .pad { height: 1500px; }
+  #deep { margin-left: 80px; width: 150px; height: 50px; background: #cde; }
+</style>
+<div id="app"><div class="pad"></div><div id="deep"></div><div class="pad"></div></div>
+<script src="check.js"></script>
