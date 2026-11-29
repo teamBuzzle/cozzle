@@ -33,6 +33,7 @@
   "agent.subagent.jump_bottom": "Ir para o fim",
   "agent.subagent.log_empty": "Nenhuma atividade ainda",
   "agent.subagent.log_loading": "Carregando atividade…",
+  "agent.subagent.log_missing": "Sem arquivo de registro · não é criado se o salvamento da sessão estiver desligado",
   "agent.subagent.log_truncated": "… (entradas anteriores omitidas)",
   "agent.subagent.more_lines": "… +{n} linhas",
   "agent.subagent.read_only": "Somente leitura",

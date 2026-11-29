@@ -33,6 +33,7 @@
   "agent.subagent.jump_bottom": "Jump to bottom",
   "agent.subagent.log_empty": "No activity yet",
   "agent.subagent.log_loading": "Loading activity…",
+  "agent.subagent.log_missing": "No transcript file · it isn't written when session saving is off",
   "agent.subagent.log_truncated": "… (earlier entries omitted)",
   "agent.subagent.more_lines": "… +{n} lines",
   "agent.subagent.read_only": "Read-only",

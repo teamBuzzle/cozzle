@@ -627,6 +627,7 @@ impl CozzleApp {
                 .into_any_element()
         });
         let badge = div()
+            .id(("subagent-badge", tab.id))
             .flex_shrink_0()
             .px(px(8.))
             .h(px(theme::CONTROL_H))
@@ -635,10 +636,41 @@ impl CozzleApp {
             .rounded(px(theme::RADIUS_CONTROL))
             .border_1()
             .border_color(rgba(0xFFFFFF1F))
-            .font_family(theme::UI_FONT)
-            .text_size(px(11.))
+            .text_size(px(theme::TEXT_CAPTION))
             .text_color(tone.dim)
-            .child(tr("agent.subagent.read_only_badge"));
+            .child(tr("agent.subagent.read_only"))
+            .tooltip(|_, cx| cx.new(|_| Tip(tr("agent.subagent.read_only_badge").into())).into());
+        // 머리 줄은 앱 글꼴·크기로 그린다. 제목만 줄어들고(말줄임) 종류·상태·시간과 배지는 제 폭을 지킨다.
+        let header = div()
+            .flex_shrink_0()
+            .h(px(theme::ROW_H))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .border_b_1()
+            .border_color(rgba(0xFFFFFF14))
+            .font_family(theme::UI_FONT)
+            .text_size(px(theme::TEXT))
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .when_some(detail, |row, detail| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_size(px(theme::TEXT_CAPTION))
+                        .text_color(tone.dim)
+                        .child(detail),
+                )
+            })
+            .child(div().flex_1())
+            .child(badge);
         let mut view = div()
             .flex_1()
             .min_h(px(0.))
@@ -649,34 +681,7 @@ impl CozzleApp {
             .font_family(theme::mono_font())
             .text_size(font)
             .text_color(tone.text)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(12.))
-                    .py(px(6.))
-                    .border_b_1()
-                    .border_color(rgba(0xFFFFFF14))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title),
-                            )
-                            .child(div().min_w(px(0.)).truncate().text_color(tone.dim).child(
-                                detail.unwrap_or_else(|| tr("agent.subagent.read_only").into()),
-                            )),
-                    )
-                    .child(badge),
-            )
+            .child(header)
             .child(
                 div()
                     .id(("subagent-log", tab.id))
@@ -794,7 +799,16 @@ impl CozzleApp {
         match log {
             None => lines.push(Line::plain(tr("agent.subagent.log_loading"), tone.dim)),
             Some(log) if log.entries.is_empty() => {
-                lines.push(Line::plain(tr("agent.subagent.log_empty"), tone.dim));
+                // 기록이 없어도 띄울 때 받은 설명은 보인다. 머리 줄 제목은 길면 잘린다.
+                if let Some(a) = agent.filter(|a| a.name != a.kind) {
+                    lines.push(Line {
+                        mark: Some((">", tone.dim)),
+                        indent: false,
+                        text: a.name.clone(),
+                        color: tone.dim,
+                    });
+                }
+                lines.push(Line::plain(tr(empty_note(log.stamp.is_some())), tone.dim));
             }
             Some(log) => {
                 for entry in &log.entries {
@@ -885,7 +899,7 @@ impl CozzleApp {
                     "tab": tab.id,
                     "title": view.title,
                     "detail": view.detail,
-                    "badge": tr("agent.subagent.read_only_badge"),
+                    "badge": tr("agent.subagent.read_only"),
                     "font": theme::mono_font(),
                     "background": hex(view.background),
                     "foreground": hex(view.tone.text),
@@ -943,6 +957,15 @@ fn tab_view_key(tab: &crate::workspace::Tab) -> Option<String> {
     match tab.kind {
         TabKind::Subagent => tab.file.as_ref().map(|f| f.to_string_lossy().into_owned()),
         _ => tab.attach.clone(),
+    }
+}
+
+/// 기록이 비었을 때 적을 말. 기록 파일이 아예 없으면 세션 기록 저장이 꺼져 있을 수 있다고 알린다.
+fn empty_note(file_exists: bool) -> &'static str {
+    if file_exists {
+        "agent.subagent.log_empty"
+    } else {
+        "agent.subagent.log_missing"
     }
 }
 
@@ -1030,7 +1053,7 @@ fn entry_lines(entry: &Entry, tone: &Tone, out: &mut Vec<Line>) {
 
 #[cfg(test)]
 mod tests {
-    use super::follow_after_scroll;
+    use super::{empty_note, follow_after_scroll};
     use gpui_kit::px;
 
     #[test]
@@ -1040,5 +1063,11 @@ mod tests {
         assert!(!follow_after_scroll(px(-200.), max, px(-100.)));
         assert!(follow_after_scroll(px(-460.), max, px(-40.)));
         assert!(follow_after_scroll(bottom, max, px(-40.)));
+    }
+
+    #[test]
+    fn missing_log_file_says_so() {
+        assert_eq!(empty_note(true), "agent.subagent.log_empty");
+        assert_eq!(empty_note(false), "agent.subagent.log_missing");
     }
 }

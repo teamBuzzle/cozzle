@@ -33,6 +33,7 @@
   "agent.subagent.jump_bottom": "Ir al final",
   "agent.subagent.log_empty": "Aún no hay actividad",
   "agent.subagent.log_loading": "Cargando actividad…",
+  "agent.subagent.log_missing": "Sin archivo de registro · no se crea si el guardado de sesión está desactivado",
   "agent.subagent.log_truncated": "… (entradas anteriores omitidas)",
   "agent.subagent.more_lines": "… +{n} líneas",
   "agent.subagent.read_only": "Solo lectura",

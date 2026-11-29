@@ -86,7 +86,8 @@ A subagent runs inside the Claude Code process and has no terminal of its own. I
 
 - `>` the request, `⏺` answers and tool calls such as `Bash(cargo test)`, and `⎿` the first 3 lines of each tool result with `… +N lines` for the rest. Failed results are red.
 - New lines appear as they are written (the visible view rereads the log every 0.4 seconds). The view follows the end of the log. Scroll up to stop following; **Jump to bottom** (맨 아래로) resumes it.
-- The badge **Read-only · subagents don't take input** (읽기 전용 · 서브에이전트는 입력을 받지 않습니다) is shown because typing does nothing here. You can select and copy text.
+- The header shows the description (cut with … when long), the agent type, its state and the elapsed time, and a **Read-only** (보기 전용) badge because typing does nothing here; hover it for **Read-only · subagents don't take input**. You can select and copy text.
+- Until the log has lines, the view shows the description and **No activity yet** (아직 기록이 없습니다). When the log file does not exist at all, it says **No transcript file · it isn't written when session saving is off** (기록 파일이 없습니다 · 세션 기록 저장이 꺼져 있으면 생기지 않습니다).
 - When the subagent finishes, the last line shows **Done · took** (완료 · 걸린 시간) and the elapsed time. The tab stays open.
 - The view only reads log files. Closing it does not stop the subagent.
 

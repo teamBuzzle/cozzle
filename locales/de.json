@@ -33,6 +33,7 @@
   "agent.subagent.jump_bottom": "Nach unten",
   "agent.subagent.log_empty": "Noch keine Aktivität",
   "agent.subagent.log_loading": "Aktivität wird geladen …",
+  "agent.subagent.log_missing": "Keine Protokolldatei · sie entsteht nicht, wenn das Speichern der Sitzung aus ist",
   "agent.subagent.log_truncated": "… (frühere Einträge ausgelassen)",
   "agent.subagent.more_lines": "… +{n} Zeilen",
   "agent.subagent.read_only": "Nur Lesen",

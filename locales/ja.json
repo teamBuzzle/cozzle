@@ -33,6 +33,7 @@
   "agent.subagent.jump_bottom": "最下部へ",
   "agent.subagent.log_empty": "まだアクティビティはありません",
   "agent.subagent.log_loading": "アクティビティを読み込み中…",
+  "agent.subagent.log_missing": "記録ファイルがありません · セッション記録の保存がオフだと作られません",
   "agent.subagent.log_truncated": "… (以前の記録は省略)",
   "agent.subagent.more_lines": "… +{n} 行",
   "agent.subagent.read_only": "読み出し専用",

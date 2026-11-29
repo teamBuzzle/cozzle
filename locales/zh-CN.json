@@ -33,6 +33,7 @@
   "agent.subagent.jump_bottom": "跳到底部",
   "agent.subagent.log_empty": "暂无活动",
   "agent.subagent.log_loading": "正在载入活动…",
+  "agent.subagent.log_missing": "没有记录文件 · 关闭会话记录保存时不会生成",
   "agent.subagent.log_truncated": "…（已省略较早的条目）",
   "agent.subagent.more_lines": "… +{n} 行",
   "agent.subagent.read_only": "只读",

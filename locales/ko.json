@@ -33,6 +33,7 @@
   "agent.subagent.jump_bottom": "맨 아래로",
   "agent.subagent.log_empty": "아직 기록이 없습니다",
   "agent.subagent.log_loading": "기록을 읽는 중…",
+  "agent.subagent.log_missing": "기록 파일이 없습니다 · 세션 기록 저장이 꺼져 있으면 생기지 않습니다",
   "agent.subagent.log_truncated": "… (앞부분 생략)",
   "agent.subagent.more_lines": "… +{n}줄",
   "agent.subagent.read_only": "보기 전용",

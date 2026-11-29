@@ -33,6 +33,7 @@
   "agent.subagent.jump_bottom": "Aller en bas",
   "agent.subagent.log_empty": "Aucune activité pour l’instant",
   "agent.subagent.log_loading": "Chargement de l’activité…",
+  "agent.subagent.log_missing": "Aucun fichier de journal · il n'est pas créé si l'enregistrement de session est désactivé",
   "agent.subagent.log_truncated": "… (entrées précédentes omises)",
   "agent.subagent.more_lines": "… +{n} lignes",
   "agent.subagent.read_only": "Lecture seule",
