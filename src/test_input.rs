@@ -194,10 +194,12 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                         let source: &'static str = Box::leak(words[1].to_owned().into_boxed_str());
                         if let Ok(keystroke) = Keystroke::parse(source) {
                             events.push(PlatformInput::KeyDown(KeyDownEvent {
-                                keystroke,
+                                keystroke: keystroke.clone(),
                                 is_held: false,
                                 prefer_character_input: false,
                             }));
+                            // 키보드 누름(포커스된 단추의 Enter·Space)은 키를 뗄 때 일어난다.
+                            events.push(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
                         }
                     }
                     Some("move") => events.push(PlatformInput::MouseMove(MouseMoveEvent {
