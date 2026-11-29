@@ -2,6 +2,20 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.7.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.7.0) - 2026-11-29
+
+### Features
+
+- **graph:** 그래프 우클릭 메뉴를 무리별로 정리하고 빠진 동작을 채운다 ([c13cedb](https://github.com/teamBuzzle/cozzle/commit/c13cedbc94d9e08d34862f86394a9d223ddfb96e))
+
+### Bug fixes
+
+- **graph:** 접힌 라벨이 상세 칸 위로 겹치지 않게 하고 상세 칸의 체크아웃·브랜치 입력을 뺀다 ([28ac3db](https://github.com/teamBuzzle/cozzle/commit/28ac3db31b80849a641a0a03a76449db272a00e6))
+- **agents:** 상태를 알리지 않는 에이전트 탭도 출력 흐름으로 작업 중을 보인다 ([bc9420c](https://github.com/teamBuzzle/cozzle/commit/bc9420c503bb898f1400cf73d08b0f69cca723f3))
+- **agents:** 폴더의 최근 기록으로 짐작하지 않고 훅이 적은 세션으로 탭의 서브에이전트를 찾는다 ([0bd61bb](https://github.com/teamBuzzle/cozzle/commit/0bd61bb511c57b87a46b1cd2aebd1504523f6f06))
+- **terminal:** 마우스를 쓰는 프로그램이 돌 때도 주소를 누르면 메뉴를 연다 ([bd125e3](https://github.com/teamBuzzle/cozzle/commit/bd125e3486f05573b041facb8cd9a8bbe1f71512))
+- **ui:** 나눠 보기 경계를 양쪽으로 끌고, 업데이트 카드 단추를 오른쪽 아래로, 알림 읽음을 누를 때만 바꾼다 ([e87842c](https://github.com/teamBuzzle/cozzle/commit/e87842cb5b6d655ffda73af741f14b7b3bf35408))
+
 ## [0.6.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.6.1) - 2026-11-29
 
 ### Bug fixes
