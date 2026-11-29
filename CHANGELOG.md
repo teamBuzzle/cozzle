@@ -2,6 +2,31 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.5.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.5.0) - 2026-11-29
+
+### Features
+
+- **graph:** 하위 저장소가 여럿이면 그래프 탭 이름에 보고 있는 저장소를 붙인다 ([a192f86](https://github.com/teamBuzzle/cozzle/commit/a192f86669e795c5a4f969c59b8c74f43cb3296d))
+- **notify:** 알림을 누르면 알림이 나온 화면으로 간다 ([818d3d2](https://github.com/teamBuzzle/cozzle/commit/818d3d2ee0928566ad7299388e3bec6122c00929))
+- **graph:** 그래프가 보일 때와 바꾸는 동작 전에 fetch하고 새로고침 단추를 뺀다 ([370bf6b](https://github.com/teamBuzzle/cozzle/commit/370bf6b10e90d2b66dd5d3442cbfdf50f184156b))
+- **update:** MacOS 업데이트는 이 아키텍처만 든 zip을 받는다 ([3e9ce99](https://github.com/teamBuzzle/cozzle/commit/3e9ce994c45bcf7b38c02eba73b46cb896b710a1))
+- **agents:** 사이드바 탭 줄에 에이전트 상태·브랜치를 보이고 탭·워크스페이스 닫기 단추를 단다 ([854904e](https://github.com/teamBuzzle/cozzle/commit/854904eb425e4d12f7fe46eafefae1b8fbeac182))
+- **scm:** 소스 제어 패널에서 파일별로 올리고 내리고 버리고 변경을 본다 ([5cce6b8](https://github.com/teamBuzzle/cozzle/commit/5cce6b8c42791cc358d05324ddb1644b9e91dcfd))
+- **search:** 검색 패널을 입력 즉시 찾기·바꾸기·포함/제외 glob·파일별 묶음 결과로 바꾼다 ([b6fc7be](https://github.com/teamBuzzle/cozzle/commit/b6fc7bee24846782c52332b0c13267dd449a6f12))
+
+### Bug fixes
+
+- **agents:** 세션 정보 파일이 없으면 실행 인자의 세션 번호로 기록을 찾는다 ([743fde8](https://github.com/teamBuzzle/cozzle/commit/743fde86be4742e2c7b56491fe3a660e5eb5f06b))
+- **graph:** 로그인한 gh로 작성자 프로필 이미지를 물어 비공개 저장소도 계정 사진을 보인다 ([d1fde60](https://github.com/teamBuzzle/cozzle/commit/d1fde6048e6896f4f921adcd78ead86fb11b77ef))
+- 다른 에이전트 세션에서 물려받은 세션 표시 환경 변수를 시작할 때 지운다 ([87a2a81](https://github.com/teamBuzzle/cozzle/commit/87a2a81f9dd203446959ac2377fa1bb3bfbeefac))
+- **agents:** 기록이 아직 없는 서브에이전트도 보이고 도는 동안 실행 중으로 둔다 ([ab1e939](https://github.com/teamBuzzle/cozzle/commit/ab1e93977f1599830d06ec82c23d27b6050f98fc))
+- **editor:** 보지 않는 터미널이 편집 탭의 입력과 스크롤을 가져가지 않게 한다 ([4d3b27f](https://github.com/teamBuzzle/cozzle/commit/4d3b27f0b1835fcc49a50f2a8eb78ddf5907963c))
+- **search:** 바꾸기 임시 파일을 새 파일로만 만들어 링크를 따라 쓰지 않는다 ([fab2ae1](https://github.com/teamBuzzle/cozzle/commit/fab2ae11294f28af63fbdb020ca101b58bce99bb))
+
+### Documentation
+
+- 저장소 CLAUDE.md와 .claude/rules 규칙을 둔다 ([aff35a2](https://github.com/teamBuzzle/cozzle/commit/aff35a22963f570f7d19071443ed08132142b9ea))
+
 ## [0.4.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.4.0) - 2026-11-28
 
 ### Features
