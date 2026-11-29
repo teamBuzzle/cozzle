@@ -2,6 +2,13 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.10.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.10.0) - 2026-11-29
+
+### Features
+
+- **graph:** 상세 칸 해시 옆에 복사 단추를 단다 ([0599e62](https://github.com/teamBuzzle/cozzle/commit/0599e62e4a21911182a8e5dce630d876c401d5dd))
+- **notify:** 에이전트 알림을 화면 언어로 바꾸고 쉬는 알림을 마침으로 가름 ([a8a953c](https://github.com/teamBuzzle/cozzle/commit/a8a953c100b2406de588c1809a2c777491309063))
+
 ## [0.9.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.9.1) - 2026-11-29
 
 ### Bug fixes
