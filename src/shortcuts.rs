@@ -102,6 +102,20 @@ pub fn find_key_bindings() -> Vec<KeyBinding> {
     ]
 }
 
+/// 소스 제어 커밋 칸의 ⌘↩. 여러 줄 칸이 줄바꿈으로 먹기 전에 단축키 표의 커밋으로 보낸다.
+/// 칸 키보다 나중에 걸어 같은 깊이에서 이긴다.
+pub fn commit_box_key_bindings() -> Vec<KeyBinding> {
+    vec![KeyBinding::new(
+        if cfg!(target_os = "macos") {
+            "cmd-enter"
+        } else {
+            "ctrl-enter"
+        },
+        Commit,
+        Some("CommitBox > Input"),
+    )]
+}
+
 /// 다음·이전 찾기, 대소문자 구분. macOS 밖은 `host_keys`로 바꾼 키와 같다.
 const FIND_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
     ["cmd-g", "cmd-shift-g", "cmd-alt-c"]

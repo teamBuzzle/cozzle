@@ -34,6 +34,7 @@ mod pty_client;
 #[cfg(unix)]
 #[allow(dead_code)]
 mod pty_proto;
+mod scm;
 mod session;
 mod sessions;
 mod settings;
@@ -140,6 +141,7 @@ fn main() {
             // 편집기 키는 앱 키보다 나중에 걸어 같은 키에서 편집기가 이긴다.
             let editor_keys = code_editor::key_bindings(cx);
             cx.bind_keys(editor_keys);
+            cx.bind_keys(shortcuts::commit_box_key_bindings());
             code_editor::apply_theme(cx);
             menubar::init(cx);
             // 번들로 돌면 처음 켤 때 운영체제 알림 권한을 묻는다.

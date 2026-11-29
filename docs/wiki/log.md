@@ -8,6 +8,7 @@
 * **Update**: Releases and Versioning and Getting Started: each release also has `-macos-arm64.zip` and `-macos-x86_64.zip`, about half the size of the universal zip, and **Update Now** and the install script download the one for the Mac's architecture, falling back to the universal zip.
 * **Update**: AI Agents: new section on agent status in the sidebar (**Working**, **Needs Input**, **Done**, the working folder branch) and the `cozzle-cli agent-hook` hooks added with `--settings`. Security and Privacy: what the hook keeps in `<session_id>.state`.
 * **Update**: Workspaces and Tabs: the × on sidebar tab rows (closes idle tabs at once, asks when a program runs or changes are unsaved) and on workspace rows (always asks, with the tab and running program counts).
+* **Update**: Rewrote Source Control in Right panel: multi-line message box, Commit with Commit & Push, Commit & Sync and Amend Last Commit, the per-repository toolbar (branch switch and new branch, Sync with counts, Fetch, Pull, Push, Stash, Pop), Merge/Staged/Changes groups with stage, unstage and discard, inline changes, the file right-click menu, and Initialize Repository. The shortcut-target hint line is gone.
 
 ## 2026-11-28
 

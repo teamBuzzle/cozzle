@@ -5,6 +5,9 @@ description: "The Files, Source Control, Search, Agent and Notifications section
 tags: [files, git, search, agent, notifications]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
 sources:
+  - id: scm
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/scm_view.rs
+    title: "src/scm_view.rs"
   - id: app
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/app.rs
     title: "src/app.rs"
@@ -37,7 +40,7 @@ The right panel works on the current workspace. Choose a section with the icon t
 | Section | Shortcut | Contents |
 |---|---|---|
 | Files (파일) | `⇧⌘E` | Folder tree with Git status |
-| Source Control (소스 제어) | `⇧⌘G` | Commit and push, changed files |
+| Source Control (소스 제어) | `⇧⌘G` | Commit, sync, stage and discard per repository |
 | Search (검색) | `⇧⌘F` | Text search in the workspace |
 | Agent (에이전트) | `⇧⌘S` | Claude Code and Codex configuration and session history |
 | Notifications (bell button, 알림) | `⇧⌘N` | Notification list |
@@ -103,13 +106,40 @@ cozzle reads the agent's session record, so your own edits usually do not appear
 
 ## Source Control
 
-1. Type a commit message in the message box.
-2. Click **Commit** (커밋) or press `⌘↩`, or press Enter in the box. cozzle **stages all changes** (`git add --all`) and then commits. Commit hooks run as usual.
-3. Click **Push** (올리기) or press `⌥⌘P` to run `git push`.
+Source Control shows one block per Git repository in the workspace. Blocks with changes come first. With several repositories, click a block header to fold or unfold it.[^scm]
 
-The result appears in a line below the buttons and in [Notifications](#notifications). The **Changes** (변경 사항) list is the output of `git status`. Each file is marked as added, deleted, renamed, new or modified. Right-click a file to open it with the default app or copy its path.
+To commit:
 
-You cannot pick files to commit. To commit only some changes, choose them with `git add` in a terminal and run `git commit`.
+1. Type a message in the message box. The box grows to eight lines. Enter starts a new line.
+2. Press `⌘↩` or click **Commit** (커밋). If nothing is staged, cozzle stages all changes (`git add --all`) first. Commit hooks run as usual.
+
+The arrow next to **Commit** opens more ways to commit:
+
+| Item | What it does |
+|---|---|
+| Commit | Commit only |
+| Commit & Push (커밋하고 올리기) | Commit, then push |
+| Commit & Sync (커밋하고 동기화) | Commit, then pull and push |
+| Amend Last Commit (마지막 커밋 고쳐 쓰기) | Asks first, then replaces the last commit with the staged changes. An empty message keeps the old message. |
+
+The toolbar under the header has:
+
+- The branch button. Click it to switch to another local branch or pick **New Branch…** (새 브랜치…), type a name and press Enter.
+- **Sync** (동기화) with the number of commits to pull (`↓`) and push (`↑`). It pulls and then pushes. A branch without an upstream is published to `origin` (or the first remote).
+- **Fetch** (가져오기), **Pull** (당기기) and **Push** (올리기, `⌥⌘P`). Pull uses the repository's `pull.rebase` and `pull.ff` settings.
+- **⋯** with **Stash** (치워 두기) and **Pop** (꺼내기).
+
+Files are grouped as **Merge Changes** (병합 충돌), **Staged Changes** (커밋할 변경) and **Changes** (변경). Click a group header to fold it. Point at a header for **Stage All**, **Unstage All** and **Discard All Changes**.
+
+Each file row shows the file name, its folder and a status letter (`M` `A` `U` `R` `D` `C`, the same as the file list). A file with staged and unstaged edits appears in both groups.
+
+- Click a row to show its changes below it. Click again to hide them. Long changes stop after 2000 lines.
+- Point at a row for **Open File**, **Discard Changes**, **Stage** or **Unstage**.
+- Right-click a row for the same items, **Open Changes**, **Add to .gitignore** (new files only), copy path and reveal.
+
+Discard asks first and cannot be undone. Tracked files go back to their staged content, and new files go to the Trash.
+
+The list refreshes every few seconds and right after each action. Errors appear below the commit button and in [Notifications](#notifications). When the workspace has no repository, **Initialize Repository** (저장소 만들기) runs `git init` in the workspace folder.
 
 ## Search
 
@@ -206,3 +236,4 @@ Notifications that arrive while you are not viewing this section put an unread d
 [^sessions]: [src/sessions.rs](../../src/sessions.rs)
 [^notify]: [src/notify.rs](../../src/notify.rs)
 [^file-ops]: [src/file_ops.rs](../../src/file_ops.rs)
+[^scm]: [src/scm_view.rs](../../src/scm_view.rs), [src/scm.rs](../../src/scm.rs)

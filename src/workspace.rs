@@ -427,9 +427,42 @@ fn push_dir(dir: &Path, depth: usize, expanded: &HashSet<PathBuf>, rows: &mut Ve
 pub struct Change {
     pub path: String,
     pub code: char,
+    /// 커밋할 목록(인덱스) 쪽 상태 글자. `git status --porcelain`의 첫 칸.
+    pub staged: char,
+    /// 작업 트리 쪽 상태 글자. 둘째 칸. 새 파일은 둘 다 `?`.
+    pub unstaged: char,
+    /// 이름을 바꿨거나 복사한 파일의 원래 경로.
+    pub orig: Option<String>,
 }
 
 impl Change {
+    /// 병합 충돌로 손봐야 하는 파일인지(`UU`·`AA`·`DU` 등).
+    pub fn conflict(&self) -> bool {
+        matches!(
+            (self.staged, self.unstaged),
+            ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D')
+        )
+    }
+
+    /// 커밋할 목록에 올라간 변경이 있는지.
+    pub fn in_index(&self) -> bool {
+        !self.conflict() && !matches!(self.staged, ' ' | '?' | '!')
+    }
+
+    /// 아직 올리지 않은 작업 트리 변경(새 파일 포함)이 있는지.
+    pub fn in_tree(&self) -> bool {
+        !self.conflict() && (self.unstaged != ' ' || self.staged == '?')
+    }
+
+    /// git에 넘길 경로들. 이름을 바꾼 파일은 원래 경로도 넣어야 양쪽이 함께 움직인다.
+    pub fn paths(&self) -> Vec<String> {
+        self.orig
+            .iter()
+            .cloned()
+            .chain(std::iter::once(self.path.clone()))
+            .collect()
+    }
+
     pub fn label(&self) -> &'static str {
         match self.code {
             'A' => "추가",
@@ -437,17 +470,6 @@ impl Change {
             'R' => "이름 변경",
             '?' => "새 파일",
             _ => "수정",
-        }
-    }
-
-    /// 화면에 적는 이름. `label`은 `cozzle` CLI로 나가는 값이라 한국어로 둔다.
-    pub fn title(&self) -> &'static str {
-        match self.code {
-            'A' => tr("ws.change.added"),
-            'D' => tr("ws.change.deleted"),
-            'R' => tr("ws.change.renamed"),
-            '?' => tr("ws.change.untracked"),
-            _ => tr("ws.change.modified"),
         }
     }
 }
@@ -539,7 +561,8 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// 사용자가 시킨 git을 돌려 성공하면 표준 출력, 실패하면 오류 메시지를 돌려준다. 훅은 그대로 돈다.
+/// 테스트가 저장소를 꾸밀 때 쓰는 보통 git.
+#[cfg(test)]
 fn git_result(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new("git");
     command.arg("-C").arg(dir).args(args);
@@ -595,42 +618,36 @@ fn parse_hits(out: &str) -> Vec<Hit> {
         .collect()
 }
 
-/// 모든 변경을 올리고 커밋한다. 훅은 그대로 돈다.
-pub fn commit_all(root: &Path, message: &str) -> Result<String, String> {
-    git_result(root, &["add", "--all"])?;
-    git_result(root, &["commit", "--message", message])
-}
-
-pub fn push(root: &Path) -> Result<String, String> {
-    git_result(root, &["push"]).map(|out| {
-        if out.is_empty() {
-            tr("ws.git.pushed").into()
-        } else {
-            out
-        }
-    })
-}
-
+/// `git status --porcelain=v1 -z`의 항목들. 이름을 바꾼 항목은 다음 칸에 원래 경로가 온다.
 fn parse_status(out: &str) -> Vec<Change> {
-    out.lines()
-        .filter(|line| line.len() > 3)
-        .map(|line| {
-            let mut codes = line.chars();
-            let staged = codes.next().unwrap_or(' ');
-            let unstaged = codes.next().unwrap_or(' ');
-            let code = if staged == '?' {
-                '?'
-            } else if staged != ' ' {
-                staged
-            } else {
-                unstaged
-            };
-            Change {
-                path: line[3..].to_string(),
-                code,
-            }
-        })
-        .collect()
+    let mut changes = Vec::new();
+    let mut fields = out.split('\0');
+    while let Some(entry) = fields.next() {
+        if entry.len() < 4 || !entry.is_char_boundary(3) {
+            continue;
+        }
+        let mut codes = entry.chars();
+        let staged = codes.next().unwrap_or(' ');
+        let unstaged = codes.next().unwrap_or(' ');
+        let orig = (matches!(staged, 'R' | 'C') || matches!(unstaged, 'R' | 'C'))
+            .then(|| fields.next().map(str::to_owned))
+            .flatten();
+        let code = if staged == '?' {
+            '?'
+        } else if staged != ' ' {
+            staged
+        } else {
+            unstaged
+        };
+        changes.push(Change {
+            path: entry[3..].to_string(),
+            code,
+            staged,
+            unstaged,
+            orig,
+        });
+    }
+    changes
 }
 
 /// 파일 목록에 칠할 Git 상태. 경로는 모두 절대 경로다.
@@ -905,10 +922,11 @@ pub fn read_repo(root: &Path, path: PathBuf) -> Repo {
             "status",
             "--porcelain=v1",
             "--branch",
+            "-z",
         ],
     )
     .unwrap_or_default();
-    let (head, rest) = status.split_once('\n').unwrap_or((&status, ""));
+    let (head, rest) = status.split_once('\0').unwrap_or((&status, ""));
     let (branch, ahead, behind) = parse_branch(head);
     let when = git(&path, &["log", "-1", "--format=%ar"])
         .map(|s| s.trim().to_owned())
@@ -1138,8 +1156,8 @@ mod tests {
 
         assert_eq!(search(&dir, "cozzle").unwrap()[0].line, 1);
         assert!(search(&dir, "없는 낱말").unwrap().is_empty());
-        assert!(commit_all(&dir, "").is_err());
-        commit_all(&dir, "첫 커밋").unwrap();
+        assert!(crate::scm::commit(&dir, "", false).is_err());
+        crate::scm::commit(&dir, "첫 커밋", false).unwrap();
         assert!(read_repo(&dir, dir.clone()).changes.is_empty());
         assert_eq!(
             git_result(&dir, &["log", "--format=%s"]).unwrap(),
@@ -1175,12 +1193,29 @@ mod tests {
 
     #[test]
     fn parses_porcelain_status() {
-        let changes = parse_status(" M src/main.rs\nA  src/app.rs\n?? notes.md\n");
+        let changes = parse_status(
+            " M src/main.rs\0A  src/app.rs\0?? notes.md\0R  new name.rs\0old.rs\0RM b.rs\0a.rs\0UU c.rs\0",
+        );
         let got: Vec<(char, &str)> = changes.iter().map(|c| (c.code, c.path.as_str())).collect();
         assert_eq!(
             got,
-            vec![('M', "src/main.rs"), ('A', "src/app.rs"), ('?', "notes.md")]
+            vec![
+                ('M', "src/main.rs"),
+                ('A', "src/app.rs"),
+                ('?', "notes.md"),
+                ('R', "new name.rs"),
+                ('R', "b.rs"),
+                ('U', "c.rs")
+            ]
         );
+        // 이름을 바꾼 항목은 원래 경로를 함께 넘긴다. 공백이 든 이름도 따옴표 없이 그대로다.
+        assert_eq!(changes[3].orig.as_deref(), Some("old.rs"));
+        assert_eq!(changes[3].paths(), vec!["old.rs", "new name.rs"]);
+        // RM: 올린 이름 바꿈 위에 고친 것이 더 있다. 두 묶음 모두에 보인다.
+        assert!(changes[4].in_index() && changes[4].in_tree());
+        assert!(changes[2].in_tree() && !changes[2].in_index());
+        assert!(changes[1].in_index() && !changes[1].in_tree());
+        assert!(changes[5].conflict() && !changes[5].in_index() && !changes[5].in_tree());
     }
 
     #[test]
