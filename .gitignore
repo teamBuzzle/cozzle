@@ -1,5 +1,5 @@
 /target
-/.omc
+.omc/
 .claude/*
 !.claude/skills/
 !.claude/rules/
