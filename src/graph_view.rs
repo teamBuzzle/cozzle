@@ -58,7 +58,6 @@ pub(crate) struct GraphView {
     avatars: Avatars,
     /// 화면에 처음 그릴 때 만든다(입력 칸은 창이 있어야 만들 수 있다).
     search: Option<Entity<InputState>>,
-    branch_input: Option<Entity<InputState>>,
     /// 검색어가 있으면 커밋마다 맞는지.
     hits: Option<Rc<Vec<bool>>>,
     /// 마지막 git 동작의 결과.
@@ -136,7 +135,6 @@ impl GraphView {
             scroll: UniformListScrollHandle::new(),
             avatars: Rc::default(),
             search: None,
-            branch_input: None,
             hits: None,
             notice: None,
             refs_open: None,
@@ -222,17 +220,6 @@ impl GraphView {
             })
             .detach();
             self.search = Some(input);
-        }
-        if self.branch_input.is_none() {
-            let input = cx
-                .new(|cx| InputState::new(window, cx).placeholder(tr("graph.branch_placeholder")));
-            cx.subscribe_in(&input, window, |this, _, event, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.create_branch(window, cx);
-                }
-            })
-            .detach();
-            self.branch_input = Some(input);
         }
     }
 
@@ -546,24 +533,6 @@ impl GraphView {
         );
     }
 
-    fn create_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(index), Some(input)) = (self.selected, self.branch_input.clone()) else {
-            return;
-        };
-        let name = input.read(cx).value().trim().to_owned();
-        if name.is_empty() {
-            return;
-        }
-        if let Err(error) = git_ops::check_name(&self.root, &name, NameKind::Branch) {
-            self.notice = Some(Err(error));
-            cx.notify();
-            return;
-        }
-        input.update(cx, |state, cx| state.set_value("", window, cx));
-        let hash = self.graph.commits[index].hash.clone();
-        let label = tr_args("graph.notice.branch_created", &[("name", &name)]);
-        self.run_op(Op::BranchAt { name, hash }, label, cx);
-    }
 
     fn reset(&mut self, mode: ResetMode, hash: String, cx: &mut Context<Self>) {
         let short: String = hash.chars().take(7).collect();
@@ -2047,8 +2016,15 @@ fn refs_cell(commit: &Commit, index: usize, color: Rgba, ctx: &RowContext) -> im
         .flex_shrink_0()
         .w(px(REFS_WIDTH))
         .h_full()
-        // 펼친 칸은 줄기 그림보다 나중에 그려 위에 올라온다.
-        .child(deferred(labels).with_priority(1))
+        // 펼친 칸만 줄기 그림보다 나중에 그려 위에 올라온다. 접힌 칸까지 미뤄 그리면 목록 밖으로
+        // 잘리지 않아 아래 상세 칸 위에 겹친다.
+        .map(|d| {
+            if open {
+                d.child(deferred(labels).with_priority(1))
+            } else {
+                d.child(labels)
+            }
+        })
 }
 
 fn graph_row(ctx: &RowContext, index: usize) -> AnyElement {
@@ -2215,7 +2191,6 @@ impl GraphView {
                     .child(icon("x", 14., theme::text_muted())),
             );
 
-        let hash = commit.hash.clone();
         let actions = div()
             .flex()
             .items_center()
@@ -2229,31 +2204,7 @@ impl GraphView {
                     .gap(px(4.))
                     .children(commit.badges.iter().map(|b| badge(b, color, ctx))),
             )
-            .child(
-                button("graph-checkout")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                            this.checkout_commit(hash.clone(), cx)
-                        }),
-                    )
-                    .child(tr("graph.detail.checkout")),
-            )
-            .children(
-                self.branch_input
-                    .as_ref()
-                    .map(|input| div().w(px(200.)).flex_shrink_0().child(Input::new(input))),
-            )
-            .child(
-                button("graph-branch")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                            this.create_branch(window, cx)
-                        }),
-                    )
-                    .child(tr("graph.detail.create_branch")),
-            );
+;
 
         let body: AnyElement = match &self.detail {
             None => muted(tr("graph.detail.loading").into()).into_any_element(),

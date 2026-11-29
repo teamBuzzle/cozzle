@@ -44,7 +44,7 @@ Click a commit row to open its details below. Click the same row again to close 
 - Full hash, author and email, date, all labels, whether it is a merge commit
 - The full commit message
 - Changed files, with lines added and removed for each (binary files show "바이너리"). A merge commit is compared with its first parent.
-- **Check out this commit** (이 커밋 체크아웃) and **Create branch** (브랜치 만들기) buttons. After **Compare with Working Tree**, the file list shows the changes since the commit instead
+- Checking out the commit and creating a branch are in the right-click menu. After **Compare with Working Tree**, the file list shows the changes since the commit instead
 
 ## Toolbar
 
