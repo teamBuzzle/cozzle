@@ -2,6 +2,12 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.11.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.11.1) - 2026-11-29
+
+### Bug fixes
+
+- **ui:** 브라우저 칸 위로 끌어도 경계·탭 끌기가 이어지고, 브라우저 칸을 눌러 옮기거나 탭을 놓을 수 있게 한다 ([b8673dd](https://github.com/teamBuzzle/cozzle/commit/b8673ddf4b3cab5bc50883debeb494989fae220a))
+
 ## [0.11.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.11.0) - 2026-11-29
 
 ### Features

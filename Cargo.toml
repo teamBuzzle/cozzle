@@ -1,6 +1,6 @@
 [package]
 name = "cozzle"
-version = "0.11.0"
+version = "0.11.1"
 default-run = "cozzle"
 edition = "2024"
 license = "MIT"
