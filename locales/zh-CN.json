@@ -293,6 +293,7 @@
   "app.usage.window_left": "{window} 剩余 {left}%",
   "app.usage.window_used": "{window} 已用 {used}%",
   "app.workspace.close": "关闭工作区",
+  "app.workspace.close_last": "无法关闭最后一个工作区",
   "app.workspace.open_prompt": "作为工作区打开",
   "browser.address_placeholder": "搜索或输入网址",
   "browser.device.fit": "适合",

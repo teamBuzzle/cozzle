@@ -293,6 +293,7 @@
   "app.usage.window_left": "{window} 残り {left}%",
   "app.usage.window_used": "{window} 使用 {used}%",
   "app.workspace.close": "ワークスペースを閉じる",
+  "app.workspace.close_last": "最後のワークスペースは閉じられません",
   "app.workspace.open_prompt": "ワークスペースとして開く",
   "browser.address_placeholder": "検索またはアドレスを入力",
   "browser.device.fit": "フィット",

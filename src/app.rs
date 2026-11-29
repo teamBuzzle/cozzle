@@ -5464,9 +5464,12 @@ impl CozzleApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(ws.name.clone()),
             )
-            // 하나 남은 워크스페이스는 닫지 않는다(`remove_workspace`).
-            .when(self.workspaces.len() > 1, |h| {
+            // 탭 줄처럼 보고 있는 워크스페이스는 늘, 다른 것은 마우스를 올리면 닫기 단추를 보인다.
+            // 하나 남은 워크스페이스는 닫지 않으므로(`remove_workspace`) 흐리게 두고 까닭을 알린다.
+            .map(|h| {
                 let group = SharedString::from(format!("workspace-header-{index}"));
+                let last = self.workspaces.len() <= 1;
+                let current = index == self.active_workspace;
                 h.group(group.clone()).child(
                     div()
                         .id(("close-workspace", index))
@@ -5476,14 +5479,21 @@ impl CozzleApp {
                         .items_center()
                         .justify_center()
                         .rounded(px(5.))
-                        .tooltip(tip(tr("app.workspace.close")))
-                        .invisible()
-                        .group_hover(group, |s| s.visible())
-                        .hover(|s| s.bg(theme::selection()))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.ask_remove_workspace(index, window, cx);
+                        .tooltip(tip(if last {
+                            tr("app.workspace.close_last")
+                        } else {
+                            tr("app.workspace.close")
                         }))
+                        .when(!current, |d| d.invisible().group_hover(group, |s| s.visible()))
+                        .when(!last, |d| {
+                            d.hover(|s| s.bg(theme::selection())).on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.ask_remove_workspace(index, window, cx);
+                                },
+                            ))
+                        })
+                        .when(last, |d| d.opacity(0.4))
                         .child(icon("x", 10., theme::text_muted())),
                 )
             });

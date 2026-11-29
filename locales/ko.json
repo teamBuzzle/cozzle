@@ -293,6 +293,7 @@
   "app.usage.window_left": "{window} {left}% 남음",
   "app.usage.window_used": "{window} {used}% 사용",
   "app.workspace.close": "워크스페이스 닫기",
+  "app.workspace.close_last": "마지막 워크스페이스는 닫을 수 없습니다",
   "app.workspace.open_prompt": "워크스페이스로 열기",
   "browser.address_placeholder": "검색어 또는 주소 입력",
   "browser.device.fit": "맞춤",

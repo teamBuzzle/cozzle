@@ -293,6 +293,7 @@
   "app.usage.window_left": "{window}: {left} % übrig",
   "app.usage.window_used": "{window}: {used} % genutzt",
   "app.workspace.close": "Workspace schließen",
+  "app.workspace.close_last": "Der letzte Arbeitsbereich kann nicht geschlossen werden",
   "app.workspace.open_prompt": "Als Workspace öffnen",
   "browser.address_placeholder": "Suchbegriff oder Adresse eingeben",
   "browser.device.fit": "Anpassen",
