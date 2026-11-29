@@ -117,8 +117,9 @@ Use `cozzle settings` to check values when terminal or browser behavior differs 
 
 <command_reference>
 Browser (all take `--tab <id>`/`--name <name>`):
-cozzle browser open <url> [--split [--direction right|down]] [--new] [--name <name>] [--focus]  # reuse the target tab (or the named one, created if missing), wait for load; --new: new tab
-cozzle browser info | back | forward | reload
+cozzle browser open <url> [--split [--direction right|down]] [--new] [--name <name>] [--focus]  # reuse the target tab (or the named one, created if missing), wait for load (ok: false after --timeout); --new: new tab. Fails with the reason when the load is cancelled (e.g. by a later open) or fails, or the page stays (204, download, blocked)
+cozzle browser back | forward | reload    # wait like open; back/forward fail when there is no history entry
+cozzle browser info                       # url of the page shown now (not a load still in progress), title
 cozzle browser tabs                       # id, url, title, visible, opener
 cozzle browser device <fit|mobile|tablet|pc|tv>
 cozzle browser snapshot [--max 300]       # visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames

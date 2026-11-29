@@ -931,16 +931,11 @@ impl CozzleApp {
                 }
                 // 지금 페이지에 표시를 남겨, 새 페이지가 뜨기 전의 옛 페이지를 "다 읽음"으로 보지 않게 한다.
                 drop(browser.read(cx).eval("window.__cozzleLeaving = true", cx));
-                browser.update(cx, |b, cx| b.navigate(&url, window, cx));
-                self.wait_reply(
-                    &browser,
-                    "document.readyState === 'complete' && location.href !== 'about:blank' && !window.__cozzleLeaving".into(),
-                    timeout,
-                    true,
-                    tab_id,
-                    reply,
-                    cx,
-                );
+                let nav = browser.update(cx, |b, cx| b.navigate(&url, cx));
+                if !nav.started {
+                    return Answer::Now(Err(format!("열 수 없는 주소입니다: {url}")));
+                }
+                self.nav_reply(&browser, nav, true, timeout, tab_id, reply, cx);
                 Answer::Later
             }
             "info" => Answer::Now(Ok(json!({
@@ -949,17 +944,27 @@ impl CozzleApp {
                 "title": browser.read(cx).title().unwrap_or_default(),
                 "device": browser.read(cx).device().name(),
             }))),
-            "back" => {
-                browser.update(cx, |b, cx| b.back(cx));
-                Answer::Now(Ok(Value::Null))
-            }
-            "forward" => {
-                browser.update(cx, |b, cx| b.forward(cx));
-                Answer::Now(Ok(Value::Null))
+            // 방문 기록으로 돌아간 문서는 예전 상태(표시 포함)로 되살아날 수 있어 표시를 남기지 않고,
+            // 기록의 주소에 닿았는지로 끝을 안다.
+            "back" | "forward" => {
+                let nav = browser.update(cx, |b, cx| {
+                    if op == "back" {
+                        b.back(cx)
+                    } else {
+                        b.forward(cx)
+                    }
+                });
+                if !nav.started {
+                    return Answer::Now(Err(format!("{op}: 방문 기록에 갈 페이지가 없습니다")));
+                }
+                self.nav_reply(&browser, nav, false, timeout, tab_id, reply, cx);
+                Answer::Later
             }
             "reload" => {
-                browser.read(cx).reload(cx);
-                Answer::Now(Ok(Value::Null))
+                drop(browser.read(cx).eval("window.__cozzleLeaving = true", cx));
+                let nav = browser.read(cx).reload(cx);
+                self.nav_reply(&browser, nav, true, timeout, tab_id, reply, cx);
+                Answer::Later
             }
             "device" => match args.word(2).and_then(Device::parse) {
                 Some(device) => {
@@ -1676,6 +1681,73 @@ impl CozzleApp {
         Answer::Later
     }
 
+    /// 이동 하나가 끝날 때까지 기다려 주소·제목을 답한다. 끝은 새 문서를 다 읽었거나(`fresh`: 옛 문서에
+    /// `__cozzleLeaving` 표시를 남긴 경우) 로딩이 멈추고 기대한 주소에 닿은 때(같은 문서 안 이동, 방문 기록)다.
+    /// 이동이 취소·실패했거나 문서가 바뀌지 않은 채 로딩이 멈추면 그 까닭을 오류로 답한다.
+    /// 시간이 지나면 지금 문서의 주소로 `ok: false`를 답한다.
+    #[allow(clippy::too_many_arguments)]
+    fn nav_reply(
+        &self,
+        browser: &Entity<Browser>,
+        nav: crate::browser::Navigation,
+        fresh: bool,
+        timeout: u64,
+        tab_id: usize,
+        reply: Reply,
+        cx: &mut Context<Self>,
+    ) {
+        const NEW_DOC: &str = "document.readyState === 'complete' && location.href !== 'about:blank' && !window.__cozzleLeaving";
+        let browser = browser.clone();
+        cx.spawn(async move |_, cx| {
+            let started = std::time::Instant::now();
+            loop {
+                // 로딩 여부를 먼저 읽고 문서를 본다. 거꾸로 하면 그 사이 새 문서가 끝나 실패로 볼 수 있다.
+                let (loading, url) = cx.update(|cx| {
+                    let b = browser.read(cx);
+                    (b.loading(cx), b.url(cx))
+                });
+                let done = fresh && {
+                    let answer = cx.update(|cx| browser.read(cx).eval(NEW_DOC, cx));
+                    answer.recv().await.ok().is_some_and(|t| t.trim() == "true")
+                };
+                let arrived = !loading && nav.expect.as_deref().is_some_and(|e| same_url(&url, e));
+                let error = cx.update(|cx| browser.read(cx).nav_error(&nav));
+                // 실패를 먼저 본다. 뒤이은 이동에 밀려 취소됐으면 그 이동의 새 문서가 떠도 이 이동은 실패다.
+                let result = if let Some(error) = error {
+                    Some(Err(format!("페이지를 열지 못했습니다: {error}. 지금 주소: {url}")))
+                } else if done || arrived {
+                    Some(Ok(true))
+                } else if !loading {
+                    Some(Err(format!(
+                        "문서가 바뀌지 않았습니다(페이지가 이동을 막았거나 내용 없는 응답·내려받기). 지금 주소: {url}"
+                    )))
+                } else if started.elapsed() > Duration::from_millis(timeout) {
+                    Some(Ok(false))
+                } else {
+                    None
+                };
+                if let Some(result) = result {
+                    let result = result.map(|ok| {
+                        cx.update(|cx| {
+                            json!({
+                                "tab": tab_id,
+                                "ok": ok,
+                                "url": browser.read(cx).url(cx),
+                                "title": browser.read(cx).title().unwrap_or_default(),
+                            })
+                        })
+                    });
+                    reply.try_send(result).ok();
+                    return;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
     /// 조건 스크립트가 참이 될 때까지 0.25초마다 확인한다. `info`면 끝난 뒤 주소·제목을 답한다.
     #[allow(clippy::too_many_arguments)]
     fn wait_reply(
@@ -1719,6 +1791,11 @@ impl CozzleApp {
         })
         .detach();
     }
+}
+
+/// 두 주소가 같은 문서 주소인지. 운영체제가 주소를 고쳐 쓰는 흔한 차이(끝 `/`)는 같게 본다.
+fn same_url(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/') == b.trim_end_matches('/')
 }
 
 /// 페이지를 누르거나 입력하는 browser 명령. 이 명령 뒤로는 사용자가 직접 누르기 전까지 패스키 요청을 막는다.
@@ -2241,10 +2318,18 @@ async fn stitch_page(
 mod tests {
     use super::{
         Args, LOGIN_SETTLED, LoginPage, LoginPhase, LoginStep, interpret, next_login_step,
-        pick_browser,
+        pick_browser, same_url,
     };
     use crate::workspace::{Tab, TabKind, Workspace};
     use serde_json::json;
+
+    #[test]
+    fn same_url_ignores_trailing_slash_only() {
+        assert!(same_url("http://a.test/", "http://a.test"));
+        assert!(same_url("http://a.test/p#x", "http://a.test/p#x"));
+        assert!(!same_url("http://a.test/p#x", "http://a.test/p"));
+        assert!(!same_url("http://a.test/a", "http://a.test/b"));
+    }
 
     fn args(raw: &[&str]) -> Args {
         Args::parse(&raw.iter().map(|s| s.to_string()).collect::<Vec<_>>())

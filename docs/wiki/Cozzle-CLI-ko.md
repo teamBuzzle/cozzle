@@ -124,7 +124,7 @@ cozzle workspace close <번호>    # 마지막 하나는 닫지 않습니다
 
 ```
 cozzle browser open <url> [--split] [--new] [--name 이름] [--focus]   # goto도 같음. 로드 완료까지 기다림
-cozzle browser info                     # tab, url, title, device
+cozzle browser info                     # tab, url(아직 여는 중이 아닌 보이는 페이지), title, device
 cozzle browser snapshot [--limit 300]   # 클릭·입력 가능한 요소와 ref(e1, e2…)
 cozzle browser click <ref|css>
 cozzle browser fill <ref|css> <text>    # input·textarea·select·contenteditable
@@ -133,13 +133,14 @@ cozzle browser scroll [up|down|top|bottom|ref]  # 기본 down
 cozzle browser wait <css|text:글자>
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
-cozzle browser back | forward | reload
+cozzle browser back | forward | reload  # open처럼 기다림
 cozzle browser device <fit|mobile|tablet|pc|tv>
 cozzle browser extensions               # 설치한 확장·사용자 스크립트 목록
 ```
 
 - `open`은 대상 탭을 다시 씁니다. `--new`면 새 탭에 엽니다. `--split`은 옆 칸에 보입니다.
 - 페이지를 기다리는 명령은 `--timeout <ms>`(기본 15000)를 받습니다.
+- `open`·`back`·`forward`·`reload`는 페이지를 다 열면 `tab`·`ok`·`url`·`title`을 답하고, 시간이 지나면 `ok: false`로 답합니다. 열기가 취소되거나(같은 탭에 뒤이은 `open` 등) 실패하거나, 페이지가 그대로면(204 응답, 내려받기, 떠나기를 막는 페이지) 까닭을 적고 실패합니다(종료 코드 1). `back`·`forward`는 방문 기록에 갈 페이지가 없으면 실패합니다.
 - 작업 순서: `open` → `snapshot` → ref로 `click`·`fill` → 다시 `snapshot`이나 `text`로 확인.
 - ref는 페이지가 바뀌면 다시 `snapshot`으로 받습니다.
 - `about:` 페이지처럼 cozzle 런타임이 없는 페이지에서는 페이지 명령이 실패합니다.

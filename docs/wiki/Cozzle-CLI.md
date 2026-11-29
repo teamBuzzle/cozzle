@@ -126,7 +126,7 @@ If there is no target, only `open` creates a new tab (with the `--name` name, if
 
 ```
 cozzle browser open <url> [--split] [--new] [--name name] [--focus]   # same as goto; waits for the load
-cozzle browser info                     # tab, url, title, device
+cozzle browser info                     # tab, url (the page shown, not one still loading), title, device
 cozzle browser snapshot [--limit 300]   # clickable and editable elements with refs (e1, e2...)
 cozzle browser click <ref|css>
 cozzle browser fill <ref|css> <text>    # input, textarea, select, contenteditable
@@ -135,13 +135,14 @@ cozzle browser scroll [up|down|top|bottom|ref]  # down by default
 cozzle browser wait <css|text:words>
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
-cozzle browser back | forward | reload
+cozzle browser back | forward | reload  # wait like open
 cozzle browser device <fit|mobile|tablet|pc|tv>
 cozzle browser extensions               # installed extensions and user scripts
 ```
 
 - `open` reuses the target tab. With `--new`, it opens a new tab. `--split` shows it in the next pane.
 - Commands that wait for the page take `--timeout <ms>` (15000 by default).
+- `open`, `back`, `forward` and `reload` answer `tab`, `ok`, `url` and `title` when the page has loaded, or with `ok: false` after the timeout. They fail with the reason (exit code 1) when the load is cancelled, for example by a later `open` on the same tab, when it fails, or when the page stays the same (a 204 answer, a download, or a page that blocks leaving). `back` and `forward` fail when there is no page in the history.
 - Typical order: `open` → `snapshot` → `click` or `fill` with a ref → `snapshot` or `text` again to check.
 - After the page changes, get new refs with `snapshot`.
 - Page commands fail on pages without the cozzle runtime, such as `about:` pages.

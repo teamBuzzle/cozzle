@@ -2276,7 +2276,7 @@ impl CozzleApp {
         if let Some(browser) = &tab.browser {
             let browser = browser.clone();
             entries.push(item(tr("app.tab.reload"), move |_: &mut Self, _, cx| {
-                browser.read(cx).reload(cx)
+                browser.read(cx).reload(cx);
             }));
         }
         entries.extend(path_entries(cwd, None, tr("app.menu.copy_cwd")));
@@ -3329,7 +3329,7 @@ impl CozzleApp {
                 tab.browser = Some(browser.clone());
                 let start = settings.start_page.clone();
                 if let Some(url) = tab.url.take().or(start) {
-                    browser.update(cx, |b, cx| b.navigate(&url, window, cx));
+                    browser.update(cx, |b, cx| b.navigate(&url, cx));
                 }
                 Some(browser)
             }

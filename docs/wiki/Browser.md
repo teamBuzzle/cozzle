@@ -47,6 +47,8 @@ Press `⌘L` or click the address bar to move there. The first click selects the
 
 Press Enter to move focus to the page.
 
+- The address bar shows the address of the page you see. While a new page is still loading, it keeps the old address, and if the load is cancelled or fails, the old address stays.
+
 - cozzle does not navigate to addresses other than `http`, `https` and `about:blank` (no `file:` or app links).
 - Links that open a new window open in the same tab by default. A setting can open them in the default browser of the operating system instead.
 

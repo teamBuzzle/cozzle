@@ -27,7 +27,8 @@ const FOCUS_SCRIPT: &str = "document.addEventListener('mousedown', (e) => { if (
 
 /// 웹뷰 콜백이 보내는 소식. 콜백 안에서는 상태를 바로 고칠 수 없어 채널로 넘긴다.
 enum Notice {
-    Url(String),
+    /// 이동이 정해졌거나(모든 프레임) 맨 위 문서가 바뀌었다. 주소 칸은 실제로 연 문서 주소로 맞춘다.
+    Moved,
     Title(String),
     /// (페이지 origin, PNG 바이트)
     Favicon(String, Vec<u8>),
@@ -43,6 +44,17 @@ enum Notice {
     LoginForm(String, bool),
     /// 패스키 요청을 막았다.
     Passkey(PasskeyBlock),
+}
+
+/// 브라우저가 시작한 이동 하나. 에이전트 명령이 그 이동이 끝났는지·실패했는지 기다릴 때 쓴다.
+pub struct Navigation {
+    /// 이동을 시작했는지(뒤로 갈 페이지가 없으면 false).
+    pub started: bool,
+    /// 이동한 뒤 기대하는 주소. 같은 문서 안 이동(#)은 이 주소가 되면 끝난 것이다.
+    pub expect: Option<String>,
+    /// WKNavigation. 붙잡아 둬서 다른 이동이 같은 주소를 다시 쓰지 않게 한다.
+    #[cfg(target_os = "macos")]
+    pub(crate) handle: Option<objc2::rc::Retained<objc2::runtime::AnyObject>>,
 }
 
 /// 페이지가 새 창으로 열려고 한 주소. 앱이 같은 워크스페이스에 새 브라우저 탭으로 연다.
@@ -460,6 +472,7 @@ impl Browser {
         let titles = notices.clone();
         let clicks = notices.clone();
         let opener = notices.clone();
+        let loads = notices.clone();
         let secret = crate::ipc::token();
         let external_links = Arc::new(AtomicBool::new(settings.external_links));
         let external = external_links.clone();
@@ -530,8 +543,11 @@ impl Browser {
                         if !is_browsable(&url) {
                             return false;
                         }
-                        notices.try_send(Notice::Url(url)).ok();
+                        notices.try_send(Notice::Moved).ok();
                         true
+                    })
+                    .with_on_page_load_handler(move |_, _| {
+                        loads.try_send(Notice::Moved).ok();
                     })
                     .with_document_title_changed_handler(move |title| {
                         titles.try_send(Notice::Title(title)).ok();
@@ -576,6 +592,11 @@ impl Browser {
             window,
             cx,
         )?;
+        #[cfg(target_os = "macos")]
+        {
+            use wry::WebViewExtMacOS as _;
+            crate::browser_nav::attach(&view.raw().webview());
+        }
         let view = cx.new(|_| view);
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
         browser.update(cx, |b, cx| {
@@ -627,8 +648,8 @@ impl Browser {
             window,
             |this: &mut Self, input, event, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
-                    let url = address_to_url(&input.read(cx).value(), this.search);
-                    this.view.update(cx, |view, _| view.load_url(&url));
+                    let text = input.read(cx).value().to_string();
+                    this.navigate(&text, cx);
                     // 주소를 연 뒤에는 입력 칸에서 빠져나와 페이지를 본다.
                     this.focus.focus(window, cx);
                 }
@@ -638,9 +659,12 @@ impl Browser {
             while let Ok(notice) = inbox.recv().await {
                 let applied = this.update_in(cx, |this, window, cx| {
                     match notice {
-                        Notice::Url(url) => {
+                        Notice::Moved => {
                             // 로그인 뒤에는 대개 페이지를 옮기므로 이때 세션 쿠키를 적어 둔다.
                             crate::browser_data::save_session_cookies();
+                            // 이동 요청 주소가 아니라 실제로 연 문서 주소를 쓴다. 요청은 iframe 이동이거나
+                            // 취소·실패할 수 있어, 그 주소를 쓰면 문서는 그대로인데 주소만 바뀐다.
+                            let url = this.url(cx);
                             let moved = this.logins.first().is_some_and(|l| {
                                 crate::logins::origin_of(&url).as_deref() != Some(&l.origin)
                             });
@@ -648,11 +672,18 @@ impl Browser {
                                 this.logins.clear();
                                 this.login_menu = false;
                             }
-                            let editing = this.address.read(cx).focus_handle(cx).is_focused(window);
-                            if !editing {
-                                this.address
-                                    .update(cx, |input, cx| input.set_value(url, window, cx));
-                            }
+                            this.sync_address(window, cx);
+                            // 같은 문서 안 이동(#)은 이동을 정한 뒤에 주소가 바뀌고 commit 소식이 없어 조금 뒤 한 번 더 맞춘다.
+                            cx.spawn_in(window, async move |this, cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_millis(300))
+                                    .await;
+                                this.update_in(cx, |this, window, cx| {
+                                    this.sync_address(window, cx)
+                                })
+                                .ok();
+                            })
+                            .detach();
                         }
                         Notice::Title(title) => {
                             crate::browser_data::save_session_cookies();
@@ -723,8 +754,27 @@ impl Browser {
         }
     }
 
-    pub fn reload(&self, cx: &App) {
-        self.view.read(cx).raw().reload().ok();
+    /// 주소 칸을 지금 문서 주소로 맞춘다. 사용자가 고치는 중이면 그대로 둔다.
+    fn sync_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self.url(cx);
+        let editing = self.address.read(cx).focus_handle(cx).is_focused(window);
+        if !editing && self.address.read(cx).value() != url {
+            self.address
+                .update(cx, |input, cx| input.set_value(url, window, cx));
+        }
+    }
+
+    pub fn reload(&self, cx: &App) -> Navigation {
+        #[cfg(target_os = "macos")]
+        return crate::browser_nav::reload(&self.webview(cx));
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.view.read(cx).raw().reload().ok();
+            Navigation {
+                started: true,
+                expect: None,
+            }
+        }
     }
 
     /// 페이지에서 JavaScript를 돌리고 결과(JSON 글)를 받는다.
@@ -1032,14 +1082,53 @@ impl Browser {
             .ok();
     }
 
-    pub fn navigate(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// 주소를 연다. 주소 칸은 미리 바꾸지 않는다. 이동이 취소·실패하면 문서는 그대로인데
+    /// 주소만 바뀐 채 남기 때문이다. 실제로 문서가 바뀌면(commit) 주소 칸을 맞춘다.
+    pub fn navigate(&mut self, url: &str, cx: &mut Context<Self>) -> Navigation {
         let url = address_to_url(url, self.search);
+        // 운영체제가 못 받는 주소면 열지 않는다(웹뷰 라이브러리는 그런 주소에서 패닉한다).
+        #[cfg(target_os = "macos")]
+        return crate::browser_nav::load(&self.webview(cx), &url).unwrap_or(Navigation {
+            started: false,
+            expect: None,
+            handle: None,
+        });
+        #[cfg(not(target_os = "macos"))]
         self.view.update(cx, |view, _| view.load_url(&url));
-        self.address
-            .update(cx, |input, cx| input.set_value(url, window, cx));
+        #[cfg(not(target_os = "macos"))]
+        Navigation {
+            started: true,
+            expect: Some(url),
+        }
     }
 
+    #[cfg(target_os = "macos")]
+    fn webview(&self, cx: &App) -> objc2::rc::Retained<wry::WryWebView> {
+        use wry::WebViewExtMacOS as _;
+        self.view.read(cx).raw().webview()
+    }
+
+    /// 이 이동이 실패했거나 취소됐으면 그 까닭(운영체제 웹뷰의 오류 설명).
+    pub fn nav_error(&self, nav: &Navigation) -> Option<String> {
+        #[cfg(target_os = "macos")]
+        return nav
+            .handle
+            .as_ref()
+            .and_then(|h| crate::browser_nav::failure(h));
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = nav;
+            None
+        }
+    }
+
+    /// 지금 문서의 주소. 아직 열고 있는(commit 전) 주소가 아니라 실제로 보이는 문서의 주소이고,
+    /// 같은 문서 안 이동(#, pushState)은 따른다. 열던 이동이 취소·실패해도 주소가 앞서가지 않는다.
     pub fn url(&self, cx: &App) -> String {
+        #[cfg(target_os = "macos")]
+        if let Some(url) = crate::browser_nav::committed_url(&self.webview(cx)) {
+            return url;
+        }
         // 아직 주소가 없는 웹뷰에서 macOS 웹뷰 라이브러리가 unwrap으로 멈춘다(앱 전체가 죽음). 빈 주소로 본다.
         let raw = self.view.read(cx).raw();
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| raw.url()))
@@ -1082,12 +1171,30 @@ impl Browser {
         )
     }
 
-    pub fn back(&self, cx: &mut App) {
-        self.view.update(cx, |view, _| view.back().ok());
+    pub fn back(&self, cx: &mut App) -> Navigation {
+        #[cfg(target_os = "macos")]
+        return crate::browser_nav::go(&self.webview(cx), true);
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.view.update(cx, |view, _| view.back().ok());
+            Navigation {
+                started: true,
+                expect: None,
+            }
+        }
     }
 
-    pub fn forward(&self, cx: &mut App) {
-        self.view.update(cx, |view, _| view.forward().ok());
+    pub fn forward(&self, cx: &mut App) -> Navigation {
+        #[cfg(target_os = "macos")]
+        return crate::browser_nav::go(&self.webview(cx), false);
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.view.update(cx, |view, _| view.forward().ok());
+            Navigation {
+                started: true,
+                expect: None,
+            }
+        }
     }
 
     pub fn set_device(&mut self, device: Device, cx: &mut Context<Self>) {
@@ -1283,15 +1390,15 @@ impl Render for Browser {
                     .border_color(theme::border())
                     .child(
                         button("browser-back", "arrow-left", tr("shortcuts.go_back"))
-                            .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| drop(this.back(cx)))),
                     )
                     .child(
                         button("browser-forward", "arrow-right", tr("shortcuts.go_forward"))
-                            .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| drop(this.forward(cx)))),
                     )
                     .child(
                         button("browser-reload", "rotate-cw", tr("shortcuts.reload"))
-                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| drop(this.reload(cx)))),
                     )
                     .when(self.login_menu, |bar| {
                         bar.child(

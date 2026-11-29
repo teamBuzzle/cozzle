@@ -1,0 +1,178 @@
+//! 브라우저 탭 이동을 운영체제 웹뷰(WKWebView)에서 직접 다룬다.
+//!
+//! 웹뷰 라이브러리는 이동을 시작만 하고(WKNavigation을 버린다) 실패·취소를 알리지 않아,
+//! `browser open`이 그 이동이 정말 문서를 바꿨는지 알 수 없었다. 여기서는 이동 하나를 붙잡고
+//! 실패 까닭(NSError)을 받아 두며, 주소는 열고 있는 주소가 아니라 실제로 연 문서 주소를 읽는다.
+
+use std::cell::RefCell;
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::{msg_send, sel};
+use objc2_foundation::{NSString, NSURL};
+
+use crate::browser::Navigation;
+
+thread_local! {
+    /// 실패한 이동(WKNavigation 주소)과 그 까닭. 최근 것만 둔다.
+    static FAILED: RefCell<Vec<(usize, String)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 웹뷰의 이동 위임 객체에 실패 소식 메서드를 붙인다. WebKit은 위임 객체를 정할 때 어떤 메서드가
+/// 있는지 읽어 두므로, 붙인 뒤 같은 위임 객체를 다시 정한다.
+pub fn attach(webview: &AnyObject) {
+    // SAFETY: 메인 스레드에서 WKWebView 공개 API와 Objective-C 런타임을 부른다. 붙이는 메서드는
+    // WKNavigationDelegate의 선택 메서드와 같은 꼴(v@:@@@)이다. 이미 있으면 class_addMethod가 건너뛴다.
+    unsafe {
+        let delegate: Option<Retained<AnyObject>> = msg_send![webview, navigationDelegate];
+        let Some(delegate) = delegate else {
+            return;
+        };
+        let class = delegate.class() as *const AnyClass as *mut AnyClass;
+        let imp: Imp = std::mem::transmute(failed as unsafe extern "C-unwind" fn(_, _, _, _, _));
+        for name in [
+            sel!(webView:didFailProvisionalNavigation:withError:),
+            sel!(webView:didFailNavigation:withError:),
+        ] {
+            objc2::ffi::class_addMethod(class, name, imp, c"v@:@@@".as_ptr());
+        }
+        let _: () = msg_send![webview, setNavigationDelegate: &*delegate];
+    }
+}
+
+unsafe extern "C-unwind" fn failed(
+    _this: *mut AnyObject,
+    _cmd: Sel,
+    _webview: *mut AnyObject,
+    navigation: *mut AnyObject,
+    error: *mut AnyObject,
+) {
+    // SAFETY: WebKit이 넘긴 NSError를 메인 스레드에서 읽기만 한다.
+    let text = unsafe { error.as_ref() }.map_or_else(String::new, |e| unsafe { describe(e) });
+    FAILED.with_borrow_mut(|list| {
+        list.retain(|(n, _)| *n != navigation as usize);
+        list.push((navigation as usize, text));
+        let extra = list.len().saturating_sub(64);
+        list.drain(..extra);
+    });
+}
+
+/// "설명 (도메인 코드, 주소)". 취소는 NSURLErrorDomain -999다.
+unsafe fn describe(error: &AnyObject) -> String {
+    // SAFETY: NSError 공개 속성이다. 값이 없을 수 있어 Option으로 받는다.
+    unsafe {
+        let text: Option<Retained<NSString>> = msg_send![error, localizedDescription];
+        let domain: Option<Retained<NSString>> = msg_send![error, domain];
+        let code: isize = msg_send![error, code];
+        let info: Option<Retained<AnyObject>> = msg_send![error, userInfo];
+        let url: Option<Retained<AnyObject>> = info.and_then(|info| {
+            msg_send![&*info, objectForKey: &*NSString::from_str("NSErrorFailingURLStringKey")]
+        });
+        let url: Option<Retained<NSString>> = url.and_then(|u| u.downcast::<NSString>().ok());
+        let domain = domain.map(|d| d.to_string()).unwrap_or_default();
+        // 운영체제 설명은 "작업을 완료할 수 없습니다"뿐이라 무엇이 일어났는지 덧붙인다.
+        let text = if domain == "NSURLErrorDomain" && code == -999 {
+            "취소됨(같은 탭의 다른 이동이 앞섰거나 멈춤)".to_owned()
+        } else {
+            text.map(|t| t.to_string()).unwrap_or_default()
+        };
+        let mut out = format!("{text} ({domain} {code}");
+        if let Some(url) = url {
+            out.push_str(&format!(", {url}"));
+        }
+        out.push(')');
+        out
+    }
+}
+
+/// 새 이동이 예전에 실패한 이동과 같은 주소를 받았을 수 있어 그 기록을 지운다.
+fn track(handle: Option<Retained<AnyObject>>) -> Option<Retained<AnyObject>> {
+    if let Some(h) = &handle {
+        let ptr = Retained::as_ptr(h) as usize;
+        FAILED.with_borrow_mut(|list| list.retain(|(n, _)| *n != ptr));
+    }
+    handle
+}
+
+/// 이 이동이 실패·취소됐으면 그 까닭.
+pub fn failure(handle: &Retained<AnyObject>) -> Option<String> {
+    let ptr = Retained::as_ptr(handle) as usize;
+    FAILED.with_borrow(|list| list.iter().find(|(n, _)| *n == ptr).map(|(_, t)| t.clone()))
+}
+
+/// 주소를 연다. 운영체제가 받지 못하는 주소면 None.
+pub fn load(webview: &AnyObject, url: &str) -> Option<Navigation> {
+    // SAFETY: NSURL·NSURLRequest·WKWebView 공개 API를 메인 스레드에서 부른다.
+    unsafe {
+        let target = NSURL::URLWithString(&NSString::from_str(url))?;
+        let request: Retained<AnyObject> =
+            msg_send![AnyClass::get(c"NSURLRequest")?, requestWithURL: &*target];
+        let handle: Option<Retained<AnyObject>> = msg_send![webview, loadRequest: &*request];
+        Some(Navigation {
+            started: true,
+            expect: Some(url.to_owned()),
+            handle: track(handle),
+        })
+    }
+}
+
+pub fn reload(webview: &AnyObject) -> Navigation {
+    // SAFETY: WKWebView 공개 API를 메인 스레드에서 부른다.
+    let handle: Option<Retained<AnyObject>> = unsafe { msg_send![webview, reload] };
+    Navigation {
+        started: true,
+        expect: None,
+        handle: track(handle),
+    }
+}
+
+/// 방문 기록에서 한 칸 뒤(`back`)나 앞으로 간다. 갈 곳이 없으면 `started: false`.
+pub fn go(webview: &AnyObject, back: bool) -> Navigation {
+    // SAFETY: WKWebView·WKBackForwardList 공개 API를 메인 스레드에서 부른다.
+    unsafe {
+        let list: Retained<AnyObject> = msg_send![webview, backForwardList];
+        let item: Option<Retained<AnyObject>> = if back {
+            msg_send![&*list, backItem]
+        } else {
+            msg_send![&*list, forwardItem]
+        };
+        let Some(item) = item else {
+            return Navigation {
+                started: false,
+                expect: None,
+                handle: None,
+            };
+        };
+        let url: Option<Retained<NSURL>> = msg_send![&*item, URL];
+        let handle: Option<Retained<AnyObject>> = if back {
+            msg_send![webview, goBack]
+        } else {
+            msg_send![webview, goForward]
+        };
+        Navigation {
+            started: true,
+            expect: url.and_then(|u| u.absoluteString()).map(|s| s.to_string()),
+            handle: track(handle),
+        }
+    }
+}
+
+/// 실제로 연(commit한) 맨 위 문서의 주소. 같은 문서 안 이동(#, pushState)은 따른다.
+/// WKWebView의 `URL`은 아직 열고 있는 주소를 먼저 보여 주고, 그 이동이 취소·실패하거나
+/// 답이 늦으면 옛 문서를 보이는 채로 새 주소가 남는다. 그 속성을 못 읽는 판이면 None.
+pub fn committed_url(webview: &AnyObject) -> Option<String> {
+    let name = sel!(_committedURL);
+    // SAFETY: 있는지 먼저 묻고 부른다. 돌려주는 값은 NSURL이거나 nil이다.
+    unsafe {
+        let has: bool = msg_send![webview, respondsToSelector: name];
+        if !has {
+            return None;
+        }
+        let url: Option<Retained<NSURL>> = msg_send![webview, _committedURL];
+        Some(
+            url.and_then(|u| u.absoluteString())
+                .map(|s| s.to_string())
+                .unwrap_or_default(),
+        )
+    }
+}

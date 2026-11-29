@@ -8,6 +8,8 @@ mod app;
 mod avatar;
 mod browser;
 mod browser_data;
+#[cfg(target_os = "macos")]
+mod browser_nav;
 mod code_editor;
 mod conflicts;
 mod extensions;
