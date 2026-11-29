@@ -208,6 +208,8 @@ pub struct CozzleApp {
     popups: Vec<(usize, usize, String)>,
     /// 지난번 그릴 때 보이던 Git 그래프. 새로 보이게 된 그래프만 가져오게 한다.
     shown_graphs: Vec<EntityId>,
+    /// 편집기의 충돌 띠에서 새로 연 그래프 탭이 다 읽히면 덩어리별로 볼 파일.
+    pending_conflict: Option<PathBuf>,
     /// 아무것도 포커스를 갖지 않을 때 단축키를 받는 자리.
     focus: FocusHandle,
     menu: Option<Menu<CozzleApp>>,
@@ -481,6 +483,7 @@ impl CozzleApp {
             logins_panel: cx.new(|_| crate::logins_view::LoginsPanel::default()),
             popups: Vec::new(),
             shown_graphs: Vec::new(),
+            pending_conflict: None,
             focus: cx.focus_handle(),
             menu: None,
             renaming: None,
@@ -3337,6 +3340,85 @@ impl CozzleApp {
         }
     }
 
+    /// 충돌 표시가 남은 파일 위의 띠. 누르면 Git 그래프의 덩어리별 보기로 간다.
+    fn render_conflict_link(
+        &self,
+        file: Option<&Path>,
+        editor: &Entity<EditorState>,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let file = file?.to_path_buf();
+        let n = crate::conflicts::count_in(&editor.read(cx).value());
+        (n > 0).then(|| {
+            div()
+                .id("conflict-link")
+                .flex_shrink_0()
+                .px(px(10.))
+                .py(px(5.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .bg(theme::sidebar())
+                .border_b_1()
+                .border_color(theme::border())
+                .text_size(px(12.))
+                .child(icon("triangle-alert", 13., theme::modified()))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(tr_args("conflicts.editor.count", &[("n", &n)])),
+                )
+                .child(
+                    div()
+                        .id("conflict-link-go")
+                        .flex_shrink_0()
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .bg(theme::accent())
+                        .text_color(rgb(0xFFFFFF))
+                        .child(tr("conflicts.editor.open"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.show_conflicts(file.clone(), window, cx)
+                        })),
+                )
+        })
+    }
+
+    /// 이 워크스페이스의 그래프 탭에서 파일의 충돌 보기를 연다. 맞는 그래프 탭이 없으면 그 폴더로 새로 연다.
+    fn show_conflicts(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let file = file.canonicalize().unwrap_or(file);
+        let w = self.active_workspace;
+        let views: Vec<(usize, Entity<graph_view::GraphView>)> = self.workspaces[w]
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(t, tab)| match &tab.graph {
+                Some(GraphState::Ready(view)) => Some((t, view.clone())),
+                _ => None,
+            })
+            .collect();
+        let found = views
+            .into_iter()
+            .find(|(_, view)| view.update(cx, |v, cx| v.open_conflict(&file, cx)));
+        if let Some((t, _)) = found {
+            self.select_tab(w, t);
+        } else {
+            let dir = file
+                .parent()
+                .map_or_else(|| self.workspaces[w].root.clone(), Path::to_path_buf);
+            let ws = &mut self.workspaces[w];
+            ws.tabs
+                .push(crate::workspace::Tab::new(TabKind::Graph, dir));
+            let index = ws.tabs.len() - 1;
+            self.select_tab(w, index);
+            self.pending_conflict = Some(file);
+        }
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
     /// 보이는 Git 그래프 탭의 커밋을 아직 안 읽었으면 뒤에서 읽는다.
     fn ensure_graph(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self
@@ -3368,16 +3450,22 @@ impl CozzleApp {
                             repo,
                             commits,
                             repos,
-                        } => GraphState::Ready(cx.new(|cx| {
-                            graph_view::GraphView::new(
-                                Graph::new(commits),
-                                repo,
-                                id,
-                                repos,
-                                app,
-                                cx,
-                            )
-                        })),
+                        } => {
+                            let view = cx.new(|cx| {
+                                graph_view::GraphView::new(
+                                    Graph::new(commits),
+                                    repo,
+                                    id,
+                                    repos,
+                                    app,
+                                    cx,
+                                )
+                            });
+                            if let Some(file) = this.pending_conflict.take() {
+                                view.update(cx, |v, cx| v.open_conflict(&file, cx));
+                            }
+                            GraphState::Ready(view)
+                        }
                         graph::Opened::Pick(repos) => GraphState::Pick(
                             cx.new(|cx| graph_view::RepoPicker::new(repos, id, app, cx)),
                         ),
@@ -6059,6 +6147,7 @@ impl CozzleApp {
                 .flex()
                 .flex_col()
                 .children(crate::lsp::trust_banner(editor))
+                .children(self.render_conflict_link(tab.file.as_deref(), editor, cx))
                 .child(body)
                 .when(markdown, |d| {
                     let ask_remote = tab.markdown_view

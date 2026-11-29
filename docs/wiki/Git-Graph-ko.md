@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "Git 그래프"
-description: "Git 그래프 탭을 읽고, 툴바로 가져오기·당기기·올리기를 하고, 커밋·이름표 메뉴를 쓰고, 커밋을 찾는 법입니다."
+description: "Git 그래프 탭을 읽고, 툴바로 가져오기·당기기·올리기를 하고, 커밋·이름표 메뉴를 쓰고, 충돌을 풀고, 커밋을 찾는 법입니다."
 tags: [git]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-29T09:00:00Z" }
 sources:
@@ -14,6 +14,9 @@ sources:
   - id: ops
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/git_ops.rs
     title: "src/git_ops.rs"
+  - id: conflicts
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/conflicts.rs
+    title: "src/conflicts.rs, src/conflict_view.rs"
 ---
 
 [English](Git-Graph.md) | 한국어
@@ -122,6 +125,38 @@ Git 그래프 탭에서 저장소의 커밋 기록을 보고, 브랜치·태그�
 - 원격에서 **지우기…**, 태그 지우기
 - **강제로 올리기 (with lease)…**: `git push --force-with-lease`로 돕니다. 그냥 `--force`는 쓰지 않습니다
 
+## 충돌
+
+병합·리베이스·체리픽·되돌리기·**꺼내기**가 충돌로 멈추면 툴바 아래 띠에 동작, 리베이스 단계(`2/5단계`), 충돌 파일 수, cozzle이 이미 푼 것을 보입니다.[^conflicts] 단추는 **계속**, **건너뛰기**(리베이스·체리픽·되돌리기), **중단**입니다. 중단은 지금까지 푼 내용을 잃으므로 한 번 더 묻습니다. 터미널에서 돌린 Git 명령이 남긴 충돌도 보입니다.
+
+충돌 파일마다 한 줄이 있습니다.
+
+| 단추 | 하는 일 |
+|---|---|
+| **열기** | 파일을 편집기 탭으로 엽니다 |
+| **해결** | 충돌마다 **현재**·**공통 조상**·**들어오는 쪽** 글을 보입니다 |
+| **현재 쪽 받기**, **들어오는 쪽 받기**, **둘 다 받기** | 파일의 모든 충돌을 바꿉니다. Git이 이미 합친 줄은 그대로 둡니다 |
+| **들어오는 쪽 받고 다시 생성** | 잠금 파일(`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`)만: 들어오는 쪽 파일을 받고 `pnpm install` 같은 돌릴 명령을 보입니다. cozzle이 돌리지는 않습니다 |
+| **자동 해결 되돌리기** | 충돌 판을 다시 씁니다(`git checkout --conflict=zdiff3`) |
+| **해결됨으로 표시** | `git add`. 충돌 표시가 남아 있으면 거절합니다 |
+| **파일 남기기**, **파일 삭제** | 한쪽이 파일을 지웠을 때. 삭제는 휴지통으로 보냅니다 |
+
+**해결**을 누르면 그래프 자리에 그 파일의 충돌이 나옵니다. 충돌마다 **현재 쪽 받기**, **들어오는 쪽 받기**, **둘 다 받기**, **둘 다(들어오는 쪽 먼저)**, 그 줄에서 편집기를 여는 **직접 고치기**가 있습니다. 파일은 줄 끝을 그대로 두고 한 번에 바꿔 씁니다. 표시가 다 없어지면 **해결됨으로 표시**가 나옵니다. 리베이스에서 **현재**는 얹을 바탕 브랜치, **들어오는 쪽**은 다시 얹는 내 커밋입니다.
+
+충돌 표시가 있는 편집기 탭 위에는 **Git 그래프에서 해결** 띠가 나옵니다.
+
+### AI 없이 충돌 줄이기
+
+그래프에서 시작한 병합·리베이스·체리픽·되돌리기·당기기·**꺼내기**는 그 명령에만(`-c`) 아래 설정을 붙입니다. Git 설정은 바뀌지 않습니다.
+
+- `merge.conflictStyle=zdiff3`: 표시에 공통 조상이 들어가고, 양쪽에 같은 줄은 표시 밖으로 빠집니다.
+- `rerere.enabled=true`, `rerere.autoUpdate=true`: 한 번 푼 충돌은 다음에 같은 방법으로 풀고 올립니다. 띠에 예전 해결로 푼 파일 수가 나옵니다.
+- `-X diff-algorithm=histogram`(`ort` 기본값을 명시).
+
+Git이 멈추면 cozzle은 답이 확실할 때만 스스로 풉니다. 양쪽이 같게 고쳤을 때, 한쪽이 공통 조상과 같을 때, 한쪽이 줄 끝 공백·줄바꿈만 바꿨을 때, 두 쪽이 서로 다른 줄을 고쳤을 때입니다. 같은 자리에 양쪽이 넣은 줄은 순서가 달라도 건드리지 않습니다. 몇 곳을 풀었는지 띠와 파일 줄에 나옵니다.
+
+`PATH`에 [`mergiraf`](https://mergiraf.org)가 있으면 **해결**에 **구문 인식 병합 시도**가 나옵니다. 결과를 먼저 보이고, 충돌이 남지 않을 때만 적용합니다. cozzle에 들어 있지는 않습니다.
+
 ## 검색
 
 위쪽 검색 칸에 적으면 맞는 커밋 수가 바로 나옵니다. Enter를 누를 때마다 다음 결과로 가서 상세를 엽니다. 끝에 닿으면 처음으로 돌아갑니다.
@@ -146,3 +181,4 @@ Git 그래프 탭에서 저장소의 커밋 기록을 보고, 브랜치·태그�
 [^graph]: [src/graph.rs](../../src/graph.rs), [src/graph_view.rs](../../src/graph_view.rs)
 [^avatar]: [src/avatar.rs](../../src/avatar.rs)
 [^ops]: [src/git_ops.rs](../../src/git_ops.rs)
+[^conflicts]: [src/conflicts.rs](../../src/conflicts.rs), [src/conflict_view.rs](../../src/conflict_view.rs)

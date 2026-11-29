@@ -46,6 +46,9 @@ const ON_LANE: u32 = 0x111114;
 
 type Avatars = Rc<HashMap<String, Arc<Image>>>;
 
+#[path = "conflict_view.rs"]
+mod conflict_view;
+
 pub(crate) struct GraphView {
     graph: Rc<Graph>,
     root: PathBuf,
@@ -86,6 +89,8 @@ pub(crate) struct GraphView {
     compare_base: Option<String>,
     /// 마지막으로 저절로 가져오기를 시작한 때. 탭을 빠르게 오갈 때 다시 가져오지 않게 한다.
     last_fetch: Option<Instant>,
+    /// 멈춘 합치기·리베이스 등과 충돌 파일.
+    conflict: conflict_view::Ui,
 }
 
 /// 툴바 아래 한 줄로 묻는 것.
@@ -153,6 +158,7 @@ impl GraphView {
             compare_to: None,
             compare_base: None,
             last_fetch: None,
+            conflict: Default::default(),
         };
         view.load_avatars(cx);
         view.load_status(cx);
@@ -298,6 +304,7 @@ impl GraphView {
 
     /// 툴바에 보일 저장소 상태를 뒤에서 다시 읽는다.
     fn load_status(&mut self, cx: &mut Context<Self>) {
+        self.reload_conflicts(cx);
         let root = self.root.clone();
         cx.spawn(async move |this, cx| {
             let status = cx
@@ -342,6 +349,7 @@ impl GraphView {
                     this.replace_graph(commits, cx);
                 }
                 this.notice = fetched.err().map(Err);
+                this.reload_conflicts(cx);
                 cx.notify();
             })
             .ok();
@@ -372,7 +380,7 @@ impl GraphView {
         cx.notify();
         let (root, tab) = (self.root.clone(), self.tab);
         cx.spawn(async move |this, cx| {
-            let (result, commits, status) = cx
+            let (result, commits, status, (state, after)) = cx
                 .background_spawn(async move {
                     // 저장소를 바꾸기 전에 먼저 가져온다. 실패해도 로컬 동작은 그대로 돌리고,
                     // 원격과 주고받는 동작(올리기·당기기)은 가져오기 오류를 보이고 멈춘다.
@@ -381,11 +389,18 @@ impl GraphView {
                     } else {
                         Ok(())
                     };
-                    let result = match fetched {
-                        Err(error) if op.needs_remote() => Err(error),
-                        _ => git_ops::run(&root, &op),
+                    // 합치는 동작은 충돌을 줄이는 설정으로 돌리고, 멈추면 확실한 덩어리를 저절로 푼다.
+                    let (result, after) = match fetched {
+                        Err(error) if op.needs_remote() => (Err(error), Default::default()),
+                        _ => crate::conflicts::run(&root, &op),
                     };
-                    (result, graph::load(&root), git_ops::status(&root))
+                    let state = crate::conflicts::load(&root);
+                    (
+                        result,
+                        graph::load(&root),
+                        git_ops::status(&root),
+                        (state, after),
+                    )
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -410,8 +425,11 @@ impl GraphView {
                             })
                             .ok();
                     }
+                    // 충돌로 멈췄으면 오류 대신 충돌 띠가 보인다.
+                    Err(_) if state.active() => {}
                     Err(error) => this.notice = Some(Err(error)),
                 }
+                this.set_conflicts(state, Some(after), cx);
                 cx.notify();
             })
             .ok();
@@ -695,6 +713,7 @@ impl GraphView {
                 Some(Err(e)) => serde_json::json!({ "error": e }),
                 None => serde_json::json!("loading"),
             }),
+            "conflicts": self.conflict_debug(),
             "rows": rows,
         })
     }
@@ -797,10 +816,15 @@ impl Render for GraphView {
             .flex_col()
             .child(self.render_toolbar(cx))
             .children(self.render_strip(cx))
-            .child(header(ctx.width))
-            .child(list)
-            .when_some(self.selected, |el, index| {
-                el.child(self.render_detail(index, &ctx, cx))
+            .children(self.render_conflicts(cx))
+            .map(|el| match self.render_conflict_file(cx) {
+                Some(view) => el.child(view),
+                None => el
+                    .child(header(ctx.width))
+                    .child(list)
+                    .when_some(self.selected, |el, index| {
+                        el.child(self.render_detail(index, &ctx, cx))
+                    }),
             })
             .into_any_element()
     }

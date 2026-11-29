@@ -1,0 +1,932 @@
+//! 그래프 탭의 충돌 처리 화면: 툴바 아래 진행 띠(동작·단계·수, 이어 가기·건너뛰기·그만두기),
+//! 충돌 파일 목록, 파일 하나의 덩어리별 보기. 동작 몸통은 `crate::conflicts`에 있다.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::{GraphView, button, icon};
+use crate::conflicts::{self, After, Choice, Doc, File, Kind, State, Step};
+use crate::git_ops;
+use crate::graph;
+use crate::i18n::{tr, tr_args};
+use crate::theme;
+
+#[derive(Default)]
+pub(super) struct Ui {
+    pub(super) state: State,
+    /// 마지막 동작에서 예전 해결로 푼 파일 수.
+    rerere: usize,
+    /// 저절로 푼 덩어리 수(파일별). 되돌리면 지운다.
+    auto: HashMap<String, usize>,
+    /// 덩어리별로 보는 파일.
+    pub(super) open: Option<Open>,
+    confirm_abort: bool,
+    /// 잠금 파일을 다시 만들 명령 안내.
+    hint: Option<String>,
+}
+
+pub(super) struct Open {
+    path: String,
+    doc: Option<Result<Doc, String>>,
+    /// 구조를 아는 합치기 결과 미리 보기.
+    preview: Option<Result<String, String>>,
+    /// `mergiraf`가 PATH에 있는지. 열 때 한 번 본다.
+    has_tool: bool,
+}
+
+type Task = Box<dyn FnOnce(&Path) -> (Result<String, String>, After) + Send>;
+
+impl GraphView {
+    /// 충돌 상태를 뒤에서 다시 읽는다. 열린 파일도 다시 읽는다.
+    pub(super) fn reload_conflicts(&mut self, cx: &mut Context<Self>) {
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let state = cx
+                .background_spawn(async move { conflicts::load(&root) })
+                .await;
+            this.update(cx, |this, cx| this.set_conflicts(state, None, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// 새 상태와 방금 끝난 동작의 결과를 받는다.
+    pub(super) fn set_conflicts(
+        &mut self,
+        state: State,
+        after: Option<After>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(after) = after {
+            self.conflict.rerere = after.rerere;
+            for (path, n) in after.auto {
+                *self.conflict.auto.entry(path).or_default() += n;
+            }
+        }
+        if !state.active() {
+            self.conflict = Ui::default();
+        } else {
+            self.conflict.state = state;
+        }
+        self.load_conflict_doc(cx);
+        cx.notify();
+    }
+
+    fn load_conflict_doc(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.conflict.open.as_ref().map(|o| o.path.clone()) else {
+            return;
+        };
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let rel = path.clone();
+            let doc = cx
+                .background_spawn(async move {
+                    let text = conflicts::read(&root, &rel)?;
+                    conflicts::parse(&text)
+                        .ok_or_else(|| tr("conflicts.error.unreadable").to_owned())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(open) = &mut this.conflict.open
+                    && open.path == path
+                {
+                    open.doc = Some(doc);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 편집기의 링크·목록에서 파일 하나를 덩어리별로 본다. 저장소 밖 경로면 false.
+    pub(crate) fn open_conflict(&mut self, file: &Path, cx: &mut Context<Self>) -> bool {
+        let root = self
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| self.root.clone());
+        let Ok(rel) = file
+            .strip_prefix(&root)
+            .or_else(|_| file.strip_prefix(&self.root))
+        else {
+            return false;
+        };
+        self.show_conflict(rel.to_string_lossy().replace('\\', "/"), cx);
+        true
+    }
+
+    fn show_conflict(&mut self, path: String, cx: &mut Context<Self>) {
+        self.conflict.open = Some(Open {
+            path,
+            doc: None,
+            preview: None,
+            has_tool: conflicts::mergiraf().is_some(),
+        });
+        self.load_conflict_doc(cx);
+        cx.notify();
+    }
+
+    /// 충돌 동작을 뒤에서 돌리고 그래프·상태·충돌을 다시 읽는다.
+    fn conflict_task(&mut self, label: String, task: Task, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        self.busy = Some(label.clone());
+        self.notice = None;
+        self.conflict.confirm_abort = false;
+        cx.notify();
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let (result, after, commits, status, state) = cx
+                .background_spawn(async move {
+                    let (result, after) = task(&root);
+                    let state = conflicts::load(&root);
+                    (
+                        result,
+                        after,
+                        graph::load(&root),
+                        git_ops::status(&root),
+                        state,
+                    )
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.busy = None;
+                this.status = Some(status);
+                if let Ok(commits) = commits
+                    && commits != this.graph.commits
+                {
+                    this.replace_graph(commits, cx);
+                }
+                this.notice = Some(match result {
+                    Ok(_) => Ok(tr_args("graph.done", &[("action", &label)])),
+                    Err(error) => Err(error),
+                });
+                this.set_conflicts(state, Some(after), cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn file_task(
+        &mut self,
+        label: &str,
+        path: &str,
+        f: fn(&Path, &str) -> Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let rel = path.to_owned();
+        self.conflict_task(
+            label.to_owned(),
+            Box::new(move |root| (f(root, &rel), After::default())),
+            cx,
+        );
+    }
+
+    fn take(&mut self, path: &str, choice: Choice, cx: &mut Context<Self>) {
+        let rel = path.to_owned();
+        self.conflict_task(
+            choice_label(choice).to_owned(),
+            Box::new(move |root| (conflicts::take_file(root, &rel, choice), After::default())),
+            cx,
+        );
+    }
+
+    fn take_hunk(&mut self, index: usize, raw: String, choice: Choice, cx: &mut Context<Self>) {
+        let Some(rel) = self.conflict.open.as_ref().map(|o| o.path.clone()) else {
+            return;
+        };
+        self.conflict_task(
+            choice_label(choice).to_owned(),
+            Box::new(move |root| {
+                let r =
+                    conflicts::apply_hunk(root, &rel, index, &raw, choice).map(|_| String::new());
+                (r, After::default())
+            }),
+            cx,
+        );
+    }
+
+    fn undo_auto(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.conflict.auto.remove(path);
+        self.file_task(
+            tr("conflicts.file.undo_auto"),
+            path,
+            conflicts::undo_auto,
+            cx,
+        );
+    }
+
+    fn take_lockfile(&mut self, path: &str, command: &'static str, cx: &mut Context<Self>) {
+        let rel = path.to_owned();
+        self.conflict_task(
+            tr("conflicts.file.lockfile").to_owned(),
+            Box::new(move |root| {
+                let r = conflicts::take_lockfile(root, &rel)
+                    .map(|_| tr_args("conflicts.lockfile.hint", &[("command", &command)]));
+                (r, After::default())
+            }),
+            cx,
+        );
+        // 다시 만들 명령은 알림 대신 한 줄로 남긴다(성공 알림이 덮지 않게 뒤에서 바꾼다).
+        self.conflict.hint = Some(tr_args("conflicts.lockfile.hint", &[("command", &command)]));
+    }
+
+    fn step(&mut self, step: Step, cx: &mut Context<Self>) {
+        let Some(op) = self.conflict.state.op else {
+            return;
+        };
+        let label = match step {
+            Step::Continue => tr("conflicts.action.continue"),
+            Step::Skip => tr("conflicts.action.skip"),
+            Step::Abort => tr("conflicts.action.abort"),
+        };
+        self.conflict_task(
+            label.to_owned(),
+            Box::new(move |root| conflicts::step(root, op, step)),
+            cx,
+        );
+    }
+
+    /// 열린 파일을 편집기로 연다. `line`은 1부터.
+    fn edit_at(
+        &self,
+        path: &str,
+        line: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (file, app) = (self.root.join(path), self.app.clone());
+        window.defer(cx, move |window, cx| {
+            app.update(cx, |app, cx| {
+                if let Err(error) = app.open_file(&file, line.map(|l| l as u32), false, window, cx)
+                {
+                    app.alert_at(None, tr("common.open_file_failed"), error, true);
+                }
+            })
+            .ok();
+        });
+    }
+
+    fn try_syntax(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = &mut self.conflict.open else {
+            return;
+        };
+        open.preview = None;
+        let (root, rel) = (self.root.clone(), open.path.clone());
+        self.busy = Some(tr("conflicts.syntax.try").into());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let merged = cx
+                .background_spawn(async move { conflicts::syntax_merge(&root, &rel) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.busy = None;
+                if let Some(open) = &mut this.conflict.open {
+                    open.preview = Some(merged);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_syntax(&mut self, cx: &mut Context<Self>) {
+        let Some(Open {
+            path,
+            preview: Some(Ok(text)),
+            ..
+        }) = &self.conflict.open
+        else {
+            return;
+        };
+        let (rel, text) = (path.clone(), text.clone());
+        if let Some(open) = &mut self.conflict.open {
+            open.preview = None;
+        }
+        self.conflict_task(
+            tr("conflicts.syntax.apply").to_owned(),
+            Box::new(move |root| {
+                let r = conflicts::write_merged(root, &rel, &text).map(|_| String::new());
+                (r, After::default())
+            }),
+            cx,
+        );
+    }
+
+    /// 화면 확인용 덤프.
+    pub(super) fn conflict_debug(&self) -> serde_json::Value {
+        let s = &self.conflict.state;
+        serde_json::json!({
+            "op": s.op.map(|o| format!("{o:?}")),
+            "step": s.step,
+            "files": s.files.iter().map(|f| serde_json::json!({
+                "path": f.path, "kind": format!("{:?}", f.kind), "hunks": f.hunks,
+                "auto": self.conflict.auto.get(&f.path),
+            })).collect::<Vec<_>>(),
+            "rerere": self.conflict.rerere,
+            "open": self.conflict.open.as_ref().map(|o| serde_json::json!({
+                "path": o.path,
+                "hunks": o.doc.as_ref().and_then(|d| d.as_ref().ok()).map(|d| d.hunks().count()),
+            })),
+        })
+    }
+
+    /// 툴바 아래 충돌 띠와 파일 목록. 진행 중인 동작도 충돌도 없으면 None.
+    pub(super) fn render_conflicts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let s = &self.conflict.state;
+        let op = s.op?;
+        let idle = self.busy.is_none();
+        let mut facts = vec![op.label().to_owned()];
+        if let Some((n, m)) = s.step {
+            facts.push(tr_args("conflicts.banner.step", &[("n", &n), ("m", &m)]));
+        }
+        facts.push(if s.files.is_empty() {
+            tr("conflicts.banner.none").to_owned()
+        } else {
+            tr_args("conflicts.banner.files", &[("n", &s.files.len())])
+        });
+        if self.conflict.rerere > 0 {
+            facts.push(tr_args(
+                "conflicts.banner.rerere",
+                &[("n", &self.conflict.rerere)],
+            ));
+        }
+        let auto: usize = self.conflict.auto.values().sum();
+        if auto > 0 {
+            facts.push(tr_args("conflicts.banner.auto", &[("n", &auto)]));
+        }
+        let step_button = |id: &'static str, step: Step, primary: bool, cx: &mut Context<Self>| {
+            op.can(step).then(|| {
+                let label = match step {
+                    Step::Continue => tr("conflicts.action.continue"),
+                    Step::Skip => tr("conflicts.action.skip"),
+                    Step::Abort => tr("conflicts.action.abort"),
+                };
+                button(id)
+                    .when(primary, |b| b.bg(theme::accent()).text_color(rgb(0xFFFFFF)))
+                    .child(label)
+                    .when(idle, |b| {
+                        b.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if step == Step::Abort {
+                                    this.conflict.confirm_abort = true;
+                                    cx.notify();
+                                } else {
+                                    this.step(step, cx);
+                                }
+                            }))
+                    })
+            })
+        };
+        let bar = div()
+            .flex_shrink_0()
+            .min_h(px(36.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(5.))
+            .border_t_1()
+            .border_color(theme::border())
+            .bg(theme::sidebar())
+            .text_size(px(12.))
+            .child(icon("triangle-alert", 14., theme::modified()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .child(facts.join(" · ")),
+            );
+        let bar = if self.conflict.confirm_abort {
+            bar.child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(theme::deleted())
+                    .child(tr_args("conflicts.confirm.abort", &[("op", &op.label())])),
+            )
+            .child(
+                button("conflict-abort-cancel")
+                    .child(tr("common.cancel"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.conflict.confirm_abort = false;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                button("conflict-abort-go")
+                    .bg(theme::deleted())
+                    .text_color(rgb(0xFFFFFF))
+                    .child(tr("conflicts.action.abort"))
+                    .on_click(cx.listener(|this, _, _, cx| this.step(Step::Abort, cx))),
+            )
+        } else {
+            bar.children(step_button(
+                "conflict-continue",
+                Step::Continue,
+                s.files.is_empty(),
+                cx,
+            ))
+            .children(step_button("conflict-skip", Step::Skip, false, cx))
+            .children(step_button("conflict-abort", Step::Abort, false, cx))
+        };
+        let rows = s
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| self.file_row(i, f, cx));
+        Some(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .child(bar)
+                .children(self.conflict.hint.clone().map(|hint| {
+                    div()
+                        .px(px(34.))
+                        .pb(px(4.))
+                        .bg(theme::sidebar())
+                        .text_size(px(12.))
+                        .text_color(theme::text_secondary())
+                        .font_family(theme::mono_font())
+                        .child(hint)
+                }))
+                .when(!s.files.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .id("conflict-files")
+                            .max_h(px(180.))
+                            .overflow_y_scroll()
+                            .bg(theme::sidebar())
+                            .pb(px(4.))
+                            .children(rows),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn file_row(&self, i: usize, f: &File, cx: &mut Context<Self>) -> AnyElement {
+        let idle = self.busy.is_none();
+        let path = f.path.clone();
+        let act = |id: &'static str,
+                   label: &'static str,
+                   cx: &mut Context<Self>,
+                   run: fn(&mut Self, &str, &mut Window, &mut Context<Self>)| {
+            let path = path.clone();
+            div()
+                .id((id, i))
+                .flex_shrink_0()
+                .h(px(22.))
+                .px(px(7.))
+                .flex()
+                .items_center()
+                .rounded(px(5.))
+                .text_size(px(11.))
+                .text_color(if idle {
+                    theme::text()
+                } else {
+                    theme::text_muted()
+                })
+                .bg(theme::segment_track())
+                .when(idle, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(theme::segment_on()))
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| run(this, &path, window, cx)),
+                        )
+                })
+                .child(label)
+        };
+        let mut actions = Vec::new();
+        actions.push(act(
+            "cf-open",
+            tr("conflicts.file.open"),
+            cx,
+            |this, p, w, cx| this.edit_at(p, None, w, cx),
+        ));
+        if f.kind.textual() {
+            if f.hunks.is_some_and(|n| n > 0) {
+                actions.push(act(
+                    "cf-view",
+                    tr("conflicts.file.view"),
+                    cx,
+                    |this, p, _, cx| this.show_conflict(p.to_owned(), cx),
+                ));
+                actions.push(act(
+                    "cf-both",
+                    tr("conflicts.take.both"),
+                    cx,
+                    |this, p, _, cx| this.take(p, Choice::OursThenTheirs, cx),
+                ));
+            }
+            actions.push(act(
+                "cf-ours",
+                tr("conflicts.take.ours"),
+                cx,
+                |this, p, _, cx| this.take(p, Choice::Ours, cx),
+            ));
+            actions.push(act(
+                "cf-theirs",
+                tr("conflicts.take.theirs"),
+                cx,
+                |this, p, _, cx| this.take(p, Choice::Theirs, cx),
+            ));
+            if conflicts::lockfile_command(&f.path).is_some() {
+                actions.push(act(
+                    "cf-lock",
+                    tr("conflicts.file.lockfile"),
+                    cx,
+                    |this, p, _, cx| {
+                        if let Some(command) = conflicts::lockfile_command(p) {
+                            this.take_lockfile(p, command, cx)
+                        }
+                    },
+                ));
+            }
+            if self.conflict.auto.contains_key(&f.path) {
+                actions.push(act(
+                    "cf-undo",
+                    tr("conflicts.file.undo_auto"),
+                    cx,
+                    |this, p, _, cx| this.undo_auto(p, cx),
+                ));
+            }
+            actions.push(act(
+                "cf-mark",
+                tr("conflicts.file.mark"),
+                cx,
+                |this, p, _, cx| {
+                    this.file_task(tr("conflicts.file.mark"), p, conflicts::mark_resolved, cx)
+                },
+            ));
+        } else {
+            if f.kind != Kind::BothDeleted {
+                actions.push(act(
+                    "cf-keep",
+                    tr("conflicts.file.keep"),
+                    cx,
+                    |this, p, _, cx| {
+                        this.file_task(tr("conflicts.file.keep"), p, conflicts::keep, cx)
+                    },
+                ));
+            }
+            actions.push(act(
+                "cf-delete",
+                tr("conflicts.file.delete"),
+                cx,
+                |this, p, _, cx| {
+                    this.file_task(tr("conflicts.file.delete"), p, conflicts::delete, cx)
+                },
+            ));
+        }
+        let mut notes = vec![f.kind.label().to_owned()];
+        if let Some(n) = f.hunks.filter(|n| *n > 0) {
+            notes.push(tr_args("conflicts.file.hunks", &[("n", &n)]));
+        }
+        if let Some(n) = self.conflict.auto.get(&f.path) {
+            notes.push(tr_args("conflicts.file.auto", &[("n", n)]));
+        }
+        div()
+            .id(("conflict-file", i))
+            .h(px(28.))
+            .px(px(34.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(12.))
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .flex_shrink(1.)
+                    .truncate()
+                    .font_family(theme::mono_font())
+                    .child(f.path.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_color(theme::text_muted())
+                    .child(notes.join(" · ")),
+            )
+            .children(actions)
+            .into_any_element()
+    }
+
+    /// 파일 하나의 덩어리별 보기. 그래프 목록 자리에 그린다.
+    pub(super) fn render_conflict_file(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.conflict.open.as_ref()?;
+        let idle = self.busy.is_none();
+        let path = open.path.clone();
+        let back = button("conflict-back")
+            .cursor_pointer()
+            .child(tr("conflicts.view.back"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.conflict.open = None;
+                cx.notify();
+            }));
+        let hunks: Vec<conflicts::Hunk> = match &open.doc {
+            Some(Ok(doc)) => doc.hunks().cloned().collect(),
+            _ => Vec::new(),
+        };
+        let done = matches!(&open.doc, Some(Ok(_))) && hunks.is_empty();
+        let has_tool = open.has_tool;
+        let head = div()
+            .flex_shrink_0()
+            .h(px(40.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .border_t_1()
+            .border_color(theme::border())
+            .text_size(px(12.))
+            .child(back)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .font_family(theme::mono_font())
+                    .child(path.clone()),
+            )
+            .when(!hunks.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(theme::text_muted())
+                        .child(tr_args("conflicts.file.hunks", &[("n", &hunks.len())])),
+                )
+            })
+            .when(!done && has_tool, |d| {
+                d.child(
+                    button("conflict-syntax")
+                        .child(tr("conflicts.syntax.try"))
+                        .when(idle, |b| {
+                            b.cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| this.try_syntax(cx)))
+                        }),
+                )
+            })
+            .when(!done && !has_tool, |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(theme::text_muted())
+                        .child(tr("conflicts.syntax.missing")),
+                )
+            })
+            .when(done, |d| {
+                let path = path.clone();
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(theme::added())
+                        .child(tr("conflicts.view.done")),
+                )
+                .child(
+                    button("conflict-mark")
+                        .bg(theme::accent())
+                        .text_color(rgb(0xFFFFFF))
+                        .child(tr("conflicts.file.mark"))
+                        .when(idle, |b| {
+                            b.cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.conflict.open = None;
+                                    this.file_task(
+                                        tr("conflicts.file.mark"),
+                                        &path,
+                                        conflicts::mark_resolved,
+                                        cx,
+                                    )
+                                }))
+                        }),
+                )
+            });
+        let body = div()
+            .id("conflict-hunks")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .px(px(12.))
+            .pb(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(12.));
+        let body = match (&open.preview, &open.doc) {
+            (Some(Ok(text)), _) => body.child(
+                section(
+                    tr("conflicts.syntax.preview"),
+                    text.clone(),
+                    theme::accent(),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .pt(px(6.))
+                        .child(
+                            button("conflict-syntax-apply")
+                                .cursor_pointer()
+                                .child(tr("conflicts.syntax.apply"))
+                                .on_click(cx.listener(|this, _, _, cx| this.apply_syntax(cx))),
+                        )
+                        .child(
+                            button("conflict-syntax-cancel")
+                                .cursor_pointer()
+                                .child(tr("common.cancel"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(open) = &mut this.conflict.open {
+                                        open.preview = None;
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+            ),
+            (_, None) => body.child(
+                div()
+                    .pt(px(12.))
+                    .text_color(theme::text_muted())
+                    .child(tr("conflicts.view.loading")),
+            ),
+            (_, Some(Err(error))) => body.child(
+                div()
+                    .pt(px(12.))
+                    .text_color(theme::deleted())
+                    .child(error.clone()),
+            ),
+            (preview, Some(Ok(_))) => body
+                .children(preview.as_ref().and_then(|p| p.as_ref().err()).map(|e| {
+                    div()
+                        .pt(px(8.))
+                        .text_size(px(12.))
+                        .text_color(theme::deleted())
+                        .child(e.clone())
+                }))
+                .children(
+                    hunks
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, h)| self.hunk_card(i, h, cx)),
+                ),
+        };
+        Some(
+            div()
+                .flex_1()
+                .min_h(px(0.))
+                .flex()
+                .flex_col()
+                .child(head)
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
+    fn hunk_card(&self, i: usize, h: conflicts::Hunk, cx: &mut Context<Self>) -> AnyElement {
+        let idle = self.busy.is_none();
+        let path = self
+            .conflict
+            .open
+            .as_ref()
+            .map(|o| o.path.clone())
+            .unwrap_or_default();
+        let line = h.line;
+        let pick = |id: &'static str,
+                    label: &'static str,
+                    choice: Option<Choice>,
+                    cx: &mut Context<Self>| {
+            let (raw, path) = (h.raw.clone(), path.clone());
+            div()
+                .id((id, i))
+                .h(px(22.))
+                .px(px(7.))
+                .flex()
+                .items_center()
+                .rounded(px(5.))
+                .text_size(px(11.))
+                .bg(theme::segment_track())
+                .when(idle, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(theme::segment_on()))
+                        .on_click(cx.listener(move |this, _, window, cx| match choice {
+                            Some(c) => this.take_hunk(i, raw.clone(), c, cx),
+                            None => this.edit_at(&path, Some(line), window, cx),
+                        }))
+                })
+                .child(label)
+        };
+        let label = |name: &str, tag: &str| {
+            if tag.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{name} · {tag}")
+            }
+        };
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .pt(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(theme::text_secondary())
+                            .child(tr_args("conflicts.view.line", &[("n", &line)])),
+                    )
+                    .child(pick(
+                        "ch-ours",
+                        tr("conflicts.take.ours"),
+                        Some(Choice::Ours),
+                        cx,
+                    ))
+                    .child(pick(
+                        "ch-theirs",
+                        tr("conflicts.take.theirs"),
+                        Some(Choice::Theirs),
+                        cx,
+                    ))
+                    .child(pick(
+                        "ch-both",
+                        tr("conflicts.take.both"),
+                        Some(Choice::OursThenTheirs),
+                        cx,
+                    ))
+                    .child(pick(
+                        "ch-both2",
+                        tr("conflicts.take.both_theirs"),
+                        Some(Choice::TheirsThenOurs),
+                        cx,
+                    ))
+                    .child(pick("ch-edit", tr("conflicts.view.edit"), None, cx)),
+            )
+            .child(section(
+                label(tr("conflicts.view.current"), &h.ours_label),
+                h.ours.clone(),
+                theme::added(),
+            ))
+            .children(
+                h.base
+                    .clone()
+                    .map(|b| section(tr("conflicts.view.base").to_owned(), b, theme::text_muted())),
+            )
+            .child(section(
+                label(tr("conflicts.view.incoming"), &h.theirs_label),
+                h.theirs.clone(),
+                theme::accent(),
+            ))
+            .into_any_element()
+    }
+}
+
+/// 이름과 글 한 덩어리. 왼쪽 띠 색으로 어느 쪽인지 가린다.
+fn section(title: impl Into<SharedString>, text: String, color: Rgba) -> Div {
+    let text = text.trim_end_matches(['\n', '\r']).replace("\r\n", "\n");
+    div()
+        .flex()
+        .flex_col()
+        .border_l(px(2.))
+        .border_color(color)
+        .pl(px(8.))
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(theme::text_muted())
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .font_family(theme::mono_font())
+                .text_size(px(12.))
+                .whitespace_normal()
+                .children(
+                    text.lines()
+                        .map(|l| div().min_h(px(16.)).child(l.to_owned()))
+                        .collect::<Vec<_>>(),
+                ),
+        )
+}
+
+fn choice_label(choice: Choice) -> &'static str {
+    match choice {
+        Choice::Ours => tr("conflicts.take.ours"),
+        Choice::Theirs => tr("conflicts.take.theirs"),
+        Choice::OursThenTheirs => tr("conflicts.take.both"),
+        Choice::TheirsThenOurs => tr("conflicts.take.both_theirs"),
+    }
+}

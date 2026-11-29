@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "Git graph"
-description: "How to read the Git graph tab, fetch, pull and push from its toolbar, use the commit and label menus, and search commits."
+description: "How to read the Git graph tab, fetch, pull and push from its toolbar, use the commit and label menus, resolve conflicts, and search commits."
 tags: [git]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-29T09:00:00Z" }
 sources:
@@ -14,6 +14,9 @@ sources:
   - id: ops
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/git_ops.rs
     title: "src/git_ops.rs"
+  - id: conflicts
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/conflicts.rs
+    title: "src/conflicts.rs, src/conflict_view.rs"
 ---
 
 English | [한국어](Git-Graph-ko.md)
@@ -122,6 +125,38 @@ These actions show a line under the toolbar that says what will be lost, and run
 - **Delete on** the remote, and deleting a tag
 - **Force Push (With Lease)…**: runs `git push --force-with-lease`. Plain `--force` is never used
 
+## Conflicts
+
+When a merge, rebase, cherry-pick, revert or **Pop** stops with conflicts, a bar under the toolbar shows the operation, the rebase step (`Step 2/5`), the number of conflicted files, and what cozzle already resolved.[^conflicts] Its buttons are **Continue**, **Skip** (rebase, cherry-pick, revert) and **Abort**, which asks once more because resolutions so far are lost. It also shows conflicts left by Git commands you ran in a terminal.
+
+Each conflicted file has a row:
+
+| Button | What it does |
+|---|---|
+| **Open** | Opens the file in an editor tab |
+| **Resolve** | Shows each conflict with its **Current**, **Base** and **Incoming** text |
+| **Accept Current**, **Accept Incoming**, **Accept Both** | Replaces every conflict in the file. Lines Git already merged stay |
+| **Accept Incoming and Regenerate** | Lock files only (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`): takes the incoming file and shows the command to run, such as `pnpm install`. cozzle does not run it |
+| **Undo Automatic Resolution** | Writes the conflicted file again (`git checkout --conflict=zdiff3`) |
+| **Mark Resolved** | `git add`. Refused while conflict markers remain |
+| **Keep File**, **Delete File** | When one side deleted the file. Delete moves it to the Trash |
+
+**Resolve** replaces the graph with the file's conflicts. Each one has **Accept Current**, **Accept Incoming**, **Accept Both**, **Both, Incoming First** and **Edit Manually**, which opens the editor at that line. File writes keep the line endings and replace the file in one step. When no markers are left, **Mark Resolved** appears. In a rebase, **Current** is the branch you rebase onto and **Incoming** is your commit being replayed.
+
+An editor tab with conflict markers shows a bar with **Resolve in Git Graph**.
+
+### Fewer conflicts without AI
+
+Merges, rebases, cherry-picks, reverts, pulls and **Pop** started from the graph add these settings for that command only (`-c`); your Git config does not change:
+
+- `merge.conflictStyle=zdiff3`: markers include the common ancestor, and lines both sides share move outside the markers.
+- `rerere.enabled=true` and `rerere.autoUpdate=true`: a conflict you resolved once is resolved and staged the same way next time. The bar says how many files were resolved from a previous resolution.
+- `-X diff-algorithm=histogram` (the `ort` default, set explicitly).
+
+When Git stops, cozzle resolves a conflict by itself only when the answer is certain: both sides made the same change, one side equals the base, one side changed only trailing spaces or line endings, or the two sides changed different lines. Lines both sides inserted at the same place are left alone, even in a different order. The bar and the file row show how many were resolved.
+
+If [`mergiraf`](https://mergiraf.org) is on your `PATH`, **Resolve** offers **Try Syntax-Aware Merge**. It shows the result first and applies it only if no conflicts remain. cozzle does not include it.
+
 ## Search
 
 Type in the search box at the top to see the number of matching commits right away. Each Enter moves to the next match and opens its details. After the last match, it wraps to the first.
@@ -146,3 +181,4 @@ Agents read the same history with `cozzle git log --limit 20`.
 [^graph]: [src/graph.rs](../../src/graph.rs), [src/graph_view.rs](../../src/graph_view.rs)
 [^avatar]: [src/avatar.rs](../../src/avatar.rs)
 [^ops]: [src/git_ops.rs](../../src/git_ops.rs)
+[^conflicts]: [src/conflicts.rs](../../src/conflicts.rs), [src/conflict_view.rs](../../src/conflict_view.rs)
