@@ -1,0 +1,56 @@
+#!/bin/sh
+# 보이는 브라우저 탭을 WebKit이 보이는 페이지로 여기는지 디버그 앱으로 확인한다(화면을 찍지 않는다).
+#
+#   scripts/check-browser-visible.sh
+#     디버그로 빌드해 임시 HOME으로 뒤에서 띄우고, tests/fixtures/visible을 127.0.0.1에서 내보낸다.
+#     보이는 탭에서 document.visibilityState가 visible이고, rAF가 돌고, CSS 전환이 끝까지 가야 한다.
+#     뒤에서 띄운 창은 대개 다른 창에 가려져 있어, 가려진 창에서도 그래야 한다는 것까지 본다.
+#     띄운 앱과 웹 서버만 끈다.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cargo build --manifest-path "$root/Cargo.toml" --bins
+tmp=$(mktemp -d)
+mkdir -p "$tmp/home/.config/cozzle" "$tmp/run" "$tmp/ws" "$tmp/out"
+echo '{"systemNotifications": false}' > "$tmp/home/.config/cozzle/settings.json"
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$root/tests/fixtures/visible" > "$tmp/http.log" 2>&1 &
+server=$!
+
+cat > "$tmp/run.sh" <<RUN
+cd "$tmp/out"
+cozzle browser open "http://127.0.0.1:$port/index.html" --split > open.txt 2>&1
+sleep 1
+cozzle browser eval 'state()' > before.txt 2>&1
+cozzle browser eval 'probe()' > probe.txt 2>&1
+sleep 1
+cozzle browser eval 'state()' > after.txt 2>&1
+touch done
+RUN
+# 첫 cozzle 터미널(COZZLE_ADDR가 있는 셸)에서 한 번만 돌린다.
+mkdir -p "$tmp/zdot"
+echo "[ -n \"\${COZZLE_ADDR:-}\" ] && mkdir \"$tmp/lock\" 2>/dev/null && sh \"$tmp/run.sh\"" > "$tmp/zdot/.zshrc"
+
+HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run ZDOTDIR=$tmp/zdot SHELL=/bin/zsh "$root/target/debug/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
+pid=$!
+# 띄운 앱이 연 터미널 호스트(자식)도 함께 끈다.
+trap 'pkill -P $pid 2>/dev/null; kill $pid $server 2>/dev/null || true; rm -rf "$tmp"' EXIT
+
+n=0
+until [ -e "$tmp/out/done" ]; do
+  n=$((n + 1))
+  [ $n -le 120 ] || { echo "check-browser-visible: 결과를 받지 못했습니다" >&2; cat "$tmp/app.log" >&2; exit 1; }
+  sleep 1
+done
+
+cd "$tmp/out"
+fail() {
+  echo "check-browser-visible: $1" >&2
+  for f in *.txt; do echo "--- $f" >&2; cat "$f" >&2; done
+  exit 1
+}
+grep -q '"visibility":"visible"' before.txt || fail "보이는 탭이 hidden으로 보임"
+frames() { sed -n 's/.*"frames":\([0-9]*\).*/\1/p' "$1"; }
+[ "$(frames after.txt)" -gt "$(frames before.txt)" ] || fail "rAF가 돌지 않음"
+grep -q '"ended":true' after.txt && grep -q '"height":100' after.txt || fail "CSS 전환이 끝나지 않음"
+echo "check-browser-visible: ok"

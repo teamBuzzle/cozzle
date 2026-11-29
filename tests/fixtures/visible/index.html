@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Visibility test</title>
+<!-- scripts/check-browser-visible.sh가 연다. 보이는 탭에서 rAF와 CSS 전환이 도는지 본다. -->
+<style>
+  #box { height: 10px; background: #888; transition: height 200ms linear; }
+  #box.open { height: 100px; }
+</style>
+<div id="box"></div>
+<script>
+  window.frames_ = 0;
+  (function tick() { window.frames_++; requestAnimationFrame(tick); })();
+  window.probe = () => {
+    const box = document.getElementById("box");
+    window.ended = false;
+    box.addEventListener("transitionend", () => (window.ended = true), { once: true });
+    box.classList.toggle("open");
+    return 1;
+  };
+  window.state = () => JSON.stringify({
+    visibility: document.visibilityState,
+    frames: window.frames_,
+    ended: window.ended,
+    height: document.getElementById("box").getBoundingClientRect().height,
+  });
+</script>

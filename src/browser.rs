@@ -1578,9 +1578,11 @@ fn build_view(
     cx: &mut App,
 ) -> wry::Result<WebView> {
     crate::browser_data::restore_session_cookies();
-    keep_focus(None, || {
+    let view = keep_focus(None, || {
         WebView::build(configure(wry::WebViewBuilder::new()), window, cx)
-    })
+    })?;
+    keep_visible_when_covered(&view);
+    Ok(view)
 }
 
 /// 감싸기 전 `-[NSWindow makeFirstResponder:]` 구현.
@@ -1758,6 +1760,25 @@ fn keep_focus<T>(page: Option<&objc2_app_kit::NSView>, make: impl FnOnce() -> T)
         app.deactivate();
     }
     made
+}
+
+/// WebKit은 창이 다른 창에 가려지거나 화면 밖에 있으면 페이지를 숨은 것으로 보고 rAF·CSS 전환을 멈춘다.
+/// 에이전트는 사용자가 다른 창을 보는 동안에도 브라우저를 다루므로, 보이는 탭은 창이 가려져도 보이는 페이지로 둔다.
+/// 탭을 숨길 때는 gpui-cn이 웹뷰를 감추므로(`set_visible`) 숨은 탭은 그대로 hidden이다.
+#[cfg(target_os = "macos")]
+fn keep_visible_when_covered(view: &WebView) {
+    use objc2::runtime::Bool;
+    use wry::WebViewExtMacOS as _;
+    let webview = view.raw().webview();
+    // 공개되지 않은 WebKit 설정이라 있는지 먼저 본다. 없으면 예전처럼 둔다.
+    // SAFETY: WKWebView를 메인 스레드에서 다루고, 고르기 전에 응답하는지 확인한다.
+    unsafe {
+        let set = objc2::sel!(_setWindowOcclusionDetectionEnabled:);
+        let known: Bool = objc2::msg_send![&*webview, respondsToSelector: set];
+        if known.as_bool() {
+            let _: () = objc2::msg_send![&*webview, _setWindowOcclusionDetectionEnabled: Bool::NO];
+        }
+    }
 }
 
 /// 웹뷰를 만든다. Windows·Linux는 데이터 폴더를 주지 않으면 실행 파일 옆에 두거나 쿠키를 남기지 않아,
