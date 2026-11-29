@@ -65,6 +65,8 @@ pub(crate) struct GraphView {
     hits: Option<Rc<Vec<bool>>>,
     /// 마지막 git 동작의 결과.
     notice: Option<Result<String, String>>,
+    /// 상세 칸에서 방금 해시를 복사한 때. 잠깐 체크 표시를 보인다.
+    hash_copied: Option<Instant>,
     /// 이 그래프를 띄운 탭.
     tab: usize,
     /// 탭 폴더 아래에서 찾은 저장소들. 있으면 머리에서 다른 것으로 바꿀 수 있다.
@@ -157,6 +159,7 @@ impl GraphView {
             search: None,
             hits: None,
             notice: None,
+            hash_copied: None,
             refs_open: None,
             refs_closing: None,
             refs_fold: Fold::default(),
@@ -2746,6 +2749,41 @@ impl GraphView {
                     .text_color(theme::text_secondary())
                     .child(commit.hash.clone()),
             )
+            .child({
+                let copied = self
+                    .hash_copied
+                    .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1500));
+                let hash = commit.hash.clone();
+                div()
+                    .id("graph-detail-copy-hash")
+                    .flex_shrink_0()
+                    .p(px(4.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::selection()))
+                    .tooltip(super::tip(tr("graph.menu.copy_hash")))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(hash.clone()));
+                            this.hash_copied = Some(Instant::now());
+                            cx.notify();
+                            // 체크 표시를 잠깐 보인 뒤 되돌린다.
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_millis(1600))
+                                    .await;
+                                this.update(cx, |_, cx| cx.notify()).ok();
+                            })
+                            .detach();
+                        }),
+                    )
+                    .child(if copied {
+                        icon("check", 13., theme::added())
+                    } else {
+                        icon("copy", 13., theme::text_muted())
+                    })
+            })
             .child(
                 div()
                     .id("graph-detail-close")

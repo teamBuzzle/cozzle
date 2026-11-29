@@ -44,7 +44,7 @@ Press `⇧⌘H` to open it. The tab shows the latest 1,000 commits of all branch
 
 Click a commit row to open its details below. Click the same row again to close them.
 
-- Full hash, author and email, date, all labels, whether it is a merge commit
+- Full hash with a copy button next to it, author and email, date, all labels, whether it is a merge commit
 - The full commit message
 - Changed files, with lines added and removed for each (binary files show "바이너리"). A merge commit is compared with its first parent.
 - Checking out the commit and creating a branch are in the right-click menu. After **Compare with Working Tree**, the file list shows the changes since the commit instead
