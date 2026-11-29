@@ -2,6 +2,12 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.11.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.11.0) - 2026-11-29
+
+### Features
+
+- **settings:** 설정 화면을 왼쪽 분류·찾기·고급 접기로 다시 짠다 ([5d668c2](https://github.com/teamBuzzle/cozzle/commit/5d668c2e92f2b42389207a3e087a33e85039be68))
+
 ## [0.10.3](https://github.com/teamBuzzle/cozzle/releases/tag/v0.10.3) - 2026-11-29
 
 ### Bug fixes
