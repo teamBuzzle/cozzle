@@ -22,14 +22,14 @@ use crate::settings::{self, Settings};
 use crate::shortcuts::{
     self, ClearNotifications, CloseTab, CloseWorkspace, CommandPalette, Commit, CycleDevice,
     DuplicateTab, FocusAddress, FocusLeftPane, FocusRightPane, GoBack, GoForward, NewBrowser,
-    NewGraph, NewTerminal, NewWorkspace, NextTab, PreviousTab, Push, Reload, RenameTab, SaveFile,
-    SelectTab, SelectWorkspace, ShowAgent, ShowFiles, ShowNotifications, ShowSearch, ShowSettings,
-    ShowShortcuts, ShowSourceControl, ToggleInspector, ToggleMarkdownView, ToggleSidebar,
-    ToggleSplit, ToggleWorkspace,
+    NewGraph, NewTerminal, NewWorkspace, NextSearchResult, NextTab, PreviousSearchResult,
+    PreviousTab, Push, Reload, RenameTab, SaveFile, SelectTab, SelectWorkspace, ShowAgent,
+    ShowFiles, ShowNotifications, ShowSearch, ShowSettings, ShowShortcuts, ShowSourceControl,
+    ToggleInspector, ToggleMarkdownView, ToggleSidebar, ToggleSplit, ToggleWorkspace,
 };
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
-use crate::workspace::{self as ws_git, Hit, TabKind, Workspace};
+use crate::workspace::{self as ws_git, TabKind, Workspace};
 
 #[path = "ai_edits_view.rs"]
 mod ai_edits_view;
@@ -41,6 +41,8 @@ mod commands;
 pub(crate) mod graph_view;
 #[path = "scm_view.rs"]
 mod scm_view;
+#[path = "search_view.rs"]
+mod search_view;
 #[path = "split.rs"]
 mod split;
 #[path = "subagent_view.rs"]
@@ -155,10 +157,8 @@ pub struct CozzleApp {
     tab_branches: std::collections::HashMap<usize, (String, bool)>,
     /// 탭 터미널이 마지막으로 알림을 보낸 때. 입력 대기 알림이 겹치지 않게 본다.
     terminal_notices: std::collections::HashMap<usize, std::time::Instant>,
-    search_input: Entity<InputState>,
-    /// 마지막 검색의 결과. 검색 중이면 `None`.
-    search: Option<Result<Vec<Hit>, String>>,
-    searched: bool,
+    /// 우측 검색 패널.
+    search: search_view::SearchUi,
     /// 저장소마다 따로 적는 커밋 메시지 칸. 소스 제어 패널을 그릴 때 만든다.
     commit_inputs:
         std::collections::HashMap<PathBuf, Entity<gpui_kit::component::input::TextareaState>>,
@@ -351,14 +351,7 @@ const MAX_ALERTS: usize = 100;
 
 impl CozzleApp {
     pub fn new(roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr("app.search.placeholder")));
-        cx.subscribe(&search_input, |this, _, event, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.run_search(cx);
-            }
-        })
-        .detach();
+        let search = search_view::SearchUi::new(window, cx);
         let rename_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("app.tab.rename_placeholder")));
         cx.subscribe_in(
@@ -458,9 +451,7 @@ impl CozzleApp {
             agent_done: Default::default(),
             tab_branches: Default::default(),
             terminal_notices: Default::default(),
-            search_input,
-            search: Some(Ok(Vec::new())),
-            searched: false,
+            search,
             commit_inputs: Default::default(),
             scm: Default::default(),
             git_busy: Default::default(),
@@ -1145,28 +1136,6 @@ impl CozzleApp {
         if changed {
             self.apply_settings(cx);
         }
-    }
-
-    fn run_search(&mut self, cx: &mut Context<Self>) {
-        let query = self.search_input.read(cx).value().trim().to_owned();
-        if query.is_empty() || self.search.is_none() {
-            return;
-        }
-        let root = self.workspaces[self.active_workspace].root.clone();
-        self.search = None;
-        self.searched = true;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let found = cx
-                .background_spawn(async move { ws_git::search(&root, &query) })
-                .await;
-            this.update(cx, |this, cx| {
-                this.search = Some(found);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// 소스 제어 패널이 보이면 그 워크스페이스의 저장소 상태를 뒤에서 다시 읽는다.
@@ -2382,6 +2351,11 @@ impl CozzleApp {
                 move |_: &mut Self, _, cx| cx.open_with_system(&file),
             ));
         }
+        let folder = dir.clone();
+        entries.push(item(
+            tr("app.files.find_in_folder"),
+            move |this: &mut Self, window, cx| this.find_in_folder(&folder, window, cx),
+        ));
         let here = dir.clone();
         entries.push(item(
             tr("app.menu.open_terminal_here"),
@@ -3845,6 +3819,8 @@ impl Render for CozzleApp {
             .map(|p| self.render_palette(p, false, cx));
         div()
             .track_focus(&self.focus)
+            // 터미널 밖에서만 거는 단축키(F4 등)가 기댈 바깥 맥락.
+            .key_context("Cozzle")
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
                 this.on_modifiers(event.modifiers, cx)
             }))
@@ -4261,9 +4237,19 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     )
     .on_action(cx.listener(|this: &mut A, _: &ShowSearch, window, cx| {
         this.jump_panel(Panel::Search, cx);
-        let focus = this.search_input.read(cx).focus_handle(cx);
+        let focus = this.search.query.read(cx).focus_handle(cx);
         focus.focus(window, cx);
     }))
+    .on_action(
+        cx.listener(|this: &mut A, _: &NextSearchResult, window, cx| {
+            this.step_search(1, window, cx)
+        }),
+    )
+    .on_action(
+        cx.listener(|this: &mut A, _: &PreviousSearchResult, window, cx| {
+            this.step_search(-1, window, cx)
+        }),
+    )
     .on_action(cx.listener(|this: &mut A, _: &ShowAgent, _, cx| this.jump_panel(Panel::Agent, cx)))
     .on_action(cx.listener(|this: &mut A, _: &ShowNotifications, _, cx| {
         this.jump_panel(Panel::Notifications, cx)
@@ -6405,11 +6391,17 @@ impl CozzleApp {
                     .id("inspector-body")
                     .flex_1()
                     .min_h(px(0.))
-                    .overflow_y_scroll()
                     .px(px(8.))
                     .pb(px(8.))
+                    // 검색 결과는 수만 줄이라 목록이 보이는 줄만 그리며 스스로 굴린다.
+                    .when(self.panel != Panel::Search, |d| d.overflow_y_scroll())
+                    .when(self.panel == Panel::Search, |d| d.flex().flex_col())
                     .child(crate::motion::appear(
-                        div().child(body),
+                        div()
+                            .when(self.panel == Panel::Search, |d| {
+                                d.flex_1().min_h(px(0.)).flex().flex_col()
+                            })
+                            .child(body),
                         ("panel-body", self.panel as usize),
                         crate::motion::FADE,
                     )),
@@ -7229,101 +7221,6 @@ impl CozzleApp {
                         cx,
                     )),
             )
-    }
-
-    fn render_search(&self, cx: &Context<Self>) -> impl IntoElement {
-        let body: AnyElement = match &self.search {
-            None => note(tr("app.search.searching")).into_any_element(),
-            Some(Err(error)) => status_line(error.clone(), true)
-                .px(px(10.))
-                .into_any_element(),
-            Some(Ok(hits)) if hits.is_empty() && self.searched => {
-                note(tr("app.search.empty")).into_any_element()
-            }
-            Some(Ok(hits)) => {
-                let mut rows: Vec<AnyElement> = Vec::new();
-                let mut last_path: Option<&str> = None;
-                for hit in hits {
-                    if last_path != Some(hit.path.as_str()) {
-                        last_path = Some(hit.path.as_str());
-                        rows.push(
-                            div()
-                                .px(px(10.))
-                                .pt(px(8.))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .truncate()
-                                .child(hit.path.clone())
-                                .into_any_element(),
-                        );
-                    }
-                    let file = self.workspaces[self.active_workspace].root.join(&hit.path);
-                    let root = self.workspaces[self.active_workspace].root.clone();
-                    let place = format!("{}:{}", hit.path, hit.line);
-                    let line_text = hit.text.clone();
-                    rows.push(
-                        div()
-                            .h(px(22.))
-                            .px(px(10.))
-                            .rounded(px(6.))
-                            .hover(|s| s.bg(rgba(0xFFFFFF0F)))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                    let open = file.clone();
-                                    let mut entries = vec![
-                                        item(
-                                            tr("common.open_default_app"),
-                                            move |_: &mut Self, _, cx| cx.open_with_system(&open),
-                                        ),
-                                        separator(),
-                                        copy_entry(tr("app.search.copy_place"), place.clone()),
-                                        copy_entry(tr("app.search.copy_line"), line_text.clone()),
-                                    ];
-                                    entries.extend(path_entries(
-                                        file.clone(),
-                                        Some(root.clone()),
-                                        tr("common.copy_path"),
-                                    ));
-                                    this.open_menu(event.position, entries, cx);
-                                }),
-                            )
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .text_size(px(12.))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .w(px(32.))
-                                    .text_color(theme::text_muted())
-                                    .font_family(theme::mono_font())
-                                    .child(hit.line.to_string()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .text_color(theme::text_secondary())
-                                    .child(hit.text.clone()),
-                            )
-                            .into_any_element(),
-                    );
-                }
-                div().flex().flex_col().children(rows).into_any_element()
-            }
-        };
-        div()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .px(px(10.))
-                    .pt(px(10.))
-                    .child(Input::new(&self.search_input)),
-            )
-            .child(body)
     }
 
     fn render_agent(&self, cx: &Context<Self>) -> impl IntoElement {

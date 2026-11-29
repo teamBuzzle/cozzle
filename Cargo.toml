@@ -39,6 +39,9 @@ lsp-types = { version = "0.97", features = ["proposed"] }
 # Codex가 압축해 둔 옛 세션 기록(.jsonl.zst)의 앞부분을 푼다. 순수 Rust 디코더.
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 serde_json = "1.0.154"
+# 우측 패널 파일 찾기: .gitignore를 따르는 걷기와 검색식. 둘 다 이미 의존 트리에 있는 판이다.
+ignore = "0.4.35"
+regex = "1.13"
 # Claude Code 키체인 항목 이름의 설정 폴더 해시. 이미 의존 트리에 있는 판이다.
 sha2 = "0.11"
 # 로그인 정보의 2단계 인증 코드(HMAC-SHA1). 이미 다른 의존성이 쓰는 판이다.

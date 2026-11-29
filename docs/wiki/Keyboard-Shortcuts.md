@@ -59,6 +59,7 @@ Number keys (`⌘1` → `Ctrl+1`) and `⌘↩` (`Ctrl+Enter`) only swap `⌘` fo
 | Files | `⇧⌘E` | `Ctrl+Alt+Shift+E` |
 | Source Control | `⇧⌘G` | `Ctrl+Alt+Shift+G` |
 | Search | `⇧⌘F` | `Ctrl+Alt+Shift+F` |
+| Next or previous search result (not in a terminal) | `F4`, `⇧F4` | `F4`, `Shift+F4` |
 | Agent | `⇧⌘S` | `Ctrl+Alt+Shift+S` |
 | Notifications | `⇧⌘N` | `Ctrl+Alt+Shift+N` |
 | Clear all notifications | `⌥⌘K` | `Ctrl+Alt+K` |

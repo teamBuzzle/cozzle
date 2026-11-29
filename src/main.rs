@@ -35,6 +35,7 @@ mod pty_client;
 #[allow(dead_code)]
 mod pty_proto;
 mod scm;
+mod search;
 mod session;
 mod sessions;
 mod settings;

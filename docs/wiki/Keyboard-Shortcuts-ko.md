@@ -59,6 +59,7 @@ macOS 밖에서는 `⌘`를 `Ctrl`로 바꿉니다. 글자·기호 키의 `Ctrl`
 | 파일 | `⇧⌘E` | `Ctrl+Alt+Shift+E` |
 | 소스 제어 | `⇧⌘G` | `Ctrl+Alt+Shift+G` |
 | 검색 | `⇧⌘F` | `Ctrl+Alt+Shift+F` |
+| 다음·이전 검색 결과(터미널 밖) | `F4`, `⇧F4` | `F4`, `Shift+F4` |
 | 에이전트 | `⇧⌘S` | `Ctrl+Alt+Shift+S` |
 | 알림 | `⇧⌘N` | `Ctrl+Alt+Shift+N` |
 | 알림 모두 지우기 | `⌥⌘K` | `Ctrl+Alt+K` |

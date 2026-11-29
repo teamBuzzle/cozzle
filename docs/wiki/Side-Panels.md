@@ -29,6 +29,9 @@ sources:
   - id: file-ops
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/file_ops.rs
     title: "src/file_ops.rs"
+  - id: search
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/search.rs
+    title: "src/search.rs"
 ---
 
 English | [한국어](Side-Panels-ko.md)
@@ -75,6 +78,7 @@ Right-click a file or folder to change it without a terminal.[^app] On a file, *
 | **Open** (열기) | Files only. Opens the file in an editor tab that stays open. |
 | **Open to the Side** (옆 칸에 열기) | Files only, while the workspace is in [split view](Workspaces-and-Tabs.md#split-view). Opens the file in the other pane. |
 | **Open in Default App** (기본 앱으로 열기) | Files only. |
+| **Find in Folder…** (폴더에서 찾기…) | Opens [Search](#search) with **Files to include** set to that folder. |
 | **Open Terminal Here** (여기서 터미널 열기) | Opens a terminal tab in that folder. |
 | **Cut** (잘라내기), **Copy** (복사), **Paste** (붙여넣기) | Moves or copies the item into another folder. **Paste** shows only after **Cut** or **Copy**. A cut item is pasted once. |
 | **Duplicate** (복제) | Copies the item next to itself. |
@@ -143,14 +147,44 @@ The list refreshes every few seconds and right after each action. Errors appear 
 
 ## Search
 
-Type in the search box and press Enter. cozzle searches with `git grep`.
+Press `⇧⌘F` and type. cozzle searches the workspace 0.3 seconds after you stop typing, or right away when you press Enter.[^search] A new search stops the one still running, and the screen does not wait for it.
 
-- The search ignores case and matches the text literally (not a regular expression).
-- It covers files that Git tracks and new files that are not ignored. Binary files are skipped.
-- It shows up to 500 matching lines.
-- Right-click a result for **Open with default app**, **Copy file:line** (파일:줄 복사), **Copy line** (줄 내용 복사) and **Copy path**.
+The buttons in the search box change how the text matches:
 
-Agents run the same search with `cozzle search <query>`.
+| Button | What it does |
+|---|---|
+| **Match Case** (대소문자 구분) | Upper and lower case must match. |
+| **Match Whole Word** (단어 단위로) | Matches only whole words. |
+| **Use Regular Expression** (정규식 사용) | Reads the text as a regular expression. An invalid expression shows its error below the box. |
+
+Which files it searches:
+
+- Files that Git tracks, and new files that `.gitignore` does not ignore. This also works in a folder that is not a Git repository, and in a workspace that holds several repositories. Binary files, files over 16 MB and the `.git` folder are skipped.
+- Click **Include/Exclude Files** (`…`) to show **Files to include** (포함할 파일) and **Files to exclude** (제외할 파일). Write globs separated by commas, for example `src/**/*.rs, !*.min.js`. A `!` in the include box excludes. A folder name such as `docs` covers the files inside it.
+- The eye button in **Files to exclude** is **Search Ignored Files** (무시된 파일도 찾기). It also searches files that `.gitignore` ignores.
+
+Results:
+
+- Results are grouped by file, with the file icon, name, folder and number of matches. Click a file row to collapse or expand it. The line above the list reads, for example, `12 results in 3 files`, with buttons to **Collapse All**/**Expand All** (모두 접기/펼치기) and **Clear Results** (결과 지우기).
+- Each row shows the line with the match highlighted and the line number. Click a row to open the file at that line with the match selected. A single click opens a preview tab; a double click opens a tab that stays.
+- `F4` and `⇧F4` open the next and the previous match. In the result list, `↑` and `↓` move the selection and Enter opens it. `F4` does nothing while a terminal has focus, so terminal programs still get it.
+- cozzle collects at most 20,000 matches and then shows `showing first 20000`.
+- Right-click a match for **Open in Default App**, **Copy File:Line** (파일:줄 복사), **Copy Line Text** (줄 내용 복사) and **Copy Path**. Right-click a file row for **Open** and **Copy Path**.
+
+### Replace
+
+1. Click the arrow left of the search box to show the **Replace** (바꾸기) box, and type the new text. Each result shows the old text struck through and the new text next to it.
+2. Replace:
+   - **Replace All** (모두 바꾸기) in the replace box asks first, for example `Replace 12 occurrences in 3 files?`.
+   - Point at a file row and click **Replace in File** (이 파일에서 바꾸기), or point at a match and click **Replace** (바꾸기). These do not ask.
+3. cozzle searches again after it replaces.
+
+- With **Use Regular Expression**, `$1` and `${name}` in the new text insert the captured groups.
+- Line endings (`\n` or `\r\n`) stay as they were. A match never spans two lines.
+- cozzle writes only files inside the workspace folder, and skips binary files and files that are not UTF-8 text.
+- A file that is open in an editor tab with unsaved changes is not changed. cozzle lists it in [Notifications](#notifications). Editor tabs without unsaved changes load the new text.
+
+Agents search with `cozzle search <query>`. It runs `git grep`, ignores case and matches the text literally.
 
 ## Agent
 
@@ -237,3 +271,4 @@ Notifications that arrive while you are not viewing this section put an unread d
 [^notify]: [src/notify.rs](../../src/notify.rs)
 [^file-ops]: [src/file_ops.rs](../../src/file_ops.rs)
 [^scm]: [src/scm_view.rs](../../src/scm_view.rs), [src/scm.rs](../../src/scm.rs)
+[^search]: [src/search.rs](../../src/search.rs)

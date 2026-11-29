@@ -27,6 +27,8 @@ actions!(
         ShowFiles,
         ShowSourceControl,
         ShowSearch,
+        NextSearchResult,
+        PreviousSearchResult,
         ShowAgent,
         ShowNotifications,
         ShowSettings,
@@ -140,6 +142,8 @@ pub struct Shortcut {
     pub action: Box<dyn Action>,
     /// 설정 패널 목록에 따로 보일지. 번호 키는 한 줄로 묶어 보인다.
     pub listed: bool,
+    /// 터미널에 포커스가 있으면 걸지 않는다. F4처럼 터미널 프로그램이 쓰는 키.
+    outside_terminal: bool,
 }
 
 impl Shortcut {
@@ -154,6 +158,7 @@ fn row(label: &str, mac: &str, action: impl Action) -> Shortcut {
         mac: mac.to_owned(),
         action: Box::new(action),
         listed: true,
+        outside_terminal: false,
     }
 }
 
@@ -204,6 +209,18 @@ pub fn table() -> Vec<Shortcut> {
             ShowSourceControl,
         ),
         row(tr("shortcuts.show_search"), "cmd-shift-f", ShowSearch),
+        Shortcut {
+            outside_terminal: true,
+            ..row(tr("shortcuts.next_search_result"), "f4", NextSearchResult)
+        },
+        Shortcut {
+            outside_terminal: true,
+            ..row(
+                tr("shortcuts.previous_search_result"),
+                "shift-f4",
+                PreviousSearchResult,
+            )
+        },
         row(tr("shortcuts.show_agent"), "cmd-shift-s", ShowAgent),
         row(
             tr("shortcuts.show_notifications"),
@@ -355,12 +372,23 @@ pub fn display(keys: &str) -> String {
 }
 
 pub fn bindings(cx: &App) -> Vec<KeyBinding> {
-    let main = table().into_iter().map(|s| (host_keys(&s.mac), s.action));
+    let not_terminal = gpui_kit::KeyBindingContextPredicate::parse(&format!(
+        "!{}",
+        gpui_cn::terminal::KEY_CONTEXT
+    ))
+    .ok()
+    .map(std::rc::Rc::new);
+    let main = table().into_iter().map(|s| {
+        let context = s.outside_terminal.then(|| not_terminal.clone()).flatten();
+        (host_keys(&s.mac), s.action, context)
+    });
     let extra = extra_bindings()
         .into_iter()
-        .map(|(keys, action)| (host_keys(keys), action));
+        .map(|(keys, action)| (host_keys(keys), action, None));
     main.chain(extra)
-        .filter_map(|(keys, action)| KeyBinding::load(&keys, action, None, false, None, cx).ok())
+        .filter_map(|(keys, action, context)| {
+            KeyBinding::load(&keys, action, context, false, None, cx).ok()
+        })
         .collect()
 }
 

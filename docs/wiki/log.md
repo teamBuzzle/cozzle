@@ -9,6 +9,7 @@
 * **Update**: AI Agents: new section on agent status in the sidebar (**Working**, **Needs Input**, **Done**, the working folder branch) and the `cozzle-cli agent-hook` hooks added with `--settings`. Security and Privacy: what the hook keeps in `<session_id>.state`.
 * **Update**: Workspaces and Tabs: the × on sidebar tab rows (closes idle tabs at once, asks when a program runs or changes are unsaved) and on workspace rows (always asks, with the tab and running program counts).
 * **Update**: Rewrote Source Control in Right panel: multi-line message box, Commit with Commit & Push, Commit & Sync and Amend Last Commit, the per-repository toolbar (branch switch and new branch, Sync with counts, Fetch, Pull, Push, Stash, Pop), Merge/Staged/Changes groups with stage, unstage and discard, inline changes, the file right-click menu, and Initialize Repository. The shortcut-target hint line is gone.
+* **Update**: Rewrote Search in Right panel: search as you type, **Match Case**, **Match Whole Word** and **Use Regular Expression** buttons, **Files to include** and **Files to exclude** globs, **Search Ignored Files**, results grouped by file with collapse, the 20,000-match limit, opening a match with the text selected, `F4`/`⇧F4`, and Replace (**Replace All** with confirmation, per file and per match, line endings kept, unsaved tabs skipped). Added **Find in Folder…** to the file tree menu and `F4`/`⇧F4` to Keyboard shortcuts.
 
 ## 2026-11-28
 
