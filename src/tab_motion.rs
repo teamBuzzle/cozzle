@@ -190,6 +190,8 @@ pub(super) struct Motion {
     zone: Option<Zone>,
     /// 나눠 볼 때 다른 칸 탭을 이 칸 본문 위로 끄는 중이면 그 칸.
     pane_target: Option<usize>,
+    /// 놓을 자리(`zone`·`pane_target`) 위로 끄는 탭.
+    over: Option<DraggedTab>,
     preview: Rc<Cell<bool>>,
     /// 다른 칸의 탭을 이 칸 탭 줄 위로 끄는 중이면 (칸, 놓을 자리).
     foreign: Option<(usize, usize)>,
@@ -627,6 +629,24 @@ impl CozzleApp {
             self.motion.zone = zone;
             cx.notify();
         }
+        if zone.is_some() {
+            self.motion.over = Some(event.drag(cx).clone());
+        }
+    }
+
+    /// 끌기를 놓은 뗌을 아무도 받지 않았으면, 끄는 동안 고른 놓을 자리(칸 본문·본문 가장자리)에 놓는다.
+    pub(super) fn drop_on_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dragged) = self.motion.over.take() else {
+            return;
+        };
+        if let Some(pane) = self.motion.pane_target {
+            self.drop_on_pane(&dragged, pane, window, cx);
+        } else if self.motion.zone.is_some() {
+            self.drop_on_body(&dragged, window, cx);
+        } else {
+            return;
+        }
+        cx.stop_active_drag(window);
     }
 
     /// 가운데 영역에 놓았다. 가장자리면 끈 탭을 그쪽 칸에 보인다.
@@ -654,6 +674,7 @@ impl CozzleApp {
             self.motion.zone = None;
             self.motion.foreign = None;
             self.motion.pane_target = None;
+            self.motion.over = None;
         }
     }
 
@@ -677,6 +698,9 @@ impl CozzleApp {
         if target != self.motion.pane_target {
             self.motion.pane_target = target;
             cx.notify();
+        }
+        if target.is_some() {
+            self.motion.over = Some(event.drag(cx).clone());
         }
     }
 }

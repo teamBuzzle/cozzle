@@ -621,6 +621,11 @@ impl Browser {
     /// 주소 칸에 키 입력을 주고 주소 전체를 고른다.
     /// 웹뷰가 운영체제 키보드 포커스를 쥐고 있으면 gpui 포커스만 옮겨서는 글자가 페이지로 가므로,
     /// 운영체제 포커스도 앱 화면으로 돌린다.
+    /// 페이지를 눌러 고른 탭: 앱 포커스를 페이지에 둔다. 운영체제 키 입력 자리는 누른 웹뷰가 가져간다.
+    pub fn focus_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+    }
+
     pub fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.view.read(cx).raw().focus_parent().ok();
         self.address.update(cx, |input, cx| {
@@ -1253,7 +1258,34 @@ impl Browser {
             "bounds": [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)],
             "focused": self.focus.is_focused(window)
                 || self.address.read(cx).focus_handle(cx).is_focused(window),
+            "native": self.native_frame(cx),
         })
+    }
+
+    /// 운영체제 웹뷰의 실제 자리(창 왼쪽 위 원점, [x, y, 너비, 높이])와 숨김. gpui가 아는 자리와 어긋나는지 본다.
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    fn native_frame(&self, cx: &App) -> serde_json::Value {
+        use objc2_app_kit::NSView;
+        use wry::WebViewExtMacOS as _;
+        let webview = self.view.read(cx).raw().webview();
+        let view: &NSView = &webview;
+        let Some(window) = view.window() else {
+            return serde_json::Value::Null;
+        };
+        let Some(content) = window.contentView() else {
+            return serde_json::Value::Null;
+        };
+        let f = view.convertRect_toView(view.bounds(), None);
+        let h = content.frame().size.height;
+        serde_json::json!({
+            "frame": [f.origin.x, h - f.origin.y - f.size.height, f.size.width, f.size.height],
+            "hidden": view.isHiddenOrHasHiddenAncestor(),
+        })
+    }
+
+    #[cfg(all(debug_assertions, not(target_os = "macos")))]
+    fn native_frame(&self, _: &App) -> serde_json::Value {
+        serde_json::Value::Null
     }
 
     /// 기기 크기에 맞춰 페이지 배율을 바꾼다. CSS 너비가 기기 너비가 되도록 줄인다.
@@ -1668,6 +1700,136 @@ unsafe extern "C-unwind" fn make_first_responder(
     unsafe { original(this, cmd, responder) }
 }
 
+/// 감싸기 전 `-[GPUIWindow sendEvent:]` 구현.
+#[cfg(target_os = "macos")]
+static ORIGINAL_SEND_EVENT: std::sync::OnceLock<objc2::runtime::Imp> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+thread_local! {
+    /// 지금 눌린 마우스 단추를 웹뷰(페이지) 위에서 눌렀는지.
+    static PAGE_PRESS: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(target_os = "macos")]
+type SendEvent = unsafe extern "C-unwind" fn(
+    *mut objc2::runtime::AnyObject,
+    objc2::runtime::Sel,
+    *mut objc2::runtime::AnyObject,
+);
+
+/// 앱 화면에서 시작한 끌기가 웹뷰 위를 지날 때도 앱이 받게 한다. gpui 창의 `sendEvent:`는 포인터 아래가
+/// 웹뷰 같은 운영체제 뷰면 끌기 이벤트에 "운영체제 뷰 몫" 표시를 달아 넘기는데, AppKit은 끌기를 누름을
+/// 받은 뷰(gpui 뷰)로 보내고 gpui 뷰는 그 표시를 보고 버린다. 그래서 경계·탭을 끌다 브라우저 칸에 들어가면
+/// 끌기가 멈췄다. 누름이 웹뷰 밖이었으면 끌기는 그 표시 없이 NSWindow 기본 길로 보낸다. 앱 시작 때 한 번 부른다.
+#[cfg(target_os = "macos")]
+pub fn install_drag_guard() {
+    use objc2::runtime::{AnyClass, Imp};
+    let Some(window) = AnyClass::get(c"GPUIWindow") else {
+        return;
+    };
+    let Some(method) = window.instance_method(objc2::sel!(sendEvent:)) else {
+        return;
+    };
+    ORIGINAL_SEND_EVENT.get_or_init(|| {
+        let ours: SendEvent = send_event;
+        // SAFETY: 원래 메서드와 같은 (self, _cmd, id) -> void 모양이다.
+        unsafe { method.set_implementation(std::mem::transmute::<SendEvent, Imp>(ours)) }
+    });
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C-unwind" fn send_event(
+    this: *mut objc2::runtime::AnyObject,
+    cmd: objc2::runtime::Sel,
+    event: *mut objc2::runtime::AnyObject,
+) {
+    use objc2::msg_send;
+    // SAFETY: AppKit이 넘긴 창·이벤트는 살아 있는 객체다.
+    if let (Some(window), Some(native)) = unsafe { (this.as_ref(), event.as_ref()) } {
+        let kind: usize = unsafe { msg_send![native, type] };
+        match drag_route(kind, PAGE_PRESS.get()) {
+            Route::Press => PAGE_PRESS.set(pressed_on_page(window, native)),
+            Route::Plain => {
+                // SAFETY: GPUIWindow는 NSWindow의 하위 클래스다.
+                unsafe {
+                    let _: () = msg_send![super(window, objc2::class!(NSWindow)), sendEvent: native];
+                }
+                return;
+            }
+            Route::Release => PAGE_PRESS.set(false),
+            Route::Original => {}
+        }
+    }
+    let Some(original) = ORIGINAL_SEND_EVENT.get() else {
+        return;
+    };
+    // SAFETY: install_drag_guard에서 같은 모양의 원래 구현을 저장했다.
+    let original = unsafe { std::mem::transmute::<objc2::runtime::Imp, SendEvent>(*original) };
+    unsafe { original(this, cmd, event) }
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, PartialEq)]
+enum Route {
+    /// 누름: 어디서 눌렀는지 적고 원래 길로.
+    Press,
+    /// 앱 화면에서 누른 끌기: NSWindow 기본 길로.
+    Plain,
+    /// 뗌: 적은 것을 지우고 원래 길로.
+    Release,
+    Original,
+}
+
+/// NSEventType과 누름 자리로 이벤트를 어느 길로 보낼지 고른다.
+#[cfg(any(target_os = "macos", test))]
+fn drag_route(kind: usize, page_press: bool) -> Route {
+    match kind {
+        // LeftMouseDown·RightMouseDown·OtherMouseDown.
+        1 | 3 | 25 => Route::Press,
+        // LeftMouseDragged·RightMouseDragged·OtherMouseDragged.
+        6 | 7 | 27 if !page_press => Route::Plain,
+        // LeftMouseUp·RightMouseUp·OtherMouseUp.
+        2 | 4 | 26 => Route::Release,
+        _ => Route::Original,
+    }
+}
+
+/// 지금 처리 중인 누름이 웹뷰(페이지) 위인지. 웹뷰는 gpui 뒤쪽 히트박스를 모두 막아(BlockMouse) 그 자리 누름에는
+/// 칸 같은 바깥 요소의 누름 처리가 돌지 않는다. 그런 곳은 이것으로 페이지 누름을 따로 받는다.
+#[cfg(target_os = "macos")]
+pub fn pressing_page() -> bool {
+    PAGE_PRESS.get()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn pressing_page() -> bool {
+    false
+}
+
+/// 누름 자리 맨 위의 뷰가 웹뷰(안)인지.
+#[cfg(target_os = "macos")]
+fn pressed_on_page(window: &objc2::runtime::AnyObject, event: &objc2::runtime::AnyObject) -> bool {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSPoint;
+    // SAFETY: 메인 스레드에서 AppKit 뷰 계층을 읽기만 한다.
+    unsafe {
+        let content: Option<objc2::rc::Retained<AnyObject>> = msg_send![window, contentView];
+        let Some(content) = content else {
+            return false;
+        };
+        let at: NSPoint = msg_send![event, locationInWindow];
+        let none: Option<&AnyObject> = None;
+        let parent: Option<objc2::rc::Retained<AnyObject>> = msg_send![&content, superview];
+        let local: NSPoint = match &parent {
+            Some(p) => msg_send![p, convertPoint: at, fromView: none],
+            None => at,
+        };
+        let hit: Option<objc2::rc::Retained<AnyObject>> = msg_send![&content, hitTest: local];
+        hit.is_some_and(|hit| page_of(&hit).is_some())
+    }
+}
+
 /// 응답자가 웹뷰거나 웹뷰 안의 뷰면 그 웹뷰.
 #[cfg(target_os = "macos")]
 fn page_of(
@@ -1907,6 +2069,20 @@ mod tests {
         SearchEngine, address_to_url, base64_decode, fit, origin_of, page_favicon, page_message,
         same_origin,
     };
+
+    #[test]
+    fn app_press_drags_skip_native_marking() {
+        use super::{Route, drag_route};
+        assert_eq!(drag_route(1, false), Route::Press);
+        // 앱 화면에서 누른 끌기만 기본 길로. 웹뷰에서 누른 끌기는 웹뷰가 받게 원래 길로.
+        assert_eq!(drag_route(6, false), Route::Plain);
+        assert_eq!(drag_route(27, false), Route::Plain);
+        assert_eq!(drag_route(6, true), Route::Original);
+        assert_eq!(drag_route(2, false), Route::Release);
+        // 움직임·바퀴는 건드리지 않는다.
+        assert_eq!(drag_route(5, false), Route::Original);
+        assert_eq!(drag_route(22, false), Route::Original);
+    }
 
     #[test]
     fn decodes_base64_favicons() {

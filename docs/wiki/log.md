@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-11-30
+
+* **Update**: Workspaces and Tabs (EN and KO): next to a browser tab, the split border (and sidebar borders) drag both ways over the page, a tab dropped on a browser pane moves there or splits toward that edge, and clicking a page in the other pane makes it active without moving typing to the address bar.
+
 ## 2026-11-29
 
 * **Update**: Browser (EN and KO): a tab shown in cozzle stays visible to the page (`document.visibilityState`, animation frames, CSS transitions) while another window covers cozzle.

@@ -93,7 +93,8 @@ Split the center into two panes to see two tabs of the same workspace at once.[^
 
 `⌘\` (`Ctrl+Shift+\` outside macOS) turns the split on and off. When it turns on, it shows the next tab (or the previous one, if there is no next tab) in the right pane.
 
-- The pane you click is highlighted. Shortcuts and closing a tab apply to that pane.
+- The pane you click is highlighted. Shortcuts and closing a tab apply to that pane. Clicking a page in a browser pane makes that pane active and leaves typing in the page.
+- A browser pane works like any other: a border or a tab dragged over the page keeps following the pointer, and a tab dropped on the page moves to that pane (or, without a split, splits toward that edge).
 - Selecting another tab changes the tab in the active pane.
 - The split comes back with [session restore](Getting-Started.md#session-restore).
 

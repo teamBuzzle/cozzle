@@ -334,6 +334,22 @@ impl CozzleApp {
         }
     }
 
+    /// 다른 칸의 페이지(웹뷰)를 눌렀다. 그 칸 탭을 보는 탭으로 하되, 키 입력은 누른 페이지가 받으므로
+    /// `focus_pane`처럼 주소 줄로 옮기지 않는다(옮기면 웹뷰가 키 입력 자리를 내놓고 주소가 골라졌다).
+    fn press_page_pane(&mut self, pane: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_split();
+        let Some(id) = self.active_split().map(|s| s.shown[pane]) else {
+            return;
+        };
+        if let Some((w, t)) = self.find_tab(id) {
+            self.select_tab(w, t);
+            if let Some(browser) = self.workspaces[w].tabs[t].browser.clone() {
+                browser.update(cx, |b, cx| b.focus_page(window, cx));
+            }
+            cx.notify();
+        }
+    }
+
     /// 세션 파일에 적을 나누기. 탭 id는 다시 켜면 바뀌므로 워크스페이스 안의 순서로 적는다.
     pub(super) fn saved_split(&self) -> Option<crate::session::SavedSplit> {
         let split = self.split.as_ref()?;
@@ -485,11 +501,15 @@ impl CozzleApp {
                     this.drag_over_body(event, cx)
                 }),
             )
-            .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
-                this.drop_on_body(dragged, window, cx)
-            }))
+            // 탭을 칸 본문·가장자리에 놓기. 히트박스로 받는 놓기(on_drop)는 브라우저 웹뷰가 gpui 뒤쪽을 막아
+            // (BlockMouse) 웹뷰 위에 놓으면 돌지 않았다. 끄는 동안 자리로 고른 놓을 곳에 히트박스 없이 놓는다.
+            // 맨 앞에 두어 놓기 처리 중 가장 나중에 돈다: 탭 줄처럼 앞에 있는 곳이 먼저 받으면 그대로 둔다.
+            .child(drop_catcher(cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                this.drop_on_target(window, cx)
+            })))
             .child(self.render_panes(cx))
-            .children(self.motion.zone_overlay())
+            // 놓을 자리 미리보기는 웹뷰 위에 그린다(deferred). 본문에 그리면 웹뷰에 가려졌다.
+            .children(self.motion.zone_overlay().map(deferred))
             .into_any_element()
     }
 
@@ -524,6 +544,7 @@ impl CozzleApp {
                     }
                 })
                 .when(pane == 1, |p| p.flex_1())
+                .relative()
                 // 터미널이 누름을 먼저 가져가도 칸이 바뀌게 잡는 단계에서 받는다.
                 .capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     if let Some(split) = this.active_split()
@@ -548,12 +569,15 @@ impl CozzleApp {
                                 this.drag_over_pane(pane, event, cx)
                             },
                         ))
-                        .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
-                            this.drop_on_pane(dragged, pane, window, cx)
-                        }))
                         .child(self.render_tab_body(t, cx))
-                        .children(self.motion.pane_overlay(pane)),
+                        .children(self.motion.pane_overlay(pane).map(deferred)),
                 )
+                // 페이지(웹뷰) 누름은 웹뷰가 칸의 히트박스를 막아 위 처리가 돌지 않는다. 히트박스 없이 칸 자리로 받는다.
+                .child(page_press(cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    if this.active_split().is_some_and(|split| split.active != pane) {
+                        this.press_page_pane(pane, window, cx);
+                    }
+                })))
         };
         // 칸 사이 손잡이. 두 칸 사이에 따로 자리를 잡아 어느 칸과도 겹치지 않는다. 칸 위에 겹쳐 그리면
         // 그 칸의 운영체제 뷰(브라우저 웹뷰)가 gpui보다 위에 있어 누름을 먼저 가져가고, gpui의 가림(occlude)으로는
@@ -638,6 +662,43 @@ impl CozzleApp {
             .inset_0()
             .into_any_element()
     }
+}
+
+/// 칸 자리에서 웹뷰(페이지)를 누르면 `listener`를 부르는 투명한 조각. 히트박스를 두지 않아 다른 누름을 막지 않는다.
+fn page_press(listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture
+                    && bounds.contains(&event.position)
+                    && crate::browser::pressing_page()
+                {
+                    listener(event, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
+/// 끝난 끌기의 뗌(MouseUp)을 히트박스 없이 받는 투명한 조각.
+fn drop_catcher(listener: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble && cx.has_active_drag() {
+                    listener(event, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
 }
 
 #[cfg(test)]

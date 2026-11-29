@@ -25,8 +25,9 @@
 //! - `dump-menu 파일` 열린 우클릭 메뉴 항목과 터미널의 고른 글을 JSON으로 남기기
 //! - `shot 파일` 창이 그린 한 프레임을 PNG로 쓰기(`shot` 기능으로 빌드했을 때만, 화면 녹화 없이)
 //! - `os-move x y` / `os-down x y` / `os-drag x1 y1 x2 y2 steps` / `os-up x y`(macOS) 운영체제 마우스 이벤트를
-//!   창의 뷰 계층에 넣기. 위 `down`·`drag`는 gpui에 바로 넣어 AppKit이 누를 뷰를 고르는 단계(웹뷰 같은 운영체제
-//!   뷰가 위에 있는지)를 건너뛴다. 실제 마우스와 같은 길로 확인할 때 쓴다. 누름을 받은 뷰를 로그에 `os-down`으로 적는다
+//!   앱 이벤트 대기열에 넣기(NSApplication → NSWindow `sendEvent:` → 뷰). 위 `down`·`drag`는 gpui에 바로 넣어
+//!   AppKit·gpui 창이 이벤트를 웹뷰 같은 운영체제 뷰와 나누는 단계를 건너뛴다. 실제 마우스와 같은 길로 확인할 때
+//!   쓴다. 사용자 커서·다른 앱은 건드리지 않는다. 누름 자리 맨 위 뷰를 로그에 `os-down`으로 적는다
 
 use std::time::Duration;
 
@@ -85,7 +86,11 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                             })
                         });
                         let Ok(Ok(state)) = dumped else { return };
-                        let _ = std::fs::write(target, state.to_string());
+                        // 다 쓴 뒤 이름을 바꿔, 파일이 생기기를 기다리는 스크립트가 반쯤 쓴 글을 읽지 않게 한다.
+                        let part = format!("{target}.part");
+                        if std::fs::write(&part, state.to_string()).is_ok() {
+                            let _ = std::fs::rename(&part, &target);
+                        }
                     }
                     Some("dump-restore") => {
                         let path = line["dump-restore".len()..].trim().to_owned();
@@ -355,12 +360,10 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
     .detach();
 }
 
-/// 운영체제 마우스 이벤트를 창의 뷰 계층에 넣는다. 실제 마우스처럼 AppKit이 누를 뷰를 고르고,
+/// 운영체제 마우스 이벤트를 앱 이벤트 대기열에 넣는다. 실제 마우스처럼 NSWindow가 이벤트를 나누고,
 /// 누른 뒤의 끌기·뗌은 누른 뷰가 받는다.
 #[cfg(target_os = "macos")]
 mod native {
-    use std::cell::RefCell;
-
     use gpui_kit::{Pixels, Point};
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
@@ -373,11 +376,6 @@ mod native {
         Down,
         Drag,
         Up,
-    }
-
-    thread_local! {
-        /// 누름을 받은 뷰. 끌기·뗌은 AppKit처럼 이 뷰로 보낸다.
-        static PRESSED: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
     }
 
     /// 가장 큰 창(이 앱의 주 창).
@@ -397,12 +395,16 @@ mod native {
         }
     }
 
+    /// 마우스 이벤트(NSEvent)를 앱 이벤트 대기열 끝에 넣는다(`NSApp postEvent:atStart:`). 실제 마우스처럼
+    /// NSApplication → NSWindow `sendEvent:`(gpui가 웹뷰 같은 운영체제 뷰와 나누는 곳) → 뷰 길을 지난다.
+    /// 뷰 메서드를 바로 부르면 그 나누는 단계를 건너뛴다. Quartz 이벤트(CGEventPost*)는 손쉬운 사용 권한을
+    /// 묻고, HID로 보내면 사용자 커서가 움직여 쓰지 않는다.
     pub fn send(kind: Kind, position: Point<Pixels>) {
         let Some(window) = main_window() else {
             eprintln!("os 입력: 창이 없습니다");
             return;
         };
-        // SAFETY: 메인 스레드에서 만든 이벤트를 창의 뷰에 넘긴다. 사용자 커서는 건드리지 않는다.
+        // SAFETY: 메인 스레드에서 AppKit 값을 읽고 만든 이벤트를 앱 대기열에 넣는다.
         unsafe {
             let content: Option<Retained<AnyObject>> = msg_send![&window, contentView];
             let Some(content) = content else {
@@ -414,6 +416,20 @@ mod native {
                 f32::from(position.x) as f64,
                 frame.size.height - f32::from(position.y) as f64,
             );
+            // 그 자리 맨 위의 뷰(AppKit이 누름을 줄 뷰).
+            let none: Option<&AnyObject> = None;
+            let parent: Option<Retained<AnyObject>> = msg_send![&content, superview];
+            let local: NSPoint = match &parent {
+                Some(p) => msg_send![p, convertPoint: at, fromView: none],
+                None => at,
+            };
+            let target: Option<Retained<AnyObject>> = msg_send![&content, hitTest: local];
+            if let (Kind::Down, Some(target)) = (kind, &target) {
+                let name: Retained<AnyObject> = msg_send![target, className];
+                let name: *const std::ffi::c_char = msg_send![&name, UTF8String];
+                let name = std::ffi::CStr::from_ptr(name).to_string_lossy();
+                eprintln!("os-down {position:?}: {name}");
+            }
             let event_type: usize = match kind {
                 Kind::Move => 5,
                 Kind::Down => 1,
@@ -423,12 +439,7 @@ mod native {
             let number: isize = msg_send![&window, windowNumber];
             let info: Retained<AnyObject> = msg_send![class!(NSProcessInfo), processInfo];
             let time: f64 = msg_send![&info, systemUptime];
-            let none: Option<&AnyObject> = None;
-            let pressure: f32 = if matches!(kind, Kind::Move | Kind::Up) {
-                0.
-            } else {
-                1.
-            };
+            let pressure: f32 = if matches!(kind, Kind::Move | Kind::Up) { 0. } else { 1. };
             let event: Option<Retained<AnyObject>> = msg_send![
                 class!(NSEvent),
                 mouseEventWithType: event_type,
@@ -444,42 +455,17 @@ mod native {
             let Some(event) = event else {
                 return;
             };
-            let pressed = match kind {
-                Kind::Drag | Kind::Up => PRESSED.with_borrow(Clone::clone),
-                Kind::Move | Kind::Down => None,
-            };
-            // 누를 뷰는 AppKit이 고르는 그대로(그 자리 맨 위의 뷰) 고른다.
-            let target = pressed.or_else(|| {
-                let parent: Option<Retained<AnyObject>> = msg_send![&content, superview];
-                let local: NSPoint = match &parent {
-                    Some(p) => msg_send![p, convertPoint: at, fromView: none],
-                    None => at,
-                };
-                msg_send![&content, hitTest: local]
-            });
-            let Some(target) = target else {
-                return;
-            };
-            match kind {
-                Kind::Move => {
+            // 단추 없는 움직임은 AppKit이 실제 커서로 추적 영역을 따져 그 영역 주인 모두에게 보내므로, 대기열에
+            // 넣으면 아무 뷰도 받지 않는다. 창 전체 추적 영역을 둔 앱 뷰와 그 자리 뷰(웹뷰 등)에 바로 준다.
+            if let Kind::Move = kind {
+                let _: () = msg_send![&content, mouseMoved: &*event];
+                if let Some(target) = target.filter(|t| !std::ptr::eq(&**t, &*content)) {
                     let _: () = msg_send![&target, mouseMoved: &*event];
                 }
-                Kind::Down => {
-                    let name: Retained<AnyObject> = msg_send![&target, className];
-                    let name: *const std::ffi::c_char = msg_send![&name, UTF8String];
-                    let name = std::ffi::CStr::from_ptr(name).to_string_lossy();
-                    eprintln!("os-down {position:?}: {name}");
-                    PRESSED.set(Some(target.clone()));
-                    let _: () = msg_send![&target, mouseDown: &*event];
-                }
-                Kind::Drag => {
-                    let _: () = msg_send![&target, mouseDragged: &*event];
-                }
-                Kind::Up => {
-                    PRESSED.set(None);
-                    let _: () = msg_send![&target, mouseUp: &*event];
-                }
+                return;
             }
+            let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![&app, postEvent: &*event, atStart: false];
         }
     }
 }
