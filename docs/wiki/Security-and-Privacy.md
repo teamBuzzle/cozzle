@@ -86,7 +86,7 @@ cozzle does not read the Claude Code sign-in token or the Keychain, and it does 
 
 This uses no network. Codex usage is read from the Codex session log.
 
-The same `--settings` adds a hook that runs `cozzle-cli agent-hook` (the quoted path of cozzle's own CLI) for the agent status in the sidebar. Claude Code passes it the hook JSON. The command keeps only the state (working, waiting, idle), the waiting message, the Claude Code process ids and the session log path, in `<session_id>.state` in the same folder (mode 600). It prints nothing, runs nothing else, and deletes the file when the session ends.
+The same `--settings` adds a hook that runs `cozzle-cli agent-hook` (the quoted path of cozzle's own CLI) for the agent status in the sidebar. Claude Code passes it the hook JSON. The command keeps only the state (working, waiting, idle), the waiting message, the Claude Code process ids and the session log path, in `<session_id>.state` in the same folder (mode 600). For the AI Editing list it also appends to `<session_id>.edits` (mode 600) the paths that the edit tools changed and the start and end times and folder of each `Bash` command, never file contents or command text. That file keeps only its last 100 lines once it passes 16 KB. The command prints nothing, runs nothing else, and deletes both files when the session ends.
 
 ## The cozzle CLI channel
 
@@ -136,7 +136,7 @@ When an agent saves a login you gave it (`cozzle browser login save`), the passw
 | `~/.config/cozzle/session.json` | Workspace paths, tab names and working folders, browser addresses, editor file paths, agent session IDs, split view and sidebar state |
 | Operating system web view store | Site cookies, localStorage, IndexedDB. On macOS, `~/Library/WebKit/<app name>` and `~/Library/HTTPStorages/<app name>`. On Windows and Linux, a cozzle folder under the user data folder |
 | `~/.config/cozzle/logins.json` | The list of saved browser logins: site origin, user name, note, and whether a two-factor secret exists. No passwords |
-| `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/` | The latest Claude Code status line JSON and the agent state (`.state`) of each session (mode 600). Deleted after 7 days without change |
+| `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/` | The latest Claude Code status line JSON and the agent state (`.state`) and edit log (`.edits`) of each session (mode 600). Deleted after 7 days without change |
 | `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS). Readable only by you (mode 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | Installed extensions and user scripts, and the list of turned-off items |
 | `~/.cache/cozzle/avatars/` | Avatar images. File names are the MD5 hash of the email |

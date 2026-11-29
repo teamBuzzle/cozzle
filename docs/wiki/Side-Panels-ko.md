@@ -103,10 +103,10 @@ sources:
 - 목록 위 선을 끌면 높이가 바뀝니다. 선을 두 번 누르면 줄 수에 맞춘 높이로 돌아갑니다. 높이는 다시 켜도 남습니다.
 - 워크스페이스 폴더 안의 파일만 보입니다.
 
-에이전트의 세션 기록을 읽으므로 사용자가 직접 고친 파일은 대개 나오지 않습니다.
-- Claude Code: `Edit`, `MultiEdit`, `Write`, `NotebookEdit` 도구. 서브에이전트가 쓴 것도 포함합니다.
+에이전트가 알리는 것을 읽으므로 사용자가 직접 고친 파일은 대개 나오지 않습니다.
+- Claude Code: `Edit`, `MultiEdit`, `Write`, `NotebookEdit` 도구. 서브에이전트가 쓴 것도 포함합니다. cozzle이 Claude Code를 켤 때 붙이는 `cozzle-cli agent-hook` 훅과 세션 기록 두 곳에서 읽습니다. 세션 기록이 저장되지 않거나, 늦게 생기거나(제 워크트리에서 도는 서브에이전트), 탭과 잇기 어려워도 훅으로 잡습니다. 두 곳에서 온 같은 편집은 한 줄로 보입니다.
 - Codex: `apply_patch`로 바꾼 파일. 한 폴더에서 Codex 세션을 여럿 띄워도 탭마다 제 프로세스가 연 세션 기록을 따라갑니다.
-- 셸 명령(Claude Code `Bash`, Codex `exec_command`): 명령이 도는 동안 워크스페이스에서 수정 시각이 바뀐 파일. 그사이 직접 저장한 파일도 나올 수 있습니다. `.git`, `node_modules`, `target`, `.next`, `dist`, `build`는 건너뜁니다.
+- 셸 명령(Claude Code `Bash`, Codex `exec_command`): 명령이 도는 동안 워크스페이스에서 수정 시각이 바뀐 파일. Claude Code 명령이 워크스페이스 안의 Git 워크트리에서 돌면 그 워크트리를 봅니다. 그사이 직접 저장한 파일도 나올 수 있습니다. `.git`, `node_modules`, `target`, `.next`, `dist`, `build`는 건너뜁니다.
 
 ## 소스 제어
 

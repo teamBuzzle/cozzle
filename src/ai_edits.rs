@@ -9,6 +9,9 @@
 //! - 셸 명령(Claude `Bash`, Codex `exec_command` 등)으로 고친 파일은 기록에 경로가 없다. 명령이 시작된 때
 //!   (`timestamp`)부터 결과가 붙은 때까지 워크스페이스에서 수정 시각이 바뀐 파일을 그 명령의 편집으로 센다.
 //!
+//! - cozzle이 붙인 Claude Code 훅(`cozzle-cli agent-hook`)이 남기는 `<세션>.edits`도 읽는다. 세션 기록을 남기지 않는
+//!   세션, 기록이 늦게 생기는 서브에이전트, 기록 찾기가 빗나간 탭도 이것으로 잡는다. 탭은 훅 상태 파일의 `pids`로 잇는다.
+//!
 //! 기록은 지난번에 읽은 자리부터 새로 붙은 바이트만 읽는다. 끝나지 않은 줄은 다음에 읽는다.
 
 use std::collections::HashMap;
@@ -19,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 
+use crate::agent_state::{self, HookEdit};
 use crate::sessions::{self, Agent};
 
 /// 마지막 편집 뒤 목록에 남는 시간.
@@ -55,34 +59,52 @@ pub struct Tails {
     started: Option<SystemTime>,
     /// 결과를 기다리는 셸 명령: 호출 id → 시작한 때.
     shells: HashMap<String, SystemTime>,
+    /// 훅 편집 기록마다 (읽은 자리, 본 줄 중 가장 늦은 시각(밀리초)).
+    hooks: HashMap<PathBuf, (u64, u64)>,
     /// 지난번에 읽은 (프로세스 번호, 기록 파일, 읽은 자리). 화면 상태 덤프가 쓴다.
     pub watched: Vec<(Option<u32>, PathBuf, u64)>,
 }
 
 impl Tails {
-    /// 터미널마다 기록의 새 줄을 읽어 편집을 찾는다.
+    /// 터미널마다 기록의 새 줄을 읽어 편집을 찾는다. 같은 파일은 한 번만 낸다.
     pub fn poll(&mut self, targets: &[Target]) -> Vec<Found> {
         let started = *self.started.get_or_insert_with(SystemTime::now);
         let now = Instant::now();
-        let mut found = Vec::new();
+        let now_ms = unix_ms(SystemTime::now());
+        let hook_dir = sessions::statusline_dir();
+        let mut found: Vec<Found> = Vec::new();
         self.watched.clear();
         for target in targets {
+            let hook_files = match (target.agent, target.pid, &hook_dir) {
+                (Agent::Claude, Some(pid), Some(dir)) => agent_state::edit_files(dir, pid),
+                _ => Vec::new(),
+            };
+            // 훅이 셸 명령을 알려 주면 기록으로 같은 명령을 또 훑지 않는다.
+            let hooked = !hook_files.is_empty();
+            let mut paths = Vec::new();
+            for file in hook_files {
+                paths.extend(self.read_hook(&file, &target.root, now_ms));
+                let offset = self.hooks.get(&file).map_or(0, |(o, _)| *o);
+                self.watched.push((target.pid, file, offset));
+            }
             for file in self.files(target, now) {
                 let lines = self.read_new(&file, started, now);
                 let offset = self.offsets.get(&file).map_or(0, |(o, _)| *o);
                 self.watched.push((target.pid, file.clone(), offset));
                 for line in lines {
-                    let mut paths = match target.agent {
+                    paths.extend(match target.agent {
                         Agent::Claude => claude_paths(&line, &target.cwd),
                         Agent::Codex => codex_paths(&line, &target.cwd),
-                    };
+                    });
                     for shell in shell_events(&line, target.agent) {
                         match shell {
                             Shell::Start(id, at) => {
                                 self.shells.insert(id, at);
                             }
                             Shell::End(id) => {
-                                if let Some(at) = self.shells.remove(&id) {
+                                if let Some(at) = self.shells.remove(&id)
+                                    && !hooked
+                                {
                                     // 기록 시각과 파일 시각의 어긋남을 조금 봐준다.
                                     let since =
                                         at.checked_sub(Duration::from_secs(1)).unwrap_or(at);
@@ -91,17 +113,47 @@ impl Tails {
                             }
                         }
                     }
-                    found.extend(paths.into_iter().filter_map(|p| {
-                        Some(Found {
-                            agent: target.agent,
-                            path: inside(&p, &target.root)?,
-                            root: target.root.clone(),
-                        })
-                    }));
+                }
+            }
+            add_unique(&mut found, target.agent, &target.root, paths);
+        }
+        found
+    }
+
+    /// 훅 편집 기록의 새 줄에서 고친 파일. 지난 `TTL` 안의 줄만 받는다.
+    fn read_hook(&mut self, path: &Path, root: &Path, now_ms: u64) -> Vec<PathBuf> {
+        let Ok(len) = std::fs::metadata(path).map(|m| m.len()) else {
+            return Vec::new();
+        };
+        let (offset, last) = self.hooks.get(path).copied().unwrap_or((0, 0));
+        // 커져서 끝의 줄만 남기고 새로 썼으면 처음부터 읽되 이미 본 줄은 건너뛴다.
+        let shrunk = len < offset;
+        let from = if shrunk { 0 } else { offset };
+        let (lines, consumed) = read_lines(path, from, len);
+        let fresh = now_ms.saturating_sub(TTL.as_millis() as u64);
+        let mut newest = last;
+        let mut paths = Vec::new();
+        for edit in lines.iter().filter_map(|l| agent_state::parse_edit(l)) {
+            let at = match edit {
+                HookEdit::Files(at, _) | HookEdit::Shell(_, at, _) => at,
+            };
+            newest = newest.max(at);
+            if at < fresh || (shrunk && at <= last) {
+                continue;
+            }
+            match edit {
+                HookEdit::Files(_, files) => paths.extend(files),
+                HookEdit::Shell(start, _, cwd) => {
+                    // 기록 시각과 파일 시각의 어긋남을 조금 봐준다.
+                    let since =
+                        SystemTime::UNIX_EPOCH + Duration::from_millis(start.saturating_sub(1000));
+                    paths.extend(changed_since(&shell_root(cwd.as_deref(), root), since));
                 }
             }
         }
-        found
+        self.hooks
+            .insert(path.to_path_buf(), (from + consumed, newest));
+        paths
     }
 
     fn files(&mut self, target: &Target, now: Instant) -> Vec<PathBuf> {
@@ -311,6 +363,41 @@ pub fn shell_events(line: &str, agent: Agent) -> Vec<Shell> {
             }
         }
     }
+}
+
+/// 워크스페이스 안의 파일만, 이미 있는 파일은 빼고 더한다. 훅과 세션 기록이 같은 편집을 함께 알린다.
+fn add_unique(found: &mut Vec<Found>, agent: Agent, root: &Path, paths: Vec<PathBuf>) {
+    for path in paths {
+        let Some(path) = inside(&path, root) else {
+            continue;
+        };
+        if !found.iter().any(|f| f.path == path && f.root == root) {
+            found.push(Found {
+                agent,
+                path,
+                root: root.to_path_buf(),
+            });
+        }
+    }
+}
+
+fn unix_ms(at: SystemTime) -> u64 {
+    at.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// 셸 명령이 고친 파일을 찾을 폴더. 작업 폴더가 워크스페이스 안이면 그 폴더를 품은 Git 작업 트리
+/// (워크스페이스 아래 워크트리일 수 있다), 아니면 워크스페이스 전체.
+/// 워크트리가 여럿이면 워크스페이스 전체를 훑다 상한에 걸려 정작 고친 곳에 닿지 못한다.
+fn shell_root(cwd: Option<&Path>, root: &Path) -> PathBuf {
+    let Some(cwd) = cwd.and_then(|c| inside(c, root)) else {
+        return root.to_path_buf();
+    };
+    let real = resolve(root);
+    cwd.ancestors()
+        .take_while(|dir| *dir != real)
+        .find(|dir| dir.join(".git").exists())
+        .map_or_else(|| root.to_path_buf(), Path::to_path_buf)
 }
 
 /// `2026-11-28T13:35:48.123Z` 꼴(UTC)의 시각.
@@ -686,6 +773,80 @@ mod tests {
     }
 
     #[test]
+    fn reads_hook_edits_and_shell_windows() {
+        let dir = temp("hook");
+        let root = dir.join("ws");
+        let wt = root.join(".claude/worktrees/a");
+        std::fs::create_dir_all(wt.join("src")).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: x\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(wt.join(".git"))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        let log = dir.join("s.edits");
+        let now = unix_ms(SystemTime::now());
+        let line = |v: serde_json::Value| v.to_string() + "\n";
+        let a = root.join("a.rs").display().to_string();
+        std::fs::write(
+            &log,
+            line(serde_json::json!({"at": now - 60_000, "paths": ["/old.rs"]}))
+                + &line(serde_json::json!({"at": now, "paths": [a]}))
+                + &line(serde_json::json!({"at": now, "start": "b1"})),
+        )
+        .unwrap();
+        let mut tails = Tails::default();
+        // 지난 줄은 건너뛰고, 시작 줄은 편집이 아니다.
+        assert_eq!(tails.read_hook(&log, &root, now), vec![root.join("a.rs")]);
+        assert!(tails.read_hook(&log, &root, now).is_empty());
+        // 워크트리 안에서 돈 셸 명령은 그 워크트리를 훑는다.
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(wt.join("src/x.rs"), "x").unwrap();
+        let end = unix_ms(SystemTime::now());
+        let shell = serde_json::json!({"at": end, "shell": [now, end], "cwd": wt.join("src")});
+        let mut file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        file.write_all(line(shell.clone()).as_bytes()).unwrap();
+        assert_eq!(tails.read_hook(&log, &root, end), vec![wt.join("src/x.rs")]);
+        assert_eq!(shell_root(Some(&wt.join("src")), &root), wt);
+        assert_eq!(shell_root(Some(Path::new("/elsewhere")), &root), root);
+        assert_eq!(shell_root(None, &root), root);
+        // 끝의 줄만 남기고 새로 쓰면 본 줄은 다시 내지 않고 새 줄만 낸다.
+        let b = root.join("b.rs").display().to_string();
+        std::fs::write(
+            &log,
+            line(shell) + &line(serde_json::json!({"at": end + 1, "paths": [b]})),
+        )
+        .unwrap();
+        assert_eq!(tails.read_hook(&log, &root, end), vec![root.join("b.rs")]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn hook_and_transcript_report_one_edit() {
+        let root = PathBuf::from("/w");
+        let mut edits = Edits::default();
+        let t0 = Instant::now();
+        let found = |agent| Found {
+            agent,
+            root: root.clone(),
+            path: root.join("a.rs"),
+        };
+        // 훅이 먼저, 세션 기록이 다음 갱신에 같은 파일을 알린다.
+        edits.record(found(Agent::Claude), t0);
+        edits.record(found(Agent::Claude), t0 + Duration::from_millis(500));
+        assert_eq!(edits.list.len(), 1);
+        // 한 번 읽을 때 두 곳(훅의 절대 경로, 기록의 상대 경로)에서 오면 한 줄로 낸다.
+        let dir = temp("dedupe");
+        let mut list = Vec::new();
+        let paths = vec![dir.join("a.rs"), dir.join("src/../a.rs"), dir.join("b.rs")];
+        add_unique(&mut list, Agent::Claude, &dir, paths);
+        let got: Vec<_> = list.iter().map(|f| f.path.clone()).collect();
+        assert_eq!(got, vec![dir.join("a.rs"), dir.join("b.rs")]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn workspace_root_filter() {
         let dir = temp("root");
         let root = dir.join("ws");
@@ -698,6 +859,11 @@ mod tests {
         assert_eq!(inside(&root.join("src/../../x.rs"), &root), None);
         assert_eq!(inside(Path::new("/etc/hosts"), &root), None);
         assert_eq!(inside(&root, &root), None);
+        // 워크스페이스 아래 워크트리의 파일도 받는다.
+        assert_eq!(
+            inside(&root.join(".claude/worktrees/a/src/x.rs"), &root),
+            Some(root.join(".claude/worktrees/a/src/x.rs"))
+        );
         // 지워진 파일도 워크스페이스 안이면 받는다.
         assert_eq!(
             inside(&root.join("gone/x.rs"), &root),
