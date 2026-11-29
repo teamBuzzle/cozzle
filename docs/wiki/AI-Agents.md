@@ -73,7 +73,7 @@ The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBu
 
 Subagents that Claude Code starts with its Agent (Task) tool appear in the left sidebar, below the terminal tab that started them. Agent team teammates that run in tmux panes appear in the same list.[^subagents]
 
-- Each row shows the name (the Agent tool's `description`, or the teammate name), the state and the elapsed time. The list shows only running subagents and the one you are viewing. A subagent counts as stopped (멈춤) when its log has not changed for more than 10 minutes without a finish mark.
+- Each row shows the name (the Agent tool's `description`, or the teammate name), the state and the elapsed time. The list shows only running subagents and the one you are viewing. A subagent started by the tab's running Claude Code process counts as running until it is marked finished, even when its log is quiet for a long time, as with background subagents. A subagent that Claude Code has not written a log for yet (for example one running in its own worktree) still shows, from its description file. A subagent from an earlier process of a resumed session counts as stopped (멈춤) when its log has not changed for more than 10 minutes without a finish mark.
 - Click the list header to collapse or expand the list. The header shows the count and how many are running.
 - Click a row to open it in a new tab next to the current tab. `⌘`-click opens it in the split pane instead. Clicking a row whose tab is already open goes to that tab.
 

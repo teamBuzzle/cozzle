@@ -3,6 +3,8 @@
 //! - 탭의 Claude Code 프로세스는 `<설정 폴더>/sessions/<pid>.json`에 세션 번호와 작업 폴더를 남긴다.
 //! - 서브에이전트 기록: `<설정 폴더>/projects/<폴더>/<세션>/subagents/agent-<id>.jsonl`,
 //!   설명·종류·끝났는지는 옆의 `agent-<id>.meta.json`에 있다. 워크플로가 띄운 것은 `subagents/workflows/<이름>/` 아래.
+//!   도는 동안에는 기록 없이 설명 파일만 있는 판도 있다(따로 떼어 낸 작업 폴더에서 도는 것도 같은 자리).
+//!   설명 파일은 띄울 때와 끝날 때만 고쳐져, 도는지는 탭의 Claude Code 프로세스가 살아 있는지로 본다.
 //!
 //! - 에이전트 팀의 팀원 중 tmux 창에서 도는 것(`teammateMode` tmux)은
 //!   `<설정 폴더>/teams/session-<세션 앞 8자>/config.json`의 `members[].tmuxPaneId`에 창 번호가 있다.
@@ -129,14 +131,52 @@ pub fn session_file(pid: u32, cwd: &Path) -> Option<PathBuf> {
         .or_else(|| sessions::latest_file(Agent::Claude, cwd))
 }
 
+/// 그 pid 프로세스가 시작한 시각. 프로세스가 없으면 `None`.
+pub fn process_started(pid: u32) -> Option<SystemTime> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "etime=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let secs = parse_etime(&String::from_utf8_lossy(&out.stdout))?;
+    SystemTime::now().checked_sub(Duration::from_secs(secs))
+}
+
+/// `ps`의 경과 시간 `[[일-]시:]분:초`를 초로.
+fn parse_etime(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let (days, clock) = match text.split_once('-') {
+        Some((d, rest)) => (d.parse::<u64>().ok()?, rest),
+        None => (0, text),
+    };
+    let mut secs = 0;
+    for part in clock.split(':') {
+        secs = secs * 60 + part.parse::<u64>().ok()?;
+    }
+    Some(days * 86_400 + secs)
+}
+
 /// 세션이 띄운 서브에이전트 전부. 먼저 띄운 것이 앞. 설명 파일만 읽어 가볍다.
-pub fn list(session: &Path) -> Vec<Subagent> {
+/// `leader`는 이 세션을 돌리는 살아 있는 Claude Code 프로세스가 시작한 시각이다.
+pub fn list(session: &Path, leader: Option<SystemTime>) -> Vec<Subagent> {
+    let dir = session.with_extension("").join("subagents");
     let mut files = Vec::new();
-    collect(&session.with_extension("").join("subagents"), &mut files);
+    collect(&dir, &mut files);
+    // 기록이 아직 없으면 설명 파일 옆, 기록이 생길 자리로 넣는다.
+    let mut metas = Vec::new();
+    walk(&dir, ".meta.json", &mut metas);
+    files.extend(metas.into_iter().filter_map(|meta| {
+        let name = meta
+            .file_name()?
+            .to_string_lossy()
+            .replace(".meta.json", ".jsonl");
+        Some(meta.with_file_name(name))
+    }));
+    files.sort();
+    files.dedup();
     let now = SystemTime::now();
     let mut agents: Vec<Subagent> = files
         .into_iter()
-        .filter_map(|path| read(path, now))
+        .filter_map(|path| read(path, now, leader))
         .collect();
     agents.extend(teammates(session, now));
     agents.sort_by_key(|a| a.started);
@@ -144,8 +184,8 @@ pub fn list(session: &Path) -> Vec<Subagent> {
 }
 
 /// 한 서브에이전트만 다시 읽는다. 진행 보기가 자주 읽는다.
-pub fn agent(path: &Path) -> Option<Subagent> {
-    read(path.to_path_buf(), SystemTime::now())
+pub fn agent(path: &Path, leader: Option<SystemTime>) -> Option<Subagent> {
+    read(path.to_path_buf(), SystemTime::now(), leader)
 }
 
 /// 세션의 팀 설정에서 tmux 창이 살아 있는 팀원.
@@ -263,33 +303,50 @@ fn live_panes(socket: Option<&str>) -> Option<Vec<String>> {
     )
 }
 
+/// 서브에이전트 기록 파일(`agent-*.jsonl`)을 하위 폴더까지 모은다.
 pub fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
+    walk(dir, ".jsonl", out);
+}
+
+fn walk(dir: &Path, suffix: &str, out: &mut Vec<PathBuf>) {
     let Ok(read) = fs::read_dir(dir) else { return };
     for entry in read.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            collect(&path, out);
-        } else if path.extension().is_some_and(|e| e == "jsonl")
-            && path
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("agent-"))
-        {
+            walk(&path, suffix, out);
+        } else if path.file_name().is_some_and(|n| {
+            let n = n.to_string_lossy();
+            n.starts_with("agent-") && n.ends_with(suffix)
+        }) {
             out.push(path);
         }
     }
 }
 
-fn read(path: PathBuf, now: SystemTime) -> Option<Subagent> {
+fn read(path: PathBuf, now: SystemTime, leader: Option<SystemTime>) -> Option<Subagent> {
     let stem = path.file_stem()?.to_string_lossy().into_owned();
-    let meta: Value = fs::read_to_string(path.with_extension("meta.json"))
+    let meta_path = path.with_extension("meta.json");
+    let meta: Value = fs::read_to_string(&meta_path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(Value::Null);
-    let file = fs::metadata(&path).ok()?;
+    let meta_file = fs::metadata(&meta_path).ok();
+    // 기록이 아직 없으면 설명 파일의 시각을 쓴다.
+    let file = fs::metadata(&path).ok().or_else(|| meta_file.clone())?;
     let modified = file.modified().ok()?;
-    let started = file.created().unwrap_or(modified);
+    let started = meta_file
+        .as_ref()
+        .and_then(|m| m.created().ok())
+        .or_else(|| file.created().ok())
+        .unwrap_or(modified)
+        .min(modified);
+    // 띄운 시각이 지금 프로세스보다 늦으면 이 프로세스가 띄운 것이다. 기록이 조용해도 아직 돈다.
+    // 초 단위 경과 시간이라 조금 너그럽게 본다.
+    let ours = leader.is_some_and(|leader| started + Duration::from_secs(2) >= leader);
     let state = if meta["finished"] == true {
         State::Done
+    } else if ours {
+        State::Running
     } else if now.duration_since(modified).unwrap_or_default() > STALE {
         State::Stopped
     } else {
@@ -519,7 +576,7 @@ mod tests {
         )
         .unwrap();
         fs::write(subs.join("other.jsonl"), "{}\n").unwrap();
-        let mut agents = list(&session);
+        let mut agents = list(&session, None);
         fs::remove_dir_all(&dir).unwrap();
         agents.sort_by(|a, b| a.id.cmp(&b.id));
         assert_eq!(agents.len(), 2);
@@ -527,6 +584,68 @@ mod tests {
         assert_eq!(agents[0].state, State::Done);
         assert_eq!(agents[1].name, "Explore");
         assert_eq!(agents[1].state, State::Running);
+    }
+
+    #[test]
+    fn lists_running_agents_without_transcript() {
+        // 따로 떼어 낸 작업 폴더에서 뒤에서 도는 것: 도는 동안 설명 파일만 있다.
+        let dir = temp_dir("meta-only");
+        let session = dir.join("s1.jsonl");
+        fs::write(&session, "").unwrap();
+        let subs = dir.join("s1").join("subagents");
+        fs::create_dir_all(&subs).unwrap();
+        let before = SystemTime::now() - Duration::from_secs(60);
+        fs::write(
+            subs.join("agent-a1.meta.json"),
+            r#"{"agentType":"general-purpose","description":"사이드바 고치기","spawnedWithWorktree":true,"worktreePath":"/tmp/wt/agent-a1","requestShape":"background"}"#,
+        )
+        .unwrap();
+        fs::write(
+            subs.join("agent-a2.meta.json"),
+            r#"{"agentType":"general-purpose","description":"끝난 것","finished":true}"#,
+        )
+        .unwrap();
+        let mut agents = list(&session, Some(before));
+        agents.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(agents.len(), 2);
+        assert_eq!(agents[0].name, "사이드바 고치기");
+        assert_eq!(agents[0].state, State::Running);
+        assert_eq!(agents[0].path, subs.join("agent-a1.jsonl"));
+        assert_eq!(agents[1].state, State::Done);
+        // 기록이 생겨도 한 줄로 센다.
+        fs::write(subs.join("agent-a1.jsonl"), "{}\n").unwrap();
+        let again = list(&session, Some(before));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(again.len(), 2);
+    }
+
+    #[test]
+    fn quiet_agents_run_while_leader_lives() {
+        let dir = temp_dir("quiet");
+        let path = dir.join("agent-a1.jsonl");
+        fs::write(&path, "{}\n").unwrap();
+        fs::write(dir.join("agent-a1.meta.json"), r#"{"agentType":"Explore"}"#).unwrap();
+        let later = SystemTime::now() + STALE + Duration::from_secs(60);
+        let live = read(
+            path.clone(),
+            later,
+            Some(SystemTime::now() - Duration::from_secs(60)),
+        );
+        // 이어 연 세션: 지금 프로세스보다 먼저 띄운 것은 기록이 멈추면 멈춘 것이다.
+        let resumed = read(path.clone(), later, Some(later));
+        let gone = read(path, later, None);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(live.unwrap().state, State::Running);
+        assert_eq!(resumed.unwrap().state, State::Stopped);
+        assert_eq!(gone.unwrap().state, State::Stopped);
+    }
+
+    #[test]
+    fn parses_etime() {
+        assert_eq!(parse_etime(" 05:07\n"), Some(307));
+        assert_eq!(parse_etime("01:00:00"), Some(3_600));
+        assert_eq!(parse_etime("2-00:00:01"), Some(172_801));
+        assert_eq!(parse_etime(""), None);
     }
 
     #[test]

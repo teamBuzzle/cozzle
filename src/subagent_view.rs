@@ -23,8 +23,8 @@ const LIST_EVERY: u32 = 8;
 const FOLLOW_SLACK: f32 = 8.;
 pub(super) const SUB_ROW_HEIGHT: f32 = 22.;
 
-/// 탭 id와 그 탭에서 새로 읽은 (세션 기록, 서브에이전트들).
-type Lists = Vec<(usize, Option<(PathBuf, Vec<Subagent>)>)>;
+/// 탭 id, 그 탭에서 새로 읽은 (세션 기록, 서브에이전트들), 그 탭 Claude Code 프로세스가 시작한 시각.
+type Lists = Vec<(usize, Option<(PathBuf, Vec<Subagent>)>, Option<SystemTime>)>;
 /// 보기 탭 id, 다시 읽은 서브에이전트, 기록 파일 표시, 바뀌었으면 새 진행.
 type Reads = Vec<(usize, Option<Subagent>, Stamp, Option<Vec<Entry>>)>;
 /// 기록 파일의 크기와 고친 시각. 같으면 다시 풀지 않는다.
@@ -35,6 +35,8 @@ pub(super) struct Subagents {
     /// 탭 id → (그 탭 Claude Code의 세션 기록, 서브에이전트들).
     /// 에이전트가 끝난 뒤에도 마지막 세션의 목록을 남긴다.
     lists: HashMap<usize, (PathBuf, Vec<Subagent>)>,
+    /// 탭 id → 그 탭 Claude Code 프로세스가 시작한 시각. 서브에이전트가 아직 도는지 가린다.
+    leaders: HashMap<usize, SystemTime>,
     /// 목록을 접은 탭.
     folded: HashSet<usize>,
     /// 보기 탭 id → 진행.
@@ -103,25 +105,28 @@ impl CozzleApp {
                                 targets
                                     .into_iter()
                                     .map(|(tab, process, known)| {
+                                        let leader = process
+                                            .as_ref()
+                                            .and_then(|(pid, _)| subagents::process_started(*pid));
                                         let session = process
                                             .and_then(|(pid, cwd)| {
                                                 subagents::session_file(pid, &cwd)
                                             })
                                             .or(known);
                                         let list = session.map(|s| {
-                                            let agents = subagents::list(&s);
+                                            let agents = subagents::list(&s, leader);
                                             (s, agents)
                                         });
-                                        (tab, list)
+                                        (tab, list, leader)
                                     })
                                     .collect()
                             });
                             let reads: Reads = viewers
                                 .into_iter()
-                                .map(|(tab, path, old)| {
+                                .map(|(tab, path, old, leader)| {
                                     let now = stamp(&path);
                                     let entries = (now != old).then(|| subagents::log(&path));
-                                    (tab, subagents::agent(&path), now, entries)
+                                    (tab, subagents::agent(&path, leader), now, entries)
                                 })
                                 .collect();
                             (lists, reads)
@@ -177,20 +182,34 @@ impl CozzleApp {
             .collect()
     }
 
-    /// 보이는 진행 탭과 지난번에 읽은 기록 표시.
-    fn viewer_targets(&self) -> Vec<(usize, PathBuf, Stamp)> {
+    /// 보이는 진행 탭과 지난번에 읽은 기록 표시, 그 서브에이전트를 띄운 프로세스가 시작한 시각.
+    fn viewer_targets(&self) -> Vec<(usize, PathBuf, Stamp, Option<SystemTime>)> {
         self.shown_viewers()
             .into_iter()
             .map(|(tab, path)| {
                 let old = self.sub.logs.get(&tab).and_then(|log| log.stamp);
-                (tab, path, old)
+                let leader = self.leader_of(&path);
+                (tab, path, old, leader)
             })
             .collect()
     }
 
+    /// 그 기록 파일의 서브에이전트를 띄운 탭의 Claude Code 프로세스가 시작한 시각.
+    fn leader_of(&self, path: &Path) -> Option<SystemTime> {
+        self.sub
+            .lists
+            .iter()
+            .find(|(_, (_, agents))| agents.iter().any(|a| a.path == path))
+            .and_then(|(tab, _)| self.sub.leaders.get(tab).copied())
+    }
+
     fn apply_subagents(&mut self, lists: Option<Lists>, reads: Reads, cx: &mut Context<Self>) {
         let mut changed = false;
-        for (tab, list) in lists.into_iter().flatten() {
+        for (tab, list, leader) in lists.into_iter().flatten() {
+            match leader {
+                Some(leader) => self.sub.leaders.insert(tab, leader),
+                None => self.sub.leaders.remove(&tab),
+            };
             let list = list.filter(|(_, agents)| !agents.is_empty());
             if self.sub.lists.get(&tab) != list.as_ref() {
                 changed = true;
@@ -218,6 +237,7 @@ impl CozzleApp {
             .flat_map(|ws| ws.tabs.iter().map(|t| t.id))
             .collect();
         self.sub.lists.retain(|tab, _| open.contains(tab));
+        self.sub.leaders.retain(|tab, _| open.contains(tab));
         self.sub.logs.retain(|tab, _| open.contains(tab));
         self.sub.folded.retain(|tab| open.contains(tab));
         if changed {
@@ -298,9 +318,10 @@ impl CozzleApp {
     pub(super) fn ensure_subagent_log(&mut self, cx: &mut App) {
         for (id, path) in self.shown_viewers() {
             if !self.sub.logs.contains_key(&id) {
+                let leader = self.leader_of(&path);
                 let log = self.log_for(id, cx);
                 log.stamp = stamp(&path);
-                log.agent = subagents::agent(&path);
+                log.agent = subagents::agent(&path, leader);
                 self.set_log(id, subagents::log(&path), cx);
             }
         }
@@ -318,11 +339,15 @@ impl CozzleApp {
                 let cwd = state
                     .cwd()
                     .map_or_else(|| tab.cwd.clone(), Path::to_path_buf);
-                subagents::session_file(state.foreground()?.pid(), &cwd)
+                Some((state.foreground()?.pid(), cwd))
             });
+        let leader = process
+            .as_ref()
+            .and_then(|(pid, _)| subagents::process_started(*pid));
+        let process = process.and_then(|(pid, cwd)| subagents::session_file(pid, &cwd));
         let agents = process
             .or_else(|| self.sub.lists.get(&tab.id).map(|(s, _)| s.clone()))
-            .map(|session| subagents::list(&session))
+            .map(|session| subagents::list(&session, leader))
             .unwrap_or_default();
         serde_json::Value::Array(
             agents
