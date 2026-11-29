@@ -456,6 +456,9 @@ impl CozzleApp {
     pub(super) fn render_body(&self, cx: &Context<Self>) -> AnyElement {
         div()
             .id("body")
+            // 본문 뒤에 투명하게 그려 둔 보지 않는 터미널(hidden_terminals)을 가린다. 안 가리면 그 터미널이
+            // 누름·휠을 가져가 편집기를 눌러도 입력이 터미널로 가고 스크롤도 되지 않는다.
+            .occlude()
             .flex_1()
             .min_h(px(0.))
             .flex()

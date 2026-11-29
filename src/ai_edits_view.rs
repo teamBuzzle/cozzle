@@ -469,6 +469,22 @@ impl CozzleApp {
                 "offset": offset,
             })).collect::<Vec<_>>(),
             "status_height": STATUS_HEIGHT,
+            // 보는 편집 탭의 글·스크롤·입력 받음(편집이 되는지 화면을 찍지 않고 본다).
+            "editor": self.workspaces.get(self.active_workspace)
+                .and_then(|w| w.tabs.get(self.active_tab))
+                .and_then(|t| t.editor.as_ref().map(|e| (t, e)))
+                .map(|(tab, e)| {
+                    let state = e.read(cx);
+                    let p = state.cursor_position();
+                    let scroll = state.scroll_offset();
+                    serde_json::json!({
+                        "value": state.value().to_string(),
+                        "dirty": tab.dirty,
+                        "cursor": [p.line, p.character],
+                        "scroll_y": f32::from(scroll.y),
+                        "focused": state.focus_handle(cx).is_focused(window),
+                    })
+                }),
             "tabs": tabs,
             "workspace": self.workspaces.get(self.active_workspace).map(|w| w.root.display().to_string()),
             "agents": self.ai_edit_targets(cx).iter().map(|t| serde_json::json!({
