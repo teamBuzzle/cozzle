@@ -267,7 +267,7 @@ pub fn run(root: &Path, op: &Op) -> Result<String, String> {
 }
 
 /// git이 끝난 결과를 `run`과 같은 꼴로 바꾼다.
-fn finish(output: std::io::Result<std::process::Output>) -> Result<String, String> {
+pub(crate) fn finish(output: std::io::Result<std::process::Output>) -> Result<String, String> {
     let output = output.map_err(|e| tr_args("graph.error.git_failed", &[("error", &e)]))?;
     let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_owned();
     let (out, err) = (text(&output.stdout), text(&output.stderr));

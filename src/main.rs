@@ -9,6 +9,7 @@ mod avatar;
 mod browser;
 mod browser_data;
 mod code_editor;
+mod conflicts;
 mod extensions;
 mod file_ops;
 mod ghostty;

@@ -338,6 +338,12 @@ pub fn replace_file(
     if count == 0 {
         return Ok(0);
     }
+    write_atomic(&file, &next)?;
+    Ok(count)
+}
+
+/// 파일을 통째로 바꿔 쓴다. 같은 폴더의 새 임시 파일에 쓰고 권한을 옮긴 뒤 이름을 바꿔, 중간에 끊겨도 반쯤 쓴 파일이 남지 않는다.
+pub fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
     let name = file
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -355,7 +361,7 @@ pub fn replace_file(
             .write(true)
             .create_new(true)
             .open(&temp)?;
-        std::io::Write::write_all(&mut out, next.as_bytes())?;
+        std::io::Write::write_all(&mut out, text.as_bytes())?;
         out.set_permissions(meta.permissions())?;
         out.sync_all()?;
         std::fs::rename(&temp, &file)
@@ -364,7 +370,7 @@ pub fn replace_file(
         let _ = std::fs::remove_file(&temp);
         return Err(error.to_string());
     }
-    Ok(count)
+    Ok(())
 }
 
 /// 루트 안의 실제 파일 경로. 밖으로 나가면 오류.
