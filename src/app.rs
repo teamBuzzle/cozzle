@@ -2061,7 +2061,7 @@ impl CozzleApp {
         entries: Vec<menu::Entry<Self>>,
         cx: &mut Context<Self>,
     ) {
-        self.menu = Some(Menu { at, entries });
+        self.menu = Some(Menu::new(at, entries));
         cx.notify();
     }
 
@@ -3879,8 +3879,28 @@ impl Render for CozzleApp {
             }))
             // ⌥+숫자(워크스페이스 고르기)는 터미널이 메타 키나 ¡ 같은 글자로 먼저 가져가므로
             // 자식보다 먼저 받아 처리한다.
-            .capture_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let k = &event.keystroke;
+                // 메뉴가 열려 있으면 화살표·Enter·Esc는 터미널이나 입력 칸보다 메뉴가 먼저 받는다.
+                if let Some(menu) = &mut this.menu
+                    && !k.modifiers.modified()
+                {
+                    match k.key.as_str() {
+                        "down" | "up" => menu.step(k.key == "down"),
+                        "enter" => {
+                            let run = menu.chosen();
+                            this.close_menu(cx);
+                            if let Some(run) = run {
+                                run(this, window, cx);
+                            }
+                        }
+                        "escape" => this.close_menu(cx),
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 let m = k.modifiers;
                 if m.alt
                     && !m.platform

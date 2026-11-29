@@ -77,15 +77,38 @@ Commands run as normal `git`, so your hooks and credential helpers apply. cozzle
 
 ## Right-click menus
 
-Right-click a commit row for:
+Menus are split into groups by lines. An item that the current state does not allow stays in the menu, dimmed (for example **Pull** without an upstream, or **Merge** and **Reset** while `HEAD` is detached). Use `↑`/`↓` to move, `Enter` to run and `Esc` to close.
 
-- **Check out this commit (detached HEAD)**, **Create Branch Here…**, **Create Tag Here…**
-- **Cherry-Pick**, **Revert** (merge commits use the first parent)
-- **Reset Current Branch to Here** → **Soft**, **Mixed** or **Hard**
-- **Copy Commit Hash**, **Copy Short Hash**, **Copy Message**, **Open on GitHub** (only when `origin` is on github.com), **Compare with Working Tree** (the details panel lists the files changed since that commit)
-- Check out or copy the name of the branches and tags on that row
+Commit row:
 
-Right-click a branch or tag label for **Check out**, **Merge into** the current branch, **Rebase** the current branch onto it, **Rename…**, **Push to** the remote, **Track** `<remote>/<branch>` (set upstream), **Force Push (With Lease)…**, **Pull** (current branch), **Copy name**, **Delete…** and **Delete on** the remote.
+| Group | Items |
+|---|---|
+| Check out and create | **Check Out This Commit (Detached HEAD)**, **Create Branch Here…**, **Create Tag Here…** (lightweight), **Create Annotated Tag Here…** (the tag message is the tag name, so no editor opens) |
+| Change the current branch | **Cherry-Pick**, **Revert** (merge commits use the first parent), **Merge `<branch>` into** the current branch (when the row is the tip of a branch that is not checked out), **Rebase** the current branch onto this commit, **Reset Current Branch to Here ▸** → **Soft**, **Mixed** or **Hard** (Hard asks first) |
+| Compare | **Compare with Working Tree**, **Select for Compare**, then on another row **Compare with `<hash>`**. The details panel lists the files that differ |
+| Copy and open | **Copy Commit Hash**, **Copy Short Hash**, **Copy Message**, **Copy Author** (`Name <email>`), **Open on GitHub** (`origin` on github.com only; opens `…/commit/<hash>` in a cozzle browser tab) |
+| Labels on the row | Check out or copy the name of each branch and tag on that row |
+
+Label (only the items that fit the label kind are shown):
+
+| Item | Local branch | Remote branch | Tag | Git command |
+|---|---|---|---|---|
+| **Check Out** | ✓ (not the current one) | ✓ creates a local tracking branch | ✓ detached | `git switch`, `git switch --track`, `git switch --detach` |
+| **Pull** | current branch only (dimmed without an upstream) | | | as the toolbar |
+| **Fetch** | ✓ | ✓ | | `git fetch --all --prune` |
+| **Merge into** / **Rebase … onto This** the current branch | ✓ | ✓ | merge only | `git merge --no-edit`, `git rebase` |
+| **Push to** the remote | ✓ | | ✓ | `git push <remote> refs/…:refs/…` |
+| **Push and Track** `<remote>/<branch>` | when the remote has no branch of that name | | | `git push -u` |
+| **Track** `<remote>/<branch>` | when the remote has it | | | `git branch -u` |
+| **Force Push (With Lease)…** | ✓ | | | `git push --force-with-lease` |
+| **Create Branch Here…** | ✓ | ✓ | ✓ | `git branch <name> <label>` |
+| **Rename…** | ✓ | | | `git branch -m` |
+| **Compare with HEAD** | ✓ | ✓ | ✓ | `git diff <label> HEAD` |
+| **Copy** name, **Open on GitHub** | ✓ (`tree/<branch>`, when on the remote) | ✓ (`origin` only) | ✓ (`releases/tag/<tag>`) | |
+| **Delete…** | ✓ (dimmed for the current branch) | | ✓ | `git branch -d`/`-D`, `git tag -d` |
+| **Delete on** the remote… | when on the remote | ✓ | ✓ | `git push <remote> --delete` |
+
+Not in the menus: squash and drop (they need an editor for the rebase todo list), patch files and stash entries (stashes are not drawn in the graph; use **Stash** and **Pop** on the toolbar).
 
 Names for new branches, tags and renames are typed in a line under the toolbar and checked with `git check-ref-format`. Names that start with `-` are refused.
 

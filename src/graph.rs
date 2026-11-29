@@ -279,20 +279,19 @@ pub struct FileChange {
     pub deleted: Option<u32>,
 }
 
-/// 이 커밋과 작업 트리의 차이(파일마다 더하고 뺀 줄 수).
-pub fn compare(root: &Path, hash: &str) -> Result<Vec<FileChange>, String> {
-    if hash.starts_with('-') {
-        return Err(tr_args("graph.error.dash_arg", &[("name", &hash)]));
+/// 이 커밋과 `to`(없으면 작업 트리)의 차이(파일마다 더하고 뺀 줄 수).
+pub fn compare(root: &Path, hash: &str, to: Option<&str>) -> Result<Vec<FileChange>, String> {
+    if let Some(bad) = [Some(hash), to]
+        .into_iter()
+        .flatten()
+        .find(|r| r.starts_with('-'))
+    {
+        return Err(tr_args("graph.error.dash_arg", &[("name", &bad)]));
     }
     let output = ws_git::quiet_git(root)
-        .args([
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--numstat",
-            hash,
-            "--",
-        ])
+        .args(["diff", "--no-ext-diff", "--no-textconv", "--numstat", hash])
+        .args(to)
+        .arg("--")
         .output()
         .map_err(|e| tr_args("graph.error.git_failed", &[("error", &e)]))?;
     if !output.status.success() {
@@ -458,6 +457,42 @@ pub fn avatar_nodes(commits: &[Commit], rows: &[Row]) -> Vec<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 두 커밋 사이, 커밋과 작업 트리 사이의 바뀐 파일을 임시 저장소에서 읽는다.
+    #[test]
+    fn compares_two_commits_or_the_working_tree() {
+        let dir = std::env::temp_dir().join(format!("cozzle-compare-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(dir.join("a.txt"), "1\n").unwrap();
+        git(&["add", "a.txt"]);
+        git(&["commit", "-q", "-m", "one"]);
+        std::fs::write(dir.join("b.txt"), "2\n").unwrap();
+        git(&["add", "b.txt"]);
+        git(&["commit", "-q", "-m", "two"]);
+        std::fs::write(dir.join("a.txt"), "1\n3\n").unwrap();
+        let paths = |files: Vec<FileChange>| files.into_iter().map(|f| f.path).collect::<Vec<_>>();
+        assert_eq!(
+            paths(compare(&dir, "HEAD~1", Some("HEAD")).unwrap()),
+            ["b.txt"]
+        );
+        assert_eq!(paths(compare(&dir, "HEAD", None).unwrap()), ["a.txt"]);
+        assert!(compare(&dir, "HEAD", Some("--output=x")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn commit(hash: &str, parents: &[&str]) -> Commit {
         Commit {

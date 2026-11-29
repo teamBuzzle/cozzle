@@ -80,6 +80,10 @@ pub(crate) struct GraphView {
     prompt: Option<Prompt>,
     /// 고른 커밋과 작업 트리의 차이. 읽는 중이면 Some(None).
     compare: Option<Option<Result<Vec<graph::FileChange>, String>>>,
+    /// 비교하는 다른 쪽(짧은 해시나 브랜치 이름). None이면 작업 트리.
+    compare_to: Option<String>,
+    /// "비교 대상으로 고르기"로 먼저 고른 커밋. 다른 커밋 메뉴에서 이것과 비교한다.
+    compare_base: Option<String>,
     /// 마지막으로 저절로 가져오기를 시작한 때. 탭을 빠르게 오갈 때 다시 가져오지 않게 한다.
     last_fetch: Option<Instant>,
 }
@@ -104,6 +108,7 @@ enum NamePurpose {
     NewBranch,
     BranchAt(String),
     TagAt(String),
+    AnnotatedTagAt(String),
     Rename(String),
 }
 
@@ -145,6 +150,8 @@ impl GraphView {
             pull_mode: None,
             prompt: None,
             compare: None,
+            compare_to: None,
+            compare_base: None,
             last_fetch: None,
         };
         view.load_avatars(cx);
@@ -446,7 +453,10 @@ impl GraphView {
         };
         let name = input.read(cx).value().trim().to_owned();
         let purpose = purpose.clone();
-        let kind = if matches!(purpose, NamePurpose::TagAt(_)) {
+        let kind = if matches!(
+            purpose,
+            NamePurpose::TagAt(_) | NamePurpose::AnnotatedTagAt(_)
+        ) {
             NameKind::Tag
         } else {
             NameKind::Branch
@@ -474,6 +484,13 @@ impl GraphView {
                 },
                 tr("graph.menu.create_tag"),
             ),
+            NamePurpose::AnnotatedTagAt(hash) => (
+                Op::AnnotatedTagAt {
+                    name: name.clone(),
+                    hash,
+                },
+                tr("graph.menu.create_tag"),
+            ),
             NamePurpose::Rename(from) => (
                 Op::Rename {
                     from,
@@ -491,10 +508,6 @@ impl GraphView {
 
     fn current_branch(&self) -> Option<String> {
         self.status.as_ref().and_then(|s| s.branch.clone())
-    }
-
-    fn remote(&self) -> Option<String> {
-        self.status.as_ref().and_then(|s| s.remote.clone())
     }
 
     fn checkout(&mut self, badge: &Badge, cx: &mut Context<Self>) {
@@ -532,7 +545,6 @@ impl GraphView {
             cx,
         );
     }
-
 
     fn reset(&mut self, mode: ResetMode, hash: String, cx: &mut Context<Self>) {
         let short: String = hash.chars().take(7).collect();
@@ -576,15 +588,22 @@ impl GraphView {
         .detach();
     }
 
-    /// 상세 패널의 바뀐 파일 목록을 이 커밋과 작업 트리의 차이로 바꾼다.
-    fn compare(&mut self, index: usize, cx: &mut Context<Self>) {
+    /// 상세 패널의 바뀐 파일 목록을 이 커밋과 `to`(없으면 작업 트리)의 차이로 바꾼다.
+    fn compare(&mut self, index: usize, to: Option<String>, cx: &mut Context<Self>) {
         self.open(index, cx);
         self.compare = Some(None);
+        self.compare_to = to.as_deref().map(|t| {
+            if t.len() == 40 {
+                short(t)
+            } else {
+                t.to_owned()
+            }
+        });
         cx.notify();
         let (root, hash) = (self.root.clone(), self.graph.commits[index].hash.clone());
         cx.spawn(async move |this, cx| {
             let files = cx
-                .background_spawn(async move { graph::compare(&root, &hash) })
+                .background_spawn(async move { graph::compare(&root, &hash, to.as_deref()) })
                 .await;
             this.update(cx, |this, cx| {
                 if this.selected == Some(index) && this.compare.is_some() {
@@ -1099,7 +1118,7 @@ impl GraphView {
                             tr_args("graph.name.branch_at", &[("hash", &short(h))]),
                             tr("graph.name.create"),
                         ),
-                        NamePurpose::TagAt(h) => (
+                        NamePurpose::TagAt(h) | NamePurpose::AnnotatedTagAt(h) => (
                             tr_args("graph.name.tag_at", &[("hash", &short(h))]),
                             tr("graph.name.create"),
                         ),
@@ -1653,8 +1672,52 @@ fn split_remote(name: &str) -> Option<(String, String)> {
         .map(|(r, n)| (r.to_owned(), n.to_owned()))
 }
 
+/// GitHub 쪽 주소를 cozzle 브라우저 탭으로 연다.
+fn github_entry(label: &'static str, url: String) -> menu::Entry<CozzleApp> {
+    item(label, move |this: &mut CozzleApp, window, cx| {
+        this.open_in_browser_tab(url.clone(), window, cx)
+    })
+}
+
+/// 주소 경로에 넣을 참조 이름. 영문·숫자와 `/._-~` 밖의 글자는 `%XX`로 바꾼다.
+fn web_path(name: &str) -> String {
+    name.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'.' | b'_' | b'-' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// 이어진 구분선과 앞뒤 구분선을 뺀다. 조건에 따라 무리가 비어도 메뉴가 깔끔하게.
+fn tidy<T>(entries: Vec<menu::Entry<T>>) -> Vec<menu::Entry<T>> {
+    let mut out: Vec<menu::Entry<T>> = Vec::with_capacity(entries.len());
+    for e in entries {
+        let sep = matches!(e, menu::Entry::Separator);
+        if sep && matches!(out.last(), None | Some(menu::Entry::Separator)) {
+            continue;
+        }
+        out.push(e);
+    }
+    while matches!(out.last(), Some(menu::Entry::Separator)) {
+        out.pop();
+    }
+    out
+}
+
 impl GraphView {
-    /// 브랜치·태그 이름표 우클릭 메뉴.
+    /// 이름표가 붙은 커밋 줄.
+    fn badge_row(&self, badge: &Badge) -> Option<usize> {
+        self.graph.commits.iter().position(|c| {
+            c.badges
+                .iter()
+                .any(|b| b.kind == badge.kind && b.name == badge.name)
+        })
+    }
+
+    /// 브랜치·태그 이름표 우클릭 메뉴. 지금 상태로 못 하는 항목은 숨기지 않고 흐리게 둔다.
     fn badge_menu(
         &self,
         badge: &Badge,
@@ -1665,9 +1728,14 @@ impl GraphView {
             return entries;
         }
         let name = badge.name.clone();
-        let current = self.current_branch();
-        let remote = self.remote();
+        let s = self.status.clone().unwrap_or_default();
+        let current = s.branch.clone();
+        let cur = current.clone().unwrap_or_else(|| "HEAD".into());
+        let remote = s.remote.clone();
         let tag = badge.kind == RefKind::Tag;
+        let local = badge.kind == RefKind::Local;
+
+        // 옮기기와 원격 받기.
         if !badge.head {
             let b = badge.clone();
             entries.push(act(
@@ -1675,47 +1743,59 @@ impl GraphView {
                 view,
                 move |v, _, cx| v.checkout(&b, cx),
             ));
-            if let Some(cur) = &current {
-                let n = name.clone();
-                entries.push(act(
-                    tr_args("graph.menu.merge_into", &[("branch", cur)]),
+        }
+        if badge.head {
+            entries.push(menu::disabled_if(
+                act(tr("graph.action.pull"), view, |v, window, cx| {
+                    v.press("pull", window, cx)
+                }),
+                s.upstream.is_none(),
+            ));
+        }
+        if !tag {
+            entries.push(menu::disabled_if(
+                act(tr("graph.action.fetch"), view, |v, window, cx| {
+                    v.press("fetch", window, cx)
+                }),
+                remote.is_none(),
+            ));
+        }
+        entries.push(separator());
+
+        // 현재 브랜치에 합치기.
+        if !badge.head {
+            let n = name.clone();
+            entries.push(menu::disabled_if(
+                act(
+                    tr_args("graph.menu.merge_into", &[("branch", &cur)]),
                     view,
                     move |v, _, cx| {
                         v.run_op(Op::Merge(n.clone()), tr("graph.button.merge").into(), cx)
                     },
-                ));
-                if !tag {
-                    let n = name.clone();
-                    entries.push(act(
-                        tr_args("graph.menu.rebase_onto", &[("branch", cur)]),
+                ),
+                current.is_none(),
+            ));
+            if !tag {
+                let n = name.clone();
+                entries.push(menu::disabled_if(
+                    act(
+                        tr_args("graph.menu.rebase_onto", &[("branch", &cur)]),
                         view,
                         move |v, _, cx| {
                             v.run_op(Op::Rebase(n.clone()), tr("graph.button.rebase").into(), cx)
                         },
-                    ));
-                }
-            }
-        }
-        if badge.head {
-            let s = self.status.clone().unwrap_or_default();
-            if s.upstream.is_some() {
-                entries.push(act(tr("graph.action.pull"), view, |v, window, cx| {
-                    v.press("pull", window, cx)
-                }));
+                    ),
+                    current.is_none(),
+                ));
             }
         }
         entries.push(separator());
-        if badge.kind == RefKind::Local {
-            let n = name.clone();
-            entries.push(act(tr("graph.menu.rename"), view, move |v, window, cx| {
-                v.ask_name(NamePurpose::Rename(n.clone()), window, cx)
-            }));
-        }
+
+        // 원격에 올리기.
         if let Some(remote) = remote.clone()
             && badge.kind != RefKind::Remote
         {
-            let n = name.clone();
-            let r = remote.clone();
+            let (n, r) = (name.clone(), remote.clone());
             entries.push(act(
                 tr_args("graph.menu.push", &[("remote", &remote)]),
                 view,
@@ -1728,20 +1808,35 @@ impl GraphView {
                     v.run_op(op, tr("graph.action.push").into(), cx)
                 },
             ));
-            if badge.kind == RefKind::Local {
+            if local {
                 let upstream = format!("{remote}/{name}");
-                let n = name.clone();
-                entries.push(act(
-                    tr_args("graph.menu.set_upstream", &[("upstream", &upstream)]),
-                    view,
-                    move |v, _, cx| {
-                        let op = Op::SetUpstream {
-                            branch: n.clone(),
-                            upstream: upstream.clone(),
-                        };
-                        v.run_op(op, tr("graph.button.upstream").into(), cx)
-                    },
-                ));
+                let (n, r) = (name.clone(), remote.clone());
+                if badge.synced {
+                    entries.push(act(
+                        tr_args("graph.menu.set_upstream", &[("upstream", &upstream)]),
+                        view,
+                        move |v, _, cx| {
+                            let op = Op::SetUpstream {
+                                branch: n.clone(),
+                                upstream: upstream.clone(),
+                            };
+                            v.run_op(op, tr("graph.button.upstream").into(), cx)
+                        },
+                    ));
+                } else {
+                    // 원격에 아직 없으면 올리면서 따라가게 한다.
+                    entries.push(act(
+                        tr_args("graph.menu.publish", &[("upstream", &upstream)]),
+                        view,
+                        move |v, _, cx| {
+                            let op = Op::Publish {
+                                remote: r.clone(),
+                                branch: n.clone(),
+                            };
+                            v.run_op(op, tr("graph.action.publish").into(), cx)
+                        },
+                    ));
+                }
                 let (n, r) = (name.clone(), remote.clone());
                 entries.push(act_danger(
                     tr("graph.menu.force_push"),
@@ -1758,6 +1853,33 @@ impl GraphView {
                 ));
             }
         }
+        entries.push(separator());
+
+        // 새로 만들기·이름·비교.
+        let n = name.clone();
+        entries.push(act(
+            tr("graph.menu.branch_here"),
+            view,
+            move |v, window, cx| v.ask_name(NamePurpose::BranchAt(n.clone()), window, cx),
+        ));
+        if local {
+            let n = name.clone();
+            entries.push(act(tr("graph.menu.rename"), view, move |v, window, cx| {
+                v.ask_name(NamePurpose::Rename(n.clone()), window, cx)
+            }));
+        }
+        if !badge.head
+            && let Some(index) = self.badge_row(badge)
+        {
+            entries.push(act(
+                tr("graph.menu.compare_current"),
+                view,
+                move |v, _, cx| v.compare(index, Some("HEAD".into()), cx),
+            ));
+        }
+        entries.push(separator());
+
+        // 복사·GitHub.
         entries.push(copy_entry(
             if tag {
                 tr("graph.menu.copy_tag")
@@ -1766,14 +1888,33 @@ impl GraphView {
             },
             name.clone(),
         ));
+        if let Some(repo) = s.github.clone() {
+            let path = match badge.kind {
+                RefKind::Tag => Some(format!("releases/tag/{}", web_path(&name))),
+                RefKind::Local if badge.synced => Some(format!("tree/{}", web_path(&name))),
+                RefKind::Remote => name
+                    .strip_prefix("origin/")
+                    .map(|n| format!("tree/{}", web_path(n))),
+                _ => None,
+            };
+            if let Some(path) = path {
+                entries.push(github_entry(
+                    tr("graph.menu.open_github"),
+                    format!("https://github.com/{repo}/{path}"),
+                ));
+            }
+        }
         entries.push(separator());
+
+        // 지우기.
         match badge.kind {
-            RefKind::Local if !badge.head => {
+            RefKind::Local => {
                 let n = name.clone();
-                entries.push(act_danger(
-                    tr("graph.menu.delete"),
-                    view,
-                    move |v, _, cx| v.delete_branch(n.clone(), cx),
+                entries.push(menu::disabled_if(
+                    act_danger(tr("graph.menu.delete"), view, move |v, _, cx| {
+                        v.delete_branch(n.clone(), cx)
+                    }),
+                    badge.head,
                 ));
             }
             RefKind::Tag => {
@@ -1819,10 +1960,7 @@ impl GraphView {
                 },
             ));
         }
-        while matches!(entries.last(), Some(menu::Entry::Separator)) {
-            entries.pop();
-        }
-        entries
+        tidy(entries)
     }
 
     /// 커밋 줄 우클릭 메뉴.
@@ -1834,7 +1972,11 @@ impl GraphView {
     ) -> Vec<menu::Entry<CozzleApp>> {
         let hash = commit.hash.clone();
         let merge = commit.parents.len() > 1;
+        let current = self.current_branch();
+        let cur = current.clone().unwrap_or_else(|| "HEAD".into());
         let mut entries = Vec::new();
+
+        // 옮기기·만들기.
         let h = hash.clone();
         entries.push(act(
             tr("graph.menu.checkout_commit"),
@@ -1853,7 +1995,15 @@ impl GraphView {
             view,
             move |v, window, cx| v.ask_name(NamePurpose::TagAt(h.clone()), window, cx),
         ));
+        let h = hash.clone();
+        entries.push(act(
+            tr("graph.menu.create_annotated_tag"),
+            view,
+            move |v, window, cx| v.ask_name(NamePurpose::AnnotatedTagAt(h.clone()), window, cx),
+        ));
         entries.push(separator());
+
+        // 현재 브랜치를 바꾸는 동작.
         let h = hash.clone();
         entries.push(act(tr("graph.menu.cherry_pick"), view, move |v, _, cx| {
             let op = Op::CherryPick {
@@ -1870,62 +2020,123 @@ impl GraphView {
             };
             v.run_op(op, tr("graph.menu.revert").into(), cx)
         }));
-        if self.current_branch().is_some() {
-            // 하위 메뉴 대신 같은 자리에 세 가지를 다시 띄운다.
-            let (h, v2) = (hash.clone(), view.clone());
-            let app = self.app.clone();
-            entries.push(item(
-                tr("graph.menu.reset"),
-                move |_: &mut CozzleApp, window, cx| {
-                    let at = window.mouse_position();
-                    let modes = [
-                        (ResetMode::Soft, tr("graph.menu.reset_soft")),
-                        (ResetMode::Mixed, tr("graph.menu.reset_mixed")),
-                        (ResetMode::Hard, tr("graph.menu.reset_hard")),
-                    ];
-                    let entries = modes
-                        .into_iter()
-                        .map(|(mode, label)| {
-                            let h = h.clone();
-                            let run =
-                                move |v: &mut GraphView,
-                                      _: &mut Window,
-                                      cx: &mut Context<GraphView>| {
-                                    v.reset(mode, h.clone(), cx)
-                                };
-                            if mode == ResetMode::Hard {
-                                act_danger(label, &v2, run)
-                            } else {
-                                act(label, &v2, run)
-                            }
-                        })
-                        .collect();
-                    let app = app.clone();
-                    // 지금 메뉴가 닫힌 뒤에 연다.
-                    cx.defer(move |cx| {
-                        app.update(cx, |this, cx| this.open_menu(at, entries, cx))
-                            .ok();
-                    });
+        // 브랜치 끝 커밋이면 그 브랜치를 합친다.
+        if let Some(tip) = commit
+            .badges
+            .iter()
+            .find(|b| !b.head && matches!(b.kind, RefKind::Local | RefKind::Remote))
+        {
+            let n = tip.name.clone();
+            entries.push(menu::disabled_if(
+                act(
+                    tr_args(
+                        "graph.menu.merge_ref_into",
+                        &[("name", &tip.name), ("branch", &cur)],
+                    ),
+                    view,
+                    move |v, _, cx| {
+                        v.run_op(Op::Merge(n.clone()), tr("graph.button.merge").into(), cx)
+                    },
+                ),
+                current.is_none(),
+            ));
+        }
+        let h = hash.clone();
+        entries.push(menu::disabled_if(
+            act(
+                tr_args("graph.menu.rebase_onto", &[("branch", &cur)]),
+                view,
+                move |v, _, cx| {
+                    v.run_op(Op::Rebase(h.clone()), tr("graph.button.rebase").into(), cx)
+                },
+            ),
+            current.is_none(),
+        ));
+        // 하위 메뉴 대신 같은 자리에 세 가지를 다시 띄운다.
+        let (h, v2) = (hash.clone(), view.clone());
+        let app = self.app.clone();
+        let reset = item(
+            tr("graph.menu.reset"),
+            move |_: &mut CozzleApp, window, cx| {
+                let at = window.mouse_position();
+                let modes = [
+                    (ResetMode::Soft, tr("graph.menu.reset_soft")),
+                    (ResetMode::Mixed, tr("graph.menu.reset_mixed")),
+                    (ResetMode::Hard, tr("graph.menu.reset_hard")),
+                ];
+                let entries = modes
+                    .into_iter()
+                    .map(|(mode, label)| {
+                        let h = h.clone();
+                        let run =
+                            move |v: &mut GraphView,
+                                  _: &mut Window,
+                                  cx: &mut Context<GraphView>| {
+                                v.reset(mode, h.clone(), cx)
+                            };
+                        if mode == ResetMode::Hard {
+                            act_danger(label, &v2, run)
+                        } else {
+                            act(label, &v2, run)
+                        }
+                    })
+                    .collect();
+                let app = app.clone();
+                // 지금 메뉴가 닫힌 뒤에 연다.
+                cx.defer(move |cx| {
+                    app.update(cx, |this, cx| this.open_menu(at, entries, cx))
+                        .ok();
+                });
+            },
+        );
+        entries.push(menu::disabled_if(
+            menu::with_keys(reset, "▸"),
+            current.is_none(),
+        ));
+        entries.push(separator());
+
+        // 비교.
+        entries.push(act(tr("graph.menu.compare"), view, move |v, _, cx| {
+            v.compare(index, None, cx)
+        }));
+        if let Some(base) = self.compare_base.clone().filter(|b| *b != hash) {
+            entries.push(act(
+                tr_args("graph.menu.compare_with_base", &[("hash", &short(&base))]),
+                view,
+                move |v, _, cx| {
+                    v.compare_base = None;
+                    v.compare(index, Some(base.clone()), cx)
                 },
             ));
         }
+        let h = hash.clone();
+        entries.push(act(tr("graph.menu.compare_pick"), view, move |v, _, cx| {
+            v.compare_base = Some(h.clone());
+            v.notice = Some(Ok(tr_args(
+                "graph.notice.compare_pick",
+                &[("hash", &short(&h))],
+            )));
+            cx.notify();
+        }));
         entries.push(separator());
+
+        // 복사·GitHub.
         entries.push(copy_entry(tr("graph.menu.copy_hash"), hash.clone()));
         entries.push(copy_entry(tr("graph.menu.copy_short_hash"), short(&hash)));
         let h = hash.clone();
         entries.push(act(tr("graph.menu.copy_message"), view, move |v, _, cx| {
             v.copy_message(h.clone(), cx)
         }));
+        entries.push(copy_entry(
+            tr("graph.menu.copy_author"),
+            format!("{} <{}>", commit.author, commit.email),
+        ));
         if let Some(repo) = self.status.as_ref().and_then(|s| s.github.clone()) {
-            let url = format!("https://github.com/{repo}/commit/{hash}");
-            entries.push(item(
+            entries.push(github_entry(
                 tr("graph.menu.open_github"),
-                move |_: &mut CozzleApp, _, cx| cx.open_url(&url),
+                format!("https://github.com/{repo}/commit/{hash}"),
             ));
         }
-        entries.push(act(tr("graph.menu.compare"), view, move |v, _, cx| {
-            v.compare(index, cx)
-        }));
         let refs: Vec<_> = commit
             .badges
             .iter()
@@ -1948,7 +2159,7 @@ impl GraphView {
                 ));
             }
         }
-        entries
+        tidy(entries)
     }
 }
 
@@ -2191,20 +2402,15 @@ impl GraphView {
                     .child(icon("x", 14., theme::text_muted())),
             );
 
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(4.))
-                    .children(commit.badges.iter().map(|b| badge(b, color, ctx))),
-            )
-;
+        let actions = div().flex().items_center().gap(px(6.)).child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .children(commit.badges.iter().map(|b| badge(b, color, ctx))),
+        );
 
         let body: AnyElement = match &self.detail {
             None => muted(tr("graph.detail.loading").into()).into_any_element(),
@@ -2228,7 +2434,13 @@ impl GraphView {
                     Some(None) => (tr("graph.detail.loading").into(), &[]),
                     Some(Some(Err(error))) => (error.clone(), &[]),
                     Some(Some(Ok(changes))) => (
-                        tr_args("graph.detail.compared", &[("n", &changes.len())]),
+                        match &self.compare_to {
+                            None => tr_args("graph.detail.compared", &[("n", &changes.len())]),
+                            Some(other) => tr_args(
+                                "graph.detail.compared_with",
+                                &[("n", &changes.len()), ("other", other)],
+                            ),
+                        },
                         changes,
                     ),
                 };
@@ -2312,4 +2524,33 @@ fn file_row(file: &graph::FileChange) -> impl IntoElement {
         .when(file.deleted.is_some(), |d| {
             d.child(count(file.deleted, "−", theme::deleted()))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    // `gpui_kit::*`의 `test` 매크로가 `#[test]`를 가리지 않게 하나씩 가져온다.
+    use super::{item, menu, tidy, web_path};
+
+    #[test]
+    fn web_path_escapes_url_characters() {
+        assert_eq!(web_path("feat/x-1.2_~"), "feat/x-1.2_~");
+        assert_eq!(web_path("a#b?c d%"), "a%23b%3Fc%20d%25");
+    }
+
+    #[test]
+    fn tidy_drops_empty_groups() {
+        let entries: Vec<menu::Entry<()>> = vec![
+            menu::separator(),
+            item("a", |_, _, _| {}),
+            menu::separator(),
+            menu::separator(),
+            item("b", |_, _, _| {}),
+            menu::separator(),
+        ];
+        let kinds: Vec<bool> = tidy(entries)
+            .iter()
+            .map(|e| matches!(e, menu::Entry::Separator))
+            .collect();
+        assert_eq!(kinds, [false, true, false]);
+    }
 }

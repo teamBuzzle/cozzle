@@ -96,6 +96,11 @@ pub enum Op {
         name: String,
         hash: String,
     },
+    /// 주석 태그. 편집기를 띄우지 않게 메시지는 태그 이름으로 둔다.
+    AnnotatedTagAt {
+        name: String,
+        hash: String,
+    },
     Stash,
     Pop,
     Checkout(String),
@@ -169,6 +174,14 @@ impl Op {
             Op::NewBranch(name) => build(&[Opt("switch"), Opt("-c"), Val(name)]),
             Op::BranchAt { name, hash } => build(&[Opt("branch"), Val(name), Val(hash)]),
             Op::TagAt { name, hash } => build(&[Opt("tag"), Val(name), Val(hash)]),
+            Op::AnnotatedTagAt { name, hash } => build(&[
+                Opt("tag"),
+                Opt("-a"),
+                Opt("-m"),
+                Val(name),
+                Val(name),
+                Val(hash),
+            ]),
             Op::Stash => build(&[Opt("stash"), Opt("push")]),
             Op::Pop => build(&[Opt("stash"), Opt("pop")]),
             Op::Checkout(name) => build(&[Opt("switch"), Val(name)]),
@@ -556,6 +569,21 @@ mod tests {
 
     #[test]
     fn builds_arguments() {
+        assert_eq!(
+            args(Op::AnnotatedTagAt {
+                name: "v1".into(),
+                hash: "abc".into(),
+            }),
+            ["tag", "-a", "-m", "v1", "v1", "abc"]
+        );
+        assert!(
+            Op::AnnotatedTagAt {
+                name: "-f".into(),
+                hash: "abc".into(),
+            }
+            .args()
+            .is_err()
+        );
         assert_eq!(args(Op::Pull(PullMode::FfOnly)), ["pull", "--ff-only"]);
         assert_eq!(args(Op::Pull(PullMode::Merge)), ["pull", "--no-rebase"]);
         assert_eq!(
@@ -808,6 +836,93 @@ mod tests {
             .status
             .success();
         assert!(ok, "git {args:?}");
+    }
+
+    /// 메뉴의 태그·브랜치 동작을 임시 저장소와 로컬 bare 원격에서 끝까지 돌린다.
+    #[test]
+    fn menu_ops_round_trip_to_a_bare_remote() {
+        let base = std::env::temp_dir().join(format!("cozzle-menu-ops-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (bare, work) = (base.join("remote.git"), base.join("work"));
+        for d in [&bare, &work] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        git(&bare, &["init", "-q", "--bare"]);
+        git(&work, &["init", "-q"]);
+        // `run`은 사용자 git 설정을 쓰므로 작성자를 저장소에 적어 둔다.
+        git(&work, &["config", "user.name", "t"]);
+        git(&work, &["config", "user.email", "t@t"]);
+        git(&work, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        let ok = |op: Op| run(&work, &op).unwrap_or_else(|e| panic!("{op:?}: {e}"));
+        let has = |dir: &Path, r: &str| {
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["rev-parse", "-q", "--verify", r])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        let kind = |r: &str| {
+            let o = Command::new("git")
+                .arg("-C")
+                .arg(&work)
+                .args(["cat-file", "-t", r])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&o.stdout).trim().to_owned()
+        };
+
+        ok(Op::AnnotatedTagAt {
+            name: "v1".into(),
+            hash: "HEAD".into(),
+        });
+        assert_eq!(kind("refs/tags/v1"), "tag");
+        ok(Op::TagAt {
+            name: "light".into(),
+            hash: "HEAD".into(),
+        });
+        assert_eq!(kind("refs/tags/light"), "commit");
+        ok(Op::PushRef {
+            remote: "origin".into(),
+            name: "v1".into(),
+            tag: true,
+        });
+        assert!(has(&bare, "refs/tags/v1"));
+
+        // 체크아웃하지 않은 브랜치도 올리면서 따라가게 한다.
+        ok(Op::BranchAt {
+            name: "side".into(),
+            hash: "HEAD".into(),
+        });
+        ok(Op::Publish {
+            remote: "origin".into(),
+            branch: "side".into(),
+        });
+        assert!(has(&bare, "refs/heads/side"));
+        let o = Command::new("git")
+            .arg("-C")
+            .arg(&work)
+            .args(["config", "branch.side.merge"])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "refs/heads/side");
+
+        ok(Op::DeleteRemote {
+            remote: "origin".into(),
+            name: "v1".into(),
+            tag: true,
+        });
+        assert!(!has(&bare, "refs/tags/v1"));
+        ok(Op::DeleteRemote {
+            remote: "origin".into(),
+            name: "side".into(),
+            tag: false,
+        });
+        assert!(!has(&bare, "refs/heads/side"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// 로컬 bare 원격만 쓴다. 저장소 설정에 심은 명령이 하나도 돌지 않고 가져오기는 된다.

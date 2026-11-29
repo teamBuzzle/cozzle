@@ -8,7 +8,7 @@ use gpui_kit::*;
 use crate::i18n::tr;
 use crate::theme;
 
-type Run<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
+pub type Run<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
 
 pub enum Entry<T> {
     Item {
@@ -100,6 +100,62 @@ pub fn separator<T>() -> Entry<T> {
 pub struct Menu<T> {
     pub at: Point<Pixels>,
     pub entries: Vec<Entry<T>>,
+    /// 화살표로 고른 항목.
+    pub selected: Option<usize>,
+}
+
+impl<T> Menu<T> {
+    pub fn new(at: Point<Pixels>, entries: Vec<Entry<T>>) -> Self {
+        Self {
+            at,
+            entries,
+            selected: None,
+        }
+    }
+
+    /// 화살표로 누를 수 있는 다음(또는 앞) 항목으로 옮긴다. 끝에서는 반대쪽으로 돈다.
+    pub fn step(&mut self, down: bool) {
+        let live: Vec<usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                matches!(
+                    e,
+                    Entry::Item {
+                        disabled: false,
+                        ..
+                    }
+                )
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if live.is_empty() {
+            return;
+        }
+        let at = self
+            .selected
+            .and_then(|s| live.iter().position(|&i| i == s));
+        let next = match (at, down) {
+            (None, true) => 0,
+            (None, false) => live.len() - 1,
+            (Some(p), true) => (p + 1) % live.len(),
+            (Some(p), false) => (p + live.len() - 1) % live.len(),
+        };
+        self.selected = Some(live[next]);
+    }
+
+    /// Enter로 누를 항목.
+    pub fn chosen(&self) -> Option<Run<T>> {
+        match self.entries.get(self.selected?)? {
+            Entry::Item {
+                disabled: false,
+                run,
+                ..
+            } => Some(run.clone()),
+            _ => None,
+        }
+    }
 }
 
 /// 메뉴를 창 맨 위에 그린다. 항목을 누르면 메뉴를 닫고 실행한다.
@@ -133,6 +189,7 @@ pub fn render<T: 'static>(
                 let run = run.clone();
                 let close = close.clone();
                 let disabled = *disabled;
+                let picked = menu.selected == Some(i);
                 div()
                     .id(("menu-item", i))
                     .h(px(24.))
@@ -150,6 +207,7 @@ pub fn render<T: 'static>(
                         theme::text()
                     })
                     .relative()
+                    .when(picked, |d| d.bg(theme::accent()).text_color(theme::text()))
                     .when(!disabled, |d| {
                         d.child(crate::motion::hover_fill(theme::accent(), 5.))
                             .hover(|s| s.text_color(theme::text()))
@@ -227,5 +285,32 @@ pub fn reveal_label() -> &'static str {
         tr("menu.reveal.explorer")
     } else {
         tr("menu.reveal.file_manager")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // `gpui_kit::*`의 `test` 매크로가 `#[test]`를 가리지 않게 하나씩 가져온다.
+    use super::{Entry, Menu, disabled_if, item, separator};
+    use gpui_kit::{point, px};
+
+    #[test]
+    fn arrows_skip_separators_and_disabled() {
+        let entries: Vec<Entry<()>> = vec![
+            item("a", |_, _, _| {}),
+            separator(),
+            disabled_if(item("b", |_, _, _| {}), true),
+            item("c", |_, _, _| {}),
+        ];
+        let mut menu = Menu::new(point(px(0.), px(0.)), entries);
+        menu.step(true);
+        assert_eq!(menu.selected, Some(0));
+        menu.step(true);
+        assert_eq!(menu.selected, Some(3));
+        menu.step(true);
+        assert_eq!(menu.selected, Some(0));
+        menu.step(false);
+        assert_eq!(menu.selected, Some(3));
+        assert!(menu.chosen().is_some());
     }
 }
