@@ -198,7 +198,7 @@ Git이 멈추면 cozzle은 답이 확실할 때만 스스로 풉니다. 양쪽�
 | `<번호>+<로그인>@users.noreply.github.com` | GitHub | 주소에 이미 들어 있는 GitHub 사용자 번호 |
 | `<로그인>@users.noreply.github.com` | GitHub | 주소에 이미 들어 있는 GitHub 로그인 |
 
-이메일 주소 자체와 로그인 토큰은 보내지 않습니다.[^avatar] github.com 저장소면 기본 브랜치의 최근 커밋 100개를 한 번에 읽고, 거기 없는 작성자는 그 사람의 최근 커밋으로 그래프마다 10명까지 더 묻습니다. 받은 이미지는 `~/.cache/cozzle/avatars`(또는 `$XDG_CACHE_HOME/cozzle/avatars`)에 두고 다시 받지 않습니다. 이미지가 없다는 답은 하루 동안 기억하고, 네트워크나 GitHub 요청 한도로 실패하면 다음에 다시 묻습니다. 새 사진을 바로 보려면 [FAQ](FAQ-ko.md#프로필-이미지가-안-바뀐다)를 보세요.
+이메일 주소 자체는 보내지 않고 cozzle은 로그인 토큰을 읽지 않습니다. `gh`가 설치돼 로그인돼 있으면 GitHub 조회를 `gh`로 해서 비공개 저장소도 됩니다.[^avatar] github.com 저장소면 기본 브랜치의 최근 커밋 100개를 한 번에 읽고, 거기 없는 작성자는 그 사람의 최근 커밋으로 그래프마다 10명까지 더 묻습니다. 받은 이미지는 `~/.cache/cozzle/avatars-v2`(또는 `$XDG_CACHE_HOME/cozzle/avatars`)에 두고 7일이 지나면 다시 확인합니다. 이미지가 없다는 답은 하루 동안 기억하고, 네트워크나 GitHub 요청 한도로 실패하면 다음에 다시 묻습니다. 새 사진을 바로 보려면 [FAQ](FAQ-ko.md#프로필-이미지가-안-바뀐다)를 보세요.
 
 에이전트는 같은 기록을 `cozzle git log --limit 20`으로 읽습니다.
 

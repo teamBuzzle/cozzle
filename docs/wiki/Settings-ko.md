@@ -175,7 +175,7 @@ cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 | `~/.config/cozzle/browser-session-cookies.plist` | 브라우저 세션 쿠키(macOS, 권한 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | 설치한 확장·사용자 스크립트, 꺼 둔 목록 |
 | `~/.config/cozzle/language.json` | 언어 서버를 띄울 신뢰한 폴더, 워크스페이스 안 서버 허용, 서버 경로 |
-| `~/.cache/cozzle/avatars/` | 커밋 작성자 프로필 이미지 캐시 |
+| `~/.cache/cozzle/avatars-v2/` | 커밋 작성자 프로필 이미지 캐시 |
 | `~/.cache/cozzle/bin-<번호>/` | cozzle 터미널용 `cozzle` 명령 링크 |
 
 [^app]: [src/app.rs](../../src/app.rs)

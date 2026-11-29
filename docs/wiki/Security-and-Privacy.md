@@ -139,7 +139,7 @@ When an agent saves a login you gave it (`cozzle browser login save`), the passw
 | `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/` | The latest Claude Code status line JSON and the agent state (`.state`) and edit log (`.edits`) of each session (mode 600). Deleted after 7 days without change |
 | `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS). Readable only by you (mode 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | Installed extensions and user scripts, and the list of turned-off items |
-| `~/.cache/cozzle/avatars/` | Avatar images. File names are the MD5 hash of the email |
+| `~/.cache/cozzle/avatars-v2/` | Avatar images. File names are the MD5 hash of the email |
 
 To remove all browser cookies and site data at once, use Settings → Browser → **Clear cookies and site data** (쿠키·사이트 데이터 지우기). This also deletes the session cookie file.
 

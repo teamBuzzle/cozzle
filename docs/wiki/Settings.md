@@ -175,7 +175,7 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 | `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS, mode 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | Installed extensions and user scripts, and the list of turned-off items |
 | `~/.config/cozzle/language.json` | Trusted folders for language servers, the workspace server switch and server paths |
-| `~/.cache/cozzle/avatars/` | Commit author avatar cache |
+| `~/.cache/cozzle/avatars-v2/` | Commit author avatar cache |
 | `~/.cache/cozzle/bin-<id>/` | The `cozzle` command link for cozzle terminals |
 
 [^app]: [src/app.rs](../../src/app.rs)

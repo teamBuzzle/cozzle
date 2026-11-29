@@ -139,7 +139,7 @@ cozzle은 Claude·Codex 토큰과 키를 저장하지 않습니다. 다만 브�
 | `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/` | 세션마다 최근 Claude Code 상태 줄 JSON과 에이전트 상태(`.state`)·편집 기록(`.edits`)(권한 600). 7일 동안 바뀌지 않으면 지웁니다 |
 | `~/.config/cozzle/browser-session-cookies.plist` | 브라우저 세션 쿠키(macOS). 본인만 읽을 수 있습니다(권한 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | 설치한 확장·사용자 스크립트와 꺼 둔 목록 |
-| `~/.cache/cozzle/avatars/` | 프로필 이미지. 파일 이름은 이메일의 MD5 해시 |
+| `~/.cache/cozzle/avatars-v2/` | 프로필 이미지. 파일 이름은 이메일의 MD5 해시 |
 
 브라우저 쿠키와 사이트 데이터는 설정 → 브라우저 → **쿠키·사이트 데이터 지우기**로 한 번에 지웁니다. 세션 쿠키 파일도 함께 지워집니다.
 

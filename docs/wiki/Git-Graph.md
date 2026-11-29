@@ -198,7 +198,7 @@ cozzle downloads each commit author's avatar once, in the background. If it cann
 | `<id>+<login>@users.noreply.github.com` | GitHub | The GitHub user ID, already in the address |
 | `<login>@users.noreply.github.com` | GitHub | The GitHub login, already in the address |
 
-cozzle never sends the email address itself, and sends no sign-in token.[^avatar] For a github.com repository, one request reads the latest 100 commits of the default branch; authors not found there are looked up by their latest commit, up to 10 per graph. Downloaded images are kept in `~/.cache/cozzle/avatars` (or `$XDG_CACHE_HOME/cozzle/avatars`) and are not downloaded again. A "no image" answer is remembered for a day; when the network or the GitHub request limit fails, cozzle asks again next time. To see a new photo right away, see [FAQ](FAQ.md#avatar-does-not-update).
+cozzle never sends the email address itself and never reads your sign-in token; when `gh` is installed and signed in, the GitHub lookup goes through `gh`, so private repositories work too.[^avatar] For a github.com repository, one request reads the latest 100 commits of the default branch; authors not found there are looked up by their latest commit, up to 10 per graph. Downloaded images are kept in `~/.cache/cozzle/avatars-v2` (or `$XDG_CACHE_HOME/cozzle/avatars`) and are checked again after 7 days. A "no image" answer is remembered for a day; when the network or the GitHub request limit fails, cozzle asks again next time. To see a new photo right away, see [FAQ](FAQ.md#avatar-does-not-update).
 
 Agents read the same history with `cozzle git log --limit 20`.
 

@@ -67,7 +67,7 @@ The model and context can also come from the session log, so they still appear. 
 cozzle keeps downloaded images and remembers a "no image" answer for a day, so a new photo does not show at once. Delete the cache and open the Git graph tab again:
 
 ```sh
-rm -r ~/.cache/cozzle/avatars
+rm -r ~/.cache/cozzle/avatars-v2
 ```
 
 ### Browser extensions cannot be installed

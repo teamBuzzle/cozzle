@@ -67,7 +67,7 @@ cozzle 밖 터미널이거나, 환경 변수 `COZZLE_ADDR`·`COZZLE_TOKEN`이 �
 받은 이미지는 그대로 두고 이미지가 없다는 답도 하루 동안 기억해서, 새 사진이 바로 보이지 않습니다. 캐시를 지우고 Git 그래프 탭을 새로 여세요.
 
 ```sh
-rm -r ~/.cache/cozzle/avatars
+rm -r ~/.cache/cozzle/avatars-v2
 ```
 
 ### 브라우저 확장을 설치할 수 없다

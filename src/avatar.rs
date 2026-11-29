@@ -9,7 +9,7 @@
 //!   cozzle은 토큰을 읽지 않는다. `gh`가 없거나 실패하면 로그인 없이 묻는다.
 //! - 그 밖에는 이메일의 MD5 해시를 Gravatar에 보낸다.
 //!
-//! 받은 이미지는 `~/.cache/cozzle/avatars/<이메일 MD5>`에 둔다. 어디에도 없다는 답은 하루 동안 다시 묻지 않고,
+//! 받은 이미지는 `~/.cache/cozzle/avatars-v2/<이메일 MD5>`에 두고 7일이 지나면 다시 묻는다. 어디에도 없다는 답은 하루 동안 다시 묻지 않고,
 //! 네트워크가 끊기거나 요청 한도에 걸린 실패는 기억하지 않아 다음에 다시 묻는다.
 
 use std::collections::{HashMap, HashSet};
@@ -29,6 +29,8 @@ const MAX_IMAGE: u64 = 1 << 20;
 const MAX_JSON: u64 = 4 << 20;
 /// 없다는 답을 다시 묻기까지.
 const RETRY_MISSING: Duration = Duration::from_secs(24 * 60 * 60);
+/// 받아 둔 이미지를 다시 묻기까지.
+const REFRESH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// 그래프를 한 번 열 때 커밋 해시로 따로 묻는 최대 수. 인증 없는 API 한도는 시간당 60번이다.
 const MAX_LOOKUPS: usize = 10;
 const NOREPLY: &str = "@users.noreply.github.com";
@@ -235,7 +237,8 @@ fn cache_dir() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
-    Some(base.join("cozzle/avatars"))
+    // `avatars`(첫 판)에는 GitHub을 묻지 못해 받은 Gravatar가 남아 있어 새 폴더를 쓴다.
+    Some(base.join("cozzle/avatars-v2"))
 }
 
 /// (이미지 파일, 없음 표시 파일). 이름은 `normalize`한 이메일의 MD5.
@@ -256,7 +259,14 @@ fn cached(email: &str) -> Cached {
     let Some((file, none)) = cache_paths(email) else {
         return Cached::Missing;
     };
-    if let Ok(bytes) = fs::read(&file)
+    // 오래된 이미지는 다시 묻는다. 사용자가 프로필 사진을 바꿨거나, 예전에 GitHub을 묻지 못해 Gravatar를 받아 둔 경우.
+    let young = fs::metadata(&file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < REFRESH);
+    if young
+        && let Ok(bytes) = fs::read(&file)
         && let Some(f) = format(&bytes)
     {
         return Cached::Hit((f, bytes));
