@@ -28,6 +28,7 @@ UI labels below are given in English. The user's UI may be in another language, 
 
 <browser>
 When you need to see or operate a web page, use the cozzle browser the user sees, not a separate browser.
+When the user mentions "the browser", a web page, a site, a URL, or asks you to open, check, test, click through or screenshot something on the web, they mean the cozzle browser: use `cozzle browser` commands, because that is the browser they are looking at and signed in to. Do not launch another browser, a headless browser, browser-automation skills or MCP tools, or `open <url>`, unless the user names that other browser or tool explicitly; plain HTTP/API calls (`curl`) are fine when no page needs to be seen.
 Default target: the browser tab being viewed in this workspace, else the workspace's last browser tab; `open` creates one if none exists. Pick another with `--tab <id>` or `--name <name>`. Slow commands take `--timeout <ms>` (default 15000).
 
 Workflow:
