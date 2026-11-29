@@ -332,6 +332,21 @@ fn print_value(value: &Value) {
 }
 
 /// 셸에서 그대로 쓸 수 있게 작은따옴표로 감싼다.
+/// 다른 Claude Code 세션이 남기는 세션 표시·연결 값. 사용자가 일부러 주는 설정 값은 넣지 않는다.
+const INHERITED_SESSION_VARS: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_PID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+];
+
 fn quote(arg: &str) -> String {
     format!("'{}'", arg.replace('\'', r"'\''"))
 }
@@ -342,12 +357,23 @@ fn agent_args(args: &[String]) -> String {
     let Some((agent, user)) = args.split_first() else {
         return String::new();
     };
-    let program = match agent_bin::on_path(agent) {
-        Some(_) => format!("command {}", quote(agent)),
+    let path = match agent_bin::on_path(agent) {
+        Some(_) => quote(agent),
         None => quote(
             &agent_bin::known(agent)
                 .map_or_else(|| agent.clone(), |p| p.to_string_lossy().into_owned()),
         ),
+    };
+    // 셸이 다른 Claude Code 세션에서 물려받은 세션 표시를 지우고 띄운다. 남아 있으면 새 세션이
+    // 자기를 하위 세션으로 여겨 기록을 남기지 않는다. `env`는 PATH에서 찾으니 셸 함수에 다시 걸리지 않는다.
+    let program = if cfg!(unix) {
+        let unset: String = INHERITED_SESSION_VARS
+            .iter()
+            .map(|v| format!(" -u {v}"))
+            .collect();
+        format!("env{unset} {path}")
+    } else {
+        format!("command {path}")
     };
     // 워크스페이스 파일은 권한 확인 생략을 끄기만 할 수 있다(settings::allowed).
     let bypass = settings::Settings::load()
@@ -657,6 +683,8 @@ mod tests {
         );
         assert_eq!(inject("codex", &args(&["doctor"]), true), args(&["doctor"]));
         assert!(agent_args(&args(&["codex", "x"])).ends_with("'x'"));
+        #[cfg(unix)]
+        assert!(agent_args(&args(&["codex", "x"])).starts_with("env -u CLAUDECODE "));
     }
 
     #[test]
