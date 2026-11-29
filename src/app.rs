@@ -210,6 +210,8 @@ pub struct CozzleApp {
     logins_panel: Entity<crate::logins_view::LoginsPanel>,
     /// 페이지가 새 창으로 열어 새 탭이 된 것들: (연 탭 id, 새 탭 id, 주소). 오래된 것부터.
     popups: Vec<(usize, usize, String)>,
+    /// 에이전트가 마지막으로 `browser click`한 탭과 그때. 그 누름이 연 새 창은 사용자 화면을 바꾸지 않는다.
+    agent_click: Option<(usize, std::time::Instant)>,
     /// 지난번 그릴 때 보이던 Git 그래프. 새로 보이게 된 그래프만 가져오게 한다.
     shown_graphs: Vec<EntityId>,
     /// 편집기의 충돌 띠에서 새로 연 그래프 탭이 다 읽히면 덩어리별로 볼 파일.
@@ -487,6 +489,7 @@ impl CozzleApp {
             confirm_clear_site_data: false,
             logins_panel: cx.new(|_| crate::logins_view::LoginsPanel::default()),
             popups: Vec::new(),
+            agent_click: None,
             shown_graphs: Vec::new(),
             pending_conflict: None,
             focus: cx.focus_handle(),
@@ -2143,17 +2146,21 @@ impl CozzleApp {
         to: usize,
         cx: &mut Context<Self>,
     ) {
-        if dragged.workspace != workspace || dragged.index == to {
+        if dragged.workspace != workspace {
             return;
         }
         let ws = &mut self.workspaces[workspace];
-        if dragged.index >= ws.tabs.len() {
+        // 끄는 사이 에이전트가 탭을 열거나 닫아 자리가 밀렸을 수 있어 id로 찾는다.
+        let Some(from) = ws.tabs.iter().position(|t| t.id == dragged.id) else {
+            return;
+        };
+        if from == to {
             return;
         }
         // 끌어 옮긴 탭은 계속 둘 탭이다.
-        ws.tabs[dragged.index].preview = false;
+        ws.tabs[from].preview = false;
         let active_id = ws.tabs.get(self.active_tab).map(|t| t.id);
-        let tab = ws.tabs.remove(dragged.index);
+        let tab = ws.tabs.remove(from);
         ws.tabs.insert(to.min(ws.tabs.len()), tab);
         if workspace == self.active_workspace
             && let Some(position) = active_id.and_then(|id| ws.tabs.iter().position(|t| t.id == id))
@@ -3255,9 +3262,17 @@ impl CozzleApp {
     }
 
     /// 보이는 브라우저 탭에 페이지가 없으면 만든다.
+    /// 새로 만들었으면 주소 칸에 키 입력을 준다(터미널처럼, 사용자가 연 탭만 여기서 만들어진다).
     fn ensure_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (w, t) = (self.active_workspace, self.active_tab);
-        self.make_browser(w, t, window, cx);
+        let fresh = self
+            .workspaces
+            .get(w)
+            .and_then(|ws| ws.tabs.get(t))
+            .is_some_and(|tab| tab.kind == TabKind::Browser && tab.browser.is_none());
+        if let Some(browser) = self.make_browser(w, t, window, cx).filter(|_| fresh) {
+            browser.update(cx, |b, cx| b.focus_address(window, cx));
+        }
     }
 
     /// 브라우저 탭에 웹뷰를 만든다.
@@ -3334,10 +3349,13 @@ impl CozzleApp {
     }
 
     /// 보는 탭의 웹뷰만 보이게 한다. 운영체제 뷰라 숨기지 않으면 다른 탭 위에 남는다.
-    /// gpui로 띄운 메뉴·팔레트가 열려 있으면 웹뷰를 잠깐 숨긴다. 운영체제 뷰는 gpui보다 위에 그려져 덮어 버린다.
+    /// macOS·Linux는 창 합성으로 gpui 메뉴·팔레트(deferred)가 웹뷰 위에 그려지고 누름도 받으므로
+    /// 메뉴를 연다고 페이지를 숨기지 않는다(예전엔 탭을 우클릭하면 페이지가 비었다).
+    /// 합성이 없는 운영체제(Windows)는 웹뷰가 gpui를 덮어 버려, 메뉴·팔레트가 열린 동안만 잠깐 숨긴다.
     /// 업데이트 카드는 오래 떠 있을 수 있어 페이지를 비우지 않는다(운영체제 알림이 따로 간다).
     fn show_active_browser(&mut self, cx: &mut Context<Self>) {
-        let covered = self.strip_menu || self.menu.is_some() || self.palette.is_some();
+        let covered = !OVERLAYS_ABOVE_PAGE
+            && (self.strip_menu || self.menu.is_some() || self.palette.is_some());
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
                 if let Some(browser) = &tab.browser {
@@ -3915,6 +3933,11 @@ impl CozzleApp {
         )
     }
 }
+
+/// gpui의 deferred 그림(메뉴·팔레트)이 운영체제 웹뷰 위에 그려지는지. gpui-webview가 창 합성을
+/// 쓰는 경우(gpui-fast, macOS·Linux)다.
+const OVERLAYS_ABOVE_PAGE: bool =
+    gpui_kit::GPUI_FAST && cfg!(any(target_os = "macos", target_os = "linux"));
 
 impl Render for CozzleApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

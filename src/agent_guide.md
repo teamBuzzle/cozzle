@@ -40,7 +40,7 @@ Workflow:
 - Search: `open`, `fill` the box, `press Enter`, `wait --network-idle`, then `snapshot` (link hrefs) or `text`.
 - Infinite scroll: repeat `scroll bottom` and `wait --network-idle` until `atBottom: true` and the height stops changing.
 - SPA navigation: after `click`, `wait --url <pattern>` or `wait <new element>`; with a spinner, `wait --gone <spinner>`.
-- Popups: a page's new window becomes a new browser tab in the same workspace (`popup` in the `click` result, `opener` in `tabs`); drive it with `--tab <id>`. If the user enabled "Open new-window links in the default browser", it opens in the OS browser and you cannot drive it. The new tab is not linked to its opener, so popup logins that report back to the opener may fail; then ask the user.
+- Popups: a page's new window becomes a new browser tab in the same workspace (`popup` in the `click` result, `opener` in `tabs`); drive it with `--tab <id>`; a popup from your `click` stays in the background, so the user's view does not change. If the user enabled "Open new-window links in the default browser", it opens in the OS browser and you cannot drive it. The new tab is not linked to its opener, so popup logins that report back to the opener may fail; then ask the user.
 - iframes: same-origin iframe elements appear in `snapshot` with a frame number and work directly. Cross-origin iframes are opaque; open their URL with `open --new`.
 - Files: `upload <file input ref> <file>...`; for downloads, `click` the link and read the saved path from `downloads`.
 - Screenshots stay in cozzle's cache folder for a day. Take one before showing the user a result you have not checked.

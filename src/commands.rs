@@ -194,7 +194,7 @@ enum Answer {
     Later,
 }
 
-fn kind_name(kind: TabKind) -> &'static str {
+pub(super) fn kind_name(kind: TabKind) -> &'static str {
     match kind {
         TabKind::Shell => "terminal",
         TabKind::Browser => "browser",
@@ -341,6 +341,9 @@ fn pick_browser(
         .rposition(|t| t.kind == TabKind::Browser)
         .map(|t| (w, t))
 }
+
+/// 에이전트의 `browser click` 뒤 이 안에 열린 새 창은 에이전트가 연 것으로 본다.
+const AGENT_POPUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl CozzleApp {
     pub(super) fn handle_command(
@@ -857,6 +860,7 @@ impl CozzleApp {
             }
         } else if args.has("--focus") {
             self.select_tab(place.0, place.1);
+            self.focus_active(window, cx);
         }
         let timeout = args.number("--timeout", 15_000);
         let call = |name: &str, values: &[Value]| runtime_call(name, values);
@@ -1020,6 +1024,7 @@ impl CozzleApp {
                 Some(target) => {
                     // 누른 뒤 잠깐 기다려 새 창(팝업)이 열렸으면 그 탭을 함께 알린다.
                     let before = self.popups.len();
+                    self.agent_click = Some((tab_id, std::time::Instant::now()));
                     self.eval_then(
                         &browser,
                         call("click", &[json!(target)]),
@@ -1273,7 +1278,11 @@ impl CozzleApp {
         if self.popups.len() > 100 {
             self.popups.remove(0);
         }
-        if self.is_shown(w, t) {
+        // 에이전트가 누른 것이면 그 탭에서 돌게만 두고 사용자가 보는 탭은 그대로 둔다.
+        let by_agent = self
+            .agent_click
+            .is_some_and(|(tab, at)| tab == opener && at.elapsed() < AGENT_POPUP_WINDOW);
+        if self.is_shown(w, t) && !by_agent {
             self.select_tab(w, new);
         }
         cx.notify();

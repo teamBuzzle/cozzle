@@ -193,6 +193,9 @@ fn main() {
             // 지난 세션의 브라우저 탭이 창과 함께 열리므로 창보다 먼저 건다.
             #[cfg(target_os = "macos")]
             js_dialogs::install();
+            // 페이지가 사용자 키 입력을 가져가는 것은 사용자가 그 페이지를 누를 때만 허락한다.
+            #[cfg(target_os = "macos")]
+            browser::install_focus_guard();
             // 켜 둔 확장을 올린다. 지난 세션의 브라우저 탭보다 먼저.
             extensions::start();
             gpui_kit::open_window(options, cx, move |window, cx| {

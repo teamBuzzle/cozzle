@@ -407,6 +407,21 @@ fn row_text(edit: &Edit, root: &Path) -> RowText {
     }
 }
 
+/// 앱 창의 운영체제 키 입력 자리(first responder) 클래스 이름. 웹뷰가 키 입력을 가져갔는지 본다.
+#[cfg(debug_assertions)]
+fn first_responder() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mtm = objc2::MainThreadMarker::new()?;
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        let window = app.windows().iter().find(|w| w.isVisible())?;
+        let responder = window.firstResponder()?;
+        Some(responder.class().name().to_string_lossy().into_owned())
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
 #[cfg(debug_assertions)]
 impl CozzleApp {
     /// `COZZLE_TEST_INPUT`의 `dump`: 화면을 찍지 않고 "AI 편집 중" 묶음을 확인하려고 그리는 값을 JSON으로 낸다.
@@ -420,10 +435,20 @@ impl CozzleApp {
                     .iter()
                     .enumerate()
                     .map(|(t, tab)| {
+                        let focused = tab
+                            .terminal
+                            .as_ref()
+                            .is_some_and(|term| term.read(cx).focus_handle().is_focused(window));
                         serde_json::json!({
+                            "id": tab.id,
+                            "kind": super::commands::kind_name(tab.kind),
                             "active": t == self.active_tab,
+                            "shown": self.is_shown(self.active_workspace, t),
+                            "focused": focused,
                             "file": tab.file.as_ref().map(|f| f.display().to_string()),
                             "preview": tab.preview,
+                            // 운영체제 웹뷰가 보이는지·자리·키 입력(메뉴가 열려도 페이지가 남는지 본다).
+                            "page": tab.browser.as_ref().map(|b| b.read(cx).page_state(window, cx)),
                         })
                     })
                     .collect()
@@ -491,10 +516,14 @@ impl CozzleApp {
                     })
                 }),
             "tabs": tabs,
+            "menu_open": self.menu.is_some(),
+            "first_responder": first_responder(),
             // 나눠 보기 몫과 방향(경계를 끈 결과를 화면을 찍지 않고 본다).
             "split": self.active_split().map(|s| {
                 let b = s.bounds.get();
                 serde_json::json!({
+                    "shown": s.shown,
+                    "active": s.active,
                     "ratio": s.ratio,
                     "down": s.down,
                     "bounds": [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)],

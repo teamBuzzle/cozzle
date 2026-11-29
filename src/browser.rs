@@ -21,9 +21,9 @@ use crate::{shortcuts, theme};
 const BAR_HEIGHT: f32 = 32.;
 
 /// 페이지를 누르면 cozzle에 알린다. 운영체제 웹뷰를 누르면 gpui는 클릭을 받지 못해
-/// 주소 칸이 포커스를 쥔 채로 남기 때문이다.
-const FOCUS_SCRIPT: &str =
-    "document.addEventListener('mousedown', () => window.ipc.postMessage('focus'), true);";
+/// 주소 칸이 포커스를 쥔 채로 남기 때문이다. 에이전트의 click·drag가 만든 가짜 누름(isTrusted가 false)은
+/// 알리지 않는다. 알리면 숨은 탭이 사용자가 치던 터미널의 키 입력을 가져간다.
+const FOCUS_SCRIPT: &str = "document.addEventListener('mousedown', (e) => { if (e.isTrusted) window.ipc.postMessage('focus'); }, true);";
 
 /// 웹뷰 콜백이 보내는 소식. 콜백 안에서는 상태를 바로 고칠 수 없어 채널로 넘긴다.
 enum Notice {
@@ -195,7 +195,11 @@ unsafe fn js_value_json(value: &objc2::runtime::AnyObject) -> String {
     if is("NSNumber") {
         let kind: *const std::ffi::c_char = unsafe { msg_send![value, objCType] };
         let kind = (!kind.is_null())
-            .then(|| unsafe { std::ffi::CStr::from_ptr(kind) }.to_bytes().to_vec())
+            .then(|| {
+                unsafe { std::ffi::CStr::from_ptr(kind) }
+                    .to_bytes()
+                    .to_vec()
+            })
             .unwrap_or_default();
         if kind == b"c" || kind == b"B" {
             let b: Bool = unsafe { msg_send![value, boolValue] };
@@ -693,8 +697,8 @@ impl Browser {
             }
         });
 
-        let focus = address.read(cx).focus_handle(cx);
-        focus.focus(window, cx);
+        // 만들 때 포커스를 가져가지 않는다. 뒤에서 여는 탭이 사용자가 치던 곳을 빼앗지 않게,
+        // 보는 탭이 될 때 부르는 쪽(focus_active)이 옮긴다.
         Self {
             view,
             address,
@@ -733,9 +737,12 @@ impl Browser {
             use wry::WebViewExtMacOS as _;
             let webview = self.view.read(cx).raw().webview();
             let block = block2::RcBlock::new(
-                move |result: *mut objc2::runtime::AnyObject, _error: *mut objc2::runtime::AnyObject| {
+                move |result: *mut objc2::runtime::AnyObject,
+                      _error: *mut objc2::runtime::AnyObject| {
                     // SAFETY: WebKit이 넘긴 결과 객체를 메인 스레드에서 읽기만 한다.
-                    let text = unsafe { result.as_ref() }.map(|v| unsafe { js_value_json(v) }).unwrap_or_default();
+                    let text = unsafe { result.as_ref() }
+                        .map(|v| unsafe { js_value_json(v) })
+                        .unwrap_or_default();
                     sender.try_send(text).ok();
                 },
             );
@@ -1111,11 +1118,35 @@ impl Browser {
     }
 
     /// 다른 탭을 보는 동안 운영체제 웹뷰를 숨긴다. 숨기지 않으면 다른 탭 위에 남는다.
+    /// 숨길 때 웹뷰는 창의 키 입력 자리를 앱 화면으로 돌리는데(focus_parent), 키 입력이 이 페이지에
+    /// 있지 않았으면(다른 칸의 페이지에서 치는 중이면) 그 자리를 그대로 둔다.
     pub fn set_shown(&mut self, shown: bool, cx: &App) {
         if self.shown != shown {
             self.shown = shown;
-            self.view.read(cx).set_visible(shown).ok();
+            let view = self.view.read(cx);
+            #[cfg(target_os = "macos")]
+            {
+                use wry::WebViewExtMacOS as _;
+                let page = view.raw().webview();
+                keep_focus(Some(&page), || view.set_visible(shown)).ok();
+            }
+            #[cfg(not(target_os = "macos"))]
+            view.set_visible(shown).ok();
         }
+    }
+
+    /// 화면 확인용(`COZZLE_TEST_INPUT` `dump`): 운영체제 웹뷰가 보이는지와 그 자리.
+    #[cfg(debug_assertions)]
+    pub(crate) fn page_state(&self, window: &Window, cx: &App) -> serde_json::Value {
+        let view = self.view.read(cx);
+        let b = view.bounds();
+        serde_json::json!({
+            "shown": self.shown,
+            "visible": view.visible(),
+            "bounds": [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)],
+            "focused": self.focus.is_focused(window)
+                || self.address.read(cx).focus_handle(cx).is_focused(window),
+        })
     }
 
     /// 기기 크기에 맞춰 페이지 배율을 바꾼다. CSS 너비가 기기 너비가 되도록 줄인다.
@@ -1440,7 +1471,186 @@ fn build_view(
     cx: &mut App,
 ) -> wry::Result<WebView> {
     crate::browser_data::restore_session_cookies();
-    WebView::build(configure(wry::WebViewBuilder::new()), window, cx)
+    keep_focus(None, || {
+        WebView::build(configure(wry::WebViewBuilder::new()), window, cx)
+    })
+}
+
+/// 감싸기 전 `-[NSWindow makeFirstResponder:]` 구현.
+#[cfg(target_os = "macos")]
+static ORIGINAL_MAKE_FIRST_RESPONDER: std::sync::OnceLock<objc2::runtime::Imp> =
+    std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+thread_local! {
+    /// cozzle이 키 입력 자리를 되돌리는 동안은 웹뷰에도 넘긴다.
+    static ALLOW_FOCUS: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(target_os = "macos")]
+type MakeFirstResponder = unsafe extern "C-unwind" fn(
+    *mut objc2::runtime::AnyObject,
+    objc2::runtime::Sel,
+    *mut objc2::runtime::AnyObject,
+) -> objc2::runtime::Bool;
+
+/// 살아 있는 동안 웹뷰가 키 입력 자리를 받게 둔다.
+#[cfg(target_os = "macos")]
+struct AllowFocus(bool);
+
+#[cfg(target_os = "macos")]
+impl AllowFocus {
+    fn new() -> Self {
+        Self(ALLOW_FOCUS.replace(true))
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for AllowFocus {
+    fn drop(&mut self) {
+        ALLOW_FOCUS.set(self.0);
+    }
+}
+
+/// 웹뷰(WKWebView)가 창의 키 입력 자리(first responder)를 가져가는 것을 사용자가 그 페이지를
+/// 누를 때만 허락한다. 에이전트의 `browser click`·`fill`이 페이지에서 `focus()`를 부르면 WebKit이
+/// 웹뷰를 first responder로 만들어, 숨은 탭이나 옆 칸 페이지가 사용자가 치던 터미널의 키 입력을
+/// 가져갔다. 거절하면 지금 자리가 그대로 남는다. 앱 시작 때 한 번 부른다.
+#[cfg(target_os = "macos")]
+pub fn install_focus_guard() {
+    use objc2::runtime::{AnyClass, Imp};
+    let Some(window) = AnyClass::get(c"NSWindow") else {
+        return;
+    };
+    let Some(method) = window.instance_method(objc2::sel!(makeFirstResponder:)) else {
+        return;
+    };
+    ORIGINAL_MAKE_FIRST_RESPONDER.get_or_init(|| {
+        let ours: MakeFirstResponder = make_first_responder;
+        // SAFETY: 원래 메서드와 같은 (self, _cmd, id) -> BOOL 모양이다.
+        unsafe { method.set_implementation(std::mem::transmute::<MakeFirstResponder, Imp>(ours)) }
+    });
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C-unwind" fn make_first_responder(
+    this: *mut objc2::runtime::AnyObject,
+    cmd: objc2::runtime::Sel,
+    responder: *mut objc2::runtime::AnyObject,
+) -> objc2::runtime::Bool {
+    // SAFETY: AppKit이 넘긴 창과 응답자는 nil이거나 살아 있는 객체다.
+    if let (Some(window), Some(asked)) = unsafe { (this.as_ref(), responder.as_ref()) }
+        && !ALLOW_FOCUS.get()
+        && let Some(page) = page_of(asked)
+        && !user_pressed(window, &page)
+    {
+        let current: *mut objc2::runtime::AnyObject =
+            unsafe { objc2::msg_send![window, firstResponder] };
+        if current != responder {
+            return objc2::runtime::Bool::NO;
+        }
+    }
+    let Some(original) = ORIGINAL_MAKE_FIRST_RESPONDER.get() else {
+        return objc2::runtime::Bool::NO;
+    };
+    // SAFETY: install_focus_guard에서 같은 모양의 원래 구현을 저장했다.
+    let original =
+        unsafe { std::mem::transmute::<objc2::runtime::Imp, MakeFirstResponder>(*original) };
+    unsafe { original(this, cmd, responder) }
+}
+
+/// 응답자가 웹뷰거나 웹뷰 안의 뷰면 그 웹뷰.
+#[cfg(target_os = "macos")]
+fn page_of(
+    responder: &objc2::runtime::AnyObject,
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSView>> {
+    use objc2::Message as _;
+    use objc2_foundation::NSObjectProtocol as _;
+    let webview = objc2::runtime::AnyClass::get(c"WKWebView")?;
+    let mut view = responder.downcast_ref::<objc2_app_kit::NSView>()?.retain();
+    loop {
+        if view.isKindOfClass(webview) {
+            return Some(view);
+        }
+        // SAFETY: 메인 스레드에서 AppKit 뷰 계층을 읽기만 한다.
+        view = unsafe { view.superview() }?;
+    }
+}
+
+/// 지금 처리 중인 입력이 사용자가 그 페이지 안을 누른 것인지.
+#[cfg(target_os = "macos")]
+fn user_pressed(window: &objc2::runtime::AnyObject, page: &objc2_app_kit::NSView) -> bool {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSPoint;
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return false;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    let event: Option<objc2::rc::Retained<AnyObject>> = unsafe { msg_send![&app, currentEvent] };
+    let Some(event) = event else {
+        return false;
+    };
+    // NSEventTypeLeftMouseDown·RightMouseDown·OtherMouseDown.
+    let kind: usize = unsafe { msg_send![&event, type] };
+    let event_window: *mut AnyObject = unsafe { msg_send![&event, window] };
+    if !matches!(kind, 1 | 3 | 25) || !std::ptr::eq(event_window, window) {
+        return false;
+    }
+    let at: NSPoint = unsafe { msg_send![&event, locationInWindow] };
+    let local = page.convertPoint_fromView(at, None);
+    let b = page.bounds();
+    !page.isHiddenOrHasHiddenAncestor()
+        && local.x >= b.origin.x
+        && local.y >= b.origin.y
+        && local.x <= b.origin.x + b.size.width
+        && local.y <= b.origin.y + b.size.height
+}
+
+/// 웹뷰를 만들거나 숨기는 동안 바뀐 키 입력 자리와 앞에 선 앱을 되돌린다. wry는 웹뷰를 만들 때마다
+/// 앱을 앞으로 올리고(activate), WKWebView가 창의 first responder를 가져갈 수 있다. 뒤에서 여는 탭이
+/// 사용자가 치던 곳(다른 앱 포함)을 빼앗지 않게 그 전 상태로 돌린다. 키 입력이 `page` 안에 있었으면
+/// 그 페이지가 숨으며 내놓는 것이라 되돌리지 않는다.
+#[cfg(target_os = "macos")]
+fn keep_focus<T>(page: Option<&objc2_app_kit::NSView>, make: impl FnOnce() -> T) -> T {
+    use objc2_app_kit::NSApplication;
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return make();
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let active = app.isActive();
+    let before: Vec<_> = app
+        .windows()
+        .iter()
+        .map(|w| {
+            let responder = w.firstResponder();
+            (w, responder)
+        })
+        .collect();
+    let made = make();
+    let _allow = AllowFocus::new();
+    let inside = |responder: &objc2_app_kit::NSResponder| {
+        page.is_some_and(|page| {
+            responder
+                .downcast_ref::<objc2_app_kit::NSView>()
+                .is_some_and(|view| view.isDescendantOf(page))
+        })
+    };
+    for (window, responder) in before {
+        if responder.as_deref().is_some_and(inside) {
+            continue;
+        }
+        let now = window.firstResponder();
+        let same = now.as_ref().map(|r| objc2::rc::Retained::as_ptr(r))
+            == responder.as_ref().map(|r| objc2::rc::Retained::as_ptr(r));
+        if !same {
+            window.makeFirstResponder(responder.as_deref());
+        }
+    }
+    if !active {
+        app.deactivate();
+    }
+    made
 }
 
 /// 웹뷰를 만든다. Windows·Linux는 데이터 폴더를 주지 않으면 실행 파일 옆에 두거나 쿠키를 남기지 않아,
