@@ -120,6 +120,11 @@ fn quote(arg: &str) -> String {
 /// 프로세스가 남긴 세션 정보가 없으면 그 폴더에서 가장 최근 기록으로 어림한다.
 pub fn session_file(pid: u32, cwd: &Path) -> Option<PathBuf> {
     sessions::claude_pid_info(pid)
+        // 프로세스 정보 파일이 없는 판도 있다. 실행 인자의 세션 번호로 찾는다.
+        .or_else(|| {
+            let id = sessions::claude_arg_session(&sessions::process_args(pid)?)?;
+            Some(serde_json::json!({ "sessionId": id }))
+        })
         .and_then(|info| sessions::claude_pid_session(&info, cwd))
         .or_else(|| sessions::latest_file(Agent::Claude, cwd))
 }

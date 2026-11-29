@@ -247,6 +247,34 @@ pub fn claude_pid_session(info: &Value, cwd: &Path) -> Option<PathBuf> {
         .or(Some(path))
 }
 
+/// 프로세스의 실행 인자(공백으로 나눈 것). 세션 번호처럼 공백이 없는 값을 찾는 데만 쓴다.
+pub fn process_args(pid: u32) -> Option<Vec<String>> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "args=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let args: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+    (!args.is_empty()).then_some(args)
+}
+
+/// Claude Code 실행 인자의 세션 번호(`--resume <id>`, `-r <id>`, `--resume=<id>`, `--session-id <id>`).
+pub fn claude_arg_session(args: &[String]) -> Option<String> {
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let value = match arg.as_str() {
+            "--resume" | "-r" | "--session-id" => it.next().map(String::as_str),
+            other => other
+                .strip_prefix("--resume=")
+                .or_else(|| other.strip_prefix("--session-id=")),
+        };
+        if let Some(id) = value.filter(|id| safe_id(id) && !id.starts_with('-')) {
+            return Some(id.to_owned());
+        }
+    }
+    None
+}
+
 /// 셸에 그대로 넣어도 되는 세션 번호.
 pub fn safe_id(id: &str) -> bool {
     !id.is_empty()
@@ -634,6 +662,26 @@ pub fn time_ago(time: SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn claude_session_from_args() {
+        let a = |s: &str| {
+            super::claude_arg_session(&s.split(' ').map(str::to_owned).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            a("claude --settings {} --resume 3031c0fd-222b").as_deref(),
+            Some("3031c0fd-222b")
+        );
+        assert_eq!(a("claude -r abc").as_deref(), Some("abc"));
+        assert_eq!(a("claude --resume=abc").as_deref(), Some("abc"));
+        assert_eq!(a("claude --session-id abc --print").as_deref(), Some("abc"));
+        // 번호 없이 고르는 `--resume`, 위험한 값은 쓰지 않는다.
+        assert_eq!(a("claude --resume --print"), None);
+        assert_eq!(a("claude --resume a;b"), None);
+        assert_eq!(a("claude --continue"), None);
+        let me = super::process_args(std::process::id()).unwrap();
+        assert!(!me.is_empty());
+    }
+
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
