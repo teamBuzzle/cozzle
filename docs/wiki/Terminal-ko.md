@@ -183,7 +183,7 @@ cozzle은 터미널의 셸을 뒤에서 도는 작은 프로세스인 터미널 
 
 cozzle 터미널 안에서만 아래가 준비됩니다.
 
-- `cozzle` 명령과 환경 변수 `COZZLE_ADDR`, `COZZLE_TOKEN`, `COZZLE_TAB`, `COZZLE_CLI`, `COZZLE_WORKSPACE`(워크스페이스 루트). [cozzle 명령](Cozzle-CLI-ko.md)
+- `cozzle` 명령과 환경 변수 `COZZLE_ADDR`, `COZZLE_TOKEN`, `COZZLE_PID`(앱 프로세스), `COZZLE_TAB`, `COZZLE_CLI`, `COZZLE_WORKSPACE`(워크스페이스 루트). 이어지는 터미널에는 `COZZLE_TERM`(터미널 호스트 안의 번호)도 들어갑니다. [cozzle 명령](Cozzle-CLI-ko.md)
 - 셸이 zsh·bash·sh면 `claude`, `codex` 셸 함수. 에이전트를 켤 때 안내와 권한 옵션을 붙입니다. [AI 에이전트](AI-Agents-ko.md)
 
 셸이 시작할 때 cozzle이 이 함수 정의를 입력하고 `clear`로 화면을 지웁니다. 정의 줄은 앞에 공백을 붙여 셸 기록에 남지 않게 합니다.

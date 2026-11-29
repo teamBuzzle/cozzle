@@ -542,6 +542,9 @@ impl CozzleApp {
         });
         cx.on_app_quit(|this, cx| {
             this.save_session(cx);
+            // CLI가 끝난 앱의 주소를 찾지 않게 앱 파일을 지운다(새로 켠 앱이 적었으면 둔다).
+            #[cfg(unix)]
+            crate::pty_proto::remove_endpoint(std::process::id());
             // 보통으로 끝내면 터미널 호스트의 터미널도 모두 닫는다. 업데이트로 다시 켤 때와 충돌 때만 남는다.
             #[cfg(unix)]
             if !crate::pty_client::DETACH.load(std::sync::atomic::Ordering::Relaxed) {

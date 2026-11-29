@@ -91,7 +91,8 @@ The same `--settings` adds a hook that runs `cozzle-cli agent-hook` (the quoted 
 ## The cozzle CLI channel
 
 - The app listens only on a free port on `127.0.0.1` (this computer). Other computers cannot reach it.
-- Each request must carry the 48-character random token. The token comes from the operating system's random source, is never written to a file, and is passed only to terminals that cozzle opens, through environment variables.
+- Each request must carry the 48-character random token. The token comes from the operating system's random source and is passed to terminals that cozzle opens, through environment variables.
+- So that terminals that outlive a restart can find the new app, the address and token are also written to `app.json` in the terminal host folder (mode 700; the file is mode 600, written atomically and deleted when cozzle quits). The `cozzle` command uses that file only when the folder and file belong to you, only you can open them, neither is a link, the address is `127.0.0.1`, and the app process is alive. It does not send a command to an old address whose app has ended. The token is never printed: `cozzle status` and `cozzle settings` do not show it.[^ipc]
 - A request line is limited to 4 MB.[^ipc]
 - The `cozzle` command link lives in a per-user folder under your home (`~/.cache/cozzle/bin-<id>`, mode 700). cozzle does not use a shared temp folder that another user could create in advance.
 
@@ -140,6 +141,7 @@ When an agent saves a login you gave it (`cozzle browser login save`), the passw
 | `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS). Readable only by you (mode 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | Installed extensions and user scripts, and the list of turned-off items |
 | `~/.cache/cozzle/avatars-v2/` | Avatar images. File names are the MD5 hash of the email |
+| `$XDG_RUNTIME_DIR/cozzle/app.json` or `~/Library/Caches/cozzle/pty/app.json` | The running app's CLI address, token, process ID and start time (mode 600, folder mode 700). Deleted when cozzle quits |
 
 To remove all browser cookies and site data at once, use Settings → Browser → **Clear cookies and site data** (쿠키·사이트 데이터 지우기). This also deletes the session cookie file.
 

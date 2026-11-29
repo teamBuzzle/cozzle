@@ -2,6 +2,8 @@
 
 ## 2026-11-29
 
+* **Update**: Cozzle CLI, Terminal and Security and Privacy (EN and KO): terminals that outlive a restart keep working with `cozzle`. The app writes its address, token, process ID and start time to `app.json` (mode 600) in the terminal host folder (mode 700) and deletes it on quit; the CLI falls back to it when the old address does not answer or the token is refused, only after the ownership, permission, link, loopback and live-process checks. Persistent terminals get `COZZLE_TERM`, which the app maps to the current tab for `self`. The token is no longer described as never written to a file.
+
 * **Update**: Right panel Notifications and AI Agents (EN and KO): Claude Code and Codex notifications that cozzle knows are shown in the cozzle UI language (tool names and commands kept); Claude Code's idle "Claude is waiting for your input" is a finished notice, skipped when the tab had a notification in the last 90 seconds, and no longer counts as **Needs Input**; cozzle's own waiting notification is sent only for permission and question waits; agents write `cozzle notify` text in the user's language.
 
 * **Update**: AI Agents (EN and KO) Subagents: Codex sub-agents (`spawn_agent`, one log per sub-agent linked by `parent_thread_id`) appear under the Codex tab with running/done/stopped from turn marks and open in the subagent view; nested subagents sit under their parent, indented; a Claude Code tab without a session file, hook record or `--resume` gets the one log first written after its start in that folder, never one another process may own. FAQ: Codex limit removed, resumed-in-place limit added. Cozzle CLI: `cozzle agents` covers Codex and adds `parent`.

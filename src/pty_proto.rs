@@ -178,6 +178,113 @@ pub fn read_token() -> Option<String> {
     (token.len() == 64).then_some(token)
 }
 
+/// 지금 켜진 앱의 CLI 통로(주소·토큰). 앱을 다시 켜면 포트와 토큰이 바뀌는데, 호스트에 살아 있던 셸은
+/// 옛 값을 환경 변수로 쥐고 있다. 그래서 앱이 켤 때마다 이 파일에 적고, CLI는 옛 값이 안 통하면 여기서 다시 찾는다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Endpoint {
+    pub addr: String,
+    pub token: String,
+    pub pid: u32,
+    /// 앱이 켜진 때(유닉스 초).
+    pub started: u64,
+}
+
+const ENDPOINT: &str = "app.json";
+/// 앱 파일의 크기 상한. 이보다 크면 읽지 않는다.
+const MAX_ENDPOINT: u64 = 4096;
+
+/// 앱 파일을 사용자 폴더(0700)에 0600으로 원자적으로 쓴다.
+#[cfg(unix)]
+pub fn write_endpoint(endpoint: &Endpoint) -> io::Result<()> {
+    write_endpoint_in(&private_dir()?, endpoint)
+}
+
+#[cfg(unix)]
+pub fn write_endpoint_in(dir: &std::path::Path, endpoint: &Endpoint) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    check_dir(dir, my_uid())?;
+    let part = dir.join(format!("{ENDPOINT}.{}.part", std::process::id()));
+    let _ = std::fs::remove_file(&part);
+    let body = serde_json::json!({
+        "addr": endpoint.addr,
+        "token": endpoint.token,
+        "pid": endpoint.pid,
+        "started": endpoint.started,
+    });
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&part)
+        .and_then(|mut file| file.write_all(body.to_string().as_bytes()))
+        .and_then(|()| std::fs::rename(&part, dir.join(ENDPOINT)));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written
+}
+
+/// 지금 켜진 앱. 폴더·파일이 내 것이고 남이 못 열며(0700·0600) 링크가 아니고, 주소가 이 컴퓨터(루프백)이며,
+/// 적힌 앱이 살아 있을 때만 믿는다. 하나라도 어긋나면 None(고쳐 쓰지 않는다).
+#[cfg(unix)]
+pub fn read_endpoint() -> Option<Endpoint> {
+    read_endpoint_in(&dir()?, my_uid()).filter(|e| alive(e.pid))
+}
+
+/// 검사만 하고 앱이 살아 있는지는 보지 않는다.
+#[cfg(unix)]
+pub fn read_endpoint_in(dir: &std::path::Path, uid: u32) -> Option<Endpoint> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    check_dir(dir, uid).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join(ENDPOINT))
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(MAX_ENDPOINT).read_to_string(&mut text).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let addr = value["addr"].as_str()?;
+    let loopback = addr
+        .parse::<std::net::SocketAddr>()
+        .is_ok_and(|a| a.ip().is_loopback());
+    let token = value["token"].as_str()?;
+    if !loopback || token.is_empty() || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(Endpoint {
+        addr: addr.to_owned(),
+        token: token.to_owned(),
+        pid: u32::try_from(value["pid"].as_u64()?).ok()?,
+        started: value["started"].as_u64().unwrap_or(0),
+    })
+}
+
+/// 끝날 때 앱 파일을 지운다. 그새 다른(새로 켠) 앱이 적었으면 두고 간다.
+#[cfg(unix)]
+pub fn remove_endpoint(pid: u32) {
+    let Some(dir) = dir() else { return };
+    // ponytail: 읽고 지우는 사이에 새 앱이 쓰면 그 파일을 지울 수 있다. 새 앱은 켜는 데 그보다 훨씬 오래 걸린다.
+    if read_endpoint_in(&dir, my_uid()).is_some_and(|e| e.pid == pid) {
+        let _ = std::fs::remove_file(dir.join(ENDPOINT));
+    }
+}
+
+/// 이 번호의 프로세스가 살아 있는지. 다른 사용자 것이면(EPERM) 우리 앱이 아니니 아니다.
+#[cfg(unix)]
+pub fn alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: 신호 0은 보내지 않고 있는지만 본다.
+    pid > 0 && unsafe { libc::kill(pid, 0) } == 0
+}
+
 /// 길이를 보지 않고 같은지 견준다(토큰).
 pub fn same_token(a: &str, b: &str) -> bool {
     a.len() == b.len()
@@ -254,5 +361,65 @@ mod tests {
         assert_eq!(peer_uid(&a), Some(me));
         assert!(peer_ok(peer_uid(&a), me));
         assert!(!peer_ok(Some(me + 1), me) && !peer_ok(None, me));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn endpoint_file_is_private_and_checked() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("cozzle-endpoint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let set = |p: &std::path::Path, m: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        let me = my_uid();
+        let ep = Endpoint {
+            addr: "127.0.0.1:4567".into(),
+            token: "ab12".into(),
+            pid: std::process::id(),
+            started: 9,
+        };
+        // 남이 열 수 있는 폴더에는 쓰지 않는다.
+        assert!(write_endpoint_in(&dir, &ep).is_err());
+        set(&dir, 0o700);
+        write_endpoint_in(&dir, &ep).unwrap();
+        let file = dir.join(ENDPOINT);
+        assert_eq!(mode(&file), 0o600);
+        assert_eq!(read_endpoint_in(&dir, me), Some(ep.clone()));
+        assert!(alive(std::process::id()) && !alive(0) && !alive(u32::MAX));
+        // 다시 써도 원자적으로 바뀌고 쓰던 조각이 남지 않는다.
+        let newer = Endpoint {
+            addr: "127.0.0.1:4568".into(),
+            ..ep.clone()
+        };
+        write_endpoint_in(&dir, &newer).unwrap();
+        assert_eq!(read_endpoint_in(&dir, me), Some(newer));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        // 파일·폴더 권한이 넓거나, 다른 사용자 것이거나, 링크면 믿지 않는다.
+        set(&file, 0o644);
+        assert_eq!(read_endpoint_in(&dir, me), None);
+        set(&file, 0o600);
+        assert_eq!(read_endpoint_in(&dir, me + 1), None);
+        set(&dir, 0o755);
+        assert_eq!(read_endpoint_in(&dir, me), None);
+        set(&dir, 0o700);
+        let real = dir.join("real.json");
+        std::fs::rename(&file, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &file).unwrap();
+        assert_eq!(read_endpoint_in(&dir, me), None);
+        std::fs::remove_file(&file).unwrap();
+        // 이 컴퓨터 밖 주소나 이상한 토큰은 받지 않는다.
+        for body in [
+            r#"{"addr":"10.0.0.1:80","token":"ab","pid":1}"#,
+            r#"{"addr":"127.0.0.1:80","token":"a b","pid":1}"#,
+            r#"{"addr":"127.0.0.1:80","token":"","pid":1}"#,
+        ] {
+            std::fs::write(&file, body).unwrap();
+            set(&file, 0o600);
+            assert_eq!(read_endpoint_in(&dir, me), None, "{body}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

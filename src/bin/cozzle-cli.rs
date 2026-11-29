@@ -283,24 +283,37 @@ fn request(addr: &str, token: &str, args: &[String], secret: Option<Value>) -> E
     let mut body = json!({
         "token": token,
         "tab": std::env::var("COZZLE_TAB").ok(),
+        "term": std::env::var("COZZLE_TERM").ok(),
         "args": args,
     });
     if let Some(secret) = secret {
         body["secret"] = secret;
     }
-    let mut text = body.to_string();
+    // 셸을 띄운 앱이 끝났으면(앱을 다시 켰으면) 그 주소에 보내지 않는다. 그 포트를 이제 누가 열었을지 모른다.
+    let gone = std::env::var("COZZLE_PID")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .is_some_and(|pid| !app_alive(pid));
+    let mut response = if gone {
+        Err(std::io::ErrorKind::ConnectionRefused.into())
+    } else {
+        send(addr, &body)
+    };
+    // 옛 주소에 닿지 못했거나 토큰이 낡았으면, 지금 켜진 앱을 앱 파일에서 찾아 한 번만 다시 보낸다.
+    let stale = match &response {
+        Err(_) => true,
+        Ok(value) => value["code"] == "token",
+    };
+    // 같은 앱에 두 번 보내지 않는다(이미 받아 처리했을 수 있다).
+    if stale
+        && let Some((new_addr, new_token)) = discover()
+        && (new_addr != addr || new_token != token)
+    {
+        body["token"] = new_token.into();
+        response = send(&new_addr, &body);
+    }
     wipe_secret(&mut body);
-    let response = TcpStream::connect(addr)
-        .and_then(|mut stream| {
-            let sent = writeln!(stream, "{text}");
-            zeroize::Zeroize::zeroize(&mut text);
-            sent?;
-            let mut line = String::new();
-            BufReader::new(stream).read_line(&mut line)?;
-            Ok(line)
-        })
-        .map_err(|e| i18n::tr_args("cli.connect_failed", &[("error", &e)]))
-        .and_then(|line| serde_json::from_str::<Value>(&line).map_err(|e| e.to_string()));
+    let response = response.map_err(|e| i18n::tr_args("cli.connect_failed", &[("error", &e)]));
     match response {
         Ok(value) if value["ok"] == true => {
             print_value(&value["data"]);
@@ -320,6 +333,39 @@ fn request(addr: &str, token: &str, args: &[String], secret: Option<Value>) -> E
             ExitCode::FAILURE
         }
     }
+}
+
+/// 요청 한 줄을 보내고 답 한 줄을 받는다. 보낸 글(비밀값이 들었을 수 있다)은 바로 지운다.
+fn send(addr: &str, body: &Value) -> std::io::Result<Value> {
+    let mut stream = TcpStream::connect(addr)?;
+    let mut text = body.to_string();
+    let sent = writeln!(stream, "{text}");
+    zeroize::Zeroize::zeroize(&mut text);
+    sent?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line)?;
+    serde_json::from_str(&line).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+/// 지금 켜진 앱의 주소와 토큰(사용자 전용 앱 파일). 검사를 하나라도 못 넘으면 None.
+#[cfg(unix)]
+fn discover() -> Option<(String, String)> {
+    pty_proto::read_endpoint().map(|e| (e.addr, e.token))
+}
+
+#[cfg(not(unix))]
+fn discover() -> Option<(String, String)> {
+    None
+}
+
+#[cfg(unix)]
+fn app_alive(pid: u32) -> bool {
+    pty_proto::alive(pid)
+}
+
+#[cfg(not(unix))]
+fn app_alive(_pid: u32) -> bool {
+    true
 }
 
 /// `open <파일>`의 상대 경로를 이 셸의 작업 폴더 기준 절대 경로로 바꾼다.

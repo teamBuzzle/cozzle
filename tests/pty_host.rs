@@ -84,7 +84,8 @@ fn host_keeps_terminals_across_reconnects() {
 
     let mut a = connect(&dir, &token);
     json_reply(&mut a, "welcome");
-    let script = "echo first-$((40+2)); while read line; do echo got-$line; done";
+    let script =
+        "echo term-$COZZLE_TERM.; echo first-$((40+2)); while read line; do echo got-$line; done";
     write_frame(
         &mut a,
         &Frame::Json(json!({
@@ -94,7 +95,9 @@ fn host_keeps_terminals_across_reconnects() {
     )
     .unwrap();
     let id = json_reply(&mut a, "spawned")["id"].as_u64().unwrap();
-    output_until(&mut a, "first-42");
+    // 셸은 제 터미널 번호를 안다(앱을 다시 켜도 `cozzle` 명령이 지금 탭을 찾는다).
+    let first = output_until(&mut a, "first-42");
+    assert!(first.contains(&format!("term-{id}.")), "{first:?}");
     // 앱이 끝난 것처럼 연결을 끊는다. 터미널은 살아 있어야 한다.
     drop(a);
     std::thread::sleep(Duration::from_millis(200));

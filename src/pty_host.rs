@@ -273,6 +273,9 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
     if let Some(cwd) = m["cwd"].as_str() {
         cmd.cwd(cwd);
     }
+    // 셸이 앱을 다시 켜도 같은 제 터미널 번호를 안다. `cozzle` 명령이 이 번호로 지금 탭을 찾는다.
+    let id = host.next.fetch_add(1, Ordering::Relaxed) + 1;
+    cmd.env("COZZLE_TERM", id.to_string());
     let pty = native_pty_system()
         .openpty(size(m))
         .map_err(std::io::Error::other)?;
@@ -300,7 +303,6 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
         }),
         fg: Mutex::new(None),
     });
-    let id = host.next.fetch_add(1, Ordering::Relaxed) + 1;
     lock(&host.sessions).insert(id, session.clone());
     host.ever.store(true, Ordering::Relaxed);
     let (host, s) = (host.clone(), session.clone());

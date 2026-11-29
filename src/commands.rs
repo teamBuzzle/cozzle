@@ -353,7 +353,12 @@ impl CozzleApp {
         let args = Args::parse(&request.args);
         let mut secret = request.secret;
         self.sync_split();
-        let caller = request.tab.and_then(|id| self.find_tab(id));
+        // 셸의 탭 번호는 앱을 다시 켜면 낡는다. 호스트 터미널 번호를 아는 탭이 있으면 그쪽이 맞다.
+        #[cfg(unix)]
+        let known = request.term.and_then(crate::pty_client::tab_of);
+        #[cfg(not(unix))]
+        let known = None;
+        let caller = known.or(request.tab).and_then(|id| self.find_tab(id));
         let answer = match args.word(0) {
             Some("status") => Answer::Now(Ok(self.status_json(cx))),
             Some("browser") if args.word(1) == Some("login") && args.word(2) == Some("save") => {

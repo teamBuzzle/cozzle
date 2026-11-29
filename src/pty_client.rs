@@ -32,6 +32,14 @@ pub fn session_of(tab: usize) -> Option<u64> {
     lock(&SESSIONS).as_ref()?.get(&tab).copied()
 }
 
+/// 호스트의 터미널 번호(셸의 `COZZLE_TERM`) → 지금 그 터미널을 보이는 탭. 탭 번호는 앱을 다시 켜면 바뀐다.
+pub fn tab_of(term: u64) -> Option<usize> {
+    lock(&SESSIONS)
+        .as_ref()?
+        .iter()
+        .find_map(|(tab, id)| (*id == term).then_some(*tab))
+}
+
 fn set_session(tab: usize, id: Option<u64>) {
     let mut map = lock(&SESSIONS);
     let map = map.get_or_insert_with(HashMap::new);
@@ -518,6 +526,19 @@ mod tests {
             Path::new("/t"),
         );
         assert!(login.env.iter().any(|(k, _)| k == "SHELL"));
+    }
+
+    #[test]
+    fn finds_the_tab_of_a_host_terminal() {
+        // 다시 켠 앱이 지난번 터미널 번호 900_001에 다시 붙은 탭이 77_001이다.
+        set_session(77_001, Some(900_001));
+        set_session(77_002, Some(900_002));
+        assert_eq!(tab_of(900_001), Some(77_001));
+        assert_eq!(tab_of(900_002), Some(77_002));
+        assert_eq!(tab_of(900_404), None);
+        set_session(77_001, None);
+        assert_eq!(tab_of(900_001), None);
+        set_session(77_002, None);
     }
 
     #[test]

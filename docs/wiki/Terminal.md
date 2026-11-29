@@ -183,7 +183,7 @@ cozzle runs terminal shells in a terminal host, a small background process (`coz
 
 Only cozzle terminals get:
 
-- The `cozzle` command and the environment variables `COZZLE_ADDR`, `COZZLE_TOKEN`, `COZZLE_TAB`, `COZZLE_CLI` and `COZZLE_WORKSPACE` (the workspace root). See [cozzle CLI](Cozzle-CLI.md).
+- The `cozzle` command and the environment variables `COZZLE_ADDR`, `COZZLE_TOKEN`, `COZZLE_PID` (the app process), `COZZLE_TAB`, `COZZLE_CLI` and `COZZLE_WORKSPACE` (the workspace root), plus `COZZLE_TERM` (the terminal's number in the terminal host) in persistent terminals. See [cozzle CLI](Cozzle-CLI.md).
 - When the shell is zsh, bash or sh, the `claude` and `codex` shell functions. They add the guide and permission options when an agent starts. See [AI agents](AI-Agents.md).
 
 When the shell starts, cozzle types these function definitions and clears the screen with `clear`. Each definition line starts with a space so that it stays out of the shell history.

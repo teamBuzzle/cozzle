@@ -113,6 +113,8 @@ fn inherited_agent_var(name: &str) -> bool {
             | "CLAUDE_CODE_CHILD_NOTES_DIR"
             | "CLAUDE_CODE_MESSAGING_TOKEN"
             | "CLAUDE_CODE_MESSAGING_SOCKET"
+            // cozzle 터미널에서 cozzle을 켜면 바깥 터미널 번호가 앱 안 터미널에 새어 엉뚱한 탭을 가리킨다.
+            | "COZZLE_TERM"
     )
 }
 
@@ -213,6 +215,7 @@ mod env_tests {
             "CLAUDE_CODE_CHILD_SESSION",
             "CLAUDE_CODE_MESSAGING_TOKEN",
             "CLAUDE_PID",
+            "COZZLE_TERM",
         ] {
             assert!(super::inherited_agent_var(name), "{name}");
         }

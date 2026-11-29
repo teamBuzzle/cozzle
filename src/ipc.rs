@@ -1,7 +1,8 @@
 //! cozzle CLI가 붙는 로컬 서버.
 //!
 //! 앱이 켜질 때 127.0.0.1의 빈 포트와 무작위 토큰을 정하고, 그 둘을 cozzle 터미널의
-//! 환경 변수로만 건넨다. 그래서 CLI는 cozzle 안에서 연 터미널에서만 쓸 수 있다.
+//! 환경 변수로 건넨다. 그래서 CLI는 cozzle 안에서 연 터미널에서만 쓸 수 있다.
+//! 앱을 다시 켜도 살아 있는 셸이 새 값을 찾도록 사용자 전용 파일(`pty_proto::write_endpoint`)에도 적는다.
 //! 요청은 연결 하나에 JSON 한 줄, 응답도 JSON 한 줄이다.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -12,11 +13,15 @@ use serde_json::{Value, json};
 
 /// 요청 한 줄의 최대 크기. 이보다 크면 끊는다.
 const MAX_REQUEST: u64 = 4 * 1024 * 1024;
+/// 토큰이 틀렸다는 답. CLI는 이 답(`code: token`)을 받으면 앱 파일에서 새 토큰을 찾아 다시 보낸다.
+const TOKEN_ERROR: &str = "토큰이 맞지 않습니다. cozzle 터미널 안에서만 쓸 수 있습니다";
 
 pub struct Request {
     pub args: Vec<String>,
-    /// 명령을 보낸 cozzle 탭.
+    /// 명령을 보낸 cozzle 탭(터미널을 띄울 때의 탭 번호라 앱을 다시 켜면 틀릴 수 있다).
     pub tab: Option<usize>,
+    /// 명령을 보낸 터미널의 호스트 번호(`COZZLE_TERM`). 앱을 다시 켜도 같아 `tab`보다 앞선다.
+    pub term: Option<u64>,
     /// `browser login save`가 표준 입력으로 받은 비밀값. 인자(`args`)에 두지 않아
     /// 명령 줄처럼 다루는 곳(로그·오류 글)에 섞이지 않는다.
     pub secret: Option<crate::logins::Secret>,
@@ -101,9 +106,26 @@ pub fn start() -> std::io::Result<Server> {
             }
         })?;
 
+    #[cfg(unix)]
+    {
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let endpoint = crate::pty_proto::Endpoint {
+            addr: addr.clone(),
+            token: token.clone(),
+            pid: std::process::id(),
+            started,
+        };
+        if let Err(error) = crate::pty_proto::write_endpoint(&endpoint) {
+            eprintln!("cozzle: CLI 통로 파일을 쓰지 못했습니다: {error}");
+        }
+    }
     let mut env = vec![
         ("COZZLE_ADDR".to_owned(), addr),
         ("COZZLE_TOKEN".to_owned(), token),
+        // 이 앱이 끝났으면 CLI가 옛 주소에 보내지 않고 바로 앱 파일을 본다.
+        ("COZZLE_PID".to_owned(), std::process::id().to_string()),
     ];
     if let Some(cli) = cli_path() {
         env.push(("COZZLE_CLI".to_owned(), cli.to_string_lossy().into_owned()));
@@ -141,6 +163,9 @@ fn serve(stream: TcpStream, expected: &str, sender: &smol::channel::Sender<(Requ
     };
     let body = match response {
         Ok(data) => json!({ "ok": true, "data": data }),
+        Err(error) if error == TOKEN_ERROR => {
+            json!({ "ok": false, "error": error, "code": "token" })
+        }
         Err(error) => json!({ "ok": false, "error": error }),
     };
     let mut stream = stream;
@@ -151,7 +176,7 @@ fn parse(line: &str, expected: &str) -> Result<Request, String> {
     let mut value: Value =
         serde_json::from_str(line).map_err(|e| format!("요청 형식이 잘못됐습니다: {e}"))?;
     if value["token"].as_str() != Some(expected) {
-        return Err("토큰이 맞지 않습니다. cozzle 터미널 안에서만 쓸 수 있습니다".to_owned());
+        return Err(TOKEN_ERROR.to_owned());
     }
     let args = value["args"]
         .as_array()
@@ -162,6 +187,7 @@ fn parse(line: &str, expected: &str) -> Result<Request, String> {
         })
         .unwrap_or_default();
     let tab = value["tab"].as_str().and_then(|t| t.parse().ok());
+    let term = value["term"].as_str().and_then(|t| t.parse().ok());
     // 글을 복사하지 않고 꺼내 와 비밀값이 한 군데에만 남게 한다.
     let mut raw = value["secret"].take();
     let secret = raw.is_object().then(|| {
@@ -174,7 +200,12 @@ fn parse(line: &str, expected: &str) -> Result<Request, String> {
             totp: take("totp"),
         }
     });
-    Ok(Request { args, tab, secret })
+    Ok(Request {
+        args,
+        tab,
+        term,
+        secret,
+    })
 }
 
 #[cfg(test)]
@@ -187,6 +218,13 @@ mod tests {
         let ok = parse(r#"{"token":"y","args":["tab","list"],"tab":"3"}"#, "y").unwrap();
         assert_eq!(ok.args, vec!["tab", "list"]);
         assert_eq!(ok.tab, Some(3));
+        assert_eq!(ok.term, None);
+        let term = parse(r#"{"token":"y","args":[],"tab":"3","term":"12"}"#, "y").unwrap();
+        assert_eq!(term.term, Some(12));
+        assert_eq!(
+            parse(r#"{"token":"x"}"#, "y").err().as_deref(),
+            Some(TOKEN_ERROR)
+        );
         assert!(ok.secret.is_none());
         let saved = parse(
             r#"{"token":"y","args":["browser","login","save"],"secret":{"password":"pw"}}"#,
