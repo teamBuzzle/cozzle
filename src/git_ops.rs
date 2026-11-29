@@ -311,6 +311,14 @@ const EXEC_KEYS: &str =
 /// 사용자가 누르지 않아도 도는 가져오기(그래프가 보일 때, 동작 앞). `quiet_git` 위에서 돌려 훅·fsmonitor 등이
 /// 꺼진 채로, 원격과 이야기하는 데 필요한 것만 다시 연다. 원격이 없으면 아무것도 하지 않는다.
 pub fn quiet_fetch(root: &Path) -> Result<(), String> {
+    quiet_fetch_over(root, AUTO_TRANSPORTS)
+}
+
+/// 저절로 도는 가져오기가 쓰는 전송. `git://`은 `core.gitProxy`로 명령을 돌릴 수 있고
+/// `file`·`ext`는 저장소 설정이 가리키는 로컬 경로·명령을 따라가므로 열지 않는다.
+const AUTO_TRANSPORTS: &[&str] = &["https", "ssh"];
+
+fn quiet_fetch_over(root: &Path, transports: &[&str]) -> Result<(), String> {
     let remotes = ws_git::quiet_git(root)
         .arg("remote")
         .output()
@@ -328,7 +336,7 @@ pub fn quiet_fetch(root: &Path) -> Result<(), String> {
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
-    let overrides = fetch_overrides(&config);
+    let overrides = fetch_overrides(&config, transports);
     // 원격마다 따로 가져온다. `remote.<이름>.uploadpack`은 여러 값이 쌓이고 git이 첫 값(저장소 것)을 쓰므로
     // `-c`로는 못 이긴다. 명령줄의 `--upload-pack`은 설정을 이긴다.
     let mut first_error = None;
@@ -356,8 +364,8 @@ pub fn quiet_fetch(root: &Path) -> Result<(), String> {
 
 /// `git config --show-scope -z --get-regexp` 출력에서 가져오기에 덧붙일 `-c` 값들.
 /// 저장소(local·worktree) 설정이 명령을 끼워 넣지 못하게 그 키를 비우거나 기본값으로 두고,
-/// 사용자 몫(전역·시스템·git 내장) 값은 같은 순서로 되살린다. 전송은 https·http·ssh·git·file만 연다.
-fn fetch_overrides(config: &str) -> Vec<String> {
+/// 사용자 몫(전역·시스템·git 내장) 값은 같은 순서로 되살린다. 전송은 `transports`만 연다.
+fn fetch_overrides(config: &str, transports: &[&str]) -> Vec<String> {
     let mut parts = config.split_terminator('\0');
     let mut entries: Vec<(&str, &str, &str)> = Vec::new();
     while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
@@ -396,7 +404,10 @@ fn fetch_overrides(config: &str) -> Vec<String> {
             out.push(format!("{key}=never"));
         }
     }
-    for name in ["https", "http", "ssh", "git", "file"] {
+    // 이름 없는 기본값과 `git://` 프록시 명령도 막는다.
+    out.push("protocol.allow=never".to_owned());
+    out.push("core.gitProxy=".to_owned());
+    for name in transports {
         out.push(format!("protocol.{name}.allow=always"));
     }
     out
@@ -765,12 +776,14 @@ mod tests {
             local\0credential.helper\n!evil\0local\0credential.https://x.helper\n!evil\0\
             local\0core.sshcommand\ntouch x\0local\0core.askpass\ntouch y\0\
             local\0protocol.ext.allow\nalways\0";
-        let out = fetch_overrides(config);
+        let out = fetch_overrides(config, AUTO_TRANSPORTS);
         let has = |s: &str| out.iter().any(|o| o == s);
         assert!(has("credential.helper=") && has("credential.helper=osxkeychain"));
         assert!(has("credential.https://x.helper="));
         assert!(has("core.sshcommand=ssh") && has("core.askpass="));
-        assert!(has("protocol.ext.allow=never") && has("protocol.file.allow=always"));
+        assert!(has("protocol.ext.allow=never") && has("protocol.https.allow=always"));
+        assert!(has("protocol.allow=never") && has("core.gitProxy="));
+        assert!(!has("protocol.file.allow=always") && !has("protocol.git.allow=always"));
         assert!(
             !out.iter()
                 .any(|o| o.contains("evil") || o.contains("touch"))
@@ -812,8 +825,10 @@ mod tests {
         git(&src, &["push", "-q", bare.to_str().unwrap(), "main"]);
         git(&work, &["init", "-q"]);
         // 원격이 없으면 아무것도 하지 않는다.
-        assert_eq!(quiet_fetch(&work), Ok(()));
+        assert_eq!(quiet_fetch_over(&work, &["file"]), Ok(()));
         git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        // 저절로 도는 가져오기는 로컬 경로 원격을 따라가지 않는다.
+        assert!(quiet_fetch(&work).is_err());
         let pwned = |n: &str| base.join(n);
         let config = format!(
             "[core]\n\tsshCommand = touch {a}\n\tfsmonitor = touch {b}\n\
@@ -828,7 +843,7 @@ mod tests {
         let mut text = std::fs::read_to_string(&path).unwrap();
         text.push_str(&config);
         std::fs::write(&path, text).unwrap();
-        assert_eq!(quiet_fetch(&work), Ok(()));
+        assert_eq!(quiet_fetch_over(&work, &["file"]), Ok(()));
         assert!(work.join(".git/refs/remotes/origin/main").exists());
         // ext:: 전송은 저장소가 허용해도 막힌다.
         git(
@@ -843,7 +858,7 @@ mod tests {
         let mut text = std::fs::read_to_string(&path).unwrap();
         text.push_str("[protocol \"ext\"]\n\tallow = always\n");
         std::fs::write(&path, text).unwrap();
-        assert!(quiet_fetch(&work).is_err());
+        assert!(quiet_fetch_over(&work, &["file"]).is_err());
         for n in ["a", "b", "c", "d", "e"] {
             assert!(!pwned(n).exists(), "{n}");
         }
