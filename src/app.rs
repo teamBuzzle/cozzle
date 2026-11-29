@@ -75,7 +75,6 @@ const HANDLE_WIDTH: f32 = 5.;
 const BAR_HEIGHT: f32 = 30.;
 const ROW_HEIGHT: f32 = 26.;
 const STATUS_HEIGHT: f32 = 26.;
-const TAB_MIN_WIDTH: f32 = 128.;
 /// macOS 신호등 버튼이 차지하는 폭. 그 오른쪽에서 앱 이름을 시작한다.
 const TRAFFIC_LIGHT_INSET: f32 = 78.;
 
@@ -4074,6 +4073,7 @@ impl Render for CozzleApp {
             }))
             .on_drag_move(cx.listener(Self::drag_side))
             .on_drag_move(cx.listener(Self::drag_ai_edits))
+            .on_drag_move(cx.listener(Self::drag_split))
             .size_full()
             .flex()
             .flex_col()
@@ -5697,6 +5697,7 @@ impl CozzleApp {
                                     pane: 0,
                                     workspace: index,
                                     start: 0,
+                                    scrolled: 0.,
                                 };
                                 this.drag_list(list, &sizes, 1., event, cx)
                             },
@@ -5887,13 +5888,14 @@ impl CozzleApp {
                         move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
                             let range = this.pane_range(pane);
                             let count = range.len();
-                            let slot = (f32::from(event.bounds.size.width) / count.max(1) as f32)
-                                .max(TAB_MIN_WIDTH);
+                            let (slot, _) =
+                                tab_motion::fit_tabs(f32::from(event.bounds.size.width), count);
                             let list = tab_motion::List {
                                 place: RenamePlace::Strip,
                                 pane,
                                 workspace: this.active_workspace,
                                 start: range.start,
+                                scrolled: this.motion.strip_scrolled(pane),
                             };
                             this.drag_list(list, &vec![1.; count], slot, event, cx)
                         },
@@ -5901,8 +5903,7 @@ impl CozzleApp {
                     .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
                         this.drop_on_list(RenamePlace::Strip, pane, dragged, cx)
                     }))
-                    .children(self.motion.insert_marker(pane))
-                    .children({
+                    .child({
                         let ids: Vec<usize> = ws.tabs[range.clone()].iter().map(|t| t.id).collect();
                         let offsets = self.motion.offsets(
                             RenamePlace::Strip,
@@ -5910,8 +5911,19 @@ impl CozzleApp {
                             &ids,
                             &vec![1.; ids.len()],
                         );
-                        let slot = self.motion.slot_width(pane, ids.len());
+                        let (slot, fit) = self.motion.slot(pane, ids.len());
+                        let icon_only = fit == tab_motion::TabFit::Icon;
                         let partner = self.split_partner().map(|(_, t)| t);
+                        // 이 칸에 보이는 탭. 바뀌면 그 탭이 보이게 줄을 굴린다.
+                        let pane_shown = ws.tabs[range.clone()]
+                            .iter()
+                            .enumerate()
+                            .find(|&(local, _)| {
+                                let index = range.start + local;
+                                index == self.active_tab || partner == Some(index)
+                            })
+                            .map(|(local, tab)| (local, tab.id));
+                        let scroll = self.motion.strip_scroll(pane, pane_shown);
                         let tabs: Vec<AnyElement> = ws.tabs[range.clone()]
                             .iter()
                             .enumerate()
@@ -5926,10 +5938,12 @@ impl CozzleApp {
                                 let renaming = self.renaming == Some((tab_id, RenamePlace::Strip));
                                 let lifted = self.motion.lifted(RenamePlace::Strip, tab_id);
                                 let grow = self.motion.grow(tab_id);
+                                let group = SharedString::from(format!("strip-tab-{tab_id}"));
                                 let element = div()
                                     .id(("tab", tab_id))
+                                    .group(group.clone())
                                     .flex_1()
-                                    .min_w(px(TAB_MIN_WIDTH * grow))
+                                    .min_w(px(tab_motion::TAB_ICON_WIDTH * grow))
                                     .map(|mut t| {
                                         t.style().flex_grow = Some(grow);
                                         t
@@ -5939,9 +5953,13 @@ impl CozzleApp {
                                     .left(px(offsets[local] * slot))
                                     .flex()
                                     .items_center()
-                                    .justify_center()
                                     .gap(px(6.))
-                                    .px(px(30.))
+                                    // 넓으면 이름을 가운데에, 좁으면 왼쪽부터 두고 오른쪽은 닫기 단추 자리로 비운다.
+                                    .map(|t| match fit {
+                                        tab_motion::TabFit::Full => t.justify_center().px(px(30.)),
+                                        tab_motion::TabFit::Narrow => t.pl(px(10.)).pr(px(28.)),
+                                        tab_motion::TabFit::Icon => t.justify_center(),
+                                    })
                                     .border_l_1()
                                     .border_color(theme::border())
                                     .bg(if lifted {
@@ -6013,35 +6031,56 @@ impl CozzleApp {
                                             &[("n", &(index + 1))],
                                         )))
                                     })
-                                    .child(visual)
-                                    .child(if renaming {
-                                        div()
-                                            .w(px(140.))
-                                            .child(Input::new(&self.rename_input))
-                                            .into_any_element()
-                                    } else {
-                                        div()
-                                            .min_w(px(0.))
-                                            .truncate()
-                                            .when(tab.preview, |d| {
-                                                d.italic().text_color(theme::text_muted())
-                                            })
-                                            .child(label)
-                                            .into_any_element()
+                                    // 아이콘만 남으면 보는 탭과 포인터를 올린 탭은 아이콘 자리에 닫기 단추를 보인다.
+                                    .child(div().flex_none().flex().child(visual).when(
+                                        icon_only && !renaming,
+                                        |d| {
+                                            if current {
+                                                d.invisible()
+                                            } else {
+                                                d.group_hover(group.clone(), |s| s.invisible())
+                                            }
+                                        },
+                                    ))
+                                    .when(renaming, |t| {
+                                        t.child(
+                                            div().w(px(140.)).child(Input::new(&self.rename_input)),
+                                        )
+                                    })
+                                    .when(!renaming && !icon_only, |t| {
+                                        t.child(
+                                            div()
+                                                .min_w(px(0.))
+                                                .truncate()
+                                                .when(tab.preview, |d| {
+                                                    d.italic().text_color(theme::text_muted())
+                                                })
+                                                .child(label),
+                                        )
                                     })
                                     .child(
                                         div()
                                             .id(("close-tab", index))
                                             .tooltip(tip(tr("common.close_tab")))
                                             .absolute()
-                                            .right(px(6.))
                                             .size(px(20.))
                                             .flex()
                                             .items_center()
                                             .justify_center()
                                             .rounded(px(5.))
-                                            .invisible()
-                                            .group_hover("tab-strip", |s| s.visible())
+                                            .map(|d| {
+                                                if !icon_only {
+                                                    d.right(px(6.))
+                                                        .invisible()
+                                                        .group_hover("tab-strip", |s| s.visible())
+                                                } else if current && !renaming {
+                                                    d.left(px((slot - 20.) / 2.))
+                                                } else {
+                                                    d.left(px((slot - 20.) / 2.))
+                                                        .invisible()
+                                                        .group_hover(group.clone(), |s| s.visible())
+                                                }
+                                            })
                                             .hover(|s| s.bg(theme::selection()))
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 cx.stop_propagation();
@@ -6060,8 +6099,16 @@ impl CozzleApp {
                             })
                             .collect();
                         self.motion.saw_tabs(ids.into_iter());
-                        tabs
-                    }),
+                        // 아이콘만으로도 넘치면 탭을 숨기거나 겹치지 않고 줄을 가로로 굴린다(휠·트랙패드).
+                        div()
+                            .id(("strip-tabs", pane))
+                            .size_full()
+                            .flex()
+                            .overflow_x_scroll()
+                            .track_scroll(&scroll)
+                            .children(tabs)
+                    })
+                    .children(self.motion.insert_marker(pane)),
             )
             .child(
                 keyed(

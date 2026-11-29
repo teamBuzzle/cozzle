@@ -33,6 +33,39 @@ pub(super) struct List {
     pub workspace: usize,
     /// 이 목록 첫 탭의 워크스페이스 안 자리.
     pub start: usize,
+    /// 목록을 굴린 만큼(포인트, 앞으로 굴렸으면 음수). 탭 줄이 넘쳐 가로로 굴릴 때만 0이 아니다.
+    pub scrolled: f32,
+}
+
+/// 탭 줄 탭 한 칸의 모양. 좁아질수록 이름을 줄이고, 더 좁으면 아이콘만 남긴다.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum TabFit {
+    /// 이름을 가운데에 두고 닫기 단추 자리를 양쪽에 둔다.
+    Full,
+    /// 이름을 왼쪽부터 두고 잘라 보인다.
+    Narrow,
+    /// 아이콘만. 닫기 단추는 보는 탭과 포인터를 올린 탭에만.
+    Icon,
+}
+
+/// 이보다 넓으면 `Full`.
+pub(super) const TAB_FULL_WIDTH: f32 = 128.;
+/// 이보다 좁으면 아이콘만(`Icon`).
+const TAB_LABEL_WIDTH: f32 = 72.;
+/// 탭이 이보다 좁아지지 않는다. 모두 이 넓이로도 넘치면 탭 줄을 가로로 굴린다.
+pub(super) const TAB_ICON_WIDTH: f32 = 36.;
+
+/// 탭 줄 넓이에 탭 `count`개를 고르게 나눈 한 칸의 넓이와 모양.
+pub(super) fn fit_tabs(strip: f32, count: usize) -> (f32, TabFit) {
+    let width = (strip / count.max(1) as f32).max(TAB_ICON_WIDTH);
+    let fit = if width >= TAB_FULL_WIDTH {
+        TabFit::Full
+    } else if width >= TAB_LABEL_WIDTH {
+        TabFit::Narrow
+    } else {
+        TabFit::Icon
+    };
+    (width, fit)
 }
 
 /// 탭 목록 밖으로 끌어 나갔을 때 포인터를 따라다니는 반투명한 작은 탭.
@@ -165,6 +198,10 @@ pub(super) struct Motion {
     slides: Rc<RefCell<HashMap<(u8, usize), Slide>>>,
     /// 지난 프레임의 칸별 탭 줄 넓이.
     strip_width: [Rc<Cell<f32>>; 2],
+    /// 칸별 탭 줄의 가로 스크롤. 탭이 아이콘만으로도 넘칠 때 굴린다.
+    strip_scroll: [ScrollHandle; 2],
+    /// 칸별로 지난번 보이게 굴린 탭 id와 그 탭이 다 커졌는지. 보는 탭이 바뀌면 그 탭이 보이게 굴린다.
+    strip_shown: [Cell<Option<(usize, bool)>>; 2],
     /// 시스템의 "동작 줄이기". 켜져 있으면 자리를 바로 옮긴다.
     reduce: Cell<bool>,
     /// 다른 칸 탭을 끌어올 때 그 칸 탭 줄의 탭 수. 놓을 자리 표시의 위치를 잡는다.
@@ -250,21 +287,47 @@ impl Motion {
         .size_full()
     }
 
-    /// 탭 줄 한 칸의 넓이.
-    pub fn slot_width(&self, pane: usize, count: usize) -> f32 {
-        (self.strip_width[pane.min(1)].get() / count.max(1) as f32).max(TAB_MIN_WIDTH)
+    /// 탭 줄 한 칸의 넓이와 모양.
+    pub fn slot(&self, pane: usize, count: usize) -> (f32, TabFit) {
+        fit_tabs(self.strip_width[pane.min(1)].get(), count)
+    }
+
+    /// 탭 줄의 가로 스크롤. 보는 탭(`shown`, 목록 안 자리와 id)이 바뀌었으면 그 탭이 보이게 굴린다.
+    /// 새 탭은 폭을 키우며 들어오므로 다 커질 때까지, 그리고 다 큰 뒤 한 번 더 굴린다.
+    pub fn strip_scroll(&self, pane: usize, shown: Option<(usize, usize)>) -> ScrollHandle {
+        let pane = pane.min(1);
+        let handle = self.strip_scroll[pane].clone();
+        if let Some((local, id)) = shown {
+            let growing = self.newest.get().is_some_and(|newest| id > newest)
+                || self
+                    .slides
+                    .borrow()
+                    .get(&(2, id))
+                    .is_some_and(|s| s.moving(Instant::now()));
+            let before = self.strip_shown[pane].replace(Some((id, !growing)));
+            if before != Some((id, true)) {
+                handle.scroll_to_item(local);
+            }
+        }
+        handle
+    }
+
+    /// 탭 줄을 굴린 만큼(포인트, 앞으로 굴렸으면 음수).
+    pub fn strip_scrolled(&self, pane: usize) -> f32 {
+        f32::from(self.strip_scroll[pane.min(1)].offset().x)
     }
 
     /// 다른 칸에서 끌어온 탭을 놓을 자리 표시.
     pub fn insert_marker(&self, pane: usize) -> Option<Div> {
         let (_, at) = self.foreign.filter(|&(p, _)| p == pane)?;
+        let (slot, _) = self.slot(pane, self.foreign_count.get());
         Some(
             div()
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .w(px(2.))
-                .left(relative(at as f32 / self.foreign_count.get().max(1) as f32))
+                .left(px(at as f32 * slot + self.strip_scrolled(pane)))
                 .bg(theme::accent()),
         )
     }
@@ -421,7 +484,7 @@ impl CozzleApp {
                 && p.y <= b.bottom() + px(16.)
                 && p.x >= b.left()
                 && p.x <= b.right();
-            (p.x, b.left(), inside)
+            (p.x, b.left() + px(list.scrolled), inside)
         } else {
             let inside = p.x >= b.left() - px(8.)
                 && p.x <= b.right() + px(8.)
@@ -631,6 +694,22 @@ mod tests {
         assert_eq!(starts(&sizes, 3, 1), vec![0., 2., 3., 1.]);
         let rows = [26., 50., 26.];
         assert_eq!(starts(&rows, 2, 0), vec![26., 52., 0.]);
+    }
+
+    #[test]
+    fn tabs_shrink_then_drop_label_then_scroll() {
+        use super::{TAB_ICON_WIDTH, TabFit, fit_tabs};
+        // 넓으면 고르게 나눠 이름을 다 보인다.
+        assert_eq!(fit_tabs(800., 4), (200., TabFit::Full));
+        assert_eq!(fit_tabs(800., 6).1, TabFit::Full);
+        // 좁아지면 이름을 줄이고, 더 좁으면 아이콘만 남긴다.
+        assert_eq!(fit_tabs(800., 8), (100., TabFit::Narrow));
+        assert_eq!(fit_tabs(800., 16), (50., TabFit::Icon));
+        // 아이콘만으로도 넘치면 최소 넓이에서 멈춘다(줄은 가로로 굴린다).
+        assert_eq!(fit_tabs(800., 40), (TAB_ICON_WIDTH, TabFit::Icon));
+        assert!(fit_tabs(800., 40).0 * 40. > 800.);
+        // 탭이 없거나 줄을 아직 재지 않았어도 넓이가 0이 되지 않는다.
+        assert_eq!(fit_tabs(0., 0).0, TAB_ICON_WIDTH);
     }
 
     #[test]

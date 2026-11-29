@@ -66,6 +66,14 @@ Tab icons follow the content. A browser tab shows the page favicon. A terminal t
 - An editor tab with unsaved changes has `●` before its name.
 - Editor tabs cannot be duplicated, because editing the same file in two tabs would overwrite one set of changes.
 
+When the tab bar gets crowded, tabs share its width evenly and shrink:
+
+1. Narrower tabs cut their name short with `…`.
+2. Below about 72 px, a tab shows only its icon. The × appears in place of the icon on the tab you are viewing and on the tab under the pointer.
+3. When even icon-only tabs (36 px) do not fit, the tab bar scrolls sideways. Scroll with the mouse wheel or the trackpad. Switching tabs scrolls the tab you switch to into view. No tab is hidden or overlapped.
+
+Dragging to reorder and the **+** button work the same in every case.[^app]
+
 The tab context menu has:
 
 - Rename, Duplicate
@@ -81,7 +89,7 @@ Split the center into two panes to see two tabs of the same workspace at once.[^
 
 1. Right-click the tab that you want in the second pane.
 2. Click **Split right** (오른쪽에 나눠 보기) or **Split down** (아래에 나눠 보기).
-3. Drag the border between the panes, either way, to change the ratio. Each pane keeps at least 15%.
+3. Drag the border between the panes, either way, to change the ratio. Each pane keeps at least 15%. The pointer becomes a resize cursor and the border turns blue on the handle. Double-click the border to go back to half and half.
 
 `⌘\` (`Ctrl+Shift+\` outside macOS) turns the split on and off. When it turns on, it shows the next tab (or the previous one, if there is no next tab) in the right pane.
 

@@ -26,9 +26,11 @@ pub(super) struct Split {
     seen: usize,
     /// 지난번 맞출 때 칸마다 보이던 탭의 자리. 보이던 탭이 닫히면 그 앞 탭을 보인다.
     at: [usize; 2],
-    /// 디버그 빌드에서 지난번 그린 두 칸 전체 자리. 화면 상태 덤프가 경계를 누를 자리를 알려 준다.
-    #[cfg(debug_assertions)]
+    /// 지난번 그린 두 칸 전체 자리. 경계를 끌 때 포인터를 몫으로 바꾸는 기준이다.
     pub bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// 디버그 빌드에서 포인터가 손잡이 위에 있는지(맨 위에서 포인터를 받아 끌기 커서를 보이는지). 화면 상태 덤프용.
+    #[cfg(debug_assertions)]
+    pub hovered: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl Split {
@@ -47,8 +49,9 @@ impl Split {
             ratio: clamp_ratio(ratio),
             seen: newest_tab_id(),
             at: [0, 0],
-            #[cfg(debug_assertions)]
             bounds: Default::default(),
+            #[cfg(debug_assertions)]
+            hovered: Default::default(),
         }
     }
 }
@@ -59,14 +62,10 @@ fn newest_tab_id() -> usize {
 }
 
 /// 칸 사이 경계를 끄는 중.
-#[derive(Clone)]
-struct SplitHandle;
+pub(super) struct SplitResize;
 
-impl Render for SplitHandle {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
+/// 칸 사이 손잡이의 두께. 두 칸 사이에 따로 자리를 잡아 어느 칸과도 겹치지 않는다.
+const HANDLE: f32 = 6.;
 
 /// 칸이 이보다 작아지지 않게 한다.
 const MIN_RATIO: f32 = 0.15;
@@ -76,11 +75,13 @@ fn clamp_ratio(ratio: f32) -> f32 {
 }
 
 /// 끄는 포인터 자리를 첫 칸 몫으로 바꾼다. 칸이 움직여도 늘 두 칸 전체(`bounds`)를 기준으로 잰다.
+/// 포인터가 손잡이 가운데에 오게 손잡이 두께의 반을 뺀다.
 fn ratio_at(down: bool, position: Point<Pixels>, bounds: Bounds<Pixels>) -> f32 {
+    let half = px(HANDLE / 2.);
     let ratio = if down {
-        (position.y - bounds.origin.y) / bounds.size.height
+        (position.y - bounds.origin.y - half) / bounds.size.height
     } else {
-        (position.x - bounds.origin.x) / bounds.size.width
+        (position.x - bounds.origin.x - half) / bounds.size.width
     };
     clamp_ratio(ratio)
 }
@@ -554,44 +555,53 @@ impl CozzleApp {
                         .children(self.motion.pane_overlay(pane)),
                 )
         };
-        // 칸 사이는 얇은 구분선 하나.
+        // 칸 사이 손잡이. 두 칸 사이에 따로 자리를 잡아 어느 칸과도 겹치지 않는다. 칸 위에 겹쳐 그리면
+        // 그 칸의 운영체제 뷰(브라우저 웹뷰)가 gpui보다 위에 있어 누름을 먼저 가져가고, gpui의 가림(occlude)으로는
+        // 막지 못한다. 가운데에 얇은 구분선을 긋고, 올리면 강조선, 두 번 누르면 반반으로 돌아간다.
         let handle = div()
             .id("split-handle")
+            .group("split-handle")
             .flex_shrink_0()
-            .bg(theme::border())
+            .flex()
+            .justify_center()
+            .items_center()
             .map(|h| {
                 if down {
-                    h.h(px(1.)).w_full()
+                    h.h(px(HANDLE)).w_full().flex_col().cursor_row_resize()
                 } else {
-                    h.w(px(1.)).h_full()
-                }
-            });
-        // 잡기 쉽게 구분선 둘레 몇 포인트도 잡히게 하는 손잡이. 둘째 칸보다 뒤에(위에) 그리고 가린다.
-        // 구분선 안에 두면 둘째 칸이 그 위를 덮어, 구분선 오른쪽(아래쪽) 반을 누르면 그 칸의 터미널(마우스를
-        // 쓰는 프로그램)·탭 줄이 누름을 먼저 가져가 끌기가 시작되지 않았다.
-        let share = relative(split.ratio);
-        let grip = div()
-            .id("split-grip")
-            .absolute()
-            .occlude()
-            .map(|g| {
-                if down {
-                    g.left_0()
-                        .right_0()
-                        .top(share)
-                        .mt(px(-3.))
-                        .h(px(7.))
-                        .cursor_row_resize()
-                } else {
-                    g.top_0()
-                        .bottom_0()
-                        .left(share)
-                        .ml(px(-3.))
-                        .w(px(7.))
-                        .cursor_col_resize()
+                    h.w(px(HANDLE)).h_full().cursor_col_resize()
                 }
             })
-            .on_drag(SplitHandle, |handle, _, _, cx| cx.new(|_| handle.clone()));
+            .child(
+                div()
+                    .bg(theme::border())
+                    .group_hover("split-handle", |s| s.bg(theme::accent()))
+                    .map(|l| {
+                        if down {
+                            l.h(px(1.)).w_full()
+                        } else {
+                            l.w(px(1.)).h_full()
+                        }
+                    }),
+            )
+            .on_drag(SplitResize, |_, _, _, cx| cx.new(|_| NoPreview))
+            .map(|h| {
+                #[cfg(debug_assertions)]
+                {
+                    let hovered = split.hovered.clone();
+                    h.on_hover(move |on, _, _| hovered.set(*on))
+                }
+                #[cfg(not(debug_assertions))]
+                h
+            })
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if event.click_count() == 2
+                    && let Some(split) = &mut this.split
+                {
+                    split.ratio = 0.5;
+                    cx.notify();
+                }
+            }));
         div()
             .id("split")
             .flex_1()
@@ -599,39 +609,34 @@ impl CozzleApp {
             .flex()
             .relative()
             .when(down, |d| d.flex_col())
-            .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<SplitHandle>, _, cx| {
-                    if let Some(split) = &mut this.split {
-                        split.ratio = ratio_at(down, event.event.position, event.bounds);
-                        cx.notify();
-                    }
-                }),
-            )
             .child(pane(0))
             .child(handle)
             .child(pane(1))
-            .child(grip)
-            .children(self.split_probe(split))
+            .child(self.split_probe(split))
             .into_any_element()
     }
 
-    /// 디버그 빌드에서 두 칸 전체 자리를 적는 조각. 릴리스 빌드에서는 없다.
-    fn split_probe(&self, split: &Split) -> Option<AnyElement> {
-        #[cfg(debug_assertions)]
-        {
-            let bounds = split.bounds.clone();
-            Some(
-                canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0()
-                    .into_any_element(),
-            )
-        }
-        #[cfg(not(debug_assertions))]
-        {
-            let _ = split;
-            None
-        }
+    /// 경계를 끄는 동안 몫을 포인터에 맞춘다. 창 전체에 걸려 있어 포인터가 어디 있든 받는다.
+    pub(super) fn drag_split(
+        &mut self,
+        event: &DragMoveEvent<SplitResize>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(split) = &mut self.split else {
+            return;
+        };
+        split.ratio = ratio_at(split.down, event.event.position, split.bounds.get());
+        cx.notify();
+    }
+
+    /// 두 칸 전체 자리를 적는 조각. 경계를 끌 때 포인터를 몫으로 바꾸는 기준이다.
+    fn split_probe(&self, split: &Split) -> AnyElement {
+        let bounds = split.bounds.clone();
+        canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+            .absolute()
+            .inset_0()
+            .into_any_element()
     }
 }
 
@@ -650,18 +655,18 @@ mod tests {
 
     #[test]
     fn drag_ratio_follows_pointer_both_ways() {
-        // 두 칸 전체가 x 100, 넓이 400이다.
+        // 두 칸 전체가 x 100, 넓이 400이다. 포인터는 손잡이(6) 가운데를 잡는다.
         let b = Bounds::new(point(px(100.), px(50.)), size(px(400.), px(200.)));
         let at = |x: f32, y: f32| point(px(x), px(y));
-        assert_eq!(ratio_at(false, at(300., 0.), b), 0.5);
+        assert_eq!(ratio_at(false, at(303., 0.), b), 0.5);
         // 오른쪽으로 끌면 커지고 왼쪽으로 끌면 작아진다. 끝은 15%에서 멈춘다.
-        assert_eq!(ratio_at(false, at(400., 0.), b), 0.75);
-        assert_eq!(ratio_at(false, at(200., 0.), b), 0.25);
+        assert_eq!(ratio_at(false, at(403., 0.), b), 0.75);
+        assert_eq!(ratio_at(false, at(203., 0.), b), 0.25);
         assert_eq!(ratio_at(false, at(900., 0.), b), 0.85);
         assert_eq!(ratio_at(false, at(0., 0.), b), 0.15);
         // 아래로 나누면 높이로 잰다.
-        assert_eq!(ratio_at(true, at(0., 200.), b), 0.75);
-        assert_eq!(ratio_at(true, at(0., 100.), b), 0.25);
+        assert_eq!(ratio_at(true, at(0., 203.), b), 0.75);
+        assert_eq!(ratio_at(true, at(0., 103.), b), 0.25);
     }
 
     #[test]

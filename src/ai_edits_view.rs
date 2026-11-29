@@ -526,6 +526,7 @@ impl CozzleApp {
                     "active": s.active,
                     "ratio": s.ratio,
                     "down": s.down,
+                    "handle_hovered": s.hovered.get(),
                     "bounds": [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)],
                 })
             }),
