@@ -1647,8 +1647,7 @@ impl CozzleApp {
                 let ok = answer.recv().await.unwrap_or(false);
                 this.update(cx, |this, cx| {
                     if ok {
-                        // 저장을 허락했으면 곧이어 채우기를 다시 묻지 않는다.
-                        crate::logins::allow_agent(&site, &username);
+                        // 저장 허락은 저장에만 쓴다. 채우기는 처음 쓸 때 따로 묻는다.
                         run(this, cx);
                     } else {
                         reply
