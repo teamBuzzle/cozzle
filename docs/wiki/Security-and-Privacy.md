@@ -66,7 +66,7 @@ cozzle makes only two kinds of requests on its own: avatar images and the update
 | 10 seconds after launch, then every 6 hours, and when you choose **Check for Updates…** (업데이트 확인…) in the menu | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | Nothing. The request has no sign-in and only the header `User-Agent: cozzle/<version>` |
 | You click **Update Now** (지금 업데이트) on the update card | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Nothing. cozzle downloads the release zip and `SHA256SUMS.txt` |
 
-To turn off the automatic update check, turn off Settings → Agent → **Check for updates automatically** (업데이트 자동 확인), or set `"updateCheck": false` in `~/.config/cozzle/settings.json`. A workspace `.cozzle/settings.json` cannot turn it off or on. **Check for Updates…** in the menu still works when the setting is off.[^update][^settings]
+To turn off the automatic update check, turn off Settings → General → **Check for updates automatically** (업데이트 자동 확인), or set `"updateCheck": false` in `~/.config/cozzle/settings.json`. A workspace `.cozzle/settings.json` cannot turn it off or on. **Check for Updates…** in the menu still works when the setting is off.[^update][^settings]
 
 cozzle sends no request to get Claude usage. See [How cozzle gets Claude usage](#how-cozzle-gets-claude-usage).
 
@@ -143,7 +143,7 @@ When an agent saves a login you gave it (`cozzle browser login save`), the passw
 | `~/.cache/cozzle/avatars-v2/` | Avatar images. File names are the MD5 hash of the email |
 | `$XDG_RUNTIME_DIR/cozzle/app.json` or `~/Library/Caches/cozzle/pty/app.json` | The running app's CLI address, token, process ID and start time (mode 600, folder mode 700). Deleted when cozzle quits |
 
-To remove all browser cookies and site data at once, use Settings → Browser → **Clear cookies and site data** (쿠키·사이트 데이터 지우기). This also deletes the session cookie file.
+To remove all browser cookies and site data at once, use Settings → Browser → **Advanced** (고급) → **Site data** (사이트 데이터) → **Clear…** (지우기…). This also deletes the session cookie file.
 
 Browser addresses are saved as they are. If you left open a page whose address contains a token (`?token=…`), that address is also in `session.json`.
 

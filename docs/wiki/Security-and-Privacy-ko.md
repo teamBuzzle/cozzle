@@ -66,7 +66,7 @@ cozzle이 스스로 보내는 요청은 프로필 이미지와 업데이트 확�
 | 켜고 10초 뒤, 그 뒤 6시간마다, 메뉴에서 **업데이트 확인…**을 누를 때 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | 없음. 로그인 정보 없이 `User-Agent: cozzle/<버전>` 헤더만 붙습니다 |
 | 업데이트 카드에서 **지금 업데이트**를 누를 때 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | 없음. 릴리스 zip과 `SHA256SUMS.txt`를 받습니다 |
 
-자동 확인을 끄려면 설정 → 에이전트 → **업데이트 자동 확인**을 끄거나, `~/.config/cozzle/settings.json`에 `"updateCheck": false`를 적습니다. 워크스페이스의 `.cozzle/settings.json`으로는 켜고 끌 수 없습니다. 설정을 꺼도 메뉴의 **업데이트 확인…**은 그대로 됩니다.[^update][^settings]
+자동 확인을 끄려면 설정 → 일반 → **업데이트 자동 확인**을 끄거나, `~/.config/cozzle/settings.json`에 `"updateCheck": false`를 적습니다. 워크스페이스의 `.cozzle/settings.json`으로는 켜고 끌 수 없습니다. 설정을 꺼도 메뉴의 **업데이트 확인…**은 그대로 됩니다.[^update][^settings]
 
 Claude 사용량을 얻으려고 보내는 요청은 없습니다. [Claude 사용량을 얻는 방식](#claude-사용량을-얻는-방식)을 보세요.
 
@@ -143,7 +143,7 @@ cozzle은 Claude·Codex 토큰과 키를 저장하지 않습니다. 다만 브�
 | `~/.cache/cozzle/avatars-v2/` | 프로필 이미지. 파일 이름은 이메일의 MD5 해시 |
 | `$XDG_RUNTIME_DIR/cozzle/app.json` 또는 `~/Library/Caches/cozzle/pty/app.json` | 지금 켜진 앱의 CLI 주소·토큰·프로세스 번호·켠 시각(권한 600, 폴더 권한 700). cozzle을 끝내면 지웁니다 |
 
-브라우저 쿠키와 사이트 데이터는 설정 → 브라우저 → **쿠키·사이트 데이터 지우기**로 한 번에 지웁니다. 세션 쿠키 파일도 함께 지워집니다.
+브라우저 쿠키와 사이트 데이터는 설정 → 브라우저 → **고급** → **사이트 데이터** → **지우기…**로 한 번에 지웁니다. 세션 쿠키 파일도 함께 지워집니다.
 
 브라우저 주소는 그대로 저장되므로, 주소 자체에 토큰이 들어 있는 페이지(`?token=…`)를 열어 두었다면 그 주소도 `session.json`에 남습니다.
 

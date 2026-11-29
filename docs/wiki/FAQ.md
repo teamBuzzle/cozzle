@@ -76,7 +76,7 @@ If Settings → Extensions shows "이 운영체제 버전에서는 확장을 쓸
 
 ### Sign out of all sites in the browser
 
-Go to Settings → Browser, click **Clear cookies and site data** (쿠키·사이트 데이터 지우기), and confirm with **Clear all** (모두 지우기). This deletes the cookies and stored data of every site.
+Go to Settings → Browser → **Advanced** (고급) → **Site data** (사이트 데이터), click **Clear…** (지우기…), and confirm with **Clear all** (모두 지우기). This deletes the cookies and stored data of every site.
 
 ### A terminal tab does not close on the first try
 

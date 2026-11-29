@@ -30,6 +30,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use crate::i18n::{tr, tr_args};
+
 use convert::Encoding;
 use rpc::Client;
 use servers::Server;
@@ -670,15 +672,15 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
             match (&found, progress) {
                 (_, Some(true)) => (
                     crate::theme::text_muted(),
-                    "터미널 탭에서 설치하고 있습니다".into(),
+                    tr("lsp.settings.installing_detail").into(),
                     false,
-                    Some(caption("설치 중…").into_any_element()),
+                    Some(caption(tr("lsp.settings.installing")).into_any_element()),
                 ),
                 (None, Some(false)) => (
                     crate::theme::deleted(),
-                    "설치하지 못했습니다".into(),
+                    tr("lsp.settings.install_failed").into(),
                     true,
-                    Some(install_button("다시 시도").into_any_element()),
+                    Some(install_button(tr("lsp.settings.retry")).into_any_element()),
                 ),
                 (Some((path, _)), _) => {
                     let path: SharedString = path.display().to_string().into();
@@ -687,7 +689,7 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
                             crate::theme::added(),
                             path,
                             false,
-                            Some(caption("실행 중").into_any_element()),
+                            Some(caption(tr("lsp.settings.running")).into_any_element()),
                         ),
                         Some(error) => (crate::theme::deleted(), error.clone().into(), true, None),
                         None => (crate::theme::added(), path, false, None),
@@ -696,15 +698,15 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
                 (None, None) => match servers::install_plan(server) {
                     Some(Ok((how, _))) => (
                         crate::theme::control_off(),
-                        format!("설치 도구: {}", how.tool).into(),
+                        tr_args("lsp.settings.via", &[("tool", &how.tool)]).into(),
                         false,
-                        Some(install_button("설치").into_any_element()),
+                        Some(install_button(tr("lsp.settings.install")).into_any_element()),
                     ),
                     Some(Err(need)) => {
                         let help = need.help;
                         (
                             crate::theme::control_off(),
-                            format!("필요한 설치 도구: {}", need.tool).into(),
+                            tr_args("lsp.settings.needs", &[("tool", &need.tool)]).into(),
                             false,
                             Some(
                                 div()
@@ -719,11 +721,11 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
                                             .cursor_pointer()
                                             .hover(|d| d.underline())
                                             .on_click(move |_, _, cx| cx.open_url(help))
-                                            .child("설치 방법"),
+                                            .child(tr("lsp.settings.how")),
                                     )
                                     .child(control_button(
                                         SharedString::from(format!("lsp-install-{id}")),
-                                        "설치",
+                                        tr("lsp.settings.install"),
                                         false,
                                     ))
                                     .into_any_element(),
@@ -765,9 +767,12 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
     }
     let mut trusted = crate::app::group();
     if store.trusted.is_empty() {
-        trusted = trusted.child(div().px(px(10.)).py(px(8.)).child(caption(
-            "편집기 위 띠에서 [신뢰]를 고른 폴더에서만 언어 서버를 띄웁니다",
-        )));
+        trusted = trusted.child(
+            div()
+                .px(px(10.))
+                .py(px(8.))
+                .child(caption(tr("lsp.settings.trusted_empty"))),
+        );
     }
     for (ix, folder) in store.trusted.iter().enumerate() {
         let target = folder.clone();
@@ -790,7 +795,7 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
                 .child(
                     control_button(
                         SharedString::from(format!("lsp-untrust-{ix}")),
-                        "취소",
+                        tr("lsp.settings.untrust"),
                         true,
                     )
                     .on_click(move |_, window, _| {
@@ -804,22 +809,14 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(
-            div()
-                .px(px(10.))
-                .pb(px(8.))
-                .text_size(px(crate::theme::TEXT_SMALL))
-                .text_color(crate::theme::text_secondary())
-                .child("편집기에서 언어마다 코드 완성, 정의로 이동, 오류 표시를 맡는 프로그램입니다"),
-        )
-        .child(crate::app::group_label("언어별 서버"))
+        .child(crate::app::group_label(tr("lsp.settings.servers")))
         .child(servers_group)
-        .child(crate::app::group_label("신뢰한 폴더"))
+        .child(crate::app::group_label(tr("lsp.settings.trusted")))
         .child(trusted)
         .child(crate::app::group().child(crate::app::toggle_row(
             "lsp-local-servers",
-            "워크스페이스 안 서버 쓰기",
-            "node_modules/.bin처럼 프로젝트에 든 서버 실행 파일. 저장소가 넣어 둔 프로그램이 실행됩니다",
+            tr("lsp.settings.local"),
+            tr("lsp.settings.local_detail"),
             local,
             |_, window, _| {
                 let _ = trust::update(|s| s.local_servers = !s.local_servers);
@@ -828,14 +825,10 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
         )))
         .child(
             div()
-                .px(px(20.))
+                .px(px(13.))
                 .pb(px(8.))
                 .text_size(px(crate::theme::TEXT_CAPTION))
                 .text_color(crate::theme::text_muted())
-                .child(
-                    "서버가 없거나 신뢰하지 않은 폴더에서는 키워드와 열린 파일의 단어로 완성합니다. \
-                     다른 경로의 서버는 ~/.config/cozzle/language.json의 \
-                     \"servers\": {\"rust\": \"/절대/경로\"}로 지정합니다. ⌃Space로 목록을 엽니다.",
-                ),
+                .child(tr("lsp.settings.paths")),
         )
 }

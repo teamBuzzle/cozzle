@@ -8,6 +8,9 @@ sources:
   - id: app
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/app.rs
     title: "src/app.rs"
+  - id: settings_view
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings_view.rs
+    title: "src/settings_view.rs"
   - id: settings
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
     title: "src/settings.rs"
@@ -28,7 +31,12 @@ English | [한국어](Settings-ko.md)
 
 This reference lists every cozzle setting, its default value, and the settings file.
 
-Open Settings with the gear button at the top of the right panel, or press `⌘,` (`Ctrl+Shift+,` outside macOS). Settings has seven tabs: **Agent** (에이전트), **Terminal** (터미널), **Language servers** (언어 서버), **Browser** (브라우저), **Shortcuts** (단축키), **Extensions** (확장) and **Permissions** (권한). Changes are saved at once.[^app] Shortcuts, extensions and language server settings apply to all projects.
+Open Settings with the gear button at the top of the right panel, or press `⌘,` (`Ctrl+Shift+,` outside macOS). The categories are on the left: **General** (일반), **Agent** (에이전트), **Terminal** (터미널), **Browser** (브라우저), **Language servers** (언어 서버), **Extensions** (확장), **Shortcuts** (단축키) and **Permissions** (권한). In a narrow right panel the list shows only icons; point at one to see its name. Changes are saved at once.[^app] Shortcuts, extensions and language server settings apply to all projects.
+
+- **Search settings** (설정 찾기) at the top lists matching settings from every category. It matches the name and the `settings.json` key, such as `terminalFontSize`. Press `⌘F` while Settings has focus to jump to it.
+- Settings you rarely change are under **Advanced** (고급) at the end of a category. Click it to show them.
+- Point at the ⓘ icon next to a name for a longer explanation.
+- `Tab` and `Shift+Tab` move between controls. `Space` or `Enter` presses the focused one; on a pop-up button it opens the menu.
 
 ## This project and all projects
 
@@ -40,10 +48,10 @@ Settings live in two places. The value in effect is the default, overridden by *
 | **All projects** (모든 프로젝트) | `~/.config/cozzle/settings.json` | Every project, for each setting that has no project value |
 
 - Every setting shows the value in effect, whichever file you save to.
-- Choose where changes go with the **Save changes** (변경 사항 저장) pop-up button at the top of Settings: **This project** (the menu item shows the folder name) or **All projects**. When a project is open, it starts on **This project**. With no project open, the button is hidden and only **All projects** applies.
+- Choose where changes go with **All projects | This project** (모든 프로젝트 | 이 프로젝트) at the top of the General, Agent, Terminal and Browser categories. The line below it says what that means, such as **Changes apply only to demo-app** (바꾼 값은 demo-app에만 적용). When a project is open, it starts on **This project**. With no project open, **This project** is dimmed and only **All projects** applies.
 - Choosing a target does not create a file. cozzle creates `.cozzle/settings.json` the first time a change gives the project a value, and shows **.cozzle/settings.json 만듦** (created) with **Show** (보기), which opens the file in an editor tab. cozzle does not add the file to `.gitignore`, so your team can share it.
-- A setting with a project value shows a blue dot and **This project** (이 프로젝트). Hover over the row to show **Use all-projects value** (모든 프로젝트 값으로), which removes the project value. While saving to **All projects**, the link is always shown, and a change to that setting shows **이 프로젝트 값이 우선** (this project's value wins) because the project value still applies.
-- A setting that a project file cannot hold shows a lock and **All projects** (모든 프로젝트). It always saves to `~/.config/cozzle/settings.json`.
+- A setting with a project value shows a blue dot and **This project** (이 프로젝트) under its name, with a reset button (↺, **Use All-Projects Value**, 모든 프로젝트 값으로) that removes the project value. While saving to **All projects**, a change to that setting shows **이 프로젝트 값이 우선** (this project's value wins) because the project value still applies.
+- While saving to **This project**, a setting that a project file cannot hold shows a lock next to its name (**Saved for all projects**, 모든 프로젝트에 저장됨). It always saves to `~/.config/cozzle/settings.json`.
 - Open terminals and browser tabs use the values of their own project. When a file changes outside cozzle, cozzle reads it again within a few seconds.
 - Both files accept `//` and `/* */` comments and trailing commas.
 
@@ -60,20 +68,25 @@ A project file comes with the repository, so someone else can write it. cozzle l
 
 Agents only read values, with `cozzle settings`. See [cozzle CLI](Cozzle-CLI.md#read-settings).
 
-## Agent
+## General
 
 | Setting | Default | Description |
 |---|---|---|
 | Language (언어 / Language) | Use System Setting (시스템 설정 따르기) | The language of the cozzle window and menu bar: Use System Setting, 한국어, English, 日本語, 简体中文, Español, Português (Brasil), Deutsch or Français. Use System Setting picks the first of these in the macOS language order (System Settings > General > Language & Region), or English if none match. The change applies at once, without a restart. The title always contains "Language", so you can find the row in any language. All projects only |
 | Usage gauge (사용량 표시) | Remaining (남은 양) | What the usage batteries in the status bar show: **Remaining** fills by the part left, **Used** (사용한 양) fills by the part used. The tooltip says which one is shown. See [AI agents](AI-Agents.md#usage-and-context-display) |
+| Check for updates automatically (업데이트 자동 확인) | On | Checks GitHub Releases for a new version 10 seconds after launch and every 6 hours (ⓘ). **Check for Updates…** (업데이트 확인…) in the menu works even when this is off. See [Security and privacy](Security-and-Privacy.md#outbound-network-requests)[^update] |
+| System notifications (시스템 알림) | On | In the **Notifications** (알림) group. Also shows notifications in the operating system's notification center. Check it with **Send** (보내기) on the **Test notification** (알림 테스트) row below. See [Notifications](Side-Panels.md#notifications) |
+
+## Agent
+
+| Setting | Default | Description |
+|---|---|---|
 | Skip permission prompts (권한 확인 없이 실행) | On | Runs Claude Code and Codex started in cozzle terminals without permission prompts. Applies to sessions started afterwards. See [AI agents](AI-Agents.md#skip-permission-prompts) |
 | Prevent sleep while working (작업 중 잠자기 막기) | On | Keeps the screen on and the computer awake while Claude Code or Codex runs. macOS and Linux only. See [AI agents](AI-Agents.md#prevent-sleep-while-working) |
-| System notifications (시스템 알림) | On | Also shows notifications in the operating system's notification center. Check it with the **Test notification** (알림 테스트) button below. See [Notifications](Side-Panels.md#notifications) |
-| Check for updates automatically (업데이트 자동 확인) | On | Checks GitHub Releases for a new version 10 seconds after launch and every 6 hours. **Check for Updates…** (업데이트 확인…) in the menu works even when this is off. See [Security and privacy](Security-and-Privacy.md#outbound-network-requests)[^update] |
 
 ## Terminal
 
-Font, appearance and behavior apply to open terminals at once. Shell and scrollback apply to new tabs.[^settings]
+**Use Ghostty settings** (Ghostty 설정 따르기) comes first; see [Terminal](Terminal.md). Font, appearance and behavior apply to open terminals at once. Shell, shell arguments and scrollback are under **Advanced** (고급) and apply to new tabs.[^settings]
 
 | Group | Setting | Default | Values |
 |---|---|---|---|
@@ -87,33 +100,33 @@ Font, appearance and behavior apply to open terminals at once. Shell and scrollb
 | Behavior (동작) | Copy on select (선택하면 복사) | Off | |
 | Behavior | Confirm multi-line paste (여러 줄 붙여넣기 확인) | On | Asks before a paste whose lines could run one by one |
 | Behavior | Confirm close while running (실행 중이면 닫기 확인) | On | A tab with a running program closes only on the second try |
+| Behavior | New tab folder (새 탭 폴더) | Workspace root (워크스페이스 루트) | Workspace root, current tab folder, home |
 | Behavior | Bell (벨) | Off (끔) | Off, sound (소리), screen flash (화면 깜빡임) |
-| Shell (셸) | Shell (셸) | Login shell (로그인 셸) | Login shell, or a shell from `/etc/shells`. Choosing one adds a **Shell arguments** (셸 인자) field |
-| Shell | New tab folder (새 탭 폴더) | Workspace root (워크스페이스 루트) | Workspace root, current tab folder, home |
-| Shell | Scrollback (스크롤백) | Default (10 MB) | Default (10 MB), 1,000 lines, 10,000 lines, 100,000 lines |
+| Advanced › Shell (셸) | Shell (셸) | Login shell (로그인 셸) | Login shell, or a shell from `/etc/shells`. Choosing one adds a **Shell arguments** (셸 인자) field |
+| Advanced › Shell | Scrollback (스크롤백) | Default (10 MB) | Default (10 MB), 1,000 lines, 10,000 lines, 100,000 lines |
 
 ## Language servers
 
-A language server is a program that gives the file editor code completion, go to definition and error marks for one language. The **Language servers** (언어 서버) tab lists one server per language.[^lsp]
+A language server is a program that gives the file editor code completion, go to definition and error marks for one language. The **Language servers** (언어 서버) category lists one server per language under **Servers** (언어별 서버).[^lsp]
 
 | State | What you see |
 |---|---|
 | Installed | A green dot and the server's path. **Running** (실행 중) while it serves an open file |
-| Not installed | **Install** (설치). The line below names the install tool, such as `npm`, `brew`, `rustup`, `go` or `pipx` |
-| Install tool missing | **Needed install tool** (필요한 설치 도구) with the tool's name, a disabled **Install**, and **How to install** (설치 방법), which opens the tool's install page |
+| Not installed | **Install** (설치). The line below names the install tool, such as **Installs with npm**; others are `brew`, `rustup`, `go` and `pipx` |
+| Install tool missing | **Needs** (필요한 설치 도구) with the tool's name, a disabled **Install**, and **How to Install** (설치 방법), which opens the tool's install page |
 | Installing | **Installing…** (설치 중…) |
-| Install failed | A red dot, **Could not install** (설치하지 못했습니다) and **Retry** (다시 시도) |
+| Install failed | A red dot, **Couldn't install** (설치하지 못했습니다) and **Try Again** (다시 시도) |
 
 To install a server:
 
 1. Click **Install** (설치) next to the language.
 2. A new terminal tab named `<language> 서버 설치` opens in the current workspace and runs the install command. Watch the output there.
-3. When the command ends, the tab shows the server's path, or **Retry** (다시 시도) if cozzle still cannot find the server.
+3. When the command ends, the row shows the server's path, or **Try Again** (다시 시도) if cozzle still cannot find the server.
 
 - Install commands come only from the table built into cozzle. Files in a workspace cannot change them.
 - The command runs from your home folder, so project files such as `.npmrc` do not affect it.
-- Language servers start only in folders you trust. The tab lists **Trusted folders** (신뢰한 폴더) with **Cancel** (취소), and **Use servers inside the workspace** (워크스페이스 안 서버 쓰기), which is off by default.
-- To use a server at another path, set `"servers": {"rust": "/absolute/path"}` in `~/.config/cozzle/language.json`.
+- Language servers start only in folders you trust. The category lists **Trusted folders** (신뢰한 폴더) with **Remove** (취소), and **Use servers inside the workspace** (워크스페이스 안 서버 쓰기), which is off by default.
+- To use a server at another path, set `"servers": {"rust": "/absolute/path"}` in `~/.config/cozzle/language.json`. The page shows this path at the bottom.
 
 ## Browser
 
@@ -124,7 +137,11 @@ To install a server:
 | New tab viewport size (새 탭 화면 크기) | Fit | Fit, mobile, tablet, PC, TV |
 | Zoom (확대 비율) | 100% | 75%, 90%, 100%, 110%, 125%, 150%, 175% |
 | Open new-window links in the default browser (새 창 링크를 기본 브라우저로 열기) | Off | When off, new-window links open in the same tab |
-| Site data (사이트 데이터) | | **Clear cookies and site data** (쿠키·사이트 데이터 지우기) → **Clear all** (모두 지우기). This signs you out of every site |
+| Logins (로그인 정보) | | Saved logins, with **Add** (추가). See [Browser](Browser.md#saved-logins) |
+| Ask before agents use saved logins (에이전트가 로그인 정보를 쓸 때 묻기) | On | ⓘ explains what on and off do |
+| Advanced › Site data (사이트 데이터) | | **Clear…** (지우기…) → **Clear All** (모두 지우기). This signs you out of every site |
+
+The search engine, start page, viewport size and zoom are pop-up buttons.
 
 How sign-ins are kept is described in [Browser](Browser.md#staying-signed-in).
 
@@ -178,7 +195,7 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 | `~/.cache/cozzle/avatars-v2/` | Commit author avatar cache |
 | `~/.cache/cozzle/bin-<id>/` | The `cozzle` command link for cozzle terminals |
 
-[^app]: [src/app.rs](../../src/app.rs)
+[^app]: [src/app.rs](../../src/app.rs), [src/settings_view.rs](../../src/settings_view.rs)
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^update]: [src/update.rs](../../src/update.rs)

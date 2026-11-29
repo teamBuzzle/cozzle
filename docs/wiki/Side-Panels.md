@@ -246,7 +246,7 @@ Notification language:
 
 Operating system notifications:
 - Every notification also appears as an operating system notification, even when you are viewing its tab.
-- To turn them off, go to [Settings](Settings.md) → Agent → **System notifications** (시스템 알림). They are on by default. Click **Test notification** (알림 테스트) next to it to check that operating system notifications appear.
+- To turn them off, go to [Settings](Settings.md) → General → **System notifications** (시스템 알림). They are on by default. Click **Send** (보내기) on the **Test notification** (알림 테스트) row below it to check that operating system notifications appear.
 - When cozzle runs as a macOS app bundle, it uses Notification Center. If Notification Center refuses the signature (for example, for an ad-hoc signed build), cozzle uses the older notification center. cozzle asks for notification permission the first time it starts.
 - When cozzle runs as a plain executable on macOS (not an app bundle), it shows no operating system notification. The notification stays in the list.
 - Linux uses `notify-send` and Windows uses a PowerShell toast. Clicking these does not move you inside cozzle.

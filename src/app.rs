@@ -30,6 +30,8 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
 use crate::workspace::{self as ws_git, TabKind, Workspace};
+pub(crate) use settings_view::toggle_row;
+use settings_view::{SettingsTab, scope_words};
 
 #[path = "ai_edits_view.rs"]
 mod ai_edits_view;
@@ -43,6 +45,8 @@ pub(crate) mod graph_view;
 mod scm_view;
 #[path = "search_view.rs"]
 mod search_view;
+#[path = "settings_view.rs"]
+mod settings_view;
 #[path = "split.rs"]
 mod split;
 #[path = "subagent_view.rs"]
@@ -237,6 +241,12 @@ pub struct CozzleApp {
     hint_press: u64,
     palette: Option<Palette>,
     settings_tab: SettingsTab,
+    /// 설정 찾기 칸.
+    settings_search: Entity<InputState>,
+    /// "고급"을 펼친 설정 분류.
+    settings_advanced: std::collections::HashSet<SettingsTab>,
+    /// 설정 화면 컨트롤의 키보드 포커스 손잡이.
+    settings_focus: settings_view::SettingsFocus,
     /// cozzle 터미널에 넣는 CLI 환경 변수. 서버를 못 열었으면 비어 있다.
     ipc_env: Vec<(String, String)>,
     /// 에이전트가 도는 동안 잠자기를 막는 프로세스.
@@ -406,6 +416,14 @@ impl CozzleApp {
             }
         })
         .detach();
+        let settings_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("app.settings.search")));
+        cx.subscribe(&settings_search, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         let updater = cx.new(crate::update::Updater::new);
         // 카드가 뜨고 닫힐 때 웹뷰를 숨기고 다시 보이게 다시 그린다.
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
@@ -505,7 +523,10 @@ impl CozzleApp {
             show_hints: None,
             hint_press: 0,
             palette: None,
-            settings_tab: SettingsTab::Agent,
+            settings_tab: SettingsTab::General,
+            settings_search,
+            settings_advanced: Default::default(),
+            settings_focus: Default::default(),
             ipc_env: Vec::new(),
             awake: None,
             close_prompt: None,
@@ -4002,6 +4023,14 @@ impl Render for CozzleApp {
             .track_focus(&self.focus)
             // 터미널 밖에서만 거는 단축키(F4 등)가 기댈 바깥 맥락.
             .key_context("Cozzle")
+            // 포커스가 터미널·편집기 밖에 있을 때 ⌘F는 보이는 설정의 찾기 칸으로 간다.
+            .on_action(
+                cx.listener(|this, _: &shortcuts::FindInTerminal, window, cx| {
+                    if this.panel == Panel::Settings && !this.inspector_hidden {
+                        this.focus_settings_search(window, cx);
+                    }
+                }),
+            )
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
                 this.on_modifiers(event.modifiers, cx)
             }))
@@ -4623,52 +4652,6 @@ impl AgentTab {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SettingsTab {
-    Agent,
-    Terminal,
-    Language,
-    Browser,
-    Shortcuts,
-    Extensions,
-    Permissions,
-}
-
-impl SettingsTab {
-    const ALL: [SettingsTab; 7] = [
-        SettingsTab::Agent,
-        SettingsTab::Terminal,
-        SettingsTab::Language,
-        SettingsTab::Browser,
-        SettingsTab::Shortcuts,
-        SettingsTab::Extensions,
-        SettingsTab::Permissions,
-    ];
-
-    fn label(self) -> &'static str {
-        match self {
-            SettingsTab::Agent => tr("app.settings_tab.agent"),
-            SettingsTab::Terminal => tr("app.settings_tab.terminal"),
-            SettingsTab::Language => tr("app.settings_tab.language_servers"),
-            SettingsTab::Browser => tr("app.settings_tab.browser"),
-            SettingsTab::Shortcuts => tr("app.settings_tab.shortcuts"),
-            SettingsTab::Extensions => tr("app.settings_tab.extensions"),
-            SettingsTab::Permissions => tr("app.settings_tab.permissions"),
-        }
-    }
-}
-
-/// 설정 종류를 고르는 밑줄 탭.
-fn settings_tabs(current: SettingsTab, cx: &Context<CozzleApp>) -> Stateful<Div> {
-    // 탭 일곱 개가 기본 패널 넓이에 들어가게 6으로 좁힌다. 더 좁으면 옆으로 밀어 본다.
-    underline_tabs("settings-tabs").children(SettingsTab::ALL.into_iter().map(|tab| {
-        underline_tab(tab.label(), tab == current).on_click(cx.listener(move |this, _, _, cx| {
-            this.settings_tab = tab;
-            cx.notify();
-        }))
-    }))
-}
-
 /// 밑줄 탭 줄. 설정 화면과 에이전트 패널이 같은 모양을 쓴다.
 fn underline_tabs(id: &'static str) -> Stateful<Div> {
     div()
@@ -4703,208 +4686,6 @@ fn underline_tab(label: &'static str, on: bool) -> Stateful<Div> {
         .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
         .hover(|d| d.text_color(theme::text()))
         .child(label)
-}
-
-/// 설정 한 줄: 제목, 설명(비면 생략), 오른쪽 스위치.
-pub(crate) fn toggle_row(
-    id: &'static str,
-    title: &'static str,
-    detail: &'static str,
-    on: bool,
-    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .min_h(px(theme::ROW_H))
-        .px(px(10.))
-        .py(px(6.))
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .rounded(px(theme::RADIUS_CONTROL))
-        .relative()
-        .child(crate::motion::hover_fill(
-            theme::row_hover(),
-            theme::RADIUS_CONTROL,
-        ))
-        .on_click(toggle)
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(title)
-                .when(!detail.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_size(px(theme::TEXT_CAPTION))
-                            .text_color(theme::text_muted())
-                            .child(detail),
-                    )
-                }),
-        )
-        .child(crate::motion::switch(on))
-}
-
-/// 설정 한 줄: 제목과 오른쪽 값. 누르면 고르는 메뉴를 연다.
-/// `note`는 새로 여는 터미널부터 적용되는 것처럼 꼭 알아야 할 짧은 말.
-fn choice_row(
-    id: &'static str,
-    title: &'static str,
-    note: Option<&'static str>,
-    value: impl Into<SharedString>,
-    cx: &Context<CozzleApp>,
-    entries: impl Fn(&mut CozzleApp, &mut Context<CozzleApp>) -> Vec<menu::Entry<CozzleApp>> + 'static,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .h(px(theme::ROW_H))
-        .px(px(10.))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .rounded(px(theme::RADIUS_CONTROL))
-        .relative()
-        .child(crate::motion::hover_fill(
-            theme::row_hover(),
-            theme::RADIUS_CONTROL,
-        ))
-        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-            let list = entries(this, cx);
-            this.open_menu(event.position(), list, cx);
-        }))
-        .child(title)
-        .children(note.map(|note| {
-            div()
-                .text_size(px(theme::TEXT_CAPTION))
-                .text_color(theme::text_muted())
-                .child(note)
-        }))
-        .child(div().flex_1())
-        .child(
-            div()
-                .h(px(theme::CONTROL_H))
-                .pl(px(8.))
-                .pr(px(4.))
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .rounded(px(theme::RADIUS_CONTROL))
-                .bg(theme::control())
-                .text_size(px(theme::TEXT_SMALL))
-                .child(div().max_w(px(150.)).truncate().child(value.into()))
-                .child(icon("chevrons-up-down", 12., theme::text_secondary())),
-        )
-}
-
-/// 목록에서 하나를 고르는 설정 줄. `row`는 (id, 제목, 짧은 말).
-fn choices_row(
-    row: (&'static str, &'static str, Option<&'static str>),
-    choices: settings::Choices,
-    current: &'static str,
-    cx: &Context<CozzleApp>,
-    set: fn(&mut Settings, &'static str),
-) -> Stateful<Div> {
-    let (id, title, note) = row;
-    let value = settings::label(choices, current);
-    choice_row(id, title, note, value, cx, move |_, _| {
-        choices
-            .iter()
-            .map(|&(key, label)| check_item(tr(label), key == current, move |s| set(s, key)))
-            .collect()
-    })
-}
-
-/// 화면 언어 줄. 언어 이름은 그 언어로 쓴 그대로 보인다("시스템 설정 따르기"만 번역).
-/// 제목에 늘 "Language"를 붙여, 모르는 언어로 바꿔도 다시 찾을 수 있게 한다.
-fn language_row(current: &'static str, cx: &Context<CozzleApp>) -> Stateful<Div> {
-    let name = |key: &'static str, label: &'static str| {
-        if key == "system" { tr(label) } else { label }
-    };
-    let value = settings::LANGUAGES
-        .iter()
-        .find(|(key, _)| *key == current)
-        .map_or(tr("settings.language.system"), |&(key, label)| {
-            name(key, label)
-        });
-    choice_row(
-        "language",
-        tr("settings.language"),
-        None,
-        value,
-        cx,
-        move |_, _| {
-            settings::LANGUAGES
-                .iter()
-                .map(|&(key, label)| {
-                    check_item(name(key, label), key == current, move |s| s.language = key)
-                })
-                .collect()
-        },
-    )
-}
-
-/// 고르는 메뉴의 항목. 지금 값에는 체크를 붙인다.
-fn check_item(
-    label: impl Into<SharedString>,
-    on: bool,
-    change: impl Fn(&mut Settings) + 'static,
-) -> menu::Entry<CozzleApp> {
-    let label = label.into();
-    let mark = if on { "✓" } else { "  " };
-    item(
-        format!("{mark}  {label}"),
-        move |this: &mut CozzleApp, _, cx| this.change_settings(cx, &change),
-    )
-}
-
-/// 설정 한 줄: 제목과 −·+ 단추 사이의 값.
-fn stepper_row(
-    id: &'static str,
-    title: &'static str,
-    value: String,
-    cx: &Context<CozzleApp>,
-    step: fn(&mut CozzleApp, f32, &mut Context<CozzleApp>),
-) -> Div {
-    let button = |part: usize, label: &'static str, delta: f32| {
-        div()
-            .id((id, part))
-            .size(px(theme::CONTROL_H))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(theme::RADIUS_CONTROL))
-            .bg(theme::control())
-            .font_weight(FontWeight::MEDIUM)
-            .hover(|s| s.bg(theme::control_hover()))
-            .on_click(cx.listener(move |this, _, _, cx| step(this, delta, cx)))
-            .child(label)
-    };
-    div()
-        .h(px(theme::ROW_H))
-        .px(px(10.))
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(title)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .child(button(0, "−", -1.))
-                .child(
-                    div()
-                        .w(px(36.))
-                        .flex()
-                        .justify_center()
-                        .font_family(theme::mono_font())
-                        .child(value),
-                )
-                .child(button(1, "+", 1.)),
-        )
 }
 
 /// 설치된 고정폭 글꼴. 처음 고를 때 한 번 찾는다.
@@ -5138,10 +4919,10 @@ fn section_label(text: &'static str) -> Div {
 }
 
 /// 설정 묶음: 둥근 카드에 줄을 담는다. 줄 사이에 선을 긋지 않고 간격으로 가른다.
+/// 설정 내용 칸 넓이를 다 써서 좁은 패널에서도 이름이 덜 꺾인다.
 pub(crate) fn group() -> Div {
     div()
-        .mx(px(8.))
-        .mb(px(8.))
+        .mb(px(10.))
         .p(px(2.))
         .flex()
         .flex_col()
@@ -5149,9 +4930,9 @@ pub(crate) fn group() -> Div {
         .bg(theme::group())
 }
 
-/// 묶음 카드 위의 제목. 카드 안 글자와 왼쪽 끝을 맞춘다.
+/// 묶음 카드 위의 제목. 카드 안 글자(안쪽 여백 2 + 테두리 1 + 줄 10)와 왼쪽 끝을 맞춘다.
 pub(crate) fn group_label(text: &'static str) -> Div {
-    section_label(text).px(px(20.))
+    section_label(text).px(px(13.))
 }
 
 fn note(text: &'static str) -> Div {
@@ -6630,6 +6411,7 @@ impl CozzleApp {
             Panel::Settings => self.render_settings(cx).into_any_element(),
         };
 
+        let self_scrolls = matches!(self.panel, Panel::Search | Panel::Settings);
         div()
             .w(px(self.inspector_width))
             .flex_shrink_0()
@@ -6662,13 +6444,12 @@ impl CozzleApp {
                     .px(px(8.))
                     .pb(px(8.))
                     // 검색 결과는 수만 줄이라 목록이 보이는 줄만 그리며 스스로 굴린다.
-                    .when(self.panel != Panel::Search, |d| d.overflow_y_scroll())
-                    .when(self.panel == Panel::Search, |d| d.flex().flex_col())
+                    // 설정은 분류 막대와 찾기 칸을 세워 두고 내용만 굴린다.
+                    .when(!self_scrolls, |d| d.overflow_y_scroll())
+                    .when(self_scrolls, |d| d.flex().flex_col())
                     .child(crate::motion::appear(
                         div()
-                            .when(self.panel == Panel::Search, |d| {
-                                d.flex_1().min_h(px(0.)).flex().flex_col()
-                            })
+                            .when(self_scrolls, |d| d.flex_1().min_h(px(0.)).flex().flex_col())
                             .child(body),
                         ("panel-body", self.panel as usize),
                         crate::motion::FADE,
@@ -7001,543 +6782,6 @@ impl CozzleApp {
                     });
                 crate::motion::drop_in(row, ("alert-in", stamp))
             }))
-    }
-
-    fn render_settings(&self, cx: &Context<Self>) -> impl IntoElement {
-        let s = self.shown();
-        div()
-            .flex()
-            .flex_col()
-            .child(settings_tabs(self.settings_tab, cx))
-            .child(self.render_scope_switch(cx))
-            .child(crate::motion::appear(
-                div()
-                    .flex()
-                    .flex_col()
-                    .map(|panel| match self.settings_tab {
-                        SettingsTab::Agent => panel
-                            .child(group().child(self.scoped(
-                                "language",
-                                language_row(s.language, cx),
-                                cx,
-                            )))
-                            .child(group().child(self.scoped(
-                                "usageDisplay",
-                                choices_row(
-                                    ("usage-display", tr("app.settings.usage_display"), None),
-                                    settings::USAGE_DISPLAYS,
-                                    s.usage_display,
-                                    cx,
-                                    |s, v| s.usage_display = v,
-                                ),
-                                cx,
-                            )))
-                            .child(
-                                group()
-                                    .child(self.scoped(
-                                        "bypassPermissions",
-                                        toggle_row(
-                                            "bypass-permissions",
-                                            tr("app.settings.bypass"),
-                                            tr("app.settings.bypass_detail"),
-                                            s.bypass_permissions,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.change_settings(cx, |s| {
-                                                    s.bypass_permissions = !s.bypass_permissions
-                                                })
-                                            }),
-                                        ),
-                                        cx,
-                                    ))
-                                    .child(self.scoped(
-                                        "keepAwake",
-                                        toggle_row(
-                                            "keep-awake",
-                                            tr("app.settings.keep_awake"),
-                                            tr("app.settings.keep_awake_detail"),
-                                            s.keep_awake,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.change_settings(cx, |s| {
-                                                    s.keep_awake = !s.keep_awake
-                                                })
-                                            }),
-                                        ),
-                                        cx,
-                                    ))
-                                    .child(self.scoped(
-                                        "systemNotifications",
-                                        toggle_row(
-                                            "system-notifications",
-                                            tr("app.settings.system_notifications"),
-                                            tr("app.settings.system_notifications_detail"),
-                                            s.system_notifications,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.change_settings(cx, |s| {
-                                                    s.system_notifications = !s.system_notifications
-                                                })
-                                            }),
-                                        ),
-                                        cx,
-                                    ))
-                                    .child(self.scoped(
-                                        "updateCheck",
-                                        toggle_row(
-                                            "update-check",
-                                            tr("app.settings.update_check"),
-                                            tr("app.settings.update_check_detail"),
-                                            s.update_check,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.change_settings(cx, |s| {
-                                                    s.update_check = !s.update_check
-                                                })
-                                            }),
-                                        ),
-                                        cx,
-                                    )),
-                            )
-                            .child(
-                                div().px(px(18.)).flex().child(
-                                    div()
-                                        .id("notify-test")
-                                        .h(px(theme::CONTROL_H))
-                                        .px(px(10.))
-                                        .flex()
-                                        .items_center()
-                                        .rounded(px(theme::RADIUS_CONTROL))
-                                        .text_size(px(theme::TEXT_SMALL))
-                                        .bg(theme::control())
-                                        .hover(|s| s.bg(theme::control_hover()))
-                                        .child(tr("app.settings.notify_test"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.alert(
-                                                tr("app.settings.notify_test_title"),
-                                                tr("app.settings.notify_test_body"),
-                                                false,
-                                            );
-                                            cx.notify();
-                                        })),
-                                ),
-                            )
-                            .children(self.settings_error.clone().map(|e| {
-                                status_line(
-                                    tr_args("common.settings_save_failed", &[("error", &e)]),
-                                    true,
-                                )
-                                .px(px(10.))
-                            })),
-                        SettingsTab::Terminal => panel
-                            .child(self.render_terminal_settings(cx))
-                            .children(self.settings_error.clone().map(|e| {
-                                status_line(
-                                    tr_args("common.settings_save_failed", &[("error", &e)]),
-                                    true,
-                                )
-                                .px(px(10.))
-                            })),
-                        SettingsTab::Extensions => panel.child(crate::extensions::settings_panel()),
-                        SettingsTab::Language => {
-                            let tabs: Vec<usize> = self
-                                .workspaces
-                                .iter()
-                                .flat_map(|ws| ws.tabs.iter().map(|t| t.id))
-                                .collect();
-                            let install = cx.listener(|this, id: &&'static str, window, cx| {
-                                this.install_language_server(id, window, cx)
-                            });
-                            panel.child(crate::lsp::settings_panel(
-                                &tabs,
-                                std::rc::Rc::new(move |id, window, cx| install(&id, window, cx)),
-                            ))
-                        }
-                        SettingsTab::Permissions => {
-                            panel.child(crate::permissions::settings_panel())
-                        }
-                        SettingsTab::Browser => panel.child(self.render_browser_settings(cx)),
-                        SettingsTab::Shortcuts => panel.children(
-                            shortcuts::list()
-                                .into_iter()
-                                .chain(code_editor::key_list())
-                                .map(|(label, keys)| {
-                                    div()
-                                        .h(px(24.))
-                                        .px(px(10.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .text_size(px(12.))
-                                        .child(
-                                            div().text_color(theme::text_secondary()).child(label),
-                                        )
-                                        .child(
-                                            div()
-                                                .px(px(6.))
-                                                .rounded(px(4.))
-                                                .bg(theme::selection())
-                                                .text_size(px(11.))
-                                                .child(keys),
-                                        )
-                                }),
-                        ),
-                    }),
-                SharedString::from(format!("settings-{}", self.settings_tab.label())),
-                crate::motion::FADE,
-            ))
-    }
-
-    /// 터미널 설정: 글꼴·모양·동작·셸 묶음.
-    fn render_terminal_settings(&self, cx: &Context<Self>) -> Div {
-        let s = self.shown();
-        let font = s
-            .font_family
-            .clone()
-            .unwrap_or_else(|| tr("app.terminal_settings.default_font").into());
-        let shell = s
-            .shell
-            .clone()
-            .unwrap_or_else(|| tr("app.terminal_settings.login_shell").into());
-        let toggle = |id: &'static str, title: &'static str, on: bool, flip: fn(&mut Settings)| {
-            toggle_row(
-                id,
-                title,
-                "",
-                on,
-                cx.listener(move |this, _, _, cx| this.change_settings(cx, flip)),
-            )
-        };
-        let following = s.follows_ghostty(self.ghostty.is_some());
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let ghostty_file = self
-            .ghostty
-            .as_ref()
-            .and_then(|g| g.files.first())
-            .map(
-                |p| match home.as_ref().and_then(|h| p.strip_prefix(h).ok()) {
-                    Some(rest) => format!("~/{}", rest.display()),
-                    None => p.display().to_string(),
-                },
-            );
-        let caption = || {
-            div()
-                .px(px(10.))
-                .pb(px(6.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .text_size(px(theme::TEXT_CAPTION))
-                .text_color(theme::text_muted())
-        };
-        div()
-            .flex()
-            .flex_col()
-            .child(
-                group()
-                    .child(self.scoped(
-                        "terminalFollowGhostty",
-                        toggle_row(
-                            "follow-ghostty",
-                            tr("app.terminal_settings.ghostty_follow"),
-                            "",
-                            following,
-                            cx.listener(|this, _, _, cx| this.toggle_follow_ghostty(cx)),
-                        ),
-                        cx,
-                    ))
-                    .child(
-                        caption()
-                            .child(div().min_w(px(0.)).truncate().child(
-                                ghostty_file.unwrap_or_else(|| {
-                                    tr("app.terminal_settings.ghostty_none").into()
-                                }),
-                            ))
-                            .child(
-                                div()
-                                    .id("ghostty-reload")
-                                    .flex_shrink_0()
-                                    .text_color(theme::accent())
-                                    .hover(|d| d.underline())
-                                    .on_click(cx.listener(|this, _, _, cx| this.reload_ghostty(cx)))
-                                    .child(tr("app.terminal_settings.ghostty_reload")),
-                            ),
-                    )
-                    .children(
-                        self.ghostty
-                            .as_ref()
-                            .and_then(|g| g.missing_font.clone())
-                            .filter(|_| following)
-                            .map(|font| {
-                                caption().child(tr_args(
-                                    "app.terminal_settings.ghostty_missing_font",
-                                    &[("font", &font)],
-                                ))
-                            }),
-                    ),
-            )
-            .child(group_label(tr("app.terminal_settings.font")))
-            .child(
-                group()
-                    .child(self.scoped(
-                        "terminalFont",
-                        choice_row(
-                            "terminal-font",
-                            tr("app.terminal_settings.font"),
-                            None,
-                            font,
-                            cx,
-                            |this, cx| {
-                                let current = this.shown().font_family.clone();
-                                let mut entries = vec![check_item(
-                                    tr("app.terminal_settings.default_font"),
-                                    current.is_none(),
-                                    |s| s.font_family = None,
-                                )];
-                                entries.extend(mono_fonts(cx).iter().map(|name| {
-                                    let family = name.clone();
-                                    check_item(
-                                        name.clone(),
-                                        current.as_ref() == Some(name),
-                                        move |s| s.font_family = Some(family.clone()),
-                                    )
-                                }));
-                                entries
-                            },
-                        ),
-                        cx,
-                    ))
-                    .child(self.scoped(
-                        "terminalFontSize",
-                        stepper_row(
-                            "font-size",
-                            tr("app.terminal_settings.font_size"),
-                            format!("{:.0}", s.terminal_font_size),
-                            cx,
-                            |this, delta, cx| {
-                                this.set_font_size(this.shown().terminal_font_size + delta, cx)
-                            },
-                        ),
-                        cx,
-                    ))
-                    .child(self.scoped(
-                        "terminalFontWeight",
-                        choices_row(
-                            ("font-weight", tr("app.terminal_settings.font_weight"), None),
-                            settings::WEIGHTS,
-                            s.font_weight,
-                            cx,
-                            |s, v| s.font_weight = v,
-                        ),
-                        cx,
-                    ))
-                    .child(self.scoped(
-                        "terminalLineHeight",
-                        stepper_row(
-                            "line-height",
-                            tr("app.terminal_settings.line_height"),
-                            format!("{:.1}", s.line_height),
-                            cx,
-                            |this, delta, cx| {
-                                this.change_settings(cx, |s| {
-                                    // 0.1씩 움직인다. 부동소수 오차가 쌓이지 않게 반올림한다.
-                                    let next = ((s.line_height + delta * 0.1) * 10.).round() / 10.;
-                                    s.line_height = next.clamp(
-                                        settings::MIN_LINE_HEIGHT,
-                                        settings::MAX_LINE_HEIGHT,
-                                    );
-                                })
-                            },
-                        ),
-                        cx,
-                    )),
-            )
-            .child(group_label(tr("app.terminal_settings.appearance")))
-            .child(
-                group()
-                    .child(self.scoped(
-                        "terminalTheme",
-                        match s.ghostty_colors() {
-                            // Ghostty 색을 따르면 Ghostty 테마 이름을 보인다. 고르면 cozzle 테마가 앞선다.
-                            Some(_) => {
-                                let name = s
-                                    .ghostty
-                                    .as_ref()
-                                    .and_then(|g| g.theme.clone())
-                                    .unwrap_or_else(|| "Ghostty".into());
-                                choice_row(
-                                    "terminal-theme",
-                                    tr("app.terminal_settings.theme"),
-                                    None,
-                                    name,
-                                    cx,
-                                    |_, _| {
-                                        settings::THEMES
-                                            .iter()
-                                            .map(|&(key, label)| {
-                                                check_item(tr(label), false, move |s| {
-                                                    s.theme = key;
-                                                    s.explicit.insert("terminalTheme");
-                                                })
-                                            })
-                                            .collect()
-                                    },
-                                )
-                            }
-                            None => choices_row(
-                                ("terminal-theme", tr("app.terminal_settings.theme"), None),
-                                settings::THEMES,
-                                s.theme,
-                                cx,
-                                |s, v| s.theme = v,
-                            ),
-                        },
-                        cx,
-                    ))
-                    .child(self.scoped(
-                        "terminalCursor",
-                        choices_row(
-                            (
-                                "cursor-shape",
-                                tr("app.terminal_settings.cursor_shape"),
-                                None,
-                            ),
-                            settings::CURSORS,
-                            s.cursor,
-                            cx,
-                            |s, v| s.cursor = v,
-                        ),
-                        cx,
-                    ))
-                    .child(self.scoped(
-                        "terminalCursorBlink",
-                        toggle(
-                            "cursor-blink",
-                            tr("app.terminal_settings.cursor_blink"),
-                            s.cursor_blink,
-                            |s| s.cursor_blink = !s.cursor_blink,
-                        ),
-                        cx,
-                    )),
-            )
-            .child(group_label(tr("app.terminal_settings.behavior")))
-            .child(
-                group()
-                    .child(self.scoped(
-                        "terminalCopyOnSelect",
-                        toggle(
-                            "copy-on-select",
-                            tr("app.terminal_settings.copy_on_select"),
-                            s.copy_on_select,
-                            |s| s.copy_on_select = !s.copy_on_select,
-                        ),
-                        cx,
-                    ))
-                    .child(self.scoped(
-                        "terminalPasteWarning",
-                        toggle(
-                            "paste-warning",
-                            tr("app.terminal_settings.paste_warning"),
-                            s.paste_warning,
-                            |s| s.paste_warning = !s.paste_warning,
-                        ),
-                        cx,
-                    ))
-                    .child(self.scoped(
-                        "terminalConfirmClose",
-                        toggle(
-                            "confirm-close",
-                            tr("app.terminal_settings.confirm_close"),
-                            s.confirm_close,
-                            |s| s.confirm_close = !s.confirm_close,
-                        ),
-                        cx,
-                    ))
-                    .child(self.scoped(
-                        "terminalBell",
-                        choices_row(
-                            ("bell", tr("app.terminal_settings.bell"), None),
-                            settings::BELLS,
-                            s.bell,
-                            cx,
-                            |s, v| s.bell = v,
-                        ),
-                        cx,
-                    )),
-            )
-            .child(group_label(tr("app.terminal_settings.shell")))
-            .child(
-                group()
-                    .child(self.scoped(
-                        "terminalShell",
-                        choice_row(
-                            "shell",
-                            tr("app.terminal_settings.shell"),
-                            Some(tr("app.terminal_settings.new_tabs_only")),
-                            shell,
-                            cx,
-                            |this, _| {
-                                let current = this.shown().shell.clone();
-                                let mut entries = vec![check_item(
-                                    tr("app.terminal_settings.login_shell"),
-                                    current.is_none(),
-                                    |s| s.shell = None,
-                                )];
-                                entries.extend(system_shells().into_iter().map(|path| {
-                                    let on = current.as_ref() == Some(&path);
-                                    let chosen = path.clone();
-                                    check_item(path, on, move |s| s.shell = Some(chosen.clone()))
-                                }));
-                                entries
-                            },
-                        ),
-                        cx,
-                    ))
-                    .when(s.shell.is_some(), |d| {
-                        d.child(
-                            self.scoped(
-                                "terminalShellArgs",
-                                div()
-                                    .px(px(10.))
-                                    .py(px(4.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(12.))
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .child(tr("app.terminal_settings.shell_args")),
-                                    )
-                                    .child(
-                                        div().flex_1().child(Input::new(&self.shell_args_input)),
-                                    ),
-                                cx,
-                            ),
-                        )
-                    })
-                    .child(self.scoped(
-                        "terminalStartDir",
-                        choices_row(
-                            ("start-dir", tr("app.terminal_settings.start_dir"), None),
-                            settings::START_DIRS,
-                            s.start_dir,
-                            cx,
-                            |s, v| s.start_dir = v,
-                        ),
-                        cx,
-                    ))
-                    .child(self.scoped(
-                        "terminalScrollback",
-                        choices_row(
-                            (
-                                "scrollback",
-                                tr("app.terminal_settings.scrollback"),
-                                Some(tr("app.terminal_settings.new_tabs_only")),
-                            ),
-                            settings::SCROLLBACK,
-                            s.scrollback,
-                            cx,
-                            |s, v| s.scrollback = v,
-                        ),
-                        cx,
-                    )),
-            )
     }
 
     fn render_agent(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -8509,15 +7753,6 @@ impl CozzleApp {
 
 /// 설정의 브라우저 탭.
 impl CozzleApp {
-    /// 브라우저 설정을 바꿔 저장하고 열린 브라우저 탭에 반영한다.
-    fn set_browser_settings(
-        &mut self,
-        change: impl FnOnce(&mut crate::settings::BrowserSettings),
-        cx: &mut Context<Self>,
-    ) {
-        self.change_settings(cx, |s| change(&mut s.browser));
-    }
-
     /// 열린 브라우저 탭 아무거나. 사이트 데이터는 모든 탭이 같은 저장소라 하나로 지운다.
     fn any_browser(&self) -> Option<Entity<Browser>> {
         self.workspaces
@@ -8544,260 +7779,6 @@ impl CozzleApp {
             ),
         }
         cx.notify();
-    }
-
-    fn render_browser_settings(&self, cx: &Context<Self>) -> Div {
-        use crate::browser::Device;
-        use crate::settings::{SearchEngine, ZOOM_STEPS};
-
-        let browser = &self.shown().browser;
-        let row = |title: &'static str| {
-            div()
-                .px(px(10.))
-                .py(px(6.))
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(title)
-        };
-        let chip = |id: SharedString, label: SharedString, on: bool| {
-            div()
-                .id(id)
-                .h(px(26.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .rounded(px(6.))
-                .text_size(px(12.))
-                .when(on, |d| d.bg(theme::accent()))
-                .when(!on, |d| {
-                    d.bg(theme::selection())
-                        .hover(|s| s.bg(theme::segment_on()))
-                })
-                .child(label)
-        };
-        let chips = || div().flex().flex_wrap().gap(px(4.));
-
-        let search = chips().children(SearchEngine::ALL.into_iter().map(|engine| {
-            chip(
-                format!("search-{}", engine.name()).into(),
-                engine.label().into(),
-                engine == browser.search,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.set_browser_settings(|b| b.search = engine, cx)
-            }))
-        }));
-
-        let current = self
-            .active_browser()
-            .map(|b| b.read(cx).url(cx))
-            .filter(|url| url.starts_with("http://") || url.starts_with("https://"));
-        let start = chips()
-            .child(
-                chip(
-                    "start-blank".into(),
-                    tr("app.browser_settings.blank_page").into(),
-                    browser.start_page.is_none(),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.set_browser_settings(|b| b.start_page = None, cx)
-                })),
-            )
-            .children(
-                browser
-                    .start_page
-                    .clone()
-                    .map(|url| chip("start-url".into(), url.into(), true)),
-            )
-            .children(
-                current
-                    .filter(|url| browser.start_page.as_ref() != Some(url))
-                    .map(|url| {
-                        chip(
-                            "start-current".into(),
-                            tr("app.browser_settings.use_current").into(),
-                            false,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let url = url.clone();
-                            this.set_browser_settings(|b| b.start_page = Some(url), cx)
-                        }))
-                    }),
-            );
-
-        let device = chips().children(Device::ALL.into_iter().map(|device| {
-            chip(
-                format!("default-device-{}", device.name()).into(),
-                device.label().into(),
-                device.name() == browser.device,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.set_browser_settings(|b| b.device = device.name().into(), cx)
-            }))
-        }));
-
-        let zoom = chips().children(ZOOM_STEPS.into_iter().map(|step| {
-            chip(
-                format!("zoom-{step}").into(),
-                format!("{:.0}%", step * 100.).into(),
-                (step - browser.zoom).abs() < 0.001,
-            )
-            .on_click(
-                cx.listener(move |this, _, _, cx| this.set_browser_settings(|b| b.zoom = step, cx)),
-            )
-        }));
-
-        let clear = if self.confirm_clear_site_data {
-            chips()
-                .child(
-                    chip(
-                        "clear-site-data-confirm".into(),
-                        tr("app.clear_all").into(),
-                        false,
-                    )
-                    .bg(theme::deleted())
-                    .on_click(cx.listener(|this, _, _, cx| this.clear_site_data(cx))),
-                )
-                .child(
-                    chip(
-                        "clear-site-data-cancel".into(),
-                        tr("common.cancel").into(),
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm_clear_site_data = false;
-                        cx.notify();
-                    })),
-                )
-        } else {
-            chips().child(
-                chip(
-                    "clear-site-data".into(),
-                    tr("app.site_data.clear").into(),
-                    false,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm_clear_site_data = true;
-                    cx.notify();
-                })),
-            )
-        };
-
-        div()
-            .flex()
-            .flex_col()
-            .child(self.scoped(
-                "browser.searchEngine",
-                row(tr("app.browser_settings.search_engine")).child(search),
-                cx,
-            ))
-            .child(self.scoped(
-                "browser.startPage",
-                row(tr("app.browser_settings.start_page")).child(start),
-                cx,
-            ))
-            .child(self.scoped(
-                "browser.device",
-                row(tr("app.browser_settings.device")).child(device),
-                cx,
-            ))
-            .child(self.scoped(
-                "browser.zoom",
-                row(tr("app.browser_settings.zoom")).child(zoom),
-                cx,
-            ))
-            .child(self.scoped(
-                "browser.externalLinks",
-                toggle_row(
-                    "external-links",
-                    tr("app.browser_settings.external_links"),
-                    "",
-                    browser.external_links,
-                    cx.listener(|this, _, _, cx| {
-                        this.set_browser_settings(|b| b.external_links = !b.external_links, cx)
-                    }),
-                ),
-                cx,
-            ))
-            .child(self.logins_panel.clone())
-            .child(self.scoped(
-                "browser.agentLoginConfirm",
-                toggle_row(
-                    "agent-login-confirm",
-                    tr("app.browser_settings.agent_login_confirm"),
-                    tr("app.browser_settings.agent_login_confirm_detail"),
-                    browser.agent_login_confirm,
-                    cx.listener(|this, _, _, cx| {
-                        this.set_browser_settings(
-                            |b| b.agent_login_confirm = !b.agent_login_confirm,
-                            cx,
-                        )
-                    }),
-                ),
-                cx,
-            ))
-            .child(
-                row(tr("app.site_data.title"))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(theme::text_muted())
-                            .child(if self.confirm_clear_site_data {
-                                tr("app.site_data.confirm_detail")
-                            } else {
-                                tr("app.site_data.detail")
-                            }),
-                    )
-                    .child(clear),
-            )
-            .children(self.settings_error.clone().map(|e| {
-                status_line(
-                    tr_args("common.settings_save_failed", &[("error", &e)]),
-                    true,
-                )
-                .px(px(10.))
-            }))
-    }
-}
-
-/// 설정 범위 화면의 말. 다른 곳(번역 키)으로 옮기기 쉽게 한 곳에 둔다.
-/// 범위 이름은 둘뿐이다: "이 프로젝트"(`.cozzle/settings.json`)와 "모든 프로젝트"(`~/.config/cozzle/settings.json`).
-mod scope_words {
-    use crate::i18n::tr;
-
-    pub fn save_to() -> &'static str {
-        tr("app.scope_words.save_to")
-    }
-    pub fn project() -> &'static str {
-        tr("app.scope_words.project")
-    }
-    pub fn all() -> &'static str {
-        tr("app.scope_words.all")
-    }
-    pub fn reset() -> &'static str {
-        tr("app.scope_words.reset")
-    }
-    pub fn created() -> &'static str {
-        tr("app.scope_words.created")
-    }
-    pub fn show() -> &'static str {
-        tr("app.scope_words.show")
-    }
-    pub fn saved_all() -> &'static str {
-        tr("app.scope_words.saved_all")
-    }
-    pub fn project_wins() -> &'static str {
-        tr("app.scope_words.project_wins")
-    }
-    pub fn save_failed() -> &'static str {
-        tr("app.scope_words.save_failed")
-    }
-    pub fn read_failed() -> &'static str {
-        tr("app.scope_words.read_failed")
-    }
-    pub fn save_to_all() -> &'static str {
-        tr("app.scope_words.save_to_all")
     }
 }
 
@@ -8831,254 +7812,6 @@ impl CozzleApp {
     /// 설정 화면에 보일 값. 저장할 곳과 상관없이 늘 실제로 쓰이는 값(프로젝트 값이 앞선다).
     fn shown(&self) -> &Settings {
         &self.settings
-    }
-
-    /// 설정 화면 맨 위: 바꾼 값을 저장할 곳을 고르는 단추와, 파일을 만들었거나 못 쓸 때의 한 줄.
-    fn render_scope_switch(&self, cx: &Context<Self>) -> Div {
-        use scope_words as w;
-        let Some(ws) = self.workspaces.get(self.active_workspace) else {
-            return div();
-        };
-        if self.settings_tab == SettingsTab::Permissions {
-            return div();
-        }
-        // 단축키·확장·언어는 설정 파일 범위가 없다. 늘 모든 프로젝트다.
-        let locked = matches!(
-            self.settings_tab,
-            SettingsTab::Shortcuts | SettingsTab::Extensions | SettingsTab::Language
-        );
-        let scope = self.settings_scope();
-        let control = if locked {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .text_size(px(theme::TEXT_SMALL))
-                .text_color(theme::text_muted())
-                .child(icon("lock", 12., theme::text_muted()))
-                .child(w::all())
-        } else {
-            let name = ws.name.clone();
-            div().child(
-                div()
-                    .id("save-target")
-                    .h(px(theme::CONTROL_H))
-                    .pl(px(8.))
-                    .pr(px(4.))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .rounded(px(theme::RADIUS_CONTROL))
-                    .bg(theme::control())
-                    .hover(|d| d.bg(theme::control_hover()))
-                    .text_size(px(theme::TEXT_SMALL))
-                    .child(match scope {
-                        settings::Scope::Workspace => w::project(),
-                        settings::Scope::User => w::all(),
-                    })
-                    .child(icon("chevrons-up-down", 12., theme::text_secondary()))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        let entry = |to: settings::Scope, label: String| {
-                            let mark = if scope == to { "✓" } else { "  " };
-                            item(format!("{mark}  {label}"), move |this: &mut Self, _, cx| {
-                                this.choose_settings_scope(to, cx)
-                            })
-                        };
-                        let entries = vec![
-                            entry(
-                                settings::Scope::Workspace,
-                                format!("{} · {name}", w::project()),
-                            ),
-                            entry(settings::Scope::User, w::all().into()),
-                        ];
-                        this.open_menu(event.position(), entries, cx);
-                    })),
-            )
-        };
-        let created = self
-            .settings_notice
-            .as_ref()
-            .filter(|n| n.key.is_none() && !locked)
-            .map(|n| {
-                let root = ws.root.clone();
-                crate::motion::appear(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .text_size(px(theme::TEXT_CAPTION))
-                        .text_color(theme::text_secondary())
-                        .child(n.text)
-                        .child(
-                            div()
-                                .id("settings-file-show")
-                                .text_color(theme::accent())
-                                .hover(|d| d.underline())
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let file = settings::workspace_file(&root);
-                                    if let Err(e) = this.open_file(&file, None, false, window, cx) {
-                                        this.settings_error = Some(e);
-                                    }
-                                    cx.notify();
-                                }))
-                                .child(w::show()),
-                        ),
-                    ("settings-notice", n.id),
-                    crate::motion::FADE,
-                )
-            });
-        // 프로젝트 파일을 읽거나 쓰지 못하면 저장을 막고, 모든 프로젝트에 저장할지는 사용자가 고르게 한다.
-        let problem = (scope == settings::Scope::Workspace && !locked)
-            .then(|| {
-                ws.settings
-                    .error
-                    .clone()
-                    .map(|e| format!("{}: {e}", w::read_failed()))
-                    .or_else(|| self.settings_error.clone())
-            })
-            .flatten();
-        div()
-            .px(px(18.))
-            .pt(px(6.))
-            .pb(px(4.))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .h(px(theme::ROW_H))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    // 파일을 만들면 몇 초 동안 제목 자리에 알린다. 아래 줄이 밀리지 않는다.
-                    .child(created.map_or_else(
-                        || {
-                            div()
-                                .text_size(px(theme::TEXT_SMALL))
-                                .text_color(theme::text_secondary())
-                                .child(w::save_to())
-                                .into_any_element()
-                        },
-                        IntoElement::into_any_element,
-                    ))
-                    .child(control),
-            )
-            .children(problem.map(|e| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(status_line(e, true))
-                    .child(
-                        div()
-                            .id("save-to-user")
-                            .text_size(px(theme::TEXT_CAPTION))
-                            .text_color(theme::accent())
-                            .hover(|d| d.underline())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.choose_settings_scope(settings::Scope::User, cx)
-                            }))
-                            .child(w::save_to_all()),
-                    )
-            }))
-    }
-
-    /// 설정 한 줄 밑에 그 값이 어디서 왔는지 붙인다. `key`는 settings.json의 키(브라우저는 `browser.zoom`처럼).
-    /// 이 프로젝트 값이면 파란 점과 "이 프로젝트". 지우기는 마우스를 올리면 보인다(모든 프로젝트에 저장 중이면 늘 보인다).
-    /// 프로젝트 파일에 둘 수 없는 항목은 자물쇠와 "모든 프로젝트".
-    fn scoped(&self, key: &'static str, row: impl IntoElement, cx: &Context<Self>) -> Div {
-        use scope_words as w;
-        let base = div().flex().flex_col().child(row);
-        let line = || {
-            div()
-                .px(px(10.))
-                .mt(px(-4.))
-                .pb(px(6.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(theme::TEXT_CAPTION))
-        };
-        let notice_here = self
-            .settings_notice
-            .as_ref()
-            .is_some_and(|n| n.key.as_deref() == Some(key));
-        // Ghostty 값으로 채운 줄. cozzle에서 정한 값(이 프로젝트 포함)이 있으면 이 표시는 없다.
-        if self.shown().from_ghostty.contains(key) && !notice_here {
-            return base.child(
-                line()
-                    .text_color(theme::accent())
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .size(px(6.))
-                            .rounded_full()
-                            .bg(theme::accent()),
-                    )
-                    .child("Ghostty"),
-            );
-        }
-        let Some(ws) = self.workspaces.get(self.active_workspace) else {
-            return base;
-        };
-        if settings::user_only(key) {
-            return base.child(
-                line()
-                    .gap(px(4.))
-                    .text_color(theme::text_muted())
-                    .child(icon("lock", 11., theme::text_muted()))
-                    .child(w::all()),
-            );
-        }
-        let overridden = ws.settings.has(key);
-        let notice = self
-            .settings_notice
-            .as_ref()
-            .filter(|n| n.key.as_deref() == Some(key));
-        if !overridden && notice.is_none() {
-            return base;
-        }
-        let always = self.settings_scope() == settings::Scope::User || notice.is_some();
-        // 프로젝트 값이 있는 줄의 한마디("이 프로젝트 값이 우선")는 "이 프로젝트" 자리에 바꿔 넣는다.
-        let label = |text: &'static str| match notice {
-            Some(n) => crate::motion::appear(
-                div().child(text),
-                ("settings-notice", n.id),
-                crate::motion::FADE,
-            )
-            .into_any_element(),
-            None => div().child(text).into_any_element(),
-        };
-        let tag = line()
-            .when(overridden, |d| {
-                d.text_color(theme::accent())
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .size(px(6.))
-                            .rounded_full()
-                            .bg(theme::accent()),
-                    )
-                    .child(label(notice.map_or(w::project(), |n| n.text)))
-                    .child(
-                        div()
-                            .id(key)
-                            .ml(px(2.))
-                            .text_color(theme::text_muted())
-                            .hover(|d| d.text_color(theme::text()).underline())
-                            .when(!always, |d| d.invisible().group_hover(key, |s| s.visible()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.reset_workspace_setting(key, cx)
-                            }))
-                            .child(w::reset()),
-                    )
-            })
-            .when(!overridden, |d| {
-                d.text_color(theme::text_secondary())
-                    .children(notice.map(|n| label(n.text)))
-            });
-        base.group(key).child(tag)
     }
 }
 

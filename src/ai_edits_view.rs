@@ -474,6 +474,7 @@ impl CozzleApp {
             })
             .collect();
         serde_json::json!({
+            "settings_focus": self.settings_focused(window),
             "panel_files": files,
             "ai_edits": {
                 "visible": shown.is_some(),

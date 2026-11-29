@@ -82,7 +82,7 @@ All browser tabs share cookies, localStorage and IndexedDB, and the data survive
 
 - On macOS, the web view's default store is already kept on disk. The web view drops session cookies (cookies without an expiry time) when the app quits, so cozzle writes them to `~/.config/cozzle/browser-session-cookies.plist` (readable only by you, mode 600) and restores them before the first tab of the next run.
 - On Windows and Linux, cozzle gives the web view a cozzle folder under the user data folder.
-- To remove everything, go to [Settings](Settings.md#browser) → Browser, click **Clear cookies and site data** (쿠키·사이트 데이터 지우기), and confirm with **Clear all** (모두 지우기). This signs you out of every site.
+- To remove everything, go to [Settings](Settings.md#browser) → Browser → **Advanced** (고급) → **Site data** (사이트 데이터), click **Clear…** (지우기…), and confirm with **Clear all** (모두 지우기). This signs you out of every site.
 
 Agents use the session you signed in with. The agent guide tells them not to ask for or type passwords, and to ask you to sign in instead.[^agent-guide]
 
