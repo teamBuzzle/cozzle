@@ -839,7 +839,10 @@ impl CozzleApp {
                     Err(error) => return Answer::Now(Err(error)),
                 },
             };
-            let check = browser.read(cx).filled_check(false, cx);
+            // 도구 호출은 페이지 스크립트를 돌리게 하는 일이라 eval처럼 문서에 표시를 남긴다.
+            // 그러면 호출 도중이나 뒤에 이 문서에 로그인 정보를 채우지 않아, 오래 도는 도구가
+            // 채운 비밀번호를 읽어 결과로 돌려줄 수 없다. 목록만 볼 때는 표시하지 않는다.
+            let check = browser.read(cx).filled_check(call.is_some(), cx);
             let (browser, reply) = (browser.clone(), reply.clone());
             cx.spawn(async move |this, cx| {
                 let result = webmcp_run(this, browser, tab_id, call, timeout, check, cx).await;
