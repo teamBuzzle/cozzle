@@ -47,7 +47,7 @@ Breaking changes (`feat!:` and so on) also raise only the middle part, not 1.0.
 2. Pushes a `chore(release): vX.Y.Z` commit and a `vX.Y.Z` tag to `main` (as the github-actions bot).
 3. Builds for Apple silicon and Intel on macOS and merges them into a universal `cozzle.app` that contains `cozzle` and `cozzle-cli`.
 4. Signs it ad hoc only. It is not notarized yet, so the first open needs right-click → Open.
-5. Uploads `cozzle-vX.Y.Z-macos-universal.dmg`, the `.zip` and `SHA256SUMS.txt` to GitHub Releases, with this version's CHANGELOG as the release notes.
+5. Uploads `cozzle-vX.Y.Z-macos-universal.dmg`, the `.zip` and `SHA256SUMS.txt` to GitHub Releases, with this version's CHANGELOG as the release notes. It also uploads `cozzle-vX.Y.Z-macos-arm64.zip` and `cozzle-vX.Y.Z-macos-x86_64.zip`: the same signed app with only one architecture, about half the size of the universal zip. **Update Now** and the install script download these. The universal files stay for first installs and older versions.
 
 At the same time it builds Linux (x86_64 and aarch64, on Ubuntu 24.04) and Windows (x86_64, unsigned) and uploads `cozzle-vX.Y.Z-linux-<arch>.tar.gz` and `cozzle-vX.Y.Z-windows-x86_64.zip`. `SHA256SUMS.txt` covers every file. If a Linux or Windows build fails, the release still goes out with the macOS files and the notes say which file is missing.
 

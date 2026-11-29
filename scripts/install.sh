@@ -2,7 +2,7 @@
 # cozzle 설치 스크립트(macOS·Linux).
 #   curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
 # 최신 릴리스 파일을 받아 SHA256SUMS.txt로 확인하고 넣는다.
-# - macOS: 유니버설 zip의 앱을 /Applications(쓸 수 없으면 ~/Applications)에 넣는다.
+# - macOS: 이 아키텍처용 zip(없으면 유니버설 zip)의 앱을 /Applications(쓸 수 없으면 ~/Applications)에 넣는다.
 #   앱이 "지금 업데이트"로 같은 방식의 업데이트를 하도록 ~/.config/cozzle/install.json에 설치 방식과 위치를 적는다.
 # - Linux(x86_64·aarch64): tar.gz의 cozzle·cozzle-cli를 ~/.local/bin에, 메뉴 항목(.desktop)과 아이콘을 ~/.local/share에 넣는다.
 #   새 버전은 이 스크립트를 다시 돌려 받는다.
@@ -15,7 +15,17 @@ fail() { echo "cozzle install: $*" >&2; exit 1; }
 
 os=$(uname -s)
 case "$os" in
-  Darwin) suffix='-macos-universal\.zip'; tools="curl shasum ditto" ;;
+  Darwin)
+    # 이 아키텍처만 든 zip(유니버설의 절반 크기)을 먼저 찾고, 없는 옛 릴리스는 유니버설 zip을 받는다.
+    # Rosetta로 돈 셸은 uname -m이 x86_64라서 Apple 실리콘인지 sysctl로 다시 본다.
+    if [ "$(uname -m)" = arm64 ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+      arch_suffix='-macos-arm64\.zip'
+    else
+      arch_suffix='-macos-x86_64\.zip'
+    fi
+    suffix='-macos-universal\.zip'
+    tools="curl shasum ditto"
+    ;;
   Linux)
     case "$(uname -m)" in
       x86_64 | amd64) suffix='-linux-x86_64\.tar\.gz' ;;
@@ -38,7 +48,9 @@ curl -fsSL --proto '=https' -H 'Accept: application/vnd.github+json' "$API" -o "
 # jq 없이 asset 주소만 뽑는다. 이 저장소의 릴리스 주소만 받는다.
 urls=$(grep -o '"browser_download_url": *"[^"]*"' "$work/latest.json" | sed 's/.*"\(https:[^"]*\)"$/\1/' \
   | grep "^https://github.com/$REPO/releases/download/")
-file_url=$(printf '%s\n' "$urls" | grep -- "$suffix\$" | head -n 1 || true)
+file_url=
+[ -n "${arch_suffix:-}" ] && file_url=$(printf '%s\n' "$urls" | grep -- "$arch_suffix\$" | head -n 1 || true)
+[ -n "$file_url" ] || file_url=$(printf '%s\n' "$urls" | grep -- "$suffix\$" | head -n 1 || true)
 sums_url=$(printf '%s\n' "$urls" | grep '/SHA256SUMS\.txt$' | head -n 1 || true)
 [ -n "$file_url" ] && [ -n "$sums_url" ] || fail "the release has no file for this OS or no SHA256SUMS.txt"
 asset=${file_url##*/}

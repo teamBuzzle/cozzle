@@ -43,6 +43,7 @@ const HOSTS: &[&str] = &[
 ];
 
 /// 이 운영체제·아키텍처용 릴리스 파일 이름의 끝. macOS는 이미 나간 판(v0.1.0·v0.2.0)과 같은 이름을 고른다.
+/// macOS 업데이트는 `arch_suffix`의 파일을 먼저 찾고, 그것이 없는 옛 릴리스에서만 이 유니버설 zip을 받는다.
 const ASSET_SUFFIX: &str = if cfg!(target_os = "macos") {
     "-macos-universal.zip"
 } else if cfg!(windows) {
@@ -52,6 +53,16 @@ const ASSET_SUFFIX: &str = if cfg!(target_os = "macos") {
 } else {
     "-linux-x86_64.tar.gz"
 };
+
+/// 이 아키텍처만 든 macOS 업데이트 zip 이름의 끝. 두 아키텍처를 합친 유니버설 zip의 절반 크기다.
+/// `os`·`arch`는 `std::env::consts`의 값이다. macOS 밖이거나 모르는 아키텍처면 None.
+fn arch_suffix(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("macos", "aarch64") => Some("-macos-arm64.zip"),
+        ("macos", "x86_64") => Some("-macos-x86_64.zip"),
+        _ => None,
+    }
+}
 
 /// (주, 부, 수) 버전.
 pub type Version = (u64, u64, u64);
@@ -85,7 +96,7 @@ pub struct Release {
     version: Version,
     notes: String,
     page: String,
-    /// 이 운영체제용 파일(`ASSET_SUFFIX`). macOS는 유니버설 앱 zip이다.
+    /// 이 운영체제용 파일. macOS는 이 아키텍처용 zip(`arch_suffix`), 없으면 유니버설 앱 zip(`ASSET_SUFFIX`)이다.
     zip: Option<Asset>,
     sums: Option<Asset>,
 }
@@ -175,7 +186,9 @@ fn parse_release(value: &Value) -> Option<Release> {
     let find = |f: &dyn Fn(&str) -> bool| assets.iter().find(|a| f(&a.name)).cloned();
     Some(Release {
         notes: clean_notes(value["body"].as_str().unwrap_or("")),
-        zip: find(&|n| n.ends_with(ASSET_SUFFIX)),
+        zip: arch_suffix(std::env::consts::OS, std::env::consts::ARCH)
+            .and_then(|suffix| find(&|n| n.ends_with(suffix)))
+            .or_else(|| find(&|n| n.ends_with(ASSET_SUFFIX))),
         sums: find(&|n| n == "SHA256SUMS.txt"),
         tag,
         version,
@@ -1129,7 +1142,7 @@ impl Render for Updater {
 mod tests {
     // `super::*`는 gpui의 `test` 속성까지 가져와 표준 `#[test]`를 가린다.
     use super::{
-        ASSET_SUFFIX, Flow, Interrupted, RELEASES, Stage, Value, allowed_url, current,
+        ASSET_SUFFIX, Flow, Interrupted, RELEASES, Stage, Value, allowed_url, arch_suffix, current,
         expected_sum, fetch_latest, parse_release, parse_version, plain_line,
     };
     use serde_json::json;
@@ -1231,6 +1244,43 @@ mod tests {
         let mut odd = good.clone();
         odd["html_url"] = json!("https://evil.example/");
         assert_eq!(parse_release(&odd).unwrap().page, RELEASES);
+    }
+
+    #[test]
+    fn macos_prefers_arch_zip() {
+        assert_eq!(arch_suffix("macos", "aarch64"), Some("-macos-arm64.zip"));
+        assert_eq!(arch_suffix("macos", "x86_64"), Some("-macos-x86_64.zip"));
+        assert_eq!(arch_suffix("macos", "powerpc"), None);
+        assert_eq!(arch_suffix("linux", "aarch64"), None);
+        assert_eq!(arch_suffix("windows", "x86_64"), None);
+        let asset = |name: &str, size: u64| {
+            json!({"name": name, "size": size,
+                   "browser_download_url": format!("https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/{name}")})
+        };
+        let release = |assets: Vec<Value>| {
+            parse_release(&json!({
+                "draft": false, "prerelease": false, "tag_name": "v9.0.0",
+                "html_url": "https://github.com/teamBuzzle/cozzle/releases/tag/v9.0.0",
+                "assets": assets,
+            }))
+            .unwrap()
+        };
+        let universal = asset("cozzle-v9.0.0-macos-universal.zip", 40);
+        let arm = asset("cozzle-v9.0.0-macos-arm64.zip", 16);
+        let intel = asset("cozzle-v9.0.0-macos-x86_64.zip", 18);
+        // 아키텍처용 zip이 있으면 그것을 고르고, 카드의 크기도 그 파일의 것이다.
+        let both = release(vec![universal.clone(), arm, intel]);
+        // 아키텍처용 zip이 없는 옛 릴리스는 유니버설 zip을 받는다.
+        let old = release(vec![universal]);
+        if cfg!(target_os = "macos") {
+            let want = arch_suffix("macos", std::env::consts::ARCH).unwrap();
+            let zip = both.zip.unwrap();
+            assert!(zip.name.ends_with(want), "{}", zip.name);
+            assert_eq!(zip.size, if want.contains("arm64") { 16 } else { 18 });
+            assert_eq!(old.zip.unwrap().name, "cozzle-v9.0.0-macos-universal.zip");
+        } else {
+            assert!(both.zip.is_none() && old.zip.is_none());
+        }
     }
 
     #[test]

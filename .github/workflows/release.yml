@@ -149,8 +149,10 @@ jobs:
           app=dist/cozzle.app
           dmg="dist/cozzle-$TAG-macos-universal.dmg"
           notarized=false
+          adhoc=false
           if [ -z "$CERT_P12" ] || [ -z "$CERT_PASSWORD" ]; then
             echo "No Developer ID certificate in secrets: ad-hoc signing only."
+            adhoc=true
             codesign --force --deep --sign - "$app"
             hdiutil create -volname cozzle -srcfolder "$app" -ov -format UDZO "$dmg"
           else
@@ -220,6 +222,24 @@ jobs:
           fi
           # 스테이플한 뒤에 묶어야 zip 안의 앱에도 공증 표가 들어간다.
           ditto -c -k --keepParent "$app" "dist/cozzle-$TAG-macos-universal.zip"
+          # 앱 안 업데이트·설치 스크립트용으로 아키텍처 하나만 남긴 앱을 따로 묶는다(유니버설의 절반 크기).
+          # 유니버설 zip·dmg는 처음 설치와 아키텍처용 zip을 모르는 옛 판을 위해 그대로 낸다.
+          # 서명한 실행 파일은 아키텍처마다 서명을 따로 갖고 있어, 한쪽을 떼어내도 남은 쪽의 서명과 공증 표가 그대로다.
+          # 그래서 Developer ID 서명은 다시 하지 않고(다시 하면 공증이 풀린다) ad-hoc이면 유니버설 앱과 같은 방식으로 다시 서명한다.
+          for arch in arm64 x86_64; do
+            thin="$RUNNER_TEMP/thin-$arch/cozzle.app"
+            rm -rf "$RUNNER_TEMP/thin-$arch"
+            mkdir -p "$RUNNER_TEMP/thin-$arch"
+            ditto "$app" "$thin"
+            for exe in cozzle cozzle-cli; do
+              lipo "$thin/Contents/MacOS/$exe" -thin "$arch" -output "$thin/Contents/MacOS/$exe.thin"
+              mv "$thin/Contents/MacOS/$exe.thin" "$thin/Contents/MacOS/$exe"
+            done
+            if [ "$adhoc" = true ]; then codesign --force --deep --sign - "$thin"; fi
+            codesign --verify --deep --strict --verbose=2 "$thin"
+            ditto -c -k --keepParent "$thin" "dist/cozzle-$TAG-macos-$arch.zip"
+          done
+          ls -l dist
           echo "notarized=$notarized" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
