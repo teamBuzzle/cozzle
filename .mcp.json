@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "rust-analyzer": {
+      "type": "stdio",
+      "command": "rust-analyzer-mcp",
+      "args": []
+    },
+    "codemap-search": {
+      "type": "stdio",
+      "command": "codemap-search",
+      "args": ["mcp"]
+    }
+  }
+}

@@ -26,6 +26,20 @@ sh -n scripts/install.sh       # 설치 스크립트 문법 확인
 gh workflow run release.yml -R teamBuzzle/cozzle   # 릴리스(버전·태그·빌드·게시를 워크플로가 한다)
 ```
 
+## 코드 탐색 MCP
+
+`.mcp.json`에 두 서버가 등록돼 있다. 저장소 루트에서 Claude Code를 켜면 함께 뜬다.
+
+- `rust-analyzer`: 정의·참조·타입 정보(hover)·심볼·진단(`cargo check`)·이름 바꾸기. 위치가 정확해야 하는 일에 쓴다. 줄·칸은 0부터 센다.
+- `codemap-search`: 무엇을 하는 코드인지 모를 때 찾기(BM25 검색, 호출 관계가 붙은 결과)와 `read`·`grep`·`find`. 처음엔 `initial_instructions`를 한 번 부른다. 색인은 `.codemap/`에 생기며 커밋하지 않는다.
+
+설치(한 번):
+
+```sh
+rustup component add rust-analyzer
+cargo install --locked rust-analyzer-mcp@0.4.0 codemap-search@1.1.0
+```
+
 ## 구조
 
 - `src/main.rs` 시작, `src/app.rs` 창 전체(왼쪽 워크스페이스·탭, 가운데 탭 줄, 오른쪽 패널, 상태 줄). 큰 화면 조각은 `src/*_view.rs`로 나눈다.
