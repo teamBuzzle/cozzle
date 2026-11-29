@@ -2,6 +2,8 @@
 //!
 //! 보이는 줄에서 주소를 찾아 그 칸 위에 투명한 판을 덮는다. 판은 손가락 커서·밑줄을 보이고
 //! 누름을 먼저 받지만 막지는 않아서, 커서 옮기기·끌어 선택은 터미널이 그대로 한다.
+//! 프로그램이 마우스를 쓰는 동안(Claude Code·vim)도 덮고, 주소 위 누름은 막는다. 넘기면 프로그램이
+//! 받은 누름으로 링크를 스스로 열어 버려 메뉴가 뜨지 않는다.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -42,6 +44,20 @@ pub struct TermLinks {
     press: Option<(String, Point<Pixels>)>,
     /// 우클릭 처리가 스스로 만든 누름을 터미널에 넘기는 중. 이때는 가로채지 않는다.
     pub(super) forwarding: Rc<Cell<bool>>,
+}
+
+/// 화면 확인용: 기본 브라우저로 열려던 주소. 시험에서는 브라우저를 띄우지 않고 여기 적는다.
+#[cfg(debug_assertions)]
+pub static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// 기본 브라우저로 연다. 디버그 빌드의 `COZZLE_TEST_INPUT` 시험 중에는 열지 않고 `OPENED`에 적는다.
+pub fn open_external(url: &str, cx: &App) {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("COZZLE_TEST_INPUT").is_some() {
+        OPENED.lock().unwrap().push(url.to_owned());
+        return;
+    }
+    cx.open_url(url);
 }
 
 impl TermLinks {
@@ -300,7 +316,7 @@ impl CozzleApp {
     }
 
     /// 터미널 칸의 웹 주소 위에 손가락 커서·밑줄과 누름 처리를 덮는다.
-    /// 프로그램이 마우스를 쓰는 동안(vim·tmux 등)은 덮지 않아 누름이 그대로 프로그램에 간다.
+    /// 프로그램이 마우스를 쓰는 동안은 주소 위 누름·뗌을 프로그램에 넘기지 않는다.
     pub(super) fn with_links(
         &self,
         body: Div,
@@ -341,9 +357,7 @@ impl CozzleApp {
             return body;
         };
         let frame = terminal.read(cx).frame();
-        if frame.modes.mouse_reporting {
-            return body;
-        }
+        let mouse = frame.modes.mouse_reporting;
         let marks = find_urls(&frame.rows).into_iter().flat_map(|link| {
             link.parts
                 .into_iter()
@@ -363,8 +377,11 @@ impl CozzleApp {
                                 if event.modifiers.platform {
                                     // ⌘클릭은 메뉴 없이 기본 브라우저로. 터미널에는 넘기지 않는다.
                                     cx.stop_propagation();
-                                    cx.open_url(&down);
+                                    open_external(&down, cx);
                                 } else {
+                                    if mouse {
+                                        cx.stop_propagation();
+                                    }
                                     this.term_links.press = Some((down.clone(), event.position));
                                 }
                             }),
@@ -372,6 +389,9 @@ impl CozzleApp {
                         .on_mouse_up(
                             MouseButton::Left,
                             cx.listener(move |this, event: &MouseUpEvent, _, cx| {
+                                if mouse {
+                                    cx.stop_propagation();
+                                }
                                 let Some((url, at)) = this.term_links.press.take() else {
                                     return;
                                 };
@@ -403,7 +423,7 @@ impl CozzleApp {
             ),
             item(
                 tr("term.link.open_in_default"),
-                move |_: &mut Self, _, cx| cx.open_url(&open),
+                move |_: &mut Self, _, cx| open_external(&open, cx),
             ),
             item(tr("term.link.copy_url"), move |_: &mut Self, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))

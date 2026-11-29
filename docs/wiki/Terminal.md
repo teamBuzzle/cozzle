@@ -83,6 +83,8 @@ Right-click in a terminal to open its menu. It opens even while a program that u
 
 Right-click a web address to put **Open in cozzle Browser**, **Open in Default Browser** and **Copy Link Address** at the top of the menu.
 
+Click a web address, including a link a program marks with OSC 8, to get those three items as a small menu. `⌘`-click opens it in the default browser at once. Both work while a program that uses the mouse, such as Claude Code or Vim, is running, and the click on the address does not reach that program.[^term-link]
+
 ## Scrolling
 
 A trackpad scrolls by how far your fingers move, one line per character cell height. A mouse wheel scrolls three lines per notch. A program that uses the mouse gets one wheel step per line, so Claude Code and Vim scroll at the same speed as the shell.[^term-scroll]

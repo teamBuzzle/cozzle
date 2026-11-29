@@ -920,7 +920,8 @@ impl CozzleApp {
         self.change_settings(cx, |s| s.follow_ghostty = Some(!following));
     }
 
-    /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT`): 열린 우클릭 메뉴 항목과 터미널마다 고른 글·마우스 모드.
+    /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT`): 열린 우클릭 메뉴 항목, 터미널마다 고른 글·마우스 모드,
+    /// 기본 브라우저로 열려던 주소.
     #[cfg(debug_assertions)]
     pub(crate) fn dump_menu_state(&self, cx: &App) -> serde_json::Value {
         use serde_json::json;
@@ -962,7 +963,8 @@ impl CozzleApp {
                 })
             })
             .collect();
-        json!({"menu": entries, "terminals": terminals})
+        let opened = term_link::OPENED.lock().unwrap().clone();
+        json!({"menu": entries, "terminals": terminals, "opened": opened})
     }
 
     /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT`): 파일 목록의 줄마다 상태 글자(폴더는 점)와 도움말.
