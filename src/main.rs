@@ -88,7 +88,34 @@ fn set_dock_icon() {
     }
 }
 
+/// 다른 에이전트 세션 안에서 cozzle을 켜면 물려받는 그 세션의 표시·연결 값.
+/// 남겨 두면 cozzle 터미널의 Claude Code가 자기를 하위 세션으로 여겨 기록을 남기지 않고, 연결 토큰도 새 나간다.
+fn inherited_agent_var(name: &str) -> bool {
+    // 사용자가 일부러 주는 설정 값(`CLAUDE_CODE_DISABLE_1M_CONTEXT` 등)은 두고 세션 표시만 지운다.
+    matches!(
+        name,
+        "CLAUDECODE"
+            | "CLAUDE_PID"
+            | "CLAUDE_EFFORT"
+            | "CLAUDE_CODE_ENTRYPOINT"
+            | "CLAUDE_CODE_EXECPATH"
+            | "CLAUDE_CODE_SESSION_ID"
+            | "CLAUDE_CODE_SESSION_ATTENDED"
+            | "CLAUDE_CODE_CHILD_SESSION"
+            | "CLAUDE_CODE_CHILD_NOTES_DIR"
+            | "CLAUDE_CODE_MESSAGING_TOKEN"
+            | "CLAUDE_CODE_MESSAGING_SOCKET"
+    )
+}
+
 fn main() {
+    // 스레드가 생기기 전에 지운다. 터미널·다시 켜기·자식 프로세스 모두 여기서 환경을 물려받는다.
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(inherited_agent_var) {
+            // SAFETY: 아직 다른 스레드가 없다.
+            unsafe { std::env::remove_var(&name) };
+        }
+    }
     let roots = workspace_roots();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
@@ -150,4 +177,27 @@ fn main() {
                 cx.activate(true);
             }
         });
+}
+
+#[cfg(test)]
+mod env_tests {
+    #[test]
+    fn drops_only_inherited_agent_session_vars() {
+        for name in [
+            "CLAUDECODE",
+            "CLAUDE_CODE_CHILD_SESSION",
+            "CLAUDE_CODE_MESSAGING_TOKEN",
+            "CLAUDE_PID",
+        ] {
+            assert!(super::inherited_agent_var(name), "{name}");
+        }
+        for name in [
+            "CLAUDE_CONFIG_DIR",
+            "CLAUDE_CODE_DISABLE_1M_CONTEXT",
+            "PATH",
+            "CODEX_HOME",
+        ] {
+            assert!(!super::inherited_agent_var(name), "{name}");
+        }
+    }
 }
