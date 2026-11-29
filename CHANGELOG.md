@@ -2,6 +2,12 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.9.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.9.1) - 2026-11-29
+
+### Bug fixes
+
+- **graph:** 받아 둔 프로필 이미지를 7일마다 다시 묻고 예전 캐시를 버려 GitHub 사진을 먼저 보인다 ([5e3f222](https://github.com/teamBuzzle/cozzle/commit/5e3f2223568a59e35c97ff3ede098c90377341d0))
+
 ## [0.9.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.9.0) - 2026-11-29
 
 ### Features
