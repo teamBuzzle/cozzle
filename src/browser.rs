@@ -2407,11 +2407,38 @@ pub fn no_injected_scripts(injected: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// 로그인 정보를 채운 문서에서 막는 명령. 칸 값이나 그 값을 담은 요청·로그를 읽을 수 있는 것들이다.
-/// WebMCP 도구(`tools`·`call`)도 막는다. 페이지 도구는 칸 값을 결과로 돌려줄 수 있다.
-pub const LOCKED_AFTER_FILL: &[&str] = &[
-    "eval", "html", "storage", "console", "network", "tools", "call",
+/// The only page commands that run in a document where a saved login was filled. Everything else
+/// (eval, html, storage, console, network, WebMCP tools, screenshot, and any command added later) is
+/// refused there: it could read the field values, requests or logs holding them, or show a password
+/// the page revealed. `snapshot` hides field values on such a document.
+pub const ALLOWED_AFTER_FILL: &[&str] = &[
+    "snapshot", "text", "wait", "click", "hover", "scroll", "draw", "press", "type", "select",
+    "check", "uncheck", "drag", "upload", "fill", "perf",
 ];
+
+/// Whether `op` may run on a document with a filled saved login, given the element targets it names.
+/// Targets must be refs (`e12`) or `text:`: a CSS selector such as `input[value^="a"]` would let
+/// wait, click or draw guess the password one letter at a time.
+pub fn allowed_after_fill(op: &str, targets: &[String]) -> Result<(), String> {
+    if !ALLOWED_AFTER_FILL.contains(&op) {
+        return Err(format!(
+            "이 페이지에 저장한 로그인 정보를 채워서 {op}를 막습니다. 새 페이지로 옮기면 풀립니다. 쓸 수 있는 것: {}",
+            ALLOWED_AFTER_FILL.join("·")
+        ));
+    }
+    let safe = |t: &String| {
+        let t = t.trim();
+        t.starts_with("text:")
+            || t.strip_prefix('e')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    match targets.iter().find(|t| !safe(t)) {
+        Some(target) => Err(format!(
+            "이 페이지에 저장한 로그인 정보를 채워서 CSS 선택자({target})를 받지 않습니다. snapshot의 ref(e12)나 text:글자를 쓰세요"
+        )),
+        None => Ok(()),
+    }
+}
 
 /// 채우기 스크립트. 인자는 JSON 값으로만 넣는다.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -2662,9 +2689,24 @@ mod tests {
         assert!(js.contains("if (value.ok) window.__cozzleFilled = true;"));
         assert!(js.contains("if (a.mode !== \"probe\" && window.__cozzleScripted)"));
         for op in [
-            "eval", "html", "storage", "console", "network", "tools", "call",
+            "eval", "html", "storage", "console", "network", "tools", "call", "screenshot",
+            "some-new-command",
         ] {
-            assert!(super::LOCKED_AFTER_FILL.contains(&op), "{op}");
+            assert!(super::allowed_after_fill(op, &[]).is_err(), "{op}");
+        }
+    }
+
+    #[test]
+    fn filled_documents_take_only_refs_and_text_targets() {
+        use super::allowed_after_fill;
+        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(allowed_after_fill("click", &t(&["e12"])).is_ok());
+        assert!(allowed_after_fill("wait", &t(&["text:Signed in"])).is_ok());
+        assert!(allowed_after_fill("snapshot", &[]).is_ok());
+        for target in ["input[type=password][value^=\"a\"]", "#pw", "e", "e1x", "button"] {
+            for op in ["wait", "click", "hover", "draw", "scroll"] {
+                assert!(allowed_after_fill(op, &t(&[target])).is_err(), "{op} {target}");
+            }
         }
     }
 

@@ -207,6 +207,7 @@ printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <
 
 - `login --submit`은 한 번 불러 로그인을 끝냅니다. 페이지가 다 열리기를 기다리고, 아이디를 먼저 받는 폼이면 아이디를 넣고 다음 화면으로 넘긴 뒤 같은 사이트에 비밀번호 칸이 나오면 채워 제출합니다. `result`는 `submitted`나 `needs-2fa`(이때 `otp --submit`)이고, `--submit`이 없으면 `filled`나 `username-only`입니다.
 - `login`·`otp`는 비밀번호와 코드를 돌려주지 않습니다. 에이전트가 `eval`을 돌린 페이지에는 채우지 않으니, 다시 연 뒤 `eval`·`html`보다 먼저 `login`을 부릅니다.
+- 채운 뒤에는 그 페이지를 떠날 때까지 `snapshot`(칸 값은 숨김)·`text`·`wait`·`click`·`hover`·`scroll`·`draw`·`press`·`type`·`select`·`check`·`uncheck`·`drag`·`upload`·`fill`·`perf`만 돌고, 대상은 CSS 선택자가 아니라 ref나 `text:`만 받습니다. `eval`·`html`·`storage`·`console`·`network`·`tools`·`call`·`screenshot`을 비롯한 나머지는 막습니다.
 - `login save`는 사용자가 에이전트에게 준 로그인을 저장합니다. 비밀번호는 표준 입력으로만 받고, `--password`처럼 인자로 준 비밀값은 거절합니다(다른 프로그램이 인자를 볼 수 있습니다). `--totp-secret-stdin`이면 둘째 줄이 2단계 인증 비밀값입니다. 사이트는 설정 화면처럼 origin으로 저장합니다.
 - `login save`는 새 항목만 만듭니다. 같은 사이트·아이디가 있으면 거절하고, 에이전트는 저장한 로그인을 고치거나 지우거나 읽지 못합니다. 저장할 때마다 알림에 남고, 누르면 설정 → 브라우저 → **로그인 정보**가 열립니다. **에이전트가 로그인 정보를 쓸 때 묻기**가 켜져 있으면 브라우저 탭에서 허락을 받은 뒤 저장합니다. 저장 허락은 채우기 허락이 아니어서, 그 계정으로 처음 `login`할 때 다시 묻습니다.[^logins]
 

@@ -148,6 +148,7 @@ fn scrub(result: Result<Value, String>, secrets: &[&str]) -> Result<Value, Strin
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Args {
     words: Vec<String>,
     pub(super) flags: HashMap<String, String>,
@@ -483,7 +484,9 @@ impl CozzleApp {
             // `tmux` 흉내가 보내는 에이전트 팀 칸 명령. 안내에는 적지 않는다.
             Some("team") => Answer::Now(self.team_command(&args, caller, window, cx)),
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
-            Some("browser") => self.browser_command(&args, caller, reply.clone(), window, cx),
+            Some("browser") => {
+                self.browser_command(&args, caller, reply.clone(), None, window, cx)
+            }
             Some("open") => Answer::Now(match args.word(1) {
                 Some(file) => {
                     let line = args.flags.get("--line").and_then(|n| n.parse().ok());
@@ -1101,11 +1104,14 @@ impl CozzleApp {
         )
     }
 
+    /// `checked`: (tab id, whether a saved login was filled in its document), once the fill check
+    /// below has run; None on the first call.
     fn browser_command(
         &mut self,
         args: &Args,
         caller: Option<(usize, usize)>,
         reply: Reply,
+        checked: Option<(usize, bool)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
@@ -1156,6 +1162,57 @@ impl CozzleApp {
             return Answer::Now(Err("브라우저를 만들지 못했습니다".into()));
         };
         let tab_id = self.workspaces[place.0].tabs[place.1].id;
+        // Every command that reads or acts on the page first asks whether a saved login was filled
+        // in this document, then runs again with the answer. One allowlist decides what may run
+        // there (`browser::allowed_after_fill`), so a command added later stays locked until listed.
+        let filled = match checked {
+            _ if NO_PAGE_READ.contains(&op) => false,
+            Some((id, filled)) if id == tab_id => filled,
+            Some(_) => {
+                return Answer::Now(Err(
+                    "명령을 확인하는 동안 대상 탭이 바뀌었습니다. 다시 하세요".into(),
+                ));
+            }
+            None => {
+                // eval and tool calls mark the document in the same script as the check, so a fill
+                // cannot slip in between (filled_check).
+                let check = browser
+                    .read(cx)
+                    .filled_check(op == "eval" || op == "call", cx);
+                let timeout = args.number("--timeout", 15_000);
+                let webview = webview_key(&browser, cx);
+                let args = args.clone();
+                cx.spawn_in(window, async move |this, cx| {
+                    // An open dialog stops every script, this check included: report it.
+                    // No answer otherwise counts as filled (the locking side).
+                    let filled = match answer_or_dialog(check, timeout, webview, cx).await {
+                        Ok(value) if value.get("dialog").is_some() => {
+                            reply.try_send(Ok(value)).ok();
+                            return;
+                        }
+                        Ok(value) => value != Value::Bool(false),
+                        Err(_) => true,
+                    };
+                    let answer = this.update_in(cx, |this, window, cx| {
+                        let checked = Some((tab_id, filled));
+                        this.browser_command(&args, caller, reply.clone(), checked, window, cx)
+                    });
+                    let result = match answer {
+                        Ok(Answer::Later) => return,
+                        Ok(Answer::Now(result)) => result,
+                        Err(_) => Err("앱이 닫혔습니다".into()),
+                    };
+                    reply.try_send(result).ok();
+                })
+                .detach();
+                return Answer::Later;
+            }
+        };
+        if filled
+            && let Err(error) = crate::browser::allowed_after_fill(op, &page_targets(op, args))
+        {
+            return Answer::Now(Err(error));
+        }
         let caller = self.caller_id(caller);
         let mut listed = false;
         if args.has("--split") {
@@ -1175,7 +1232,10 @@ impl CozzleApp {
             this.eval_reply(&browser, js, timeout, reply.clone(), cx);
             Answer::Later
         };
-        // 페이지가 WebMCP로 내놓은 도구. 로그인 정보를 채운 문서에서는 막는다(LOCKED_AFTER_FILL).
+        // 페이지가 WebMCP로 내놓은 도구. 로그인 정보를 채운 문서에서는 위에서 막았다.
+        // A tool call lets page script run, so the fill check above also marked the document like
+        // eval: no login is filled into it during or after the call, and a long-running tool cannot
+        // read a filled password into its result. Listing tools does not mark.
         if op == "tools" || op == "call" {
             let call = match op {
                 "tools" => None,
@@ -1184,23 +1244,19 @@ impl CozzleApp {
                     Err(error) => return Answer::Now(Err(error)),
                 },
             };
-            // 도구 호출은 페이지 스크립트를 돌리게 하는 일이라 eval처럼 문서에 표시를 남긴다.
-            // 그러면 호출 도중이나 뒤에 이 문서에 로그인 정보를 채우지 않아, 오래 도는 도구가
-            // 채운 비밀번호를 읽어 결과로 돌려줄 수 없다. 목록만 볼 때는 표시하지 않는다.
-            let check = browser.read(cx).filled_check(call.is_some(), cx);
             let (browser, reply) = (browser.clone(), reply.clone());
             let max = (args.number("--max", crate::webmcp::MAX_RESULT as u64) as usize)
                 .min(crate::webmcp::MAX_FULL);
             cx.spawn(async move |this, cx| {
-                let result = webmcp_run(this, browser, tab_id, call, timeout, max, check, cx).await;
+                let result = webmcp_run(this, browser, tab_id, call, timeout, max, cx).await;
                 reply.try_send(result).ok();
             })
             .detach();
             return Answer::Later;
         }
-        // 로그인 정보를 채운 문서에서는 칸 값을 읽을 수 있는 명령을 막고, snapshot은 값을 숨긴다.
-        // 채웠는지는 문서마다 따로 떨어진 스크립트 세계에 적혀 있어 먼저 물어본다.
-        if crate::browser::LOCKED_AFTER_FILL.contains(&op) || op == "snapshot" {
+        // Commands that read field values. On a filled document only snapshot gets here (see the
+        // allowlist above), and it hides the values.
+        if matches!(op, "eval" | "html" | "storage" | "console" | "network" | "snapshot") {
             let max = args.number("--max", args.number("--limit", 300));
             // snapshot 끝에 이 사이트에 저장한 로그인이 있다고 알린다(이름만, 비밀값은 읽지 않는다).
             let saved = if op == "snapshot" {
@@ -1223,18 +1279,21 @@ impl CozzleApp {
                 "console" => Some(call("logs", &[json!(args.has("--clear"))])),
                 _ => Some(call("net", &[json!(args.has("--clear"))])),
             };
-            let make = move |filled: bool| match js {
-                None => Ok(runtime_call(
-                    "snapshot",
-                    &[json!(max), json!(filled), json!(saved)],
-                )),
-                Some(_) if filled => Err(format!(
-                    "이 페이지에 저장한 로그인 정보를 채워서 {}를 막습니다. 새 페이지로 옮기면 풀립니다. snapshot·text·wait를 쓰세요",
-                    crate::browser::LOCKED_AFTER_FILL.join("·")
-                )),
-                Some(js) => Ok(js),
-            };
-            self.guarded_reply(&browser, make, op == "eval", timeout, reply, cx);
+            let js = js.unwrap_or_else(|| {
+                runtime_call("snapshot", &[json!(max), json!(filled), json!(saved)])
+            });
+            let scripted = op == "eval";
+            if scripted {
+                browser.read(cx).mark_scripted(cx);
+            }
+            let marked = browser.clone();
+            self.eval_then(&browser, js, timeout, 0, reply, cx, move |result, _, cx| {
+                // 페이지가 바뀌는 사이에 돌았을 수 있어 답이 온 뒤에도 한 번 더 적는다.
+                if scripted {
+                    marked.read(cx).mark_scripted(cx);
+                }
+                result
+            });
             return Answer::Later;
         }
         // 페이지를 움직이는 명령은 패스키 문지기에 먼저 알린다. 에이전트가 패스키 요청을 일으키거나
@@ -1460,50 +1519,6 @@ impl CozzleApp {
     ) {
         let answer = browser.read(cx).eval(&js, cx);
         self.answer_then(browser, answer, timeout, settle, reply, cx, then);
-    }
-
-    /// 지금 문서에 로그인 정보를 채웠는지 먼저 물은 뒤 `make(채웠는지)`가 준 스크립트를 돌린다.
-    /// `make`가 오류면 그대로 답한다. 물을 수 없으면 채운 것으로 본다(막는 쪽).
-    /// `scripted`면 스크립트 앞뒤로 이 문서에 에이전트 코드가 들어갔다고 적는다(그 문서에는 채우지 않는다).
-    fn guarded_reply(
-        &self,
-        browser: &Entity<Browser>,
-        make: impl FnOnce(bool) -> Result<String, String> + 'static,
-        scripted: bool,
-        timeout: u64,
-        reply: Reply,
-        cx: &mut Context<Self>,
-    ) {
-        // eval이면 확인과 eval 표시를 한 스크립트로 한다. 그 뒤의 채우기는 표시를 보고 거절한다.
-        let check = browser.read(cx).filled_check(scripted, cx);
-        let browser = browser.clone();
-        cx.spawn(async move |this, cx| {
-            let filled = wait_answer(check, timeout, cx)
-                .await
-                .map_or(true, |v| v != Value::Bool(false));
-            let js = match make(filled) {
-                Ok(js) => js,
-                Err(error) => {
-                    reply.try_send(Err(error)).ok();
-                    return;
-                }
-            };
-            this.update(cx, |this, cx| {
-                if scripted {
-                    browser.read(cx).mark_scripted(cx);
-                }
-                let marked = browser.clone();
-                this.eval_then(&browser, js, timeout, 0, reply, cx, move |result, _, cx| {
-                    // 페이지가 바뀌는 사이에 돌았을 수 있어 답이 온 뒤에도 한 번 더 적는다.
-                    if scripted {
-                        marked.read(cx).mark_scripted(cx);
-                    }
-                    result
-                });
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// 이미 보낸 스크립트의 답을 기다려 `then`으로 고쳐 답한다.
@@ -2193,6 +2208,41 @@ fn same_url(a: &str, b: &str) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
 }
 
+/// browser commands that never read the page document, so they skip the saved-login fill check.
+/// Navigating replaces the document (and its lock); `login`/`otp` check the fill state themselves.
+const NO_PAGE_READ: &[&str] = &[
+    "info", "open", "goto", "back", "forward", "reload", "device", "devtools", "cookies", "dialog",
+    "login", "otp",
+];
+
+/// The element targets a page command names (refs, `text:` or CSS), for the saved-login lock.
+fn page_targets(op: &str, args: &Args) -> Vec<String> {
+    let word = |i: usize| args.word(i).map(str::to_owned);
+    let mut out: Vec<String> = match op {
+        "click" | "hover" | "check" | "uncheck" | "select" | "upload" | "fill" => {
+            word(2).into_iter().collect()
+        }
+        "drag" => [word(2), word(3)].into_iter().flatten().collect(),
+        "scroll" => word(2)
+            .filter(|w| !matches!(w.as_str(), "up" | "down" | "top" | "bottom"))
+            .into_iter()
+            .collect(),
+        "wait" if args.word(2).is_some() => vec![args.rest(2)],
+        "draw" => draw_spec(args)
+            .ok()
+            .and_then(|spec| spec["target"].as_str().map(str::to_owned))
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    };
+    if op == "wait"
+        && let Some(gone) = args.flags.get("--gone")
+    {
+        out.push(gone.clone());
+    }
+    out
+}
+
 /// 페이지를 누르거나 입력하는 browser 명령. 이 명령 뒤로는 사용자가 직접 누르기 전까지 패스키 요청을 막는다.
 const AGENT_ACTIONS: &[&str] = &[
     "click", "fill", "press", "hover", "select", "check", "uncheck", "type", "drag", "upload",
@@ -2237,19 +2287,9 @@ async fn webmcp_run(
     call: Option<(String, Value)>,
     timeout: u64,
     max: usize,
-    filled: smol::channel::Receiver<String>,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
     use crate::webmcp::UNTRUSTED;
-    let filled = wait_answer(filled, timeout, cx)
-        .await
-        .map_or(true, |v| v != Value::Bool(false));
-    if filled {
-        return Err(format!(
-            "이 페이지에 저장한 로그인 정보를 채워서 {}를 막습니다. 새 페이지로 옮기면 풀립니다. snapshot·text·wait를 쓰세요",
-            crate::browser::LOCKED_AFTER_FILL.join("·")
-        ));
-    }
     let url = cx.update(|cx| browser.read(cx).url(cx));
     let Some(origin) = crate::logins::origin_of(&url).filter(|_| url.contains("://")) else {
         return Err("WebMCP 도구는 http(s) 페이지에서만 봅니다".into());
