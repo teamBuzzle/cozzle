@@ -380,6 +380,8 @@ impl CozzleApp {
                 }
                 None => Err("open <파일> [--line N]".into()),
             }),
+            // 터미널 프로그램이 `$BROWSER`로 연 주소(`cozzle-browser`). 숨은 명령이라 안내에 적지 않는다.
+            Some("open-url") => Answer::Now(self.open_program_link(args.word(1), window, cx)),
             Some("agents") => Answer::Now(
                 self.resolve_tab(args.word(1), caller)
                     .map(|(w, t)| self.subagents_json(w, t, cx)),
@@ -1552,8 +1554,22 @@ impl CozzleApp {
                     cx.update(|cx| shoot(Some(rect), false, cx));
                     return;
                 };
-                // WebKit은 웹뷰에 보이는 영역만 그려서, 한 화면씩 스크롤하며 찍어 잇는다.
-                let result = stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await;
+                // 문서 전체를 PDF로 받아 한 장으로 그린다. 안 되면 한 화면씩 스크롤하며 찍어 잇는다.
+                let (sender, shot) = smol::channel::bounded(1);
+                let size = (n("w"), n("h").min(MAX_SHOT_HEIGHT));
+                cx.update(|cx| {
+                    browser.read(cx).full_shot(
+                        size,
+                        move |result| {
+                            sender.try_send(result).ok();
+                        },
+                        cx,
+                    )
+                });
+                let result = match shot.recv().await {
+                    Ok(Ok(path)) => Ok((path, n("h") > MAX_SHOT_HEIGHT)),
+                    _ => stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await,
+                };
                 let result = result.map(|(path, clipped)| {
                     let mut out = json!({ "path": path.display().to_string() });
                     if clipped {

@@ -143,6 +143,117 @@ pub fn save(image: &AnyObject) -> Result<PathBuf, String> {
     write(&bytes)
 }
 
+/// 문서 전체(`rect`, 웹뷰 포인트)를 한 장으로 찍는다. `takeSnapshot`은 보이는 영역만 그리므로
+/// `createPDF`로 그 영역을 PDF로 받아 쪽마다 비트맵 하나에 위에서부터 이어 그린다.
+/// 스크롤하지 않아 붙어 있는 머리글이 한 번만 나오고, 웹뷰 크기와 사용자가 보던 자리도 그대로다.
+pub fn full_page(
+    webview: &AnyObject,
+    rect: NSRect,
+    done: impl FnOnce(Result<PathBuf, String>) + 'static,
+) {
+    let selector = sel!(createPDFWithConfiguration:completionHandler:);
+    let responds: Bool = unsafe { msg_send![webview, respondsToSelector: selector] };
+    let class = AnyClass::get(c"WKPDFConfiguration").filter(|_| responds.as_bool());
+    let Some(class) = class else {
+        return done(Err("이 macOS는 문서 전체 찍기를 지원하지 않습니다".into()));
+    };
+    // 화면과 같은 선명도로 그린다.
+    let scale: f64 = unsafe {
+        let window: Option<Retained<AnyObject>> = msg_send![webview, window];
+        window.map_or(2., |w| msg_send![&w, backingScaleFactor])
+    };
+    // SAFETY: WKPDFConfiguration은 NSObject이고 rect 속성이 있다.
+    let config: Retained<AnyObject> = unsafe { msg_send![class, new] };
+    let _: () = unsafe { msg_send![&config, setRect: rect] };
+    let done = Cell::new(Some(done));
+    let block = RcBlock::new(move |data: *mut AnyObject, error: *mut AnyObject| {
+        let Some(done) = done.take() else {
+            return;
+        };
+        // SAFETY: WebKit이 넘긴 NSData·NSError이거나 nil이다.
+        let result = match unsafe { data.as_ref() } {
+            Some(data) => unsafe { pdf_png(data, scale) }.and_then(|bytes| write(&bytes)),
+            None => Err(unsafe { error.as_ref() }.map_or_else(
+                || "화면을 찍지 못했습니다".to_owned(),
+                |e| {
+                    let text: Retained<NSString> = unsafe { msg_send![e, localizedDescription] };
+                    format!("화면을 찍지 못했습니다: {text}")
+                },
+            )),
+        };
+        done(result);
+    });
+    // SAFETY: webview는 WKWebView이고, 블록은 (NSData*, NSError*) -> void다.
+    let _: () = unsafe {
+        msg_send![webview, createPDFWithConfiguration: &*config, completionHandler: &*block]
+    };
+}
+
+/// PDF의 쪽들을 위에서부터 이어 그린 PNG. `scale`은 포인트 하나의 픽셀 수다.
+unsafe fn pdf_png(data: &AnyObject, scale: f64) -> Result<Vec<u8>, String> {
+    // SAFETY: 호출자가 data가 PDF NSData임을 보장한다. 나머지는 AppKit 공개 API다.
+    unsafe {
+        let pdf_class = AnyClass::get(c"NSPDFImageRep").ok_or(FAIL)?;
+        let pdf: Option<Retained<AnyObject>> = msg_send![pdf_class, imageRepWithData: data];
+        let pdf = pdf.ok_or(FAIL)?;
+        let pages: isize = msg_send![&pdf, pageCount];
+        let mut sizes = Vec::new();
+        for page in 0..pages.max(1) {
+            let _: () = msg_send![&pdf, setCurrentPage: page];
+            let bounds: NSRect = msg_send![&pdf, bounds];
+            sizes.push(bounds.size);
+        }
+        let width = sizes.iter().map(|s| s.width).fold(0., f64::max);
+        let height: f64 = sizes.iter().map(|s| s.height).sum();
+        if width <= 0. || height <= 0. {
+            return Err(FAIL.into());
+        }
+        let canvas = canvas(width, height, scale)?;
+        let gc_class = AnyClass::get(c"NSGraphicsContext").ok_or(FAIL)?;
+        let gc: Option<Retained<AnyObject>> =
+            msg_send![gc_class, graphicsContextWithBitmapImageRep: &*canvas];
+        let gc = gc.ok_or(FAIL)?;
+        let _: () = msg_send![gc_class, saveGraphicsState];
+        let _: () = msg_send![gc_class, setCurrentContext: &*gc];
+        // 비트맵은 아래가 0이다. 첫 쪽이 맨 위에 온다.
+        let mut top = 0.;
+        for (page, size) in sizes.iter().enumerate() {
+            let _: () = msg_send![&pdf, setCurrentPage: page as isize];
+            let at = NSRect::new(NSPoint::new(0., height - top - size.height), *size);
+            let _: Bool = msg_send![&pdf, drawInRect: at];
+            top += size.height;
+        }
+        let _: () = msg_send![gc_class, restoreGraphicsState];
+        png_bytes(&canvas)
+    }
+}
+
+/// 크기(포인트)와 배율로 빈 RGBA 비트맵을 만든다.
+unsafe fn canvas(width: f64, height: f64, scale: f64) -> Result<Retained<AnyObject>, String> {
+    // SAFETY: NSBitmapImageRep 공개 API다.
+    unsafe {
+        let rep_class = AnyClass::get(c"NSBitmapImageRep").ok_or(FAIL)?;
+        let alloc: objc2::rc::Allocated<AnyObject> = msg_send![rep_class, alloc];
+        let space = NSString::from_str("NSDeviceRGBColorSpace");
+        let canvas: Option<Retained<AnyObject>> = msg_send![
+            alloc,
+            initWithBitmapDataPlanes: std::ptr::null_mut::<*mut u8>(),
+            pixelsWide: (width * scale).round() as isize,
+            pixelsHigh: (height * scale).round() as isize,
+            bitsPerSample: 8isize,
+            samplesPerPixel: 4isize,
+            hasAlpha: Bool::YES,
+            isPlanar: Bool::NO,
+            colorSpaceName: &*space,
+            bytesPerRow: 0isize,
+            bitsPerPixel: 0isize
+        ];
+        let canvas = canvas.ok_or(FAIL)?;
+        let _: () = msg_send![&canvas, setSize: NSSize::new(width, height)];
+        Ok(canvas)
+    }
+}
+
 /// 스크롤하며 찍은 화면 조각들을 위에서부터 이어 한 장으로 쓴다.
 /// `parts`는 (그림, 문서 위에서 떨어진 거리(포인트)), `height`는 전체 높이(포인트)다.
 /// 겹치는 곳은 나중 조각이 덮는다.
@@ -155,24 +266,7 @@ pub fn stitch(parts: &[(Retained<AnyObject>, f64)], height: f64) -> Result<PathB
         let rep: Option<Retained<AnyObject>> = msg_send![&reps, firstObject];
         let pixels: isize = msg_send![&rep.ok_or(FAIL)?, pixelsWide];
         let scale = (pixels as f64 / size.width).max(1.);
-        let rep_class = AnyClass::get(c"NSBitmapImageRep").ok_or(FAIL)?;
-        let alloc: objc2::rc::Allocated<AnyObject> = msg_send![rep_class, alloc];
-        let space = NSString::from_str("NSDeviceRGBColorSpace");
-        let canvas: Option<Retained<AnyObject>> = msg_send![
-            alloc,
-            initWithBitmapDataPlanes: std::ptr::null_mut::<*mut u8>(),
-            pixelsWide: (size.width * scale).round() as isize,
-            pixelsHigh: (height * scale).round() as isize,
-            bitsPerSample: 8isize,
-            samplesPerPixel: 4isize,
-            hasAlpha: Bool::YES,
-            isPlanar: Bool::NO,
-            colorSpaceName: &*space,
-            bytesPerRow: 0isize,
-            bitsPerPixel: 0isize
-        ];
-        let canvas = canvas.ok_or(FAIL)?;
-        let _: () = msg_send![&canvas, setSize: NSSize::new(size.width, height)];
+        let canvas = canvas(size.width, height, scale)?;
         let gc_class = AnyClass::get(c"NSGraphicsContext").ok_or(FAIL)?;
         let gc: Option<Retained<AnyObject>> =
             msg_send![gc_class, graphicsContextWithBitmapImageRep: &*canvas];

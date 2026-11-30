@@ -869,7 +869,23 @@ impl Browser {
         crate::page_shot::take(&webview, rect, done);
     }
 
-    /// 보이는 화면 전체를 그림(NSImage)으로 찍는다. 문서 전체 찍기가 조각을 이을 때 쓴다.
+    /// 문서 전체(CSS 픽셀 너비·높이)를 한 장으로 찍는다(`page_shot::full_page`).
+    #[cfg(target_os = "macos")]
+    pub fn full_shot(
+        &self,
+        (w, h): (f64, f64),
+        done: impl FnOnce(Result<std::path::PathBuf, String>) + 'static,
+        cx: &App,
+    ) {
+        use objc2_foundation::{NSPoint, NSRect, NSSize};
+        use wry::WebViewExtMacOS as _;
+        let z = self.zoom;
+        let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(w * z, h * z));
+        let webview = self.view.read(cx).raw().webview();
+        crate::page_shot::full_page(&webview, rect, done);
+    }
+
+    /// 보이는 화면 전체를 그림(NSImage)으로 찍는다. PDF로 못 찍을 때 조각을 이어 쓴다.
     #[cfg(target_os = "macos")]
     pub fn capture(
         &self,
@@ -1229,8 +1245,10 @@ impl Browser {
         }
     }
 
-    /// 다른 탭을 보는 동안 운영체제 웹뷰를 숨긴다. 숨기지 않으면 다른 탭 위에 남는다.
-    /// 숨길 때 웹뷰는 창의 키 입력 자리를 앱 화면으로 돌리는데(focus_parent), 키 입력이 이 페이지에
+    /// 다른 탭을 보는 동안 운영체제 웹뷰를 치운다. 치우지 않으면 다른 탭 위에 남는다.
+    /// macOS는 숨기지 않고 창 왼쪽 밖에 둔다(`park`). 숨긴 WKWebView는 WebKit이 숨은 페이지로 보아
+    /// 타이머·rAF를 늦춰, 에이전트가 뒤에서 다루는 탭이 느려진다. 다시 보일 때는 그리기가 자리를 되돌린다.
+    /// 치울 때 키 입력 자리를 앱 화면으로 돌리는데(focus_parent), 키 입력이 이 페이지에
     /// 있지 않았으면(다른 칸의 페이지에서 치는 중이면) 그 자리를 그대로 둔다.
     pub fn set_shown(&mut self, shown: bool, cx: &App) {
         if self.shown != shown {
@@ -1240,7 +1258,13 @@ impl Browser {
             {
                 use wry::WebViewExtMacOS as _;
                 let page = view.raw().webview();
-                keep_focus(Some(&page), || view.set_visible(shown)).ok();
+                let _ = keep_focus(Some(&page), || {
+                    if shown {
+                        view.set_visible(true)
+                    } else {
+                        park(view, &page)
+                    }
+                });
             }
             #[cfg(not(target_os = "macos"))]
             view.set_visible(shown).ok();
@@ -1254,7 +1278,8 @@ impl Browser {
         let b = view.bounds();
         serde_json::json!({
             "shown": self.shown,
-            "visible": view.visible(),
+            // gpui는 창 밖에 치운 웹뷰도 보이는 것으로 안다. 창에서 보이는지를 적는다.
+            "visible": view.visible() && self.shown,
             "bounds": [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)],
             "focused": self.focus.is_focused(window)
                 || self.address.read(cx).focus_handle(cx).is_focused(window),
@@ -1279,7 +1304,7 @@ impl Browser {
         let h = content.frame().size.height;
         serde_json::json!({
             "frame": [f.origin.x, h - f.origin.y - f.size.height, f.size.width, f.size.height],
-            "hidden": view.isHiddenOrHasHiddenAncestor(),
+            "hidden": out_of_view(view),
         })
     }
 
@@ -1848,6 +1873,43 @@ fn page_of(
     }
 }
 
+/// 보지 않는 탭의 웹뷰를 창 왼쪽 완전히 밖에 둔다. 크기는 그대로 두어 페이지 배치가 바뀌지 않는다.
+/// 숨기지 않으므로 키 입력은 직접 앱 화면으로 돌린다. 창 밖이라 포인터는 닿지 않는다.
+#[cfg(target_os = "macos")]
+fn park(view: &WebView, page: &objc2_app_kit::NSView) -> wry::Result<()> {
+    view.raw().focus_parent()?;
+    let size = page.frame().size;
+    view.set_bounds(wry::Rect {
+        position: wry::dpi::LogicalPosition::new(-(size.width + PARK_GAP), 0.).into(),
+        size: wry::dpi::LogicalSize::new(size.width, size.height).into(),
+    })
+}
+
+/// 치운 웹뷰와 창 왼쪽 끝 사이. 그림자·테두리도 창에 걸치지 않게 띄운다.
+#[cfg(target_os = "macos")]
+const PARK_GAP: f64 = 64.;
+
+/// 웹뷰가 창에서 보이지 않는지: 숨었거나 창 밖에 치워졌다(`park`).
+#[cfg(target_os = "macos")]
+pub fn out_of_view(page: &objc2_app_kit::NSView) -> bool {
+    if page.isHiddenOrHasHiddenAncestor() {
+        return true;
+    }
+    let Some(content) = page.window().and_then(|w| w.contentView()) else {
+        return true;
+    };
+    let frame = page.convertRect_toView(page.bounds(), Some(&content));
+    !rects_meet(frame, content.bounds())
+}
+
+/// 두 사각형이 넓이 있게 겹치는지.
+#[cfg(any(target_os = "macos", test))]
+fn rects_meet(a: objc2_foundation::NSRect, b: objc2_foundation::NSRect) -> bool {
+    let (ax, ay) = (a.origin.x + a.size.width, a.origin.y + a.size.height);
+    let (bx, by) = (b.origin.x + b.size.width, b.origin.y + b.size.height);
+    a.origin.x < bx && b.origin.x < ax && a.origin.y < by && b.origin.y < ay
+}
+
 /// 지금 처리 중인 입력이 사용자가 그 페이지 안을 누른 것인지.
 #[cfg(target_os = "macos")]
 fn user_pressed(window: &objc2::runtime::AnyObject, page: &objc2_app_kit::NSView) -> bool {
@@ -1871,7 +1933,7 @@ fn user_pressed(window: &objc2::runtime::AnyObject, page: &objc2_app_kit::NSView
     let at: NSPoint = unsafe { msg_send![&event, locationInWindow] };
     let local = page.convertPoint_fromView(at, None);
     let b = page.bounds();
-    !page.isHiddenOrHasHiddenAncestor()
+    !out_of_view(page)
         && local.x >= b.origin.x
         && local.y >= b.origin.y
         && local.x <= b.origin.x + b.size.width
@@ -2069,6 +2131,18 @@ mod tests {
         SearchEngine, address_to_url, base64_decode, fit, origin_of, page_favicon, page_message,
         same_origin,
     };
+
+    #[test]
+    fn a_parked_page_does_not_meet_the_window() {
+        use objc2_foundation::{NSPoint, NSRect, NSSize};
+        let window = NSRect::new(NSPoint::new(0., 0.), NSSize::new(800., 600.));
+        let page = |x: f64| NSRect::new(NSPoint::new(x, 40.), NSSize::new(500., 400.));
+        assert!(super::rects_meet(page(200.), window));
+        assert!(super::rects_meet(page(-499.), window));
+        // `park`: 창 왼쪽 완전히 밖.
+        assert!(!super::rects_meet(page(-500. - 64.), window));
+        assert!(!super::rects_meet(page(-500.), window));
+    }
 
     #[test]
     fn app_press_drags_skip_native_marking() {

@@ -125,7 +125,7 @@ cozzle browser info                       # url of the page shown now (not a loa
 cozzle browser tabs                       # id, url, title, visible, opener
 cozzle browser device <fit|mobile|tablet|pc|tv>
 cozzle browser snapshot [--max 300]       # visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames; pageTools (WebMCP), savedLogin
-cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path (macOS); --full stitches up to 16000px
+cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path (macOS); --full: whole page up to 16000px
 cozzle browser text [--max 8000]          # page text incl. same-origin iframes
 cozzle browser html [css] [--max 20000]   # outerHTML
 cozzle browser click <target>             # target = ref | text:<label> | CSS; returns popup {tab, url} if a window opened

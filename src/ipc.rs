@@ -93,8 +93,18 @@ fn bin_dir(cli: &Path) -> Option<PathBuf> {
         let _ = std::fs::remove_file(&tmux);
         let _ = std::os::unix::fs::symlink(cli, &tmux);
     }
+    // `$BROWSER`로 부를 이름. CLI가 이 이름으로 불리면 주소를 앱에 넘긴다(`BROWSER_LINK`).
+    #[cfg(unix)]
+    {
+        let browser = dir.join(BROWSER_LINK);
+        let _ = std::fs::remove_file(&browser);
+        std::os::unix::fs::symlink(cli, &browser).ok()?;
+    }
     Some(dir)
 }
+
+/// 터미널 프로그램이 링크를 열 때 부르는 `$BROWSER` 이름. Claude Code 등이 `$BROWSER <주소>`로 연다.
+pub const BROWSER_LINK: &str = "cozzle-browser";
 
 pub fn start() -> std::io::Result<Server> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -142,6 +152,12 @@ pub fn start() -> std::io::Result<Server> {
             env.push(("PATH".to_owned(), format!("{}{sep}{path}", dir.display())));
             // 사용자 rc가 PATH 앞에 다른 폴더를 붙여도 셸 시작 뒤 이 폴더를 다시 맨 앞에 둔다(agent_functions).
             env.push(("COZZLE_BIN".to_owned(), dir.to_string_lossy().into_owned()));
+            // 링크를 운영체제 브라우저로 바로 열지 않고 cozzle의 링크 메뉴로 받는다.
+            #[cfg(unix)]
+            env.push((
+                "BROWSER".to_owned(),
+                dir.join(BROWSER_LINK).to_string_lossy().into_owned(),
+            ));
         }
     }
     Ok(Server { env, requests })

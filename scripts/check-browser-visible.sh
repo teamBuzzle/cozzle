@@ -5,6 +5,7 @@
 #     디버그로 빌드해 임시 HOME으로 뒤에서 띄우고, tests/fixtures/visible을 127.0.0.1에서 내보낸다.
 #     보이는 탭에서 document.visibilityState가 visible이고, rAF가 돌고, CSS 전환이 끝까지 가야 한다.
 #     뒤에서 띄운 창은 대개 다른 창에 가려져 있어, 가려진 창에서도 그래야 한다는 것까지 본다.
+#     보지 않는 탭(뒤에서 연 탭)도 같아야 한다(창 밖에 치워 두고 숨기지 않는다).
 #     띄운 앱과 웹 서버만 끈다.
 set -eu
 
@@ -25,6 +26,11 @@ cozzle browser eval 'state()' > before.txt 2>&1
 cozzle browser eval 'probe()' > probe.txt 2>&1
 sleep 1
 cozzle browser eval 'state()' > after.txt 2>&1
+cozzle browser open "http://127.0.0.1:$port/index.html" --new --name bg > bg-open.txt 2>&1
+sleep 1
+cozzle browser eval 'state()' --name bg > bg-before.txt 2>&1
+sleep 1
+cozzle browser eval 'state()' --name bg > bg-after.txt 2>&1
 touch done
 RUN
 # 첫 cozzle 터미널(COZZLE_ADDR가 있는 셸)에서 한 번만 돌린다.
@@ -53,4 +59,7 @@ grep -q '"visibility":"visible"' before.txt || fail "보이는 탭이 hidden으�
 frames() { sed -n 's/.*"frames":\([0-9]*\).*/\1/p' "$1"; }
 [ "$(frames after.txt)" -gt "$(frames before.txt)" ] || fail "rAF가 돌지 않음"
 grep -q '"ended":true' after.txt && grep -q '"height":100' after.txt || fail "CSS 전환이 끝나지 않음"
+# 보지 않는 탭(뒤에서 연 탭)도 숨기지 않고 창 밖에 두므로 보이는 페이지이고 rAF가 1초에 수십 번 돈다.
+grep -q '"visibility":"visible"' bg-before.txt || fail "보지 않는 탭이 hidden으로 보임"
+[ "$(frames bg-after.txt)" -gt "$(( $(frames bg-before.txt) + 20 ))" ] || fail "보지 않는 탭의 rAF가 느려짐"
 echo "check-browser-visible: ok"

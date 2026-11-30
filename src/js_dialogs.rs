@@ -5,6 +5,7 @@
 //! 늦게 등록되고 비공개라 앱 시작 때 직접 손댈 수 없다. 그래서 `-[WKWebView setUIDelegate:]`를
 //! 감싸, delegate가 붙는 순간 그 클래스에 세 메서드를 `class_addMethod`로 더한다.
 //! WebKit은 delegate가 붙을 때 응답하는 메서드를 확인하므로 원래 setter보다 먼저 더해야 한다.
+//! 페이지의 `window.print()`도 같은 delegate에 비공개 `_webView:printFrame:`을 더해 인쇄 시트로 받는다.
 //! Windows(WebView2)와 Linux(WebKitGTK)는 엔진이 기본 대화상자를 띄우므로 손대지 않는다.
 //!
 //! 대화상자는 페이지가 있는 창의 시트로 띄우고, 제목에 origin 전체를 보인다. 같은 origin이 두 번째
@@ -22,7 +23,7 @@ use std::sync::OnceLock;
 use block2::{Block, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
-use objc2::{MainThreadMarker, ffi, msg_send, sel};
+use objc2::{MainThreadMarker, Message as _, ffi, msg_send, sel};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSControlStateValueOn,
     NSModalResponse, NSTextField, NSWindow,
@@ -120,6 +121,73 @@ fn add_dialog_methods(class: &AnyClass) {
             std::mem::transmute::<Prompt, Imp>(prompt),
             c"v@:@@@@@?".as_ptr(),
         );
+        let print: PrintFrame = run_print;
+        ffi::class_addMethod(
+            class,
+            sel!(_webView:printFrame:),
+            std::mem::transmute::<PrintFrame, Imp>(print),
+            c"v@:@@".as_ptr(),
+        );
+    }
+}
+
+type PrintFrame = unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, *mut AnyObject);
+
+/// 페이지의 `window.print()`. WebKit은 UI delegate에 이 비공개 메서드가 없으면 인쇄를 버린다.
+/// 페이지가 이 답을 기다리는 동안 인쇄 시트를 띄우면 페이지를 그려 받지 못해 멈추므로 다음 메인 큐 차례에 띄운다.
+unsafe extern "C-unwind" fn run_print(
+    _this: &AnyObject,
+    _cmd: Sel,
+    webview: &AnyObject,
+    _frame: *mut AnyObject,
+) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let webview = dispatch2::MainThreadBound::new(webview.retain(), mtm);
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        // 메인 큐는 메인 스레드에서 돈다.
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        print_page(&webview.into_inner(mtm));
+    });
+}
+
+/// 페이지가 보이는 창에 인쇄 시트를 붙인다. 숨은 탭이거나 창에 이미 시트가 있으면 넘긴다.
+fn print_page(webview: &AnyObject) {
+    let Some(window) = visible_window(webview) else {
+        return;
+    };
+    if window.attachedSheet().is_some() {
+        return;
+    }
+    let Some(info_class) = AnyClass::get(c"NSPrintInfo") else {
+        return;
+    };
+    // SAFETY: webview는 WKWebView(macOS 11+ `printOperationWithPrintInfo:`), 나머지는 AppKit 공개 API다.
+    unsafe {
+        let info: Retained<AnyObject> = msg_send![info_class, sharedPrintInfo];
+        let op: Option<Retained<AnyObject>> = msg_send![webview, printOperationWithPrintInfo: &*info];
+        let Some(op) = op else {
+            return;
+        };
+        // 인쇄 뷰가 크기 0으로 시작하면 빈 쪽이 나온다. 웹뷰 크기로 맞춘다.
+        let view: Option<Retained<AnyObject>> = msg_send![&op, view];
+        let bounds: NSRect = msg_send![webview, bounds];
+        if let Some(view) = view {
+            let _: () = msg_send![&view, setFrame: bounds];
+        }
+        let none: Option<&AnyObject> = None;
+        let selector: Option<Sel> = None;
+        let context: *mut std::ffi::c_void = std::ptr::null_mut();
+        let _: () = msg_send![
+            &op,
+            runOperationModalForWindow: &*window,
+            delegate: none,
+            didRunSelector: selector,
+            contextInfo: context
+        ];
     }
 }
 
@@ -236,12 +304,13 @@ fn frame_url(frame: &AnyObject) -> Option<String> {
     }
 }
 
-/// 페이지를 볼 수 있는 창. 숨은 탭이면 None이다.
+/// 페이지를 볼 수 있는 창. 숨은 탭·창 밖에 치운 탭(`browser::out_of_view`)이면 None이다.
 fn visible_window(webview: &AnyObject) -> Option<Retained<NSWindow>> {
-    // SAFETY: webview는 WKWebView(NSView)다.
-    let hidden: Bool = unsafe { msg_send![webview, isHiddenOrHasHiddenAncestor] };
-    let window: Option<Retained<NSWindow>> = unsafe { msg_send![webview, window] };
-    window.filter(|_| !hidden.as_bool())
+    let view = webview.downcast_ref::<objc2_app_kit::NSView>()?;
+    if crate::browser::out_of_view(view) {
+        return None;
+    }
+    view.window()
 }
 
 /// 창에 붙는 시트로 띄워 다른 cozzle 창은 막지 않는다. 이미 시트가 붙어 있으면(다른 탭의

@@ -71,7 +71,7 @@ Right-click in a terminal to open its menu. It opens even while a program that u
 | Item | Key | What it does |
 |---|---|---|
 | Copy (복사) | `⌘C` | Copies the selection. Dimmed when nothing is selected. |
-| Paste (붙여넣기) | `⌘V` | Same as `⌘V`: text is pasted (multi-line text asks first), an image sends `Ctrl+V` so the program can read it, files paste as quoted paths. |
+| Paste (붙여넣기) | `⌘V` | Same as `⌘V`: text is pasted (multi-line text asks first), an image sends `Ctrl+V` so Claude Code or Codex can read it (nothing is sent to a plain shell), files paste as quoted paths. |
 | Select All (모두 선택) | `⌘A` | Selects the screen. |
 | Clear (화면 지우기) | `⌘K` | Sends form feed, which clears the screen in most shells. |
 | Find… (찾기…) | `⌘F` | Opens the [find bar](#find-in-the-terminal). |
@@ -84,6 +84,8 @@ Right-click in a terminal to open its menu. It opens even while a program that u
 Right-click a web address to put **Open in cozzle Browser**, **Open in Default Browser** and **Copy Link Address** at the top of the menu.
 
 Click a web address, including a link a program marks with OSC 8, to get those three items as a small menu. `⌘`-click opens it in the default browser at once. Both work while a program that uses the mouse, such as Claude Code or Vim, is running, and the click on the address does not reach that program.[^term-link]
+
+On macOS and Linux, cozzle terminals set `BROWSER` to a cozzle helper, so a program that opens a link through `$BROWSER` (Claude Code does, for example) shows the same menu instead of opening the default browser directly. The same address opened again within 1.5 seconds shows the menu only once.
 
 ## Scrolling
 

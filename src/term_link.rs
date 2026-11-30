@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui_cn::terminal::frame::TerminalRow;
 
@@ -44,6 +45,16 @@ pub struct TermLinks {
     press: Option<(String, Point<Pixels>)>,
     /// 우클릭 처리가 스스로 만든 누름을 터미널에 넘기는 중. 이때는 가로채지 않는다.
     pub(super) forwarding: Rc<Cell<bool>>,
+    /// 터미널 프로그램이 `$BROWSER`로 마지막에 연 주소와 그때.
+    program_link: Option<(String, Instant)>,
+}
+
+/// 프로그램이 같은 주소를 이만큼 안에 다시 열면 메뉴를 다시 띄우지 않는다.
+const REPEAT_LINK: Duration = Duration::from_millis(1500);
+
+/// 바로 앞에 같은 주소를 열었는지.
+fn repeated_link(last: Option<&(String, Instant)>, url: &str, now: Instant) -> bool {
+    last.is_some_and(|(last, at)| last == url && now.saturating_duration_since(*at) < REPEAT_LINK)
 }
 
 /// 화면 확인용: 기본 브라우저로 열려던 주소. 시험에서는 브라우저를 띄우지 않고 여기 적는다.
@@ -411,6 +422,25 @@ impl CozzleApp {
         body.children(marks)
     }
 
+    /// 터미널 프로그램(Claude Code 등)이 `$BROWSER <주소>`로 연 링크. 누른 링크처럼 열 곳을 묻는다.
+    pub(super) fn open_program_link(
+        &mut self,
+        url: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<serde_json::Value, String> {
+        let url = url
+            .filter(|url| is_web(url))
+            .ok_or("open-url <http(s) 주소>")?;
+        let now = Instant::now();
+        if repeated_link(self.term_links.program_link.as_ref(), url, now) {
+            return Ok(serde_json::json!({ "url": url, "repeated": true }));
+        }
+        self.term_links.program_link = Some((url.to_owned(), now));
+        self.open_menu(window.mouse_position(), Self::link_menu(url.to_owned()), cx);
+        Ok(serde_json::json!({ "url": url }))
+    }
+
     /// 웹 주소를 열 곳을 고르는 메뉴. 터미널과 마크다운 문서 링크가 같이 쓴다.
     pub(super) fn link_menu(url: String) -> Vec<menu::Entry<Self>> {
         let (open, copy) = (url.clone(), url.clone());
@@ -510,6 +540,17 @@ mod tests {
 
     use super::{UrlLink, find_urls, word_at};
     use gpui_cn::terminal::frame::{CellSpan, TerminalRow};
+
+    #[test]
+    fn a_program_link_opened_again_at_once_asks_once() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let last = ("https://a.test/x".to_owned(), now);
+        assert!(!super::repeated_link(None, "https://a.test/x", now));
+        assert!(super::repeated_link(Some(&last), "https://a.test/x", now + Duration::from_millis(1400)));
+        assert!(!super::repeated_link(Some(&last), "https://a.test/x", now + Duration::from_millis(1600)));
+        assert!(!super::repeated_link(Some(&last), "https://a.test/y", now));
+    }
 
     /// 글자 하나가 칸 하나인 줄. 아스키가 아닌 글자는 두 칸을 쓴다.
     fn row(text: &str, wrapped: bool) -> Arc<TerminalRow> {

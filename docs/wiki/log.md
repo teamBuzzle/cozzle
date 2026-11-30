@@ -16,6 +16,9 @@
 * **Update**: Terminal, AI Agents and Cozzle CLI (EN and KO): cozzle's command folder returns to the front of `PATH` after startup files; agent team teammates open as background tabs after the lead through a `tmux` stand-in (not saved, closed with the lead; tmux passthrough unwrapped); `tab new --run` reuses a terminal with the same command and folder (`reused: running|rerun`).
 * **Update**: AI Agents (EN and KO): permission card and notification buttons type keys only while the hook is still connected, no older request waits in the same terminal and Claude Code still reports it is waiting; between hook rounds the card's buttons are off with **Answer in the terminal**.
 
+* **Update**: Terminal (EN and KO): pasting an image sends `Ctrl+V` only when Claude Code or Codex runs in the tab, not to a plain shell; `BROWSER` points at a cozzle helper so links a program opens through `$BROWSER` (such as Claude Code) show the open-in menu, once per address within 1.5 seconds.
+* **Update**: Browser (EN and KO): tabs you are not viewing are moved outside the window on macOS instead of hidden, so their timers and animations keep running; `window.print()` opens the print sheet; downloads note the numbered file name.
+* **New**: FAQ (EN and KO): why macOS asks for permissions or the Keychain again after an update to a build without a Developer ID signature, and why programs in a terminal ask under the terminal host's name.
 * **Update**: Workspaces and Tabs (EN and KO): next to a browser tab, the split border (and sidebar borders) drag both ways over the page, a tab dropped on a browser pane moves there or splits toward that edge, and clicking a page in the other pane makes it active without moving typing to the address bar.
 
 ## 2026-11-29

@@ -162,7 +162,9 @@ Shapes: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text` and `clea
 
 ## Good to know
 
-- While you view another tab, the browser web view is hidden. The page stays open.
+- While you view another tab, the page stays open. On macOS it is moved outside the window instead of hidden, so its timers and animations keep full speed while an agent works on it in the background.
+- A page's `window.print()` opens the print sheet on macOS.[^js-dialogs]
+- Downloads go to your Downloads folder. When a file with the same name exists, the new one gets a number (`name (1).ext`), and `cozzle browser downloads` shows that final path.
 - A tab you can see in cozzle keeps running animations and transitions even when another window covers cozzle, so agents can work on it while you use another app.
 - After a restart, browser tabs restore their `http` and `https` addresses.
 - If cozzle cannot create the web view, the tab turns into a terminal tab and a notification gives the reason.

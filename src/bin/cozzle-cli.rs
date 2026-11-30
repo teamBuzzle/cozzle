@@ -148,7 +148,7 @@ const CODEX_SUBCOMMANDS: &[&str] = &[
 ];
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
     // 앱 bin 폴더의 `tmux`는 이 실행 파일이다. 에이전트 팀 칸만 앱으로 보내고 나머지는 진짜 tmux로.
     #[cfg(unix)]
     if std::env::args_os()
@@ -157,6 +157,11 @@ fn main() -> ExitCode {
         == Some(true)
     {
         return tmux(&args);
+    }
+    // 앱이 `$BROWSER`로 둔 `cozzle-browser` 링크(`ipc::BROWSER_LINK`)로 불리면 주소를 앱의 링크 메뉴로 넘긴다.
+    let called = std::env::args_os().next().map(std::path::PathBuf::from);
+    if called.as_deref().and_then(std::path::Path::file_name) == Some("cozzle-browser".as_ref()) {
+        args.insert(0, "open-url".to_owned());
     }
     // Claude Code가 상태 줄마다 부른다. 무슨 일이 있어도 Claude Code 화면을 깨지 않게 늘 성공으로 끝낸다.
     if args.first().map(String::as_str) == Some("statusline") {

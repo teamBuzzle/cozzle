@@ -68,6 +68,8 @@ portable-pty = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
+# 페이지의 인쇄 요청을 다음 메인 큐 차례로 미룬다. 이미 다른 의존성이 쓰는 판이다.
+dispatch2 = "0.3"
 # 로그인 정보의 비밀번호를 키체인에 둔다. 이미 다른 의존성이 쓰는 판이다.
 security-framework = "3.7"
 objc2 = "0.6"

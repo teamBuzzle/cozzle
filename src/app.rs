@@ -4001,7 +4001,8 @@ impl CozzleApp {
             return false;
         };
         let warn = self.settings.paste_warning && !terminal.read(cx).frame().modes.bracketed_paste;
-        match paste_kind(&item, warn) {
+        let agent = Self::terminal_agent(terminal, cx).is_some();
+        match paste_kind(&item, warn, agent) {
             PasteKind::Text => false,
             PasteKind::Paths(paths) => {
                 cx.stop_propagation();
@@ -8293,13 +8294,14 @@ enum PasteKind {
     /// 파일: 셸에서 쓸 수 있게 따옴표로 감싼 경로.
     Paths(String),
     /// 이미지: Ctrl+V를 보내 앞 프로그램(Claude Code 등)이 클립보드 이미지를 직접 읽게 한다.
+    /// 에이전트가 앞에 있을 때만. 셸에서 Ctrl+V는 다음 키를 그대로 넣으라는 뜻이라 보내지 않는다.
     Image,
 }
 
 /// 글자가 없는 클립보드(스크린샷 이미지, Finder에서 복사한 파일)는 터미널 기본 붙여넣기가 아무것도
-/// 보내지 않아 따로 붙인다. `warn`이면 두 줄 이상 글은 먼저 묻는다.
+/// 보내지 않아 따로 붙인다. `warn`이면 두 줄 이상 글은 먼저 묻는다. `agent`는 앞 프로그램이 에이전트인지.
 /// `ClipboardItem::text`는 글이 없으면 파일 경로를 구분 없이 이어 붙여 돌려주므로 글 항목이 있는지로 가른다.
-fn paste_kind(item: &ClipboardItem, warn: bool) -> PasteKind {
+fn paste_kind(item: &ClipboardItem, warn: bool, agent: bool) -> PasteKind {
     let has_text = item
         .entries()
         .iter()
@@ -8321,8 +8323,8 @@ fn paste_kind(item: &ClipboardItem, warn: bool) -> PasteKind {
         }
         return match (paths.is_empty(), image) {
             (false, _) => PasteKind::Paths(paths.join(" ")),
-            (true, true) => PasteKind::Image,
-            (true, false) => PasteKind::Text,
+            (true, true) if agent => PasteKind::Image,
+            (true, _) => PasteKind::Text,
         };
     };
     let lines = text.trim_end().lines().count();
@@ -8422,17 +8424,19 @@ mod tests {
         use super::{PasteKind, paste_kind};
         use gpui_kit::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat};
         let text = ClipboardItem::new_string("a\nb\n".into());
-        assert_eq!(paste_kind(&text, true), PasteKind::Ask("a\nb\n".into(), 2));
-        assert_eq!(paste_kind(&text, false), PasteKind::Text);
+        assert_eq!(paste_kind(&text, true, false), PasteKind::Ask("a\nb\n".into(), 2));
+        assert_eq!(paste_kind(&text, false, false), PasteKind::Text);
         let one = ClipboardItem::new_string("ls\n".into());
-        assert_eq!(paste_kind(&one, true), PasteKind::Text);
+        assert_eq!(paste_kind(&one, true, false), PasteKind::Text);
         let image = ClipboardItem::from(Image::from_bytes(ImageFormat::Png, vec![1]));
-        assert_eq!(paste_kind(&image, true), PasteKind::Image);
+        assert_eq!(paste_kind(&image, true, true), PasteKind::Image);
+        // 셸에는 Ctrl+V를 보내지 않는다.
+        assert_eq!(paste_kind(&image, true, false), PasteKind::Text);
         let files = ClipboardItem::from(ClipboardEntry::ExternalPaths(ExternalPaths(
             ["/a b.png".into(), "/c".into()].into_iter().collect(),
         )));
         assert_eq!(
-            paste_kind(&files, true),
+            paste_kind(&files, true, false),
             PasteKind::Paths("'/a b.png' '/c'".into())
         );
     }
