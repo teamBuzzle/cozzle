@@ -896,5 +896,22 @@
   "agent.reason.sandbox_request": "沙盒请求",
   "agent.reason.goal_proposal": "目标提议",
   "app.git.invalid_path": "路径包含换行符",
-  "app.git.gitignore_not_file": ".gitignore 不是普通文件"
+  "app.git.gitignore_not_file": ".gitignore 不是普通文件",
+  "worktree.menu.claude": "在新 worktree 中运行 Claude Code",
+  "worktree.menu.codex": "在新 worktree 中运行 Codex",
+  "worktree.menu.shell": "在新 worktree 中打开终端",
+  "worktree.menu.merge": "合并并关闭 worktree",
+  "worktree.menu.close": "关闭 worktree",
+  "worktree.branch_placeholder": "分支名，按 Enter 创建",
+  "worktree.changes_tip": "{branch} · {n} 个未提交更改",
+  "worktree.close_confirm": "关闭 worktree“{name}”？",
+  "worktree.close_dirty": "{n} 个未提交更改将随文件夹移到废纸篓。分支保留。",
+  "worktree.merged": "已合并 {branch}",
+  "worktree.conflict": "合并因冲突而暂停",
+  "worktree.failed": "worktree 操作失败",
+  "worktree.error.exists": "文件夹已存在：{path}",
+  "worktree.error.not_worktree": "不是 git worktree",
+  "worktree.error.dirty": "worktree 有未提交的更改。请先提交。",
+  "worktree.error.detached": "worktree 没有检出分支",
+  "worktree.error.no_repo": "不是 Git 仓库"
 }

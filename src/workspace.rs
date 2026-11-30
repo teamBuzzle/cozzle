@@ -335,6 +335,10 @@ pub struct Workspace {
     /// 설정 화면에서 사용자가 고른 저장할 곳. 없으면 워크스페이스(이 프로젝트).
     /// 파일이 밖에서 생기거나 사라지면 비운다.
     pub settings_scope: Option<crate::settings::Scope>,
+    /// 이 폴더가 git worktree면 그 원래 저장소. 사이드바에서 원래 저장소 아래에 묶어 보인다.
+    pub worktree_of: Option<PathBuf>,
+    /// worktree의 (브랜치, 커밋 안 한 변경 수). 뒤에서 읽어 채운다.
+    pub worktree: Option<(String, usize)>,
 }
 
 impl Workspace {
@@ -344,6 +348,7 @@ impl Workspace {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| root.to_string_lossy().into_owned());
         let settings = crate::settings::Overlay::load(&root);
+        let worktree_of = crate::worktree::origin_of(&root);
         Self {
             name,
             tabs: vec![Tab::new(TabKind::Shell, root.clone())],
@@ -357,6 +362,8 @@ impl Workspace {
             marks_busy: false,
             settings,
             settings_scope: None,
+            worktree_of,
+            worktree: None,
         }
     }
 

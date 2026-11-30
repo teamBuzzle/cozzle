@@ -56,6 +56,7 @@ mod update;
 mod usage;
 mod webmcp;
 mod workspace;
+mod worktree;
 
 use std::path::PathBuf;
 

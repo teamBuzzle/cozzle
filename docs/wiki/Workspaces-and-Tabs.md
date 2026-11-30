@@ -33,7 +33,22 @@ A workspace is one folder. Tabs belong to a workspace, and a new tab starts in t
 
 You cannot close the last workspace; its × is dimmed and its tooltip says so. The × in the sidebar always asks first, and the question names the workspace, its number of tabs and how many of them run a program. If an editor tab has unsaved changes, cozzle then asks whether to save them.[^app]
 
-Right-click a workspace name for **New terminal tab** (새 터미널 탭), **New browser tab** (새 브라우저 탭), **New Git graph tab** (새 Git 그래프 탭), **Copy path** (경로 복사) and **Show in Finder** (Finder에서 보기; Explorer on Windows, the file manager on Linux).
+Right-click a workspace name for **New terminal tab** (새 터미널 탭), **New browser tab** (새 브라우저 탭), **New Git graph tab** (새 Git 그래프 탭), **Copy path** (경로 복사) and **Show in Finder** (Finder에서 보기; Explorer on Windows, the file manager on Linux). In a Git repository it also has the worktree items below.
+
+### Worktree per agent
+
+To run several agents on one repository without them overwriting each other's files, give each its own git worktree. Right-click a repository workspace and choose **New Worktree: Claude Code**, **New Worktree: Codex** or **New Worktree: Terminal** (새 worktree에서 …). Type a branch name (an unused `agent-N` is filled in) and press `Enter`; `Esc` cancels. cozzle runs `git worktree add -b <branch>` into `<repo>.worktrees/<branch>` next to the repository, opens it as a workspace right under the repository, indented, and starts the agent in its first terminal. The workspace row shows the branch and the number of uncommitted changes.
+
+Right-click a worktree workspace for:
+
+| Item | What it does |
+|---|---|
+| **Merge and Close Worktree** (병합하고 worktree 닫기) | Merges the branch into the branch checked out in the repository (`git merge --no-edit`), removes the worktree, deletes the branch with `git branch -d` and closes the workspace. Uncommitted changes in the worktree stop it. On conflicts it stops and opens the repository's Git graph tab to resolve them; the worktree stays. |
+| **Close Worktree** (worktree 닫기) | Removes the worktree and closes the workspace; the branch stays. With uncommitted changes it asks first and moves the folder to the Trash. |
+
+cozzle never forces anything here: no `--force`, `-D` or `reset --hard`. Agents use the same flow through `cozzle worktree`.[^worktree]
+
+[^worktree]: `src/worktree.rs`, `src/worktree_view.rs`
 
 ## Tab types
 

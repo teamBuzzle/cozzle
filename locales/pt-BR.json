@@ -896,5 +896,22 @@
   "agent.reason.sandbox_request": "pedido de sandbox",
   "agent.reason.goal_proposal": "proposta de meta",
   "app.git.invalid_path": "O caminho contém uma quebra de linha",
-  "app.git.gitignore_not_file": ".gitignore não é um arquivo comum"
+  "app.git.gitignore_not_file": ".gitignore não é um arquivo comum",
+  "worktree.menu.claude": "Novo worktree: Claude Code",
+  "worktree.menu.codex": "Novo worktree: Codex",
+  "worktree.menu.shell": "Novo worktree: Terminal",
+  "worktree.menu.merge": "Mesclar e fechar worktree",
+  "worktree.menu.close": "Fechar worktree",
+  "worktree.branch_placeholder": "Nome do branch, Enter para criar",
+  "worktree.changes_tip": "{branch} · {n} sem commit",
+  "worktree.close_confirm": "Fechar o worktree ‘{name}’?",
+  "worktree.close_dirty": "{n} alterações sem commit vão para a lixeira com a pasta. O branch fica.",
+  "worktree.merged": "{branch} mesclado",
+  "worktree.conflict": "A mesclagem parou por conflitos",
+  "worktree.failed": "Falha na ação do worktree",
+  "worktree.error.exists": "A pasta já existe: {path}",
+  "worktree.error.not_worktree": "Não é um git worktree",
+  "worktree.error.dirty": "O worktree tem alterações sem commit. Faça o commit primeiro.",
+  "worktree.error.detached": "O worktree não tem branch em checkout",
+  "worktree.error.no_repo": "Não é um repositório Git"
 }

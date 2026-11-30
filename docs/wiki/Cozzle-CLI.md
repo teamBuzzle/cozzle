@@ -113,6 +113,19 @@ cozzle workspace select <number>   # from 1
 cozzle workspace close <number>    # the last one is never closed
 ```
 
+## Worktrees
+
+One git worktree per agent, so agents on one repository do not overwrite each other's files. The repository is the one of the calling terminal's workspace (or its original repository when called from a worktree).
+
+```
+cozzle worktree new [branch] [--run <command>] [--focus]  # new branch (default agent-N) in <repo>.worktrees/<branch>, opened as a workspace
+cozzle worktree list                    # branch, path, changes, workspace
+cozzle worktree merge [branch]          # merge into the repository's current branch, then remove the worktree and `branch -d`
+cozzle worktree remove [branch] [--yes] # remove the worktree, keep the branch
+```
+
+Without a branch, `merge` and `remove` act on the calling worktree. `merge` refuses uncommitted changes and stops on conflicts, opening the repository's Git graph for the user. `remove` refuses uncommitted changes unless `--yes`, which moves the folder to the Trash. Nothing is forced.
+
 ## Browser
 
 cozzle picks the target tab in this order:[^commands]

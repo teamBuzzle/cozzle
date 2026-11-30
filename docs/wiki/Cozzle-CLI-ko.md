@@ -111,6 +111,19 @@ cozzle workspace select <번호>   # 1부터
 cozzle workspace close <번호>    # 마지막 하나는 닫지 않습니다
 ```
 
+## worktree
+
+에이전트마다 git worktree 하나. 한 저장소의 에이전트들이 서로 파일을 덮어쓰지 않습니다. 저장소는 부른 터미널의 워크스페이스 저장소입니다(worktree에서 부르면 원래 저장소).
+
+```
+cozzle worktree new [브랜치] [--run <명령>] [--focus]  # 새 브랜치(기본 agent-N)를 <저장소>.worktrees/<브랜치>에 만들고 워크스페이스로 엽니다
+cozzle worktree list                    # branch, path, changes, workspace
+cozzle worktree merge [브랜치]          # 저장소의 지금 브랜치로 병합한 뒤 worktree를 떼고 `branch -d`
+cozzle worktree remove [브랜치] [--yes] # worktree를 떼고 브랜치는 남깁니다
+```
+
+브랜치를 안 주면 `merge`·`remove`는 부른 worktree를 다룹니다. `merge`는 커밋 안 한 변경이 있으면 하지 않고, 충돌하면 멈춘 뒤 저장소의 Git 그래프를 사용자에게 엽니다. `remove`는 커밋 안 한 변경이 있으면 하지 않고, `--yes`면 폴더째 휴지통으로 보냅니다. 강제로 하는 것은 없습니다.
+
 ## 브라우저
 
 대상 탭은 이 순서로 고릅니다.[^commands]

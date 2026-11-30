@@ -896,5 +896,22 @@
   "agent.reason.sandbox_request": "sandbox request",
   "agent.reason.goal_proposal": "goal proposal",
   "app.git.invalid_path": "The path contains a line break",
-  "app.git.gitignore_not_file": ".gitignore is not a regular file"
+  "app.git.gitignore_not_file": ".gitignore is not a regular file",
+  "worktree.menu.claude": "New Worktree: Claude Code",
+  "worktree.menu.codex": "New Worktree: Codex",
+  "worktree.menu.shell": "New Worktree: Terminal",
+  "worktree.menu.merge": "Merge and Close Worktree",
+  "worktree.menu.close": "Close Worktree",
+  "worktree.branch_placeholder": "Branch name, Enter to create",
+  "worktree.changes_tip": "{branch} · {n} uncommitted",
+  "worktree.close_confirm": "Close worktree ‘{name}’?",
+  "worktree.close_dirty": "{n} uncommitted changes go to the Trash with the folder. The branch stays.",
+  "worktree.merged": "Merged {branch}",
+  "worktree.conflict": "Merge stopped on conflicts",
+  "worktree.failed": "Worktree action failed",
+  "worktree.error.exists": "Folder already exists: {path}",
+  "worktree.error.not_worktree": "Not a git worktree",
+  "worktree.error.dirty": "The worktree has uncommitted changes. Commit them first.",
+  "worktree.error.detached": "The worktree has no branch checked out",
+  "worktree.error.no_repo": "Not a Git repository"
 }

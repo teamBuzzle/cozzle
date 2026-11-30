@@ -896,5 +896,22 @@
   "agent.reason.sandbox_request": "サンドボックスの要求",
   "agent.reason.goal_proposal": "目標の提案",
   "app.git.invalid_path": "パスに改行が含まれています",
-  "app.git.gitignore_not_file": ".gitignore が通常のファイルではありません"
+  "app.git.gitignore_not_file": ".gitignore が通常のファイルではありません",
+  "worktree.menu.claude": "新しいworktreeでClaude Code",
+  "worktree.menu.codex": "新しいworktreeでCodex",
+  "worktree.menu.shell": "新しいworktreeでターミナル",
+  "worktree.menu.merge": "マージしてworktreeを閉じる",
+  "worktree.menu.close": "worktreeを閉じる",
+  "worktree.branch_placeholder": "ブランチ名、Enterで作成",
+  "worktree.changes_tip": "{branch} · 未コミット {n}件",
+  "worktree.close_confirm": "worktree「{name}」を閉じますか?",
+  "worktree.close_dirty": "未コミットの変更 {n}件はフォルダごとゴミ箱に移ります。ブランチは残ります。",
+  "worktree.merged": "{branch} をマージしました",
+  "worktree.conflict": "競合でマージが止まりました",
+  "worktree.failed": "worktreeの操作に失敗",
+  "worktree.error.exists": "フォルダが既にあります: {path}",
+  "worktree.error.not_worktree": "git worktreeではありません",
+  "worktree.error.dirty": "worktreeに未コミットの変更があります。先にコミットしてください。",
+  "worktree.error.detached": "worktreeでブランチがチェックアウトされていません",
+  "worktree.error.no_repo": "Gitリポジトリではありません"
 }

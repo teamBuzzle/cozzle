@@ -896,5 +896,22 @@
   "agent.reason.sandbox_request": "Sandbox-Anfrage",
   "agent.reason.goal_proposal": "Zielvorschlag",
   "app.git.invalid_path": "Der Pfad enthält einen Zeilenumbruch",
-  "app.git.gitignore_not_file": ".gitignore ist keine normale Datei"
+  "app.git.gitignore_not_file": ".gitignore ist keine normale Datei",
+  "worktree.menu.claude": "Neuer Worktree: Claude Code",
+  "worktree.menu.codex": "Neuer Worktree: Codex",
+  "worktree.menu.shell": "Neuer Worktree: Terminal",
+  "worktree.menu.merge": "Mergen und Worktree schließen",
+  "worktree.menu.close": "Worktree schließen",
+  "worktree.branch_placeholder": "Branch-Name, Enter zum Erstellen",
+  "worktree.changes_tip": "{branch} · {n} nicht committet",
+  "worktree.close_confirm": "Worktree „{name}“ schließen?",
+  "worktree.close_dirty": "{n} nicht committete Änderungen landen mit dem Ordner im Papierkorb. Der Branch bleibt.",
+  "worktree.merged": "{branch} gemergt",
+  "worktree.conflict": "Merge wegen Konflikten angehalten",
+  "worktree.failed": "Worktree-Aktion fehlgeschlagen",
+  "worktree.error.exists": "Ordner existiert bereits: {path}",
+  "worktree.error.not_worktree": "Kein Git-Worktree",
+  "worktree.error.dirty": "Der Worktree hat nicht committete Änderungen. Zuerst committen.",
+  "worktree.error.detached": "Im Worktree ist kein Branch ausgecheckt",
+  "worktree.error.no_repo": "Kein Git-Repository"
 }

@@ -60,6 +60,8 @@ mod term_find;
 mod term_link;
 #[path = "term_scroll.rs"]
 mod term_scroll;
+#[path = "worktree_view.rs"]
+mod worktree_view;
 
 /// 탭에 알림을 띄운 뒤 이만큼 안에 온 "마쳤다" 터미널 알림은 보내지 않는다.
 const DONE_QUIET: std::time::Duration = std::time::Duration::from_secs(90);
@@ -228,6 +230,9 @@ pub struct CozzleApp {
     /// 파일 목록에서 이름을 적는 중인 줄.
     file_edit: Option<FileEdit>,
     file_input: Entity<InputState>,
+    /// 새 worktree의 브랜치 이름을 적는 중인 (워크스페이스 폴더, 원래 저장소, 띄울 에이전트).
+    worktree_ask: Option<(PathBuf, PathBuf, Option<Agent>)>,
+    worktree_input: Entity<InputState>,
     /// 파일 목록에서 잘라내거나 복사해 둔 항목. 참이면 잘라내기다.
     file_clip: Option<(PathBuf, bool)>,
     sidebar_hidden: bool,
@@ -403,6 +408,22 @@ impl CozzleApp {
             },
         )
         .detach();
+        let worktree_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("worktree.branch_placeholder")));
+        cx.subscribe_in(
+            &worktree_input,
+            window,
+            |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.commit_worktree_branch(window, cx),
+                // 다른 곳을 누르면 만들지 않고 닫는다.
+                InputEvent::Blur => {
+                    this.worktree_ask = None;
+                    cx.notify();
+                }
+                _ => {}
+            },
+        )
+        .detach();
         let settings = Settings::load();
         let shell_args_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -515,6 +536,8 @@ impl CozzleApp {
             rename_input,
             file_edit: None,
             file_input,
+            worktree_ask: None,
+            worktree_input,
             file_clip: None,
             sidebar_hidden: false,
             inspector_hidden: false,
@@ -611,6 +634,7 @@ impl CozzleApp {
         crate::test_input::start(window, cx);
         Self::watch_files(window, cx);
         Self::watch_agent_states(cx);
+        Self::watch_worktrees(cx);
         // 터미널에 누른 키는 그 탭의 입력으로 적는다. 바로 뒤의 메아리를 에이전트의 일로 치지 않게 한다.
         let weak = cx.weak_entity();
         cx.intercept_keystrokes(move |_, window, cx| {
@@ -2368,6 +2392,7 @@ impl CozzleApp {
                 )
             })
             .collect();
+        entries.extend(self.worktree_entries(workspace));
         entries.extend(path_entries(root, None, tr("common.copy_path")));
         if self.workspaces.len() > 1 {
             entries.push(separator());
@@ -4095,7 +4120,10 @@ impl Render for CozzleApp {
                 if this.menu.is_some() {
                     this.close_menu(cx);
                     cx.notify();
-                } else if this.renaming.take().is_some() || this.file_edit.take().is_some() {
+                } else if this.renaming.take().is_some()
+                    || this.file_edit.take().is_some()
+                    || this.worktree_ask.take().is_some()
+                {
                     this.focus_active(window, cx);
                     cx.notify();
                 }
@@ -5264,6 +5292,7 @@ impl CozzleApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(ws.name.clone()),
             )
+            .children(self.worktree_badge(index, ws))
             // 탭 줄처럼 보고 있는 워크스페이스는 늘, 다른 것은 마우스를 올리면 닫기 단추를 보인다.
             // 하나 남은 워크스페이스는 닫지 않으므로(`remove_workspace`) 흐리게 두고 까닭을 알린다.
             .map(|h| {
@@ -5318,7 +5347,10 @@ impl CozzleApp {
                 }
                 d.max_h(px(ROW_HEIGHT + rows * amount)).overflow_hidden()
             })
+            // worktree는 원래 저장소 아래에 들여 보인다.
+            .when(ws.worktree_of.is_some(), |d| d.pl(px(12.)))
             .child(header)
+            .children(self.worktree_input_row(ws))
             .when(ws.open || fold.is_some(), |list| {
                 let ids: Vec<usize> = ws.tabs.iter().map(|t| t.id).collect();
                 let blocks: Vec<(usize, Div)> = ws

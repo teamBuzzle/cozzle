@@ -896,5 +896,22 @@
   "agent.reason.sandbox_request": "demande de sandbox",
   "agent.reason.goal_proposal": "proposition d’objectif",
   "app.git.invalid_path": "Le chemin contient un saut de ligne",
-  "app.git.gitignore_not_file": ".gitignore n’est pas un fichier ordinaire"
+  "app.git.gitignore_not_file": ".gitignore n’est pas un fichier ordinaire",
+  "worktree.menu.claude": "Nouveau worktree : Claude Code",
+  "worktree.menu.codex": "Nouveau worktree : Codex",
+  "worktree.menu.shell": "Nouveau worktree : Terminal",
+  "worktree.menu.merge": "Fusionner et fermer le worktree",
+  "worktree.menu.close": "Fermer le worktree",
+  "worktree.branch_placeholder": "Nom de branche, Entrée pour créer",
+  "worktree.changes_tip": "{branch} · {n} non validés",
+  "worktree.close_confirm": "Fermer le worktree « {name} » ?",
+  "worktree.close_dirty": "{n} modifications non validées partent à la corbeille avec le dossier. La branche reste.",
+  "worktree.merged": "{branch} fusionnée",
+  "worktree.conflict": "Fusion arrêtée sur des conflits",
+  "worktree.failed": "Échec de l’action sur le worktree",
+  "worktree.error.exists": "Le dossier existe déjà : {path}",
+  "worktree.error.not_worktree": "Ce n’est pas un git worktree",
+  "worktree.error.dirty": "Le worktree a des modifications non validées. Validez-les d’abord.",
+  "worktree.error.detached": "Aucune branche n’est extraite dans le worktree",
+  "worktree.error.no_repo": "Ce n’est pas un dépôt Git"
 }

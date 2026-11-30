@@ -145,9 +145,9 @@ fn scrub(result: Result<Value, String>, secrets: &[&str]) -> Result<Value, Strin
     }
 }
 
-struct Args {
+pub(super) struct Args {
     words: Vec<String>,
-    flags: HashMap<String, String>,
+    pub(super) flags: HashMap<String, String>,
 }
 
 impl Args {
@@ -167,7 +167,7 @@ impl Args {
         Self { words, flags }
     }
 
-    fn word(&self, i: usize) -> Option<&str> {
+    pub(super) fn word(&self, i: usize) -> Option<&str> {
         self.words.get(i).map(String::as_str)
     }
 
@@ -176,7 +176,7 @@ impl Args {
         self.words.get(i..).map(|w| w.join(" ")).unwrap_or_default()
     }
 
-    fn has(&self, flag: &str) -> bool {
+    pub(super) fn has(&self, flag: &str) -> bool {
         self.flags.contains_key(flag)
     }
 
@@ -384,6 +384,7 @@ impl CozzleApp {
             ),
             Some("search") => Answer::Now(self.search_command(&args, caller)),
             Some("git") => Answer::Now(self.git_command(&args, caller)),
+            Some("worktree") => Answer::Now(self.worktree_command(&args, caller, window, cx)),
             Some("panel") => Answer::Now(match args.word(1).and_then(parse_panel) {
                 Some(panel) => {
                     // 예전 이름 `sessions`는 에이전트 패널의 세션 탭으로 간다.

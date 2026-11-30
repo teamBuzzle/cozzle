@@ -896,5 +896,22 @@
   "agent.reason.sandbox_request": "샌드박스 요청",
   "agent.reason.goal_proposal": "목표 제안",
   "app.git.invalid_path": "경로에 줄바꿈이 있습니다",
-  "app.git.gitignore_not_file": ".gitignore가 일반 파일이 아닙니다"
+  "app.git.gitignore_not_file": ".gitignore가 일반 파일이 아닙니다",
+  "worktree.menu.claude": "새 worktree에서 Claude Code",
+  "worktree.menu.codex": "새 worktree에서 Codex",
+  "worktree.menu.shell": "새 worktree에서 터미널",
+  "worktree.menu.merge": "병합하고 worktree 닫기",
+  "worktree.menu.close": "worktree 닫기",
+  "worktree.branch_placeholder": "브랜치 이름, Enter로 만들기",
+  "worktree.changes_tip": "{branch} · 커밋 안 한 변경 {n}개",
+  "worktree.close_confirm": "‘{name}’ worktree를 닫을까요?",
+  "worktree.close_dirty": "커밋 안 한 변경 {n}개가 폴더째 휴지통으로 갑니다. 브랜치는 남습니다.",
+  "worktree.merged": "{branch} 병합함",
+  "worktree.conflict": "충돌로 병합이 멈췄습니다",
+  "worktree.failed": "worktree 작업 실패",
+  "worktree.error.exists": "이미 있는 폴더입니다: {path}",
+  "worktree.error.not_worktree": "git worktree가 아닙니다",
+  "worktree.error.dirty": "worktree에 커밋 안 한 변경이 있습니다. 먼저 커밋하세요.",
+  "worktree.error.detached": "worktree에 체크아웃한 브랜치가 없습니다",
+  "worktree.error.no_repo": "Git 저장소가 아닙니다"
 }

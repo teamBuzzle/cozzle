@@ -896,5 +896,22 @@
   "agent.reason.sandbox_request": "solicitud de sandbox",
   "agent.reason.goal_proposal": "propuesta de objetivo",
   "app.git.invalid_path": "La ruta contiene un salto de línea",
-  "app.git.gitignore_not_file": ".gitignore no es un archivo normal"
+  "app.git.gitignore_not_file": ".gitignore no es un archivo normal",
+  "worktree.menu.claude": "Nuevo worktree: Claude Code",
+  "worktree.menu.codex": "Nuevo worktree: Codex",
+  "worktree.menu.shell": "Nuevo worktree: Terminal",
+  "worktree.menu.merge": "Fusionar y cerrar worktree",
+  "worktree.menu.close": "Cerrar worktree",
+  "worktree.branch_placeholder": "Nombre de rama, Enter para crear",
+  "worktree.changes_tip": "{branch} · {n} sin confirmar",
+  "worktree.close_confirm": "¿Cerrar el worktree ‘{name}’?",
+  "worktree.close_dirty": "{n} cambios sin confirmar irán a la papelera con la carpeta. La rama se conserva.",
+  "worktree.merged": "{branch} fusionada",
+  "worktree.conflict": "La fusión se detuvo por conflictos",
+  "worktree.failed": "Falló la acción del worktree",
+  "worktree.error.exists": "La carpeta ya existe: {path}",
+  "worktree.error.not_worktree": "No es un git worktree",
+  "worktree.error.dirty": "El worktree tiene cambios sin confirmar. Confírmalos primero.",
+  "worktree.error.detached": "El worktree no tiene una rama activa",
+  "worktree.error.no_repo": "No es un repositorio Git"
 }

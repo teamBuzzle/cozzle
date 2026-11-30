@@ -24,6 +24,7 @@ UI labels below are given in English. The user's UI may be in another language, 
 - When you point the user at a file or line, open it with `cozzle open <file> --line N` instead of only writing the path.
 - When you finish or need the user's input, send `cozzle notify "<title>" "<body>"`. It goes to the in-app list and, unless the user turned system notifications off, to the OS. Send it for completions and requests only, not progress.
 - Write the title and body in the language the user writes to you in, because cozzle shows them as you send them. If the conversation does not show it, use the cozzle UI language from `cozzle settings get language` (a code such as `ko` or `de`; `system` means the OS language).
+- When the user asks you to work in parallel with other agents in one repository, start each in its own git worktree with `cozzle worktree new [branch] --run claude` (or `codex`), because agents sharing one checkout overwrite each other's files. The worktree opens as its own workspace beside the repository on a new branch. Commit there, then `cozzle worktree merge <branch>` merges it into the repository's current branch and closes it; on conflicts it stops and opens the Git graph for the user.
 - Workspaces, tabs and browser URLs are restored when cozzle restarts, and running Claude Code and Codex sessions resume with `--resume`.
 </tabs>
 
@@ -168,6 +169,10 @@ cozzle tab send <id|self> <text>          # type without Enter
 cozzle tab read <id|self> [--lines 40]    # terminal screen text
 cozzle tab select <id> | close <id> | rename <id> <name>
 cozzle workspace list | open <path> | select <n> | close <n>
+cozzle worktree new [branch] [--run <cmd>] [--focus]  # new branch (default agent-N) in <repo>.worktrees/<branch>, opened as a workspace; --run starts there
+cozzle worktree list                      # branch, path, changes, workspace (null when not open)
+cozzle worktree merge [branch]            # no branch: this worktree; uncommitted changes refuse; conflicts stop for the user
+cozzle worktree remove [branch] [--yes]   # keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
 Other:
 cozzle open <file> [--line N]             # editor tab; switches to it if already open
 cozzle agents [id|self]                   # subagents of that tab's Claude Code or Codex (name, type, state, elapsed, parent)
