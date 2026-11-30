@@ -24,6 +24,15 @@ use crate::workspace::quiet_git;
 const SETTLE: Duration = Duration::from_millis(800);
 /// Gap between the end of the line and the annotation.
 const GAP: f32 = 32.;
+/// `--no-textconv`: a repository's attributes and config could name a textconv program.
+const BLAME_ARGS: &[&str] = &["blame", "--no-textconv", "--porcelain", "--contents", "-", "--"];
+/// `--no-show-signature`: signature checks run a program the repository config names.
+const LOG_ARGS: &[&str] = &[
+    "log",
+    "--no-show-signature",
+    "--no-walk=unsorted",
+    "--format=%H%x00%B%x01",
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Commit {
@@ -111,7 +120,7 @@ fn messages(dir: &Path, hashes: &[&str]) -> HashMap<String, String> {
         return HashMap::new();
     }
     let Ok(out) = quiet_git(dir)
-        .args(["log", "--no-walk=unsorted", "--format=%H%x00%B%x01"])
+        .args(LOG_ARGS)
         .args(hashes)
         .stderr(Stdio::null())
         .output()
@@ -173,7 +182,7 @@ fn run(file: &Path, text: &str) -> Found {
 /// Blames `text` as the content of `name`. `None` for untracked files and on any error.
 fn blame_text(dir: &Path, name: &Path, text: &str) -> Option<Blame> {
     let mut child = quiet_git(dir)
-        .args(["blame", "--porcelain", "--contents", "-", "--"])
+        .args(BLAME_ARGS)
         .arg(name)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -483,7 +492,15 @@ impl Render for Card {
 
 #[cfg(test)]
 mod tests {
-    use super::{Path, absolute_date, annotation, parse, parse_messages, run, stamp};
+    use super::{
+        BLAME_ARGS, LOG_ARGS, Path, absolute_date, annotation, parse, parse_messages, run, stamp,
+    };
+
+    #[test]
+    fn git_args_turn_off_repository_programs() {
+        assert!(BLAME_ARGS.contains(&"--no-textconv"));
+        assert!(LOG_ARGS.contains(&"--no-show-signature"));
+    }
 
     const OUT: &str = "\
 1111111111111111111111111111111111111111 1 1 2
