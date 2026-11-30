@@ -11,10 +11,11 @@ cozzle is an Agentic Development Environment (ADE): one native window where you 
 ## Highlights
 
 - **Agents use the browser you see.** Claude Code and Codex open pages, click, fill forms, read the console and network, and draw boxes and labels on the page, all in the browser tab in front of you.
-- **One git worktree per agent.** Start Claude Code, Codex or a terminal in its own worktree from the sidebar, then bring the work back with **Merge and Close Worktree**. Agents do the same with `cozzle worktree`.
+- **Try one task with several agents, then compare.** Each agent works in its own git worktree. **Try with Several Agents…** starts them on the same task, **Compare Side by Side** shows the results in columns, and **Merge This and Close the Others** keeps the best one.
 - **Made for running several agents.** Split the view into panes. A tab whose agent waits for you gets a yellow border, tabs show unread counts, and **Needs You** sits at the top of Notifications.
 - **Answer permission prompts without finding the terminal.** Claude Code's permission requests and questions show as a card; click **Allow**, **Deny** or an option, or use the buttons in the system notification.
-- **Sessions come back.** Reopen cozzle and your workspaces, tabs, panes and browser addresses return, and agents continue where they left off (`claude --resume`, `codex resume`). Quit with **Keep Running in Background** and the terminals keep running.
+- **Hand code to an agent from the editor.** **Fix with Agent** on a problem and **Ask Agent** on a selection send code only when you click, and a proposed change is applied only when you approve it.
+- **Sessions come back.** Reopen cozzle and your workspaces, tabs, panes and browser addresses return, and agents continue where they left off. Quit with **Keep Running in Background** and the terminals keep running.
 - **Plan limits and context in the status bar.** 5-hour and weekly limits and the context left for each running agent, read locally from Claude Code's status line.
 - **Native, local-first, MIT.** Rust + gpui, the Ghostty terminal engine and the system web view. No account, no cozzle server, no telemetry.
 
@@ -48,81 +49,119 @@ Windows (x86_64): download `cozzle-<version>-windows-x86_64.zip` from [Releases]
 
 ## Features
 
-**Parallel agents** ([details](docs/wiki/Workspaces-and-Tabs.md))
-- Open several project folders as workspaces. Each workspace has its own tabs: terminal, browser, Git graph and file editor.
-- One git worktree per agent: right-click a repository workspace → **New Worktree: Claude Code**, **New Worktree: Codex** or **New Worktree: Terminal**. The worktree opens as a workspace under its repository and shows its branch and uncommitted changes. **Merge and Close Worktree** merges the branch into the repository's current branch, removes the worktree and deletes the branch; it never forces, and on conflicts it stops and opens the Git graph. Agents use `cozzle worktree new|list|merge|remove`.
-- Split view: each workspace's center is a set of panes, each with its own tab bar. `⌘D` / `⇧⌘D` open a terminal to the right or below, `⌥⌘←` / `⌥⌘→` move between panes, `⌘\` splits or joins the view, and dragging a tab to the edge of a pane splits it there.
-- Command palette (`⇧⌘P`) runs any action by name.
+Every feature is listed here in one line. Commands, options and setting names are in the [wiki](docs/wiki/Home.md).
+
+**Workspaces, tabs and panes** ([details](docs/wiki/Workspaces-and-Tabs.md))
+- Open several project folders as workspaces, each with its own tabs.
+- Four kinds of tab: terminal, browser, Git graph and file editor.
+- Split the view into panes, each with its own tab bar; drag a tab to the edge of a pane to split there, and drag a border to resize.
+- Rename, reorder, duplicate and close tabs; a tab's icon shows the program or page in it.
+- The command palette runs any action by name.
+- Hold `⌘` for a few seconds to see shortcut hints on buttons and tabs.
+- Resize or hide the left sidebar and the right panel.
+- Session restore: reopen cozzle and your workspaces, tabs, panes, browser addresses and open files come back.
+- Motion is switched off when the system's reduce motion setting is on.
+
+**Parallel agents** ([details](docs/wiki/Workspaces-and-Tabs.md#worktree-per-agent))
+- One git worktree per agent: start Claude Code, Codex or a terminal in its own worktree and branch from a repository's right-click menu.
+- A worktree opens as a workspace under its repository and shows its branch and uncommitted changes.
+- **Merge and Close Worktree** brings the branch back into the repository and cleans up; **Close Worktree** keeps the branch.
+- **Try with Several Agents…** gives the same task to up to four agents, each in its own worktree.
+- **Compare Side by Side** shows one column per attempt, with its changes and a preview of its page.
+- **Take This File** copies one file from another attempt.
+- **Merge This and Close the Others** keeps the attempt you choose.
+- Nothing is forced: a conflict stops and opens the Git graph, and uncommitted work is never thrown away without asking.
+- Agents can start and merge worktrees themselves with the cozzle CLI.
 
 **Agents and attention** ([details](docs/wiki/AI-Agents.md))
-- When you run `claude` or `codex` in a cozzle terminal (zsh, bash or sh), cozzle passes the cozzle CLI guide to the agent (a short note plus a `cozzle` skill plugin via `--plugin-dir` for Claude Code; a short `developer_instructions` note for Codex, with the skill installable in Settings), so the agent knows it can drive the browser, terminals and editor. Subcommands such as `claude mcp` or `codex login` are left untouched.
-- Each agent's tab row in the sidebar shows its branch and state: **Working**, **Needs Input** or **Done**. A tab that waits for you has a yellow border until you look at it.
-- Notifications: a finished Claude Code turn (with the first line of its last reply), permission requests, terminal notifications and `cozzle notify` from agents. They also go out as system notifications for tabs you are not looking at. Each tab shows its unread count, and **Needs You** lists open requests at the top.
-- Permission card: when Claude Code asks for a permission, a question or a plan approval, a card shows the command, file or options. **Allow**, **Allow for Session**, **Deny** or an option is answered in that terminal for you. On macOS the notification itself has **Allow** and **Deny**.
-- Subagents and agent teams: subagents (Claude Code's Agent tool, Codex `spawn_agent`) are listed under the tab that started them; click one to open its live, read-only log in a pane beside the lead. Agent team teammates open as terminal tabs beside the lead instead of tmux panes.
-- Status bar shows each running agent's model, remaining context and plan limits (5-hour, weekly, per-model weekly and extra usage).
-- Agent panel shows the workspace's Claude Code and Codex setup (CLAUDE.md, AGENTS.md, skills, rules, commands, agents, MCP servers, plugins) and, in its Sessions tab, recent sessions to resume.
+- Run `claude` or `codex` in a cozzle terminal as usual; cozzle tells the agent how to use the browser, terminals and editor, with nothing to set up.
+- Each agent's tab row shows its branch and state: **Working**, **Needs Input** or **Done**.
+- A tab that waits for you has a yellow border until you look at it.
+- Notifications for finished turns, permission requests and messages from agents, in the app and as system notifications; click one to go to its tab.
+- Each tab shows its unread count, and **Needs You** gathers every open request at the top of Notifications.
+- Permission card: answer a permission, question or plan approval with **Allow**, **Allow for Session**, **Deny** or an option; on macOS the system notification has the buttons too.
+- Subagents are listed under the tab that started them; click one to watch its live, read-only log beside the lead.
+- Agent team teammates open as terminal tabs beside their lead.
+- The status bar shows each running agent's model, remaining context and plan limits (5-hour, weekly, per-model weekly and extra usage).
+- The Agent panel shows what Claude Code and Codex load in the workspace: rules, skills, subagents, commands, MCP servers and hooks.
+- The Sessions list shows recent sessions; **Resume This Session** continues one.
+- After a restart, agents that were running continue their sessions in the same tabs.
+- Keep awake: the computer does not sleep while an agent works (macOS and Linux).
+- Skip permission prompts: an optional switch, off by default.
 - Other terminal agents (Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode) get their tab name, Working and Needs Input from their own notifications or bell, and session restore where they document one ([details](docs/wiki/AI-Agents.md#other-terminal-agents)).
-- Session restore: quit and reopen cozzle and your workspaces, tabs, panes and browser addresses come back, and agent sessions that were running continue (`claude --resume`, `codex resume`).
-- Keep awake: while an agent is working, cozzle stops the machine from sleeping (`caffeinate` on macOS, `systemd-inhibit` on Linux). Can be turned off.
-- Skip permission prompts: a toggle that starts Claude Code with `--permission-mode bypassPermissions` and Codex with `--dangerously-bypass-approvals-and-sandbox`. **It is off by default**; turn it on in Settings. It applies only to commands you type in a terminal (see [Why enterprises can trust cozzle](#enterprise)).
 
 **Terminal** ([details](docs/wiki/Terminal.md))
-- Terminal tabs run on the Ghostty terminal engine (via `gpui-cn`) and can use your Ghostty font and colors.
-- Terminals run in a small background host, so shells and agents keep running when cozzle restarts for an update. When you quit while agents work, cozzle asks: **End All and Quit** or **Keep Running in Background**.
-- Find in the terminal (`⌘F`), adjustable font size, and macOS line-editing keys (`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`) mapped to what the shell understands.
+- Terminal tabs run on the Ghostty terminal engine and can use your Ghostty font and colors.
+- Terminals keep running when cozzle restarts or updates.
+- When you quit while something runs, choose **End All and Quit** or **Keep Running in Background**.
+- A tab is named after the program running in it, such as Claude Code or `npm run dev`.
+- Find text in the terminal, including the scrollback.
+- Click a link to open it in the cozzle browser or your default browser, or to copy it.
+- Paste an image for Claude Code or Codex to read; files paste as paths, and a multi-line paste asks first.
+- Right-click menu: copy, paste, clear, split and open a new terminal in the same folder.
+- Font, size, color theme, cursor, bell and scrollback settings.
+- macOS line-editing keys such as `⌘←` and `⌥⌫` work as in other apps.
+- Closing a tab with a running program asks first.
 
 **Browser** ([details](docs/wiki/Browser.md))
-- Browser tabs use the operating system's web view (WKWebView on macOS). Sign in once and every tab stays signed in.
-- The address bar opens web addresses, local files (`/path`, `~/path`, `file:///…`) and searches on the engine you choose in Settings.
-- Viewport presets: fit, mobile 390×844, tablet 820×1180, PC 1440×900, TV 1920×1080.
-- Web inspector, plus console, network, storage, cookie and performance readouts that agents can query.
-- Agents can draw boxes, highlights, arrows and labels on top of the page to show you what they mean. Drawings do not block clicks and follow scrolling.
-- Saved logins keep passwords in the macOS Keychain; agents can fill them on the exact site but never see them. Extensions (macOS 15.4 or later) and user scripts are installed only by you.
+- Browser tabs use the operating system's web view; sign in once and every tab stays signed in, also after a restart.
+- The address bar opens web addresses and local files, and searches with the search engine you choose.
+- Device presets: fit, mobile, tablet, PC and TV sizes.
+- Agents click, type, read the page, the console and the network in the tab you see.
+- Agents draw boxes, highlights, arrows and labels on the page to show you what they mean.
+- Page tools (WebMCP): when a site offers tools for AI agents, agents use them instead of clicking through the page.
+- Page dialogs (alert, confirm, prompt) show as a card in their tab, so other tabs stay usable (macOS).
+- Downloads go to your Downloads folder.
+- Saved logins (macOS): passwords stay in the Keychain, and agents fill them on the exact site without ever seeing them; cozzle asks you first.
+- Passkeys stay with you: only you can start a passkey request, never an agent (signed macOS release).
+- Extensions (macOS 15.4 or later) and user scripts, installed only by you.
+- Web inspector, zoom, a start page for new tabs, and printing on macOS.
 
 **Git** ([details](docs/wiki/Git-Graph.md))
-- Git graph tab: commit lanes, branch and tag columns, search and commit details. A toolbar for fetch, pull, push, branch and stash, and right-click menus to check out, create branches and tags, cherry-pick, revert, merge, rebase, squash, drop, edit messages and compare commits.
-- Conflicts: a bar shows the operation and conflicted files, with **Accept Current**, **Accept Incoming**, **Accept Both** per file or per conflict. Destructive operations (hard reset, force push, deleting a branch or tag) ask before they run.
-- Source Control panel: changes per repository, stage, unstage and discard, commit (`⌘↩`), Commit & Push, Commit & Sync and amend.
-- Author avatars in the graph (see [Network access](#network-access) for exactly what is sent).
+- Git graph tab: commit lanes, branch and tag labels, author avatars, search and commit details with the changed files.
+- The graph stays current by fetching in the background.
+- Toolbar: fetch, pull, push, publish a branch, create a branch and stash.
+- Graph actions from the right-click menu: check out, create branches and tags, cherry-pick, revert, merge, rebase, reset, squash, drop, edit a message, compare commits and open on GitHub.
+- Stashes appear on the graph: apply, pop, show, branch from or drop them.
+- Conflicts bar: shows the operation and the conflicted files, with **Accept Current**, **Accept Incoming** and **Accept Both** per file or per conflict.
+- Conflicts with a certain answer are resolved for you, and a resolution you made once is reused.
+- Actions that lose work (hard reset, force push, deleting a branch or tag) ask first.
+- Source Control panel: see changes per repository, stage, unstage, discard, commit, Commit & Push, Commit & Sync, amend, switch branches and stash.
 
-**Files and search** ([details](docs/wiki/Side-Panels.md))
-- File tree with Git status, and a right-click menu to create, rename, move, copy and delete (to the Trash) inside the workspace.
-- **AI Editing** under the tree lists the files Claude Code or Codex just edited.
-- Editor tabs with syntax highlighting for Rust, TypeScript/TSX, JavaScript, Python, Go, HTML, CSS, JSON, TOML, YAML, Markdown and Bash, and language servers (completion, go to definition, error marks) in folders you trust. Save with `⌘S`.
-- Search panel: case, whole word and regular expression, include and exclude globs, and replace across the workspace (tracked and untracked files, also outside Git).
+**Files and editor** ([details](docs/wiki/File-Editor.md))
+- File tree with Git status colors and a right-click menu to create, rename, move, copy and delete (to the Trash).
+- **AI Editing** under the tree lists the files an agent is editing or just edited, with the agent's name.
+- Editor tabs with syntax highlighting for 12 languages, including Rust, TypeScript, Python and Go.
+- Language servers: completion, hover cards with types and documentation, and go to definition.
+- Problems are shown inline, colored by severity, with the message at the end of the line.
+- A problem count in the corner; `F8` and `⇧F8` go to the next and previous problem.
+- Quick fixes for a problem, from its hover card or the keyboard.
+- **Fix with Agent** sends a problem to Claude Code or Codex.
+- **Ask Agent** asks about the selected lines; a proposed change shows as a diff that you **Apply** or **Discard**.
+- Commit info on the cursor line: who changed it, when and in which commit; hover for details.
+- Plain-language file errors with actions: **Reload from Disk** or **Keep My Changes** when a file changed on disk, and **Retry** when a save fails.
+- Language-server hints with one click: **Trust** the folder, **Install** a missing server or **Retry** a stopped one.
+- A tab with unsaved changes is marked, and closing it asks first.
+
+**Search** ([details](docs/wiki/Side-Panels.md#search))
+- Search the whole workspace as you type, with match case, whole word and regular expression.
+- Limit the search to files you include or exclude.
+- Replace one match, one file or everything.
+
+**Settings and updates** ([details](docs/wiki/Settings.md))
+- Every setting can apply to **All Projects** or only to **This Project**, in a file your team can share.
+- Search the settings by name.
+- The interface comes in 8 languages and follows the system language by default.
+- **Update Now** downloads and checks the new version and restarts where you were, with terminals still running (macOS; Linux offers **Download**).
+- A list of every shortcut, and a full menu bar on macOS.
 
 **Privacy**: everything runs on your machine, with no telemetry. Every network request cozzle makes is listed in [Why enterprises can trust cozzle](#enterprise).
 
-**Parallel agents with worktrees**
-- Right-click a repository and choose **Try with Several Agents…** (or run `cozzle worktree new --agent claude --count 3 --prompt "<task>"`): each agent gets its own git worktree and branch and starts on the same task.
-- **Compare Side by Side** shows one column per worktree with its changes since the base branch and a preview of its dev server; **Take This File** copies one file across.
-- **Merge This and Close the Others** keeps the winner. Up to 4 agents per run and 8 per repository; nothing is forced.
-
 ## cozzle CLI for agents
 
-Inside a cozzle terminal, the `cozzle` command controls the app. Agents get the full guide automatically ([`src/agent_guide.md`](src/agent_guide.md)); you can print it with `cozzle guide`.
+`cozzle` is a command that controls the app from inside a cozzle terminal: tabs, the browser, files, worktrees and notifications. Agents get it and its guide automatically when you start `claude` or `codex` in a cozzle terminal, so there is nothing to set up. For example, `cozzle browser open http://localhost:3000` opens a page in the browser tab you see.
 
-```sh
-cozzle browser open http://localhost:3000   # open in the shared browser tab, wait for load
-cozzle browser snapshot                     # clickable elements with refs (e1, e2, ...)
-cozzle browser click e3
-cozzle browser fill e5 "hello@example.com"
-cozzle browser draw box e7 --label "This button overflows"
-cozzle browser console                      # console output and JS errors
-cozzle tab new terminal --name dev --run "pnpm dev"
-cozzle tab read 4 --lines 40
-cozzle open src/main.rs --line 42           # show a file in an editor tab
-cozzle notify "Done" "Tests pass"
-```
-
-Output is [TOON](https://github.com/toon-format/toon), a compact JSON notation that saves tokens. Errors go to stderr with exit code 1. For example, `cozzle tab list` prints:
-
-```
-[2]{id,workspace,kind,title,cwd,active}:
-  3,1,terminal,zsh,/Users/me/app,true
-  4,1,browser,"localhost:3000",/Users/me/app,false
-```
+Every command is in the [cozzle CLI](docs/wiki/Cozzle-CLI.md) wiki page.
 
 ## Keyboard shortcuts
 
@@ -130,25 +169,14 @@ Output is [TOON](https://github.com/toon-format/toon), a compact JSON notation t
 |---|---|
 | Command palette | `⇧⌘P` |
 | New terminal / browser / Git graph tab | `⌘T` / `⇧⌘B` / `⇧⌘H` |
-| Close / rename tab | `⌘W` / `F2` |
 | Split right / down with a new terminal | `⌘D` / `⇧⌘D` |
-| Split or join view / previous or next pane | `⌘\` / `⌥⌘←`, `⌥⌘→` |
-| Next / previous tab | `⇧⌘]` / `⇧⌘[` (also `⌃⇥` / `⌃⇧⇥`) |
+| Next / previous tab | `⇧⌘]` / `⇧⌘[` |
 | Go to tab 1–10 / workspace 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
-| New / close workspace | `⌘N` / `⇧⌘W` |
-| Toggle left sidebar / right panel | `⌘B` / `⌥⌘B` |
 | Files / Source Control / Search / Agent | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
-| Notifications / clear all | `⇧⌘N` / `⌥⌘K` |
+| Ask Agent (in the editor) | `⇧⌘I` |
 | Settings | `⌘,` |
-| Commit / push | `⌘↩` / `⌥⌘P` |
-| Browser: address bar / reload / back / forward | `⌘L` / `⌘R` / `⌘[` / `⌘]` |
-| Browser: cycle viewport size | `⇧⌘M` |
-| Save file | `⌘S` |
-| Find in terminal / next or previous search result | `⌘F` / `F4`, `⇧F4` |
 
-Duplicate Tab is in the command palette.
-
-On Linux and Windows, `⌘` becomes `Ctrl`, and letter keys get an extra modifier so shell keys such as `Ctrl+W` and `Ctrl+L` keep working. The Settings panel shows the exact keys for your system.
+All shortcuts, and the keys for Linux and Windows, are in [Keyboard shortcuts](docs/wiki/Keyboard-Shortcuts.md).
 
 <a id="enterprise"></a>
 ## Why enterprises can trust cozzle
@@ -162,23 +190,33 @@ On Linux and Windows, `⌘` becomes `Ctrl`, and letter keys get an extra modifie
 
 | When | Request | What is sent |
 |---|---|---|
-| A Git graph tab shows commit authors | Avatar image from Gravatar (`gravatar.com/avatar/<md5>`). For `users.noreply.github.com` addresses, from GitHub (`avatars.githubusercontent.com`, `github.com`). When the repository's `origin` is on github.com, first `GET https://api.github.com/repos/<owner>/<repo>/commits` to find the author's GitHub avatar | Gravatar: only the MD5 hash of the author email. GitHub noreply: the user id or login that is already public in the address. GitHub API: the repository name and commit hashes, never the email and no sign-in token. Images are cached in `~/.cache/cozzle/avatars`. A "no image" answer is remembered for a day; network errors are not remembered. |
+| A Git graph tab shows commit authors | Avatar image from Gravatar (`gravatar.com/avatar/<md5>`). For `users.noreply.github.com` addresses, from GitHub (`avatars.githubusercontent.com`, `github.com`). When the repository's `origin` is on github.com, first `GET https://api.github.com/repos/<owner>/<repo>/commits` to find the author's GitHub avatar | Gravatar: only the MD5 hash of the author email. GitHub noreply: the user id or login that is already public in the address. GitHub API: the repository name and commit hashes, never the email and no sign-in token. Images are cached in `~/.cache/cozzle/avatars-v2`. A "no image" answer is remembered for a day; network errors are not remembered. |
 | You type words that are not an address into the browser address bar | A search on the engine chosen in Settings → Browser → Search engine: Google (default), Bing, DuckDuckGo, Naver, Daum, Nate, Yahoo! JAPAN, Baidu, Qwant, WEB.DE or UOL | Only the text you typed. |
 | cozzle checks for a new version: 10 seconds after launch, then every 6 hours, and when you choose Check for Updates… in the menu | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`. **Update Now** then downloads the release zip and `SHA256SUMS.txt` from `github.com`, `release-assets.githubusercontent.com` and `objects.githubusercontent.com`. In a build from source, **Install** instead runs `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh \| sh` in a visible terminal tab, which fetches the script from `raw.githubusercontent.com` and then the release files above. | Nothing. No sign-in, only the header `User-Agent: cozzle/<version>`. To stop the automatic check, turn off Settings → General → Check for updates automatically, or set `"updateCheck": false` in `~/.config/cozzle/settings.json`. A workspace settings file cannot turn it off or on. |
 
-**Claude usage needs no network.** cozzle does not read your Claude Code sign-in token or the Keychain, and it does not call any usage API. When you run `claude` in a cozzle terminal, cozzle adds `--settings` that sets the status line command to `cozzle-cli statusline`. That command saves the status line JSON from Claude Code (model, context, plan limits) to `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json` (mode 0600; files older than 7 days are deleted). Then it runs your own status line command, but only one set in managed policy or in your `~/.claude/settings.json`, never one from a project's `.claude/settings*.json`. Codex usage is read from the Codex session log.
+**Claude usage needs no network.** cozzle does not read your Claude Code sign-in token or the Keychain, and it calls no usage API. The model, context and plan limits come from Claude Code's own status line on your machine, and Codex usage from its session log. ([how it works](docs/wiki/Security-and-Privacy.md#how-cozzle-gets-claude-usage))
 
-**The CLI is local and scoped.** On launch cozzle listens on `127.0.0.1` only, on a random free port, and creates a random 48-character token from the OS random source. The address and token are given only to terminals that cozzle opens, through environment variables. Requests without the right token are rejected, and request size is capped. The `cozzle` link lives in a per-user directory with `0700` permissions, not a shared temp folder.
+**The CLI is local and scoped.** The `cozzle` command reaches the app only on this computer, with a random token that only terminals opened by cozzle receive. Other computers cannot reach it, and requests without the token are rejected. ([details](docs/wiki/Security-and-Privacy.md#the-cozzle-cli-channel))
 
-**What cozzle keeps on disk.** Settings and the restore state live in `~/.config/cozzle/` (`settings.json`, `session.json`, installed extensions and user scripts). cozzle never writes your Claude or Codex tokens or keys. Saved browser logins keep only the site, user name and note in `~/.config/cozzle/logins.json`; their passwords and two-factor secrets go only into the macOS Keychain, as cozzle's own items with the service name `Cozzle Browser Login`. Like any browser, the browser tab keeps site cookies and data so you stay signed in: in the operating system's web view store, plus session-only cookies in `~/.config/cozzle/browser-session-cookies.plist` (readable only by you, mode 600). Settings → Browser → Advanced → Site data → "Clear…" removes both. Avatar images are cached in `~/.cache/cozzle/avatars`.
+**What cozzle keeps on disk.** Settings, the state to restore, and browser cookies and site data so you stay signed in. cozzle never stores Claude or Codex tokens or keys. Settings → Browser → Advanced → Site data → **Clear…** removes the browser data. ([every file](docs/wiki/Security-and-Privacy.md#what-stays-on-disk))
 
-**You control agent permissions.** Skipping permission prompts is off by default. To skip approvals, turn on the switch in Settings, or set `"bypassPermissions": true` in `~/.config/cozzle/settings.json`. It applies from the next Claude Code or Codex start, and only to commands typed in a terminal (not to `claude -p` or `codex exec` that an agent runs). Flags you pass yourself always win.
+**Agents never see saved passwords, and saved logins are macOS only.** Passwords stay in the macOS Keychain, where an item belongs to the app that saved it. On Linux and Windows the password stores can be read by any app that runs as the same user, so cozzle does not save logins there. Agents can fill a login on the exact site but cannot read it, and only you can start a passkey request. ([details](docs/wiki/Browser.md#saved-logins))
 
-**Conservative Git actions.** The Git graph asks before a hard reset, a force push and every branch or tag deletion. Force push uses only `--force-with-lease`, and deleting a branch that is not merged warns that its commits will be lost. Branch, tag or entered names that start with `-` are refused, so they cannot be read by Git as options.
+**You control agent permissions.** Skipping permission prompts is off by default, and only you can turn it on, in Settings. A settings file that comes with a project can turn it off but never on. ([details](docs/wiki/AI-Agents.md#skip-permission-prompts))
+
+**Content that agents read is treated as data.** Web pages, files, terminal output and other agents' output can contain text written to steer an agent. cozzle's guide tells agents to take instructions only from you and to ask before acting on a request that came from content. ([details](docs/wiki/Security-and-Privacy.md#content-that-agents-read))
+
+**Limits on agents that start agents.** One request starts at most 4 agents, a repository holds at most 8 worktrees from such runs, and you get a notification every time an agent starts others. The task is passed as data and is never run as a command. ([details](docs/wiki/Security-and-Privacy.md#agents-started-on-a-task))
+
+**Fix with Agent and Ask Agent send code only when you click.** A one-off answer can read files but cannot run commands or change files, and a proposed change is applied only when you click **Apply**. ([details](docs/wiki/Security-and-Privacy.md#fix-with-agent-and-ask-agent))
+
+**Project files cannot run code.** A settings file that comes with a repository can change only appearance and convenience settings, and language servers start only in folders you trust. ([details](docs/wiki/Security-and-Privacy.md#workspace-settings-file))
+
+**Conservative Git actions.** The Git graph asks before a hard reset, a force push and every branch or tag deletion. A force push uses only the safe form, which refuses to overwrite remote commits you have not fetched. ([details](docs/wiki/Security-and-Privacy.md#git-graph))
 
 **Open source, auditable.** cozzle is MIT licensed. The whole app is a single Rust codebase you can read, build and audit yourself.
 
-**Permissive license, no strings for business use.** cozzle is released under the [MIT License](LICENSE). Companies can use it internally or commercially, modify it, and redistribute it without fees, sign-ups or seat counts. There is no copyleft: using cozzle, or changing it for your team, never requires you to publish your own code. The only condition is keeping the copyright and license notice in copies of cozzle itself. As with any MIT software, it is provided as is, without warranty. Third-party Rust dependencies are under permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib and similar); a few use MPL-2.0, which only applies to changes made to those files, and none are GPL-only. You can list them with `cargo metadata`.
+**Permissive license, no strings for business use.** cozzle is released under the [MIT License](LICENSE). Companies can use it internally or commercially, modify it and redistribute it without fees, sign-ups or seat counts, and never have to publish their own code. The only condition is keeping the copyright and license notice in copies of cozzle; it is provided as is, without warranty. No dependency is GPL-only. ([details](docs/wiki/Security-and-Privacy.md#license))
 
 ## Build from source
 
@@ -191,16 +229,7 @@ cargo build --release                        # builds target/release/cozzle and 
 ./target/release/cozzle <folder> [<folder> ...]   # open folders as workspaces; no argument restores the last session
 ```
 
-On macOS, run cozzle as an app bundle for day-to-day development:
-
-```sh
-scripts/bundle-dev.sh release                # builds, makes target/release/cozzle.app, ad-hoc signs it and opens it
-scripts/bundle-dev.sh                        # same for a debug build (target/debug/cozzle.app)
-```
-
-The script assembles the bundle exactly like the release workflow (both binaries, icon, `Info.plist`, `en`/`ko` localizations) and signs it ad-hoc with `assets/macos/cozzle.entitlements`. Run as a bare binary (`cargo run`, `target/*/cozzle`), macOS shows permission prompts, the Full Disk Access list and file dialogs without the cozzle name, icon or your system language, and cozzle keeps alerts in its own notification list instead of sending system notifications. The `cozzle` CLI works in cozzle terminals because the bundle carries `cozzle-cli` next to the app binary.
-
-Set `COZZLE_BUNDLE_NO_OPEN=1` to only build the bundle. Re-signing changes the ad-hoc signature, so macOS may ask for permissions again after a rebuild. An ad-hoc signed bundle sends notifications through the older macOS notification API; turn them on under System Settings → Notifications → cozzle when macOS asks.
+On macOS, `scripts/bundle-dev.sh release` builds and opens a development `cozzle.app`. Requirements and the details are in [Getting started](docs/wiki/Getting-Started.md#build-from-source).
 
 ## Platform support
 

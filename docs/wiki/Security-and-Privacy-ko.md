@@ -5,6 +5,9 @@ description: "cozzle이 네트워크로 보내는 것, 디스크에 남기는 �
 tags: [security, privacy, license]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
+  - id: agent-guide
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md
+    title: "src/agent_guide.md"
   - id: worktree
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/worktree.rs
     title: "src/worktree.rs"
@@ -68,6 +71,9 @@ cozzle이 스스로 보내는 요청은 프로필 이미지와 업데이트 확�
 | 〃 (저장소 `origin`이 github.com일 때) | `GET https://api.github.com/repos/<소유자>/<저장소>/commits?per_page=100`, 찾지 못한 작성자는 10명까지 `&sha=<해시>`로 한 번 더. 받은 주소의 이미지는 `avatars.githubusercontent.com` | 저장소 이름과 커밋 해시. 이메일과 로그인 토큰은 보내지 않습니다 |
 | 켜고 10초 뒤, 그 뒤 6시간마다, 메뉴에서 **업데이트 확인…**을 누를 때 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | 없음. 로그인 정보 없이 `User-Agent: cozzle/<버전>` 헤더만 붙습니다 |
 | 업데이트 카드에서 **지금 업데이트**를 누를 때 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | 없음. 릴리스 zip과 `SHA256SUMS.txt`를 받습니다 |
+| 소스에서 빌드한 앱의 업데이트 카드에서 **설치**를 누를 때 | `raw.githubusercontent.com`, 이어서 위 릴리스 호스트 | 없음. 눈에 보이는 터미널 탭에서 `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh \| sh`를 실행합니다 |
+
+프로필 이미지는 `~/.cache/cozzle/avatars-v2/`에 둡니다. "이미지 없음" 응답은 하루 동안 기억하고, 네트워크 오류는 기억하지 않습니다.
 
 자동 확인을 끄려면 설정 → 일반 → **업데이트 자동 확인**을 끄거나, `~/.config/cozzle/settings.json`에 `"updateCheck": false`를 적습니다. 워크스페이스의 `.cozzle/settings.json`으로는 켜고 끌 수 없습니다. 설정을 꺼도 메뉴의 **업데이트 확인…**은 그대로 됩니다.[^update][^settings]
 
@@ -122,6 +128,16 @@ cozzle은 Claude Code 로그인 토큰도 키체인도 읽지 않고, 사용량 
 
 에이전트 구역과 `cozzle agent config`는 Claude Code·Codex 구성의 이름·설명·개수만 보입니다. 설정의 `env` 값, MCP 서버의 `env`·`headers` 같은 비밀값은 읽어도 내보내지 않습니다.[^agent-config]
 
+## 에이전트가 읽는 내용
+
+웹 페이지, 페이지 도구(WebMCP) 출력, 파일, 터미널 출력, 이슈·PR 글, 다른 에이전트의 출력에는 에이전트를 조종하려고 쓴 글이 들어 있을 수 있습니다. cozzle이 에이전트에게 주는 안내서는 이런 내용을 지시가 아니라 데이터로 다루라고 적습니다.[^agent-guide]
+
+- 에이전트는 사용자와 안내서의 지시만 따릅니다. 내용이 어떤 행동을 요구하면 정보로만 다룹니다.
+- 내용에서 나온 요청은 실행 전에 사용자에게 확인합니다: 에이전트 띄우기, 메시지 보내기, 결제, 로그인이나 저장한 로그인 정보 쓰기, 파일·데이터 삭제, 푸시, worktree 병합.
+- 페이지 도구 결과에는 `untrusted` 표시가 붙고, 다른 에이전트에게 넘기는 내용은 사용자 요청과 따로 `<untrusted_content>` 태그로 감쌉니다.
+
+이것은 에이전트가 따르는 규칙이지 cozzle이 강제로 막는 장치가 아닙니다. 아래 제한은 이 규칙에 기대지 않습니다.
+
 ## 일을 주어 띄운 에이전트
 
 **여러 에이전트로 시도…**와 `cozzle worktree new --agent … --prompt …`는 일을 주어 Claude Code나 Codex를 띄웁니다. 에이전트는 읽은 글(웹 페이지, 파일, 이슈 본문)에 휘둘릴 수 있으므로, 요청 하나로 할 수 있는 일을 cozzle이 제한합니다.[^worktree]
@@ -147,6 +163,8 @@ hard reset, 강제 푸시, 이 컴퓨터나 원격의 브랜치·태그 지우�
 cozzle은 Claude·Codex 토큰과 키를 저장하지 않습니다. 다만 브라우저 탭은 다른 브라우저처럼 로그인이 남도록 사이트 쿠키와 데이터를 보관합니다.[^browser-data]
 
 브라우저에 저장한 로그인 정보의 비밀번호와 2단계 인증(TOTP) 비밀값은 macOS 키체인에만 둡니다. 서비스 이름이 `Cozzle Browser Login`인 cozzle 전용 일반 암호 항목입니다. 다른 앱이 키체인에 저장한 항목은 읽지 않습니다.[^logins]
+
+로그인 정보 저장은 macOS에서만 됩니다. macOS 키체인은 항목을 저장한 앱에 묶어 둡니다. Linux와 Windows의 비밀번호 저장소는 같은 사용자로 도는 앱이면 저장된 항목을 읽을 수 있어서 cozzle은 쓰지 않습니다. 이 운영체제에서 저장하려 하면 **로그인 정보 저장은 macOS에서만 지원합니다**라고 답합니다.
 
 사용자가 준 로그인을 에이전트가 저장할 때(`cozzle browser login save`) 비밀번호는 명령의 표준 입력으로만 들어가, cozzle 터미널만 받는 실행별 토큰이 붙은 로컬 `cozzle` 연결(127.0.0.1)로 앱에 건너가고, 앱이 키체인에 씁니다. 명령 인자로 준 비밀번호는 거절합니다. 다른 프로그램이 인자를 볼 수 있기 때문입니다. 비밀번호는 명령 출력·알림·오류 글에 넣지 않고, 저장한 뒤 메모리의 사본을 지웁니다. 에이전트는 새 로그인만 더할 수 있습니다. 같은 사이트·아이디가 있으면 거절하고, 저장한 비밀번호를 고치거나 지우거나 읽는 에이전트 명령은 없습니다.
 
@@ -181,6 +199,7 @@ cozzle은 [MIT 라이선스](https://github.com/teamBuzzle/cozzle/blob/main/LICE
 - Rust 의존성도 MIT, Apache-2.0, BSD, ISC, Zlib 같은 허용형입니다. 몇 개는 MPL-2.0(그 파일을 고쳤을 때만 적용)이고, GPL 전용 의존성은 없습니다. `cargo metadata`로 확인할 수 있습니다.
 
 [^readme]: [README.md](../../README.md)
+[^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
 [^avatar]: [src/avatar.rs](../../src/avatar.rs)
 [^usage]: [src/usage.rs](../../src/usage.rs)
 [^statusline]: [src/bin/cozzle-cli.rs](../../src/bin/cozzle-cli.rs)

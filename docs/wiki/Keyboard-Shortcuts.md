@@ -104,6 +104,18 @@ These work only while the find bar has focus. See [Terminal](Terminal.md#find-in
 
 See [Terminal](Terminal.md#line-editing-keys-macos): line editing (`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`), copy and paste, clear screen (`⌘K`), text size (`⌘=`, `⌘-`) and scrolling (`Shift+PageUp` and so on).
 
+## In the file editor
+
+These work while an editor tab has focus. See [File editor](File-Editor.md).
+
+| Action | macOS | Windows and Linux |
+|---|---|---|
+| Go to definition | `F12` or `⌘`-click | `F12` |
+| Open completions | `⌃Space` | `Ctrl+Space` |
+| Next or previous problem | `F8`, `⇧F8` | `F8`, `Shift+F8` |
+| Quick fixes at the cursor | `⌘.` | `Ctrl+.` |
+| Ask Agent | `⇧⌘I` | `Ctrl+Shift+I` |
+
 ## In the browser
 
 The shortcuts in the table work even when the page has keyboard focus. Copy, paste, cut, select all and undo inside the page (`⌘C`, `⌘V`, `⌘X`, `⌘A`, `⌘Z`) go to the page.

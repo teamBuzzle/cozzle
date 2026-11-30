@@ -11,10 +11,11 @@ cozzle 是一个智能体开发环境（ADE，Agentic Development Environment）
 ## 亮点
 
 - **智能体使用你正在看的浏览器。** Claude Code 和 Codex 在你眼前的浏览器标签页里打开页面、点击、填写表单、读取控制台和网络，并在页面上绘制方框和标签。
-- **每个智能体一个 git worktree。** 在侧边栏里让 Claude Code、Codex 或终端各自在自己的 worktree 中启动，完成后用 **合并并关闭 worktree** 把工作合并回来。智能体用 `cozzle worktree` 做同样的事。
+- **让多个智能体做同一件事，再比较结果。** 每个智能体在自己的 git worktree 中工作。用 **用多个智能体尝试…** 让它们开始同一个任务，用 **并排比较** 分列查看结果，再用 **合并此项并关闭其他** 留下最好的一个。
 - **为同时运行多个智能体而做。** 把视图拆分成多个窗格。智能体在等你的标签页会出现黄色边框，标签页显示未读数，通知顶部汇总 **待处理** 的请求。
 - **不用找终端就能回答权限确认。** Claude Code 的权限请求和问题以卡片显示；点击 **允许**、**拒绝** 或某个选项，或者使用系统通知中的按钮。
-- **会话会恢复。** 重新打开 cozzle，工作区、标签页、窗格和浏览器地址都会回来，智能体从中断处继续（`claude --resume`、`codex resume`）。用 **在后台继续** 退出时，终端会继续运行。
+- **在编辑器里把代码交给智能体。** 针对问题的 **用智能体修复** 和针对选中内容的 **询问智能体**，只有在你点击时才会发送代码；提出的修改只有在你同意后才会应用。
+- **会话会恢复。** 重新打开 cozzle，工作区、标签页、窗格和浏览器地址都会回来，智能体从中断处继续。用 **在后台继续** 退出时，终端会继续运行。
 - **状态栏显示套餐额度和上下文。** 每个运行中的智能体的 5 小时和每周额度以及剩余上下文，在本地从 Claude Code 的状态栏数据读取。
 - **原生、本地优先、MIT。** Rust + gpui、Ghostty 终端引擎和系统 WebView。没有账号、没有 cozzle 服务器、没有遥测。
 
@@ -48,81 +49,119 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 
 ## 功能
 
-**并行智能体**（[详情](docs/wiki/Workspaces-and-Tabs.md)）
-- 可以把多个项目文件夹作为工作区打开。每个工作区有自己的终端、浏览器、Git 图和文件编辑标签页。
-- 每个智能体一个 git worktree：右键点击仓库工作区 → **在新 worktree 中运行 Claude Code**、**在新 worktree 中运行 Codex** 或 **在新 worktree 中打开终端**。worktree 作为工作区显示在仓库下方，并显示分支和未提交的改动数。**合并并关闭 worktree** 把分支合并到仓库的当前分支，删除 worktree，再删除分支；它从不强制执行，遇到冲突会停下并打开 Git 图。智能体使用 `cozzle worktree new|list|merge|remove`。
-- 拆分视图：每个工作区的中央区域可以分成多个窗格，每个窗格有自己的标签栏。`⌘D` / `⇧⌘D` 在右侧或下方打开终端，`⌥⌘←` / `⌥⌘→` 在窗格之间切换，`⌘\` 拆分或合并视图，把标签页拖到窗格边缘即可向那一侧拆分。
-- 命令面板（`⇧⌘P`）可以按名称搜索并执行任意操作。
+这里用一行一条列出全部功能。命令、选项和设置项名称见 [wiki](docs/wiki/Home.md)。
+
+**工作区、标签页和窗格**（[详情](docs/wiki/Workspaces-and-Tabs.md)）
+- 可以把多个项目文件夹作为工作区打开，每个工作区有自己的标签页。
+- 标签页有四种：终端、浏览器、Git 图和文件编辑器。
+- 把视图拆分成多个窗格，每个窗格有自己的标签栏；把标签页拖到窗格边缘即可在那里拆分，拖动边界可以调整大小。
+- 重命名、排序、复制和关闭标签页；标签页图标显示其中的程序或页面。
+- 命令面板可以按名称运行任何操作。
+- 按住 `⌘` 几秒钟，按钮和标签页上会显示快捷键提示。
+- 左侧边栏和右侧面板可以调整宽度或隐藏。
+- 会话恢复：重新打开 cozzle，工作区、标签页、窗格、浏览器地址和打开的文件都会回来。
+- 系统开启“减少动态效果”时，界面动画会关闭。
+
+**并行智能体**（[详情](docs/wiki/Workspaces-and-Tabs.md#worktree-per-agent)）
+- 每个智能体一个 git worktree：在仓库的右键菜单里，让 Claude Code、Codex 或终端在各自的 worktree 和分支中启动。
+- worktree 作为工作区显示在仓库下方，并显示分支和未提交的改动数。
+- **合并并关闭 worktree** 把分支合并回仓库并清理；**关闭 worktree** 则保留分支。
+- **用多个智能体尝试…** 把同一个任务交给最多四个智能体，各自在自己的 worktree 中进行。
+- **并排比较** 为每次尝试显示一列，包含它的改动和页面预览。
+- **采用此文件** 从另一次尝试中复制一个文件。
+- **合并此项并关闭其他** 只保留你选中的那次尝试。
+- 不做任何强制操作：遇到冲突会停下并打开 Git 图，未提交的工作不会不经询问就被丢弃。
+- 智能体也可以用 cozzle CLI 自己创建和合并 worktree。
 
 **智能体与提醒**（[详情](docs/wiki/AI-Agents.md)）
-- 在 cozzle 终端（zsh、bash 或 sh）中运行 `claude` 或 `codex` 时，cozzle 会把 cozzle CLI 指南传给智能体（Claude Code 用简短说明加通过 `--plugin-dir` 提供的 `cozzle` 技能插件，Codex 用简短的 `developer_instructions`，技能可在设置中安装），让智能体知道它可以操作浏览器、终端和编辑器。`claude mcp`、`codex login` 等子命令保持原样。
-- 侧边栏中智能体的标签页行显示分支和状态：**工作中**、**等待输入** 或 **已完成**。在等你的标签页在你查看之前一直带黄色边框。
-- 通知：Claude Code 完成一轮（附最后一条回复的第一行）、权限请求、终端通知，以及智能体的 `cozzle notify`。你没在看的标签页的通知也会作为系统通知发出。每个标签页显示未读数，顶部的 **待处理** 汇总等待回答的请求。
-- 权限卡片：Claude Code 请求权限、提问或请求批准计划时，卡片会显示命令、文件或选项。点击 **允许**、**本次会话允许**、**拒绝** 或某个选项，cozzle 会在那个终端里替你回答。在 macOS 上，通知本身就有 **允许** 和 **拒绝** 按钮。
-- 子智能体和智能体团队：子智能体（Claude Code 的 Agent 工具、Codex 的 `spawn_agent`）列在启动它们的标签页下方，点击即可在负责人旁边的窗格中打开实时、只读的日志。智能体团队的队友以终端标签页的形式在负责人旁边打开，而不是 tmux 窗格。
-- 状态栏显示正在运行的智能体的模型、剩余上下文和套餐额度（5 小时、每周、按模型的每周额度和额外用量）。
-- 智能体面板的“配置”页列出当前工作区的 Claude Code 和 Codex 配置（CLAUDE.md、AGENTS.md、技能、规则、命令、智能体、MCP、插件），“会话”页列出最近的会话并可以恢复。
+- 在 cozzle 终端里照常运行 `claude` 或 `codex`，cozzle 会告诉智能体如何使用浏览器、终端和编辑器，无需任何设置。
+- 智能体的标签页行会显示分支和状态：**工作中**、**等待输入** 或 **已完成**。
+- 在等你的标签页会一直带黄色边框，直到你查看它。
+- 回合结束、权限请求和智能体发来的消息都会在应用内和系统通知中提醒；点击通知即可跳到对应标签页。
+- 每个标签页显示未读数，通知顶部的 **待处理** 汇总所有等待回答的请求。
+- 权限卡片：用 **允许**、**本次会话允许**、**拒绝** 或某个选项回答权限请求、问题或计划审批；在 macOS 上，系统通知里也有按钮。
+- 子智能体列在启动它的标签页下方；点击即可在旁边查看它的只读实时日志。
+- 智能体团队的成员会作为终端标签页在负责人旁边打开。
+- 状态栏显示每个运行中智能体的模型、剩余上下文和套餐额度（5 小时、每周、按模型的每周额度和额外用量）。
+- 智能体面板显示 Claude Code 和 Codex 在该工作区加载的内容：规则、技能、子智能体、命令、MCP 服务器和钩子。
+- 会话列表显示最近的会话，用 **恢复此会话** 继续其中一个。
+- 重启后，之前在运行的智能体会在原来的标签页中继续会话。
+- 防止睡眠：智能体工作时电脑不会进入睡眠（macOS 和 Linux）。
+- 跳过权限确认：一个可选的开关，默认关闭。
 - 其他终端智能体（Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode）也有标签页名称、工作中状态、根据其自身通知或响铃显示的等待输入，以及在其文档支持时的会话恢复（[详情](docs/wiki/AI-Agents.md#other-terminal-agents)）。
-- 会话恢复：退出后重新打开 cozzle，工作区、标签页、窗格和浏览器地址都会恢复，之前运行中的智能体会话会继续（`claude --resume`、`codex resume`）。
-- 防止休眠：智能体工作期间阻止电脑休眠（macOS 用 `caffeinate`，Linux 用 `systemd-inhibit`），可以关闭。
-- 跳过权限确认：一个开关，以 `--permission-mode bypassPermissions` 启动 Claude Code，以 `--dangerously-bypass-approvals-and-sandbox` 启动 Codex。**默认关闭**，可以在设置中开启。只对在终端中直接输入的命令生效（见[企业为什么可以放心使用 cozzle](#enterprise)）。
 
 **终端**（[详情](docs/wiki/Terminal.md)）
-- 终端标签页基于 Ghostty 终端引擎（通过 `gpui-cn`），可以直接使用你在 Ghostty 中设置的字体和颜色。
-- 终端运行在一个小的后台宿主进程中，所以 cozzle 因更新而重启时，shell 和智能体会继续运行。在智能体工作时退出，cozzle 会询问 **全部结束并退出** 还是 **在后台继续**。
-- 终端内查找（`⌘F`）、可调整字号，并把 macOS 行编辑快捷键（`⌘←`、`⌘→`、`⌘⌫`、`⌥←`、`⌥→`、`⌥⌫`）转换成 shell 能识别的按键。
+- 终端标签页基于 Ghostty 终端引擎运行，可以沿用你的 Ghostty 字体和配色。
+- cozzle 重启或更新时，终端继续运行。
+- 有程序在运行时退出，可以选择 **全部结束并退出** 或 **在后台继续**。
+- 标签页以其中运行的程序命名，例如 Claude Code 或 `npm run dev`。
+- 在终端中查找文本，包括回滚缓冲区。
+- 点击链接可以在 cozzle 浏览器或默认浏览器中打开，也可以复制。
+- 粘贴图片供 Claude Code 或 Codex 读取；文件会粘贴为路径，粘贴多行文本前会先询问。
+- 右键菜单：复制、粘贴、清屏、拆分，以及在同一文件夹打开新终端。
+- 字体、字号、配色主题、光标、响铃和回滚缓冲区设置。
+- `⌘←`、`⌥⌫` 等 macOS 行编辑键与在其他应用中一样可用。
+- 关闭有程序在运行的标签页时会先询问。
 
 **浏览器**（[详情](docs/wiki/Browser.md)）
-- 浏览器标签页使用操作系统自带的 WebView（macOS 上为 WKWebView）。登录一次，所有标签页都保持登录。
-- 地址栏可以打开网址、本地文件（`/路径`、`~/路径`、`file:///…`），以及用设置中选择的搜索引擎进行搜索。
-- 视口预设：自适应、手机 390×844、平板 820×1180、PC 1440×900、电视 1920×1080。
-- 网页检查器，以及智能体可以读取的控制台、网络、存储、Cookie 和性能信息。
-- 智能体可以在页面上绘制方框、高亮、箭头和标签，直观地指出它在说什么。绘制内容不会挡住点击，并随页面滚动。
-- 保存的登录信息的密码只放在 macOS 钥匙串中；智能体只能在完全相同的网站上填写，看不到密码。扩展（macOS 15.4 及以上）和用户脚本只能由你自己安装。
+- 浏览器标签页使用操作系统的 WebView；登录一次，所有标签页都保持登录，重启后也一样。
+- 地址栏可以打开网址和本地文件，并用你选择的搜索引擎搜索。
+- 设备预设：自适应、手机、平板、PC 和 TV 尺寸。
+- 智能体在你看到的标签页里点击、输入，并读取页面、控制台和网络。
+- 智能体在页面上绘制方框、高亮、箭头和标签，向你指出它说的是哪里。
+- 页面工具（WebMCP）：网站为 AI 智能体提供工具时，智能体直接使用这些工具，而不是逐步点击页面。
+- 页面对话框（alert、confirm、prompt）以卡片形式显示在所属标签页中，其他标签页照常可用（macOS）。
+- 下载的文件保存到“下载”文件夹。
+- 已保存的登录信息（macOS）：密码保存在钥匙串中，智能体只能在完全匹配的网站上填入，始终看不到密码；使用前 cozzle 会先询问你。
+- 通行密钥只属于你：只有你能发起通行密钥请求，智能体不能（已签名的 macOS 发行版）。
+- 扩展（macOS 15.4 或更高版本）和用户脚本，只有你自己安装的才会运行。
+- Web 检查器、缩放、新标签页起始页，以及 macOS 上的打印。
 
 **Git**（[详情](docs/wiki/Git-Graph.md)）
-- Git 图标签页：提交泳道、分支和标签列、搜索、提交详情。工具栏提供获取、拉取、推送、分支和贮藏，右键菜单可以检出、创建分支和标签、拣选、还原、合并、变基、压缩、丢弃提交、修改提交信息和比较提交。
-- 冲突：横条显示正在进行的操作和冲突文件，可以按文件或按冲突选择 **采用当前**、**采用传入** 或 **两者都采用**。难以撤销的操作（hard reset、强制推送、删除分支或标签）执行前会先确认。
-- 源代码管理面板：按仓库显示改动，暂存、取消暂存和放弃，提交（`⌘↩`）、**提交并推送**、**提交并同步** 以及修改上一次提交。
-- 图中显示提交作者头像（具体发送了什么见[网络访问](#network-access)）。
+- Git 图标签页：提交轨道、分支和标签的标记、作者头像、搜索，以及带改动文件的提交详情。
+- 图会在后台 fetch，始终保持最新。
+- 工具栏：fetch、pull、push、发布分支、创建分支和 stash。
+- 右键菜单中的图操作：检出、创建分支和标签、cherry-pick、revert、合并、rebase、reset、squash、丢弃提交、编辑提交信息、比较提交，以及在 GitHub 上打开。
+- stash 显示在图上，可以应用、弹出、查看、从中创建分支或丢弃。
+- 冲突栏：显示正在进行的操作和冲突文件，可以按文件或按冲突选择 **采用当前**、**采用传入** 或 **两者都采用**。
+- 答案确定的冲突会自动解决，你做过一次的解决方式下次会被复用。
+- 会丢失工作的操作（hard reset、强制推送、删除分支或标签）会先询问。
+- 源代码管理面板：按仓库查看改动，暂存、取消暂存、放弃、提交、**提交并推送**、**提交并同步**、修改上次提交、切换分支和 stash。
 
-**文件与搜索**（[详情](docs/wiki/Side-Panels.md)）
-- 显示 Git 状态的文件树，右键菜单可以在工作区内新建、重命名、移动、复制和删除（移到废纸篓）。
-- 文件树下方的 **AI 正在编辑** 列出 Claude Code 或 Codex 刚刚编辑的文件。
-- 编辑标签页支持 Rust、TypeScript/TSX、JavaScript、Python、Go、HTML、CSS、JSON、TOML、YAML、Markdown、Bash 的语法高亮，在你信任的文件夹中还可以使用语言服务器（补全、跳转到定义、错误标记）。用 `⌘S` 保存。
-- 搜索面板：区分大小写、全词匹配和正则表达式，包含与排除 glob，以及在整个工作区中替换（已跟踪和未跟踪的文件，Git 仓库之外也可以）。
+**文件与编辑器**（[详情](docs/wiki/File-Editor.md)）
+- 用颜色显示 Git 状态的文件树，右键菜单可以新建、重命名、移动、复制和删除（移到废纸篓）。
+- 文件树下方的 **AI 正在编辑** 列出智能体正在编辑或刚刚编辑的文件，并标明是哪个智能体。
+- 编辑器标签页支持 12 种语言的语法高亮，包括 Rust、TypeScript、Python 和 Go。
+- 语言服务器：代码补全、显示类型和文档的悬停卡片，以及跳转到定义。
+- 问题直接显示在代码行内，按严重程度着色，行尾显示说明。
+- 角落显示问题数量；`F8` 和 `⇧F8` 跳到下一个和上一个问题。
+- 可以从问题的悬停卡片或键盘选择快速修复。
+- **用智能体修复** 把问题交给 Claude Code 或 Codex。
+- **询问智能体** 针对选中的行提问；提出的修改以差异形式显示，由你 **应用** 或 **放弃**。
+- 光标所在行的提交信息：谁、何时、在哪个提交中修改；悬停可查看详情。
+- 文件错误用通俗的说明和操作按钮呈现：文件在磁盘上被改动时可以 **从磁盘重新加载** 或 **保留我的更改**，保存失败时可以 **重试**。
+- 语言服务器提示一键处理：**信任** 文件夹、**安装** 缺少的服务器，或 **重试** 已停止的服务器。
+- 有未保存更改的标签页会有标记，关闭前会先询问。
+
+**搜索**（[详情](docs/wiki/Side-Panels.md#search)）
+- 边输入边搜索整个工作区，支持区分大小写、全字匹配和正则表达式。
+- 可以用包含或排除的文件来缩小搜索范围。
+- 可以替换一处、一个文件或全部。
+
+**设置与更新**（[详情](docs/wiki/Settings.md)）
+- 每项设置都可以应用到 **所有项目**，或只应用到 **此项目**；项目设置保存在可以与团队共享的文件中。
+- 可以按名称搜索设置。
+- 界面提供 8 种语言，默认跟随系统语言。
+- **立即更新** 会下载并校验新版本，然后在原处重启，终端继续运行（macOS；Linux 上提供 **下载**）。
+- 提供全部快捷键的列表，在 macOS 上还有完整的菜单栏。
 
 **隐私**：一切都在你的电脑上运行，没有遥测。cozzle 发出的每个网络请求都列在[企业为什么可以放心使用 cozzle](#enterprise)中。
 
-**用 worktree 并行运行多个智能体**
-- 右键点击仓库并选择 **用多个智能体尝试…**（或运行 `cozzle worktree new --agent claude --count 3 --prompt "<任务>"`）：每个智能体都有自己的 git worktree 和分支，并开始同一项任务。
-- **并排比较** 为每个 worktree 显示一列，包含自基准分支以来的更改及其开发服务器预览；**采用此文件** 可单独复制一个文件。
-- **合并此项并关闭其他** 只保留选中的结果。每次最多 4 个，每个仓库最多 8 个；不会强制执行任何操作。
-
 ## 面向智能体的 cozzle CLI
 
-在 cozzle 终端里，可以用 `cozzle` 命令控制应用。智能体会自动获得完整指南（[`src/agent_guide.md`](src/agent_guide.md)），你也可以用 `cozzle guide` 查看。
+`cozzle` 是一个在 cozzle 终端内控制应用的命令：标签页、浏览器、文件、worktree 和通知。在 cozzle 终端里启动 `claude` 或 `codex` 时，智能体会自动获得这个命令和它的指南，无需任何设置。例如，`cozzle browser open http://localhost:3000` 会在你看到的浏览器标签页中打开页面。
 
-```sh
-cozzle browser open http://localhost:3000   # 在共享的浏览器标签页中打开，并等待加载完成
-cozzle browser snapshot                     # 可点击元素及其 ref（e1, e2, ...）
-cozzle browser click e3
-cozzle browser fill e5 "hello@example.com"
-cozzle browser draw box e7 --label "按钮溢出了"
-cozzle browser console                      # 控制台输出和 JS 错误
-cozzle tab new terminal --name dev --run "pnpm dev"
-cozzle tab read 4 --lines 40
-cozzle open src/main.rs --line 42           # 在编辑标签页中打开文件给用户看
-cozzle notify "完成" "测试通过"
-```
-
-输出格式是 [TOON](https://github.com/toon-format/toon)，一种节省 token 的紧凑 JSON 表示法。错误写入 stderr，退出码为 1。例如 `cozzle tab list` 的输出：
-
-```
-[2]{id,workspace,kind,title,cwd,active}:
-  3,1,terminal,zsh,/Users/me/app,true
-  4,1,browser,"localhost:3000",/Users/me/app,false
-```
+全部命令见 wiki 的 [cozzle CLI](docs/wiki/Cozzle-CLI.md) 页面。
 
 ## 键盘快捷键
 
@@ -130,25 +169,14 @@ cozzle notify "完成" "测试通过"
 |---|---|
 | 命令面板 | `⇧⌘P` |
 | 新建终端 / 浏览器 / Git 图标签页 | `⌘T` / `⇧⌘B` / `⇧⌘H` |
-| 关闭 / 重命名标签页 | `⌘W` / `F2` |
-| 在右侧 / 下方用新终端拆分 | `⌘D` / `⇧⌘D` |
-| 拆分或合并窗格 / 上一个、下一个窗格 | `⌘\` / `⌥⌘←`、`⌥⌘→` |
-| 下一个 / 上一个标签页 | `⇧⌘]` / `⇧⌘[`（也可用 `⌃⇥` / `⌃⇧⇥`） |
-| 第 1–10 个标签页 / 工作区 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
-| 新建 / 关闭工作区 | `⌘N` / `⇧⌘W` |
-| 折叠/展开左侧边栏 / 右侧面板 | `⌘B` / `⌥⌘B` |
-| 文件 / 源代码管理 / 搜索 / 智能体 | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
-| 通知 / 全部清除 | `⇧⌘N` / `⌥⌘K` |
+| 用新终端向右 / 向下拆分 | `⌘D` / `⇧⌘D` |
+| 下一个 / 上一个标签页 | `⇧⌘]` / `⇧⌘[` |
+| 跳到标签页 1–10 / 工作区 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
+| 文件 / 源代码管理 / 搜索 / 代理 | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| 询问智能体（在编辑器中） | `⇧⌘I` |
 | 设置 | `⌘,` |
-| 提交 / 推送 | `⌘↩` / `⌥⌘P` |
-| 浏览器：地址栏 / 刷新 / 后退 / 前进 | `⌘L` / `⌘R` / `⌘[` / `⌘]` |
-| 浏览器：切换视口尺寸 | `⇧⌘M` |
-| 保存文件 | `⌘S` |
-| 在终端中查找 / 下一个、上一个搜索结果 | `⌘F` / `F4`、`⇧F4` |
 
-“复制标签页”在命令面板中。
-
-在 Linux 和 Windows 上，`⌘` 换成 `Ctrl`，字母键会额外加一个修饰键，这样 `Ctrl+W`、`Ctrl+L` 等 shell 快捷键仍然可用。具体按键以设置面板中的显示为准。
+全部快捷键以及 Linux 和 Windows 上的按键，见 wiki 的 [Keyboard shortcuts](docs/wiki/Keyboard-Shortcuts.md)。
 
 <a id="enterprise"></a>
 ## 企业为什么可以放心使用 cozzle
@@ -162,23 +190,33 @@ cozzle notify "完成" "测试通过"
 
 | 时机 | 请求 | 发送内容 |
 |---|---|---|
-| Git 图标签页显示提交作者时 | 从 Gravatar（`gravatar.com/avatar/<md5>`）获取头像；`users.noreply.github.com` 地址从 GitHub（`avatars.githubusercontent.com`、`github.com`）获取。仓库的 `origin` 在 github.com 上时，先用 `GET https://api.github.com/repos/<owner>/<repo>/commits` 查找作者的 GitHub 头像 | Gravatar：只发送作者邮箱的 MD5 哈希。GitHub noreply：地址中本就公开的用户 ID 或登录名。GitHub API：仓库名和提交哈希，不发送邮箱，也不发送登录令牌。头像缓存在 `~/.cache/cozzle/avatars`。"无头像"的结果记住一天；网络错误不记住。 |
+| Git 图标签页显示提交作者时 | 从 Gravatar（`gravatar.com/avatar/<md5>`）获取头像；`users.noreply.github.com` 地址从 GitHub（`avatars.githubusercontent.com`、`github.com`）获取。仓库的 `origin` 在 github.com 上时，先用 `GET https://api.github.com/repos/<owner>/<repo>/commits` 查找作者的 GitHub 头像 | Gravatar：只发送作者邮箱的 MD5 哈希。GitHub noreply：地址中本就公开的用户 ID 或登录名。GitHub API：仓库名和提交哈希，不发送邮箱，也不发送登录令牌。头像缓存在 `~/.cache/cozzle/avatars-v2`。"无头像"的结果记住一天；网络错误不记住。 |
 | 在浏览器地址栏输入的不是网址时 | 用 设置 → 浏览器 → 搜索引擎 中选择的引擎搜索：Google（默认）、Bing、DuckDuckGo、Naver、Daum、Nate、Yahoo! JAPAN、百度、Qwant、WEB.DE 或 UOL | 只有你输入的文字 |
 | cozzle 检查新版本时：启动 10 秒后、之后每 6 小时，以及在菜单中选择“업데이트 확인…”（检查更新）时 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`。点击“立即更新”后，从 `github.com`、`release-assets.githubusercontent.com` 和 `objects.githubusercontent.com` 下载发布的 zip 和 `SHA256SUMS.txt`。从源码构建的应用中，点击 **安装** 会在可见的终端标签页中运行 `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh \| sh`，它从 `raw.githubusercontent.com` 获取脚本，再下载上述发布文件. | 不发送任何内容。没有登录凭据，只带 `User-Agent: cozzle/<version>` 请求头。要停止自动检查，可在 设置 → 通用 →“업데이트 자동 확인”（自动检查更新）中关闭，或在 `~/.config/cozzle/settings.json` 中写入 `"updateCheck": false`。工作区设置文件无法开启或关闭它。 |
 
-**获取 Claude 用量不需要网络。** cozzle 不读取 Claude Code 的登录 token，也不读取钥匙串，不调用任何用量 API。在 cozzle 终端中运行 `claude` 时，cozzle 会加上 `--settings`，把状态栏命令设为 `cozzle-cli statusline`。该命令把 Claude Code 传来的状态栏 JSON（模型、上下文、套餐额度）保存到 `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json`（权限 0600，超过 7 天的文件会被删除）。之后它会运行你自己的状态栏命令，但只采用托管策略或你的 `~/.claude/settings.json` 中设置的命令，绝不运行项目 `.claude/settings*.json` 中的命令。Codex 用量从 Codex 会话记录中读取。
+**获取 Claude 用量不需要网络。** cozzle 不读取 Claude Code 的登录 token，也不读取钥匙串，不调用任何用量 API。模型、上下文和套餐额度来自你电脑上 Claude Code 自己的状态栏数据，Codex 用量则从它的会话日志读取。（[工作原理](docs/wiki/Security-and-Privacy.md#how-cozzle-gets-claude-usage)）
 
-**CLI 仅限本地，范围受控。** cozzle 启动时只在 `127.0.0.1` 的一个随机空闲端口上监听，并用操作系统随机源生成 48 个字符的 token。地址和 token 只通过环境变量传给 cozzle 打开的终端。token 不对的请求会被拒绝，请求大小也有上限。`cozzle` 链接放在权限为 `0700` 的用户专属目录，而不是共享的临时目录。
+**CLI 仅限本地，范围受控。** `cozzle` 命令只能在这台电脑上访问应用，并使用一个只有 cozzle 打开的终端才会拿到的随机令牌。其他电脑无法访问，没有令牌的请求会被拒绝。（[详情](docs/wiki/Security-and-Privacy.md#the-cozzle-cli-channel)）
 
-**cozzle 在磁盘上保存的内容。** 设置和恢复状态保存在 `~/.config/cozzle/`（`settings.json`、`session.json`、已安装的扩展和用户脚本）。cozzle 不会写入 Claude 或 Codex 的令牌或密钥。浏览器中保存的登录信息只把网站、用户名和备注放在 `~/.config/cozzle/logins.json`；密码和两步验证密钥只存入 macOS 钥匙串，作为 cozzle 自己的条目（服务名 `Cozzle Browser Login`）。和普通浏览器一样，浏览器标签页会保留网站 Cookie 和数据以保持登录：保存在操作系统 WebView 的存储中，会话 Cookie 另存于 `~/.config/cozzle/browser-session-cookies.plist`（仅本人可读，权限 600）。在 设置 → 浏览器 → 高级 → 网站数据 →“清除…”可同时清除两者。头像缓存在 `~/.cache/cozzle/avatars`。
+**cozzle 在磁盘上保存的内容。** 设置、用于恢复的状态，以及让你保持登录的浏览器 Cookie 和网站数据。cozzle 从不保存 Claude 或 Codex 的 token 或密钥。设置 → 浏览器 → 高级 → 网站数据 → **清除…** 可以删除浏览器数据。（[全部文件](docs/wiki/Security-and-Privacy.md#what-stays-on-disk)）
 
-**智能体权限由你决定。** 跳过权限确认默认关闭。如需跳过审批，可以在设置中开启开关，或在 `~/.config/cozzle/settings.json` 中设置 `"bypassPermissions": true`。从下次启动的 Claude Code 和 Codex 起生效，且只对在终端中直接输入的命令生效（智能体运行的 `claude -p`、`codex exec` 不受影响）。你自己传入的参数始终优先。
+**智能体看不到已保存的密码，且登录信息只能在 macOS 上保存。** 密码保存在 macOS 钥匙串中，钥匙串里的条目归保存它的应用所有。在 Linux 和 Windows 上，以同一用户身份运行的任何应用都能读取密码存储，所以 cozzle 不在那里保存登录信息。智能体只能在完全匹配的网站上填入登录信息而无法读取，通行密钥请求只有你能发起。（[详情](docs/wiki/Browser.md#saved-logins)）
 
-**保守的 Git 操作。** Git 图在 hard reset、强制推送以及删除分支或标签之前都会先确认。强制推送只用 `--force-with-lease`，删除未合并的分支时会提示其中的提交将丢失。以 `-` 开头的分支名、标签名或输入的名称会被拒绝，避免被 Git 当作选项解析。
+**智能体权限由你决定。** 跳过权限确认默认关闭，只有你能在设置中开启。随项目附带的设置文件只能把它关闭，不能开启。（[详情](docs/wiki/AI-Agents.md#skip-permission-prompts)）
+
+**智能体读到的内容一律当作数据。** 网页、文件、终端输出和其他智能体的输出中，可能有为操纵智能体而写的文字。cozzle 的指南要求智能体只听从你的指示，对来自内容的请求先询问再行动。（[详情](docs/wiki/Security-and-Privacy.md#content-that-agents-read)）
+
+**智能体启动智能体有上限。** 一次请求最多启动 4 个智能体，每个仓库最多保留 8 个这样产生的 worktree，而且每次有智能体启动其他智能体，你都会收到通知。任务以数据的形式传递，绝不会被当作命令执行。（[详情](docs/wiki/Security-and-Privacy.md#agents-started-on-a-task)）
+
+**用智能体修复和询问智能体只在你点击时发送代码。** 一次性回答可以读取文件，但不能运行命令或修改文件；提出的修改只有在你点击 **应用** 后才会生效。（[详情](docs/wiki/Security-and-Privacy.md#fix-with-agent-and-ask-agent)）
+
+**项目文件无法运行代码。** 随仓库附带的设置文件只能更改外观和便利性设置，语言服务器只在你信任的文件夹中启动。（[详情](docs/wiki/Security-and-Privacy.md#workspace-settings-file)）
+
+**保守的 Git 操作。** Git 图在 hard reset、强制推送以及删除分支或标签之前都会先确认。强制推送只使用安全的方式，不会覆盖你尚未拉取的远程提交。（[详情](docs/wiki/Security-and-Privacy.md#git-graph)）
 
 **开源，可审计。** cozzle 采用 MIT 许可证。整个应用就是一个 Rust 代码库，你可以自己阅读、构建和审计。
 
-**适合企业使用的宽松许可证。** cozzle 以 [MIT 许可证](LICENSE) 发布。企业可以在内部或商业场景中使用、修改和再分发，无需付费、注册或按席位计数。它没有传染性（copyleft）条款：使用 cozzle 或为团队修改它，都不会要求你公开自己的代码。唯一的条件是在 cozzle 的副本中保留版权和许可声明。与其他 MIT 软件一样，它按“原样”提供，不附带任何担保。所用的 Rust 依赖同样采用宽松许可证（MIT、Apache-2.0、BSD、ISC、Zlib 等）；少数为 MPL-2.0，仅在修改这些文件本身时适用，且没有仅限 GPL 的依赖。可以用 `cargo metadata` 自行查看。
+**适合企业使用的宽松许可证。** cozzle 以 [MIT 许可证](LICENSE) 发布。企业可以在内部或商业场景中使用、修改和再分发，无需付费、注册或按席位计数，也没有公开自有代码的义务。唯一的条件是在 cozzle 的副本中保留版权和许可声明；软件按原样提供，不附带任何担保。没有任何依赖是仅限 GPL 的。（[详情](docs/wiki/Security-and-Privacy.md#license)）
 
 ## 从源码构建
 
@@ -191,15 +229,7 @@ cargo build --release                        # 生成 target/release/cozzle 和 
 ./target/release/cozzle <folder> [<folder> ...]   # 把文件夹作为工作区打开；不带参数则恢复上次会话
 ```
 
-macOS 应用包：
-
-```sh
-cargo install cargo-bundle
-cargo bundle --release                       # target/release/bundle/osx/cozzle.app
-cp target/release/cozzle-cli target/release/bundle/osx/cozzle.app/Contents/MacOS/
-```
-
-只有当 `cozzle-cli` 与应用可执行文件在同一目录时，cozzle 终端里才能使用 `cozzle` CLI，所以需要这一步复制。
+在 macOS 上，`scripts/bundle-dev.sh release` 会构建并打开开发用的 `cozzle.app`。所需环境和详细说明见 wiki 的 [Getting started](docs/wiki/Getting-Started.md#build-from-source)。
 
 ## 平台支持
 

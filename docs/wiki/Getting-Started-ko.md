@@ -117,6 +117,19 @@ cp target/release/cozzle-cli target/release/bundle/osx/cozzle.app/Contents/MacOS
 
 마지막 줄을 빼면 그 앱의 터미널에서 `cozzle` 명령이 동작하지 않습니다.
 
+macOS에서 평소 개발할 때는 `scripts/bundle-dev.sh`가 이 과정을 한 번에 합니다.
+
+```sh
+scripts/bundle-dev.sh release                # 빌드하고 target/release/cozzle.app을 만들어 ad-hoc 서명한 뒤 엽니다
+scripts/bundle-dev.sh                        # 디버그 빌드로 같은 일을 합니다(target/debug/cozzle.app)
+```
+
+- 릴리스 워크플로와 같은 방식으로 꾸러미를 만들고(실행 파일 둘, 아이콘, `Info.plist`, 언어 자료) `assets/macos/cozzle.entitlements`로 ad-hoc 서명합니다.
+- 실행 파일만 띄우면(`cargo run`, `target/*/cozzle`) macOS가 권한 창, 전체 디스크 접근 목록, 파일 대화 상자를 cozzle 이름·아이콘·시스템 언어 없이 보여 주고, cozzle은 시스템 알림을 보내지 않고 자기 알림 목록에만 남깁니다.
+- `COZZLE_BUNDLE_NO_OPEN=1`을 주면 꾸러미만 만들고 열지 않습니다.
+- 다시 서명하면 ad-hoc 서명이 바뀌어서, 다시 빌드한 뒤 macOS가 권한을 또 물을 수 있습니다.
+- ad-hoc 서명한 꾸러미는 예전 macOS 알림 API로 알림을 보냅니다. macOS가 물으면 시스템 설정 → 알림 → cozzle에서 켭니다.
+
 브라우저 탭은 운영체제 웹뷰를 씁니다(macOS WKWebView, Windows WebView2, Linux WebKitGTK). cozzle은 macOS에서 매일 쓰며 만들고, Windows·Linux 빌드는 아직 꾸준히 시험하지 않습니다. 운영체제별 차이는 [FAQ](FAQ-ko.md#알려진-한계)에 있습니다.
 
 ## 2. 실행하기

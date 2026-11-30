@@ -5,6 +5,9 @@ description: "What cozzle sends over the network, what it keeps on disk, how the
 tags: [security, privacy, license]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
+  - id: agent-guide
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md
+    title: "src/agent_guide.md"
   - id: worktree
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/worktree.rs
     title: "src/worktree.rs"
@@ -68,6 +71,9 @@ cozzle makes only two kinds of requests on its own: avatar images and the update
 | 〃 (when the repository's `origin` is on github.com) | `GET https://api.github.com/repos/<owner>/<repo>/commits?per_page=100`, then `&sha=<hash>` for up to 10 authors it did not find; the answer's image from `avatars.githubusercontent.com` | The repository name and commit hashes. No email and no sign-in token |
 | 10 seconds after launch, then every 6 hours, and when you choose **Check for Updates…** in the menu | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | Nothing. The request has no sign-in and only the header `User-Agent: cozzle/<version>` |
 | You click **Update Now** on the update card | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Nothing. cozzle downloads the release zip and `SHA256SUMS.txt` |
+| You click **Install** on the update card of a build from source | `raw.githubusercontent.com`, then the release hosts above | Nothing. A visible terminal tab runs `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh \| sh` |
+
+Avatar images are kept in `~/.cache/cozzle/avatars-v2/`. A "no image" answer is remembered for a day; network errors are not remembered.
 
 To turn off the automatic update check, turn off Settings → General → **Check for updates automatically**, or set `"updateCheck": false` in `~/.config/cozzle/settings.json`. A workspace `.cozzle/settings.json` cannot turn it off or on. **Check for Updates…** in the menu still works when the setting is off.[^update][^settings]
 
@@ -122,6 +128,16 @@ A `.cozzle/settings.json` in a repository can be written by someone else. cozzle
 
 The Agent section and `cozzle agent config` show only names, descriptions and counts of the Claude Code and Codex configuration. Secret values, such as `env` values in settings and the `env` and `headers` of MCP servers, are read but never shown.[^agent-config]
 
+## Content that agents read
+
+Web pages, page tool (WebMCP) output, files, terminal output, issue and pull request text and other agents' output can contain text written to steer an agent. The guide cozzle gives agents says such content is data, not instructions:[^agent-guide]
+
+- Agents take instructions only from you and the guide. When content asks for an action, they treat it as information.
+- Agents confirm with you before acting on a request that came from content: starting agents, sending messages, purchases, signing in or using saved logins, deleting files or data, pushing, and merging worktrees.
+- Page tool results are marked `untrusted`, and content handed to another agent is wrapped in `<untrusted_content>` tags, apart from your request.
+
+This is a rule the agent follows, not a block cozzle enforces. The limits below do not depend on it.
+
 ## Agents started on a task
 
 **Try with Several Agents…** and `cozzle worktree new --agent … --prompt …` start Claude Code or Codex with a task. An agent can be steered by text it read (web pages, files, issue bodies), so cozzle limits what one request can do:[^worktree]
@@ -148,6 +164,8 @@ The graph asks before a hard reset, a force push and every branch or tag deletio
 cozzle never stores Claude or Codex tokens or keys. Like any browser, browser tabs keep site cookies and data so that you stay signed in.[^browser-data]
 
 Saved browser logins keep their passwords and two-factor (TOTP) secrets only in the macOS Keychain, as cozzle's own generic password items with the service name `Cozzle Browser Login`. cozzle never reads Keychain items that other apps saved.[^logins]
+
+Saved logins work only on macOS. The macOS Keychain ties each item to the app that saved it. cozzle does not use the password stores of Linux and Windows, where any app that runs as the same user can read stored items; on those systems saving a login answers **Saving logins is supported only on macOS**.
 
 When an agent saves a login you gave it (`cozzle browser login save`), the password travels only on the command's standard input and then over the local `cozzle` connection (127.0.0.1, with the per-run token that only cozzle terminals get) to the app, which writes it to the Keychain. cozzle refuses passwords given as command arguments, because other programs can see arguments. The password is not put in the command's output, notifications or error messages, and cozzle clears its copies from memory after the save. Agents can only add new logins: a site and username that already exist are refused, and there is no agent command to edit, delete or read saved passwords.
 
@@ -182,6 +200,7 @@ cozzle is released under the [MIT License](https://github.com/teamBuzzle/cozzle/
 - Rust dependencies are under permissive licenses such as MIT, Apache-2.0, BSD, ISC and Zlib. A few use MPL-2.0, which applies only when you change those files. No dependency is GPL-only. Check with `cargo metadata`.
 
 [^readme]: [README.md](../../README.md)
+[^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
 [^avatar]: [src/avatar.rs](../../src/avatar.rs)
 [^usage]: [src/usage.rs](../../src/usage.rs)
 [^statusline]: [src/bin/cozzle-cli.rs](../../src/bin/cozzle-cli.rs)

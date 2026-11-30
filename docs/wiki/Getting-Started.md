@@ -117,6 +117,19 @@ cp target/release/cozzle-cli target/release/bundle/osx/cozzle.app/Contents/MacOS
 
 Without the last line, the `cozzle` command does not work in that app's terminals.
 
+For day-to-day development on macOS, `scripts/bundle-dev.sh` does all of this in one step:
+
+```sh
+scripts/bundle-dev.sh release                # builds, makes target/release/cozzle.app, ad-hoc signs it and opens it
+scripts/bundle-dev.sh                        # same for a debug build (target/debug/cozzle.app)
+```
+
+- The script assembles the bundle like the release workflow (both binaries, icon, `Info.plist`, localizations) and signs it ad-hoc with `assets/macos/cozzle.entitlements`.
+- Run as a bare binary (`cargo run`, `target/*/cozzle`), macOS shows permission prompts, the Full Disk Access list and file dialogs without the cozzle name, icon or your system language, and cozzle keeps alerts in its own notification list instead of sending system notifications.
+- Set `COZZLE_BUNDLE_NO_OPEN=1` to only build the bundle.
+- Re-signing changes the ad-hoc signature, so macOS may ask for permissions again after a rebuild.
+- An ad-hoc signed bundle sends notifications through the older macOS notification API; turn them on under System Settings → Notifications → cozzle when macOS asks.
+
 Browser tabs use the operating system's web view: WKWebView on macOS, WebView2 on Windows and WebKitGTK on Linux. cozzle is developed and used daily on macOS. Windows and Linux builds are not tested regularly yet. See [FAQ](FAQ.md#known-limitations) for platform differences.
 
 ## 2. Run
