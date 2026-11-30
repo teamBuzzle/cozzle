@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 脚本下载最新版本,用 `SHA256SUMS.txt` 校验后把 `cozzle.app` 放进 `/Applications`(或 `~/Applications`)。有新版本时,cozzle 会显示 **立即更新**(지금 업데이트),并用同样的方式自行更新。
 
-也可以从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `.dmg`。应用没有 Apple Developer ID 签名,首次启动会被 macOS 阻止,而且从 macOS 15 起右键点按 → 打开 也无法绕过。上面的安装命令会清除下载的隔离属性,因此不需要这一步。使用 `.dmg` 时,先尝试打开一次 cozzle,然后前往 系统设置 → 隐私与安全性 点按 **仍要打开**,或运行 `xattr -cr /Applications/cozzle.app`。
+也可以从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `.dmg`。应用没有 Apple Developer ID 签名,首次启动会被 macOS 阻止,而且从 macOS 15 起右键点按 → 打开 也无法绕过。上面的安装命令会清除下载的隔离属性,因此不需要这一步。使用 `.dmg` 时,先尝试打开一次 cozzle,然后前往 系统设置 → 隐私与安全性 点按 **仍要打开**,或运行 `xattr -dr com.apple.quarantine /Applications/cozzle.app`。
 
 Linux（x86_64 和 aarch64；需要 glibc 2.39 或更高版本，如 Ubuntu 24.04，以及 WebKitGTK 4.1）：同一条命令会把 `cozzle` 和 `cozzle-cli` 放到 `~/.local/bin`，并在 `~/.local/share/applications` 添加菜单项。再次运行即可更新；Linux 上的更新卡片会提供下载新 `.tar.gz` 的 **下载** 按钮。
 
@@ -45,7 +45,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - 智能体可以在页面上绘制方框、高亮、箭头和标签，直观地指出它在说什么。绘制内容不会挡住点击，并随页面滚动。
 
 **Git**
-- Git 图标签页：提交泳道、分支和标签列、搜索、提交详情、切换到分支/标签/提交、创建分支。刻意不提供不可撤销的操作（reset、强制推送、删除分支）。
+- Git 图标签页：提交泳道、分支和标签列、搜索、提交详情、切换到分支/标签/提交、创建分支。难以撤销的操作（hard reset、强制推送、删除分支或标签）执行前会先确认。
 - 源代码管理面板：查看改动、提交全部改动（`⌘↩`）、推送。
 - 图中显示提交作者头像（具体发送了什么见[网络访问](#network-access)）。
 
@@ -121,7 +121,7 @@ cozzle notify "完成" "测试通过"
 | 时机 | 请求 | 发送内容 |
 |---|---|---|
 | Git 图标签页显示提交作者时 | 从 Gravatar（`gravatar.com/avatar/<md5>`）获取头像；`users.noreply.github.com` 地址从 GitHub（`avatars.githubusercontent.com`、`github.com`）获取。仓库的 `origin` 在 github.com 上时，先用 `GET https://api.github.com/repos/<owner>/<repo>/commits` 查找作者的 GitHub 头像 | Gravatar：只发送作者邮箱的 MD5 哈希。GitHub noreply：地址中本就公开的用户 ID 或登录名。GitHub API：仓库名和提交哈希，不发送邮箱，也不发送登录令牌。头像缓存在 `~/.cache/cozzle/avatars`。"无头像"的结果记住一天；网络错误不记住。 |
-| 在浏览器地址栏输入的不是网址时 | 用这段文字进行 Google 搜索 | 你输入的文字 |
+| 在浏览器地址栏输入的不是网址时 | 用 设置 → 浏览器 → 搜索引擎 中选择的引擎搜索：Google（默认）、Bing、DuckDuckGo 或 Naver | 只有你输入的文字 |
 | cozzle 检查新版本时：启动 10 秒后、之后每 6 小时，以及在菜单中选择“업데이트 확인…”（检查更新）时 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`。点击“立即更新”后，从 `github.com`、`release-assets.githubusercontent.com` 和 `objects.githubusercontent.com` 下载发布的 zip 和 `SHA256SUMS.txt` | 不发送任何内容。没有登录凭据，只带 `User-Agent: cozzle/<version>` 请求头。要停止自动检查，可在 设置 → 通用 →“업데이트 자동 확인”（自动检查更新）中关闭，或在 `~/.config/cozzle/settings.json` 中写入 `"updateCheck": false`。工作区设置文件无法开启或关闭它。 |
 
 **获取 Claude 用量不需要网络。** cozzle 不读取 Claude Code 的登录 token，也不读取钥匙串，不调用任何用量 API。在 cozzle 终端中运行 `claude` 时，cozzle 会加上 `--settings`，把状态栏命令设为 `cozzle-cli statusline`。该命令把 Claude Code 传来的状态栏 JSON（模型、上下文、套餐额度）保存到 `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json`（权限 0600，超过 7 天的文件会被删除）。之后它会运行你自己的状态栏命令，但只采用托管策略或你的 `~/.claude/settings.json` 中设置的命令，绝不运行项目 `.claude/settings*.json` 中的命令。Codex 用量从 Codex 会话记录中读取。
@@ -132,7 +132,7 @@ cozzle notify "完成" "测试通过"
 
 **智能体权限由你决定。** 跳过权限确认默认关闭。如需跳过审批，可以在设置中开启开关，或在 `~/.config/cozzle/settings.json` 中设置 `"bypassPermissions": true`。从下次启动的 Claude Code 和 Codex 起生效，且只对在终端中直接输入的命令生效（智能体运行的 `claude -p`、`codex exec` 不受影响）。你自己传入的参数始终优先。
 
-**保守的 Git 操作。** Git 界面不提供 reset、强制推送或删除分支。以 `-` 开头的分支名、标签名或输入的名称会被拒绝，避免被 Git 当作选项解析。
+**保守的 Git 操作。** Git 图在 hard reset、强制推送以及删除分支或标签之前都会先确认。强制推送只用 `--force-with-lease`，删除未合并的分支时会提示其中的提交将丢失。以 `-` 开头的分支名、标签名或输入的名称会被拒绝，避免被 Git 当作选项解析。
 
 **开源，可审计。** cozzle 采用 MIT 许可证。整个应用就是一个 Rust 代码库，你可以自己阅读、构建和审计。
 
@@ -163,7 +163,7 @@ cp target/release/cozzle-cli target/release/bundle/osx/cozzle.app/Contents/MacOS
 
 - **macOS**：主要平台。cozzle 在 macOS 上开发并日常使用。
 - **Linux 和 Windows**：发布版本包含 Linux tar.gz（x86_64、aarch64）和 Windows zip（x86_64），但这些构建目前还没有定期测试，并且有些功能只在 macOS 上可用（例如填写已保存的浏览器登录信息、更新时就地替换应用）。智能体集成需要 zsh、bash 或 sh。
-- 目前界面语言为韩语。
+- 界面提供简体中文、英语、韩语、日语、西班牙语、葡萄牙语（巴西）、德语和法语。在 设置 → 通用 → 语言 中选择，默认跟随系统语言。
 
 ## 贡献 / 反馈
 

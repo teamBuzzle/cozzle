@@ -50,7 +50,7 @@ To install from the dmg instead:
 4. Go to System Settings → Privacy & Security and click **Open Anyway**. Or run:
 
 ```sh
-xattr -cr /Applications/cozzle.app
+xattr -dr com.apple.quarantine /Applications/cozzle.app
 ```
 
 To check the download, compare it with `SHA256SUMS.txt` from the same release:

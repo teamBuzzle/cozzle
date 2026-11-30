@@ -40,7 +40,7 @@ The `cozzle.app` from [Releases](https://github.com/teamBuzzle/cozzle/releases) 
 The release app is not signed with an Apple Developer ID, and on macOS 15 and later right-click → Open no longer gets past the warning. Try to open cozzle once, then go to System Settings → Privacy & Security and click **Open Anyway**. Or run:
 
 ```sh
-xattr -cr /Applications/cozzle.app
+xattr -dr com.apple.quarantine /Applications/cozzle.app
 ```
 
 The install script (`curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh`) clears the quarantine flag for you, so an app installed with it opens without this step.

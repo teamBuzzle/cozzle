@@ -50,7 +50,7 @@ dmg로 설치하려면:
 4. 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누릅니다. 또는 아래 명령을 실행합니다.
 
 ```sh
-xattr -cr /Applications/cozzle.app
+xattr -dr com.apple.quarantine /Applications/cozzle.app
 ```
 
 받은 파일이 맞는지 확인하려면 같은 릴리스의 `SHA256SUMS.txt`와 비교합니다.

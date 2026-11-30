@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 Descarga la última versión, la comprueba con `SHA256SUMS.txt` y coloca `cozzle.app` en `/Applications` (o `~/Applications`). Cuando sale una versión nueva, cozzle muestra **Actualizar ahora** (지금 업데이트) y se actualiza de la misma forma.
 
-También puedes descargar el `.dmg` desde [Releases](https://github.com/teamBuzzle/cozzle/releases). La app no está firmada con un Apple Developer ID, así que macOS bloquea el primer inicio, y desde macOS 15 clic derecho → Abrir ya no lo evita. El comando de instalación de arriba no tiene este problema porque quita el atributo de cuarentena de la descarga. Con el `.dmg`, intenta abrir cozzle una vez y luego ve a Ajustes del Sistema → Privacidad y seguridad y haz clic en **Abrir igualmente**, o ejecuta `xattr -cr /Applications/cozzle.app`.
+También puedes descargar el `.dmg` desde [Releases](https://github.com/teamBuzzle/cozzle/releases). La app no está firmada con un Apple Developer ID, así que macOS bloquea el primer inicio, y desde macOS 15 clic derecho → Abrir ya no lo evita. El comando de instalación de arriba no tiene este problema porque quita el atributo de cuarentena de la descarga. Con el `.dmg`, intenta abrir cozzle una vez y luego ve a Ajustes del Sistema → Privacidad y seguridad y haz clic en **Abrir igualmente**, o ejecuta `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
 Linux (x86_64 y aarch64; glibc 2.39 o posterior, como Ubuntu 24.04, con WebKitGTK 4.1): el mismo comando instala `cozzle` y `cozzle-cli` en `~/.local/bin` y una entrada de menú en `~/.local/share/applications`. Para actualizar, ejecútalo de nuevo; en Linux la tarjeta de actualización ofrece **Descargar** para el nuevo `.tar.gz`.
 
@@ -45,7 +45,7 @@ Windows (x86_64): descarga `cozzle-<versión>-windows-x86_64.zip` desde [Release
 - Los agentes pueden dibujar recuadros, resaltados, flechas y etiquetas sobre la página para mostrarte a qué se refieren. Los dibujos no bloquean los clics y siguen el desplazamiento.
 
 **Git**
-- Pestaña de grafo de Git: carriles de commits, columnas de ramas y etiquetas, búsqueda, detalle del commit, cambio a una rama, etiqueta o commit, y creación de ramas. Las operaciones destructivas (reset, push forzado, borrar ramas) se han dejado fuera a propósito.
+- Pestaña de grafo de Git: carriles de commits, columnas de ramas y etiquetas, búsqueda, detalle del commit, cambio a una rama, etiqueta o commit, y creación de ramas. Las operaciones destructivas (reset hard, push forzado, borrar una rama o etiqueta) piden confirmación antes de ejecutarse.
 - Panel de control de código fuente: ver cambios, hacer commit de todos los cambios (`⌘↩`) y push.
 - Avatares de los autores en el grafo (en [Acceso a la red](#network-access) se detalla exactamente qué se envía).
 
@@ -121,7 +121,7 @@ En Linux y Windows, `⌘` pasa a ser `Ctrl`, y las teclas de letra llevan un mod
 | Cuándo | Petición | Qué se envía |
 |---|---|---|
 | Una pestaña de grafo de Git muestra autores de commits | Imagen de avatar de Gravatar (`gravatar.com/avatar/<md5>`). Para direcciones `users.noreply.github.com`, de GitHub (`avatars.githubusercontent.com`, `github.com`). Si el `origin` del repositorio está en github.com, primero `GET https://api.github.com/repos/<owner>/<repo>/commits` para encontrar el avatar de GitHub del autor | Gravatar: solo el hash MD5 del correo del autor. Noreply de GitHub: el id de usuario o login que ya es público en la dirección. API de GitHub: el nombre del repositorio y los hashes de commit, nunca el correo ni un token de sesión. Las imágenes se guardan en caché en `~/.cache/cozzle/avatars`. Un "sin imagen" se recuerda durante un día; los errores de red no se recuerdan. |
-| Escribes en la barra de direcciones algo que no es una dirección | Búsqueda en Google de ese texto | El texto que escribiste |
+| Escribes en la barra de direcciones algo que no es una dirección | Búsqueda en el motor elegido en Ajustes → Navegador → Motor de búsqueda: Google (predeterminado), Bing, DuckDuckGo o Naver | Solo el texto que escribiste |
 | cozzle busca una versión nueva: 10 segundos después de arrancar, luego cada 6 horas, y cuando eliges "업데이트 확인…" (Buscar actualizaciones) en el menú | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`. **Actualizar ahora** descarga después el zip de la versión y `SHA256SUMS.txt` desde `github.com`, `release-assets.githubusercontent.com` y `objects.githubusercontent.com` | Nada. Sin credenciales, solo la cabecera `User-Agent: cozzle/<versión>`. Para detener la comprobación automática, desactiva Ajustes → General → "업데이트 자동 확인" (Buscar actualizaciones automáticamente), o pon `"updateCheck": false` en `~/.config/cozzle/settings.json`. Un archivo de ajustes del espacio de trabajo no puede activarla ni desactivarla. |
 
 **El uso de Claude no necesita red.** cozzle no lee tu token de inicio de sesión de Claude Code ni el Llavero, y no llama a ninguna API de uso. Cuando ejecutas `claude` en una terminal de cozzle, cozzle añade `--settings` para que el comando de la línea de estado sea `cozzle-cli statusline`. Ese comando guarda el JSON de la línea de estado que envía Claude Code (modelo, contexto, límites del plan) en `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json` (modo 0600; los archivos con más de 7 días se borran). Después ejecuta tu propio comando de línea de estado, pero solo uno definido en la política gestionada o en tu `~/.claude/settings.json`, nunca uno del `.claude/settings*.json` de un proyecto. El uso de Codex se lee del registro de sesión de Codex.
@@ -132,7 +132,7 @@ En Linux y Windows, `⌘` pasa a ser `Ctrl`, y las teclas de letra llevan un mod
 
 **Tú controlas los permisos de los agentes.** Omitir las confirmaciones de permisos está desactivado por defecto. Para omitir las aprobaciones, activa el interruptor en Ajustes o pon `"bypassPermissions": true` en `~/.config/cozzle/settings.json`. Se aplica desde el próximo inicio de Claude Code o Codex, y solo a los comandos escritos en una terminal (no a `claude -p` ni `codex exec` que ejecute un agente). Las opciones que pases tú mismo siempre tienen prioridad.
 
-**Acciones de Git prudentes.** La interfaz de Git no ofrece reset, push forzado ni borrado de ramas. Los nombres de rama, etiqueta o los introducidos a mano que empiezan por `-` se rechazan, para que Git no los interprete como opciones.
+**Acciones de Git prudentes.** El grafo de Git pide confirmación antes de un reset hard, un push forzado y cualquier borrado de rama o etiqueta. El push forzado usa solo `--force-with-lease`, y al borrar una rama sin fusionar avisa de que se perderán sus commits. Los nombres de rama, etiqueta o los introducidos a mano que empiezan por `-` se rechazan, para que Git no los interprete como opciones.
 
 **Código abierto y auditable.** cozzle tiene licencia MIT. Toda la aplicación es un único código base en Rust que puedes leer, compilar y auditar por tu cuenta.
 
@@ -163,7 +163,7 @@ La CLI `cozzle` solo está disponible en las terminales de cozzle cuando `cozzle
 
 - **macOS**: la plataforma principal. cozzle se desarrolla y se usa a diario en macOS.
 - **Linux y Windows**: las versiones publicadas incluyen un tarball para Linux (x86_64, aarch64) y un zip para Windows (x86_64), pero estas compilaciones todavía no se prueban con regularidad y algunas funciones son solo de macOS (por ejemplo, rellenar inicios de sesión guardados del navegador o reemplazar la app al actualizar). La integración con agentes requiere zsh, bash o sh.
-- Por ahora la interfaz está en coreano.
+- La interfaz está disponible en español, inglés, coreano, japonés, chino simplificado, portugués de Brasil, alemán y francés. Se elige en Ajustes → General → Idioma; por defecto sigue el idioma del sistema.
 
 ## Contribuir / Comentarios
 

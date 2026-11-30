@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 最新リリースをダウンロードし、`SHA256SUMS.txt` で確認してから `cozzle.app` を `/Applications`(または `~/Applications`)に入れます。新しいバージョンが出ると cozzle が **今すぐアップデート**(지금 업데이트)を表示し、同じ方法で自分を更新します。
 
-[リリース](https://github.com/teamBuzzle/cozzle/releases)から `.dmg` をダウンロードしてもかまいません。Apple Developer ID で署名していないため初回起動は macOS に止められ、macOS 15 以降は右クリック → 開く でも開けません。上のインストールコマンドはダウンロードの隔離属性を消すので、この手順は要りません。`.dmg` を使う場合は、一度 cozzle を開こうとしてから システム設定 → プライバシーとセキュリティ で **このまま開く** をクリックするか、`xattr -cr /Applications/cozzle.app` を実行してください。
+[リリース](https://github.com/teamBuzzle/cozzle/releases)から `.dmg` をダウンロードしてもかまいません。Apple Developer ID で署名していないため初回起動は macOS に止められ、macOS 15 以降は右クリック → 開く でも開けません。上のインストールコマンドはダウンロードの隔離属性を消すので、この手順は要りません。`.dmg` を使う場合は、一度 cozzle を開こうとしてから システム設定 → プライバシーとセキュリティ で **このまま開く** をクリックするか、`xattr -dr com.apple.quarantine /Applications/cozzle.app` を実行してください。
 
 Linux（x86_64・aarch64。Ubuntu 24.04 などの glibc 2.39 以降と WebKitGTK 4.1 が必要）: 同じコマンドで `cozzle` と `cozzle-cli` を `~/.local/bin` に、メニュー項目を `~/.local/share/applications` に入れます。更新するにはもう一度実行します。Linux の更新カードには新しい `.tar.gz` を取得する **ダウンロード** ボタンが出ます。
 
@@ -45,7 +45,7 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 - エージェントはページの上にボックス・ハイライト・矢印・ラベルを描いて、何を指しているかを示せます。描画はクリックを妨げず、スクロールに追従します。
 
 **Git**
-- Git グラフタブ: コミットのレーン、ブランチ・タグ列、検索、コミット詳細、ブランチ・タグ・コミットへの切り替え、ブランチ作成。取り消せない操作（reset、強制プッシュ、ブランチ削除）はあえて入れていません。
+- Git グラフタブ: コミットのレーン、ブランチ・タグ列、検索、コミット詳細、ブランチ・タグ・コミットへの切り替え、ブランチ作成。取り消しにくい操作（hard reset、強制プッシュ、ブランチ・タグ削除）は実行前に確認します。
 - ソース管理パネル: 変更の確認、すべての変更のコミット（`⌘↩`）、プッシュ。
 - グラフ上のコミット作成者アバター（何が送信されるかは[ネットワークアクセス](#network-access)を参照）。
 
@@ -121,7 +121,7 @@ Linux と Windows では `⌘` が `Ctrl` になり、文字キーには修飾�
 | いつ | リクエスト | 送信する内容 |
 |---|---|---|
 | Git グラフタブがコミット作成者を表示するとき | Gravatar（`gravatar.com/avatar/<md5>`）のアバター画像。`users.noreply.github.com` のアドレスは GitHub（`avatars.githubusercontent.com`、`github.com`）。リポジトリの `origin` が github.com のときは、まず `GET https://api.github.com/repos/<owner>/<repo>/commits` で作成者の GitHub アバターを探します | Gravatar：作成者メールアドレスの MD5 ハッシュのみ。GitHub noreply：アドレスにすでに公開されているユーザー ID またはログイン名。GitHub API：リポジトリ名とコミットハッシュ。メールアドレスとサインイントークンは送りません。画像は `~/.cache/cozzle/avatars` にキャッシュします。「画像なし」の応答は 1 日覚えておき、ネットワークエラーは覚えません。 |
-| ブラウザのアドレスバーに URL ではない文字列を入力したとき | その文字列で Google 検索 | 入力した文字列 |
+| ブラウザのアドレスバーに URL ではない文字列を入力したとき | 設定 → ブラウザ → 検索エンジン で選んだ先で検索: Google（既定）、Bing、DuckDuckGo、Naver | 入力した文字列だけ |
 | cozzle が新しいバージョンを確認するとき。起動の 10 秒後、その後 6 時間ごと、メニューの「업데이트 확인…」（アップデートを確認）を選んだとき | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`。「今すぐアップデート」を押すと、`github.com`、`release-assets.githubusercontent.com`、`objects.githubusercontent.com` からリリースの zip と `SHA256SUMS.txt` をダウンロードします | 何も送りません。認証情報はなく、`User-Agent: cozzle/<version>` ヘッダーだけが付きます。自動確認は 設定 → 一般 →「업데이트 자동 확인」（アップデートを自動確認）をオフにするか、`~/.config/cozzle/settings.json` に `"updateCheck": false` と書くと止まります。ワークスペースの設定ファイルではオン・オフできません。 |
 
 **Claude の利用状況はネットワークを使わずに取得します。** cozzle は Claude Code のログイントークンもキーチェーンも読まず、利用状況 API も呼びません。cozzle のターミナルで `claude` を実行すると、ステータスラインのコマンドを `cozzle-cli statusline` にする `--settings` を付けます。このコマンドは Claude Code から渡されたステータスラインの JSON（モデル、コンテキスト、プランの利用枠）を `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json` に保存します（権限 0600、7 日より古いファイルは削除）。そのあと、あなた自身のステータスラインコマンドを実行します。ただし管理ポリシーかユーザーの `~/.claude/settings.json` で設定したものだけで、プロジェクトの `.claude/settings*.json` のものは実行しません。Codex の利用状況は Codex のセッション記録から読みます。
@@ -132,7 +132,7 @@ Linux と Windows では `⌘` が `Ctrl` になり、文字キーには修飾�
 
 **エージェントの権限はあなたが決める。** 権限確認のスキップはデフォルトでオフです。承認を省くには、設定でスイッチをオンにするか、`~/.config/cozzle/settings.json` に `"bypassPermissions": true` を設定してください。次に起動する Claude Code・Codex から、ターミナルで直接入力した起動にのみ適用されます（エージェントが実行する `claude -p`・`codex exec` には付きません）。自分で渡したフラグが常に優先されます。
 
-**慎重な Git 操作。** Git の画面には reset、強制プッシュ、ブランチ削除がありません。`-` で始まるブランチ名・タグ名・入力名は拒否し、Git がオプションとして解釈しないようにしています。
+**慎重な Git 操作。** Git グラフは hard reset、強制プッシュ、ブランチ・タグ削除の前に必ず確認します。強制プッシュは `--force-with-lease` だけを使い、マージされていないブランチを消すときはそのコミットが失われると知らせます。`-` で始まるブランチ名・タグ名・入力名は拒否し、Git がオプションとして解釈しないようにしています。
 
 **監査可能なオープンソース。** cozzle は MIT ライセンスです。アプリ全体がひとつの Rust コードベースなので、自分で読み、ビルドし、監査できます。
 
@@ -163,7 +163,7 @@ cp target/release/cozzle-cli target/release/bundle/osx/cozzle.app/Contents/MacOS
 
 - **macOS**: 主要プラットフォームです。cozzle は macOS で開発し、日常的に使っています。
 - **Linux・Windows**: リリースには Linux の tar.gz（x86_64、aarch64）と Windows の zip（x86_64）がありますが、まだ定期的にはテストしていません。保存したブラウザーのログイン情報の入力や、更新時にアプリをその場で置き換える機能など、macOS だけの機能もあります。エージェント統合には zsh、bash、sh のいずれかが必要です。
-- 現在、画面の表示言語は韓国語です。
+- 画面は日本語、英語、韓国語、簡体字中国語、スペイン語、ポルトガル語（ブラジル）、ドイツ語、フランス語で表示できます。設定 → 一般 → 言語 で選び、既定ではシステムの言語に従います。
 
 ## コントリビューション / フィードバック
 

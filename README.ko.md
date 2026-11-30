@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 최신 릴리스를 받아 `SHA256SUMS.txt`로 확인하고 `cozzle.app`을 `/Applications`(또는 `~/Applications`)에 넣습니다. 새 버전이 나오면 cozzle이 **지금 업데이트**를 보여 주고 같은 방식으로 스스로 업데이트합니다.
 
-[릴리스](https://github.com/teamBuzzle/cozzle/releases)에서 `.dmg`를 받아도 됩니다. Apple Developer ID 서명이 없어 처음 열 때 macOS가 막고, macOS 15부터는 우클릭 → 열기로도 열리지 않습니다. 위 설치 명령은 내려받은 파일의 격리 표시를 지우므로 이 단계가 필요 없습니다. `.dmg`로 설치했다면 cozzle을 한 번 열어 본 뒤 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -cr /Applications/cozzle.app`을 실행하세요.
+[릴리스](https://github.com/teamBuzzle/cozzle/releases)에서 `.dmg`를 받아도 됩니다. Apple Developer ID 서명이 없어 처음 열 때 macOS가 막고, macOS 15부터는 우클릭 → 열기로도 열리지 않습니다. 위 설치 명령은 내려받은 파일의 격리 표시를 지우므로 이 단계가 필요 없습니다. `.dmg`로 설치했다면 cozzle을 한 번 열어 본 뒤 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행하세요.
 
 Linux(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요): 같은 명령이 `cozzle`·`cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣습니다. 업데이트는 같은 명령을 다시 돌리면 되고, Linux의 업데이트 카드는 새 `.tar.gz`를 받는 **내려받기** 단추를 보여 줍니다.
 
@@ -45,7 +45,7 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - 에이전트가 페이지 위에 상자·강조·화살표·이름표를 그려 무엇을 말하는지 보여 줍니다. 그림은 클릭을 막지 않고 스크롤을 따라갑니다.
 
 **Git**
-- Git 그래프 탭: 커밋 줄기, 브랜치·태그 열, 검색, 커밋 상세, 브랜치·태그·커밋으로 전환, 브랜치 만들기. 되돌릴 수 없는 동작(reset, 강제 푸시, 브랜치 삭제)은 일부러 넣지 않았습니다.
+- Git 그래프 탭: 커밋 줄기, 브랜치·태그 열, 검색, 커밋 상세, 브랜치·태그·커밋으로 전환, 브랜치 만들기. 되돌리기 어려운 동작(hard reset, 강제 푸시, 브랜치·태그 삭제)은 실행 전에 묻습니다.
 - 소스 제어 패널: 변경 사항 확인, 전체 커밋(`⌘↩`), 푸시.
 - 그래프의 작성자 프로필 이미지(무엇을 보내는지는 [네트워크 접근](#network-access) 참고).
 
@@ -121,7 +121,7 @@ Linux와 Windows에서는 `⌘`가 `Ctrl`이 되고, 글자 키에는 수정 키
 | 언제 | 요청 | 보내는 것 |
 |---|---|---|
 | Git 그래프 탭이 커밋 작성자를 보여 줄 때 | Gravatar(`gravatar.com/avatar/<md5>`) 프로필 이미지. `users.noreply.github.com` 주소는 GitHub(`avatars.githubusercontent.com`, `github.com`). 저장소 `origin`이 github.com이면 먼저 `GET https://api.github.com/repos/<소유자>/<저장소>/commits`로 작성자의 GitHub 프로필 이미지를 찾습니다 | Gravatar: 작성자 이메일의 MD5 해시뿐입니다. GitHub noreply: 주소에 이미 공개된 사용자 번호나 로그인. GitHub API: 저장소 이름과 커밋 해시. 이메일과 로그인 토큰은 보내지 않습니다. 받은 이미지는 `~/.cache/cozzle/avatars`에 캐시합니다. "이미지 없음" 답은 하루 동안 기억하고, 네트워크 오류는 기억하지 않습니다. |
-| 브라우저 주소 칸에 주소가 아닌 글을 입력할 때 | 그 글로 Google 검색 | 입력한 글 |
+| 브라우저 주소 칸에 주소가 아닌 글을 입력할 때 | 설정 → 브라우저 → 검색 엔진에서 고른 곳으로 검색: Google(기본), Bing, DuckDuckGo, 네이버 | 입력한 글만 |
 | cozzle이 새 버전을 확인할 때. 켜고 10초 뒤, 그 뒤 6시간마다, 메뉴에서 "업데이트 확인…"을 누를 때 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`. **지금 업데이트**를 누르면 `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`에서 릴리스 zip과 `SHA256SUMS.txt`를 받습니다 | 없습니다. 로그인 정보 없이 `User-Agent: cozzle/<버전>` 헤더만 붙습니다. 자동 확인은 설정 → 일반 → "업데이트 자동 확인"을 끄거나 `~/.config/cozzle/settings.json`에 `"updateCheck": false`를 적으면 멈춥니다. 워크스페이스 설정 파일로는 켜고 끌 수 없습니다. |
 
 **Claude 사용량은 네트워크 없이 얻습니다.** cozzle은 Claude Code 로그인 토큰도 키체인도 읽지 않고, 사용량 API도 부르지 않습니다. cozzle 터미널에서 `claude`를 실행하면 상태 줄 명령을 `cozzle-cli statusline`으로 정하는 `--settings`를 붙입니다. 이 명령은 Claude Code가 넘긴 상태 줄 JSON(모델, 컨텍스트, 요금제 한도)을 `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json`에 저장합니다(권한 0600, 7일 지난 파일은 지움). 그다음 사용자의 상태 줄 명령을 돌리는데, 관리 정책이나 사용자 `~/.claude/settings.json`에 정한 것만 쓰고 프로젝트의 `.claude/settings*.json`에 든 것은 돌리지 않습니다. Codex 사용량은 Codex 세션 기록에서 읽습니다.
@@ -132,7 +132,7 @@ Linux와 Windows에서는 `⌘`가 `Ctrl`이 되고, 글자 키에는 수정 키
 
 **에이전트 권한은 사용자가 정합니다.** 권한 확인 생략은 기본으로 꺼져 있습니다. 승인을 건너뛰려면 설정에서 스위치를 켜거나 `~/.config/cozzle/settings.json`에 `"bypassPermissions": true`를 넣으세요. 다음에 시작하는 Claude Code·Codex부터, 터미널에서 직접 입력한 실행에만 적용됩니다(에이전트가 돌린 `claude -p`·`codex exec`에는 붙지 않음). 사용자가 직접 넘긴 옵션이 늘 우선합니다.
 
-**보수적인 Git 동작.** Git 화면에는 reset, 강제 푸시, 브랜치 삭제가 없습니다. `-`로 시작하는 브랜치·태그·입력 이름은 거절해 Git이 옵션으로 읽지 못하게 합니다.
+**보수적인 Git 동작.** Git 그래프는 hard reset, 강제 푸시, 브랜치·태그 삭제 전에 꼭 묻습니다. 강제 푸시는 `--force-with-lease`로만 하고, 합쳐지지 않은 브랜치를 지울 때는 그 커밋을 잃는다고 알립니다. `-`로 시작하는 브랜치·태그·입력 이름은 거절해 Git이 옵션으로 읽지 못하게 합니다.
 
 **감사할 수 있는 오픈 소스.** cozzle은 MIT 라이선스입니다. 앱 전체가 Rust 코드베이스 하나라 직접 읽고 빌드하고 감사할 수 있습니다.
 
@@ -163,7 +163,7 @@ cp target/release/cozzle-cli target/release/bundle/osx/cozzle.app/Contents/MacOS
 
 - **macOS**: 주력 플랫폼입니다. cozzle은 macOS에서 개발하고 매일 씁니다.
 - **Linux·Windows**: 릴리스에 Linux tar.gz(x86_64, aarch64)와 Windows zip(x86_64)이 있지만 아직 꾸준히 시험하지는 않고, 저장한 브라우저 로그인 채우기나 업데이트 때 앱을 제자리에서 바꾸는 기능처럼 macOS에서만 되는 기능이 있습니다. 에이전트 통합에는 zsh, bash, sh 중 하나가 필요합니다.
-- 화면 언어는 현재 한국어입니다.
+- 화면은 한국어, 영어, 일본어, 중국어(간체), 스페인어, 포르투갈어(브라질), 독일어, 프랑스어로 볼 수 있습니다. 설정 → 일반 → 언어에서 고르고, 기본은 시스템 언어를 따릅니다.
 
 ## 기여 / 의견
 

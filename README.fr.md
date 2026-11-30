@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 Le script télécharge la dernière version, la vérifie avec `SHA256SUMS.txt` et place `cozzle.app` dans `/Applications` (ou `~/Applications`). Quand une nouvelle version sort, cozzle affiche **Mettre à jour** (지금 업데이트) et se met à jour de la même façon.
 
-Vous pouvez aussi télécharger le `.dmg` depuis [Releases](https://github.com/teamBuzzle/cozzle/releases). L’app n’est pas signée avec un Apple Developer ID : macOS bloque donc le premier lancement, et depuis macOS 15 le clic droit → Ouvrir ne suffit plus. La commande d’installation ci-dessus évite cela, car elle retire l’attribut de quarantaine du téléchargement. Avec le `.dmg`, essayez d’ouvrir cozzle une fois, puis allez dans Réglages Système → Confidentialité et sécurité et cliquez sur **Ouvrir quand même**, ou lancez `xattr -cr /Applications/cozzle.app`.
+Vous pouvez aussi télécharger le `.dmg` depuis [Releases](https://github.com/teamBuzzle/cozzle/releases). L’app n’est pas signée avec un Apple Developer ID : macOS bloque donc le premier lancement, et depuis macOS 15 le clic droit → Ouvrir ne suffit plus. La commande d’installation ci-dessus évite cela, car elle retire l’attribut de quarantaine du téléchargement. Avec le `.dmg`, essayez d’ouvrir cozzle une fois, puis allez dans Réglages Système → Confidentialité et sécurité et cliquez sur **Ouvrir quand même**, ou lancez `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
 Linux (x86_64 et aarch64 ; glibc 2.39 ou plus récent, comme Ubuntu 24.04, avec WebKitGTK 4.1) : la même commande installe `cozzle` et `cozzle-cli` dans `~/.local/bin` et une entrée de menu dans `~/.local/share/applications`. Relancez-la pour mettre à jour ; sous Linux, la carte de mise à jour propose **Télécharger** pour le nouveau `.tar.gz`.
 
@@ -45,7 +45,7 @@ Windows (x86_64) : téléchargez `cozzle-<version>-windows-x86_64.zip` depuis [R
 - Les agents peuvent dessiner des cadres, surlignages, flèches et étiquettes par-dessus la page pour vous montrer de quoi ils parlent. Les dessins ne bloquent pas les clics et suivent le défilement.
 
 **Git**
-- Onglet graphe Git : voies de commits, colonnes de branches et de tags, recherche, détail d'un commit, bascule vers une branche, un tag ou un commit, et création de branche. Les opérations destructrices (reset, push forcé, suppression de branche) sont volontairement absentes.
+- Onglet graphe Git : voies de commits, colonnes de branches et de tags, recherche, détail d'un commit, bascule vers une branche, un tag ou un commit, et création de branche. Les opérations destructrices (reset hard, push forcé, suppression d'une branche ou d'un tag) demandent confirmation avant de s'exécuter.
 - Panneau Gestion de versions : voir les modifications, tout committer (`⌘↩`) et pousser.
 - Avatars des auteurs dans le graphe (voir [Accès réseau](#network-access) pour savoir exactement ce qui est envoyé).
 
@@ -121,7 +121,7 @@ Sous Linux et Windows, `⌘` devient `Ctrl`, et les touches de lettre reçoivent
 | Quand | Requête | Ce qui est envoyé |
 |---|---|---|
 | Un onglet graphe Git affiche les auteurs des commits | Image d'avatar depuis Gravatar (`gravatar.com/avatar/<md5>`). Pour les adresses `users.noreply.github.com`, depuis GitHub (`avatars.githubusercontent.com`, `github.com`). Si l'`origin` du dépôt est sur github.com, d'abord `GET https://api.github.com/repos/<owner>/<repo>/commits` pour trouver l'avatar GitHub de l'auteur | Gravatar : uniquement le hash MD5 de l'e-mail de l'auteur. Noreply GitHub : l'identifiant ou le login déjà public dans l'adresse. API GitHub : le nom du dépôt et les hash de commit, jamais l'e-mail ni de jeton de connexion. Les images sont mises en cache dans `~/.cache/cozzle/avatars`. Un « pas d'image » est mémorisé un jour ; les erreurs réseau ne le sont pas. |
-| Vous tapez dans la barre d'adresse autre chose qu'une adresse | Recherche Google de ce texte | Le texte saisi |
+| Vous tapez dans la barre d'adresse autre chose qu'une adresse | Recherche avec le moteur choisi dans Réglages → Navigateur → Moteur de recherche : Google (par défaut), Bing, DuckDuckGo ou Naver | Seulement le texte saisi |
 | cozzle cherche une nouvelle version : 10 secondes après le lancement, puis toutes les 6 heures, et quand vous choisissez « 업데이트 확인… » (Rechercher des mises à jour) dans le menu | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`. **Mettre à jour** télécharge ensuite le zip de la version et `SHA256SUMS.txt` depuis `github.com`, `release-assets.githubusercontent.com` et `objects.githubusercontent.com` | Rien. Aucun identifiant, seulement l'en-tête `User-Agent: cozzle/<version>`. Pour arrêter la vérification automatique, désactivez Réglages → Général → « 업데이트 자동 확인 » (Rechercher automatiquement les mises à jour), ou mettez `"updateCheck": false` dans `~/.config/cozzle/settings.json`. Un fichier de réglages d'espace de travail ne peut ni l'activer ni la désactiver. |
 
 **L'usage de Claude ne passe pas par le réseau.** cozzle ne lit ni votre token de connexion Claude Code ni le Trousseau, et n'appelle aucune API d'usage. Quand vous lancez `claude` dans un terminal cozzle, cozzle ajoute `--settings` pour que la commande de la ligne d'état soit `cozzle-cli statusline`. Cette commande enregistre le JSON de la ligne d'état envoyé par Claude Code (modèle, contexte, quotas de l'abonnement) dans `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/<session_id>.json` (mode 0600 ; les fichiers de plus de 7 jours sont supprimés). Elle lance ensuite votre propre commande de ligne d'état, mais seulement celle définie par la politique gérée ou dans votre `~/.claude/settings.json`, jamais celle du `.claude/settings*.json` d'un projet. L'usage de Codex est lu dans le journal de session de Codex.
@@ -132,7 +132,7 @@ Sous Linux et Windows, `⌘` devient `Ctrl`, et les touches de lettre reçoivent
 
 **Vous gardez la main sur les autorisations des agents.** Ignorer les demandes d'autorisation est désactivé par défaut. Pour passer les validations, activez l'interrupteur dans les Réglages ou mettez `"bypassPermissions": true` dans `~/.config/cozzle/settings.json`. Cela s'applique dès le prochain lancement de Claude Code ou Codex, et seulement aux commandes tapées dans un terminal (pas à `claude -p` ni `codex exec` lancés par un agent). Les options que vous passez vous-même ont toujours la priorité.
 
-**Des actions Git prudentes.** L'interface Git ne propose ni reset, ni push forcé, ni suppression de branche. Les noms de branche, de tag ou saisis qui commencent par `-` sont refusés, pour que Git ne les lise pas comme des options.
+**Des actions Git prudentes.** Le graphe Git demande confirmation avant un reset hard, un push forcé et toute suppression de branche ou de tag. Le push forcé utilise uniquement `--force-with-lease`, et la suppression d'une branche non fusionnée prévient que ses commits seront perdus. Les noms de branche, de tag ou saisis qui commencent par `-` sont refusés, pour que Git ne les lise pas comme des options.
 
 **Open source, auditable.** cozzle est sous licence MIT. L'application tient dans une seule base de code Rust que vous pouvez lire, compiler et auditer vous-même.
 
@@ -163,7 +163,7 @@ La CLI `cozzle` n'est disponible dans les terminaux cozzle que si `cozzle-cli` s
 
 - **macOS** : la plateforme principale. cozzle est développé et utilisé au quotidien sur macOS.
 - **Linux et Windows** : les versions publiées incluent une archive Linux (x86_64, aarch64) et un zip Windows (x86_64), mais ces builds ne sont pas encore testés régulièrement et certaines fonctions sont réservées à macOS (par exemple le remplissage des identifiants enregistrés du navigateur ou le remplacement de l'app sur place lors d'une mise à jour). L'intégration des agents nécessite zsh, bash ou sh.
-- L'interface est pour l'instant en coréen.
+- L'interface est disponible en français, anglais, coréen, japonais, chinois simplifié, espagnol, portugais du Brésil et allemand. Choisissez-la dans Réglages → Général → Langue ; par défaut, elle suit la langue du système.
 
 ## Contribuer / Retours
 

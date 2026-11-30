@@ -121,7 +121,7 @@ The Agent section and `cozzle agent config` show only names, descriptions and co
 
 ## Git graph
 
-The graph offers only checkout and branch creation. It has no actions that cannot be undone, such as reset, force push or branch deletion. Names that start with `-` are refused so that Git cannot read them as options.
+The graph asks before a hard reset, a force push and every branch or tag deletion, on this computer or on the remote. Force push uses only `--force-with-lease`, and deleting a branch that is not merged warns that its commits will be lost. Names that start with `-` are refused so that Git cannot read them as options.
 
 ## What stays on disk
 
