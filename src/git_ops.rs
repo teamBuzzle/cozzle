@@ -572,10 +572,12 @@ impl Op {
         )
     }
 
-    /// 돌리기 전에 먼저 가져올 동작. 가져오기 자신과 강제 푸시는 빼다: 강제 푸시 앞에서 가져오면
-    /// 원격 추적 브랜치가 새것으로 바뀌어 `--force-with-lease`가 남의 커밋을 지키지 못한다.
+    /// Actions that fetch before they run: only those that talk to the remote anyway. Local actions
+    /// skip it so they do not wait on the network and act on the refs the user saw. Fetch itself and
+    /// force push are left out: fetching before a force push moves the remote-tracking branch, and
+    /// `--force-with-lease` could then no longer protect commits pushed by someone else.
     pub fn fetch_first(&self) -> bool {
-        !matches!(self, Op::Fetch | Op::ForcePush { .. })
+        self.needs_remote() && !matches!(self, Op::Fetch | Op::ForcePush { .. })
     }
 }
 
@@ -1053,7 +1055,7 @@ mod tests {
             },
         ];
         for op in &local {
-            assert!(!op.needs_remote() && op.fetch_first(), "{op:?}");
+            assert!(!op.needs_remote() && !op.fetch_first(), "{op:?}");
         }
         let force = Op::ForcePush {
             remote: "o".into(),

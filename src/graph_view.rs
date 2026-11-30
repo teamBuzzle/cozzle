@@ -398,8 +398,7 @@ impl GraphView {
         cx.spawn(async move |this, cx| {
             let (result, commits, status, (state, after)) = cx
                 .background_spawn(async move {
-                    // 저장소를 바꾸기 전에 먼저 가져온다. 실패해도 로컬 동작은 그대로 돌리고,
-                    // 원격과 주고받는 동작(올리기·당기기)은 가져오기 오류를 보이고 멈춘다.
+                    // Remote actions fetch first and stop with the fetch error when it fails.
                     let fetched = if op.fetch_first() {
                         git_ops::quiet_fetch(&root)
                     } else {

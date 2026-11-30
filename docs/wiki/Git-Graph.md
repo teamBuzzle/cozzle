@@ -70,9 +70,9 @@ The buttons right of the search box act on the repository the tab shows (with ne
 The graph stays current without a refresh button. cozzle runs `git fetch --all --prune` in the background and then reads the history and the status again:
 
 - when the Git graph becomes visible: you open the tab, select it, show its split pane or workspace again, or bring the cozzle window to the front while the graph is visible. If a fetch started less than 15 seconds ago, or another command or a confirm line is open, it is skipped.
-- before every toolbar or menu action that changes the repository, except **Fetch** and **Force Push (With Lease)…**. A fetch right before a force push would update the remote branch the lease compares with, so the lease could no longer protect commits on the remote.
+- before every action that talks to the remote (Pull, Push, Publish Branch, **Push to**, **Delete on** the remote), except **Force Push (With Lease)…**. A fetch right before a force push would update the remote branch the lease compares with, so the lease could no longer protect commits on the remote. Local actions such as checkout, branch, tag, stash, merge or reset do not fetch first, so they run at once on the branches you see.
 
-If that fetch fails (offline, no sign-in, no remote), local actions such as checkout, branch, tag, stash, merge or reset still run. Actions that talk to the remote (Pull, Push, Publish Branch, **Push to**, **Delete on** the remote) stop and show the fetch error in the line under the toolbar. A failed background fetch shows only that line, never a dialog.
+If that fetch fails (offline, no sign-in, no remote), the remote action stops and shows the fetch error in the line under the toolbar. A failed background fetch shows only that line, never a dialog.
 
 The automatic fetch does not run commands from the repository's own Git config: hooks, `core.sshCommand`, `core.askPass`, credential helpers and `remote.<name>.uploadpack` set in the repository are ignored (each remote is fetched with `--upload-pack=git-upload-pack`), and only the `https` and `ssh` transports are allowed (remotes using `http`, `git://` or a local path are fetched only when you press **Fetch**). Credential helpers and SSH settings from your global Git config still apply. Submodules are not fetched.[^ops]
 
