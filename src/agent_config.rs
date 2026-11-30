@@ -1093,8 +1093,8 @@ mod tests {
             home.join(".claude.json"),
             &format!(
                 r#"{{"oauthAccount":{{"emailAddress":"secret@x"}},"mcpServers":{{"global":{{"env":{{"K":"sk-json-secret"}}}}}},
-                    "projects":{{"{}":{{"mcpServers":{{"local-one":{{}}}}}}}}}}"#,
-                root.display()
+                    "projects":{{{}:{{"mcpServers":{{"local-one":{{}}}}}}}}}}"#,
+                serde_json::Value::from(root.display().to_string())
             ),
         );
 
@@ -1179,9 +1179,8 @@ mod tests {
         write(
             home.join(".claude/plugins/installed_plugins.json"),
             &format!(
-                r#"{{"plugins":{{"p@m":[{{"installPath":"{}"}}],"off@m":[{{"installPath":"{}"}}]}}}}"#,
-                plugin.display(),
-                plugin.display()
+                r#"{{"plugins":{{"p@m":[{{"installPath":{0}}}],"off@m":[{{"installPath":{0}}}]}}}}"#,
+                serde_json::Value::from(plugin.display().to_string())
             ),
         );
         write(

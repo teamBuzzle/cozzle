@@ -48,5 +48,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build
         run: cargo build --release --locked
+      - name: Git for the tests
+        # Tests commit in temporary repositories and compare file bytes: give git an identity and
+        # keep line endings as written (Windows runners convert to CRLF by default).
+        run: |
+          git config --global user.name "cozzle CI"
+          git config --global user.email "ci@example.invalid"
+          git config --global core.autocrlf false
       - name: Test
         run: cargo test --release --locked

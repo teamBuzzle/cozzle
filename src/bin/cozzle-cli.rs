@@ -1403,7 +1403,9 @@ mod tests {
         let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let out = absolute_open_path(&args(&["open", "--line", "3", "src/a.rs"]));
         assert_eq!(&out[..3], &args(&["open", "--line", "3"])[..]);
-        assert!(std::path::Path::new(&out[3]).is_absolute() && out[3].ends_with("src/a.rs"));
+        // Compare by path parts: Windows writes the absolute path with backslashes.
+        let path = std::path::Path::new(&out[3]);
+        assert!(path.is_absolute() && path.ends_with("src/a.rs"));
         assert_eq!(
             absolute_open_path(&args(&["tab", "x"])),
             args(&["tab", "x"])

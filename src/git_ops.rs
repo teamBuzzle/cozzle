@@ -1385,6 +1385,8 @@ mod tests {
     }
 
     /// 로컬 bare 원격만 쓴다. 저장소 설정에 심은 명령이 하나도 돌지 않고 가져오기는 된다.
+    // The planted repository commands are Unix shell commands (`touch`).
+    #[cfg(unix)]
     #[test]
     fn quiet_fetch_ignores_repo_commands() {
         let base = std::env::temp_dir().join(format!("cozzle-fetch-{}", std::process::id()));

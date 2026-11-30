@@ -682,6 +682,8 @@ mod tests {
     }
 
     /// Renames and paths with `:`, `=>`, tabs or non-ASCII come through as the new path, in a temporary repository.
+    // Uses a file name with `:`, which Windows does not allow.
+    #[cfg(unix)]
     #[test]
     fn detail_and_compare_keep_odd_paths() {
         let root = std::env::temp_dir().join(format!("cozzle-numstat-{}", std::process::id()));

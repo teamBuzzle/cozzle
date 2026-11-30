@@ -1404,6 +1404,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    // Feeds absolute Unix paths (`/w/a.rs`) as agent input; they are not absolute on Windows.
+    #[cfg(unix)]
     #[test]
     fn hook_records_keep_the_last_usage() {
         let dir = std::env::temp_dir().join(format!("cozzle-hook-usage-{}", std::process::id()));

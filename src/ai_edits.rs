@@ -814,7 +814,9 @@ mod tests {
             started: Some(SystemTime::now() - Duration::from_secs(60)),
             ..Default::default()
         };
-        let edit = |p: String| tool("Edit", &format!(r#"{{"file_path":"{p}"}}"#)) + "\n";
+        let edit = |p: String| {
+            tool("Edit", &format!(r#"{{"file_path":{}}}"#, serde_json::Value::from(p))) + "\n"
+        };
         std::fs::write(
             &session,
             edit(path("src/a.rs")) + &edit("/etc/hosts".into()),

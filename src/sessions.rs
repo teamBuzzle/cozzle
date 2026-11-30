@@ -1067,8 +1067,9 @@ mod tests {
         assert_eq!(a("claude --resume --print"), None);
         assert_eq!(a("claude --resume a;b"), None);
         assert_eq!(a("claude --continue"), None);
-        let me = super::process_args(std::process::id()).unwrap();
-        assert!(!me.is_empty());
+        // Reading another process's arguments uses `ps`, which Windows does not have.
+        #[cfg(unix)]
+        assert!(!super::process_args(std::process::id()).unwrap().is_empty());
     }
 
     use super::*;
@@ -1182,8 +1183,8 @@ mod tests {
         let dir = temp("codex");
         let meta = |source: &str| {
             format!(
-                r#"{{"type":"session_meta","payload":{{"id":"t1","cwd":"{}","source":"{source}"}}}}"#,
-                dir.display()
+                r#"{{"type":"session_meta","payload":{{"id":"t1","cwd":{},"source":"{source}"}}}}"#,
+                serde_json::Value::from(dir.display().to_string())
             )
         };
         let line = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"질문"}]}}"#;
@@ -1277,6 +1278,8 @@ mod tests {
         assert!(!is_rollout(Path::new("/h/.codex/sessions/x.jsonl.zst")));
     }
 
+    // Open files of a process come from /proc or lsof, which Windows does not have.
+    #[cfg(unix)]
     #[test]
     fn finds_rollout_held_open_by_child_process() {
         // 감싼 셸 아래 프로세스가 기록을 열어 둔다. 다른 기록은 열려 있지 않다.

@@ -120,7 +120,8 @@ pub fn set_for_test(store: Store) {
     *CACHE.lock().unwrap() = Some(store);
 }
 
-#[cfg(test)]
+// The tests use Unix folder paths (`/w/app`, `/Users/me/dev`), which are not absolute on Windows.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

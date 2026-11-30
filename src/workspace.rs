@@ -1399,6 +1399,8 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    // Rerun commands come from the Unix terminal host and use Unix paths.
+    #[cfg(unix)]
     #[test]
     fn builds_rerun_commands() {
         let on_path = |name: &str| match name {

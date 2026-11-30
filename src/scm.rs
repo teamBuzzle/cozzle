@@ -293,6 +293,8 @@ mod tests {
         changes(dir).into_iter().find(|c| c.path == path).unwrap()
     }
 
+    // Uses a file name with `*`, which Windows does not allow.
+    #[cfg(unix)]
     #[test]
     fn stages_and_unstages_before_and_after_first_commit() {
         let dir = repo("stage");
@@ -404,6 +406,8 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    // Uses a file name with `*`, which Windows does not allow.
+    #[cfg(unix)]
     #[test]
     fn ignores_one_path_literally() {
         assert_eq!(ignore_line("a/b.log"), "/a/b.log");
