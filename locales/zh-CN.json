@@ -693,7 +693,7 @@
   "logins.placeholder.username": "用户名或电子邮件",
   "logins.title": "登录信息",
   "logins.two_factor": "双重认证",
-  "logins.unsupported": "仅 macOS 支持存储登录信息",
+  "logins.unsupported": "仅 macOS 支持存储登录信息：在其他系统上，你运行的任何程序（包括代理）都能读取已存储的密码",
   "lsp.card.quick_fix": "快速修复",
   "lsp.error.disconnected": "与服务器的连接已断开",
   "lsp.error.exited": "服务器已退出",

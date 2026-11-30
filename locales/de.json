@@ -693,7 +693,7 @@
   "logins.placeholder.username": "Benutzername oder E-Mail",
   "logins.title": "Logins",
   "logins.two_factor": "Zwei-Faktor",
-  "logins.unsupported": "Logins sichern wird nur unter macOS unterstützt",
+  "logins.unsupported": "Logins sichern geht nur unter macOS: Auf anderen Systemen könnte jedes Programm, das du startest, auch Agenten, die gespeicherten Passwörter lesen",
   "lsp.card.quick_fix": "Schnellkorrektur",
   "lsp.error.disconnected": "Verbindung zum Server verloren",
   "lsp.error.exited": "Der Server wurde beendet",

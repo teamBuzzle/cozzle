@@ -104,11 +104,11 @@ macOS ties privacy permissions (files and folders, camera, microphone and so on)
 ## Known limitations
 
 **Operating systems**
-- On Windows, [Prevent sleep while working](AI-Agents.md#prevent-sleep-while-working) does not work yet.
+- Saved browser logins work only on macOS. On Linux and Windows any program running as you could read the stored passwords; see [Security and privacy](Security-and-Privacy.md#what-stays-on-disk).
 - Only on macOS does cozzle show browser JS dialogs (`alert`, `confirm`, `prompt`) itself. Other systems use the web view engine's default behavior.
 - Browser extensions need macOS 15.4 or later.
 - The info panel (About cozzle) and the menu bar exist only on macOS.
-- Windows and Linux builds are not tested regularly yet.
+- Linux and Windows builds are built and tested on every push to `main`, but cozzle is used daily only on macOS. On Windows, terminals do not survive a restart, because there is no terminal host.
 
 **Screen and tabs**
 - Tabs can be dragged only within their workspace.

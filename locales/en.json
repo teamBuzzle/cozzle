@@ -693,7 +693,7 @@
   "logins.placeholder.username": "Username or email",
   "logins.title": "Logins",
   "logins.two_factor": "Two-factor",
-  "logins.unsupported": "Saving logins is supported only on macOS",
+  "logins.unsupported": "Saved logins need macOS: elsewhere any program you run, agents included, could read the stored passwords",
   "lsp.card.quick_fix": "Quick Fix",
   "lsp.error.disconnected": "Lost the connection to the server",
   "lsp.error.exited": "The server quit",

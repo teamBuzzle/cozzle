@@ -43,7 +43,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 You can also download the `.dmg` from [Releases](https://github.com/teamBuzzle/cozzle/releases). The app is not signed with an Apple Developer ID, so macOS blocks the first launch, and on macOS 15 and later right-click → Open no longer gets past it. The install command above avoids this because it clears the download quarantine flag. With the `.dmg`, try to open cozzle once, then go to System Settings → Privacy & Security and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
-Linux (x86_64 and aarch64; glibc 2.39 or later, such as Ubuntu 24.04, with WebKitGTK 4.1): the same command puts `cozzle` and `cozzle-cli` in `~/.local/bin` and a menu entry in `~/.local/share/applications`. Run it again to update; on Linux the update card offers **Download** for the new `.tar.gz`.
+Linux (x86_64 and aarch64; glibc 2.39 or later, such as Ubuntu 24.04, with WebKitGTK 4.1): the same command puts `cozzle` and `cozzle-cli` in `~/.local/bin` and a menu entry in `~/.local/share/applications`. Run it again to update; **Update Now** on the update card also replaces both files in place.
 
 Windows (x86_64): download `cozzle-<version>-windows-x86_64.zip` from [Releases](https://github.com/teamBuzzle/cozzle/releases), unzip it and run `cozzle.exe`. The binaries are not code-signed, so SmartScreen may warn on first launch (More info → Run anyway).
 
@@ -263,7 +263,7 @@ On macOS, `scripts/bundle-dev.sh release` builds and opens a development `cozzle
 ## Platform support
 
 - **macOS**: the primary platform. cozzle is developed and used daily on macOS.
-- **Linux and Windows**: releases include a Linux tarball (x86_64, aarch64) and a Windows zip (x86_64), but these builds are not regularly tested yet, and some features are macOS-only (for example filling saved browser logins and replacing the app in place on update). Agent integration requires zsh, bash or sh.
+- **Linux and Windows**: releases include a Linux tarball (x86_64, aarch64) and a Windows zip (x86_64), built and tested in CI on every push. **Update Now** replaces the app in place. Saved browser logins are macOS-only, because on these systems any program you run could read the stored passwords; other differences are in the [FAQ](docs/wiki/FAQ.md#known-limitations). Agent integration requires zsh, bash or sh.
 - The interface is available in English, Korean, Japanese, Simplified Chinese, Spanish, Brazilian Portuguese, German and French. Choose it in Settings → General → Language; by default it follows the system language.
 
 ## Contributing / Feedback

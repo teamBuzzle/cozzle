@@ -92,7 +92,7 @@ Agents use the session you signed in with. The agent guide tells them not to ask
 
 ### Saved logins
 
-Settings → Browser → **Logins** keeps a username and password per site. The password stays in the macOS Keychain.[^logins]
+Settings → Browser → **Logins** keeps a username and password per site. The password stays in the macOS Keychain.[^logins] Saved logins are macOS-only; [Security and privacy](Security-and-Privacy.md#what-stays-on-disk) explains why.
 
 - An agent fills a saved login with `cozzle browser login --submit`. cozzle fills it only when the tab's site (scheme, host, port) is exactly the saved site, and the agent never sees the password. After a fill, only `snapshot` (field values hidden), `text`, `wait`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and they take only refs or `text:` targets, not CSS selectors. Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot`, is refused. On forms that ask for the username first, cozzle fills the username, goes to the next screen and fills the password in the same call.
 - When you give an agent a site, username and password and ask it to sign in or save them, it saves them with `cozzle browser login save`. The agent can only add new logins. It cannot change, delete or read existing ones; do that yourself in Settings.

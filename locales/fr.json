@@ -693,7 +693,7 @@
   "logins.placeholder.username": "Nom d’utilisateur ou adresse e-mail",
   "logins.title": "Identifiants",
   "logins.two_factor": "Deux facteurs",
-  "logins.unsupported": "L’enregistrement des identifiants n’est pris en charge que sur macOS",
+  "logins.unsupported": "L’enregistrement des identifiants nécessite macOS : ailleurs, tout programme que vous lancez, agents compris, pourrait lire les mots de passe enregistrés",
   "lsp.card.quick_fix": "Correction rapide",
   "lsp.error.disconnected": "Connexion au serveur perdue",
   "lsp.error.exited": "Le serveur s'est arrêté",

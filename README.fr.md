@@ -43,7 +43,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 Vous pouvez aussi télécharger le `.dmg` depuis [Releases](https://github.com/teamBuzzle/cozzle/releases). L’app n’est pas signée avec un Apple Developer ID : macOS bloque donc le premier lancement, et depuis macOS 15 le clic droit → Ouvrir ne suffit plus. La commande d’installation ci-dessus évite cela, car elle retire l’attribut de quarantaine du téléchargement. Avec le `.dmg`, essayez d’ouvrir cozzle une fois, puis allez dans Réglages Système → Confidentialité et sécurité et cliquez sur **Ouvrir quand même**, ou lancez `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
-Linux (x86_64 et aarch64 ; glibc 2.39 ou plus récent, comme Ubuntu 24.04, avec WebKitGTK 4.1) : la même commande installe `cozzle` et `cozzle-cli` dans `~/.local/bin` et une entrée de menu dans `~/.local/share/applications`. Relancez-la pour mettre à jour ; sous Linux, la carte de mise à jour propose **Télécharger** pour le nouveau `.tar.gz`.
+Linux (x86_64 et aarch64 ; glibc 2.39 ou plus récent, comme Ubuntu 24.04, avec WebKitGTK 4.1) : la même commande installe `cozzle` et `cozzle-cli` dans `~/.local/bin` et une entrée de menu dans `~/.local/share/applications`. Relancez-la pour mettre à jour ; **Mettre à jour** sur la carte de mise à jour remplace aussi les deux fichiers sur place.
 
 Windows (x86_64) : téléchargez `cozzle-<version>-windows-x86_64.zip` depuis [Releases](https://github.com/teamBuzzle/cozzle/releases), décompressez-le et lancez `cozzle.exe`. Les binaires ne sont pas signés, SmartScreen peut donc afficher un avertissement au premier lancement (Informations complémentaires → Exécuter quand même).
 
@@ -263,7 +263,7 @@ Sur macOS, `scripts/bundle-dev.sh release` compile et ouvre une `cozzle.app` de 
 ## Plateformes prises en charge
 
 - **macOS** : la plateforme principale. cozzle est développé et utilisé au quotidien sur macOS.
-- **Linux et Windows** : les versions publiées incluent une archive Linux (x86_64, aarch64) et un zip Windows (x86_64), mais ces builds ne sont pas encore testés régulièrement et certaines fonctions sont réservées à macOS (par exemple le remplissage des identifiants enregistrés du navigateur ou le remplacement de l'app sur place lors d'une mise à jour). L'intégration des agents nécessite zsh, bash ou sh.
+- **Linux et Windows** : les versions publiées incluent une archive Linux (x86_64, aarch64) et un zip Windows (x86_64), compilés et testés en CI à chaque push. **Mettre à jour** remplace l'app sur place. Les identifiants enregistrés du navigateur sont réservés à macOS, car sur ces systèmes tout programme que vous lancez pourrait lire les mots de passe enregistrés ; les autres différences sont dans la [FAQ](docs/wiki/FAQ.md#known-limitations). L'intégration des agents nécessite zsh, bash ou sh.
 - L'interface est disponible en français, anglais, coréen, japonais, chinois simplifié, espagnol, portugais du Brésil et allemand. Choisissez-la dans Réglages → Général → Langue ; par défaut, elle suit la langue du système.
 
 ## Contribuer / Retours

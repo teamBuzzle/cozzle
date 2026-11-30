@@ -43,7 +43,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 Du kannst auch die `.dmg` unter [Releases](https://github.com/teamBuzzle/cozzle/releases) laden. Die App ist nicht mit einer Apple Developer ID signiert, daher blockiert macOS den ersten Start, und ab macOS 15 hilft Rechtsklick → Öffnen nicht mehr. Der Installationsbefehl oben umgeht das, weil er das Quarantäne-Attribut des Downloads entfernt. Mit der `.dmg` versuchst du cozzle einmal zu öffnen, gehst dann zu Systemeinstellungen → Datenschutz & Sicherheit und klickst auf **Dennoch öffnen**, oder du führst `xattr -dr com.apple.quarantine /Applications/cozzle.app` aus.
 
-Linux (x86_64 und aarch64; glibc 2.39 oder neuer, etwa Ubuntu 24.04, mit WebKitGTK 4.1): Derselbe Befehl legt `cozzle` und `cozzle-cli` in `~/.local/bin` und einen Menüeintrag in `~/.local/share/applications` ab. Zum Aktualisieren erneut ausführen; unter Linux bietet die Update-Karte **Herunterladen** für das neue `.tar.gz` an.
+Linux (x86_64 und aarch64; glibc 2.39 oder neuer, etwa Ubuntu 24.04, mit WebKitGTK 4.1): Derselbe Befehl legt `cozzle` und `cozzle-cli` in `~/.local/bin` und einen Menüeintrag in `~/.local/share/applications` ab. Zum Aktualisieren erneut ausführen; **Jetzt aktualisieren** auf der Update-Karte ersetzt beide Dateien ebenfalls an Ort und Stelle.
 
 Windows (x86_64): `cozzle-<Version>-windows-x86_64.zip` von [Releases](https://github.com/teamBuzzle/cozzle/releases) herunterladen, entpacken und `cozzle.exe` starten. Die Programme sind nicht codesigniert, daher kann SmartScreen beim ersten Start warnen (Weitere Informationen → Trotzdem ausführen).
 
@@ -263,7 +263,7 @@ Unter macOS baut und öffnet `scripts/bundle-dev.sh release` eine Entwicklungs-`
 ## Plattformunterstützung
 
 - **macOS**: die Hauptplattform. cozzle wird auf macOS entwickelt und täglich genutzt.
-- **Linux und Windows**: Releases enthalten ein Linux-Tarball (x86_64, aarch64) und ein Windows-Zip (x86_64), diese Builds werden aber noch nicht regelmäßig getestet, und einige Funktionen gibt es nur unter macOS (zum Beispiel das Ausfüllen gespeicherter Browser-Logins und das Ersetzen der App an Ort und Stelle beim Update). Die Agent-Integration setzt zsh, bash oder sh voraus.
+- **Linux und Windows**: Releases enthalten ein Linux-Tarball (x86_64, aarch64) und ein Windows-Zip (x86_64), die bei jedem Push in der CI gebaut und getestet werden. **Jetzt aktualisieren** ersetzt die App an Ort und Stelle. Gespeicherte Browser-Logins gibt es nur unter macOS, weil auf diesen Systemen jedes Programm, das du startest, die gespeicherten Passwörter lesen könnte; weitere Unterschiede stehen in der [FAQ](docs/wiki/FAQ.md#known-limitations). Die Agent-Integration setzt zsh, bash oder sh voraus.
 - Die Oberfläche gibt es auf Deutsch, Englisch, Koreanisch, Japanisch, vereinfachtem Chinesisch, Spanisch, brasilianischem Portugiesisch und Französisch. Du wählst sie unter Einstellungen → Allgemein → Sprache; standardmäßig folgt sie der Systemsprache.
 
 ## Mitwirken / Feedback

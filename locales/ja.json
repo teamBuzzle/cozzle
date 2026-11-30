@@ -693,7 +693,7 @@
   "logins.placeholder.username": "ユーザ名またはメールアドレス",
   "logins.title": "ログイン",
   "logins.two_factor": "2 ファクタ認証",
-  "logins.unsupported": "ログインの保存は macOS でのみサポートされます",
+  "logins.unsupported": "ログインの保存は macOS でのみ使えます。ほかの OS では、エージェントを含め実行中のどのプログラムでも保存したパスワードを読めてしまいます",
   "lsp.card.quick_fix": "クイック修正",
   "lsp.error.disconnected": "サーバとの接続が切れました",
   "lsp.error.exited": "サーバが終了しました",

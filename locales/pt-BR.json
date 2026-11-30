@@ -693,7 +693,7 @@
   "logins.placeholder.username": "Nome de usuário ou e-mail",
   "logins.title": "Logins",
   "logins.two_factor": "Dois fatores",
-  "logins.unsupported": "Salvar logins só é compatível com o macOS",
+  "logins.unsupported": "Salvar logins exige o macOS: em outros sistemas, qualquer programa que você executar, incluindo agentes, poderia ler as senhas salvas",
   "lsp.card.quick_fix": "Correção rápida",
   "lsp.error.disconnected": "A conexão com o servidor caiu",
   "lsp.error.exited": "O servidor encerrou",

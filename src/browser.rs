@@ -1143,7 +1143,7 @@ impl Browser {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (origin, fill, submit, cx);
-            Err("로그인 정보 채우기는 macOS에서만 지원합니다".into())
+            Err(tr("logins.unsupported").into())
         }
         #[cfg(target_os = "macos")]
         {

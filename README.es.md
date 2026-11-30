@@ -43,7 +43,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 También puedes descargar el `.dmg` desde [Releases](https://github.com/teamBuzzle/cozzle/releases). La app no está firmada con un Apple Developer ID, así que macOS bloquea el primer inicio, y desde macOS 15 clic derecho → Abrir ya no lo evita. El comando de instalación de arriba no tiene este problema porque quita el atributo de cuarentena de la descarga. Con el `.dmg`, intenta abrir cozzle una vez y luego ve a Ajustes del Sistema → Privacidad y seguridad y haz clic en **Abrir igualmente**, o ejecuta `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
-Linux (x86_64 y aarch64; glibc 2.39 o posterior, como Ubuntu 24.04, con WebKitGTK 4.1): el mismo comando instala `cozzle` y `cozzle-cli` en `~/.local/bin` y una entrada de menú en `~/.local/share/applications`. Para actualizar, ejecútalo de nuevo; en Linux la tarjeta de actualización ofrece **Descargar** para el nuevo `.tar.gz`.
+Linux (x86_64 y aarch64; glibc 2.39 o posterior, como Ubuntu 24.04, con WebKitGTK 4.1): el mismo comando instala `cozzle` y `cozzle-cli` en `~/.local/bin` y una entrada de menú en `~/.local/share/applications`. Para actualizar, ejecútalo de nuevo; **Actualizar ahora** en la tarjeta de actualización también reemplaza ambos archivos en su lugar.
 
 Windows (x86_64): descarga `cozzle-<versión>-windows-x86_64.zip` desde [Releases](https://github.com/teamBuzzle/cozzle/releases), descomprímelo y ejecuta `cozzle.exe`. Los binarios no tienen firma de código, así que SmartScreen puede avisar en el primer inicio (Más información → Ejecutar de todas formas).
 
@@ -263,7 +263,7 @@ En macOS, `scripts/bundle-dev.sh release` compila y abre una `cozzle.app` de des
 ## Plataformas compatibles
 
 - **macOS**: la plataforma principal. cozzle se desarrolla y se usa a diario en macOS.
-- **Linux y Windows**: las versiones publicadas incluyen un tarball para Linux (x86_64, aarch64) y un zip para Windows (x86_64), pero estas compilaciones todavía no se prueban con regularidad y algunas funciones son solo de macOS (por ejemplo, rellenar inicios de sesión guardados del navegador o reemplazar la app al actualizar). La integración con agentes requiere zsh, bash o sh.
+- **Linux y Windows**: las versiones publicadas incluyen un tarball para Linux (x86_64, aarch64) y un zip para Windows (x86_64), que se compilan y prueban en CI con cada push. **Actualizar ahora** reemplaza la app en su lugar. Los inicios de sesión guardados del navegador son solo de macOS, porque en estos sistemas cualquier programa que ejecutes podría leer las contraseñas guardadas; las demás diferencias están en las [FAQ](docs/wiki/FAQ.md#known-limitations). La integración con agentes requiere zsh, bash o sh.
 - La interfaz está disponible en español, inglés, coreano, japonés, chino simplificado, portugués de Brasil, alemán y francés. Se elige en Ajustes → General → Idioma; por defecto sigue el idioma del sistema.
 
 ## Contribuir / Comentarios

@@ -43,7 +43,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 Você também pode baixar o `.dmg` em [Releases](https://github.com/teamBuzzle/cozzle/releases). O app não é assinado com um Apple Developer ID, então o macOS bloqueia a primeira abertura, e a partir do macOS 15 clicar com o botão direito → Abrir não resolve mais. O comando de instalação acima evita isso porque remove o atributo de quarentena do download. Com o `.dmg`, tente abrir o cozzle uma vez e depois vá em Ajustes do Sistema → Privacidade e Segurança e clique em **Abrir Mesmo Assim**, ou rode `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
-Linux (x86_64 e aarch64; glibc 2.39 ou mais recente, como Ubuntu 24.04, com WebKitGTK 4.1): o mesmo comando coloca `cozzle` e `cozzle-cli` em `~/.local/bin` e uma entrada de menu em `~/.local/share/applications`. Para atualizar, rode-o de novo; no Linux o cartão de atualização oferece **Baixar** para o novo `.tar.gz`.
+Linux (x86_64 e aarch64; glibc 2.39 ou mais recente, como Ubuntu 24.04, com WebKitGTK 4.1): o mesmo comando coloca `cozzle` e `cozzle-cli` em `~/.local/bin` e uma entrada de menu em `~/.local/share/applications`. Para atualizar, rode-o de novo; **Atualizar Agora** no cartão de atualização também substitui os dois arquivos no lugar.
 
 Windows (x86_64): baixe `cozzle-<versão>-windows-x86_64.zip` em [Releases](https://github.com/teamBuzzle/cozzle/releases), descompacte e rode `cozzle.exe`. Os binários não têm assinatura de código, então o SmartScreen pode avisar na primeira execução (Mais informações → Executar assim mesmo).
 
@@ -263,7 +263,7 @@ No macOS, `scripts/bundle-dev.sh release` compila e abre um `cozzle.app` de dese
 ## Plataformas suportadas
 
 - **macOS**: a plataforma principal. O cozzle é desenvolvido e usado diariamente no macOS.
-- **Linux e Windows**: as versões publicadas incluem um tarball para Linux (x86_64, aarch64) e um zip para Windows (x86_64), mas esses builds ainda não são testados com regularidade e alguns recursos existem só no macOS (por exemplo, preencher logins salvos do navegador ou substituir o app no lugar ao atualizar). A integração com agentes exige zsh, bash ou sh.
+- **Linux e Windows**: as versões publicadas incluem um tarball para Linux (x86_64, aarch64) e um zip para Windows (x86_64), compilados e testados no CI a cada push. **Atualizar Agora** substitui o app no lugar. Logins salvos do navegador existem só no macOS, porque nesses sistemas qualquer programa que você executar poderia ler as senhas salvas; as outras diferenças estão no [FAQ](docs/wiki/FAQ.md#known-limitations). A integração com agentes exige zsh, bash ou sh.
 - A interface está disponível em português do Brasil, inglês, coreano, japonês, chinês simplificado, espanhol, alemão e francês. Escolha em Ajustes → Geral → Idioma; por padrão, segue o idioma do sistema.
 
 ## Contribuições / Feedback

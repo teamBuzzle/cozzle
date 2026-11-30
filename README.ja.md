@@ -43,7 +43,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 [リリース](https://github.com/teamBuzzle/cozzle/releases)から `.dmg` をダウンロードしてもかまいません。Apple Developer ID で署名していないため初回起動は macOS に止められ、macOS 15 以降は右クリック → 開く でも開けません。上のインストールコマンドはダウンロードの隔離属性を消すので、この手順は要りません。`.dmg` を使う場合は、一度 cozzle を開こうとしてから システム設定 → プライバシーとセキュリティ で **このまま開く** をクリックするか、`xattr -dr com.apple.quarantine /Applications/cozzle.app` を実行してください。
 
-Linux（x86_64・aarch64。Ubuntu 24.04 などの glibc 2.39 以降と WebKitGTK 4.1 が必要）: 同じコマンドで `cozzle` と `cozzle-cli` を `~/.local/bin` に、メニュー項目を `~/.local/share/applications` に入れます。更新するにはもう一度実行します。Linux の更新カードには新しい `.tar.gz` を取得する **ダウンロード** ボタンが出ます。
+Linux（x86_64・aarch64。Ubuntu 24.04 などの glibc 2.39 以降と WebKitGTK 4.1 が必要）: 同じコマンドで `cozzle` と `cozzle-cli` を `~/.local/bin` に、メニュー項目を `~/.local/share/applications` に入れます。更新するにはもう一度実行します。更新カードの **今すぐアップデート** でも両方のファイルをその場で置き換えます。
 
 Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) から `cozzle-<バージョン>-windows-x86_64.zip` をダウンロードして展開し、`cozzle.exe` を実行します。コード署名がないため、初回起動時に SmartScreen が警告することがあります（詳細情報 → 実行）。
 
@@ -263,7 +263,7 @@ macOS では、`scripts/bundle-dev.sh release` が開発用の `cozzle.app` を�
 ## 対応プラットフォーム
 
 - **macOS**: 主要プラットフォームです。cozzle は macOS で開発し、日常的に使っています。
-- **Linux・Windows**: リリースには Linux の tar.gz（x86_64、aarch64）と Windows の zip（x86_64）がありますが、まだ定期的にはテストしていません。保存したブラウザーのログイン情報の入力や、更新時にアプリをその場で置き換える機能など、macOS だけの機能もあります。エージェント統合には zsh、bash、sh のいずれかが必要です。
+- **Linux・Windows**: リリースには Linux の tar.gz（x86_64、aarch64）と Windows の zip（x86_64）があり、プッシュごとに CI でビルドとテストをしています。**今すぐアップデート** はアプリをその場で置き換えます。ブラウザーのログイン保存は macOS だけです。これらの OS では実行中のどのプログラムでも保存したパスワードを読めてしまうためです。ほかの違いは [FAQ](docs/wiki/FAQ.md#known-limitations) にあります。エージェント統合には zsh、bash、sh のいずれかが必要です。
 - 画面は日本語、英語、韓国語、簡体字中国語、スペイン語、ポルトガル語（ブラジル）、ドイツ語、フランス語で表示できます。設定 → 一般 → 言語 で選び、既定ではシステムの言語に従います。
 
 ## コントリビューション / フィードバック

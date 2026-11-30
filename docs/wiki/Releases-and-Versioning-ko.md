@@ -11,6 +11,9 @@ sources:
   - id: cliff
     resource: https://github.com/teamBuzzle/cozzle/blob/main/cliff.toml
     title: "cliff.toml"
+  - id: ci
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/ci.yml
+    title: ".github/workflows/ci.yml"
 ---
 
 [English](Releases-and-Versioning.md) | 한국어
@@ -51,6 +54,8 @@ cozzle 팀원을 위한 페이지입니다. 릴리스가 나오는 때, 버전�
 
 같은 때 Linux(x86_64·aarch64, Ubuntu 24.04에서 빌드)와 Windows(x86_64, 서명 없음)도 빌드해 `cozzle-vX.Y.Z-linux-<아키텍처>.tar.gz`와 `cozzle-vX.Y.Z-windows-x86_64.zip`을 올립니다. `SHA256SUMS.txt`에는 모든 파일이 들어가고, `SHA256SUMS.txt.sig`는 저장소 비밀 값 `COZZLE_UPDATE_SIGNING_KEY`로 만든 그 파일의 Ed25519 서명입니다. 비밀 값이 없으면 서명 없이 내지 않고 릴리스가 실패합니다([보안과 개인정보](Security-and-Privacy-ko.md#업데이트-서명) 참고). Linux나 Windows 빌드가 실패해도 macOS 파일로 릴리스를 내고, 빠진 파일을 노트에 적습니다.
 
+이와 따로 CI 워크플로가 `main`에 올라오는 커밋마다 macOS, Linux(Ubuntu 24.04, x86_64), Windows에서 `cargo build --release`와 `cargo test --release`를 돌립니다. 한 운영체제에서 깨진 것을 다음 릴리스 전에 알 수 있습니다.[^ci]
+
 > 릴리스 봇이 `main`에 커밋을 올리므로, 오전 9시 뒤에는 작업 브랜치를 `main`에 다시 맞춰(rebase) 주세요.
 
 ## 커밋 메시지가 릴리스 노트가 된다
@@ -87,3 +92,4 @@ fix(graph): do not pass names starting with '-' to git as options
 
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
 [^cliff]: [cliff.toml](../../cliff.toml)
+[^ci]: [.github/workflows/ci.yml](../../.github/workflows/ci.yml)

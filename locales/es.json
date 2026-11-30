@@ -693,7 +693,7 @@
   "logins.placeholder.username": "Nombre de usuario o correo",
   "logins.title": "Inicios de sesión",
   "logins.two_factor": "Doble factor",
-  "logins.unsupported": "Guardar inicios de sesión solo es compatible con macOS",
+  "logins.unsupported": "Guardar inicios de sesión requiere macOS: en otros sistemas, cualquier programa que ejecutes, incluidos los agentes, podría leer las contraseñas guardadas",
   "lsp.card.quick_fix": "Corrección rápida",
   "lsp.error.disconnected": "Se perdió la conexión con el servidor",
   "lsp.error.exited": "El servidor se cerró",
