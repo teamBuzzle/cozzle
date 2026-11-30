@@ -708,6 +708,19 @@ impl Browser {
                     clicks.try_send(notice).ok();
                 }
             });
+            // The web view starts at 0×0 and gets its real place when first drawn. A tab opened in
+            // the background may never be drawn, so give it a page size outside the window now.
+            let size = window.viewport_size();
+            let (w, h) = park_size(
+                (0., 0.),
+                (0., 0.),
+                Some((f64::from(size.width), f64::from(size.height))),
+            );
+            view.set_bounds(wry::Rect {
+                position: wry::dpi::LogicalPosition::new(-(w + PARK_GAP), 0.).into(),
+                size: wry::dpi::LogicalSize::new(w, h).into(),
+            })
+            .ok();
         }
         let view = cx.new(|_| view);
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
@@ -1420,7 +1433,7 @@ impl Browser {
                     if shown {
                         view.set_visible(true)
                     } else {
-                        park(view, &page)
+                        park(view, &page, self.area.get())
                     }
                 });
             }
@@ -2215,13 +2228,35 @@ fn page_of(
 /// 보지 않는 탭의 웹뷰를 창 왼쪽 완전히 밖에 둔다. 크기는 그대로 두어 페이지 배치가 바뀌지 않는다.
 /// 숨기지 않으므로 키 입력은 직접 앱 화면으로 돌린다. 창 밖이라 포인터는 닿지 않는다.
 #[cfg(target_os = "macos")]
-fn park(view: &WebView, page: &objc2_app_kit::NSView) -> wry::Result<()> {
+fn park(view: &WebView, page: &objc2_app_kit::NSView, area: (f32, f32)) -> wry::Result<()> {
     view.raw().focus_parent()?;
-    let size = page.frame().size;
+    let frame = page.frame().size;
+    let content = page
+        .window()
+        .and_then(|w| w.contentView())
+        .map(|v| v.frame().size);
+    let (width, height) = park_size(
+        (frame.width, frame.height),
+        (f64::from(area.0), f64::from(area.1)),
+        content.map(|c| (c.width, c.height)),
+    );
     view.set_bounds(wry::Rect {
-        position: wry::dpi::LogicalPosition::new(-(size.width + PARK_GAP), 0.).into(),
-        size: wry::dpi::LogicalSize::new(size.width, size.height).into(),
+        position: wry::dpi::LogicalPosition::new(-(width + PARK_GAP), 0.).into(),
+        size: wry::dpi::LogicalSize::new(width, height).into(),
     })
+}
+
+/// The size a parked page keeps. A tab that was never drawn has a 0×0 web view, where a snapshot
+/// is empty and every element "is not visible", so it borrows the last page area, else the
+/// window's content size, else a common desktop size.
+#[cfg(any(target_os = "macos", test))]
+fn park_size(frame: (f64, f64), area: (f64, f64), content: Option<(f64, f64)>) -> (f64, f64) {
+    let usable = |(w, h): (f64, f64)| w >= 1. && h >= 1.;
+    [Some(frame), Some(area), content]
+        .into_iter()
+        .flatten()
+        .find(|s| usable(*s))
+        .unwrap_or((1280., 800.))
 }
 
 /// 치운 웹뷰와 창 왼쪽 끝 사이. 그림자·테두리도 창에 걸치지 않게 띄운다.
@@ -2899,6 +2934,15 @@ mod tests {
             assert!(!may_navigate(url, None, &top), "{url}");
             assert!(!may_navigate(url, None, &child), "{url}");
         }
+    }
+
+    #[test]
+    fn a_never_drawn_tab_is_parked_at_a_usable_size() {
+        use super::park_size;
+        assert_eq!(park_size((900., 700.), (0., 0.), None), (900., 700.));
+        assert_eq!(park_size((0., 0.), (800., 600.), Some((1400., 900.))), (800., 600.));
+        assert_eq!(park_size((0., 0.), (0., 0.), Some((1400., 900.))), (1400., 900.));
+        assert_eq!(park_size((0., 0.), (0., 0.), None), (1280., 800.));
     }
 
     #[test]
