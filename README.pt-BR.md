@@ -6,7 +6,7 @@
 
 O cozzle é um ambiente de desenvolvimento agêntico (ADE, Agentic Development Environment): uma única janela nativa em que você e seus agentes de programação (Claude Code e Codex) compartilham terminais, um navegador, o histórico do Git e os arquivos. É desenvolvido pelo time Buzzle em Rust com [gpui](https://www.gpui.rs/).
 
-<p align="center"><img src="assets/screenshots/demo.gif" alt="Um agente marca um botão que transborda na página, corrige e confere"></p>
+<p align="center"><img src="assets/screenshots/agent-demo.gif" alt="Um agente marca um botão que transborda na página, corrige e confere"></p>
 
 <table>
   <tr>
