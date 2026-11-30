@@ -10,13 +10,14 @@
 //! - 그 밖에는 이메일의 MD5 해시를 Gravatar에 보낸다.
 //!
 //! 받은 이미지는 `~/.cache/cozzle/avatars-v2/<이메일 MD5>`에 두고 7일이 지나면 다시 묻는다. 어디에도 없다는 답은 하루 동안 다시 묻지 않고,
-//! 네트워크가 끊기거나 요청 한도에 걸린 실패는 기억하지 않아 다음에 다시 묻는다.
+//! 네트워크가 끊기거나 요청 한도에 걸린 실패는 파일에 남기지 않고, 이 프로세스에서 몇 분 동안만 다시 묻지 않는다.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use gpui_kit::ImageFormat;
 
@@ -33,10 +34,37 @@ const RETRY_MISSING: Duration = Duration::from_secs(24 * 60 * 60);
 const REFRESH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// 그래프를 한 번 열 때 커밋 해시로 따로 묻는 최대 수. 인증 없는 API 한도는 시간당 60번이다.
 const MAX_LOOKUPS: usize = 10;
+/// How long an email being fetched, or whose fetch failed, is not asked again by any graph view.
+const RETRY_FAILED: Duration = Duration::from_secs(5 * 60);
 const NOREPLY: &str = "@users.noreply.github.com";
 const AVATAR_HOST: &str = "https://avatars.githubusercontent.com/";
 
 pub type Avatar = (ImageFormat, Vec<u8>);
+
+/// Emails in flight or failed lately. Reloads and other windows skip them, because each lookup may
+/// spend the unauthenticated GitHub API allowance (60 an hour).
+static BUSY: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+
+/// Takes `email` for a lookup unless one is running or failed within `RETRY_FAILED`.
+fn claim(email: &str) -> bool {
+    let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    if busy.get(email).is_some_and(|at| at.elapsed() < RETRY_FAILED) {
+        return false;
+    }
+    busy.insert(email.to_owned(), Instant::now());
+    true
+}
+
+/// Ends a lookup: a definite answer (an image or "none", both cached on disk) clears it,
+/// a failure keeps it blocked for `RETRY_FAILED`.
+fn release(email: &str, answered: bool) {
+    let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    if answered {
+        busy.remove(email);
+    } else {
+        busy.insert(email.to_owned(), Instant::now());
+    }
+}
 
 /// 비교·해시용 이메일: 앞뒤 공백을 떼고 소문자로.
 pub fn normalize(email: &str) -> String {
@@ -298,7 +326,8 @@ pub fn plan(root: &Path, authors: Vec<(String, String)>) -> (Vec<(String, Avatar
         match cached(&email) {
             Cached::Hit(avatar) => hits.push((email, avatar)),
             Cached::Missing => {}
-            Cached::Unknown => todo.push((email, sha)),
+            Cached::Unknown if claim(&email) => todo.push((email, sha)),
+            Cached::Unknown => {}
         }
     }
     let needs_api = |e: &String| noreply_url(e).is_none();
@@ -352,6 +381,13 @@ pub fn plan(root: &Path, authors: Vec<(String, String)>) -> (Vec<(String, Avatar
 /// 이미지를 받아 캐시에 넣는다. noreply면 그 계정 이미지, 아니면 GitHub API가 준 이미지, 그다음 Gravatar.
 /// 모두 없다고 답하면 없음 표시를 남긴다. 블로킹이므로 뒤에서 부른다.
 pub fn load(pending: &Pending) -> Option<Avatar> {
+    let mut answered = false;
+    let avatar = fetch_one(pending, &mut answered);
+    release(&pending.email, avatar.is_some() || answered);
+    avatar
+}
+
+fn fetch_one(pending: &Pending, answered: &mut bool) -> Option<Avatar> {
     let email = &pending.email;
     let (file, none) = cache_paths(email)?;
     let (sources, mut failed) = match noreply_url(email) {
@@ -383,7 +419,7 @@ pub fn load(pending: &Pending) -> Option<Avatar> {
         }
     }
     if !failed {
-        let _ = fs::write(&none, b"");
+        *answered = fs::write(&none, b"").is_ok();
     }
     None
 }
@@ -449,6 +485,18 @@ fn md5_hex(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lookups_are_deduplicated_and_failures_wait() {
+        let email = format!("dedupe-{}@example.invalid", std::process::id());
+        assert!(claim(&email));
+        assert!(!claim(&email), "in flight");
+        release(&email, false);
+        assert!(!claim(&email), "failed lately");
+        release(&email, true);
+        assert!(claim(&email));
+        release(&email, true);
+    }
 
     #[test]
     fn md5_matches_rfc_vectors() {
