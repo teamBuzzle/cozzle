@@ -128,6 +128,8 @@ pub struct Settings {
     pub update_later: Option<String>,
     /// Shows the cursor line's commit after the line in the file editor.
     pub editor_inline_blame: bool,
+    /// Shows each problem's message after its line in the file editor.
+    pub editor_inline_problems: bool,
     /// 화면 언어(`LANGUAGES`의 저장 값).
     pub language: &'static str,
     /// 상태 줄 사용량 막대가 보여 주는 양(`USAGE_DISPLAYS`의 저장 값).
@@ -456,6 +458,7 @@ const WORKSPACE_KEYS: &[&str] = &[
     "browser.zoom",
     "usageDisplay",
     "editorInlineBlame",
+    "editorInlineProblems",
 ];
 
 /// 보호 항목과 워크스페이스 파일이 고를 수 있는 단 하나의(더 안전한) 값.
@@ -815,6 +818,7 @@ impl Settings {
             update_check: flag("updateCheck", true),
             update_later: text(&value["updateLater"]),
             editor_inline_blame: flag("editorInlineBlame", true),
+            editor_inline_problems: flag("editorInlineProblems", true),
             language: pick(&value["language"], LANGUAGES),
             usage_display: pick(&value["usageDisplay"], USAGE_DISPLAYS),
             browser: BrowserSettings::from_json(&value["browser"]),
@@ -925,6 +929,7 @@ impl Settings {
             "updateCheck": self.update_check,
             "updateLater": self.update_later,
             "editorInlineBlame": self.editor_inline_blame,
+            "editorInlineProblems": self.editor_inline_problems,
             "language": self.language,
             "usageDisplay": self.usage_display,
             "browser": self.browser.to_json(),

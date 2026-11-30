@@ -672,7 +672,6 @@ pub fn new_editor(
         });
     }
     INFO.with(|m| m.borrow_mut().insert(key, info));
-    attach_problems(&editor, cx);
     cx.observe_release(&editor, move |_, _| {
         INFO.with(|m| m.borrow_mut().remove(&key));
         SESSION.with(|m| m.borrow_mut().remove(&key));
@@ -734,6 +733,7 @@ pub fn with_actions(element: Div, editor: &Entity<EditorState>) -> Div {
         // Esc는 편집기도 받게 그대로 흘려보내고 스니펫 자리 옮기기만 끝낸다.
         .capture_action(move |_: &Escape, _, cx| {
             let key = escape.entity_id();
+            crate::lsp::hide_card(key, cx);
             SESSION.with(|m| m.borrow_mut().remove(&key));
             cx.propagate();
         })
@@ -775,111 +775,19 @@ fn problem_after(starts: &[usize], cursor: usize, forward: bool) -> Option<usize
     }
 }
 
-/// F8 / ⇧F8: moves to the next or previous diagnostic and shows its card.
-fn go_to_problem(
+/// F8 / ⇧F8: moves to the next or previous problem.
+pub(crate) fn go_to_problem(
     state: &mut EditorState,
     forward: bool,
     window: &mut Window,
     cx: &mut Context<EditorState>,
 ) {
-    let mut starts: Vec<usize> = state
-        .diagnostics()
-        .map(|set| set.iter().map(|d| d.range.start).collect())
-        .unwrap_or_default();
-    starts.sort_unstable();
-    starts.dedup();
+    let starts = crate::lsp::problem_starts(cx.entity_id(), cx);
     let Some(at) = problem_after(&starts, state.cursor(), forward) else {
         return;
     };
     let position = state.text().offset_to_position(at);
     state.set_cursor_position(position, window, cx);
-}
-
-/// (errors, warnings) in the editor's diagnostics.
-pub fn problem_counts(state: &EditorState) -> (usize, usize) {
-    use gpui_kit::component::highlighter::DiagnosticSeverity as S;
-    state.diagnostics().map_or((0, 0), |set| {
-        set.iter().fold((0, 0), |(e, w), d| match d.severity {
-            S::Error => (e + 1, w),
-            S::Warning => (e, w + 1),
-            _ => (e, w),
-        })
-    })
-}
-
-/// Error and warning counts at the bottom right of an editor. Clicking goes to the next problem.
-pub struct Problems {
-    editor: gpui_kit::WeakEntity<EditorState>,
-}
-
-thread_local! {
-    static PROBLEMS: RefCell<HashMap<EntityId, Entity<Problems>>> = RefCell::new(HashMap::new());
-}
-
-fn attach_problems(editor: &Entity<EditorState>, cx: &mut App) {
-    let key = editor.entity_id();
-    let view = cx.new(|cx: &mut Context<Problems>| {
-        cx.observe(editor, |_, _, cx| cx.notify()).detach();
-        Problems {
-            editor: editor.downgrade(),
-        }
-    });
-    PROBLEMS.with(|p| p.borrow_mut().insert(key, view));
-    cx.observe_release(editor, move |_, _| {
-        PROBLEMS.with(|p| p.borrow_mut().remove(&key));
-    })
-    .detach();
-}
-
-/// The problem counts to put over the editor body (a `relative` parent).
-pub fn problems_overlay(editor: &Entity<EditorState>) -> Option<gpui_kit::AnyView> {
-    PROBLEMS.with(|p| p.borrow().get(&editor.entity_id()).cloned().map(Into::into))
-}
-
-impl gpui_kit::Render for Problems {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
-        use gpui_kit::prelude::FluentBuilder as _;
-        use gpui_kit::{ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px};
-        let Some(editor) = self.editor.upgrade() else {
-            return div();
-        };
-        let (errors, warnings) = problem_counts(editor.read(cx));
-        if errors + warnings == 0 {
-            return div();
-        }
-        let count = |icon: &'static str, n: usize, color: gpui_kit::Rgba| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .child(div().text_color(color).child(icon))
-                .child(n.to_string())
-        };
-        div().absolute().right(px(16.)).bottom(px(8.)).child(
-            div()
-                .id("editor-problems")
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(8.))
-                .h(px(crate::theme::CONTROL_H))
-                .rounded(px(crate::theme::RADIUS_CONTROL))
-                .bg(crate::theme::popover())
-                .border_1()
-                .border_color(crate::theme::border())
-                .text_size(px(crate::theme::TEXT_SMALL))
-                .text_color(crate::theme::text_secondary())
-                .cursor_pointer()
-                .when(errors > 0, |d| d.child(count("✕", errors, crate::theme::deleted())))
-                .when(warnings > 0, |d| {
-                    d.child(count("⚠", warnings, crate::theme::modified()))
-                })
-                .tooltip(crate::app::tip(tr("editor.key.next_problem")))
-                .on_click(move |_, window, cx| {
-                    editor.update(cx, |s, cx| go_to_problem(s, true, window, cx))
-                }),
-        )
-    }
 }
 
 // ── 줄 편집 ──

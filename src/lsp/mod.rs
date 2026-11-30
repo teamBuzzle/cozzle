@@ -12,6 +12,7 @@
 
 mod convert;
 mod fallback;
+mod overlay;
 #[cfg(test)]
 mod live_tests;
 mod provider;
@@ -343,7 +344,7 @@ impl Doc {
         });
     }
 
-    fn has_code_actions(&self) -> bool {
+    pub(crate) fn has_code_actions(&self) -> bool {
         self.client
             .borrow()
             .as_ref()
@@ -433,10 +434,19 @@ pub fn attach(
         }
     });
 
+    let overlay_view = overlay::create(
+        editor,
+        crate::code_editor::grammar(crate::code_editor::language_id(path)),
+        cx,
+    );
     editor.update(cx, |state, cx| {
         let lsp = state.lsp_mut();
         let inner = lsp.completion_provider.take();
-        let provider = Rc::new(provider::Provider::new(doc.clone(), inner));
+        let provider = Rc::new(provider::Provider::new(
+            doc.clone(),
+            inner,
+            overlay_view.downgrade(),
+        ));
         lsp.completion_provider = Some(provider.clone());
         lsp.hover_provider = Some(provider.clone());
         lsp.definition_provider = Some(provider.clone());
@@ -497,6 +507,7 @@ pub fn attach(
     // 진단은 가장 최근 것만 그린다. 편집기나 문서가 사라지면 끝난다.
     let weak = editor.downgrade();
     let encoding_doc = Rc::downgrade(&doc);
+    let overlay_weak = overlay_view.downgrade();
     window
         .spawn(cx, async move |cx| {
             while let Ok(mut latest) = rx.recv().await {
@@ -510,14 +521,13 @@ pub fn attach(
                 let fixes = doc.has_code_actions();
                 *doc.diagnostics.borrow_mut() = latest.clone();
                 drop(doc);
-                let alive = weak.update(cx, |state, cx| {
-                    let text = state.text().to_string();
-                    let items = provider::diagnostics(&text, &latest, encoding, fixes);
-                    if let Some(set) = state.diagnostics_mut() {
-                        set.clear();
-                        set.extend(items);
-                    }
-                    cx.notify();
+                let Ok(text) = weak.read_with(cx, |state, _| state.text().to_string()) else {
+                    break;
+                };
+                let items = provider::diags(&text, &latest, encoding);
+                let alive = overlay_weak.update(cx, |overlay, cx| {
+                    overlay.fixes = fixes;
+                    overlay.set_diags(items, cx);
                 });
                 if alive.is_err() {
                     break;
@@ -525,6 +535,48 @@ pub fn attach(
             }
         })
         .detach();
+}
+
+pub use overlay::{INLINE as INLINE_PROBLEMS, hide_card};
+
+/// What to draw over an editor: problem marks and messages, the problem count, the hover card.
+pub fn overlay(editor: &Entity<EditorState>) -> Option<AnyView> {
+    overlay::view_of(editor.entity_id()).map(Into::into)
+}
+
+/// Starts of the editor's problems, sorted, for F8.
+pub fn problem_starts(editor: EntityId, cx: &App) -> Vec<usize> {
+    overlay::view_of(editor).map_or_else(Vec::new, |o| {
+        let mut starts: Vec<usize> = o.read(cx).diags.iter().map(|d| d.range.start).collect();
+        starts.sort_unstable();
+        starts.dedup();
+        starts
+    })
+}
+
+/// Whether line `row` has a problem (the commit note gives way to the problem message there).
+pub fn has_problem(editor: EntityId, row: usize, cx: &App) -> bool {
+    let Some(o) = overlay::view_of(editor) else {
+        return false;
+    };
+    let o = o.read(cx);
+    let Some(editor) = o.editor_entity() else {
+        return false;
+    };
+    use gpui_kit::component::input::RopeExt as _;
+    let rope = editor.read(cx).text();
+    o.diags
+        .iter()
+        .any(|d| rope.offset_to_position(d.range.start.min(rope.len())).line as usize == row)
+}
+
+/// (errors, warnings, hover card open) for the debug state dump.
+pub fn overlay_state(editor: &Entity<EditorState>, cx: &App) -> (usize, usize, bool) {
+    overlay::view_of(editor.entity_id()).map_or((0, 0, false), |o| {
+        let o = o.read(cx);
+        let (e, w) = o.counts();
+        (e, w, o.card_open())
+    })
 }
 
 /// Language server state of one editor, for the editor's status line.

@@ -59,7 +59,7 @@ A project file comes with the repository, so someone else can write it. cozzle l
 
 | Kind | Settings |
 |---|---|
-| Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, new tab folder, scrollback; browser search engine, new tab viewport size, zoom; usage gauge; commit info for the cursor line |
+| Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, new tab folder, scrollback; browser search engine, new tab viewport size, zoom; usage gauge; commit info for the cursor line; problems at the end of the line |
 | Safer value only | Run without permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing them the other way while saving to **This Project** saves to all projects, removes the project value, and shows **Saved to all projects** |
 | All projects only | Language, shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications, check for updates automatically, shortcuts, extensions |
 
@@ -76,6 +76,7 @@ Agents only read values, with `cozzle settings`. See [cozzle CLI](Cozzle-CLI.md#
 | Usage gauge | Remaining | What the usage batteries in the status bar show: **Remaining** fills by the part left, **Used** fills by the part used. The tooltip says which one is shown. See [AI agents](AI-Agents.md#usage-and-context-display) |
 | Check for updates automatically | On | Checks GitHub Releases for a new version 10 seconds after launch and every 6 hours (ⓘ). **Check for Updates…** in the menu works even when this is off. See [Security and privacy](Security-and-Privacy.md#outbound-network-requests)[^update] |
 | Show commit info for the cursor line | On | In the **Editor** group. Shows the author, age and summary of the commit for the cursor line after the line in editor tabs. See [File editor](File-Editor.md#commit-info-for-the-cursor-line) |
+| Show problems at the end of the line | On | In the **Editor** group. Shows the first line of each line's most severe problem after the line. See [File editor](File-Editor.md#problems) |
 | System notifications | On | In the **Notifications** group. Also shows notifications in the operating system's notification center. Check it with **Send** on the **Test notification** row below. See [Notifications](Side-Panels.md#notifications) |
 
 ## Agent

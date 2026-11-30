@@ -33,11 +33,21 @@ pub struct Provider {
     doc: Rc<Doc>,
     /// 원래 편집기에 있던 완성 공급자(스니펫 등).
     inner: Option<Rc<dyn CompletionProvider>>,
+    /// Hover answers go to this card instead of the editor's own popover.
+    overlay: gpui_kit::WeakEntity<super::overlay::Overlay>,
 }
 
 impl Provider {
-    pub fn new(doc: Rc<Doc>, inner: Option<Rc<dyn CompletionProvider>>) -> Self {
-        Self { doc, inner }
+    pub fn new(
+        doc: Rc<Doc>,
+        inner: Option<Rc<dyn CompletionProvider>>,
+        overlay: gpui_kit::WeakEntity<super::overlay::Overlay>,
+    ) -> Self {
+        Self {
+            doc,
+            inner,
+            overlay,
+        }
     }
 
     fn trigger_characters(&self) -> Vec<String> {
@@ -400,7 +410,7 @@ fn ask(
     );
     let task = cx.spawn(async move |_| {
         smol::future::or(async { pending.wait().await.ok() }, async {
-            smol::Timer::after(Duration::from_secs(2)).await;
+            smol::Timer::after(Duration::from_secs(5)).await;
             None
         })
         .await
@@ -410,6 +420,8 @@ fn ask(
 }
 
 impl HoverProvider for Provider {
+    /// Waits a little longer than the editor, asks the server, and hands the answer (or none) to
+    /// the overlay's card. Returns nothing so the editor's own popover never opens.
     fn hover(
         &self,
         rope: &Rope,
@@ -417,20 +429,34 @@ impl HoverProvider for Provider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Option<lsp_types::Hover>>> {
-        let Some((task, ..)) = ask(&self.doc, rope, offset, "textDocument/hover", cx) else {
-            return Task::ready(Ok(None));
-        };
-        cx.spawn(async move |_| {
-            let hover = task
-                .await
-                .and_then(|v| serde_json::from_value::<lsp_types::Hover>(v).ok())
-                .map(|mut h| {
-                    // 범위는 서버 인코딩이라 쓰지 않는다. 편집기가 단어 범위를 쓴다.
-                    h.range = None;
-                    h
-                });
-            Ok(hover)
+        let (doc, overlay, rope) = (self.doc.clone(), self.overlay.clone(), rope.clone());
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(super::overlay::HOVER_DELAY).await;
+            let task = cx.update(|cx| ask(&doc, &rope, offset, "textDocument/hover", cx));
+            let markdown = match task {
+                Some((task, ..)) => task
+                    .await
+                    .and_then(|v| serde_json::from_value::<lsp_types::Hover>(v).ok())
+                    .map(|h| hover_markdown(&h.contents)),
+                None => None,
+            };
+            let _ = overlay.update(cx, |o, cx| o.hovered(offset, markdown, cx));
+            Ok(None)
         })
+    }
+}
+
+/// Hover contents as one markdown text.
+pub fn hover_markdown(contents: &lsp_types::HoverContents) -> String {
+    use lsp_types::{HoverContents, MarkedString};
+    let marked = |m: &MarkedString| match m {
+        MarkedString::String(s) => s.clone(),
+        MarkedString::LanguageString(l) => format!("```{}\n{}\n```", l.language, l.value),
+    };
+    match contents {
+        HoverContents::Scalar(m) => marked(m),
+        HoverContents::Array(list) => list.iter().map(marked).collect::<Vec<_>>().join("\n\n"),
+        HoverContents::Markup(m) => m.value.clone(),
     }
 }
 
@@ -495,66 +521,41 @@ fn same_file_links(
 }
 
 /// publishDiagnostics의 진단을 편집기 위치로 바꾼다.
-pub fn diagnostics(
-    text: &str,
-    value: &Value,
-    encoding: Encoding,
-    fixes: bool,
-) -> Vec<lsp_types::Diagnostic> {
+/// Server diagnostics as problems in editor byte offsets. Empty ranges cover one character so
+/// they can be underlined and hovered.
+pub fn diags(text: &str, value: &Value, encoding: Encoding) -> Vec<super::overlay::Diag> {
+    use super::overlay::{Diag, Severity};
+    use lsp_types::{DiagnosticSeverity as S, NumberOrString};
     serde_json::from_value::<Vec<lsp_types::Diagnostic>>(value.clone())
         .unwrap_or_default()
         .into_iter()
-        .map(|mut d| {
-            d.range = lsp_types::Range::new(
-                convert::to_editor(text, &d.range.start, encoding),
-                convert::to_editor(text, &d.range.end, encoding),
-            );
-            d.message = card_message(&d, fixes);
-            d
+        .map(|d| {
+            let start = convert::to_offset(text, &d.range.start, encoding);
+            let mut end = convert::to_offset(text, &d.range.end, encoding).max(start);
+            if end == start {
+                end = text[start..]
+                    .chars()
+                    .next()
+                    .filter(|c| *c != '\n')
+                    .map_or(start, |c| start + c.len_utf8());
+            }
+            let code = d.code.as_ref().map(|c| match c {
+                NumberOrString::Number(n) => n.to_string(),
+                NumberOrString::String(s) => s.clone(),
+            });
+            Diag {
+                range: start..end,
+                severity: match d.severity {
+                    Some(S::WARNING) => Severity::Warning,
+                    Some(S::INFORMATION) => Severity::Info,
+                    Some(S::HINT) => Severity::Hint,
+                    _ => Severity::Error,
+                },
+                message: d.message,
+                origin: d.source.into_iter().chain(code).collect::<Vec<_>>().join(" "),
+            }
         })
         .collect()
-}
-
-fn quick_fix_hint() -> String {
-    let key = if cfg!(target_os = "macos") { "cmd-." } else { "ctrl-." };
-    crate::i18n::tr_args("lsp.quick_fix_hint", &[("key", &crate::shortcuts::display(key))])
-}
-
-/// Lines of a diagnostic message the card shows; the rest is cut.
-const CARD_LINES: usize = 12;
-
-/// The diagnostic card (markdown): severity with source and code, then the message keeping
-/// its line breaks, then the quick fix key when the server offers fixes.
-pub fn card_message(d: &lsp_types::Diagnostic, fixes: bool) -> String {
-    use lsp_types::{DiagnosticSeverity as S, NumberOrString};
-    let severity = match d.severity {
-        Some(S::WARNING) => tr("lsp.severity.warning"),
-        Some(S::INFORMATION) => tr("lsp.severity.info"),
-        Some(S::HINT) => tr("lsp.severity.hint"),
-        _ => tr("lsp.severity.error"),
-    };
-    let code = d.code.as_ref().map(|c| match c {
-        NumberOrString::Number(n) => n.to_string(),
-        NumberOrString::String(s) => s.clone(),
-    });
-    let origin: Vec<String> = d.source.iter().cloned().chain(code).collect();
-    let mut lines: Vec<&str> = d.message.trim_end().lines().collect();
-    let cut = lines.len() > CARD_LINES;
-    lines.truncate(CARD_LINES);
-    // Two trailing spaces keep a line break in markdown.
-    let mut out = format!("**{severity}**");
-    if !origin.is_empty() {
-        out.push_str(&format!(" · {}", origin.join(" ")));
-    }
-    out.push_str("\n\n");
-    out.push_str(&lines.join("  \n"));
-    if cut {
-        out.push_str("  \n…");
-    }
-    if fixes {
-        out.push_str(&format!("\n\n*{}*", quick_fix_hint()));
-    }
-    out
 }
 
 /// The edits of `action` for the document `uri`, in either `changes` or `documentChanges` form.
@@ -725,24 +726,37 @@ mod tests {
     }
 
     #[test]
-    fn diagnostic_card_keeps_lines_and_names_source() {
-        use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString};
-        let mut d = Diagnostic {
-            message: "mismatched types\nexpected `i32`".into(),
-            severity: Some(DiagnosticSeverity::WARNING),
-            source: Some("rustc".into()),
-            code: Some(NumberOrString::String("E0308".into())),
-            ..Default::default()
-        };
-        let card = card_message(&d, true);
-        assert!(card.starts_with(&format!("**{}** · rustc E0308\n\n", tr("lsp.severity.warning"))));
-        assert!(card.contains("mismatched types  \nexpected `i32`"));
-        assert!(card.ends_with(&format!("*{}*", quick_fix_hint())));
-        d.message = (0..20).map(|i| i.to_string()).collect::<Vec<_>>().join("\n");
-        d.source = None;
-        d.code = None;
-        let card = card_message(&d, false);
-        assert!(card.contains("11  \n…") && !card.contains("12"));
+    fn diagnostics_become_problems_in_bytes() {
+        use super::super::overlay::Severity;
+        let text = "let é = \"x\";\n";
+        let value = json!([
+            {"range": {"start": {"line": 0, "character": 8}, "end": {"line": 0, "character": 11}},
+             "severity": 2, "source": "rustc", "code": "E0308", "message": "mismatched\nmore"},
+            {"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 4}},
+             "message": "empty"}
+        ]);
+        let got = diags(text, &value, Encoding::Utf16);
+        assert_eq!(got[0].range, 9..12);
+        assert_eq!(got[0].severity, Severity::Warning);
+        assert_eq!(got[0].origin, "rustc E0308");
+        assert_eq!(got[0].message, "mismatched\nmore");
+        // An empty range covers the character at it (é is two bytes).
+        assert_eq!(got[1].range, 4..6);
+        assert_eq!(got[1].severity, Severity::Error);
+        assert_eq!(got[1].origin, "");
+    }
+
+    #[test]
+    fn hover_contents_join_as_markdown() {
+        use lsp_types::{HoverContents, LanguageString, MarkedString};
+        let c = HoverContents::Array(vec![
+            MarkedString::LanguageString(LanguageString {
+                language: "rust".into(),
+                value: "fn a()".into(),
+            }),
+            MarkedString::String("Docs.".into()),
+        ]);
+        assert_eq!(hover_markdown(&c), "```rust\nfn a()\n```\n\nDocs.");
     }
 
     #[test]

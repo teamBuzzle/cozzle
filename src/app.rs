@@ -6639,7 +6639,9 @@ impl CozzleApp {
                             d.children(crate::blame::overlay(editor))
                         })
                         .when(!markdown_shown, |d| {
-                            d.children(code_editor::problems_overlay(editor))
+                            crate::lsp::INLINE_PROBLEMS
+                                .with(|c| c.set(self.settings.editor_inline_problems));
+                            d.children(crate::lsp::overlay(editor))
                         }),
                 )
                 .when(markdown, |d| {

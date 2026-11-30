@@ -511,8 +511,8 @@ impl CozzleApp {
                         "scroll_y": f32::from(scroll.y),
                         "focused": state.focus_handle(cx).is_focused(window),
                         // Hover card text and diagnostics, to check language features without a screenshot.
-                        "hover": state.hover_popover().map(|h| format!("{:?}", h.hover.contents)),
-                        "diagnostics": state.diagnostics().map_or(0, |d| d.len()),
+                        "hover": crate::lsp::overlay_state(e, cx).2,
+                        "problems": [crate::lsp::overlay_state(e, cx).0, crate::lsp::overlay_state(e, cx).1],
                         "completions": state.completion_menu_state().items.len(),
                         "lsp": format!("{:?}", crate::lsp::status(e)),
                     })

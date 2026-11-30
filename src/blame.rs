@@ -357,6 +357,9 @@ impl BlameView {
         let editor = self.editor.upgrade()?;
         let result = self.result.as_ref().filter(|r| r.version == self.version)?;
         let row = editor.read(cx).cursor_position().line as usize;
+        if crate::lsp::has_problem(editor.entity_id(), row, cx) {
+            return None;
+        }
         let commit = result.found.blame.as_ref()?.line(row)?.clone();
         let message = result.found.messages.get(&commit.hash).cloned();
         Some((commit, message))

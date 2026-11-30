@@ -63,9 +63,19 @@ When a server needs you, a bar appears above the editor:
 
 ## Problems
 
-- Hover over an underline for a card with the severity, the source and code (such as `rustc E0308`) and the message with its line breaks; very long messages are cut after 12 lines.
-- When the server offers fixes, the card shows `⌘.` **Quick Fix** (`Ctrl+.` outside macOS). `⌘.` opens the list at the cursor; choosing one changes this file in one undo step. Fixes that would edit other files are not listed.
+- Problems are underlined by severity: errors red, warnings yellow, information blue (wavy), hints with a thin gray line. A dot in the gutter marks each line with a problem.
+- The first line of the most severe problem shows dimmed after the end of its line. Turn it off with **Settings → General → Editor → Show problems at the end of the line**. On that line the commit note gives way to the problem.
 - The bottom right of the editor counts errors (✕) and warnings (⚠). Click it, or press `F8`, for the next problem; `⇧F8` goes back. Both wrap around.
+
+## Hover card
+
+Rest the pointer on a name or an underline for about a third of a second. One card opens below the word (above it when there is no room below), never over the word:
+
+- Problems under the pointer come first: a severity dot, the message with its line breaks and code in a code style, the severity with the source and code (such as `Error · rustc E0308`), and **Quick Fix** (when the server offers fixes) and **Copy**.
+- Then the symbol: the signature in the code font with syntax colors, then its documentation, separated by thin lines. Long cards scroll.
+- Answers that say nothing more than the name show no card.
+- The card stays open while the pointer is on it, so you can select and scroll its text. It closes when the pointer leaves the editor and the card, or with `Esc`.
+- `⌘.` (`Ctrl+.` outside macOS) opens the fixes at the cursor; choosing one changes this file in one undo step. Fixes that would edit other files are not listed.
 
 ## When something goes wrong
 
