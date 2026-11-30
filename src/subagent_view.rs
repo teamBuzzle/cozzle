@@ -530,6 +530,15 @@ impl CozzleApp {
         vec![entry]
     }
 
+    /// How many rows `subagent_rows` draws under a tab, without building them.
+    pub(super) fn subagent_row_count(&self, tab_id: usize) -> usize {
+        match self.sidebar_agents(tab_id).len() {
+            0 => 0,
+            _ if self.sub.folded.contains(&tab_id) => 1,
+            agents => agents + 1,
+        }
+    }
+
     /// 사이드바 탭 행 아래의 서브에이전트 목록. 접으면 머리 줄만 남는다.
     pub(super) fn subagent_rows(
         &self,

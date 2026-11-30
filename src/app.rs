@@ -5960,14 +5960,13 @@ impl CozzleApp {
             .flex_col()
             .gap(px(1.))
             .when_some(fold, |d, amount| {
-                let mut rows = (ws.tabs.len() + 1) as f32 * (ROW_HEIGHT + 1.);
+                let mut rows = ws.tabs.len() + 1;
                 if self.new_tab_menu == Some(index) {
-                    rows += TabKind::ALL.len() as f32 * (ROW_HEIGHT + 1.);
+                    rows += TabKind::ALL.len();
                 }
-                for tab in &ws.tabs {
-                    rows += self.subagent_rows(index, tab.id, cx).len() as f32 * (ROW_HEIGHT + 1.);
-                }
-                d.max_h(px(ROW_HEIGHT + rows * amount)).overflow_hidden()
+                let subs = ws.tabs.iter().map(|t| self.subagent_row_count(t.id)).sum();
+                d.max_h(px(ROW_HEIGHT + fold_height(rows, subs) * amount))
+                    .overflow_hidden()
             })
             // worktree는 원래 저장소 아래에 들여 보인다.
             .when(ws.worktree_of.is_some(), |d| d.pl(px(12.)))
@@ -6119,7 +6118,7 @@ impl CozzleApp {
                         (tab_index, block)
                     })
                     .collect();
-                let sizes = self.sidebar_sizes(index, cx);
+                let sizes = self.sidebar_sizes(index);
                 let offsets = self
                     .motion
                     .offsets(RenamePlace::Sidebar, index, &ids, &sizes);
@@ -6131,7 +6130,7 @@ impl CozzleApp {
                         .relative()
                         .on_drag_move(cx.listener(
                             move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
-                                let sizes = this.sidebar_sizes(index, cx);
+                                let sizes = this.sidebar_sizes(index);
                                 let list = tab_motion::List {
                                     place: RenamePlace::Sidebar,
                                     pane: 0,
@@ -8556,6 +8555,12 @@ fn attach_restore(
     }
 }
 
+/// Height of a workspace's folding part in the sidebar: tab-sized rows and the shorter subagent rows,
+/// each with the gap after it.
+fn fold_height(rows: usize, subagent_rows: usize) -> f32 {
+    rows as f32 * (ROW_HEIGHT + 1.) + subagent_rows as f32 * (subagent_view::SUB_ROW_HEIGHT + 1.)
+}
+
 /// Where saved item `at` lands once the items that are not brought back (`kept` false) are dropped.
 /// An item that is itself dropped lands on the one that took its place.
 fn restored_position(kept: impl Iterator<Item = bool>, at: usize) -> usize {
@@ -8811,6 +8816,14 @@ mod tests {
         assert_eq!(super::restored_position(kept.into_iter(), 1), 0);
         // The viewed one is gone: the next kept one takes its place.
         assert_eq!(super::restored_position(kept.into_iter(), 2), 1);
+    }
+
+    #[test]
+    fn fold_height_uses_the_shorter_subagent_rows() {
+        let tab = super::ROW_HEIGHT + 1.;
+        let sub = super::subagent_view::SUB_ROW_HEIGHT + 1.;
+        assert_eq!(super::fold_height(3, 0), 3. * tab);
+        assert_eq!(super::fold_height(2, 4), 2. * tab + 4. * sub);
     }
 
     #[test]

@@ -479,12 +479,12 @@ impl Motion {
 
 impl CozzleApp {
     /// 사이드바 탭 목록에서 탭마다 차지하는 높이(아래 서브에이전트 줄과 사이 간격까지).
-    pub(super) fn sidebar_sizes(&self, workspace: usize, cx: &Context<Self>) -> Vec<f32> {
+    pub(super) fn sidebar_sizes(&self, workspace: usize) -> Vec<f32> {
         self.workspaces[workspace]
             .tabs
             .iter()
             .map(|tab| {
-                let rows = self.subagent_rows(workspace, tab.id, cx).len() as f32;
+                let rows = self.subagent_row_count(tab.id) as f32;
                 ROW_HEIGHT + rows * (subagent_view::SUB_ROW_HEIGHT + 1.) + 1.
             })
             .collect()
