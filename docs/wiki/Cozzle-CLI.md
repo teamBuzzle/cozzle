@@ -128,12 +128,25 @@ One git worktree per agent, so agents on one repository do not overwrite each ot
 
 ```
 cozzle worktree new [branch] [--run <command>] [--focus]  # new branch (default agent-N) in <repo>.worktrees/<branch>, opened as a workspace
-cozzle worktree list                    # branch, path, changes, workspace
-cozzle worktree merge [branch]          # merge into the repository's current branch, then remove the worktree and `branch -d`
+cozzle worktree new [branch] --agent claude|codex [--prompt <text>|-] [--count N]  # start agents with a task
+cozzle worktree list                    # branch, path, changes, workspace, base, fanout
+cozzle worktree diff [branch] [--stat]  # changes since the base branch
+cozzle worktree compare [branch...]     # one column per worktree in the repository workspace
+cozzle worktree take <branch> <path>    # copy one file from that worktree into this checkout
+cozzle worktree merge [branch] [--close-others [--yes]]  # merge into the repository's current branch, then remove the worktree and `branch -d`
 cozzle worktree remove [branch] [--yes] # remove the worktree, keep the branch
 ```
 
-Without a branch, `merge` and `remove` act on the calling worktree. `merge` refuses uncommitted changes and stops on conflicts, opening the repository's Git graph for the user. `remove` refuses uncommitted changes unless `--yes`, which moves the folder to the Trash. Nothing is forced.
+Without a branch, `merge`, `remove` and `diff` act on the calling worktree. `merge` refuses uncommitted changes and stops on conflicts, opening the repository's Git graph for the user. `remove` refuses uncommitted changes unless `--yes`, which moves the folder to the Trash. Nothing is forced.
+
+Several agents on one task (see [Workspaces and tabs](Workspaces-and-Tabs.md#several-agents-on-one-task)):
+
+- `new --agent claude --count 3 --prompt "<task>"` creates three worktrees (`agent-N`) from the repository's current branch and starts Claude Code in each with the task as its first message. `--prompt -` reads the task from standard input. A branch name works only with one agent. Without `--prompt`, `--agent` starts the agent with no task, like `--run claude`. The answer lists `branch`, `path`, `workspace` and the terminal `tab` of each.
+- Limits: 1 to 4 agents per call, and at most 8 worktrees from these runs per repository. Each call shows the user a notification with the count and the start of the task.
+- `diff` shows the changes since the worktree left the branch it was created from (`git merge-base`), committed and uncommitted, then untracked files as `?? <path>`. `--stat` prints the summary.
+- `compare` with branches opens those worktrees side by side; without one, the calling worktree and the others from the same run.
+- `take` copies the file at `<path>` (relative to the repository root) from that worktree into the calling workspace's checkout. It refuses paths outside the worktree, `.git`, symbolic links, and a file that has uncommitted changes in the checkout.
+- `merge --close-others` merges like `merge`, then closes the other worktrees of the same run (their branches stay). Ones with uncommitted changes stay open and cozzle asks the user; `--yes` moves them to the Trash instead.
 
 ## Browser
 

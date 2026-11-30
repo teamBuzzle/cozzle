@@ -126,12 +126,25 @@ cozzle workspace close <번호>    # 마지막 하나는 닫지 않습니다
 
 ```
 cozzle worktree new [브랜치] [--run <명령>] [--focus]  # 새 브랜치(기본 agent-N)를 <저장소>.worktrees/<브랜치>에 만들고 워크스페이스로 엽니다
-cozzle worktree list                    # branch, path, changes, workspace
-cozzle worktree merge [브랜치]          # 저장소의 지금 브랜치로 병합한 뒤 worktree를 떼고 `branch -d`
+cozzle worktree new [브랜치] --agent claude|codex [--prompt <글>|-] [--count N]  # 일을 주어 에이전트를 띄웁니다
+cozzle worktree list                    # branch, path, changes, workspace, base, fanout
+cozzle worktree diff [브랜치] [--stat]  # 기준 브랜치 이후의 변경
+cozzle worktree compare [브랜치...]     # 저장소 워크스페이스에 worktree마다 한 열씩
+cozzle worktree take <브랜치> <경로>    # 그 worktree의 파일 하나를 이 체크아웃으로 복사
+cozzle worktree merge [브랜치] [--close-others [--yes]]  # 저장소의 지금 브랜치로 병합한 뒤 worktree를 떼고 `branch -d`
 cozzle worktree remove [브랜치] [--yes] # worktree를 떼고 브랜치는 남깁니다
 ```
 
-브랜치를 안 주면 `merge`·`remove`는 부른 worktree를 다룹니다. `merge`는 커밋 안 한 변경이 있으면 하지 않고, 충돌하면 멈춘 뒤 저장소의 Git 그래프를 사용자에게 엽니다. `remove`는 커밋 안 한 변경이 있으면 하지 않고, `--yes`면 폴더째 휴지통으로 보냅니다. 강제로 하는 것은 없습니다.
+브랜치를 안 주면 `merge`·`remove`·`diff`는 부른 worktree를 다룹니다. `merge`는 커밋 안 한 변경이 있으면 하지 않고, 충돌하면 멈춘 뒤 저장소의 Git 그래프를 사용자에게 엽니다. `remove`는 커밋 안 한 변경이 있으면 하지 않고, `--yes`면 폴더째 휴지통으로 보냅니다. 강제로 하는 것은 없습니다.
+
+한 가지 일을 여러 에이전트에게([워크스페이스와 탭](Workspaces-and-Tabs-ko.md#한-가지-일을-여러-에이전트에게) 참고):
+
+- `new --agent claude --count 3 --prompt "<일>"`은 저장소의 지금 브랜치에서 worktree 셋(`agent-N`)을 만들고, 일을 첫 메시지로 주어 각각에서 Claude Code를 띄웁니다. `--prompt -`는 표준 입력에서 일을 읽습니다. 브랜치 이름은 에이전트가 하나일 때만 줄 수 있습니다. `--prompt` 없이 `--agent`만 주면 `--run claude`처럼 일 없이 띄웁니다. 답에는 각각의 `branch`, `path`, `workspace`, 터미널 `tab`이 있습니다.
+- 한도: 한 번에 1~4개, 저장소마다 이렇게 만든 worktree는 8개까지. 부를 때마다 사용자에게 개수와 일의 앞부분을 알림으로 보입니다.
+- `diff`는 worktree가 만들어진 브랜치에서 갈라진 뒤(`git merge-base`)의 변경을 커밋한 것과 안 한 것 모두 보이고, 새 파일은 `?? <경로>`로 덧붙입니다. `--stat`은 요약만.
+- `compare`는 준 브랜치들의 worktree를 나란히 엽니다. 브랜치를 안 주면 부른 worktree와 같은 실행의 다른 worktree들.
+- `take`는 그 worktree의 `<경로>`(저장소 맨 위 기준) 파일을 부른 워크스페이스의 체크아웃으로 복사합니다. worktree 밖 경로, `.git`, 심볼릭 링크, 체크아웃에서 커밋 안 한 변경이 있는 파일은 하지 않습니다.
+- `merge --close-others`는 `merge`처럼 병합한 뒤 같은 실행의 다른 worktree를 닫습니다(브랜치는 남습니다). 커밋 안 한 변경이 있는 것은 열어 두고 사용자에게 묻고, `--yes`면 휴지통으로 보냅니다.
 
 ## 브라우저
 

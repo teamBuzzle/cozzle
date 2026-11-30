@@ -5,6 +5,9 @@ description: "What cozzle sends over the network, what it keeps on disk, how the
 tags: [security, privacy, license]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
+  - id: worktree
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/worktree.rs
+    title: "src/worktree.rs"
   - id: settings
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
     title: "src/settings.rs"
@@ -119,6 +122,16 @@ A `.cozzle/settings.json` in a repository can be written by someone else. cozzle
 
 The Agent section and `cozzle agent config` show only names, descriptions and counts of the Claude Code and Codex configuration. Secret values, such as `env` values in settings and the `env` and `headers` of MCP servers, are read but never shown.[^agent-config]
 
+## Agents started on a task
+
+**Try with Several Agents…** and `cozzle worktree new --agent … --prompt …` start Claude Code or Codex with a task. An agent can be steered by text it read (web pages, files, issue bodies), so cozzle limits what one request can do:[^worktree]
+
+- The task is data, not a command. It reaches the agent as one argument through the terminal's `COZZLE_PROMPT` environment variable, expanded inside double quotes after `--`, so the shell never parses it as code and it cannot become an option. cozzle does not write it into hooks, settings or command lines. Branch names are checked with `git check-ref-format`, and file paths for **Take This File** must stay inside the worktree, without `..`, `.git` or symbolic links.
+- At most 4 agents per request and 8 worktrees from these runs per repository.
+- Every request through the `cozzle` command shows a notification with the count and the start of the task, so you see when an agent starts others.
+- Started agents follow your **Run without permission prompts** setting exactly like an agent you start by typing `claude` or `codex`. cozzle never turns it on for them; with it off they ask as usual.
+- Closing the other attempts never forces anything: uncommitted work is asked about and goes to the Trash, and branches stay.
+
 ## Git graph
 
 The graph asks before a hard reset, a force push and every branch or tag deletion, on this computer or on the remote. Force push uses only `--force-with-lease`, and deleting a branch that is not merged warns that its commits will be lost. Names that start with `-` are refused so that Git cannot read them as options.
@@ -171,6 +184,7 @@ cozzle is released under the [MIT License](https://github.com/teamBuzzle/cozzle/
 [^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
+[^worktree]: [src/worktree.rs](../../src/worktree.rs), [src/worktree_view.rs](../../src/worktree_view.rs)
 [^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
 [^license]: [LICENSE](../../LICENSE)
 [^settings]: [src/settings.rs](../../src/settings.rs)

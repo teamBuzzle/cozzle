@@ -5,6 +5,9 @@ description: "cozzle이 네트워크로 보내는 것, 디스크에 남기는 �
 tags: [security, privacy, license]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
+  - id: worktree
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/worktree.rs
+    title: "src/worktree.rs"
   - id: settings
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
     title: "src/settings.rs"
@@ -119,6 +122,16 @@ cozzle은 Claude Code 로그인 토큰도 키체인도 읽지 않고, 사용량 
 
 에이전트 구역과 `cozzle agent config`는 Claude Code·Codex 구성의 이름·설명·개수만 보입니다. 설정의 `env` 값, MCP 서버의 `env`·`headers` 같은 비밀값은 읽어도 내보내지 않습니다.[^agent-config]
 
+## 일을 주어 띄운 에이전트
+
+**여러 에이전트로 시도…**와 `cozzle worktree new --agent … --prompt …`는 일을 주어 Claude Code나 Codex를 띄웁니다. 에이전트는 읽은 글(웹 페이지, 파일, 이슈 본문)에 휘둘릴 수 있으므로, 요청 하나로 할 수 있는 일을 cozzle이 제한합니다.[^worktree]
+
+- 맡긴 일은 명령이 아니라 데이터입니다. 터미널의 `COZZLE_PROMPT` 환경 변수를 `--` 뒤 큰따옴표 안에서 펼쳐 인자 하나로 에이전트에 넘기므로, 셸이 코드로 읽지 않고 옵션이 되지도 않습니다. 훅, 설정, 명령 줄에 적지 않습니다. 브랜치 이름은 `git check-ref-format`으로 확인하고, **이 파일 가져오기**의 경로는 `..`, `.git`, 심볼릭 링크 없이 worktree 안에 있어야 합니다.
+- 요청 하나에 에이전트 4개까지, 저장소마다 이렇게 만든 worktree 8개까지.
+- `cozzle` 명령으로 온 요청은 개수와 일의 앞부분을 알림으로 보여 주므로, 에이전트가 다른 에이전트를 띄우면 알 수 있습니다.
+- 띄운 에이전트는 `claude`·`codex`를 직접 쳐서 띄운 것과 똑같이 **권한 확인 없이 실행** 설정을 따릅니다. cozzle이 대신 켜지 않으며, 꺼져 있으면 평소처럼 묻습니다.
+- 나머지 시도를 닫을 때도 강제로 하지 않습니다. 커밋 안 한 작업은 묻고 휴지통으로 보내며, 브랜치는 남깁니다.
+
 ## Git 그래프
 
 hard reset, 강제 푸시, 이 컴퓨터나 원격의 브랜치·태그 지우기는 실행 전에 꼭 묻습니다. 강제 푸시는 `--force-with-lease`로만 하고, 합쳐지지 않은 브랜치를 지울 때는 그 커밋을 잃는다고 알립니다. `-`로 시작하는 이름은 git 옵션으로 읽히지 않게 막습니다.
@@ -171,6 +184,7 @@ cozzle은 [MIT 라이선스](https://github.com/teamBuzzle/cozzle/blob/main/LICE
 [^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
+[^worktree]: [src/worktree.rs](../../src/worktree.rs), [src/worktree_view.rs](../../src/worktree_view.rs)
 [^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
 [^license]: [LICENSE](../../LICENSE)
 [^settings]: [src/settings.rs](../../src/settings.rs)

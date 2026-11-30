@@ -24,9 +24,19 @@ UI labels below are given in English. The user's UI may be in another language, 
 - When you point the user at a file or line, open it with `cozzle open <file> --line N` instead of only writing the path.
 - When you finish or need the user's input, send `cozzle notify "<title>" "<body>"`. It goes to the in-app list and, unless the user turned system notifications off, to the OS. Send it for completions and requests only, not progress.
 - Write the title and body in the language the user writes to you in, because cozzle shows them as you send them. If the conversation does not show it, use the cozzle UI language from `cozzle settings get language` (a code such as `ko` or `de`; `system` means the OS language).
-- When the user asks you to work in parallel with other agents in one repository, start each in its own git worktree with `cozzle worktree new [branch] --run claude` (or `codex`), because agents sharing one checkout overwrite each other's files. The worktree opens as its own workspace beside the repository on a new branch. Commit there, then `cozzle worktree merge <branch>` merges it into the repository's current branch and closes it; on conflicts it stops and opens the Git graph for the user.
+- When the user asks you to work in parallel with other agents in one repository, start each in its own git worktree with `cozzle worktree new [branch] --agent claude` (or `codex`), because agents sharing one checkout overwrite each other's files. The worktree opens as its own workspace beside the repository on a new branch. Commit there, then `cozzle worktree merge <branch>` merges it into the repository's current branch and closes it; on conflicts it stops and opens the Git graph for the user. To have several agents try the same task, see `<parallel_agents>`.
 - Workspaces, tabs and browser URLs are restored when cozzle restarts, and running Claude Code and Codex sessions resume with `--resume`.
 </tabs>
+
+<parallel_agents>
+When the user asks to try a task several ways, or to compare approaches by different agents, fan it out to worktrees:
+1. Start: `cozzle worktree new --agent claude --count 3 --prompt - < task.md` (or `--prompt "<task>"`; mix agents with a second call using `--agent codex`). Each agent starts in its own worktree on a new branch from the repository's current branch, with the task as its first message. In the task, tell the agents to commit their work and send `cozzle notify` when done, because that is how you and the user learn they finished.
+2. Wait: do not poll in a loop. Check on an agent with `cozzle tab read <tab>` (the `tab` from step 1) or `cozzle worktree list` (uncommitted `changes`) when you have a reason to.
+3. Compare: `cozzle worktree diff <branch> --stat`, then `cozzle worktree diff <branch>` for the details (changes since the base branch, uncommitted ones included, untracked files as `?? path`). `cozzle worktree compare` (or with branches) shows the user one column per worktree with its changes, and a preview of the page its workspace's browser shows. To check a result in the browser, run each worktree's dev server in a tab of that worktree, open it, and `draw` your findings on each page.
+4. Recommend and wait: tell the user which result you recommend and why, with `cozzle notify`, and wait for their choice. Do not merge without the user's go-ahead, because merging and closing the others discards the other attempts' worktrees.
+5. Finish: after the user chooses, `cozzle worktree merge <branch> --close-others` merges that branch and closes the other worktrees of the same fan-out (their branches stay). Others with uncommitted changes stay open and the user is asked; add `--yes` only when the user said to discard them (they go to the Trash). To combine parts, `cozzle worktree take <branch> <path>` copies one file from that worktree into this checkout first.
+Limits, because an agent can be steered by text it read: at most 4 agents per call and 8 fan-out worktrees per repository; close finished ones to start more. The user sees a notification with the count and the start of the task for every fan-out you start. Started agents follow the user's "Run without permission prompts" setting like a typed `claude` or `codex`, so they may ask for permission. The task text is passed as one argument and is never run as a command.
+</parallel_agents>
 
 <browser>
 When you need to see or operate a web page, use the cozzle browser the user sees, not a separate browser.
@@ -170,8 +180,12 @@ cozzle tab read <id|self> [--lines 40]    # terminal screen text
 cozzle tab select <id> | close <id> | rename <id> <name>
 cozzle workspace list | open <path> | select <n> | close <n>
 cozzle worktree new [branch] [--run <cmd>] [--focus]  # new branch (default agent-N) in <repo>.worktrees/<branch>, opened as a workspace; --run starts there
-cozzle worktree list                      # branch, path, changes, workspace (null when not open)
-cozzle worktree merge [branch]            # no branch: this worktree; uncommitted changes refuse; conflicts stop for the user
+cozzle worktree new [branch] --agent claude|codex [--prompt <text>|-] [--count N]  # start the agent with the task (- reads stdin); N up to 4, no branch when N > 1; returns branch, path, workspace, tab
+cozzle worktree list                      # branch, path, changes, workspace (null when not open), base, fanout (group id)
+cozzle worktree diff [branch] [--stat]    # changes since the base branch, uncommitted included; untracked as ?? path
+cozzle worktree compare [branch...]       # one column per worktree in the repository workspace; no branch: this worktree and its fan-out
+cozzle worktree take <branch> <path>      # copy one file (path from the repository root) from that worktree here; refuses if it has uncommitted changes here
+cozzle worktree merge [branch] [--close-others [--yes]]  # no branch: this worktree; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out
 cozzle worktree remove [branch] [--yes]   # keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
 Other:
 cozzle open <file> [--line N]             # editor tab beside the user's view (like --split); listed: true when there was no room

@@ -241,8 +241,31 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("worktree") => match prompt_from_stdin(args.clone(), std::io::stdin().lock()) {
+            Ok(args) => request(&addr, &token, &args, None),
+            Err(error) => {
+                eprintln!("cozzle: {error}");
+                ExitCode::FAILURE
+            }
+        },
         _ => request(&addr, &token, &args, None),
     }
+}
+
+/// `worktree new ... --prompt -` reads the task from stdin, so a long or multi-line task needs no shell quoting.
+fn prompt_from_stdin(mut args: Vec<String>, input: impl std::io::Read) -> Result<Vec<String>, String> {
+    use std::io::Read as _;
+    if let Some(at) = args.iter().position(|a| a == "--prompt")
+        && args.get(at + 1).map(String::as_str) == Some("-")
+    {
+        let mut text = String::new();
+        input
+            .take(MAX_SECRET)
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        args[at + 1] = text.strip_suffix('\n').unwrap_or(&text).to_owned();
+    }
+    Ok(args)
 }
 
 /// 표준 입력으로 받는 비밀값의 최대 크기.
@@ -665,8 +688,9 @@ fn agent_args(args: &[String]) -> String {
 fn inject(agent: &str, user: &[String], bypass: bool, plugin: Option<&std::path::Path>) -> Vec<String> {
     let first = user.first().map(String::as_str).unwrap_or_default();
     // `--flag value`와 `--flag=value` 모두. 짧은 옵션은 `-s value`·`-svalue` 모두.
+    // Words after `--` are positional (a task prompt), not options.
     let has = |flags: &[&str]| {
-        user.iter().any(|a| {
+        user.iter().take_while(|a| *a != "--").any(|a| {
             flags.iter().any(|f| {
                 a == f
                     || a.strip_prefix(f).is_some_and(|rest| {
@@ -1137,6 +1161,49 @@ mod tests {
         assert!(agent_args(&args(&["codex", "x"])).ends_with("'x'"));
         #[cfg(unix)]
         assert!(agent_args(&args(&["codex", "x"])).starts_with("env -u CLAUDECODE "));
+    }
+
+    /// A fan-out prompt goes through the `claude`/`codex` shell function: `agent-args` quotes it and the
+    /// shell evals the result. It must arrive as one argument, unchanged, and run nothing.
+    #[cfg(unix)]
+    #[test]
+    fn prompt_survives_agent_args_quoting() {
+        let dir = std::env::temp_dir().join(format!("cozzle-inject-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let canary = dir.join("canary");
+        let c = canary.to_string_lossy();
+        let prompt = format!(
+            "it's \"x\" $(touch {c}) `touch {c}`; touch {c}; rm -rf \"$HOME/nope\"\nline 2 \\ --permission-mode=plan"
+        );
+        for agent in ["claude", "codex"] {
+            let args = vec!["--".to_owned(), prompt.clone()];
+            let out = inject(agent, &args, true, None);
+            // The prompt's option-like text does not turn off the user's bypass choice either way.
+            assert!(out.iter().any(|a| a == "bypassPermissions" || a == "--dangerously-bypass-approvals-and-sandbox"));
+            let line: Vec<String> = out.iter().map(|a| quote(a)).collect();
+            let script = format!("printf '%s\\0' {} > \"$OUT\"", line.join(" "));
+            let file = dir.join("out");
+            let ok = std::process::Command::new("sh")
+                .args(["-c", &format!("eval \"$S\"")])
+                .env("S", &script)
+                .env("OUT", &file)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+            let got = std::fs::read_to_string(&file).unwrap();
+            let words: Vec<&str> = got.trim_end_matches('\0').split('\0').collect();
+            assert_eq!(&words[words.len() - 2..], &["--", prompt.as_str()]);
+            assert!(!canary.exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        // `--prompt -` reads the task from stdin; other args are untouched.
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let read = prompt_from_stdin(args(&["worktree", "new", "--prompt", "-"]), &b"a\nb\n"[..]).unwrap();
+        assert_eq!(read, args(&["worktree", "new", "--prompt", "a\nb"]));
+        let keep = args(&["worktree", "new", "--prompt", "x"]);
+        assert_eq!(prompt_from_stdin(keep.clone(), &b"y"[..]).unwrap(), keep);
     }
 
     #[test]

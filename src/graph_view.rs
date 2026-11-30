@@ -654,6 +654,14 @@ impl GraphView {
         .detach();
     }
 
+    /// Compare Side by Side: select that commit and list its changes against the working tree.
+    pub(crate) fn compare_hash(&mut self, hash: &str, cx: &mut Context<Self>) {
+        if let Some(index) = self.graph.commits.iter().position(|c| c.hash == hash) {
+            self.compare(index, None, cx);
+            self.scroll.scroll_to_item(index, ScrollStrategy::Center);
+        }
+    }
+
     /// 소스 제어 패널을 열고 이 저장소의 커밋 칸에 포커스를 준다.
     fn open_commit_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (root, app) = (self.root.clone(), self.app.clone());
@@ -2843,6 +2851,11 @@ impl GraphView {
                         changes,
                     ),
                 };
+                // In a worktree compared with the working tree, a file can be taken into the repository.
+                let take = (self.compare.is_some() && self.compare_to.is_none())
+                    .then(|| crate::worktree::origin_of(&self.root).map(|_| self.root.clone()))
+                    .flatten();
+                let app = self.app.clone();
                 let files = div()
                     .w(px(320.))
                     .flex_shrink_0()
@@ -2850,7 +2863,23 @@ impl GraphView {
                     .flex_col()
                     .gap(px(2.))
                     .child(muted(title))
-                    .children(files.iter().map(file_row));
+                    .children(files.iter().map(|file| {
+                        let row = file_row(file);
+                        let Some(from) = take.clone() else {
+                            return row;
+                        };
+                        let (app, path) = (app.clone(), file.path.clone());
+                        row.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                            cx.stop_propagation();
+                            let (from, path) = (from.clone(), path.clone());
+                            let entries = vec![item(
+                                tr("worktree.take"),
+                                move |this: &mut CozzleApp, _, cx| this.take_file(&from, &path, cx),
+                            )];
+                            app.update(cx, |this, cx| this.open_menu(event.position, entries, cx))
+                                .ok();
+                        })
+                    }));
                 div()
                     .flex()
                     .gap(px(16.))
@@ -2899,7 +2928,7 @@ impl GraphView {
     }
 }
 
-fn file_row(file: &graph::FileChange) -> impl IntoElement {
+fn file_row(file: &graph::FileChange) -> Div {
     let count = |n: Option<u32>, sign: &str, color: Rgba| {
         div()
             .flex_shrink_0()

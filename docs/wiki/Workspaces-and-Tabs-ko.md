@@ -5,6 +5,9 @@ description: "워크스페이스, 탭 종류, 화면 나누기, 사이드바 넓
 tags: [workspaces, tabs, layout]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
 sources:
+  - id: worktree
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/worktree.rs
+    title: "src/worktree.rs"
   - id: motion
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/motion.rs
     title: "src/motion.rs"
@@ -45,8 +48,24 @@ worktree 워크스페이스 우클릭 메뉴:
 |---|---|
 | **병합하고 worktree 닫기** | 저장소에 체크아웃된 브랜치로 병합(`git merge --no-edit`)하고, worktree를 떼고, 브랜치를 `git branch -d`로 지운 뒤 워크스페이스를 닫습니다. worktree에 커밋 안 한 변경이 있으면 하지 않습니다. 충돌하면 멈추고 저장소의 Git 그래프 탭을 열어 풀게 하며, worktree는 남깁니다. |
 | **worktree 닫기** | worktree를 떼고 워크스페이스를 닫습니다. 브랜치는 남습니다. 커밋 안 한 변경이 있으면 먼저 묻고 폴더째 휴지통으로 보냅니다. |
+| **나란히 비교** | **여러 에이전트로 시도…**로 만든 worktree이거나, `⌘`-클릭(Linux·Windows는 `Ctrl`-클릭)으로 worktree를 둘 이상 골랐을 때 보입니다. 아래를 보세요. |
+| **이것을 병합하고 나머지 닫기** | **여러 에이전트로 시도…**로 만든 worktree 중 다른 것이 남아 있을 때 보입니다. **병합하고 worktree 닫기**처럼 병합한 뒤, 같은 실행의 다른 worktree를 **worktree 닫기**처럼 닫습니다. 브랜치는 남고, 커밋 안 한 변경이 있는 것은 먼저 묻습니다. 병합이 멈추면 아무것도 닫지 않습니다. |
 
 여기서는 아무것도 강제로 하지 않습니다(`--force`, `-D`, `reset --hard` 없음). 에이전트는 `cozzle worktree`로 같은 흐름을 씁니다.[^worktree]
+
+### 한 가지 일을 여러 에이전트에게
+
+여러 에이전트에게 같은 일을 시켜 보고 가장 좋은 결과를 남기려면:
+
+1. 저장소 워크스페이스를 우클릭해 **여러 에이전트로 시도…**를 고릅니다. 저장소 아래에 작은 입력 칸이 열립니다.
+2. 맡길 일을 적고, `−`·`+`로 Claude Code와 Codex를 몇 개씩 띄울지 정한 뒤(모두 합쳐 4개까지) `Enter`나 **시작**을 누릅니다. `Esc`는 그만둡니다.
+3. cozzle이 저장소의 지금 브랜치에서 에이전트마다 worktree를 하나씩 만들고(`agent-1`, `agent-2`, …), 저장소 아래 워크스페이스로 연 뒤, 적은 일을 첫 메시지로 주어 에이전트를 띄웁니다. 에이전트는 `claude`·`codex`를 직접 쳐서 띄운 것처럼 **권한 확인 없이 실행** 설정을 따릅니다.
+4. 에이전트의 알림을 기다립니다. worktree 줄에 브랜치와 커밋 안 한 변경 수가 보입니다.
+5. worktree 하나를 우클릭해 **나란히 비교**를 고릅니다. 저장소 워크스페이스가 worktree마다 한 열씩 보여 줍니다. 위에는 그 worktree의 Git 그래프 탭이 시작한 브랜치 이후의 변경을 고른 채(**작업 트리와 비교**) 열리고, 아래에는 그 worktree 워크스페이스의 브라우저가 보이던 페이지(개발 서버 등)가 열립니다. 저장소 워크스페이스의 칸은 먼저 합치고, 원래 탭은 첫 열에 남습니다.
+6. 다른 시도의 파일 하나만 가져오려면 비교 파일 목록에서 그 파일을 우클릭해 **이 파일 가져오기**를 고릅니다. 파일을 저장소로 복사합니다. 저장소의 그 파일에 커밋 안 한 변경이 있으면 하지 않습니다.
+7. 마음에 드는 worktree를 우클릭해 **이것을 병합하고 나머지 닫기**를 고릅니다.
+
+한 저장소에 이렇게 만든 worktree는 한 번에 8개까지 둘 수 있습니다. 더 띄우려면 끝난 것을 닫으세요. 맡길 일은 입력한 글이 아니라 환경 변수(`COZZLE_PROMPT`)로 에이전트에 가므로, 터미널 셸이 sh, bash, zsh, fish일 때만 됩니다.
 
 [^worktree]: `src/worktree.rs`, `src/worktree_view.rs`
 

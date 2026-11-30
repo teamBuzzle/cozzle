@@ -31,6 +31,9 @@ const VALUE_FLAGS: &[&str] = &[
     "--text",
     "--site",
     "--username",
+    "--agent",
+    "--prompt",
+    "--count",
 ];
 
 /// `browser upload`로 한 번에 넣을 수 있는 파일 크기 합. 파일은 base64 글로 페이지에 넘어간다.

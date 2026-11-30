@@ -250,6 +250,13 @@ pub struct CozzleApp {
     /// 새 worktree의 브랜치 이름을 적는 중인 (워크스페이스 폴더, 원래 저장소, 띄울 에이전트).
     worktree_ask: Option<(PathBuf, PathBuf, Option<Agent>)>,
     worktree_input: Entity<InputState>,
+    /// The "Try with Several Agents" form under a repository workspace, and its task field.
+    fanout_ask: Option<worktree_view::FanOut>,
+    fanout_input: Entity<InputState>,
+    /// Worktree workspaces picked with ⌘-click (Ctrl-click) for Compare Side by Side.
+    compare_pick: Vec<PathBuf>,
+    /// Graph tabs opened by Compare Side by Side: tab id → commit to compare the working tree with.
+    pending_compare: std::collections::HashMap<usize, String>,
     /// 파일 목록에서 잘라내거나 복사해 둔 항목. 참이면 잘라내기다.
     file_clip: Option<(PathBuf, bool)>,
     sidebar_hidden: bool,
@@ -453,6 +460,14 @@ impl CozzleApp {
             },
         )
         .detach();
+        let fanout_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("worktree.fanout.placeholder")));
+        cx.subscribe_in(&fanout_input, window, |this, _, event, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.commit_fanout(window, cx);
+            }
+        })
+        .detach();
         let settings = Settings::load();
         let shell_args_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -576,6 +591,10 @@ impl CozzleApp {
             file_input,
             worktree_ask: None,
             worktree_input,
+            fanout_ask: None,
+            fanout_input,
+            compare_pick: Vec::new(),
+            pending_compare: Default::default(),
             file_clip: None,
             sidebar_hidden: false,
             inspector_hidden: false,
@@ -3478,6 +3497,9 @@ impl CozzleApp {
         for (key, value) in &env {
             options = options.with_env(key.clone(), value.clone());
         }
+        for (key, value) in std::mem::take(&mut tab.env) {
+            options = options.with_env(key, value);
+        }
         let mut input = String::new();
         let mut replay_file = None;
         if !env.is_empty() {
@@ -3818,6 +3840,9 @@ impl CozzleApp {
                             });
                             if let Some(file) = this.pending_conflict.take() {
                                 view.update(cx, |v, cx| v.open_conflict(&file, cx));
+                            }
+                            if let Some(hash) = this.pending_compare.remove(&id) {
+                                view.update(cx, |v, cx| v.compare_hash(&hash, cx));
                             }
                             GraphState::Ready(view)
                         }
@@ -4425,6 +4450,7 @@ impl Render for CozzleApp {
                 } else if this.renaming.take().is_some()
                     || this.file_edit.take().is_some()
                     || this.worktree_ask.take().is_some()
+                    || this.fanout_ask.take().is_some()
                 {
                     this.focus_active(window, cx);
                     cx.notify();
@@ -5588,10 +5614,17 @@ impl CozzleApp {
             .rounded(px(6.))
             .relative()
             .child(crate::motion::hover_fill(theme::selection(), 6.))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
+                // ⌘-click (Ctrl-click) picks worktrees for Compare Side by Side instead of folding.
+                let m = window.modifiers();
+                if (m.platform || m.control) && this.pick_for_compare(index) {
+                    cx.notify();
+                    return;
+                }
                 this.fold_workspace(index, cx);
                 cx.notify();
             }))
+            .when(self.compare_pick.contains(&ws.root), |h| h.bg(theme::selection()))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -5677,6 +5710,7 @@ impl CozzleApp {
             .when(ws.worktree_of.is_some(), |d| d.pl(px(12.)))
             .child(header)
             .children(self.worktree_input_row(ws))
+            .children(self.fanout_row(ws, cx))
             .when(ws.open || fold.is_some(), |list| {
                 let ids: Vec<usize> = ws.tabs.iter().map(|t| t.id).collect();
                 let blocks: Vec<(usize, Div)> = ws

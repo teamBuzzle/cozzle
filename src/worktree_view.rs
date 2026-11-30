@@ -14,17 +14,42 @@ impl CozzleApp {
         if ws.worktree_of.is_some() {
             let root = ws.root.clone();
             let merge_root = root.clone();
-            return vec![
-                separator(),
-                item(tr("worktree.menu.merge"), move |this: &mut Self, window, cx| {
-                    if let Err(error) = this.merge_worktree(&merge_root, window, cx) {
+            let others = worktree::siblings(&root);
+            // Picked worktrees first; otherwise this one and the rest of its fan-out.
+            let compare: Vec<PathBuf> = if self.compare_pick.len() > 1 && self.compare_pick.contains(&root) {
+                self.compare_pick.clone()
+            } else if others.is_empty() {
+                Vec::new()
+            } else {
+                std::iter::once(root.clone())
+                    .chain(others.iter().map(|e| e.path.clone()))
+                    .collect()
+            };
+            let mut entries = vec![separator()];
+            if !compare.is_empty() {
+                entries.push(item(tr("worktree.menu.compare"), move |this: &mut Self, window, cx| {
+                    if let Err(error) = this.compare_worktrees(&compare, window, cx) {
                         this.alert(tr("worktree.failed"), error, true);
                     }
-                }),
-                danger(tr("worktree.menu.close"), move |this: &mut Self, window, cx| {
-                    this.ask_close_worktree(root.clone(), window, cx)
-                }),
-            ];
+                }));
+            }
+            entries.push(item(tr("worktree.menu.merge"), move |this: &mut Self, window, cx| {
+                if let Err(error) = this.merge_worktree(&merge_root, window, cx) {
+                    this.alert(tr("worktree.failed"), error, true);
+                }
+            }));
+            if !others.is_empty() {
+                let root = root.clone();
+                entries.push(item(tr("worktree.menu.merge_others"), move |this: &mut Self, window, cx| {
+                    if let Err(error) = this.merge_closing_others(&root, false, window, cx) {
+                        this.alert(tr("worktree.failed"), error, true);
+                    }
+                }));
+            }
+            entries.push(danger(tr("worktree.menu.close"), move |this: &mut Self, window, cx| {
+                this.ask_close_worktree(root.clone(), window, cx)
+            }));
+            return entries;
         }
         if ws_git::head_branch(&ws.root).is_none() {
             return Vec::new();
@@ -40,6 +65,10 @@ impl CozzleApp {
                 this.ask_worktree_branch(root.clone(), agent, window, cx)
             }));
         }
+        let root = ws.root.clone();
+        entries.push(item(tr("worktree.menu.fanout"), move |this: &mut Self, window, cx| {
+            this.ask_fanout(root.clone(), window, cx)
+        }));
         entries
     }
 
@@ -76,27 +105,34 @@ impl CozzleApp {
             Agent::Claude => "claude".to_owned(),
             Agent::Codex => "codex".to_owned(),
         });
-        if let Err(error) = self.start_worktree(&origin, Some(&branch), run, true, window, cx) {
+        if let Err(error) = self.start_worktree(&origin, Some(&branch), run, None, None, true, window, cx) {
             self.alert(tr("worktree.failed"), error, true);
         }
         cx.notify();
     }
 
-    /// worktree를 만들어 워크스페이스로 열고, 첫 터미널에서 `run`을 돌린다.
-    /// 새 워크스페이스는 원래 저장소와 그 worktree들 바로 뒤에 넣는다.
+    /// Creates a worktree, opens it as a workspace right after the repository and its worktrees, and
+    /// runs `run` in its first terminal. `prompt` goes to that shell as `COZZLE_PROMPT` only, never into
+    /// the typed command; `group` records the fan-out.
     // ponytail: `git worktree add`를 화면 스레드에서 기다린다. 큰 저장소에서 멈칫하면 뒤로 돌린다.
+    #[allow(clippy::too_many_arguments)]
     fn start_worktree(
         &mut self,
         origin: &Path,
         branch: Option<&str>,
         run: Option<String>,
+        prompt: Option<&str>,
+        group: Option<&str>,
         focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        let (dir, branch) = worktree::add(origin, branch)?;
+        let (dir, branch) = worktree::add_in(origin, branch, group)?;
         let mut ws = Workspace::open(dir.clone());
         ws.tabs[0].startup = run.map(|c| format!("{c}\n"));
+        if let Some(prompt) = prompt {
+            ws.tabs[0].env = vec![("COZZLE_PROMPT".to_owned(), prompt.to_owned())];
+        }
         let at = self
             .workspaces
             .iter()
@@ -334,7 +370,7 @@ impl CozzleApp {
         })
     }
 
-    /// `cozzle worktree new|list|merge|remove`.
+    /// `cozzle worktree new|list|diff|compare|take|merge|remove`.
     pub(super) fn worktree_command(
         &mut self,
         args: &commands::Args,
@@ -346,45 +382,477 @@ impl CozzleApp {
         let here = self.workspaces[w].root.clone();
         let origin = worktree::origin_for(&here).ok_or_else(|| tr("worktree.error.no_repo"))?;
         // 이름을 주면 원래 저장소의 worktree에서 그 브랜치를, 안 주면 부른 워크스페이스(worktree)를 고른다.
+        let find = |branch: &str| -> Result<PathBuf, String> {
+            worktree::list(&origin)
+                .into_iter()
+                .find(|e| e.branch.as_deref() == Some(branch))
+                .map(|e| e.path)
+                .ok_or_else(|| tr_args("worktree.error.not_found", &[("branch", &branch)]))
+        };
         let pick = |word: Option<&str>| -> Result<PathBuf, String> {
             match word {
-                Some(branch) => worktree::list(&origin)
-                    .into_iter()
-                    .find(|e| e.branch.as_deref() == Some(branch))
-                    .map(|e| e.path)
-                    .ok_or_else(|| format!("worktree를 찾지 못했습니다: {branch}")),
+                Some(branch) => find(branch),
                 None if worktree::origin_of(&here).is_some() => Ok(here.clone()),
-                None => Err("worktree merge|remove <브랜치>".into()),
+                None => Err("worktree merge|remove|diff <branch>".into()),
             }
         };
         match args.word(1) {
             Some("new") => {
-                let run = args.flags.get("--run").cloned();
-                self.start_worktree(&origin, args.word(2), run, args.has("--focus"), window, cx)
+                let agent = args.flags.get("--agent").map(String::as_str);
+                let prompt = args.flags.get("--prompt");
+                let count = match args.flags.get("--count") {
+                    Some(n) => n.parse().unwrap_or(0),
+                    None => 1,
+                };
+                if agent.is_some_and(|a| !matches!(a, "claude" | "codex")) {
+                    return Err("worktree new --agent claude|codex".into());
+                }
+                match (agent, prompt) {
+                    (None, None) if !args.has("--count") => {
+                        let run = args.flags.get("--run").cloned();
+                        self.start_worktree(&origin, args.word(2), run, None, None, args.has("--focus"), window, cx)
+                    }
+                    (Some(agent), None) if count == 1 && !args.has("--run") => self.start_worktree(
+                        &origin,
+                        args.word(2),
+                        Some(agent.to_owned()),
+                        None,
+                        None,
+                        args.has("--focus"),
+                        window,
+                        cx,
+                    ),
+                    (Some(agent), Some(prompt)) if !args.has("--run") => {
+                        // A branch name fits only one agent; several get agent-N names.
+                        if args.word(2).is_some() && count != 1 {
+                            return Err("worktree new [branch] (--count 1) | --count N without branch".into());
+                        }
+                        let agents = vec![agent; count];
+                        self.fan_out(&origin, args.word(2), &agents, prompt, true, window, cx)
+                    }
+                    _ => Err("worktree new [branch] [--run <cmd> | --agent claude|codex [--prompt <text>] [--count N]]".into()),
+                }
             }
             Some("list") | None => Ok(Value::Array(
                 worktree::list(&origin)
                     .into_iter()
                     .map(|e| {
                         let open = self.workspaces.iter().position(|ws| ws.root == e.path);
+                        let base = e.branch.as_deref().and_then(|b| worktree::base_of(&origin, b));
+                        let group = e.branch.as_deref().and_then(|b| worktree::group_of(&origin, b));
                         json!({
                             "branch": e.branch,
                             "path": e.path.display().to_string(),
                             "changes": worktree::changes(&e.path),
                             "workspace": open.map(|w| w + 1),
+                            "base": base,
+                            "fanout": group,
                         })
                     })
                     .collect(),
             )),
+            Some("diff") => {
+                let path = pick(args.word(2))?;
+                worktree::diff(&path, args.has("--stat")).map(Value::String)
+            }
+            Some("compare") => {
+                let branches: Vec<&str> = (2..).map_while(|i| args.word(i)).collect();
+                let paths = match branches.is_empty() {
+                    false => branches.into_iter().map(find).collect::<Result<Vec<_>, _>>()?,
+                    true => {
+                        let me = pick(None)?;
+                        let others = worktree::siblings(&me).into_iter().map(|e| e.path);
+                        std::iter::once(me).chain(others).collect()
+                    }
+                };
+                self.compare_worktrees(&paths, window, cx)
+            }
+            Some("take") => {
+                let (Some(branch), Some(rel)) = (args.word(2), args.word(3)) else {
+                    return Err("worktree take <branch> <path>".into());
+                };
+                let from = find(branch)?;
+                let to = ws_git::repo_top(&here).ok_or_else(|| tr("worktree.error.no_repo"))?;
+                if to == from {
+                    return Err("worktree take: that is this worktree".into());
+                }
+                worktree::take(&from, &to, rel)?;
+                if let Some(ws) = self.workspaces.get_mut(w) {
+                    ws.repos_stale = true;
+                }
+                Ok(json!({ "taken": rel, "into": to.display().to_string() }))
+            }
             Some("merge") => {
                 let path = pick(args.word(2))?;
-                self.merge_worktree(&path, window, cx)
+                if args.has("--close-others") {
+                    self.merge_closing_others(&path, args.has("--yes"), window, cx)
+                } else {
+                    self.merge_worktree(&path, window, cx)
+                }
             }
             Some("remove") => {
                 let path = pick(args.word(2))?;
                 self.drop_worktree(&path, args.has("--yes"), cx)
             }
-            Some(other) => Err(format!("모르는 worktree 명령입니다: {other}")),
+            Some(other) => Err(format!("unknown worktree command: {other}")),
         }
+    }
+}
+
+/// The "Try with Several Agents" form: where it is open and how many of each agent to start.
+pub(super) struct FanOut {
+    root: PathBuf,
+    origin: PathBuf,
+    /// Claude Code, Codex.
+    counts: [usize; 2],
+}
+
+const FANOUT_AGENTS: [(&str, &str); 2] = [("claude", "Claude Code"), ("codex", "Codex")];
+
+impl CozzleApp {
+    /// Opens the fan-out form under a repository workspace with two Claude Code agents.
+    fn ask_fanout(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(origin) = worktree::origin_for(&root) else {
+            self.alert(tr("worktree.failed"), tr("worktree.error.no_repo"), true);
+            return;
+        };
+        self.worktree_ask = None;
+        self.fanout_ask = Some(FanOut {
+            root,
+            origin,
+            counts: [2, 0],
+        });
+        self.fanout_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        let focus = self.fanout_input.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Enter or Start in the fan-out form.
+    pub(super) fn commit_fanout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = &self.fanout_ask else {
+            return;
+        };
+        let agents: Vec<&str> = FANOUT_AGENTS
+            .iter()
+            .zip(form.counts)
+            .flat_map(|((agent, _), n)| std::iter::repeat_n(*agent, n))
+            .collect();
+        let origin = form.origin.clone();
+        let prompt = self.fanout_input.read(cx).value().to_string();
+        match self.fan_out(&origin, None, &agents, &prompt, false, window, cx) {
+            Ok(_) => {
+                self.fanout_ask = None;
+                self.focus_active(window, cx);
+            }
+            Err(error) => self.alert(tr("worktree.failed"), error, true),
+        }
+        cx.notify();
+    }
+
+    /// Starts one worktree per agent from the repository's current branch, each agent with `prompt`.
+    /// `branch` names the worktree when there is one agent. `from_cli`: the request came through
+    /// `cozzle`, possibly from an agent, so the user is told.
+    #[allow(clippy::too_many_arguments)]
+    fn fan_out(
+        &mut self,
+        origin: &Path,
+        branch: Option<&str>,
+        agents: &[&str],
+        prompt: &str,
+        from_cli: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        worktree::check_prompt(prompt)?;
+        worktree::fanout_room(worktree::fanout_list(origin).len(), agents.len())?;
+        let w = self
+            .workspaces
+            .iter()
+            .position(|ws| ws.root == origin)
+            .unwrap_or(self.active_workspace);
+        let shell = self
+            .settings_for(w)
+            .shell
+            .or_else(|| std::env::var("SHELL").ok())
+            .unwrap_or_default();
+        let lines = agents
+            .iter()
+            .map(|agent| worktree::prompt_line(agent, &shell).ok_or_else(|| tr("worktree.error.shell")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let group = worktree::new_group();
+        let mut started = Vec::new();
+        for line in lines {
+            match self.start_worktree(origin, branch, Some(line), Some(prompt), Some(&group), false, window, cx) {
+                Ok(value) => started.push(value),
+                // Keep the ones already running and report how far it got.
+                Err(error) if started.is_empty() => return Err(error),
+                Err(error) => {
+                    self.alert(tr("worktree.failed"), error, true);
+                    break;
+                }
+            }
+        }
+        if from_cli {
+            let head: String = prompt.chars().take(80).collect();
+            self.alert_at(
+                Some(Target::Workspace(origin.to_path_buf())),
+                tr_args("worktree.fanout.started", &[("n", &started.len())]),
+                head,
+                false,
+            );
+        }
+        Ok(Value::Array(started))
+    }
+
+    /// The fan-out form under the repository row: task field, agent counts and Start.
+    pub(super) fn fanout_row(&self, ws: &Workspace, cx: &Context<Self>) -> Option<AnyElement> {
+        let form = self.fanout_ask.as_ref().filter(|f| f.root == ws.root)?;
+        let total: usize = form.counts.iter().sum();
+        let stepper = |i: usize, label: &str| {
+            let n = form.counts[i];
+            let button = |id: (&'static str, usize), name: &str, on: bool, step: isize| {
+                div()
+                    .id(id)
+                    .size(px(theme::CONTROL_H))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(theme::RADIUS_CONTROL))
+                    .bg(theme::control())
+                    .when(on, |d| {
+                        d.cursor_pointer()
+                            .hover(|s| s.bg(theme::control_hover()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(f) = &mut this.fanout_ask {
+                                    f.counts[i] = f.counts[i].saturating_add_signed(step);
+                                }
+                                cx.notify();
+                            }))
+                    })
+                    .when(!on, |d| d.opacity(0.4))
+                    .child(icon(name, 12., theme::text_secondary()))
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(div().flex_1().min_w(px(0.)).truncate().child(label.to_owned()))
+                .child(button(("fanout-less", i), "minus", n > 0, -1))
+                .child(
+                    div()
+                        .w(px(16.))
+                        .flex()
+                        .justify_center()
+                        .text_color(theme::text_secondary())
+                        .child(format!("{n}")),
+                )
+                .child(button(("fanout-more", i), "plus", total < worktree::MAX_AGENTS, 1))
+        };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .pl(px(20.))
+                .pr(px(6.))
+                .py(px(4.))
+                .text_size(px(theme::TEXT_SMALL))
+                .child(Input::new(&self.fanout_input))
+                .children(
+                    FANOUT_AGENTS
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (_, label))| stepper(i, label)),
+                )
+                .child(
+                    div()
+                        .id("fanout-start")
+                        .h(px(theme::CONTROL_H))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(theme::RADIUS_CONTROL))
+                        .bg(theme::accent())
+                        .text_color(gpui_kit::white())
+                        .when(total > 0, |d| {
+                            d.cursor_pointer()
+                                .on_click(cx.listener(|this, _, window, cx| this.commit_fanout(window, cx)))
+                        })
+                        .when(total == 0, |d| d.opacity(0.4))
+                        .child(tr("worktree.fanout.start")),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// ⌘-click on a worktree workspace: add it to or drop it from the compare picks. False for others.
+    pub(super) fn pick_for_compare(&mut self, index: usize) -> bool {
+        let ws = &self.workspaces[index];
+        if ws.worktree_of.is_none() {
+            return false;
+        }
+        let root = ws.root.clone();
+        if let Some(at) = self.compare_pick.iter().position(|p| *p == root) {
+            self.compare_pick.remove(at);
+        } else {
+            self.compare_pick.push(root);
+        }
+        true
+    }
+
+    /// Compare Side by Side: in the repository workspace, one column per worktree with a Git graph tab
+    /// listing its changes since it left its base, and under it a browser tab on the page that
+    /// worktree's workspace shows (its dev server), if any. The repository workspace's panes are
+    /// merged first; its own tabs stay in the first column.
+    fn compare_worktrees(
+        &mut self,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        if paths.len() < 2 {
+            return Err(tr("worktree.error.compare").into());
+        }
+        let origin = worktree::origin_of(&paths[0]).ok_or_else(|| tr("worktree.error.not_worktree"))?;
+        let w = match self.workspaces.iter().position(|ws| ws.root == origin) {
+            Some(w) => w,
+            None => {
+                self.workspaces.push(Workspace::open(origin.clone()));
+                self.workspaces.len() - 1
+            }
+        };
+        let mut columns = Vec::new();
+        for path in paths {
+            let branch = ws_git::head_branch(path).map(|(b, _)| b).unwrap_or_default();
+            let mut graph = crate::workspace::Tab::new(TabKind::Graph, path.clone());
+            graph.title = Some(branch.clone());
+            graph.repo = Some(path.clone());
+            if let Some(hash) = worktree::fork_point(path) {
+                self.pending_compare.insert(graph.id, hash);
+            }
+            let url = self
+                .workspaces
+                .iter()
+                .find(|ws| ws.root == *path)
+                .and_then(|ws| ws.tabs.iter().rev().find(|t| t.kind == TabKind::Browser))
+                .and_then(|t| match &t.browser {
+                    Some(b) => Some(b.read(cx).url(cx)),
+                    None => t.url.clone(),
+                })
+                .filter(|u| !u.is_empty() && u != "about:blank");
+            let preview = url.map(|url| {
+                let mut tab = crate::workspace::Tab::new(TabKind::Browser, path.clone());
+                tab.title = Some(branch.clone());
+                tab.url = Some(url);
+                tab
+            });
+            columns.push((graph.id, preview.as_ref().map(|t| t.id)));
+            self.workspaces[w].tabs.push(graph);
+            self.workspaces[w].tabs.extend(preview);
+        }
+        self.workspaces[w].open = true;
+        self.with_layout(w, |l| {
+            l.merge_all();
+            let first = l.focused;
+            // One column per worktree, left to right; a preview goes under its graph.
+            let mut panes: Vec<Option<usize>> = Vec::new();
+            for (graph, _) in &columns {
+                let pane = match panes.iter().rev().flatten().next() {
+                    None => {
+                        l.add_tab(first, *graph, false);
+                        Some(first)
+                    }
+                    Some(&prev) => l.split_pane(prev, false, *graph, false),
+                };
+                panes.push(pane);
+            }
+            for (pane, (_, preview)) in panes.iter().zip(&columns) {
+                if let (Some(pane), Some(preview)) = (pane, preview) {
+                    l.split_pane(*pane, true, *preview, false);
+                }
+            }
+            if let Some(Some(first)) = panes.first() {
+                l.focused = *first;
+            }
+        });
+        self.compare_pick.clear();
+        self.show_workspace(w);
+        self.focus_active(window, cx);
+        cx.notify();
+        Ok(json!({
+            "workspace": w + 1,
+            "panes": self.workspaces[w].layout.count(),
+        }))
+    }
+
+    /// Merge This and Close the Others. Others with uncommitted changes are asked about one by one,
+    /// like Close Worktree.
+    fn merge_closing_others(
+        &mut self,
+        root: &Path,
+        discard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        let origin = worktree::origin_of(root).ok_or_else(|| tr("worktree.error.not_worktree"))?;
+        let (merged, others) = worktree::merge_and_close_others(root, discard)?;
+        let branch = match merged {
+            Merged::Done { branch, .. } => branch,
+            Merged::Conflict { origin } => {
+                self.show_merge_conflicts(&origin, window, cx);
+                self.alert_at(
+                    Some(Target::Git(origin.clone())),
+                    tr("worktree.conflict"),
+                    origin.display().to_string(),
+                    true,
+                );
+                return Err(tr("worktree.conflict").into());
+            }
+        };
+        self.close_worktree_workspace(root, &origin, cx);
+        for closed in &others.closed {
+            self.close_worktree_workspace(closed, &origin, cx);
+        }
+        self.alert_at(
+            Some(Target::Git(origin.clone())),
+            tr_args("worktree.merged", &[("branch", &branch)]),
+            tr_args("worktree.closed_others", &[("n", &others.closed.len())]),
+            false,
+        );
+        if !discard {
+            for dirty in &others.dirty {
+                self.ask_close_worktree(dirty.clone(), window, cx);
+            }
+        }
+        let paths = |list: &[PathBuf]| list.iter().map(|p| p.display().to_string()).collect::<Vec<_>>();
+        Ok(json!({
+            "merged": branch,
+            "closed": paths(&others.closed),
+            "left_open": paths(&others.dirty),
+        }))
+    }
+
+    /// Take This File: copies a file from a worktree into its repository (`worktree::take`).
+    pub(super) fn take_file(&mut self, from: &Path, rel: &str, cx: &mut Context<Self>) {
+        let result = worktree::origin_of(from)
+            .ok_or_else(|| tr("worktree.error.not_worktree").to_owned())
+            .and_then(|origin| worktree::take(from, &origin, rel).map(|()| origin));
+        match result {
+            Ok(origin) => {
+                self.alert_at(
+                    Some(Target::File(origin.join(rel))),
+                    tr_args("worktree.taken", &[("path", &rel)]),
+                    origin.display().to_string(),
+                    false,
+                );
+                if let Some(ws) = self.workspaces.iter_mut().find(|ws| ws.root == origin) {
+                    ws.repos_stale = true;
+                }
+            }
+            Err(error) => self.alert(tr("worktree.failed"), error, true),
+        }
+        cx.notify();
     }
 }

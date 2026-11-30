@@ -88,7 +88,8 @@ pub struct Tab {
     /// 에이전트 팀 팀원 탭이면 리더 탭 id(tmux_shim). 저장하지 않고, 리더를 닫으면 함께 닫는다.
     pub leader: Option<usize>,
     /// `tab new --run`으로 띄운 명령. 같은 폴더·같은 명령의 `tab new`가 이 탭을 다시 쓴다.
-    pub run: Option<String>,
+    pub run: Option<String>,    /// Extra environment for the shell, such as the fan-out prompt (`COZZLE_PROMPT`). Not saved.
+    pub env: Vec<(String, String)>,
 }
 
 impl Tab {
@@ -134,6 +135,7 @@ impl Tab {
             pty: None,
             leader: None,
             run: None,
+            env: Vec::new(),
         }
     }
 }

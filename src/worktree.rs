@@ -102,8 +102,116 @@ pub fn suggest(origin: &Path) -> String {
     })
 }
 
-/// 새 브랜치로 worktree를 만든다. 이름이 없으면 자동 이름. 만든 (폴더, 브랜치).
-pub fn add(origin: &Path, branch: Option<&str>) -> Result<(PathBuf, String), String> {
+/// Agents one fan-out may start, and fan-out worktrees one repository may hold at once.
+/// An agent can be steered by text it read, so a single request cannot spawn without bound.
+pub const MAX_AGENTS: usize = 4;
+pub const MAX_FANOUT: usize = 8;
+/// Longest prompt passed to fanned-out agents.
+pub const MAX_PROMPT: usize = 16 * 1024;
+
+/// Config keys kept on the worktree branch (`branch.<name>.<key>`); `git branch -d` drops them with the branch.
+const BASE_KEY: &str = "cozzlebase";
+const GROUP_KEY: &str = "cozzlefanout";
+
+/// The prompt is untrusted data handed to an agent as one argument, never shell text.
+/// NUL cannot travel in an environment variable or argv.
+pub fn check_prompt(prompt: &str) -> Result<(), String> {
+    if prompt.trim().is_empty() {
+        return Err(tr("worktree.error.prompt_empty").into());
+    }
+    if prompt.contains('\0') || prompt.len() > MAX_PROMPT {
+        return Err(tr("worktree.error.prompt_bad").into());
+    }
+    Ok(())
+}
+
+/// Shell line that starts `agent` with the prompt from `COZZLE_PROMPT` in the terminal environment.
+/// The prompt is expanded inside double quotes, so the shell does not parse it again; `--` keeps a
+/// prompt that starts with `-` from being read as an option. None for shells where that is not true.
+pub fn prompt_line(agent: &str, shell: &str) -> Option<String> {
+    if !matches!(agent, "claude" | "codex") {
+        return None;
+    }
+    let name = Path::new(shell).file_name()?.to_str()?;
+    matches!(name, "zsh" | "bash" | "sh" | "dash" | "ksh" | "fish")
+        .then(|| format!("{agent} -- \"$COZZLE_PROMPT\""))
+}
+
+/// How many more fan-out worktrees fit: per-request and per-repository caps.
+pub fn fanout_room(existing: usize, wanted: usize) -> Result<(), String> {
+    if wanted == 0 || wanted > MAX_AGENTS {
+        return Err(tr_args("worktree.error.count", &[("max", &MAX_AGENTS)]));
+    }
+    if existing + wanted > MAX_FANOUT {
+        return Err(tr_args(
+            "worktree.error.too_many",
+            &[("max", &MAX_FANOUT), ("n", &existing)],
+        ));
+    }
+    Ok(())
+}
+
+/// A fan-out id: the time in milliseconds, which is unique enough within one repository.
+pub fn new_group() -> String {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    format!("f{ms:x}")
+}
+
+fn config_get(origin: &Path, branch: &str, key: &str) -> Option<String> {
+    ask(origin, &["config", "--get", &format!("branch.{branch}.{key}")])
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+}
+
+/// The branch or commit the worktree branch started from. The value lives in the repository config,
+/// which is not trusted, so only a plain branch name or a full commit id is accepted.
+pub fn base_of(origin: &Path, branch: &str) -> Option<String> {
+    let base = config_get(origin, branch, BASE_KEY)?;
+    let commit = base.len() == 40 && base.chars().all(|c| c.is_ascii_hexdigit());
+    (commit || git_ops::check_name(origin, &base, NameKind::Branch).is_ok()).then_some(base)
+}
+
+/// The fan-out a worktree branch was started by, if any.
+pub fn group_of(origin: &Path, branch: &str) -> Option<String> {
+    config_get(origin, branch, GROUP_KEY)
+}
+
+/// Worktrees of the repository that came from a fan-out, with their group.
+pub fn fanout_list(origin: &Path) -> Vec<(Entry, String)> {
+    list(origin)
+        .into_iter()
+        .filter_map(|e| {
+            let group = group_of(origin, e.branch.as_deref()?)?;
+            Some((e, group))
+        })
+        .collect()
+}
+
+/// The other worktrees of `me`'s fan-out.
+pub fn siblings_in(all: &[(Entry, String)], me: &Path) -> Vec<Entry> {
+    let Some(group) = all.iter().find(|(e, _)| e.path == me).map(|(_, g)| g) else {
+        return Vec::new();
+    };
+    all.iter()
+        .filter(|(e, g)| g == group && e.path != me)
+        .map(|(e, _)| e.clone())
+        .collect()
+}
+
+pub fn siblings(worktree: &Path) -> Vec<Entry> {
+    origin_of(worktree).map_or_else(Vec::new, |origin| siblings_in(&fanout_list(&origin), worktree))
+}
+
+/// Creates a worktree on a new branch (an automatic name when none is given) and returns (folder, branch).
+/// Records the base (the repository's current branch, or its commit when detached)
+/// and the fan-out group on the new branch.
+pub fn add_in(
+    origin: &Path,
+    branch: Option<&str>,
+    group: Option<&str>,
+) -> Result<(PathBuf, String), String> {
     let branch = match branch.map(str::trim).filter(|b| !b.is_empty()) {
         Some(name) => name.to_owned(),
         None => suggest(origin),
@@ -120,8 +228,87 @@ pub fn add(origin: &Path, branch: Option<&str>) -> Result<(PathBuf, String), Str
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let path = dir.to_string_lossy().into_owned();
+    let base = match ws_git::head_branch(origin) {
+        Some((name, false)) => Some(name),
+        _ => ask(origin, &["rev-parse", "--verify", "-q", "HEAD"]).map(|h| h.trim().to_owned()),
+    };
     user_git(origin, &["worktree", "add", "-b", &branch, &path])?;
+    // A missing record only hides the base in `diff`; the worktree itself is fine.
+    for (key, value) in [(BASE_KEY, base.as_deref()), (GROUP_KEY, group)] {
+        if let Some(value) = value {
+            let _ = user_git(origin, &["config", &format!("branch.{branch}.{key}"), value]);
+        }
+    }
     Ok((dir, branch))
+}
+
+/// The commit where the worktree's branch left its recorded base (`git merge-base <base> HEAD`).
+pub fn fork_point(worktree: &Path) -> Option<String> {
+    let origin = origin_of(worktree)?;
+    let branch = match ws_git::head_branch(worktree)? {
+        (name, false) => name,
+        _ => return None,
+    };
+    let base = base_of(&origin, &branch)?;
+    ask(worktree, &["merge-base", &base, "HEAD"]).map(|h| h.trim().to_owned())
+}
+
+/// Changes of the worktree since it left its base: committed and uncommitted (tracked) changes as a
+/// diff or `--stat`, then untracked files as `?? <path>` lines.
+pub fn diff(worktree: &Path, stat: bool) -> Result<String, String> {
+    if origin_of(worktree).is_none() {
+        return Err(tr("worktree.error.not_worktree").into());
+    }
+    let from = fork_point(worktree).ok_or_else(|| tr("worktree.error.no_base"))?;
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color"];
+    if stat {
+        args.push("--stat");
+    }
+    args.extend([from.as_str(), "--"]);
+    let mut out = ask(worktree, &args).ok_or_else(|| tr("worktree.error.no_base"))?;
+    let untracked = ask(worktree, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
+    for path in untracked.split('\0').filter(|p| !p.is_empty()) {
+        out.push_str(&format!("?? {path}\n"));
+    }
+    Ok(out)
+}
+
+/// A path inside a worktree given by a user or agent: relative, without `..`, `.git` or a symlink on the way.
+fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let rel = Path::new(rel);
+    let plain = !rel.as_os_str().is_empty()
+        && rel.components().all(|c| matches!(c, std::path::Component::Normal(n) if n != ".git"));
+    if !plain {
+        return Err(tr_args("worktree.error.bad_path", &[("path", &rel.display())]));
+    }
+    let mut at = root.to_path_buf();
+    for part in rel.components() {
+        at.push(part);
+        if fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(tr_args("worktree.error.bad_path", &[("path", &rel.display())]));
+        }
+    }
+    Ok(at)
+}
+
+/// Copies one file as it is in the `from` worktree into `to` (the repository or another worktree).
+/// Refuses when `to` has uncommitted changes to that file, so nothing unsaved is overwritten,
+/// and when the file is missing or not a regular file in `from`.
+pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
+    let source = inside(from, rel)?;
+    let target = inside(to, rel)?;
+    if !fs::symlink_metadata(&source).is_ok_and(|m| m.is_file()) {
+        return Err(tr_args("worktree.error.no_file", &[("path", &rel)]));
+    }
+    let dirty = ask(to, &["--no-optional-locks", "status", "--porcelain", "--", rel])
+        .ok_or_else(|| tr("worktree.error.no_repo"))?;
+    if !dirty.trim().is_empty() {
+        return Err(tr_args("worktree.error.take_dirty", &[("path", &rel)]));
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::copy(&source, &target).map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// 원래 저장소에 딸린 worktree 하나.
@@ -216,6 +403,34 @@ pub fn merge(worktree: &Path) -> Result<Merged, String> {
     Ok(Merged::Done { branch, deleted })
 }
 
+/// What `merge_and_close_others` did with the other worktrees of the fan-out.
+#[derive(Debug, Default, PartialEq)]
+pub struct Others {
+    /// Removed worktrees (their branches stay).
+    pub closed: Vec<PathBuf>,
+    /// Left open because they have uncommitted changes and `discard` was off.
+    pub dirty: Vec<PathBuf>,
+}
+
+/// Merges `worktree` like `merge`; only when that is done, closes the other worktrees of its fan-out
+/// like Close Worktree: clean ones are removed, ones with uncommitted changes go to the Trash only with
+/// `discard`. Siblings are read before the merge, because deleting the branch drops its fan-out record.
+pub fn merge_and_close_others(worktree: &Path, discard: bool) -> Result<(Merged, Others), String> {
+    let others = siblings(worktree);
+    let merged = merge(worktree)?;
+    let mut done = Others::default();
+    if matches!(merged, Merged::Done { .. }) {
+        for other in others {
+            if changes(&other.path) > 0 && !discard {
+                done.dirty.push(other.path);
+            } else if remove(&other.path, discard).is_ok() {
+                done.closed.push(other.path);
+            }
+        }
+    }
+    Ok((merged, done))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,6 +472,75 @@ mod tests {
         );
     }
 
+    /// Text that would run commands if a shell parsed it again.
+    const HOSTILE: &str = "it's \"quoted\" $(touch CANARY) `touch CANARY` ; touch CANARY; rm -rf \"$NOPE\"\n-- second line $HOME\\";
+
+    #[test]
+    fn prompt_reaches_the_agent_verbatim() {
+        assert!(prompt_line("rm", "/bin/zsh").is_none());
+        assert!(prompt_line("claude", "/usr/bin/pwsh").is_none());
+        assert!(check_prompt("").is_err() && check_prompt("a\0b").is_err());
+        assert!(check_prompt(HOSTILE).is_ok());
+        let base = std::env::temp_dir().join(format!("cozzle-prompt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let canary = base.join("CANARY");
+        let prompt = HOSTILE.replace("CANARY", &canary.to_string_lossy());
+        for shell in ["/bin/sh", "/bin/bash", "/bin/zsh", "/opt/homebrew/bin/fish", "/usr/bin/fish"] {
+            if !Path::new(shell).exists() {
+                continue;
+            }
+            let fish = shell.ends_with("fish");
+            for agent in ["claude", "codex"] {
+                let out = base.join(format!("{agent}.out"));
+                let _ = fs::remove_file(&out);
+                // A stand-in agent that writes its arguments, NUL-separated.
+                let define = if fish {
+                    format!("function {agent}; printf '%s\\0' $argv > $OUT; end")
+                } else {
+                    format!("{agent}() {{ printf '%s\\0' \"$@\" > \"$OUT\"; }}")
+                };
+                let line = prompt_line(agent, shell).unwrap();
+                let ok = Command::new(shell)
+                    .arg("-c")
+                    .arg(format!("{define}\n{line}\n"))
+                    .env("COZZLE_PROMPT", &prompt)
+                    .env("OUT", &out)
+                    .env("NOPE", base.join("nope"))
+                    .status()
+                    .unwrap()
+                    .success();
+                assert!(ok, "{shell}");
+                let got = fs::read_to_string(&out).unwrap();
+                assert_eq!(got, format!("--\0{prompt}\0"), "{shell} {agent}");
+                assert!(!canary.exists(), "{shell} ran text from the prompt");
+            }
+        }
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn limits_and_siblings() {
+        assert!(fanout_room(0, 0).is_err());
+        assert!(fanout_room(0, MAX_AGENTS).is_ok());
+        assert!(fanout_room(0, MAX_AGENTS + 1).is_err());
+        assert!(fanout_room(MAX_FANOUT - 2, 2).is_ok());
+        assert!(fanout_room(MAX_FANOUT - 2, 3).is_err());
+        let e = |p: &str| Entry {
+            path: p.into(),
+            branch: Some(p.into()),
+        };
+        let all = vec![
+            (e("a"), "f1".to_owned()),
+            (e("b"), "f1".to_owned()),
+            (e("c"), "f2".to_owned()),
+            (e("d"), "f1".to_owned()),
+        ];
+        assert_eq!(siblings_in(&all, Path::new("a")), vec![e("b"), e("d")]);
+        assert_eq!(siblings_in(&all, Path::new("c")), vec![]);
+        assert_eq!(siblings_in(&all, Path::new("x")), vec![]);
+    }
+
     fn git(dir: &Path, args: &[&str]) {
         let ok = Command::new("git")
             .arg("-C")
@@ -283,14 +567,14 @@ mod tests {
         git(&origin, &["add", "."]);
         git(&origin, &["commit", "-q", "-m", "first"]);
 
-        let (dir, branch) = add(&origin, None).unwrap();
+        let (dir, branch) = add_in(&origin, None, None).unwrap();
         assert_eq!(branch, "agent-1");
         assert_eq!(origin_of(&dir), Some(origin.clone()));
         assert_eq!(origin_for(&dir), Some(origin.clone()));
         assert_eq!(list(&origin).len(), 1);
         // 같은 이름은 다시 만들지 않는다. 자동 이름은 다음 번호.
-        assert!(add(&origin, Some("agent-1")).is_err());
-        let (other, second) = add(&origin, None).unwrap();
+        assert!(add_in(&origin, Some("agent-1"), None).is_err());
+        let (other, second) = add_in(&origin, None, None).unwrap();
         assert_eq!(second, "agent-2");
 
         // 커밋하지 않은 변경이 있으면 병합도 지우기도 하지 않는다.
@@ -316,7 +600,7 @@ mod tests {
         assert!(list(&origin).is_empty());
 
         // 충돌하면 원래 저장소에 멈춘 병합이 남는다.
-        let (third, _) = add(&origin, Some("feat/x")).unwrap();
+        let (third, _) = add_in(&origin, Some("feat/x"), None).unwrap();
         fs::write(third.join("a.txt"), "x\n").unwrap();
         git(&third, &["commit", "-qam", "x"]);
         fs::write(origin.join("a.txt"), "y\n").unwrap();
@@ -328,6 +612,75 @@ mod tests {
             }
         );
         assert!(third.exists());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Base recording, diff, take and merge-and-close-others, in a temporary repository only.
+    #[test]
+    fn fanout_diff_take_and_close_others() {
+        let base = std::env::temp_dir().join(format!("cozzle-fan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let origin = base.join("app");
+        fs::create_dir_all(&origin).unwrap();
+        let origin = origin.canonicalize().unwrap();
+        git(&origin, &["init", "-q", "-b", "main"]);
+        fs::write(origin.join("a.txt"), "a\n").unwrap();
+        git(&origin, &["add", "."]);
+        git(&origin, &["commit", "-q", "-m", "first"]);
+        for (k, v) in [("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")] {
+            git(&origin, &["config", k, v]);
+        }
+
+        let group = new_group();
+        let (one, b1) = add_in(&origin, None, Some(&group)).unwrap();
+        let (two, _) = add_in(&origin, None, Some(&group)).unwrap();
+        let (three, _) = add_in(&origin, None, Some(&group)).unwrap();
+        let (alone, _) = add_in(&origin, None, None).unwrap();
+        assert_eq!(base_of(&origin, &b1).as_deref(), Some("main"));
+        assert_eq!(fanout_list(&origin).len(), 3);
+        assert_eq!(siblings(&one).len(), 2);
+        assert!(siblings(&alone).is_empty());
+        // An untrusted config value that is not a plain branch name is ignored.
+        git(&origin, &["config", "branch.agent-4.cozzlebase", "--output=x"]);
+        assert_eq!(base_of(&origin, "agent-4"), None);
+
+        // The diff covers commits, uncommitted edits and new files since the base.
+        fs::write(one.join("a.txt"), "one\n").unwrap();
+        git(&one, &["commit", "-qam", "one"]);
+        fs::write(one.join("b.txt"), "b\n").unwrap();
+        git(&origin, &["commit", "-q", "--allow-empty", "-m", "later on main"]);
+        let text = diff(&one, false).unwrap();
+        assert!(text.contains("+one") && text.contains("?? b.txt"), "{text}");
+        assert!(diff(&one, true).unwrap().contains("a.txt | 2"));
+
+        // Take: copies the file; refuses a dirty target, escapes and symlinks.
+        take(&one, &two, "b.txt").unwrap();
+        assert_eq!(fs::read_to_string(two.join("b.txt")).unwrap(), "b\n");
+        fs::write(two.join("a.txt"), "mine\n").unwrap();
+        assert!(take(&one, &two, "a.txt").is_err());
+        assert_eq!(fs::read_to_string(two.join("a.txt")).unwrap(), "mine\n");
+        for bad in ["../app/a.txt", "/etc/hosts", ".git/config", "", "missing.txt"] {
+            assert!(take(&one, &three, bad).is_err(), "{bad}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc", one.join("link")).unwrap();
+            assert!(take(&one, &three, "link/hosts").is_err());
+            fs::remove_file(one.join("link")).unwrap();
+        }
+        take(&one, &three, "a.txt").unwrap();
+        assert_eq!(fs::read_to_string(three.join("a.txt")).unwrap(), "one\n");
+        git(&three, &["checkout", "-q", "--", "a.txt"]);
+
+        // Merge one; the clean sibling closes, the dirty one stays, the other fan-out is untouched.
+        git(&one, &["add", "."]);
+        git(&one, &["commit", "-qm", "b"]);
+        let (merged, others) = merge_and_close_others(&one, false).unwrap();
+        assert!(matches!(merged, Merged::Done { .. }));
+        assert_eq!(others.closed, vec![three.clone()]);
+        assert_eq!(others.dirty, vec![two.clone()]);
+        assert!(!one.exists() && !three.exists() && two.exists() && alone.exists());
+        assert!(origin.join("b.txt").is_file());
         fs::remove_dir_all(&base).unwrap();
     }
 }

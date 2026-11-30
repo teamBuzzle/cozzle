@@ -5,6 +5,9 @@ description: "How to work with workspaces, tab types, the split view and the sid
 tags: [workspaces, tabs, layout]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T08:30:00Z" }
 sources:
+  - id: worktree
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/worktree.rs
+    title: "src/worktree.rs"
   - id: motion
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/motion.rs
     title: "src/motion.rs"
@@ -44,9 +47,26 @@ Right-click a worktree workspace for:
 | Item | What it does |
 |---|---|
 | **Merge and Close Worktree** | Merges the branch into the branch checked out in the repository (`git merge --no-edit`), removes the worktree, deletes the branch with `git branch -d` and closes the workspace. Uncommitted changes in the worktree stop it. On conflicts it stops and opens the repository's Git graph tab to resolve them; the worktree stays. |
+| **Compare Side by Side** | Shown when the worktree came from **Try with Several Agents…**, or when you picked two or more worktrees with `⌘`-click (`Ctrl`-click on Linux and Windows). See below. |
+| **Merge and Close Worktree** | Merges the branch into the branch checked out in the repository (`git merge --no-edit`), removes the worktree, deletes the branch with `git branch -d` and closes the workspace. Uncommitted changes in the worktree stop it. On conflicts it stops and opens the repository's Git graph tab to resolve them; the worktree stays. |
+| **Merge This and Close the Others** | Shown for a worktree from **Try with Several Agents…** that still has siblings. Merges it like **Merge and Close Worktree**, then closes the other worktrees of the same run like **Close Worktree**: their branches stay, and one with uncommitted changes asks first. Nothing is closed when the merge stops. |
 | **Close Worktree** | Removes the worktree and closes the workspace; the branch stays. With uncommitted changes it asks first and moves the folder to the Trash. |
 
 cozzle never forces anything here: no `--force`, `-D` or `reset --hard`. Agents use the same flow through `cozzle worktree`.[^worktree]
+
+### Several agents on one task
+
+To let several agents try the same task and keep the best result:
+
+1. Right-click a repository workspace and choose **Try with Several Agents…**. A small form opens under the repository.
+2. Type the task, set how many Claude Code and Codex agents to start with `−` and `+` (up to 4 in total), and press `Enter` or **Start**. `Esc` cancels.
+3. cozzle creates one worktree per agent from the repository's current branch (`agent-1`, `agent-2`, …), opens each as a workspace under the repository and starts the agent there with the task as its first message. The agents follow your **Run without permission prompts** setting like an agent you start by typing `claude` or `codex`.
+4. Wait for the agents' notifications. A worktree row shows its branch and number of uncommitted changes.
+5. Right-click one of the worktrees and choose **Compare Side by Side**. The repository workspace shows one column per worktree: a Git graph tab of that worktree with the changes since the branch it started from selected (**Compare with Working Tree**), and under it a browser tab on the page that worktree's workspace shows, such as its dev server. Panes in the repository workspace are merged first; its own tabs stay in the first column.
+6. To take one file from another attempt, right-click it in a compare file list and choose **Take This File**. cozzle copies the file into the repository. It refuses when the repository has uncommitted changes to that file.
+7. Right-click the worktree you want and choose **Merge This and Close the Others**.
+
+A repository can hold at most 8 worktrees from these runs at once; close finished ones to start more. Only sh, bash, zsh and fish are supported as the terminal shell for this, because the task reaches the agent through an environment variable (`COZZLE_PROMPT`), not as typed text.
 
 [^worktree]: `src/worktree.rs`, `src/worktree_view.rs`
 
