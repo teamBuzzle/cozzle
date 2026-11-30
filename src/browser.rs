@@ -20,10 +20,67 @@ use crate::{shortcuts, theme};
 
 const BAR_HEIGHT: f32 = 32.;
 
-/// 페이지를 누르면 cozzle에 알린다. 운영체제 웹뷰를 누르면 gpui는 클릭을 받지 못해
-/// 주소 칸이 포커스를 쥔 채로 남기 때문이다. 에이전트의 click·drag가 만든 가짜 누름(isTrusted가 false)은
-/// 알리지 않는다. 알리면 숨은 탭이 사용자가 치던 터미널의 키 입력을 가져간다.
-const FOCUS_SCRIPT: &str = "document.addEventListener('mousedown', (e) => { if (e.isTrusted) window.ipc.postMessage('focus'); }, true);";
+/// cozzle's private page script (`browser_private.js`) with `post`, a JS expression for the function
+/// that sends one message object to the app. A click in the page reports focus because gpui never
+/// sees clicks on the system web view; only real clicks count, so a hidden tab or an agent's
+/// synthetic click cannot take the keyboard from the terminal the user types in.
+fn private_script(post: &str) -> String {
+    include_str!("browser_private.js").replace("__COZZLE_POST__", post)
+}
+
+/// The sender for systems without script worlds: the secret is added with `+` so page code that
+/// hooks JSON serialization never sees it, and the poster is taken before page scripts run.
+#[cfg(not(target_os = "macos"))]
+fn secret_post(secret: &str) -> String {
+    format!(
+        "((post, stringify) => (message) => post('{{\"secret\":' + {secret} + ',\"m\":' + stringify(message) + '}}'))(window.ipc.postMessage.bind(window.ipc), JSON.stringify)",
+        secret = serde_json::Value::from(format!("\"{secret}\""))
+    )
+}
+
+/// Who sent a page message.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Source {
+    /// cozzle's private script. `trusted`: from a separate script world, so no page could fake it.
+    Private { trusted: bool },
+    /// The page world (the passkey gate). Anything there can be faked by the page.
+    Page,
+}
+
+/// Turns one page message into a notice. Origins and addresses come from the frame that really
+/// sent it (`frame_url`), never from the message. Private messages count only from the top-level
+/// document; the page world may only report a blocked passkey request, which is harmless to fake.
+fn route(value: &serde_json::Value, frame_url: &str, main: bool, from: Source) -> Option<Notice> {
+    let kind = value["kind"].as_str()?;
+    let trusted = match from {
+        Source::Page => {
+            return (kind == "passkey").then(|| {
+                Notice::Passkey(if value["reason"] == "unsigned" {
+                    PasskeyBlock::Unsigned
+                } else {
+                    PasskeyBlock::Agent
+                })
+            });
+        }
+        Source::Private { .. } if !main => return None,
+        Source::Private { trusted } => trusted,
+    };
+    match kind {
+        "focus" => Some(Notice::PageFocused),
+        "favicon" => Some(Notice::Favicon(origin_of(frame_url)?, page_favicon(value)?)),
+        "loginform" => Some(Notice::LoginForm(
+            crate::logins::origin_of(frame_url)?,
+            value["present"].as_bool().unwrap_or(false),
+        )),
+        "userscripts" => Some(Notice::UserScripts(frame_url.to_owned())),
+        "key" | "mods" => {
+            let mut key = page_key(value)?;
+            key.trusted = trusted;
+            Some(Notice::Key(key))
+        }
+        _ => None,
+    }
+}
 
 /// 웹뷰 콜백이 보내는 소식. 콜백 안에서는 상태를 바로 고칠 수 없어 채널로 넘긴다.
 enum Notice {
@@ -265,6 +322,9 @@ pub struct PageKey {
     pub shift: bool,
     pub alt: bool,
     pub ctrl: bool,
+    /// Sent from cozzle's separate script world, so a page cannot have faked it. Untrusted keys may
+    /// run only harmless shortcuts (`shortcuts::safe_from_page`).
+    pub trusted: bool,
 }
 
 impl EventEmitter<PageKey> for Browser {}
@@ -273,8 +333,8 @@ impl EventEmitter<PageKey> for Browser {}
 const MAX_FAVICON_BASE64: usize = 64 * 1024;
 const MAX_FAVICON_SIDE: u32 = 256;
 
-/// 페이지 런타임이 보낸 소식. 이 탭의 비밀값이 맞을 때만 받는다.
-/// 페이지의 다른 스크립트도 `window.ipc`를 부를 수 있어서, 비밀값 없이는 단축키 등을 흉내 낼 수 있다.
+/// A private script message signed with this tab's secret (systems without script worlds).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn page_message(body: &str, secret: &str) -> Option<serde_json::Value> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     (value["secret"].as_str() == Some(secret)).then(|| value["m"].clone())
@@ -369,6 +429,7 @@ fn page_key(value: &serde_json::Value) -> Option<PageKey> {
         shift: flag("shift"),
         alt: flag("alt"),
         ctrl: flag("ctrl"),
+        trusted: false,
     })
 }
 
@@ -512,6 +573,7 @@ impl Browser {
         let loads = notices.clone();
         #[cfg(target_os = "macos")]
         let dialogs = notices.clone();
+        #[cfg(not(target_os = "macos"))]
         let secret = crate::ipc::token();
         let external_links = Arc::new(AtomicBool::new(settings.external_links));
         let external = external_links.clone();
@@ -519,22 +581,18 @@ impl Browser {
         let (nav_root, load_root) = (files.clone(), files.clone());
         let view = build_view(
             move |builder| {
-                crate::extensions::with_extensions(builder)
+                let builder = crate::extensions::with_extensions(builder)
                     .with_url("about:blank")
-                    .with_initialization_script(format!(
-                        "{FOCUS_SCRIPT}\n{}",
+                    .with_initialization_script(
                         include_str!("browser_runtime.js")
-                            .replace("__COZZLE_SECRET__", &secret)
-                            .replace("__SECRET_FIELD__", include_str!("secret_field.js"))
-                    ))
+                            .replace("__SECRET_FIELD__", include_str!("secret_field.js")),
+                    )
                     // 패스키 문지기는 iframe에도 넣는다. 에이전트가 프레임을 빌려 건너뛰지 못하게.
                     .with_initialization_script_for_main_only(
-                        include_str!("browser_passkeys.js")
-                            .replace("__COZZLE_SECRET__", &secret)
-                            .replace(
-                                "__COZZLE_PASSKEYS__",
-                                if passkeys_available() { "1" } else { "0" },
-                            ),
+                        include_str!("browser_passkeys.js").replace(
+                            "__COZZLE_PASSKEYS__",
+                            if passkeys_available() { "1" } else { "0" },
+                        ),
                         false,
                     )
                     // WebMCP `document.modelContext`. 사이트가 도구를 등록하려면 페이지 세계에 있어야 하고,
@@ -542,44 +600,26 @@ impl Browser {
                     .with_initialization_script_for_main_only(
                         include_str!("browser_webmcp.js"),
                         false,
-                    )
+                    );
+                // Without script worlds the private script shares the page world, signs its messages
+                // with a secret, and its keys count as untrusted (`PageKey::trusted`).
+                #[cfg(not(target_os = "macos"))]
+                let builder = builder
+                    .with_initialization_script(private_script(&secret_post(&secret)))
                     .with_ipc_handler(move |request| {
                         let body = request.body();
-                        if body == "focus" {
-                            clicks.try_send(Notice::PageFocused).ok();
-                            return;
-                        }
-                        let Some(value) = page_message(body, &secret) else {
-                            return;
+                        let uri = request.uri().to_string();
+                        let notice = match page_message(body, &secret) {
+                            Some(value) => route(&value, &uri, true, Source::Private { trusted: false }),
+                            None => serde_json::from_str(body)
+                                .ok()
+                                .and_then(|value| route(&value, &uri, true, Source::Page)),
                         };
-                        if value["kind"] == "favicon" {
-                            // origin은 페이지가 적어 보낸 값이 아니라 실제로 보낸 페이지 주소에서 얻는다.
-                            let origin = origin_of(&request.uri().to_string());
-                            if let (Some(origin), Some(png)) = (origin, page_favicon(&value)) {
-                                clicks.try_send(Notice::Favicon(origin, png)).ok();
-                            }
-                        } else if value["kind"] == "loginform" {
-                            // 열쇠 단추는 실제로 보낸 페이지의 origin 기준이다.
-                            let origin = crate::logins::origin_of(&request.uri().to_string());
-                            let present = value["present"].as_bool().unwrap_or(false);
-                            if let Some(origin) = origin {
-                                clicks.try_send(Notice::LoginForm(origin, present)).ok();
-                            }
-                        } else if value["kind"] == "passkey" {
-                            let block = if value["reason"] == "unsigned" {
-                                PasskeyBlock::Unsigned
-                            } else {
-                                PasskeyBlock::Agent
-                            };
-                            clicks.try_send(Notice::Passkey(block)).ok();
-                        } else if value["kind"] == "userscripts" {
-                            // 주소도 페이지가 적은 값이 아니라 실제로 보낸 페이지에서 얻는다.
-                            let url = request.uri().to_string();
-                            clicks.try_send(Notice::UserScripts(url)).ok();
-                        } else if let Some(key) = page_key(&value) {
-                            clicks.try_send(Notice::Key(key)).ok();
+                        if let Some(notice) = notice {
+                            clicks.try_send(notice).ok();
                         }
-                    })
+                    });
+                builder
                     .with_navigation_handler(move |url| {
                         let root = nav_root.lock().unwrap_or_else(|e| e.into_inner()).clone();
                         #[cfg(target_os = "macos")]
@@ -650,7 +690,24 @@ impl Browser {
         #[cfg(target_os = "macos")]
         {
             use wry::WebViewExtMacOS as _;
-            crate::browser_nav::attach(&view.raw().webview());
+            let webview = view.raw().webview();
+            crate::browser_nav::attach(&webview);
+            let js = private_script(
+                "((handler) => (message) => handler.postMessage(JSON.stringify(message)))(window.webkit.messageHandlers.cozzle)",
+            );
+            crate::browser_world::install(&webview, &js, move |message| {
+                let from = if message.private {
+                    Source::Private { trusted: true }
+                } else {
+                    Source::Page
+                };
+                let notice = serde_json::from_str(&message.body)
+                    .ok()
+                    .and_then(|value| route(&value, &message.frame_url, message.main, from));
+                if let Some(notice) = notice {
+                    clicks.try_send(notice).ok();
+                }
+            });
         }
         let view = cx.new(|_| view);
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
@@ -2800,6 +2857,51 @@ mod tests {
             assert!(!may_navigate(url, None, &top), "{url}");
             assert!(!may_navigate(url, None, &child), "{url}");
         }
+    }
+
+    #[test]
+    fn page_world_messages_only_report_passkeys() {
+        use super::{Notice, Source, route};
+        let v = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let url = "https://a.test/login";
+        let key = v(r#"{"kind":"key","key":"enter","cmd":true}"#);
+        // A forged key from the page world is dropped; from cozzle's world it is trusted.
+        assert!(route(&key, url, true, Source::Page).is_none());
+        match route(&key, url, true, Source::Private { trusted: true }) {
+            Some(Notice::Key(k)) => assert!(k.trusted && k.cmd && k.key.as_deref() == Some("enter")),
+            _ => panic!("key"),
+        }
+        match route(&key, url, true, Source::Private { trusted: false }) {
+            Some(Notice::Key(k)) => assert!(!k.trusted),
+            _ => panic!("key"),
+        }
+        // Focus, login form and user script requests: only cozzle's script, only the top frame.
+        for body in [
+            r#"{"kind":"focus"}"#,
+            r#"{"kind":"loginform","present":true}"#,
+            r#"{"kind":"userscripts"}"#,
+        ] {
+            let value = v(body);
+            assert!(route(&value, url, true, Source::Page).is_none(), "{body}");
+            let private = Source::Private { trusted: true };
+            assert!(route(&value, url, false, private).is_none(), "{body}");
+            assert!(route(&value, url, true, private).is_some(), "{body}");
+        }
+        // The login form origin is the sending frame's, not anything the message says.
+        match route(
+            &v(r#"{"kind":"loginform","present":true,"origin":"https://b.test"}"#),
+            url,
+            true,
+            Source::Private { trusted: true },
+        ) {
+            Some(Notice::LoginForm(origin, true)) => assert_eq!(origin, "https://a.test"),
+            _ => panic!("loginform"),
+        }
+        assert!(matches!(
+            route(&v(r#"{"kind":"passkey","reason":"agent"}"#), url, false, Source::Page),
+            Some(Notice::Passkey(_))
+        ));
+        assert!(route(&v(r#"{"kind":"other"}"#), url, true, Source::Private { trusted: true }).is_none());
     }
 
     #[test]

@@ -2,11 +2,6 @@
 // 에이전트가 `cozzle browser ...`로 페이지를 읽고 다루는 데 쓴다.
 (() => {
   if (window.__cozzle) return;
-  // 앱이 이 탭에만 준 비밀값. 페이지 스크립트보다 먼저 돌므로 원래 함수를 붙잡아 두어
-  // 페이지가 postMessage나 JSON.stringify를 바꿔치기해도 비밀값을 빼내지 못한다.
-  const SECRET = "__COZZLE_SECRET__";
-  const stringify = JSON.stringify;
-  const ipcPost = window.ipc.postMessage.bind(window.ipc);
   // 아무 주소도 열지 않은 빈 탭은 흰 화면 대신 cozzle 배경색을 보인다.
   if (location.href === "about:blank" && document.documentElement) {
     document.documentElement.style.background = "#1A1A1C";
@@ -434,113 +429,6 @@
       new (viewOf(el).KeyboardEvent)(type, { key, code: codeOf(key), keyCode, which: keyCode, charCode: type === "keypress" ? key.charCodeAt(0) : 0, bubbles: true, cancelable: true, composed: true, ...mods })
     );
   };
-  // 로그인 폼 칸(열쇠 단추를 띄울지 볼 때만 쓴다). 채우기는 앱이 따로 떨어진 스크립트 세계에서 한다.
-  const loginFields = () => {
-    const inputs = [...document.querySelectorAll("input")].filter((i) => visible(i) && !i.disabled && !i.readOnly);
-    const password = inputs.find((i) => i.type === "password" && !/new-password/.test(i.autocomplete));
-    const userish = (i) => /^(text|email|tel)$/.test(i.type);
-    const scope = password && password.form ? inputs.filter((i) => i.form === password.form) : inputs;
-    const before = password ? scope.filter((i) => i.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING) : scope;
-    const username =
-      scope.find((i) => userish(i) && /username|email/.test(i.autocomplete)) ||
-      before.filter(userish).filter((i) => /user|login|email|mail|id|account|아이디|이메일/i.test(i.name + " " + i.id + " " + nameOf(i))).pop() ||
-      before.filter(userish).pop();
-    return { password, username };
-  };
-  // 로그인 폼이 보이면 앱에 알려 주소 줄에 열쇠 단추를 띄운다. 바뀔 때만 보낸다.
-  let loginShown = false;
-  const reportLoginForm = () => {
-    const now = !!loginFields().password;
-    if (now !== loginShown) {
-      loginShown = now;
-      post({ kind: "loginform", present: now });
-    }
-  };
-  const watchLoginForm = () => {
-    if (window.top !== window || !document.documentElement) return;
-    let timer = 0;
-    reportLoginForm();
-    new MutationObserver(() => {
-      clearTimeout(timer);
-      timer = setTimeout(reportLoginForm, 400);
-    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["type", "style", "class", "hidden"] });
-  };
-
-  // 페이지가 키보드를 쥐고 있어도 cozzle 단축키와 ⌘ 누름이 앱에 닿게 넘긴다.
-  // 편집 키(⌘C·⌘V·⌘X·⌘A·⌘Z)는 페이지가 그대로 쓴다.
-  const EDITING = new Set(["c", "v", "x", "a", "z"]);
-  const keyName = (e) => {
-    const code = e.code || "";
-    if (code.startsWith("Digit")) return code.slice(5);
-    if (code.startsWith("Key")) return code.slice(3).toLowerCase();
-    // 한글 입력 중에는 e.key가 ₩처럼 바뀌므로 기호 키도 자판 위치(code)로 읽는다.
-    const named = { BracketLeft: "[", BracketRight: "]", Backslash: "\\", Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", Backquote: "`", ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", Minus: "-", Equal: "=", Enter: "enter", Tab: "tab", Escape: "escape", F2: "f2" };
-    return named[code] || (e.key || "").toLowerCase();
-  };
-  const post = (message) => {
-    try {
-      // 비밀값은 JSON.stringify에 넘기지 않는다. 페이지가 Object.prototype.toJSON 등을 심어
-      // 직렬화하는 객체를 엿볼 수 있어서, 비밀값은 + 연산으로만 붙인다.
-      ipcPost('{"secret":"' + SECRET + '","m":' + stringify(message) + "}");
-    } catch (_) {}
-  };
-  // 탭 아이콘으로 쓸 파비콘. gpui는 ICO를 못 그려서 여기서 32×32 PNG로 바꿔 넘긴다.
-  const sendFavicon = async () => {
-    if (window.top !== window || !/^https?:$/.test(location.protocol)) return;
-    const links = [...document.querySelectorAll("link[rel~='icon' i]")].map((l) => l.href);
-    for (const href of [...links, location.origin + "/favicon.ico"]) {
-      try {
-        const response = await fetch(href, { credentials: "omit" });
-        if (!response.ok) continue;
-        const blobUrl = URL.createObjectURL(await response.blob());
-        try {
-          const image = new Image();
-          image.src = blobUrl;
-          await image.decode();
-          const canvas = document.createElement("canvas");
-          canvas.width = canvas.height = 32;
-          canvas.getContext("2d").drawImage(image, 0, 0, 32, 32);
-          const png = canvas.toDataURL("image/png").split(",")[1];
-          if (png) return post({ kind: "favicon", origin: location.origin, png });
-        } finally {
-          URL.revokeObjectURL(blobUrl);
-        }
-      } catch (_) {}
-    }
-  };
-  // 설치한 사용자 스크립트(@match가 맞는 것)를 넣어 달라고 한다.
-  if (window.top === window) {
-    if (document.readyState === "loading")
-      document.addEventListener("DOMContentLoaded", () => post({ kind: "userscripts" }), { once: true });
-    else post({ kind: "userscripts" });
-  }
-  if (document.readyState === "complete") sendFavicon();
-  else window.addEventListener("load", sendFavicon, { once: true });
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watchLoginForm, { once: true });
-  else watchLoginForm();
-  const mods = (e) => ({ cmd: e.metaKey, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey });
-  for (const type of ["keydown", "keyup"]) {
-    window.addEventListener(
-      type,
-      (e) => {
-        // 페이지 스크립트가 만든 가짜 키 이벤트로 앱 단축키(커밋·올리기 등)를 일으키지 못하게 한다.
-        if (!e.isTrusted) return;
-        if (["Meta", "Alt", "Shift", "Control"].includes(e.key)) {
-          post({ kind: "mods", ...mods(e) });
-          return;
-        }
-        if (type !== "keydown") return;
-        const key = keyName(e);
-        const chord = e.metaKey || (e.altKey && /^[0-9]$/.test(key)) || key === "f2" || (e.ctrlKey && key === "tab");
-        if (!chord || (e.metaKey && !e.shiftKey && !e.altKey && EDITING.has(key))) return;
-        post({ kind: "key", key, ...mods(e) });
-        e.preventDefault();
-        e.stopPropagation();
-      },
-      true
-    );
-  }
-
   window.__cozzle = {
     logs: (clear) => {
       const out = logs.slice();

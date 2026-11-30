@@ -2386,7 +2386,9 @@ impl CozzleApp {
         if key.ctrl && cfg!(target_os = "macos") {
             mods.push("ctrl");
         }
-        if let Some(action) = shortcuts::find(&mods, name) {
+        if let Some(action) = shortcuts::find(&mods, name)
+            && (key.trusted || shortcuts::safe_from_page(&*action))
+        {
             window.dispatch_action(action, cx);
         }
     }

@@ -61,7 +61,7 @@ Press Enter to move focus to the page.
 | Reload | ⟳ | `⌘R` |
 | Change viewport size | Right of the address bar | `⇧⌘M` (next size) |
 
-cozzle shortcuts work even when the page has keyboard focus.
+cozzle shortcuts work even when the page has keyboard focus. On Linux and Windows, only tab and workspace switching and focusing the address bar work from inside the page, since a page there could fake those keys.
 
 ## Viewport sizes
 

@@ -103,7 +103,7 @@ The cozzle Claude Code plugin (`${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-p
 
 ## Pages in browser tabs
 
-- cozzle gives each page a random secret and accepts only messages that carry it. Other scripts on the page cannot fake cozzle shortcuts.
+- On macOS, cozzle's own page script (shortcut keys, focus, the login form key button, favicon, user script requests) runs in a separate script world that page scripts cannot see, and its messages are accepted only from the top-level document. Page scripts cannot fake cozzle shortcuts or take focus. The page world can only report a blocked passkey request. On Linux and Windows, the script shares the page and signs its messages with a random secret per tab; a key from the page there runs only tab and workspace switching and address bar focus, never commit, push, closing or quitting.
 - cozzle uses a favicon from the page only after it checks the size (64 KB, 256×256) and the PNG format.
 - cozzle opens `file:` addresses only when you or an agent open them (address bar or `cozzle browser open`). A local file is opened with read access to its own folder only (a file directly in `/`, in a top-level folder such as `/tmp`, or in your home folder can read only itself, not a file whose name merely starts the same), links stay inside that folder, and a web page cannot move to or open a `file:` address. Every other navigation is refused unless it is `http`, `https`, `about:blank` or `about:srcdoc`, `data:` inside a frame, or `blob:` inside a frame or from a page of the blob's own origin. App links and other schemes are refused.
 - JavaScript dialogs from a tab you are not viewing are not shown and get the default answer. A dialog title shows the origin of the site that opened it.[^js-dialogs]

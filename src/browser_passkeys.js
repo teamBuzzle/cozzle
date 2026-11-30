@@ -7,7 +7,6 @@
 (() => {
   const creds = navigator.credentials;
   if (!creds || !window.CredentialsContainer || window.__cozzleAgent) return;
-  const SECRET = "__COZZLE_SECRET__";
   const AVAILABLE = "__COZZLE_PASSKEYS__" === "1";
   // 사용자가 누른 뒤 사이트가 서버에서 요청값을 받아 오는 시간까지 넉넉히 본다.
   const INPUT_WINDOW_MS = 10000;
@@ -19,7 +18,11 @@
   const Ex = DOMException;
   const reject = Promise.reject.bind(Promise);
   const resolve = Promise.resolve.bind(Promise);
-  const ipcPost = window.ipc && window.ipc.postMessage.bind(window.ipc);
+  // No secret: a page can fake this notice anyway, and it only shows the blocked-passkey bar.
+  // macOS has a page world handler that accepts nothing else (browser_world.rs).
+  const handlers = window.webkit && window.webkit.messageHandlers;
+  const handler = handlers && handlers.cozzlePasskey;
+  const ipcPost = handler ? handler.postMessage.bind(handler) : window.ipc && window.ipc.postMessage.bind(window.ipc);
   const proto = CredentialsContainer.prototype;
   const realCreate = proto.create;
   const realGet = proto.get;
@@ -42,7 +45,7 @@
 
   const notify = (reason) => {
     try {
-      if (ipcPost) ipcPost('{"secret":"' + SECRET + '","m":' + stringify({ kind: "passkey", reason }) + "}");
+      if (ipcPost) ipcPost(stringify({ kind: "passkey", reason }));
     } catch (_) {}
   };
   // 같은 출처의 바깥 문서를 에이전트가 다뤘으면 그 안의 프레임도 막는다.

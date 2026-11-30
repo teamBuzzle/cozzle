@@ -16,6 +16,8 @@ mod browser;
 mod browser_data;
 #[cfg(target_os = "macos")]
 mod browser_nav;
+#[cfg(target_os = "macos")]
+mod browser_world;
 mod code_editor;
 mod conflicts;
 mod extensions;

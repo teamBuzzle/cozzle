@@ -447,6 +447,18 @@ pub fn find(mods: &[&str], key: &str) -> Option<Box<dyn Action>> {
         .map(|(_, action)| action)
 }
 
+/// Whether a shortcut may run from a key a page could have faked (a system without separate script
+/// worlds): only moving between tabs and workspaces and focusing the address bar. Commit, push,
+/// closing, quitting and everything else need a key the app knows the user pressed.
+pub fn safe_from_page(action: &dyn Action) -> bool {
+    let any = action.as_any();
+    any.is::<SelectTab>()
+        || any.is::<SelectWorkspace>()
+        || any.is::<NextTab>()
+        || any.is::<PreviousTab>()
+        || any.is::<FocusAddress>()
+}
+
 /// 누르고 있는 보조 키(⌘ 또는 ⌥)를 쓰는 동작이면 그 키. 버튼 위 이름표에 쓴다.
 /// ⌘를 누르면 ⌘ 조합만, ⌥를 누르면 ⌘ 없는 ⌥ 조합만 보인다.
 pub fn held_hint(label: &str, held: &str) -> Option<String> {
@@ -483,6 +495,22 @@ pub fn hint(label: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_keys_cannot_commit_push_or_close() {
+        assert!(safe_from_page(&SelectTab(1)));
+        assert!(safe_from_page(&FocusAddress));
+        for action in [
+            Box::new(Commit) as Box<dyn Action>,
+            Box::new(Push),
+            Box::new(CloseTab),
+            Box::new(CloseWorkspace),
+            Box::new(Quit),
+            Box::new(NewTerminal),
+        ] {
+            assert!(!safe_from_page(&*action), "{}", action.name());
+        }
+    }
 
     #[test]
     fn keys_do_not_collide() {
