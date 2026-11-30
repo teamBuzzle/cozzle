@@ -20,6 +20,16 @@ pub const HOVER: Duration = Duration::from_millis(90);
 pub const PULSE: Duration = Duration::from_millis(1200);
 /// 메뉴가 위에서 내려오는 거리.
 const DROP: f32 = 4.;
+/// 계속 숨 쉬는 점이 다시 그리는 횟수(초당). 화면 주사율로 돌면 창 전체를 쉬지 않고 다시 그린다.
+const BREATHE_FPS: f32 = 12.;
+
+/// 일하는 동안 계속 숨 쉬는 점. 앱 하나에 같은 시계를 써 모든 점이 함께 뛰고, 초당 `BREATHE_FPS`번만 다시 그린다.
+pub fn breathe() -> Animation {
+    Animation::new(PULSE)
+        .repeat_synced()
+        .with_max_fps(BREATHE_FPS)
+        .with_easing(ease_in_out)
+}
 
 pub fn ease_out(t: f32) -> f32 {
     1. - (1. - t).powi(3)

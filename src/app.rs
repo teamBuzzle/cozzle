@@ -4283,13 +4283,9 @@ fn agent_state_badge(
                 .size(px(6.))
                 .rounded_full()
                 .bg(theme::accent())
-                .with_animation(
-                    ("agent-busy", tab),
-                    Animation::new(crate::motion::PULSE)
-                        .repeat()
-                        .with_easing(crate::motion::ease_in_out),
-                    |d, t| d.opacity(1. - 0.6 * (t * std::f32::consts::PI).sin()),
-                );
+                .with_animation(("agent-busy", tab), crate::motion::breathe(), |d, t| {
+                    d.opacity(1. - 0.6 * (t * std::f32::consts::PI).sin())
+                });
             base.text_color(theme::accent())
                 .tooltip(tip(tr("agent.state.busy_tip")))
                 .child(dot)
@@ -7422,12 +7418,13 @@ impl CozzleApp {
                     .tabs
                     .iter()
                     .enumerate()
-                    // 그새 지워진 파일의 편집 탭·서브에이전트 보기는 되살리지 않는다.
-                    // 저장하지 않은 글이 있는 편집 탭은 파일이 없어도 되살린다.
+                    // 서브에이전트 기록 탭은 그때만 보는 것이라 되살리지 않는다.
+                    // 그새 지워진 파일의 편집 탭도 되살리지 않되, 저장하지 않은 글이 있으면 되살린다.
                     .filter(|(_, saved)| {
-                        !matches!(saved.kind, TabKind::Editor | TabKind::Subagent)
-                            || saved.file.as_ref().is_some_and(|f| f.is_file())
-                            || (saved.kind == TabKind::Editor && saved.restore.buffer.is_some())
+                        saved.kind != TabKind::Subagent
+                            && (saved.kind != TabKind::Editor
+                                || saved.file.as_ref().is_some_and(|f| f.is_file())
+                                || saved.restore.buffer.is_some())
                     })
                     .map(|(index, saved)| {
                         let cwd = if saved.cwd.is_dir() {

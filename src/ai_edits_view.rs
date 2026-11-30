@@ -289,13 +289,9 @@ impl CozzleApp {
             dot.into_any_element()
         } else {
             // 새로 고친 동안 아이콘이 은은하게 숨 쉰다. "동작 줄이기"면 멈춘 채 그린다.
-            dot.with_animation(
-                ("ai-edit-pulse", key),
-                Animation::new(crate::motion::PULSE)
-                    .repeat()
-                    .with_easing(crate::motion::ease_in_out),
-                |d, t| d.opacity(1. - 0.55 * (t * std::f32::consts::PI).sin()),
-            )
+            dot.with_animation(("ai-edit-pulse", key), crate::motion::breathe(), |d, t| {
+                d.opacity(1. - 0.55 * (t * std::f32::consts::PI).sin())
+            })
             .into_any_element()
         };
         let path = edit.path.clone();

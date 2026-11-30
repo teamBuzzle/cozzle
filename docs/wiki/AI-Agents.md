@@ -77,20 +77,22 @@ The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBu
 Subagents that Claude Code starts with its Agent (Task) tool, and sub-agents that Codex starts with `spawn_agent`, appear in the left sidebar, below the terminal tab that started them. Agent team teammates that run in tmux panes appear in the same list.[^subagents]
 
 - Each row shows the name (the Agent tool's `description`, the teammate name, or for Codex the agent's nickname, else the first line of its task), the state and the elapsed time. The tooltip shows the type (the Agent tool's agent type or the Codex role).
-- A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows only running subagents and the one you are viewing. A subagent started by the tab's running Claude Code process counts as running until it is marked finished, even when its log is quiet for a long time, as with background subagents. A subagent that Claude Code has not written a log for yet (for example one running in its own worktree) still shows, from its description file. A subagent from an earlier process of a resumed session counts as stopped (멈춤) when its log has not changed for more than 10 minutes without a finish mark.
+- A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows running subagents, those that finished in the last 5 minutes, and those with an open log tab. A subagent started by the tab's running Claude Code process counts as running until it is marked finished, even when its log is quiet for a long time, as with background subagents. A subagent that Claude Code has not written a log for yet (for example one running in its own worktree) still shows, from its description file. A subagent from an earlier process of a resumed session counts as stopped (멈춤) when its log has not changed for more than 10 minutes without a finish mark.
 - A Codex sub-agent is running after its log records the start of a turn, done (완료) after the end of a turn, and stopped (멈춤) when the turn was interrupted. When it gets more work, it is running again.
 - Click the list header to collapse or expand the list. The header shows the count and how many are running.
 - Click a row to open it in a new tab next to the current tab. `⌘`-click opens it in the split pane instead. Clicking a row whose tab is already open goes to that tab.
+- Right-click a row for **View Log** (기록 보기), or **Close Log Tab** (기록 탭 닫기) when its tab is open.
 
 ### Subagent view
 
 A subagent runs inside the Claude Code or Codex process and has no terminal of its own. Its view tab shows the transcript the way the Claude Code screen does, in the terminal font and colors:
 
 - `>` the request, `⏺` answers and tool calls such as `Bash(cargo test)`, and `⎿` the first 3 lines of each tool result with `… +N lines` for the rest. Failed results are red.
-- New lines appear as they are written (the visible view rereads the log every 0.4 seconds). The view follows the end of the log. Scroll up to stop following; **Jump to bottom** (맨 아래로) resumes it.
+- New lines appear as they are written (the visible view rereads the log every 0.4 seconds). The view follows the end of the log only while you are at the bottom. Scroll up to stop following; **Jump to bottom** (맨 아래로) resumes it. A long run shows its last 400 steps.
 - The header shows the description (cut with … when long), the agent type, its state and the elapsed time, and a **Read-only** (보기 전용) badge because typing does nothing here; hover it for **Read-only · subagents don't take input**. You can select and copy text.
 - Until the log has lines, the view shows the description and **No activity yet** (아직 기록이 없습니다). When the log file does not exist at all, it says **No transcript file · it isn't written when session saving is off** (기록 파일이 없습니다 · 세션 기록 저장이 꺼져 있으면 생기지 않습니다).
-- When the subagent finishes, the last line shows **Done · took** (완료 · 걸린 시간) and the elapsed time. The tab stays open.
+- When the subagent finishes, the last line shows **Done · took** (완료 · 걸린 시간) and the elapsed time. The tab stays open and the log is no longer reread.
+- Subagent view tabs are not restored when cozzle starts again.
 - The view only reads log files. Closing it does not stop the subagent.
 
 ### Teammates in tmux panes
@@ -101,7 +103,7 @@ With agent teams and `teammateMode` set to `tmux` (or `auto` inside tmux), each 
 - When the pane is on your own tmux server, cozzle attaches read-only (`-r`) so it does not change your tmux session.
 - Detach with tmux's usual key (`Ctrl-b d`) or close the tab. The teammate keeps running.
 
-cozzle reads subagent logs under `<config folder>/projects/<folder>/<session>/subagents/` and teammate panes from `<config folder>/teams/session-<first 8 characters of the session id>/config.json`. The config folder is `CLAUDE_CONFIG_DIR`, or `~/.claude` when it is not set.
+cozzle reads subagent logs under `<config folder>/projects/<folder>/<session>/subagents/` and teammate panes from `<config folder>/teams/session-<first 8 characters of the session id>/config.json`. The config folder is `CLAUDE_CONFIG_DIR`, or `~/.claude` when it is not set. The view tab reads only `agent-*.jsonl` under a `subagents` folder in `<config folder>/projects`, or Codex `rollout-*.jsonl` under `<Codex folder>/sessions`; paths with `..` or links that lead outside those folders are refused.
 
 To find the session of a tab, cozzle uses the session file Claude Code writes for its process, the cozzle hook record, or `--resume`/`--session-id` in the command line. A Claude Code process that left none of these (one started before cozzle 0.5.0, for example) gets the session log in its folder that was first written after the process started and before any other Claude Code process started in the same folder, but only when exactly one log matches and no other process uses it. Otherwise the tab shows no subagents rather than another tab's.
 

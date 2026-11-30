@@ -25,6 +25,8 @@ const SUB_INDENT: f32 = 12.;
 const SUB_INDENT_MAX: usize = 3;
 /// 맨 아래에서 이만큼 안이면 따라 내려가는 중으로 본다.
 const FOLLOW_SLACK: f32 = 8.;
+/// 끝난 서브에이전트가 사이드바에 남는 시간. 기록 탭을 열어 두면 그 뒤에도 남는다.
+const RECENT: Duration = Duration::from_secs(5 * 60);
 pub(super) const SUB_ROW_HEIGHT: f32 = 22.;
 
 /// 탭 id, 그 탭에서 새로 읽은 (세션 기록, 서브에이전트들), 그 탭 에이전트 프로세스가 시작한 시각.
@@ -177,13 +179,35 @@ impl CozzleApp {
             .flat_map(|(w, ws)| ws.tabs.iter().enumerate().map(move |(t, tab)| (w, t, tab)))
             .filter(|(w, t, tab)| tab.kind == TabKind::Subagent && self.is_shown(*w, *t))
             .filter_map(|(_, _, tab)| Some((tab.id, tab.file.clone()?)))
+            .filter(|(_, path)| subagents::readable(path))
             .collect()
     }
 
+    /// 그 진행 탭의 서브에이전트가 끝났는지. 목록(몇 초마다 다시 읽음)을 먼저 보고, 없으면 마지막으로 읽은 상태를 본다.
+    /// 목록이 다시 돈다고 하면 다시 읽기 시작한다.
+    fn view_finished(&self, tab: usize, path: &Path) -> bool {
+        let listed = self
+            .sub
+            .lists
+            .values()
+            .flat_map(|(_, agents)| agents)
+            .find(|a| a.path == path)
+            .map(|a| a.state);
+        let read = self
+            .sub
+            .logs
+            .get(&tab)
+            .and_then(|l| l.agent.as_ref())
+            .map(|a| a.state);
+        listed.or(read).is_some_and(|s| s != State::Running)
+    }
+
     /// 보이는 진행 탭과 지난번에 읽은 기록 표시, 그 서브에이전트를 띄운 프로세스가 시작한 시각.
+    /// 끝난 것은 처음 보일 때(`ensure_subagent_log`) 한 번 읽었으니 다시 읽지 않는다.
     fn viewer_targets(&self) -> Vec<(usize, PathBuf, Stamp, Option<SystemTime>)> {
         self.shown_viewers()
             .into_iter()
+            .filter(|(tab, path)| !self.view_finished(*tab, path))
             .map(|(tab, path)| {
                 let old = self.sub.logs.get(&tab).and_then(|log| log.stamp);
                 let leader = self.leader_of(&path);
@@ -436,7 +460,45 @@ impl CozzleApp {
         let Some((_, all)) = self.sub.lists.get(&tab_id) else {
             return Vec::new();
         };
-        sidebar_rows(all, self.viewing_key().as_deref())
+        let open: HashSet<String> = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| ws.tabs.iter().filter_map(tab_view_key))
+            .collect();
+        sidebar_rows(all, &open, SystemTime::now())
+    }
+
+    /// 사이드바 줄 오른쪽 클릭: 기록 탭이 없으면 "기록 보기", 있으면 "기록 탭 닫기".
+    fn subagent_menu(&self, workspace: usize, agent: &Subagent) -> Vec<crate::menu::Entry<Self>> {
+        let key = view_key(agent);
+        let open = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .find(|t| tab_view_key(t).as_ref() == Some(&key))
+            .map(|t| t.id);
+        let entry = match open {
+            Some(id) => crate::menu::item(
+                tr("agent.subagent.close_log"),
+                move |this: &mut Self, _, cx| {
+                    if let Some((w, _)) = this.find_tab(id) {
+                        this.close_tabs(w, |_, tab| tab == id);
+                    }
+                    cx.notify();
+                },
+            ),
+            None => {
+                let agent = agent.clone();
+                crate::menu::item(
+                    tr("agent.subagent.view_log"),
+                    move |this: &mut Self, window, cx| {
+                        this.open_subagent(workspace, &agent, false, window, cx);
+                        cx.notify();
+                    },
+                )
+            }
+        };
+        vec![entry]
     }
 
     /// 사이드바 탭 행 아래의 서브에이전트 목록. 접으면 머리 줄만 남는다.
@@ -542,6 +604,16 @@ impl CozzleApp {
                             );
                             move |_, cx| cx.new(|_| Tip(tip.clone().into())).into()
                         })
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener({
+                                let agent = agent.clone();
+                                move |this, event: &MouseDownEvent, _, cx| {
+                                    let entries = this.subagent_menu(workspace, &agent);
+                                    this.open_menu(event.position, entries, cx);
+                                }
+                            }),
+                        )
                         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                             let split = event.modifiers().platform;
                             this.open_subagent(workspace, &clicked, split, window, cx);
@@ -636,7 +708,10 @@ impl CozzleApp {
             .text_size(px(theme::TEXT_CAPTION))
             .text_color(tone.dim)
             .child(tr("agent.subagent.read_only"))
-            .tooltip(|_, cx| cx.new(|_| Tip(tr("agent.subagent.read_only_badge").into())).into());
+            .tooltip(|_, cx| {
+                cx.new(|_| Tip(tr("agent.subagent.read_only_badge").into()))
+                    .into()
+            });
         // 머리 줄은 앱 글꼴·크기로 그린다. 제목만 줄어들고(말줄임) 종류·상태·시간과 배지는 제 폭을 지킨다.
         let header = div()
             .flex_shrink_0()
@@ -950,12 +1025,22 @@ impl CozzleApp {
     }
 }
 
-/// 사이드바 줄: 끝난 것은 빼고 지금 보고 있는 것만 남긴다. `all`은 부모 뒤에 자식이 오는 순서(`subagents::list`)다.
+/// 사이드바 줄: 도는 것, 끝난 지 `RECENT` 안인 것, 기록 탭이 열린 것(`open`, `view_key`)만 남긴다.
+/// `all`은 부모 뒤에 자식이 오는 순서(`subagents::list`)다.
 /// 들여 쓰기는 보이는 조상 줄 수만큼이라, 부모 줄이 빠지면 자식이 그만큼 왼쪽으로 온다.
-fn sidebar_rows<'a>(all: &'a [Subagent], viewing: Option<&str>) -> Vec<(&'a Subagent, usize)> {
+fn sidebar_rows<'a>(
+    all: &'a [Subagent],
+    open: &HashSet<String>,
+    now: SystemTime,
+) -> Vec<(&'a Subagent, usize)> {
+    // 끝난 것은 걸린 시간이 기록이 멈춘 때까지라 시작 + 걸린 시간이 끝난 시각이다.
+    let recent = |a: &Subagent| {
+        now.duration_since(a.started + a.elapsed)
+            .is_ok_and(|ago| ago <= RECENT)
+    };
     let shown: Vec<&Subagent> = all
         .iter()
-        .filter(|a| a.state == State::Running || viewing == Some(view_key(a).as_str()))
+        .filter(|a| a.state == State::Running || recent(a) || open.contains(&view_key(a)))
         .collect();
     let ids: HashSet<&str> = shown.iter().map(|a| a.id.as_str()).collect();
     shown
@@ -1076,8 +1161,9 @@ fn entry_lines(entry: &Entry, tone: &Tone, out: &mut Vec<Line>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{State, Subagent, empty_note, follow_after_scroll, sidebar_rows};
+    use super::{RECENT, State, Subagent, empty_note, follow_after_scroll, sidebar_rows};
     use gpui_kit::px;
+    use std::collections::HashSet;
     use std::time::{Duration, SystemTime};
 
     fn agent(id: &str, parent: Option<&str>, state: State) -> Subagent {
@@ -1104,19 +1190,32 @@ mod tests {
             agent("b", None, State::Done),
             agent("b1", Some("b"), State::Running),
         ];
-        let rows: Vec<(&str, usize)> = sidebar_rows(&all, None)
+        let none = HashSet::new();
+        let now = SystemTime::now();
+        let rows: Vec<(&str, usize)> = sidebar_rows(&all, &none, now)
             .into_iter()
             .map(|(a, i)| (a.id.as_str(), i))
             .collect();
         // 끝난 부모(b)가 빠지면 그 자식은 맨 왼쪽으로 온다.
         assert_eq!(rows, [("a", 0), ("a1", 1), ("b1", 0)]);
-        // 보고 있는 것은 끝났어도 남는다.
-        let viewed = sidebar_rows(&all, Some("/s/agent-a2.jsonl"));
+        // 기록 탭이 열린 것은 오래전에 끝났어도 남는다.
+        let open = HashSet::from(["/s/agent-a2.jsonl".to_owned()]);
+        let viewed = sidebar_rows(&all, &open, now);
         assert!(viewed.iter().any(|(a, i)| a.id == "a2" && *i == 1));
+        // 끝난 지 5분 안이면 남고, 넘으면 빠진다.
+        let mut fresh = agent("c", None, State::Done);
+        fresh.started = now - Duration::from_secs(400);
+        fresh.elapsed = Duration::from_secs(120);
+        assert_eq!(
+            sidebar_rows(std::slice::from_ref(&fresh), &none, now).len(),
+            1
+        );
+        fresh.elapsed = Duration::from_secs(60);
+        assert!(sidebar_rows(std::slice::from_ref(&fresh), &none, now).is_empty());
     }
 
     /// 실제 Claude Code 기록 꼴: 도는 동안 설명 파일에 `finished`가 없고, 기록은 자라거나
-    /// (따로 떼어 낸 작업 폴더에서 뒤에서 도는 것은) 아직 없다. 끝나면 `finished: true`가 붙고 사이드바에서 빠진다.
+    /// (따로 떼어 낸 작업 폴더에서 뒤에서 도는 것은) 아직 없다. 끝나면 `finished: true`가 붙고 5분 뒤 사이드바에서 빠진다.
     #[test]
     fn running_claude_subagent_shows_until_finished() {
         use std::fs;
@@ -1134,8 +1233,10 @@ mod tests {
         fs::write(subs.join("agent-a2.meta.json"), bg).unwrap();
         let child = r#"{"agentType":"general-purpose","description":"하위 일","parentAgentId":"a2","spawnDepth":2,"requestShape":"background"}"#;
         fs::write(subs.join("agent-a3.meta.json"), child).unwrap();
+        // 끝난 지 5분이 지난 때로 본다.
+        let later = SystemTime::now() + RECENT + Duration::from_secs(1);
         let names = |agents: &[Subagent]| -> Vec<(String, usize)> {
-            sidebar_rows(agents, None)
+            sidebar_rows(agents, &HashSet::new(), later)
                 .into_iter()
                 .map(|(a, i)| (a.name.clone(), i))
                 .collect()

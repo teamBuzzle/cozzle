@@ -33,8 +33,8 @@ use crate::sessions;
 const STALE: Duration = Duration::from_secs(10 * 60);
 /// 진행 보기가 기록 끝에서 읽는 크기.
 const LOG_TAIL: u64 = 512 << 10;
-/// 진행 보기에 남기는 항목 수.
-const MAX_ENTRIES: usize = 300;
+/// 진행 보기에 남기는 항목 수. 긴 실행은 끝 쪽만 보인다.
+const MAX_ENTRIES: usize = 400;
 const SUMMARY_CHARS: usize = 160;
 /// 도구 결과에서 보이는 줄 수. 나머지는 "+N줄"로 줄인다.
 const RESULT_LINES: usize = 3;
@@ -382,6 +382,48 @@ fn tree_order(agents: Vec<Subagent>) -> Vec<Subagent> {
     order.extend((0..n).filter(|&i| !seen[i]));
     let mut slots: Vec<Option<Subagent>> = agents.into_iter().map(Some).collect();
     order.into_iter().filter_map(|i| slots[i].take()).collect()
+}
+
+/// 진행 보기가 읽어도 되는 기록인지. 탭이 든 경로는 믿지 않고 이 꼴만 받는다:
+/// Claude Code `<설정 폴더>/projects/**/subagents/**/agent-*.jsonl`, Codex `<Codex 폴더>/sessions/**/rollout-*.jsonl`.
+/// `..`는 거절하고, 심볼릭 링크를 풀어 그 폴더 밖이면 거절한다.
+pub fn readable(path: &Path) -> bool {
+    let Some(home) = sessions::home_dir() else {
+        return false;
+    };
+    readable_in(
+        path,
+        &sessions::claude_dir(&home).join("projects"),
+        &sessions::codex_dir(&home).join("sessions"),
+    )
+}
+
+fn readable_in(path: &Path, projects: &Path, codex: &Path) -> bool {
+    use std::path::Component;
+    if path.components().any(|c| c == Component::ParentDir) {
+        return false;
+    }
+    // 도는 동안에는 기록 없이 설명 파일만 있을 수 있어, 없으면 폴더를 풀어 이름을 붙인다.
+    let real = path
+        .canonicalize()
+        .ok()
+        .or_else(|| Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?)));
+    let Some(real) = real else { return false };
+    let name = real
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let under = |root: &Path| {
+        root.canonicalize()
+            .ok()
+            .and_then(|root| real.strip_prefix(root).ok().map(Path::to_path_buf))
+    };
+    if let Some(rest) = under(projects) {
+        return name.starts_with("agent-")
+            && name.ends_with(".jsonl")
+            && rest.components().any(|c| c.as_os_str() == "subagents");
+    }
+    under(codex).is_some() && sessions::is_rollout(&real)
 }
 
 /// 한 서브에이전트만 다시 읽는다. 진행 보기가 자주 읽는다.
@@ -1078,6 +1120,42 @@ mod tests {
     }
 
     #[test]
+    fn reads_only_agent_logs() {
+        let dir = temp_dir("readable");
+        let projects = dir.join("claude/projects");
+        let codex = dir.join("codex/sessions");
+        let subs = projects.join("p/s1/subagents");
+        fs::create_dir_all(subs.join("workflows/wf")).unwrap();
+        fs::create_dir_all(codex.join("2026/11/30")).unwrap();
+        fs::create_dir_all(dir.join("outside")).unwrap();
+        fs::write(subs.join("agent-a1.jsonl"), "").unwrap();
+        fs::write(subs.join("workflows/wf/agent-w1.jsonl"), "").unwrap();
+        fs::write(projects.join("p/s1.jsonl"), "").unwrap();
+        fs::write(dir.join("outside/agent-x.jsonl"), "").unwrap();
+        fs::write(codex.join("2026/11/30/rollout-1.jsonl"), "").unwrap();
+        fs::write(codex.join("2026/11/30/notes.jsonl"), "").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            dir.join("outside/agent-x.jsonl"),
+            subs.join("agent-x.jsonl"),
+        )
+        .unwrap();
+        let ok = |p: PathBuf| readable_in(&p, &projects, &codex);
+        assert!(ok(subs.join("agent-a1.jsonl")));
+        assert!(ok(subs.join("workflows/wf/agent-w1.jsonl")));
+        // 설명 파일만 있는 동안의 기록 자리.
+        assert!(ok(subs.join("agent-a2.jsonl")));
+        assert!(ok(codex.join("2026/11/30/rollout-1.jsonl")));
+        assert!(!ok(projects.join("p/s1.jsonl")));
+        assert!(!ok(codex.join("2026/11/30/notes.jsonl")));
+        assert!(!ok(dir.join("outside/agent-x.jsonl")));
+        assert!(!ok(subs.join("../subagents/agent-a1.jsonl")));
+        #[cfg(unix)]
+        assert!(!ok(subs.join("agent-x.jsonl")));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn lists_subagents_with_state() {
         let dir = temp_dir("list");
         let session = dir.join("s1.jsonl");
@@ -1250,7 +1328,10 @@ mod tests {
         let subs = dir.join("s1").join("subagents");
         fs::create_dir_all(&subs).unwrap();
         let meta = [
-            ("p", r#"{"agentType":"general-purpose","description":"부모","spawnDepth":1}"#),
+            (
+                "p",
+                r#"{"agentType":"general-purpose","description":"부모","spawnDepth":1}"#,
+            ),
             ("q", r#"{"agentType":"Explore","description":"다른 것"}"#),
             (
                 "c",
@@ -1337,12 +1418,19 @@ mod tests {
             fs::write(&path, lines.join("\n") + "\n").unwrap();
             path
         };
-        let root = write("root", &[codex_meta("root", "2020-01-01T00:00:00.000Z", None)]);
+        let root = write(
+            "root",
+            &[codex_meta("root", "2020-01-01T00:00:00.000Z", None)],
+        );
         let prompt = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"로그인 버그 찾아"}]}}"#;
         let worker = write(
             "c1",
             &[
-                codex_meta("c1", "2020-01-01T00:00:01.000Z", Some(("root", 1, Some("Euler")))),
+                codex_meta(
+                    "c1",
+                    "2020-01-01T00:00:01.000Z",
+                    Some(("root", 1, Some("Euler"))),
+                ),
                 prompt.into(),
                 turn("task_started"),
             ],
@@ -1367,12 +1455,24 @@ mod tests {
         // 다른 세션이 띄운 것은 넣지 않는다.
         write(
             "x",
-            &[codex_meta("x", "2020-01-01T00:00:01.000Z", Some(("other", 1, None)))],
+            &[codex_meta(
+                "x",
+                "2020-01-01T00:00:01.000Z",
+                Some(("other", 1, None)),
+            )],
         );
         let agents = list(&root, Some(SystemTime::UNIX_EPOCH));
         let rows: Vec<(&str, &str, Option<&str>, u32, State)> = agents
             .iter()
-            .map(|a| (a.id.as_str(), a.name.as_str(), a.parent.as_deref(), a.depth, a.state))
+            .map(|a| {
+                (
+                    a.id.as_str(),
+                    a.name.as_str(),
+                    a.parent.as_deref(),
+                    a.depth,
+                    a.state,
+                )
+            })
             .collect();
         assert_eq!(
             rows,
