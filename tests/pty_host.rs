@@ -207,6 +207,45 @@ fn shell_exit_closes_terminal_despite_background_job() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Runs a shell (started as `program`) that prints Claude Code's status query and reads a line,
+/// and returns what it read.
+fn answer_to_status_query(dir: &Path, token: &str, program: &Path) -> String {
+    let mut a = connect(dir, token);
+    json_reply(&mut a, "welcome");
+    let script = r"printf '\033]7501;?\007asked.\n'; read x; echo got-$x.";
+    write_frame(
+        &mut a,
+        &Frame::Json(json!({
+            "t": "spawn", "program": program, "argv": [program, "-c", script],
+            "env": [["PATH", "/usr/bin:/bin"]], "cwd": "/", "rows": 24, "cols": 80,
+        })),
+    )
+    .unwrap();
+    json_reply(&mut a, "spawned");
+    output_until(&mut a, "asked.");
+    std::thread::sleep(Duration::from_millis(200));
+    write_frame(&mut a, &Frame::Data(b"ok\n".to_vec())).unwrap();
+    let mut text = output_until(&mut a, "got-");
+    while !text.rsplit("got-").next().unwrap().contains('.') {
+        text += &output_until(&mut a, ".");
+    }
+    text.rsplit("got-").next().unwrap().to_owned()
+}
+
+/// The host answers Claude Code's status query, but output of other programs that only looks like it
+/// must not make the host type into the terminal.
+#[test]
+fn status_query_is_answered_only_for_claude_code() {
+    let root = std::env::temp_dir().join(format!("cozzle-pty-osc-{}", std::process::id()));
+    let (_host, dir, token) = start_host(&root);
+    assert!(answer_to_status_query(&dir, &token, Path::new("/bin/sh")).starts_with("ok."));
+    let claude = root.join("claude");
+    std::os::unix::fs::symlink("/bin/sh", &claude).unwrap();
+    let read = answer_to_status_query(&dir, &token, &claude);
+    assert!(read.starts_with("\x1b]7501;?\x07ok."), "{read:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Hosts started at the same time leave one host, and the token file is that host's.
 #[test]
 fn hosts_started_together_agree_on_one() {

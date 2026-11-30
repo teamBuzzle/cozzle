@@ -324,7 +324,16 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
 /// OSC 7501: 물음에는 답해 Claude Code가 상태를 알리게 하고, 알린 상태는 앱에 넘긴다.
 /// 터미널 엔진은 이 물음에 답하지 않는다. 앱이 떨어져 있어도 호스트가 답한다.
 fn program_status_events(s: &Session, events: Vec<program_status::Event>) {
+    if events.is_empty() {
+        return;
+    }
+    // `clear` arrives as Claude Code exits, when the shell may already be in front; it only resets.
+    let trusted = claude_in_front(s);
     for event in events {
+        let clear = matches!(&event, program_status::Event::Status { state, .. } if state == "clear");
+        if !trusted && !clear {
+            continue;
+        }
         match event {
             program_status::Event::Query => {
                 let mut writer = lock(&s.writer);
@@ -491,10 +500,7 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
 fn working(s: &Session, now: Instant) -> bool {
     use crate::agent_state;
     let fg = lock(&s.fg).clone().unwrap_or_default();
-    let agent = std::iter::once(&fg["name"])
-        .chain(fg["argv"].as_array().into_iter().flatten())
-        .filter_map(Value::as_str)
-        .find_map(crate::sessions::agent_of_word);
+    let agent = agent_of(&fg);
     let mut seen = lock(&s.seen);
     let Some(agent) = agent else {
         seen.stream = agent_state::Streaming::default();
@@ -575,6 +581,25 @@ fn watch_foreground(s: &Session) {
         return;
     }
     *lock(&s.fg) = Some(message);
+}
+
+/// Agent named by a foreground program's name or arguments.
+fn agent_of(fg: &Value) -> Option<crate::sessions::Agent> {
+    std::iter::once(&fg["name"])
+        .chain(fg["argv"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .find_map(crate::sessions::agent_of_word)
+}
+
+/// Whether Claude Code is the terminal's foreground program now. OSC 7501 is answered only then,
+/// so other output (a printed file) cannot make the host type a reply into the terminal.
+fn claude_in_front(s: &Session) -> bool {
+    let Some(pgid) = lock(&s.master).process_group_leader() else {
+        return false;
+    };
+    describe(pgid).is_some_and(|(name, argv, _)| {
+        agent_of(&json!({"name": name, "argv": argv})) == Some(crate::sessions::Agent::Claude)
+    })
 }
 
 /// 프로세스의 (이름, 인자, 작업 폴더).
