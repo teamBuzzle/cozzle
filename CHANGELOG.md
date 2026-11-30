@@ -2,6 +2,24 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.13.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.13.0) - 2026-11-30
+
+### Features
+
+- **browser:** 검색 엔진에 다음·네이트·Yahoo! JAPAN·Baidu·Qwant·WEB.DE·UOL을 더한다 ([eac7d9b](https://github.com/teamBuzzle/cozzle/commit/eac7d9b686a27c8a3a8c950119203af395b97b0b))
+- **browser:** 로컬 파일 주소(file://)를 연다 ([674c0ec](https://github.com/teamBuzzle/cozzle/commit/674c0ecf0d46485f08d4293f8588b78da8d15879))
+
+### Bug fixes
+
+- **browser:** 홈 폴더·맨 위 폴더의 로컬 파일은 그 파일만 읽게 연다 ([2007272](https://github.com/teamBuzzle/cozzle/commit/2007272ffb9489524c3bc1edbe8d86a6c00656de))
+
+### Documentation
+
+- **readme:** 첫 실행 안내·검색 엔진·화면 언어·Git 동작 설명을 실제 동작에 맞춘다 ([0d8d615](https://github.com/teamBuzzle/cozzle/commit/0d8d615ed834e7de5e64236f2e30476349899211))
+- **install:** Homebrew 탭으로 설치하는 방법을 더하고 옛 cask 초안을 지운다 ([6daf831](https://github.com/teamBuzzle/cozzle/commit/6daf831243d1c0dee4a499b6c0737027a9323c32))
+- **readme:** 소스 빌드의 설치 명령 요청을 네트워크 표에 적고 외부 PR을 닫는 이유를 밝힌다 ([ec628e7](https://github.com/teamBuzzle/cozzle/commit/ec628e7d78ee3e794658c73b796f5c845fc7389e))
+- **readme:** 에이전트가 페이지에 표시하고 고치는 데모 GIF를 맨 위에 넣는다 ([05b6d00](https://github.com/teamBuzzle/cozzle/commit/05b6d001f5da447464da1b817e25aeab525b818b))
+
 ## [0.12.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.12.1) - 2026-11-30
 
 ### Bug fixes
