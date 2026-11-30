@@ -5,7 +5,7 @@
 //! 그 사이에는 보이는 자리만 바꾼다. 칸 본문 가장자리에 놓으면 그쪽에 나누고, 가운데에 놓으면 그 칸으로 옮긴다.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -189,8 +189,8 @@ pub(super) struct Motion {
     preview: Rc<Cell<bool>>,
     /// 다른 칸의 탭을 이 칸 탭 줄 위로 끄는 중이면 (칸, 놓을 자리).
     foreign: Option<(usize, usize)>,
-    /// (탭 줄인지, 탭 id) → 자리. 탭 줄 폭은 (2, id)로 둔다.
-    // ponytail: 닫힌 탭 항목을 지우지 않는다. 탭을 수천 개 여닫으면 정리를 붙인다.
+    /// (whether it is the tab strip, tab id) → position. The strip width of a tab is under (2, id).
+    /// Entries of closed tabs go away in `prune`.
     slides: Rc<RefCell<HashMap<(u8, usize), Slide>>>,
     /// 지난 프레임의 칸(id)별 탭 줄 넓이.
     strip_width: RefCell<HashMap<usize, Rc<Cell<f32>>>>,
@@ -261,6 +261,14 @@ impl PreviewSource {
 }
 
 impl Motion {
+    /// Forgets tabs and panes that are gone, so the maps do not grow with every tab ever opened.
+    pub fn prune(&self, tabs: &HashSet<usize>, panes: &HashSet<usize>) {
+        self.slides.borrow_mut().retain(|(_, tab), _| tabs.contains(tab));
+        self.strip_width.borrow_mut().retain(|pane, _| panes.contains(pane));
+        self.strip_scroll.borrow_mut().retain(|pane, _| panes.contains(pane));
+        self.strip_shown.borrow_mut().retain(|pane, _| panes.contains(pane));
+    }
+
     pub fn preview_source(&self) -> PreviewSource {
         PreviewSource(self.preview.clone())
     }
@@ -693,6 +701,19 @@ impl CozzleApp {
 #[cfg(test)]
 mod tests {
     use super::{starts, target};
+
+    #[test]
+    fn prune_forgets_closed_tabs_and_panes() {
+        let motion = super::Motion::default();
+        let now = std::time::Instant::now();
+        motion.slide((0, 1), 0., now);
+        motion.slide((2, 7), 0., now);
+        motion.width(3);
+        motion.width(9);
+        motion.prune(&[1].into(), &[3].into());
+        assert_eq!(motion.slides.borrow().keys().collect::<Vec<_>>(), [&(0, 1)]);
+        assert_eq!(motion.strip_width.borrow().keys().collect::<Vec<_>>(), [&3]);
+    }
 
     #[test]
     fn moves_item_to_target() {

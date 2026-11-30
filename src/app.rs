@@ -1760,7 +1760,7 @@ impl CozzleApp {
         let mut alerts = Vec::new();
         let before = self.agent_done.clone();
         // 본 탭과 없어진 탭의 마침 표시는 지운다.
-        let tabs: Vec<usize> = self
+        let tabs: std::collections::HashSet<usize> = self
             .workspaces
             .iter()
             .flat_map(|ws| &ws.tabs)
@@ -1876,7 +1876,18 @@ impl CozzleApp {
             );
             self.alert_at(Some(crate::notify::Target::Tab(tab)), title, body, false);
         }
+        // Per-tab records of closed tabs go here, on the same two-second beat.
         self.turns_seen.retain(|tab, _| tabs.contains(tab));
+        self.terminal_notices.retain(|tab, _| tabs.contains(tab));
+        self.tab_alerts.retain(|tab, _| tabs.contains(tab));
+        crate::term_activity::retain(|tab| tabs.contains(&tab));
+        let panes = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| ws.layout.panes())
+            .map(|pane| pane.id)
+            .collect();
+        self.motion.prune(&tabs, &panes);
         for (tab, done) in finished {
             let Some((w, _)) = self.find_tab(tab) else {
                 continue;

@@ -23,7 +23,6 @@ pub struct Times {
     pub typed: Option<Instant>,
 }
 
-// ponytail: 닫은 탭의 줄도 남는다. 탭 하나에 16바이트라 지우지 않는다.
 static TIMES: Mutex<Option<HashMap<usize, Times>>> = Mutex::new(None);
 
 fn with(tab: usize, f: impl FnOnce(&mut Times)) {
@@ -37,6 +36,16 @@ pub fn times(tab: usize) -> Times {
     let mut times = Times::default();
     with(tab, |t| times = *t);
     times
+}
+
+/// Forgets the tabs `keep` rejects (closed tabs).
+pub fn retain(keep: impl Fn(usize) -> bool) {
+    let mut map = TIMES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(map) = map.as_mut() {
+        map.retain(|tab, _| keep(*tab));
+    }
 }
 
 /// 사용자가 그 탭에 키를 누르거나 크기·포커스를 바꿨다. 그 직후의 출력은 메아리라 일로 치지 않는다.
