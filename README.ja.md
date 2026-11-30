@@ -55,7 +55,7 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 - 検索パネルはワークスペース全体で `git grep` を実行します（追跡・未追跡ファイルの両方）。
 
 **Claude Code・Codex との統合**
-- cozzle のターミナル（zsh、bash、sh）で `claude` や `codex` を実行すると、cozzle CLI のガイドをエージェントに渡します（Claude Code は `--append-system-prompt`、Codex は `developer_instructions`）。これでエージェントはブラウザ・ターミナル・エディタを操作できることを把握します。`claude mcp` や `codex login` などのサブコマンドには手を加えません。
+- cozzle のターミナル（zsh、bash、sh）で `claude` や `codex` を実行すると、cozzle CLI のガイドをエージェントに渡します（Claude Code は短い案内と `--plugin-dir` で渡す `cozzle` スキルのプラグイン、Codex は短い `developer_instructions` と設定から入れられるスキル）。これでエージェントはブラウザ・ターミナル・エディタを操作できることを把握します。`claude mcp` や `codex login` などのサブコマンドには手を加えません。
 - ステータスバーに、実行中のエージェントのモデル、残りコンテキスト、プランの残り利用枠（5 時間・週間）を表示します。
 - エージェントパネルの「構成」タブでワークスペースの Claude Code・Codex 構成（CLAUDE.md・AGENTS.md・スキル・ルール・コマンド・エージェント・MCP・プラグイン）を、「セッション」タブで最近のセッションを一覧して再開できます。
 - セッション復元: cozzle を終了して再起動すると、ワークスペース・タブ・ブラウザの URL が戻り、実行中だったエージェントセッションは `--resume` で続きから再開します。

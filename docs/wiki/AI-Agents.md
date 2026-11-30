@@ -54,14 +54,20 @@ cozzle terminals (when the shell is zsh, bash or sh) define `claude` and `codex`
 
 | Tool | Added arguments | When |
 |---|---|---|
-| Claude Code | `--append-system-prompt <cozzle guide>` | Always |
+| Claude Code | `--append-system-prompt-file <short cozzle note>` and `--plugin-dir <cozzle plugin>` | Always. If the plugin folder cannot be written, the full guide instead |
 | Claude Code | `--permission-mode bypassPermissions` | [Skip permission prompts](#skip-permission-prompts) is on, you typed the command in a terminal (input and output are both the terminal), and you did not choose a permission mode yourself (`--permission-mode`, `--allow-dangerously-skip-permissions`, `--dangerously-skip-permissions`, `--cloud`, `--teleport`) |
-| Codex | `-c developer_instructions=<cozzle guide>` | Always |
+| Codex | `-c developer_instructions=<short cozzle note>` | Always |
 | Codex | `--dangerously-bypass-approvals-and-sandbox` | Skip permission prompts is on, you typed the command in a terminal, and you did not pass that option, `--yolo`, `--full-auto`, `-s`/`--sandbox` or `-a`/`--ask-for-approval` yourself |
 
 Subcommands such as `claude mcp list`, `claude update`, `codex login`, `--version` and `--help` get nothing. To run the original command without the guide, use `command claude` or `command codex`.
 
+The short note (three sentences) says that the `cozzle` command controls the app, that web pages go through `cozzle browser`, and to read the cozzle skill or `cozzle guide` first. Your own `--append-system-prompt` and `--plugin-dir` are kept and added to it.
+
+The full guide is a skill. cozzle writes a Claude Code plugin for each cozzle version to `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<version>/` (folders mode 700, files mode 600): the `cozzle` skill (`skills/cozzle/SKILL.md`), whose short description is all a session loads until it needs the body, and the agent status hooks (`hooks/hooks.json`). Your `~/.claude` settings are not changed. Inside the skill, read-only commands (`cozzle guide`, `status`, `tab list`, `tab read`, `browser snapshot`, `text`, `info`, `tabs`, `screenshot`, `console`, `network`, `git status`, `git log`, `agents`, `agent config`, `settings`) and `cozzle notify` run without a permission prompt. Commands that run commands or scripts, move pages or sign in still follow your permission settings. For Codex, **Settings → Agent → Codex skill → Install** puts the same skill in `~/.codex/skills/cozzle` (or under `CODEX_HOME`). It changes only a folder that cozzle created, which it marks with a `.cozzle-managed` file.
+
 The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md) in the repository. Print it in a terminal with `cozzle guide`. Its main rules:[^agent-guide]
+
+- `browser snapshot` ends with what to try next: the page's WebMCP tools (`pageTools`) and a saved login for the site (`savedLogin`).
 
 - Check web pages in the cozzle browser tab instead of starting a separate browser.
 - Do not keep adding tabs. Reuse a tab for the same purpose with the same `--name`.
@@ -95,6 +101,14 @@ A subagent runs inside the Claude Code or Codex process and has no terminal of i
 - When the subagent finishes, the last line shows **Done · took** (완료 · 걸린 시간) and the elapsed time. The tab stays open and the log is no longer reread.
 - Subagent view tabs are not restored when cozzle starts again.
 - The view only reads log files. Closing it does not stop the subagent.
+
+### Teammates in cozzle tabs
+
+A cozzle terminal outside a real tmux tells programs that they run in tmux (`TMUX=cozzle,…`, `TMUX_PANE=%<tab>`), so Claude Code agent teams (`teammateMode` `auto` or `tmux`) open each teammate as a terminal tab instead of a tmux pane. The `tmux` in cozzle's command folder handles only the pane commands Claude Code uses (`split-window`, `respawn-pane`, `send-keys`, `select-pane -T`, `kill-pane`, `display-message`, `list-panes`; layout and color commands succeed without doing anything) and passes everything else, such as `tmux` or `tmux attach` that you type, to the real tmux.
+
+- A teammate tab is placed after its lead's tab without changing what you see. Click it to watch or type.
+- Teammate tabs are not saved in the session, and closing the lead's tab closes them. Only teammates may be changed or closed this way.
+- Programs that see `TMUX` wrap notifications, titles and clipboard writes in tmux passthrough; the terminal host unwraps them, so they work as before. 24-bit color stays on (`CLAUDE_CODE_TMUX_TRUECOLOR=1`). Claude Code does not show inline images in these terminals.
 
 ### Teammates in tmux panes
 
@@ -161,7 +175,7 @@ The row also shows what the agent is doing:
 | Yellow **Needs Input** (입력 대기) | The agent waits for you, for example for a permission. The tooltip shows what it asks, in the cozzle UI language when cozzle knows the text. When it asks for a permission or an answer, cozzle also sends a notification after 1.5 seconds, unless a card already announced it. An idle prompt after a finished turn is not a wait. Until you look at the tab, its sidebar row, its tab and the pane that shows it get a yellow border. Claude Code only |
 | Green **Done** (마침) with a check | The agent finished while you looked at another tab. It goes away when you open the tab |
 
-Claude Code 2.1.295 and later report their state with a terminal sequence (OSC 7501) to terminals that answer its query. The cozzle terminal host answers it, so this state comes first when it is there. Otherwise cozzle uses hooks: the same `--settings` that sets the [status line](#usage-and-context-display) also adds a `cozzle-cli agent-hook` hook for `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`, `SubagentStop` and `PermissionRequest`. Claude Code runs these together with your own hooks. Except for answers to permission requests from a background subagent, the hook prints nothing and always succeeds, so it never changes what Claude Code does. The hook state comes before `<config folder>/sessions/<pid>.json`, which stays busy while teammates are alive, with two exceptions: a turn stopped with `Esc` sends no hook, so a session file that turns idle ends it (cozzle also checks whether the last turn in the session log is an interruption), and a session file that turns busy after a question means you answered in the terminal. `shell` in the session file (only background commands left) counts as idle. A `SessionStart` after a compaction keeps the current state. The status is checked every 2 seconds.[^cli]
+Claude Code 2.1.295 and later report their state with a terminal sequence (OSC 7501) to terminals that answer its query. The cozzle terminal host answers it, so this state comes first when it is there. Otherwise cozzle uses hooks: the cozzle plugin (or, when the plugin cannot be written, the same `--settings` that sets the [status line](#usage-and-context-display)) adds a `cozzle-cli agent-hook` hook for `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`, `SubagentStop` and `PermissionRequest`. Claude Code runs these together with your own hooks. Except for answers to permission requests from a background subagent, the hook prints nothing and always succeeds, so it never changes what Claude Code does. The hook state comes before `<config folder>/sessions/<pid>.json`, which stays busy while teammates are alive, with two exceptions: a turn stopped with `Esc` sends no hook, so a session file that turns idle ends it (cozzle also checks whether the last turn in the session log is an interruption), and a session file that turns busy after a question means you answered in the terminal. `shell` in the session file (only background commands left) counts as idle. A `SessionStart` after a compaction keeps the current state. The status is checked every 2 seconds.[^cli]
 
 When neither is there, for example a Claude Code started before cozzle 0.5.0 or with `--resume` outside cozzle, and for Codex, cozzle watches the terminal output instead. An agent redraws its screen many times a second while it works and is quiet at the prompt, so the tab shows **Working** after output in two checks in a row and goes back after 3 seconds of quiet. Output within 0.3 seconds after you type, resize or focus the terminal does not count. When a hook says Claude Code is idle but output keeps coming for more than 5 seconds, the tab shows **Working**, in case a hook was missed. **Needs Input** comes only from Claude Code's own state.
 
@@ -170,18 +184,18 @@ When neither is there, for example a Claude Code started before cozzle 0.5.0 or 
 The status bar shows this only while an agent runs in a cozzle terminal. It refreshes every 15 seconds.[^usage]
 
 ```
-● Claude  opus-5-5   5h 77% [■■■■□]   Weekly 93% [■■■■■]   Context 50% [■■■□□]
+● Claude  Opus 5.5 medium ⚡   5h 77% [■■■■□]   Weekly 93% [■■■■■]   Context 50% [■■■□□]
 ```
 
 Each limit and the context get a short name and a small battery with the percent inside it. The **Usage gauge** (사용량 표시) setting chooses what the battery shows: **Remaining** (남은 양, the default) fills by the part left, and **Used** (사용한 양) fills by the part used. The fill color always follows the part left: green, orange at 20% or less left, red at 10% or less left. Hold the pointer on one to see its full name, the percent with the shown mode (`5h 40% left` or `5h 60% used`) and when it resets, such as `Resets in 3h 12m`. The fill moves to a new value in 200 ms, or at once when the system reduce motion setting is on.
 
-Claude shows every limit the status line has: 5-hour, weekly, a weekly limit per model (`seven_day_opus` becomes **Opus weekly**), and extra usage (`spend_limit`, shown as **Extra usage $used/$limit**). Model keys cozzle does not know are left out. Some models, such as Fable, have a weekly limit that the status line does not include yet. cozzle then shows only the model name, and its tooltip says to check the limit with `/usage` in Claude Code.
+Claude shows every limit the status line has: 5-hour, weekly, a weekly limit per model (`seven_day_opus` becomes **Opus weekly**), and extra usage (`spend_limit`, shown as **Extra usage $used/$limit**). Model keys cozzle does not know are left out. When no limits could be read, for example with an API key, an older Claude Code, `claude -p` or your own `--settings`, the bar shows **Limits n/a** instead of a 0% battery. Some models, such as Fable, have a weekly limit that the status line does not include yet. cozzle then shows only the model name, and its tooltip says to check the limit with `/usage` in Claude Code.
 
 | Item | Source |
 |---|---|
-| Model | The Claude Code status line (see below). If it is missing or older than the log, the latest session log in that terminal's working folder |
+| Model | The Claude Code status line (see below): its model name, effort level and ⚡ for fast mode. If it is missing or older than the log, the model ID from the latest session log in that terminal's working folder |
 | Remaining context | The Claude Code status line. Otherwise, the token count of the last response in the same log. For Claude, the window is taken as 200K, or 1M when the model name contains `[1m]` or the count is over 200K (an estimate) |
-| Claude limits | The newest Claude Code status line saved in the last hour, from any session (`rate_limits`). Without one, the field stays empty |
+| Claude limits | The newest Claude Code status line saved in the last 5 minutes, from any session (`rate_limits`). An idle session's file is older, because it does not know what other sessions used. Without one, **Limits n/a** |
 | Codex limits | The `rate_limits` values (`primary`, `secondary`) in the Codex session log, with their reset times |
 
 For Claude Code, cozzle starts `claude` with `--settings` that sets its status line command to `cozzle-cli statusline`. That command saves the status line JSON of each session to `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`, then runs your own status line command, if you set one, and shows its output. cozzle reads no sign-in token and sends no request for usage.[^cli]

@@ -55,7 +55,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - 搜索面板在整个工作区运行 `git grep`（包括已跟踪和未跟踪的文件）。
 
 **Claude Code 与 Codex 集成**
-- 在 cozzle 终端（zsh、bash 或 sh）中运行 `claude` 或 `codex` 时，cozzle 会把 cozzle CLI 指南传给智能体（Claude Code 用 `--append-system-prompt`，Codex 用 `developer_instructions`），让智能体知道它可以操作浏览器、终端和编辑器。`claude mcp`、`codex login` 等子命令保持原样。
+- 在 cozzle 终端（zsh、bash 或 sh）中运行 `claude` 或 `codex` 时，cozzle 会把 cozzle CLI 指南传给智能体（Claude Code 用简短说明加通过 `--plugin-dir` 提供的 `cozzle` 技能插件，Codex 用简短的 `developer_instructions`，技能可在设置中安装），让智能体知道它可以操作浏览器、终端和编辑器。`claude mcp`、`codex login` 等子命令保持原样。
 - 状态栏显示正在运行的智能体的模型、剩余上下文窗口和套餐剩余额度（5 小时和每周）。
 - 智能体面板的“配置”页列出当前工作区的 Claude Code 和 Codex 配置（CLAUDE.md、AGENTS.md、技能、规则、命令、智能体、MCP、插件），“会话”页列出最近的会话并可以恢复。
 - 会话恢复：退出后重新打开 cozzle，工作区、标签页和浏览器地址都会恢复，之前运行中的智能体会话通过 `--resume` 继续。

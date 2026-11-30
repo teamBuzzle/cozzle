@@ -354,7 +354,8 @@ impl CozzleApp {
     pub(super) fn saved_split(&self) -> Option<crate::session::SavedSplit> {
         let split = self.split.as_ref()?;
         let w = self.split_workspace()?;
-        let index = |id: usize| self.find_tab(id).map(|(_, t)| t);
+        // 저장하지 않는 에이전트 팀 팀원 탭을 뺀 자리로 적는다.
+        let index = |id: usize| self.find_tab(id).map(|(w, t)| self.saved_index(w, t));
         Some(crate::session::SavedSplit {
             workspace: w,
             panes: [index(split.shown[0])?, index(split.shown[1])?],

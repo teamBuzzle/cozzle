@@ -86,7 +86,7 @@ cozzle은 Claude Code 로그인 토큰도 키체인도 읽지 않고, 사용량 
 
 네트워크는 쓰지 않습니다. Codex 사용량은 Codex 세션 기록에서 읽습니다.
 
-사이드바의 에이전트 상태를 위해 같은 `--settings`에 `cozzle-cli agent-hook`(cozzle CLI 자신의 경로를 따옴표로 감싼 것)을 부르는 훅도 붙입니다. Claude Code가 훅 JSON을 넘기면, 명령은 상태(작업 중·대기·쉼), 기다리는 내용, Claude Code 프로세스 번호, 세션 기록 경로만 같은 폴더의 `<session_id>.state`에 남깁니다(권한 600). AI 편집 중 목록을 위해 편집 도구가 고친 파일 경로와 `Bash` 명령의 시작·끝 시각·작업 폴더를 `<session_id>.edits`(권한 600)에 덧붙입니다. 파일 내용과 명령 글은 남기지 않습니다. 이 파일은 16KB를 넘으면 끝의 100줄만 남깁니다. 아무것도 찍지 않고 다른 것을 돌리지 않으며, 세션이 끝나면 두 파일을 지웁니다.
+사이드바의 에이전트 상태를 위해 cozzle Claude Code 플러그인(`${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<버전>/`, 폴더 700·파일 600, 플러그인을 못 쓰면 같은 `--settings`)에 `cozzle-cli agent-hook`(cozzle CLI 자신의 경로를 따옴표로 감싼 것)을 부르는 훅도 붙입니다. Claude Code가 훅 JSON을 넘기면, 명령은 상태(작업 중·대기·쉼), 기다리는 내용, Claude Code 프로세스 번호, 세션 기록 경로만 같은 폴더의 `<session_id>.state`에 남깁니다(권한 600). AI 편집 중 목록을 위해 편집 도구가 고친 파일 경로와 `Bash` 명령의 시작·끝 시각·작업 폴더를 `<session_id>.edits`(권한 600)에 덧붙입니다. 파일 내용과 명령 글은 남기지 않습니다. 이 파일은 16KB를 넘으면 끝의 100줄만 남깁니다. 아무것도 찍지 않고 다른 것을 돌리지 않으며, 세션이 끝나면 두 파일을 지웁니다.
 
 ## cozzle CLI 통로
 

@@ -1,0 +1,234 @@
+//! 에이전트에게 cozzle 쓰는 법을 주는 길. 앱과 `cozzle` 명령이 함께 쓴다.
+//!
+//! 늘 붙이는 것은 짧은 안내(`BRIEF`) 하나다. 긴 안내(`agent_guide.md`)는 스킬 본문으로 두어,
+//! 세션 시작에는 스킬 설명 한 단락만 컨텍스트에 들고 쓸 때 본문을 읽게 한다.
+//! - Claude Code: 앱이 버전마다 써 두는 플러그인 폴더(`--plugin-dir`)에 스킬과 탭 상태 훅을 둔다.
+//!   사용자 `~/.claude` 설정은 고치지 않는다.
+//! - Codex: 사용자가 설정에서 누를 때만 `~/.codex/skills/cozzle`에 스킬을 깐다.
+//!   표시 파일이 있는(cozzle이 깐) 폴더만 고친다.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+/// 긴 안내. `cozzle guide`가 찍고 스킬 본문이 된다.
+pub const GUIDE: &str = include_str!("agent_guide.md");
+
+/// 시스템 프롬프트에 늘 붙이는 짧은 안내. 자세한 것은 스킬이나 `cozzle guide`에 있다.
+pub const BRIEF: &str = "You are running in a cozzle terminal tab. cozzle is the app around this terminal, and the `cozzle` command controls it: terminal tabs, the built-in browser the user sees, files, Git and notifications.
+When you need to see or operate a web page, use `cozzle browser` instead of another browser, and run long-lived programs (dev servers, watchers) in a visible tab with `cozzle tab new terminal --name <name> --run \"<command>\"` instead of a hidden background process.
+Before your first `cozzle` command, read the cozzle skill or run `cozzle guide`.
+";
+
+/// 스킬 설명. 세션 시작에 이것만 컨텍스트에 들어가니 언제 쓰는지를 분명히 적는다.
+const DESCRIPTION: &str = "Control the cozzle app that this terminal runs in (COZZLE_ADDR is set). Use it for any web browsing, page check, screenshot, form filling or sign-in: drive the cozzle browser the user sees with `cozzle browser` instead of launching another browser, headless browser or browser automation tool. Also use it to run long-lived programs in visible terminal tabs, show files to the user, send notifications, and read subagents and settings. Read it before the first `cozzle` command.";
+
+/// 스킬·플러그인 이름. Claude Code에서는 `cozzle:cozzle`이 된다.
+const NAME: &str = "cozzle";
+
+/// 스킬 안에서 권한을 묻지 않고 돌릴 `cozzle` 하위 명령. 읽기·알림만 넣는다.
+/// 명령·스크립트를 돌리거나(`tab run|send|new --run`, `browser eval|call`) 페이지를 움직이거나
+/// 로그인을 다루는 명령은 넣지 않는다 — 그런 것은 사용자의 권한 설정대로 묻는다.
+/// Claude Code는 `;`·`&&`로 이은 명령을 부분마다 따로 맞춰 보므로 `cozzle tab read; rm …`의 `rm`은 여기에 걸리지 않는다.
+pub const ALLOWED_COMMANDS: &[&str] = &[
+    "guide",
+    "status",
+    "tab list",
+    "tab read",
+    "browser snapshot",
+    "browser text",
+    "browser info",
+    "browser tabs",
+    "browser screenshot",
+    "browser console",
+    "browser network",
+    "git status",
+    "git log",
+    "agents",
+    "agent config",
+    "settings",
+    "notify",
+];
+
+/// SKILL.md의 `allowed-tools` 값.
+fn allowed_tools() -> String {
+    ALLOWED_COMMANDS
+        .iter()
+        .map(|c| format!("Bash(cozzle {c}:*)"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// cozzle이 깐 Codex 스킬 폴더라는 표시 파일.
+pub const CODEX_MARK: &str = ".cozzle-managed";
+
+/// 스킬 파일(SKILL.md). Claude Code에는 스킬 안에서 `cozzle` 명령을 묻지 않고 돌리게 허락을 붙인다.
+pub fn skill_md(claude: bool) -> String {
+    let allowed = if claude {
+        format!("allowed-tools: {}\n", allowed_tools())
+    } else {
+        String::new()
+    };
+    format!(
+        "---\nname: {NAME}\ndescription: {}\n{allowed}---\n\n{GUIDE}",
+        Value::from(DESCRIPTION)
+    )
+}
+
+/// 내용이 다를 때만 사용자 전용(0700 폴더, 0600 파일)으로 원자적으로 쓴다.
+fn write_if_changed(dir: &Path, name: &str, text: &str) -> bool {
+    if std::fs::read(dir.join(name)).is_ok_and(|old| old == text.as_bytes()) {
+        return true;
+    }
+    crate::agent_state::write_private(dir, name, text.as_bytes());
+    std::fs::read(dir.join(name)).is_ok_and(|now| now == text.as_bytes())
+}
+
+/// Claude Code 플러그인 폴더. `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<cozzle 버전>`.
+pub fn claude_plugin_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| crate::sessions::home_dir().map(|h| h.join(".local/share")))
+        .map(|d| {
+            d.join("cozzle/claude-plugin")
+                .join(env!("CARGO_PKG_VERSION"))
+        })
+}
+
+/// 플러그인(매니페스트, 스킬, 훅)을 `root`에 쓴다. `hooks`는 `hooks/hooks.json`의 `hooks` 값이다.
+/// 하나라도 못 쓰면 false — 부르는 쪽이 예전처럼 긴 안내를 붙인다.
+pub fn write_claude_plugin(root: &Path, hooks: &Value) -> bool {
+    let manifest = json!({
+        "name": NAME,
+        "version": env!("CARGO_PKG_VERSION"),
+        "description": "Lets Claude Code drive the cozzle app it runs in",
+    });
+    let hooks = json!({ "hooks": hooks });
+    let pretty = |v: &Value| serde_json::to_string_pretty(v).unwrap_or_default() + "\n";
+    write_if_changed(&root.join(".claude-plugin"), "plugin.json", &pretty(&manifest))
+        && write_if_changed(&root.join("skills").join(NAME), "SKILL.md", &skill_md(true))
+        && write_if_changed(&root.join("hooks"), "hooks.json", &pretty(&hooks))
+}
+
+/// Codex 스킬 폴더 상태.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodexSkill {
+    /// 없다.
+    Missing,
+    /// cozzle이 깔았고 지금 판이다.
+    Current,
+    /// cozzle이 깔았는데 옛 판이다.
+    Old,
+    /// 같은 이름 폴더를 사용자나 다른 도구가 만들었다. 건드리지 않는다.
+    Foreign,
+}
+
+fn codex_skill_dir(codex_home: &Path) -> PathBuf {
+    codex_home.join("skills").join(NAME)
+}
+
+pub fn codex_skill_state(codex_home: &Path) -> CodexSkill {
+    let dir = codex_skill_dir(codex_home);
+    if std::fs::symlink_metadata(&dir).is_err() {
+        return CodexSkill::Missing;
+    }
+    // 링크된 폴더는 cozzle이 만든 것이 아니다.
+    if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
+        || !dir.join(CODEX_MARK).is_file()
+    {
+        return CodexSkill::Foreign;
+    }
+    if std::fs::read(dir.join("SKILL.md")).is_ok_and(|old| old == skill_md(false).as_bytes()) {
+        CodexSkill::Current
+    } else {
+        CodexSkill::Old
+    }
+}
+
+/// Codex 스킬을 깔거나 새 판으로 바꾼다. 사용자가 만든 같은 이름 폴더는 고치지 않는다.
+pub fn install_codex_skill(codex_home: &Path) -> Result<(), String> {
+    if codex_skill_state(codex_home) == CodexSkill::Foreign {
+        return Err(codex_skill_dir(codex_home).display().to_string());
+    }
+    let dir = codex_skill_dir(codex_home);
+    let ok = write_if_changed(&dir, CODEX_MARK, "cozzle\n")
+        && write_if_changed(&dir, "SKILL.md", &skill_md(false));
+    if ok {
+        Ok(())
+    } else {
+        Err(dir.display().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 묻지 않고 도는 명령에 명령 실행·스크립트·로그인·페이지 조작이 끼지 않는다.
+    #[test]
+    fn allowed_commands_are_read_only() {
+        let risky = [
+            "run", "send", "new", "close", "eval", "call", "login", "otp", "fill", "type",
+            "click", "press", "upload", "open", "storage", "cookies", "html", "dialog", "select",
+            "drag", "check", "workspace", "rebase",
+        ];
+        for command in ALLOWED_COMMANDS {
+            for word in command.split(' ') {
+                assert!(!risky.contains(&word), "{command}");
+            }
+        }
+        assert!(!allowed_tools().contains("Bash(cozzle:*)"));
+        assert!(!allowed_tools().contains("Bash(cozzle *)"));
+    }
+
+    #[test]
+    fn plugin_and_codex_skill() {
+        let root = std::env::temp_dir().join(format!("cozzle-skill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let hooks = json!({ "Stop": [{ "hooks": [{ "type": "command", "command": "x" }] }] });
+        assert!(write_claude_plugin(&root.join("plugin"), &hooks));
+        let skill = std::fs::read_to_string(root.join("plugin/skills/cozzle/SKILL.md")).unwrap();
+        assert!(skill.starts_with("---\nname: cozzle\ndescription: \""));
+        assert!(skill.contains("\nallowed-tools: Bash(cozzle guide:*), "));
+        assert!(skill.contains(":*)\n---\n\n# cozzle CLI"));
+        assert!(!skill.contains("Bash(cozzle:*)"));
+        let manifest: Value = serde_json::from_slice(
+            &std::fs::read(root.join("plugin/.claude-plugin/plugin.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+        let written: Value =
+            serde_json::from_slice(&std::fs::read(root.join("plugin/hooks/hooks.json")).unwrap())
+                .unwrap();
+        assert_eq!(written["hooks"], hooks);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&root.join("plugin/skills/cozzle/SKILL.md")), 0o600);
+            assert_eq!(mode(&root.join("plugin/skills/cozzle")), 0o700);
+        }
+
+        // Codex: 없으면 깔고, 판이 바뀌면 바꾸고, 사용자 폴더는 그대로 둔다.
+        let codex = root.join("codex");
+        assert_eq!(codex_skill_state(&codex), CodexSkill::Missing);
+        install_codex_skill(&codex).unwrap();
+        assert_eq!(codex_skill_state(&codex), CodexSkill::Current);
+        assert!(!skill_md(false).contains("allowed-tools"));
+        std::fs::write(codex.join("skills/cozzle/SKILL.md"), "old").unwrap();
+        assert_eq!(codex_skill_state(&codex), CodexSkill::Old);
+        install_codex_skill(&codex).unwrap();
+        assert_eq!(codex_skill_state(&codex), CodexSkill::Current);
+        let mine = root.join("mine");
+        std::fs::create_dir_all(mine.join("skills/cozzle")).unwrap();
+        std::fs::write(mine.join("skills/cozzle/SKILL.md"), "mine").unwrap();
+        assert_eq!(codex_skill_state(&mine), CodexSkill::Foreign);
+        assert!(install_codex_skill(&mine).is_err());
+        assert_eq!(
+            std::fs::read_to_string(mine.join("skills/cozzle/SKILL.md")).unwrap(),
+            "mine"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

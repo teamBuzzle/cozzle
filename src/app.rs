@@ -319,10 +319,16 @@ struct Anim {
 /// 셸이 사용자 설정을 다 읽은 뒤에 정의되므로 PATH 순서와 상관없이 이긴다.
 /// 실행 파일은 `agent-args`가 고른다. PATH에 없으면 알려진 설치 자리(앱 번들 등)의 경로를 낸다.
 /// `cozzle` 명령이 실패하면 그냥 실행한다. 앞의 공백은 셸 기록에 남지 않게 하려는 것이다.
+/// 같은 줄에서 rc가 PATH 앞에 붙인 폴더보다 앱 bin(`cozzle`, tmux 흉내)을 앞에 두고,
+/// 진짜 tmux 밖이면 에이전트 팀이 칸을 cozzle 탭으로 띄우게 tmux 표시를 준다(tmux_shim).
+/// rc를 읽은 뒤에 주므로 "tmux 밖이면 tmux를 켠다" 같은 rc 설정은 그대로 돈다.
+/// 표시를 보면 tmux 통과 묶음으로 OSC를 싸는 프로그램이 있어 터미널 호스트가 푼다(pty_host).
 fn agent_functions() -> &'static str {
     let shell = std::env::var("SHELL").unwrap_or_default();
     if shell.ends_with("zsh") || shell.ends_with("bash") || shell.ends_with("/sh") {
         concat!(
+            " [ -n \"$COZZLE_BIN\" ] && PATH=\"$COZZLE_BIN:$PATH\";",
+            " [ -z \"$TMUX\" ] && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
             " claude() { __ct=0; [ -t 0 ] && [ -t 1 ] && __ct=1; __cz=$(COZZLE_AGENT_TTY=$__ct \"$COZZLE_CLI\" agent-args claude \"$@\") || __cz='command claude \"$@\"'; eval \"$__cz\"; };",
             " codex() { __ct=0; [ -t 0 ] && [ -t 1 ] && __ct=1; __cz=$(COZZLE_AGENT_TTY=$__ct \"$COZZLE_CLI\" agent-args codex \"$@\") || __cz='command codex \"$@\"'; eval \"$__cz\"; };",
             " clear\n"
@@ -2150,10 +2156,19 @@ impl CozzleApp {
         let active_id = (workspace == self.active_workspace)
             .then(|| ws.tabs.get(self.active_tab).map(|t| t.id))
             .flatten();
-        let mut index = 0;
+        // 리더를 닫으면 그 에이전트 팀 팀원 탭도 닫는다(tmux_shim).
+        let closed: Vec<usize> = ws
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(i, tab)| close(*i, tab.id))
+            .map(|(_, tab)| tab.id)
+            .collect();
+        let mut index: usize = 0;
         let mut first_closed = None;
         ws.tabs.retain(|tab| {
-            let keep = !close(index, tab.id);
+            let keep = !closed.contains(&tab.id)
+                && !tab.leader.is_some_and(|leader| closed.contains(&leader));
             if !keep {
                 first_closed.get_or_insert(index);
             }
@@ -7525,6 +7540,18 @@ impl CozzleApp {
         crate::session::save(&self.saved_state(cx));
     }
 
+    /// 저장할 탭 목록에서의 자리. 저장하지 않는 팀원 탭을 빼고 세며, 팀원 탭이면 그 리더 자리.
+    pub(super) fn saved_index(&self, w: usize, t: usize) -> usize {
+        let Some(ws) = self.workspaces.get(w) else {
+            return t;
+        };
+        let t = match ws.tabs.get(t).and_then(|tab| tab.leader) {
+            Some(leader) => ws.tabs.iter().position(|tab| tab.id == leader).unwrap_or(t),
+            None => t,
+        };
+        saved_position(ws.tabs.iter().map(|tab| tab.leader.is_some()), t)
+    }
+
     /// 다시 켤 때 복원할 상태.
     fn saved_state(&self, cx: &App) -> crate::session::Saved {
         let workspaces: Vec<crate::session::SavedWorkspace> = self
@@ -7533,9 +7560,11 @@ impl CozzleApp {
             .map(|ws| crate::session::SavedWorkspace {
                 root: ws.root.clone(),
                 open: ws.open,
+                // 에이전트 팀 팀원 탭은 리더와 함께 사는 것이라 저장하지 않는다.
                 tabs: ws
                     .tabs
                     .iter()
+                    .filter(|tab| tab.leader.is_none())
                     .map(|tab| {
                         let cwd = tab
                             .terminal
@@ -7575,7 +7604,7 @@ impl CozzleApp {
         crate::session::Saved {
             workspaces,
             active_workspace: self.active_workspace,
-            active_tab: self.active_tab,
+            active_tab: self.saved_index(self.active_workspace, self.active_tab),
             split: self.saved_split(),
             sidebar: Some(crate::session::Side {
                 width: self.sidebar_width,
@@ -7971,7 +8000,7 @@ impl CozzleApp {
         let now = unix_now();
         let used = self.settings.usage_display == "used";
         let agent = |name: &'static str, color: Rgba, usage: &AgentUsage| {
-            let model = usage.model.as_deref().map(display_model);
+            let model = model_label(usage);
             let hint = usage::missing_model_window(usage).map(|family| {
                 let mut family = family.to_owned();
                 family[..1].make_ascii_uppercase();
@@ -8003,6 +8032,18 @@ impl CozzleApp {
                             d.tooltip(move |_, cx| cx.new(|_| Tip(hint.clone().into())).into())
                         })
                 }))
+                // 한도를 못 읽은 것과 0%를 구별한다(API 키, 옛 Claude Code, 상태 줄을 직접 준 실행 등).
+                .when(usage.limits.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("usage-no-limits-{name}")))
+                            .text_color(theme::text_muted())
+                            .child(tr("app.usage.no_limits"))
+                            .tooltip(|_, cx| {
+                                cx.new(|_| Tip(tr("app.usage.no_limits_tip").into())).into()
+                            }),
+                    )
+                })
                 .children(gauges(usage, now, used).into_iter().map(|g| {
                     let tip = g.tip.clone();
                     div()
@@ -8114,6 +8155,26 @@ fn display_model(model: &str) -> String {
     model.trim_start_matches("claude-").to_owned()
 }
 
+/// 저장하지 않는 탭(`skipped`가 참)을 빼고 셌을 때 `t`번째 탭의 자리.
+fn saved_position(skipped: impl Iterator<Item = bool>, t: usize) -> usize {
+    skipped.take(t).filter(|skip| !skip).count()
+}
+
+/// 상태 줄의 모델 글: 상태 줄이 준 이름(없으면 모델 ID), 노력 단계, 빠른 모드면 ⚡.
+fn model_label(usage: &AgentUsage) -> Option<String> {
+    let mut label = usage
+        .model_name
+        .clone()
+        .or_else(|| usage.model.as_deref().map(display_model))?;
+    if let Some(effort) = &usage.effort {
+        label = format!("{label} {effort}");
+    }
+    if usage.fast {
+        label.push_str(" ⚡");
+    }
+    Some(label)
+}
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -8139,7 +8200,8 @@ impl CozzleApp {
             serde_json::json!({
                 "agent": name,
                 "visible": on,
-                "model": usage.model.as_deref().map(display_model),
+                "model": model_label(usage),
+                "limits_known": !usage.limits.is_empty(),
                 "model_hint": usage::missing_model_window(usage),
                 "gauges": gauges(usage, now, used).iter().map(|g| serde_json::json!({
                     "label": g.label,
@@ -8278,6 +8340,31 @@ fn shell_quote(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saved_position_skips_teammates() {
+        // 리더, 팀원, 팀원, 다른 탭.
+        let skipped = [false, true, true, false];
+        assert_eq!(super::saved_position(skipped.into_iter(), 3), 1);
+        assert_eq!(super::saved_position(skipped.into_iter(), 0), 0);
+    }
+
+    #[test]
+    fn model_label_prefers_status_line() {
+        let mut usage = super::AgentUsage {
+            model: Some("claude-opus-5-5".into()),
+            ..Default::default()
+        };
+        assert_eq!(super::model_label(&usage).as_deref(), Some("opus-5-5"));
+        usage.model_name = Some("Opus 5.5".into());
+        usage.effort = Some("medium".into());
+        usage.fast = true;
+        assert_eq!(
+            super::model_label(&usage).as_deref(),
+            Some("Opus 5.5 medium \u{26a1}")
+        );
+        assert_eq!(super::model_label(&super::AgentUsage::default()), None);
+    }
+
     #[test]
     fn closes_idle_tabs_without_asking() {
         // (번호, 저장 안 함, 프로그램이 돎). 쉬는 셸은 돎이 아니다(터미널이 정한다).

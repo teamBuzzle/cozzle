@@ -359,21 +359,29 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
         let mut scan = program_status::Scanner::default();
+        // 앱 터미널의 `TMUX` 표시를 본 프로그램이 tmux 통과 묶음으로 싼 OSC를 푼다(tmux_shim).
+        let mut unwrap = crate::tmux_shim::Unwrap::default();
         loop {
             let n = match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
-            program_status_events(&s, scan.feed(&buf[..n]));
+            // 읽은 바이트가 있으면 출력으로 친다. 묶음 중간이라 풀린 글이 아직 없어도 프로그램은 쓰고 있다.
             lock(&s.seen).output = Some(Instant::now());
+            let data = unwrap.feed(&buf[..n]);
+            if data.is_empty() {
+                continue;
+            }
+            // 묶음으로 싸인 OSC 7501도 푼 뒤에 읽는다.
+            program_status_events(&s, scan.feed(&data));
             let mut out = lock(&s.out);
-            out.ring.extend(&buf[..n]);
+            out.ring.extend(&data);
             let over = out.ring.len().saturating_sub(RING);
             out.ring.drain(..over);
             let gone = out
                 .client
                 .as_ref()
-                .is_some_and(|c| !send(c, &Frame::Data(buf[..n].to_vec())));
+                .is_some_and(|c| !send(c, &Frame::Data(data)));
             if gone {
                 out.client = None;
             }
@@ -408,7 +416,7 @@ fn working(s: &Session, now: Instant) -> bool {
     let reported = fg["pid"]
         .as_u64()
         .filter(|_| agent == crate::sessions::Agent::Claude)
-        .and_then(|pid| agent_state::read(u32::try_from(pid).ok()?));
+        .and_then(|pid| agent_state::read(u32::try_from(pid).ok()?).state);
     seen.stream = agent_state::stream_step(seen.stream, seen.output, seen.input, now);
     agent_state::keeps_awake(agent_state::decide(reported, &seen.stream, now).as_ref())
 }

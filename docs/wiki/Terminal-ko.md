@@ -188,7 +188,10 @@ cozzle 터미널 안에서만 아래가 준비됩니다.
 - `cozzle` 명령과 환경 변수 `COZZLE_ADDR`, `COZZLE_TOKEN`, `COZZLE_PID`(앱 프로세스), `COZZLE_TAB`, `COZZLE_CLI`, `COZZLE_WORKSPACE`(워크스페이스 루트). 이어지는 터미널에는 `COZZLE_TERM`(터미널 호스트 안의 번호)도 들어갑니다. [cozzle 명령](Cozzle-CLI-ko.md)
 - 셸이 zsh·bash·sh면 `claude`, `codex` 셸 함수. 에이전트를 켤 때 안내와 권한 옵션을 붙입니다. [AI 에이전트](AI-Agents-ko.md)
 
-셸이 시작할 때 cozzle이 이 함수 정의를 입력하고 `clear`로 화면을 지웁니다. 정의 줄은 앞에 공백을 붙여 셸 기록에 남지 않게 합니다.
+- 셸 시작 파일(rc)을 읽은 뒤 cozzle 명령 폴더(`COZZLE_BIN`)를 다시 `PATH` 맨 앞에 둡니다. 시작 파일이 다른 폴더를 앞에 붙여도 그렇습니다. 시작 파일은 고치지 않습니다.
+- 이어지는 터미널이 진짜 tmux 밖이면 `TMUX`, `TMUX_PANE`, `CLAUDE_CODE_TMUX_TRUECOLOR`와, 에이전트 팀 팀원을 탭으로 여는 `tmux` 명령. [AI 에이전트](AI-Agents-ko.md#cozzle-탭의-팀원)를 보세요. 시작 파일 뒤에 넣으므로 `TMUX`가 비었을 때 tmux를 켜는 시작 파일도 그대로 돕니다.
+
+셸이 시작할 때 cozzle이 이 줄과 함수 정의를 입력하고 `clear`로 화면을 지웁니다. 정의 줄은 앞에 공백을 붙여 셸 기록에 남지 않게 합니다.
 
 [^readme]: [README.md](../../README.md)
 [^term-find]: [src/term_find.rs](../../src/term_find.rs)

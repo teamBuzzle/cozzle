@@ -188,7 +188,10 @@ Only cozzle terminals get:
 - The `cozzle` command and the environment variables `COZZLE_ADDR`, `COZZLE_TOKEN`, `COZZLE_PID` (the app process), `COZZLE_TAB`, `COZZLE_CLI` and `COZZLE_WORKSPACE` (the workspace root), plus `COZZLE_TERM` (the terminal's number in the terminal host) in persistent terminals. See [cozzle CLI](Cozzle-CLI.md).
 - When the shell is zsh, bash or sh, the `claude` and `codex` shell functions. They add the guide and permission options when an agent starts. See [AI agents](AI-Agents.md).
 
-When the shell starts, cozzle types these function definitions and clears the screen with `clear`. Each definition line starts with a space so that it stays out of the shell history.
+- After your shell startup files run, cozzle's command folder (`COZZLE_BIN`) goes back to the front of `PATH`, even when your startup files put other folders first. Your startup files are not changed.
+- Outside a real tmux, in persistent terminals, `TMUX`, `TMUX_PANE` and `CLAUDE_CODE_TMUX_TRUECOLOR`, and a `tmux` command that opens agent team teammates as tabs. See [AI agents](AI-Agents.md#teammates-in-cozzle-tabs). Because they are set after your startup files, a startup file that starts tmux when `TMUX` is empty still does.
+
+When the shell starts, cozzle types these lines and function definitions and clears the screen with `clear`. Each definition line starts with a space so that it stays out of the shell history.
 
 [^readme]: [README.md](../../README.md)
 [^term-find]: [src/term_find.rs](../../src/term_find.rs)

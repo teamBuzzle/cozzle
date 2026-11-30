@@ -92,7 +92,9 @@ cozzle tab rename <id> <name>          # an empty name restores the default
 - Without a type, it opens a terminal. It also accepts `shell`, `git`, `터미널`, `브라우저` and `그래프`.
 - Without `--cwd`, it opens in the workspace folder.
 - It only creates the tab and does not change what the user sees or where they type. A tab you do not view still starts running at once.
-- With `--name`, it reuses a tab of the same name and type. A terminal is reused only when its shell is idle, and `--run` runs in that tab.
+- With `--run`, it reuses a terminal started with the same command in the same folder. If the command is still running (the terminal's foreground process group is not the shell), nothing is typed and `reused` is `running`; if it has returned to the prompt, the command runs again and `reused` is `rerun`.
+- With `--name`, it reuses a tab of the same name and type. A terminal is reused only when its shell is idle, and `--run` runs in that tab (`rerun`; `idle` without `--run`).
+- `reused` is `false` for a new tab.
 - `--new` creates a new tab even if one with the same name exists.
 - `--split` shows the tab in the pane next to the current one. `--focus` switches to the tab.
 - Result: `{ id, kind, reused, visible }`[^commands]

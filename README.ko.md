@@ -55,7 +55,7 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - 검색 패널은 워크스페이스 전체에서 `git grep`을 돌립니다(추적·미추적 파일 모두).
 
 **Claude Code·Codex 통합**
-- cozzle 터미널(zsh, bash, sh)에서 `claude`나 `codex`를 실행하면 cozzle CLI 안내를 에이전트에게 넘깁니다(Claude Code는 `--append-system-prompt`, Codex는 `developer_instructions`). 그래서 에이전트가 브라우저·터미널·편집기를 직접 다룰 수 있다는 걸 압니다. `claude mcp`, `codex login` 같은 하위 명령은 건드리지 않습니다.
+- cozzle 터미널(zsh, bash, sh)에서 `claude`나 `codex`를 실행하면 cozzle CLI 안내를 에이전트에게 넘깁니다(Claude Code는 짧은 안내와 `--plugin-dir`로 주는 `cozzle` 스킬 플러그인, Codex는 짧은 `developer_instructions`와 설정에서 깔 수 있는 스킬). 그래서 에이전트가 브라우저·터미널·편집기를 직접 다룰 수 있다는 걸 압니다. `claude mcp`, `codex login` 같은 하위 명령은 건드리지 않습니다.
 - 상태 줄에 돌고 있는 에이전트의 모델, 남은 컨텍스트, 남은 요금제 한도(5시간·주간)를 보여 줍니다.
 - 에이전트 패널의 구성 탭에서 이 워크스페이스의 Claude Code·Codex 구성(CLAUDE.md·AGENTS.md·스킬·규칙·명령·에이전트·MCP·플러그인)을, 세션 탭에서 최근 세션을 보고 이어서 엽니다.
 - 세션 복원: cozzle을 껐다 켜면 워크스페이스·탭·브라우저 주소가 돌아오고, 돌던 에이전트 세션은 `--resume`으로 이어집니다.

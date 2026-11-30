@@ -10,7 +10,7 @@ UI labels below are given in English. The user's UI may be in another language, 
 <background_programs>
 - When you start a long-lived program (dev server, watcher, database, queue worker, tunnel, log follower), run it in a cozzle terminal tab with `cozzle tab new terminal --name <name> --run "<command>"`, unless the user asks for another way.
 - Do not hide it with `&`, `nohup`, `disown`, `setsid`, detached `screen`/`tmux`, or your tool's background mode (such as `run_in_background`), because the user cannot see or stop such processes.
-- Before creating one, find a tab for the same purpose with `cozzle tab list` and reuse it. A busy terminal with the same name is not reused (a new tab appears), so check it with `tab read` first. Read output with `cozzle tab read <id>` and close the tab with `cozzle tab close <id>` when done.
+- `tab new terminal --run "<command>"` reuses a terminal started with the same command in the same folder: `reused: running` means it is still running and nothing was typed, `rerun` means it had returned to the prompt and ran again. A busy terminal that only shares the `--name` is not reused (a new tab appears), so check it with `tab read` first. Read output with `cozzle tab read <id>` and close the tab with `cozzle tab close <id>` when done.
 - Run one-shot commands (a build, tests, `git status`) in your own shell.
 </background_programs>
 
@@ -124,7 +124,7 @@ cozzle browser back | forward | reload    # wait like open; back/forward fail wh
 cozzle browser info                       # url of the page shown now (not a load still in progress), title
 cozzle browser tabs                       # id, url, title, visible, opener
 cozzle browser device <fit|mobile|tablet|pc|tv>
-cozzle browser snapshot [--max 300]       # visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames
+cozzle browser snapshot [--max 300]       # visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames; pageTools (WebMCP), savedLogin
 cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path (macOS); --full stitches up to 16000px
 cozzle browser text [--max 8000]          # page text incl. same-origin iframes
 cozzle browser html [css] [--max 20000]   # outerHTML
@@ -161,7 +161,7 @@ cozzle browser extensions                 # name, version, enabled, @match
 Tabs and workspaces:
 cozzle status                             # all workspaces and tabs
 cozzle tab list                           # visible: main|split|hidden; pane: 1 left/top, 2 right/bottom, null unsplit
-cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split [--direction right|down]] [--new] [--focus]  # same name and kind is reused (reused: true; terminals only when idle, --run runs there); --new forces a new tab
+cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split [--direction right|down]] [--new] [--focus]  # same command and folder is reused (reused: running|rerun); same name and kind too (terminals only when idle; idle|rerun); --new forces a new tab
 cozzle tab split <id> [--direction right|down]  # show it in the other pane, creating the split if needed
 cozzle tab unsplit                        # close the split; tabs stay, pane 2 tabs follow pane 1
 cozzle tab run <id|self> <command>        # type and press Enter

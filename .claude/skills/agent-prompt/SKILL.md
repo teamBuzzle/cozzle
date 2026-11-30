@@ -5,7 +5,7 @@ description: Write or edit the prompt that cozzle injects into Claude Code and C
 
 # Writing cozzle's agent prompt
 
-cozzle starts Claude Code and Codex with `src/agent_guide.md` appended to their system prompt (`src/bin/cozzle-cli.rs` embeds it with `include_str!`). Every agent session in a cozzle terminal pays for it in tokens and follows it literally, so it has to be short, exact and unambiguous.
+cozzle appends only a three-sentence note (`BRIEF` in `src/agent_skill.rs`) to the system prompt of Claude Code and Codex. `src/agent_guide.md` is the body of the `cozzle` skill (a Claude Code plugin passed with `--plugin-dir`, or a Codex skill the user installs from Settings) and what `cozzle guide` prints; when the plugin cannot be written, the whole guide is appended as before. The skill `description` in `src/agent_skill.rs` is what every session loads, so it must say exactly when to use the skill. Agents follow the guide literally, so it has to be short, exact and unambiguous. Keep `ALLOWED_COMMANDS` (commands the skill runs without a permission prompt) read-only.
 
 This skill follows Anthropic's prompting best practices for current Claude models:
 https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices

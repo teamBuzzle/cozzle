@@ -55,7 +55,7 @@ Windows (x86_64): baixe `cozzle-<versão>-windows-x86_64.zip` em [Releases](http
 - O painel de busca executa `git grep` em todo o workspace (arquivos rastreados e não rastreados).
 
 **Integração com Claude Code e Codex**
-- Ao rodar `claude` ou `codex` em um terminal do cozzle (zsh, bash ou sh), o cozzle passa ao agente o guia da CLI do cozzle (`--append-system-prompt` no Claude Code, `developer_instructions` no Codex), para que ele saiba que pode controlar o navegador, os terminais e o editor. Subcomandos como `claude mcp` ou `codex login` não são alterados.
+- Ao rodar `claude` ou `codex` em um terminal do cozzle (zsh, bash ou sh), o cozzle passa ao agente o guia da CLI do cozzle (uma nota curta e um plugin com a skill `cozzle` via `--plugin-dir` no Claude Code; uma nota curta em `developer_instructions` no Codex, com a skill instalável nas Configurações), para que ele saiba que pode controlar o navegador, os terminais e o editor. Subcomandos como `claude mcp` ou `codex login` não são alterados.
 - A barra de status mostra o modelo de cada agente em execução, a janela de contexto restante e os limites restantes do plano (5 horas e semanal).
 - O painel Agente mostra a configuração do Claude Code e do Codex no workspace (CLAUDE.md, AGENTS.md, skills, regras, comandos, agentes, MCP, plugins) e, na aba Sessões, as sessões recentes para retomar.
 - Restauração de sessão: feche e reabra o cozzle e seus workspaces, abas e endereços do navegador voltam; as sessões de agentes que estavam rodando continuam com `--resume`.

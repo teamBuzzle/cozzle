@@ -54,14 +54,20 @@ cozzle 터미널(셸이 zsh·bash·sh일 때)에는 `claude`·`codex` 셸 함수
 
 | 도구 | 붙는 인자 | 조건 |
 |---|---|---|
-| Claude Code | `--append-system-prompt <cozzle 안내>` | 항상 |
+| Claude Code | `--append-system-prompt-file <짧은 cozzle 안내>`와 `--plugin-dir <cozzle 플러그인>` | 항상. 플러그인 폴더를 못 쓰면 대신 긴 안내 전체 |
 | Claude Code | `--permission-mode bypassPermissions` | [권한 확인 없이 실행](#권한-확인-없이-실행)이 켜져 있고, 터미널에서 직접 입력했고(입력·출력이 모두 터미널), 권한 방식을 직접 정하지 않았을 때(`--permission-mode`, `--allow-dangerously-skip-permissions`, `--dangerously-skip-permissions`, `--cloud`, `--teleport`) |
-| Codex | `-c developer_instructions=<cozzle 안내>` | 항상 |
+| Codex | `-c developer_instructions=<짧은 cozzle 안내>` | 항상 |
 | Codex | `--dangerously-bypass-approvals-and-sandbox` | 권한 확인 없이 실행이 켜져 있고, 터미널에서 직접 입력했고, 그 옵션이나 `--yolo`, `--full-auto`, `-s`/`--sandbox`, `-a`/`--ask-for-approval`을 직접 주지 않았을 때 |
 
 `claude mcp list`, `claude update`, `codex login`, `--version`, `--help` 같은 하위 명령에는 아무것도 붙이지 않습니다. 안내 없이 원래 명령을 쓰려면 `command claude`, `command codex`로 실행하세요.
 
+짧은 안내(세 문장)는 `cozzle` 명령으로 앱을 움직이고, 웹은 `cozzle browser`로 보며, 먼저 cozzle 스킬이나 `cozzle guide`를 읽으라는 내용입니다. 사용자가 준 `--append-system-prompt`·`--plugin-dir`도 그대로 함께 붙습니다.
+
+긴 안내는 스킬입니다. cozzle은 버전마다 Claude Code 플러그인을 `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<버전>/`에 씁니다(폴더 권한 700, 파일 600). 안에는 `cozzle` 스킬(`skills/cozzle/SKILL.md`, 세션은 본문이 필요할 때까지 짧은 설명만 읽습니다)과 에이전트 상태 훅(`hooks/hooks.json`)이 있습니다. 사용자 `~/.claude` 설정은 고치지 않습니다. 스킬 안에서는 읽기 명령(`cozzle guide`, `status`, `tab list`, `tab read`, `browser snapshot`, `text`, `info`, `tabs`, `screenshot`, `console`, `network`, `git status`, `git log`, `agents`, `agent config`, `settings`)과 `cozzle notify`만 권한을 묻지 않습니다. 명령·스크립트를 돌리거나 페이지를 움직이거나 로그인하는 명령은 사용자 권한 설정대로 묻습니다. Codex는 **설정 → 에이전트 → Codex 스킬 → 설치**를 누르면 같은 스킬을 `~/.codex/skills/cozzle`(`CODEX_HOME`이 있으면 그 아래)에 넣습니다. cozzle이 만들어 `.cozzle-managed` 파일로 표시한 폴더만 고칩니다.
+
 cozzle 안내는 레포의 [`src/agent_guide.md`](https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md)와 같고, 터미널에서 `cozzle guide`로 볼 수 있습니다. 주요 내용:[^agent-guide]
+
+- `browser snapshot` 끝에 다음에 쓸 길이 붙습니다: 그 페이지의 WebMCP 도구(`pageTools`)와 이 사이트에 저장한 로그인(`savedLogin`).
 
 - 웹 화면 확인은 별도 브라우저를 띄우지 말고 cozzle 브라우저 탭을 쓸 것
 - 탭을 늘리지 말고, 같은 용도면 같은 `--name`으로 다시 쓸 것
@@ -95,6 +101,14 @@ Claude Code가 Agent(Task) 도구로 띄운 서브에이전트와 Codex가 `spaw
 - 서브에이전트가 끝나면 마지막 줄에 **완료 · 걸린 시간**이 나옵니다. 탭은 그대로 남고 기록은 더 읽지 않습니다.
 - 서브에이전트 보기 탭은 cozzle을 다시 켜면 되살아나지 않습니다.
 - 보기 탭은 기록 파일만 읽습니다. 보기 탭을 닫아도 서브에이전트는 계속 돕니다.
+
+### cozzle 탭의 팀원
+
+진짜 tmux 밖의 cozzle 터미널은 프로그램에게 tmux 안이라고 알립니다(`TMUX=cozzle,…`, `TMUX_PANE=%<탭>`). 그래서 Claude Code 에이전트 팀(`teammateMode`가 `auto`나 `tmux`)은 팀원을 tmux 창 대신 터미널 탭으로 엽니다. cozzle 명령 폴더의 `tmux`는 Claude Code가 쓰는 칸 명령(`split-window`, `respawn-pane`, `send-keys`, `select-pane -T`, `kill-pane`, `display-message`, `list-panes`, 레이아웃·색 명령은 아무것도 하지 않고 성공)만 맡고, 직접 치는 `tmux`, `tmux attach` 같은 나머지는 진짜 tmux로 넘깁니다.
+
+- 팀원 탭은 보는 화면을 바꾸지 않고 리더 탭 뒤에 놓입니다. 누르면 보고 입력할 수 있습니다.
+- 팀원 탭은 세션에 저장하지 않고, 리더 탭을 닫으면 함께 닫힙니다. 이 길로는 팀원 탭만 바꾸거나 닫을 수 있습니다.
+- `TMUX`를 본 프로그램은 알림·제목·클립보드를 tmux 통과 묶음으로 싸서 보내는데, 터미널 호스트가 풀어 그대로 동작합니다. 24비트 색도 그대로입니다(`CLAUDE_CODE_TMUX_TRUECOLOR=1`). 이 터미널에서 Claude Code는 그림을 화면에 그리지 않습니다.
 
 ### tmux 창의 팀원
 
@@ -161,7 +175,7 @@ Claude Code나 Codex가 도는 사이드바 탭 줄에는 그 터미널 작업 �
 | 노란 **입력 대기** | 권한 확인처럼 사용자의 답을 기다립니다. 도움말에 무엇을 묻는지 나오며, cozzle이 아는 글이면 화면 언어로 바꿉니다. 권한이나 답을 묻는 기다림이면 카드로 이미 알리지 않았을 때 1.5초 뒤 cozzle도 알립니다. 차례를 마치고 쉬는 동안 오는 알림은 기다림이 아닙니다. 그 탭을 볼 때까지 사이드바 줄, 탭, 그 탭이 보이는 칸에 노란 테두리가 둘립니다. Claude Code만 해당합니다 |
 | 초록 체크와 **마침** | 다른 탭을 보는 사이 일을 마쳤습니다. 그 탭을 열면 사라집니다 |
 
-Claude Code 2.1.295부터는 물음에 답하는 터미널에 상태를 터미널 시퀀스(OSC 7501)로 알립니다. cozzle 터미널 호스트가 이 물음에 답하므로, 이 상태가 있으면 가장 앞섭니다. 없으면 훅을 씁니다. [상태 줄](#사용량컨텍스트-표시)을 정하는 같은 `--settings`에 `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`, `SubagentStop`, `PermissionRequest` 이벤트의 `cozzle-cli agent-hook` 훅을 붙입니다. 사용자 훅도 그대로 함께 돕니다. 백그라운드 서브 에이전트의 권한 요청에 답할 때를 빼면 이 훅은 아무것도 찍지 않고 늘 성공으로 끝나 Claude Code 동작을 바꾸지 않습니다. 훅 상태가 `<설정 폴더>/sessions/<pid>.json`보다 앞섭니다(팀원이 살아 있으면 세션 파일은 차례가 끝나도 busy). 다만 `Esc`로 멈춘 차례는 훅이 없어 세션 파일이 쉬는 것으로 바뀌면 끝으로 보고(세션 기록의 마지막 차례가 중단인지도 봅니다), 질문 뒤에 세션 파일이 busy가 되면 터미널에서 답한 것으로 봅니다. 세션 파일의 `shell`(백그라운드 명령만 남음)은 쉬는 것입니다. 대화 압축 뒤의 `SessionStart`는 상태를 바꾸지 않습니다. 상태는 2초마다 확인합니다.[^cli]
+Claude Code 2.1.295부터는 물음에 답하는 터미널에 상태를 터미널 시퀀스(OSC 7501)로 알립니다. cozzle 터미널 호스트가 이 물음에 답하므로, 이 상태가 있으면 가장 앞섭니다. 없으면 훅을 씁니다. cozzle 플러그인에(플러그인을 못 쓰면 [상태 줄](#사용량컨텍스트-표시)을 정하는 같은 `--settings`에) `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`, `SubagentStop`, `PermissionRequest` 이벤트의 `cozzle-cli agent-hook` 훅을 붙입니다. 사용자 훅도 그대로 함께 돕니다. 백그라운드 서브 에이전트의 권한 요청에 답할 때를 빼면 이 훅은 아무것도 찍지 않고 늘 성공으로 끝나 Claude Code 동작을 바꾸지 않습니다. 훅 상태가 `<설정 폴더>/sessions/<pid>.json`보다 앞섭니다(팀원이 살아 있으면 세션 파일은 차례가 끝나도 busy). 다만 `Esc`로 멈춘 차례는 훅이 없어 세션 파일이 쉬는 것으로 바뀌면 끝으로 보고(세션 기록의 마지막 차례가 중단인지도 봅니다), 질문 뒤에 세션 파일이 busy가 되면 터미널에서 답한 것으로 봅니다. 세션 파일의 `shell`(백그라운드 명령만 남음)은 쉬는 것입니다. 대화 압축 뒤의 `SessionStart`는 상태를 바꾸지 않습니다. 상태는 2초마다 확인합니다.[^cli]
 
 둘 다 없으면(cozzle 0.5.0 전에 띄웠거나 cozzle 밖에서 `--resume`으로 연 Claude Code, Codex) 터미널 출력을 봅니다. 에이전트는 일하는 동안 화면을 1초에 여러 번 다시 그리고 프롬프트에서 기다릴 때는 조용합니다. 그래서 두 번 잇달아 확인할 때 출력이 있으면 **작업 중**으로 보이고, 3초 조용하면 돌아갑니다. 키를 누르거나 크기·포커스를 바꾼 뒤 0.3초 안의 출력은 세지 않습니다. 훅이 쉰다고 했어도 출력이 5초 넘게 이어지면 놓친 훅으로 보고 **작업 중**을 보입니다. **입력 대기**는 Claude Code가 알린 상태로만 보입니다.
 
@@ -170,18 +184,18 @@ Claude Code 2.1.295부터는 물음에 답하는 터미널에 상태를 터미�
 에이전트가 cozzle 터미널에서 돌 때만 하단 상태 줄에 나옵니다. 15초마다 새로 읽습니다.[^usage]
 
 ```
-● Claude  opus-5-5   5시간 77% [■■■■□]   주간 93% [■■■■■]   컨텍스트 50% [■■■□□]
+● Claude  Opus 5.5 medium ⚡   5시간 77% [■■■■□]   주간 93% [■■■■■]   컨텍스트 50% [■■■□□]
 ```
 
 한도와 컨텍스트마다 짧은 이름과 작은 배터리가 붙고, 비율 숫자는 배터리 안에 보입니다. **사용량 표시** 설정으로 무엇을 보일지 고릅니다. **남은 양**(기본값)이면 남은 만큼, **사용한 양**이면 쓴 만큼 찹니다. 색은 어느 쪽이든 남은 양을 따라 넉넉하면 초록, 20% 이하 남으면 주황, 10% 이하 남으면 빨강입니다. 마우스를 올리면 전체 이름, 지금 보이는 쪽을 밝힌 비율(`5시간 40% 남음` 또는 `5시간 60% 사용`), 초기화까지 남은 시간(`3시간 12분 후 초기화`)이 보입니다. 값이 바뀌면 채움이 200ms 동안 새 값으로 움직이고, 시스템의 동작 줄이기가 켜져 있으면 바로 바뀝니다.
 
-Claude는 상태 줄에 있는 한도를 모두 보입니다: 5시간, 주간, 모델별 주간(`seven_day_opus`는 **Opus 주간**), 추가 사용(`spend_limit`, **추가 사용 $사용액/$한도**). cozzle이 모르는 모델 키는 뺍니다. Fable처럼 상태 줄에 아직 주간 한도가 오지 않는 모델은 모델 이름만 보이고, 도움말 풍선에 Claude Code에서 `/usage`로 확인하라고 적힙니다.
+Claude는 상태 줄에 있는 한도를 모두 보입니다: 5시간, 주간, 모델별 주간(`seven_day_opus`는 **Opus 주간**), 추가 사용(`spend_limit`, **추가 사용 $사용액/$한도**). cozzle이 모르는 모델 키는 뺍니다. API 키, 옛 Claude Code, `claude -p`, 직접 준 `--settings`처럼 한도를 읽지 못했으면 0% 배터리 대신 **한도 정보 없음**이 보입니다. Fable처럼 상태 줄에 아직 주간 한도가 오지 않는 모델은 모델 이름만 보이고, 도움말 풍선에 Claude Code에서 `/usage`로 확인하라고 적힙니다.
 
 | 항목 | 읽는 곳 |
 |---|---|
-| 모델 | Claude Code 상태 줄(아래 설명). 없거나 기록보다 오래됐으면 그 터미널 작업 폴더의 최신 세션 기록 |
+| 모델 | Claude Code 상태 줄(아래 설명)의 모델 이름, 노력 단계, 빠른 모드면 ⚡. 없거나 기록보다 오래됐으면 그 터미널 작업 폴더의 최신 세션 기록의 모델 ID |
 | 남은 컨텍스트 | Claude Code 상태 줄. 없으면 같은 기록의 마지막 응답 토큰 수. Claude는 창 크기를 200K로 보고, 모델 이름에 `[1m]`이 있거나 200K를 넘었으면 1M으로 봅니다(어림값) |
-| Claude 남은 한도 | 최근 1시간 안에 저장된 Claude Code 상태 줄(`rate_limits`) 중 가장 새것(세션 무관). 없으면 비워 둡니다 |
+| Claude 남은 한도 | 최근 5분 안에 저장된 Claude Code 상태 줄(`rate_limits`) 중 가장 새것(세션 무관). 쉬는 세션의 파일은 다른 세션이 쓴 양을 모르므로 그보다 오래된 것은 쓰지 않습니다. 없으면 **한도 정보 없음** |
 | Codex 한도 | Codex 세션 기록의 `rate_limits` 값(`primary`, `secondary`)과 초기화 시각 |
 
 cozzle 터미널에서 `claude`를 실행하면, cozzle이 상태 줄 명령을 `cozzle-cli statusline`으로 정하는 `--settings`를 붙입니다. 이 명령은 세션마다 상태 줄 JSON을 `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`에 저장한 뒤, 사용자가 정해 둔 상태 줄 명령이 있으면 그것을 돌려 출력을 보여 줍니다. 로그인 토큰은 읽지 않고, 사용량을 묻는 요청도 보내지 않습니다.[^cli]

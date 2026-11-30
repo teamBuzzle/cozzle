@@ -86,6 +86,13 @@ fn bin_dir(cli: &Path) -> Option<PathBuf> {
     std::os::unix::fs::symlink(cli, &link).ok()?;
     #[cfg(not(unix))]
     std::fs::copy(cli, &link).ok()?;
+    // 에이전트 팀의 tmux 칸을 cozzle 탭으로 띄우는 흉내(tmux_shim). 표시가 없으면 진짜 tmux를 돌린다.
+    #[cfg(unix)]
+    {
+        let tmux = dir.join("tmux");
+        let _ = std::fs::remove_file(&tmux);
+        let _ = std::os::unix::fs::symlink(cli, &tmux);
+    }
     Some(dir)
 }
 
@@ -133,6 +140,8 @@ pub fn start() -> std::io::Result<Server> {
             let path = std::env::var("PATH").unwrap_or_default();
             let sep = if cfg!(windows) { ';' } else { ':' };
             env.push(("PATH".to_owned(), format!("{}{sep}{path}", dir.display())));
+            // 사용자 rc가 PATH 앞에 다른 폴더를 붙여도 셸 시작 뒤 이 폴더를 다시 맨 앞에 둔다(agent_functions).
+            env.push(("COZZLE_BIN".to_owned(), dir.to_string_lossy().into_owned()));
         }
     }
     Ok(Server { env, requests })

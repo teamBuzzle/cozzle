@@ -555,7 +555,8 @@
     // 에이전트가 고를 수 있는 요소 목록. 각 요소에 ref(e1, e2…)를 붙인다.
     // 지금 화면에 보이는 요소를 먼저 담고, 남은 자리에 스크롤해야 보이는 요소(offscreen)를 담는다.
     // `hideValues`: 로그인 정보를 채운 문서라 입력 칸 값을 하나도 내보내지 않는다(앱이 정한다).
-    snapshot: (limit = 300, hideValues = false) => {
+    // `savedLogins`: 이 사이트에 저장한 로그인 수(앱이 센다). 끝에 쓸 수 있는 길을 알려 준다.
+    snapshot: (limit = 300, hideValues = false, savedLogins = 0) => {
       const { docs, blocked } = frames();
       const shown = [];
       const below = [];
@@ -595,6 +596,14 @@
       const out = { url: location.href, title: document.title, scroll: `${Math.round(scrollY)}/${document.documentElement.scrollHeight}`, headings, elements };
       if (total > picked.length) out.more = `${total - picked.length}개 더 있음 — --max를 늘리거나 scroll 뒤 다시 snapshot`;
       if (blocked.length) out.crossOriginFrames = blocked.slice(0, 10);
+      // 출력이 다음 할 일을 가르친다: 이 페이지의 WebMCP 도구와 저장한 로그인.
+      let tools = [];
+      try {
+        const listed = window.__cozzleTools && window.__cozzleTools.list();
+        if (listed) tools = listed.tools.slice(0, 20).map((t) => t.name);
+      } catch (_) {}
+      if (tools.length && !hideValues) out.pageTools = `WebMCP 도구 ${tools.join(", ")} — 누르기 전에 \`cozzle browser tools\`로 설명을 보고 \`cozzle browser call <이름> '<json>'\`로 부르세요`;
+      if (savedLogins > 0 && !hideValues) out.savedLogin = `이 사이트에 저장한 로그인 ${savedLogins}개 — 로그인은 \`cozzle browser logins\` 뒤 \`cozzle browser login --account <아이디> --submit\`(eval 먼저 금지)`;
       return out;
     },
     text: (max = 8000) => {

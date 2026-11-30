@@ -75,7 +75,8 @@ struct Section {
 const NOTIFY_TEST: &str = "notifyTest";
 const LOGINS: &str = "logins";
 const SITE_DATA: &str = "siteData";
-const ACTIONS: [&str; 3] = [NOTIFY_TEST, LOGINS, SITE_DATA];
+const CODEX_SKILL: &str = "codexSkill";
+const ACTIONS: [&str; 4] = [NOTIFY_TEST, LOGINS, SITE_DATA, CODEX_SKILL];
 
 const SECTIONS: &[Section] = &[
     Section {
@@ -104,6 +105,7 @@ const SECTIONS: &[Section] = &[
         rows: &[
             ("bypassPermissions", "app.settings.bypass"),
             ("keepAwake", "app.settings.keep_awake"),
+            (CODEX_SKILL, "app.settings.codex_skill"),
         ],
     },
     Section {
@@ -944,6 +946,7 @@ impl CozzleApp {
                     })),
             )
             .into_any_element(),
+            CODEX_SKILL => self.codex_skill_row(key, title, cx),
             "bypassPermissions" => self.flip(
                 key,
                 title,
@@ -1224,6 +1227,48 @@ impl CozzleApp {
             SITE_DATA => self.site_data_row(key, title, cx),
             _ => return None,
         })
+    }
+
+    /// Codex 스킬 줄. 사용자가 누를 때만 `~/.codex/skills/cozzle`에 깔거나 새 판으로 바꾼다.
+    /// cozzle이 깔지 않은 같은 이름 폴더가 있으면 단추 없이 알리기만 한다.
+    fn codex_skill_row(
+        &self,
+        key: &'static str,
+        title: &'static str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        use crate::agent_skill::CodexSkill;
+        let home = crate::sessions::home_dir().map(|h| crate::sessions::codex_dir(&h));
+        let state = home.as_deref().map(crate::agent_skill::codex_skill_state);
+        let label = self.row_label(
+            key,
+            title,
+            Some(caption(tr("app.settings.codex_skill_detail")).into_any_element()),
+            None,
+            cx,
+        );
+        let control = match (home, state) {
+            (Some(home), Some(state @ (CodexSkill::Missing | CodexSkill::Old))) => {
+                let text = if state == CodexSkill::Missing {
+                    tr("app.settings.codex_skill_install")
+                } else {
+                    tr("app.settings.codex_skill_update")
+                };
+                self.settings_button("codex-skill", text, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        match crate::agent_skill::install_codex_skill(&home) {
+                            Ok(()) => this.alert(tr("app.settings.codex_skill_done"), "", false),
+                            Err(path) => this.alert(tr("app.settings.codex_skill_failed"), path, true),
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }
+            (_, Some(CodexSkill::Current)) => caption(tr("app.settings.codex_skill_current"))
+                .into_any_element(),
+            _ => caption(tr("app.settings.codex_skill_foreign")).into_any_element(),
+        };
+        row_frame(key, None, label, control).into_any_element()
     }
 
     /// 화면 언어 줄. 언어 이름은 그 언어로 쓴 그대로 보인다("시스템 설정 따르기"만 번역).

@@ -22,7 +22,8 @@ const TAIL_STEPS: [u64; 3] = [256 << 10, 4 << 20, 32 << 20];
 /// 상태 파일이 기록 파일보다 이만큼 넘게 오래되면 기록 쪽 계산을 쓴다.
 const STATUS_LAG: Duration = Duration::from_secs(2 * 60);
 /// 요금제 한도는 어느 세션의 상태 파일이든 이 안에 쓴 것만 쓴다.
-const STATUS_LIMITS_TTL: Duration = Duration::from_secs(60 * 60);
+/// 쉬는 세션의 파일은 그동안 다른 세션이 쓴 양을 모르므로 짧게 둔다.
+const STATUS_LIMITS_TTL: Duration = Duration::from_secs(5 * 60);
 const CLAUDE_WINDOW: u64 = 200_000;
 const CLAUDE_WINDOW_1M: u64 = 1_000_000;
 /// Claude 모델별 컨텍스트 창. 모델 ID에 앞 글자가 들어 있으면 그 창이다. 위에서부터 본다.
@@ -43,6 +44,12 @@ const CLAUDE_WINDOWS: &[(&str, u64)] = &[
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct AgentUsage {
     pub model: Option<String>,
+    /// 상태 줄이 준 모델 이름(`Opus 5.5`). 없으면 모델 ID로 보인다.
+    pub model_name: Option<String>,
+    /// 상태 줄이 준 추론 노력 단계(`medium`).
+    pub effort: Option<String>,
+    /// 빠른 모드가 켜졌는지.
+    pub fast: bool,
     /// 컨텍스트 창에서 남은 비율(%).
     pub context_left: Option<f64>,
     /// 요금제 한도. 상태 줄 순서대로.
@@ -111,14 +118,17 @@ pub fn load(claude: Option<(Option<u32>, &Path)>, codex_cwd: Option<&Path>) -> U
                 .as_deref()
                 .zip(dir.as_deref())
                 .and_then(|(session, dir)| session_status(session, dir));
-            let mut usage = status
-                .as_ref()
-                .and_then(status_usage)
-                .or_else(|| {
-                    let one_m = !one_m_disabled(cwd);
+            // 모델·노력·빠른 모드는 상태 줄 값이 먼저다. 컨텍스트가 아직 없으면 기록에서 계산한다.
+            let mut usage = status.as_ref().map(status_usage).unwrap_or_default();
+            if usage.context_left.is_none() {
+                let one_m = !one_m_disabled(cwd);
+                if let Some(log) =
                     session.and_then(|path| from_tail(&path, |text| claude_usage(text, one_m)))
-                })
-                .unwrap_or_default();
+                {
+                    usage.context_left = log.context_left;
+                    usage.model = usage.model.or(log.model);
+                }
+            }
             usage.limits = dir.as_deref().map(status_limits).unwrap_or_default();
             usage
         }),
@@ -188,7 +198,7 @@ fn claude_usage(text: &str, one_m: bool) -> Option<AgentUsage> {
     Some(AgentUsage {
         model,
         context_left: Some(left(used, window)),
-        limits: Vec::new(),
+        ..Default::default()
     })
 }
 
@@ -259,8 +269,8 @@ fn session_status(session: &Path, dir: &Path) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-/// 상태 JSON의 모델과 남은 컨텍스트. 첫 응답 전처럼 컨텍스트 값이 없으면 `None`.
-fn status_usage(status: &Value) -> Option<AgentUsage> {
+/// 상태 JSON의 모델·노력·빠른 모드와 남은 컨텍스트. 첫 응답 전처럼 컨텍스트 값이 없으면 `context_left`가 `None`.
+fn status_usage(status: &Value) -> AgentUsage {
     let window = &status["context_window"];
     let left = window["remaining_percentage"]
         .as_f64()
@@ -274,12 +284,22 @@ fn status_usage(status: &Value) -> Option<AgentUsage> {
                     + number(usage, "/cache_creation_input_tokens");
                 100.0 - used as f64 * 100.0 / size as f64
             })
-        })?;
-    Some(AgentUsage {
-        model: status["model"]["id"].as_str().map(str::to_owned),
-        context_left: Some(left.clamp(0.0, 100.0)),
+        });
+    let text = |pointer: &str| {
+        status
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    AgentUsage {
+        model: text("/model/id"),
+        model_name: text("/model/display_name"),
+        effort: text("/effort/level"),
+        fast: status["fast_mode"] == true,
+        context_left: left.map(|left| left.clamp(0.0, 100.0)),
         limits: Vec::new(),
-    })
+    }
 }
 
 /// 가장 최근 상태 파일의 남은 한도. 요금제 한도는 계정 전체라 어느 세션 것이든 같다.
@@ -570,9 +590,15 @@ mod tests {
                 "seven_day": {"used_percentage": 7.0, "resets_at": 1_000u64},
             },
         });
-        let usage = status_usage(&status).unwrap();
+        let usage = status_usage(&status);
         assert_eq!(usage.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(usage.model_name.as_deref(), Some("Opus 5.5"));
         assert_eq!(usage.context_left, Some(87.5));
+        assert_eq!((usage.effort, usage.fast), (None, false));
+        // Claude Code 2.1.332 상태 줄 입력의 노력 단계와 빠른 모드.
+        let fast = serde_json::json!({"model": {"id": "claude-opus-5-5"}, "effort": {"level": "medium"}, "fast_mode": true});
+        let fast = status_usage(&fast);
+        assert_eq!((fast.effort.as_deref(), fast.fast), (Some("medium"), true));
         // 초기화 시각이 지난 주간 한도는 버린다.
         assert_eq!(
             short(&parse_status_limits(&status, SystemTime::now())),
@@ -581,10 +607,10 @@ mod tests {
         // 비율이 없으면 현재 사용 토큰과 창 크기로 계산한다.
         let tokens = serde_json::json!({"context_window": {"context_window_size": 200_000, "used_percentage": null,
             "current_usage": {"input_tokens": 50_000, "cache_read_input_tokens": 50_000, "cache_creation_input_tokens": 0}}});
-        assert_eq!(status_usage(&tokens).unwrap().context_left, Some(50.0));
+        assert_eq!(status_usage(&tokens).context_left, Some(50.0));
         // 첫 응답 전에는 값이 없다.
         let empty = serde_json::json!({"context_window": {"context_window_size": 200_000, "used_percentage": null, "current_usage": null}});
-        assert_eq!(status_usage(&empty), None);
+        assert_eq!(status_usage(&empty).context_left, None);
     }
 
     #[test]
@@ -600,7 +626,7 @@ mod tests {
         )
         .unwrap();
         let status = session_status(&session, &dir).unwrap();
-        assert_eq!(status_usage(&status).unwrap().context_left, Some(40.0));
+        assert_eq!(status_usage(&status).context_left, Some(40.0));
         assert_eq!(short(&status_limits(&dir)), ["5시간 50"]);
         // 기록이 상태 파일보다 한참 뒤에 바뀌었으면(상태 줄이 멈춤) 기록 쪽을 쓴다.
         let later = SystemTime::now() + Duration::from_secs(10 * 60);

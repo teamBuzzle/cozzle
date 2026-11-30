@@ -53,7 +53,14 @@ mod agent_ask;
 #[path = "../rebase_todo.rs"]
 mod rebase_todo;
 
-const GUIDE: &str = include_str!("../agent_guide.md");
+#[path = "../agent_skill.rs"]
+#[allow(dead_code)]
+mod agent_skill;
+
+#[path = "../tmux_shim.rs"]
+mod tmux_shim;
+
+use agent_skill::{BRIEF, GUIDE};
 
 /// 사용자가 하위 명령을 부르면 손대지 않는다. 대화 세션을 열 때만 안내와 권한 옵션을 붙인다.
 /// Claude Code 2.1.332 `claude --help`와 도움말에 안 나오는 하위 명령(remote-control과 그 별칭, daemon 등)까지 넣었다.
@@ -142,6 +149,15 @@ const CODEX_SUBCOMMANDS: &[&str] = &[
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // 앱 bin 폴더의 `tmux`는 이 실행 파일이다. 에이전트 팀 칸만 앱으로 보내고 나머지는 진짜 tmux로.
+    #[cfg(unix)]
+    if std::env::args_os()
+        .next()
+        .and_then(|a| std::path::Path::new(&a).file_name().map(|n| n == "tmux"))
+        == Some(true)
+    {
+        return tmux(&args);
+    }
     // Claude Code가 상태 줄마다 부른다. 무슨 일이 있어도 Claude Code 화면을 깨지 않게 늘 성공으로 끝낸다.
     if args.first().map(String::as_str) == Some("statusline") {
         statusline();
@@ -287,6 +303,99 @@ fn wipe_secret(body: &mut Value) {
 }
 
 fn request(addr: &str, token: &str, args: &[String], secret: Option<Value>) -> ExitCode {
+    match call_app(addr, token, args, secret) {
+        Ok(value) => {
+            print_value(&value);
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("cozzle: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `tmux` 흉내(tmux_shim). cozzle 터미널 표시가 있을 때만 팀원 칸 명령을 앱에 보낸다.
+#[cfg(unix)]
+fn tmux(args: &[String]) -> ExitCode {
+    use tmux_shim::Shim;
+    let ours = tmux_shim::is_ours(std::env::var("TMUX").ok().as_deref());
+    let app = std::env::var("COZZLE_ADDR")
+        .ok()
+        .zip(std::env::var("COZZLE_TOKEN").ok());
+    let shim = match &app {
+        Some(_) if ours => tmux_shim::parse(args, std::env::var("TMUX_PANE").ok().as_deref()),
+        _ => Shim::Real,
+    };
+    match shim {
+        Shim::Real => real_tmux(args, ours),
+        Shim::Quiet => ExitCode::SUCCESS,
+        Shim::Print(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Shim::Fail(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+        Shim::App { args, print } => {
+            let Some((addr, token)) = app else {
+                return ExitCode::FAILURE;
+            };
+            match call_app(&addr, &token, &args, None) {
+                Ok(value) => {
+                    if print {
+                        let lines: Vec<&str> = match &value {
+                            Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+                            other => other.as_str().into_iter().collect(),
+                        };
+                        for line in lines {
+                            println!("{line}");
+                        }
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("cozzle: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+    }
+}
+
+/// PATH에서 이 실행 파일이 아닌 진짜 tmux를 찾아 그것으로 바뀐다.
+/// cozzle 표시가 있던 셸이면 `TMUX`를 지워, 진짜 tmux가 자기 안이라고 여기지 않게 한다.
+#[cfg(unix)]
+fn real_tmux(args: &[String], ours: bool) -> ExitCode {
+    use std::os::unix::process::CommandExt as _;
+    let me = std::env::current_exe().and_then(std::fs::canonicalize).ok();
+    let real = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("tmux"))
+            .find(|p| p.is_file() && std::fs::canonicalize(p).ok() != me)
+    });
+    let Some(real) = real else {
+        eprintln!("cozzle: tmux: command not found");
+        return ExitCode::from(127);
+    };
+    let mut command = std::process::Command::new(real);
+    command.args(args);
+    if ours {
+        command.env_remove("TMUX").env_remove("TMUX_PANE");
+    }
+    let error = command.exec();
+    eprintln!("cozzle: tmux: {error}");
+    ExitCode::FAILURE
+}
+
+/// 앱에 명령을 보내고 답 값을 받는다.
+fn call_app(
+    addr: &str,
+    token: &str,
+    args: &[String],
+    secret: Option<Value>,
+) -> Result<Value, String> {
     let args = absolute_open_path(args);
     let mut body = json!({
         "token": token,
@@ -321,25 +430,14 @@ fn request(addr: &str, token: &str, args: &[String], secret: Option<Value>) -> E
         response = send(&new_addr, &body);
     }
     wipe_secret(&mut body);
-    let response = response.map_err(|e| i18n::tr_args("cli.connect_failed", &[("error", &e)]));
-    match response {
-        Ok(value) if value["ok"] == true => {
-            print_value(&value["data"]);
-            ExitCode::SUCCESS
-        }
-        Ok(value) => {
-            eprintln!(
-                "cozzle: {}",
-                value["error"]
-                    .as_str()
-                    .unwrap_or(i18n::tr("cli.unknown_error"))
-            );
-            ExitCode::FAILURE
-        }
-        Err(error) => {
-            eprintln!("cozzle: {error}");
-            ExitCode::FAILURE
-        }
+    let response = response.map_err(|e| i18n::tr_args("cli.connect_failed", &[("error", &e)]))?;
+    if response["ok"] == true {
+        Ok(response["data"].clone())
+    } else {
+        Err(response["error"]
+            .as_str()
+            .unwrap_or(i18n::tr("cli.unknown_error"))
+            .to_owned())
     }
 }
 
@@ -539,13 +637,27 @@ fn agent_args(args: &[String]) -> String {
         && settings::Settings::load()
             .with_overlay(&settings::Overlay::load(&workspace_root()))
             .bypass_permissions;
+    // 플러그인을 못 쓰면 예전처럼 긴 안내와 `--settings` 훅을 붙인다.
+    let plugin = (agent == "claude" && !CLAUDE_SUBCOMMANDS.contains(&user.first().map(String::as_str).unwrap_or_default()))
+        .then(agent_skill::claude_plugin_dir)
+        .flatten()
+        .filter(|dir| {
+            std::env::current_exe().is_ok_and(|exe| {
+                agent_skill::write_claude_plugin(dir, &hook_handlers(&quote(&exe.to_string_lossy())))
+            })
+        });
     let mut out = vec![program];
-    out.extend(inject(agent, user, bypass).iter().map(|a| quote(a)));
+    out.extend(
+        inject(agent, user, bypass, plugin.as_deref())
+            .iter()
+            .map(|a| quote(a)),
+    );
     out.join(" ")
 }
 
 /// 사용자 인자 앞에 cozzle 안내와 권한 옵션을 붙인 인자 목록.
-fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
+/// `plugin`은 앱이 써 둔 Claude Code 플러그인 폴더(스킬·훅). 있으면 짧은 안내만 붙인다.
+fn inject(agent: &str, user: &[String], bypass: bool, plugin: Option<&std::path::Path>) -> Vec<String> {
     let first = user.first().map(String::as_str).unwrap_or_default();
     // `--flag value`와 `--flag=value` 모두. 짧은 옵션은 `-s value`·`-svalue` 모두.
     let has = |flags: &[&str]| {
@@ -562,12 +674,20 @@ fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
     match agent {
         "claude" if !CLAUDE_SUBCOMMANDS.contains(&first) => {
             // 파일로 넘기면 사용자가 준 `--append-system-prompt`와 합쳐진다(Claude Code 2.1.283부터).
-            match guide_file() {
+            // `--plugin-dir`은 여러 번 받으니 사용자가 준 것과 함께 실린다.
+            let (name, text) = match plugin {
+                Some(_) => ("agent-brief.md", BRIEF),
+                None => ("agent-guide.md", GUIDE),
+            };
+            match guide_file(name, text) {
                 Some(path) => out.extend([
                     "--append-system-prompt-file".into(),
                     path.to_string_lossy().into_owned(),
                 ]),
-                None => out.extend(["--append-system-prompt".into(), GUIDE.into()]),
+                None => out.extend(["--append-system-prompt".into(), text.into()]),
+            }
+            if let Some(dir) = plugin {
+                out.extend(["--plugin-dir".into(), dir.to_string_lossy().into_owned()]);
             }
             // 권한 방식을 이미 정한 실행은 그대로 둔다.
             if bypass
@@ -585,16 +705,17 @@ fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
             if !user
                 .iter()
                 .any(|a| a == "--settings" || a.starts_with("--settings="))
-                && let Some(settings) = claude_settings()
+                && let Some(settings) = claude_settings(plugin.is_none())
             {
                 out.extend(["--settings".into(), settings]);
             }
         }
         "codex" if !CODEX_SUBCOMMANDS.contains(&first) => {
             // TOML 기본 문자열은 JSON 문자열 표기와 같다.
+            // 긴 안내는 설정에서 깐 스킬이나 `cozzle guide`로 읽는다.
             out.extend([
                 "-c".into(),
-                format!("developer_instructions={}", Value::from(GUIDE)),
+                format!("developer_instructions={}", Value::from(BRIEF)),
             ]);
             if bypass
                 && !has(&[
@@ -632,15 +753,9 @@ const HOOK_TIMEOUT: u64 = 5;
 /// 권한·질문 훅은 사용자가 앱에서 답할 때까지 기다린다. 터미널에서 답하면 Claude Code가 훅을 끝낸다.
 const ASK_TIMEOUT: u64 = 24 * 3600;
 
-/// 상태 줄을 `cozzle statusline`으로 바꾸고 탭 상태 훅을 거는 `--settings` JSON.
-/// 사용자 statusLine의 `padding` 등은 그대로 둔다.
-/// (`--settings`의 statusLine은 사용자 설정을 덮으니, 원래 명령은 `statusline`이 찾아 대신 돌린다.
-/// 훅은 설정 단계마다 합쳐지니 사용자 훅은 그대로 돈다.)
-fn claude_settings() -> Option<String> {
-    let exe = quote(&std::env::current_exe().ok()?.to_string_lossy());
-    let mut line = claude_status_line().unwrap_or_else(|| json!({}));
-    line["type"] = "command".into();
-    line["command"] = format!("{exe} statusline").into();
+/// 탭 상태 훅. 이벤트마다 `cozzle agent-hook`을 하나씩 건다. 보통은 플러그인(`hooks/hooks.json`)에,
+/// 플러그인을 못 쓰면 `--settings`에 싣는다. 어느 쪽이든 사용자 훅과 합쳐져 함께 돈다.
+fn hook_handlers(exe: &str) -> Value {
     // `$PPID`는 훅을 돌리는 셸의 부모, 곧 Claude Code다. 앱이 탭 프로세스와 맞춰 본다.
     let handler = json!([{ "hooks": [{
         "type": "command",
@@ -654,7 +769,22 @@ fn claude_settings() -> Option<String> {
     let mut ask = handler;
     ask[0]["hooks"][0]["timeout"] = ASK_TIMEOUT.into();
     hooks.insert("PermissionRequest".to_owned(), ask);
-    Some(json!({ "statusLine": line, "hooks": hooks }).to_string())
+    Value::Object(hooks)
+}
+
+/// 상태 줄을 `cozzle statusline`으로 바꾸는 `--settings` JSON. `hooks`면 탭 상태 훅도 싣는다.
+/// 사용자 statusLine의 `padding` 등은 그대로 둔다.
+/// (`--settings`의 statusLine은 사용자 설정을 덮으니, 원래 명령은 `statusline`이 찾아 대신 돌린다.)
+fn claude_settings(hooks: bool) -> Option<String> {
+    let exe = quote(&std::env::current_exe().ok()?.to_string_lossy());
+    let mut line = claude_status_line().unwrap_or_else(|| json!({}));
+    line["type"] = "command".into();
+    line["command"] = format!("{exe} statusline").into();
+    let mut settings = json!({ "statusLine": line });
+    if hooks {
+        settings["hooks"] = hook_handlers(&exe);
+    }
+    Some(settings.to_string())
 }
 
 /// `agent-hook [<Claude Code pid>]`: 훅 입력을 읽어 탭 상태 파일을 고친다. 오류는 모두 숨긴다.
@@ -870,27 +1000,27 @@ fn run_status_command(command: &str, cwd: &std::path::Path, input: &[u8]) -> Opt
     reader.join().ok()
 }
 
-/// 안내 글을 cozzle 캐시 폴더의 고정 파일에 둔다. 내용이 같으면 다시 쓰지 않는다.
+/// 안내 글을 cozzle 캐시 폴더의 고정 파일 `name`에 둔다. 내용이 같으면 다시 쓰지 않는다.
 /// 사용자만 읽고 쓰게(0600) 만들고, 다른 데서 바꿔 두었으면 새로 쓴다.
-fn guide_file() -> Option<std::path::PathBuf> {
+fn guide_file(name: &str, text: &str) -> Option<std::path::PathBuf> {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .filter(|d| !d.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))?;
     let dir = base.join("cozzle");
-    let path = dir.join("agent-guide.md");
-    if std::fs::read(&path).is_ok_and(|old| old == GUIDE.as_bytes()) {
+    let path = dir.join(name);
+    if std::fs::read(&path).is_ok_and(|old| old == text.as_bytes()) {
         return Some(path);
     }
     std::fs::create_dir_all(&dir).ok()?;
-    let part = dir.join(format!("agent-guide.{}.part", std::process::id()));
+    let part = dir.join(format!("{name}.{}.part", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let written = options
         .open(&part)
-        .and_then(|mut file| file.write_all(GUIDE.as_bytes()))
+        .and_then(|mut file| file.write_all(text.as_bytes()))
         .and_then(|()| std::fs::rename(&part, &path));
     if written.is_err() {
         let _ = std::fs::remove_file(&part);
@@ -924,15 +1054,17 @@ mod tests {
     fn leaves_subcommands_alone() {
         let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            inject("claude", &args(&["mcp", "list"]), true),
+            inject("claude", &args(&["mcp", "list"]), true, None),
             args(&["mcp", "list"])
         );
         // 옵션이 앞에 붙으면 실패하던 하위 명령.
         for sub in ["remote-control", "rc", "daemon", "self-hosted-runner"] {
-            assert_eq!(inject("claude", &args(&[sub]), true), args(&[sub]));
+            assert_eq!(inject("claude", &args(&[sub]), true, None), args(&[sub]));
         }
-        let chat = inject("claude", &args(&["fix it"]), true);
+        // 플러그인이 없으면 긴 안내와 `--settings` 훅을 붙인다.
+        let chat = inject("claude", &args(&["fix it"]), true, None);
         assert!(chat.iter().any(|a| a.starts_with("--append-system-prompt")));
+        assert!(!chat.contains(&"--plugin-dir".to_owned()));
         assert_eq!(chat.last().unwrap(), "fix it");
         assert!(chat.contains(&"bypassPermissions".to_owned()));
         // 권한 방식을 이미 정한 실행은 건드리지 않는다.
@@ -942,10 +1074,10 @@ mod tests {
             &["--allow-dangerously-skip-permissions"],
             &["--cloud"],
         ] {
-            assert!(!inject("claude", &args(own), true).contains(&"bypassPermissions".to_owned()));
+            assert!(!inject("claude", &args(own), true, None).contains(&"bypassPermissions".to_owned()));
         }
         let yolo = "--dangerously-bypass-approvals-and-sandbox".to_owned();
-        assert!(inject("codex", &[], true).contains(&yolo));
+        assert!(inject("codex", &[], true, None).contains(&yolo));
         for own in [
             &["-s", "read-only"][..],
             &["-sread-only"],
@@ -953,10 +1085,10 @@ mod tests {
             &["-a", "never"],
             &["--full-auto"],
         ] {
-            assert!(!inject("codex", &args(own), true).contains(&yolo));
+            assert!(!inject("codex", &args(own), true, None).contains(&yolo));
         }
         // 짧은 옵션 이름은 같은 글자로 시작하는 다른 옵션과 섞이지 않는다.
-        assert!(inject("codex", &args(&["--search"]), true).contains(&yolo));
+        assert!(inject("codex", &args(&["--search"]), true, None).contains(&yolo));
         let settings = chat.iter().position(|a| a == "--settings").unwrap();
         let line: Value = serde_json::from_str(&chat[settings + 1]).unwrap();
         assert!(
@@ -976,15 +1108,27 @@ mod tests {
             line["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"],
             ASK_TIMEOUT
         );
+        // 플러그인이 있으면 짧은 안내와 플러그인 폴더를 붙이고, 훅은 플러그인에 둔다.
+        let dir = std::path::Path::new("/plugin");
+        let chat = inject("claude", &args(&["fix it"]), false, Some(dir));
+        let at = chat.iter().position(|a| a == "--plugin-dir").unwrap();
+        assert_eq!(chat[at + 1], "/plugin");
+        let settings = chat.iter().position(|a| a == "--settings").unwrap();
+        let line: Value = serde_json::from_str(&chat[settings + 1]).unwrap();
+        assert!(line.get("hooks").is_none() && line["statusLine"].is_object());
         // 사용자가 준 `--settings`는 건드리지 않는다.
-        let own = inject("claude", &args(&["--settings", "{}"]), false);
+        let own = inject("claude", &args(&["--settings", "{}"]), false, None);
         assert_eq!(own.iter().filter(|a| *a == "--settings").count(), 1);
-        assert!(
-            inject("codex", &[], false)
-                .iter()
-                .any(|a| a.starts_with("developer_instructions="))
+        let codex = inject("codex", &[], false, None);
+        let instructions = codex
+            .iter()
+            .find_map(|a| a.strip_prefix("developer_instructions="))
+            .unwrap();
+        assert_eq!(serde_json::from_str::<String>(instructions).unwrap(), BRIEF);
+        assert_eq!(
+            inject("codex", &args(&["doctor"]), true, None),
+            args(&["doctor"])
         );
-        assert_eq!(inject("codex", &args(&["doctor"]), true), args(&["doctor"]));
         assert!(agent_args(&args(&["codex", "x"])).ends_with("'x'"));
         #[cfg(unix)]
         assert!(agent_args(&args(&["codex", "x"])).starts_with("env -u CLAUDECODE "));

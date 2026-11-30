@@ -85,6 +85,10 @@ pub struct Tab {
     pub cursor: Option<(u32, u32)>,
     /// 다시 붙을 터미널 호스트의 터미널 번호(세션 복원).
     pub pty: Option<u64>,
+    /// 에이전트 팀 팀원 탭이면 리더 탭 id(tmux_shim). 저장하지 않고, 리더를 닫으면 함께 닫는다.
+    pub leader: Option<usize>,
+    /// `tab new --run`으로 띄운 명령. 같은 폴더·같은 명령의 `tab new`가 이 탭을 다시 쓴다.
+    pub run: Option<String>,
 }
 
 impl Tab {
@@ -128,6 +132,8 @@ impl Tab {
             recovered: None,
             cursor: None,
             pty: None,
+            leader: None,
+            run: None,
         }
     }
 }

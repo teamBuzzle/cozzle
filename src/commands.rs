@@ -368,6 +368,8 @@ impl CozzleApp {
                 self.agent_save_login(&args, caller, secret.take(), reply.clone(), cx)
             }
             Some("tab") => self.tab_command(&args, caller, window, cx),
+            // `tmux` 흉내가 보내는 에이전트 팀 칸 명령. 안내에는 적지 않는다.
+            Some("team") => Answer::Now(self.team_command(&args, caller, window, cx)),
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
             Some("browser") => self.browser_command(&args, caller, reply.clone(), window, cx),
             Some("open") => Answer::Now(match args.word(1) {
@@ -517,23 +519,24 @@ impl CozzleApp {
                 None => Err("tab new <terminal|browser|graph>".into()),
                 Some(kind) => {
                     let w = self.caller_workspace(caller);
-                    if let Some(t) = self.reusable_tab(w, kind, args, cx) {
-                        return Answer::Now(self.show_tab(w, t, true, args, window, cx));
-                    }
                     let cwd = args
                         .flags
                         .get("--cwd")
                         .map(PathBuf::from)
                         .unwrap_or_else(|| self.workspaces[w].root.clone());
+                    if let Some((t, reuse)) = self.reusable_tab(w, kind, &cwd, args, cx) {
+                        return Answer::Now(self.show_tab(w, t, Some(reuse), args, window, cx));
+                    }
                     let mut tab = crate::workspace::Tab::new(kind, cwd);
                     tab.title = args.flags.get("--name").cloned();
                     tab.startup = args.flags.get("--run").map(|c| format!("{c}\n"));
+                    tab.run = args.flags.get("--run").cloned();
                     self.workspaces[w].tabs.push(tab);
                     let t = self.workspaces[w].tabs.len() - 1;
                     // 사용자가 보지 않는 탭이어도 바로 돌게 만든다.
                     self.make_terminal(w, t, window, cx);
                     self.make_browser(w, t, window, cx);
-                    self.show_tab(w, t, false, args, window, cx)
+                    self.show_tab(w, t, None, args, window, cx)
                 }
             },
             Some(op @ ("run" | "send")) => {
@@ -599,14 +602,176 @@ impl CozzleApp {
         Answer::Now(result)
     }
 
-    /// `tab new`이 다시 쓸 탭. `--name`이 같고 종류가 같은 탭이며, 터미널은 셸이 놀고 있어야 한다.
-    /// `--new`면 다시 쓰지 않는다.
-    fn reusable_tab(&self, w: usize, kind: TabKind, args: &Args, cx: &App) -> Option<usize> {
-        let name = args.flags.get("--name")?;
+    /// 에이전트 팀 칸(tmux_shim). 팀원은 리더 워크스페이스의 터미널 탭으로, 화면은 바꾸지 않고 목록에만 넣는다.
+    /// 바꾸는 명령(respawn·keys·title·kill)은 팀원 탭에만 듣는다.
+    fn team_command(
+        &mut self,
+        args: &Args,
+        caller: Option<(usize, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        let (w, t) = self.resolve_tab(args.word(2), caller)?;
+        let tab = &self.workspaces[w].tabs[t];
+        let leader = tab.leader.unwrap_or(tab.id);
+        let teammate = tab.leader.is_some();
+        let only_teammate = || {
+            if teammate {
+                Ok(())
+            } else {
+                Err("팀원 칸이 아닙니다".to_owned())
+            }
+        };
+        match args.word(1) {
+            Some("window") => Ok(json!(format!("@{leader}"))),
+            Some("panes") => {
+                let mut panes = vec![format!("%{leader}")];
+                panes.extend(
+                    self.workspaces[w]
+                        .tabs
+                        .iter()
+                        .filter(|tab| tab.leader == Some(leader))
+                        .map(|tab| format!("%{}", tab.id)),
+                );
+                Ok(json!(panes))
+            }
+            Some("split") => {
+                let cwd = args.flags.get("--cwd").map(PathBuf::from).unwrap_or_else(|| {
+                    let leader_tab = self.find_tab(leader).map(|(w, t)| &self.workspaces[w].tabs[t]);
+                    leader_tab.map_or_else(|| self.workspaces[w].root.clone(), |tab| tab.cwd.clone())
+                });
+                let id = self.add_teammate(w, leader, cwd, window, cx);
+                if let Some(command) = args.flags.get("--run") {
+                    self.run_in_teammate(id, command, cx)?;
+                }
+                Ok(json!(format!("%{id}")))
+            }
+            Some("respawn") => {
+                only_teammate()?;
+                let id = self.workspaces[w].tabs[t].id;
+                let command = args.flags.get("--run").ok_or("respawn --run <명령>")?;
+                self.run_in_teammate(id, command, cx)?;
+                Ok(Value::Null)
+            }
+            Some("keys") => {
+                only_teammate()?;
+                let terminal = self.workspaces[w].tabs[t]
+                    .terminal
+                    .clone()
+                    .ok_or("터미널 탭이 아닙니다")?;
+                let text = args.flags.get("--text").cloned().unwrap_or_default();
+                terminal.update(cx, |state, cx| state.send_text(text, cx));
+                Ok(Value::Null)
+            }
+            Some("title") => {
+                only_teammate()?;
+                self.workspaces[w].tabs[t].title = args.flags.get("--name").cloned();
+                Ok(Value::Null)
+            }
+            Some("kill") => {
+                only_teammate()?;
+                let id = self.workspaces[w].tabs[t].id;
+                self.close_tabs_now(w, |_, tab| tab == id);
+                Ok(Value::Null)
+            }
+            _ => Err("team <window|panes|split|respawn|keys|title|kill> <대상>".into()),
+        }
+    }
+
+    /// 리더 뒤(그 리더의 마지막 팀원 뒤)에 팀원 터미널 탭을 만든다. 보이는 탭·포커스는 바꾸지 않는다.
+    /// 칸에 놓는 일은 여기 한 곳에서 맡는다. 지금은 목록에만 넣고, 사용자가 누르면 보인다.
+    fn add_teammate(
+        &mut self,
+        w: usize,
+        leader: usize,
+        cwd: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let mut tab = crate::workspace::Tab::new(TabKind::Shell, cwd);
+        tab.leader = Some(leader);
+        let id = tab.id;
+        let ws = &mut self.workspaces[w];
+        let at = ws
+            .tabs
+            .iter()
+            .rposition(|t| t.id == leader || t.leader == Some(leader))
+            .map_or(ws.tabs.len(), |i| i + 1);
+        ws.tabs.insert(at, tab);
+        // 보던 탭이 뒤로 밀렸으면 같은 탭을 계속 보게 번호를 맞춘다.
+        if w == self.active_workspace && at <= self.active_tab {
+            self.active_tab += 1;
+        }
+        self.make_terminal(w, at, window, cx);
+        id
+    }
+
+    /// 팀원 탭 셸에서 명령을 돌린다. 긴 명령이 터미널 입력 한도에 잘리지 않게 사용자 전용 파일에 적고,
+    /// 셸에는 그 파일을 돌리는 짧은 줄만 친다. 파일은 돌자마자 스스로 지운다.
+    fn run_in_teammate(&mut self, id: usize, command: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let (w, t) = self.find_tab(id).ok_or("팀원 칸이 없습니다")?;
+        let terminal = self.workspaces[w].tabs[t]
+            .terminal
+            .clone()
+            .ok_or("터미널 탭이 아닙니다")?;
+        let dir = crate::sessions::statusline_dir()
+            .and_then(|d| d.parent().map(|p| p.join("team")))
+            .ok_or("상태 폴더가 없습니다")?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let name = format!("{id}-{nanos}.sh");
+        let script = format!("rm -f -- \"$0\"\n{command}\n");
+        crate::agent_state::write_private(&dir, &name, script.as_bytes());
+        let path = dir.join(&name);
+        if !path.is_file() {
+            return Err("팀원 명령 파일을 쓰지 못했습니다".into());
+        }
+        let quoted = format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"));
+        terminal.update(cx, |state, cx| state.send_text(format!(" /bin/sh {quoted}\r"), cx));
+        Ok(())
+    }
+
+    /// `tab new`이 다시 쓸 탭과 다시 쓰는 방식. `--new`면 다시 쓰지 않는다.
+    /// - 같은 폴더에서 같은 `--run` 명령으로 띄운 터미널: 아직 돌면 그대로(`running`),
+    ///   프롬프트로 돌아왔으면 다시 친다(`rerun`). 도는지는 터미널 앞 프로세스 그룹이 셸인지로 안다.
+    /// - `--name`이 같고 종류가 같은 탭(터미널은 셸이 놀고 있을 때만): `--run`이 있으면 `rerun`, 없으면 `idle`.
+    fn reusable_tab(
+        &self,
+        w: usize,
+        kind: TabKind,
+        cwd: &Path,
+        args: &Args,
+        cx: &App,
+    ) -> Option<(usize, &'static str)> {
         if args.has("--new") {
             return None;
         }
-        self.workspaces[w].tabs.iter().position(|tab| {
+        let tabs = &self.workspaces[w].tabs;
+        if kind == TabKind::Shell
+            && let Some(run) = args.flags.get("--run")
+            && let Some(t) = tabs.iter().position(|tab| {
+                tab.kind == TabKind::Shell
+                    && tab.leader.is_none()
+                    && tab.run.as_ref() == Some(run)
+                    && tab.cwd == cwd
+            })
+        {
+            let idle = tabs[t]
+                .terminal
+                .as_ref()
+                .and_then(|terminal| terminal.read(cx).foreground())
+                .is_some_and(|p| p.is_shell());
+            return Some((t, if idle { "rerun" } else { "running" }));
+        }
+        let name = args.flags.get("--name")?;
+        let reuse = if args.flags.contains_key("--run") {
+            "rerun"
+        } else {
+            "idle"
+        };
+        tabs.iter()
+            .position(|tab| {
             tab.kind == kind
                 && tab.title.as_ref() == Some(name)
                 && (kind != TabKind::Shell
@@ -617,7 +782,8 @@ impl CozzleApp {
                         // 아직 셸을 띄우지 않은 탭은 이어서 열 명령이 없을 때만 쓴다.
                         None => tab.startup.is_none(),
                     })
-        })
+            })
+            .map(|t| (t, reuse))
     }
 
     /// `tab new`이 만들거나 다시 쓴 탭에 `--run`·`--split`·`--focus`를 적용하고 답을 만든다.
@@ -625,13 +791,16 @@ impl CozzleApp {
         &mut self,
         w: usize,
         t: usize,
-        reused: bool,
+        reused: Option<&'static str>,
         args: &Args,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
         let id = self.workspaces[w].tabs[t].id;
-        if reused && let Some(command) = args.flags.get("--run") {
+        if reused == Some("rerun")
+            && let Some(command) = args.flags.get("--run")
+        {
+            self.workspaces[w].tabs[t].run = Some(command.clone());
             self.make_terminal(w, t, window, cx);
             if let Some(terminal) = self.workspaces[w].tabs[t].terminal.clone() {
                 let text = format!("{command}\r");
@@ -653,7 +822,8 @@ impl CozzleApp {
         let mut answer = json!({
             "id": id,
             "kind": kind_name(self.workspaces[w].tabs[t].kind),
-            "reused": reused,
+            // false(새 탭), "running"(같은 명령이 아직 돎), "rerun"(다시 침), "idle"(이름이 같은 빈 탭).
+            "reused": reused.map_or(Value::Bool(false), Value::from),
             "visible": self.visibility(w, t),
             "pane": self.pane_of(w, t).map(|pane| pane + 1),
         });
@@ -905,6 +1075,13 @@ impl CozzleApp {
         // 채웠는지는 문서마다 따로 떨어진 스크립트 세계에 적혀 있어 먼저 물어본다.
         if crate::browser::LOCKED_AFTER_FILL.contains(&op) || op == "snapshot" {
             let max = args.number("--max", args.number("--limit", 300));
+            // snapshot 끝에 이 사이트에 저장한 로그인이 있다고 알린다(이름만, 비밀값은 읽지 않는다).
+            let saved = if op == "snapshot" {
+                crate::logins::origin_of(&browser.read(cx).url(cx))
+                    .map_or(0, |origin| crate::logins::for_origin(&origin).len())
+            } else {
+                0
+            };
             let js = match op {
                 "snapshot" => None,
                 "eval" => Some(args.rest(2)),
@@ -920,7 +1097,10 @@ impl CozzleApp {
                 _ => Some(call("net", &[json!(args.has("--clear"))])),
             };
             let make = move |filled: bool| match js {
-                None => Ok(runtime_call("snapshot", &[json!(max), json!(filled)])),
+                None => Ok(runtime_call(
+                    "snapshot",
+                    &[json!(max), json!(filled), json!(saved)],
+                )),
                 Some(_) if filled => Err(format!(
                     "이 페이지에 저장한 로그인 정보를 채워서 {}를 막습니다. 새 페이지로 옮기면 풀립니다. snapshot·text·wait를 쓰세요",
                     crate::browser::LOCKED_AFTER_FILL.join("·")
