@@ -825,6 +825,18 @@ pub fn holds_work(agent: bool, state: Option<&State>, program: bool) -> bool {
     if agent { state.is_some() } else { program }
 }
 
+/// Linux sleep inhibitor held while process `pid` lives. Killing the returned child releases it,
+/// and it also ends by itself when `pid` exits, like `caffeinate -w` on macOS.
+pub fn linux_inhibit(what: &str, pid: u32) -> std::process::Command {
+    let mut command = std::process::Command::new("systemd-inhibit");
+    command
+        .arg(format!("--what={what}"))
+        .args(["--who=cozzle", "--why=Agents are working", "/bin/sh", "-c"])
+        .arg("while kill -0 \"$1\" 2>/dev/null; do sleep 5; done")
+        .args(["sh", &pid.to_string()]);
+    command
+}
+
 /// 일이 멈춘 뒤에도 잠자기 막기를 이만큼 더 둔다. 다음 차례를 잠깐 기다리는 사이에 잠들지 않게.
 pub const AWAKE_GRACE: Duration = Duration::from_secs(30);
 

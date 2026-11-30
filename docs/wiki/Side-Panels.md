@@ -87,7 +87,7 @@ Right-click a file or folder to change it without a terminal.[^app] On a file, *
 | **Duplicate** | Copies the item next to itself. |
 | **Copy Path**, **Copy Relative Path**, **Show in Finder** | On Linux and Windows the last item opens the system file manager. |
 | **Rename…** | Turns the name into a field. Press `Enter` to rename, `Escape` to cancel. |
-| **Delete** | Asks first, then moves the item to the Trash. On Linux it uses `gio trash`. |
+| **Delete** | Asks first, then moves the item to the Trash. On Linux it uses `gio trash`, and on Windows the Recycle Bin. |
 
 - When a name is taken, a pasted or duplicated item gets ` copy`, ` copy 2` and so on before the extension, for example `main copy.rs`.[^file-ops]
 - A name cannot be empty, `.` or `..`, and cannot contain `/` or `\`.

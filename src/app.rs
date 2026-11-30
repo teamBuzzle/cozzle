@@ -8761,10 +8761,9 @@ impl CozzleApp {
 
     /// 에이전트가 일하고 설정이 켜져 있으면 잠자기를 막고, 일이 멈추고 30초 뒤 푼다.
     /// 답을 기다리는 것은 일이 아니다. 설정을 끄면 바로 푼다.
-    /// macOS uses caffeinate and Linux systemd-inhibit. Both watch the cozzle pid, so they end with the
-    /// app even after a crash; a normal quit also stops the process (`on_app_quit`).
+    /// macOS uses caffeinate, Linux systemd-inhibit and Windows a PowerShell helper calling
+    /// SetThreadExecutionState. Each ends when cozzle dies.
     /// 앱을 끄고 백그라운드에서 계속하면 터미널 호스트가 이어 맡는다(`pty_host`).
-    // ponytail: Windows는 아직 막지 않는다. 필요하면 SetThreadExecutionState를 부를 것.
     fn update_awake(&mut self, cx: &mut Context<Self>) {
         let working = self
             .agent_states
@@ -8796,23 +8795,32 @@ impl CozzleApp {
             return;
         }
         let pid = std::process::id().to_string();
-        // systemd-inhibit holds the lock for as long as its command runs, so the command waits for cozzle.
-        let wait = format!("while kill -0 {pid} 2>/dev/null; do sleep 5; done");
         let command = if cfg!(target_os = "macos") {
             std::process::Command::new("caffeinate")
                 .args(["-dims", "-w", &pid])
                 .spawn()
         } else if cfg!(target_os = "linux") {
-            std::process::Command::new("systemd-inhibit")
-                .args([
-                    "--what=idle:sleep",
-                    "--who=cozzle",
-                    "--why=Agents are working",
-                    "sh",
-                    "-c",
-                    &wait,
-                ])
-                .spawn()
+            crate::agent_state::linux_inhibit("idle:sleep", std::process::id()).spawn()
+        } else if cfg!(windows) {
+            // SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) holds
+            // while this helper lives; it ends with cozzle (Wait-Process) or when killed.
+            let mut c = std::process::Command::new("powershell");
+            c.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                concat!(
+                    "$k = Add-Type -Name Power -Namespace Cozzle -PassThru -MemberDefinition ",
+                    "'[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);';",
+                    "[void]$k::SetThreadExecutionState([uint32]2147483651);",
+                    "Wait-Process -Id $env:COZZLE_PID",
+                ),
+            ])
+            .env("COZZLE_PID", &pid);
+            // CREATE_NO_WINDOW: no console window flashes up from the windowed app.
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+            c.spawn()
         } else {
             return;
         };

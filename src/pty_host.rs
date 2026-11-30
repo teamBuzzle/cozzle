@@ -554,13 +554,17 @@ impl Awake {
 }
 
 /// 호스트가 끝나면 함께 끝나는 잠자기 막기. 화면은 꺼져도 되고 시스템만 깨워 둔다.
-// ponytail: macOS만. Linux는 앱이 붙어 있을 때만 막는다. 필요하면 systemd-inhibit를 같은 식으로 띄울 것.
 fn start_awake() -> Option<std::process::Child> {
-    if !cfg!(target_os = "macos") {
+    let mut command = if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("caffeinate");
+        c.args(["-i", "-w", &std::process::id().to_string()]);
+        c
+    } else if cfg!(target_os = "linux") {
+        crate::agent_state::linux_inhibit("sleep", std::process::id())
+    } else {
         return None;
-    }
-    std::process::Command::new("caffeinate")
-        .args(["-i", "-w", &std::process::id().to_string()])
+    };
+    command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
