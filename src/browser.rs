@@ -1496,8 +1496,11 @@ impl Browser {
                 .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .when(primary, |b| b.bg(theme::accent()).text_color(theme::text()))
-                .when(!primary, |b| b.hover(|s| s.bg(theme::tab_strip())))
-                .hover(|s| s.opacity(0.9))
+                // One hover style only: setting it twice panics in debug builds and drops the first in release.
+                .hover(move |s| {
+                    let s = s.opacity(0.9);
+                    if primary { s } else { s.bg(theme::tab_strip()) }
+                })
                 .child(label)
         };
         let prompt = card.kind == "prompt";
