@@ -721,6 +721,21 @@ impl CozzleApp {
             cx.notify();
         })
         .detach();
+        // 입력기보다 먼저 받은 ⌥+숫자(key_route)를 단축키 표의 동작으로 돌린다.
+        let digits = crate::key_route::workspace_keys();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(digit) = digits.recv().await {
+                let done = this.update_in(cx, |_, window, cx| {
+                    if let Some(action) = shortcuts::find(&["alt"], &digit.to_string()) {
+                        window.dispatch_action(action, cx);
+                    }
+                });
+                if done.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         // 운영체제 알림을 누르면 cozzle을 앞으로 올리고 그 알림이 가리키는 곳으로 간다(갈 곳 없는 알림은 앞으로만).
         let clicks = crate::notify::clicks();
         cx.spawn_in(window, async move |this, cx| {
@@ -3518,7 +3533,17 @@ impl CozzleApp {
         };
         terminal.update(cx, |state, cx| state.set_font_size(font, cx));
         cx.subscribe(&terminal, Self::on_terminal_event).detach();
-        cx.observe(&terminal, |_, _, cx| cx.notify()).detach();
+        // 입력기 조합이 끝난 키 이벤트를 적어 둔다. 같은 키의 ⌫는 조합 글을 지운 것으로 끝낸다(key_route).
+        let mut composing = false;
+        cx.observe(&terminal, move |_, terminal, cx| {
+            let now = terminal.read(cx).marked_text().is_some();
+            if composing && !now {
+                crate::key_route::composition_ended();
+            }
+            composing = now;
+            cx.notify();
+        })
+        .detach();
         tab.terminal = Some(terminal);
         true
     }
@@ -4354,6 +4379,13 @@ impl Render for CozzleApp {
                     return;
                 }
                 let m = k.modifiers;
+                if k.key == "backspace"
+                    && !m.modified()
+                    && crate::key_route::backspace_ended_composition()
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 if m.alt
                     && !m.platform
                     && !m.control

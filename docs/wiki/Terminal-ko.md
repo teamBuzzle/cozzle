@@ -32,6 +32,9 @@ sources:
   - id: ghostty
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ghostty.rs
     title: "src/ghostty.rs"
+  - id: key-route
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/key_route.rs
+    title: "src/key_route.rs"
 ---
 
 [English](Terminal.md) | 한국어
@@ -133,6 +136,8 @@ Windows·Linux에서는 `Ctrl+←`·`Ctrl+→`가 낱말 이동입니다. 그 �
 | 맨 위·맨 아래로 | `Shift+Home`·`Shift+End` | 같음 |
 | 한 줄 위·아래로 | `Shift+↑`·`Shift+↓` | 같음 |
 
+입력기: 한글처럼 글자를 조합하는 입력기를 켜 두어도 `⌥1`…`⌥0`으로 워크스페이스를 고릅니다(조합하는 중에는 입력기 몫). 조합 중인 마지막 자모를 `⌫`로 지울 때 그 앞 글자까지 지우지 않습니다.[^key-route]
+
 `⌘0`은 10번째 탭으로 가는 키라서 글자 크기 되돌리기에 쓰지 않습니다. 키로 바꾼 글자 크기는 그 자리에서만 바뀝니다. 저장되는 기본 크기는 설정에서 정합니다.
 
 웹 주소(http·https)를 누르면 cozzle 브라우저에서 열기, 기본 브라우저에서 열기, 주소 복사 메뉴가 뜹니다. ⌘클릭하면 바로 기본 브라우저로 엽니다. 주소 위를 끌어 선택할 때는 메뉴가 뜨지 않고, 프로그램이 마우스를 쓰는 동안(vim·tmux)에는 누름이 프로그램으로 갑니다.
@@ -201,6 +206,7 @@ cozzle 터미널 안에서만 아래가 준비됩니다.
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
 [^ghostty]: [src/ghostty.rs](../../src/ghostty.rs)
+[^key-route]: [src/key_route.rs](../../src/key_route.rs)
 [^host]: [src/pty_host.rs](../../src/pty_host.rs)
 [^term-link]: [src/term_link.rs](../../src/term_link.rs)
 [^term-scroll]: [src/term_scroll.rs](../../src/term_scroll.rs)

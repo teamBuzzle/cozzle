@@ -44,6 +44,8 @@ enum Notice {
     LoginForm(String, bool),
     /// 패스키 요청을 막았다.
     Passkey(PasskeyBlock),
+    /// 페이지의 alert·confirm·prompt가 뜨거나 닫혔다(`js_dialogs`).
+    Dialog,
 }
 
 /// 브라우저가 시작한 이동 하나. 에이전트 명령이 그 이동이 끝났는지·실패했는지 기다릴 때 쓴다.
@@ -457,6 +459,12 @@ pub struct Browser {
     login_menu: bool,
     /// 막은 패스키 요청 알림. 닫거나 외부 브라우저로 열면 지운다.
     passkey_notice: Option<PasskeyBlock>,
+    /// 페이지 대화상자 카드에 키 입력을 받는 자리.
+    #[cfg(target_os = "macos")]
+    dialog_focus: FocusHandle,
+    /// 지금 보이는 페이지 대화상자 카드.
+    #[cfg(target_os = "macos")]
+    dialog: Option<DialogCard>,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -473,6 +481,8 @@ impl Browser {
         let clicks = notices.clone();
         let opener = notices.clone();
         let loads = notices.clone();
+        #[cfg(target_os = "macos")]
+        let dialogs = notices.clone();
         let secret = crate::ipc::token();
         let external_links = Arc::new(AtomicBool::new(settings.external_links));
         let external = external_links.clone();
@@ -599,6 +609,10 @@ impl Browser {
         }
         let view = cx.new(|_| view);
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
+        #[cfg(target_os = "macos")]
+        crate::js_dialogs::watch(browser.read(cx).webview_ptr(cx), move || {
+            dialogs.try_send(Notice::Dialog).ok();
+        });
         browser.update(cx, |b, cx| {
             b.external_links = external_links;
             b.search = settings.search;
@@ -660,6 +674,10 @@ impl Browser {
                 }
             },
         );
+        // 탭을 닫을 때 떠 있던 대화상자는 기본값으로 넘긴다. 페이지가 답을 기다리며 멈춰 있지 않게.
+        #[cfg(target_os = "macos")]
+        cx.on_release(|this: &mut Self, cx| crate::js_dialogs::forget(this.webview_ptr(cx)))
+            .detach();
         let pump = cx.spawn_in(window, async move |this, cx| {
             while let Ok(notice) = inbox.recv().await {
                 let applied = this.update_in(cx, |this, window, cx| {
@@ -720,6 +738,7 @@ impl Browser {
                             this.login_menu = false;
                         }
                         Notice::Passkey(block) => this.passkey_notice = Some(block),
+                        Notice::Dialog => this.sync_dialog(window, cx),
                         Notice::PageFocused => {
                             this.device_menu = false;
                             this.focus.focus(window, cx);
@@ -754,6 +773,10 @@ impl Browser {
             logins: Vec::new(),
             login_menu: false,
             passkey_notice: None,
+            #[cfg(target_os = "macos")]
+            dialog_focus: cx.focus_handle(),
+            #[cfg(target_os = "macos")]
+            dialog: None,
             _pump: pump,
             _address: address_sub,
         }
@@ -1340,6 +1363,173 @@ fn key_badge(label: &str, held: Option<&str>) -> Option<Div> {
     })
 }
 
+/// 탭 위에 보이는 페이지 대화상자 카드와 prompt 글 칸.
+#[cfg(target_os = "macos")]
+struct DialogCard {
+    card: crate::js_dialogs::Card,
+    input: Option<Entity<InputState>>,
+    _enter: Option<Subscription>,
+}
+
+#[cfg(target_os = "macos")]
+impl Browser {
+    /// 대화상자가 뜨거나 닫힌 뒤 카드·prompt 칸·키 입력 자리를 맞춘다.
+    /// 이 탭이 키 입력을 쥐고 있을 때만 카드로 옮긴다. 다른 칸에서 치던 글을 빼앗지 않게.
+    fn sync_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let card = crate::js_dialogs::card(self.webview_ptr(cx));
+        if self.dialog.as_ref().map(|d| &d.card) == card.as_ref() {
+            return;
+        }
+        let had_focus = self.focus.contains_focused(window, cx);
+        let Some(card) = card else {
+            self.dialog = None;
+            if had_focus {
+                self.focus.focus(window, cx);
+            }
+            return;
+        };
+        let (input, enter) = match &card.default_text {
+            Some(text) if card.kind == "prompt" => {
+                let text = text.clone();
+                let input = cx.new(|cx| {
+                    let mut state = InputState::new(window, cx);
+                    state.set_value(text, window, cx);
+                    state
+                });
+                let enter = cx.subscribe_in(
+                    &input,
+                    window,
+                    |this: &mut Self, _, event: &InputEvent, window, cx| {
+                        if let InputEvent::PressEnter { .. } = event {
+                            this.answer_dialog(true, false, window, cx);
+                        }
+                    },
+                );
+                (Some(input), Some(enter))
+            }
+            _ => (None, None),
+        };
+        if had_focus {
+            // 페이지(운영체제 웹뷰)가 쥔 키 입력을 앱 화면으로 돌린다.
+            self.view.read(cx).raw().focus_parent().ok();
+            match &input {
+                Some(input) => input.update(cx, |i, cx| {
+                    i.focus(window, cx);
+                    i.select_all(window, cx);
+                }),
+                None => self.dialog_focus.focus(window, cx),
+            }
+        }
+        self.dialog = Some(DialogCard {
+            card,
+            input,
+            _enter: enter,
+        });
+    }
+
+    fn answer_dialog(&mut self, accept: bool, mute: bool, _: &mut Window, cx: &mut Context<Self>) {
+        let text = self
+            .dialog
+            .as_ref()
+            .and_then(|d| d.input.as_ref())
+            .map(|i| i.read(cx).value().to_string());
+        // 닫히면 `js_dialogs`가 이 탭을 깨워 sync_dialog가 카드를 치운다.
+        crate::js_dialogs::answer_card(self.webview_ptr(cx), accept, text, mute);
+    }
+
+    /// 주소 줄 아래 카드. 페이지 위에 띄우면 운영체제 웹뷰가 덮으므로 페이지 칸을 밀어낸다.
+    fn dialog_view(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let dialog = self.dialog.as_ref()?;
+        let card = &dialog.card;
+        let text_button = |id: &'static str, label: &'static str, primary: bool| {
+            div()
+                .id(id)
+                .flex_shrink_0()
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .when(primary, |b| b.bg(theme::accent()).text_color(theme::text()))
+                .when(!primary, |b| b.hover(|s| s.bg(theme::tab_strip())))
+                .hover(|s| s.opacity(0.9))
+                .child(label)
+        };
+        let prompt = card.kind == "prompt";
+        Some(
+            div()
+                .id("page-dialog")
+                .track_focus(&self.dialog_focus)
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(10.))
+                .border_b_1()
+                .border_color(theme::border())
+                .bg(theme::selection())
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    match event.keystroke.key.as_str() {
+                        // prompt 칸의 Enter는 칸이 따로 알린다.
+                        "enter" if !prompt => this.answer_dialog(true, false, window, cx),
+                        "escape" => this.answer_dialog(false, false, window, cx),
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text_secondary())
+                        .truncate()
+                        .child(card.origin.clone()),
+                )
+                .child(
+                    div()
+                        .id("page-dialog-message")
+                        .max_h(px(160.))
+                        .overflow_y_scroll()
+                        .text_size(px(13.))
+                        .child(card.message.clone()),
+                )
+                .children(dialog.input.as_ref().map(|input| Input::new(input)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .when(card.suppressible, |row| {
+                            row.child(
+                                text_button("page-dialog-mute", tr("dialog.suppress"), false)
+                                    .text_color(theme::text_secondary())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.answer_dialog(false, true, window, cx)
+                                    })),
+                            )
+                        })
+                        .child(div().flex_1())
+                        .when(card.kind != "alert", |row| {
+                            row.child(
+                                text_button("page-dialog-cancel", tr("common.cancel"), false)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.answer_dialog(false, false, window, cx)
+                                    })),
+                            )
+                        })
+                        .child(
+                            text_button("page-dialog-ok", tr("common.ok"), true).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.answer_dialog(true, false, window, cx)
+                                }),
+                            ),
+                        ),
+                ),
+        )
+    }
+}
+
 impl Render for Browser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hints = self.hints;
@@ -1428,6 +1618,11 @@ impl Render for Browser {
                         .child(device.label())
                 }))
         });
+
+        #[cfg(target_os = "macos")]
+        let dialog = self.dialog_view(cx);
+        #[cfg(not(target_os = "macos"))]
+        let dialog: Option<Stateful<Div>> = None;
 
         div()
             .track_focus(&self.focus)
@@ -1612,6 +1807,7 @@ impl Render for Browser {
                         ),
                     )
             }))
+            .children(dialog)
             .child(
                 div()
                     .flex_1()
@@ -1771,13 +1967,18 @@ unsafe extern "C-unwind" fn send_event(
     use objc2::msg_send;
     // SAFETY: AppKit이 넘긴 창·이벤트는 살아 있는 객체다.
     if let (Some(window), Some(native)) = unsafe { (this.as_ref(), event.as_ref()) } {
+        // 키는 입력기보다 앱이 먼저 볼 것이 있다(⌥+숫자).
+        if crate::key_route::send_event(window, native) {
+            return;
+        }
         let kind: usize = unsafe { msg_send![native, type] };
         match drag_route(kind, PAGE_PRESS.get()) {
             Route::Press => PAGE_PRESS.set(pressed_on_page(window, native)),
             Route::Plain => {
                 // SAFETY: GPUIWindow는 NSWindow의 하위 클래스다.
                 unsafe {
-                    let _: () = msg_send![super(window, objc2::class!(NSWindow)), sendEvent: native];
+                    let _: () =
+                        msg_send![super(window, objc2::class!(NSWindow)), sendEvent: native];
                 }
                 return;
             }

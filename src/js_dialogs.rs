@@ -1,4 +1,4 @@
-//! 브라우저 탭의 JavaScript `alert`·`confirm`·`prompt`를 NSAlert로 띄운다.
+//! 브라우저 탭의 JavaScript `alert`·`confirm`·`prompt`를 그 탭 위 카드로 띄운다.
 //!
 //! wry(WKWebView)의 UI delegate(`WryWebViewUIDelegate`)는 이 세 메서드를 구현하지 않아서
 //! WebKit이 아무 창도 띄우지 않고 기본값으로 넘긴다. 그 클래스는 wry가 첫 웹뷰를 만들 때
@@ -8,8 +8,8 @@
 //! 페이지의 `window.print()`도 같은 delegate에 비공개 `_webView:printFrame:`을 더해 인쇄 시트로 받는다.
 //! Windows(WebView2)와 Linux(WebKitGTK)는 엔진이 기본 대화상자를 띄우므로 손대지 않는다.
 //!
-//! 대화상자는 페이지가 있는 창의 시트로 띄우고, 제목에 origin 전체를 보인다. 같은 origin이 두 번째
-//! 대화상자를 띄우면 "더 보지 않기" 칸을 보여, 고르면 이번 실행 동안 그 origin의 대화상자는 기본값
+//! 대화상자는 창 시트가 아니라 그 브라우저 탭이 그리는 카드라 다른 탭·칸을 막지 않는다. 제목에 origin 전체를
+//! 보인다. 같은 origin이 두 번째 대화상자를 띄우면 "더 보지 않기"를 보여, 고르면 이번 실행 동안 그 origin의 대화상자는 기본값
 //! (alert 무시, confirm false, prompt null)으로 바로 넘긴다. 숨은 탭의 대화상자도 기본값으로 넘긴다.
 //!
 //! 페이지의 카메라·마이크 요청(getUserMedia)도 여기서 묻는다. wry는 그 요청을 묻지 않고 허용하므로
@@ -25,10 +25,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, Message as _, ffi, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSControlStateValueOn,
-    NSModalResponse, NSTextField, NSWindow,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSModalResponse, NSWindow,
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSRect, NSString};
 
 use crate::i18n::{tr, tr_args};
 
@@ -347,52 +346,93 @@ struct Record {
     answer: String,
 }
 
-/// 지금 떠 있는 대화상자. 에이전트가 `browser dialog accept|dismiss`로 바로 닫을 수 있다.
-struct Open {
-    alert: Retained<NSAlert>,
-    field: Option<Retained<NSTextField>>,
-    kind: &'static str,
-    message: String,
+/// 탭 위 카드로 보이는 대화상자. 브라우저 탭이 그린다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    pub kind: &'static str,
+    pub origin: String,
+    pub message: String,
+    /// prompt의 처음 글.
+    pub default_text: Option<String>,
+    /// 같은 origin의 두 번째부터 "더 보지 않기"를 보인다.
+    pub suppressible: bool,
+}
+
+/// 답을 기다리는 대화상자. `done(확인인지, prompt 글)`은 WebKit의 완료 처리기를 한 번 부른다.
+struct Pending {
+    card: Card,
+    done: Box<dyn FnOnce(bool, Option<String>)>,
 }
 
 const MAX_RECORDS: usize = 20;
 
 thread_local! {
-    static OPEN: RefCell<HashMap<usize, Open>> = RefCell::new(HashMap::new());
-    /// 에이전트가 `answer_open`으로 닫은 대화상자(기록에 누가 답했는지 적으려고).
-    static CLOSED_BY_AGENT: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    static OPEN: RefCell<HashMap<usize, Pending>> = RefCell::new(HashMap::new());
+    /// 웹뷰마다 대화상자가 뜨거나 닫힐 때 그 탭을 다시 그리게 하는 것.
+    static WAKE: RefCell<HashMap<usize, Box<dyn Fn()>>> = RefCell::new(HashMap::new());
     static AUTO: RefCell<HashMap<usize, Auto>> = RefCell::new(HashMap::new());
     static RECORDS: RefCell<HashMap<usize, Vec<Record>>> = RefCell::new(HashMap::new());
 }
 
+fn wake(webview: usize) {
+    WAKE.with_borrow(|w| {
+        if let Some(wake) = w.get(&webview) {
+            wake();
+        }
+    });
+}
+
+/// 그 웹뷰의 대화상자가 뜨거나 닫힐 때 `wake`를 부른다. 브라우저 탭이 만들 때 건다.
+pub fn watch(webview: usize, wake: impl Fn() + 'static) {
+    WAKE.with_borrow_mut(|w| w.insert(webview, Box::new(wake)));
+}
+
+/// 탭을 닫을 때. 떠 있던 대화상자는 기본값으로 넘긴다(완료 처리기를 부르지 않으면 WebKit이 멈춘다).
+pub fn forget(webview: usize) {
+    WAKE.with_borrow_mut(|w| w.remove(&webview));
+    close(webview, false, None, false, "탭 닫힘");
+}
+
+/// 그 웹뷰에 지금 떠 있는 대화상자 카드.
+pub fn card(webview: usize) -> Option<Card> {
+    OPEN.with_borrow(|o| o.get(&webview).map(|p| p.card.clone()))
+}
+
 /// 그 웹뷰에 지금 떠 있는 대화상자(종류·글).
 pub fn open_json(webview: usize) -> Option<serde_json::Value> {
-    OPEN.with_borrow(|o| {
-        o.get(&webview)
-            .map(|d| serde_json::json!({ "kind": d.kind, "message": d.message }))
+    card(webview).map(|c| {
+        let message: String = c.message.chars().take(300).collect();
+        serde_json::json!({ "kind": c.kind, "message": message })
     })
 }
 
-/// 그 웹뷰에 떠 있는 대화상자에 답하고 닫는다. 떠 있는 것이 없으면 false.
+/// 에이전트가 떠 있는 대화상자에 답한다. 떠 있는 것이 없으면 false.
 pub fn answer_open(webview: usize, accept: bool, text: Option<&str>) -> bool {
-    let Some((alert, field)) =
-        OPEN.with_borrow(|o| o.get(&webview).map(|d| (d.alert.clone(), d.field.clone())))
-    else {
+    close(webview, accept, text.map(str::to_owned), false, "에이전트")
+}
+
+/// 사용자가 카드에서 답한다. `mute`면 이번 실행 동안 그 origin의 대화상자를 띄우지 않는다.
+pub fn answer_card(webview: usize, accept: bool, text: Option<String>, mute: bool) {
+    close(webview, accept, text, mute, "사용자");
+}
+
+/// prompt가 페이지에 돌려줄 글. 취소면 null, 확인이면 준 글이나 처음 글.
+fn prompt_text(accept: bool, text: Option<String>, default_text: Option<String>) -> Option<String> {
+    accept.then(|| text.or(default_text).unwrap_or_default())
+}
+
+fn close(webview: usize, accept: bool, text: Option<String>, mute: bool, by: &str) -> bool {
+    let Some(pending) = OPEN.with_borrow_mut(|o| o.remove(&webview)) else {
         return false;
     };
-    if let (Some(field), Some(text)) = (field, text) {
-        field.setStringValue(&NSString::from_str(text));
+    let card = pending.card;
+    let answer = format!("{} ({by})", if accept { "accepted" } else { "dismissed" });
+    record(webview, card.kind, &card.origin, &card.message, &answer);
+    if mute {
+        SHOWN.with_borrow_mut(|s| s.muted.insert(card.origin.clone()));
     }
-    // NSAlertFirstButtonReturn(확인) = 1000, 두 번째 단추(취소) = 1001.
-    let code = if accept { 1000 } else { 1001 };
-    CLOSED_BY_AGENT.with_borrow_mut(|s| s.insert(webview));
-    let window = alert.window();
-    // SAFETY: 메인 스레드에서 부른다.
-    let mtm = unsafe { MainThreadMarker::new_unchecked() };
-    match window.sheetParent() {
-        Some(parent) => parent.endSheet_returnCode(&window, code),
-        None => objc2_app_kit::NSApplication::sharedApplication(mtm).stopModalWithCode(code),
-    }
+    (pending.done)(accept, prompt_text(accept, text, card.default_text));
+    wake(webview);
     true
 }
 
@@ -419,8 +459,8 @@ pub fn history_json(webview: usize) -> serde_json::Value {
     serde_json::json!({ "open": open_json(webview), "dialogs": dialogs, "pendingAnswer": pending })
 }
 
-fn record(webview: usize, kind: &'static str, origin: &str, message: &NSString, answer: &str) {
-    let message: String = message.to_string().chars().take(300).collect();
+fn record(webview: usize, kind: &'static str, origin: &str, message: &str, answer: &str) {
+    let message: String = message.chars().take(300).collect();
     RECORDS.with_borrow_mut(|r| {
         let list = r.entry(webview).or_default();
         list.push(Record {
@@ -462,107 +502,72 @@ pub fn ask(
     });
 }
 
-/// 대화상자를 띄우고 `done(첫 버튼을 눌렀는지)`를 부른다.
-/// 에이전트가 답을 걸어 두었으면 띄우지 않고 그 답으로 넘긴다(prompt는 `text`를 칸에 넣고).
-/// 보이지 않는 탭이거나 "더 보지 않기"를 고른 origin이면 띄우지 않고 `done(false)`(기본값)다.
-/// 숨은 탭에서 띄우면 사용자가 보지 않는 페이지가 지금 보는 탭을 막기 때문이다.
+/// 대화상자를 그 탭 위 카드로 띄우고, 답하면 `done(확인인지, prompt 글)`을 부른다.
+/// 창 시트로 띄우면 다른 탭·칸까지 막히므로 앱 화면(브라우저 탭)이 카드를 그린다. 페이지는 답할 때까지 기다린다.
+/// 에이전트가 답을 걸어 두었으면 띄우지 않고 그 답으로 넘긴다(prompt는 `text`로).
+/// 보이지 않는 탭이거나 "더 보지 않기"를 고른 origin이면 띄우지 않고 기본값으로 넘긴다.
+/// 숨은 탭에서 띄우면 사용자가 보지 않는 페이지가 답을 기다리며 멈춰 있기 때문이다.
 fn present(
     kind: &'static str,
     webview: &AnyObject,
     frame: &AnyObject,
     message: &NSString,
-    buttons: &[&str],
-    accessory: Option<&NSTextField>,
-    done: impl FnOnce(bool) + 'static,
+    default_text: Option<String>,
+    done: impl FnOnce(bool, Option<String>) + 'static,
 ) {
     let origin = page_origin(frame);
+    let message = message.to_string();
     let key = webview as *const AnyObject as usize;
     if let Some(auto) = AUTO.with_borrow_mut(|a| a.remove(&key)) {
-        if let (Some(field), Some(text)) = (accessory, &auto.text) {
-            field.setStringValue(&NSString::from_str(text));
-        }
         let answer = if auto.accept {
             "accepted (에이전트)"
         } else {
             "dismissed (에이전트)"
         };
-        record(key, kind, &origin, message, answer);
-        done(auto.accept);
+        record(key, kind, &origin, &message, answer);
+        done(
+            auto.accept,
+            prompt_text(auto.accept, auto.text, default_text),
+        );
         return;
     }
     let muted = SHOWN.with_borrow(|s| s.muted.contains(&origin));
-    let Some(window) = visible_window(webview).filter(|_| !muted) else {
+    // 카드를 그릴 탭이 없으면(앱 밖 웹뷰) 기다릴 곳이 없으니 기본값으로 넘긴다.
+    let watched = WAKE.with_borrow(|w| w.contains_key(&key));
+    if muted || !watched || visible_window(webview).is_none() {
         let why = if muted {
             "더 보지 않기"
         } else {
             "숨은 탭 기본값"
         };
-        record(key, kind, &origin, message, &format!("dismissed ({why})"));
-        done(false);
+        record(key, kind, &origin, &message, &format!("dismissed ({why})"));
+        done(false, None);
         return;
-    };
+    }
     let count = SHOWN.with_borrow_mut(|s| {
         let count = s.counts.entry(origin.clone()).or_default();
         *count += 1;
         *count
     });
-
-    // SAFETY: WebKit은 UI delegate를 메인 스레드에서만 부른다.
-    let mtm = unsafe { MainThreadMarker::new_unchecked() };
-    let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str(&origin));
-    alert.setInformativeText(message);
-    for title in buttons {
-        alert.addButtonWithTitle(&NSString::from_str(title));
-    }
-    if let Some(field) = accessory {
-        alert.setAccessoryView(Some(field));
-    }
-    if count >= 2 {
-        alert.setShowsSuppressionButton(true);
-        if let Some(button) = alert.suppressionButton() {
-            button.setTitle(&NSString::from_str(tr("dialog.suppress")));
-        }
-    }
-    if let Some(field) = accessory {
-        alert.layout();
-        alert.window().setInitialFirstResponder(Some(field));
-    }
-
+    let card = Card {
+        kind,
+        origin,
+        message,
+        default_text,
+        suppressible: count >= 2,
+    };
+    // 한 페이지는 대화상자를 하나씩만 띄운다. 그래도 남은 것이 있으면 기본값으로 먼저 닫는다.
+    close(key, false, None, false, "새 대화상자");
     OPEN.with_borrow_mut(|o| {
         o.insert(
             key,
-            Open {
-                alert: alert.clone(),
-                field: accessory.map(objc2::Message::retain),
-                kind,
-                message: message.to_string().chars().take(300).collect(),
+            Pending {
+                card,
+                done: Box::new(done),
             },
         )
     });
-    let message = NSString::from_str(&message.to_string());
-    let finish = {
-        let alert = alert.clone();
-        move |response: NSModalResponse| {
-            OPEN.with_borrow_mut(|o| o.remove(&key));
-            let mute = alert
-                .suppressionButton()
-                .is_some_and(|b| b.state() == NSControlStateValueOn);
-            let ok = response == NSAlertFirstButtonReturn;
-            let by = if CLOSED_BY_AGENT.with_borrow_mut(|s| s.remove(&key)) {
-                "에이전트"
-            } else {
-                "사용자"
-            };
-            let answer = format!("{} ({by})", if ok { "accepted" } else { "dismissed" });
-            record(key, kind, &origin, &message, &answer);
-            if mute {
-                SHOWN.with_borrow_mut(|s| s.muted.insert(origin));
-            }
-            done(ok);
-        }
-    };
-    run_alert_sheet(&alert, window, finish);
+    wake(key);
 }
 
 thread_local! {
@@ -637,15 +642,9 @@ unsafe extern "C-unwind" fn run_alert(
     handler: &Block<dyn Fn()>,
 ) {
     let handler = handler.copy();
-    present(
-        "alert",
-        webview,
-        frame,
-        message,
-        &[tr("common.ok")],
-        None,
-        move |_| handler.call(()),
-    );
+    present("alert", webview, frame, message, None, move |_, _| {
+        handler.call(())
+    });
 }
 
 unsafe extern "C-unwind" fn run_confirm(
@@ -657,15 +656,9 @@ unsafe extern "C-unwind" fn run_confirm(
     handler: &Block<dyn Fn(Bool)>,
 ) {
     let handler = handler.copy();
-    present(
-        "confirm",
-        webview,
-        frame,
-        message,
-        &[tr("common.ok"), tr("common.cancel")],
-        None,
-        move |ok| handler.call((Bool::new(ok),)),
-    );
+    present("confirm", webview, frame, message, None, move |ok, _| {
+        handler.call((Bool::new(ok),))
+    });
 }
 
 unsafe extern "C-unwind" fn run_prompt(
@@ -678,31 +671,103 @@ unsafe extern "C-unwind" fn run_prompt(
     handler: &Block<dyn Fn(*mut NSString)>,
 ) {
     let handler = handler.copy();
-    let mtm = unsafe { MainThreadMarker::new_unchecked() };
-    let field = NSTextField::textFieldWithString(default_text.unwrap_or(&NSString::new()), mtm);
-    field.setFrame(NSRect::new(NSPoint::new(0., 0.), NSSize::new(280., 24.)));
-    let value = field.clone();
+    let default_text = Some(default_text.map(|t| t.to_string()).unwrap_or_default());
     present(
         "prompt",
         webview,
         frame,
         prompt,
-        &[tr("common.ok"), tr("common.cancel")],
-        Some(&field),
-        move |ok| {
-            if ok {
-                let text = value.stringValue();
+        default_text,
+        move |_, text| match text {
+            Some(text) => {
+                let text = NSString::from_str(&text);
                 handler.call((Retained::as_ptr(&text) as *mut NSString,));
-            } else {
-                handler.call((std::ptr::null_mut(),));
             }
+            None => handler.call((std::ptr::null_mut(),)),
         },
     );
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{media_origin_key, origin_title};
+    use super::{
+        Card, OPEN, Pending, SHOWN, answer_card, answer_open, card, forget, history_json,
+        media_origin_key, origin_title, prompt_text, watch,
+    };
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    #[test]
+    fn card_answers_reach_the_page_once() {
+        let key = 0x5eed;
+        let woken = Rc::new(Cell::new(0));
+        let w = woken.clone();
+        watch(key, move || w.set(w.get() + 1));
+        let got: Rc<RefCell<Vec<(bool, Option<String>)>>> = Rc::default();
+        let open = |kind: &'static str, default_text: Option<&str>| {
+            let got = got.clone();
+            OPEN.with_borrow_mut(|o| {
+                o.insert(
+                    key,
+                    Pending {
+                        card: Card {
+                            kind,
+                            origin: "https://a.test".into(),
+                            message: "hi".into(),
+                            default_text: default_text.map(Into::into),
+                            suppressible: false,
+                        },
+                        done: Box::new(move |ok, text| got.borrow_mut().push((ok, text))),
+                    },
+                )
+            });
+        };
+        // 사용자가 카드에서 고친 글로 확인한다.
+        open("prompt", Some("기본"));
+        assert_eq!(card(key).unwrap().kind, "prompt");
+        answer_card(key, true, Some("새 글".into()), false);
+        // 에이전트가 글 없이 확인하면 처음 글을, 취소면 null을 돌려준다.
+        open("prompt", Some("기본"));
+        assert!(answer_open(key, true, None));
+        open("prompt", Some("기본"));
+        assert!(answer_open(key, false, Some("무시")));
+        assert_eq!(
+            *got.borrow(),
+            vec![
+                (true, Some("새 글".into())),
+                (true, Some("기본".into())),
+                (false, None),
+            ]
+        );
+        // 이미 닫힌 대화상자에는 다시 답하지 않는다.
+        assert!(!answer_open(key, true, None));
+        assert!(card(key).is_none());
+        assert_eq!(woken.get(), 3);
+        // "더 보지 않기"는 그 origin을 끈다.
+        open("alert", None);
+        answer_card(key, false, None, true);
+        assert!(SHOWN.with_borrow(|s| s.muted.contains("https://a.test")));
+        // 탭을 닫으면 떠 있던 것을 기본값으로 넘긴다.
+        open("confirm", None);
+        forget(key);
+        assert_eq!(got.borrow().last(), Some(&(false, None)));
+        assert!(card(key).is_none());
+        assert_eq!(history_json(key)["dialogs"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn prompt_returns_text_or_null() {
+        assert_eq!(
+            prompt_text(true, None, Some("d".into())).as_deref(),
+            Some("d")
+        );
+        assert_eq!(
+            prompt_text(true, Some("t".into()), Some("d".into())).as_deref(),
+            Some("t")
+        );
+        assert_eq!(prompt_text(true, None, None).as_deref(), Some(""));
+        assert_eq!(prompt_text(false, Some("t".into()), None), None);
+    }
 
     #[test]
     fn media_answers_are_kept_per_origin() {

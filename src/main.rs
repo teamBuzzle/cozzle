@@ -28,6 +28,7 @@ mod icons;
 mod ipc;
 #[cfg(target_os = "macos")]
 mod js_dialogs;
+mod key_route;
 mod logins;
 mod logins_view;
 mod lsp;
@@ -209,7 +210,8 @@ fn main() {
             // 페이지가 사용자 키 입력을 가져가는 것은 사용자가 그 페이지를 누를 때만 허락한다.
             #[cfg(target_os = "macos")]
             browser::install_focus_guard();
-            // 앱 화면에서 시작한 끌기(나눠 보기 경계·탭)가 브라우저 칸 위에서도 이어지게 한다.
+            // 앱 화면에서 시작한 끌기(나눠 보기 경계·탭)가 브라우저 칸 위에서도 이어지게 하고,
+            // ⌥+숫자는 입력기보다 먼저 받는다(key_route).
             #[cfg(target_os = "macos")]
             browser::install_drag_guard();
             // 켜 둔 확장을 올린다. 지난 세션의 브라우저 탭보다 먼저.

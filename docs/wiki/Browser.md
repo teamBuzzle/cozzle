@@ -103,9 +103,10 @@ Only you can start a passkey request. cozzle lets a request through only after y
 
 ## JavaScript dialogs
 
-On macOS, a page's `alert`, `confirm` and `prompt` appear as a sheet on the window. The title shows the full origin of the site, such as `https://example.com:8443`.[^js-dialogs]
+On macOS, a page's `alert`, `confirm` and `prompt` appear as a card under the address bar of that tab, so other tabs and panes stay usable while the page waits for an answer. The card's first line shows the full origin of the site, such as `https://example.com:8443`. `Enter` answers **OK** and `Esc` answers **Cancel**; a `prompt` card has a text field.[^js-dialogs]
 
-- When the same origin opens a second dialog, the dialog shows **Don't show dialogs from this page again** (이 페이지의 대화상자 더 보지 않기). If you select it, dialogs from that origin get the default answer for the rest of the run.
+- When the same origin opens a second dialog, the card shows **Don't show dialogs from this page again** (이 페이지의 대화상자 더 보지 않기). Clicking it closes the dialog with the default answer, and later dialogs from that origin get the default answer for the rest of the run.
+- Closing the tab answers an open dialog with the default answer.
 - Dialogs from a tab you are not viewing are not shown. They get the default answer: `alert` is ignored, `confirm` returns `false` and `prompt` returns `null`.
 - On Windows and Linux, the web view engine shows its own dialogs.
 

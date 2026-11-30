@@ -32,6 +32,9 @@ sources:
   - id: ghostty
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ghostty.rs
     title: "src/ghostty.rs"
+  - id: key-route
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/key_route.rs
+    title: "src/key_route.rs"
 ---
 
 English | [한국어](Terminal-ko.md)
@@ -133,6 +136,8 @@ On Windows and Linux, `Ctrl+←` and `Ctrl+→` move by word. Other `Ctrl` combi
 | Top or bottom | `Shift+Home`·`Shift+End` | Same |
 | One line up or down | `Shift+↑`·`Shift+↓` | Same |
 
+Input methods: `⌥1`…`⌥0` switch workspaces even while a Korean or other composing input method is on (but not in the middle of composing). When `⌫` removes the last letter being composed, it does not also delete the character before it.[^key-route]
+
 `⌘0` goes to the 10th tab, so it does not reset the text size. A size changed with the keys applies only to that terminal. Set the saved default size in Settings.
 
 Clicking a web address (http, https) opens a menu: Open in cozzle browser, Open in default browser, Copy address. ⌘-click opens it in the default browser right away. Dragging to select text over an address does not open the menu, and while a program uses the mouse (vim, tmux) a plain click goes to the program.
@@ -201,6 +206,7 @@ When the shell starts, cozzle types these lines and function definitions and cle
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
 [^ghostty]: [src/ghostty.rs](../../src/ghostty.rs)
+[^key-route]: [src/key_route.rs](../../src/key_route.rs)
 [^host]: [src/pty_host.rs](../../src/pty_host.rs)
 [^term-link]: [src/term_link.rs](../../src/term_link.rs)
 [^term-scroll]: [src/term_scroll.rs](../../src/term_scroll.rs)

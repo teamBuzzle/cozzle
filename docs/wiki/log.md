@@ -22,6 +22,8 @@
 
 * **Update**: Workspaces and Tabs, Keyboard Shortcuts, Cozzle CLI, AI Agents, Getting Started, Home and FAQ (EN and KO): the split view is a tree of panes per workspace. `⌘D`/`⇧⌘D` open a terminal beside or below (Duplicate Tab moved to the command palette), `⌥⌘←`/`⌥⌘→` go to the previous or next pane, `⌘\` merges all panes without closing tabs, a tab dropped near a pane edge (30%) splits there with a preview label, borders resize only the two panes next to them (10% minimum), and tab order follows the panes. Agent `--split`, `tab split`, `browser open --split` and `open` keep the user's and the agent's panes, cut the main pane once to 60%, respect 440×280 (a lone pane is still split once) and a pane cap, and report `listed: true` when there is no room; `tab new` without `--split` only adds the tab to a tab bar. Subagent rows and agent team teammate tabs open beside their lead and stack below each other.
 
+* **Update**: Browser (EN and KO): JavaScript `alert`, `confirm` and `prompt` show as a card under that tab's address bar instead of a window sheet, so other tabs and panes stay usable; `Enter`/`Esc`, the prompt text field, **Don't show dialogs from this page again** on the card, and closing the tab answers with the default.
+* **Update**: Terminal (EN and KO): `⌥1`…`⌥0` switch workspaces with a composing input method on, and `⌫` on the last composing letter no longer deletes one more character.
 * **Update**: Workspaces and Tabs (EN and KO): next to a browser tab, the split border (and sidebar borders) drag both ways over the page, a tab dropped on a browser pane moves there or splits toward that edge, and clicking a page in the other pane makes it active without moving typing to the address bar.
 
 ## 2026-11-29
