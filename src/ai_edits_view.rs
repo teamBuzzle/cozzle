@@ -514,6 +514,7 @@ impl CozzleApp {
                         "hover": state.hover_popover().map(|h| format!("{:?}", h.hover.contents)),
                         "diagnostics": state.diagnostics().map_or(0, |d| d.len()),
                         "completions": state.completion_menu_state().items.len(),
+                        "lsp": format!("{:?}", crate::lsp::status(e)),
                     })
                 }),
             "tabs": tabs,

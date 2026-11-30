@@ -5,7 +5,11 @@
 //! 폴더)은 사용자가 따로 허용했을 때만 쓴다. 남이 만든 저장소를 열기만 해도
 //! 그 저장소의 프로그램이 도는 일을 막으려는 것이다.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use super::trust::Store;
 
@@ -72,7 +76,11 @@ pub const SERVERS: &[Server] = &[
     Server {
         id: "typescript",
         label: "TypeScript·JavaScript",
-        commands: &[("typescript-language-server", STDIO)],
+        // TypeScript 7 has no tsserver for the first one to wrap; its `tsc` serves LSP itself.
+        commands: &[
+            ("typescript-language-server", STDIO),
+            ("tsc", &["--lsp", "--stdio"]),
+        ],
         languages: &[
             "typescript",
             "typescriptreact",
@@ -227,11 +235,97 @@ fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-/// 서버를 찾을 폴더. 앱을 Dock에서 띄우면 PATH가 짧아서 흔한 설치 위치를 더한다.
+static LOGIN_PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
+
+/// Reads the login shell's PATH once in the background. An app started from the Dock gets a
+/// short PATH, while servers often live where only shell startup files point (version managers).
+pub fn warm() {
+    if LOGIN_PATH.get().is_none() {
+        std::thread::spawn(|| LOGIN_PATH.get_or_init(login_path));
+    }
+}
+
+const PATH_MARK: &str = "__cozzle_path=";
+
+fn login_path() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+    let Ok(mut child) = Command::new(shell)
+        .args(["-ilc", &format!("printf '\\n{PATH_MARK}%s\\n' \"$PATH\"")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return Vec::new();
+    };
+    // Startup files can hang (prompts, network); give up after a few seconds.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.try_wait().ok().flatten().is_none() {
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Vec::new();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut out = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = std::io::Read::read_to_string(&mut stdout, &mut out);
+    }
+    parse_login_path(&out)
+}
+
+/// The PATH line among whatever startup files printed.
+fn parse_login_path(out: &str) -> Vec<PathBuf> {
+    out.lines()
+        .rev()
+        .find_map(|l| l.strip_prefix(PATH_MARK))
+        .map(|p| std::env::split_paths(p).filter(|d| d.is_absolute()).collect())
+        .unwrap_or_default()
+}
+
+/// Version manager folders that hold globally installed node tools.
+fn version_manager_dirs(home: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    // Newest node version first.
+    if let Ok(read) = std::fs::read_dir(home.join(".nvm/versions/node")) {
+        let mut versions: Vec<PathBuf> = read.flatten().map(|e| e.path()).collect();
+        versions.sort_by_key(|p| std::cmp::Reverse(version_key(p)));
+        dirs.extend(versions.into_iter().map(|v| v.join("bin")));
+    }
+    for sub in [
+        ".local/share/fnm/aliases/default/bin",
+        "Library/Application Support/fnm/aliases/default/bin",
+        ".asdf/shims",
+        ".local/share/mise/shims",
+    ] {
+        dirs.push(home.join(sub));
+    }
+    dirs
+}
+
+/// `v20.11.0` → (20, 11, 0).
+fn version_key(path: &Path) -> Vec<u64> {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .trim_start_matches('v')
+        .split('.')
+        .map(|p| p.parse().unwrap_or(0))
+        .collect()
+}
+
+/// 서버를 찾을 폴더. 앱을 Dock에서 띄우면 PATH가 짧아서 로그인 셸 PATH와 흔한 설치 위치를 더한다.
 pub fn search_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
         .unwrap_or_default();
+    if let Some(login) = LOGIN_PATH.get() {
+        dirs.extend(login.iter().cloned());
+    }
     if let Some(home) = home() {
         for sub in [
             ".cargo/bin",
@@ -245,6 +339,7 @@ pub fn search_dirs() -> Vec<PathBuf> {
         ] {
             dirs.push(home.join(sub));
         }
+        dirs.extend(version_manager_dirs(&home));
     }
     for dir in [
         "/opt/homebrew/bin",
@@ -315,35 +410,87 @@ fn user_override(server: &Server, store: &Store) -> Option<PathBuf> {
     (path.is_absolute() && path.is_file()).then_some(path)
 }
 
+/// A rustup proxy (`~/.cargo/bin/rust-analyzer` → `rustup`) exists even when the component is not
+/// installed, and then fails on start. Asks rustup once per path.
+fn usable(path: &Path) -> bool {
+    static CHECKED: Mutex<Option<HashMap<PathBuf, bool>>> = Mutex::new(None);
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    let proxy = real.file_name().is_some_and(|n| n == "rustup")
+        && path.file_name().is_some_and(|n| n != "rustup");
+    if !proxy {
+        return true;
+    }
+    let mut checked = CHECKED.lock().unwrap();
+    *checked
+        .get_or_insert_default()
+        .entry(path.to_path_buf())
+        .or_insert_with(|| {
+            let name = path.file_name().unwrap_or_default();
+            Command::new(&real)
+                .arg("which")
+                .arg(name)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        })
+}
+
 /// 쓸 실행 파일과 인자. 사용자 설정 → PATH와 흔한 위치 → (허용했으면) 워크스페이스 node_modules/.bin.
-///
-/// `workspace` 안에 있는 폴더와 상대 경로 PATH 항목은 허용하지 않았으면 건너뛴다.
-/// 허용했을 때도 node_modules/.bin은 서버 루트(`root`)에서 워크스페이스 폴더까지만 올라가며
-/// 찾고, 워크스페이스 밖(홈·상위 폴더)은 보지 않는다.
 pub fn find(
     server: &Server,
     workspace: Option<&Path>,
     root: Option<&Path>,
     store: &Store,
 ) -> Option<(PathBuf, &'static [&'static str])> {
+    find_all(server, workspace, root, store).into_iter().next()
+}
+
+/// Every usable command in the order to try: when one fails to initialize the next one starts.
+///
+/// `workspace` 안에 있는 폴더와 상대 경로 PATH 항목은 허용하지 않았으면 건너뛴다.
+/// 허용했을 때도 node_modules/.bin은 서버 루트(`root`)에서 워크스페이스 폴더까지만 올라가며
+/// 찾고, 워크스페이스 밖(홈·상위 폴더)은 보지 않는다.
+pub fn find_all(
+    server: &Server,
+    workspace: Option<&Path>,
+    root: Option<&Path>,
+    store: &Store,
+) -> Vec<(PathBuf, &'static [&'static str])> {
     if let Some(path) = user_override(server, store) {
         // 이름이 같은 후보의 인자를 쓴다. 모르면 첫 후보 인자.
-        let name = path.file_name()?.to_string_lossy().into_owned();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let args = server
             .commands
             .iter()
             .find(|(bin, _)| name.starts_with(bin))
             .unwrap_or(&server.commands[0])
             .1;
-        return Some((path, args));
+        return vec![(path, args)];
     }
     let dirs = allowed_dirs(workspace, store);
+    let mut found: Vec<(PathBuf, &'static [&'static str])> = Vec::new();
     for (bin, args) in server.commands {
-        if let Some(path) = dirs.iter().map(|d| d.join(bin)).find(|p| p.is_file()) {
-            return Some((path, args));
+        if let Some(path) = dirs
+            .iter()
+            .map(|d| d.join(bin))
+            .find(|p| p.is_file() && usable(p))
+        {
+            found.push((path, args));
         }
     }
-    let workspace = workspace.filter(|_| store.local_servers)?;
+    if !found.is_empty() {
+        return found;
+    }
+    let Some(workspace) = workspace.filter(|_| store.local_servers) else {
+        return found;
+    };
     let start = root
         .filter(|r| r.starts_with(workspace))
         .unwrap_or(workspace);
@@ -352,11 +499,14 @@ pub fn find(
         for (bin, args) in server.commands {
             let path = dir.join("node_modules/.bin").join(bin);
             if path.is_file() {
-                return Some((path, args));
+                found.push((path, args));
             }
         }
+        if !found.is_empty() {
+            break;
+        }
     }
-    None
+    found
 }
 
 /// 파일에서 가장 가까운 루트 표시 파일의 폴더, 없으면 .git 폴더, 그것도 없으면 파일의 폴더.
@@ -473,6 +623,35 @@ mod tests {
         assert!(path.iter().all(|p| p.is_absolute()));
         store.local_servers = true;
         assert!(split(path_env(Some(&dir), &store)).contains(&dir));
+    }
+
+    #[test]
+    fn login_path_ignores_startup_noise() {
+        let out = "welcome!\n__cozzle_path=/opt/x/bin:relative:/usr/bin\nbye\n";
+        assert_eq!(
+            parse_login_path(out),
+            vec![PathBuf::from("/opt/x/bin"), PathBuf::from("/usr/bin")]
+        );
+        assert!(parse_login_path("no marker").is_empty());
+    }
+
+    #[test]
+    fn finds_node_versions_newest_first() {
+        let home = std::env::temp_dir().join(format!("cozzle-lsp-home-{}", std::process::id()));
+        for v in ["v9.0.0", "v20.11.0", "v18.2.1"] {
+            std::fs::create_dir_all(home.join(".nvm/versions/node").join(v).join("bin")).unwrap();
+        }
+        let dirs = version_manager_dirs(&home);
+        let node = |v: &str| home.join(".nvm/versions/node").join(v).join("bin");
+        assert_eq!(dirs[..3], [node("v20.11.0"), node("v18.2.1"), node("v9.0.0")]);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn typescript_falls_back_to_tsc_lsp() {
+        let ts = for_language("typescript").unwrap();
+        assert_eq!(ts.commands[0].0, "typescript-language-server");
+        assert_eq!(ts.commands[1], ("tsc", &["--lsp", "--stdio"][..]));
     }
 
     #[test]

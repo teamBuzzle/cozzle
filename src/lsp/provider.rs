@@ -17,6 +17,7 @@ use lsp_types::{
 use serde_json::{Value, json};
 
 use super::Doc;
+use crate::i18n::tr;
 use super::convert::{self, Encoding};
 use super::fallback::{self, Candidate};
 
@@ -81,23 +82,23 @@ pub fn highlight(query: &str, item: &CompletionItem) -> Vec<Range<usize>> {
 
 fn kind_label(kind: Option<Kind>) -> &'static str {
     match kind {
-        Some(Kind::FUNCTION) => "함수",
-        Some(Kind::METHOD) => "메서드",
-        Some(Kind::CONSTRUCTOR) => "생성자",
-        Some(Kind::VARIABLE) => "변수",
-        Some(Kind::FIELD) => "필드",
-        Some(Kind::PROPERTY) => "속성",
+        Some(Kind::FUNCTION) => tr("lsp.kind.function"),
+        Some(Kind::METHOD) => tr("lsp.kind.method"),
+        Some(Kind::CONSTRUCTOR) => tr("lsp.kind.constructor"),
+        Some(Kind::VARIABLE) => tr("lsp.kind.variable"),
+        Some(Kind::FIELD) => tr("lsp.kind.field"),
+        Some(Kind::PROPERTY) => tr("lsp.kind.property"),
         Some(Kind::CLASS | Kind::STRUCT | Kind::INTERFACE | Kind::ENUM | Kind::TYPE_PARAMETER) => {
-            "타입"
+            tr("lsp.kind.type")
         }
-        Some(Kind::MODULE) => "모듈",
-        Some(Kind::KEYWORD) => "키워드",
-        Some(Kind::SNIPPET) => "스니펫",
-        Some(Kind::CONSTANT | Kind::ENUM_MEMBER) => "상수",
-        Some(Kind::VALUE | Kind::UNIT) => "값",
-        Some(Kind::FILE | Kind::FOLDER) => "파일",
-        Some(Kind::TEXT) => "단어",
-        _ => "기타",
+        Some(Kind::MODULE) => tr("lsp.kind.module"),
+        Some(Kind::KEYWORD) => tr("lsp.kind.keyword"),
+        Some(Kind::SNIPPET) => tr("lsp.kind.snippet"),
+        Some(Kind::CONSTANT | Kind::ENUM_MEMBER) => tr("lsp.kind.constant"),
+        Some(Kind::VALUE | Kind::UNIT) => tr("lsp.kind.value"),
+        Some(Kind::FILE | Kind::FOLDER) => tr("lsp.kind.file"),
+        Some(Kind::TEXT) => tr("lsp.kind.word"),
+        _ => tr("lsp.kind.other"),
     }
 }
 
@@ -596,7 +597,7 @@ mod tests {
         assert_eq!(labels, ["foo", "for-loop", "Format", "xfxo"]);
         // 스니펫은 종류 표시로 구분하고, 넣는 글(text_edit)은 스니펫 공급자 것을 그대로 둔다.
         assert_eq!(got[1].label, "✂ for-loop");
-        assert_eq!(got[1].detail.as_deref(), Some("스니펫"));
+        assert_eq!(got[1].detail.as_deref(), Some(crate::i18n::tr("lsp.kind.snippet")));
 
         let fallback = vec![Candidate {
             label: "format".into(),
@@ -604,7 +605,7 @@ mod tests {
         }];
         let got = merge(text, 2, Encoding::Utf16, None, vec![], fallback);
         assert_eq!(apply(text, &got[0]), "format");
-        assert_eq!(got[0].detail.as_deref(), Some("함수"));
+        assert_eq!(got[0].detail.as_deref(), Some(crate::i18n::tr("lsp.kind.function")));
     }
 
     #[test]

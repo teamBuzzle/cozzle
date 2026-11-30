@@ -45,6 +45,22 @@ cozzle open src/app.rs --line 120 # cursor on line 120
 - If you close a tab with unsaved changes, cozzle stops the first attempt and shows a notification. **Close it again** to discard the changes.
 - Saving refreshes the change list in Source Control.
 
+## Language features
+
+With a language server for the file's language, the editor shows completions, a card with the type and documentation when you hover over a name, and error and warning underlines. To go to a definition, hold `⌘` and click a name, press `F12`, or right-click it. `⌃Space` opens completions. See [Settings → Language servers](Settings.md#language-servers) for installing servers.[^lsp]
+
+When a server needs you, a bar appears above the editor:
+
+| Bar | Buttons |
+|---|---|
+| Trust this folder to turn on language features? | **Trust**, **Not Now**. Servers can run project code, so they start only in folders you trust |
+| `<language>` language server isn't installed | **Install** (opens a terminal tab with the install command), or **Settings** when the install tool is missing; **Not Now** |
+| `<language>` language server stopped, with the reason below | **Retry**, **Settings**, **Not Now** |
+
+- Nothing shows while a server starts or runs. Without a server, completions still offer keywords and words from open files.
+- A server that stops is started again after 2, 4, 8… seconds, up to three times; **Retry** starts it at once.
+- For TypeScript and JavaScript, cozzle starts `typescript-language-server` and, when that cannot start (TypeScript 7 has no `tsserver` for it), the `tsc --lsp --stdio` server of TypeScript 7.
+
 ## Commit info for the cursor line
 
 In a Git repository, the line with the cursor shows a dim note after its end: the author, how long ago, and the commit summary, such as `Jane Doe, 3 days ago • fix: keep scroll`.[^blame]
@@ -63,5 +79,6 @@ In a Git repository, the line with the cursor shows a dim note after its end: th
 
 [^app]: [src/app.rs](../../src/app.rs)
 [^readme]: [README.md](../../README.md)
+[^lsp]: [src/lsp/mod.rs](../../src/lsp/mod.rs)
 [^blame]: [src/blame.rs](../../src/blame.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)

@@ -307,6 +307,7 @@ fn client_capabilities() -> Value {
                 "signatureInformation": { "documentationFormat": ["markdown", "plaintext"] }
             },
             "definition": { "linkSupport": true },
+            "diagnostic": { "dynamicRegistration": false },
             "publishDiagnostics": { "relatedInformation": false },
         },
     })

@@ -6,7 +6,7 @@
 //!
 //! 언어 서버는 프로젝트 코드(빌드 스크립트·매크로·플러그인)를 실행할 수 있어서
 //! 사용자가 신뢰한 폴더에서만 띄운다. 신뢰 전에는 기본 완성만 쓰고, 편집기 위에
-//! `trust_banner`로 신뢰를 묻는다.
+//! `notice`로 신뢰를 묻는다.
 //!
 //! 편집기에 붙이기: `make_editor`에서 `crate::lsp::attach(&editor, path, project, window, cx);`.
 
@@ -42,12 +42,62 @@ const MAX_RESTARTS: u32 = 3;
 struct Running {
     client: Arc<Client>,
     docs: usize,
+    /// How many commands were found when this one started.
+    candidates: usize,
+}
+
+impl Registry {
+    /// Records why a server died and decides how the next start goes: a server that never
+    /// finished initializing gives way to the next found command; a crash waits longer each time.
+    fn died(&mut self, key: &Key, id: &'static str, running: &Running) {
+        let client = &running.client;
+        let error = client.error.lock().unwrap().clone();
+        self.on_death(key, id, error, client.capabilities().is_some(), running.candidates);
+    }
+
+    fn on_death(
+        &mut self,
+        key: &Key,
+        id: &'static str,
+        error: Option<String>,
+        initialized: bool,
+        candidates: usize,
+    ) {
+        if let Some(error) = error {
+            self.failures.insert(id, error);
+        }
+        let index = self.candidate.get(key).copied().unwrap_or(0);
+        if !initialized && index + 1 < candidates {
+            self.candidate.insert(key.clone(), index + 1);
+            return;
+        }
+        self.backoff(key);
+    }
+
+    fn backoff(&mut self, key: &Key) {
+        let restarts = self.restarts.entry(key.clone()).or_default();
+        *restarts += 1;
+        let wait = backoff_wait(*restarts);
+        self.retry_at
+            .insert(key.clone(), std::time::Instant::now() + wait);
+    }
+}
+
+type Key = (&'static str, PathBuf);
+
+/// 2, 4, 8, 16, 32, 32… seconds after the 1st, 2nd… crash.
+fn backoff_wait(restarts: u32) -> std::time::Duration {
+    std::time::Duration::from_secs(1 << restarts.clamp(1, 5))
 }
 
 #[derive(Default)]
 struct Registry {
-    running: HashMap<(&'static str, PathBuf), Running>,
-    restarts: HashMap<(&'static str, PathBuf), u32>,
+    running: HashMap<Key, Running>,
+    restarts: HashMap<Key, u32>,
+    /// Which of the found commands to start (the next one after one fails to initialize).
+    candidate: HashMap<Key, usize>,
+    /// No restart before this time (doubling wait after each crash).
+    retry_at: HashMap<Key, std::time::Instant>,
     /// 설정 화면에 보일 마지막 실패 까닭(서버 id별).
     failures: HashMap<&'static str, String>,
 }
@@ -58,6 +108,8 @@ struct Open {
     text: Arc<str>,
     client: Option<Weak<Client>>,
     diagnostics: Option<smol::channel::Sender<Value>>,
+    /// Number of the last diagnostics request; older answers are dropped.
+    pulled: u64,
 }
 
 static REGISTRY: Mutex<Option<Registry>> = Mutex::new(None);
@@ -78,6 +130,11 @@ fn route_diagnostics(uri: &str, diagnostics: Value) {
             let _ = tx.try_send(diagnostics);
         }
     });
+}
+
+/// The items of a `textDocument/diagnostic` answer. `None` for an "unchanged" answer.
+fn pulled_items(reply: &Value) -> Option<Value> {
+    (reply["kind"] == "full").then(|| reply["items"].clone())
 }
 
 /// 편집기 하나가 연 문서. 편집기의 공급자들이 나눠 갖고, 편집기가 사라지면 닫힌다.
@@ -116,6 +173,7 @@ impl Doc {
                     text: text.into(),
                     client: None,
                     diagnostics: None,
+                    pulled: 0,
                 },
             )
         });
@@ -148,14 +206,14 @@ impl Doc {
         let key = (server.id, root.clone());
         let client = with_registry(|reg| {
             if let Some(old) = had {
-                // 죽은 서버를 쓰던 문서가 처음 알아챘다.
-                if let Some(running) = reg.running.get(&key)
-                    && Arc::ptr_eq(&running.client, &old)
+                // The first document to notice a dead server takes it out.
+                if reg
+                    .running
+                    .get(&key)
+                    .is_some_and(|r| Arc::ptr_eq(&r.client, &old))
+                    && let Some(running) = reg.running.remove(&key)
                 {
-                    reg.running.remove(&key);
-                    if let Some(error) = old.error.lock().unwrap().clone() {
-                        reg.failures.insert(server.id, error);
-                    }
+                    reg.died(&key, server.id, &running);
                 }
             }
             if let Some(running) = reg.running.get_mut(&key) {
@@ -163,16 +221,21 @@ impl Doc {
                     running.docs += 1;
                     return Some(running.client.clone());
                 }
-                if let Some(error) = running.client.error.lock().unwrap().clone() {
-                    reg.failures.insert(server.id, error);
+                if let Some(dead) = reg.running.remove(&key) {
+                    reg.died(&key, server.id, &dead);
                 }
-                reg.running.remove(&key);
-                *reg.restarts.entry(key.clone()).or_default() += 1;
             }
-            if reg.restarts.get(&key).copied().unwrap_or(0) > MAX_RESTARTS {
+            if reg.restarts.get(&key).copied().unwrap_or(0) > MAX_RESTARTS
+                || reg
+                    .retry_at
+                    .get(&key)
+                    .is_some_and(|at| std::time::Instant::now() < *at)
+            {
                 return None;
             }
-            let (program, args) = servers::find(server, Some(&self.folder), Some(root), &store)?;
+            let found = servers::find_all(server, Some(&self.folder), Some(root), &store);
+            let index = reg.candidate.get(&key).copied().unwrap_or(0);
+            let (program, args) = found.get(index).or(found.first())?.clone();
             match Client::start(
                 server.id,
                 &program,
@@ -187,13 +250,14 @@ impl Doc {
                         Running {
                             client: client.clone(),
                             docs: 1,
+                            candidates: found.len(),
                         },
                     );
                     Some(client)
                 }
                 Err(error) => {
                     reg.failures.insert(server.id, error);
-                    *reg.restarts.entry(key.clone()).or_default() += 1;
+                    reg.backoff(&key);
                     None
                 }
             }
@@ -239,6 +303,41 @@ impl Doc {
                 "contentChanges": [{"text": text}],
             }),
         );
+        self.pull(&client);
+    }
+
+    /// Asks for diagnostics when the server serves them on request instead of sending them.
+    fn pull(&self, client: &Arc<Client>) {
+        if client
+            .capabilities()
+            .is_none_or(|c| c.get("diagnosticProvider").is_none())
+        {
+            return;
+        }
+        let uri = self.uri.clone();
+        let Some(seq) = with_open(|open| {
+            let o = open.get_mut(&uri)?;
+            o.pulled += 1;
+            Some(o.pulled)
+        }) else {
+            return;
+        };
+        let pending = client.request(
+            "textDocument/diagnostic",
+            json!({"textDocument": {"uri": uri}}),
+        );
+        std::thread::spawn(move || {
+            let Ok(reply) = smol::block_on(pending.wait()) else {
+                return;
+            };
+            let Some(items) = pulled_items(&reply) else {
+                return;
+            };
+            let latest = with_open(|open| open.get(&uri).is_some_and(|o| o.pulled == seq));
+            if latest {
+                route_diagnostics(&uri, items);
+            }
+        });
     }
 
     fn encoding(&self) -> Encoding {
@@ -304,6 +403,7 @@ pub fn attach(
     window: &mut Window,
     cx: &mut App,
 ) {
+    servers::warm();
     let text = editor.read(cx).text().to_string();
     let doc = Rc::new(Doc::new(path, project, &text));
     // 신뢰한 폴더면 서버를 미리 띄워 첫 완성이 덜 기다리게 한다.
@@ -344,6 +444,44 @@ pub fn attach(
     })
     .detach();
 
+    // Restart a server that died (the next command if it never initialized, otherwise after a
+    // growing wait) and redraw on changes, so the editor notice follows the server.
+    let watched = Rc::downgrade(&doc);
+    window
+        .spawn(cx, async move |cx| {
+            let mut last = None;
+            let mut restart = false;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let Some(doc) = watched.upgrade() else { break };
+                let state = || {
+                    doc.client
+                        .borrow()
+                        .as_ref()
+                        .map(|c| (c.is_ready(), c.is_dead()))
+                };
+                restart |= matches!(state(), Some((_, true)));
+                if restart && doc.client().is_some() {
+                    restart = false;
+                }
+                let now = state();
+                if now == Some((true, false))
+                    && last != Some(now)
+                    && let Some(client) = doc.client.borrow().clone()
+                {
+                    doc.pull(&client);
+                }
+                drop(doc);
+                if last.is_some() && last != Some(now) && cx.update(|w, _| w.refresh()).is_err() {
+                    break;
+                }
+                last = Some(now);
+            }
+        })
+        .detach();
+
     // 진단은 가장 최근 것만 그린다. 편집기나 문서가 사라지면 끝난다.
     let weak = editor.downgrade();
     let encoding_doc = Rc::downgrade(&doc);
@@ -375,11 +513,53 @@ pub fn attach(
         .detach();
 }
 
+/// Language server state of one editor, for the editor's status line.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    /// The folder is not trusted yet (the trust banner asks).
+    Untrusted,
+    /// No server for this language is installed. Holds the server id.
+    Missing(&'static str),
+    Starting,
+    Ready,
+    Failed(String),
+}
+
+fn doc_of(editor: &Entity<EditorState>) -> Option<Rc<Doc>> {
+    DOCS.with(|docs| docs.borrow().get(&editor.entity_id())?.upgrade())
+}
+
+/// `None` when the file's language has no server.
+pub fn status(editor: &Entity<EditorState>) -> Option<Status> {
+    let doc = doc_of(editor)?;
+    let (server, _) = doc.server.as_ref()?;
+    let store = trust::get();
+    if !store.is_trusted(&doc.folder) {
+        return Some(Status::Untrusted);
+    }
+    if let Some(client) = doc.client.borrow().as_ref() {
+        return Some(if client.is_ready() {
+            Status::Ready
+        } else if client.is_dead() {
+            Status::Failed(client.error.lock().unwrap().clone().unwrap_or_default())
+        } else {
+            Status::Starting
+        });
+    }
+    if servers::find(server, Some(&doc.folder), None, &store).is_none() {
+        return Some(Status::Missing(server.id));
+    }
+    let failure = with_registry(|reg| reg.failures.get(server.id).cloned());
+    Some(Status::Failed(failure.unwrap_or_default()))
+}
+
 thread_local! {
     /// 편집기 → 문서. 신뢰 띠가 어느 폴더를 물을지 찾는다.
     static DOCS: RefCell<HashMap<EntityId, std::rc::Weak<Doc>>> = RefCell::new(HashMap::new());
     /// "이번만 안 함"을 고른 폴더. 앱을 다시 켜면 다시 묻는다.
     static DECLINED: RefCell<HashSet<PathBuf>> = RefCell::new(HashSet::new());
+    /// Servers whose missing or failed notice got "Not Now", until the app restarts.
+    static DISMISSED: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
 }
 
 /// 신뢰를 물어야 하는 폴더: 언어 서버가 맡는 파일이고 그 폴더를 아직 정하지 않았을 때.
@@ -394,60 +574,141 @@ fn trust_banner_folder(doc: &Doc) -> Option<PathBuf> {
     (!decided).then(|| folder.clone())
 }
 
-/// 편집기 위에 보일 신뢰 띠. 언어 서버가 맡는 파일이고 그 폴더를 아직 정하지 않았을 때만.
-pub fn trust_banner(editor: &Entity<EditorState>) -> Option<Stateful<Div>> {
-    let doc = DOCS.with(|docs| docs.borrow().get(&editor.entity_id())?.upgrade())?;
-    let folder = trust_banner_folder(&doc)?;
-    // 어느 폴더를 믿는지 헷갈리지 않게 전체 경로를 보인다.
-    let full = folder.display().to_string();
-    let (yes, no) = (folder.clone(), folder);
-    Some(
-        div()
-            .id("lsp-trust")
-            .flex_shrink_0()
-            .px(px(10.))
-            .py(px(5.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .bg(crate::theme::sidebar())
-            .border_b_1()
-            .border_color(crate::theme::border())
-            .text_size(px(12.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .flex()
-                    .flex_col()
+/// Opens Settings → Language Servers.
+pub type OpenSettings = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The bar above an editor when language features need the user: trust the folder, install the
+/// server, or a server that stopped. Nothing while a server starts or runs.
+pub fn notice(
+    editor: &Entity<EditorState>,
+    install: InstallAction,
+    settings: OpenSettings,
+) -> Option<Stateful<Div>> {
+    let doc = doc_of(editor)?;
+    let (server, root) = doc.server.as_ref()?;
+    let server: &'static servers::Server = server;
+    if let Some(folder) = trust_banner_folder(&doc) {
+        // The full path, so it is clear which folder gets trusted.
+        let full = folder.display().to_string();
+        let (yes, no) = (folder.clone(), folder);
+        return Some(
+            bar("lsp-trust", tr("lsp.notice.trust"), Some(full))
+                .child(
+                    banner_button("lsp-trust-yes", tr("lsp.notice.trust_yes"), true).on_click(
+                        move |_, window, _| {
+                            trust(&yes);
+                            window.refresh();
+                        },
+                    ),
+                )
+                .child(
+                    banner_button("lsp-trust-no", tr("lsp.notice.not_now"), false).on_click(
+                        move |_, window, _| {
+                            DECLINED.with(|d| d.borrow_mut().insert(no.clone()));
+                            window.refresh();
+                        },
+                    ),
+                ),
+        );
+    }
+    if DISMISSED.with(|d| d.borrow().contains(server.id))
+        || INSTALLS.with_borrow(|m| matches!(m.get(server.id), Some(Install::Running { .. })))
+    {
+        return None;
+    }
+    let label = server.label;
+    let name: [(&str, &dyn std::fmt::Display); 1] = [("name", &label)];
+    let dismiss = move |_: &ClickEvent, window: &mut Window, _: &mut App| {
+        DISMISSED.with(|d| d.borrow_mut().insert(server.id));
+        window.refresh();
+    };
+    let open = settings.clone();
+    let settings_button = banner_button("lsp-settings", tr("lsp.notice.settings"), false)
+        .on_click(move |_, window, cx| open(window, cx));
+    match status(editor)? {
+        Status::Missing(id) => {
+            let can_install = matches!(servers::install_plan(server), Some(Ok(_)));
+            Some(
+                bar("lsp-missing", tr_args("lsp.notice.missing", &name), None)
+                    .when(can_install, |b| {
+                        b.child(
+                            banner_button("lsp-install", tr("lsp.notice.install"), true)
+                                .on_click(move |_, window, cx| install(id, window, cx)),
+                        )
+                    })
+                    .when(!can_install, |b| b.child(settings_button))
                     .child(
-                        "이 폴더를 신뢰하고 언어 기능을 켤까요? 프로젝트 코드가 실행될 수 있습니다",
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(crate::theme::text_muted())
-                            .font_family(crate::theme::mono_font())
-                            .truncate()
-                            .child(full),
+                        banner_button("lsp-dismiss", tr("lsp.notice.not_now"), false)
+                            .on_click(dismiss),
                     ),
             )
-            .child(
-                banner_button("lsp-trust-yes", "신뢰", true).on_click(move |_, window, _| {
-                    trust(&yes);
-                    window.refresh();
-                }),
-            )
-            .child(
-                banner_button("lsp-trust-no", "이번만 안 함", false).on_click(
-                    move |_, window, _| {
-                        DECLINED.with(|d| d.borrow_mut().insert(no.clone()));
-                        window.refresh();
-                    },
+        }
+        Status::Failed(reason) => {
+            let key = (server.id, root.clone());
+            let retry_doc = Rc::downgrade(&doc);
+            Some(
+                bar(
+                    "lsp-failed",
+                    tr_args("lsp.notice.failed", &name),
+                    Some(reason).filter(|r| !r.is_empty()),
+                )
+                .child(
+                    banner_button("lsp-retry", tr("lsp.notice.retry"), true).on_click(
+                        move |_, window, _| {
+                            with_registry(|reg| {
+                                reg.restarts.remove(&key);
+                                reg.retry_at.remove(&key);
+                                reg.candidate.remove(&key);
+                                reg.failures.remove(key.0);
+                            });
+                            if let Some(doc) = retry_doc.upgrade() {
+                                doc.client();
+                            }
+                            window.refresh();
+                        },
+                    ),
+                )
+                .child(settings_button)
+                .child(
+                    banner_button("lsp-dismiss", tr("lsp.notice.not_now"), false)
+                        .on_click(dismiss),
                 ),
-            ),
-    )
+            )
+        }
+        Status::Untrusted | Status::Starting | Status::Ready => None,
+    }
+}
+
+/// One line of text, an optional dim detail line under it, and buttons added by the caller.
+fn bar(id: &'static str, text: impl Into<SharedString>, detail: Option<String>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .px(px(10.))
+        .py(px(5.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .bg(crate::theme::sidebar())
+        .border_b_1()
+        .border_color(crate::theme::border())
+        .text_size(px(crate::theme::TEXT_SMALL))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .child(div().truncate().child(text.into()))
+                .children(detail.map(|d| {
+                    div()
+                        .text_size(px(crate::theme::TEXT_CAPTION))
+                        .text_color(crate::theme::text_muted())
+                        .font_family(crate::theme::mono_font())
+                        .truncate()
+                        .child(d)
+                })),
+        )
 }
 
 fn banner_button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div> {
@@ -501,7 +762,6 @@ fn untrust(folder: &Path) {
 }
 
 /// 파일을 저장한 뒤 부른다. 서버가 저장 시점 검사를 돌린다.
-#[allow(dead_code)]
 pub fn saved(path: &Path) {
     let uri = convert::file_uri(path);
     let found = with_open(|open| {
@@ -516,13 +776,17 @@ pub fn saved(path: &Path) {
     }
 }
 
-/// ⌃Space로 완성 목록을 연다.
+/// ⌃Space로 완성 목록을 연다. F12 goes to the definition under the cursor.
 pub fn key_bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new(
-        "ctrl-space",
-        ShowCompletions,
-        Some("Input && mode == editor"),
-    )]
+    let context = Some("Input && mode == editor");
+    vec![
+        KeyBinding::new("ctrl-space", ShowCompletions, context),
+        KeyBinding::new(
+            "f12",
+            gpui_kit::component::input::GoToDefinition,
+            context,
+        ),
+    ]
 }
 
 /// 설정에서 [설치]를 누른 서버의 진행.
@@ -635,6 +899,7 @@ fn caption(text: impl Into<SharedString>) -> Div {
 /// `open_tabs`는 지금 열린 탭 id. 설치 탭을 닫았으면 그 설치를 끝난 것으로 본다.
 /// `install`은 [설치]를 눌렀을 때 터미널 탭을 열어 `install_line`을 돌린다.
 pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
+    servers::warm();
     let closed: Vec<&'static str> = INSTALLS.with_borrow(|m| {
         m.iter()
             .filter(|(_, s)| matches!(s, Install::Running { tab, .. } if !open_tabs.contains(tab)))

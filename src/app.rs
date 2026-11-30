@@ -3030,6 +3030,26 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// The language server bar above an editor, with Install and Settings wired to the app.
+    fn render_lsp_notice(
+        &self,
+        editor: &Entity<EditorState>,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let install = cx.listener(|this, id: &&'static str, window, cx| {
+            this.install_language_server(id, window, cx)
+        });
+        let settings = cx.listener(|this, _: &(), _, cx| {
+            this.settings_tab = SettingsTab::Language;
+            this.jump_panel(Panel::Settings, cx);
+        });
+        crate::lsp::notice(
+            editor,
+            std::rc::Rc::new(move |id, window, cx| install(&id, window, cx)),
+            std::rc::Rc::new(move |window, cx| settings(&(), window, cx)),
+        )
+    }
+
     /// 설정 > 언어 서버의 [설치]: 새 터미널 탭에서 내장 표의 설치 명령을 돌려 출력을 보인다.
     /// 홈 폴더에서 돌려 워크스페이스의 .npmrc·go.work 같은 파일이 설치에 끼지 않게 한다.
     fn install_language_server(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -3436,6 +3456,7 @@ impl CozzleApp {
         };
         std::fs::write(&file, editor.read(cx).value().as_bytes())
             .map_err(|error| (file.clone(), error.to_string()))?;
+        crate::lsp::saved(&file);
         let tab = &mut self.workspaces[w].tabs[t];
         tab.dirty = false;
         tab.preview = false;
@@ -6487,7 +6508,7 @@ impl CozzleApp {
                 .relative()
                 .flex()
                 .flex_col()
-                .children(crate::lsp::trust_banner(editor))
+                .children(self.render_lsp_notice(editor, cx))
                 .children(self.render_conflict_link(tab.file.as_deref(), editor, cx))
                 .child(
                     div()

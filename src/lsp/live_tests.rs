@@ -18,6 +18,36 @@ use super::servers;
 /// 신뢰 값은 프로세스 전체가 함께 쓰므로 신뢰 테스트끼리는 차례로 돈다.
 static TRUST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// A command that never initializes gives way to the next one at once; a crash after
+/// initializing waits longer each time, and the registry gives up after `MAX_RESTARTS`.
+#[test]
+fn failed_start_tries_next_command_then_backs_off() {
+    use super::{Registry, backoff_wait};
+    let mut reg = Registry::default();
+    let key = ("typescript", PathBuf::from("/w"));
+    reg.on_death(&key, "typescript", Some("no tsserver".into()), false, 2);
+    assert_eq!(reg.candidate.get(&key), Some(&1));
+    assert!(reg.retry_at.get(&key).is_none());
+    assert_eq!(reg.failures.get("typescript").map(String::as_str), Some("no tsserver"));
+    // The last command failing too, or a crash, waits.
+    reg.on_death(&key, "typescript", None, false, 2);
+    assert_eq!(reg.restarts.get(&key), Some(&1));
+    assert!(reg.retry_at.get(&key).is_some());
+    reg.on_death(&key, "typescript", None, true, 2);
+    assert_eq!(reg.restarts.get(&key), Some(&2));
+    assert_eq!(backoff_wait(1).as_secs(), 2);
+    assert_eq!(backoff_wait(2).as_secs(), 4);
+    assert_eq!(backoff_wait(9).as_secs(), 32);
+}
+
+/// Servers that answer diagnostics on request: a full answer gives its items, unchanged nothing.
+#[test]
+fn pulled_diagnostics_items() {
+    let full = json!({"kind": "full", "items": [{"message": "x"}]});
+    assert_eq!(super::pulled_items(&full), Some(json!([{"message": "x"}])));
+    assert_eq!(super::pulled_items(&json!({"kind": "unchanged", "resultId": "1"})), None);
+}
+
 /// 신뢰하지 않은 폴더에서는 서버를 띄우지 않고 띠로 묻는다. 신뢰하면 띠가 사라지고 서버가 뜬다.
 #[test]
 fn untrusted_folder_starts_no_server() {

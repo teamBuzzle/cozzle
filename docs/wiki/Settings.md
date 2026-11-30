@@ -128,6 +128,7 @@ To install a server:
 - Install commands come only from the table built into cozzle. Files in a workspace cannot change them.
 - The command runs from your home folder, so project files such as `.npmrc` do not affect it.
 - Language servers start only in folders you trust. The category lists **Trusted folders** with **Remove**, and **Use servers inside the workspace**, which is off by default.
+- cozzle looks for servers in the app's `PATH`, the `PATH` your login shell sets up (read once in the background, so servers installed through version managers are found even when cozzle starts from the Dock), and common places: `~/.cargo/bin`, `~/.local/bin`, `~/go/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.deno/bin`, `~/Library/pnpm`, `~/.nvm/versions/node/*/bin` (newest first), fnm's default alias, `~/.asdf/shims`, mise shims, `/opt/homebrew/bin` and `/usr/local/bin`. A rustup `rust-analyzer` stand-in counts only when the component is installed.
 - To use a server at another path, set `"servers": {"rust": "/absolute/path"}` in `~/.config/cozzle/language.json`. The page shows this path at the bottom.
 
 ## Browser

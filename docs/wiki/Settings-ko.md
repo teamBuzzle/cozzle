@@ -128,6 +128,7 @@ cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 - 설치 명령은 cozzle에 들어 있는 표에서만 옵니다. 워크스페이스의 파일로는 바꿀 수 없습니다.
 - 명령은 홈 폴더에서 돌아서 `.npmrc` 같은 프로젝트 파일이 끼어들지 않습니다.
 - 언어 서버는 신뢰한 폴더에서만 뜹니다. 같은 분류에 **신뢰한 폴더**(**취소**로 거두기)와 **워크스페이스 안 서버 쓰기**(기본 꺼짐)가 있습니다.
+- 서버는 앱의 `PATH`, 로그인 셸이 맞추는 `PATH`(뒤에서 한 번 읽어서, Dock에서 띄워도 버전 관리자로 설치한 서버를 찾음), 그리고 흔한 위치에서 찾습니다: `~/.cargo/bin`, `~/.local/bin`, `~/go/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.deno/bin`, `~/Library/pnpm`, `~/.nvm/versions/node/*/bin`(새 버전 먼저), fnm 기본 별칭, `~/.asdf/shims`, mise shims, `/opt/homebrew/bin`, `/usr/local/bin`. rustup의 `rust-analyzer` 대리 파일은 그 구성 요소가 설치되어 있을 때만 씁니다.
 - 다른 경로의 서버를 쓰려면 `~/.config/cozzle/language.json`에 `"servers": {"rust": "/절대/경로"}`를 적습니다. 화면 맨 아래에 이 경로가 적혀 있습니다.
 
 ## 브라우저
