@@ -909,7 +909,6 @@
   "update.alert.failed": "Não foi possível atualizar",
   "update.alert.moved_body": "Sem permissão para gravar na pasta original",
   "update.alert.moved_title": "cozzle instalado em ~/Applications",
-  "update.button.download": "Baixar",
   "update.button.install": "Instalar",
   "update.button.later": "Mais Tarde",
   "update.button.on_quit": "Aplicar ao sair",

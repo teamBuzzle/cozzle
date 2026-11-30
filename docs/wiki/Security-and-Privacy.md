@@ -76,7 +76,7 @@ cozzle makes only two kinds of requests on its own: avatar images and the update
 | 〃 (when the author has a GitHub noreply address) | `avatars.githubusercontent.com`, `github.com` | The GitHub user ID or login that is already in the address |
 | 〃 (when the repository's `origin` is on github.com) | `GET https://api.github.com/repos/<owner>/<repo>/commits?per_page=100`, then `&sha=<hash>` for up to 10 authors it did not find; the answer's image from `avatars.githubusercontent.com` | The repository name and commit hashes. No email and no sign-in token |
 | 10 seconds after launch, then every 6 hours, and when you choose **Check for Updates…** in the menu | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | Nothing. The request has no sign-in and only the header `User-Agent: cozzle/<version>` |
-| You click **Update Now** on the update card | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Nothing. cozzle downloads the release zip, `SHA256SUMS.txt` and `SHA256SUMS.txt.sig` |
+| You click **Update Now** on the update card | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Nothing. cozzle downloads the release zip (`.tar.gz` on Linux), `SHA256SUMS.txt` and `SHA256SUMS.txt.sig` |
 | You click **Install** on the update card of a build from source | `raw.githubusercontent.com`, then the release hosts above | Nothing. A visible terminal tab runs `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh \| sh` |
 
 Avatar images are kept in `~/.cache/cozzle/avatars-v2/`. A "no image" answer is remembered for a day; network errors are not remembered.

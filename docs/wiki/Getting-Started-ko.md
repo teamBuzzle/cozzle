@@ -76,13 +76,15 @@ shasum -a 256 cozzle-*-macos-universal.dmg
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
 ```
 
-업데이트는 같은 명령을 다시 돌리면 됩니다. Linux의 업데이트 카드는 새 `.tar.gz`를 여는 **내려받기** 단추를 보여 주고, cozzle이 제 파일을 스스로 바꾸지는 않습니다.
+업데이트는 같은 명령을 다시 돌리거나 업데이트 카드의 **지금 업데이트**를 누르면 됩니다. cozzle이 새 `.tar.gz`를 받아 `SHA256SUMS.txt`와 서명으로 확인하고, 새 `cozzle`과 `cozzle-cli`를 원래 폴더의 옛 파일 자리에 이름 바꾸기로 넣은 뒤 다시 켭니다. 그 폴더에 쓸 수 없으면 단추가 `.tar.gz`를 엽니다.[^update]
 
 ### Releases에서 받기 (Windows)
 
 `cozzle-<버전>-windows-x86_64.zip`을 받아 아무 곳에나 풀고 `cozzle.exe`를 실행합니다. cozzle 터미널에서 `cozzle` 명령이 되도록 `cozzle-cli.exe`를 옆에 두세요. 코드 서명이 없어 처음 켤 때 SmartScreen이 경고할 수 있습니다. **추가 정보 → 실행**을 누르세요.[^release]
 
-이 빌드들은 아직 꾸준히 시험하지 않고, 저장한 브라우저 로그인 채우기처럼 macOS에서만 되는 기능이 있습니다.
+**지금 업데이트**는 새 zip을 받아 `SHA256SUMS.txt`와 서명으로 확인하고, 원래 폴더의 `cozzle.exe`와 `cozzle-cli.exe`를 바꾼 뒤 다시 켭니다. Windows는 돌고 있는 프로그램을 덮어쓸 수 없어서 옛 파일을 먼저 다른 이름으로 옮기고, 다음 업데이트 때 지웁니다. winget으로 설치했으면 winget으로 업데이트합니다.[^update]
+
+`main`에 올라오는 커밋마다 macOS·Linux·Windows에서 빌드하고 테스트합니다. 매일 쓰는 곳은 macOS이고, macOS에서만 되는 기능이 있습니다. [FAQ](FAQ-ko.md#알려진-한계)를 보세요.
 
 ### 직접 빌드하기
 
@@ -130,7 +132,7 @@ scripts/bundle-dev.sh                        # 디버그 빌드로 같은 일을
 - 다시 서명하면 ad-hoc 서명이 바뀌어서, 다시 빌드한 뒤 macOS가 권한을 또 물을 수 있습니다.
 - ad-hoc 서명한 꾸러미는 예전 macOS 알림 API로 알림을 보냅니다. macOS가 물으면 시스템 설정 → 알림 → cozzle에서 켭니다.
 
-브라우저 탭은 운영체제 웹뷰를 씁니다(macOS WKWebView, Windows WebView2, Linux WebKitGTK). cozzle은 macOS에서 매일 쓰며 만들고, Windows·Linux 빌드는 아직 꾸준히 시험하지 않습니다. 운영체제별 차이는 [FAQ](FAQ-ko.md#알려진-한계)에 있습니다.
+브라우저 탭은 운영체제 웹뷰를 씁니다(macOS WKWebView, Windows WebView2, Linux WebKitGTK). cozzle은 macOS에서 매일 쓰며 만들고, Linux·Windows 빌드는 `main`에 올라오는 커밋마다 빌드하고 테스트합니다. 운영체제별 차이는 [FAQ](FAQ-ko.md#알려진-한계)에 있습니다.
 
 ## 2. 실행하기
 

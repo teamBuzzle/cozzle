@@ -909,7 +909,6 @@
   "update.alert.failed": "Mise à jour impossible",
   "update.alert.moved_body": "Aucune autorisation d’écrire dans le dossier d’origine",
   "update.alert.moved_title": "cozzle installé dans ~/Applications",
-  "update.button.download": "Télécharger",
   "update.button.install": "Installer",
   "update.button.later": "Plus tard",
   "update.button.on_quit": "Appliquer à la fermeture",

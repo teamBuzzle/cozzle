@@ -76,13 +76,15 @@ The install script picks the file for your CPU, checks it against `SHA256SUMS.tx
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
 ```
 
-To update, run the command again. On Linux the update card shows **Download**, which opens the new `.tar.gz`; cozzle does not replace its own files.
+To update, run the command again or click **Update Now** on the update card. cozzle downloads the new `.tar.gz`, checks it against `SHA256SUMS.txt` and its signature, renames the new `cozzle` and `cozzle-cli` over the old ones in their folder and restarts. If it cannot write to that folder, the button opens the `.tar.gz` instead.[^update]
 
 ### Download from Releases (Windows)
 
 Download `cozzle-<version>-windows-x86_64.zip`, unzip it anywhere and run `cozzle.exe`. Keep `cozzle-cli.exe` next to it so the `cozzle` command works in cozzle terminals. The binaries are not code-signed, so SmartScreen may warn on first launch: choose **More info → Run anyway**.[^release]
 
-These builds are not tested regularly yet, and some features are macOS-only, for example filling saved browser logins.
+**Update Now** downloads the new zip, checks it against `SHA256SUMS.txt` and its signature, swaps `cozzle.exe` and `cozzle-cli.exe` in their folder and restarts. Windows cannot overwrite a running program, so cozzle renames the old files aside first and deletes them at a later update. A cozzle installed with winget updates through winget.[^update]
+
+Every push to `main` builds and tests cozzle on macOS, Linux and Windows. cozzle is used daily on macOS, and some features are macOS-only; see [FAQ](FAQ.md#known-limitations).
 
 ### Build from source
 
@@ -130,7 +132,7 @@ scripts/bundle-dev.sh                        # same for a debug build (target/de
 - Re-signing changes the ad-hoc signature, so macOS may ask for permissions again after a rebuild.
 - An ad-hoc signed bundle sends notifications through the older macOS notification API; turn them on under System Settings → Notifications → cozzle when macOS asks.
 
-Browser tabs use the operating system's web view: WKWebView on macOS, WebView2 on Windows and WebKitGTK on Linux. cozzle is developed and used daily on macOS. Windows and Linux builds are not tested regularly yet. See [FAQ](FAQ.md#known-limitations) for platform differences.
+Browser tabs use the operating system's web view: WKWebView on macOS, WebView2 on Windows and WebKitGTK on Linux. cozzle is developed and used daily on macOS. Linux and Windows builds are built and tested on every push to `main`. See [FAQ](FAQ.md#known-limitations) for platform differences.
 
 ## 2. Run
 

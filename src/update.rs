@@ -716,7 +716,7 @@ impl Updater {
                 self.installed_copy = install::installed_copy();
                 return self.set_stage(Stage::Source, cx);
             }
-            // macOS 밖(Linux·winget 밖의 Windows)은 바꿔 넣지 않고 이 운영체제용 파일을 바로 받게 연다.
+            // Outside macOS, a folder we cannot write to: open this system's release file to download.
             install::Method::Unknown if !cfg!(target_os = "macos") => {
                 return cx.open_url(release.zip.as_ref().map_or(&release.page, |a| &a.url));
             }
@@ -1082,18 +1082,9 @@ impl Render for Updater {
         };
         let actions = match &self.flow.stage {
             Stage::Available => vec![
-                // Linux는 바꿔 넣지 않고 tar.gz를 받게 열 뿐이라 이름도 그렇게 붙인다.
                 (
                     true,
-                    button(
-                        "update-now",
-                        tr(if cfg!(target_os = "linux") {
-                            "update.button.download"
-                        } else {
-                            "update.button.update_now"
-                        }),
-                        true,
-                    )
+                    button("update-now", tr("update.button.update_now"), true)
                     .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
                 ),
                 (
@@ -1460,6 +1451,18 @@ mod tests {
         // The same version as the running app is not an update.
         assert!(signed_sum(sums.as_bytes(), sig, key, name, new, new).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hashes_files() {
+        let path = std::env::temp_dir().join(format!("cozzle-sha-{}", std::process::id()));
+        std::fs::write(&path, "abc").unwrap();
+        assert_eq!(
+            super::sha256(&path).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        std::fs::remove_file(&path).unwrap();
+        assert!(super::sha256(&path).is_err());
     }
 
     #[test]

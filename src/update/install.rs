@@ -3,7 +3,9 @@
 //! - Homebrew cask: `brew upgrade --cask cozzle`
 //! - winget(Windows): `winget upgrade --id teamBuzzle.Cozzle …`
 //! - 설치 스크립트·직접 받은 앱(macOS): 릴리스 zip을 받아 SHA256SUMS.txt와 서명으로 확인하고 앱 번들을 바꿔 넣는다.
-//! - Linux·winget 밖의 Windows: 실행 중인 파일을 바꾸지 않고 이 운영체제용 릴리스 파일(tar.gz·zip)을 연다(`Unknown`).
+//! - Linux and Windows outside winget, from the release tar.gz or zip: downloads it, checks SHA256SUMS.txt and
+//!   renames the new `cozzle` and `cozzle-cli` over the old ones in their folder (`Binaries`).
+//!   A folder we cannot write to opens the release file instead (`Unknown`).
 //! - 소스 빌드(`target/` 아래 실행 파일): 자동으로 바꾸지 않는다. `git pull` 뒤 다시 빌드하라고 알린다.
 
 use std::path::{Path, PathBuf};
@@ -42,6 +44,10 @@ pub enum Method {
     App {
         app: PathBuf,
     },
+    /// Linux and Windows: the writable folder holding `cozzle` and `cozzle-cli` from a release archive.
+    Binaries {
+        dir: PathBuf,
+    },
     Source,
     /// 번들 밖의 실행 파일 등 자동으로 바꿀 수 없는 경우.
     Unknown,
@@ -77,7 +83,14 @@ pub fn detect() -> Method {
         } else if listed {
             Method::Winget { exe }
         } else {
-            Method::Unknown
+            binaries(&exe)
+        };
+    }
+    if !cfg!(target_os = "macos") {
+        return if is_source(&exe) {
+            Method::Source
+        } else {
+            binaries(&exe)
         };
     }
     let marker = std::fs::read_to_string(install_json())
@@ -118,6 +131,23 @@ fn is_source(exe: &Path) -> bool {
         || parts
             .windows(3)
             .any(|w| w[0] == "target" && (w[2] == "debug" || w[2] == "release"))
+}
+
+/// File names of the app and CLI on this system.
+const EXES: [&str; 2] = if cfg!(windows) {
+    ["cozzle.exe", "cozzle-cli.exe"]
+} else {
+    ["cozzle", "cozzle-cli"]
+};
+
+/// `Binaries` when `exe` sits next to the CLI in a folder we can write to, so both can be renamed in place.
+fn binaries(exe: &Path) -> Method {
+    match exe.parent() {
+        Some(dir) if dir.join(EXES[1]).is_file() && writable(dir) => Method::Binaries {
+            dir: dir.to_path_buf(),
+        },
+        _ => Method::Unknown,
+    }
 }
 
 /// `exe`가 든 `.app` 번들.
@@ -229,6 +259,7 @@ pub fn run(method: &Method, release: &Release, tx: &Tx) -> Result<Installed, Str
             }
             Ok(installed)
         }
+        Method::Binaries { dir } => replace_binaries(dir, release, tx),
         Method::Source | Method::Unknown => Err(tr("update.error.manual_install").into()),
     }
 }
@@ -482,6 +513,115 @@ fn swap(new: &Path, target: &Path) -> Result<Installed, String> {
     Ok(Installed { app: target, moved })
 }
 
+/// Downloads the release archive, checks it and swaps the binaries in `dir`.
+/// Same signed check as the macOS path (`download_verified`), then swaps the binaries in `dir`.
+fn replace_binaries(dir: &Path, release: &Release, tx: &Tx) -> Result<Installed, String> {
+    let file = download_verified(release, tx)?;
+    step(tx, tr("update.step.unzipping"));
+    let unpacked = work_dir()?.join(format!("unpacked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&unpacked);
+    let result = (|| {
+        std::fs::create_dir_all(&unpacked).map_err(|e| e.to_string())?;
+        // tar reads both the Linux tar.gz and, on Windows (bsdtar), the zip. Use the system copy on Windows
+        // so another `tar` earlier on PATH is not picked up.
+        let tar = std::env::var_os("SystemRoot")
+            .filter(|_| cfg!(windows))
+            .map_or_else(|| PathBuf::from("tar"), |root| PathBuf::from(root).join("System32\\tar.exe"));
+        let ok = Command::new(tar)
+            .arg("-xf")
+            .arg(&file)
+            .arg("-C")
+            .arg(&unpacked)
+            .stdin(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            return Err(tr("update.error.unzip_failed").to_owned());
+        }
+        let from = unpacked_dir(&unpacked).ok_or(tr("update.error.no_app_in_zip"))?;
+        step(tx, tr("update.step.replacing"));
+        swap_binaries(&from, dir, cfg!(windows))
+    })();
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_dir_all(&unpacked);
+    result
+}
+
+/// The folder in an unpacked archive that holds both binaries: the top (Windows zip) or the one
+/// folder below it (Linux tar.gz, `cozzle-<version>-linux-<arch>/`). Links are not accepted.
+fn unpacked_dir(root: &Path) -> Option<PathBuf> {
+    let has_both = |dir: &Path| {
+        EXES.iter().all(|name| {
+            std::fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.file_type().is_file())
+        })
+    };
+    if has_both(root) {
+        return Some(root.to_path_buf());
+    }
+    std::fs::read_dir(root)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .find(|dir| has_both(dir))
+}
+
+/// Puts the binaries from `from` into `dir`. Each new file is first copied next to its target, then
+/// renamed over it, so a running cozzle keeps its old file and nothing is ever half written.
+/// Windows cannot replace a running .exe but can rename it, so `aside` first moves the old file to
+/// `.<name>.old-<pid>` (removed by a later update) and puts it back if the new one cannot be placed.
+fn swap_binaries(from: &Path, dir: &Path, aside: bool) -> Result<Installed, String> {
+    let pid = std::process::id();
+    // Leftovers of an earlier update. One still in use stays until the next time.
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if EXES.iter().any(|exe| name.starts_with(&format!(".{exe}.old-"))) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let staged: Vec<PathBuf> = EXES
+        .iter()
+        .map(|name| dir.join(format!(".{name}.new-{pid}")))
+        .collect();
+    let clean = || staged.iter().for_each(|p| drop(std::fs::remove_file(p)));
+    for (name, stage) in EXES.iter().zip(&staged) {
+        if std::fs::copy(from.join(name), stage).is_err() {
+            clean();
+            return Err(tr("update.error.copy_failed").into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = std::fs::set_permissions(stage, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    // The CLI first: if the app cannot be placed, the old app still runs with a compatible CLI.
+    for (name, stage) in EXES.iter().zip(&staged).rev() {
+        let target = dir.join(name);
+        let old = dir.join(format!(".{name}.old-{pid}"));
+        let moved = aside && target.exists();
+        if moved && let Err(e) = std::fs::rename(&target, &old) {
+            clean();
+            return Err(tr_args("update.error.move_old_failed", &[("error", &e)]));
+        }
+        if let Err(e) = std::fs::rename(stage, &target) {
+            if moved {
+                let _ = std::fs::rename(&old, &target);
+            }
+            clean();
+            return Err(tr_args("update.error.place_new_failed", &[("error", &e)]));
+        }
+        if moved {
+            // Not in use any more (the CLI between commands) goes now; a running app goes next time.
+            let _ = std::fs::remove_file(&old);
+        }
+    }
+    Ok(Installed {
+        app: dir.join(EXES[0]),
+        moved: false,
+    })
+}
+
 /// 설치 스크립트 표식에 새 위치를 적는다.
 fn write_marker(app: &Path) {
     let text = json!({"method": "script", "path": app}).to_string();
@@ -515,10 +655,13 @@ impl Relaunch {
                 "sh",
                 &pid,
             ]);
+            c.env_remove("COZZLE_TEST_UPDATE");
             // `open`은 제 환경을 새 앱에 물려준다. 다시 켠 앱이 또 설치하지 않게 뺀다.
-            c.args(["/usr/bin/open", "-n"])
-                .env_remove("COZZLE_TEST_UPDATE");
-            if super::test_input().is_some() {
+            // Outside macOS the new binary runs directly.
+            if cfg!(target_os = "macos") {
+                c.args(["/usr/bin/open", "-n"]);
+            }
+            if cfg!(target_os = "macos") && super::test_input().is_some() {
                 // 화면 확인: 앞으로 띄우지 않고(-g) 같은 시험 환경을 물려준다.
                 // 입력 파일은 `<파일>.after`로 바꿔 지난 입력을 되풀이하지 않고, 출력은 `<파일>.log`에 남긴다.
                 c.arg("-g");
@@ -583,6 +726,61 @@ mod tests {
             std::fs::read_to_string(apps.join("cozzle.app/Contents/v")).unwrap(),
             "new"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Linux and Windows updates: find the binaries in the unpacked archive and rename them over the
+    /// installed ones, with or without moving the old file aside first (Windows).
+    #[test]
+    fn swaps_binaries_in_place() {
+        use super::{EXES, binaries, swap_binaries, unpacked_dir};
+        let root = std::env::temp_dir().join(format!("cozzle-bins-{}", std::process::id()));
+        for aside in [false, true] {
+            let _ = std::fs::remove_dir_all(&root);
+            let unpacked = root.join("unpacked");
+            let from = unpacked.join("cozzle-v9.0.0-linux-x86_64");
+            let dir = root.join("bin");
+            std::fs::create_dir_all(&from).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            for name in EXES {
+                std::fs::write(from.join(name), "new").unwrap();
+                std::fs::write(dir.join(name), "old").unwrap();
+            }
+            std::fs::write(dir.join(format!(".{}.old-1", EXES[0])), "stale").unwrap();
+            assert_eq!(unpacked_dir(&unpacked), Some(from.clone()));
+            assert_eq!(binaries(&dir.join(EXES[0])), Method::Binaries { dir: dir.clone() });
+
+            let installed = swap_binaries(&from, &dir, aside).unwrap();
+            assert_eq!(installed.app, dir.join(EXES[0]));
+            let mut names: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            let mut want = EXES.map(String::from).to_vec();
+            want.sort();
+            assert_eq!(names, want, "aside={aside}");
+            for name in EXES {
+                assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), "new");
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    let mode = std::fs::metadata(dir.join(name)).unwrap().permissions().mode();
+                    assert_eq!(mode & 0o777, 0o755);
+                }
+            }
+
+            // A broken archive leaves the installed files alone and no staged copies behind.
+            std::fs::remove_file(from.join(EXES[1])).unwrap();
+            assert!(unpacked_dir(&unpacked).is_none());
+            std::fs::write(dir.join(EXES[0]), "kept").unwrap();
+            assert!(swap_binaries(&from, &dir, aside).is_err());
+            assert_eq!(std::fs::read_to_string(dir.join(EXES[0])).unwrap(), "kept");
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+            // Without the CLI next to it, the app is not a release folder.
+            std::fs::remove_file(dir.join(EXES[1])).unwrap();
+            assert_eq!(binaries(&dir.join(EXES[0])), Method::Unknown);
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

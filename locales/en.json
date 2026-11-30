@@ -909,7 +909,6 @@
   "update.alert.failed": "Couldn't update",
   "update.alert.moved_body": "No permission to write to the original folder",
   "update.alert.moved_title": "Installed cozzle in ~/Applications",
-  "update.button.download": "Download",
   "update.button.install": "Install",
   "update.button.later": "Later",
   "update.button.on_quit": "Apply on Quit",
