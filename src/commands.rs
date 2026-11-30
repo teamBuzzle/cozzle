@@ -1124,7 +1124,7 @@ impl CozzleApp {
             )),
             Some("open") => {
                 let path = PathBuf::from(args.rest(2));
-                let root = path.canonicalize().map_err(|e| format!("폴더를 열지 못했습니다: {e}"))?;
+                let root = dunce::canonicalize(&path).map_err(|e| format!("폴더를 열지 못했습니다: {e}"))?;
                 if !root.is_dir() {
                     return Err("폴더가 아닙니다".into());
                 }

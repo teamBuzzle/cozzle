@@ -286,10 +286,10 @@ impl Out {
         if let Ok(rel) = path.strip_prefix(&self.root)
             && !rel.as_os_str().is_empty()
         {
-            return rel.display().to_string();
+            return crate::workspace::slash_path(rel);
         }
         if let Some(rel) = self.home.as_ref().and_then(|h| path.strip_prefix(h).ok()) {
-            return format!("~/{}", rel.display());
+            return format!("~/{}", crate::workspace::slash_path(rel));
         }
         path.display().to_string()
     }

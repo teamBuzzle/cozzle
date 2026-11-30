@@ -1247,6 +1247,7 @@ dependencies = [
  "core-foundation 0.10.1",
  "core-foundation-sys",
  "dispatch2",
+ "dunce",
  "ghostty-vt",
  "gpui-cn",
  "gpui-kit",
@@ -1276,6 +1277,7 @@ dependencies = [
  "tree-sitter-dart",
  "tree-sitter-scss",
  "tree-sitter-vue-next",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

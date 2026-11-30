@@ -480,8 +480,8 @@ pub fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
 /// 루트 안의 실제 파일 경로. 밖으로 나가면 오류.
 pub fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let outside = || crate::i18n::tr("app.files.outside").to_owned();
-    let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let file = root.join(rel).canonicalize().map_err(|e| e.to_string())?;
+    let root = dunce::canonicalize(&root).map_err(|e| e.to_string())?;
+    let file = dunce::canonicalize(&root.join(rel)).map_err(|e| e.to_string())?;
     if file.starts_with(&root) && file != root && file.is_file() {
         Ok(file)
     } else {

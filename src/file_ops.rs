@@ -99,7 +99,7 @@ pub fn paste(root: &Path, from: &Path, dir: &Path, cut: bool) -> Result<PathBuf,
         .map_err(|e| e.to_string())?
         .is_dir();
     if is_dir
-        && let (Ok(a), Ok(b)) = (dir.canonicalize(), from.canonicalize())
+        && let (Ok(a), Ok(b)) = (dunce::canonicalize(&dir), dunce::canonicalize(&from))
         && a.starts_with(&b)
     {
         return Err(tr("app.files.into_itself").into());
@@ -182,7 +182,7 @@ fn exists(path: &Path) -> bool {
 }
 
 fn same(a: &Path, b: &Path) -> bool {
-    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    matches!((dunce::canonicalize(a), dunce::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn already(path: &Path) -> String {
@@ -194,7 +194,7 @@ fn already(path: &Path) -> String {
 fn check(root: &Path, path: &Path) -> Result<(), String> {
     let inside = path.file_name().is_some_and(|n| n != "..")
         && matches!(
-            (root.canonicalize(), path.parent().map(Path::canonicalize)),
+            (dunce::canonicalize(root), path.parent().map(dunce::canonicalize)),
             (Ok(root), Some(Ok(parent))) if parent.starts_with(&root)
         );
     inside
@@ -238,7 +238,7 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(&dir).unwrap();
-        dir.canonicalize().unwrap()
+        dunce::canonicalize(&dir).unwrap()
     }
 
     #[test]

@@ -104,9 +104,8 @@ impl GraphView {
 
     /// 편집기의 링크·목록에서 파일 하나를 덩어리별로 본다. 저장소 밖 경로면 false.
     pub(crate) fn open_conflict(&mut self, file: &Path, cx: &mut Context<Self>) -> bool {
-        let root = self
-            .root
-            .canonicalize()
+        let root = dunce::canonicalize(&self
+            .root)
             .unwrap_or_else(|_| self.root.clone());
         let Ok(rel) = file
             .strip_prefix(&root)

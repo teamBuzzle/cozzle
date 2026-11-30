@@ -267,7 +267,7 @@ pub fn codex_pid_session(pid: u32) -> Option<PathBuf> {
 }
 
 fn pid_rollout(pid: u32, sessions: &Path) -> Option<PathBuf> {
-    let sessions = sessions.canonicalize().ok()?;
+    let sessions = dunce::canonicalize(&sessions).ok()?;
     open_files(&with_children(pid))
         .into_iter()
         .filter(|p| p.starts_with(&sessions) && is_rollout(p))
@@ -1280,7 +1280,7 @@ mod tests {
     #[test]
     fn finds_rollout_held_open_by_child_process() {
         // 감싼 셸 아래 프로세스가 기록을 열어 둔다. 다른 기록은 열려 있지 않다.
-        let dir = temp("pid").canonicalize().unwrap();
+        let dir = dunce::canonicalize(&temp("pid")).unwrap();
         let held = dir.join("rollout-held.jsonl");
         fs::write(dir.join("rollout-other.jsonl"), "").unwrap();
         let mut child = std::process::Command::new("sh")

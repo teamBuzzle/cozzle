@@ -568,17 +568,16 @@ fn readable_in(path: &Path, projects: &Path, codex: &Path) -> bool {
         return false;
     }
     // 도는 동안에는 기록 없이 설명 파일만 있을 수 있어, 없으면 폴더를 풀어 이름을 붙인다.
-    let real = path
-        .canonicalize()
+    let real = dunce::canonicalize(&path)
         .ok()
-        .or_else(|| Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?)));
+        .or_else(|| Some(dunce::canonicalize(&path.parent()?).ok()?.join(path.file_name()?)));
     let Some(real) = real else { return false };
     let name = real
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let under = |root: &Path| {
-        root.canonicalize()
+        dunce::canonicalize(&root)
             .ok()
             .and_then(|root| real.strip_prefix(root).ok().map(Path::to_path_buf))
     };

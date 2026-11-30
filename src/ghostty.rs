@@ -80,10 +80,10 @@ impl Env {
 
     /// 읽어도 되는 파일인지. 링크를 따라간 실제 자리가 홈 폴더나 Ghostty 앱 묶음 안이어야 한다.
     fn allowed(&self, path: &Path) -> Option<PathBuf> {
-        let real = path.canonicalize().ok()?;
+        let real = dunce::canonicalize(&path).ok()?;
         let inside = std::iter::once(&self.home)
             .chain(&self.resources)
-            .filter_map(|root| root.canonicalize().ok())
+            .filter_map(|root| dunce::canonicalize(&root).ok())
             .any(|root| real.starts_with(root));
         (inside && real.is_file()).then_some(real)
     }

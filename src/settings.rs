@@ -639,7 +639,7 @@ fn checked_file(root: &Path) -> Result<PathBuf, String> {
             ));
         }
     }
-    if let (Ok(root), Ok(dir)) = (root.canonicalize(), dir.canonicalize())
+    if let (Ok(root), Ok(dir)) = (dunce::canonicalize(&root), dunce::canonicalize(&dir))
         && !dir.starts_with(&root)
     {
         return Err(tr("settings.error.outside").into());

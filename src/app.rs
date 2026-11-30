@@ -3237,7 +3237,7 @@ impl CozzleApp {
                     cx.notify();
                     return;
                 }
-                let real = path.canonicalize().ok();
+                let real = dunce::canonicalize(&path).ok();
                 crate::file_ops::rename(&root, &path, &name)
                     .map(|to| self.follow_move(&path, real, &to))
             }
@@ -3255,7 +3255,7 @@ impl CozzleApp {
     /// 편집 탭은 실제 경로를 쓰므로 `from_real`은 옮기기 전에 구해 둔다.
     fn follow_move(&mut self, from: &Path, from_real: Option<PathBuf>, to: &Path) {
         use crate::file_ops::repath;
-        let to_real = to.canonicalize().ok();
+        let to_real = dunce::canonicalize(&to).ok();
         for ws in &mut self.workspaces {
             ws.expanded = ws.expanded.drain().map(|p| repath(&p, from, to)).collect();
             let (Some(a), Some(b)) = (&from_real, &to_real) else {
@@ -3282,7 +3282,7 @@ impl CozzleApp {
             return;
         };
         let root = self.workspaces[self.active_workspace].root.clone();
-        let real = from.canonicalize().ok();
+        let real = dunce::canonicalize(&from).ok();
         let done = crate::file_ops::paste(&root, &from, &dir, cut).map(|to| {
             if cut {
                 self.file_clip = None;
@@ -3320,7 +3320,7 @@ impl CozzleApp {
     /// 저장하지 않은 탭은 글을 잃지 않게 남긴다(저장하면 파일이 다시 생긴다).
     fn trash_file(&mut self, path: &Path, cx: &mut Context<Self>) {
         let root = self.workspaces[self.active_workspace].root.clone();
-        let real = path.canonicalize().ok();
+        let real = dunce::canonicalize(&path).ok();
         let done = crate::file_ops::trash(&root, path).map(|()| {
             for w in 0..self.workspaces.len() {
                 let ws = &mut self.workspaces[w];
@@ -3675,7 +3675,7 @@ impl CozzleApp {
         let path = if remote {
             path.to_path_buf()
         } else {
-            path.canonicalize()
+            dunce::canonicalize(path)
                 .map_err(|e| format!("파일을 찾지 못했습니다: {e}"))?
         };
         let open = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
@@ -4364,7 +4364,7 @@ impl CozzleApp {
 
     /// 이 워크스페이스의 그래프 탭에서 파일의 충돌 보기를 연다. 맞는 그래프 탭이 없으면 그 폴더로 새로 연다.
     fn show_conflicts(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let file = file.canonicalize().unwrap_or(file);
+        let file = dunce::canonicalize(&file).unwrap_or(file);
         let w = self.active_workspace;
         let views: Vec<(usize, Entity<graph_view::GraphView>)> = self.workspaces[w]
             .tabs
@@ -7396,10 +7396,9 @@ impl CozzleApp {
             code_editor::Link::Mail(url) => cx.open_url(&url),
             code_editor::Link::File(path) => {
                 // 워크스페이스 밖 파일은 문서 링크로 열지 않는다.
-                let inside = path.canonicalize().is_ok_and(|path| {
+                let inside = dunce::canonicalize(&path).is_ok_and(|path| {
                     self.workspaces.iter().any(|ws| {
-                        ws.root
-                            .canonicalize()
+                        dunce::canonicalize(&ws.root)
                             .is_ok_and(|root| path.starts_with(root))
                     })
                 });

@@ -99,7 +99,7 @@ fn workspace_roots() -> Vec<PathBuf> {
     std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
-        .filter_map(|path| path.canonicalize().ok())
+        .filter_map(|path| dunce::canonicalize(&path).ok())
         .filter(|path| path.is_dir())
         .collect()
 }

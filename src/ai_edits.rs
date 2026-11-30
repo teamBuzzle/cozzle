@@ -128,7 +128,7 @@ impl Tails {
         let Ok(meta) = std::fs::metadata(path) else {
             return Vec::new();
         };
-        let (len, file) = (meta.len(), file_id(&meta));
+        let (len, file) = (meta.len(), file_id(path, &meta));
         let (offset, last, seen) = self.hooks.get(path).copied().unwrap_or((0, 0, file));
         // Rotated (rewritten with only its tail, as a new file): read from the start but skip lines
         // already seen. The new file can be longer than the old offset, so the file id tells.
@@ -226,14 +226,31 @@ impl Tails {
 
 /// `offset`부터 `len`까지 읽어 끝난 줄만 돌려준다. 몇 바이트를 썼는지도 함께.
 /// Identity of the file behind a path: a rotation writes a new file and renames it over the old one.
-fn file_id(meta: &std::fs::Metadata) -> u64 {
+fn file_id(path: &Path, meta: &std::fs::Metadata) -> u64 {
     #[cfg(unix)]
-    return std::os::unix::fs::MetadataExt::ino(meta);
-    #[cfg(not(unix))]
-    meta.created()
-        .ok()
-        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_nanos() as u64)
+    {
+        let _ = path;
+        std::os::unix::fs::MetadataExt::ino(meta)
+    }
+    // NTFS gives a file renamed over a just-replaced name the old file's creation time, so the
+    // creation time cannot tell a rotation. The file index can.
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle as _;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let _ = meta;
+        let Ok(file) = File::open(path) else {
+            return 0;
+        };
+        // SAFETY: an all-zero struct is valid, and the handle is open for the call.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return 0;
+        }
+        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)
+    }
 }
 
 fn read_lines(path: &Path, offset: u64, len: u64) -> (Vec<String>, u64) {
@@ -489,7 +506,7 @@ fn resolve(path: &Path) -> PathBuf {
     let mut rest = Vec::new();
     let mut base = clean.as_path();
     loop {
-        if let Ok(real) = base.canonicalize() {
+        if let Ok(real) = dunce::canonicalize(&base) {
             return rest.iter().rev().fold(real, |p, name| p.join(name));
         }
         match (base.parent(), base.file_name()) {
@@ -622,7 +639,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cozzle-edits-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        dir.canonicalize().unwrap()
+        dunce::canonicalize(&dir).unwrap()
     }
 
     fn tool(name: &str, input: &str) -> String {

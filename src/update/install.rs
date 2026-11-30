@@ -70,7 +70,7 @@ pub fn detect() -> Method {
     let Ok(exe) = std::env::current_exe() else {
         return Method::Unknown;
     };
-    let exe = exe.canonicalize().unwrap_or(exe);
+    let exe = dunce::canonicalize(&exe).unwrap_or(exe);
     if cfg!(windows) {
         let listed = Command::new("winget")
             .args(["list", "--id", WINGET_ID, "--exact"])

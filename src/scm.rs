@@ -274,7 +274,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cozzle-scm-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let dir = dir.canonicalize().unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
         for args in [
             vec!["init", "-q", "-b", "main"],
             vec!["config", "user.email", "test@example.com"],

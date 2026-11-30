@@ -202,7 +202,7 @@ pub fn rerun_command(argv: &[String], on_path: impl Fn(&str) -> Option<PathBuf>)
         return None;
     }
     let same = |a: &Path, b: &Path| {
-        a.canonicalize().unwrap_or(a.into()) == b.canonicalize().unwrap_or(b.into())
+        dunce::canonicalize(&a).unwrap_or(a.into()) == dunce::canonicalize(&b).unwrap_or(b.into())
     };
     let on_path_as = |word: &str| {
         let name = base(word);
@@ -1201,7 +1201,7 @@ fn git_dir_inside(dot_git: &Path, root: &Path) -> bool {
     }) else {
         return false;
     };
-    match (target.canonicalize(), root.canonicalize()) {
+    match (dunce::canonicalize(&target), dunce::canonicalize(&root)) {
         (Ok(target), Ok(root)) => target.starts_with(root),
         _ => false,
     }
@@ -1210,9 +1210,17 @@ fn git_dir_inside(dot_git: &Path, root: &Path) -> bool {
 /// 워크스페이스에서 본 상대 경로. 같거나 바깥이면 ".".
 pub fn rel_path(root: &Path, path: &Path) -> String {
     match path.strip_prefix(root) {
-        Ok(rel) if !rel.as_os_str().is_empty() => rel.to_string_lossy().into_owned(),
+        Ok(rel) if !rel.as_os_str().is_empty() => slash_path(rel),
         _ => ".".into(),
     }
+}
+
+/// A relative path with `/` between its parts on every system, the way git shows paths.
+pub fn slash_path(rel: &Path) -> String {
+    rel.components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// Repositories read at once; each read spawns a few gits, and a folder may hold up to `MAX_REPOS`.
@@ -1627,7 +1635,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cozzle-marks-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sub")).unwrap();
-        let dir = dir.canonicalize().unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
         assert!(file_marks(&dir).status.is_empty());
         git_result(&dir, &["init", "-q"]).unwrap();
         fs::write(dir.join(".gitignore"), "build/\n").unwrap();
@@ -1666,7 +1674,7 @@ mod tests {
         for sub in ["a", "group/b", "node_modules/c", ".hidden/d", "a/inner"] {
             fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        let dir = dir.canonicalize().unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
         for sub in ["a", "group/b", "node_modules/c", ".hidden/d"] {
             git_result(&dir.join(sub), &["init", "-q"]).unwrap();
         }
@@ -1701,7 +1709,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cozzle-fsmon-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("r")).unwrap();
-        let dir = dir.canonicalize().unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
         let repo = dir.join("r");
         let marker = dir.join("ran");
         git_result(&repo, &["init", "-q"]).unwrap();
@@ -1743,7 +1751,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cozzle-sig-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("r")).unwrap();
-        let dir = dir.canonicalize().unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
         let repo = dir.join("r");
         let marker = dir.join("ran");
         git_result(&repo, &["init", "-q"]).unwrap();
@@ -1782,7 +1790,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("r")).unwrap();
         fs::create_dir_all(dir.join("lib")).unwrap();
-        let dir = dir.canonicalize().unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
         let (repo, lib, marker) = (dir.join("r"), dir.join("lib"), dir.join("ran"));
         let commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i"];
         for r in [&repo, &lib] {
@@ -1831,7 +1839,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cozzle-filter-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("r")).unwrap();
-        let dir = dir.canonicalize().unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
         let repo = dir.join("r");
         let marker = dir.join("ran");
         git_result(&repo, &["init", "-q"]).unwrap();

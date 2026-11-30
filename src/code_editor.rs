@@ -499,8 +499,8 @@ pub fn image_target(
         }
         Some(_) => None,
         None => {
-            let path = base.join(strip_query(uri)).canonicalize().ok()?;
-            let root = root.canonicalize().ok()?;
+            let path = dunce::canonicalize(&base.join(strip_query(uri))).ok()?;
+            let root = dunce::canonicalize(&root).ok()?;
             path.starts_with(&root).then_some(ImageTarget::Local(path))
         }
     }
