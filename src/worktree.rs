@@ -78,10 +78,14 @@ fn user_git(dir: &Path, args: &[&str]) -> Result<String, String> {
     git_ops::finish(output)
 }
 
-/// 커밋하지 않은 변경(새 파일 포함) 수.
-pub fn changes(dir: &Path) -> usize {
-    ask(dir, &["--no-optional-locks", "status", "--porcelain"])
-        .map_or(0, |out| out.lines().count())
+/// Uncommitted changes (new files included). None when git fails, which callers must not read as clean.
+pub fn changes(dir: &Path) -> Option<usize> {
+    // `dirty` keeps git from running status inside submodules, whose own config is not blanked.
+    ask(
+        dir,
+        &["--no-optional-locks", "status", "--porcelain", "--ignore-submodules=dirty"],
+    )
+    .map(|out| out.lines().count())
 }
 
 /// 폴더가 든 저장소의 원래 저장소. worktree면 그 원래 저장소, 아니면 저장소 맨 위.
@@ -293,14 +297,18 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
 
 /// Copies one file as it is in the `from` worktree into `to` (the repository or another worktree).
 /// Refuses when `to` has uncommitted changes to that file, so nothing unsaved is overwritten,
-/// and when the file is missing or not a regular file in `from`.
+/// and when the file is missing or not a regular file in `from`. Ignored files count as changes:
+/// a local `.env` there exists only in that folder.
 pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
     let source = inside(from, rel)?;
     let target = inside(to, rel)?;
     if !fs::symlink_metadata(&source).is_ok_and(|m| m.is_file()) {
         return Err(tr_args("worktree.error.no_file", &[("path", &rel)]));
     }
-    let dirty = ask(to, &["--no-optional-locks", "status", "--porcelain", "--", rel])
+    let dirty = ask(
+        to,
+        &["--no-optional-locks", "status", "--porcelain", "--ignored", "--", rel],
+    )
         .ok_or_else(|| tr("worktree.error.no_repo"))?;
     if !dirty.trim().is_empty() {
         return Err(tr_args("worktree.error.take_dirty", &[("path", &rel)]));
@@ -351,7 +359,8 @@ pub fn list(origin: &Path) -> Vec<Entry> {
 /// 폴더를 휴지통으로 보내고 기록을 정리한다. 브랜치는 남긴다.
 pub fn remove(worktree: &Path, discard: bool) -> Result<(), String> {
     let origin = origin_of(worktree).ok_or_else(|| tr("worktree.error.not_worktree"))?;
-    if changes(worktree) == 0 {
+    let n = changes(worktree).ok_or_else(|| tr("worktree.error.no_repo"))?;
+    if n == 0 {
         let path = worktree.to_string_lossy().into_owned();
         return user_git(&origin, &["worktree", "remove", &path]).map(|_| ());
     }
@@ -380,7 +389,7 @@ pub fn merge(worktree: &Path) -> Result<Merged, String> {
         Some((name, false)) => name,
         _ => return Err(tr("worktree.error.detached").into()),
     };
-    if changes(worktree) > 0 {
+    if changes(worktree).ok_or_else(|| tr("worktree.error.no_repo"))? > 0 {
         return Err(tr("worktree.error.dirty").into());
     }
     let (result, _) = crate::conflicts::run(&origin, &Op::Merge(branch.clone()));
@@ -421,7 +430,7 @@ pub fn merge_and_close_others(worktree: &Path, discard: bool) -> Result<(Merged,
     let mut done = Others::default();
     if matches!(merged, Merged::Done { .. }) {
         for other in others {
-            if changes(&other.path) > 0 && !discard {
+            if changes(&other.path) != Some(0) && !discard {
                 done.dirty.push(other.path);
             } else if remove(&other.path, discard).is_ok() {
                 done.closed.push(other.path);
@@ -668,6 +677,17 @@ mod tests {
             assert!(take(&one, &three, "link/hosts").is_err());
             fs::remove_file(one.join("link")).unwrap();
         }
+        // An ignored local file (a `.env`) is not shown by plain status but must not be overwritten.
+        fs::write(origin.join(".git/info/exclude"), "secret.env\n").unwrap();
+        fs::write(one.join("secret.env"), "theirs\n").unwrap();
+        fs::write(three.join("secret.env"), "mine\n").unwrap();
+        assert!(take(&one, &three, "secret.env").is_err());
+        assert_eq!(fs::read_to_string(three.join("secret.env")).unwrap(), "mine\n");
+        fs::remove_file(three.join("secret.env")).unwrap();
+        take(&one, &three, "secret.env").unwrap();
+        for dir in [&one, &three] {
+            fs::remove_file(dir.join("secret.env")).unwrap();
+        }
         take(&one, &three, "a.txt").unwrap();
         assert_eq!(fs::read_to_string(three.join("a.txt")).unwrap(), "one\n");
         git(&three, &["checkout", "-q", "--", "a.txt"]);
@@ -681,6 +701,8 @@ mod tests {
         assert_eq!(others.dirty, vec![two.clone()]);
         assert!(!one.exists() && !three.exists() && two.exists() && alone.exists());
         assert!(origin.join("b.txt").is_file());
+        // A folder git cannot read is unknown, not clean.
+        assert_eq!(changes(&base), None);
         fs::remove_dir_all(&base).unwrap();
     }
 }

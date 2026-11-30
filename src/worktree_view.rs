@@ -232,7 +232,10 @@ impl CozzleApp {
 
     /// 닫기만: 커밋 안 한 변경이 있으면 묻고 폴더째 휴지통으로 보낸다. 브랜치는 남긴다.
     fn ask_close_worktree(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let n = worktree::changes(&root);
+        let Some(n) = worktree::changes(&root) else {
+            self.alert(tr("worktree.failed"), tr("worktree.error.no_repo"), true);
+            return;
+        };
         if n == 0 {
             if let Err(error) = self.drop_worktree(&root, false, cx) {
                 self.alert(tr("worktree.failed"), error, true);
@@ -294,7 +297,7 @@ impl CozzleApp {
                             .into_iter()
                             .map(|root| {
                                 let info = ws_git::head_branch(&root)
-                                    .map(|(branch, _)| (branch, worktree::changes(&root)));
+                                    .map(|(branch, _)| (branch, worktree::changes(&root).unwrap_or(0)));
                                 (root, info)
                             })
                             .collect()
