@@ -204,8 +204,12 @@ fn build(
     for (k, v) in options.env() {
         env.insert(k.clone(), v.clone());
     }
+    // A debug test run keeps its isolated HOME: `/usr/bin/login` would reset it to the real one,
+    // with the real shell startup files, PATH and agents.
+    let testing = cfg!(debug_assertions) && std::env::var_os("COZZLE_TEST_INPUT").is_some();
     let login = options.login()
         && explicit.is_none()
+        && !testing
         && (cfg!(target_os = "macos")
             || !matches!(
                 integration,

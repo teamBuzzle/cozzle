@@ -16,7 +16,7 @@ cargo build --manifest-path "$root/Cargo.toml" --bins
 tmp=$(mktemp -d)
 . "$root/scripts/check-lib.sh"
 mkdir -p "$tmp/home/.config/cozzle" "$tmp/run" "$tmp/ws" "$tmp/out" "$tmp/www" "$tmp/zdot"
-echo '{"systemNotifications": false}' > "$tmp/home/.config/cozzle/settings.json"
+check_settings '{"systemNotifications": false}'
 cat > "$tmp/www/page.html" <<'HTML'
 <!doctype html><title>bg</title>
 <input id="q"><button id="pop" onclick="window.open('page.html')">pop</button>
@@ -35,7 +35,7 @@ fi
 RC
 : > "$tmp/input"
 HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run ZDOTDIR=$tmp/zdot SHELL=/bin/zsh COZZLE_TEST_INPUT=$tmp/input \
-  "$root/target/debug/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
+  "$bin/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
 pid=$!
 
 send() { printf '%s\n' "$@" >> "$tmp/input"; }

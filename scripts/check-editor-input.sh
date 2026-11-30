@@ -17,7 +17,7 @@ i=1
 while [ $i -le 300 ]; do echo "line $i"; i=$((i + 1)); done > "$tmp/ws/long.txt"
 : > "$tmp/input"
 HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_TEST_INPUT=$tmp/input \
-  "$root/target/debug/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
+  "$bin/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
 pid=$!
 
 # 처음 셸 탭이 보지 않는 터미널로 본문 뒤에 그려진 채로 편집 탭을 연다.

@@ -15,7 +15,7 @@ tmp=$(mktemp -d)
 mkdir -p "$tmp/home" "$tmp/run" "$tmp/ws" "$tmp/out"
 : > "$tmp/input"
 HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_TEST_INPUT=$tmp/input \
-  "$root/target/debug/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
+  "$bin/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
 pid=$!
 # 앱이 띄운 터미널 호스트는 앱이 끝나도 남는다. 이 임시 폴더의 소켓을 쥔 것만 끈다.
 

@@ -16,6 +16,36 @@ check_cleanup() {
   for h in $(host); do kill "$h" 2>/dev/null || true; done
   rm -rf "$tmp"
 }
+# Isolation for the app under test. On macOS a terminal normally starts through `/usr/bin/login`, which
+# resets HOME to the real home, so a test terminal would read the real ~/.zshrc and PATH and could start
+# the user's real `claude`. An explicit `terminalShell` skips that wrapper (so does a debug build with
+# COZZLE_TEST_INPUT), ZDOTDIR and HISTFILE stay in `$tmp`, and PATH starts with stubs for `claude` and
+# `codex`, then only system folders, then links to the few tools the check scripts call.
+bin=${CARGO_TARGET_DIR:-$root/target}/debug
+mkdir -p "$tmp/stub" "$tmp/tools" "$tmp/zdot" "$tmp/home/.config/cozzle"
+for agent in claude codex; do
+  printf '#!/bin/sh\necho "blocked in test" >&2\nexit 97\n' > "$tmp/stub/$agent"
+  chmod +x "$tmp/stub/$agent"
+done
+for tool in jq python3 lsof; do
+  found=$(command -v "$tool" 2>/dev/null) || continue
+  case $found in
+    /usr/bin/* | /bin/* | /usr/sbin/* | /sbin/*) ;;
+    *) ln -s "$found" "$tmp/tools/$tool" ;;
+  esac
+done
+export PATH="$tmp/stub:/usr/bin:/bin:/usr/sbin:/sbin:$tmp/tools"
+export ZDOTDIR="$tmp/zdot" HISTFILE="$tmp/zsh_history" SHELL=/bin/zsh
+
+# check_settings '<json object>': writes the isolated user settings, always with the explicit shell.
+check_settings() {
+  printf '%s' "$1" | python3 -c 'import json, sys
+s = json.load(sys.stdin)
+s["terminalShell"] = "/bin/zsh"
+print(json.dumps(s))' > "$tmp/home/.config/cozzle/settings.json"
+}
+check_settings '{}'
+
 trap check_cleanup EXIT
 # 신호로 끝나도 EXIT 정리가 돌도록 exit로 바꾼다.
 trap 'exit 129' HUP

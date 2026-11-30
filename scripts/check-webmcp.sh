@@ -3,8 +3,7 @@
 #
 #   scripts/check-webmcp.sh
 #     디버그로 빌드해 임시 HOME으로 뒤에서 띄우고, tests/fixtures/webmcp를 127.0.0.1에서 내보낸다.
-#     셸은 login으로 떠서 HOME이 실제 홈으로 돌아가므로 ZDOTDIR의 .zshrc가 첫 cozzle 터미널에서
-#     cozzle 명령을 돌려 결과를 파일로 남긴다. 그 결과를 검사하고,
+#     The first cozzle terminal runs cozzle commands from the .zshrc in ZDOTDIR and leaves the results in files. 그 결과를 검사하고,
 #     띄운 앱과 웹 서버만 끈다. 다른 origin iframe은 같은 포트의 localhost로 연다.
 set -eu
 
@@ -13,7 +12,7 @@ cargo build --manifest-path "$root/Cargo.toml" --bins
 tmp=$(mktemp -d)
 . "$root/scripts/check-lib.sh"
 mkdir -p "$tmp/home/.config/cozzle" "$tmp/run" "$tmp/ws" "$tmp/out"
-echo '{"systemNotifications": false}' > "$tmp/home/.config/cozzle/settings.json"
+check_settings '{"systemNotifications": false}'
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$root/tests/fixtures/webmcp" > "$tmp/http.log" 2>&1 &
 server=$!
@@ -53,7 +52,7 @@ RUN
 mkdir -p "$tmp/zdot"
 echo "[ -n \"\${COZZLE_ADDR:-}\" ] && mkdir \"$tmp/lock\" 2>/dev/null && sh \"$tmp/run.sh\"" > "$tmp/zdot/.zshrc"
 
-HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run ZDOTDIR=$tmp/zdot SHELL=/bin/zsh "$root/target/debug/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
+HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run ZDOTDIR=$tmp/zdot SHELL=/bin/zsh "$bin/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
 pid=$!
 
 n=0

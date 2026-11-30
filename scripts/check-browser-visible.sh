@@ -14,7 +14,7 @@ cargo build --manifest-path "$root/Cargo.toml" --bins
 tmp=$(mktemp -d)
 . "$root/scripts/check-lib.sh"
 mkdir -p "$tmp/home/.config/cozzle" "$tmp/run" "$tmp/ws" "$tmp/out"
-echo '{"systemNotifications": false}' > "$tmp/home/.config/cozzle/settings.json"
+check_settings '{"systemNotifications": false}'
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$root/tests/fixtures/visible" > "$tmp/http.log" 2>&1 &
 server=$!
@@ -38,7 +38,7 @@ RUN
 mkdir -p "$tmp/zdot"
 echo "[ -n \"\${COZZLE_ADDR:-}\" ] && mkdir \"$tmp/lock\" 2>/dev/null && sh \"$tmp/run.sh\"" > "$tmp/zdot/.zshrc"
 
-HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run ZDOTDIR=$tmp/zdot SHELL=/bin/zsh "$root/target/debug/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
+HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run ZDOTDIR=$tmp/zdot SHELL=/bin/zsh "$bin/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
 pid=$!
 
 n=0
