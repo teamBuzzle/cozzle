@@ -2,6 +2,31 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.12.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.12.0) - 2026-11-30
+
+### Features
+
+- **agents:** 사이드바 서브에이전트를 끝난 뒤 5분·열린 기록 탭까지 남기고 오른쪽 클릭으로 기록 탭을 열고 닫는다 ([972f5db](https://github.com/teamBuzzle/cozzle/commit/972f5dba6b74cbb810d30d525e322e4c86220f8e))
+- **worktree:** 에이전트마다 git worktree를 만들어 워크스페이스로 열고 병합·닫기를 한다 ([933c0bc](https://github.com/teamBuzzle/cozzle/commit/933c0bca80c94167cfdaa72a9e96e5fb51c7f9b8))
+- **agents:** 차례 완료·권한 요청을 알리고 앱에서 답하며, OSC 7501과 훅으로 상태를 더 정확히 읽는다 ([3c74b70](https://github.com/teamBuzzle/cozzle/commit/3c74b7034e97c1ef557517ae67f888325dabbf53))
+- **terminal:** 일하는 터미널이 있으면 종료 때 모두 끝내기·백그라운드에서 계속을 묻고, 권한 확인 생략을 기본 끔·터미널 직접 실행에만 붙이고, 잠자기 막기는 일하는 동안만(멈춘 뒤 30초) 하며 백그라운드에선 터미널 호스트가 이어 맡는다 ([55625a5](https://github.com/teamBuzzle/cozzle/commit/55625a51c6d748f13bd50fd56595a610c5176f27))
+- **agent:** 안내를 플러그인 스킬로 옮기고 에이전트 팀 칸을 cozzle 탭으로 연다 ([4673054](https://github.com/teamBuzzle/cozzle/commit/4673054ef9793efd763cba36b24e64e88801f2e5))
+- **split:** 가운데 영역을 워크스페이스마다 칸 트리로 나누고 에이전트가 여는 탭의 자리를 정한다 ([8ea3d42](https://github.com/teamBuzzle/cozzle/commit/8ea3d424b0959afc4b968c932a9b40bbc69566e0))
+
+### Bug fixes
+
+- **release:** Developer ID가 없으면 고정된 자체 서명 인증서로 서명해 업데이트 뒤에도 권한을 다시 묻지 않게 한다 ([c50e034](https://github.com/teamBuzzle/cozzle/commit/c50e034e85a2c8028bbfc92778621343b3841ad5))
+- **git:** 같은 내용으로 다시 쓴 파일이 있어도 병합·리베이스 그만두기·건너뛰기·이어 가기가 되게 인덱스를 먼저 새로 고친다 ([b28ab9b](https://github.com/teamBuzzle/cozzle/commit/b28ab9b2af66fcb9f58570a73a1993a9b07b5ae8))
+- **agents:** 풀리거나 끊긴 권한 요청에는 터미널에 답 키를 보내지 않는다 ([4088243](https://github.com/teamBuzzle/cozzle/commit/40882433d070c5e93746ce77362023cb2091bb3e))
+- **terminal,browser:** 셸에 Ctrl+V를 보내지 않고, $BROWSER 링크를 링크 메뉴로 받고, 보지 않는 브라우저 탭을 창 밖에 둔다 ([25ce93b](https://github.com/teamBuzzle/cozzle/commit/25ce93b9d05a554ab9187d4083985bba7721b688))
+- **browser:** 전체 페이지 스크린샷의 너비도 자르고 그림 넓이 상한을 두어 페이지가 정한 크기로 메모리를 다 쓰지 않게 한다 ([e67541f](https://github.com/teamBuzzle/cozzle/commit/e67541fc73641f75cd826df2f7634d9919385271))
+- **split:** 칸이 하나뿐이면 좁은 창에서도 에이전트가 옆 칸 하나는 만들게 한다 ([65f8d5b](https://github.com/teamBuzzle/cozzle/commit/65f8d5bd8c4221850efa9972e42ef71f6c1adf90))
+- **input:** 입력기를 켜도 ⌥+숫자가 돌고, 조합 끝의 ⌫가 앞 글자를 지우지 않으며, 웹 대화상자는 탭 위 카드로 띄운다 ([ff889cc](https://github.com/teamBuzzle/cozzle/commit/ff889ccdb8c5c85ddb98730107ba65519eed3013))
+
+### Documentation
+
+- MacOS 15 이상에서 막힌 우클릭 → 열기 대신 설치 스크립트와 그래도 열기를 안내한다 ([fd7ed8c](https://github.com/teamBuzzle/cozzle/commit/fd7ed8c5e08918d78fb2de42248883cdb93ae9d0))
+
 ## [0.11.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.11.1) - 2026-11-29
 
 ### Bug fixes
