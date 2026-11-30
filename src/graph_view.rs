@@ -286,11 +286,14 @@ impl GraphView {
         cx.notify();
         let (root, hash) = (self.root.clone(), self.graph.commits[index].hash.clone());
         cx.spawn(async move |this, cx| {
+            let asked = hash.clone();
             let loaded = cx
-                .background_spawn(async move { graph::detail(&root, &hash) })
+                .background_spawn(async move { graph::detail(&root, &asked) })
                 .await;
             this.update(cx, |this, cx| {
-                if this.selected == Some(index) {
+                // A reload can put another commit at the same row while this one was loading.
+                let same = this.graph.commits.get(index).is_some_and(|c| c.hash == hash);
+                if this.selected == Some(index) && same {
                     this.detail = Some(loaded);
                     cx.notify();
                 }
