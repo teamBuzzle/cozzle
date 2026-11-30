@@ -13,6 +13,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null || { echo "check-terminal-scroll: jq가 필요합니다" >&2; exit 1; }
 cargo build --manifest-path "$root/Cargo.toml" --bins
 tmp=$(mktemp -d)
+. "$root/scripts/check-lib.sh"
 mkdir -p "$tmp/home" "$tmp/run" "$tmp/ws" "$tmp/out"
 echo hello > "$tmp/ws/a.txt"
 : > "$tmp/input"
@@ -20,8 +21,6 @@ HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_TEST_INPUT=$tmp/input \
   "$root/target/debug/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
 pid=$!
 # 앱이 띄운 터미널 호스트는 앱이 끝나도 남는다. 이 임시 폴더의 소켓을 쥔 것만 끈다.
-host() { lsof -U -F pn 2>/dev/null | awk -v s="$tmp/run/" '/^p/ { p = substr($0, 2) } /^n/ && index($0, s) { print p }' | sort -u; }
-trap 'kill $pid 2>/dev/null || true; for h in $(host); do kill "$h" 2>/dev/null || true; done; rm -rf "$tmp"' EXIT
 
 # 터미널은 그릴 때 다음 화면을 받아 온다. 뒤에 띄운 창은 그리지 않아서 두 번 그린 뒤 적는다.
 dump() { printf 'wait 400\ndraw\nwait 400\ndraw\ndump %s\n' "$tmp/out/$1.json" >> "$tmp/input"; }

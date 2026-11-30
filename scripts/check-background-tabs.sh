@@ -14,6 +14,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null || { echo "check-background-tabs: jq가 필요합니다" >&2; exit 1; }
 cargo build --manifest-path "$root/Cargo.toml" --bins
 tmp=$(mktemp -d)
+. "$root/scripts/check-lib.sh"
 mkdir -p "$tmp/home/.config/cozzle" "$tmp/run" "$tmp/ws" "$tmp/out" "$tmp/www" "$tmp/zdot"
 echo '{"systemNotifications": false}' > "$tmp/home/.config/cozzle/settings.json"
 cat > "$tmp/www/page.html" <<'HTML'
@@ -36,8 +37,6 @@ RC
 HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run ZDOTDIR=$tmp/zdot SHELL=/bin/zsh COZZLE_TEST_INPUT=$tmp/input \
   "$root/target/debug/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
 pid=$!
-host() { lsof -U -F pn 2>/dev/null | awk -v s="$tmp/run/" '/^p/ { p = substr($0, 2) } /^n/ && index($0, s) { print p }' | sort -u; }
-trap 'kill $pid $server 2>/dev/null || true; for h in $(host); do kill "$h" 2>/dev/null || true; done; rm -rf "$tmp"' EXIT
 
 send() { printf '%s\n' "$@" >> "$tmp/input"; }
 wait_file() {

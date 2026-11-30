@@ -67,9 +67,10 @@ fn cli_path() -> Option<PathBuf> {
 fn bin_dir(cli: &Path) -> Option<PathBuf> {
     // 다른 사용자가 미리 만들어 둘 수 있는 공용 임시 폴더 대신 홈 아래 사용자 전용 폴더를 쓴다.
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    let dir = PathBuf::from(home)
-        .join(".cache/cozzle")
-        .join(format!("bin-{}", std::process::id()));
+    let base = PathBuf::from(home).join(".cache/cozzle");
+    #[cfg(unix)]
+    remove_stale_bins(&base);
+    let dir = base.join(format!("bin-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
     #[cfg(unix)]
     {
@@ -105,6 +106,56 @@ fn bin_dir(cli: &Path) -> Option<PathBuf> {
 
 /// 터미널 프로그램이 링크를 열 때 부르는 `$BROWSER` 이름. Claude Code 등이 `$BROWSER <주소>`로 연다.
 pub const BROWSER_LINK: &str = "cozzle-browser";
+/// 끝난 앱이 남긴 `bin-<pid>` 폴더를 지운다. 끝날 때 지우는 것과 달리 충돌·강제 종료 뒤에도 치워진다.
+#[cfg(unix)]
+fn remove_stale_bins(base: &Path) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return;
+    };
+    let uid = crate::pty_proto::my_uid();
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        // 링크는 따라가지 않는다.
+        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        let mode = meta.permissions().mode() & 0o777;
+        if stale_bin(
+            &name,
+            meta.is_dir(),
+            meta.uid() == uid,
+            mode,
+            crate::pty_proto::alive,
+        ) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// 지워도 되는 `bin-<pid>` 폴더인지. 이름이 정확히 `bin-<숫자>`이고, 링크가 아닌 내 0700 폴더이며,
+/// 그 pid가 끝났을 때만 그렇다.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn stale_bin(
+    name: &str,
+    is_dir: bool,
+    owned: bool,
+    mode: u32,
+    alive: impl Fn(u32) -> bool,
+) -> bool {
+    let Some(digits) = name.strip_prefix("bin-") else {
+        return false;
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let Ok(pid) = digits.parse::<u32>() else {
+        return false;
+    };
+    is_dir && owned && mode == 0o700 && pid != std::process::id() && !alive(pid)
+}
 
 pub fn start() -> std::io::Result<Server> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -292,6 +343,29 @@ mod tests {
         .unwrap();
         assert_eq!(saved.secret.unwrap().password, "pw");
         assert!(!saved.args.iter().any(|a| a.contains("pw")));
+    }
+
+    #[test]
+    fn removes_only_dead_bin_dirs() {
+        let dead = |_| false;
+        assert!(stale_bin("bin-123", true, true, 0o700, dead));
+        assert!(!stale_bin("bin-123", true, true, 0o700, |_| true));
+        assert!(!stale_bin("bin-123", false, true, 0o700, dead));
+        assert!(!stale_bin("bin-123", true, false, 0o700, dead));
+        assert!(!stale_bin("bin-123", true, true, 0o755, dead));
+        for name in [
+            "bin-",
+            "bin-12a",
+            "bin-+1",
+            "bin-1 ",
+            "xbin-1",
+            "avatars-v2",
+            "bin-99999999999",
+        ] {
+            assert!(!stale_bin(name, true, true, 0o700, dead), "{name}");
+        }
+        let me = format!("bin-{}", std::process::id());
+        assert!(!stale_bin(&me, true, true, 0o700, dead));
     }
 
     #[test]

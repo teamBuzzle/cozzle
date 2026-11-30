@@ -11,6 +11,7 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cargo build --manifest-path "$root/Cargo.toml" --bins
 tmp=$(mktemp -d)
+. "$root/scripts/check-lib.sh"
 mkdir -p "$tmp/home/.config/cozzle" "$tmp/run" "$tmp/ws" "$tmp/out"
 echo '{"systemNotifications": false, "browser": {"zoom": 1.25}}' > "$tmp/home/.config/cozzle/settings.json"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
@@ -79,8 +80,6 @@ echo "[ -n \"\${COZZLE_ADDR:-}\" ] && mkdir \"$tmp/lock\" 2>/dev/null && sh \"$t
 touch "$tmp/input"
 COZZLE_TEST_INPUT=$tmp/input HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run ZDOTDIR=$tmp/zdot SHELL=/bin/zsh "$root/target/debug/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
 pid=$!
-# 띄운 앱이 연 터미널 호스트(자식)도 함께 끈다.
-trap 'pkill -P $pid 2>/dev/null; kill $pid $server 2>/dev/null || true; rm -rf "$tmp"' EXIT
 
 n=0
 until [ -e "$tmp/out/done" ]; do

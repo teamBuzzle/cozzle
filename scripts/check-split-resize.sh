@@ -18,14 +18,13 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null || { echo "check-split-resize: jq가 필요합니다" >&2; exit 1; }
 cargo build --manifest-path "$root/Cargo.toml" --bins
 tmp=$(mktemp -d)
+. "$root/scripts/check-lib.sh"
 mkdir -p "$tmp/home" "$tmp/run" "$tmp/ws" "$tmp/out"
 : > "$tmp/input"
 HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_TEST_INPUT=$tmp/input \
   "$root/target/debug/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
 pid=$!
 # 앱이 띄운 터미널 호스트는 앱이 끝나도 남는다. 이 임시 폴더의 소켓을 쥔 것만 끈다.
-host() { lsof -U -F pn 2>/dev/null | awk -v s="$tmp/run/" '/^p/ { p = substr($0, 2) } /^n/ && index($0, s) { print p }' | sort -u; }
-trap 'kill $pid 2>/dev/null || true; for h in $(host); do kill "$h" 2>/dev/null || true; done; rm -rf "$tmp"' EXIT
 
 # macOS는 운영체제 이벤트, 그 밖은 창에 바로 넣는 이벤트.
 if [ "$(uname)" = Darwin ]; then os=os-; else os=; fi

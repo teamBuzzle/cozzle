@@ -101,3 +101,10 @@ name = "cozzle"
 identifier = "tools.buzzle.cozzle"
 icon = ["assets/icon/cozzle.icns", "assets/icon/cozzle-512.png", "assets/icon/cozzle-1024.png"]
 category = "public.app-category.developer-tools"
+
+# 개발 빌드 크기를 줄인다(디버그 정보가 target/debug 대부분을 차지했다). 패닉 줄 번호는 남긴다.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
