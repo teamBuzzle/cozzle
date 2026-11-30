@@ -654,12 +654,10 @@ impl CozzleApp {
         app.settings = app.settings_for(usize::MAX);
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
         if roots.is_empty() {
-            match crate::session::load() {
-                Some(saved) => app.restore_session(&saved),
-                None => app
-                    .workspaces
-                    .extend(std::env::current_dir().ok().map(Workspace::open)),
+            if let Some(saved) = crate::session::load() {
+                app.restore_session(&saved);
             }
+            app.ensure_workspace();
         }
         // 창 닫기 단추와 종료(⌘Q·메뉴)는 저장하지 않은 탭이 있으면 먼저 묻는다.
         window.on_window_should_close(cx, {
@@ -8165,6 +8163,9 @@ impl CozzleApp {
         {
             crate::workspace::Tab::reserve_ids(max);
         }
+        // The id of the tab that was in view. Workspaces and tabs that are not brought back shift the
+        // saved positions, so the saved numbers cannot be used as they are.
+        let mut viewed = None;
         for (w, ws) in saved.workspaces.iter().enumerate() {
             if !ws.root.is_dir() {
                 continue;
@@ -8242,20 +8243,33 @@ impl CozzleApp {
                     split.ratio,
                 );
             }
+            if w == saved.active_workspace {
+                viewed = id(saved.active_tab);
+            }
             self.workspaces.push(workspace);
         }
-        if self.workspaces.is_empty() {
-            self.workspaces
-                .extend(std::env::current_dir().ok().map(Workspace::open));
+        self.ensure_workspace();
+        let kept = saved.workspaces.iter().map(|ws| ws.root.is_dir());
+        let w = restored_position(kept, saved.active_workspace).min(self.workspaces.len() - 1);
+        let tab =
+            viewed.and_then(|id| self.workspaces[w].tabs.iter().position(|t| t.id == id));
+        match tab {
+            Some(t) => self.select_tab(w, t),
+            // The viewed tab did not come back: keep what the pane layout shows instead of moving focus.
+            None => self.show_workspace(w),
         }
-        self.active_workspace = saved
-            .active_workspace
-            .min(self.workspaces.len().saturating_sub(1));
-        let tabs = self
-            .workspaces
-            .get(self.active_workspace)
-            .map_or(0, |ws| ws.tabs.len());
-        self.active_tab = saved.active_tab.min(tabs.saturating_sub(1));
+    }
+
+    /// Keeps the rule that a window always has a workspace: the views index
+    /// `workspaces[active_workspace]` without checking.
+    fn ensure_workspace(&mut self) {
+        if self.workspaces.is_empty() {
+            let root = std::env::current_dir()
+                .ok()
+                .or_else(sessions::home_dir)
+                .unwrap_or_else(|| PathBuf::from("/"));
+            self.workspaces.push(Workspace::open(root));
+        }
     }
 
     /// 에이전트가 일하고 설정이 켜져 있으면 잠자기를 막고, 일이 멈추고 30초 뒤 푼다.
@@ -8522,6 +8536,12 @@ fn attach_restore(
     }
 }
 
+/// Where saved item `at` lands once the items that are not brought back (`kept` false) are dropped.
+/// An item that is itself dropped lands on the one that took its place.
+fn restored_position(kept: impl Iterator<Item = bool>, at: usize) -> usize {
+    kept.take(at).filter(|kept| *kept).count()
+}
+
 /// 저장하지 않는 탭(`skipped`가 참)을 빼고 셌을 때 `t`번째 탭의 자리.
 fn saved_position(skipped: impl Iterator<Item = bool>, t: usize) -> usize {
     skipped.take(t).filter(|skip| !skip).count()
@@ -8761,6 +8781,16 @@ mod tests {
             .map(|t| t.restore.buffer.clone().unwrap())
             .collect();
         assert_eq!(buffers, ["text of 1", "text of 3"]);
+    }
+
+    #[test]
+    fn restored_position_skips_what_did_not_come_back() {
+        // Saved workspaces 0..4, where the folders of 0 and 2 are gone.
+        let kept = [false, true, false, true];
+        assert_eq!(super::restored_position(kept.into_iter(), 3), 1);
+        assert_eq!(super::restored_position(kept.into_iter(), 1), 0);
+        // The viewed one is gone: the next kept one takes its place.
+        assert_eq!(super::restored_position(kept.into_iter(), 2), 1);
     }
 
     #[test]
