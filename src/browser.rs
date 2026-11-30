@@ -2534,7 +2534,7 @@ pub fn out_of_view(page: &objc2_app_kit::NSView) -> bool {
 }
 
 /// 두 사각형이 넓이 있게 겹치는지.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn rects_meet(a: objc2_foundation::NSRect, b: objc2_foundation::NSRect) -> bool {
     let (ax, ay) = (a.origin.x + a.size.width, a.origin.y + a.size.height);
     let (bx, by) = (b.origin.x + b.size.width, b.origin.y + b.size.height);
@@ -2875,6 +2875,8 @@ mod tests {
         same_origin,
     };
 
+    // Parking a hidden page outside the window (and the AppKit rect types) exists only on macOS.
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_parked_page_does_not_meet_the_window() {
         use objc2_foundation::{NSPoint, NSRect, NSSize};

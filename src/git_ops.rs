@@ -1236,12 +1236,15 @@ mod tests {
             .collect()
     }
 
-    /// 테스트 실행 파일(target/<profile>/deps/…) 옆 폴더의 cozzle-cli.
+    /// The cozzle-cli of this build: in the first folder above the test executable that has one.
+    /// Cargo puts test executables in `target/<profile>/deps/` or, with the newer build folder layout,
+    /// deeper under `target/<profile>/build/`.
     fn test_cli() -> Option<std::path::PathBuf> {
         let exe = std::env::current_exe().ok()?;
-        let cli = exe.parent()?.parent()?.join("cozzle-cli");
-        assert!(cli.is_file(), "cargo build first: {}", cli.display());
-        Some(cli)
+        let name = format!("cozzle-cli{}", std::env::consts::EXE_SUFFIX);
+        let cli = exe.ancestors().skip(1).map(|dir| dir.join(&name)).find(|p| p.is_file());
+        assert!(cli.is_some(), "cargo build first: no {name} above {}", exe.display());
+        cli
     }
 
     /// 합치기(메시지 합침)·메시지 고치기·지우기를 편집기 없이 하고, 거절할 것은 거절한다.
