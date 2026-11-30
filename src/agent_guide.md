@@ -184,7 +184,7 @@ cozzle tab list                           # visible: main (user's pane)|split (a
 cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus]  # same command and folder is reused (reused: running|rerun); same name and kind too (terminals only when idle; idle|rerun); --new forces a new tab
 cozzle tab split <id>                     # show it beside the user's view; listed: true when there was no room
 cozzle tab unsplit                        # merge all panes into one; tabs stay open
-cozzle tab run <id|self> <command>        # type and press Enter
+cozzle tab run <id|self> <command>        # type and press Enter; --options after the command's first word (or after --) belong to the command
 cozzle tab send <id|self> <text>          # type without Enter
 cozzle tab read <id|self> [--lines 40]    # terminal screen text
 cozzle tab select <id> | close <id> | rename <id> <name>

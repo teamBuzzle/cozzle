@@ -155,10 +155,25 @@ pub(super) struct Args {
 
 impl Args {
     fn parse(raw: &[String]) -> Self {
-        let mut words = Vec::new();
+        let mut words: Vec<String> = Vec::new();
         let mut flags = HashMap::new();
         let mut iter = raw.iter();
         while let Some(arg) = iter.next() {
+            // `--` ends options, and so does the first word of free text, so `tab run self ls --color auto`
+            // keeps the command's own options.
+            let free = rest_start(&words).is_some_and(|start| words.len() > start);
+            if arg == "--" || free {
+                if arg != "--" {
+                    words.push(arg.clone());
+                }
+                words.extend(iter.by_ref().cloned());
+                // `tab send <id> <text> --enter` is documented with the option last.
+                if arg != "--" && words[..2] == ["tab", "send"] && words.last().is_some_and(|w| w == "--enter") {
+                    words.pop();
+                    flags.insert("--enter".to_owned(), String::new());
+                }
+                break;
+            }
             if VALUE_FLAGS.contains(&arg.as_str()) {
                 flags.insert(arg.clone(), iter.next().cloned().unwrap_or_default());
             } else if arg.starts_with("--") && arg.len() > 2 {
@@ -188,6 +203,18 @@ impl Args {
             .get(flag)
             .and_then(|v| v.parse().ok())
             .unwrap_or(default)
+    }
+}
+
+/// Index of the word where a command's free text (joined by `Args::rest`) starts.
+fn rest_start(words: &[String]) -> Option<usize> {
+    match words.first().map(String::as_str) {
+        Some("tab") if matches!(words.get(1).map(String::as_str), Some("run" | "send" | "rename")) => {
+            Some(3)
+        }
+        Some("notify") => Some(2),
+        Some("search") => Some(1),
+        _ => None,
     }
 }
 
@@ -2617,6 +2644,25 @@ mod tests {
 
     fn args(raw: &[&str]) -> Args {
         Args::parse(&raw.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn free_text_keeps_its_own_options() {
+        let a = args(&["tab", "run", "self", "ls", "--color", "auto"]);
+        assert_eq!(a.rest(3), "ls --color auto");
+        assert!(a.flags.is_empty());
+        let a = args(&["tab", "send", "self", "git", "log", "--oneline", "--enter"]);
+        assert_eq!(a.rest(3), "git log --oneline");
+        assert!(a.has("--enter"));
+        let a = args(&["search", "fn", "--tab", "x"]);
+        assert_eq!(a.rest(1), "fn --tab x");
+        let a = args(&["notify", "Done", "see", "--stat"]);
+        assert_eq!(a.rest(2), "see --stat");
+        // `--` ends options for any command; options before the text still count.
+        let a = args(&["notify", "--", "--title", "--x"]);
+        assert_eq!(a.rest(1), "--title --x");
+        let a = args(&["git", "log", "--limit", "5"]);
+        assert_eq!(a.number("--limit", 20), 5);
     }
 
     #[test]

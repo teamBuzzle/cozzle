@@ -68,6 +68,7 @@ cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
 
 - `self`는 명령을 부른 터미널 탭입니다. 탭 id는 `cozzle tab list`로 봅니다.
 - 따옴표 없이 쓴 낱말들은 이어 붙여 한 문장으로 받습니다(`cozzle notify 빌드 끝 모두 통과` → 제목 `빌드`, 내용 `끝 모두 통과`).
+- 자유 글(`tab run`, `tab send`, `tab rename`, `notify`, `search`)에서는 첫 낱말 뒤의 `--옵션`도 글에 들어갑니다: `cozzle tab run self ls --color auto`는 `ls --color auto`를 실행합니다. 어느 명령이든 `--` 뒤는 옵션으로 읽지 않습니다. `tab send` 끝의 `--enter`는 그대로 옵션입니다.
 - 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --color --label --line --direction`. 그 밖의 `--무엇`은 켜고 끄는 옵션입니다.[^commands]
 - 워크스페이스를 정하지 않는 명령은 명령을 부른 터미널의 워크스페이스를 씁니다.
 

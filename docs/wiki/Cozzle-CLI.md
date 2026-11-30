@@ -70,6 +70,7 @@ cozzle: Works only in a terminal opened in the cozzle app
 
 - `self` is the terminal tab that ran the command. Get tab IDs with `cozzle tab list`.
 - Unquoted words are joined into one text (`cozzle notify Build done all passed` → title `Build`, body `done all passed`).
+- In free text (`tab run`, `tab send`, `tab rename`, `notify`, `search`), `--options` after its first word belong to the text: `cozzle tab run self ls --color auto` runs `ls --color auto`. `--` ends options for any command. `tab send` still takes a trailing `--enter`.
 - Options that take a value: `--tab --cwd --name --run --timeout --lines --max --limit --color --label --line --direction`. Any other `--option` is an on/off switch.[^commands]
 - Commands that do not name a workspace use the workspace of the terminal that ran them.
 
