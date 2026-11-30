@@ -23,7 +23,8 @@ check_cleanup() {
 # `codex`, then only system folders, then links to the few tools the check scripts call.
 bin=${CARGO_TARGET_DIR:-$root/target}/debug
 mkdir -p "$tmp/stub" "$tmp/tools" "$tmp/zdot" "$tmp/home/.config/cozzle"
-for agent in claude codex; do
+# Every agent CLI cozzle knows (src/agent_cli.rs) is a stub, so a test never starts a real one.
+for agent in claude codex gemini opencode cursor-agent agent amp aider copilot qwen goose crush kiro-cli kiro; do
   printf '#!/bin/sh\necho "blocked in test" >&2\nexit 97\n' > "$tmp/stub/$agent"
   chmod +x "$tmp/stub/$agent"
 done
