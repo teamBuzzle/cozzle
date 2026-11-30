@@ -76,7 +76,16 @@ const NOTIFY_TEST: &str = "notifyTest";
 const LOGINS: &str = "logins";
 const SITE_DATA: &str = "siteData";
 const CODEX_SKILL: &str = "codexSkill";
-const ACTIONS: [&str; 4] = [NOTIFY_TEST, LOGINS, SITE_DATA, CODEX_SKILL];
+const GEMINI_EXTENSION: &str = "geminiExtension";
+const AGENTS: &str = "agents";
+const ACTIONS: [&str; 6] = [
+    NOTIFY_TEST,
+    LOGINS,
+    SITE_DATA,
+    CODEX_SKILL,
+    GEMINI_EXTENSION,
+    AGENTS,
+];
 
 const SECTIONS: &[Section] = &[
     Section {
@@ -116,7 +125,14 @@ const SECTIONS: &[Section] = &[
             ("bypassPermissions", "app.settings.bypass"),
             ("keepAwake", "app.settings.keep_awake"),
             (CODEX_SKILL, "app.settings.codex_skill"),
+            (GEMINI_EXTENSION, "app.settings.gemini_extension"),
         ],
+    },
+    Section {
+        tab: SettingsTab::Agent,
+        title: Some("app.settings.agents"),
+        advanced: false,
+        rows: &[(AGENTS, "app.settings.agents")],
     },
     Section {
         tab: SettingsTab::Terminal,
@@ -982,6 +998,8 @@ impl CozzleApp {
             )
             .into_any_element(),
             CODEX_SKILL => self.codex_skill_row(key, title, cx),
+            GEMINI_EXTENSION => self.gemini_extension_row(key, title, cx),
+            AGENTS => agents_rows().into_any_element(),
             "bypassPermissions" => self.flip(
                 key,
                 title,
@@ -1302,6 +1320,76 @@ impl CozzleApp {
             (_, Some(CodexSkill::Current)) => caption(tr("app.settings.codex_skill_current"))
                 .into_any_element(),
             _ => caption(tr("app.settings.codex_skill_foreign")).into_any_element(),
+        };
+        row_frame(key, None, label, control).into_any_element()
+    }
+
+    /// Gemini CLI extension row: install, update or remove `~/.gemini/extensions/cozzle` on request.
+    fn gemini_extension_row(
+        &self,
+        key: &'static str,
+        title: &'static str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        use crate::agent_skill::CodexSkill;
+        let home = crate::sessions::home_dir();
+        let state = home.as_deref().map(crate::agent_skill::gemini_extension_state);
+        let label = self.row_label(
+            key,
+            title,
+            Some(caption(tr("app.settings.gemini_extension_detail")).into_any_element()),
+            None,
+            cx,
+        );
+        let button = |id: &str, text: &'static str, remove: bool, home: PathBuf| {
+            self.settings_button(id, text, cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let done = if remove {
+                        crate::agent_skill::remove_gemini_extension(&home)
+                            .map(|()| tr("app.settings.gemini_extension_removed"))
+                    } else {
+                        crate::agent_skill::install_gemini_extension(&home)
+                            .map(|()| tr("app.settings.gemini_extension_done"))
+                    };
+                    match done {
+                        Ok(title) => this.alert(title, "", false),
+                        Err(path) => {
+                            this.alert(tr("app.settings.gemini_extension_failed"), path, true)
+                        }
+                    }
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let control = match (home, state) {
+            (Some(home), Some(CodexSkill::Missing)) => button(
+                "gemini-install",
+                tr("app.settings.codex_skill_install"),
+                false,
+                home,
+            ),
+            (Some(home), Some(state @ (CodexSkill::Old | CodexSkill::Current))) => div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(if state == CodexSkill::Old {
+                    button(
+                        "gemini-update",
+                        tr("app.settings.codex_skill_update"),
+                        false,
+                        home.clone(),
+                    )
+                } else {
+                    caption(tr("app.settings.codex_skill_current")).into_any_element()
+                })
+                .child(button(
+                    "gemini-remove",
+                    tr("app.settings.gemini_extension_remove"),
+                    true,
+                    home,
+                ))
+                .into_any_element(),
+            _ => caption(tr("app.settings.gemini_extension_foreign")).into_any_element(),
         };
         row_frame(key, None, label, control).into_any_element()
     }
@@ -1760,4 +1848,43 @@ mod tests {
             ]
         );
     }
+}
+
+/// One row per agent in the `agent_cli` table: what cozzle supports for it, and whether it is installed.
+fn agents_rows() -> Div {
+    use crate::agent_cli::{ALL, Attention, Guide};
+    // ponytail: looked up once per run; an agent installed while cozzle runs shows after a restart.
+    static FOUND: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    let found = FOUND.get_or_init(|| {
+        ALL.iter()
+            .map(|c| crate::agent_bin::find(c.id).is_some())
+            .collect()
+    });
+    div().flex().flex_col().children(ALL.iter().zip(found).map(|(c, found)| {
+        let mut features = vec![tr("app.settings.agent_feature.status")];
+        if c.attention != Attention::Activity {
+            features.push(tr("app.settings.agent_feature.notify"));
+        }
+        if c.deep.is_some() || !c.resume.is_empty() {
+            features.push(tr("app.settings.agent_feature.resume"));
+        }
+        if c.guide != Guide::None {
+            features.push(tr("app.settings.agent_feature.guide"));
+        }
+        if c.deep.is_some() || c.skip.is_some() {
+            features.push(tr("app.settings.agent_feature.skip"));
+        }
+        let label = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(c.label)
+            .child(caption(features.join(" · ")));
+        let state = caption(if *found {
+            tr("app.settings.codex_skill_current")
+        } else {
+            tr("app.settings.agents_missing")
+        });
+        row_frame(SharedString::from(format!("agent-{}", c.id)), None, label, state)
+    }))
 }

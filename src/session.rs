@@ -98,6 +98,8 @@ pub struct SavedTab {
     pub repo: Option<PathBuf>,
     /// 터미널에서 돌던 에이전트와 그 세션 번호.
     pub resume: Option<(Agent, String)>,
+    /// Another agent from the `agent_cli` table that ran here; restored with its documented resume line.
+    pub cont: Option<&'static str>,
     /// 편집 탭이 미리보기 탭이었는지.
     pub preview: bool,
     /// 편집 탭의 커서(줄, 칸). 다시 열면 그 자리로 간다.
@@ -206,6 +208,7 @@ fn to_json(saved: &Saved) -> Value {
                 "pty": tab.pty,
                 "repo": tab.repo,
                 "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
+                "continue": tab.cont,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     })
@@ -262,6 +265,11 @@ fn from_json(value: &Value) -> Option<Saved> {
                             file: text(&tab["file"]).map(PathBuf::from),
                             repo: text(&tab["repo"]).map(PathBuf::from),
                             resume,
+                            cont: tab["continue"]
+                                .as_str()
+                                .and_then(crate::agent_cli::by_id)
+                                .filter(|c| c.resume_command().is_some())
+                                .map(|c| c.id),
                             preview: tab["preview"].as_bool().unwrap_or(false),
                             cursor: tab["cursor"].as_array().and_then(|c| {
                                 Some((c.first()?.as_u64()? as u32, c.get(1)?.as_u64()? as u32))
@@ -463,6 +471,7 @@ mod tests {
                         file: None,
                         repo: None,
                         resume: Some((Agent::Claude, "abc-123".into())),
+                        cont: None,
                         preview: false,
                         cursor: None,
                         restore: Restore::default(),
@@ -477,6 +486,7 @@ mod tests {
                         file: None,
                         repo: None,
                         resume: None,
+                        cont: None,
                         preview: false,
                         cursor: None,
                         restore: Restore::default(),
@@ -491,6 +501,7 @@ mod tests {
                         file: Some("/tmp/a/main.rs".into()),
                         repo: None,
                         resume: None,
+                        cont: None,
                         preview: true,
                         cursor: None,
                         restore: Restore::default(),
@@ -505,6 +516,7 @@ mod tests {
                         file: None,
                         repo: Some("/tmp/a/sub".into()),
                         resume: None,
+                        cont: Some("gemini"),
                         preview: false,
                         cursor: None,
                         restore: Restore::default(),
@@ -556,6 +568,16 @@ mod tests {
         assert_eq!(back.inspector, None);
         let tabs = &back.workspaces[0].tabs;
         assert_eq!(tabs[0].resume.as_ref().unwrap().1, "abc-123");
+        assert_eq!((tabs[0].cont, tabs[3].cont), (None, Some("gemini")));
+        // Only table agents with a documented resume line come back; the line is never read from the file.
+        let odd = json!({"workspaces": [{"root": "/a", "tabs": [
+            {"kind": "terminal", "continue": "gemini; rm -rf ~"},
+            {"kind": "terminal", "continue": "amp"},
+            {"kind": "terminal", "continue": "aider"},
+        ]}]});
+        let odd = from_json(&odd).unwrap();
+        let conts: Vec<_> = odd.workspaces[0].tabs.iter().map(|t| t.cont).collect();
+        assert_eq!(conts, vec![None, None, Some("aider")]);
         assert_eq!((tabs[0].id, tabs[1].id), (Some(7), None));
         assert_eq!(tabs[1].url.as_deref(), Some("http://localhost:3000"));
         assert!(!back.workspaces[0].open);
@@ -582,6 +604,7 @@ mod tests {
             file: Some("/tmp/a/x.rs".into()),
             repo: None,
             resume: None,
+            cont: None,
             preview: false,
             cursor: Some((12, 3)),
             restore,

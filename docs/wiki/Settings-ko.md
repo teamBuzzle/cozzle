@@ -86,6 +86,8 @@ cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 |---|---|---|
 | 권한 확인 없이 실행 | 꺼짐 | cozzle 터미널에서 직접 입력한 Claude Code·Codex를 권한 확인 없이 돌립니다. 열린 터미널에서도 다음 실행부터 적용. [AI 에이전트](AI-Agents-ko.md#권한-확인-없이-실행) |
 | Codex 스킬 | — | **설치**·**업데이트**를 누르면 cozzle 안내 스킬을 `~/.codex/skills/cozzle`에 넣습니다. cozzle이 만든 폴더만 고칩니다. [AI 에이전트](AI-Agents-ko.md#자동으로-붙는-것) |
+| Gemini CLI 확장 | — | **설치**·**업데이트**·**제거**로 `~/.gemini/extensions/cozzle`의 cozzle 안내를 다룹니다. cozzle이 만든 폴더만 고칩니다. [AI 에이전트](AI-Agents-ko.md#다른-터미널-에이전트) |
+| 에이전트 | — | cozzle이 알아보는 에이전트마다 지원하는 것(상태, 알림, 이어 열기, cozzle 안내, 확인 생략)과 설치 여부. [AI 에이전트](AI-Agents-ko.md#다른-터미널-에이전트) |
 | 작업 중 잠자기 막기 | 켜짐 | Claude Code·Codex가 일하는 동안(답을 기다릴 때는 빼고) 화면이 꺼지거나 잠들지 않게 하고, 멈춘 뒤 30초에 풉니다. macOS·Linux만. [AI 에이전트](AI-Agents-ko.md#작업-중-잠자기-막기) |
 
 ## 터미널

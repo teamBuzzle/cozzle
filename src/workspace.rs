@@ -158,6 +158,9 @@ impl Tab {
 /// 없으면 `(실행 파일 이름, false)`, 셸이면 None. 다른 프로그램을 실행해 알아내지 않는다.
 /// 인자 0을 먼저 본다. Claude Code 네이티브 설치본은 실행 파일 이름이 버전(`2.1.3`)이라서다.
 pub fn program_title(name: &str, argv: &[String]) -> Option<(String, bool)> {
+    if let Some(agent) = crate::agent_cli::detect(name, argv) {
+        return Some((agent.label.to_owned(), true));
+    }
     // node는 process.title로 인자 0을 "npm run dev"처럼 통째로 바꾸기도 한다.
     // 인자는 앞 16개만 본다. 실행기를 겹겹이 쌓은 인자(`node node node …`)도 이 안에서 끝난다.
     let words: Vec<&str> = match argv {

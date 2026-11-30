@@ -86,6 +86,8 @@ Agents only read values, with `cozzle settings`. See [cozzle CLI](Cozzle-CLI.md#
 |---|---|---|
 | Run without permission prompts | Off | Runs Claude Code and Codex typed in cozzle terminals without permission prompts. Applies from the next start, also in open terminals. See [AI agents](AI-Agents.md#skip-permission-prompts) |
 | Codex skill | — | **Install** or **Update** puts the cozzle guide skill in `~/.codex/skills/cozzle`. Only a folder cozzle created is changed. See [AI agents](AI-Agents.md#what-cozzle-adds) |
+| Gemini CLI extension | — | **Install**, **Update** or **Remove** the cozzle note in `~/.gemini/extensions/cozzle`. Only a folder cozzle created is changed. See [AI agents](AI-Agents.md#other-terminal-agents) |
+| Agents | — | Each agent cozzle recognizes, what it supports for it (Status, Notifications, Resume, cozzle guide, Skip prompts) and whether it is installed. See [AI agents](AI-Agents.md#other-terminal-agents) |
 | Prevent sleep while agents work | On | Keeps the screen on and the computer awake while Claude Code or Codex works (not while it waits for you), until 30 seconds after it stops. macOS and Linux only. See [AI agents](AI-Agents.md#prevent-sleep-while-working) |
 
 ## Terminal

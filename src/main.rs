@@ -5,6 +5,7 @@
 #[allow(dead_code)]
 mod agent_ask;
 mod agent_bin;
+mod agent_cli;
 mod agent_config;
 // 플러그인·짧은 안내는 `cozzle` 명령만 쓴다.
 #[allow(dead_code)]

@@ -379,6 +379,20 @@ const STATE_EXT: &str = "state";
 /// 기다림 알림 글을 이보다 길게 남기지 않는다.
 #[allow(dead_code)] // 훅은 cozzle-cli만 받는다.
 const MESSAGE_MAX: usize = 200;
+
+/// A program's notification text as a wait reason: untrusted, so one trimmed line without control
+/// characters and at most `MESSAGE_MAX` characters.
+#[allow(dead_code)] // Only the app uses it.
+pub fn clip(text: &str) -> String {
+    text.trim()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MESSAGE_MAX)
+        .collect()
+}
 /// 중단 표시를 찾으려고 기록 끝에서 읽는 양.
 const TAIL_BYTES: u64 = 256 * 1024;
 
@@ -896,6 +910,14 @@ pub fn step(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clips_notification_text() {
+        assert_eq!(clip("  Task done\nsecond line"), "Task done");
+        assert_eq!(clip("a\x1b[31mb\x07"), "a[31mb");
+        assert_eq!(clip(&"x".repeat(5000)).len(), MESSAGE_MAX);
+        assert_eq!(clip(""), "");
+    }
 
     #[test]
     fn parses_status() {

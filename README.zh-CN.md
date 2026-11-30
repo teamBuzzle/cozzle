@@ -62,6 +62,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - 子智能体和智能体团队：子智能体（Claude Code 的 Agent 工具、Codex 的 `spawn_agent`）列在启动它们的标签页下方，点击即可在负责人旁边的窗格中打开实时、只读的日志。智能体团队的队友以终端标签页的形式在负责人旁边打开，而不是 tmux 窗格。
 - 状态栏显示正在运行的智能体的模型、剩余上下文和套餐额度（5 小时、每周、按模型的每周额度和额外用量）。
 - 智能体面板的“配置”页列出当前工作区的 Claude Code 和 Codex 配置（CLAUDE.md、AGENTS.md、技能、规则、命令、智能体、MCP、插件），“会话”页列出最近的会话并可以恢复。
+- 其他终端智能体（Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode）也有标签页名称、工作中状态、根据其自身通知或响铃显示的等待输入，以及在其文档支持时的会话恢复（[详情](docs/wiki/AI-Agents.md#other-terminal-agents)）。
 - 会话恢复：退出后重新打开 cozzle，工作区、标签页、窗格和浏览器地址都会恢复，之前运行中的智能体会话会继续（`claude --resume`、`codex resume`）。
 - 防止休眠：智能体工作期间阻止电脑休眠（macOS 用 `caffeinate`，Linux 用 `systemd-inhibit`），可以关闭。
 - 跳过权限确认：一个开关，以 `--permission-mode bypassPermissions` 启动 Claude Code，以 `--dangerously-bypass-approvals-and-sandbox` 启动 Codex。**默认关闭**，可以在设置中开启。只对在终端中直接输入的命令生效（见[企业为什么可以放心使用 cozzle](#enterprise)）。

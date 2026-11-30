@@ -2,6 +2,8 @@
 
 ## 2026-12-01
 
+* **Update**: AI Agents and Settings (EN and KO): new **Other terminal agents** with a support table for Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush and OpenCode: tab name and icon, **Working** from output, **Needs Input** and the yellow border only from the agent's own notification or bell until you type in the tab, no **Done** guessed from quiet output, keep-awake, documented skip-permission flags and launch variables (`AMP_FORCE_BEL`, `GOOSE_CLI_BELL`), the short note for Qwen Code (`--append-system-prompt`) and Goose (`GOOSE_MOIM_MESSAGE_FILE`), **Settings → Agent → Gemini CLI extension** (install, update, remove), an **Agents** list with what each one supports, and restore with each agent's documented continue command.
+
 * **Update**: Side Panels (EN and KO): uncommitted edits inside a submodule are no longer marked in the file list.
 * **Update**: Git Graph (EN and KO): only actions that talk to the remote fetch first; local actions (checkout, branch, tag, stash, merge, reset) run at once on the branches you see.
 * **Update**: Cozzle CLI (EN and KO): `--options` after the first word of free text (`tab run`, `tab send`, `tab rename`, `notify`, `search`) stay in the text, and `--` ends options.

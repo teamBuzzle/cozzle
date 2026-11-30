@@ -6,6 +6,9 @@
 //!   사용자 `~/.claude` 설정은 고치지 않는다.
 //! - Codex: 사용자가 설정에서 누를 때만 `~/.codex/skills/cozzle`에 스킬을 깐다.
 //!   표시 파일이 있는(cozzle이 깐) 폴더만 고친다.
+//! - Gemini CLI: only on request from Settings, an extension in `~/.gemini/extensions/cozzle` whose
+//!   context file is the short note, worded to apply only inside cozzle. Same mark file rule.
+//! - Qwen Code and Goose get the short note at launch (`agent_cli::Guide`).
 
 use std::path::{Path, PathBuf};
 
@@ -132,36 +135,108 @@ fn codex_skill_dir(codex_home: &Path) -> PathBuf {
 }
 
 pub fn codex_skill_state(codex_home: &Path) -> CodexSkill {
-    let dir = codex_skill_dir(codex_home);
-    if std::fs::symlink_metadata(&dir).is_err() {
+    managed_state(&codex_skill_dir(codex_home), &codex_files())
+}
+
+/// Codex 스킬을 깔거나 새 판으로 바꾼다. 사용자가 만든 같은 이름 폴더는 고치지 않는다.
+pub fn install_codex_skill(codex_home: &Path) -> Result<(), String> {
+    install_managed(&codex_skill_dir(codex_home), &codex_files())
+}
+
+fn codex_files() -> Vec<(&'static str, String)> {
+    vec![("SKILL.md", skill_md(false))]
+}
+
+/// State of a folder cozzle writes into an agent's user folder on request. Only a real folder with
+/// the mark file is cozzle's; anything else of the same name is left alone.
+fn managed_state(dir: &Path, files: &[(&str, String)]) -> CodexSkill {
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
         return CodexSkill::Missing;
-    }
+    };
     // 링크된 폴더는 cozzle이 만든 것이 아니다.
-    if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
-        || !dir.join(CODEX_MARK).is_file()
-    {
+    if !meta.is_dir() || !dir.join(CODEX_MARK).is_file() {
         return CodexSkill::Foreign;
     }
-    if std::fs::read(dir.join("SKILL.md")).is_ok_and(|old| old == skill_md(false).as_bytes()) {
+    let current = files
+        .iter()
+        .all(|(name, text)| std::fs::read(dir.join(name)).is_ok_and(|old| old == text.as_bytes()));
+    if current {
         CodexSkill::Current
     } else {
         CodexSkill::Old
     }
 }
 
-/// Codex 스킬을 깔거나 새 판으로 바꾼다. 사용자가 만든 같은 이름 폴더는 고치지 않는다.
-pub fn install_codex_skill(codex_home: &Path) -> Result<(), String> {
-    if codex_skill_state(codex_home) == CodexSkill::Foreign {
-        return Err(codex_skill_dir(codex_home).display().to_string());
+fn install_managed(dir: &Path, files: &[(&str, String)]) -> Result<(), String> {
+    if managed_state(dir, files) == CodexSkill::Foreign {
+        return Err(dir.display().to_string());
     }
-    let dir = codex_skill_dir(codex_home);
-    let ok = write_if_changed(&dir, CODEX_MARK, "cozzle\n")
-        && write_if_changed(&dir, "SKILL.md", &skill_md(false));
+    let ok = write_if_changed(dir, CODEX_MARK, "cozzle\n")
+        && files
+            .iter()
+            .all(|(name, text)| write_if_changed(dir, name, text));
     if ok {
         Ok(())
     } else {
         Err(dir.display().to_string())
     }
+}
+
+/// Removes only the files cozzle wrote and then the folder if it is empty, so a file the user
+/// added keeps the folder.
+fn remove_managed(dir: &Path, files: &[(&str, String)]) -> Result<(), String> {
+    if managed_state(dir, files) == CodexSkill::Foreign {
+        return Err(dir.display().to_string());
+    }
+    for name in files.iter().map(|(name, _)| *name).chain([CODEX_MARK]) {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+    let _ = std::fs::remove_dir(dir);
+    Ok(())
+}
+
+/// The Gemini CLI extension folder, `~/.gemini/extensions/cozzle`. Gemini CLI loads every folder there
+/// with a `gemini-extension.json` and adds its `contextFileName` file to every session, in any
+/// terminal, so the note says it applies only inside cozzle.
+fn gemini_extension_dir(home: &Path) -> PathBuf {
+    home.join(".gemini/extensions").join(NAME)
+}
+
+fn gemini_files() -> Vec<(&'static str, String)> {
+    let manifest = json!({
+        "name": NAME,
+        "version": env!("CARGO_PKG_VERSION"),
+        "contextFileName": "GEMINI.md",
+    });
+    vec![
+        (
+            "gemini-extension.json",
+            serde_json::to_string_pretty(&manifest).unwrap_or_default() + "\n",
+        ),
+        ("GEMINI.md", outside_note()),
+    ]
+}
+
+/// `BRIEF` for a file the agent reads in every terminal: it applies only when `COZZLE_ADDR` is set.
+pub fn outside_note() -> String {
+    let rest = BRIEF
+        .strip_prefix("<cozzle_environment>\nYou are running in a cozzle terminal tab. ")
+        .unwrap_or(BRIEF);
+    format!(
+        "<cozzle_environment>\nThis note applies only when the COZZLE_ADDR environment variable is set, which means you are running in a cozzle terminal tab; otherwise ignore it. {rest}"
+    )
+}
+
+pub fn gemini_extension_state(home: &Path) -> CodexSkill {
+    managed_state(&gemini_extension_dir(home), &gemini_files())
+}
+
+pub fn install_gemini_extension(home: &Path) -> Result<(), String> {
+    install_managed(&gemini_extension_dir(home), &gemini_files())
+}
+
+pub fn remove_gemini_extension(home: &Path) -> Result<(), String> {
+    remove_managed(&gemini_extension_dir(home), &gemini_files())
 }
 
 #[cfg(test)]
@@ -232,6 +307,28 @@ mod tests {
             std::fs::read_to_string(mine.join("skills/cozzle/SKILL.md")).unwrap(),
             "mine"
         );
+
+        // Gemini CLI extension: install, see it current, remove only what cozzle wrote.
+        let home = root.join("home");
+        assert_eq!(gemini_extension_state(&home), CodexSkill::Missing);
+        install_gemini_extension(&home).unwrap();
+        assert_eq!(gemini_extension_state(&home), CodexSkill::Current);
+        let ext = home.join(".gemini/extensions/cozzle");
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(ext.join("gemini-extension.json")).unwrap()).unwrap();
+        assert_eq!(manifest["contextFileName"], "GEMINI.md");
+        let note = std::fs::read_to_string(ext.join("GEMINI.md")).unwrap();
+        assert!(note.starts_with("<cozzle_environment>\nThis note applies only when the COZZLE_ADDR"));
+        assert!(!note.contains("You are running in a cozzle terminal tab."));
+        remove_gemini_extension(&home).unwrap();
+        assert!(!ext.exists());
+        // A file the user added keeps the folder; a folder without the mark is not touched.
+        install_gemini_extension(&home).unwrap();
+        std::fs::write(ext.join("notes.md"), "mine").unwrap();
+        remove_gemini_extension(&home).unwrap();
+        assert!(ext.join("notes.md").is_file() && !ext.join("GEMINI.md").exists());
+        assert_eq!(gemini_extension_state(&home), CodexSkill::Foreign);
+        assert!(remove_gemini_extension(&home).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

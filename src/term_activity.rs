@@ -19,6 +19,8 @@ use gpui_cn::terminal::{
 pub struct Times {
     pub output: Option<Instant>,
     pub input: Option<Instant>,
+    /// Last bytes the user sent to the program (keys, paste), apart from resizes and focus.
+    pub typed: Option<Instant>,
 }
 
 // ponytail: 닫은 탭의 줄도 남는다. 탭 하나에 16바이트라 지우지 않는다.
@@ -69,6 +71,11 @@ struct TapHandle {
 
 impl ByteHandle for TapHandle {
     fn write(&self, bytes: &[u8]) -> io::Result<usize> {
+        // Replies the engine writes to a program's queries start with ESC; so do arrow keys,
+        // which do not answer a prompt anyway.
+        if bytes.first().is_some_and(|b| *b != 0x1b) {
+            with(self.tab, |t| t.typed = Some(Instant::now()));
+        }
         self.inner.write(bytes)
     }
 

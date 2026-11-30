@@ -496,7 +496,7 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
     Ok((id, session))
 }
 
-/// 이 터미널의 에이전트가 일하는지. 앞 프로그램이 Claude Code·Codex가 아니면 일로 치지 않는다.
+/// Whether this terminal's agent is working. A foreground program that is no known agent is not work.
 fn working(s: &Session, now: Instant) -> bool {
     use crate::agent_state;
     let fg = lock(&s.fg).clone().unwrap_or_default();
@@ -508,7 +508,7 @@ fn working(s: &Session, now: Instant) -> bool {
     };
     let reported = fg["pid"]
         .as_u64()
-        .filter(|_| agent == crate::sessions::Agent::Claude)
+        .filter(|_| agent.deep == Some(crate::sessions::Agent::Claude))
         .and_then(|pid| agent_state::read(u32::try_from(pid).ok()?).state);
     seen.stream = agent_state::stream_step(seen.stream, seen.output, seen.input, now);
     agent_state::keeps_awake(agent_state::decide(reported, &seen.stream, now).as_ref())
@@ -584,11 +584,15 @@ fn watch_foreground(s: &Session) {
 }
 
 /// Agent named by a foreground program's name or arguments.
-fn agent_of(fg: &Value) -> Option<crate::sessions::Agent> {
-    std::iter::once(&fg["name"])
-        .chain(fg["argv"].as_array().into_iter().flatten())
+fn agent_of(fg: &Value) -> Option<&'static crate::agent_cli::Cli> {
+    let argv: Vec<String> = fg["argv"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(Value::as_str)
-        .find_map(crate::sessions::agent_of_word)
+        .map(str::to_owned)
+        .collect();
+    crate::agent_cli::detect(fg["name"].as_str().unwrap_or_default(), &argv)
 }
 
 /// Whether Claude Code is the terminal's foreground program now. OSC 7501 is answered only then,
@@ -598,7 +602,8 @@ fn claude_in_front(s: &Session) -> bool {
         return false;
     };
     describe(pgid).is_some_and(|(name, argv, _)| {
-        agent_of(&json!({"name": name, "argv": argv})) == Some(crate::sessions::Agent::Claude)
+        agent_of(&json!({"name": name, "argv": argv})).and_then(|a| a.deep)
+            == Some(crate::sessions::Agent::Claude)
     })
 }
 

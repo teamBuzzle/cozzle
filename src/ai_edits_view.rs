@@ -445,6 +445,15 @@ impl CozzleApp {
                             "preview": tab.preview,
                             // 운영체제 웹뷰가 보이는지·자리·키 입력(메뉴가 열려도 페이지가 남는지 본다).
                             "page": tab.browser.as_ref().map(|b| b.read(cx).page_state(window, cx)),
+                            // Agent in front, its state badge and the yellow waiting border.
+                            "label": super::tab_label(tab, cx).to_string(),
+                            "agent": tab.terminal.as_ref().and_then(|t| Self::terminal_cli(t, cx)).map(|c| c.id),
+                            "agent_state": self.agent_states.get(&tab.id).map(|t| match &t.state {
+                                crate::agent_state::State::Busy => serde_json::json!("busy"),
+                                crate::agent_state::State::Waiting { what, .. } => serde_json::json!({ "waiting": what }),
+                            }),
+                            "wait_ringing": self.wait_ringing(tab.id),
+                            "unread": self.tab_unread(tab.id),
                         })
                     })
                     .collect()
@@ -518,6 +527,11 @@ impl CozzleApp {
                     })
                 }),
             "tabs": tabs,
+            "alerts": self.alerts.iter().map(|a| serde_json::json!({
+                "title": a.title,
+                "body": a.body,
+                "tab": match a.target { Some(crate::notify::Target::Tab(id)) => Some(id), _ => None },
+            })).collect::<Vec<_>>(),
             "menu_open": self.menu.is_some(),
             "first_responder": first_responder(),
             // 나눠 보기 몫과 방향(경계를 끈 결과를 화면을 찍지 않고 본다).

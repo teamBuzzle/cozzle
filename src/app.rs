@@ -172,6 +172,8 @@ pub struct CozzleApp {
     tab_branches: std::collections::HashMap<usize, (String, bool)>,
     /// 탭 터미널이 마지막으로 알림을 보낸 때. 입력 대기 알림이 겹치지 않게 본다.
     terminal_notices: std::collections::HashMap<usize, std::time::Instant>,
+    /// Agents without cozzle hooks that asked for the user (notification or bell): when, and the text.
+    attention: std::collections::HashMap<usize, (std::time::Instant, Option<String>)>,
     /// 탭을 가리키는 알림을 마지막으로 띄운 때. 마쳤다는 터미널 알림이 겹치지 않게 본다.
     tab_alerts: std::collections::HashMap<usize, std::time::Instant>,
     /// cozzle 훅이 상태를 알리는 탭. 이 탭의 터미널 알림은 훅과 같은 일이라 버린다.
@@ -328,6 +330,9 @@ struct Anim {
     workspace: Option<(usize, crate::motion::Fold)>,
 }
 
+/// A bell this soon after the user typed in the tab answers the key, not a wait.
+const BELL_AFTER_KEY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// cozzle 터미널에서 claude·codex를 부르면 cozzle CLI 안내와 권한 옵션을 붙인다.
 /// 입출력이 모두 터미널인지는 `$(…)` 안에서는 알 수 없어 함수가 먼저 보고 넘긴다.
 /// 셸이 사용자 설정을 다 읽은 뒤에 정의되므로 PATH 순서와 상관없이 이긴다.
@@ -337,16 +342,19 @@ struct Anim {
 /// 진짜 tmux 밖이면 에이전트 팀이 칸을 cozzle 탭으로 띄우게 tmux 표시를 준다(tmux_shim).
 /// rc를 읽은 뒤에 주므로 "tmux 밖이면 tmux를 켠다" 같은 rc 설정은 그대로 돈다.
 /// 표시를 보면 tmux 통과 묶음으로 OSC를 싸는 프로그램이 있어 터미널 호스트가 푼다(pty_host).
+/// Other agents in `agent_cli` get a wrapper only when cozzle adds a flag, environment or the note.
 fn agent_functions() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let shell = std::env::var("SHELL").unwrap_or_default();
     if shell.ends_with("zsh") || shell.ends_with("bash") || shell.ends_with("/sh") {
-        concat!(
-            " [ -n \"$COZZLE_BIN\" ] && PATH=\"$COZZLE_BIN:$PATH\";",
-            " [ -z \"$TMUX\" ] && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
-            " claude() { __ct=0; [ -t 0 ] && [ -t 1 ] && __ct=1; __cz=$(COZZLE_AGENT_TTY=$__ct \"$COZZLE_CLI\" agent-args claude \"$@\") || __cz='command claude \"$@\"'; eval \"$__cz\"; };",
-            " codex() { __ct=0; [ -t 0 ] && [ -t 1 ] && __ct=1; __cz=$(COZZLE_AGENT_TTY=$__ct \"$COZZLE_CLI\" agent-args codex \"$@\") || __cz='command codex \"$@\"'; eval \"$__cz\"; };",
-            " clear\n"
-        )
+        TEXT.get_or_init(|| {
+            format!(
+                "{}{}{} clear\n",
+                " [ -n \"$COZZLE_BIN\" ] && PATH=\"$COZZLE_BIN:$PATH\";",
+                " [ -z \"$TMUX\" ] && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
+                crate::agent_cli::shell_functions(),
+            )
+        })
     } else {
         ""
     }
@@ -559,6 +567,7 @@ impl CozzleApp {
             agent_done: Default::default(),
             tab_branches: Default::default(),
             terminal_notices: Default::default(),
+            attention: Default::default(),
             tab_alerts: Default::default(),
             hooked_tabs: Default::default(),
             turns_seen: Default::default(),
@@ -1642,7 +1651,7 @@ impl CozzleApp {
                     .background_spawn(async move {
                         targets
                             .into_iter()
-                            .map(|(tab, claude, cwd, teammate)| {
+                            .map(|(tab, claude, cwd, teammate, deep)| {
                                 let mut report =
                                     claude.map(crate::agent_state::read).unwrap_or_default();
                                 // Claude Code가 OSC 7501로 알린 상태가 훅·세션 파일보다 앞선다.
@@ -1656,7 +1665,7 @@ impl CozzleApp {
                                     report.state = Some(state);
                                 }
                                 let branch = cwd.and_then(|d| crate::workspace::head_branch(&d));
-                                ((tab, report, teammate), (tab, branch))
+                                ((tab, report, teammate, deep), (tab, branch))
                             })
                             .unzip()
                     })
@@ -1685,21 +1694,28 @@ impl CozzleApp {
         .detach();
     }
 
-    /// 에이전트가 앞에서 도는 터미널 탭의 (탭 번호, Claude Code면 프로세스 번호, 작업 폴더, 에이전트 팀의 팀원인지).
-    fn agent_tabs(&self, cx: &App) -> Vec<(usize, Option<u32>, Option<PathBuf>, bool)> {
+    /// Terminal tabs with an agent in front: (tab, Claude Code's pid, working folder, agent team
+    /// teammate, Claude Code or Codex rather than another agent from the table).
+    fn agent_tabs(&self, cx: &App) -> Vec<(usize, Option<u32>, Option<PathBuf>, bool, bool)> {
         self.workspaces
             .iter()
             .flat_map(|ws| &ws.tabs)
             .filter_map(|tab| {
                 let terminal = tab.terminal.as_ref()?;
-                let agent = Self::terminal_agent(terminal, cx)?;
+                let agent = Self::terminal_cli(terminal, cx)?.deep;
                 let state = terminal.read(cx);
                 let fg = state.foreground();
-                let pid = (agent == sessions::Agent::Claude)
+                let pid = (agent == Some(sessions::Agent::Claude))
                     .then(|| fg.map(|p| p.pid()))
                     .flatten();
                 let teammate = fg.is_some_and(|p| crate::agent_state::is_teammate(p.argv()));
-                Some((tab.id, pid, state.cwd().map(Path::to_path_buf), teammate))
+                Some((
+                    tab.id,
+                    pid,
+                    state.cwd().map(Path::to_path_buf),
+                    teammate,
+                    agent.is_some(),
+                ))
             })
             .collect()
     }
@@ -1711,7 +1727,7 @@ impl CozzleApp {
 
     fn apply_agent_states(
         &mut self,
-        read: Vec<(usize, crate::agent_state::Report, bool)>,
+        read: Vec<(usize, crate::agent_state::Report, bool, bool)>,
         cx: &mut Context<Self>,
     ) {
         let now = std::time::Instant::now();
@@ -1731,8 +1747,29 @@ impl CozzleApp {
         self.agent_done = done;
         let mut finished = Vec::new();
         self.hooked_tabs.clear();
-        for (tab, report, teammate) in read {
-            let reported = report.state;
+        let others: std::collections::HashSet<usize> =
+            read.iter().filter(|r| !r.3).map(|r| r.0).collect();
+        self.attention.retain(|tab, _| others.contains(tab));
+        for (tab, report, teammate, deep) in read {
+            let times = crate::term_activity::times(tab);
+            // Other agents report nothing; they wait only while their own notification or bell
+            // stands unanswered. Typing in the tab answers it.
+            if !deep
+                && let Some((at, _)) = self.attention.get(&tab)
+                && times.typed.is_some_and(|t| t > *at)
+            {
+                self.attention.remove(&tab);
+            }
+            let reported = if deep {
+                report.state
+            } else {
+                self.attention.get(&tab).map(|(_, what)| {
+                    Some(crate::agent_state::State::Waiting {
+                        what: what.clone(),
+                        asks: true,
+                    })
+                })
+            };
             if report.hooked {
                 self.hooked_tabs.insert(tab);
             }
@@ -1746,7 +1783,6 @@ impl CozzleApp {
                     finished.push((tab, done));
                 }
             }
-            let times = crate::term_activity::times(tab);
             let stream = crate::agent_state::stream_step(
                 self.agent_streams.get(&tab).copied().unwrap_or_default(),
                 times.output,
@@ -1758,11 +1794,13 @@ impl CozzleApp {
             // 일하다 멈췄는데 그 탭을 안 보고 있으면 마쳤다고 표시한다. 다시 일하면 지운다.
             if state.is_some() {
                 self.agent_done.remove(&tab);
-            } else if self.agent_states.contains_key(&tab) && !self.tab_shown(tab) {
+            } else if deep && self.agent_states.contains_key(&tab) && !self.tab_shown(tab) {
                 self.agent_done.insert(tab);
             }
             // 훅이 없는 탭(Codex, 훅 전에 띄운 Claude Code)은 일하다 멈추면 끝난 것으로 본다.
-            if !report.hooked
+            // Only for Claude Code and Codex: other agents' quiet output is not a finished turn.
+            if deep
+                && !report.hooked
                 && !teammate
                 && state.is_none()
                 && self.agent_states.get(&tab).is_some_and(|t| {
@@ -4128,6 +4166,13 @@ impl CozzleApp {
                 };
                 let place = self.workspaces[workspace].name.clone();
                 self.terminal_notices.insert(id, now);
+                if Self::terminal_cli(&terminal, cx).is_some_and(|c| c.deep.is_none()) {
+                    let what = [body.as_ref(), title.as_str()]
+                        .into_iter()
+                        .find(|t| !t.trim().is_empty());
+                    self.attention
+                        .insert(id, (now, what.map(|t| crate::agent_state::clip(t))));
+                }
                 self.alert_at(
                     Some(crate::notify::Target::Tab(id)),
                     format!("{title} · {place}"),
@@ -4142,7 +4187,18 @@ impl CozzleApp {
             }
             // 탭 이름이 프로그램이 정한 제목을 따른다.
             TerminalEvent::TitleChanged => {}
-            TerminalEvent::Bell => self.ring_bell(self.workspaces[workspace].tabs[index].id, cx),
+            TerminalEvent::Bell => {
+                let id = self.workspaces[workspace].tabs[index].id;
+                // An agent without cozzle hooks rings for the user; a bell right after a key is a typo.
+                let now = std::time::Instant::now();
+                let typed = crate::term_activity::times(id)
+                    .typed
+                    .is_some_and(|t| now.duration_since(t) < BELL_AFTER_KEY);
+                if !typed && Self::terminal_cli(&terminal, cx).is_some_and(|c| c.deep.is_none()) {
+                    self.attention.entry(id).or_insert((now, None));
+                }
+                self.ring_bell(id, cx)
+            }
             TerminalEvent::Failed(error) => {
                 let id = self.workspaces[workspace].tabs[index].id;
                 self.alert_at(
@@ -5362,6 +5418,9 @@ fn tab_visual(tab: &crate::workspace::Tab, size: f32, cx: &App) -> AnyElement {
     let program = tab.terminal.as_ref().and_then(|t| {
         let process = t.read(cx).foreground().filter(|p| !p.is_shell())?;
         // 로그인 셸은 argv[0]가 `-zsh`다.
+        if let Some(agent) = crate::agent_cli::detect(process.name(), process.argv()) {
+            return Some(agent.icon);
+        }
         let argv0 = process.argv().first().map(|a| a.trim_start_matches('-'));
         // 셸이 아닌 이름을 쓴다. `node`로 도는 `claude`처럼 argv[0]가 더 정확할 때가 있다.
         [argv0, Some(process.name())]
@@ -7780,10 +7839,16 @@ impl CozzleApp {
     /// Claude Code 네이티브 설치본은 실행 파일 이름이 버전(`~/.local/share/claude/versions/2.1.332`)이라
     /// 프로세스 이름은 `2.1.332`다. 그래서 이름 대신 인자 0과 그 경로도 본다.
     fn terminal_agent(terminal: &Entity<TerminalState>, cx: &App) -> Option<sessions::Agent> {
+        Self::terminal_cli(terminal, cx)?.deep
+    }
+
+    /// Any agent from the `agent_cli` table running in front of this terminal.
+    fn terminal_cli(
+        terminal: &Entity<TerminalState>,
+        cx: &App,
+    ) -> Option<&'static crate::agent_cli::Cli> {
         let process = terminal.read(cx).foreground()?;
-        std::iter::once(process.name())
-            .chain(process.argv().iter().map(String::as_str))
-            .find_map(sessions::agent_of_word)
+        crate::agent_cli::detect(process.name(), process.argv())
     }
 
     /// 다시 켤 때 복원할 상태를 저장한다.
@@ -7830,6 +7895,12 @@ impl CozzleApp {
                             let pid = t.read(cx).foreground().map(|p| p.pid());
                             Some((agent, sessions::resume_id(agent, pid, &cwd)?))
                         });
+                        let cont = tab
+                            .terminal
+                            .as_ref()
+                            .and_then(|t| Self::terminal_cli(t, cx))
+                            .filter(|c| c.deep.is_none() && c.resume_command().is_some())
+                            .map(|c| c.id);
                         crate::session::SavedTab {
                             id: Some(tab.id),
                             kind: tab.kind,
@@ -7843,6 +7914,7 @@ impl CozzleApp {
                             repo: tab.repo.clone(),
                             cwd,
                             resume,
+                            cont,
                             preview: tab.preview,
                             cursor: tab.editor.as_ref().map(|e| {
                                 let at = e.read(cx).cursor_position();
@@ -7959,7 +8031,7 @@ impl CozzleApp {
                         .map(|dir| dir.join(name))
                         .find(|p| p.is_file())
                 };
-                let rerun = match Self::terminal_agent(terminal, cx) {
+                let rerun = match Self::terminal_cli(terminal, cx) {
                     Some(_) => None,
                     None => {
                         crate::workspace::rerun_command(process.argv(), on_path).or_else(|| {
@@ -8115,6 +8187,12 @@ impl CozzleApp {
                             .resume
                             .as_ref()
                             .and_then(|(agent, id)| crate::session::resume_command(*agent, id))
+                            .or_else(|| {
+                                saved
+                                    .cont
+                                    .and_then(crate::agent_cli::by_id)
+                                    .and_then(|c| c.resume_command())
+                            })
                             .or_else(|| saved.restore.rerun.as_ref().map(|c| format!("{c}\n")));
                         tab.replay = saved.restore.scrollback.clone();
                         tab.recovered = saved.restore.buffer.clone();

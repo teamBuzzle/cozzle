@@ -62,6 +62,7 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 - サブエージェントとエージェントチーム: サブエージェント（Claude Code の Agent ツール、Codex の `spawn_agent`）は起動したタブの下に一覧表示され、クリックするとリアルタイムの読み取り専用ログがリーダーの隣のペインに開きます。エージェントチームのメンバーは tmux のペインではなく、リーダーの隣のターミナルタブとして開きます。
 - ステータスバーに、実行中のエージェントのモデル、残りコンテキスト、プランの利用枠（5 時間、週間、モデル別の週間、追加利用）を表示します。
 - エージェントパネルの「構成」タブでワークスペースの Claude Code・Codex 構成（CLAUDE.md・AGENTS.md・スキル・ルール・コマンド・エージェント・MCP・プラグイン）を、「セッション」タブで最近のセッションを一覧して再開できます。
+- ほかのターミナルエージェント（Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode）も、タブ名、作業中、エージェント自身の通知・ベルによる入力待ち、文書化されていればセッション復元に対応します（[詳細](docs/wiki/AI-Agents.md#other-terminal-agents)）。
 - セッション復元: cozzle を終了して再起動すると、ワークスペース・タブ・ペイン・ブラウザの URL が戻り、実行中だったエージェントセッションが続きから再開します（`claude --resume`、`codex resume`）。
 - スリープ防止: エージェントが作業している間はマシンがスリープしないようにします（macOS は `caffeinate`、Linux は `systemd-inhibit`）。オフにもできます。
 - 権限確認のスキップ: Claude Code を `--permission-mode bypassPermissions`、Codex を `--dangerously-bypass-approvals-and-sandbox` で起動するトグルです。**デフォルトはオフ**で、設定からオンにできます。ターミナルで直接入力した起動にのみ付きます（[企業が cozzle を安心して使える理由](#enterprise)を参照）。

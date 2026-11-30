@@ -62,6 +62,7 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - 하위 에이전트와 에이전트 팀: 하위 에이전트(Claude Code의 Agent 도구, Codex `spawn_agent`)는 띄운 탭 아래에 목록으로 보이고, 누르면 실시간 읽기 전용 기록이 리더 옆 칸에 열립니다. 에이전트 팀의 팀원은 tmux 칸 대신 리더 옆 터미널 탭으로 열립니다.
 - 상태 줄에 돌고 있는 에이전트의 모델, 남은 컨텍스트, 요금제 한도(5시간, 주간, 모델별 주간, 추가 사용량)를 보여 줍니다.
 - 에이전트 패널의 구성 탭에서 이 워크스페이스의 Claude Code·Codex 구성(CLAUDE.md·AGENTS.md·스킬·규칙·명령·에이전트·MCP·플러그인)을, 세션 탭에서 최근 세션을 보고 이어서 엽니다.
+- 다른 터미널 에이전트(Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode)도 탭 이름, 작업 중, 에이전트가 직접 보낸 알림·벨에 따른 입력 대기, 문서화된 경우 세션 복원을 받습니다([자세히](docs/wiki/AI-Agents-ko.md#다른-터미널-에이전트)).
 - 세션 복원: cozzle을 껐다 켜면 워크스페이스·탭·나눈 칸·브라우저 주소가 돌아오고, 돌던 에이전트 세션이 이어집니다(`claude --resume`, `codex resume`).
 - 잠자기 방지: 에이전트가 일하는 동안 컴퓨터가 잠들지 않게 합니다(macOS `caffeinate`, Linux `systemd-inhibit`). 끌 수 있습니다.
 - 권한 확인 생략: Claude Code는 `--permission-mode bypassPermissions`, Codex는 `--dangerously-bypass-approvals-and-sandbox`로 띄우는 토글입니다. **기본값은 꺼짐**이고 설정에서 켤 수 있습니다. 터미널에서 직접 입력한 실행에만 붙습니다([기업이 cozzle을 믿고 쓸 수 있는 이유](#enterprise) 참고).

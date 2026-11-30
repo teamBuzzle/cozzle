@@ -42,6 +42,10 @@ mod program_status;
 #[allow(dead_code)]
 mod sessions;
 
+#[path = "../agent_cli.rs"]
+#[allow(dead_code)]
+mod agent_cli;
+
 #[path = "../agent_state.rs"]
 #[allow(dead_code)]
 mod agent_state;
@@ -661,7 +665,11 @@ fn agent_args(args: &[String]) -> String {
             .iter()
             .map(|v| format!(" -u {v}"))
             .collect();
-        format!("env{unset} {path}")
+        let set: String = launch_env(agent)
+            .iter()
+            .map(|(k, v)| format!(" {}", quote(&format!("{k}={v}"))))
+            .collect();
+        format!("env{unset}{set} {path}")
     } else {
         format!("command {path}")
     };
@@ -768,10 +776,40 @@ fn inject(agent: &str, user: &[String], bypass: bool, plugin: Option<&std::path:
                 out.push("--dangerously-bypass-approvals-and-sandbox".into());
             }
         }
-        _ => {}
+        _ => {
+            if let Some(cli) = agent_cli::by_id(agent).filter(|c| c.deep.is_none()) {
+                out.extend(cli.launch_args(user, bypass));
+                if let agent_cli::Guide::Flag(flag) = cli.guide
+                    && user.first().is_none_or(|a| a.starts_with('-'))
+                    && !has(&[flag])
+                {
+                    out.extend([flag.to_owned(), BRIEF.to_owned()]);
+                }
+            }
+        }
     }
     out.extend(user.iter().cloned());
     out
+}
+
+/// Environment cozzle sets for a table agent: the row's documented variables and the guide file.
+/// A variable the user already set wins.
+fn launch_env(agent: &str) -> Vec<(String, String)> {
+    let Some(cli) = agent_cli::by_id(agent).filter(|c| c.deep.is_none()) else {
+        return Vec::new();
+    };
+    let mut env: Vec<(String, String)> = cli
+        .env
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    if let agent_cli::Guide::EnvFile(var) = cli.guide
+        && let Some(path) = guide_file("agent-brief.md", BRIEF)
+    {
+        env.push((var.to_owned(), path.to_string_lossy().into_owned()));
+    }
+    env.retain(|(k, _)| std::env::var_os(k).is_none());
+    env
 }
 
 /// 탭 상태를 알리는 훅을 거는 Claude Code 이벤트. 오래된 판도 아는 것만 쓴다.
@@ -1194,6 +1232,28 @@ mod tests {
         assert!(agent_args(&args(&["codex", "x"])).ends_with("'x'"));
         #[cfg(unix)]
         assert!(agent_args(&args(&["codex", "x"])).starts_with("env -u CLAUDECODE "));
+    }
+
+    #[test]
+    fn injects_table_agents() {
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        // Qwen Code: the short note through its documented append flag, the skip flag only when asked.
+        let qwen = inject("qwen", &[], true, None);
+        assert_eq!(&qwen[..2], args(&["--approval-mode=yolo", "--append-system-prompt"]));
+        assert_eq!(qwen[2], BRIEF);
+        let own = inject("qwen", &args(&["--append-system-prompt", "mine"]), false, None);
+        assert_eq!(own, args(&["--append-system-prompt", "mine"]));
+        assert_eq!(inject("qwen", &args(&["mcp", "list"]), true, None), args(&["mcp", "list"]));
+        assert_eq!(inject("opencode", &[], true, None), Vec::<String>::new());
+        assert_eq!(inject("aider", &[], true, None), args(&["--yes-always"]));
+        // Environment comes only from the table (and the guide file for Goose).
+        let goose = launch_env("goose");
+        assert!(goose.iter().any(|(k, v)| k == "GOOSE_CLI_BELL" && v == "true")
+            || std::env::var_os("GOOSE_CLI_BELL").is_some());
+        assert!(launch_env("claude").is_empty() && launch_env("gemini").is_empty());
+        #[cfg(unix)]
+        assert!(agent_args(&args(&["amp", "x"])).contains(" 'AMP_FORCE_BEL=1' ")
+            || std::env::var_os("AMP_FORCE_BEL").is_some());
     }
 
     /// A fan-out prompt goes through the `claude`/`codex` shell function: `agent-args` quotes it and the

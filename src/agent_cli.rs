@@ -1,0 +1,500 @@
+//! Terminal coding agents cozzle recognizes, in one table.
+//!
+//! Claude Code and Codex have deep integration elsewhere (`sessions::Agent`). Every row here gets the
+//! common support: detection as the terminal's foreground program, attention from the agent's own
+//! terminal notifications or bell, and, where documented, a resume command, a launch wrapper that maps
+//! "Skip permission prompts" to a documented flag, and launch environment. Facts in each row come from
+//! the agent's official docs; leave a field empty rather than guess.
+
+use std::path::Path;
+
+use crate::sessions::{self, Agent};
+
+/// How cozzle learns that an agent wants the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attention {
+    /// cozzle's own hooks or state reports (Claude Code).
+    Hooks,
+    /// Terminal notifications (OSC 9/777) the agent sends itself, by default or when the user enables them.
+    Notify,
+    /// The terminal bell. cozzle turns it on through a documented environment variable.
+    Bell,
+    /// Nothing explicit; only output activity shows the agent is working.
+    Activity,
+}
+
+pub struct Cli {
+    /// Stable key for saved sessions and settings, and the command cozzle runs.
+    pub id: &'static str,
+    pub label: &'static str,
+    /// Executable names, matched against the program and its script.
+    pub names: &'static [&'static str],
+    /// Path parts that identify the agent's script or binary when the name is generic.
+    pub path_marks: &'static [&'static str],
+    pub icon: (&'static str, u32),
+    pub deep: Option<Agent>,
+    pub attention: Attention,
+    /// Arguments that continue the latest session for the current folder. Empty: no documented way.
+    pub resume: &'static [&'static str],
+    /// Documented flag that skips all permission prompts, and options that already choose a mode.
+    pub skip: Option<(&'static [&'static str], &'static [&'static str])>,
+    /// Environment set when cozzle launches the agent from a terminal.
+    pub env: &'static [(&'static str, &'static str)],
+    /// Whether the cozzle CLI guide reaches the agent, and how.
+    pub guide: Guide,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Guide {
+    /// Passed on every launch by cozzle's own code (Claude Code, Codex).
+    Launch,
+    /// A documented option that appends text to the system prompt; the short note goes there.
+    Flag(&'static str),
+    /// A documented environment variable naming a file the agent adds to its context.
+    EnvFile(&'static str),
+    /// Installed into the agent's user folder from Settings on request.
+    Install,
+    None,
+}
+
+pub const CLAUDE: &str = "claude";
+pub const CODEX: &str = "codex";
+pub const GEMINI: &str = "gemini";
+
+pub static ALL: &[Cli] = &[
+    Cli {
+        id: CLAUDE,
+        label: "Claude Code",
+        names: &["claude"],
+        path_marks: &[],
+        icon: ("sparkles", 0xD97757),
+        deep: Some(Agent::Claude),
+        attention: Attention::Hooks,
+        resume: &[],
+        skip: None,
+        env: &[],
+        guide: Guide::Launch,
+    },
+    Cli {
+        id: CODEX,
+        label: "Codex",
+        names: &["codex"],
+        path_marks: &[],
+        icon: ("bot", 0x10A37F),
+        deep: Some(Agent::Codex),
+        attention: Attention::Notify,
+        resume: &[],
+        skip: None,
+        env: &[],
+        guide: Guide::Launch,
+    },
+    // https://geminicli.com/docs/cli/cli-reference, /docs/cli/session-management, /docs/reference/configuration
+    Cli {
+        id: GEMINI,
+        label: "Gemini CLI",
+        names: &["gemini"],
+        path_marks: &["/@google/gemini-cli/"],
+        icon: ("bot", 0x4285F4),
+        deep: None,
+        // Off by default: `general.enableNotifications` in the user's settings turns on OSC 9/777.
+        attention: Attention::Notify,
+        resume: &["--resume", "latest"],
+        skip: Some((
+            &["--approval-mode=yolo"],
+            &["--approval-mode", "--yolo", "-y"],
+        )),
+        env: &[],
+        guide: Guide::Install,
+    },
+    // https://opencode.ai/docs/cli/ (the permission flag is documented only for `run`).
+    // `--continue` ("continue the last session") is in `opencode --help`.
+    Cli {
+        id: "opencode",
+        label: "OpenCode",
+        names: &["opencode"],
+        path_marks: &[],
+        icon: ("bot", 0x8E8E93),
+        deep: None,
+        attention: Attention::Activity,
+        resume: &["--continue"],
+        skip: None,
+        env: &[],
+        guide: Guide::None,
+    },
+    // https://cursor.com/docs/cli/reference/parameters, /docs/cli/reference/configuration
+    // The docs name the command `agent`; only `cursor-agent` and its install folder are specific enough to detect.
+    Cli {
+        id: "cursor-agent",
+        label: "Cursor CLI",
+        names: &["cursor-agent"],
+        path_marks: &["/cursor-agent/"],
+        icon: ("bot", 0x6E6E73),
+        deep: None,
+        // `notifications` in `~/.cursor/cli-config.json`.
+        attention: Attention::Notify,
+        // `cursor-agent --help` lists the `resume` subcommand ("Resume the latest chat session").
+        resume: &["resume"],
+        skip: Some((&["--force"], &["--force", "-f", "--yolo"])),
+        env: &[],
+        guide: Guide::None,
+    },
+    // https://ampcode.com/docs/cli/settings, https://ampcode.com/docs/threads
+    Cli {
+        id: "amp",
+        label: "Amp",
+        names: &["amp"],
+        path_marks: &[],
+        icon: ("bot", 0xF34E3F),
+        deep: None,
+        // Amp rings the bell instead of playing a sound when `AMP_FORCE_BEL` is set.
+        attention: Attention::Bell,
+        resume: &[],
+        skip: None,
+        env: &[("AMP_FORCE_BEL", "1")],
+        guide: Guide::None,
+    },
+    // https://aider.chat/docs/config/options.html
+    Cli {
+        id: "aider",
+        label: "Aider",
+        names: &["aider"],
+        path_marks: &[],
+        icon: ("bot", 0x14B014),
+        deep: None,
+        attention: Attention::Activity,
+        resume: &["--restore-chat-history"],
+        skip: Some((&["--yes-always"], &["--yes-always"])),
+        env: &[],
+        guide: Guide::None,
+    },
+    // https://docs.github.com/en/copilot/reference/cli-command-reference,
+    // /copilot/reference/copilot-cli-reference/cli-config-dir-reference
+    Cli {
+        id: "copilot",
+        label: "GitHub Copilot CLI",
+        names: &["copilot"],
+        path_marks: &["/@github/copilot/"],
+        icon: ("bot", 0x8957E5),
+        deep: None,
+        // `terminalNotifications` in the user's settings turns on OSC 777.
+        attention: Attention::Notify,
+        resume: &["--continue"],
+        skip: Some((
+            &["--allow-all"],
+            &["--allow-all", "--yolo", "--allow-all-tools"],
+        )),
+        env: &[],
+        guide: Guide::None,
+    },
+    // https://github.com/QwenLM/qwen-code/blob/main/docs/users/configuration/settings.md, .../features/headless.md
+    Cli {
+        id: "qwen",
+        label: "Qwen Code",
+        names: &["qwen"],
+        path_marks: &["/@qwen-code/qwen-code/"],
+        icon: ("bot", 0x615CED),
+        deep: None,
+        // `general.terminalBell` is on by default.
+        attention: Attention::Bell,
+        resume: &["--continue"],
+        skip: Some((
+            &["--approval-mode=yolo"],
+            &["--approval-mode", "--yolo", "-y"],
+        )),
+        env: &[],
+        guide: Guide::Flag("--append-system-prompt"),
+    },
+    // https://goose-docs.ai/docs/guides/environment-variables, .../sessions/session-management
+    Cli {
+        id: "goose",
+        label: "Goose",
+        names: &["goose"],
+        path_marks: &[],
+        icon: ("bot", 0x8E8E93),
+        deep: None,
+        attention: Attention::Bell,
+        resume: &["session", "-r"],
+        // Autonomous mode is already the default (`GOOSE_MODE=auto`); there is no flag to map.
+        skip: None,
+        env: &[("GOOSE_CLI_BELL", "true")],
+        guide: Guide::EnvFile("GOOSE_MOIM_MESSAGE_FILE"),
+    },
+    // https://github.com/charmbracelet/crush (README; its resume flags are only in the source, not documented)
+    Cli {
+        id: "crush",
+        label: "Crush",
+        names: &["crush"],
+        path_marks: &["/@charmland/crush/"],
+        icon: ("bot", 0x6B50FF),
+        deep: None,
+        // Native notifications by default; `option notifications osc|bell` reaches cozzle.
+        attention: Attention::Activity,
+        resume: &[],
+        skip: Some((&["--yolo"], &["--yolo", "-y", "-yy"])),
+        env: &[],
+        guide: Guide::None,
+    },
+    // https://kiro.dev/docs/reference/cli-commands/, https://kiro.dev/docs/reference/settings/
+    Cli {
+        id: "kiro-cli",
+        label: "Kiro CLI",
+        names: &["kiro-cli"],
+        path_marks: &[],
+        icon: ("bot", 0x9046FF),
+        deep: None,
+        // `chat.enableNotifications` with `chat.notificationMethod` bel or osc9.
+        attention: Attention::Notify,
+        resume: &["chat", "--resume"],
+        // `--trust-all-tools` is documented for `kiro-cli chat` only, so it is not added to a bare start.
+        skip: None,
+        env: &[],
+        guide: Guide::None,
+    },
+];
+
+pub fn by_id(id: &str) -> Option<&'static Cli> {
+    ALL.iter().find(|c| c.id == id)
+}
+
+pub fn of_agent(agent: Agent) -> &'static Cli {
+    ALL.iter()
+        .find(|c| c.deep == Some(agent))
+        .expect("every deep agent has a row")
+}
+
+/// Programs that run an agent's script: the script, not the interpreter, names the agent.
+fn interpreter(name: &str) -> bool {
+    matches!(
+        name,
+        "node" | "nodejs" | "bun" | "deno" | "sh" | "bash" | "zsh" | "dash"
+    ) || name.starts_with("python")
+        || name.starts_with("node")
+}
+
+fn base(word: &str) -> String {
+    Path::new(word)
+        .file_name()
+        .map_or_else(|| word.to_owned(), |n| n.to_string_lossy().to_lowercase())
+        .trim_start_matches('-')
+        .to_owned()
+}
+
+fn matches(cli: &Cli, word: &str) -> bool {
+    cli.names.contains(&base(word).as_str()) || cli.path_marks.iter().any(|m| word.contains(m))
+}
+
+/// The agent a terminal's foreground program runs. Claude Code and Codex keep their wider check
+/// (`sessions::agent_of_word` on every word); other agents count only as the program itself or the
+/// script an interpreter runs, so a word such as `amp` in another command's arguments does not.
+pub fn detect(name: &str, argv: &[String]) -> Option<&'static Cli> {
+    if let Some(agent) = std::iter::once(name)
+        .chain(argv.iter().map(String::as_str))
+        .find_map(sessions::agent_of_word)
+    {
+        return Some(of_agent(agent));
+    }
+    // A program that renamed itself (`process.title`) shows one argument with spaces.
+    let words: Vec<&str> = match argv {
+        [one] if one.contains(' ') => one.split_whitespace().take(16).collect(),
+        _ => argv.iter().take(16).map(String::as_str).collect(),
+    };
+    let mut program = vec![name];
+    if let Some(first) = words.first() {
+        program.push(first);
+        if interpreter(&base(first)) || interpreter(&base(name)) {
+            if let Some(script) = words[1..].iter().find(|w| !w.starts_with('-')) {
+                program.push(script);
+            }
+        }
+    }
+    ALL.iter()
+        .filter(|c| c.deep.is_none())
+        .find(|c| program.iter().any(|w| matches(c, w)))
+}
+
+impl Cli {
+    /// The line that continues the latest session in the current folder, from table constants only.
+    pub fn resume_command(&self) -> Option<String> {
+        (!self.resume.is_empty()).then(|| format!("{} {}\n", self.id, self.resume.join(" ")))
+    }
+
+    /// Arguments cozzle puts before the user's. The skip flag is added only for an interactive start
+    /// (no subcommand or prompt word first) that has not chosen a permission mode itself.
+    #[allow(dead_code)] // Only `cozzle agent-args` launches agents.
+    pub fn launch_args(&self, user: &[String], bypass: bool) -> Vec<String> {
+        let Some((flags, own)) = self.skip.filter(|_| bypass) else {
+            return Vec::new();
+        };
+        let options = user.iter().take_while(|a| *a != "--");
+        let chose = options.clone().any(|a| {
+            own.iter()
+                .any(|o| a == o || a.strip_prefix(o).is_some_and(|r| r.starts_with('=')))
+        });
+        let interactive = user.first().is_none_or(|a| a.starts_with('-'));
+        if chose || !interactive {
+            return Vec::new();
+        }
+        flags.iter().map(|f| (*f).to_owned()).collect()
+    }
+
+    /// Whether cozzle wraps the command in its terminals: only when it has something to add.
+    pub fn wrapped(&self) -> bool {
+        self.deep.is_none()
+            && (self.skip.is_some()
+                || !self.env.is_empty()
+                || matches!(self.guide, Guide::Flag(_) | Guide::EnvFile(_)))
+    }
+}
+
+/// Shell functions that route agent commands through `cozzle agent-args` (see the app's
+/// `agent_functions`). Names come from the table, which holds only plain command names.
+/// The text is typed into a starting shell, so one helper keeps each wrapper short.
+pub fn shell_functions() -> String {
+    let mut out = String::from(
+        " __cza() { __ct=0; [ -t 0 ] && [ -t 1 ] && __ct=1; __cz=$(COZZLE_AGENT_TTY=$__ct \"$COZZLE_CLI\" agent-args \"$@\") || __cz='command \"$@\"'; eval \"$__cz\"; };",
+    );
+    for c in ALL.iter().filter(|c| c.deep.is_some() || c.wrapped()) {
+        out.push_str(&format!(" {0}() {{ __cza {0} \"$@\"; }};", c.id));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| (*w).to_owned()).collect()
+    }
+
+    fn id(name: &str, words: &[&str]) -> Option<&'static str> {
+        detect(name, &argv(words)).map(|c| c.id)
+    }
+
+    #[test]
+    fn table_is_well_formed() {
+        for (i, c) in ALL.iter().enumerate() {
+            // Ids become shell function names and resume lines.
+            assert!(
+                c.id.chars().all(|ch| ch.is_ascii_lowercase() || ch == '-'),
+                "{}",
+                c.id
+            );
+            assert!(ALL[..i].iter().all(|o| o.id != c.id), "{}", c.id);
+            assert!(c.names.contains(&c.id) || c.deep.is_some(), "{}", c.id);
+            for word in c.resume.iter().chain(c.env.iter().map(|e| &e.1)) {
+                assert!(
+                    word.chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || "-=_.".contains(ch)),
+                    "{word}"
+                );
+            }
+        }
+        assert_eq!(of_agent(Agent::Codex).id, CODEX);
+    }
+
+    #[test]
+    fn detects_agents_by_program() {
+        assert_eq!(id("claude", &["claude"]), Some(CLAUDE));
+        assert_eq!(
+            id(
+                "2.1.332",
+                &["/Users/me/.local/share/claude/versions/2.1.332"]
+            ),
+            Some(CLAUDE)
+        );
+        assert_eq!(id("gemini", &["gemini", "-m", "x"]), Some(GEMINI));
+        // npm installs run the bin link through node.
+        assert_eq!(
+            id("node", &["node", "/opt/homebrew/bin/gemini", "--resume"]),
+            Some(GEMINI)
+        );
+        assert_eq!(
+            id(
+                "node",
+                &[
+                    "node",
+                    "--no-warnings",
+                    "/usr/lib/node_modules/@google/gemini-cli/dist/index.js"
+                ]
+            ),
+            Some(GEMINI)
+        );
+        assert_eq!(id("node", &["gemini --resume latest"]), Some(GEMINI));
+        assert_eq!(
+            id(
+                "Python",
+                &["/usr/bin/python3.12", "/Users/me/.local/bin/aider", "x.py"]
+            ),
+            Some("aider")
+        );
+        assert_eq!(
+            id(
+                "node",
+                &[
+                    "/Users/me/.local/share/cursor-agent/versions/1/node",
+                    "/Users/me/.local/share/cursor-agent/versions/1/index.js"
+                ]
+            ),
+            Some("cursor-agent")
+        );
+        assert_eq!(id("amp", &["/Users/me/.local/bin/amp"]), Some("amp"));
+        // A launcher script run by a shell.
+        assert_eq!(id("sh", &["/bin/sh", "/tmp/stub/qwen"]), Some("qwen"));
+        assert_eq!(id("bash", &["bash", "deploy.sh", "amp"]), None);
+        // The word in another program's arguments is not the agent.
+        assert_eq!(id("git", &["git", "commit", "-m", "amp"]), None);
+        assert_eq!(id("vim", &["vim", "gemini"]), None);
+        assert_eq!(id("node", &["node", "server.js", "aider"]), None);
+        assert_eq!(id("agent", &["agent"]), None);
+        assert_eq!(id("zsh", &["-zsh"]), None);
+    }
+
+    #[test]
+    fn maps_skip_permissions() {
+        let gemini = by_id(GEMINI).unwrap();
+        assert_eq!(
+            gemini.launch_args(&[], true),
+            argv(&["--approval-mode=yolo"])
+        );
+        assert!(gemini.launch_args(&[], false).is_empty());
+        assert!(
+            gemini
+                .launch_args(&argv(&["--approval-mode", "plan"]), true)
+                .is_empty()
+        );
+        assert!(
+            gemini
+                .launch_args(&argv(&["--approval-mode=plan"]), true)
+                .is_empty()
+        );
+        assert!(gemini.launch_args(&argv(&["-y"]), true).is_empty());
+        // Subcommands and prompt words are left alone.
+        assert!(gemini.launch_args(&argv(&["mcp", "list"]), true).is_empty());
+        assert_eq!(
+            gemini.launch_args(&argv(&["-m", "x", "--", "--yolo"]), true),
+            argv(&["--approval-mode=yolo"])
+        );
+        // No documented flag, nothing added.
+        assert!(by_id("opencode").unwrap().launch_args(&[], true).is_empty());
+    }
+
+    #[test]
+    fn builds_resume_lines_from_the_table() {
+        assert_eq!(
+            by_id(GEMINI).unwrap().resume_command().as_deref(),
+            Some("gemini --resume latest\n")
+        );
+        assert_eq!(by_id("amp").unwrap().resume_command(), None);
+        assert!(by_id("x; rm -rf ~").is_none());
+    }
+
+    #[test]
+    fn wraps_only_agents_with_something_to_add() {
+        let functions = shell_functions();
+        assert!(functions.contains(" claude() {"));
+        assert!(functions.contains(" gemini() {"));
+        assert!(functions.contains(" amp() {"));
+        assert!(!functions.contains(" opencode() {"));
+    }
+}
