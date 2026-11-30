@@ -148,6 +148,8 @@ pub(crate) struct Doc {
     version: Cell<i32>,
     /// 서버에 마지막으로 보낸 글.
     synced: RefCell<String>,
+    /// The last diagnostics as the server sent them (server positions), for quick fix requests.
+    diagnostics: RefCell<Value>,
 }
 
 impl Doc {
@@ -185,6 +187,7 @@ impl Doc {
             client: RefCell::new(None),
             version: Cell::new(0),
             synced: RefCell::new(text.to_owned()),
+            diagnostics: RefCell::new(Value::Null),
         }
     }
 
@@ -340,6 +343,14 @@ impl Doc {
         });
     }
 
+    fn has_code_actions(&self) -> bool {
+        self.client
+            .borrow()
+            .as_ref()
+            .and_then(|c| c.capabilities())
+            .is_some_and(|c| !c["codeActionProvider"].is_null() && c["codeActionProvider"] != false)
+    }
+
     fn encoding(&self) -> Encoding {
         let client = self.client.borrow();
         Encoding::from_capabilities(client.as_ref().and_then(|c| c.capabilities()))
@@ -428,7 +439,8 @@ pub fn attach(
         let provider = Rc::new(provider::Provider::new(doc.clone(), inner));
         lsp.completion_provider = Some(provider.clone());
         lsp.hover_provider = Some(provider.clone());
-        lsp.definition_provider = Some(provider);
+        lsp.definition_provider = Some(provider.clone());
+        lsp.code_action_providers.push(provider);
         lsp.completion_menu.max_width = px(460.);
         lsp.set_completion_highlighter(Rc::new(provider::highlight));
         cx.notify();
@@ -495,10 +507,12 @@ pub fn attach(
                     break;
                 };
                 let encoding = doc.encoding();
+                let fixes = doc.has_code_actions();
+                *doc.diagnostics.borrow_mut() = latest.clone();
                 drop(doc);
                 let alive = weak.update(cx, |state, cx| {
                     let text = state.text().to_string();
-                    let items = provider::diagnostics(&text, &latest, encoding);
+                    let items = provider::diagnostics(&text, &latest, encoding, fixes);
                     if let Some(set) = state.diagnostics_mut() {
                         set.clear();
                         set.extend(items);
@@ -680,7 +694,7 @@ pub fn notice(
 }
 
 /// One line of text, an optional dim detail line under it, and buttons added by the caller.
-fn bar(id: &'static str, text: impl Into<SharedString>, detail: Option<String>) -> Stateful<Div> {
+pub(crate) fn bar(id: &'static str, text: impl Into<SharedString>, detail: Option<String>) -> Stateful<Div> {
     div()
         .id(id)
         .flex_shrink_0()
@@ -711,7 +725,7 @@ fn bar(id: &'static str, text: impl Into<SharedString>, detail: Option<String>) 
         )
 }
 
-fn banner_button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div> {
+pub(crate) fn banner_button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div> {
     small_button(id.into(), label).when(primary, |b| {
         b.border_color(crate::theme::accent())
             .bg(crate::theme::accent())
@@ -776,17 +790,13 @@ pub fn saved(path: &Path) {
     }
 }
 
-/// ⌃Space로 완성 목록을 연다. F12 goes to the definition under the cursor.
+/// ⌃Space로 완성 목록을 연다.
 pub fn key_bindings() -> Vec<KeyBinding> {
-    let context = Some("Input && mode == editor");
-    vec![
-        KeyBinding::new("ctrl-space", ShowCompletions, context),
-        KeyBinding::new(
-            "f12",
-            gpui_kit::component::input::GoToDefinition,
-            context,
-        ),
-    ]
+    vec![KeyBinding::new(
+        "ctrl-space",
+        ShowCompletions,
+        Some("Input && mode == editor"),
+    )]
 }
 
 /// 설정에서 [설치]를 누른 서버의 진행.

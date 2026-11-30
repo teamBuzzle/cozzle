@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use gpui_kit::component::input::{
-    CompletionProvider, DefinitionProvider, HoverProvider, Rope, highlight_characters,
+    CodeActionProvider, CompletionProvider, DefinitionProvider, EditorState, HoverProvider, Rope,
+    highlight_characters,
 };
-use gpui_kit::{App, Task, Window};
+use gpui_kit::{App, Entity, SharedString, Task, Window};
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind as Kind, CompletionResponse,
     CompletionTextEdit, CompletionTriggerKind, InsertTextFormat, TextEdit,
@@ -494,7 +495,12 @@ fn same_file_links(
 }
 
 /// publishDiagnostics의 진단을 편집기 위치로 바꾼다.
-pub fn diagnostics(text: &str, value: &Value, encoding: Encoding) -> Vec<lsp_types::Diagnostic> {
+pub fn diagnostics(
+    text: &str,
+    value: &Value,
+    encoding: Encoding,
+    fixes: bool,
+) -> Vec<lsp_types::Diagnostic> {
     serde_json::from_value::<Vec<lsp_types::Diagnostic>>(value.clone())
         .unwrap_or_default()
         .into_iter()
@@ -503,9 +509,196 @@ pub fn diagnostics(text: &str, value: &Value, encoding: Encoding) -> Vec<lsp_typ
                 convert::to_editor(text, &d.range.start, encoding),
                 convert::to_editor(text, &d.range.end, encoding),
             );
+            d.message = card_message(&d, fixes);
             d
         })
         .collect()
+}
+
+fn quick_fix_hint() -> String {
+    let key = if cfg!(target_os = "macos") { "cmd-." } else { "ctrl-." };
+    crate::i18n::tr_args("lsp.quick_fix_hint", &[("key", &crate::shortcuts::display(key))])
+}
+
+/// Lines of a diagnostic message the card shows; the rest is cut.
+const CARD_LINES: usize = 12;
+
+/// The diagnostic card (markdown): severity with source and code, then the message keeping
+/// its line breaks, then the quick fix key when the server offers fixes.
+pub fn card_message(d: &lsp_types::Diagnostic, fixes: bool) -> String {
+    use lsp_types::{DiagnosticSeverity as S, NumberOrString};
+    let severity = match d.severity {
+        Some(S::WARNING) => tr("lsp.severity.warning"),
+        Some(S::INFORMATION) => tr("lsp.severity.info"),
+        Some(S::HINT) => tr("lsp.severity.hint"),
+        _ => tr("lsp.severity.error"),
+    };
+    let code = d.code.as_ref().map(|c| match c {
+        NumberOrString::Number(n) => n.to_string(),
+        NumberOrString::String(s) => s.clone(),
+    });
+    let origin: Vec<String> = d.source.iter().cloned().chain(code).collect();
+    let mut lines: Vec<&str> = d.message.trim_end().lines().collect();
+    let cut = lines.len() > CARD_LINES;
+    lines.truncate(CARD_LINES);
+    // Two trailing spaces keep a line break in markdown.
+    let mut out = format!("**{severity}**");
+    if !origin.is_empty() {
+        out.push_str(&format!(" · {}", origin.join(" ")));
+    }
+    out.push_str("\n\n");
+    out.push_str(&lines.join("  \n"));
+    if cut {
+        out.push_str("  \n…");
+    }
+    if fixes {
+        out.push_str(&format!("\n\n*{}*", quick_fix_hint()));
+    }
+    out
+}
+
+/// The edits of `action` for the document `uri`, in either `changes` or `documentChanges` form.
+pub fn edits_for(action: &lsp_types::CodeAction, uri: &str) -> Vec<TextEdit> {
+    let Some(edit) = &action.edit else {
+        return Vec::new();
+    };
+    let value = serde_json::to_value(edit).unwrap_or_default();
+    let mut found: Vec<TextEdit> = Vec::new();
+    if let Some(list) = value["changes"][uri].as_array() {
+        found.extend(list.iter().filter_map(|e| serde_json::from_value(e.clone()).ok()));
+    }
+    for change in value["documentChanges"].as_array().into_iter().flatten() {
+        if change["textDocument"]["uri"] == uri {
+            for e in change["edits"].as_array().into_iter().flatten() {
+                found.extend(serde_json::from_value::<TextEdit>(e.clone()).ok());
+            }
+        }
+    }
+    found
+}
+
+/// Applies byte-range edits (not overlapping) and returns one range of `text` to replace and its
+/// new text, so the whole fix is a single undo step.
+pub fn merge_edits(text: &str, mut edits: Vec<(Range<usize>, String)>) -> Option<(Range<usize>, String)> {
+    edits.sort_by_key(|(r, _)| r.start);
+    let start = edits.first()?.0.start;
+    let end = edits.iter().map(|(r, _)| r.end).max()?;
+    let mut out = String::new();
+    let mut at = start;
+    for (range, new) in &edits {
+        if range.start < at || range.end > text.len() {
+            return None;
+        }
+        out.push_str(text.get(at..range.start)?);
+        out.push_str(new);
+        at = range.end;
+    }
+    out.push_str(text.get(at..end)?);
+    Some((start..end, out))
+}
+
+/// Only fixes that edit this file: commands would need the server to edit files on its own.
+fn file_actions(value: Value, uri: &str) -> Vec<lsp_types::CodeAction> {
+    serde_json::from_value::<Vec<lsp_types::CodeActionOrCommand>>(value)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|a| match a {
+            lsp_types::CodeActionOrCommand::CodeAction(a) => Some(a),
+            lsp_types::CodeActionOrCommand::Command(_) => None,
+        })
+        .filter(|a| !edits_for(a, uri).is_empty())
+        .collect()
+}
+
+impl CodeActionProvider for Provider {
+    fn id(&self) -> SharedString {
+        "lsp".into()
+    }
+
+    fn code_actions(
+        &self,
+        state: Entity<EditorState>,
+        range: Range<usize>,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
+        let text = state.read(cx).text().to_string();
+        self.doc.sync(&text);
+        let Some(client) = self.doc.client().filter(|c| c.is_ready()) else {
+            return Task::ready(Ok(vec![]));
+        };
+        if !self.doc.has_code_actions() {
+            return Task::ready(Ok(vec![]));
+        }
+        let encoding = self.doc.encoding();
+        let start = convert::to_position(&text, range.start, encoding);
+        let end = convert::to_position(&text, range.end, encoding);
+        // Diagnostics on the lines of the range, as the server sent them.
+        let diagnostics: Vec<Value> = self
+            .doc
+            .diagnostics
+            .borrow()
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|d| {
+                let line = |p: &str| d["range"][p]["line"].as_u64().unwrap_or(0) as u32;
+                line("start") <= end.line && line("end") >= start.line
+            })
+            .cloned()
+            .collect();
+        let pending = client.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": {"uri": self.doc.uri},
+                "range": {"start": start, "end": end},
+                "context": {"diagnostics": diagnostics},
+            }),
+        );
+        let uri = self.doc.uri.clone();
+        cx.spawn(async move |_| {
+            let value = smol::future::or(async { pending.wait().await.ok() }, async {
+                smol::Timer::after(Duration::from_secs(3)).await;
+                None
+            })
+            .await
+            .unwrap_or_default();
+            Ok(file_actions(value, &uri))
+        })
+    }
+
+    fn perform_code_action(
+        &self,
+        state: Entity<EditorState>,
+        action: lsp_types::CodeAction,
+        _push_to_history: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<()>> {
+        let encoding = self.doc.encoding();
+        let edits = edits_for(&action, &self.doc.uri);
+        // The editor calls this while it is being updated, so edit it right after.
+        window.defer(cx, move |window, cx| {
+            state.update(cx, |state, cx| {
+            let text = state.text().to_string();
+            let ranges = edits
+                .into_iter()
+                .map(|e| {
+                    let a = convert::to_offset(&text, &e.range.start, encoding);
+                    let b = convert::to_offset(&text, &e.range.end, encoding);
+                    (a..b, e.new_text)
+                })
+                .collect();
+            if let Some((range, new)) = merge_edits(&text, ranges) {
+                let cursor = range.start + new.len();
+                state.set_selected_range(range, cx);
+                state.replace(new, window, cx);
+                state.set_selected_range(cursor..cursor, cx);
+            }
+            });
+        });
+        Task::ready(Ok(()))
+    }
 }
 
 /// 이 항목을 편집기에 넣으면 나오는 글. 테스트와 문서 설명에 쓴다.
@@ -529,6 +722,50 @@ mod tests {
             label: label.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn diagnostic_card_keeps_lines_and_names_source() {
+        use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString};
+        let mut d = Diagnostic {
+            message: "mismatched types\nexpected `i32`".into(),
+            severity: Some(DiagnosticSeverity::WARNING),
+            source: Some("rustc".into()),
+            code: Some(NumberOrString::String("E0308".into())),
+            ..Default::default()
+        };
+        let card = card_message(&d, true);
+        assert!(card.starts_with(&format!("**{}** · rustc E0308\n\n", tr("lsp.severity.warning"))));
+        assert!(card.contains("mismatched types  \nexpected `i32`"));
+        assert!(card.ends_with(&format!("*{}*", quick_fix_hint())));
+        d.message = (0..20).map(|i| i.to_string()).collect::<Vec<_>>().join("\n");
+        d.source = None;
+        d.code = None;
+        let card = card_message(&d, false);
+        assert!(card.contains("11  \n…") && !card.contains("12"));
+    }
+
+    #[test]
+    fn quick_fix_edits_merge_into_one_replace() {
+        let text = "let a = 1;\nlet b = 2;\n";
+        let merged = merge_edits(text, vec![(15..16, "x".into()), (4..5, "y".into())]).unwrap();
+        assert_eq!(merged, (4..16, "y = 1;\nlet x".into()));
+        let mut out = text.to_owned();
+        out.replace_range(merged.0, &merged.1);
+        assert_eq!(out, "let y = 1;\nlet x = 2;\n");
+        // Overlapping edits are refused.
+        assert!(merge_edits(text, vec![(0..5, "a".into()), (3..6, "b".into())]).is_none());
+        // Edits for other files and commands are dropped.
+        let actions = json!([
+            {"title": "fix", "edit": {"changes": {"file:///a.rs": [
+                {"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 5}}, "newText": "y"}
+            ]}}},
+            {"title": "other", "edit": {"changes": {"file:///b.rs": []}}},
+            {"title": "cmd", "command": "x"}
+        ]);
+        let got = file_actions(actions, "file:///a.rs");
+        assert_eq!(got.len(), 1);
+        assert_eq!(edits_for(&got[0], "file:///a.rs")[0].new_text, "y");
     }
 
     #[test]

@@ -38,6 +38,15 @@ impl TabKind {
 
 static NEXT_TAB_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// A problem with an editor tab's file, shown in a bar above the editor.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FileNotice {
+    /// The file changed on disk while the tab had unsaved changes.
+    Changed,
+    /// Saving failed: a plain reason and the system's own message.
+    SaveFailed { reason: String, raw: String },
+}
+
 pub struct Tab {
     /// 탭을 닫아 순서가 바뀌어도 같은 탭을 찾을 수 있게 붙이는 번호.
     pub id: usize,
@@ -81,6 +90,9 @@ pub struct Tab {
     pub replay: Vec<String>,
     /// 업데이트로 다시 켰을 때: 저장하지 않았던 편집 글. 편집기를 만들 때 파일 대신 쓴다.
     pub recovered: Option<String>,
+    /// File problem bar above the editor, and whether its details are open.
+    pub file_notice: Option<FileNotice>,
+    pub notice_details: bool,
     /// 편집기를 만들면 커서를 둘 자리(줄, 칸).
     pub cursor: Option<(u32, u32)>,
     /// 다시 붙을 터미널 호스트의 터미널 번호(세션 복원).
@@ -131,6 +143,8 @@ impl Tab {
             attach: None,
             replay: Vec::new(),
             recovered: None,
+            file_notice: None,
+            notice_details: false,
             cursor: None,
             pty: None,
             leader: None,
@@ -309,10 +323,25 @@ pub fn modified_time(path: &Path) -> Option<std::time::SystemTime> {
 /// 편집 탭이 여는 가장 큰 파일.
 const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
 
+/// What a file error means for the user, in a few words.
+pub fn io_reason(e: &std::io::Error) -> String {
+    use std::io::ErrorKind as K;
+    let key = match e.kind() {
+        K::NotFound => "ws.io.not_found",
+        K::PermissionDenied => "ws.io.permission",
+        K::StorageFull | K::QuotaExceeded => "ws.io.disk_full",
+        K::ReadOnlyFilesystem => "ws.io.read_only",
+        K::IsADirectory => "ws.io.is_dir",
+        K::FileTooLarge => "ws.io.too_large",
+        _ => return tr_args("ws.io.other", &[("error", e)]),
+    };
+    tr(key).to_owned()
+}
+
 /// 편집 탭에 띄울 글을 읽는다. 너무 크거나 글자가 아닌 파일은 열지 않는다.
 pub fn read_text(path: &Path) -> Result<String, String> {
     let size = fs::metadata(path)
-        .map_err(|e| tr_args("ws.file.read_failed", &[("error", &e)]))?
+        .map_err(|e| tr_args("ws.file.read_failed", &[("error", &io_reason(&e))]))?
         .len();
     if size > MAX_EDIT_BYTES {
         return Err(tr_args(
@@ -320,7 +349,8 @@ pub fn read_text(path: &Path) -> Result<String, String> {
             &[("size", &format!("{:.1}", size as f64 / 1024. / 1024.))],
         ));
     }
-    let bytes = fs::read(path).map_err(|e| tr_args("ws.file.read_failed", &[("error", &e)]))?;
+    let bytes =
+        fs::read(path).map_err(|e| tr_args("ws.file.read_failed", &[("error", &io_reason(&e))]))?;
     if bytes.contains(&0) {
         return Err(tr("ws.file.not_text").into());
     }
@@ -1156,6 +1186,20 @@ fn parse_head(text: &str) -> Option<(String, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_errors_read_as_plain_reasons() {
+        use std::io::{Error, ErrorKind};
+        let reason = |k| io_reason(&Error::from(k));
+        assert_eq!(reason(ErrorKind::NotFound), tr("ws.io.not_found"));
+        assert_eq!(reason(ErrorKind::PermissionDenied), tr("ws.io.permission"));
+        assert_eq!(reason(ErrorKind::StorageFull), tr("ws.io.disk_full"));
+        assert_eq!(reason(ErrorKind::ReadOnlyFilesystem), tr("ws.io.read_only"));
+        let other = io_reason(&Error::other("boom"));
+        assert!(other.contains("boom"), "{other}");
+        let missing = read_text(Path::new("/nonexistent/cozzle/x.txt")).unwrap_err();
+        assert!(missing.contains(tr("ws.io.not_found")), "{missing}");
+    }
 
     #[test]
     fn reads_head_without_git() {

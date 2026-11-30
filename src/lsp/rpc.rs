@@ -59,9 +59,14 @@ impl Client {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("{} 실행 실패: {e}", program.display()))?;
-        let stdin = child.stdin.take().ok_or("표준 입력을 열지 못했습니다")?;
-        let stdout = child.stdout.take().ok_or("표준 출력을 열지 못했습니다")?;
+            .map_err(|e| {
+                crate::i18n::tr_args(
+                    "lsp.error.spawn",
+                    &[("program", &program.display()), ("error", &e)],
+                )
+            })?;
+        let stdin = child.stdin.take().ok_or_else(|| crate::i18n::tr("lsp.error.pipe").to_owned())?;
+        let stdout = child.stdout.take().ok_or_else(|| crate::i18n::tr("lsp.error.pipe").to_owned())?;
         let stderr = child.stderr.take();
         let (writer, outgoing) = mpsc::channel::<Value>();
         let client = Arc::new(Client {
@@ -144,14 +149,16 @@ impl Client {
                     self.write(message);
                 }
             }
-            Some(Err(error)) => self.fail(format!("초기화 실패: {error}")),
-            None => self.fail("초기화 응답이 없습니다".into()),
+            Some(Err(error)) => {
+                self.fail(crate::i18n::tr_args("lsp.error.init", &[("error", &error)]))
+            }
+            None => self.fail(crate::i18n::tr("lsp.error.init_timeout").into()),
         }
     }
 
     fn write(&self, message: Value) {
         if self.writer.send(message).is_err() {
-            self.fail("서버와 연결이 끊겼습니다".into());
+            self.fail(crate::i18n::tr("lsp.error.disconnected").into());
         }
     }
 
@@ -308,6 +315,12 @@ fn client_capabilities() -> Value {
             },
             "definition": { "linkSupport": true },
             "diagnostic": { "dynamicRegistration": false },
+            "codeAction": {
+                "codeActionLiteralSupport": {
+                    "codeActionKind": { "valueSet": ["", "quickfix", "refactor", "source"] }
+                },
+                "isPreferredSupport": true,
+            },
             "publishDiagnostics": { "relatedInformation": false },
         },
     })
@@ -398,9 +411,9 @@ fn read_loop(
         std::thread::sleep(Duration::from_millis(100));
         let tail = client.last_stderr.lock().unwrap().clone();
         client.fail(if tail.is_empty() {
-            "서버가 끝났습니다".into()
+            crate::i18n::tr("lsp.error.exited").into()
         } else {
-            format!("서버가 끝났습니다: {tail}")
+            crate::i18n::tr_args("lsp.error.exited_with", &[("detail", &tail)])
         });
     }
 }

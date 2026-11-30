@@ -3030,6 +3030,112 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// The file problem bar above an editor: changed on disk, or a failed save.
+    fn render_file_notice(
+        &self,
+        tab: &crate::workspace::Tab,
+        editor: &Entity<EditorState>,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        use crate::lsp::{banner_button, bar};
+        let id = tab.id;
+        match tab.file_notice.as_ref()? {
+            ws_git::FileNotice::Changed => {
+                let editor = editor.clone();
+                Some(
+                    bar("file-changed", tr("app.file_notice.changed"), None)
+                        .child(
+                            banner_button("file-reload", tr("app.file_notice.reload"), true)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.reload_tab(id, &editor, window, cx)
+                                })),
+                        )
+                        .child(
+                            banner_button("file-keep", tr("app.file_notice.keep"), false)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(tab) = this.tab_mut(id) {
+                                        tab.file_notice = None;
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            }
+            ws_git::FileNotice::SaveFailed { reason, raw } => {
+                let open = tab.notice_details;
+                let details = if open {
+                    tr("app.file_notice.hide_details")
+                } else {
+                    tr("app.file_notice.details")
+                };
+                Some(
+                    bar(
+                        "file-save-failed",
+                        format!("{} · {reason}", tr("app.alert.file_save_failed")),
+                        open.then(|| raw.clone()),
+                    )
+                    .child(
+                        banner_button("file-retry", tr("lsp.notice.retry"), true).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                if let Err((file, error)) = this.save_tab(id, cx) {
+                                    this.alert_at(
+                                        Some(crate::notify::Target::File(file.clone())),
+                                        tr("app.alert.file_save_failed"),
+                                        format!("{} · {error}", display_path(&file)),
+                                        true,
+                                    );
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(banner_button("file-details", details, false).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(tab) = this.tab_mut(id) {
+                                tab.notice_details = !tab.notice_details;
+                            }
+                            cx.notify();
+                        }),
+                    )),
+                )
+            }
+        }
+    }
+
+    /// Replaces an editor's text with the file on disk, dropping unsaved changes.
+    fn reload_tab(
+        &mut self,
+        id: usize,
+        editor: &Entity<EditorState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(file) = self.tab_mut(id).and_then(|t| t.file.clone()) else {
+            return;
+        };
+        match ws_git::read_text(&file) {
+            Ok(text) => {
+                editor.update(cx, |state, cx| {
+                    let cursor = state.cursor_position();
+                    state.set_value(text, window, cx);
+                    state.set_cursor_position(cursor, window, cx);
+                });
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.dirty = false;
+                    tab.file_notice = None;
+                    tab.modified = ws_git::modified_time(&file);
+                }
+            }
+            Err(error) => self.alert_at(
+                Some(crate::notify::Target::File(file.clone())),
+                tr("common.open_file_failed"),
+                format!("{} · {error}", display_path(&file)),
+                true,
+            ),
+        }
+        cx.notify();
+    }
+
     /// The language server bar above an editor, with Install and Settings wired to the app.
     fn render_lsp_notice(
         &self,
@@ -3399,6 +3505,9 @@ impl CozzleApp {
         for (id, file, now, dirty) in changed {
             if let Some(tab) = self.tab_mut(id) {
                 tab.modified = Some(now);
+                if dirty {
+                    tab.file_notice = Some(ws_git::FileNotice::Changed);
+                }
             }
             if dirty {
                 self.alert_at(
@@ -3454,10 +3563,19 @@ impl CozzleApp {
         let (Some(file), Some(editor)) = (tab.file.clone(), tab.editor.clone()) else {
             return Ok(());
         };
-        std::fs::write(&file, editor.read(cx).value().as_bytes())
-            .map_err(|error| (file.clone(), error.to_string()))?;
+        if let Err(error) = std::fs::write(&file, editor.read(cx).value().as_bytes()) {
+            let reason = ws_git::io_reason(&error);
+            let tab = &mut self.workspaces[w].tabs[t];
+            tab.file_notice = Some(ws_git::FileNotice::SaveFailed {
+                reason: reason.clone(),
+                raw: error.to_string(),
+            });
+            tab.notice_details = false;
+            return Err((file, reason));
+        }
         crate::lsp::saved(&file);
         let tab = &mut self.workspaces[w].tabs[t];
+        tab.file_notice = None;
         tab.dirty = false;
         tab.preview = false;
         tab.modified = ws_git::modified_time(&file);
@@ -6508,6 +6626,7 @@ impl CozzleApp {
                 .relative()
                 .flex()
                 .flex_col()
+                .children(self.render_file_notice(tab, editor, cx))
                 .children(self.render_lsp_notice(editor, cx))
                 .children(self.render_conflict_link(tab.file.as_deref(), editor, cx))
                 .child(
@@ -6518,6 +6637,9 @@ impl CozzleApp {
                         .child(body)
                         .when(!markdown_shown && self.settings.editor_inline_blame, |d| {
                             d.children(crate::blame::overlay(editor))
+                        })
+                        .when(!markdown_shown, |d| {
+                            d.children(code_editor::problems_overlay(editor))
                         }),
                 )
                 .when(markdown, |d| {

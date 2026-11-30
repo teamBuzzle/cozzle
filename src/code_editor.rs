@@ -37,6 +37,8 @@ actions!(
         GoToLine,
         TabKey,
         ShiftTabKey,
+        NextProblem,
+        PreviousProblem,
     ]
 );
 
@@ -110,6 +112,24 @@ fn key_table() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
             "shift-tab",
             tr("editor.key.snippet_prev"),
             Box::new(ShiftTabKey),
+        ),
+        (
+            "f12",
+            "f12",
+            tr("editor.key.go_to_definition"),
+            Box::new(gpui_kit::component::input::GoToDefinition),
+        ),
+        (
+            "f8",
+            "f8",
+            tr("editor.key.next_problem"),
+            Box::new(NextProblem),
+        ),
+        (
+            "shift-f8",
+            "shift-f8",
+            tr("editor.key.previous_problem"),
+            Box::new(PreviousProblem),
         ),
     ]
 }
@@ -652,6 +672,7 @@ pub fn new_editor(
         });
     }
     INFO.with(|m| m.borrow_mut().insert(key, info));
+    attach_problems(&editor, cx);
     cx.observe_release(&editor, move |_, _| {
         INFO.with(|m| m.borrow_mut().remove(&key));
         SESSION.with(|m| m.borrow_mut().remove(&key));
@@ -669,6 +690,10 @@ pub fn with_actions(element: Div, editor: &Entity<EditorState>) -> Div {
         let e = e.clone();
         move |window: &mut Window, cx: &mut App| e.update(cx, |s, cx| f(s, window, cx))
     };
+    let (next, previous) = (
+        on(|s, w, cx| go_to_problem(s, true, w, cx)),
+        on(|s, w, cx| go_to_problem(s, false, w, cx)),
+    );
     let (a, b, c, d, f, g) = (
         on(toggle_comment),
         on(|s, w, cx| move_lines(s, true, w, cx)),
@@ -685,6 +710,8 @@ pub fn with_actions(element: Div, editor: &Entity<EditorState>) -> Div {
         .on_action(move |_: &DuplicateLineUp, w, cx| d(w, cx))
         .on_action(move |_: &DuplicateLineDown, w, cx| f(w, cx))
         .on_action(move |_: &SelectNextOccurrence, w, cx| g(w, cx))
+        .on_action(move |_: &NextProblem, w, cx| next(w, cx))
+        .on_action(move |_: &PreviousProblem, w, cx| previous(w, cx))
         .on_action(move |_: &TabKey, window, cx| {
             let handled = tab.update(cx, |s, cx| snippet_tab(s, window, cx));
             if handled {
@@ -735,6 +762,124 @@ pub fn after_change(editor: &Entity<EditorState>, cx: &mut App) {
             start_session(state, key, start, expansion, cx);
         }
     });
+}
+
+// ── Problems ──
+
+/// The start of the next (or previous) problem after `cursor`, wrapping around. Starts are sorted.
+fn problem_after(starts: &[usize], cursor: usize, forward: bool) -> Option<usize> {
+    if forward {
+        starts.iter().find(|s| **s > cursor).or(starts.first()).copied()
+    } else {
+        starts.iter().rev().find(|s| **s < cursor).or(starts.last()).copied()
+    }
+}
+
+/// F8 / ⇧F8: moves to the next or previous diagnostic and shows its card.
+fn go_to_problem(
+    state: &mut EditorState,
+    forward: bool,
+    window: &mut Window,
+    cx: &mut Context<EditorState>,
+) {
+    let mut starts: Vec<usize> = state
+        .diagnostics()
+        .map(|set| set.iter().map(|d| d.range.start).collect())
+        .unwrap_or_default();
+    starts.sort_unstable();
+    starts.dedup();
+    let Some(at) = problem_after(&starts, state.cursor(), forward) else {
+        return;
+    };
+    let position = state.text().offset_to_position(at);
+    state.set_cursor_position(position, window, cx);
+}
+
+/// (errors, warnings) in the editor's diagnostics.
+pub fn problem_counts(state: &EditorState) -> (usize, usize) {
+    use gpui_kit::component::highlighter::DiagnosticSeverity as S;
+    state.diagnostics().map_or((0, 0), |set| {
+        set.iter().fold((0, 0), |(e, w), d| match d.severity {
+            S::Error => (e + 1, w),
+            S::Warning => (e, w + 1),
+            _ => (e, w),
+        })
+    })
+}
+
+/// Error and warning counts at the bottom right of an editor. Clicking goes to the next problem.
+pub struct Problems {
+    editor: gpui_kit::WeakEntity<EditorState>,
+}
+
+thread_local! {
+    static PROBLEMS: RefCell<HashMap<EntityId, Entity<Problems>>> = RefCell::new(HashMap::new());
+}
+
+fn attach_problems(editor: &Entity<EditorState>, cx: &mut App) {
+    let key = editor.entity_id();
+    let view = cx.new(|cx: &mut Context<Problems>| {
+        cx.observe(editor, |_, _, cx| cx.notify()).detach();
+        Problems {
+            editor: editor.downgrade(),
+        }
+    });
+    PROBLEMS.with(|p| p.borrow_mut().insert(key, view));
+    cx.observe_release(editor, move |_, _| {
+        PROBLEMS.with(|p| p.borrow_mut().remove(&key));
+    })
+    .detach();
+}
+
+/// The problem counts to put over the editor body (a `relative` parent).
+pub fn problems_overlay(editor: &Entity<EditorState>) -> Option<gpui_kit::AnyView> {
+    PROBLEMS.with(|p| p.borrow().get(&editor.entity_id()).cloned().map(Into::into))
+}
+
+impl gpui_kit::Render for Problems {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
+        use gpui_kit::prelude::FluentBuilder as _;
+        use gpui_kit::{ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px};
+        let Some(editor) = self.editor.upgrade() else {
+            return div();
+        };
+        let (errors, warnings) = problem_counts(editor.read(cx));
+        if errors + warnings == 0 {
+            return div();
+        }
+        let count = |icon: &'static str, n: usize, color: gpui_kit::Rgba| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(div().text_color(color).child(icon))
+                .child(n.to_string())
+        };
+        div().absolute().right(px(16.)).bottom(px(8.)).child(
+            div()
+                .id("editor-problems")
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(8.))
+                .h(px(crate::theme::CONTROL_H))
+                .rounded(px(crate::theme::RADIUS_CONTROL))
+                .bg(crate::theme::popover())
+                .border_1()
+                .border_color(crate::theme::border())
+                .text_size(px(crate::theme::TEXT_SMALL))
+                .text_color(crate::theme::text_secondary())
+                .cursor_pointer()
+                .when(errors > 0, |d| d.child(count("✕", errors, crate::theme::deleted())))
+                .when(warnings > 0, |d| {
+                    d.child(count("⚠", warnings, crate::theme::modified()))
+                })
+                .tooltip(crate::app::tip(tr("editor.key.next_problem")))
+                .on_click(move |_, window, cx| {
+                    editor.update(cx, |s, cx| go_to_problem(s, true, window, cx))
+                }),
+        )
+    }
 }
 
 // ── 줄 편집 ──
@@ -1292,6 +1437,18 @@ impl CompletionProvider for SnippetCompletions {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn next_problem_wraps_around() {
+        let starts = [5, 20, 40];
+        let next = |c, f| super::problem_after(&starts, c, f);
+        assert_eq!(next(0, true), Some(5));
+        assert_eq!(next(5, true), Some(20));
+        assert_eq!(next(40, true), Some(5));
+        assert_eq!(next(20, false), Some(5));
+        assert_eq!(next(5, false), Some(40));
+        assert_eq!(super::problem_after(&[], 3, true), None);
+    }
+
     #[test]
     fn frontmatter_becomes_table() {
         let doc = "---\nname: commit-push\ndescription: a | b\n  more\n---\n# Title\n";

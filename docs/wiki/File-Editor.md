@@ -61,6 +61,22 @@ When a server needs you, a bar appears above the editor:
 - A server that stops is started again after 2, 4, 8… seconds, up to three times; **Retry** starts it at once.
 - For TypeScript and JavaScript, cozzle starts `typescript-language-server` and, when that cannot start (TypeScript 7 has no `tsserver` for it), the `tsc --lsp --stdio` server of TypeScript 7.
 
+## Problems
+
+- Hover over an underline for a card with the severity, the source and code (such as `rustc E0308`) and the message with its line breaks; very long messages are cut after 12 lines.
+- When the server offers fixes, the card shows `⌘.` **Quick Fix** (`Ctrl+.` outside macOS). `⌘.` opens the list at the cursor; choosing one changes this file in one undo step. Fixes that would edit other files are not listed.
+- The bottom right of the editor counts errors (✕) and warnings (⚠). Click it, or press `F8`, for the next problem; `⇧F8` goes back. Both wrap around.
+
+## When something goes wrong
+
+| What happened | What you see |
+|---|---|
+| The file changed on disk while the tab has unsaved changes | A bar: **This file changed on disk**, with **Reload from Disk** (drops your changes) and **Keep My Changes** (saving later overwrites the disk) |
+| Saving failed | A bar: **Couldn't save the file** and the reason, with **Retry** and **Details** (the system's own message) |
+| A file cannot be read | A notification **Couldn't open the file** with the reason |
+
+Reasons are short: the file or its folder no longer exists, no permission for this file, the disk is full, the disk is read-only, a folder and not a file. Other errors show the system message in parentheses. Tabs without unsaved changes reload by themselves when the file changes on disk.
+
 ## Commit info for the cursor line
 
 In a Git repository, the line with the cursor shows a dim note after its end: the author, how long ago, and the commit summary, such as `Jane Doe, 3 days ago • fix: keep scroll`.[^blame]
@@ -74,7 +90,7 @@ In a Git repository, the line with the cursor shows a dim note after its end: th
 ## Good to know
 
 - Editor tabs cannot be duplicated.
-- When a file changes on disk, the open tab does not reload it. Save your changes in the tab before you ask an agent to edit the same file. The guide that cozzle gives agents says the same.[^agent-guide]
+- Save your changes in the tab before you ask an agent to edit the same file. The guide that cozzle gives agents says the same.[^agent-guide]
 - After a restart, editor tabs reopen their files. Tabs whose file was deleted are not restored.
 
 [^app]: [src/app.rs](../../src/app.rs)
