@@ -175,7 +175,7 @@ jobs:
           # 안쪽 실행 파일부터 서명하고, 앱의 서명 식별자는 번들 id로 고정한다(권한이 이 식별자에 붙는다).
           # 하드닝 런타임은 공증할 때만 필요하므로 켜지 않는다(ad-hoc 서명과 같은 동작).
           sign_plain() {
-            codesign --force --timestamp=none --sign "$identity" --entitlements assets/macos/cozzle.entitlements "$1/Contents/MacOS/cozzle-cli"
+            codesign --force --timestamp=none --sign "$identity" -i "$bundle_id.cli" --entitlements assets/macos/cozzle.entitlements "$1/Contents/MacOS/cozzle-cli"
             codesign --force --timestamp=none --sign "$identity" -i "$bundle_id" --entitlements assets/macos/cozzle.entitlements "$1"
           }
           if [ -z "$CERT_P12" ] || [ -z "$CERT_PASSWORD" ]; then

@@ -58,10 +58,11 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 app=$target/cozzle.app
 assemble "$app" "$version" "$target"
 # 권한 사용 목적(엔타이틀먼트)까지 넣어 ad-hoc 서명한다. 서명이 바뀌면 macOS가 권한을 다시 물을 수 있다.
-codesign --force --sign - --entitlements assets/macos/cozzle.entitlements "$app/Contents/MacOS/cozzle-cli"
-# 서명 식별자는 번들 id로 둔다(릴리스와 같게).
-codesign --force --sign - -i "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" \
-  --entitlements assets/macos/cozzle.entitlements "$app"
+bid=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")
+# 서명 식별자를 번들 id로 못 박는다(릴리스와 같게). 식별자가 `이름-해시`(링커 서명)이면 macOS 알림 센터가 앱으로 받지 않는다.
+codesign --force --sign - --identifier "$bid.cli" --entitlements assets/macos/cozzle.entitlements "$app/Contents/MacOS/cozzle-cli"
+codesign --force --sign - --identifier "$bid" --entitlements assets/macos/cozzle.entitlements "$app"
+codesign -dv "$app" 2>&1 | grep -qx "Identifier=$bid" || fail "서명 식별자가 번들 id와 다릅니다"
 echo "$app"
 if [ -z "${COZZLE_BUNDLE_NO_OPEN:-}" ]; then
   # shellcheck disable=SC2086
