@@ -533,43 +533,75 @@ pub fn quiet_git(dir: &Path) -> Command {
             "GIT_ATTR_SOURCE",
             "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
         );
-    // .git/info/attributes는 위 설정으로 막히지 않으므로, 설정에 정의된 filter 드라이버를
-    // 이름마다 비운다. 설정 읽기 자체는 명령을 실행하지 않는다.
-    for name in filter_drivers(dir) {
-        for key in ["clean", "smudge", "process"] {
-            command.arg("-c").arg(format!("filter.{name}.{key}="));
+    // `.git/info/attributes` is not covered by GIT_ATTR_SOURCE, so blank every filter and diff
+    // driver the config defines, by name. Pass them through GIT_CONFIG_* variables rather than
+    // `-c`, because a driver name may contain `=` or spaces, which `-c` cannot carry.
+    let mut pairs: Vec<(String, String)> = [
+        // Signature checks run gpg/ssh programs named by the repository config.
+        ("log.showSignature", "false"),
+        ("gpg.program", ""),
+        ("gpg.openpgp.program", ""),
+        ("gpg.x509.program", ""),
+        ("gpg.ssh.program", ""),
+        ("core.alternateRefsCommand", ""),
+        // Print non-ASCII paths as-is so callers can show and open them.
+        ("core.quotePath", "false"),
+    ]
+    .iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    for (kind, name) in config_drivers(dir) {
+        let keys: &[&str] = if kind == "filter" {
+            &["clean", "smudge", "process"]
+        } else {
+            &["textconv", "command"]
+        };
+        for key in keys {
+            pairs.push((format!("{kind}.{name}.{key}"), String::new()));
         }
-        command
-            .arg("-c")
-            .arg(format!("filter.{name}.required=false"));
+        if kind == "filter" {
+            pairs.push((format!("filter.{name}.required"), "false".into()));
+        }
+    }
+    command.env("GIT_CONFIG_COUNT", pairs.len().to_string());
+    for (i, (key, value)) in pairs.iter().enumerate() {
+        command.env(format!("GIT_CONFIG_KEY_{i}"), key);
+        command.env(format!("GIT_CONFIG_VALUE_{i}"), value);
     }
     command
 }
 
-/// 저장소 설정(포함 파일 포함)에 정의된 filter 드라이버 이름.
-fn filter_drivers(dir: &Path) -> Vec<String> {
+/// Filter and diff driver names defined in the repository config (includes followed),
+/// as (`filter`|`diff`, name). Reading config runs nothing.
+fn config_drivers(dir: &Path) -> Vec<(String, String)> {
     let Ok(output) = Command::new("git")
         .arg("-C")
         .arg(dir)
         .args([
             "config",
+            "-z",
+            "--name-only",
             "--get-regexp",
-            r"^filter\..*\.(clean|smudge|process)$",
+            r"^(filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command))$",
         ])
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
     else {
         return Vec::new();
     };
-    let mut names: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let key = line.split_whitespace().next()?;
-            let rest = key.strip_prefix("filter.")?;
-            Some(rest.rsplit_once('.')?.0.to_owned())
+    parse_drivers(&output.stdout)
+}
+
+/// Parses `git config -z --name-only` output: NUL-separated keys such as `filter.a=b.clean`.
+fn parse_drivers(out: &[u8]) -> Vec<(String, String)> {
+    let mut names: Vec<(String, String)> = String::from_utf8_lossy(out)
+        .split('\0')
+        .filter_map(|key| {
+            let (kind, rest) = key.split_once('.')?;
+            let name = rest.rsplit_once('.')?.0;
+            (matches!(kind, "filter" | "diff") && !name.is_empty())
+                .then(|| (kind.to_owned(), name.to_owned()))
         })
-        // `-c` 값에 넣을 수 없는 이름은 버린다(공백·= 등).
-        .filter(|n| !n.is_empty() && !n.contains(['=', ' ', '\t', '\n']))
         .collect();
     names.sort();
     names.dedup();
@@ -1381,6 +1413,55 @@ mod tests {
             let _ = crate::graph::load(&repo);
             assert!(!marker.exists());
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn driver_names_keep_equals_and_spaces() {
+        let out = b"filter.x=y.clean\0filter.a b.smudge\0diff.t.textconv\0core.editor\0";
+        assert_eq!(
+            parse_drivers(out),
+            vec![
+                ("diff".into(), "t".into()),
+                ("filter".into(), "a b".into()),
+                ("filter".into(), "x=y".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn background_reads_skip_signature_programs_and_odd_drivers() {
+        let dir = std::env::temp_dir().join(format!("cozzle-sig-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("r")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let repo = dir.join("r");
+        let marker = dir.join("ran");
+        git_result(&repo, &["init", "-q"]).unwrap();
+        fs::write(repo.join("a.txt"), "a").unwrap();
+        git_result(&repo, &["add", "a.txt"]).unwrap();
+        git_result(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i"]).unwrap();
+        let evil = dir.join("evil.sh");
+        fs::write(&evil, format!("#!/bin/sh\ntouch {}\ncat\n", marker.display())).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&evil, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let evil = evil.display().to_string();
+        git_result(&repo, &["config", "log.showSignature", "true"]).unwrap();
+        git_result(&repo, &["config", "gpg.program", &evil]).unwrap();
+        // A driver name with `=` used to slip past the `-c` blanking.
+        git_result(&repo, &["config", "filter.x=y.clean", &evil]).unwrap();
+        git_result(&repo, &["config", "diff.t.textconv", &evil]).unwrap();
+        fs::write(repo.join(".git/info/attributes"), "* filter=x=y diff=t\n").unwrap();
+        fs::write(repo.join("a.txt"), "changed").unwrap();
+
+        let _ = read_repo(&dir, repo.clone());
+        let _ = file_marks(&dir);
+        let _ = git(&repo, &["log", "-1", "--format=%H"]);
+        let _ = git(&repo, &["diff", "HEAD"]);
+        assert!(!marker.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
