@@ -20,6 +20,11 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 Ele baixa a versão mais recente, confere com `SHA256SUMS.txt` e coloca o `cozzle.app` em `/Applications` (ou `~/Applications`). Quando sai uma versão nova, o cozzle mostra **Atualizar agora** (지금 업데이트) e se atualiza do mesmo jeito.
 
+Com Homebrew:
+```sh
+brew install --cask teambuzzle/cozzle/cozzle
+```
+
 Você também pode baixar o `.dmg` em [Releases](https://github.com/teamBuzzle/cozzle/releases). O app não é assinado com um Apple Developer ID, então o macOS bloqueia a primeira abertura, e a partir do macOS 15 clicar com o botão direito → Abrir não resolve mais. O comando de instalação acima evita isso porque remove o atributo de quarentena do download. Com o `.dmg`, tente abrir o cozzle uma vez e depois vá em Ajustes do Sistema → Privacidade e Segurança e clique em **Abrir Mesmo Assim**, ou rode `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
 Linux (x86_64 e aarch64; glibc 2.39 ou mais recente, como Ubuntu 24.04, com WebKitGTK 4.1): o mesmo comando coloca `cozzle` e `cozzle-cli` em `~/.local/bin` e uma entrada de menu em `~/.local/share/applications`. Para atualizar, rode-o de novo; no Linux o cartão de atualização oferece **Baixar** para o novo `.tar.gz`.

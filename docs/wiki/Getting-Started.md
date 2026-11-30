@@ -42,6 +42,11 @@ The recommended way is the install script. It puts `cozzle.app` in `/Application
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
 ```
 
+Or with Homebrew:
+```sh
+brew install --cask teambuzzle/cozzle/cozzle
+```
+
 To install from the dmg instead:
 
 1. Download `cozzle-<version>-macos-universal.dmg` (or the `.zip`) from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest).

@@ -20,6 +20,11 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 最新リリースをダウンロードし、`SHA256SUMS.txt` で確認してから `cozzle.app` を `/Applications`(または `~/Applications`)に入れます。新しいバージョンが出ると cozzle が **今すぐアップデート**(지금 업데이트)を表示し、同じ方法で自分を更新します。
 
+Homebrew の場合:
+```sh
+brew install --cask teambuzzle/cozzle/cozzle
+```
+
 [リリース](https://github.com/teamBuzzle/cozzle/releases)から `.dmg` をダウンロードしてもかまいません。Apple Developer ID で署名していないため初回起動は macOS に止められ、macOS 15 以降は右クリック → 開く でも開けません。上のインストールコマンドはダウンロードの隔離属性を消すので、この手順は要りません。`.dmg` を使う場合は、一度 cozzle を開こうとしてから システム設定 → プライバシーとセキュリティ で **このまま開く** をクリックするか、`xattr -dr com.apple.quarantine /Applications/cozzle.app` を実行してください。
 
 Linux（x86_64・aarch64。Ubuntu 24.04 などの glibc 2.39 以降と WebKitGTK 4.1 が必要）: 同じコマンドで `cozzle` と `cozzle-cli` を `~/.local/bin` に、メニュー項目を `~/.local/share/applications` に入れます。更新するにはもう一度実行します。Linux の更新カードには新しい `.tar.gz` を取得する **ダウンロード** ボタンが出ます。

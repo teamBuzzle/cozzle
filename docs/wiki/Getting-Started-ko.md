@@ -42,6 +42,11 @@ sources:
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
 ```
 
+Homebrew로 설치할 수도 있습니다:
+```sh
+brew install --cask teambuzzle/cozzle/cozzle
+```
+
 dmg로 설치하려면:
 
 1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `cozzle-<버전>-macos-universal.dmg`(또는 `.zip`)를 받습니다.
