@@ -262,6 +262,7 @@ fn fetch_to(
         "=https"
     };
     let mut url = url.to_owned();
+    fresh_file(dest)?;
     for _ in 0..5 {
         if !allowed_url(&url) {
             return Err(tr_args("update.error.blocked_url", &[("url", &url)]));
@@ -323,11 +324,53 @@ fn fetch_to(
     Err(tr("update.error.too_many_redirects").into())
 }
 
-/// 내려받은 파일을 둘 곳.
+/// Where downloads go. On unix a private per-user cache folder: a fixed name in a shared temp
+/// folder could be pre-created by another local user with links that make `curl -o` overwrite
+/// the victim's files.
 fn work_dir() -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join("cozzle-update");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
+    #[cfg(unix)]
+    {
+        let base = std::env::var_os("XDG_CACHE_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+            .ok_or("no cache folder")?;
+        private_dir(&base.join("cozzle/update"))
+    }
+    #[cfg(not(unix))]
+    {
+        // The Windows temp folder is already per user.
+        let dir = std::env::temp_dir().join("cozzle-update");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(dir)
+    }
+}
+
+/// Creates `dir` as 0700 and refuses it unless it is a real folder of ours nobody else can open.
+#[cfg(unix)]
+fn private_dir(dir: &Path) -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| e.to_string())?;
+    crate::pty_proto::check_dir(dir, crate::pty_proto::my_uid()).map_err(|e| e.to_string())?;
+    Ok(dir.to_path_buf())
+}
+
+/// Replaces whatever is at `path` with a new empty file of ours, so `curl -o` never writes through a link.
+fn fresh_file(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path).map(drop).map_err(|e| e.to_string())
 }
 
 /// 최신 릴리스. 아직 릴리스가 없으면(404) `None`.
@@ -1166,7 +1209,8 @@ mod tests {
     // `super::*`는 gpui의 `test` 속성까지 가져와 표준 `#[test]`를 가린다.
     use super::{
         ASSET_SUFFIX, Flow, Interrupted, RELEASES, Stage, Value, allowed_url, arch_suffix, current,
-        expected_sum, fetch_latest, parse_release, parse_version, plain_line, primary_last,
+        expected_sum, fetch_latest, fresh_file, parse_release, parse_version, plain_line,
+        primary_last,
     };
     use serde_json::json;
 
@@ -1346,6 +1390,32 @@ mod tests {
             plain_line("- 고침 [링크](javascript:alert(1)) 끝"),
             ("• 고침 링크 끝".into(), false)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn download_target_never_follows_links() {
+        let root = std::env::temp_dir().join(format!("cozzle-upd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let victim = root.join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        let dest = root.join("x.part");
+        std::os::unix::fs::symlink(&victim, &dest).unwrap();
+        fresh_file(&dest).unwrap();
+        assert!(!std::fs::symlink_metadata(&dest).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        // A shared folder (not 0700) is refused.
+        let shared = root.join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(
+            &shared,
+            std::os::unix::fs::PermissionsExt::from_mode(0o777),
+        )
+        .unwrap();
+        assert!(super::private_dir(&shared).is_err());
+        assert!(super::private_dir(&root.join("own")).is_ok());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// 실제 GitHub API를 부른다(네트워크). 첫 릴리스 전에는 404를 오류 없이 "새 버전 없음"으로 넘긴다.
