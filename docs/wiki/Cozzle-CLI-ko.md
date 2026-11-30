@@ -222,7 +222,7 @@ cozzle browser draw clear
   공통: --color '#FF2D55'   좌표는 문서 기준 CSS 픽셀
 ```
 
-그림은 클릭을 막지 않고 스크롤을 따라갑니다. `box`·`highlight`는 안쪽 스크롤 상자·같은 origin iframe·고정 요소 안에서도, 확대나 기기 크기를 바꿔도 요소를 따라 붙습니다. 좌표를 짐작하기보다 `snapshot`의 ref로 `box`·`highlight`를 쓰는 편이 정확합니다.
+그림은 클릭을 막지 않고 스크롤을 따라갑니다. `box`·`highlight`는 안쪽 스크롤 상자·같은 origin iframe·고정 요소 안에서도, 확대나 기기 크기를 바꿔도 요소를 따라 붙습니다. 좌표를 짐작하기보다 `snapshot`의 ref로 `box`·`highlight`를 쓰는 편이 정확합니다. 요소가 사라지면 1초쯤마다 다시 찾고, 5초쯤 지나면 그림을 지웁니다.
 
 ### 개발자 도구
 

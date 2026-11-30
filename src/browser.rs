@@ -2869,6 +2869,13 @@ mod tests {
     }
 
     #[test]
+    fn lost_drawing_targets_are_not_searched_every_frame() {
+        let js = include_str!("browser_runtime.js");
+        assert!(js.contains("now - (d.tried || 0) < REFIND_MS"));
+        assert!(js.contains(">= MAX_MISSES) drawings.splice(i, 1)"));
+    }
+
+    #[test]
     fn page_world_messages_only_report_passkeys() {
         use super::{Notice, Source, route};
         let v = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();

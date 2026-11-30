@@ -224,7 +224,7 @@ cozzle browser draw clear
   Common: --color '#FF2D55'   Coordinates are CSS pixels relative to the document
 ```
 
-Drawings do not block clicks and follow scrolling. `box` and `highlight` stay on their element as it moves, also inside scrolling boxes, same-origin iframes and fixed elements, and with page zoom or a device size. With a ref from `snapshot` are more accurate than guessed coordinates.
+Drawings do not block clicks and follow scrolling. `box` and `highlight` stay on their element as it moves, also inside scrolling boxes, same-origin iframes and fixed elements, and with page zoom or a device size. With a ref from `snapshot` are more accurate than guessed coordinates. When the element is gone, the drawing looks for it again about once a second and is removed after about 5 seconds.
 
 ### Developer tools
 

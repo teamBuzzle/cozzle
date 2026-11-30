@@ -198,8 +198,14 @@
     if (/^e\d+$/.test(target)) return byRef(target);
     if (target.startsWith("text:")) {
       const want = clean(target.slice(5)).toLowerCase();
-      const hits = interactive().filter((el) => visible(el) && nameOf(el).toLowerCase().includes(want));
-      return hits.find((el) => nameOf(el).toLowerCase() === want) || hits[0] || null;
+      const hits = [];
+      for (const el of interactive()) {
+        if (!visible(el)) continue;
+        const name = nameOf(el).toLowerCase();
+        if (name === want) return el;
+        if (name.includes(want)) hits.push(el);
+      }
+      return hits[0] || null;
     }
     for (const doc of frames().docs) {
       try {
@@ -272,6 +278,8 @@
   // 단색 선에 부드러운 그림자만 둔다. 밝은 배경·어두운 배경 모두에서 떠 보인다.
   const SHADOW = "filter: drop-shadow(0 2px 5px rgba(0,0,0,.35))";
   const drawings = [];
+  const REFIND_MS = 1000;
+  const MAX_MISSES = 5;
   let painted = "";
   let ticking = false;
   const tick = () => {
@@ -335,7 +343,15 @@
     // 바뀐 것이 없으면 DOM을 건드리지 않는다(페이지의 MutationObserver가 매 프레임 깨지 않게).
     if (svg.parentNode !== document.documentElement) document.documentElement.appendChild(svg);
     if (svg.getAttribute("style") !== LAYER_STYLE) svg.setAttribute("style", LAYER_STYLE);
-    for (const d of drawings) if (d.spec.target && !(d.el && d.el.isConnected)) d.el = find(d.spec.target);
+    const now = Date.now();
+    for (let i = drawings.length - 1; i >= 0; i--) {
+      const d = drawings[i];
+      if (!d.spec.target || (d.el && d.el.isConnected) || now - (d.tried || 0) < REFIND_MS) continue;
+      d.tried = now;
+      d.el = find(d.spec.target);
+      if (d.el) d.misses = 0;
+      else if ((d.misses = (d.misses || 0) + 1) >= MAX_MISSES) drawings.splice(i, 1);
+    }
     // 화면 좌표를 그림 층 좌표로 바꾼다. 층의 실제 원점·배율을 재므로 html 위치·여백·변형이 있어도 맞는다.
     const o = svg.getBoundingClientRect();
     const sx = o.width / 100 || 1;

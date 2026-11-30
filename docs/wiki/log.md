@@ -6,6 +6,8 @@
 * **Update**: Git Graph (EN and KO): only actions that talk to the remote fetch first; local actions (checkout, branch, tag, stash, merge, reset) run at once on the branches you see.
 * **Update**: Cozzle CLI (EN and KO): `--options` after the first word of free text (`tab run`, `tab send`, `tab rename`, `notify`, `search`) stay in the text, and `--` ends options.
 * **Update**: Browser and Security and Privacy (EN and KO): only `file:` addresses are checked against the opened folder (iframes such as `about:srcdoc`, `blob:` and `data:` load again), a file opened alone allows only that exact file, and user scripts honor `@exclude` and `@exclude-match` and still run after a page rewrites its address within the same site.
+* **Update**: Cozzle CLI (EN and KO): a drawing whose element disappeared looks for it about once a second and is removed after about 5 seconds.
+
 * **Update**: Browser and Security and Privacy (EN and KO): on macOS cozzle's page script runs in a separate script world, so pages cannot fake shortcuts or steal focus and no secret is needed; on Linux and Windows keys from inside a page only switch tabs or workspaces or focus the address bar.
 
 * **Update**: Browser and Security and Privacy (EN and KO): iframes load `about:srcdoc`, `data:` and `blob:` again while the top level still refuses `data:`, cross-site `blob:`, app links and other schemes; every spelling of the `file` scheme is checked against the opened folder, a file opened alone allows only that exact file, and user scripts honor `@exclude` and `@exclude-match` and still run after a page rewrites its address within the same site.
