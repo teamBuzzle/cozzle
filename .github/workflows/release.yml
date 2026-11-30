@@ -395,7 +395,6 @@ jobs:
         run: (cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - name: Publish GitHub release
         env:
-          NOTARIZED: ${{ needs.build-macos.outputs.notarized }}
           LINUX: ${{ needs.build-linux.result }}
           WINDOWS: ${{ needs.build-windows.result }}
         run: |
@@ -403,17 +402,7 @@ jobs:
           cat >> notes.md <<'NOTE'
 
           ---
-          **Install (macOS):** download the `.dmg`, drag cozzle to Applications.
-          NOTE
-          [ "$NOTARIZED" = true ] || cat >> notes.md <<'NOTE'
-          The app is not notarized, so macOS blocks the first launch of a dmg install (right-click → Open no longer works on macOS 15 and later). Install with `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh` to skip this, or try to open cozzle once, then click **Open Anyway** in System Settings → Privacy & Security (or run `xattr -cr /Applications/cozzle.app`).
-          Without a Developer ID signature, macOS does not let cozzle use Notification Center, so cozzle shows notifications another way.
-          NOTE
-          cat >> notes.md <<'NOTE'
-
-          **Install (Linux, x86_64 and aarch64):** run `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh`, or unpack the `-linux-<arch>.tar.gz` and run `cozzle`. Needs glibc 2.39+ (Ubuntu 24.04 or newer) and WebKitGTK 4.1.
-
-          **Install (Windows, x86_64):** unzip the `-windows-x86_64.zip` and run `cozzle.exe`. The binaries are not code-signed, so SmartScreen may warn on first launch (More info → Run anyway).
+          **Install:** see the [README](https://github.com/teamBuzzle/cozzle#install) or the [wiki](https://github.com/teamBuzzle/cozzle/wiki/Getting-Started).
           NOTE
           ls dist | grep -q -- '-linux-x86_64\.tar\.gz$' || echo "Linux x86_64 build failed ($LINUX); its file is missing from this release." >> notes.md
           ls dist | grep -q -- '-linux-aarch64\.tar\.gz$' || echo "Linux aarch64 build failed ($LINUX); its file is missing from this release." >> notes.md
