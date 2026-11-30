@@ -174,7 +174,7 @@
       ref = "e" + nextRef++;
       refByEl.set(el, ref);
     }
-    refs.set(ref, { el: new WeakRef(el), sig: signature(el) });
+    refs.set(ref, { el: new WeakRef(el), sig: signature(el), href: location.href });
     return ref;
   };
   const interactive = () => frames().docs.flatMap((doc) => [...doc.querySelectorAll(INTERACTIVE)]);
@@ -183,6 +183,9 @@
     if (!entry) return null;
     const el = entry.el.deref();
     if (el && el.isConnected) return el;
+    // After the address changed (a list page became another list, an item was deleted) "the one
+    // element with the same role and name" may be a different item, so do not guess there.
+    if (entry.href !== location.href) return null;
     const again = interactive().filter((c) => visible(c) && !refByEl.get(c) && signature(c) === entry.sig);
     if (again.length !== 1) return null;
     refByEl.set(again[0], ref);

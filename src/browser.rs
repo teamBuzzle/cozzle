@@ -2860,6 +2860,15 @@ mod tests {
     }
 
     #[test]
+    fn stale_refs_do_not_reattach_on_another_address() {
+        // A ref remembers the address it was taken on and is not re-attached by role and name
+        // after the address changed (it could be another item, such as the next row's delete).
+        let js = include_str!("browser_runtime.js");
+        assert!(js.contains("sig: signature(el), href: location.href"));
+        assert!(js.contains("if (entry.href !== location.href) return null;"));
+    }
+
+    #[test]
     fn page_world_messages_only_report_passkeys() {
         use super::{Notice, Source, route};
         let v = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
