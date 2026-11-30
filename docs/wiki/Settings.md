@@ -133,7 +133,7 @@ To install a server:
 
 | Setting | Default | Description |
 |---|---|---|
-| Search engine (검색 엔진) | Google | Google, Bing, DuckDuckGo, Naver (네이버). Text in the address bar that is not an address is searched here |
+| Search engine (검색 엔진) | Google | Google, Bing, DuckDuckGo, Naver (네이버), Daum (다음), Nate (네이트), Yahoo! JAPAN, Baidu, Qwant, WEB.DE, UOL. Text in the address bar that is not an address is searched here |
 | New tab start page (새 탭 시작 페이지) | Blank page (빈 페이지) | A blank page, or **Use current address** (지금 보는 주소로). Only `http` and `https` addresses are accepted |
 | New tab viewport size (새 탭 화면 크기) | Fit | Fit, mobile, tablet, PC, TV |
 | Zoom (확대 비율) | 100% | 75%, 90%, 100%, 110%, 125%, 150%, 175% |

@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-01
+
+* **Update**: Settings (EN and KO): search engines add Daum, Nate, Yahoo! JAPAN, Baidu, Qwant, WEB.DE and UOL.
+
 ## 2026-11-30
 
 * **Update**: Getting Started (EN and KO): Homebrew install with `brew install --cask teambuzzle/cozzle/cozzle` (tap teamBuzzle/homebrew-cozzle, follows the latest release within an hour, clears the quarantine flag).

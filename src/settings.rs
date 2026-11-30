@@ -162,14 +162,28 @@ pub enum SearchEngine {
     Bing,
     DuckDuckGo,
     Naver,
+    Daum,
+    Nate,
+    YahooJapan,
+    Baidu,
+    Qwant,
+    WebDe,
+    Uol,
 }
 
 impl SearchEngine {
-    pub const ALL: [SearchEngine; 4] = [
+    pub const ALL: [SearchEngine; 11] = [
         SearchEngine::Google,
         SearchEngine::Bing,
         SearchEngine::DuckDuckGo,
         SearchEngine::Naver,
+        SearchEngine::Daum,
+        SearchEngine::Nate,
+        SearchEngine::YahooJapan,
+        SearchEngine::Baidu,
+        SearchEngine::Qwant,
+        SearchEngine::WebDe,
+        SearchEngine::Uol,
     ];
 
     pub fn label(self) -> &'static str {
@@ -178,6 +192,13 @@ impl SearchEngine {
             SearchEngine::Bing => "Bing",
             SearchEngine::DuckDuckGo => "DuckDuckGo",
             SearchEngine::Naver => tr("settings.search.naver"),
+            SearchEngine::Daum => tr("settings.search.daum"),
+            SearchEngine::Nate => tr("settings.search.nate"),
+            SearchEngine::YahooJapan => "Yahoo! JAPAN",
+            SearchEngine::Baidu => tr("settings.search.baidu"),
+            SearchEngine::Qwant => "Qwant",
+            SearchEngine::WebDe => "WEB.DE",
+            SearchEngine::Uol => "UOL",
         }
     }
 
@@ -187,6 +208,13 @@ impl SearchEngine {
             SearchEngine::Bing => "bing",
             SearchEngine::DuckDuckGo => "duckduckgo",
             SearchEngine::Naver => "naver",
+            SearchEngine::Daum => "daum",
+            SearchEngine::Nate => "nate",
+            SearchEngine::YahooJapan => "yahoo_japan",
+            SearchEngine::Baidu => "baidu",
+            SearchEngine::Qwant => "qwant",
+            SearchEngine::WebDe => "webde",
+            SearchEngine::Uol => "uol",
         }
     }
 
@@ -201,6 +229,13 @@ impl SearchEngine {
             SearchEngine::Bing => "https://www.bing.com/search?q=",
             SearchEngine::DuckDuckGo => "https://duckduckgo.com/?q=",
             SearchEngine::Naver => "https://search.naver.com/search.naver?query=",
+            SearchEngine::Daum => "https://search.daum.net/search?w=tot&q=",
+            SearchEngine::Nate => "https://search.daum.net/nate?w=tot&q=",
+            SearchEngine::YahooJapan => "https://search.yahoo.co.jp/search?p=",
+            SearchEngine::Baidu => "https://www.baidu.com/s?wd=",
+            SearchEngine::Qwant => "https://www.qwant.com/?q=",
+            SearchEngine::WebDe => "https://suche.web.de/web/result?q=",
+            SearchEngine::Uol => "https://busca.uol.com.br/result.html?term=",
         }
     }
 }
@@ -1346,5 +1381,13 @@ mod tests {
         assert!(overlay.values.is_empty() && !overlay.exists());
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn search_engines_round_trip() {
+        for engine in SearchEngine::ALL {
+            assert_eq!(SearchEngine::parse(engine.name()), Some(engine));
+            assert!(engine.prefix().starts_with("https://"));
+        }
     }
 }
