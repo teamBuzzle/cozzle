@@ -571,9 +571,82 @@ pub fn quiet_git(dir: &Path) -> Command {
     command
 }
 
+/// Config files that can define a driver for `dir`, with their modification time and size.
+/// None when the repository config uses includes, which this does not follow, so the caller reads afresh.
+type Stamp = Vec<(PathBuf, Option<(std::time::SystemTime, u64)>)>;
+
+fn config_stamp(dir: &Path) -> Option<Stamp> {
+    let mut files = Vec::new();
+    if let Some(dot_git) = dir.ancestors().map(|d| d.join(".git")).find(|p| p.exists()) {
+        let git_dir = if dot_git.is_file() {
+            let text = fs::read_to_string(&dot_git).ok()?;
+            let target = text.lines().next()?.strip_prefix("gitdir:")?.trim().to_owned();
+            dot_git.parent()?.join(target)
+        } else {
+            dot_git
+        };
+        let common = match fs::read_to_string(git_dir.join("commondir")) {
+            Ok(rel) => git_dir.join(rel.trim()),
+            Err(_) => git_dir.clone(),
+        };
+        for file in [common.join("config"), git_dir.join("config.worktree")] {
+            let text = fs::read_to_string(&file).unwrap_or_default();
+            if text.to_ascii_lowercase().contains("include") {
+                return None;
+            }
+            files.push(file);
+        }
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let xdg = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".config")));
+    files.extend(home.map(|h| h.join(".gitconfig")));
+    files.extend(xdg.map(|x| x.join("git/config")));
+    files.push(PathBuf::from("/etc/gitconfig"));
+    Some(
+        files
+            .into_iter()
+            .map(|file| {
+                let meta = fs::metadata(&file).ok();
+                let stamp = meta.and_then(|m| Some((m.modified().ok()?, m.len())));
+                (file, stamp)
+            })
+            .collect(),
+    )
+}
+
+/// Filter and diff driver names for `dir`, cached until a config file changes, so each background
+/// git call does not spawn a second `git config`.
+fn config_drivers(dir: &Path) -> Vec<(String, String)> {
+    type Cache = HashMap<PathBuf, (Stamp, Vec<(String, String)>)>;
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<Cache>> =
+        std::sync::LazyLock::new(Default::default);
+    // Stamp before reading: a change in between leaves a stale stamp, which only forces a re-read.
+    let stamp = config_stamp(dir);
+    if let Some(stamp) = &stamp {
+        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((seen, names)) = cache.get(dir) {
+            if seen == stamp {
+                return names.clone();
+            }
+        }
+    }
+    let names = read_drivers(dir);
+    if let Some(stamp) = stamp {
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(dir.to_path_buf(), (stamp, names.clone()));
+    }
+    names
+}
+
 /// Filter and diff driver names defined in the repository config (includes followed),
 /// as (`filter`|`diff`, name). Reading config runs nothing.
-fn config_drivers(dir: &Path) -> Vec<(String, String)> {
+fn read_drivers(dir: &Path) -> Vec<(String, String)> {
     let Ok(output) = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -969,16 +1042,38 @@ pub fn rel_path(root: &Path, path: &Path) -> String {
     }
 }
 
-/// 찾은 저장소마다 브랜치·앞섬/뒤짐·변경을 읽는다. 저장소마다 따로 돌려 기다림을 줄인다.
+/// Repositories read at once; each read spawns a few gits, and a folder may hold up to `MAX_REPOS`.
+const REPO_JOBS: usize = 4;
+
+/// 찾은 저장소마다 브랜치·앞섬/뒤짐·변경을 읽는다. `REPO_JOBS`개씩 나란히 읽어 기다림을 줄인다.
 pub fn repos(root: &Path) -> Vec<Repo> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let paths = find_repos(root);
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<Repo>>> = paths.iter().map(|_| Mutex::new(None)).collect();
     std::thread::scope(|s| {
-        let jobs: Vec<_> = paths
-            .into_iter()
-            .map(|path| s.spawn(move || read_repo(root, path)))
+        let workers: Vec<_> = (0..REPO_JOBS.min(paths.len()))
+            .map(|_| {
+                s.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(path) = paths.get(i) else { break };
+                        let repo = read_repo(root, path.clone());
+                        *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(repo);
+                    }
+                })
+            })
             .collect();
-        jobs.into_iter().filter_map(|j| j.join().ok()).collect()
-    })
+        // Joined here so a panicking read drops only its repositories, not the whole list.
+        for worker in workers {
+            let _ = worker.join();
+        }
+    });
+    slots
+        .into_iter()
+        .filter_map(|slot| slot.into_inner().ok().flatten())
+        .collect()
 }
 
 pub fn read_repo(root: &Path, path: PathBuf) -> Repo {
