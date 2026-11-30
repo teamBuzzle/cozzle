@@ -41,6 +41,7 @@ Press `⌘L` or click the address bar to move there. The first click selects the
 | You type | cozzle opens |
 |---|---|
 | `http://…`, `https://…` | As typed |
+| `file:///…`, or a path such as `/Users/me/demo.gif` or `~/demo.html` | The local file. Pages and images can read only files in that file's folder |
 | `localhost:3000`, `127.0.0.1:8080/a` | Adds `http://` |
 | A word with a dot, such as `buzzle.tools` | Adds `https://` |
 | Anything else (text with spaces and so on) | A search with the search engine. Google by default[^settings] |
@@ -49,7 +50,7 @@ Press Enter to move focus to the page.
 
 - The address bar shows the address of the page you see. While a new page is still loading, it keeps the old address, and if the load is cancelled or fails, the old address stays.
 
-- cozzle does not navigate to addresses other than `http`, `https` and `about:blank` (no `file:` or app links).
+- cozzle navigates only to `http`, `https` and `about:blank`, and to `file:` addresses you or an agent opened. A local page can follow links to files in the same folder (and its subfolders). A web page cannot move to or open a `file:` address. No app links.
 - Links that open a new window open in the same tab by default. A setting can open them in the default browser of the operating system instead.
 
 ## Buttons and keys

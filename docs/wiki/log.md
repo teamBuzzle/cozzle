@@ -3,6 +3,7 @@
 ## 2026-12-01
 
 * **Update**: Settings (EN and KO): search engines add Daum, Nate, Yahoo! JAPAN, Baidu, Qwant, WEB.DE and UOL.
+* **Update**: Browser, Security and Privacy and Cozzle CLI (EN and KO): the address bar and `cozzle browser open` open local files (`file:///…`, `/path`, `~/path`) with read access to that file's folder only; links stay inside the folder, and web pages still cannot move to or open `file:` addresses.
 
 ## 2026-11-30
 

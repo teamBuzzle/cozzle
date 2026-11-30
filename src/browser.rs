@@ -5,8 +5,8 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use gpui_cn::webview::{WebFrame, WebView};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -448,6 +448,8 @@ pub struct Browser {
     search: SearchEngine,
     /// 새 창 링크를 운영체제 브라우저로 열지. 웹뷰 콜백이 읽어서 Arc다.
     external_links: Arc<AtomicBool>,
+    /// 사용자·에이전트가 연 로컬 파일의 폴더 주소. 웹뷰 콜백은 이 안의 file:// 이동만 허락한다.
+    file_root: Arc<Mutex<Option<String>>>,
     /// 주소 칸을 누른 순간 포커스가 없었으면 손을 뗄 때 주소 전체를 고른다.
     select_address_on_up: bool,
     /// ⌘를 누르고 있어 버튼 위에 키를 보일지.
@@ -486,6 +488,8 @@ impl Browser {
         let secret = crate::ipc::token();
         let external_links = Arc::new(AtomicBool::new(settings.external_links));
         let external = external_links.clone();
+        let files = Arc::new(Mutex::new(None::<String>));
+        let (nav_root, load_root) = (files.clone(), files.clone());
         let view = build_view(
             move |builder| {
                 crate::extensions::with_extensions(builder)
@@ -550,13 +554,19 @@ impl Browser {
                         }
                     })
                     .with_navigation_handler(move |url| {
-                        if !is_browsable(&url) {
+                        let root = nav_root.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                        if !may_navigate(&url, root.as_deref()) {
                             return false;
                         }
                         notices.try_send(Notice::Moved).ok();
                         true
                     })
-                    .with_on_page_load_handler(move |_, _| {
+                    .with_on_page_load_handler(move |_, url| {
+                        // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
+                        // 새 탭의 첫 about:blank는 파일을 여는 중에 늦게 닿을 수 있어 거두지 않는다.
+                        if is_browsable(&url) && !url.eq_ignore_ascii_case("about:blank") {
+                            *load_root.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        }
                         loads.try_send(Notice::Moved).ok();
                     })
                     .with_document_title_changed_handler(move |title| {
@@ -615,6 +625,7 @@ impl Browser {
         });
         browser.update(cx, |b, cx| {
             b.external_links = external_links;
+            b.file_root = files;
             b.search = settings.search;
             b.device = Device::parse(&settings.device).unwrap_or(Device::Fit);
             b.base_zoom = settings.zoom;
@@ -771,6 +782,7 @@ impl Browser {
             base_zoom: 1.,
             search: SearchEngine::Google,
             external_links: Arc::new(AtomicBool::new(false)),
+            file_root: Arc::default(),
             select_address_on_up: false,
             hints: None,
             logins: Vec::new(),
@@ -1133,19 +1145,41 @@ impl Browser {
     /// 주소만 바뀐 채 남기 때문이다. 실제로 문서가 바뀌면(commit) 주소 칸을 맞춘다.
     pub fn navigate(&mut self, url: &str, cx: &mut Context<Self>) -> Navigation {
         let url = address_to_url(url, self.search);
+        // 로컬 파일은 사용자·에이전트가 연 것만, 그 폴더 안에서만 연다. 이동 허락은 웹뷰가 묻기 전에 둔다.
+        self.allow_files(file_root(&url));
         // 운영체제가 못 받는 주소면 열지 않는다(웹뷰 라이브러리는 그런 주소에서 패닉한다).
         #[cfg(target_os = "macos")]
-        return crate::browser_nav::load(&self.webview(cx), &url).unwrap_or(Navigation {
-            started: false,
-            expect: None,
-            handle: None,
-        });
+        {
+            let root = self
+                .file_root
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let nav = crate::browser_nav::load(&self.webview(cx), &url, root.as_deref());
+            // 운영체제가 고쳐 쓴 주소(공백 등)로 허락 범위를 다시 맞춘다.
+            if let Some(expect) = nav.as_ref().and_then(|n| n.expect.as_deref()) {
+                self.allow_files(file_root(expect));
+            }
+            nav.unwrap_or(Navigation {
+                started: false,
+                expect: None,
+                handle: None,
+            })
+        }
         #[cfg(not(target_os = "macos"))]
-        self.view.update(cx, |view, _| view.load_url(&url));
-        #[cfg(not(target_os = "macos"))]
-        Navigation {
-            started: true,
-            expect: Some(url),
+        {
+            self.view.update(cx, |view, _| view.load_url(&url));
+            Navigation {
+                started: true,
+                expect: Some(url),
+            }
+        }
+    }
+
+    /// 로컬 파일 이동 허락 범위를 바꾼다. 웹 주소를 열 때는 그대로 두고, 문서가 바뀌면 거둔다.
+    fn allow_files(&self, root: Option<String>) {
+        if root.is_some() {
+            *self.file_root.lock().unwrap_or_else(|e| e.into_inner()) = root;
         }
     }
 
@@ -1220,7 +1254,11 @@ impl Browser {
 
     pub fn back(&self, cx: &mut App) -> Navigation {
         #[cfg(target_os = "macos")]
-        return crate::browser_nav::go(&self.webview(cx), true);
+        {
+            let nav = crate::browser_nav::go(&self.webview(cx), true);
+            self.allow_files(nav.expect.as_deref().and_then(file_root));
+            return nav;
+        }
         #[cfg(not(target_os = "macos"))]
         {
             self.view.update(cx, |view, _| view.back().ok());
@@ -1233,7 +1271,11 @@ impl Browser {
 
     pub fn forward(&self, cx: &mut App) -> Navigation {
         #[cfg(target_os = "macos")]
-        return crate::browser_nav::go(&self.webview(cx), false);
+        {
+            let nav = crate::browser_nav::go(&self.webview(cx), false);
+            self.allow_files(nav.expect.as_deref().and_then(file_root));
+            return nav;
+        }
         #[cfg(not(target_os = "macos"))]
         {
             self.view.update(cx, |view, _| view.forward().ok());
@@ -2300,6 +2342,37 @@ fn is_browsable(url: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://") || lower == "about:blank"
 }
 
+/// file:// 주소가 든 폴더 주소(끝에 `/`). 로컬 파일이 아니면 None.
+fn file_root(url: &str) -> Option<String> {
+    let url = url.trim().split(['?', '#']).next()?;
+    if !url.get(..7)?.eq_ignore_ascii_case("file://") {
+        return None;
+    }
+    let root = &url[..=url.rfind('/')?];
+    // `file://` 뒤에 경로가 없으면 범위를 정할 수 없다.
+    (root.len() > "file://".len()).then(|| root.to_owned())
+}
+
+/// 웹뷰 이동 허락. 웹 주소는 그대로, 로컬 파일은 사용자·에이전트가 연 폴더 안에서만.
+fn may_navigate(url: &str, root: Option<&str>) -> bool {
+    match file_root(url) {
+        Some(_) => root.is_some_and(|root| url.starts_with(root)),
+        None => is_browsable(url),
+    }
+}
+
+fn percent_encode(text: &str, keep: &[u8]) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                char::from(byte).to_string()
+            }
+            _ if keep.contains(&byte) => char::from(byte).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
 /// 주소 칸에 적은 글을 주소로 바꾼다.
 /// `localhost:3000`·IP는 http, 점이 든 낱말은 https, 나머지는 검색.
 fn address_to_url(text: &str, search: SearchEngine) -> String {
@@ -2308,23 +2381,20 @@ fn address_to_url(text: &str, search: SearchEngine) -> String {
     let host = text.split(['/', '?', '#']).next().unwrap_or_default();
     let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
     let local = name == "localhost" || name.parse::<std::net::Ipv4Addr>().is_ok();
-    if is_browsable(text) {
+    if is_browsable(text) || file_root(text).is_some() {
         text.to_owned()
+    } else if let Some(path) = text.strip_prefix("~/").and_then(|rest| {
+        crate::sessions::home_dir().map(|home| home.join(rest).to_string_lossy().into_owned())
+    }) {
+        format!("file://{}", percent_encode(&path, b"/"))
+    } else if text.starts_with('/') {
+        format!("file://{}", percent_encode(text, b"/"))
     } else if one_word && local {
         format!("http://{text}")
     } else if one_word && !text.contains(':') && text.contains('.') {
         format!("https://{text}")
     } else {
-        let query: String = text
-            .bytes()
-            .map(|byte| match byte {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                    char::from(byte).to_string()
-                }
-                b' ' => "+".to_owned(),
-                _ => format!("%{byte:02X}"),
-            })
-            .collect();
+        let query = percent_encode(text, b" ").replace(' ', "+");
         format!("{}{query}", search.prefix())
     }
 }
@@ -2559,5 +2629,29 @@ mod tests {
             super::address_to_url("a b", SearchEngine::Naver),
             "https://search.naver.com/search.naver?query=a+b"
         );
+        assert_eq!(
+            address_to_url("a+b c"),
+            "https://www.google.com/search?q=a%2Bb+c"
+        );
+        assert_eq!(address_to_url("file:///tmp/x.gif"), "file:///tmp/x.gif");
+        assert_eq!(address_to_url("/tmp/a b.html"), "file:///tmp/a%20b.html");
+    }
+
+    #[test]
+    fn only_opened_folders_allow_file_navigation() {
+        use super::{file_root, may_navigate};
+        let root = file_root("file:///Users/me/demo/index.html?x#y");
+        assert_eq!(root.as_deref(), Some("file:///Users/me/demo/"));
+        assert_eq!(file_root("https://a.test/"), None);
+        assert_eq!(file_root("file://"), None);
+        let root = root.as_deref();
+        assert!(may_navigate("file:///Users/me/demo/b.gif", root));
+        assert!(may_navigate("file:///Users/me/demo/sub/c.html", root));
+        assert!(!may_navigate("file:///Users/me/secret.txt", root));
+        assert!(!may_navigate("file:///Users/me/demo2/a.html", root));
+        // 사용자가 연 파일이 없으면(웹 페이지에서) file://로 옮기지 못한다.
+        assert!(!may_navigate("file:///Users/me/demo/b.gif", None));
+        assert!(may_navigate("https://a.test/", None));
+        assert!(!may_navigate("javascript:alert(1)", root));
     }
 }

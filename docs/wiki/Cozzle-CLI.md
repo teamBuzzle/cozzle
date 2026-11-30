@@ -147,7 +147,7 @@ cozzle picks the target tab in this order:[^commands]
 If there is no target, only `open` creates a new tab (with the `--name` name, if given). Other commands fail.
 
 ```
-cozzle browser open <url> [--split] [--new] [--name name] [--focus]   # same as goto; waits for the load
+cozzle browser open <url> [--split] [--new] [--name name] [--focus]   # same as goto; waits for the load. url may be file:///… or an absolute path (reads only that file's folder)
 cozzle browser info                     # tab, url (the page shown, not one still loading), title, device
 cozzle browser snapshot [--limit 300]   # clickable and editable elements with refs (e1, e2...)
 cozzle browser click <ref|css>

@@ -101,16 +101,29 @@ pub fn failure(handle: &Retained<AnyObject>) -> Option<String> {
 }
 
 /// 주소를 연다. 운영체제가 받지 못하는 주소면 None.
-pub fn load(webview: &AnyObject, url: &str) -> Option<Navigation> {
+/// 로컬 파일(`file_root`가 있을 때)은 그 폴더만 읽을 수 있게 연다. 일반 요청으로는 웹뷰가 파일을 열지 않는다.
+pub fn load(webview: &AnyObject, url: &str, file_root: Option<&str>) -> Option<Navigation> {
     // SAFETY: NSURL·NSURLRequest·WKWebView 공개 API를 메인 스레드에서 부른다.
     unsafe {
         let target = NSURL::URLWithString(&NSString::from_str(url))?;
-        let request: Retained<AnyObject> =
-            msg_send![AnyClass::get(c"NSURLRequest")?, requestWithURL: &*target];
-        let handle: Option<Retained<AnyObject>> = msg_send![webview, loadRequest: &*request];
+        let handle: Option<Retained<AnyObject>> = match file_root {
+            Some(root) if target.isFileURL() => {
+                let root = NSURL::URLWithString(&NSString::from_str(root))?;
+                msg_send![webview, loadFileURL: &*target, allowingReadAccessToURL: &*root]
+            }
+            _ => {
+                let request: Retained<AnyObject> =
+                    msg_send![AnyClass::get(c"NSURLRequest")?, requestWithURL: &*target];
+                msg_send![webview, loadRequest: &*request]
+            }
+        };
         Some(Navigation {
             started: true,
-            expect: Some(url.to_owned()),
+            // 파일 주소는 운영체제가 고쳐 쓴 꼴(공백 등)로 맞춰야 연 문서 주소와 견줄 수 있다.
+            expect: Some(match target.absoluteString() {
+                Some(s) if target.isFileURL() => s.to_string(),
+                _ => url.to_owned(),
+            }),
             handle: track(handle),
         })
     }

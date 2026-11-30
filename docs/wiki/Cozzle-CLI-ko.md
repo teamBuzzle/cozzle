@@ -145,7 +145,7 @@ cozzle worktree remove [브랜치] [--yes] # worktree를 떼고 브랜치는 남
 대상이 없으면 `open`만 새 탭을 만들고(`--name`이 있으면 그 이름으로), 나머지는 오류를 냅니다.
 
 ```
-cozzle browser open <url> [--split] [--new] [--name 이름] [--focus]   # goto도 같음. 로드 완료까지 기다림
+cozzle browser open <url> [--split] [--new] [--name 이름] [--focus]   # goto도 같음. 로드 완료까지 기다림. url은 file:///…나 절대 경로도 됨(그 파일이 든 폴더만 읽음)
 cozzle browser info                     # tab, url(아직 여는 중이 아닌 보이는 페이지), title, device
 cozzle browser snapshot [--limit 300]   # 클릭·입력 가능한 요소와 ref(e1, e2…)
 cozzle browser click <ref|css>
