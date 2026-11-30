@@ -8,11 +8,24 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 
 /// 요청 한 줄의 최대 크기. 이보다 크면 끊는다.
 const MAX_REQUEST: u64 = 4 * 1024 * 1024;
+/// How long a connection may take to send its request line.
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Connections that have not sent a request yet; more are closed at once.
+const MAX_UNCHECKED: usize = 64;
+
+#[cfg(unix)]
+use crate::pty_proto::same_token;
+/// Constant-time compare; `pty_proto` is unix-only.
+#[cfg(not(unix))]
+fn same_token(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
 /// 토큰이 틀렸다는 답. CLI는 이 답(`code: token`)을 받으면 앱 파일에서 새 토큰을 찾아 다시 보낸다.
 const TOKEN_ERROR: &str = "토큰이 맞지 않습니다. cozzle 터미널 안에서만 쓸 수 있습니다";
 
@@ -167,10 +180,17 @@ pub fn start() -> std::io::Result<Server> {
     std::thread::Builder::new()
         .name("cozzle-ipc".into())
         .spawn(move || {
+            let unchecked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
             for stream in listener.incoming().flatten() {
+                // Any local user can connect, so cap the threads still waiting for a token.
+                if unchecked.fetch_add(1, Ordering::Relaxed) >= MAX_UNCHECKED {
+                    unchecked.fetch_sub(1, Ordering::Relaxed);
+                    continue;
+                }
                 let sender = sender.clone();
                 let expected = expected.clone();
-                std::thread::spawn(move || serve(stream, &expected, &sender));
+                let unchecked = unchecked.clone();
+                std::thread::spawn(move || serve(stream, &expected, &sender, &unchecked));
             }
         })?;
 
@@ -214,11 +234,18 @@ pub fn start() -> std::io::Result<Server> {
     Ok(Server { env, requests })
 }
 
-fn serve(stream: TcpStream, expected: &str, sender: &smol::channel::Sender<(Request, Reply)>) {
+fn serve(
+    stream: TcpStream,
+    expected: &str,
+    sender: &smol::channel::Sender<(Request, Reply)>,
+    unchecked: &AtomicUsize,
+) {
     let mut line = String::new();
-    let read = BufReader::new(stream.try_clone().expect("소켓 복제"))
-        .take(MAX_REQUEST)
-        .read_line(&mut line);
+    let read = stream
+        .set_read_timeout(Some(REQUEST_TIMEOUT))
+        .and_then(|()| stream.try_clone())
+        .and_then(|s| BufReader::new(s).take(MAX_REQUEST).read_line(&mut line));
+    unchecked.fetch_sub(1, Ordering::Relaxed);
     let parsed = read
         .map_err(|e| e.to_string())
         .and_then(|_| parse(&line, expected));
@@ -285,7 +312,7 @@ fn peer_closed(stream: &TcpStream) -> bool {
 fn parse(line: &str, expected: &str) -> Result<Request, String> {
     let mut value: Value =
         serde_json::from_str(line).map_err(|e| format!("요청 형식이 잘못됐습니다: {e}"))?;
-    if value["token"].as_str() != Some(expected) {
+    if !same_token(value["token"].as_str().unwrap_or(""), expected) {
         return Err(TOKEN_ERROR.to_owned());
     }
     let args = value["args"]
