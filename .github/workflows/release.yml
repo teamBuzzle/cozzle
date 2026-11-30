@@ -126,7 +126,12 @@ jobs:
       # 알림 센터와 권한 요청이 제대로 돌려면 Developer ID 서명과 공증이 필요하다.
       # 서명 없는(ad-hoc) 번들은 UNUserNotificationCenter가 거절해 앱이 옛 NSUserNotificationCenter로 띄우고,
       # 권한을 허용해도 업데이트마다 서명이 바뀌어 다시 물을 수 있으며, 처음 열 때 Gatekeeper가 막는다.
-      # 아래 비밀값이 저장소 Secrets에 있으면 하드닝 런타임으로 서명·공증·스테이플하고, 없으면 ad-hoc 서명만 한다.
+      # 아래 비밀값이 저장소 Secrets에 있으면 하드닝 런타임으로 서명·공증·스테이플한다.
+      # Developer ID가 없으면 자체 서명 인증서(scripts/make-signing-cert.sh로 만든다)로 서명한다. 서명 요구 조건이
+      # "식별자 + 같은 인증서"라 업데이트해도 macOS가 같은 앱으로 보고 알림·폴더 권한을 다시 묻지 않는다.
+      # 그것도 없으면 ad-hoc 서명만 한다(빌드마다 요구 조건이 바뀐다). 두 경우 모두 공증은 없다.
+      #   MACOS_SELF_SIGNED_P12_BASE64  자체 서명 코드 서명 인증서(.p12)를 base64로
+      #   MACOS_SELF_SIGNED_PASSWORD    그 .p12 비밀번호
       #   MACOS_CERTIFICATE_P12_BASE64  Developer ID Application 인증서(.p12)를 base64로
       #   MACOS_CERTIFICATE_PASSWORD    그 .p12 비밀번호
       #   APPLE_API_KEY_P8_BASE64       공증용 App Store Connect API 키(.p8)를 base64로
@@ -145,27 +150,57 @@ jobs:
           API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           API_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
           PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 }}
+          SELF_P12: ${{ secrets.MACOS_SELF_SIGNED_P12_BASE64 }}
+          SELF_PASSWORD: ${{ secrets.MACOS_SELF_SIGNED_PASSWORD }}
         run: |
           app=dist/cozzle.app
           dmg="dist/cozzle-$TAG-macos-universal.dmg"
+          bundle_id=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")
           notarized=false
-          adhoc=false
-          if [ -z "$CERT_P12" ] || [ -z "$CERT_PASSWORD" ]; then
-            echo "No Developer ID certificate in secrets: ad-hoc signing only."
-            adhoc=true
-            codesign --force --deep --sign - "$app"
-            hdiutil create -volname cozzle -srcfolder "$app" -ov -format UDZO "$dmg"
-          else
-            keychain="$RUNNER_TEMP/cozzle-sign.keychain-db"
+          # Developer ID가 아니면 묶음마다(유니버설·아키텍처별) 다시 서명한다. 공증이 없으니 풀릴 것도 없다.
+          resign=false
+          keychain="$RUNNER_TEMP/cozzle-sign.keychain-db"
+          trap 'security delete-keychain "$keychain" 2>/dev/null; rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/cert.pem" "$RUNNER_TEMP/notary.p8"' EXIT
+          # .p12(base64, 비밀번호)를 이 작업만의 키체인에 넣는다.
+          import_p12() {
             keychain_password=$(openssl rand -hex 24)
-            trap 'security delete-keychain "$keychain" 2>/dev/null; rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/notary.p8"' EXIT
-            printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            printf '%s' "$1" | base64 --decode > "$RUNNER_TEMP/cert.p12"
             security create-keychain -p "$keychain_password" "$keychain"
             security set-keychain-settings -lut 3600 "$keychain"
             security unlock-keychain -p "$keychain_password" "$keychain"
-            security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
+            security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$2" -T /usr/bin/codesign >/dev/null
             security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
             security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          }
+          # 안쪽 실행 파일부터 서명하고, 앱의 서명 식별자는 번들 id로 고정한다(권한이 이 식별자에 붙는다).
+          # 하드닝 런타임은 공증할 때만 필요하므로 켜지 않는다(ad-hoc 서명과 같은 동작).
+          sign_plain() {
+            codesign --force --timestamp=none --sign "$identity" --entitlements assets/macos/cozzle.entitlements "$1/Contents/MacOS/cozzle-cli"
+            codesign --force --timestamp=none --sign "$identity" -i "$bundle_id" --entitlements assets/macos/cozzle.entitlements "$1"
+          }
+          if [ -z "$CERT_P12" ] || [ -z "$CERT_PASSWORD" ]; then
+            resign=true
+            identity=-
+            if [ -n "$SELF_P12" ] && [ -n "$SELF_PASSWORD" ]; then
+              echo "No Developer ID certificate in secrets: signing with the self-signed certificate."
+              import_p12 "$SELF_P12" "$SELF_PASSWORD"
+              # 자체 서명 인증서는 믿을 수 있는 루트가 아니라 -v 목록에 안 나올 수 있어, 이 러너에서만 코드 서명용으로 믿게 한다.
+              security find-certificate -a -p "$keychain" > "$RUNNER_TEMP/cert.pem"
+              sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$keychain" "$RUNNER_TEMP/cert.pem" \
+                || echo "Could not mark the self-signed certificate as trusted; signing with it anyway."
+              identity=$(security find-identity -p codesigning "$keychain" | awk '/^ *1\)/ { print $2; exit }')
+              if [ -z "$identity" ]; then
+                echo "The self-signed certificate has no code signing identity." >&2
+                exit 1
+              fi
+            else
+              echo "No signing certificate in secrets: ad-hoc signing only."
+            fi
+            sign_plain "$app"
+            codesign --verify --strict --verbose=2 "$app"
+            hdiutil create -volname cozzle -srcfolder "$app" -ov -format UDZO "$dmg"
+          else
+            import_p12 "$CERT_P12" "$CERT_PASSWORD"
             identity=$(security find-identity -v -p codesigning "$keychain" | awk -F'"' '/Developer ID Application/ { print $2; exit }')
             if [ -z "$identity" ]; then
               echo "The certificate has no Developer ID Application identity." >&2
@@ -225,7 +260,7 @@ jobs:
           # 앱 안 업데이트·설치 스크립트용으로 아키텍처 하나만 남긴 앱을 따로 묶는다(유니버설의 절반 크기).
           # 유니버설 zip·dmg는 처음 설치와 아키텍처용 zip을 모르는 옛 판을 위해 그대로 낸다.
           # 서명한 실행 파일은 아키텍처마다 서명을 따로 갖고 있어, 한쪽을 떼어내도 남은 쪽의 서명과 공증 표가 그대로다.
-          # 그래서 Developer ID 서명은 다시 하지 않고(다시 하면 공증이 풀린다) ad-hoc이면 유니버설 앱과 같은 방식으로 다시 서명한다.
+          # 그래서 Developer ID 서명은 다시 하지 않고(다시 하면 공증이 풀린다) 그 밖에는 유니버설 앱과 같은 방식으로 다시 서명한다.
           for arch in arm64 x86_64; do
             thin="$RUNNER_TEMP/thin-$arch/cozzle.app"
             rm -rf "$RUNNER_TEMP/thin-$arch"
@@ -235,7 +270,7 @@ jobs:
               lipo "$thin/Contents/MacOS/$exe" -thin "$arch" -output "$thin/Contents/MacOS/$exe.thin"
               mv "$thin/Contents/MacOS/$exe.thin" "$thin/Contents/MacOS/$exe"
             done
-            if [ "$adhoc" = true ]; then codesign --force --deep --sign - "$thin"; fi
+            if [ "$resign" = true ]; then sign_plain "$thin"; fi
             codesign --verify --deep --strict --verbose=2 "$thin"
             ditto -c -k --keepParent "$thin" "dist/cozzle-$TAG-macos-$arch.zip"
           done
@@ -371,7 +406,7 @@ jobs:
           **Install (macOS):** download the `.dmg`, drag cozzle to Applications.
           NOTE
           [ "$NOTARIZED" = true ] || cat >> notes.md <<'NOTE'
-          The app is not notarized yet, so on first launch right-click cozzle → Open (or run `xattr -dr com.apple.quarantine /Applications/cozzle.app`).
+          The app is not notarized, so macOS blocks the first launch of a dmg install (right-click → Open no longer works on macOS 15 and later). Install with `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh` to skip this, or try to open cozzle once, then click **Open Anyway** in System Settings → Privacy & Security (or run `xattr -cr /Applications/cozzle.app`).
           Without a Developer ID signature, macOS does not let cozzle use Notification Center, so cozzle shows notifications another way.
           NOTE
           cat >> notes.md <<'NOTE'

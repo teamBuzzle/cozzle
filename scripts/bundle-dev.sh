@@ -59,7 +59,9 @@ app=$target/cozzle.app
 assemble "$app" "$version" "$target"
 # 권한 사용 목적(엔타이틀먼트)까지 넣어 ad-hoc 서명한다. 서명이 바뀌면 macOS가 권한을 다시 물을 수 있다.
 codesign --force --sign - --entitlements assets/macos/cozzle.entitlements "$app/Contents/MacOS/cozzle-cli"
-codesign --force --sign - --entitlements assets/macos/cozzle.entitlements "$app"
+# 서명 식별자는 번들 id로 둔다(릴리스와 같게).
+codesign --force --sign - -i "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" \
+  --entitlements assets/macos/cozzle.entitlements "$app"
 echo "$app"
 if [ -z "${COZZLE_BUNDLE_NO_OPEN:-}" ]; then
   # shellcheck disable=SC2086
