@@ -240,15 +240,19 @@ fn serve(
     sender: &smol::channel::Sender<(Request, Reply)>,
     unchecked: &AtomicUsize,
 ) {
+    let mut waiting = true;
+    let read = read_request(&stream, expected, REQUEST_TIMEOUT, || {
+        unchecked.fetch_sub(1, Ordering::Relaxed);
+        waiting = false;
+    });
+    if waiting {
+        unchecked.fetch_sub(1, Ordering::Relaxed);
+    }
     let mut line = String::new();
-    let read = stream
-        .set_read_timeout(Some(REQUEST_TIMEOUT))
-        .and_then(|()| stream.try_clone())
-        .and_then(|s| BufReader::new(s).take(MAX_REQUEST).read_line(&mut line));
-    unchecked.fetch_sub(1, Ordering::Relaxed);
-    let parsed = read
-        .map_err(|e| e.to_string())
-        .and_then(|_| parse(&line, expected));
+    let parsed = read.and_then(|text| {
+        line = text;
+        parse(&line, expected)
+    });
     // 요청 줄에 비밀번호가 실려 왔을 수 있어 읽은 뒤 지운다.
     zeroize::Zeroize::zeroize(&mut line);
     let response = match parsed {
@@ -275,6 +279,62 @@ fn serve(
     };
     let mut stream = stream;
     let _ = writeln!(stream, "{body}");
+}
+
+/// Reads one request line. The token must come first (`{"token":"…"`, as cozzle-cli writes it) and arrive
+/// within `limit` in total, so a connection without it is dropped after a few bytes or at the deadline,
+/// however slowly it sends. `authed` runs once the token matched; the rest of the line has no deadline.
+fn read_request(
+    stream: &TcpStream,
+    expected: &str,
+    limit: std::time::Duration,
+    authed: impl FnOnce(),
+) -> Result<String, String> {
+    let mut reader = BufReader::new(Deadline {
+        stream,
+        until: Some(std::time::Instant::now() + limit),
+    });
+    let prefix = format!("{{\"token\":\"{expected}\"");
+    let mut head = vec![0u8; prefix.len()];
+    reader.read_exact(&mut head).map_err(|e| e.to_string())?;
+    let token = head
+        .strip_prefix(b"{\"token\":\"".as_slice())
+        .and_then(|t| t.strip_suffix(b"\"".as_slice()))
+        .and_then(|t| std::str::from_utf8(t).ok());
+    if !token.is_some_and(|t| same_token(t, expected)) {
+        return Err(TOKEN_ERROR.to_owned());
+    }
+    authed();
+    reader.get_mut().until = None;
+    let mut line = prefix;
+    reader
+        .take(MAX_REQUEST)
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    Ok(line)
+}
+
+/// A socket reader that fails once `until` has passed, whatever the size of each read.
+struct Deadline<'a> {
+    stream: &'a TcpStream,
+    until: Option<std::time::Instant>,
+}
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = match self.until {
+            Some(until) => Some(
+                until
+                    .checked_duration_since(std::time::Instant::now())
+                    .filter(|left| !left.is_zero())
+                    .ok_or(std::io::ErrorKind::TimedOut)?,
+            ),
+            None => None,
+        };
+        self.stream.set_read_timeout(left)?;
+        let mut stream = self.stream;
+        stream.read(buf)
+    }
 }
 
 /// 답을 기다리는 동안 0.25초마다 묻던 쪽이 끊었는지 본다. 끊었으면 None.
@@ -348,6 +408,49 @@ fn parse(line: &str, expected: &str) -> Result<Request, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sends `chunks` from a client, pausing `gap` between them, and reads the request on the server side.
+    fn read_from(chunks: Vec<&'static [u8]>, gap: std::time::Duration) -> (Result<String, String>, bool, std::time::Duration) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::thread::spawn(move || {
+            let mut s = TcpStream::connect(addr).unwrap();
+            for chunk in chunks {
+                if s.write_all(chunk).is_err() {
+                    return;
+                }
+                std::thread::sleep(gap);
+            }
+        });
+        let (stream, _) = listener.accept().unwrap();
+        let started = std::time::Instant::now();
+        let mut authed = false;
+        let read = read_request(&stream, "ab12", std::time::Duration::from_millis(300), || authed = true);
+        let took = started.elapsed();
+        drop(stream);
+        client.join().unwrap();
+        (read, authed, took)
+    }
+
+    #[test]
+    fn request_needs_the_token_first_and_in_time() {
+        use std::time::Duration;
+        let (read, authed, _) = read_from(
+            vec![b"{\"token\":\"ab12\",\"args\":[\"status\"],\"token\":\"ab12\"}\n"],
+            Duration::ZERO,
+        );
+        assert!(authed);
+        assert_eq!(parse(&read.unwrap(), "ab12").unwrap().args, vec!["status"]);
+        // Wrong token: refused after the prefix, without waiting for the rest.
+        let (read, authed, took) = read_from(vec![b"{\"token\":\"ffff\""], Duration::from_millis(700));
+        assert_eq!(read.unwrap_err(), TOKEN_ERROR);
+        assert!(!authed && took < Duration::from_millis(250), "{took:?}");
+        // A slow writer is cut at the total deadline, not kept alive by each byte.
+        let slow: Vec<&[u8]> = vec![b"{", b"\"", b"t", b"o", b"k", b"e", b"n", b"\"", b":"];
+        let (read, authed, took) = read_from(slow, Duration::from_millis(100));
+        assert!(read.is_err() && !authed);
+        assert!(took < Duration::from_millis(600), "{took:?}");
+    }
 
     #[test]
     fn rejects_wrong_token() {

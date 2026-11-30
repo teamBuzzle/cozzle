@@ -469,10 +469,20 @@ fn call_app(
     }
 }
 
+/// The request as one JSON line with the token first: the app checks it before reading the rest
+/// (`ipc::read_request`). The key repeats later in the object, which parses to the same value.
+fn request_line(body: &Value) -> String {
+    // The body can hold a secret, so wipe the copy.
+    let mut rest = body.to_string();
+    let line = format!("{{\"token\":{},{}", body["token"], &rest[1..]);
+    zeroize::Zeroize::zeroize(&mut rest);
+    line
+}
+
 /// 요청 한 줄을 보내고 답 한 줄을 받는다. 보낸 글(비밀값이 들었을 수 있다)은 바로 지운다.
 fn send(addr: &str, body: &Value) -> std::io::Result<Value> {
     let mut stream = TcpStream::connect(addr)?;
-    let mut text = body.to_string();
+    let mut text = request_line(body);
     let sent = writeln!(stream, "{text}");
     zeroize::Zeroize::zeroize(&mut text);
     sent?;
@@ -1061,6 +1071,14 @@ fn guide_file(name: &str, text: &str) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_line_puts_the_token_first() {
+        let body = json!({"args": ["tab", "list"], "token": "ab12", "tab": null});
+        let line = request_line(&body);
+        assert!(line.starts_with(r#"{"token":"ab12","#), "{line}");
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), body);
+    }
 
     #[test]
     fn quotes_for_shell() {
