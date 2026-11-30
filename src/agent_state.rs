@@ -714,6 +714,39 @@ pub fn decide(reported: Option<Option<State>>, stream: &Streaming, now: Instant)
     }
 }
 
+/// 잠자기를 막을 일인지. 답을 기다리는 것은 일이 아니다(사용자가 자리에 없으면 밤새 깨워 둘 이유가 없다).
+pub fn keeps_awake(state: Option<&State>) -> bool {
+    matches!(state, Some(State::Busy))
+}
+
+/// 끄면 잃을 것이 있는 터미널인지: 일하거나 답을 기다리는 에이전트, 에이전트가 없으면 앞에서 도는 프로그램.
+/// 프롬프트에 앉아 쉬는 에이전트와 셸은 잃을 것이 없다.
+pub fn holds_work(agent: bool, state: Option<&State>, program: bool) -> bool {
+    if agent { state.is_some() } else { program }
+}
+
+/// 일이 멈춘 뒤에도 잠자기 막기를 이만큼 더 둔다. 다음 차례를 잠깐 기다리는 사이에 잠들지 않게.
+pub const AWAKE_GRACE: Duration = Duration::from_secs(30);
+
+/// 잠자기 막기를 켜 둘지와 일이 멈춘 때. 켜기는 바로, 끄기는 일이 멈춘 뒤 `AWAKE_GRACE`가 지나서.
+/// `on`은 지금 막고 있는지, `want`는 막을 일이 있는지다. 설정을 끈 것은 부르는 쪽이 바로 끈다.
+pub fn awake_step(
+    on: bool,
+    want: bool,
+    idle: Option<Instant>,
+    now: Instant,
+) -> (bool, Option<Instant>) {
+    if want || !on {
+        return (want, None);
+    }
+    let since = idle.unwrap_or(now);
+    if now.duration_since(since) >= AWAKE_GRACE {
+        (false, None)
+    } else {
+        (true, Some(since))
+    }
+}
+
 /// 기록의 마지막 대화 줄이 사용자의 중단 표시인지. Claude Code 설정 폴더 안의 `.jsonl`만 읽는다.
 fn interrupted(transcript: &Path) -> bool {
     let inside = sessions::home_dir()
@@ -1564,5 +1597,34 @@ mod tests {
             tr_args("app.agent.waiting_what", &[("what", &"custom text")])
         );
         assert_eq!(waiting_body(None), tr("app.agent.waiting"));
+    }
+
+    /// 잠자기와 종료 확인이 같은 판단을 쓴다. 기다림은 일이 아니지만 끄면 잃는다.
+    #[test]
+    fn work_for_sleep_and_quit() {
+        let wait = State::Waiting {
+            what: None,
+            asks: true,
+        };
+        assert!(keeps_awake(Some(&State::Busy)));
+        assert!(!keeps_awake(Some(&wait)) && !keeps_awake(None));
+        assert!(holds_work(true, Some(&State::Busy), true));
+        assert!(holds_work(true, Some(&wait), true));
+        // 프롬프트에 앉은 에이전트는 앞 프로그램이어도 잃을 것이 없다.
+        assert!(!holds_work(true, None, true));
+        assert!(holds_work(false, None, true) && !holds_work(false, None, false));
+        // 켜기는 바로, 끄기는 30초 뒤.
+        let t = Instant::now();
+        assert_eq!(awake_step(false, true, None, t), (true, None));
+        assert_eq!(awake_step(false, false, None, t), (false, None));
+        assert_eq!(awake_step(true, false, None, t), (true, Some(t)));
+        let later = t + AWAKE_GRACE - Duration::from_secs(1);
+        assert_eq!(awake_step(true, false, Some(t), later), (true, Some(t)));
+        assert_eq!(
+            awake_step(true, false, Some(t), t + AWAKE_GRACE),
+            (false, None)
+        );
+        // 그사이 다시 일하면 처음부터 센다.
+        assert_eq!(awake_step(true, true, Some(t), later), (true, None));
     }
 }

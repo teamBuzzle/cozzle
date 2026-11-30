@@ -60,7 +60,7 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 - エージェントパネルの「構成」タブでワークスペースの Claude Code・Codex 構成（CLAUDE.md・AGENTS.md・スキル・ルール・コマンド・エージェント・MCP・プラグイン）を、「セッション」タブで最近のセッションを一覧して再開できます。
 - セッション復元: cozzle を終了して再起動すると、ワークスペース・タブ・ブラウザの URL が戻り、実行中だったエージェントセッションは `--resume` で続きから再開します。
 - スリープ防止: エージェントの実行中はマシンがスリープしないようにします（macOS は `caffeinate`、Linux は `systemd-inhibit`）。オフにもできます。
-- 権限確認のスキップ: Claude Code を `--permission-mode bypassPermissions`、Codex を `--dangerously-bypass-approvals-and-sandbox` で起動するトグルです。**デフォルトはオン**で、設定からオフにできます（[企業が cozzle を安心して使える理由](#enterprise)を参照）。
+- 権限確認のスキップ: Claude Code を `--permission-mode bypassPermissions`、Codex を `--dangerously-bypass-approvals-and-sandbox` で起動するトグルです。**デフォルトはオフ**で、設定からオンにできます。ターミナルで直接入力した起動にのみ付きます（[企業が cozzle を安心して使える理由](#enterprise)を参照）。
 
 ## エージェント向け cozzle CLI
 
@@ -130,7 +130,7 @@ Linux と Windows では `⌘` が `Ctrl` になり、文字キーには修飾�
 
 **cozzle がディスクに残すもの。** 設定と復元状態は `~/.config/cozzle/`（`settings.json`、`session.json`、インストールした拡張機能・ユーザースクリプト）に置きます。Claude・Codex のトークンと鍵は書き込みません。ブラウザに保存したログイン情報は、サイト・ユーザー名・メモだけを `~/.config/cozzle/logins.json` に置き、パスワードと 2 段階認証のシークレットは macOS キーチェーンにだけ、cozzle 専用の項目（サービス名 `Cozzle Browser Login`）として保存します。ブラウザタブは通常のブラウザと同じくログインを保つため、サイトの Cookie とデータを残します。OS の Web ビューのストアと、セッション Cookie だけを入れる `~/.config/cozzle/browser-session-cookies.plist`（本人のみ読める権限 600）です。設定 → ブラウザ → 詳細 → サイトデータ →「消去…」で両方を消せます。プロフィール画像は `~/.cache/cozzle/avatars` にキャッシュします。
 
-**エージェントの権限はあなたが決める。** 権限確認のスキップは、速さのためにデフォルトでオンです。承認を必須にするには、設定でスイッチをオフにするか、`~/.config/cozzle/settings.json` に `"bypassPermissions": false` を設定してください。以降に起動するすべての Claude Code・Codex セッションに適用されます。自分で渡したフラグが常に優先されます。
+**エージェントの権限はあなたが決める。** 権限確認のスキップはデフォルトでオフです。承認を省くには、設定でスイッチをオンにするか、`~/.config/cozzle/settings.json` に `"bypassPermissions": true` を設定してください。次に起動する Claude Code・Codex から、ターミナルで直接入力した起動にのみ適用されます（エージェントが実行する `claude -p`・`codex exec` には付きません）。自分で渡したフラグが常に優先されます。
 
 **慎重な Git 操作。** Git の画面には reset、強制プッシュ、ブランチ削除がありません。`-` で始まるブランチ名・タグ名・入力名は拒否し、Git がオプションとして解釈しないようにしています。
 

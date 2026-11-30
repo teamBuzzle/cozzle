@@ -532,9 +532,13 @@ fn agent_args(args: &[String]) -> String {
         format!("command {path}")
     };
     // 워크스페이스 파일은 권한 확인 생략을 끄기만 할 수 있다(settings::allowed).
-    let bypass = settings::Settings::load()
-        .with_overlay(&settings::Overlay::load(&workspace_root()))
-        .bypass_permissions;
+    // 설정 파일을 부를 때마다 읽으니 바꾸면 열린 터미널의 다음 실행부터 따른다.
+    // 셸 함수가 입출력이 모두 터미널일 때만 `COZZLE_AGENT_TTY=1`을 준다. 에이전트의 Bash 도구가 부른
+    // `claude -p`·`codex exec`나 파이프에 물린 실행은 권한 확인을 그대로 둔다.
+    let bypass = std::env::var("COZZLE_AGENT_TTY").is_ok_and(|v| v == "1")
+        && settings::Settings::load()
+            .with_overlay(&settings::Overlay::load(&workspace_root()))
+            .bypass_permissions;
     let mut out = vec![program];
     out.extend(inject(agent, user, bypass).iter().map(|a| quote(a)));
     out.join(" ")
@@ -543,7 +547,17 @@ fn agent_args(args: &[String]) -> String {
 /// 사용자 인자 앞에 cozzle 안내와 권한 옵션을 붙인 인자 목록.
 fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
     let first = user.first().map(String::as_str).unwrap_or_default();
-    let has = |flags: &[&str]| user.iter().any(|a| flags.contains(&a.as_str()));
+    // `--flag value`와 `--flag=value` 모두. 짧은 옵션은 `-s value`·`-svalue` 모두.
+    let has = |flags: &[&str]| {
+        user.iter().any(|a| {
+            flags.iter().any(|f| {
+                a == f
+                    || a.strip_prefix(f).is_some_and(|rest| {
+                        rest.starts_with('=') || (f.len() == 2 && !rest.is_empty())
+                    })
+            })
+        })
+    };
     let mut out: Vec<String> = Vec::new();
     match agent {
         "claude" if !CLAUDE_SUBCOMMANDS.contains(&first) => {
@@ -555,7 +569,16 @@ fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
                 ]),
                 None => out.extend(["--append-system-prompt".into(), GUIDE.into()]),
             }
-            if bypass && !has(&["--permission-mode", "--dangerously-skip-permissions"]) {
+            // 권한 방식을 이미 정한 실행은 그대로 둔다.
+            if bypass
+                && !has(&[
+                    "--permission-mode",
+                    "--allow-dangerously-skip-permissions",
+                    "--dangerously-skip-permissions",
+                    "--cloud",
+                    "--teleport",
+                ])
+            {
                 out.extend(["--permission-mode".into(), "bypassPermissions".into()]);
             }
             // `--settings`는 한 번만 받아 마지막 값이 이긴다. 사용자가 직접 주면 그쪽을 그대로 둔다.
@@ -573,7 +596,17 @@ fn inject(agent: &str, user: &[String], bypass: bool) -> Vec<String> {
                 "-c".into(),
                 format!("developer_instructions={}", Value::from(GUIDE)),
             ]);
-            if bypass && !has(&["--dangerously-bypass-approvals-and-sandbox", "--yolo"]) {
+            if bypass
+                && !has(&[
+                    "--dangerously-bypass-approvals-and-sandbox",
+                    "--yolo",
+                    "--full-auto",
+                    "-s",
+                    "--sandbox",
+                    "-a",
+                    "--ask-for-approval",
+                ])
+            {
                 out.push("--dangerously-bypass-approvals-and-sandbox".into());
             }
         }
@@ -902,6 +935,28 @@ mod tests {
         assert!(chat.iter().any(|a| a.starts_with("--append-system-prompt")));
         assert_eq!(chat.last().unwrap(), "fix it");
         assert!(chat.contains(&"bypassPermissions".to_owned()));
+        // 권한 방식을 이미 정한 실행은 건드리지 않는다.
+        for own in [
+            &["--permission-mode", "plan"][..],
+            &["--permission-mode=plan"],
+            &["--allow-dangerously-skip-permissions"],
+            &["--cloud"],
+        ] {
+            assert!(!inject("claude", &args(own), true).contains(&"bypassPermissions".to_owned()));
+        }
+        let yolo = "--dangerously-bypass-approvals-and-sandbox".to_owned();
+        assert!(inject("codex", &[], true).contains(&yolo));
+        for own in [
+            &["-s", "read-only"][..],
+            &["-sread-only"],
+            &["--sandbox=workspace-write"],
+            &["-a", "never"],
+            &["--full-auto"],
+        ] {
+            assert!(!inject("codex", &args(own), true).contains(&yolo));
+        }
+        // 짧은 옵션 이름은 같은 글자로 시작하는 다른 옵션과 섞이지 않는다.
+        assert!(inject("codex", &args(&["--search"]), true).contains(&yolo));
         let settings = chat.iter().position(|a| a == "--settings").unwrap();
         let line: Value = serde_json::from_str(&chat[settings + 1]).unwrap();
         assert!(

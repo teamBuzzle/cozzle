@@ -55,9 +55,9 @@ cozzle 터미널(셸이 zsh·bash·sh일 때)에는 `claude`·`codex` 셸 함수
 | 도구 | 붙는 인자 | 조건 |
 |---|---|---|
 | Claude Code | `--append-system-prompt <cozzle 안내>` | 항상 |
-| Claude Code | `--permission-mode bypassPermissions` | [권한 확인 없이 실행](#권한-확인-없이-실행)이 켜져 있고, 직접 `--permission-mode`나 `--dangerously-skip-permissions`를 주지 않았을 때 |
+| Claude Code | `--permission-mode bypassPermissions` | [권한 확인 없이 실행](#권한-확인-없이-실행)이 켜져 있고, 터미널에서 직접 입력했고(입력·출력이 모두 터미널), 권한 방식을 직접 정하지 않았을 때(`--permission-mode`, `--allow-dangerously-skip-permissions`, `--dangerously-skip-permissions`, `--cloud`, `--teleport`) |
 | Codex | `-c developer_instructions=<cozzle 안내>` | 항상 |
-| Codex | `--dangerously-bypass-approvals-and-sandbox` | 권한 확인 없이 실행이 켜져 있고, 직접 그 옵션이나 `--yolo`를 주지 않았을 때 |
+| Codex | `--dangerously-bypass-approvals-and-sandbox` | 권한 확인 없이 실행이 켜져 있고, 터미널에서 직접 입력했고, 그 옵션이나 `--yolo`, `--full-auto`, `-s`/`--sandbox`, `-a`/`--ask-for-approval`을 직접 주지 않았을 때 |
 
 `claude mcp list`, `claude update`, `codex login`, `--version`, `--help` 같은 하위 명령에는 아무것도 붙이지 않습니다. 안내 없이 원래 명령을 쓰려면 `command claude`, `command codex`로 실행하세요.
 
@@ -118,15 +118,17 @@ Codex는 Codex 프로세스가 열어 둔 파일로 탭의 세션 기록을 찾�
 
 ## 권한 확인 없이 실행
 
-[설정](Settings-ko.md#에이전트) → 에이전트 → **권한 확인 없이 실행**. 기본값은 **켜짐**입니다.
+[설정](Settings-ko.md#에이전트) → 에이전트 → **권한 확인 없이 실행**. 기본값은 **꺼짐**입니다. `~/.config/cozzle/settings.json`에 이미 `"bypassPermissions": true`가 있으면 그대로 따릅니다.
 
-켜져 있으면 에이전트가 파일 수정·명령 실행마다 묻지 않습니다. Codex는 샌드박스도 끕니다. 에이전트가 하는 일을 일일이 승인하고 싶으면 끄세요. 바꾼 값은 **새로 여는** Claude Code·Codex부터 적용됩니다. 직접 준 권한 옵션이 늘 이깁니다. 워크스페이스 설정 파일은 이 항목을 끄기만 할 수 있습니다.
+켜져 있으면 에이전트가 파일 수정·명령 실행마다 묻지 않습니다. Codex는 샌드박스도 끕니다. 터미널에서 `claude`나 `codex`를 직접 입력할 때만 붙습니다. 에이전트가 자기 셸 도구로 돌린 `claude -p`·`codex exec`나 입력·출력이 파이프인 명령은 권한 확인과 샌드박스를 그대로 둡니다. cozzle은 에이전트를 띄울 때마다 설정을 읽으므로, 바꾼 값은 이미 열린 터미널에서도 다음 실행부터 적용됩니다. 직접 준 권한 옵션이 늘 이깁니다. 워크스페이스 설정 파일은 이 항목을 끄기만 할 수 있습니다.
 
 ## 작업 중 잠자기 막기
 
 [설정](Settings-ko.md#에이전트) → 에이전트 → **작업 중 잠자기 막기**. 기본값은 켜짐입니다.
 
-cozzle 터미널에서 Claude Code나 Codex가 도는 동안 화면이 꺼지거나 컴퓨터가 잠들지 않게 합니다. 에이전트가 모두 끝나거나 cozzle이 꺼지면 풀립니다.
+cozzle 터미널에서 Claude Code나 Codex가 일하는 동안 화면이 꺼지거나 컴퓨터가 잠들지 않게 합니다. 답을 기다리는 에이전트는 일하는 것으로 치지 않습니다. 마지막 에이전트가 일을 멈추고 30초 뒤에 풀리고, 설정을 끄면 바로 풀립니다.
+
+종료할 때 **백그라운드에서 계속**을 고르면([터미널](Terminal-ko.md#다시-켜도-살아-있는-터미널)) 터미널 호스트가 이어 맡습니다. 붙은 cozzle 앱이 없고 일하는 에이전트가 있는 동안 `caffeinate -i -w <호스트 pid>`를 돌립니다(시스템만 깨워 두고 화면은 꺼질 수 있음). macOS만.
 
 | 운영체제 | 방법 |
 |---|---|

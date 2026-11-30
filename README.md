@@ -60,7 +60,7 @@ Windows (x86_64): download `cozzle-<version>-windows-x86_64.zip` from [Releases]
 - Agent panel shows the workspace's Claude Code and Codex setup (CLAUDE.md, AGENTS.md, skills, rules, commands, agents, MCP servers, plugins) and, in its Sessions tab, recent sessions to resume.
 - Session restore: quit and reopen cozzle and your workspaces, tabs and browser addresses come back, and agent sessions that were running continue with `--resume`.
 - Keep awake: while an agent is running, cozzle stops the machine from sleeping (`caffeinate` on macOS, `systemd-inhibit` on Linux). Can be turned off.
-- Skip permission prompts: a toggle that starts Claude Code with `--permission-mode bypassPermissions` and Codex with `--dangerously-bypass-approvals-and-sandbox`. **It is on by default**; turn it off in Settings (see [Why enterprises can trust cozzle](#enterprise)).
+- Skip permission prompts: a toggle that starts Claude Code with `--permission-mode bypassPermissions` and Codex with `--dangerously-bypass-approvals-and-sandbox`. **It is off by default**; turn it on in Settings. It applies only to commands you type in a terminal (see [Why enterprises can trust cozzle](#enterprise)).
 
 ## cozzle CLI for agents
 
@@ -130,7 +130,7 @@ On Linux and Windows, `⌘` becomes `Ctrl`, and letter keys get an extra modifie
 
 **What cozzle keeps on disk.** Settings and the restore state live in `~/.config/cozzle/` (`settings.json`, `session.json`, installed extensions and user scripts). cozzle never writes your Claude or Codex tokens or keys. Saved browser logins keep only the site, user name and note in `~/.config/cozzle/logins.json`; their passwords and two-factor secrets go only into the macOS Keychain, as cozzle's own items with the service name `Cozzle Browser Login`. Like any browser, the browser tab keeps site cookies and data so you stay signed in: in the operating system's web view store, plus session-only cookies in `~/.config/cozzle/browser-session-cookies.plist` (readable only by you, mode 600). Settings → Browser → Advanced → Site data → "Clear…" removes both. Avatar images are cached in `~/.cache/cozzle/avatars`.
 
-**You control agent permissions.** Skipping permission prompts is on by default for speed. To require approvals, turn off the switch in Settings, or set `"bypassPermissions": false` in `~/.config/cozzle/settings.json`. It applies to every Claude Code and Codex session started afterwards. Flags you pass yourself always win.
+**You control agent permissions.** Skipping permission prompts is off by default. To skip approvals, turn on the switch in Settings, or set `"bypassPermissions": true` in `~/.config/cozzle/settings.json`. It applies from the next Claude Code or Codex start, and only to commands typed in a terminal (not to `claude -p` or `codex exec` that an agent runs). Flags you pass yourself always win.
 
 **Conservative Git actions.** The Git UI does not offer reset, force push or branch deletion. Branch, tag or entered names that start with `-` are refused, so they cannot be read by Git as options.
 

@@ -81,8 +81,8 @@ Agents only read values, with `cozzle settings`. See [cozzle CLI](Cozzle-CLI.md#
 
 | Setting | Default | Description |
 |---|---|---|
-| Skip permission prompts (권한 확인 없이 실행) | On | Runs Claude Code and Codex started in cozzle terminals without permission prompts. Applies to sessions started afterwards. See [AI agents](AI-Agents.md#skip-permission-prompts) |
-| Prevent sleep while working (작업 중 잠자기 막기) | On | Keeps the screen on and the computer awake while Claude Code or Codex runs. macOS and Linux only. See [AI agents](AI-Agents.md#prevent-sleep-while-working) |
+| Skip permission prompts (권한 확인 없이 실행) | Off | Runs Claude Code and Codex typed in cozzle terminals without permission prompts. Applies from the next start, also in open terminals. See [AI agents](AI-Agents.md#skip-permission-prompts) |
+| Prevent sleep while working (작업 중 잠자기 막기) | On | Keeps the screen on and the computer awake while Claude Code or Codex works (not while it waits for you), until 30 seconds after it stops. macOS and Linux only. See [AI agents](AI-Agents.md#prevent-sleep-while-working) |
 
 ## Terminal
 
@@ -162,7 +162,7 @@ User settings are in `~/.config/cozzle/settings.json` (`%USERPROFILE%\.config\co
   "terminalFontSize": 13.0,
   "terminalTheme": "dark",
   "terminalShell": null,
-  "bypassPermissions": true,
+  "bypassPermissions": false,
   "keepAwake": true,
   "systemNotifications": true,
   "language": "system",

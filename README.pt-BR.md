@@ -60,7 +60,7 @@ Windows (x86_64): baixe `cozzle-<versão>-windows-x86_64.zip` em [Releases](http
 - O painel Agente mostra a configuração do Claude Code e do Codex no workspace (CLAUDE.md, AGENTS.md, skills, regras, comandos, agentes, MCP, plugins) e, na aba Sessões, as sessões recentes para retomar.
 - Restauração de sessão: feche e reabra o cozzle e seus workspaces, abas e endereços do navegador voltam; as sessões de agentes que estavam rodando continuam com `--resume`.
 - Manter acordado: enquanto um agente está rodando, o cozzle impede que a máquina entre em repouso (`caffeinate` no macOS, `systemd-inhibit` no Linux). Pode ser desativado.
-- Pular confirmações de permissão: uma chave que inicia o Claude Code com `--permission-mode bypassPermissions` e o Codex com `--dangerously-bypass-approvals-and-sandbox`. **Vem ativada por padrão**; desative em Configurações (veja [Por que empresas podem confiar no cozzle](#enterprise)).
+- Pular confirmações de permissão: uma chave que inicia o Claude Code com `--permission-mode bypassPermissions` e o Codex com `--dangerously-bypass-approvals-and-sandbox`. **Vem desativada por padrão**; ative em Configurações. Só vale para comandos digitados no terminal (veja [Por que empresas podem confiar no cozzle](#enterprise)).
 
 ## CLI do cozzle para agentes
 
@@ -130,7 +130,7 @@ No Linux e no Windows, `⌘` vira `Ctrl`, e as teclas de letra ganham um modific
 
 **O que o cozzle guarda no disco.** Configurações e o estado de restauração ficam em `~/.config/cozzle/` (`settings.json`, `session.json`, extensões e scripts de usuário instalados). O cozzle nunca grava seus tokens do Claude ou do Codex nem chaves. Dos logins salvos no navegador, só o site, o usuário e a nota ficam em `~/.config/cozzle/logins.json`; as senhas e os segredos de verificação em duas etapas vão apenas para o Keychain do macOS, como itens do próprio cozzle com o nome de serviço `Cozzle Browser Login`. Como qualquer navegador, a aba de navegador mantém cookies e dados dos sites para você continuar conectado: no armazenamento do web view do sistema operacional e, apenas para cookies de sessão, em `~/.config/cozzle/browser-session-cookies.plist` (legível só por você, modo 600). Configurações → Navegador → Avançado → Dados de sites → "Limpar…" remove os dois. Avatares ficam em cache em `~/.cache/cozzle/avatars`.
 
-**Você controla as permissões dos agentes.** Pular confirmações de permissão vem ativado por padrão, para ganhar velocidade. Para exigir aprovações, desligue a chave em Configurações ou defina `"bypassPermissions": false` em `~/.config/cozzle/settings.json`. Isso vale para todas as sessões do Claude Code e do Codex iniciadas depois. As flags que você passa por conta própria sempre têm prioridade.
+**Você controla as permissões dos agentes.** Pular confirmações de permissão vem desativado por padrão. Para pular aprovações, ligue a chave em Configurações ou defina `"bypassPermissions": true` em `~/.config/cozzle/settings.json`. Isso vale a partir do próximo início do Claude Code ou do Codex, e só para comandos digitados no terminal (não para `claude -p` ou `codex exec` executados por um agente). As flags que você passa por conta própria sempre têm prioridade.
 
 **Ações de Git conservadoras.** A interface do Git não oferece reset, push forçado nem exclusão de branch. Nomes de branch, tag ou digitados que começam com `-` são recusados, para que o Git não os leia como opções.
 

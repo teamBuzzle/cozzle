@@ -112,7 +112,7 @@ pub struct Settings {
     pub shell_args: String,
     pub start_dir: &'static str,
     pub scrollback: &'static str,
-    /// cozzle 터미널에서 연 Claude Code·Codex를 권한 확인 없이 돌린다.
+    /// cozzle 터미널에서 연 Claude Code·Codex를 권한 확인 없이 돌린다. 기본은 끔이고, 파일에 켜 둔 값은 따른다.
     pub bypass_permissions: bool,
     /// 에이전트가 돌고 있는 동안 화면이 꺼지거나 잠자지 않게 한다.
     pub keep_awake: bool,
@@ -769,7 +769,7 @@ impl Settings {
             shell_args: text(&value["terminalShellArgs"]).unwrap_or_default(),
             start_dir: pick(&value["terminalStartDir"], START_DIRS),
             scrollback: pick(&value["terminalScrollback"], SCROLLBACK),
-            bypass_permissions: flag("bypassPermissions", true),
+            bypass_permissions: flag("bypassPermissions", false),
             keep_awake: flag("keepAwake", true),
             persistent_terminals: flag("persistentTerminals", true),
             system_notifications: flag("systemNotifications", true),
@@ -1228,7 +1228,7 @@ mod tests {
         let before = Settings::default();
         let after = Settings {
             terminal_font_size: 20.,
-            bypass_permissions: true,
+            bypass_permissions: false,
             keep_awake: false,
             ..before.clone()
         };

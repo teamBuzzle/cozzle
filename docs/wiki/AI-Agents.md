@@ -55,9 +55,9 @@ cozzle terminals (when the shell is zsh, bash or sh) define `claude` and `codex`
 | Tool | Added arguments | When |
 |---|---|---|
 | Claude Code | `--append-system-prompt <cozzle guide>` | Always |
-| Claude Code | `--permission-mode bypassPermissions` | [Skip permission prompts](#skip-permission-prompts) is on, and you did not pass `--permission-mode` or `--dangerously-skip-permissions` yourself |
+| Claude Code | `--permission-mode bypassPermissions` | [Skip permission prompts](#skip-permission-prompts) is on, you typed the command in a terminal (input and output are both the terminal), and you did not choose a permission mode yourself (`--permission-mode`, `--allow-dangerously-skip-permissions`, `--dangerously-skip-permissions`, `--cloud`, `--teleport`) |
 | Codex | `-c developer_instructions=<cozzle guide>` | Always |
-| Codex | `--dangerously-bypass-approvals-and-sandbox` | Skip permission prompts is on, and you did not pass that option or `--yolo` yourself |
+| Codex | `--dangerously-bypass-approvals-and-sandbox` | Skip permission prompts is on, you typed the command in a terminal, and you did not pass that option, `--yolo`, `--full-auto`, `-s`/`--sandbox` or `-a`/`--ask-for-approval` yourself |
 
 Subcommands such as `claude mcp list`, `claude update`, `codex login`, `--version` and `--help` get nothing. To run the original command without the guide, use `command claude` or `command codex`.
 
@@ -118,15 +118,17 @@ The **Configuration** (구성) tab of the [Agent section](Side-Panels.md#agent) 
 
 ## Skip permission prompts
 
-[Settings](Settings.md#agent) → Agent → **Skip permission prompts** (권한 확인 없이 실행). It is **on** by default.
+[Settings](Settings.md#agent) → Agent → **Skip permission prompts** (권한 확인 없이 실행). It is **off** by default. If your `~/.config/cozzle/settings.json` already says `"bypassPermissions": true`, that stays.
 
-When it is on, the agent does not ask before each file change or command. For Codex, it also turns off the sandbox. Turn it off if you want to approve each action. The change applies to Claude Code and Codex sessions that you **start afterwards**. Options that you pass yourself always win. A workspace settings file can only turn this setting off.
+When it is on, the agent does not ask before each file change or command. For Codex, it also turns off the sandbox. It applies only when you type `claude` or `codex` in a terminal: a `claude -p` or `codex exec` that an agent runs with its own shell tool, or a command whose input or output is a pipe, keeps its permission prompts and sandbox. cozzle reads the setting each time you start an agent, so a change applies to the next start, also in terminals that are already open. Options that you pass yourself always win. A workspace settings file can only turn this setting off.
 
 ## Prevent sleep while working
 
 [Settings](Settings.md#agent) → Agent → **Prevent sleep while working** (작업 중 잠자기 막기). It is on by default.
 
-While Claude Code or Codex runs in a cozzle terminal, the screen does not turn off and the computer does not sleep. This ends when all agents finish or cozzle quits.
+While Claude Code or Codex is working in a cozzle terminal, the screen does not turn off and the computer does not sleep. An agent that waits for your answer is not working. It ends 30 seconds after the last agent stops working, or right away when you turn the setting off.
+
+If you quit with **Keep Running in Background** (see [Terminal](Terminal.md#terminals-survive-restarts)), the terminal host takes over: while no cozzle app is attached and an agent is working, it runs `caffeinate -i -w <host pid>` (the system stays awake, the screen may turn off). macOS only.
 
 | Operating system | Method |
 |---|---|

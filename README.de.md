@@ -60,7 +60,7 @@ Windows (x86_64): `cozzle-<Version>-windows-x86_64.zip` von [Releases](https://g
 - Das Agent-Panel zeigt die Claude-Code- und Codex-Konfiguration des Workspaces (CLAUDE.md, AGENTS.md, Skills, Regeln, Befehle, Agenten, MCP, Plugins) und im Tab Sitzungen die letzten Sitzungen zum Fortsetzen.
 - Sitzungswiederherstellung: Nach Beenden und erneutem Öffnen von cozzle sind Workspaces, Tabs und Browser-Adressen wieder da, und laufende Agent-Sitzungen werden mit `--resume` fortgesetzt.
 - Wach halten: Solange ein Agent läuft, verhindert cozzle den Ruhezustand (`caffeinate` unter macOS, `systemd-inhibit` unter Linux). Abschaltbar.
-- Berechtigungsabfragen überspringen: ein Schalter, der Claude Code mit `--permission-mode bypassPermissions` und Codex mit `--dangerously-bypass-approvals-and-sandbox` startet. **Er ist standardmäßig an**; du kannst ihn in den Einstellungen ausschalten (siehe [Warum Unternehmen cozzle vertrauen können](#enterprise)).
+- Berechtigungsabfragen überspringen: ein Schalter, der Claude Code mit `--permission-mode bypassPermissions` und Codex mit `--dangerously-bypass-approvals-and-sandbox` startet. **Er ist standardmäßig aus**; du kannst ihn in den Einstellungen einschalten. Er gilt nur für Befehle, die du im Terminal eintippst (siehe [Warum Unternehmen cozzle vertrauen können](#enterprise)).
 
 ## cozzle-CLI für Agenten
 
@@ -130,7 +130,7 @@ Unter Linux und Windows wird `⌘` zu `Ctrl`, und Buchstabentasten bekommen eine
 
 **Was cozzle auf der Festplatte speichert.** Einstellungen und Wiederherstellungsstand liegen in `~/.config/cozzle/` (`settings.json`, `session.json`, installierte Erweiterungen und User-Skripte). cozzle schreibt niemals deine Claude- oder Codex-Tokens oder Schlüssel. Von im Browser gespeicherten Logins liegen nur Website, Benutzername und Notiz in `~/.config/cozzle/logins.json`; Passwörter und Geheimnisse für die Zwei-Faktor-Anmeldung kommen ausschließlich in den macOS-Schlüsselbund, als eigene Einträge von cozzle mit dem Dienstnamen `Cozzle Browser Login`. Wie jeder Browser behält der Browser-Tab Cookies und Website-Daten, damit du angemeldet bleibst: im Web-View-Speicher des Betriebssystems und, nur für Sitzungscookies, in `~/.config/cozzle/browser-session-cookies.plist` (nur für dich lesbar, Modus 600). Einstellungen → Browser → Erweitert → Websitedaten → „Löschen…“ entfernt beides. Avatare werden in `~/.cache/cozzle/avatars` zwischengespeichert.
 
-**Du bestimmst die Berechtigungen der Agenten.** Das Überspringen von Berechtigungsabfragen ist der Geschwindigkeit wegen standardmäßig an. Um Freigaben zu verlangen, schalte den Schalter in den Einstellungen aus oder setze `"bypassPermissions": false` in `~/.config/cozzle/settings.json`. Das gilt für alle danach gestarteten Claude-Code- und Codex-Sitzungen. Selbst übergebene Flags haben immer Vorrang.
+**Du bestimmst die Berechtigungen der Agenten.** Das Überspringen von Berechtigungsabfragen ist standardmäßig aus. Um Freigaben zu überspringen, schalte den Schalter in den Einstellungen ein oder setze `"bypassPermissions": true` in `~/.config/cozzle/settings.json`. Das gilt ab dem nächsten Start von Claude Code oder Codex und nur für im Terminal eingetippte Befehle (nicht für `claude -p` oder `codex exec`, die ein Agent startet). Selbst übergebene Flags haben immer Vorrang.
 
 **Zurückhaltende Git-Aktionen.** Die Git-Oberfläche bietet weder reset noch Force-Push noch das Löschen von Branches. Branch-, Tag- oder eingegebene Namen, die mit `-` beginnen, werden abgelehnt, damit Git sie nicht als Optionen liest.
 

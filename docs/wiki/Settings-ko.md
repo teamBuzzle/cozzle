@@ -81,8 +81,8 @@ cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 
 | 항목 | 기본값 | 설명 |
 |---|---|---|
-| 권한 확인 없이 실행 | 켜짐 | cozzle 터미널에서 연 Claude Code·Codex를 권한 확인 없이 돌립니다. 새로 여는 세션부터 적용. [AI 에이전트](AI-Agents-ko.md#권한-확인-없이-실행) |
-| 작업 중 잠자기 막기 | 켜짐 | Claude Code·Codex가 도는 동안 화면이 꺼지거나 잠들지 않게 합니다. macOS·Linux만. [AI 에이전트](AI-Agents-ko.md#작업-중-잠자기-막기) |
+| 권한 확인 없이 실행 | 꺼짐 | cozzle 터미널에서 직접 입력한 Claude Code·Codex를 권한 확인 없이 돌립니다. 열린 터미널에서도 다음 실행부터 적용. [AI 에이전트](AI-Agents-ko.md#권한-확인-없이-실행) |
+| 작업 중 잠자기 막기 | 켜짐 | Claude Code·Codex가 일하는 동안(답을 기다릴 때는 빼고) 화면이 꺼지거나 잠들지 않게 하고, 멈춘 뒤 30초에 풉니다. macOS·Linux만. [AI 에이전트](AI-Agents-ko.md#작업-중-잠자기-막기) |
 
 ## 터미널
 
@@ -162,7 +162,7 @@ cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
   "terminalFontSize": 13.0,
   "terminalTheme": "dark",
   "terminalShell": null,
-  "bypassPermissions": true,
+  "bypassPermissions": false,
   "keepAwake": true,
   "systemNotifications": true,
   "language": "system",

@@ -60,7 +60,7 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - 에이전트 패널의 구성 탭에서 이 워크스페이스의 Claude Code·Codex 구성(CLAUDE.md·AGENTS.md·스킬·규칙·명령·에이전트·MCP·플러그인)을, 세션 탭에서 최근 세션을 보고 이어서 엽니다.
 - 세션 복원: cozzle을 껐다 켜면 워크스페이스·탭·브라우저 주소가 돌아오고, 돌던 에이전트 세션은 `--resume`으로 이어집니다.
 - 잠자기 방지: 에이전트가 도는 동안 컴퓨터가 잠들지 않게 합니다(macOS `caffeinate`, Linux `systemd-inhibit`). 끌 수 있습니다.
-- 권한 확인 생략: Claude Code는 `--permission-mode bypassPermissions`, Codex는 `--dangerously-bypass-approvals-and-sandbox`로 띄우는 토글입니다. **기본값은 켜짐**이고 설정에서 끌 수 있습니다([기업이 cozzle을 믿고 쓸 수 있는 이유](#enterprise) 참고).
+- 권한 확인 생략: Claude Code는 `--permission-mode bypassPermissions`, Codex는 `--dangerously-bypass-approvals-and-sandbox`로 띄우는 토글입니다. **기본값은 꺼짐**이고 설정에서 켤 수 있습니다. 터미널에서 직접 입력한 실행에만 붙습니다([기업이 cozzle을 믿고 쓸 수 있는 이유](#enterprise) 참고).
 
 ## 에이전트용 cozzle CLI
 
@@ -130,7 +130,7 @@ Linux와 Windows에서는 `⌘`가 `Ctrl`이 되고, 글자 키에는 수정 키
 
 **cozzle이 디스크에 남기는 것.** 설정과 복원 상태는 `~/.config/cozzle/`(`settings.json`, `session.json`, 설치한 확장·사용자 스크립트)에 둡니다. Claude·Codex 토큰과 키는 쓰지 않습니다. 브라우저에 저장한 로그인은 사이트·아이디·메모만 `~/.config/cozzle/logins.json`에 두고, 비밀번호와 2단계 인증 비밀값은 macOS 키체인에만 cozzle 전용 항목(서비스 이름 `Cozzle Browser Login`)으로 넣습니다. 브라우저 탭은 일반 브라우저처럼 로그인이 유지되도록 사이트 쿠키와 데이터를 남깁니다. 운영체제 웹뷰 저장소와, 세션 쿠키만 따로 담는 `~/.config/cozzle/browser-session-cookies.plist`(본인만 읽을 수 있는 권한 600)입니다. 설정 → 브라우저 → 고급 → 사이트 데이터 → "지우기…"로 둘 다 지울 수 있습니다. 프로필 이미지는 `~/.cache/cozzle/avatars`에 캐시합니다.
 
-**에이전트 권한은 사용자가 정합니다.** 권한 확인 생략은 속도를 위해 기본으로 켜져 있습니다. 승인을 받게 하려면 설정에서 스위치를 끄거나 `~/.config/cozzle/settings.json`에 `"bypassPermissions": false`를 넣으세요. 그 뒤로 시작하는 모든 Claude Code·Codex 세션에 적용됩니다. 사용자가 직접 넘긴 옵션이 늘 우선합니다.
+**에이전트 권한은 사용자가 정합니다.** 권한 확인 생략은 기본으로 꺼져 있습니다. 승인을 건너뛰려면 설정에서 스위치를 켜거나 `~/.config/cozzle/settings.json`에 `"bypassPermissions": true`를 넣으세요. 다음에 시작하는 Claude Code·Codex부터, 터미널에서 직접 입력한 실행에만 적용됩니다(에이전트가 돌린 `claude -p`·`codex exec`에는 붙지 않음). 사용자가 직접 넘긴 옵션이 늘 우선합니다.
 
 **보수적인 Git 동작.** Git 화면에는 reset, 강제 푸시, 브랜치 삭제가 없습니다. `-`로 시작하는 브랜치·태그·입력 이름은 거절해 Git이 옵션으로 읽지 못하게 합니다.
 

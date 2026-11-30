@@ -60,7 +60,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - 智能体面板的“配置”页列出当前工作区的 Claude Code 和 Codex 配置（CLAUDE.md、AGENTS.md、技能、规则、命令、智能体、MCP、插件），“会话”页列出最近的会话并可以恢复。
 - 会话恢复：退出后重新打开 cozzle，工作区、标签页和浏览器地址都会恢复，之前运行中的智能体会话通过 `--resume` 继续。
 - 防止休眠：智能体运行期间阻止电脑休眠（macOS 用 `caffeinate`，Linux 用 `systemd-inhibit`），可以关闭。
-- 跳过权限确认：一个开关，以 `--permission-mode bypassPermissions` 启动 Claude Code，以 `--dangerously-bypass-approvals-and-sandbox` 启动 Codex。**默认开启**，可以在设置中关闭（见[企业为什么可以放心使用 cozzle](#enterprise)）。
+- 跳过权限确认：一个开关，以 `--permission-mode bypassPermissions` 启动 Claude Code，以 `--dangerously-bypass-approvals-and-sandbox` 启动 Codex。**默认关闭**，可以在设置中开启。只对在终端中直接输入的命令生效（见[企业为什么可以放心使用 cozzle](#enterprise)）。
 
 ## 面向智能体的 cozzle CLI
 
@@ -130,7 +130,7 @@ cozzle notify "完成" "测试通过"
 
 **cozzle 在磁盘上保存的内容。** 设置和恢复状态保存在 `~/.config/cozzle/`（`settings.json`、`session.json`、已安装的扩展和用户脚本）。cozzle 不会写入 Claude 或 Codex 的令牌或密钥。浏览器中保存的登录信息只把网站、用户名和备注放在 `~/.config/cozzle/logins.json`；密码和两步验证密钥只存入 macOS 钥匙串，作为 cozzle 自己的条目（服务名 `Cozzle Browser Login`）。和普通浏览器一样，浏览器标签页会保留网站 Cookie 和数据以保持登录：保存在操作系统 WebView 的存储中，会话 Cookie 另存于 `~/.config/cozzle/browser-session-cookies.plist`（仅本人可读，权限 600）。在 设置 → 浏览器 → 高级 → 网站数据 →“清除…”可同时清除两者。头像缓存在 `~/.cache/cozzle/avatars`。
 
-**智能体权限由你决定。** 为了效率，跳过权限确认默认开启。如果需要审批，可以在设置中关闭开关，或在 `~/.config/cozzle/settings.json` 中设置 `"bypassPermissions": false`。此后启动的所有 Claude Code 和 Codex 会话都会生效。你自己传入的参数始终优先。
+**智能体权限由你决定。** 跳过权限确认默认关闭。如需跳过审批，可以在设置中开启开关，或在 `~/.config/cozzle/settings.json` 中设置 `"bypassPermissions": true`。从下次启动的 Claude Code 和 Codex 起生效，且只对在终端中直接输入的命令生效（智能体运行的 `claude -p`、`codex exec` 不受影响）。你自己传入的参数始终优先。
 
 **保守的 Git 操作。** Git 界面不提供 reset、强制推送或删除分支。以 `-` 开头的分支名、标签名或输入的名称会被拒绝，避免被 Git 当作选项解析。
 

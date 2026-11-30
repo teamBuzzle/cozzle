@@ -4,6 +4,8 @@
 //! - 말은 `pty_proto`. 연결 하나가 터미널 하나다. 연결이 끊겨도 터미널은 닫지 않는다(`kill`을 받아야 닫는다).
 //! - 출력은 터미널마다 메모리에만 끝 `RING`바이트를 쌓는다. 디스크에는 쓰지 않는다.
 //! - 마지막 터미널이 닫히면 끝난다. 앱이 보통으로 끝나면 `shutdown`으로 모두 닫고 끝난다.
+//!   종료 때 "백그라운드에서 계속"을 고르면 업데이트 때처럼 연결만 끊긴다.
+//! - 붙은 앱이 없는데 일하는 에이전트가 있으면 호스트가 잠자기를 막는다(앱의 잠자기 막기는 앱과 함께 사라진다).
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -23,6 +25,8 @@ use crate::pty_proto::{self, Frame, VERSION, read_frame, write_frame};
 const RING: usize = 2 * 1024 * 1024;
 /// 터미널을 하나도 띄우지 않은 채 기다리는 시간.
 const IDLE: Duration = Duration::from_secs(30);
+/// 앞 프로그램을 보는 주기(300ms)의 몇 번마다 일하는지 볼지. 앱이 에이전트 상태를 읽는 주기와 비슷하게.
+const WORK_EVERY: u32 = 6;
 
 type Conn = Arc<Mutex<UnixStream>>;
 
@@ -41,6 +45,15 @@ struct Session {
     fg: Mutex<Option<Value>>,
     /// Claude Code가 OSC 7501로 마지막으로 알린 세션 상태(`program_status`). 다시 붙는 앱에도 보낸다.
     status: Mutex<Option<Value>>,
+    /// 마지막 출력·입력 때와 출력 흐름. 일하는지 앱과 같은 방법(`agent_state::decide`)으로 가늠한다.
+    seen: Mutex<Seen>,
+}
+
+#[derive(Default)]
+struct Seen {
+    output: Option<Instant>,
+    input: Option<Instant>,
+    stream: crate::agent_state::Streaming,
 }
 
 #[derive(Default)]
@@ -100,11 +113,17 @@ fn serve() -> std::io::Result<()> {
         let host = host.clone();
         let (socket, token_file) = (socket.clone(), token_file.clone());
         std::thread::spawn(move || {
+            let mut awake = Awake::default();
+            let mut tick = 0u32;
             loop {
                 std::thread::sleep(Duration::from_millis(300));
                 let sessions: Vec<_> = lock(&host.sessions).values().cloned().collect();
                 for session in &sessions {
                     watch_foreground(session);
+                }
+                tick = tick.wrapping_add(1);
+                if tick.is_multiple_of(WORK_EVERY) {
+                    awake.update(&sessions);
                 }
                 let ever = host.ever.load(Ordering::Relaxed);
                 if sessions.is_empty() && (ever || started.elapsed() > IDLE) {
@@ -155,6 +174,7 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
         match frame {
             Frame::Data(bytes) => {
                 if let Some(s) = &session {
+                    lock(&s.seen).input = Some(Instant::now());
                     let mut writer = lock(&s.writer);
                     let _ = writer.write_all(&bytes);
                     let _ = writer.flush();
@@ -194,6 +214,7 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                 }
                 "resize" => {
                     if let Some(s) = &session {
+                        lock(&s.seen).input = Some(Instant::now());
                         let _ = lock(&s.master).resize(size(&m));
                     }
                 }
@@ -330,6 +351,7 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
         }),
         fg: Mutex::new(None),
         status: Mutex::new(None),
+        seen: Mutex::default(),
     });
     lock(&host.sessions).insert(id, session.clone());
     host.ever.store(true, Ordering::Relaxed);
@@ -343,6 +365,7 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
                 Ok(n) => n,
             };
             program_status_events(&s, scan.feed(&buf[..n]));
+            lock(&s.seen).output = Some(Instant::now());
             let mut out = lock(&s.out);
             out.ring.extend(&buf[..n]);
             let over = out.ring.len().saturating_sub(RING);
@@ -367,6 +390,73 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
         lock(&host.sessions).remove(&id);
     });
     Ok((id, session))
+}
+
+/// 이 터미널의 에이전트가 일하는지. 앞 프로그램이 Claude Code·Codex가 아니면 일로 치지 않는다.
+fn working(s: &Session, now: Instant) -> bool {
+    use crate::agent_state;
+    let fg = lock(&s.fg).clone().unwrap_or_default();
+    let agent = std::iter::once(&fg["name"])
+        .chain(fg["argv"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .find_map(crate::sessions::agent_of_word);
+    let mut seen = lock(&s.seen);
+    let Some(agent) = agent else {
+        seen.stream = agent_state::Streaming::default();
+        return false;
+    };
+    let reported = fg["pid"]
+        .as_u64()
+        .filter(|_| agent == crate::sessions::Agent::Claude)
+        .and_then(|pid| agent_state::read(u32::try_from(pid).ok()?));
+    seen.stream = agent_state::stream_step(seen.stream, seen.output, seen.input, now);
+    agent_state::keeps_awake(agent_state::decide(reported, &seen.stream, now).as_ref())
+}
+
+/// 호스트의 잠자기 막기. 앱이 붙어 있으면 앱이 맡으므로 하지 않는다.
+#[derive(Default)]
+struct Awake {
+    child: Option<std::process::Child>,
+    idle: Option<Instant>,
+}
+
+impl Awake {
+    fn update(&mut self, sessions: &[Arc<Session>]) {
+        let now = Instant::now();
+        let alone = sessions.iter().all(|s| lock(&s.out).client.is_none());
+        // 일하는지는 앱이 없을 때만 본다(설정 파일·상태 파일을 읽는 일이라).
+        let want = alone
+            && sessions.iter().any(|s| working(s, now))
+            && crate::settings::Settings::load().keep_awake;
+        let on = self.child.is_some();
+        let (keep, idle) = if alone || !on {
+            crate::agent_state::awake_step(on, want, self.idle, now)
+        } else {
+            (false, None)
+        };
+        self.idle = idle;
+        if keep && !on {
+            self.child = start_awake();
+        } else if !keep && let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// 호스트가 끝나면 함께 끝나는 잠자기 막기. 화면은 꺼져도 되고 시스템만 깨워 둔다.
+// ponytail: macOS만. Linux는 앱이 붙어 있을 때만 막는다. 필요하면 systemd-inhibit를 같은 식으로 띄울 것.
+fn start_awake() -> Option<std::process::Child> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    std::process::Command::new("caffeinate")
+        .args(["-i", "-w", &std::process::id().to_string()])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()
 }
 
 /// 앞 프로그램이 바뀌었으면 알린다. 같은 그룹이라도 `exec`로 프로그램이 바뀔 수 있어 매번 다시 본다.
