@@ -554,6 +554,23 @@ pub fn problem_starts(editor: EntityId, cx: &App) -> Vec<usize> {
     })
 }
 
+/// The problem starting at `offset` as text for an agent (severity, origin, message) and its
+/// 1-based line.
+pub fn problem_text(editor: EntityId, offset: usize, cx: &App) -> Option<(String, usize)> {
+    use gpui_kit::component::input::RopeExt as _;
+    let o = overlay::view_of(editor)?;
+    let o = o.read(cx);
+    let d = o.diags.iter().find(|d| d.range.start == offset)?;
+    let rope = o.editor_entity()?.read(cx).text().clone();
+    let line = rope.offset_to_position(offset.min(rope.len())).line as usize + 1;
+    let head = if d.origin.is_empty() {
+        d.severity.label().to_owned()
+    } else {
+        format!("{} ({})", d.severity.label(), d.origin)
+    };
+    Some((format!("{head}: {}", d.message), line))
+}
+
 /// Whether line `row` has a problem (the commit note gives way to the problem message there).
 pub fn has_problem(editor: EntityId, row: usize, cx: &App) -> bool {
     let Some(o) = overlay::view_of(editor) else {

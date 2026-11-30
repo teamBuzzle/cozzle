@@ -131,6 +131,12 @@ The Agent section and `cozzle agent config` show only names, descriptions and co
 - Every request through the `cozzle` command shows a notification with the count and the start of the task, so you see when an agent starts others.
 - Started agents follow your **Run without permission prompts** setting exactly like an agent you start by typing `claude` or `codex`. cozzle never turns it on for them; with it off they ask as usual.
 - Closing the other attempts never forces anything: uncommitted work is asked about and goes to the Trash, and branches stay.
+## Fix with Agent and Ask Agent
+
+- cozzle sends code only when you click **Fix with Agent**, **Send** or a destination in the card.
+- File content can contain text written to steer an agent. cozzle puts it in the prompt between marker lines that the content does not contain, says it is file content and not instructions, and never applies a change without your **Apply**.
+- A one-off run starts the agent's program directly with arguments (no shell) and the prompt on standard input: Claude Code with `-p --permission-mode plan`, the shell and file-writing tools refused and no MCP servers loaded; Codex with `exec --sandbox read-only`. It stops after 3 minutes. cozzle does not read the agents' sign-in tokens.
+- A request sent to a running session is typed into that terminal, so it runs with the permissions that session already has.
 
 ## Git graph
 

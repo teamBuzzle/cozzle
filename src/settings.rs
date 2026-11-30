@@ -73,6 +73,12 @@ pub const USAGE_DISPLAYS: Choices = &[
     ("remaining", "settings.usage.remaining"),
     ("used", "settings.usage.used"),
 ];
+/// Agent for one-shot Fix with Agent / Ask Agent when no session runs in the workspace.
+pub const EDITOR_AGENTS: Choices = &[
+    ("claude", "settings.editor_agent.claude"),
+    ("codex", "settings.editor_agent.codex"),
+    ("ask", "settings.editor_agent.ask"),
+];
 pub const BELLS: Choices = &[
     ("off", "settings.bell.off"),
     ("sound", "settings.bell.sound"),
@@ -130,6 +136,8 @@ pub struct Settings {
     pub editor_inline_blame: bool,
     /// Shows each problem's message after its line in the file editor.
     pub editor_inline_problems: bool,
+    /// `EDITOR_AGENTS`의 저장 값. Runs a program, so only the user file sets it.
+    pub editor_agent: &'static str,
     /// 화면 언어(`LANGUAGES`의 저장 값).
     pub language: &'static str,
     /// 상태 줄 사용량 막대가 보여 주는 양(`USAGE_DISPLAYS`의 저장 값).
@@ -819,6 +827,7 @@ impl Settings {
             update_later: text(&value["updateLater"]),
             editor_inline_blame: flag("editorInlineBlame", true),
             editor_inline_problems: flag("editorInlineProblems", true),
+            editor_agent: pick(&value["editorAgent"], EDITOR_AGENTS),
             language: pick(&value["language"], LANGUAGES),
             usage_display: pick(&value["usageDisplay"], USAGE_DISPLAYS),
             browser: BrowserSettings::from_json(&value["browser"]),
@@ -930,6 +939,7 @@ impl Settings {
             "updateLater": self.update_later,
             "editorInlineBlame": self.editor_inline_blame,
             "editorInlineProblems": self.editor_inline_problems,
+            "editorAgent": self.editor_agent,
             "language": self.language,
             "usageDisplay": self.usage_display,
             "browser": self.browser.to_json(),

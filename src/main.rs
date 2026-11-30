@@ -4,6 +4,7 @@
 // 앱은 답하기만 쓰고, 훅 입력 줄이기는 cozzle-cli가 쓴다.
 #[allow(dead_code)]
 mod agent_ask;
+mod agent_bin;
 mod agent_config;
 // 플러그인·짧은 안내는 `cozzle` 명령만 쓴다.
 #[allow(dead_code)]
@@ -20,6 +21,7 @@ mod browser_nav;
 #[cfg(target_os = "macos")]
 mod browser_world;
 mod code_editor;
+mod editor_agent;
 mod conflicts;
 mod extensions;
 mod file_ops;

@@ -39,8 +39,14 @@ actions!(
         ShiftTabKey,
         NextProblem,
         PreviousProblem,
+        AskAgent,
     ]
 );
+
+/// "Fix with Agent" on the problem that starts at this byte offset of the active editor.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = cozzle_editor, no_json)]
+pub struct FixWithAgent(pub usize);
 
 /// 명령 팔레트에서 `:줄` 을 고르면 그 줄로 간다. 1부터 센다.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
@@ -118,6 +124,12 @@ fn key_table() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
             "f12",
             tr("editor.key.go_to_definition"),
             Box::new(gpui_kit::component::input::GoToDefinition),
+        ),
+        (
+            "cmd-shift-i",
+            "ctrl-shift-i",
+            tr("editor.key.ask_agent"),
+            Box::new(AskAgent),
         ),
         (
             "f8",

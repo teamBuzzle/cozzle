@@ -207,6 +207,10 @@ When the same tool runs in several terminals, the tab you are viewing comes firs
 - **When cozzle restarts**: cozzle saves the session IDs that were running in terminals and continues them in the same tab with `claude --resume <id>` or `codex resume <id>`. See [Session restore](Getting-Started.md#session-restore).
 - **To pick an earlier session**: in the [Sessions tab](Side-Panels.md#sessions) of the Agent section, right-click → **Resume this session**.
 
+## From the file editor
+
+**Fix with Agent** on a problem and **Ask Agent** on a selection send code to the session running in this workspace, or to a one-off read-only run when none runs. See [File editor](File-Editor.md#fix-with-agent-and-ask-agent).
+
 ## Things to ask an agent
 
 ```text

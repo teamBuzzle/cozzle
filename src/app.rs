@@ -43,6 +43,8 @@ mod alerts;
 mod asks;
 #[path = "commands.rs"]
 mod commands;
+#[path = "editor_agent_view.rs"]
+mod editor_agent_view;
 #[path = "graph_view.rs"]
 pub(crate) mod graph_view;
 #[path = "scm_view.rs"]
@@ -257,6 +259,9 @@ pub struct CozzleApp {
     compare_pick: Vec<PathBuf>,
     /// Graph tabs opened by Compare Side by Side: tab id → commit to compare the working tree with.
     pending_compare: std::collections::HashMap<usize, String>,
+    /// Fix with Agent / Ask Agent card in an editor, and its question field.
+    agent_card: Option<editor_agent_view::AgentCard>,
+    agent_input: Entity<InputState>,
     /// 파일 목록에서 잘라내거나 복사해 둔 항목. 참이면 잘라내기다.
     file_clip: Option<(PathBuf, bool)>,
     sidebar_hidden: bool,
@@ -468,6 +473,14 @@ impl CozzleApp {
             }
         })
         .detach();
+        let agent_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("editor.agent.placeholder")));
+        cx.subscribe_in(&agent_input, window, |this, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.agent_question_sent(window, cx);
+            }
+        })
+        .detach();
         let settings = Settings::load();
         let shell_args_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -595,6 +608,8 @@ impl CozzleApp {
             fanout_input,
             compare_pick: Vec::new(),
             pending_compare: Default::default(),
+            agent_card: None,
+            agent_input,
             file_clip: None,
             sidebar_hidden: false,
             inspector_hidden: false,
@@ -4854,7 +4869,15 @@ fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
 /// 모든 단축키 동작을 앱 루트에 건다. 단축키 표(`shortcuts`)와 짝이다.
 fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     type A = CozzleApp;
-    root.on_action(cx.listener(|this: &mut A, _: &NewTerminal, window, cx| {
+    root.on_action(cx.listener(
+        |this: &mut A, fix: &code_editor::FixWithAgent, window, cx| {
+            this.fix_with_agent(fix.0, window, cx)
+        },
+    ))
+    .on_action(cx.listener(|this: &mut A, _: &code_editor::AskAgent, window, cx| {
+        this.ask_agent(window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &NewTerminal, window, cx| {
         this.open_tab_here(TabKind::Shell, window, cx)
     }))
     .on_action(cx.listener(|this: &mut A, _: &NewBrowser, window, cx| {
@@ -6638,6 +6661,7 @@ impl CozzleApp {
                         .when(!markdown_shown && self.settings.editor_inline_blame, |d| {
                             d.children(crate::blame::overlay(editor))
                         })
+                        .children(self.render_agent_card(tab.id, cx))
                         .when(!markdown_shown, |d| {
                             crate::lsp::INLINE_PROBLEMS
                                 .with(|c| c.set(self.settings.editor_inline_problems));

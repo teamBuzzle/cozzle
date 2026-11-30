@@ -617,15 +617,29 @@ impl Overlay {
                     }))
                     .when(self.fixes, |row| {
                         row.child(
-                            card_button(("hover-fix", ix), tr("lsp.card.quick_fix")).on_click(
-                                cx.listener(move |this, _, window, cx| {
+                            card_button(("hover-fix", ix), tr("lsp.card.quick_fix")).on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                                     this.hide(cx);
                                     quick_fix_at(&fix_editor, start, window, cx);
                                 }),
                             ),
                         )
                     })
-                    .child(card_button(("hover-copy", ix), tr("common.copy")).on_click(
+                    .child(
+                        card_button(("hover-agent", ix), tr("editor.agent.fix")).on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                                this.hide(cx);
+                                window.dispatch_action(
+                                    Box::new(crate::code_editor::FixWithAgent(start)),
+                                    cx,
+                                );
+                            }),
+                        ),
+                    )
+                    .child(card_button(("hover-copy", ix), tr("common.copy")).on_mouse_down(
+                        MouseButton::Left,
                         move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(message.clone())),
                     )),
             )
@@ -676,6 +690,8 @@ fn code_spans(text: &str) -> StyledText {
     StyledText::new(plain).with_highlights(spans.into_iter().map(|r| (r, style)))
 }
 
+/// A button in the hover card. Card buttons act on press: the card is a transient popup that
+/// may close or rebuild before the release.
 fn card_button(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)

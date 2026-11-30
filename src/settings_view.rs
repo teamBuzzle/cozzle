@@ -105,6 +105,7 @@ const SECTIONS: &[Section] = &[
         rows: &[
             ("editorInlineBlame", "app.settings.inline_blame"),
             ("editorInlineProblems", "app.settings.inline_problems"),
+            ("editorAgent", "app.settings.editor_agent"),
         ],
     },
     Section {
@@ -915,6 +916,15 @@ impl CozzleApp {
                 s.usage_display,
                 cx,
                 |s, v| s.usage_display = v,
+            ),
+            "editorAgent" => self.choices(
+                key,
+                title,
+                None,
+                settings::EDITOR_AGENTS,
+                s.editor_agent,
+                cx,
+                |s, v| s.editor_agent = v,
             ),
             "editorInlineProblems" => self.flip(
                 key,
