@@ -1519,12 +1519,7 @@ impl CozzleApp {
         then: impl FnOnce(Result<Value, String>, &mut Self, &mut Context<Self>) -> Result<Value, String>
         + 'static,
     ) {
-        #[cfg(target_os = "macos")]
-        let webview = browser.read(cx).webview_ptr(cx);
-        #[cfg(not(target_os = "macos"))]
-        let _ = browser;
-        #[cfg(not(target_os = "macos"))]
-        let webview = 0;
+        let webview = webview_key(browser, cx);
         cx.spawn(async move |this, cx| {
             let result = answer_or_dialog(answer, timeout, webview, cx).await;
             if settle > 0 {
@@ -2058,8 +2053,14 @@ impl CozzleApp {
                     (b.loading(cx), b.url(cx))
                 });
                 let done = fresh && {
-                    let answer = cx.update(|cx| browser.read(cx).eval(NEW_DOC, cx));
-                    answer.recv().await.ok().is_some_and(|t| t.trim() == "true")
+                    match poll(&browser, NEW_DOC, timeout, cx).await {
+                        Poll::Dialog(value) => {
+                            reply.try_send(Ok(value)).ok();
+                            return;
+                        }
+                        Poll::Value(value) => value == Value::Bool(true),
+                        Poll::Failed(_) => false,
+                    }
                 };
                 let arrived = !loading && nav.expect.as_deref().is_some_and(|e| same_url(&url, e));
                 let error = cx.update(|cx| browser.read(cx).nav_error(&nav));
@@ -2120,8 +2121,14 @@ let mut value =                             json!({
         cx.spawn(async move |_, cx| {
             let started = std::time::Instant::now();
             loop {
-                let answer = cx.update(|cx| browser.read(cx).eval(&condition, cx));
-                let done = answer.recv().await.ok().is_some_and(|t| t.trim() == "true");
+                let done = match poll(&browser, &condition, timeout, cx).await {
+                    Poll::Dialog(value) => {
+                        reply.try_send(Ok(value)).ok();
+                        return;
+                    }
+                    Poll::Value(value) => value == Value::Bool(true),
+                    Poll::Failed(_) => false,
+                };
                 if done || started.elapsed() > Duration::from_millis(timeout) {
                     let result = if info || done {
                         Ok(cx.update(|cx| {
@@ -2146,6 +2153,38 @@ let mut value =                             json!({
             }
         })
         .detach();
+    }
+}
+
+/// One answer of a polled page script.
+enum Poll {
+    Value(Value),
+    /// A JavaScript dialog holds the page: the answer to give the agent (`answer_or_dialog`).
+    Dialog(Value),
+    /// No answer in time (`SCRIPT_TIMEOUT`), or the script failed.
+    Failed(String),
+}
+
+/// Runs `js` once and waits for its answer, at most `timeout` ms. A dialog stops page scripts until
+/// someone answers it, so it is reported instead of waiting (a plain `recv` hung `open` and `wait`
+/// forever behind an alert).
+async fn poll(browser: &Entity<Browser>, js: &str, timeout: u64, cx: &mut AsyncApp) -> Poll {
+    let (answer, webview) = cx.update(|cx| (browser.read(cx).eval(js, cx), webview_key(browser, cx)));
+    match answer_or_dialog(answer, timeout, webview, cx).await {
+        Ok(value) if value.get("dialog").is_some() => Poll::Dialog(value),
+        Ok(value) => Poll::Value(value),
+        Err(error) => Poll::Failed(error),
+    }
+}
+
+/// The key `js_dialogs` keeps a tab's dialogs under (`Browser::webview_ptr`); 0 off macOS.
+fn webview_key(browser: &Entity<Browser>, cx: &App) -> usize {
+    #[cfg(target_os = "macos")]
+    return browser.read(cx).webview_ptr(cx);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (browser, cx);
+        0
     }
 }
 
@@ -2262,8 +2301,6 @@ async fn webmcp_run(
         )
     });
     let key = wait_answer(start, timeout, cx).await?["call"].clone();
-    #[cfg(target_os = "macos")]
-    let webview = cx.update(|cx| browser.read(cx).webview_ptr(cx));
     let begun = std::time::Instant::now();
     let mut deadline = begun + Duration::from_millis(timeout);
     let mut notified = false;
@@ -2271,29 +2308,21 @@ async fn webmcp_run(
         cx.background_executor()
             .timer(Duration::from_millis(100))
             .await;
-        let answer = eval(runtime_call("toolPoll", std::slice::from_ref(&key)), cx);
-        let tick = cx.background_executor().timer(Duration::from_secs(1));
-        let text = smol::future::or(async { Some(answer.recv().await.ok()) }, async {
-            tick.await;
-            None
-        })
-        .await;
+        let script = runtime_call("toolPoll", std::slice::from_ref(&key));
         let now = std::time::Instant::now();
-        let state = match text {
-            Some(Some(text)) => interpret(&text)?,
-            Some(None) => return Err("페이지가 답하지 않았습니다".into()),
-            None => Value::Null,
+        let state = match poll(&browser, &script, 1000, cx).await {
+            Poll::Value(value) => value,
+            // 도구가 띄운 대화상자는 페이지 스크립트를 멈춘다. 기다리지 않고 알려 준다.
+            Poll::Dialog(value) => {
+                return Ok(json!({
+                    "dialog": value["dialog"],
+                    "note": "도구가 대화상자를 띄워 페이지가 멈춰 있습니다. `cozzle browser dialog accept|dismiss`로 답하세요",
+                }));
+            }
+            // Not answered within the second: ask again. Any other failure ends the call.
+            Poll::Failed(error) if error == SCRIPT_TIMEOUT => Value::Null,
+            Poll::Failed(error) => return Err(error),
         };
-        // 도구가 띄운 대화상자는 페이지 스크립트를 멈춘다. 기다리지 않고 알려 준다.
-        #[cfg(target_os = "macos")]
-        if state.is_null()
-            && let Some(dialog) = crate::js_dialogs::open_json(webview)
-        {
-            return Ok(json!({
-                "dialog": dialog,
-                "note": "도구가 대화상자를 띄워 페이지가 멈춰 있습니다. `cozzle browser dialog accept|dismiss`로 답하세요",
-            }));
-        }
         match state["state"].as_str() {
             Some("done") => {
                 let text = state["result"].as_str().unwrap_or("null");
@@ -2378,6 +2407,9 @@ fn not_a_repo<'a>(rel: &str, rels: impl Iterator<Item = &'a str>) -> String {
     )
 }
 
+/// The error when a page script did not answer in time.
+const SCRIPT_TIMEOUT: &str = "페이지가 응답하지 않았습니다(시간 초과)";
+
 /// 웹뷰 스크립트 답을 기다린다. 스크립트가 띄운 대화상자는 답할 때까지 스크립트를 멈추므로,
 /// 그동안 기다리지 않고 대화상자를 알려 준다. `webview`는 `Browser::webview_ptr`(macOS 밖에서는 쓰지 않는다).
 async fn answer_or_dialog(
@@ -2411,7 +2443,7 @@ async fn answer_or_dialog(
             }));
         }
         if started.elapsed() > Duration::from_millis(timeout) {
-            return Err("페이지가 응답하지 않았습니다(시간 초과)".to_owned());
+            return Err(SCRIPT_TIMEOUT.to_owned());
         }
     }
 }
