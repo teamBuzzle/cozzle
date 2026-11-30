@@ -310,6 +310,9 @@ pub fn run(root: &Path, op: &Op) -> Result<String, String> {
     {
         return rewrite(root, *kind, hash, message.as_deref());
     }
+    if matches!(op, Op::RebaseContinue | Op::RebaseAbort) {
+        refresh_index(root);
+    }
     let args = op.args()?;
     let output = Command::new("git")
         .arg("-C")
@@ -320,6 +323,15 @@ pub fn run(root: &Path, op: &Op) -> Result<String, String> {
         .stdin(Stdio::null())
         .output();
     finish(output)
+}
+
+/// 내용은 같고 시각만 바뀐 파일의 stat을 인덱스에 새로 적는다. 편집기·포매터가 병합이 쓴 파일을 같은 내용으로
+/// 다시 쓰면 `--abort`·`--skip`이 "not uptodate"로 거절한다. 앱의 읽기(`GIT_OPTIONAL_LOCKS=0`)는 인덱스를 고치지 않는다.
+pub fn refresh_index(root: &Path) {
+    let _ = ws_git::quiet_git(root)
+        .args(["update-index", "-q", "--refresh"])
+        .stdin(Stdio::null())
+        .output();
 }
 
 /// 멈춘 리베이스(충돌)를 이어 간다. 충돌을 푼 파일은 먼저 스테이지해야 한다.

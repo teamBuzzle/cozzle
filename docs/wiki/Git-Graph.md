@@ -151,7 +151,7 @@ These actions show a line under the toolbar that says what will be lost, and run
 
 ## Conflicts
 
-When a merge, rebase, cherry-pick, revert or **Pop** stops with conflicts, a bar under the toolbar shows the operation, the rebase step (`Step 2/5`), the number of conflicted files, and what cozzle already resolved.[^conflicts] Its buttons are **Continue**, **Skip** (rebase, cherry-pick, revert) and **Abort**, which asks once more because resolutions so far are lost. It also shows conflicts left by Git commands you ran in a terminal.
+When a merge, rebase, cherry-pick, revert or **Pop** stops with conflicts, a bar under the toolbar shows the operation, the rebase step (`Step 2/5`), the number of conflicted files, and what cozzle already resolved.[^conflicts] Its buttons are **Continue**, **Skip** (rebase, cherry-pick, revert) and **Abort**, which asks once more because resolutions so far are lost. It also shows conflicts left by Git commands you ran in a terminal. Before **Continue**, **Skip** and **Abort** (also the rebase line's buttons), cozzle runs `git update-index -q --refresh`, so files that a formatter or editor rewrote with the same content no longer make Git refuse with `not uptodate`.
 
 Each conflicted file has a row:
 

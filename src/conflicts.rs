@@ -278,6 +278,7 @@ pub fn step(root: &Path, op: Operation, step: Step) -> (Result<String, String>, 
         Step::Abort => "--abort",
     };
     let args = [command.to_owned(), flag.to_owned()];
+    git_ops::refresh_index(root);
     if step == Step::Abort {
         return (user_git(root, &args).0, After::default());
     }
@@ -1084,6 +1085,36 @@ mod tests {
         // 되돌리면 충돌 판으로 돌아온다(올린 뒤에도).
         undo_auto(&work, "f.txt").unwrap();
         assert_eq!(load(&work).files.len(), 1);
+        let (result, _) = step(&work, Operation::Merge, Step::Abort);
+        result.unwrap();
+        assert!(!load(&work).active());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 병합이 쓴 파일의 시각만 바뀌면 맨 `merge --abort`는 거절되고, 앱의 그만두기는 된다.
+    #[test]
+    fn abort_survives_touched_files() {
+        let (base, work) = repo("touched");
+        let (result, _) = run(&work, &Op::Merge("side".into()));
+        assert!(result.is_err());
+        // g.txt는 병합이 깨끗이 써서 올린 파일이다. 같은 내용으로 시각만 5초 옮긴다.
+        let file = std::fs::File::options()
+            .write(true)
+            .open(work.join("g.txt"))
+            .unwrap();
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+            .unwrap();
+        let plain = Command::new("git")
+            .arg("-C")
+            .arg(&work)
+            .args(["merge", "--abort"])
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .output()
+            .unwrap();
+        assert!(
+            !plain.status.success(),
+            "맨 abort는 not uptodate로 거절된다"
+        );
         let (result, _) = step(&work, Operation::Merge, Step::Abort);
         result.unwrap();
         assert!(!load(&work).active());
