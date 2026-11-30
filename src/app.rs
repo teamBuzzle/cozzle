@@ -8833,6 +8833,7 @@ mod tests {
             file: None,
             repo: None,
             resume: None,
+            cont: None,
             preview: false,
             cursor: None,
             restore: Default::default(),
