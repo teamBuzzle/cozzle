@@ -45,6 +45,9 @@
   "app.agent.waiting": "Claude Code wartet auf deine Antwort",
   "app.agent.waiting_title": "Wartet auf Eingabe · {name}",
   "app.agent.waiting_what": "Claude Code wartet auf deine Antwort ({what})",
+  "app.agent.done_title": "Fertig · {name}",
+  "app.agent.done": "Claude Code ist fertig",
+  "app.agent.background_left": "{n} Hintergrundaufgaben laufen noch",
   "app.agent_config.open": "Öffnen",
   "app.agent_tab.config": "Konfiguration",
   "app.agent_tab.sessions": "Sitzungen",
@@ -61,6 +64,7 @@
   "app.alerts.copy_text": "Text kopieren",
   "app.alerts.empty": "Keine Mitteilungen",
   "app.alerts.gone": "Bereits geschlossen",
+  "app.alerts.inbox": "Wartet auf dich",
   "app.alerts.mark_all_read": "Alle als gelesen markieren",
   "app.alerts.tab_closed": "Tab geschlossen",
   "app.browser_settings.agent_login_confirm": "Fragen, bevor Agents gesicherte Logins nutzen",
@@ -913,5 +917,14 @@
   "worktree.error.not_worktree": "Kein Git-Worktree",
   "worktree.error.dirty": "Der Worktree hat nicht committete Änderungen. Zuerst committen.",
   "worktree.error.detached": "Im Worktree ist kein Branch ausgecheckt",
-  "worktree.error.no_repo": "Kein Git-Repository"
+  "worktree.error.no_repo": "Kein Git-Repository",
+  "app.ask.permission_title": "Claude Code{who} fragt nach {tool} · {name}",
+  "app.ask.question_title": "Claude Code{who} hat eine Frage · {name}",
+  "app.ask.permission": "Berechtigung",
+  "app.ask.question": "Frage",
+  "app.ask.allow": "Erlauben",
+  "app.ask.allow_session": "Für Sitzung erlauben",
+  "app.ask.deny": "Ablehnen",
+  "app.ask.more": "+{n} weitere",
+  "app.ask.open_terminal": "Im Terminal antworten"
 }

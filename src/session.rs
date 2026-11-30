@@ -82,6 +82,8 @@ pub struct SavedWorkspace {
 }
 
 pub struct SavedTab {
+    /// 탭 id. 다시 켜도 같은 id를 써서 지난 실행의 알림이 그 탭으로 간다.
+    pub id: Option<usize>,
     pub kind: TabKind,
     pub cwd: PathBuf,
     pub title: Option<String>,
@@ -189,6 +191,7 @@ fn to_json(saved: &Saved) -> Value {
             "root": ws.root,
             "open": ws.open,
             "tabs": ws.tabs.iter().map(|tab| json!({
+                "id": tab.id,
                 "kind": kind_name(tab.kind),
                 "cwd": tab.cwd,
                 "title": tab.title,
@@ -246,6 +249,7 @@ fn from_json(value: &Value) -> Option<Saved> {
                             Some((agent, r.get("id")?.as_str()?.to_owned()))
                         });
                         Some(SavedTab {
+                            id: tab["id"].as_u64().map(|id| id as usize),
                             kind,
                             cwd: PathBuf::from(tab["cwd"].as_str().unwrap_or_default()),
                             title: text(&tab["title"]),
@@ -445,6 +449,7 @@ mod tests {
                 open: false,
                 tabs: vec![
                     SavedTab {
+                        id: Some(7),
                         kind: TabKind::Shell,
                         cwd: "/tmp/a/src".into(),
                         title: Some("dev".into()),
@@ -458,6 +463,7 @@ mod tests {
                         pty: None,
                     },
                     SavedTab {
+                        id: None,
                         kind: TabKind::Browser,
                         cwd: "/tmp/a".into(),
                         title: None,
@@ -471,6 +477,7 @@ mod tests {
                         pty: None,
                     },
                     SavedTab {
+                        id: None,
                         kind: TabKind::Editor,
                         cwd: "/tmp/a".into(),
                         title: None,
@@ -484,6 +491,7 @@ mod tests {
                         pty: None,
                     },
                     SavedTab {
+                        id: None,
                         kind: TabKind::Graph,
                         cwd: "/tmp/a".into(),
                         title: None,
@@ -542,6 +550,7 @@ mod tests {
         assert_eq!(back.inspector, None);
         let tabs = &back.workspaces[0].tabs;
         assert_eq!(tabs[0].resume.as_ref().unwrap().1, "abc-123");
+        assert_eq!((tabs[0].id, tabs[1].id), (Some(7), None));
         assert_eq!(tabs[1].url.as_deref(), Some("http://localhost:3000"));
         assert!(!back.workspaces[0].open);
         assert!(tabs[2].kind == TabKind::Editor && tabs[2].preview && !tabs[0].preview);
@@ -558,6 +567,7 @@ mod tests {
     #[test]
     fn restore_round_trips_scrollback_and_unsaved_buffers() {
         let tab = |kind, restore| SavedTab {
+            id: None,
             kind,
             cwd: "/tmp/a".into(),
             title: None,

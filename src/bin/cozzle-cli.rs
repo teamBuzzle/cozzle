@@ -34,6 +34,10 @@ mod pty_proto;
 #[path = "../pty_host.rs"]
 mod pty_host;
 
+#[cfg(unix)]
+#[path = "../program_status.rs"]
+mod program_status;
+
 #[path = "../sessions.rs"]
 #[allow(dead_code)]
 mod sessions;
@@ -41,6 +45,10 @@ mod sessions;
 #[path = "../agent_state.rs"]
 #[allow(dead_code)]
 mod agent_state;
+
+#[path = "../agent_ask.rs"]
+#[allow(dead_code)]
+mod agent_ask;
 
 #[path = "../rebase_todo.rs"]
 mod rebase_todo;
@@ -584,9 +592,12 @@ const HOOK_EVENTS: &[&str] = &[
     "Stop",
     "SessionStart",
     "SessionEnd",
+    "SubagentStop",
 ];
 /// 훅 하나가 끝나기를 Claude Code가 기다리는 최대 시간(초).
 const HOOK_TIMEOUT: u64 = 5;
+/// 권한·질문 훅은 사용자가 앱에서 답할 때까지 기다린다. 터미널에서 답하면 Claude Code가 훅을 끝낸다.
+const ASK_TIMEOUT: u64 = 24 * 3600;
 
 /// 상태 줄을 `cozzle statusline`으로 바꾸고 탭 상태 훅을 거는 `--settings` JSON.
 /// 사용자 statusLine의 `padding` 등은 그대로 둔다.
@@ -603,10 +614,13 @@ fn claude_settings() -> Option<String> {
         "command": format!("{exe} agent-hook \"$PPID\""),
         "timeout": HOOK_TIMEOUT,
     }] }]);
-    let hooks: serde_json::Map<String, Value> = HOOK_EVENTS
+    let mut hooks: serde_json::Map<String, Value> = HOOK_EVENTS
         .iter()
         .map(|event| ((*event).to_owned(), handler.clone()))
         .collect();
+    let mut ask = handler;
+    ask[0]["hooks"][0]["timeout"] = ASK_TIMEOUT.into();
+    hooks.insert("PermissionRequest".to_owned(), ask);
     Some(json!({ "statusLine": line, "hooks": hooks }).to_string())
 }
 
@@ -624,6 +638,87 @@ fn agent_hook(ppid: Option<&str>) {
     if let Some(dir) = sessions::statusline_dir() {
         agent_state::apply_hook(&dir, &value, &pids);
     }
+    if value["hook_event_name"] == "PermissionRequest"
+        && let Some(out) = ask_app(&value)
+    {
+        println!("{out}");
+    }
+}
+
+/// 권한·질문을 앱에 보이고 답을 기다린다. 백그라운드 서브 에이전트의 답만 훅 출력(decision)으로 돌려준다.
+/// 앱이 없거나 옛 앱이거나 입력이 이상하면 None(아무것도 찍지 않아 Claude Code가 그대로 묻는다).
+fn ask_app(input: &Value) -> Option<Value> {
+    // 대화형 터미널의 Claude Code만. `claude -p`·SDK는 터미널 프롬프트가 없다.
+    if std::env::var("CLAUDE_CODE_ENTRYPOINT").ok().as_deref() != Some("cli") {
+        return None;
+    }
+    let ask = agent_ask::summarize(input, background_subagent(input))?;
+    let (mut addr, mut token) = (
+        std::env::var("COZZLE_ADDR").ok()?,
+        std::env::var("COZZLE_TOKEN").ok()?,
+    );
+    let mut body = json!({
+        "tab": std::env::var("COZZLE_TAB").ok(),
+        "term": std::env::var("COZZLE_TERM").ok(),
+        "args": ["ask", ask.to_json().to_string()],
+    });
+    // 앱이 `HOLD`마다 "다시 물어라"로 놓아준다. 같은 열쇠로 다시 물어 같은 카드를 잇는다.
+    for _ in 0..(ASK_TIMEOUT / agent_ask::HOLD.as_secs()) {
+        body["token"] = token.clone().into();
+        let reply = match send(&addr, &body) {
+            Ok(reply) if reply["code"] != "token" => reply,
+            // 앱을 다시 켰으면 지금 앱을 찾아 한 번 더 보낸다.
+            _ => {
+                let (new_addr, new_token) = discover()?;
+                if (&new_addr, &new_token) == (&addr, &token) {
+                    return None;
+                }
+                (addr, token) = (new_addr, new_token);
+                continue;
+            }
+        };
+        if reply["ok"] != true {
+            return None;
+        }
+        match reply["data"]["answer"].as_str() {
+            Some("wait") => continue,
+            Some(answer @ ("allow" | "deny")) if ask.background => {
+                return Some(agent_ask::decision(answer == "allow"));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// 백그라운드로 도는 서브 에이전트(설명 파일 `requestNonInteractive`)의 요청인지.
+/// 이런 요청은 터미널에 프롬프트가 없어 키 대신 훅 출력으로 답한다.
+fn background_subagent(input: &Value) -> bool {
+    let (Some(agent), Some(transcript)) = (
+        input["agent_id"].as_str().filter(|a| sessions::safe_id(a)),
+        input["transcript_path"].as_str(),
+    ) else {
+        return false;
+    };
+    let dir = std::path::Path::new(transcript)
+        .with_extension("")
+        .join("subagents");
+    let mut stack = vec![dir];
+    let name = format!("agent-{agent}.meta.json");
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.file_name().is_some_and(|n| n == name.as_str()) {
+                return std::fs::read(&path)
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                    .is_some_and(|m| m["requestNonInteractive"] == true);
+            }
+        }
+    }
+    false
 }
 
 /// 사용자의 statusLine 설정. 정책 → 사용자 순으로 앞선다.
@@ -820,7 +915,12 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(hook.starts_with('\'') && hook.ends_with("' agent-hook \"$PPID\""));
-        assert_eq!(line["hooks"].as_object().unwrap().len(), HOOK_EVENTS.len());
+        assert_eq!(line["hooks"].as_object().unwrap().len(), HOOK_EVENTS.len() + 1);
+        // 권한·질문 훅은 사용자가 답할 때까지 기다린다.
+        assert_eq!(
+            line["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"],
+            ASK_TIMEOUT
+        );
         // 사용자가 준 `--settings`는 건드리지 않는다.
         let own = inject("claude", &args(&["--settings", "{}"]), false);
         assert_eq!(own.iter().filter(|a| *a == "--settings").count(), 1);

@@ -45,6 +45,9 @@
   "app.agent.waiting": "Claude Code attend votre réponse",
   "app.agent.waiting_title": "En attente de saisie · {name}",
   "app.agent.waiting_what": "Claude Code attend votre réponse ({what})",
+  "app.agent.done_title": "Terminé · {name}",
+  "app.agent.done": "Claude Code a terminé son tour",
+  "app.agent.background_left": "{n} tâches en arrière-plan tournent encore",
   "app.agent_config.open": "Ouvrir",
   "app.agent_tab.config": "Configuration",
   "app.agent_tab.sessions": "Sessions",
@@ -61,6 +64,7 @@
   "app.alerts.copy_text": "Copier le texte",
   "app.alerts.empty": "Aucune notification",
   "app.alerts.gone": "Déjà fermé",
+  "app.alerts.inbox": "À traiter",
   "app.alerts.mark_all_read": "Tout marquer comme lu",
   "app.alerts.tab_closed": "Onglet fermé",
   "app.browser_settings.agent_login_confirm": "Demander avant que les agents utilisent des identifiants enregistrés",
@@ -913,5 +917,14 @@
   "worktree.error.not_worktree": "Ce n’est pas un git worktree",
   "worktree.error.dirty": "Le worktree a des modifications non validées. Validez-les d’abord.",
   "worktree.error.detached": "Aucune branche n’est extraite dans le worktree",
-  "worktree.error.no_repo": "Ce n’est pas un dépôt Git"
+  "worktree.error.no_repo": "Ce n’est pas un dépôt Git",
+  "app.ask.permission_title": "Claude Code{who} demande à utiliser {tool} · {name}",
+  "app.ask.question_title": "Claude Code{who} a une question · {name}",
+  "app.ask.permission": "Autorisation",
+  "app.ask.question": "Question",
+  "app.ask.allow": "Autoriser",
+  "app.ask.allow_session": "Autoriser pour la session",
+  "app.ask.deny": "Refuser",
+  "app.ask.more": "+{n} autres",
+  "app.ask.open_terminal": "Répondre dans le terminal"
 }

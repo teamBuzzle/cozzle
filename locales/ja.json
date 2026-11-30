@@ -45,6 +45,9 @@
   "app.agent.waiting": "Claude Code が回答を待っています",
   "app.agent.waiting_title": "入力待ち · {name}",
   "app.agent.waiting_what": "Claude Code が回答を待っています ({what})",
+  "app.agent.done_title": "作業完了 · {name}",
+  "app.agent.done": "Claude Code が作業を終えました",
+  "app.agent.background_left": "バックグラウンドのタスクが {n} 件まだ実行中です",
   "app.agent_config.open": "開く",
   "app.agent_tab.config": "構成",
   "app.agent_tab.sessions": "セッション",
@@ -61,6 +64,7 @@
   "app.alerts.copy_text": "テキストをコピー",
   "app.alerts.empty": "通知はありません",
   "app.alerts.gone": "すでに閉じられています",
+  "app.alerts.inbox": "確認待ち",
   "app.alerts.mark_all_read": "すべて既読",
   "app.alerts.tab_closed": "タブが閉じられました",
   "app.browser_settings.agent_login_confirm": "エージェントが保存済みログインを使う前に確認",
@@ -913,5 +917,14 @@
   "worktree.error.not_worktree": "git worktreeではありません",
   "worktree.error.dirty": "worktreeに未コミットの変更があります。先にコミットしてください。",
   "worktree.error.detached": "worktreeでブランチがチェックアウトされていません",
-  "worktree.error.no_repo": "Gitリポジトリではありません"
+  "worktree.error.no_repo": "Gitリポジトリではありません",
+  "app.ask.permission_title": "Claude Code{who} が {tool} の許可を求めています · {name}",
+  "app.ask.question_title": "Claude Code{who} が質問しています · {name}",
+  "app.ask.permission": "許可",
+  "app.ask.question": "質問",
+  "app.ask.allow": "許可",
+  "app.ask.allow_session": "セッション中は許可",
+  "app.ask.deny": "拒否",
+  "app.ask.more": "ほか {n} 件",
+  "app.ask.open_terminal": "ターミナルで答える"
 }

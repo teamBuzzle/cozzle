@@ -93,6 +93,11 @@ impl Tab {
         NEXT_TAB_ID.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// 저장 세션의 탭 id를 다시 쓸 수 있게 다음 id를 그 뒤로 미룬다.
+    pub fn reserve_ids(past: usize) {
+        NEXT_TAB_ID.fetch_max(past + 1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// 지금 연 파일에서 원격 이미지를 불러와도 되는지.
     pub fn remote_images_allowed(&self) -> bool {
         self.remote_images.is_some() && self.remote_images == self.file

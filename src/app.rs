@@ -37,6 +37,8 @@ use settings_view::{SettingsTab, scope_words};
 mod ai_edits_view;
 #[path = "alerts.rs"]
 mod alerts;
+#[path = "asks.rs"]
+mod asks;
 #[path = "commands.rs"]
 mod commands;
 #[path = "graph_view.rs"]
@@ -168,6 +170,19 @@ pub struct CozzleApp {
     terminal_notices: std::collections::HashMap<usize, std::time::Instant>,
     /// 탭을 가리키는 알림을 마지막으로 띄운 때. 마쳤다는 터미널 알림이 겹치지 않게 본다.
     tab_alerts: std::collections::HashMap<usize, std::time::Instant>,
+    /// cozzle 훅이 상태를 알리는 탭. 이 탭의 터미널 알림은 훅과 같은 일이라 버린다.
+    hooked_tabs: std::collections::HashSet<usize>,
+    /// 탭마다 마지막으로 본 끝난 차례(`Stop` 훅이 적은 때). 같은 차례를 두 번 알리지 않는다.
+    turns_seen: std::collections::HashMap<usize, u64>,
+    /// 앱을 켠 때(밀리초). 그 전에 끝난 차례는 알리지 않는다.
+    started_ms: u64,
+    /// 창이 앞에 있는지. 앞에 있고 탭이 보이면 그 탭의 알림은 울리지 않고 읽음으로 둔다.
+    window_active: bool,
+    /// 지금 기다림을 사용자가 이미 본 탭. 대기 테두리를 지운다. 기다림이 끝나면 뺀다.
+    wait_seen: std::collections::HashSet<usize>,
+    /// 앱에서 답할 수 있는 권한·질문 요청(`asks`). 오래된 것이 앞이다.
+    asks: Vec<asks::PendingAsk>,
+    ask_seq: u64,
     /// 우측 검색 패널.
     search: search_view::SearchUi,
     /// 저장소마다 따로 적는 커밋 메시지 칸. 소스 제어 패널을 그릴 때 만든다.
@@ -370,6 +385,8 @@ struct Alert {
     /// 누르면 갈 곳. 탭·워크스페이스는 닫혔을 수 있어 누를 때·그릴 때 찾는다.
     target: Option<crate::notify::Target>,
     read: bool,
+    /// 권한·질문 요청(`asks`)을 알린 알림이면 그 요청 번호. 답하면 읽음으로 칠한다.
+    ask: Option<u64>,
 }
 
 /// 알림을 이만큼만 남긴다.
@@ -503,6 +520,15 @@ impl CozzleApp {
             tab_branches: Default::default(),
             terminal_notices: Default::default(),
             tab_alerts: Default::default(),
+            hooked_tabs: Default::default(),
+            turns_seen: Default::default(),
+            started_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+            window_active: false,
+            wait_seen: Default::default(),
+            asks: Vec::new(),
+            ask_seq: 0,
             search,
             commit_inputs: Default::default(),
             scm: Default::default(),
@@ -635,6 +661,18 @@ impl CozzleApp {
         Self::watch_files(window, cx);
         Self::watch_agent_states(cx);
         Self::watch_worktrees(cx);
+        // 붙잡은 권한·질문 요청의 연결이 끊겼는지(터미널에서 답함) 0.25초마다 본다.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                if this.update(cx, |this, cx| this.tick_asks(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         // 터미널에 누른 키는 그 탭의 입력으로 적는다. 바로 뒤의 메아리를 에이전트의 일로 치지 않게 한다.
         let weak = cx.weak_entity();
         cx.intercept_keystrokes(move |_, window, cx| {
@@ -665,12 +703,24 @@ impl CozzleApp {
                     view.update(cx, |v, cx| v.auto_fetch(cx));
                 }
             }
+            // 창이 돌아오면 보이는 탭의 알림·대기 테두리를 본 것으로 칠하게 다시 그린다.
+            cx.notify();
         })
         .detach();
         // 운영체제 알림을 누르면 cozzle을 앞으로 올리고 그 알림이 가리키는 곳으로 간다(갈 곳 없는 알림은 앞으로만).
         let clicks = crate::notify::clicks();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(click) = clicks.recv().await {
+                // 알림의 허용·거부 단추는 앱을 앞으로 가져오지 않고 뒤에서 답한다.
+                if let Some((seq, allow)) = click.answer {
+                    if this
+                        .update(cx, |this, cx| this.answer_from_notification(seq, allow, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
                 let shown = this.update_in(cx, |this, window, cx| {
                     this.open_click(click, window, cx);
                     cx.activate(true);
@@ -1529,10 +1579,21 @@ impl CozzleApp {
                     .background_spawn(async move {
                         targets
                             .into_iter()
-                            .map(|(tab, claude, cwd)| {
-                                let state = claude.and_then(crate::agent_state::read);
+                            .map(|(tab, claude, cwd, teammate)| {
+                                let mut report =
+                                    claude.map(crate::agent_state::read).unwrap_or_default();
+                                // Claude Code가 OSC 7501로 알린 상태가 훅·세션 파일보다 앞선다.
+                                #[cfg(unix)]
+                                if claude.is_some()
+                                    && let Some(state) = crate::pty_client::program_status(tab)
+                                        .and_then(|(s, k)| {
+                                            crate::agent_state::from_program_status(&s, k.as_deref())
+                                        })
+                                {
+                                    report.state = Some(state);
+                                }
                                 let branch = cwd.and_then(|d| crate::workspace::head_branch(&d));
-                                ((tab, state), (tab, branch))
+                                ((tab, report, teammate), (tab, branch))
                             })
                             .unzip()
                     })
@@ -1561,8 +1622,8 @@ impl CozzleApp {
         .detach();
     }
 
-    /// 에이전트가 앞에서 도는 터미널 탭의 (탭 번호, Claude Code면 프로세스 번호, 작업 폴더).
-    fn agent_tabs(&self, cx: &App) -> Vec<(usize, Option<u32>, Option<PathBuf>)> {
+    /// 에이전트가 앞에서 도는 터미널 탭의 (탭 번호, Claude Code면 프로세스 번호, 작업 폴더, 에이전트 팀의 팀원인지).
+    fn agent_tabs(&self, cx: &App) -> Vec<(usize, Option<u32>, Option<PathBuf>, bool)> {
         self.workspaces
             .iter()
             .flat_map(|ws| &ws.tabs)
@@ -1570,10 +1631,12 @@ impl CozzleApp {
                 let terminal = tab.terminal.as_ref()?;
                 let agent = Self::terminal_agent(terminal, cx)?;
                 let state = terminal.read(cx);
+                let fg = state.foreground();
                 let pid = (agent == sessions::Agent::Claude)
-                    .then(|| state.foreground().map(|p| p.pid()))
+                    .then(|| fg.map(|p| p.pid()))
                     .flatten();
-                Some((tab.id, pid, state.cwd().map(Path::to_path_buf)))
+                let teammate = fg.is_some_and(|p| crate::agent_state::is_teammate(p.argv()));
+                Some((tab.id, pid, state.cwd().map(Path::to_path_buf), teammate))
             })
             .collect()
     }
@@ -1588,7 +1651,7 @@ impl CozzleApp {
 
     fn apply_agent_states(
         &mut self,
-        read: Vec<(usize, Option<Option<crate::agent_state::State>>)>,
+        read: Vec<(usize, crate::agent_state::Report, bool)>,
         cx: &mut Context<Self>,
     ) {
         let now = std::time::Instant::now();
@@ -1606,7 +1669,23 @@ impl CozzleApp {
         let mut done = std::mem::take(&mut self.agent_done);
         done.retain(|id| tabs.contains(id) && !self.tab_shown(*id));
         self.agent_done = done;
-        for (tab, reported) in read {
+        let mut finished = Vec::new();
+        self.hooked_tabs.clear();
+        for (tab, report, teammate) in read {
+            let reported = report.state;
+            if report.hooked {
+                self.hooked_tabs.insert(tab);
+            }
+            // 끝난 차례는 한 번만 알린다. 처음 보는 기록은 앱을 켜기 전 것이면 알리지 않는다.
+            if let Some(done) = report.finished {
+                let seen = self
+                    .turns_seen
+                    .insert(tab, done.at)
+                    .unwrap_or(self.started_ms);
+                if done.at > seen && !done.waits && !teammate {
+                    finished.push((tab, done));
+                }
+            }
             let times = crate::term_activity::times(tab);
             let stream = crate::agent_state::stream_step(
                 self.agent_streams.get(&tab).copied().unwrap_or_default(),
@@ -1622,9 +1701,30 @@ impl CozzleApp {
             } else if self.agent_states.contains_key(&tab) && !self.tab_shown(tab) {
                 self.agent_done.insert(tab);
             }
+            // 훅이 없는 탭(Codex, 훅 전에 띄운 Claude Code)은 일하다 멈추면 끝난 것으로 본다.
+            if !report.hooked
+                && !teammate
+                && state.is_none()
+                && self.agent_states.get(&tab).is_some_and(|t| {
+                    t.state == crate::agent_state::State::Busy
+                        && now.duration_since(t.since()) >= crate::agent_state::POLL_TURN_MIN
+                })
+            {
+                finished.push((
+                    tab,
+                    crate::agent_state::Finished {
+                        at: 0,
+                        message: None,
+                        background: 0,
+                        waits: false,
+                    },
+                ));
+            }
             let notice = self.terminal_notices.get(&tab).copied();
             let (tracked, alert) =
                 crate::agent_state::step(self.agent_states.get(&tab), state, notice, now);
+            // 앱 카드로 이미 알린 요청(PermissionRequest 훅)이면 같은 기다림을 다시 알리지 않는다.
+            let alert = alert && !self.asks.iter().any(|a| a.tab == Some(tab));
             if let Some(tracked) = tracked {
                 if alert {
                     alerts.push((tab, tracked.state.clone()));
@@ -1652,6 +1752,27 @@ impl CozzleApp {
                 "app.agent.waiting_title",
                 &[("name", &self.workspaces[w].name)],
             );
+            self.alert_at(Some(crate::notify::Target::Tab(tab)), title, body, false);
+        }
+        self.turns_seen.retain(|tab, _| tabs.contains(tab));
+        for (tab, done) in finished {
+            let Some((w, _)) = self.find_tab(tab) else {
+                continue;
+            };
+            // 같은 차례를 터미널 알림(Codex의 "차례 끝" 등)으로 이미 알렸으면 넘긴다.
+            if self
+                .tab_alerts
+                .get(&tab)
+                .is_some_and(|at| now.duration_since(*at) < DONE_QUIET)
+                && done.at == 0
+            {
+                continue;
+            }
+            let title = tr_args(
+                "app.agent.done_title",
+                &[("name", &self.workspaces[w].name)],
+            );
+            let body = crate::agent_state::done_body(&done);
             self.alert_at(Some(crate::notify::Target::Tab(tab)), title, body, false);
         }
         if changed {
@@ -3639,6 +3760,11 @@ impl CozzleApp {
                 use crate::agent_state::{Kind, kind, localize};
                 let id = self.workspaces[workspace].tabs[index].id;
                 let now = std::time::Instant::now();
+                // 훅이 붙은 탭의 터미널 알림은 훅(끝난 차례·묻는 알림)과 같은 일이다. 로그인 성공 같은 알림은 알릴 것이 없다.
+                if self.hooked_tabs.contains(&id) || kind(body) == Kind::Quiet || kind(title) == Kind::Quiet
+                {
+                    return;
+                }
                 // 마쳤다는 알림(Claude Code가 오래 쉬면 보내는 "입력을 기다린다" 포함)은 그 탭에 방금
                 // 다른 알림을 띄웠으면 보내지 않는다. 쉬는 알림은 마친 지 60초 뒤에 오므로 그보다 넉넉히 본다.
                 let done = kind(body) == Kind::Done || kind(title) == Kind::Done;
@@ -3989,6 +4115,9 @@ impl Render for CozzleApp {
         self.window_state = Some(saved_window(window.window_bounds()));
         self.sync_settings();
         self.sync_split();
+        self.window_active = window.is_window_active();
+        self.mark_seen_alerts();
+        self.mark_seen_waits();
         self.settle_drag(cx);
         self.ensure_terminal(window, cx);
         self.ensure_graph(cx);
@@ -4155,6 +4284,7 @@ impl Render for CozzleApp {
             .children(leaving_palette)
             .children(palette)
             .child(self.updater.clone())
+            .children(self.render_ask_card(cx))
     }
 }
 
@@ -4278,6 +4408,24 @@ fn icon(name: &str, size: f32, color: Rgba) -> Svg {
 
 /// 사이드바 탭 줄 오른쪽의 에이전트 상태. 색으로 가린다: 작업 중 파랑(숨 쉬는 점), 입력 대기 노랑,
 /// 보지 않는 사이 마쳤으면 초록 체크. 마우스를 올리면 무엇인지 적는다.
+/// 탭의 읽지 않은 알림 수 배지. 9를 넘으면 `9+`.
+fn unread_badge(n: usize) -> Div {
+    div()
+        .flex_none()
+        .min_w(px(16.))
+        .h(px(16.))
+        .px(px(4.))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme::badge())
+        .text_size(px(10.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::text())
+        .child(alerts::badge_text(n))
+}
+
 fn agent_state_badge(
     tab: usize,
     state: Option<&crate::agent_state::State>,
@@ -5365,6 +5513,7 @@ impl CozzleApp {
                         let label = tab_label(tab, cx);
                         let renaming = self.renaming == Some((tab_id, RenamePlace::Sidebar));
                         let row_group = SharedString::from(format!("sidebar-tab-{tab_id}"));
+                        let unread = self.tab_unread(tab_id);
                         let row = div()
                             .id(("sidebar-tab", tab_id))
                             .h(px(ROW_HEIGHT))
@@ -5376,6 +5525,9 @@ impl CozzleApp {
                             .rounded(px(6.))
                             .when(current, |row| row.bg(theme::selection()))
                             .when(!current, |row| row.hover(|s| s.bg(rgba(0xFFFFFF0F))))
+                            .when(self.wait_ringing(tab_id), |row| {
+                                row.border_1().border_color(theme::modified())
+                            })
                             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                                 this.select_tab(index, tab_index);
                                 if event.click_count() >= 2 {
@@ -5462,8 +5614,13 @@ impl CozzleApp {
                                     .items_center()
                                     .justify_center()
                                     .rounded(px(5.))
+                                    .relative()
                                     .tooltip(tip(tr("common.close_tab")))
-                                    .when(!current, |d| {
+                                    // 읽지 않은 알림 수와 닫기 단추는 같은 자리다. 포인터를 올리면 닫기 단추가 된다.
+                                    .children((unread > 0).then(|| {
+                                        unread_badge(unread).group_hover(row_group.clone(), |s| s.invisible())
+                                    }))
+                                    .when(!current || unread > 0, |d| {
                                         d.invisible().group_hover(row_group, |s| s.visible())
                                     })
                                     .hover(|s| s.bg(theme::selection()))
@@ -5748,6 +5905,7 @@ impl CozzleApp {
                                 let lifted = self.motion.lifted(RenamePlace::Strip, tab_id);
                                 let grow = self.motion.grow(tab_id);
                                 let group = SharedString::from(format!("strip-tab-{tab_id}"));
+                                let unread = self.tab_unread(tab_id);
                                 let element = div()
                                     .id(("tab", tab_id))
                                     .group(group.clone())
@@ -5779,6 +5937,9 @@ impl CozzleApp {
                                         theme::tab_inactive()
                                     })
                                     .when(!shown, |t| t.border_b_1())
+                                    .when(self.wait_ringing(tab_id), |t| {
+                                        t.border_t_2().border_color(theme::modified())
+                                    })
                                     // 보는 칸의 탭은 진하게, 옆 칸에 보이는 탭은 한 단계 흐리게 적어 포커스를 가린다.
                                     .text_color(if current {
                                         theme::text()
@@ -5867,6 +6028,20 @@ impl CozzleApp {
                                                 .child(label),
                                         )
                                     })
+                                    // 읽지 않은 알림 수는 닫기 단추 자리에 둔다. 그 탭에 포인터를 올리면 닫기 단추가 된다.
+                                    .when(unread > 0 && !icon_only, |t| {
+                                        t.child(
+                                            div()
+                                                .absolute()
+                                                .right(px(6.))
+                                                .size(px(20.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .group_hover(group.clone(), |s| s.invisible())
+                                                .child(unread_badge(unread)),
+                                        )
+                                    })
                                     .child(
                                         div()
                                             .id(("close-tab", index))
@@ -5878,7 +6053,11 @@ impl CozzleApp {
                                             .justify_center()
                                             .rounded(px(5.))
                                             .map(|d| {
-                                                if !icon_only {
+                                                if !icon_only && unread > 0 {
+                                                    d.right(px(6.))
+                                                        .invisible()
+                                                        .group_hover(group.clone(), |s| s.visible())
+                                                } else if !icon_only {
                                                     d.right(px(6.))
                                                         .invisible()
                                                         .group_hover("tab-strip", |s| s.visible())
@@ -6009,7 +6188,35 @@ impl CozzleApp {
         })
     }
 
+    /// 탭 본문. 답을 기다리는 에이전트 탭이면 본문 둘레에 대기 색 테두리를 얹는다(보면 사라진다).
+    /// 칸을 어떻게 나누든 본문은 이 함수 하나로 그리므로 테두리도 여기에만 둔다.
     fn render_tab_body(&self, index: usize, cx: &Context<Self>) -> AnyElement {
+        let body = self.render_tab_body_inner(index, cx);
+        let ringing = self.workspaces[self.active_workspace]
+            .tabs
+            .get(index)
+            .is_some_and(|t| self.wait_ringing(t.id));
+        if !ringing {
+            return body;
+        }
+        div()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .relative()
+            .child(body)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border_2()
+                    .border_color(theme::modified()),
+            )
+            .into_any_element()
+    }
+
+    fn render_tab_body_inner(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let ws = &self.workspaces[self.active_workspace];
         let Some(tab) = ws.tabs.get(index) else {
             return div()
@@ -6686,6 +6893,7 @@ impl CozzleApp {
                             }),
                     ),
             )
+            .children(self.render_inbox(cx))
             .when(self.alerts.is_empty(), |d| {
                 d.child(note(tr("app.alerts.empty")))
             })
@@ -7208,6 +7416,7 @@ impl CozzleApp {
                             Some((agent, sessions::resume_id(agent, pid, &cwd)?))
                         });
                         crate::session::SavedTab {
+                            id: Some(tab.id),
                             kind: tab.kind,
                             title: tab.title.clone(),
                             url: tab
@@ -7439,6 +7648,18 @@ impl CozzleApp {
         let saved_split = saved.split.as_ref();
         let mut split_ids = [None, None];
         let mut second_ids = std::collections::BTreeSet::new();
+        // 저장한 탭 id를 그대로 쓴다. 이미 만든 탭과 겹치거나 두 번 나온 id는 새 id로 둔다.
+        let floor = crate::workspace::Tab::next_id();
+        let mut used = std::collections::HashSet::new();
+        if let Some(max) = saved
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter_map(|t| t.id)
+            .max()
+        {
+            crate::workspace::Tab::reserve_ids(max);
+        }
         for (w, ws) in saved.workspaces.iter().enumerate() {
             if !ws.root.is_dir() {
                 continue;
@@ -7465,6 +7686,9 @@ impl CozzleApp {
                             ws.root.clone()
                         };
                         let mut tab = crate::workspace::Tab::new(saved.kind, cwd);
+                        if let Some(id) = saved.id.filter(|id| *id >= floor && used.insert(*id)) {
+                            tab.id = id;
+                        }
                         tab.title = saved.title.clone();
                         tab.url = saved.url.clone();
                         tab.file = saved.file.clone();

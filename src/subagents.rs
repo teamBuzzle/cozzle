@@ -588,7 +588,17 @@ fn read(path: PathBuf, now: SystemTime, leader: Option<SystemTime>) -> Option<Su
         .or_else(|| file.created().ok())
         .unwrap_or(modified)
         .min(modified);
-    let state = live_state(meta["finished"] == true, started, modified, now, leader);
+    let id = stem.trim_start_matches("agent-");
+    // 끝났는지: 설명 파일의 `finished`가 있으면 그것, `SubagentStop` 훅을 받았으면 끝, 없으면 기록 끝을 본다.
+    let finished = match meta["finished"].as_bool() {
+        Some(finished) => finished,
+        None => {
+            hook_stopped(id)
+                || now.duration_since(modified).unwrap_or_default() > QUIET_DONE
+                || transcript_done(&path)
+        }
+    };
+    let state = live_state(finished, started, modified, now, leader);
     let end = if state == State::Running {
         now
     } else {
@@ -619,6 +629,91 @@ fn read(path: PathBuf, now: SystemTime, leader: Option<SystemTime>) -> Option<Su
             .unwrap_or(1)
             .max(1),
     })
+}
+
+/// 끝났다는 표시 없이 이만큼 조용하면 끝난 것으로 본다.
+const QUIET_DONE: Duration = Duration::from_secs(60 * 60);
+/// 끝을 찾으려고 기록 끝에서 읽기 시작하는 양. 대화 줄이 없으면(큰 API 요청 원문 줄) 두 배씩 넓힌다.
+const DONE_TAIL: u64 = 256 << 10;
+const DONE_TAIL_MAX: u64 = 64 << 20;
+
+/// `SubagentStop` 훅(Claude Code 2.1.311+)이 그 서브 에이전트가 끝났다고 남겼는지.
+fn hook_stopped(id: &str) -> bool {
+    sessions::safe_id(id)
+        && sessions::statusline_dir()
+            .is_some_and(|dir| dir.join(format!("sub-{id}.{}", crate::agent_state::SUB_DONE_EXT)).is_file())
+}
+
+/// 기록 끝으로 끝났는지 가늠한다. 대화 줄이 나올 때까지 꼬리를 두 배씩 넓혀 읽는다.
+fn transcript_done(path: &Path) -> bool {
+    let mut max = DONE_TAIL;
+    loop {
+        let lines = tail_lines(path, max);
+        let len = fs::metadata(path).map_or(0, |m| m.len());
+        if lines.iter().any(is_turn) || max >= DONE_TAIL_MAX || max >= len {
+            return ended(&lines);
+        }
+        max *= 2;
+    }
+}
+
+fn is_turn(v: &Value) -> bool {
+    matches!(v["type"].as_str(), Some("user" | "assistant"))
+}
+
+/// 마지막 대화 줄이 `end_turn`으로 끝난 응답이고, 띄운 백그라운드 일(셸·에이전트·모니터)이 모두 알림을 보냈는지.
+/// 첫 차례가 끝나도 백그라운드 일을 기다리는 서브 에이전트는 아직 끝나지 않았다.
+fn ended(lines: &[Value]) -> bool {
+    let Some(last) = lines.iter().rev().find(|v| is_turn(v)) else {
+        return false;
+    };
+    if last["type"] != "assistant" || last["message"]["stop_reason"] != "end_turn" {
+        return false;
+    }
+    let mut pending: Vec<String> = Vec::new();
+    for line in lines {
+        let text = line.to_string();
+        if text.contains("<task-notification>") {
+            // 아직 돈다는 알림은 끝이 아니다.
+            if text.contains("still running") || text.contains("waiting on its own background work") {
+                continue;
+            }
+            pending.retain(|id| !text.contains(&format!("<task-id>{id}</task-id>")));
+        } else if line["type"] == "user" {
+            pending.extend(launched(&text));
+        }
+    }
+    pending.is_empty()
+}
+
+/// 도구 결과에서 띄운 백그라운드 일의 id.
+fn launched(text: &str) -> Vec<String> {
+    const MARKS: [&str; 4] = [
+        "Command running in background with ID: ",
+        "moved to the background (ID: ",
+        "Async agent launched successfully",
+        "Monitor started (task ",
+    ];
+    let id_after = |rest: &str| -> Option<String> {
+        let id: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        (!id.is_empty()).then_some(id)
+    };
+    let mut out = Vec::new();
+    for mark in MARKS {
+        for (at, _) in text.match_indices(mark) {
+            let rest = &text[at + mark.len()..];
+            let id = if mark.starts_with("Async") {
+                rest.split_once("agentId: ").and_then(|(_, r)| id_after(r))
+            } else {
+                id_after(rest)
+            };
+            out.extend(id);
+        }
+    }
+    out
 }
 
 /// 도는지·끝났는지. 끝났다는 표시가 없으면 이 프로세스가 띄운 것은 돌고, 이어 연 세션의 옛것은 기록이 멈추면 멈춘 것이다.
@@ -1111,6 +1206,31 @@ fn clip(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subagent_end_waits_for_background_work() {
+        let user = |text: &str| serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": text}]}});
+        let end = serde_json::json!({"type": "assistant", "message": {"stop_reason": "end_turn", "content": []}});
+        let tool = serde_json::json!({"type": "assistant", "message": {"stop_reason": "tool_use", "content": []}});
+        assert!(ended(&[end.clone()]));
+        assert!(!ended(&[tool.clone()]));
+        assert!(!ended(&[]));
+        // 백그라운드 셸을 띄우고 첫 차례가 끝났다: 아직 끝이 아니다.
+        let shell = user("Command running in background with ID: b7x. Output is being written to: /t");
+        assert!(!ended(&[shell.clone(), end.clone()]));
+        // 아직 돈다는 알림은 끝이 아니다.
+        let still = user("<task-notification><task-id>b7x</task-id> still running</task-notification>");
+        assert!(!ended(&[shell.clone(), still, end.clone()]));
+        let note = user("<task-notification><task-id>b7x</task-id><status>completed</status></task-notification>");
+        assert!(ended(&[shell.clone(), note.clone(), end.clone()]));
+        // 에이전트·모니터도 같다.
+        let agent = user("Async agent launched successfully. (meta)\nagentId: a1b2 (internal ID)");
+        assert_eq!(launched(&agent.to_string()), vec!["a1b2".to_owned()]);
+        assert!(!ended(&[agent, end.clone()]));
+        assert_eq!(launched("Monitor started (task m9, timeout 60s)"), vec!["m9".to_owned()]);
+        // 알림 뒤에 다시 일하면 그 차례 끝을 본다.
+        assert!(!ended(&[shell, note, end, tool]));
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("cozzle-sub-{name}-{}", std::process::id()));

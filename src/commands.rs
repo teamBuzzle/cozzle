@@ -407,6 +407,15 @@ impl CozzleApp {
                 }
                 _ => Err("agent config".into()),
             }),
+            // 권한·질문 훅(`cozzle agent-hook`)이 보낸 요청. 사용자가 답하거나 놓아줄 때까지 붙잡는다.
+            Some("ask") => {
+                let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
+                if self.receive_ask(request.args.get(1).map(String::as_str), tab, reply.clone()) {
+                    Answer::Later
+                } else {
+                    Answer::Now(Err("ask <json>".into()))
+                }
+            }
             Some("notify") => Answer::Now(match args.word(1) {
                 Some(title) => {
                     // 부른 탭이 있으면 누르면 그 탭으로 간다.

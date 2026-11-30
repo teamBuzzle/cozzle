@@ -40,6 +40,28 @@ pub fn tab_of(term: u64) -> Option<usize> {
         .find_map(|(tab, id)| (*id == term).then_some(*tab))
 }
 
+/// 탭 id → Claude Code가 OSC 7501로 알린 (상태, 종류). 터미널 호스트가 찾아 넘긴다(`program_status`).
+static STATUS: Mutex<Option<HashMap<usize, (String, Option<String>)>>> = Mutex::new(None);
+
+/// 그 탭의 Claude Code가 OSC 7501로 마지막으로 알린 (상태, 종류). `clear`면 없앤다.
+pub fn program_status(tab: usize) -> Option<(String, Option<String>)> {
+    lock(&STATUS).as_ref()?.get(&tab).cloned()
+}
+
+fn set_status(tab: usize, v: Option<&Value>) {
+    let mut map = lock(&STATUS);
+    let map = map.get_or_insert_with(HashMap::new);
+    match v.and_then(|v| v["state"].as_str()).filter(|s| *s != "clear") {
+        Some(state) => {
+            let kind = v.and_then(|v| v["kind"].as_str()).map(str::to_owned);
+            map.insert(tab, (state.to_owned(), kind));
+        }
+        None => {
+            map.remove(&tab);
+        }
+    }
+}
+
 fn set_session(tab: usize, id: Option<u64>) {
     let mut map = lock(&SESSIONS);
     let map = map.get_or_insert_with(HashMap::new);
@@ -386,6 +408,7 @@ impl ByteSource for HostPty {
                     Some("spawned") => break v["id"].as_u64(),
                     Some("gone") => write_frame(&mut stream, &Frame::Json(spawn()))?,
                     Some("fg") => *lock(&fg) = foreground(&v, &self.spawn.shell),
+                    Some("status") => set_status(self.tab, Some(&v)),
                     Some("error") => {
                         return Err(io::Error::other(
                             v["error"].as_str().unwrap_or("pty host").to_owned(),
@@ -425,8 +448,10 @@ impl ByteSource for HostPty {
                                 // 프롬프트가 먼저 그려진 뒤 늦게 온 셸 소식을 놓쳐 끝난 프로그램이 남는다.
                                 sink.write(&[]);
                             }
+                            Some("status") => set_status(tab, Some(&v)),
                             Some("exit") => {
                                 *lock(&exit_r) = Some(exit_of(&v));
+                                set_status(tab, None);
                                 set_session(tab, None);
                                 sink.finished();
                                 break;

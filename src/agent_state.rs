@@ -38,13 +38,100 @@ impl State {
     }
 }
 
-/// 그 pid의 Claude Code가 알린 상태. 바깥 None은 알린 것이 없음, 안쪽 None은 쉬는 중.
-/// 세션 정보 파일에 상태가 적혀 있으면 그것을, 없으면 훅이 남긴 상태를 따른다.
-pub fn read(pid: u32) -> Option<Option<State>> {
-    match sessions::claude_pid_info(pid) {
-        Some(info) if info["status"].is_string() => Some(parse(&info)),
-        _ => hook_state(&sessions::statusline_dir()?, pid),
+/// 탭 하나의 Claude Code에서 읽은 것.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Report {
+    /// 알린 상태. 바깥 None은 알린 것이 없음, 안쪽 None은 쉬는 중.
+    pub state: Option<Option<State>>,
+    /// cozzle 훅이 붙어 상태를 알리는지. 붙었으면 터미널 알림(OSC 9/777)은 훅과 같은 일이라 버린다.
+    pub hooked: bool,
+    /// 마지막으로 끝난 차례(`Stop` 훅).
+    pub finished: Option<Finished>,
+}
+
+/// `Stop` 훅이 남긴 끝난 차례.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finished {
+    /// 훅이 적은 때(밀리초). 같은 차례를 두 번 알리지 않게 이것으로 가른다.
+    pub at: u64,
+    /// Claude의 마지막 응답 첫머리.
+    pub message: Option<String>,
+    /// 아직 도는 백그라운드 셸·모니터 수.
+    pub background: usize,
+    /// 끝나면 세션을 깨우는 일(서브 에이전트·워크플로)을 기다리려고 끝낸 차례인지. 이때는 완료가 아니다.
+    pub waits: bool,
+}
+
+/// 훅 상태와 세션 파일 상태를 합친다. 훅이 앞서되 세션 파일이 더 잘 아는 두 경우만 그쪽을 따른다.
+fn merge(hook: Option<Option<State>>, file: Option<Option<State>>) -> Option<Option<State>> {
+    match (hook, file) {
+        // Esc로 멈춘 차례는 Stop 훅이 없다. 세션 파일이 쉰다고 하면 끝난 것이다.
+        (Some(Some(State::Busy)), Some(None)) => Some(None),
+        // 터미널에서 바로 답하면 다음 도구 훅까지 훅은 묻는 중으로 남는다. 묻는 뒤의 busy는 믿는다.
+        (Some(Some(State::Waiting { .. })), Some(Some(State::Busy))) => Some(Some(State::Busy)),
+        // 팀원이 살아 있으면 세션 파일은 차례가 끝나도 busy다. 그 밖에는 훅을 따른다.
+        (Some(hook), _) => Some(hook),
+        (None, file) => file,
     }
+}
+
+/// 그 pid의 Claude Code가 알린 상태(`merge`)와 끝난 차례.
+pub fn read(pid: u32) -> Report {
+    let info = sessions::claude_pid_info(pid).filter(|info| info["status"].is_string());
+    let record = sessions::statusline_dir().and_then(|dir| hook_record(&dir, pid));
+    let file = info.as_ref().map(parse);
+    Report {
+        state: merge(record.as_ref().map(record_state), file),
+        hooked: record.is_some(),
+        finished: record.as_ref().and_then(finished),
+    }
+}
+
+/// OSC 7501 세션 상태(`program_status`)를 탭 상태로. 모르는 상태는 None(다른 신호를 따른다).
+pub fn from_program_status(state: &str, kind: Option<&str>) -> Option<Option<State>> {
+    match state {
+        "working" => Some(Some(State::Busy)),
+        "blocked" => Some(Some(State::Waiting {
+            what: kind.map(str::to_owned),
+            asks: true,
+        })),
+        "done" | "idle" | "error" => Some(None),
+        _ => None,
+    }
+}
+
+/// 훅 기록의 끝난 차례.
+fn finished(record: &Value) -> Option<Finished> {
+    let done = record.get("done")?;
+    Some(Finished {
+        at: done["at"].as_u64()?,
+        message: done["message"].as_str().map(str::to_owned),
+        background: done["background"].as_u64().unwrap_or(0) as usize,
+        waits: done["waits"].as_bool().unwrap_or(false),
+    })
+}
+
+/// `Stop` 훅 입력에서 끝난 차례를 꺼낸다. 서브 에이전트의 것은 리더의 차례가 아니라 버린다.
+#[allow(dead_code)]
+fn turn_end(input: &Value, at: u64) -> Option<Value> {
+    if input["hook_event_name"] != "Stop" || input["agent_id"].is_string() {
+        return None;
+    }
+    let tasks = input["background_tasks"].as_array();
+    let waking = |t: &&Value| matches!(t["type"].as_str(), Some("subagent" | "workflow"));
+    let waits = tasks.is_some_and(|t| t.iter().any(|t| waking(&t)));
+    let background = tasks.map_or(0, |t| t.iter().filter(|t| !waking(t)).count());
+    let message = input["last_assistant_message"]
+        .as_str()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(|m| m.chars().take(MESSAGE_MAX).collect::<String>());
+    Some(serde_json::json!({
+        "at": at,
+        "message": message,
+        "background": background,
+        "waits": waits,
+    }))
 }
 
 fn parse(info: &Value) -> Option<State> {
@@ -82,6 +169,8 @@ pub enum Kind {
     Answer,
     /// 차례를 마쳤다(오래 쉬면 오는 알림 포함).
     Done,
+    /// 알릴 것 없는 알림(로그인 성공 등). 질문도 끝남도 아니다.
+    Quiet,
     /// 그 밖의 알림, 또는 모르는 글.
     Other,
 }
@@ -148,7 +237,7 @@ const AGENT_TEXTS: &[(&str, &str, Kind)] = &[
     (
         "Claude Code login successful",
         "agent.notice.login_ok",
-        Kind::Other,
+        Kind::Quiet,
     ),
     (
         "Claude proposed a session goal",
@@ -304,6 +393,13 @@ pub fn apply_hook(dir: &Path, input: &Value, pids: &[u32]) {
         return;
     };
     let name = format!("{id}.{STATE_EXT}");
+    // 서브 에이전트가 끝났다는 표시. 서브 에이전트 목록이 기록 끝을 어림하지 않고 바로 끝으로 본다.
+    if input["hook_event_name"] == "SubagentStop" {
+        if let Some(agent) = input["agent_id"].as_str().filter(|a| sessions::safe_id(a)) {
+            write_private(dir, &format!("sub-{agent}.{SUB_DONE_EXT}"), b"");
+        }
+        return;
+    }
     let Some((state, message)) = hook_event(input) else {
         return;
     };
@@ -315,10 +411,12 @@ pub fn apply_hook(dir: &Path, input: &Value, pids: &[u32]) {
     let at = now_ms();
     let record = serde_json::json!({
         "state": state,
+        "event": input["hook_event_name"].as_str(),
         "message": message,
         "pids": pids,
         "transcript": input["transcript_path"].as_str(),
         "at": at,
+        "done": turn_end(input, at),
     });
     write_private(dir, &name, record.to_string().as_bytes());
     record_edit(dir, &format!("{id}.{EDITS_EXT}"), input, at);
@@ -330,6 +428,9 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
+
+/// `SubagentStop` 훅이 남기는 끝 표시의 확장자.
+pub const SUB_DONE_EXT: &str = "subdone";
 
 /// 훅이 남기는 편집 기록의 확장자. 한 줄에 JSON 하나씩 덧붙인다.
 pub const EDITS_EXT: &str = "edits";
@@ -527,12 +628,23 @@ fn hook_event(input: &Value) -> Option<(&'static str, Option<String>)> {
     }
 }
 
-/// 그 pid가 남긴 훅 상태 중 가장 새것. 훅이 남긴 것이 없으면 None.
-fn hook_state(dir: &Path, pid: u32) -> Option<Option<State>> {
-    let (_, record) = hook_records(dir)
+/// 그 pid가 남긴 훅 기록 중 가장 새것.
+fn hook_record(dir: &Path, pid: u32) -> Option<Value> {
+    hook_records(dir)
         .filter(|(_, r)| has_pid(r, pid))
-        .max_by_key(|(_, r)| r["at"].as_u64().unwrap_or(0))?;
-    Some(match record["state"].as_str().unwrap_or_default() {
+        .max_by_key(|(_, r)| r["at"].as_u64().unwrap_or(0))
+        .map(|(_, r)| r)
+}
+
+/// 그 pid가 남긴 훅 상태 중 가장 새것. 훅이 남긴 것이 없으면 None.
+#[cfg(test)]
+fn hook_state(dir: &Path, pid: u32) -> Option<Option<State>> {
+    hook_record(dir, pid).as_ref().map(record_state)
+}
+
+/// 훅 기록 하나가 뜻하는 상태.
+fn record_state(record: &Value) -> Option<State> {
+    match record["state"].as_str().unwrap_or_default() {
         // Esc로 멈추면 훅이 오지 않는다. 기록 끝의 중단 표시로 안다.
         "busy"
             if record["transcript"]
@@ -546,7 +658,7 @@ fn hook_state(dir: &Path, pid: u32) -> Option<Option<State>> {
         "asking" => waiting(record["message"].as_str().map(str::to_owned), Some(true)),
         "waiting" => waiting(record["message"].as_str().map(str::to_owned), None),
         _ => None,
-    })
+    }
 }
 
 /// 출력이 이만큼 안에 왔으면 이번 확인에서 출력이 있었다고 본다.
@@ -668,12 +780,47 @@ pub fn write_private(dir: &Path, name: &str, bytes: &[u8]) {
     }
 }
 
+/// 훅이 없는 탭에서 이만큼 일하다 멈춰야 끝난 차례로 알린다. 잠깐 튄 출력에 울리지 않게 한다.
+// ponytail: 출력 흐름만 보는 어림이다. 훅·OSC 7501을 못 받는 에이전트에만 쓴다.
+pub const POLL_TURN_MIN: Duration = Duration::from_secs(10);
+
+/// 에이전트 팀의 팀원으로 띄운 Claude Code인지(리더가 `--agent-name`·`--team-name`을 붙여 띄운다).
+/// 팀원이 차례를 마친 것은 알리지 않는다. 묻는 것은 알린다.
+pub fn is_teammate(argv: &[String]) -> bool {
+    argv.iter()
+        .any(|a| a == "--agent-name" || a == "--team-name" || a.starts_with("--team-name="))
+}
+
+/// 끝난 차례 알림의 본문: 마지막 응답 첫 줄, 백그라운드 일이 남았으면 그 수.
+#[allow(dead_code)] // 앱만 쓴다.
+pub fn done_body(done: &Finished) -> String {
+    let first = done
+        .message
+        .as_deref()
+        .and_then(|m| m.lines().map(str::trim).find(|l| !l.is_empty()))
+        .map_or_else(|| tr("app.agent.done").to_owned(), str::to_owned);
+    if done.background == 0 {
+        return first;
+    }
+    format!(
+        "{first}\n{}",
+        tr_args("app.agent.background_left", &[("n", &done.background)])
+    )
+}
+
 /// 탭마다 기억하는 상태와 그 상태가 된 때, 알림을 띄웠는지.
 #[derive(Clone, Debug)]
 pub struct Tracked {
     pub state: State,
     since: Instant,
     alerted: bool,
+}
+
+impl Tracked {
+    /// 지금 상태가 된 때.
+    pub fn since(&self) -> Instant {
+        self.since
+    }
 }
 
 /// 새로 읽은 상태로 갱신한다. 입력 대기 알림을 띄울 때면 참을 함께 돌려준다.
@@ -853,6 +1000,107 @@ mod tests {
             &[1],
         );
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn program_status_maps_to_states() {
+        assert_eq!(from_program_status("working", None), Some(Some(State::Busy)));
+        assert_eq!(
+            from_program_status("blocked", Some("permission")),
+            Some(Some(State::Waiting {
+                what: Some("permission".into()),
+                asks: true
+            }))
+        );
+        for idle in ["done", "idle", "error"] {
+            assert_eq!(from_program_status(idle, None), Some(None));
+        }
+        assert_eq!(from_program_status("future", None), None);
+    }
+
+    #[test]
+    fn done_body_and_teammates() {
+        let mut done = Finished {
+            at: 1,
+            message: Some("\n  다 고쳤어요.\n자세히는…".into()),
+            background: 0,
+            waits: false,
+        };
+        assert_eq!(done_body(&done), "다 고쳤어요.");
+        done.background = 2;
+        assert_eq!(
+            done_body(&done),
+            format!(
+                "다 고쳤어요.\n{}",
+                tr_args("app.agent.background_left", &[("n", &2)])
+            )
+        );
+        done.message = None;
+        assert!(done_body(&done).starts_with(tr("app.agent.done")));
+        let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(is_teammate(&argv(&["claude", "--agent-name", "tester", "--team-name", "t"])));
+        assert!(!is_teammate(&argv(&["claude", "--resume", "x"])));
+    }
+
+    #[test]
+    fn hook_beats_session_file_except_known_cases() {
+        let busy = Some(Some(State::Busy));
+        let idle = Some(None);
+        let asking = Some(wait_asking());
+        // 팀원 때문에 세션 파일이 busy여도 훅이 쉰다고 하면 쉰다.
+        assert_eq!(merge(idle.clone(), busy.clone()), idle);
+        // Esc로 멈춘 차례: 훅은 busy, 세션 파일은 idle.
+        assert_eq!(merge(busy.clone(), idle.clone()), idle);
+        // 터미널에서 답한 뒤의 busy.
+        assert_eq!(merge(asking.clone(), busy.clone()), busy);
+        assert_eq!(merge(asking.clone(), idle.clone()), asking);
+        assert_eq!(merge(None, busy.clone()), busy);
+        assert_eq!(merge(None, None), None);
+    }
+
+    #[test]
+    fn stop_hook_leaves_the_finished_turn() {
+        let dir = std::env::temp_dir().join(format!("cozzle-hook-done-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let stop = |extra: Value| {
+            let mut input = serde_json::json!({"session_id": "s-3", "hook_event_name": "Stop"});
+            input.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            apply_hook(&dir, &input, &[61]);
+            hook_record(&dir, 61).as_ref().and_then(finished)
+        };
+        let done = stop(serde_json::json!({
+            "last_assistant_message": "  고쳤습니다.\n",
+            "background_tasks": [
+                {"id": "1", "type": "shell", "status": "running", "description": "dev"},
+                {"id": "2", "type": "monitor", "status": "running", "description": "log"},
+            ],
+        }))
+        .unwrap();
+        assert_eq!(done.message.as_deref(), Some("고쳤습니다."));
+        assert_eq!((done.background, done.waits), (2, false));
+        // 서브 에이전트·워크플로를 기다리는 차례 끝은 완료가 아니다.
+        let done = stop(serde_json::json!({
+            "background_tasks": [{"id": "3", "type": "subagent", "status": "running", "description": "x"}],
+        }))
+        .unwrap();
+        assert!(done.waits && done.message.is_none());
+        // 서브 에이전트 안의 Stop은 리더의 차례가 아니다.
+        assert_eq!(stop(serde_json::json!({"agent_id": "a1"})), None);
+        // SubagentStop은 끝 표시만 남긴다.
+        apply_hook(
+            &dir,
+            &serde_json::json!({"session_id": "s-3", "hook_event_name": "SubagentStop", "agent_id": "a9"}),
+            &[61],
+        );
+        assert!(dir.join(format!("sub-a9.{SUB_DONE_EXT}")).is_file());
+        // 다음 이벤트는 끝난 차례를 지운다.
+        apply_hook(
+            &dir,
+            &serde_json::json!({"session_id": "s-3", "hook_event_name": "UserPromptSubmit"}),
+            &[61],
+        );
+        assert_eq!(hook_record(&dir, 61).as_ref().and_then(finished), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1296,7 +1544,7 @@ mod tests {
         assert_eq!(kind("Claude Code needs your input"), Kind::Answer);
         assert_eq!(kind("Plan mode prompt: Go?"), Kind::Answer);
         assert_eq!(kind("dialog open"), Kind::Answer);
-        assert_eq!(kind("Claude Code login successful"), Kind::Other);
+        assert_eq!(kind("Claude Code login successful"), Kind::Quiet);
         assert_eq!(kind("tester failed"), Kind::Other);
     }
 

@@ -1,9 +1,10 @@
 //! 운영체제 알림 센터에 알림을 띄운다.
 //!
 //! macOS는 .app 번들로 돌 때만 cozzle 이름과 아이콘으로 알림을 띄울 수 있다.
-//! - Developer ID 서명 번들: UNUserNotificationCenter.
-//! - ad-hoc 서명 번들(scripts/bundle-dev.sh, 비밀값 없는 릴리스): UNUserNotificationCenter가
-//!   "Notifications are not allowed"로 거절하므로 옛 NSUserNotificationCenter로 띄운다(macOS 27에서 확인).
+//! - 서명한 번들은 UNUserNotificationCenter를 먼저 쓴다. ad-hoc 서명도 서명 식별자(`codesign -dv`의 Identifier)가
+//!   번들 id와 같으면 앱으로 받아 준다. 그래서 scripts/bundle-dev.sh와 릴리스가 식별자를 번들 id로 못 박는다.
+//! - 그래도 "Notifications are not allowed"로 거절하면(식별자가 `이름-해시`인 옛 번들 등) 그때만 옛
+//!   NSUserNotificationCenter로 띄운다.
 //! - 실행 파일만 띄운 개발 실행: 다른 앱 이름(osascript는 스크립트 편집기)으로 뜨므로 운영체제 알림은
 //!   띄우지 않고 앱 안 알림 목록에만 남긴다.
 
@@ -13,7 +14,7 @@ use std::sync::OnceLock;
 /// 알림을 누르면 갈 곳.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// 알림을 낸 탭 번호. 앱을 켤 때마다 0부터 다시 매기므로 이번 실행에서만 뜻이 있다.
+    /// 알림을 낸 탭 번호. 저장 세션에 남아 다시 켠 뒤에도 같은 탭을 가리킨다.
     Tab(usize),
     /// 파일. 그 파일을 연 탭으로, 없으면 그 파일이 든 워크스페이스의 파일 목록으로 간다.
     File(PathBuf),
@@ -34,6 +35,8 @@ pub enum Target {
 pub struct Click {
     pub alert: Option<u64>,
     pub target: Option<Target>,
+    /// 권한 알림의 단추를 눌렀으면 (요청 번호, 허용인지). 앱을 앞으로 가져오지 않고 답한다.
+    pub answer: Option<(u64, bool)>,
 }
 
 static CLICKS: OnceLock<(smol::channel::Sender<Click>, smol::channel::Receiver<Click>)> =
@@ -48,7 +51,7 @@ pub fn clicks() -> smol::channel::Receiver<Click> {
     clicks_channel().1.clone()
 }
 
-/// 이번 실행의 표. 알림 센터에 남은 지난 실행의 알림을 가려낸다(탭 번호는 실행마다 다시 매긴다).
+/// 이번 실행의 표. 알림 센터에 남은 지난 실행의 알림을 가려낸다(알림 번호는 실행마다 다시 매긴다).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn launch() -> &'static str {
     static LAUNCH: OnceLock<String> = OnceLock::new();
@@ -58,6 +61,13 @@ fn launch() -> &'static str {
             .map_or(0, |d| d.as_nanos());
         format!("{}-{nanos}", std::process::id())
     })
+}
+
+/// 권한 알림 단추가 실어 온 요청 번호. 이번 실행의 것만 받는다(요청 번호는 실행마다 다시 매긴다).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn decode_ask(text: &str, launch: &str) -> Option<u64> {
+    let (from, seq) = text.split_once('\n')?;
+    (from == launch).then(|| seq.parse().ok()).flatten()
 }
 
 /// 알림에 실어 보낼 글: 실행 표, 알림 번호, 갈 곳의 종류와 값을 줄마다 쓴다. 경로는 마지막 줄이라 줄바꿈이 있어도 된다.
@@ -76,7 +86,7 @@ fn encode(launch: &str, alert: u64, target: Option<&Target>) -> String {
     format!("{launch}\n{alert}\n{kind}\n{value}")
 }
 
-/// 알림에서 꺼낸 글을 읽는다. 지난 실행의 알림이면 알림 번호와 탭은 버리고 경로로 찾는 곳만 남긴다.
+/// 알림에서 꺼낸 글을 읽는다. 지난 실행의 알림이면 알림 번호만 버린다(탭 번호는 세션에 남아 그대로 뜻이 있다).
 /// 다른 데서 온 글일 수 있어 모르는 모양이면 갈 곳 없이 둔다.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn decode(text: &str, launch: &str) -> Click {
@@ -89,7 +99,7 @@ fn decode(text: &str, launch: &str) -> Click {
     let same = from == launch;
     let path = || (!value.is_empty()).then(|| PathBuf::from(value));
     let target = match kind {
-        "tab" if same => value.parse().ok().map(Target::Tab),
+        "tab" => value.parse().ok().map(Target::Tab),
         "file" => path().map(Target::File),
         "workspace" => path().map(Target::Workspace),
         "git" => path().map(Target::Git),
@@ -101,23 +111,41 @@ fn decode(text: &str, launch: &str) -> Click {
     Click {
         alert: same.then(|| alert.parse().ok()).flatten(),
         target,
+        answer: None,
+    }
+}
+
+/// 알림 센터에서 알림을 묶을 이름. 탭 알림은 탭마다 묶는다.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn thread(target: Option<&Target>) -> String {
+    match target {
+        Some(Target::Tab(id)) => format!("tab-{id}"),
+        _ => "cozzle".to_owned(),
     }
 }
 
 /// 알림을 띄운다. `alert`·`target`은 눌렀을 때 읽음으로 칠할 알림과 갈 곳이다.
+/// `ask`는 권한 요청 번호다. 있으면 허용·거부 단추를 단다(이번 실행에서만 답할 수 있다).
 /// 실패해도 앱 안 알림 목록에는 남으므로 조용히 넘긴다.
-pub fn send(title: &str, body: &str, alert: u64, target: Option<&Target>) {
+pub fn send(title: &str, body: &str, alert: u64, target: Option<&Target>, ask: Option<u64>) {
     #[cfg(target_os = "macos")]
     {
         if macos::bundled() {
-            macos::send(title, body, &encode(launch(), alert, target));
+            let ask = ask.map(|seq| format!("{}\n{seq}", launch()));
+            macos::send(
+                title,
+                body,
+                &encode(launch(), alert, target),
+                &thread(target),
+                ask.as_deref(),
+            );
         } else {
             macos::warn_unbundled();
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (alert, target);
+        let _ = (alert, target, ask);
         fallback(title, body);
     }
 }
@@ -236,15 +264,44 @@ mod macos {
         NSDictionary, NSError, NSString, NSUserNotification, NSUserNotificationCenter,
         NSUserNotificationCenterDelegate, NSUserNotificationDefaultSoundName,
     };
+    use objc2_foundation::{NSArray, NSSet};
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
-        UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
-        UNNotificationResponse, UNNotificationSettings, UNNotificationSound,
-        UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+        UNNotification, UNNotificationAction, UNNotificationActionOptions,
+        UNNotificationCategory, UNNotificationCategoryOptions,
+        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
+        UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter,
+        UNUserNotificationCenterDelegate,
     };
 
     /// 알림 userInfo에 갈 곳(`super::encode`)을 넣는 키.
     const CLICK_KEY: &str = "cozzle.click";
+    /// 권한 알림의 요청 번호(`super::decode_ask`)를 넣는 키.
+    const ASK_KEY: &str = "cozzle.ask";
+    /// 허용·거부 단추를 단 알림 종류와 단추 이름.
+    const PERMISSION: &str = "permission";
+    const ALLOW: &str = "cozzle.allow";
+    const DENY: &str = "cozzle.deny";
+
+    /// 권한 알림 종류. 단추는 앱을 앞으로 가져오지 않는다(Foreground 없음). 거부는 위험 표시.
+    fn categories() -> objc2::rc::Retained<NSSet<UNNotificationCategory>> {
+        let action = |id: &str, title: &str, options| {
+            UNNotificationAction::actionWithIdentifier_title_options(
+                &NSString::from_str(id),
+                &NSString::from_str(title),
+                options,
+            )
+        };
+        let allow = action(ALLOW, crate::i18n::tr("app.ask.allow"), UNNotificationActionOptions::empty());
+        let deny = action(DENY, crate::i18n::tr("app.ask.deny"), UNNotificationActionOptions::Destructive);
+        let category = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+            &NSString::from_str(PERMISSION),
+            &NSArray::from_retained_slice(&[allow, deny]),
+            &NSArray::new(),
+            UNNotificationCategoryOptions::empty(),
+        );
+        NSSet::from_retained_slice(&[category])
+    }
 
     /// .app 번들 안에서 돌아 번들 식별자가 있는지. 없으면 알림 센터 API가 프로세스를 죽인다.
     pub fn bundled() -> bool {
@@ -275,12 +332,18 @@ mod macos {
         cfg!(debug_assertions) && std::env::var_os("COZZLE_TEST_INPUT").is_some()
     }
 
-    /// 갈 곳을 담은 userInfo.
-    fn user_info(click: &str) -> Retained<NSDictionary<NSString, AnyObject>> {
-        let info = NSDictionary::<NSString, NSString>::from_slices(
-            &[&*NSString::from_str(CLICK_KEY)],
-            &[&*NSString::from_str(click)],
-        );
+    /// 갈 곳(과 권한 요청 번호)을 담은 userInfo.
+    fn user_info(click: &str, ask: Option<&str>) -> Retained<NSDictionary<NSString, AnyObject>> {
+        let (click_key, ask_key) = (NSString::from_str(CLICK_KEY), NSString::from_str(ASK_KEY));
+        let click = NSString::from_str(click);
+        let ask = ask.map(NSString::from_str);
+        let mut keys = vec![&*click_key];
+        let mut values = vec![&*click];
+        if let Some(ask) = &ask {
+            keys.push(&*ask_key);
+            values.push(&**ask);
+        }
+        let info = NSDictionary::<NSString, NSString>::from_slices(&keys, &values);
         // SAFETY: NSString은 AnyObject다. 값 타입만 넓힌다.
         unsafe { Retained::cast_unchecked(info) }
     }
@@ -328,7 +391,16 @@ mod macos {
                 // SAFETY: cozzle이 넣은 userInfo는 NSString 키다. 다른 키는 click_of가 못 찾을 뿐이다.
                 let info: Retained<NSDictionary<NSString, AnyObject>> =
                     unsafe { Retained::cast_unchecked(info) };
-                super::clicks_channel().0.try_send(click_of(&info)).ok();
+                let mut click = click_of(&info);
+                let action = response.actionIdentifier().to_string();
+                if action == ALLOW || action == DENY {
+                    click.answer = info
+                        .objectForKey(&NSString::from_str(ASK_KEY))
+                        .and_then(|v| v.downcast::<NSString>().ok())
+                        .and_then(|v| super::decode_ask(&v.to_string(), super::launch()))
+                        .map(|seq| (seq, action == ALLOW));
+                }
+                super::clicks_channel().0.try_send(click).ok();
                 handler.call(());
             }
         }
@@ -376,6 +448,7 @@ mod macos {
         let center = UNUserNotificationCenter::currentNotificationCenter();
         SETUP.call_once(|| {
             center.setDelegate(Some(ProtocolObject::from_ref(delegate())));
+            center.setNotificationCategories(&categories());
             authorize(&center);
         });
         center
@@ -456,7 +529,7 @@ mod macos {
         }
     }
 
-    pub fn send(title: &str, body: &str, click: &str) {
+    pub fn send(title: &str, body: &str, click: &str, thread: &str, ask: Option<&str>) {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         if LEGACY.load(Ordering::Relaxed) {
             send_legacy(title, body, click);
@@ -470,11 +543,15 @@ mod macos {
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(title));
         content.setBody(&NSString::from_str(body));
+        content.setThreadIdentifier(&NSString::from_str(thread));
+        if ask.is_some() {
+            content.setCategoryIdentifier(&NSString::from_str(PERMISSION));
+        }
         if !quiet() {
             content.setSound(Some(&UNNotificationSound::defaultSound()));
         }
         // SAFETY: 키·값 모두 NSString이라 plist로 옮길 수 있다.
-        unsafe { content.setUserInfo(&Retained::cast_unchecked(user_info(click))) };
+        unsafe { content.setUserInfo(&Retained::cast_unchecked(user_info(click, ask))) };
         let id = format!("cozzle-{}", NEXT.fetch_add(1, Ordering::Relaxed));
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
             &NSString::from_str(&id),
@@ -503,7 +580,7 @@ mod macos {
             notification.setSoundName(Some(unsafe { NSUserNotificationDefaultSoundName }));
         }
         // SAFETY: 키·값 모두 NSString이라 plist로 옮길 수 있다.
-        unsafe { notification.setUserInfo(Some(&user_info(click))) };
+        unsafe { notification.setUserInfo(Some(&user_info(click, None))) };
         legacy_center().deliverNotification(&notification);
     }
 
@@ -516,7 +593,7 @@ mod macos {
                 7,
                 Some(&super::super::Target::Tab(12)),
             );
-            let read = super::click_of(&super::user_info(&click));
+            let read = super::click_of(&super::user_info(&click, Some("x\n1")));
             assert_eq!(read.alert, Some(7));
             assert_eq!(read.target, Some(super::super::Target::Tab(12)));
         }
@@ -558,27 +635,41 @@ mod tests {
                 click,
                 Click {
                     alert: Some(9),
-                    target
+                    target,
+                    answer: None,
                 }
             );
         }
     }
 
     #[test]
-    fn stale_launch_keeps_only_paths() {
-        // 다시 켠 뒤에는 같은 번호가 다른 탭·알림일 수 있어 버린다.
+    fn stale_launch_keeps_targets_but_not_alert_ids() {
+        // 다시 켠 뒤에는 같은 알림 번호가 다른 알림일 수 있어 버린다. 탭 번호는 세션에 남아 그대로 쓴다.
         assert_eq!(
             decode(&encode("old", 9, Some(&Target::Tab(3))), "new"),
-            Click::default()
+            Click {
+                alert: None,
+                target: Some(Target::Tab(3)),
+                answer: None,
+            }
         );
         let file = Target::File(PathBuf::from("/ws/a.rs"));
         assert_eq!(
             decode(&encode("old", 9, Some(&file)), "new"),
             Click {
                 alert: None,
-                target: Some(file)
+                target: Some(file),
+                answer: None,
             }
         );
+    }
+
+    #[test]
+    fn ask_numbers_only_from_this_launch() {
+        assert_eq!(super::decode_ask("L\n7", "L"), Some(7));
+        assert_eq!(super::decode_ask("old\n7", "L"), None);
+        assert_eq!(super::decode_ask("L\nx", "L"), None);
+        assert_eq!(super::decode_ask("7", "L"), None);
     }
 
     #[test]

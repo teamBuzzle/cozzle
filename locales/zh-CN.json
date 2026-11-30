@@ -45,6 +45,9 @@
   "app.agent.waiting": "Claude Code 正在等待你的回答",
   "app.agent.waiting_title": "等待输入 · {name}",
   "app.agent.waiting_what": "Claude Code 正在等待你的回答（{what}）",
+  "app.agent.done_title": "任务完成 · {name}",
+  "app.agent.done": "Claude Code 已完成本轮工作",
+  "app.agent.background_left": "还有 {n} 个后台任务在运行",
   "app.agent_config.open": "打开",
   "app.agent_tab.config": "配置",
   "app.agent_tab.sessions": "会话",
@@ -61,6 +64,7 @@
   "app.alerts.copy_text": "拷贝文本",
   "app.alerts.empty": "没有通知",
   "app.alerts.gone": "已关闭",
+  "app.alerts.inbox": "待处理",
   "app.alerts.mark_all_read": "全部已读",
   "app.alerts.tab_closed": "标签页已关闭",
   "app.browser_settings.agent_login_confirm": "代理使用存储的登录信息前询问",
@@ -913,5 +917,14 @@
   "worktree.error.not_worktree": "不是 git worktree",
   "worktree.error.dirty": "worktree 有未提交的更改。请先提交。",
   "worktree.error.detached": "worktree 没有检出分支",
-  "worktree.error.no_repo": "不是 Git 仓库"
+  "worktree.error.no_repo": "不是 Git 仓库",
+  "app.ask.permission_title": "Claude Code{who} 请求使用 {tool} · {name}",
+  "app.ask.question_title": "Claude Code{who} 有个问题 · {name}",
+  "app.ask.permission": "权限请求",
+  "app.ask.question": "问题",
+  "app.ask.allow": "允许",
+  "app.ask.allow_session": "本次会话允许",
+  "app.ask.deny": "拒绝",
+  "app.ask.more": "另有 {n} 个",
+  "app.ask.open_terminal": "在终端中回答"
 }

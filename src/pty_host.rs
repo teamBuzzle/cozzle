@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::{Value, json};
 
+use crate::program_status;
 use crate::pty_proto::{self, Frame, VERSION, read_frame, write_frame};
 
 /// 터미널마다 쌓는 출력. 다시 붙을 때 이만큼 다시 보낸다.
@@ -38,6 +39,8 @@ struct Session {
     out: Mutex<Out>,
     /// 마지막으로 알린 앞 프로그램.
     fg: Mutex<Option<Value>>,
+    /// Claude Code가 OSC 7501로 마지막으로 알린 세션 상태(`program_status`). 다시 붙는 앱에도 보낸다.
+    status: Mutex<Option<Value>>,
 }
 
 #[derive(Default)]
@@ -222,6 +225,27 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
     Ok(())
 }
 
+/// OSC 7501: 물음에는 답해 Claude Code가 상태를 알리게 하고, 알린 상태는 앱에 넘긴다.
+/// 터미널 엔진은 이 물음에 답하지 않는다. 앱이 떨어져 있어도 호스트가 답한다.
+fn program_status_events(s: &Session, events: Vec<program_status::Event>) {
+    for event in events {
+        match event {
+            program_status::Event::Query => {
+                let mut writer = lock(&s.writer);
+                let _ = writer.write_all(program_status::REPLY);
+                let _ = writer.flush();
+            }
+            program_status::Event::Status { state, kind } => {
+                let message = json!({"t": "status", "state": state, "kind": kind});
+                *lock(&s.status) = Some(message.clone());
+                if let Some(c) = lock(&s.out).client.clone() {
+                    send(&c, &Frame::Json(message));
+                }
+            }
+        }
+    }
+}
+
 /// 이 연결을 터미널에 붙인다. 다시 붙을 때는 쌓아 둔 출력과 앞 프로그램을 먼저 보내고,
 /// 크기를 한 번 흔들어 전체 화면 프로그램이 다시 그리게 한다.
 fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) {
@@ -234,6 +258,9 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) {
             send(conn, &Frame::Data(all));
             if let Some(fg) = lock(&s.fg).as_ref() {
                 send(conn, &Frame::Json(fg.clone()));
+            }
+            if let Some(status) = lock(&s.status).as_ref() {
+                send(conn, &Frame::Json(status.clone()));
             }
         }
         out.client = Some(conn.clone());
@@ -302,17 +329,20 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
             client: None,
         }),
         fg: Mutex::new(None),
+        status: Mutex::new(None),
     });
     lock(&host.sessions).insert(id, session.clone());
     host.ever.store(true, Ordering::Relaxed);
     let (host, s) = (host.clone(), session.clone());
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
+        let mut scan = program_status::Scanner::default();
         loop {
             let n = match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
+            program_status_events(&s, scan.feed(&buf[..n]));
             let mut out = lock(&s.out);
             out.ring.extend(&buf[..n]);
             let over = out.ring.len().saturating_sub(RING);

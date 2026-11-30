@@ -1,0 +1,345 @@
+//! Claude Code가 권한·질문·계획 승인을 물을 때(`PermissionRequest` 훅) 앱에서 답하기.
+//!
+//! - 훅(`cozzle agent-hook`)이 입력을 줄여(`summarize`) 앱에 보내고 답을 기다린다. 앱이 없거나 입력이 이상하면
+//!   아무것도 찍지 않고 0으로 끝나 Claude Code를 막지 않는다.
+//! - 답은 훅의 decision이 아니라 터미널 키로 한다(`keys`). Claude Code는 자기 프롬프트가 떠 있는 동안
+//!   훅의 allow·updatedInput을 무시한다(2.1.305 실측).
+//! - 백그라운드 서브 에이전트(`requestNonInteractive`)는 터미널에 프롬프트가 없고 훅에만 묻는다.
+//!   키를 치면 사용자 입력칸에 들어가므로 이때만 훅의 decision으로 답한다(`decision`).
+
+use serde_json::{Value, json};
+
+/// 앱이 요청 하나를 붙잡는 최대 시간. 넘으면 훅이 같은 열쇠로 다시 묻는다.
+pub const HOLD: std::time::Duration = std::time::Duration::from_secs(20);
+/// 다시 묻기를 기다리는 시간. 이 안에 다시 묻지 않으면(터미널에서 답함) 카드를 거둔다.
+pub const REASK: std::time::Duration = std::time::Duration::from_secs(8);
+/// 키 사이 간격. 몰아 치면 Claude Code가 화면을 바꾸기 전에 다음 키가 들어간다.
+pub const KEY_GAP: std::time::Duration = std::time::Duration::from_millis(150);
+/// 한 줄 요약의 최대 길이.
+const DETAIL_MAX: usize = 200;
+
+/// 질문 하나(AskUserQuestion).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    pub text: String,
+    /// 선택지 이름과 설명.
+    pub options: Vec<(String, String)>,
+    pub multi: bool,
+}
+
+/// 앱에 보이는 요청.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    /// 같은 요청을 다시 물을 때 같은 열쇠. 세션·도구·입력으로 만든다.
+    pub key: String,
+    pub tool: String,
+    /// 명령·파일·주소 한 줄.
+    pub detail: String,
+    pub questions: Vec<Question>,
+    /// "세션 동안 허용" 규칙을 제안하는지(`permission_suggestions`).
+    pub rule: bool,
+    /// 백그라운드 서브 에이전트의 요청. 훅의 decision으로 답한다.
+    pub background: bool,
+    /// 서브 에이전트 종류(서브 에이전트가 물었으면).
+    pub agent: Option<String>,
+}
+
+/// 사용자의 답.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Choice {
+    Allow,
+    /// 세션 동안 허용(제안한 규칙이 있을 때).
+    AllowSession,
+    Deny,
+    /// 질문마다 고른 선택지 번호(0부터).
+    Pick(Vec<Vec<usize>>),
+}
+
+fn clip(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let mut out: String = line.chars().take(DETAIL_MAX).collect();
+    if line.chars().count() > DETAIL_MAX || text.trim().lines().count() > 1 {
+        out.push('…');
+    }
+    out
+}
+
+/// 도구 입력에서 보일 한 줄.
+fn detail(tool: &str, input: &Value) -> String {
+    let field = match tool {
+        "Bash" => "command",
+        "Edit" | "MultiEdit" | "Write" | "Read" => "file_path",
+        "NotebookEdit" => "notebook_path",
+        "WebFetch" => "url",
+        "WebSearch" => "query",
+        "Grep" | "Glob" => "pattern",
+        "ExitPlanMode" => "plan",
+        _ => "",
+    };
+    let text = input[field].as_str().or_else(|| {
+        input
+            .as_object()?
+            .values()
+            .find_map(Value::as_str)
+    });
+    text.map(clip).unwrap_or_default()
+}
+
+/// 훅 입력을 앱에 보낼 요청으로 줄인다. 물을 도구가 없으면 None.
+pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
+    let tool = input["tool_name"].as_str()?.to_owned();
+    let tool_input = &input["tool_input"];
+    let questions = if tool == "AskUserQuestion" {
+        tool_input["questions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|q| Question {
+                text: q["question"].as_str().map(clip).unwrap_or_default(),
+                options: q["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|o| {
+                        (
+                            o["label"].as_str().map(clip).unwrap_or_default(),
+                            o["description"].as_str().map(clip).unwrap_or_default(),
+                        )
+                    })
+                    .collect(),
+                multi: q["multiSelect"].as_bool().unwrap_or(false),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    tool_input.to_string().hash(&mut hash);
+    let key = format!(
+        "{}:{}:{}:{:x}",
+        input["session_id"].as_str().unwrap_or(""),
+        input["agent_id"].as_str().unwrap_or(""),
+        tool,
+        hash.finish()
+    );
+    Some(Ask {
+        key,
+        detail: detail(&tool, tool_input),
+        tool,
+        questions,
+        rule: input["permission_suggestions"]
+            .as_array()
+            .is_some_and(|s| !s.is_empty()),
+        background,
+        agent: input["agent_type"]
+            .as_str()
+            .filter(|_| input["agent_id"].is_string())
+            .map(str::to_owned),
+    })
+}
+
+impl Ask {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "key": self.key,
+            "tool": self.tool,
+            "detail": self.detail,
+            "questions": self.questions.iter().map(|q| json!({
+                "text": q.text,
+                "options": q.options.iter().map(|(l, d)| json!([l, d])).collect::<Vec<_>>(),
+                "multi": q.multi,
+            })).collect::<Vec<_>>(),
+            "rule": self.rule,
+            "background": self.background,
+            "agent": self.agent,
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Option<Ask> {
+        let text = |v: &Value| v.as_str().unwrap_or("").to_owned();
+        Some(Ask {
+            key: v["key"].as_str()?.to_owned(),
+            tool: v["tool"].as_str()?.to_owned(),
+            detail: text(&v["detail"]),
+            questions: v["questions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|q| Question {
+                    text: text(&q["text"]),
+                    options: q["options"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|o| (text(&o[0]), text(&o[1])))
+                        .collect(),
+                    multi: q["multi"].as_bool().unwrap_or(false),
+                })
+                .collect(),
+            rule: v["rule"].as_bool().unwrap_or(false),
+            background: v["background"].as_bool().unwrap_or(false),
+            agent: v["agent"].as_str().map(str::to_owned),
+        })
+    }
+
+    /// 질문(AskUserQuestion)인지. 아니면 허용·거부를 묻는 권한 요청이다.
+    pub fn is_question(&self) -> bool {
+        !self.questions.is_empty()
+    }
+
+    /// 앱에서 답할 수 있는지. 번호 없는 선택지(10개 이상)는 터미널에서만 고른다.
+    pub fn answerable(&self) -> bool {
+        self.questions.iter().all(|q| (1..=9).contains(&q.options.len()))
+    }
+}
+
+/// 답을 터미널 키로 바꾼다(Claude Code 2.1.307 실측). 하나씩 `KEY_GAP` 간격으로 친다.
+/// - 권한: 허용 `1`, 세션 동안 허용 `2`(규칙이 있을 때), 거부 Esc.
+/// - 질문: 하나 고르기는 번호(다음 문항으로 넘어간다), 여러 개 고르기는 번호마다 토글한 뒤 Tab.
+///   문항이 둘 이상이거나 여러 개 고르기가 있으면 마지막 검토 화면에서 `1`(Submit).
+///
+/// 답할 수 없는 답(규칙 없는 세션 허용, 번호 없는 선택지, 문항 수가 다른 고르기)은 None.
+pub fn keys(ask: &Ask, choice: &Choice) -> Option<Vec<&'static str>> {
+    const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    match choice {
+        Choice::Deny => Some(vec!["\x1b"]),
+        _ if ask.is_question() && !matches!(choice, Choice::Pick(_)) => None,
+        Choice::Allow => Some(vec!["1"]),
+        Choice::AllowSession => ask.rule.then(|| vec!["2"]),
+        Choice::Pick(picks) => {
+            if !ask.is_question() || !ask.answerable() || picks.len() != ask.questions.len() {
+                return None;
+            }
+            let mut out = Vec::new();
+            for (q, pick) in ask.questions.iter().zip(picks) {
+                if pick.iter().any(|i| *i >= q.options.len()) {
+                    return None;
+                }
+                if q.multi {
+                    out.extend(pick.iter().map(|i| DIGITS[*i]));
+                    out.push("\t");
+                } else {
+                    let [one] = pick.as_slice() else {
+                        return None;
+                    };
+                    out.push(DIGITS[*one]);
+                }
+            }
+            if ask.questions.len() > 1 || ask.questions.iter().any(|q| q.multi) {
+                out.push("1");
+            }
+            Some(out)
+        }
+    }
+}
+
+/// 백그라운드 서브 에이전트에 답하는 훅 출력.
+pub fn decision(allow: bool) -> Value {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": { "behavior": if allow { "allow" } else { "deny" } },
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bash() -> Value {
+        json!({
+            "session_id": "s",
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": {"command": "cargo test --release\necho done", "description": "x"},
+            "permission_suggestions": [{"type": "addRules"}],
+        })
+    }
+
+    #[test]
+    fn summarizes_permission_requests() {
+        let ask = summarize(&bash(), false).unwrap();
+        assert_eq!(ask.tool, "Bash");
+        assert_eq!(ask.detail, "cargo test --release…");
+        assert!(ask.rule && !ask.background && !ask.is_question());
+        assert_eq!(Ask::from_json(&ask.to_json()), Some(ask.clone()));
+        // 같은 입력은 같은 열쇠, 다른 입력은 다른 열쇠.
+        assert_eq!(summarize(&bash(), false).unwrap().key, ask.key);
+        let mut other = bash();
+        other["tool_input"]["command"] = json!("ls");
+        assert_ne!(summarize(&other, false).unwrap().key, ask.key);
+        let edit = json!({"tool_name": "Edit", "tool_input": {"file_path": "/w/a.rs", "old_string": "x"}});
+        assert_eq!(summarize(&edit, false).unwrap().detail, "/w/a.rs");
+        assert_eq!(summarize(&json!({}), false), None);
+    }
+
+    #[test]
+    fn permission_keys() {
+        let ask = summarize(&bash(), false).unwrap();
+        assert_eq!(keys(&ask, &Choice::Allow), Some(vec!["1"]));
+        assert_eq!(keys(&ask, &Choice::AllowSession), Some(vec!["2"]));
+        assert_eq!(keys(&ask, &Choice::Deny), Some(vec!["\x1b"]));
+        let mut no_rule = ask.clone();
+        no_rule.rule = false;
+        assert_eq!(keys(&no_rule, &Choice::AllowSession), None);
+        assert_eq!(keys(&ask, &Choice::Pick(vec![vec![0]])), None);
+    }
+
+    fn question(options: usize, multi: bool) -> Value {
+        json!({
+            "question": "Which?",
+            "multiSelect": multi,
+            "options": (0..options).map(|i| json!({"label": format!("o{i}"), "description": "d"})).collect::<Vec<_>>(),
+        })
+    }
+
+    #[test]
+    fn question_keys() {
+        let ask = |qs: Vec<Value>| {
+            summarize(
+                &json!({"tool_name": "AskUserQuestion", "tool_input": {"questions": qs}}),
+                false,
+            )
+            .unwrap()
+        };
+        // 하나 고르기 한 문항: 번호만.
+        let one = ask(vec![question(3, false)]);
+        assert_eq!(one.questions[0].options[1], ("o1".into(), "d".into()));
+        assert_eq!(keys(&one, &Choice::Pick(vec![vec![1]])), Some(vec!["2"]));
+        assert_eq!(keys(&one, &Choice::Pick(vec![vec![0, 1]])), None);
+        assert_eq!(keys(&one, &Choice::Pick(vec![vec![3]])), None);
+        assert_eq!(keys(&one, &Choice::Allow), None);
+        assert_eq!(keys(&one, &Choice::Deny), Some(vec!["\x1b"]));
+        // 여러 개 고르기: 번호마다 토글, Tab, 검토 화면에서 1.
+        let multi = ask(vec![question(4, true)]);
+        assert_eq!(
+            keys(&multi, &Choice::Pick(vec![vec![0, 2]])),
+            Some(vec!["1", "3", "\t", "1"])
+        );
+        // 두 문항: 번호씩, 마지막에 검토 화면의 1.
+        let two = ask(vec![question(2, false), question(2, false)]);
+        assert_eq!(
+            keys(&two, &Choice::Pick(vec![vec![1], vec![0]])),
+            Some(vec!["2", "1", "1"])
+        );
+        assert_eq!(keys(&two, &Choice::Pick(vec![vec![1]])), None);
+        // 번호 없는 선택지는 터미널에서 답한다.
+        let many = ask(vec![question(10, false)]);
+        assert!(!many.answerable());
+        assert_eq!(keys(&many, &Choice::Pick(vec![vec![0]])), None);
+    }
+
+    #[test]
+    fn background_decision_shape() {
+        assert_eq!(
+            decision(true)["hookSpecificOutput"]["decision"]["behavior"],
+            "allow"
+        );
+        assert_eq!(
+            decision(false)["hookSpecificOutput"]["hookEventName"],
+            "PermissionRequest"
+        );
+    }
+}

@@ -24,7 +24,7 @@ fn workspace_of(path: &Path, workspaces: &[Workspace]) -> Option<usize> {
 }
 
 /// 알림이 갈 곳을 찾는다. 탭이 닫혔거나 워크스페이스를 닫아 갈 곳이 없으면 `None`이다.
-/// 탭 번호는 실행마다 다시 매기므로 지난 실행에서 온 탭 번호는 `notify`가 미리 버린다.
+/// 탭 번호는 저장 세션에 남으므로 지난 실행의 알림도 같은 탭으로 간다.
 pub(super) fn resolve(target: &Target, workspaces: &[Workspace]) -> Option<Jump> {
     let tab_where = |hit: &dyn Fn(&crate::workspace::Tab) -> bool| {
         workspaces
@@ -77,15 +77,88 @@ impl CozzleApp {
         body: impl Into<String>,
         failed: bool,
     ) {
-        let (title, body) = (title.into(), body.into());
+        self.alert_full(target, title.into(), body.into(), failed, None);
+    }
+
+    /// `alert_at`에 권한 요청 번호(`ask`)를 더한 것. 있으면 운영체제 알림에 허용·거부 단추를 단다.
+    pub(super) fn alert_full(
+        &mut self,
+        target: Option<Target>,
+        title: String,
+        body: String,
+        failed: bool,
+        ask: Option<u64>,
+    ) {
         if let Some(Target::Tab(id)) = &target {
             self.tab_alerts.insert(*id, std::time::Instant::now());
         }
-        // 사용자가 보고 있어도 운영체제 알림은 늘 띄운다. 끄려면 설정의 시스템 알림을 끈다.
-        if self.settings.system_notifications {
-            crate::notify::send(&title, &body, self.alert_seq, target.as_ref());
+        // 창이 앞에 있고 그 탭이 어느 칸이든 보이면 이미 보고 있다. 울리지 않고 읽음으로만 남긴다.
+        let seen = seen(target.as_ref(), self.window_active, |id| self.tab_shown(id));
+        if self.settings.system_notifications && !seen {
+            crate::notify::send(&title, &body, self.alert_seq, target.as_ref(), ask);
         }
         self.push_alert(target, title, body, failed);
+        if let Some(alert) = self.alerts.first_mut() {
+            alert.ask = ask;
+        }
+        if seen && let Some(alert) = self.alerts.first_mut() {
+            alert.read = true;
+        }
+    }
+
+    /// 창이 앞에 있는 동안 화면에 보이는 탭의 알림을 읽음으로 칠한다. 그 화면을 봤으면 읽은 것이다.
+    pub(super) fn mark_seen_alerts(&mut self) -> bool {
+        if !self.window_active {
+            return false;
+        }
+        let mut changed = false;
+        for i in 0..self.alerts.len() {
+            if !self.alerts[i].read
+                && let Some(Target::Tab(id)) = self.alerts[i].target
+                && self.tab_shown(id)
+            {
+                self.alerts[i].read = true;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// 답을 기다리는(권한·질문) 탭 중 창이 앞에 있는 동안 화면에 보인 것은 본 것으로 친다.
+    /// 기다림이 끝난 탭은 지워 다음 기다림에 다시 테두리가 뜨게 한다.
+    pub(super) fn mark_seen_waits(&mut self) {
+        let asking: Vec<usize> = self
+            .agent_states
+            .iter()
+            .filter(|(_, t)| {
+                matches!(t.state, crate::agent_state::State::Waiting { asks: true, .. })
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        self.wait_seen.retain(|id| asking.contains(id));
+        if self.window_active {
+            for id in asking {
+                if self.tab_shown(id) {
+                    self.wait_seen.insert(id);
+                }
+            }
+        }
+    }
+
+    /// 대기 테두리를 그릴 탭인지: 답을 기다리는데 아직 보지 않았다.
+    pub(super) fn wait_ringing(&self, id: usize) -> bool {
+        !self.wait_seen.contains(&id)
+            && self.agent_states.get(&id).is_some_and(|t| {
+                matches!(t.state, crate::agent_state::State::Waiting { asks: true, .. })
+            })
+    }
+
+    /// 그 탭을 가리키는 읽지 않은 알림 수. 탭 줄·왼쪽 목록의 배지가 쓴다.
+    pub(super) fn tab_unread(&self, id: usize) -> usize {
+        self.alerts
+            .iter()
+            .filter(|a| !a.read && a.target == Some(Target::Tab(id)))
+            .count()
     }
 
     /// 앱 안 알림 목록에만 남긴다.
@@ -105,8 +178,9 @@ impl CozzleApp {
                 failed,
                 at: std::time::SystemTime::now(),
                 target,
-                // 목록이 열려 있어도 읽지 않음으로 둔다. 읽음은 누르거나 "모두 읽음"으로만 바꾼다.
+                // 목록이 열려 있어도 읽지 않음으로 둔다. 읽음은 누르거나 보거나 "모두 읽음"으로 바꾼다.
                 read: false,
+                ask: None,
             },
         );
         self.alert_seq += 1;
@@ -179,13 +253,95 @@ impl CozzleApp {
     }
 }
 
+impl CozzleApp {
+    /// 인박스: 모든 워크스페이스에서 답을 기다리는 탭(오래 기다린 순), 보지 않은 끝난 차례.
+    /// 알림 패널 맨 위에 둔다.
+    pub(super) fn inbox(&self) -> Vec<(usize, &'static str)> {
+        let mut waiting: Vec<(usize, std::time::Instant)> = self
+            .agent_states
+            .iter()
+            .filter(|(_, t)| {
+                matches!(t.state, crate::agent_state::State::Waiting { asks: true, .. })
+            })
+            .map(|(id, t)| (*id, t.since()))
+            .collect();
+        waiting.sort_by_key(|(_, since)| *since);
+        // 앱이 답할 수 있는 요청이 먼저, 그다음 터미널로만 답할 수 있는 기다림.
+        let mut items = self.inbox_asks();
+        let rest: Vec<(usize, &'static str)> = waiting
+            .into_iter()
+            .filter(|(id, _)| !items.iter().any(|(t, _)| t == id))
+            .map(|(id, _)| (id, tr("agent.state.waiting")))
+            .collect();
+        items.extend(rest);
+        let tabs = self.workspaces.iter().flat_map(|ws| &ws.tabs);
+        items.extend(
+            tabs.filter(|t| self.agent_done.contains(&t.id))
+                .map(|t| (t.id, tr("agent.state.done"))),
+        );
+        items
+    }
+
+    pub(super) fn render_inbox(&self, cx: &Context<Self>) -> Option<Div> {
+        let items = self.inbox();
+        if items.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .mb(px(6.))
+                .child(section_label(tr("app.alerts.inbox")))
+                .children(items.into_iter().filter_map(|(id, state)| {
+                    let (w, t) = self.find_tab(id)?;
+                    let ws = &self.workspaces[w];
+                    let label = format!("{} · {}", ws.name, tab_label(&ws.tabs[t], cx));
+                    Some(
+                        div()
+                            .id(("inbox", id))
+                            .px(px(10.))
+                            .py(px(5.))
+                            .rounded(px(6.))
+                            .flex()
+                            .justify_between()
+                            .gap(px(8.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme::selection()))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.go_to(&Target::Tab(id), window, cx);
+                            }))
+                            .child(div().min_w(px(0.)).truncate().child(label))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(11.))
+                                    .text_color(theme::modified())
+                                    .child(state),
+                            ),
+                    )
+                })),
+        )
+    }
+}
+
 fn unread(alerts: &[Alert]) -> usize {
     alerts.iter().filter(|a| !a.read).count()
 }
 
+/// 알림이 가리키는 탭을 지금 보고 있는지(창이 앞에 있고 그 탭이 어느 칸이든 보임).
+fn seen(target: Option<&Target>, window_active: bool, shown: impl Fn(usize) -> bool) -> bool {
+    window_active && matches!(target, Some(Target::Tab(id)) if shown(*id))
+}
+
+/// 탭 배지 글. 9를 넘으면 `9+`.
+pub(super) fn badge_text(n: usize) -> String {
+    if n > 9 { "9+".to_owned() } else { n.to_string() }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Alert, Jump, Panel, Target, resolve, unread};
+    use super::{Alert, Jump, Panel, Target, badge_text, resolve, seen, unread};
     use crate::workspace::{Tab, TabKind, Workspace};
     use std::path::PathBuf;
 
@@ -203,12 +359,26 @@ mod tests {
             at: std::time::SystemTime::UNIX_EPOCH,
             target: None,
             read,
+            ask: None,
         };
         let mut list = vec![alert(0, false), alert(1, true), alert(2, false)];
         assert_eq!(unread(&list), 2);
         list[0].read = true;
         assert_eq!(unread(&list), 1);
         assert_eq!(unread(&[]), 0);
+    }
+
+    #[test]
+    fn rings_only_when_not_looking() {
+        let shown = |id| id == 3;
+        assert!(seen(Some(&Target::Tab(3)), true, shown));
+        // 창이 뒤에 있거나 다른 탭이면 울린다.
+        assert!(!seen(Some(&Target::Tab(3)), false, shown));
+        assert!(!seen(Some(&Target::Tab(4)), true, shown));
+        assert!(!seen(None, true, shown));
+        assert_eq!(badge_text(3), "3");
+        assert_eq!(badge_text(9), "9");
+        assert_eq!(badge_text(10), "9+");
     }
 
     #[test]

@@ -155,9 +155,11 @@ fn serve(stream: TcpStream, expected: &str, sender: &smol::channel::Sender<(Requ
             if sender.send_blocking((request, reply)).is_err() {
                 Err("cozzle이 닫혔습니다".to_owned())
             } else {
-                answer
-                    .recv_blocking()
-                    .unwrap_or_else(|_| Err("cozzle이 응답하지 않았습니다".to_owned()))
+                match wait_answer(&stream, &answer) {
+                    Some(answer) => answer,
+                    // 묻던 쪽이 끊었다(권한 훅을 Claude Code가 끝냄). 받는 쪽을 버려 앱이 알아채게 한다.
+                    None => return,
+                }
             }
         }
     };
@@ -170,6 +172,38 @@ fn serve(stream: TcpStream, expected: &str, sender: &smol::channel::Sender<(Requ
     };
     let mut stream = stream;
     let _ = writeln!(stream, "{body}");
+}
+
+/// 답을 기다리는 동안 0.25초마다 묻던 쪽이 끊었는지 본다. 끊었으면 None.
+fn wait_answer(
+    stream: &TcpStream,
+    answer: &smol::channel::Receiver<Result<Value, String>>,
+) -> Option<Result<Value, String>> {
+    loop {
+        let got = smol::block_on(smol::future::or(
+            async { Some(answer.recv().await) },
+            async {
+                smol::Timer::after(std::time::Duration::from_millis(250)).await;
+                None
+            },
+        ));
+        match got {
+            Some(Ok(answer)) => return Some(answer),
+            Some(Err(_)) => return Some(Err("cozzle이 응답하지 않았습니다".to_owned())),
+            None if peer_closed(stream) => return None,
+            None => {}
+        }
+    }
+}
+
+/// 상대가 연결을 닫았는지 읽지 않고 엿본다.
+fn peer_closed(stream: &TcpStream) -> bool {
+    if stream.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let closed = matches!(stream.peek(&mut [0u8; 1]), Ok(0));
+    let _ = stream.set_nonblocking(false);
+    closed
 }
 
 fn parse(line: &str, expected: &str) -> Result<Request, String> {

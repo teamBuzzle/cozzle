@@ -234,7 +234,9 @@ cozzle reads:
 cozzle collects notifications in the app and also shows them as operating system notifications.[^notify]
 
 cozzle creates a notification when:
-- a terminal program sends one (terminal notification escape sequence),
+- Claude Code finishes a turn. The body is the first line of its last reply, with "N background tasks still running" when background shells or monitors are left. A turn that ends to wait for subagents or workflows it started is not finished, and a teammate (agent team member) finishing its turn is not announced,
+- Claude Code asks for a permission, a question or a plan approval (see [Answer from cozzle](AI-Agents.md#answer-permissions-and-questions-from-cozzle)). The body is the command or file, or each question with `1. option  2. option`,
+- a terminal program sends one (terminal notification escape sequence). For a tab where the cozzle hook runs, Claude Code's own terminal notifications are dropped because the hook already covers them, and "login successful" is never a notification,
 - a terminal exits abnormally,
 - a commit or push finishes, or a file fails to open or save,
 - an agent runs `cozzle notify "title" "body"`.
@@ -245,9 +247,10 @@ Notification language:
 - Agents are told to write `cozzle notify` titles and bodies in the language you use with them, or in the cozzle UI language.
 
 Operating system notifications:
-- Every notification also appears as an operating system notification, even when you are viewing its tab.
+- A notification for a tab you are looking at (the cozzle window is in front and the tab is shown in any pane) goes into the list as read, with no operating system notification or sound. Otherwise it is unread and also appears as an operating system notification.
 - To turn them off, go to [Settings](Settings.md) → General → **System notifications** (시스템 알림). They are on by default. Click **Send** (보내기) on the **Test notification** (알림 테스트) row below it to check that operating system notifications appear.
-- When cozzle runs as a macOS app bundle, it uses Notification Center. If Notification Center refuses the signature (for example, for an ad-hoc signed build), cozzle uses the older notification center. cozzle asks for notification permission the first time it starts.
+- When cozzle runs as a macOS app bundle, it uses Notification Center. The build scripts sign the app with the bundle ID as its signing identifier, which Notification Center needs to accept an ad-hoc signed build. If Notification Center still refuses the signature, cozzle uses the older notification center. cozzle asks for notification permission the first time it starts.
+- In Notification Center, notifications are grouped per tab. A permission notification has **Allow** (허용) and **Deny** (거부) buttons that answer without bringing cozzle to the front.
 - When cozzle runs as a plain executable on macOS (not an app bundle), it shows no operating system notification. The notification stays in the list.
 - Linux uses `notify-send` and Windows uses a PowerShell toast. Clicking these does not move you inside cozzle.
 
@@ -267,9 +270,11 @@ Click a notification in the list, or in macOS Notification Center, to go to the 
 
 - A row you can click shows a pointer and a hover color. Other rows, such as **Test notification**, have neither.
 - If the tab or workspace is closed, the row shows **Tab closed** (탭이 닫혔습니다) or **Already closed** (이미 닫혔습니다) and you cannot click it.
-- Tab numbers start again each time cozzle starts. An operating system notification left from an earlier run only brings cozzle to the front, unless it points to a file, a repository or a workspace.
+- Tabs keep their number across restarts (it is saved with the session), so an operating system notification left from an earlier run still goes to its tab.
 
-Unread notifications have an accent bar at the left and a bold title. Read ones are dimmed. A notification stays unread, even while the list is open, until you click it (in the list or in Notification Center) or click **Mark All as Read** (모두 읽음) at the top of the list. The bell button shows a dot while any notification is unread. cozzle keeps the latest 100. Click **Clear all** (모두 지우기) or press `⌥⌘K` to empty the list. Right-click a notification for **Copy text** (내용 복사) and **Delete this notification** (이 알림 지우기).
+Unread notifications have an accent bar at the left and a bold title. Read ones are dimmed. A notification becomes read when you click it (in the list or in Notification Center), click **Mark All as Read** (모두 읽음) at the top of the list, or look at its tab: while the window is in front, notifications of the tabs shown on screen are marked read when the tab comes forward, when the window comes back and when a new one arrives. The bell button shows a dot while any notification is unread. Each tab in the tab bar and the sidebar shows its unread count (`9+` above nine) in the place of its close button; point at the tab to get the close button.
+
+**Needs You** (확인할 것) at the top of the list gathers, from all workspaces, the requests cozzle can answer (oldest first), the agents that wait for an answer in the terminal, and the turns that finished while you were away. Click one to go to its tab. cozzle keeps the latest 100. Click **Clear all** (모두 지우기) or press `⌥⌘K` to empty the list. Right-click a notification for **Copy text** (내용 복사) and **Delete this notification** (이 알림 지우기).
 
 [^app]: [src/app.rs](../../src/app.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
