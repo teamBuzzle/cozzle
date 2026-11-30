@@ -184,9 +184,13 @@ fn check(root: &Path, path: &Path) -> Result<(), String> {
 /// 폴더째 복사한다. 바로가기는 따라가지 않고 바로가기로 만든다.
 fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
     let meta = fs::symlink_metadata(from)?;
-    #[cfg(unix)]
     if meta.file_type().is_symlink() {
+        #[cfg(unix)]
         return std::os::unix::fs::symlink(fs::read_link(from)?, to);
+        // Elsewhere a link cannot be recreated as is, and following it would copy files from
+        // outside the workspace, so it is skipped.
+        #[cfg(not(unix))]
+        return Ok(());
     }
     if !meta.is_dir() {
         return fs::copy(from, to).map(|_| ());
