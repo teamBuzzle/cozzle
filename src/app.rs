@@ -152,9 +152,13 @@ pub struct CozzleApp {
     /// 새 탭 메뉴를 펼친 워크스페이스.
     new_tab_menu: Option<usize>,
     sessions: Vec<Session>,
+    /// Goes up with each `reload_sessions`, so a read that finishes late does not replace a newer one.
+    sessions_seq: usize,
     agent_tab: AgentTab,
     /// 보고 있는 워크스페이스의 Claude Code·Codex 구성. 읽기 전이면 `None`.
     agent_config: Option<(PathBuf, Vec<agent_config::Item>)>,
+    /// A read of `agent_config` is running.
+    agent_config_busy: bool,
     /// 구성 탭에서 보고 있는 도구.
     agent_tool: agent_config::Tool,
     /// 펼친 구성 묶음. 처음엔 모두 접혀 있다.
@@ -556,8 +560,10 @@ impl CozzleApp {
             panel: Panel::Files,
             new_tab_menu: None,
             sessions: Vec::new(),
+            sessions_seq: 0,
             agent_tab: AgentTab::Config,
             agent_config: None,
+            agent_config_busy: false,
             agent_tool: agent_config::Tool::Claude,
             agent_open: Default::default(),
             agent_shadow_open: Default::default(),
@@ -879,12 +885,21 @@ impl CozzleApp {
             self.agent_config = None;
             cx.notify();
         }
+        // One read at a time: a slow read must not pile up behind the timer.
+        if std::mem::replace(&mut self.agent_config_busy, true) {
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let scan_root = root.clone();
             let items = cx
                 .background_spawn(async move { agent_config::load_panel(&scan_root) })
                 .await;
             this.update(cx, |this, cx| {
+                this.agent_config_busy = false;
+                // The user may have moved to another workspace while this was read.
+                if this.workspaces[this.active_workspace].root != root {
+                    return this.reload_agent_config(cx);
+                }
                 let next = Some((root, items));
                 if this.agent_config != next {
                     this.agent_config = next;
@@ -933,13 +948,18 @@ impl CozzleApp {
 
     fn reload_sessions(&mut self, cx: &mut Context<Self>) {
         let roots: Vec<PathBuf> = self.workspaces.iter().map(|w| w.root.clone()).collect();
+        self.sessions_seq += 1;
+        let seq = self.sessions_seq;
         cx.spawn(async move |this, cx| {
             let loaded = cx
                 .background_spawn(async move { sessions::load(&roots) })
                 .await;
             this.update(cx, |this, cx| {
-                this.sessions = loaded;
-                cx.notify();
+                // A read started earlier can finish later; only the newest one counts.
+                if this.sessions_seq == seq {
+                    this.sessions = loaded;
+                    cx.notify();
+                }
             })
             .ok();
         })
