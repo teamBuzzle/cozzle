@@ -8,9 +8,12 @@ cozzle is an Agentic Development Environment (ADE): one native window where you 
 
 <p align="center"><img src="assets/screenshots/demo.gif" alt="An agent marks an overflowing button on the page, fixes it and checks it"></p>
 
-<p align="center"><img src="assets/screenshots/main-window.png" alt="Terminal, file tree and status bar"></p>
-
-<p align="center"><img src="assets/screenshots/graph-tab.png" alt="Git graph tab"></p>
+<table>
+  <tr>
+    <td><img src="assets/screenshots/main-window.png" alt="Terminal, file tree and status bar"></td>
+    <td><img src="assets/screenshots/graph-tab.png" alt="Git graph tab"></td>
+  </tr>
+</table>
 
 ## Install
 

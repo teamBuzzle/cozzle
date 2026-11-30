@@ -8,9 +8,12 @@ cozzle はエージェント開発環境（ADE: Agentic Development Environment�
 
 <p align="center"><img src="assets/screenshots/demo.gif" alt="エージェントがページ上のはみ出したボタンを示し、直して確かめる様子"></p>
 
-<p align="center"><img src="assets/screenshots/main-window.png" alt="ターミナル・ファイルツリー・ステータスバー"></p>
-
-<p align="center"><img src="assets/screenshots/graph-tab.png" alt="Git グラフタブ"></p>
+<table>
+  <tr>
+    <td><img src="assets/screenshots/main-window.png" alt="ターミナル・ファイルツリー・ステータスバー"></td>
+    <td><img src="assets/screenshots/graph-tab.png" alt="Git グラフタブ"></td>
+  </tr>
+</table>
 
 ## インストール
 

@@ -8,9 +8,12 @@ cozzle은 에이전트 개발 환경(ADE, Agentic Development Environment)입니
 
 <p align="center"><img src="assets/screenshots/demo.gif" alt="에이전트가 페이지에서 넘친 버튼을 표시하고, 고치고, 다시 확인하는 장면"></p>
 
-<p align="center"><img src="assets/screenshots/main-window.png" alt="터미널·파일 목록·상태 표시줄"></p>
-
-<p align="center"><img src="assets/screenshots/graph-tab.png" alt="Git 그래프 탭"></p>
+<table>
+  <tr>
+    <td><img src="assets/screenshots/main-window.png" alt="터미널·파일 목록·상태 표시줄"></td>
+    <td><img src="assets/screenshots/graph-tab.png" alt="Git 그래프 탭"></td>
+  </tr>
+</table>
 
 ## 설치
 

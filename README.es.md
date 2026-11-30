@@ -8,9 +8,12 @@ cozzle es un entorno de desarrollo agéntico (ADE, Agentic Development Environme
 
 <p align="center"><img src="assets/screenshots/demo.gif" alt="Un agente marca un botón desbordado en la página, lo corrige y lo comprueba"></p>
 
-<p align="center"><img src="assets/screenshots/main-window.png" alt="Terminal, árbol de archivos y barra de estado"></p>
-
-<p align="center"><img src="assets/screenshots/graph-tab.png" alt="Pestaña del grafo de Git"></p>
+<table>
+  <tr>
+    <td><img src="assets/screenshots/main-window.png" alt="Terminal, árbol de archivos y barra de estado"></td>
+    <td><img src="assets/screenshots/graph-tab.png" alt="Pestaña del grafo de Git"></td>
+  </tr>
+</table>
 
 ## Instalación
 

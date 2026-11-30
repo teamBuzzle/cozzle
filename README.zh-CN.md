@@ -8,9 +8,12 @@ cozzle 是一个智能体开发环境（ADE，Agentic Development Environment）
 
 <p align="center"><img src="assets/screenshots/demo.gif" alt="智能体在页面上标出溢出的按钮，修复后再次确认"></p>
 
-<p align="center"><img src="assets/screenshots/main-window.png" alt="终端、文件树和状态栏"></p>
-
-<p align="center"><img src="assets/screenshots/graph-tab.png" alt="Git 图标签页"></p>
+<table>
+  <tr>
+    <td><img src="assets/screenshots/main-window.png" alt="终端、文件树和状态栏"></td>
+    <td><img src="assets/screenshots/graph-tab.png" alt="Git 图标签页"></td>
+  </tr>
+</table>
 
 ## 安装
 
