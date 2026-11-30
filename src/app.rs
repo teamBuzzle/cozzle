@@ -7906,10 +7906,26 @@ impl CozzleApp {
         crate::agent_cli::detect(process.name(), process.argv())
     }
 
-    /// 다시 켤 때 복원할 상태를 저장한다.
+    /// Saves the state to restore on the next start. Runs every few seconds, so only reading the state
+    /// happens here; finding each agent's session id (Codex walks its whole session folder) and the
+    /// write run in the background.
     fn save_session(&self, cx: &App) {
         crate::browser_data::save_session_cookies();
-        crate::session::save(&self.saved_state(cx));
+        let (mut saved, asks) = self.snapshot(cx);
+        let stamp = crate::session::stamp();
+        cx.background_spawn(async move {
+            fill_resume(&mut saved, asks);
+            crate::session::save_at(&saved, stamp);
+        })
+        .detach();
+    }
+
+    /// The state to restore on the next start, complete. Blocks on the session id lookups, so this is
+    /// for quitting and restarting only.
+    fn saved_state(&self, cx: &App) -> crate::session::Saved {
+        let (mut saved, asks) = self.snapshot(cx);
+        fill_resume(&mut saved, asks);
+        saved
     }
 
     /// 저장할 탭 목록에서의 자리. 저장하지 않는 팀원 탭을 빼고 세며, 팀원 탭이면 그 리더 자리.
@@ -7924,8 +7940,10 @@ impl CozzleApp {
         saved_position(ws.tabs.iter().map(|tab| tab.leader.is_some()), t)
     }
 
-    /// 다시 켤 때 복원할 상태.
-    fn saved_state(&self, cx: &App) -> crate::session::Saved {
+    /// The state to restore, without the agent session ids, and the lookups that fill them in
+    /// (`fill_resume`).
+    fn snapshot(&self, cx: &App) -> (crate::session::Saved, Vec<ResumeAsk>) {
+        let mut asks = Vec::new();
         let workspaces: Vec<crate::session::SavedWorkspace> = self
             .workspaces
             .iter()
@@ -7939,17 +7957,19 @@ impl CozzleApp {
                     .tabs
                     .iter()
                     .filter(|tab| tab.leader.is_none())
-                    .map(|tab| {
+                    .enumerate()
+                    .map(|(t, tab)| {
                         let cwd = tab
                             .terminal
                             .as_ref()
                             .and_then(|t| t.read(cx).cwd().map(Path::to_path_buf))
                             .unwrap_or_else(|| tab.cwd.clone());
-                        let resume = tab.terminal.as_ref().and_then(|t| {
-                            let agent = Self::terminal_agent(t, cx)?;
-                            let pid = t.read(cx).foreground().map(|p| p.pid());
-                            Some((agent, sessions::resume_id(agent, pid, &cwd)?))
-                        });
+                        if let Some(terminal) = &tab.terminal
+                            && let Some(agent) = Self::terminal_agent(terminal, cx)
+                        {
+                            let pid = terminal.read(cx).foreground().map(|p| p.pid());
+                            asks.push((w, t, agent, pid));
+                        }
                         let cont = tab
                             .terminal
                             .as_ref()
@@ -7968,7 +7988,7 @@ impl CozzleApp {
                             file: tab.file.clone(),
                             repo: tab.repo.clone(),
                             cwd,
-                            resume,
+                            resume: None,
                             cont,
                             preview: tab.preview,
                             cursor: tab.editor.as_ref().map(|e| {
@@ -7982,7 +8002,7 @@ impl CozzleApp {
                     .collect(),
             })
             .collect();
-        crate::session::Saved {
+        let saved = crate::session::Saved {
             workspaces,
             active_workspace: self.active_workspace,
             active_tab: self.saved_index(self.active_workspace, self.active_tab),
@@ -8001,7 +8021,8 @@ impl CozzleApp {
                 .position(|&t| t == self.settings_tab),
             ai_edits_height: self.ai.height,
             window: self.window_state,
-        }
+        };
+        (saved, asks)
     }
 
     /// 화면 확인용(디버그 `dump`): 그리지 않는 터미널도 새 화면을 한 장 내게 한다.
@@ -8560,6 +8581,19 @@ fn gauges(usage: &AgentUsage, now: u64, used: bool) -> Vec<Gauge> {
 
 fn display_model(model: &str) -> String {
     model.trim_start_matches("claude-").to_owned()
+}
+
+/// An agent session id still to look up for a saved tab: (workspace, position in the saved tabs,
+/// agent, pid of the terminal's foreground process).
+type ResumeAsk = (usize, usize, sessions::Agent, Option<u32>);
+
+/// Looks up the session each agent tab resumes. Reads session files, so not for the UI thread
+/// outside quitting.
+fn fill_resume(saved: &mut crate::session::Saved, asks: Vec<ResumeAsk>) {
+    for (w, t, agent, pid) in asks {
+        let tab = &mut saved.workspaces[w].tabs[t];
+        tab.resume = sessions::resume_id(agent, pid, &tab.cwd).map(|id| (agent, id));
+    }
 }
 
 /// Fills in what each saved tab hands to the restarted app, found by tab id. The saved list leaves out

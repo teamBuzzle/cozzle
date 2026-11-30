@@ -437,22 +437,73 @@ pub fn load() -> Option<Saved> {
     Some(saved)
 }
 
-/// 저장에 실패해도 앱은 계속 돈다. 다음 저장 때 다시 시도한다.
+/// Counts the snapshots taken on the UI thread, so each save knows how new its state is.
+static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The stamp and text of the last session.json this app wrote.
+static WRITTEN: std::sync::Mutex<(u64, String)> = std::sync::Mutex::new((0, String::new()));
+
+/// Call when the state is read, before any slow work, and pass the result to `save_at`.
+pub fn stamp() -> u64 {
+    TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+/// Whether a periodic save should write: not when a newer state was already written, and not when
+/// the text is what the file already holds. Records the stamp either way.
+fn worth_writing(written: &mut (u64, String), stamp: u64, text: &str) -> bool {
+    if stamp < written.0 {
+        return false;
+    }
+    written.0 = stamp;
+    written.1 != text
+}
+
+/// Writes now, even when nothing changed (on quit another running cozzle may have written since).
+/// A failed save does not stop the app; the next save tries again.
 pub fn save(saved: &Saved) {
+    write(saved, stamp(), true);
+}
+
+/// The periodic save, which may run on a background thread and finish late: a state older than the
+/// one already written is dropped, and an unchanged one is not written again.
+pub fn save_at(saved: &Saved, stamp: u64) {
+    write(saved, stamp, false);
+}
+
+fn write(saved: &Saved, stamp: u64, force: bool) {
     let Some(path) = path() else { return };
+    let text = to_json(saved).to_string();
+    let mut written = WRITTEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !worth_writing(&mut written, stamp, &text) && !force {
+        return;
+    }
     if let Some(dir) = path.parent() {
         let _ = fs::create_dir_all(dir);
     }
-    // 반쯤 쓴 파일을 읽지 않게 임시 파일에 쓰고 바꿔 끼운다.
+    // Written to a temporary file and swapped in, so a half-written file is never read.
     let temp = path.with_extension("json.tmp");
-    if fs::write(&temp, to_json(saved).to_string()).is_ok() {
-        let _ = fs::rename(temp, path);
+    if fs::write(&temp, &text).is_ok() && fs::rename(temp, path).is_ok() {
+        written.1 = text;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn periodic_save_skips_stale_and_unchanged_states() {
+        let mut written = (0, String::new());
+        assert!(worth_writing(&mut written, 2, "b"));
+        written.1 = "b".into();
+        // A slow save of an older state must not replace the newer one.
+        assert!(!worth_writing(&mut written, 1, "a"));
+        // Nothing changed: no write, but the stamp still moves on.
+        assert!(!worth_writing(&mut written, 3, "b"));
+        assert_eq!(written.0, 3);
+        assert!(worth_writing(&mut written, 4, "c"));
+    }
 
     #[test]
     fn round_trips() {
