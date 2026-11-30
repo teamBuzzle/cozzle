@@ -228,8 +228,20 @@ unsafe fn pdf_png(data: &AnyObject, scale: f64) -> Result<Vec<u8>, String> {
     }
 }
 
+/// 그림 한 장의 픽셀 상한(RGBA라 약 480MB). 페이지가 정한 크기로 메모리를 다 쓰지 않게 한다.
+const MAX_PIXELS: f64 = 120_000_000.;
+
+/// 크기·배율이 그릴 만한지. 음수·무한·상한 넘는 넓이는 거절한다.
+fn canvas_ok(width: f64, height: f64, scale: f64) -> bool {
+    [width, height, scale].iter().all(|v| v.is_finite() && *v > 0.)
+        && width * scale * height * scale <= MAX_PIXELS
+}
+
 /// 크기(포인트)와 배율로 빈 RGBA 비트맵을 만든다.
 unsafe fn canvas(width: f64, height: f64, scale: f64) -> Result<Retained<AnyObject>, String> {
+    if !canvas_ok(width, height, scale) {
+        return Err(FAIL.into());
+    }
     // SAFETY: NSBitmapImageRep 공개 API다.
     unsafe {
         let rep_class = AnyClass::get(c"NSBitmapImageRep").ok_or(FAIL)?;
@@ -285,4 +297,18 @@ pub fn stitch(parts: &[(Retained<AnyObject>, f64)], height: f64) -> Result<PathB
         png_bytes(&canvas)?
     };
     write(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::canvas_ok;
+
+    #[test]
+    fn rejects_huge_or_broken_sizes() {
+        assert!(canvas_ok(1280., 16_000., 2.));
+        assert!(!canvas_ok(1e7, 16_000., 2.));
+        assert!(!canvas_ok(f64::NAN, 100., 1.));
+        assert!(!canvas_ok(100., -1., 1.));
+        assert!(!canvas_ok(100., 100., f64::INFINITY));
+    }
 }

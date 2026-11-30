@@ -1556,7 +1556,7 @@ impl CozzleApp {
                 };
                 // 문서 전체를 PDF로 받아 한 장으로 그린다. 안 되면 한 화면씩 스크롤하며 찍어 잇는다.
                 let (sender, shot) = smol::channel::bounded(1);
-                let size = (n("w"), n("h").min(MAX_SHOT_HEIGHT));
+                let size = (n("w").min(MAX_SHOT_HEIGHT), n("h").min(MAX_SHOT_HEIGHT));
                 cx.update(|cx| {
                     browser.read(cx).full_shot(
                         size,
