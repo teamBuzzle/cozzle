@@ -738,7 +738,10 @@ impl Browser {
                             this.login_menu = false;
                         }
                         Notice::Passkey(block) => this.passkey_notice = Some(block),
+                        #[cfg(target_os = "macos")]
                         Notice::Dialog => this.sync_dialog(window, cx),
+                        #[cfg(not(target_os = "macos"))]
+                        Notice::Dialog => {}
                         Notice::PageFocused => {
                             this.device_menu = false;
                             this.focus.focus(window, cx);
