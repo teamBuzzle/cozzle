@@ -34,7 +34,7 @@ English pages are the default. Each page has a Korean version with the suffix `-
 * [Feedback and issues](Feedback-and-Issues.md) - How to report bugs, request features, ask questions and report security problems, and what the issue labels mean.
 * [Releases and versioning](Releases-and-Versioning.md) - For team members: when releases are made, how versions are chosen, and the commit message format.
 
-## 한국어
+## Korean pages
 
 * [홈](Home-ko.md) - 버즐 팀의 에이전트 개발 환경 cozzle을 소개하고 이 위키의 목차를 보입니다.
 * [시작하기](Getting-Started-ko.md) - cozzle을 설치하거나 빌드하고, 첫 워크스페이스를 열고, 세션 복원이 동작하는 방식을 다룹니다.

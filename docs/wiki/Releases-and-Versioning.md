@@ -62,8 +62,8 @@ Use the [Conventional Commits](https://www.conventionalcommits.org/) format. Com
 ```
 
 ```text
-feat(browser): 화면 크기 모드에 TV 추가
-fix(graph): '-'로 시작하는 이름을 git 옵션으로 넘기지 않는다
+feat(browser): add TV to the viewport size modes
+fix(graph): do not pass names starting with '-' to git as options
 ```
 
 | Type | CHANGELOG group | Triggers a release |
@@ -77,7 +77,7 @@ fix(graph): '-'로 시작하는 이름을 git 옵션으로 넘기지 않는다
 
 - The scope (`browser`, `graph` and so on) appears in bold at the start of the line.
 - Commit hash links are added automatically.
-- Users see the summary line as is. Write it for the reader: what changed.
+- Users see the summary line as is. Write it in English, for the reader: what changed.
 
 The format settings are in [`cliff.toml`](https://github.com/teamBuzzle/cozzle/blob/main/cliff.toml) in the repository.
 

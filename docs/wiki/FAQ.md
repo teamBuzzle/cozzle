@@ -45,9 +45,9 @@ xattr -dr com.apple.quarantine /Applications/cozzle.app
 
 The install script (`curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh`) clears the quarantine flag for you, so an app installed with it opens without this step.
 
-### "cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다"
+### "Works only in a terminal opened in the cozzle app"
 
-This message means "can be used only in a terminal opened by the cozzle app". You are in a terminal outside cozzle, or in a shell that lost the `COZZLE_ADDR` and `COZZLE_TOKEN` environment variables (`sudo -i`, `env -i`, a remote session and so on). Run the command again in a cozzle terminal tab.
+You are in a terminal outside cozzle, or in a shell that lost the `COZZLE_ADDR` and `COZZLE_TOKEN` environment variables (`sudo -i`, `env -i`, a remote session and so on). Run the command again in a cozzle terminal tab.
 
 ### The agent does not know the `cozzle` command
 
@@ -75,15 +75,15 @@ rm -r ~/.cache/cozzle/avatars-v2
 
 ### Browser extensions cannot be installed
 
-If Settings → Extensions shows "이 운영체제 버전에서는 확장을 쓸 수 없습니다" (extensions are not available on this OS version), your operating system cannot run extensions. Extensions need macOS 15.4 or later. User scripts (`.user.js`) work on every operating system.[^extensions]
+If Settings → Extensions shows "Extensions aren't available on this OS version", your operating system cannot run extensions. Extensions need macOS 15.4 or later. User scripts (`.user.js`) work on every operating system.[^extensions]
 
 ### Sign out of all sites in the browser
 
-Go to Settings → Browser → **Advanced** (고급) → **Site data** (사이트 데이터), click **Clear…** (지우기…), and confirm with **Clear all** (모두 지우기). This deletes the cookies and stored data of every site.
+Go to Settings → Browser → **Advanced** → **Site data**, click **Clear…**, and confirm with **Clear all**. This deletes the cookies and stored data of every site.
 
 ### A terminal tab does not close on the first try
 
-A terminal tab with a running program closes only on the second try. To turn this off, go to Settings → Terminal → **Confirm close while running** (실행 중이면 닫기 확인).
+A terminal tab with a running program closes only on the second try. To turn this off, go to Settings → Terminal → **Confirm close while running**.
 
 ### An editor tab with unsaved changes does not close
 

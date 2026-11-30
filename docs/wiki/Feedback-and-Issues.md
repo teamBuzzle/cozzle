@@ -27,7 +27,7 @@ This page explains how to send bugs, feature requests and questions to the team.
 
 **Open an issue: https://github.com/teamBuzzle/cozzle/issues/new/choose**
 
-The macOS menu bar Help → **Report an issue…** (문제 제보…) opens the same page.[^menubar]
+The macOS menu bar Help → **Report an Issue…** opens the same page.[^menubar]
 
 Before you post, search the [existing issues](https://github.com/teamBuzzle/cozzle/issues) and the [FAQ](FAQ.md) for the same problem.
 

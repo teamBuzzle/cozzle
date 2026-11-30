@@ -26,25 +26,25 @@ A workspace is one folder. Tabs belong to a workspace, and a new tab starts in t
 
 | Task | How |
 |---|---|
-| Open | Click **New workspace** (새 워크스페이스) in the sidebar or press `⌘N`, then choose a folder |
+| Open | Click **New workspace** in the sidebar or press `⌘N`, then choose a folder |
 | Switch | Click one of its tabs, or press `⌥1`…`⌥0` (1st to 10th) |
 | Collapse or expand | Click the workspace name in the sidebar, or press `⌥⌘[` (current workspace) |
-| Close | Click the × next to the workspace name (always shown for the current workspace, on hover for the others), right-click → **Close workspace** (워크스페이스 닫기), or press `⇧⌘W` |
+| Close | Click the × next to the workspace name (always shown for the current workspace, on hover for the others), right-click → **Close workspace**, or press `⇧⌘W` |
 
 You cannot close the last workspace; its × is dimmed and its tooltip says so. The × in the sidebar always asks first, and the question names the workspace, its number of tabs and how many of them run a program. If an editor tab has unsaved changes, cozzle then asks whether to save them.[^app]
 
-Right-click a workspace name for **New terminal tab** (새 터미널 탭), **New browser tab** (새 브라우저 탭), **New Git graph tab** (새 Git 그래프 탭), **Copy path** (경로 복사) and **Show in Finder** (Finder에서 보기; Explorer on Windows, the file manager on Linux). In a Git repository it also has the worktree items below.
+Right-click a workspace name for **New terminal tab**, **New browser tab**, **New Git graph tab**, **Copy path** and **Show in Finder** (Explorer on Windows, the file manager on Linux). In a Git repository it also has the worktree items below.
 
 ### Worktree per agent
 
-To run several agents on one repository without them overwriting each other's files, give each its own git worktree. Right-click a repository workspace and choose **New Worktree: Claude Code**, **New Worktree: Codex** or **New Worktree: Terminal** (새 worktree에서 …). Type a branch name (an unused `agent-N` is filled in) and press `Enter`; `Esc` cancels. cozzle runs `git worktree add -b <branch>` into `<repo>.worktrees/<branch>` next to the repository, opens it as a workspace right under the repository, indented, and starts the agent in its first terminal. The workspace row shows the branch and the number of uncommitted changes.
+To run several agents on one repository without them overwriting each other's files, give each its own git worktree. Right-click a repository workspace and choose **New Worktree: Claude Code**, **New Worktree: Codex** or **New Worktree: Terminal**. Type a branch name (an unused `agent-N` is filled in) and press `Enter`; `Esc` cancels. cozzle runs `git worktree add -b <branch>` into `<repo>.worktrees/<branch>` next to the repository, opens it as a workspace right under the repository, indented, and starts the agent in its first terminal. The workspace row shows the branch and the number of uncommitted changes.
 
 Right-click a worktree workspace for:
 
 | Item | What it does |
 |---|---|
-| **Merge and Close Worktree** (병합하고 worktree 닫기) | Merges the branch into the branch checked out in the repository (`git merge --no-edit`), removes the worktree, deletes the branch with `git branch -d` and closes the workspace. Uncommitted changes in the worktree stop it. On conflicts it stops and opens the repository's Git graph tab to resolve them; the worktree stays. |
-| **Close Worktree** (worktree 닫기) | Removes the worktree and closes the workspace; the branch stays. With uncommitted changes it asks first and moves the folder to the Trash. |
+| **Merge and Close Worktree** | Merges the branch into the branch checked out in the repository (`git merge --no-edit`), removes the worktree, deletes the branch with `git branch -d` and closes the workspace. Uncommitted changes in the worktree stop it. On conflicts it stops and opens the repository's Git graph tab to resolve them; the worktree stays. |
+| **Close Worktree** | Removes the worktree and closes the workspace; the branch stays. With uncommitted changes it asks first and moves the folder to the Trash. |
 
 cozzle never forces anything here: no `--force`, `-D` or `reset --hard`. Agents use the same flow through `cozzle worktree`.[^worktree]
 
@@ -60,7 +60,7 @@ cozzle never forces anything here: no `--force`, `-D` or `reset --hard`. Agents 
 | Editor | Click a file in the Files panel, or `cozzle open` | Edits one file. See [File editor](File-Editor.md) |
 | Subagent view | Click a row in a tab's subagent list in the sidebar | Live, read-only transcript of a subagent in terminal style. A teammate in a tmux pane opens as a terminal tab attached to that pane. See [AI agents](AI-Agents.md#subagents) |
 
-To open a new tab, click **New tab** (새 탭) in the sidebar or **+** on the right of the tab bar, and choose a type. Editor and subagent view tabs are not in this menu.
+To open a new tab, click **New tab** in the sidebar or **+** on the right of the tab bar, and choose a type. Editor and subagent view tabs are not in this menu.
 
 Tab icons follow the content. A browser tab shows the page favicon. A terminal tab shows an icon for the program in the foreground, such as `claude`, `codex`, `vim`, `node`, `git`, `ssh` or `docker`.
 
@@ -68,12 +68,12 @@ Tab icons follow the content. A browser tab shows the page favicon. A terminal t
 
 | Task | How |
 |---|---|
-| Rename | Double-click the tab, press `F2`, or right-click → **Rename** (이름 바꾸기). Clear the name and press Enter to restore the default |
+| Rename | Double-click the tab, press `F2`, or right-click → **Rename**. Clear the name and press Enter to restore the default |
 | Reorder | Drag in the sidebar or the tab bar. Tabs move only within their workspace |
-| Duplicate | `⇧⌘D`, or right-click → **Duplicate** (복제). Opens a tab of the same type in the same working folder |
+| Duplicate | `⇧⌘D`, or right-click → **Duplicate**. Opens a tab of the same type in the same working folder |
 | Next or previous tab | `⇧⌘]`·`⇧⌘[`, or `⌃Tab`·`⌃⇧Tab` |
 | Go to tab N | `⌘1`…`⌘9`, `⌘0` (10th) |
-| Close | `⌘W`, the tab's × button, or right-click → **Close tab** (탭 닫기) |
+| Close | `⌘W`, the tab's × button, or right-click → **Close tab** |
 
 - The sidebar tab row shows × when you point at it, and always on the tab you are viewing. A tab with no running program (a shell waiting at its prompt) closes at once. If a program runs or an editor tab has unsaved changes, cozzle asks first, the same as `⌘W`.
 - Agent tab rows also show the branch and the agent status. See [AI agents](AI-Agents.md#see-agent-status-in-the-sidebar).
@@ -94,16 +94,16 @@ The tab context menu has:
 - Rename, Duplicate
 - Reload (browser tabs)
 - Copy working folder path, Show in Finder
-- Split right (오른쪽에 나눠 보기), Split down (아래에 나눠 보기): moves the tab into a new pane beside or below its pane; when it is the only tab of its pane, opens a new terminal in the same folder there instead
-- Close split (나누기 닫기), while the view is split
-- Close tab, Close other tabs (다른 탭 모두 닫기), Close tabs to the right (오른쪽 탭 모두 닫기)
+- Split right, Split down: moves the tab into a new pane beside or below its pane; when it is the only tab of its pane, opens a new terminal in the same folder there instead
+- Close split, while the view is split
+- Close tab, Close other tabs, Close tabs to the right
 
 ## Split view
 
 Split the center into panes to see several tabs of the same workspace at once. Each workspace keeps its own panes, and each pane has its own tab bar.[^split]
 
 - `⌘D` opens a new terminal in a pane to the right of the active pane, `⇧⌘D` below it (`Ctrl+Shift+D` and `Ctrl+Alt+Shift+D` outside macOS). The new terminal starts in the folder of the active terminal. Splitting the same way again adds an equal pane next to it instead of halving one pane.
-- Right-click a tab → **Split right** (오른쪽에 나눠 보기) or **Split down** (아래에 나눠 보기).
+- Right-click a tab → **Split right** or **Split down**.
 - Drag a tab onto the page of a pane. Near an edge (within 30% of the pane) it splits toward that edge, in the middle it moves into that pane; the outline and a label (**Split Left**, **Move to This Pane** …) show where it will go. Dropping on a tab bar adds the tab to that pane.
 - `⌘\` (`Ctrl+Shift+\` outside macOS) splits the next tab to the right, or, when the view is split, closes the split: all tabs go into one pane in reading order, with the active tab first. No tab is closed.
 

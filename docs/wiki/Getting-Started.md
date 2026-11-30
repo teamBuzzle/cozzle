@@ -136,7 +136,7 @@ Open cozzle from the Applications folder. If you built it yourself, pass folders
 
 ## 3. Open your first workspace
 
-1. Click **New workspace** (새 워크스페이스) in the left sidebar, or press `⌘N` (`Ctrl+Shift+N` outside macOS).
+1. Click **New workspace** in the left sidebar, or press `⌘N` (`Ctrl+Shift+N` outside macOS).
 2. Choose a folder. cozzle creates the workspace and opens a terminal tab in that folder.
 3. Run `claude` or `codex` in the terminal. The agent starts with knowledge of the `cozzle` command. See [AI agents](AI-Agents.md).
 
@@ -157,17 +157,17 @@ cozzle skips workspaces whose folder was deleted and editor tabs whose file was 
 
 ## Updating cozzle
 
-When a new version is out, the update card shows **Update Now** (지금 업데이트). The update does not interrupt your work:[^update]
+When a new version is out, the update card shows **Update Now**. The update does not interrupt your work:[^update]
 
 1. Click **Update Now**. cozzle downloads the release for your Mac's architecture (`-macos-arm64.zip` or `-macos-x86_64.zip`, about half the size of the universal zip; releases without them fall back to the universal zip), checks it against `SHA256SUMS.txt` and its signature, and replaces the app in place while you keep working.
-2. The card then shows **Update ready · Restart** (업데이트 준비됨 · 다시 시작). Click **Restart** (다시 시작) now, or **Apply on Quit** (끌 때 적용) to get the new version the next time you start cozzle.
+2. The card then shows **Update ready · Restart**. Click **Restart** now, or **Apply on Quit** to get the new version the next time you start cozzle.
 3. On restart, cozzle opens the new version where you were: everything in [Session restore](#session-restore), plus unsaved editor text, the editor cursor, the right panel and settings tab, and the last 1,000 lines of each terminal, shown dimmed above the new prompt.
 
 Terminals keep running through the restart. Shells, dev servers and Claude Code or Codex sessions stay alive in a terminal host, and the new version reattaches to them. See [Terminal → Terminals survive restarts](Terminal.md#terminals-survive-restarts).
 
 If you turned the terminal host off, cozzle lists the programs that will stop before it restarts. Checked commands, such as `npm run dev`, run again in the same tab, and Claude Code and Codex sessions resume.
 
-A source build (`target/…`) does not update itself. Its card offers **Open Installed App** (설치된 앱 열기) when cozzle is installed, or **Install** (설치하기), which runs the install script in a new terminal tab.
+A source build (`target/…`) does not update itself. Its card offers **Open Installed App** when cozzle is installed, or **Install**, which runs the install script in a new terminal tab.
 
 On every update card (up to date, new version, installing, ready, the list of programs that will stop, failed, source build), the buttons sit at the bottom right, and the main one, such as **Update Now**, **Restart** or **OK**, is the rightmost.
 

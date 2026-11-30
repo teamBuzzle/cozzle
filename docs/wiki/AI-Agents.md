@@ -83,22 +83,22 @@ The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBu
 Subagents that Claude Code starts with its Agent (Task) tool, and sub-agents that Codex starts with `spawn_agent`, appear in the left sidebar, below the terminal tab that started them. Agent team teammates that run in tmux panes appear in the same list.[^subagents]
 
 - Each row shows the name (the Agent tool's `description`, the teammate name, or for Codex the agent's nickname, else the first line of its task), the state and the elapsed time. The tooltip shows the type (the Agent tool's agent type or the Codex role).
-- A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows running subagents, those that finished in the last 5 minutes, and those with an open log tab. A subagent started by the tab's running Claude Code process counts as running until it is marked finished, even when its log is quiet for a long time, as with background subagents. A subagent that Claude Code has not written a log for yet (for example one running in its own worktree) still shows, from its description file. A subagent from an earlier process of a resumed session counts as stopped (멈춤) when its log has not changed for more than 10 minutes without a finish mark.
-- A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows only running subagents and the one you are viewing. A subagent started by the tab's running Claude Code process counts as running until it is finished: its description file says so, a `SubagentStop` hook arrived, or (when the description file has no finish mark) its log ends with a finished reply and every background shell, agent or monitor it started has reported back. A reply that only says the work is still running does not count, and an hour without log changes counts as finished. A subagent that Claude Code has not written a log for yet (for example one running in its own worktree) still shows, from its description file. A subagent from an earlier process of a resumed session counts as stopped (멈춤) when its log has not changed for more than 10 minutes without a finish mark.
-- A Codex sub-agent is running after its log records the start of a turn, done (완료) after the end of a turn, and stopped (멈춤) when the turn was interrupted. When it gets more work, it is running again.
+- A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows running subagents, those that finished in the last 5 minutes, and those with an open log tab. A subagent started by the tab's running Claude Code process counts as running until it is marked finished, even when its log is quiet for a long time, as with background subagents. A subagent that Claude Code has not written a log for yet (for example one running in its own worktree) still shows, from its description file. A subagent from an earlier process of a resumed session counts as stopped when its log has not changed for more than 10 minutes without a finish mark.
+- A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows only running subagents and the one you are viewing. A subagent started by the tab's running Claude Code process counts as running until it is finished: its description file says so, a `SubagentStop` hook arrived, or (when the description file has no finish mark) its log ends with a finished reply and every background shell, agent or monitor it started has reported back. A reply that only says the work is still running does not count, and an hour without log changes counts as finished. A subagent that Claude Code has not written a log for yet (for example one running in its own worktree) still shows, from its description file. A subagent from an earlier process of a resumed session counts as stopped when its log has not changed for more than 10 minutes without a finish mark.
+- A Codex sub-agent is running after its log records the start of a turn, done after the end of a turn, and stopped when the turn was interrupted. When it gets more work, it is running again.
 - Click the list header to collapse or expand the list. The header shows the count and how many are running.
 - Click a row to show it in a pane beside its lead's pane. The first one opens to the right of the lead; when another subagent or teammate of the same lead is already in a pane, the next one stacks below it. Clicking a row whose tab is already shown goes to that pane.
-- Right-click a row for **View Log** (기록 보기), or **Close Log Tab** (기록 탭 닫기) when its tab is open.
+- Right-click a row for **View Log**, or **Close Log Tab** when its tab is open.
 
 ### Subagent view
 
 A subagent runs inside the Claude Code or Codex process and has no terminal of its own. Its view tab shows the transcript the way the Claude Code screen does, in the terminal font and colors:
 
 - `>` the request, `⏺` answers and tool calls such as `Bash(cargo test)`, and `⎿` the first 3 lines of each tool result with `… +N lines` for the rest. Failed results are red.
-- New lines appear as they are written (the visible view rereads the log every 0.4 seconds). The view follows the end of the log only while you are at the bottom. Scroll up to stop following; **Jump to bottom** (맨 아래로) resumes it. A long run shows its last 400 steps.
-- The header shows the description (cut with … when long), the agent type, its state and the elapsed time, and a **Read-only** (보기 전용) badge because typing does nothing here; hover it for **Read-only · subagents don't take input**. You can select and copy text.
-- Until the log has lines, the view shows the description and **No activity yet** (아직 기록이 없습니다). When the log file does not exist at all, it says **No transcript file · it isn't written when session saving is off** (기록 파일이 없습니다 · 세션 기록 저장이 꺼져 있으면 생기지 않습니다).
-- When the subagent finishes, the last line shows **Done · took** (완료 · 걸린 시간) and the elapsed time. The tab stays open and the log is no longer reread.
+- New lines appear as they are written (the visible view rereads the log every 0.4 seconds). The view follows the end of the log only while you are at the bottom. Scroll up to stop following; **Jump to bottom** resumes it. A long run shows its last 400 steps.
+- The header shows the description (cut with … when long), the agent type, its state and the elapsed time, and a **Read-only** badge because typing does nothing here; hover it for **Read-only · subagents don't take input**. You can select and copy text.
+- Until the log has lines, the view shows the description and **No activity yet**. When the log file does not exist at all, it says **No transcript file · it isn't written when session saving is off**.
+- When the subagent finishes, the last line shows **Done · took** and the elapsed time. The tab stays open and the log is no longer reread.
 - Subagent view tabs are not restored when cozzle starts again.
 - The view only reads log files. Closing it does not stop the subagent.
 
@@ -128,17 +128,17 @@ Agents read the same list with `cozzle agents`.
 
 ## View the agent configuration
 
-The **Configuration** (구성) tab of the [Agent section](Side-Panels.md#agent) in the right panel shows, for Claude Code or Codex, the rules, skills, subagents, commands, MCP servers and hooks that load in the workspace. Agents read the full list with `cozzle agent config` and open this tab for you with `cozzle panel agent`.[^agent-config]
+The **Config** tab of the [Agent section](Side-Panels.md#agent) in the right panel shows, for Claude Code or Codex, the rules, skills, subagents, commands, MCP servers and hooks that load in the workspace. Agents read the full list with `cozzle agent config` and open this tab for you with `cozzle panel agent`.[^agent-config]
 
 ## Skip permission prompts
 
-[Settings](Settings.md#agent) → Agent → **Skip permission prompts** (권한 확인 없이 실행). It is **off** by default. If your `~/.config/cozzle/settings.json` already says `"bypassPermissions": true`, that stays.
+[Settings](Settings.md#agent) → Agent → **Run without permission prompts**. It is **off** by default. If your `~/.config/cozzle/settings.json` already says `"bypassPermissions": true`, that stays.
 
 When it is on, the agent does not ask before each file change or command. For Codex, it also turns off the sandbox. It applies only when you type `claude` or `codex` in a terminal: a `claude -p` or `codex exec` that an agent runs with its own shell tool, or a command whose input or output is a pipe, keeps its permission prompts and sandbox. cozzle reads the setting each time you start an agent, so a change applies to the next start, also in terminals that are already open. Options that you pass yourself always win. A workspace settings file can only turn this setting off.
 
 ## Prevent sleep while working
 
-[Settings](Settings.md#agent) → Agent → **Prevent sleep while working** (작업 중 잠자기 막기). It is on by default.
+[Settings](Settings.md#agent) → Agent → **Prevent sleep while agents work**. It is on by default.
 
 While Claude Code or Codex is working in a cozzle terminal, the screen does not turn off and the computer does not sleep. An agent that waits for your answer is not working. It ends 30 seconds after the last agent stops working, or right away when you turn the setting off.
 
@@ -171,9 +171,9 @@ The row also shows what the agent is doing:
 
 | Badge | Meaning |
 |---|---|
-| Blue **Working** (작업 중) with a pulsing dot | The agent is working. With reduce motion on, the dot stays still |
-| Yellow **Needs Input** (입력 대기) | The agent waits for you, for example for a permission. The tooltip shows what it asks, in the cozzle UI language when cozzle knows the text. When it asks for a permission or an answer, cozzle also sends a notification after 1.5 seconds, unless a card already announced it. An idle prompt after a finished turn is not a wait. Until you look at the tab, its sidebar row, its tab and the pane that shows it get a yellow border. Claude Code only |
-| Green **Done** (마침) with a check | The agent finished while you looked at another tab. It goes away when you open the tab |
+| Blue **Working** with a pulsing dot | The agent is working. With reduce motion on, the dot stays still |
+| Yellow **Needs Input** | The agent waits for you, for example for a permission. The tooltip shows what it asks, in the cozzle UI language when cozzle knows the text. When it asks for a permission or an answer, cozzle also sends a notification after 1.5 seconds, unless a card already announced it. An idle prompt after a finished turn is not a wait. Until you look at the tab, its sidebar row, its tab and the pane that shows it get a yellow border. Claude Code only |
+| Green **Done** with a check | The agent finished while you looked at another tab. It goes away when you open the tab |
 
 Claude Code 2.1.295 and later report their state with a terminal sequence (OSC 7501) to terminals that answer its query. The cozzle terminal host answers it, so this state comes first when it is there. Otherwise cozzle uses hooks: the cozzle plugin (or, when the plugin cannot be written, the same `--settings` that sets the [status line](#usage-and-context-display)) adds a `cozzle-cli agent-hook` hook for `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`, `SubagentStop` and `PermissionRequest`. Claude Code runs these together with your own hooks. Except for answers to permission requests from a background subagent, the hook prints nothing and always succeeds, so it never changes what Claude Code does. The hook state comes before `<config folder>/sessions/<pid>.json`, which stays busy while teammates are alive, with two exceptions: a turn stopped with `Esc` sends no hook, so a session file that turns idle ends it (cozzle also checks whether the last turn in the session log is an interruption), and a session file that turns busy after a question means you answered in the terminal. `shell` in the session file (only background commands left) counts as idle. A `SessionStart` after a compaction keeps the current state. The status is checked every 2 seconds.[^cli]
 
@@ -187,7 +187,7 @@ The status bar shows this only while an agent runs in a cozzle terminal. It refr
 ● Claude  Opus 5.5 medium ⚡   5h 77% [■■■■□]   Weekly 93% [■■■■■]   Context 50% [■■■□□]
 ```
 
-Each limit and the context get a short name and a small battery with the percent inside it. The **Usage gauge** (사용량 표시) setting chooses what the battery shows: **Remaining** (남은 양, the default) fills by the part left, and **Used** (사용한 양) fills by the part used. The fill color always follows the part left: green, orange at 20% or less left, red at 10% or less left. Hold the pointer on one to see its full name, the percent with the shown mode (`5h 40% left` or `5h 60% used`) and when it resets, such as `Resets in 3h 12m`. The fill moves to a new value in 200 ms, or at once when the system reduce motion setting is on.
+Each limit and the context get a short name and a small battery with the percent inside it. The **Usage gauge** setting chooses what the battery shows: **Remaining** (the default) fills by the part left, and **Used** fills by the part used. The fill color always follows the part left: green, orange at 20% or less left, red at 10% or less left. Hold the pointer on one to see its full name, the percent with the shown mode (`5h 40% left` or `5h 60% used`) and when it resets, such as `Resets in 3h 12m`. The fill moves to a new value in 200 ms, or at once when the system reduce motion setting is on.
 
 Claude shows every limit the status line has: 5-hour, weekly, a weekly limit per model (`seven_day_opus` becomes **Opus weekly**), and extra usage (`spend_limit`, shown as **Extra usage $used/$limit**). Model keys cozzle does not know are left out. When no limits could be read, for example with an API key, an older Claude Code, `claude -p` or your own `--settings`, the bar shows **Limits n/a** instead of a 0% battery. Some models, such as Fable, have a weekly limit that the status line does not include yet. cozzle then shows only the model name, and its tooltip says to check the limit with `/usage` in Claude Code.
 
@@ -205,7 +205,7 @@ When the same tool runs in several terminals, the tab you are viewing comes firs
 ## Continue a session
 
 - **When cozzle restarts**: cozzle saves the session IDs that were running in terminals and continues them in the same tab with `claude --resume <id>` or `codex resume <id>`. See [Session restore](Getting-Started.md#session-restore).
-- **To pick an earlier session**: in the [Sessions tab](Side-Panels.md#sessions) of the Agent section, right-click → **Resume this session** (이 세션 이어서 열기).
+- **To pick an earlier session**: in the [Sessions tab](Side-Panels.md#sessions) of the Agent section, right-click → **Resume this session**.
 
 ## Things to ask an agent
 

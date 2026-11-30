@@ -20,7 +20,7 @@ English | [한국어](Home-ko.md)
 cozzle is the Buzzle team's agent development environment (ADE, Agentic Development Environment). It puts terminals, a browser, a Git graph and a file editor in one window. When you start Claude Code or Codex in a cozzle terminal, the agent can drive the same screen through the `cozzle` command.
 
 - cozzle is a native app built in Rust with [gpui](https://www.gpui.rs/). Everything runs locally.[^readme]
-- The interface is currently in Korean. This wiki gives the Korean label next to the English name, for example **New workspace** (새 워크스페이스), so you can find it on screen.
+- The interface is available in eight languages; this wiki uses the English labels. Change the language in [Settings](Settings.md#general) → General → **Language**.
 - The [README](https://github.com/teamBuzzle/cozzle#readme) has an overview in English, 한국어, 日本語, 简体中文, Español, Français, Deutsch and Português (Brasil).
 
 ## Install
@@ -44,7 +44,7 @@ If Releases is empty, the first release has not been published yet, so build fro
 
 | Area | What it holds |
 |---|---|
-| Left sidebar | Workspaces (folders), their tabs, and the subagents of each tab. **New tab** (새 탭) and **New workspace** (새 워크스페이스) buttons |
+| Left sidebar | Workspaces (folders), their tabs, and the subagents of each tab. **New tab** and **New workspace** buttons |
 | Center | The tab bar and the current tab. You can split it into panes to show several tabs at once |
 | Right panel | Four icon tabs: Files, Source Control, Search, Agent. The bell button opens notifications and the gear button opens settings |
 | Status bar | Model, remaining plan limits and remaining context of Claude Code or Codex running in a cozzle terminal. On the right, the working folder of the current tab |

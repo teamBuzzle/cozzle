@@ -21,7 +21,7 @@ This page lists every cozzle shortcut for each operating system. The keys of eve
 
 - **Shortcut hints**: hold only `⌘` (`Ctrl` outside macOS) or `⌥` (`Alt`) for **3 seconds** to show the shortcuts on buttons and tabs.
 - **Command palette**: `⇧⌘P`. Find and run any action in the table below by name.
-- **List**: [Settings](Settings.md) → Shortcuts, or the menu bar Help → **Show shortcuts** (단축키 보기).
+- **List**: [Settings](Settings.md) → Shortcuts, or the menu bar Help → **Keyboard Shortcuts**.
 
 ## Keys outside macOS
 
@@ -110,19 +110,19 @@ The shortcuts in the table work even when the page has keyboard focus. Copy, pas
 
 ## macOS menu bar
 
-The menu bar at the top of the screen has the cozzle menus. Each item shows its shortcut from the table above.[^menubar] The menu names on screen are in Korean.
+The menu bar at the top of the screen has the cozzle menus. Each item shows its shortcut from the table above.[^menubar] The menu names follow the cozzle language.
 
 | Menu | Items |
 |---|---|
 | cozzle | About cozzle, Settings…, Services, Hide cozzle, Hide Others, Show All, Quit cozzle |
-| File (파일) | New terminal tab, New browser tab, New Git graph tab, Open workspace…, Close workspace, Save, Close tab |
-| Edit (편집) | Undo, Redo, Cut, Copy, Paste, Select all, Find |
-| View (보기) | Command palette, hide or show sidebar, panel and workspace, Split or join view, right panel sections, larger or smaller terminal text |
-| Go (이동) | Next and previous tab, Go to tab (1–9), Duplicate tab, Rename tab, browser back, forward, reload, address bar and viewport size |
-| Window (창) | Minimize, Zoom, Bring All to Front |
-| Help (도움말) | cozzle wiki (cozzle 위키), Report an issue… (문제 제보…), Show shortcuts (단축키 보기) |
+| File | New terminal tab, New browser tab, New Git graph tab, Open workspace…, Close workspace, Save, Close tab |
+| Edit | Undo, Redo, Cut, Copy, Paste, Select all, Find |
+| View | Command palette, hide or show sidebar, panel and workspace, Split or join view, right panel sections, larger or smaller terminal text |
+| Go | Next and previous tab, Go to tab (1–9), Duplicate tab, Rename tab, browser back, forward, reload, address bar and viewport size |
+| Window | Minimize, Zoom, Bring All to Front |
+| Help | cozzle Wiki, Report an Issue…, Keyboard Shortcuts |
 
-**About cozzle** (cozzle에 관하여) opens an info panel with the name, version, repository link and MIT license. Other operating systems do not have an info panel yet.
+**About cozzle** opens an info panel with the name, version, repository link and MIT license. Other operating systems do not have an info panel yet.
 
 [^shortcuts]: [src/shortcuts.rs](../../src/shortcuts.rs)
 [^menubar]: [src/menubar.rs](../../src/menubar.rs)

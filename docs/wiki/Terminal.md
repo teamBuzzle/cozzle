@@ -45,16 +45,16 @@ Terminal tabs are drawn by the Ghostty engine.[^readme] The shell starts in the 
 
 ## Open and close
 
-- `⌘T` opens a new terminal. It starts in the folder set by **New tab folder** (새 탭 폴더) in [Settings](Settings.md#terminal) (the workspace root by default).
-- In the Files panel, right-click a folder → **Open terminal here** (여기서 터미널 열기).
+- `⌘T` opens a new terminal. It starts in the folder set by **New tab folder** in [Settings](Settings.md#terminal) (the workspace root by default).
+- In the Files panel, right-click a folder → **Open terminal here**.
 - When the shell ends (`exit`), the tab closes. If it exits abnormally, [Notifications](Side-Panels.md#notifications) record the exit code.
-- A tab with a running program closes only on the second try. A shell waiting at its prompt does not count, even while prompt helpers run in the background. To turn this off, go to Settings → Terminal → **Confirm close while running** (실행 중이면 닫기 확인).
+- A tab with a running program closes only on the second try. A shell waiting at its prompt does not count, even while prompt helpers run in the background. To turn this off, go to Settings → Terminal → **Confirm close while running**.
 
 Terminals keep running when you are not looking at them. Agents read background terminals with `cozzle tab read`.
 
 ## Tab name
 
-A terminal tab is named after the program running in it, in the tab strip, in the left sidebar and in `cozzle tab list`.[^workspace] For example, starting Claude Code names the tab **Claude Code**. When the program exits and the shell is back, the tab is named **터미널** again.
+A terminal tab is named after the program running in it, in the tab strip, in the left sidebar and in `cozzle tab list`.[^workspace] For example, starting Claude Code names the tab **Claude Code**. When the program exits and the shell is back, the tab is named **Terminal** again.
 
 The name is chosen in this order:
 
@@ -62,7 +62,7 @@ The name is chosen in this order:
 2. A known program: `claude` → **Claude Code**, `codex` → **Codex**, `vim` → **Vim**, `nvim` → **Neovim**, `ssh web1` → **ssh web1**, and package runners in short form, such as **npm run dev**, **pnpm dev**, **cargo run** or **python manage.py runserver**. Programs started through `node` or `python` are named after their script.
 3. The title the program set (OSC 0 or 2), unless it is a folder path.
 4. The program's file name, such as **htop**.
-5. **터미널** while the shell is at its prompt.
+5. **Terminal** while the shell is at its prompt.
 
 ## Context menu
 
@@ -73,16 +73,16 @@ Right-click in a terminal to open its menu. It opens even while a program that u
 
 | Item | Key | What it does |
 |---|---|---|
-| Copy (복사) | `⌘C` | Copies the selection. Dimmed when nothing is selected. |
-| Paste (붙여넣기) | `⌘V` | Same as `⌘V`: text is pasted (multi-line text asks first), an image sends `Ctrl+V` so Claude Code or Codex can read it (nothing is sent to a plain shell), files paste as quoted paths. |
-| Select All (모두 선택) | `⌘A` | Selects the screen. |
-| Clear (화면 지우기) | `⌘K` | Sends form feed, which clears the screen in most shells. |
-| Find… (찾기…) | `⌘F` | Opens the [find bar](#find-in-the-terminal). |
-| Split Right / Split Down (오른쪽에·아래에 나눠 보기) | | Opens a new terminal in the same folder beside or below this one. |
-| New Terminal Tab Here (여기서 새 터미널 탭) | | Opens a new terminal tab in the same folder. |
+| Copy | `⌘C` | Copies the selection. Dimmed when nothing is selected. |
+| Paste | `⌘V` | Same as `⌘V`: text is pasted (multi-line text asks first), an image sends `Ctrl+V` so Claude Code or Codex can read it (nothing is sent to a plain shell), files paste as quoted paths. |
+| Select All | `⌘A` | Selects the screen. |
+| Clear | `⌘K` | Sends form feed, which clears the screen in most shells. |
+| Find… | `⌘F` | Opens the [find bar](#find-in-the-terminal). |
+| Split Right / Split Down | | Opens a new terminal in the same folder beside or below this one. |
+| New Terminal Tab Here | | Opens a new terminal tab in the same folder. |
 | Copy Working Directory Path, Show in Finder | | |
-| Rename Tab (탭 이름 바꾸기) | `F2` | |
-| Close Tab (탭 닫기) | `⌘W` | |
+| Rename Tab | `F2` | |
+| Close Tab | `⌘W` | |
 
 Right-click a web address to put **Open in cozzle Browser**, **Open in Default Browser** and **Copy Link Address** at the top of the menu.
 
@@ -105,7 +105,7 @@ Press `⌘F` (`Ctrl+Shift+F` outside macOS) to show the find bar at the top righ
 3. Press `⌥⌘C` to turn case-sensitive matching on or off.
 4. Press Esc to close the bar. Focus returns to the terminal.
 
-When the bar opens, cozzle collects the scrollback one screen at a time. With a long scrollback, you may briefly see "찾는 중…" (searching).
+When the bar opens, cozzle collects the scrollback one screen at a time. With a long scrollback, you may briefly see "Searching…".
 
 ## Line editing keys (macOS)
 
@@ -157,7 +157,7 @@ Change these in [Settings](Settings.md#terminal) → Terminal. Font, appearance 
 
 ## Use your Ghostty settings
 
-If you already set up Ghostty on your Mac, cozzle terminals can use its font and colors. Go to Settings → Terminal → **Use Ghostty settings** (Ghostty 설정 따르기). It is on by default when a Ghostty config file exists, and it is an all-projects setting.[^ghostty]
+If you already set up Ghostty on your Mac, cozzle terminals can use its font and colors. Go to Settings → Terminal → **Use Ghostty settings**. It is on by default when a Ghostty config file exists, and it is an all-projects setting.[^ghostty]
 
 cozzle reads, in Ghostty's order, `config.ghostty` and `config` in `$XDG_CONFIG_HOME/ghostty/` (default `~/.config/ghostty/`) and then in `~/Library/Application Support/com.mitchellh.ghostty/`, plus files added with `config-file`. cozzle only reads these files. It never runs anything from them and ignores keys it does not use, such as `command` and `keybind`. Files outside your home folder and the Ghostty app are not read.
 
@@ -172,7 +172,7 @@ cozzle reads, in Ghostty's order, `config.ghostty` and `config` in `$XDG_CONFIG_
 
 - A value you set in cozzle, for all projects or for this project, wins over Ghostty. Rows filled from Ghostty show a blue dot and **Ghostty**.
 - Themes are found in `~/.config/ghostty/themes/` and in the installed Ghostty app. `light:` and `dark:` follow the macOS appearance.
-- The row under the switch shows the file that was read. cozzle reads it again when the file changes, or when you click **Reload** (다시 읽기).
+- The row under the switch shows the file that was read. cozzle reads it again when the file changes, or when you click **Reload**.
 - If the Ghostty font is not installed, cozzle uses the next installed Ghostty font or the default font, and shows the missing font name.
 - `font-thicken` and `background-opacity` are not used.
 

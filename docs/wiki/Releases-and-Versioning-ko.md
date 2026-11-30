@@ -62,8 +62,8 @@ cozzle 팀원을 위한 페이지입니다. 릴리스가 나오는 때, 버전�
 ```
 
 ```text
-feat(browser): 화면 크기 모드에 TV 추가
-fix(graph): '-'로 시작하는 이름을 git 옵션으로 넘기지 않는다
+feat(browser): add TV to the viewport size modes
+fix(graph): do not pass names starting with '-' to git as options
 ```
 
 | 종류 | CHANGELOG 묶음 | 릴리스를 일으키나 |
@@ -77,7 +77,7 @@ fix(graph): '-'로 시작하는 이름을 git 옵션으로 넘기지 않는다
 
 - 범위(`browser`, `graph` 등)는 굵은 글씨로 줄 앞에 붙습니다.
 - 커밋 해시 링크는 자동으로 붙습니다.
-- 요약 한 줄이 그대로 사용자에게 보입니다. 무엇이 바뀌었는지 읽는 사람 기준으로 쓰세요.
+- 요약 한 줄이 그대로 사용자에게 보입니다. 영어로, 무엇이 바뀌었는지 읽는 사람 기준으로 쓰세요.
 
 형식 설정은 레포의 [`cliff.toml`](https://github.com/teamBuzzle/cozzle/blob/main/cliff.toml)에 있습니다.
 

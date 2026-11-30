@@ -34,7 +34,7 @@ Press `⇧⌘H` to open it. The tab shows the latest 1,000 commits of all branch
 | Branch/Tag | Labels that point at the commit. Only the first label is shown, and the rest collapse into `+N`. Point at `+N` to unfold all labels of that row in place, over the graph; they fold again when the pointer leaves |
 | Graph | Lanes and commits. A commit shows the author's avatar in a ring of the lane color where the author changes: at the start of a lane, on a commit with a branch or tag, and when the author differs from the commit above in the same lane. Other commits and merge commits are small dots. The checked-out commit has an extra light ring |
 | Description | The commit subject |
-| Author, date, hash | The date is relative, such as "3일 전" (3 days ago). The hash shows the first 7 characters |
+| Author, date, hash | The date is relative, such as "3 days ago". The hash shows the first 7 characters |
 
 - Labels take the color of their lane. Icons distinguish local branches, remote branches and tags.
 - A local and a remote branch with the same name on the same commit share one label. Refs such as `origin/HEAD` are hidden. Each stash entry (`stash@{n}`) shows as a label with a box icon on the commit it was made on, instead of its own row.
@@ -46,7 +46,7 @@ Click a commit row to open its details below. Click the same row again to close 
 
 - Full hash with a copy button next to it, author and email, date, all labels, whether it is a merge commit
 - The full commit message
-- Changed files, with lines added and removed for each (binary files show "바이너리"). A merge commit is compared with its first parent.
+- Changed files, with lines added and removed for each (binary files show "Binary"). A merge commit is compared with its first parent.
 - Checking out the commit and creating a branch are in the right-click menu. After **Compare with Working Tree**, the file list shows the changes since the commit instead
 
 ## Toolbar
@@ -55,13 +55,13 @@ The buttons right of the search box act on the repository the tab shows (with ne
 
 | Button | Git command that runs | Available when |
 |---|---|---|
-| **Fetch** (가져오기) | `git fetch --all --prune` | The repository has a remote |
-| **Pull** (당기기) `↓N` | `git pull --ff-only`, `--rebase` or `--no-rebase` | The branch has an upstream. The arrow next to it picks the mode; the default follows `pull.rebase` and `pull.ff` |
-| **Push** (올리기) `↑N` | `git push` | The branch is ahead of its upstream |
-| **Publish Branch** (브랜치 올리기) | `git push -u <remote> <branch>` | Shown instead of Push when the branch has no upstream |
-| **Branch** (브랜치) | `git switch -c <name>` | Always |
-| **Stash** (치워 두기) / **Pop** (꺼내기) | `git stash push` / `git stash pop` | Tracked files changed / a stash exists |
-| **Commit** (커밋) | Opens Source Control and puts the cursor in this repository's commit box | Always |
+| **Fetch** | `git fetch --all --prune` | The repository has a remote |
+| **Pull** `↓N` | `git pull --ff-only`, `--rebase` or `--no-rebase` | The branch has an upstream. The arrow next to it picks the mode; the default follows `pull.rebase` and `pull.ff` |
+| **Push** `↑N` | `git push` | The branch is ahead of its upstream |
+| **Publish Branch** | `git push -u <remote> <branch>` | Shown instead of Push when the branch has no upstream |
+| **Branch** | `git switch -c <name>` | Always |
+| **Stash** / **Pop** | `git stash push` / `git stash pop` | Tracked files changed / a stash exists |
+| **Commit** | Opens Source Control and puts the cursor in this repository's commit box | Always |
 
 `↑N` and `↓N` are the commits ahead of and behind the upstream. While a command runs, a progress line shows under the toolbar and the window stays usable. On success a notification appears; on failure the error shows in that line.
 

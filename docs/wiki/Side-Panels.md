@@ -45,12 +45,12 @@ The right panel works on the current workspace. Choose a section with the icon t
 
 | Section | Shortcut | Contents |
 |---|---|---|
-| Files (파일) | `⇧⌘E` | Folder tree with Git status |
-| Source Control (소스 제어) | `⇧⌘G` | Commit, sync, stage and discard per repository |
-| Search (검색) | `⇧⌘F` | Text search in the workspace |
-| Agent (에이전트) | `⇧⌘S` | Claude Code and Codex configuration and session history |
-| Notifications (bell button, 알림) | `⇧⌘N` | Notification list |
-| Settings (gear button, 설정) | `⌘,` | See [Settings](Settings.md) |
+| Files | `⇧⌘E` | Folder tree with Git status |
+| Source Control | `⇧⌘G` | Commit, sync, stage and discard per repository |
+| Search | `⇧⌘F` | Text search in the workspace |
+| Agent | `⇧⌘S` | Claude Code and Codex configuration and session history |
+| Notifications (bell button) | `⇧⌘N` | Notification list |
+| Settings (gear button) | `⌘,` | See [Settings](Settings.md) |
 
 ## Files
 
@@ -77,17 +77,17 @@ Right-click a file or folder to change it without a terminal.[^app] On a file, *
 
 | Item | What it does |
 |---|---|
-| **New File…** (새 파일…), **New Folder…** (새 폴더…) | Shows a name field in the tree. Press `Enter` to create, `Escape` to cancel. A new file opens in an editor tab. |
-| **Open** (열기) | Files only. Opens the file in an editor tab that stays open. |
-| **Open to the Side** (옆 칸에 열기) | Files only, while the workspace is in [split view](Workspaces-and-Tabs.md#split-view). Opens the file in the other pane. |
-| **Open in Default App** (기본 앱으로 열기) | Files only. |
-| **Find in Folder…** (폴더에서 찾기…) | Opens [Search](#search) with **Files to include** set to that folder. |
-| **Open Terminal Here** (여기서 터미널 열기) | Opens a terminal tab in that folder. |
-| **Cut** (잘라내기), **Copy** (복사), **Paste** (붙여넣기) | Moves or copies the item into another folder. **Paste** shows only after **Cut** or **Copy**. A cut item is pasted once. |
-| **Duplicate** (복제) | Copies the item next to itself. |
-| **Copy Path** (경로 복사), **Copy Relative Path** (상대 경로 복사), **Show in Finder** (Finder에서 보기) | On Linux and Windows the last item opens the system file manager. |
-| **Rename…** (이름 바꾸기…) | Turns the name into a field. Press `Enter` to rename, `Escape` to cancel. |
-| **Delete** (삭제) | Asks first, then moves the item to the Trash. On Linux it uses `gio trash`. |
+| **New File…**, **New Folder…** | Shows a name field in the tree. Press `Enter` to create, `Escape` to cancel. A new file opens in an editor tab. |
+| **Open** | Files only. Opens the file in an editor tab that stays open. |
+| **Open to the Side** | Files only, while the workspace is in [split view](Workspaces-and-Tabs.md#split-view). Opens the file in the other pane. |
+| **Open in Default App** | Files only. |
+| **Find in Folder…** | Opens [Search](#search) with **Files to include** set to that folder. |
+| **Open Terminal Here** | Opens a terminal tab in that folder. |
+| **Cut**, **Copy**, **Paste** | Moves or copies the item into another folder. **Paste** shows only after **Cut** or **Copy**. A cut item is pasted once. |
+| **Duplicate** | Copies the item next to itself. |
+| **Copy Path**, **Copy Relative Path**, **Show in Finder** | On Linux and Windows the last item opens the system file manager. |
+| **Rename…** | Turns the name into a field. Press `Enter` to rename, `Escape` to cancel. |
+| **Delete** | Asks first, then moves the item to the Trash. On Linux it uses `gio trash`. |
 
 - When a name is taken, a pasted or duplicated item gets ` copy`, ` copy 2` and so on before the extension, for example `main copy.rs`.[^file-ops]
 - A name cannot be empty, `.` or `..`, and cannot contain `/` or `\`.
@@ -97,7 +97,7 @@ Right-click a file or folder to change it without a terminal.[^app] On a file, *
 
 ### AI Editing
 
-Below the tree, **AI Editing** (AI 편집 중) lists the files that Claude Code or Codex in this workspace's terminal tabs edited in the last 5 seconds.[^ai-edits]
+Below the tree, **AI Editing** lists the files that Claude Code or Codex in this workspace's terminal tabs edited in the last 5 seconds.[^ai-edits]
 
 - The newest edit is at the top. A row leaves 5 seconds after the file's last edit. Another edit to the same file moves it back to the top and restarts the 5 seconds.
 - Each row shows the file name, its folder in the workspace, and the agent (**Claude** or **Codex**) in the agent's color.
@@ -118,25 +118,25 @@ Source Control shows one block per Git repository in the workspace. Blocks with 
 To commit:
 
 1. Type a message in the message box. The box grows to eight lines. Enter starts a new line.
-2. Press `⌘↩` or click **Commit** (커밋). If nothing is staged, cozzle stages all changes (`git add --all`) first. Commit hooks run as usual.
+2. Press `⌘↩` or click **Commit**. If nothing is staged, cozzle stages all changes (`git add --all`) first. Commit hooks run as usual.
 
 The arrow next to **Commit** opens more ways to commit:
 
 | Item | What it does |
 |---|---|
 | Commit | Commit only |
-| Commit & Push (커밋하고 올리기) | Commit, then push |
-| Commit & Sync (커밋하고 동기화) | Commit, then pull and push |
-| Amend Last Commit (마지막 커밋 고쳐 쓰기) | Asks first, then replaces the last commit with the staged changes. An empty message keeps the old message. |
+| Commit & Push | Commit, then push |
+| Commit & Sync | Commit, then pull and push |
+| Amend Last Commit | Asks first, then replaces the last commit with the staged changes. An empty message keeps the old message. |
 
 The toolbar under the header has:
 
-- The branch button. Click it to switch to another local branch or pick **New Branch…** (새 브랜치…), type a name and press Enter.
-- **Sync** (동기화) with the number of commits to pull (`↓`) and push (`↑`). It pulls and then pushes. A branch without an upstream is published to `origin` (or the first remote).
-- **Fetch** (가져오기), **Pull** (당기기) and **Push** (올리기, `⌥⌘P`). Pull uses the repository's `pull.rebase` and `pull.ff` settings.
-- **⋯** with **Stash** (치워 두기) and **Pop** (꺼내기).
+- The branch button. Click it to switch to another local branch or pick **New Branch…**, type a name and press Enter.
+- **Sync** with the number of commits to pull (`↓`) and push (`↑`). It pulls and then pushes. A branch without an upstream is published to `origin` (or the first remote).
+- **Fetch**, **Pull** and **Push** (`⌥⌘P`). Pull uses the repository's `pull.rebase` and `pull.ff` settings.
+- **⋯** with **Stash** and **Pop**.
 
-Files are grouped as **Merge Changes** (병합 충돌), **Staged Changes** (커밋할 변경) and **Changes** (변경). Click a group header to fold it. Point at a header for **Stage All**, **Unstage All** and **Discard All Changes**.
+Files are grouped as **Merge Changes**, **Staged Changes** and **Changes**. Click a group header to fold it. Point at a header for **Stage All**, **Unstage All** and **Discard All Changes**.
 
 Each file row shows the file name, its folder and a status letter (`M` `A` `U` `R` `D` `C`, the same as the file list). A file with staged and unstaged edits appears in both groups.
 
@@ -146,7 +146,7 @@ Each file row shows the file name, its folder and a status letter (`M` `A` `U` `
 
 Discard asks first and cannot be undone. Tracked files go back to their staged content, and new files go to the Trash.
 
-The list refreshes every few seconds and right after each action. Errors appear below the commit button and in [Notifications](#notifications). When the workspace has no repository, **Initialize Repository** (저장소 만들기) runs `git init` in the workspace folder.
+The list refreshes every few seconds and right after each action. Errors appear below the commit button and in [Notifications](#notifications). When the workspace has no repository, **Initialize Repository** runs `git init` in the workspace folder.
 
 ## Search
 
@@ -156,30 +156,30 @@ The buttons in the search box change how the text matches:
 
 | Button | What it does |
 |---|---|
-| **Match Case** (대소문자 구분) | Upper and lower case must match. |
-| **Match Whole Word** (단어 단위로) | Matches only whole words. |
-| **Use Regular Expression** (정규식 사용) | Reads the text as a regular expression. An invalid expression shows its error below the box. |
+| **Match Case** | Upper and lower case must match. |
+| **Match Whole Word** | Matches only whole words. |
+| **Use Regular Expression** | Reads the text as a regular expression. An invalid expression shows its error below the box. |
 
 Which files it searches:
 
 - Files that Git tracks, and new files that `.gitignore` does not ignore. This also works in a folder that is not a Git repository, and in a workspace that holds several repositories. Binary files, files over 16 MB and the `.git` folder are skipped.
-- Click **Include/Exclude Files** (`…`) to show **Files to include** (포함할 파일) and **Files to exclude** (제외할 파일). Write globs separated by commas, for example `src/**/*.rs, !*.min.js`. A `!` in the include box excludes. A folder name such as `docs` covers the files inside it.
-- The eye button in **Files to exclude** is **Search Ignored Files** (무시된 파일도 찾기). It also searches files that `.gitignore` ignores.
+- Click **Include/Exclude Files** (`…`) to show **Files to include** and **Files to exclude**. Write globs separated by commas, for example `src/**/*.rs, !*.min.js`. A `!` in the include box excludes. A folder name such as `docs` covers the files inside it.
+- The eye button in **Files to exclude** is **Search Ignored Files**. It also searches files that `.gitignore` ignores.
 
 Results:
 
-- Results are grouped by file, with the file icon, name, folder and number of matches. Click a file row to collapse or expand it. The line above the list reads, for example, `12 results in 3 files`, with buttons to **Collapse All**/**Expand All** (모두 접기/펼치기) and **Clear Results** (결과 지우기).
+- Results are grouped by file, with the file icon, name, folder and number of matches. Click a file row to collapse or expand it. The line above the list reads, for example, `12 results in 3 files`, with buttons to **Collapse All**/**Expand All** and **Clear Results**.
 - Each row shows the line with the match highlighted and the line number. Click a row to open the file at that line with the match selected. A single click opens a preview tab; a double click opens a tab that stays.
 - `F4` and `⇧F4` open the next and the previous match. In the result list, `↑` and `↓` move the selection and Enter opens it. `F4` does nothing while a terminal has focus, so terminal programs still get it.
 - cozzle collects at most 20,000 matches and then shows `showing first 20000`.
-- Right-click a match for **Open in Default App**, **Copy File:Line** (파일:줄 복사), **Copy Line Text** (줄 내용 복사) and **Copy Path**. Right-click a file row for **Open** and **Copy Path**.
+- Right-click a match for **Open in Default App**, **Copy File:Line**, **Copy Line Text** and **Copy Path**. Right-click a file row for **Open** and **Copy Path**.
 
 ### Replace
 
-1. Click the arrow left of the search box to show the **Replace** (바꾸기) box, and type the new text. Each result shows the old text struck through and the new text next to it.
+1. Click the arrow left of the search box to show the **Replace** box, and type the new text. Each result shows the old text struck through and the new text next to it.
 2. Replace:
-   - **Replace All** (모두 바꾸기) in the replace box asks first, for example `Replace 12 occurrences in 3 files?`.
-   - Point at a file row and click **Replace in File** (이 파일에서 바꾸기), or point at a match and click **Replace** (바꾸기). These do not ask.
+   - **Replace All** in the replace box asks first, for example `Replace 12 occurrences in 3 files?`.
+   - Point at a file row and click **Replace in File**, or point at a match and click **Replace**. These do not ask.
 3. cozzle searches again after it replaces.
 
 - With **Use Regular Expression**, `$1` and `${name}` in the new text insert the captured groups.
@@ -191,7 +191,7 @@ Agents search with `cozzle search <query>`. It runs `git grep`, ignores case and
 
 ## Agent
 
-The Agent section has two tabs: **Configuration** (구성) and **Sessions** (세션).
+The Agent section has two tabs: **Config** and **Sessions**.
 
 ### Configuration
 
@@ -203,16 +203,16 @@ This tab shows what Claude Code or Codex loads in the workspace.[^agent-config]
 
 | Group | What it lists |
 |---|---|
-| Rules (규칙) | `CLAUDE.md` or `AGENTS.md` files, and files in `rules/` |
-| Skills (스킬) | Skills |
-| Subagents (서브에이전트) | Claude Code subagents |
-| Commands (명령) | Slash commands, Codex prompts and workflows |
+| Rules | `CLAUDE.md` or `AGENTS.md` files, and files in `rules/` |
+| Skills | Skills |
+| Subagents | Claude Code subagents |
+| Commands | Slash commands, Codex prompts and workflows |
 | MCP | MCP servers |
-| Hooks (훅) | One row per hook event, with its matcher |
+| Hooks | One row per hook event, with its matcher |
 
-- Each row shows the name, a scope tag (**프로젝트** project, **사용자** user, **플러그인** plugin, or **상위 폴더** parent folder) and a one-line description when there is one.
+- Each row shows the name, a scope tag (**Project**, **User**, **Plugin** or **Parent Folder**) and a one-line description when there is one.
 - Items from enabled Claude Code plugins appear as `<plugin>:<name>`.
-- When a skill, subagent, command or MCP server has the same name at two levels, only the one that wins is shown, tagged **덮어씀** (overrides). Click the tag to show the hidden one. For Claude Code skills the user one wins; otherwise the project one wins.
+- When a skill, subagent, command or MCP server has the same name at two levels, only the one that wins is shown, tagged **Overridden**. Click the tag to show the hidden one. For Claude Code skills the user one wins; otherwise the project one wins.
 - Right-click an item for Open, Copy path and Show in Finder.
 - Secret values, such as `env` values in settings, hook commands, and the `env` and `headers` of MCP servers, are never shown.
 - The tab reloads when you open it and every 3 seconds while you view it.
@@ -223,7 +223,7 @@ Agents read the full list, including settings summaries and plugins, with `cozzl
 
 This tab lists up to 50 recent Claude Code and Codex sessions that ran in the open workspace folders, newest first.[^sessions] Each row shows the title, tool, workspace, branch and message count.
 
-To continue an earlier session, right-click its row and click **Resume this session** (이 세션 이어서 열기). cozzle opens a terminal tab in the session's folder and runs `claude --resume <id>` or `codex resume <id>`. The same menu has **Copy title** (제목 복사) and **Copy session ID** (세션 번호 복사).
+To continue an earlier session, right-click its row and click **Resume this session**. cozzle opens a terminal tab in the session's folder and runs `claude --resume <id>` or `codex resume <id>`. The same menu has **Copy title** and **Copy session ID**.
 
 cozzle reads:
 - Claude Code: `~/.claude/projects/<folder path>/<session>.jsonl`
@@ -248,9 +248,9 @@ Notification language:
 
 Operating system notifications:
 - A notification for a tab you are looking at (the cozzle window is in front and the tab is shown in any pane) goes into the list as read, with no operating system notification or sound. Otherwise it is unread and also appears as an operating system notification.
-- To turn them off, go to [Settings](Settings.md) → General → **System notifications** (시스템 알림). They are on by default. Click **Send** (보내기) on the **Test notification** (알림 테스트) row below it to check that operating system notifications appear.
+- To turn them off, go to [Settings](Settings.md) → General → **System notifications**. They are on by default. Click **Send** on the **Test notification** row below it to check that operating system notifications appear.
 - When cozzle runs as a macOS app bundle, it uses Notification Center. The build scripts sign the app with the bundle ID as its signing identifier, which Notification Center needs to accept an ad-hoc signed build. If Notification Center still refuses the signature, cozzle uses the older notification center. cozzle asks for notification permission the first time it starts.
-- In Notification Center, notifications are grouped per tab. A permission notification has **Allow** (허용) and **Deny** (거부) buttons that answer without bringing cozzle to the front.
+- In Notification Center, notifications are grouped per tab. A permission notification has **Allow** and **Deny** buttons that answer without bringing cozzle to the front.
 - When cozzle runs as a plain executable on macOS (not an app bundle), it shows no operating system notification. The notification stays in the list.
 - Linux uses `notify-send` and Windows uses a PowerShell toast. Clicking these does not move you inside cozzle.
 
@@ -269,12 +269,12 @@ Click a notification in the list, or in macOS Notification Center, to go to the 
 | A new version, an update that failed | The update card |
 
 - A row you can click shows a pointer and a hover color. Other rows, such as **Test notification**, have neither.
-- If the tab or workspace is closed, the row shows **Tab closed** (탭이 닫혔습니다) or **Already closed** (이미 닫혔습니다) and you cannot click it.
+- If the tab or workspace is closed, the row shows **Tab closed** or **Already closed** and you cannot click it.
 - Tabs keep their number across restarts (it is saved with the session), so an operating system notification left from an earlier run still goes to its tab.
 
-Unread notifications have an accent bar at the left and a bold title. Read ones are dimmed. A notification becomes read when you click it (in the list or in Notification Center), click **Mark All as Read** (모두 읽음) at the top of the list, or look at its tab: while the window is in front, notifications of the tabs shown on screen are marked read when the tab comes forward, when the window comes back and when a new one arrives. The bell button shows a dot while any notification is unread. Each tab in the tab bar and the sidebar shows its unread count (`9+` above nine) in the place of its close button; point at the tab to get the close button.
+Unread notifications have an accent bar at the left and a bold title. Read ones are dimmed. A notification becomes read when you click it (in the list or in Notification Center), click **Mark All as Read** at the top of the list, or look at its tab: while the window is in front, notifications of the tabs shown on screen are marked read when the tab comes forward, when the window comes back and when a new one arrives. The bell button shows a dot while any notification is unread. Each tab in the tab bar and the sidebar shows its unread count (`9+` above nine) in the place of its close button; point at the tab to get the close button.
 
-**Needs You** (확인할 것) at the top of the list gathers, from all workspaces, the requests cozzle can answer (oldest first), the agents that wait for an answer in the terminal, and the turns that finished while you were away. Click one to go to its tab. cozzle keeps the latest 100. Click **Clear all** (모두 지우기) or press `⌥⌘K` to empty the list. Right-click a notification for **Copy text** (내용 복사) and **Delete this notification** (이 알림 지우기).
+**Needs You** at the top of the list gathers, from all workspaces, the requests cozzle can answer (oldest first), the agents that wait for an answer in the terminal, and the turns that finished while you were away. Click one to go to its tab. cozzle keeps the latest 100. Click **Clear all** or press `⌥⌘K` to empty the list. Right-click a notification for **Copy text** and **Clear This Notification**.
 
 [^app]: [src/app.rs](../../src/app.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)

@@ -69,9 +69,9 @@ Click the viewport button to show the list of sizes in place of the address row.
 
 | Mode | CSS size |
 |---|---|
-| Fit (맞춤) | Fills the tab |
-| Mobile (모바일) | 390×844 |
-| Tablet (태블릿) | 820×1180 |
+| Fit | Fills the tab |
+| Mobile | 390×844 |
+| Tablet | 820×1180 |
 | PC | 1440×900 |
 | TV | 1920×1080 |
 
@@ -83,22 +83,22 @@ All browser tabs share cookies, localStorage and IndexedDB, and the data survive
 
 - On macOS, the web view's default store is already kept on disk. The web view drops session cookies (cookies without an expiry time) when the app quits, so cozzle writes them to `~/.config/cozzle/browser-session-cookies.plist` (readable only by you, mode 600) and restores them before the first tab of the next run.
 - On Windows and Linux, cozzle gives the web view a cozzle folder under the user data folder.
-- To remove everything, go to [Settings](Settings.md#browser) → Browser → **Advanced** (고급) → **Site data** (사이트 데이터), click **Clear…** (지우기…), and confirm with **Clear all** (모두 지우기). This signs you out of every site.
+- To remove everything, go to [Settings](Settings.md#browser) → Browser → **Advanced** → **Site data**, click **Clear…**, and confirm with **Clear all**. This signs you out of every site.
 
 Agents use the session you signed in with. The agent guide tells them not to ask for or type passwords, and to ask you to sign in instead.[^agent-guide]
 
 ### Saved logins
 
-Settings → Browser → **Logins** (로그인 정보) keeps a username and password per site. The password stays in the macOS Keychain.[^logins]
+Settings → Browser → **Logins** keeps a username and password per site. The password stays in the macOS Keychain.[^logins]
 
 - An agent fills a saved login with `cozzle browser login --submit`. cozzle fills it only when the tab's site (scheme, host, port) is exactly the saved site, and the agent never sees the password. On forms that ask for the username first, cozzle fills the username, goes to the next screen and fills the password in the same call.
 - When you give an agent a site, username and password and ask it to sign in or save them, it saves them with `cozzle browser login save`. The agent can only add new logins. It cannot change, delete or read existing ones; do that yourself in Settings.
 - Each fill and each save appears in Notifications. A save shows "An agent saved a login: <site> · <username>"; click it to open the Logins list.
-- With **Ask before agents use saved logins** (에이전트가 로그인 정보를 쓸 때 묻기) on, cozzle asks you in the browser tab before an agent fills or saves an account, once per account until cozzle quits.
+- With **Ask before agents use saved logins** on, cozzle asks you in the browser tab before an agent fills or saves an account, once per account until cozzle quits.
 
 ### Passkeys
 
-Passkeys (WebAuthn) work in signed release builds on macOS 13.3 or later: passkeys in iCloud Keychain and other password managers, a passkey on your phone (scan the QR code) and USB security keys. macOS gives this to an app only when Apple has granted it the web browser passkey entitlement, and a build you compile yourself does not have it. In such a build, a site's passkey request fails at once, and a bar under the address bar says passkeys need the signed release, with **Open in external browser** (외부 브라우저로 열기).
+Passkeys (WebAuthn) work in signed release builds on macOS 13.3 or later: passkeys in iCloud Keychain and other password managers, a passkey on your phone (scan the QR code) and USB security keys. macOS gives this to an app only when Apple has granted it the web browser passkey entitlement, and a build you compile yourself does not have it. In such a build, a site's passkey request fails at once, and a bar under the address bar says passkeys need the signed release, with **Open in external browser**.
 
 Only you can start a passkey request. cozzle lets a request through only after you click or type in the page, and blocks it when an agent clicked, typed or ran a script on the page. Agents cannot read passkey responses that a site writes to the console.[^agent-guide]
 
@@ -106,21 +106,21 @@ Only you can start a passkey request. cozzle lets a request through only after y
 
 On macOS, a page's `alert`, `confirm` and `prompt` appear as a card under the address bar of that tab, so other tabs and panes stay usable while the page waits for an answer. The card's first line shows the full origin of the site, such as `https://example.com:8443`. `Enter` answers **OK** and `Esc` answers **Cancel**; a `prompt` card has a text field.[^js-dialogs]
 
-- When the same origin opens a second dialog, the card shows **Don't show dialogs from this page again** (이 페이지의 대화상자 더 보지 않기). Clicking it closes the dialog with the default answer, and later dialogs from that origin get the default answer for the rest of the run.
+- When the same origin opens a second dialog, the card shows **Don't show more dialogs from this page**. Clicking it closes the dialog with the default answer, and later dialogs from that origin get the default answer for the rest of the run.
 - Closing the tab answers an open dialog with the default answer.
 - Dialogs from a tab you are not viewing are not shown. They get the default answer: `alert` is ignored, `confirm` returns `false` and `prompt` returns `null`.
 - On Windows and Linux, the web view engine shows its own dialogs.
 
 ## Extensions and user scripts
 
-Install, turn on, turn off and delete them in [Settings](Settings.md#extensions) → **Extensions** (확장). Only what you choose yourself is installed. Agents have no command to install anything.[^extensions]
+Install, turn on, turn off and delete them in [Settings](Settings.md#extensions) → **Extensions**. Only what you choose yourself is installed. Agents have no command to install anything.[^extensions]
 
 | Kind | Install | Where it applies |
 |---|---|---|
-| Extension | **Install extension** (확장 설치) → choose an extension folder, `.zip` or `.crx` | Every browser tab. macOS 15.4 or later only |
-| User script | **Install script** (스크립트 설치) → choose a `.user.js` file | Pages that match an `@match` line in the `// ==UserScript==` header. cozzle injects it after the document loads (DOMContentLoaded). All operating systems |
+| Extension | **Install extension** → choose an extension folder, `.zip` or `.crx` | Every browser tab. macOS 15.4 or later only |
+| User script | **Install script** → choose a `.user.js` file | Pages that match an `@match` line in the `// ==UserScript==` header. cozzle injects it after the document loads (DOMContentLoaded). All operating systems |
 
-- An extension with a toolbar action shows its popup with the **Open** (열기) button.
+- An extension with a toolbar action shows its popup with the **Open** button.
 - Installing an extension with the same name replaces the old one.
 - Changes to on and off apply when you reload the page.
 - cozzle keeps installed files in `~/.config/cozzle/extensions/` and `~/.config/cozzle/userscripts/`, and the list of turned-off items in `~/.config/cozzle/extensions.json`.

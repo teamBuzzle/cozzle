@@ -47,7 +47,7 @@ Each persistent terminal also gets `COZZLE_TERM`, its number in the terminal hos
 The `cozzle` command is also only on the `PATH` of cozzle terminals (`~/.cache/cozzle/bin-<process id>/`, mode 700). Outside cozzle, it prints:
 
 ```
-cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
+cozzle: Works only in a terminal opened in the cozzle app
 ```
 
 (It can be used only in a terminal opened by the cozzle app.)
@@ -196,7 +196,7 @@ printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <
 - `login --submit` signs in with one call. It waits for the page to load, and on forms that ask for the username first it fills the username, goes to the next screen, waits for the password field on the same site, fills it and submits. `result` is `submitted` or `needs-2fa` (then run `otp --submit`); without `--submit` it is `filled` or `username-only`.
 - `login` and `otp` never return the password or code. They refuse pages where an agent ran `eval`; reload the page and call `login` before any `eval` or `html`.
 - `login save` stores a login the user gave the agent. The password comes only from standard input; `--password` and other secrets in arguments are refused, because other programs can see arguments. With `--totp-secret-stdin`, the second line is the two-factor secret. The site is stored as its origin, as in Settings.
-- `login save` only creates new entries. A site and username that already exist are refused, and agents cannot edit, delete or read saved logins. Each save appears in Notifications, and clicking it opens Settings → Browser → **Logins**. With **Ask before agents use saved logins** (에이전트가 로그인 정보를 쓸 때 묻기) on, the save waits for your approval in the browser tab. Approving a save does not approve filling: the first `login` with that account asks again.[^logins]
+- `login save` only creates new entries. A site and username that already exist are refused, and agents cannot edit, delete or read saved logins. Each save appears in Notifications, and clicking it opens Settings → Browser → **Logins**. With **Ask before agents use saved logins** on, the save waits for your approval in the browser tab. Approving a save does not approve filling: the first `login` with that account asks again.[^logins]
 
 ### Draw on the page
 
