@@ -121,13 +121,35 @@ fn write(bytes: &[u8]) -> Result<PathBuf, String> {
     let dir = dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     prune(&dir);
+    write_new(&dir, bytes)
+}
+
+/// Writes under a name no other shot has. Two shots in the same millisecond get different counters,
+/// and `create_new` never overwrites a file another process left there.
+fn write_new(dir: &std::path::Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static SEQ: AtomicU32 = AtomicU32::new(0);
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or_default();
-    let path = dir.join(format!("shot-{stamp}.png"));
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    Ok(path)
+    loop {
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("shot-{stamp}-{n}.png"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(bytes).map_err(|e| e.to_string())?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
 }
 
 /// NSImage를 PNG 파일로 쓴다.
@@ -301,7 +323,18 @@ pub fn stitch(parts: &[(Retained<AnyObject>, f64)], height: f64) -> Result<PathB
 
 #[cfg(test)]
 mod tests {
-    use super::canvas_ok;
+    use super::{canvas_ok, write_new};
+
+    #[test]
+    fn shots_in_the_same_millisecond_keep_their_own_files() {
+        let dir = std::env::temp_dir().join(format!("cozzle-shot-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = write_new(&dir, b"a").unwrap();
+        let b = write_new(&dir, b"b").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read(&a).unwrap(), b"a");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn rejects_huge_or_broken_sizes() {
