@@ -582,7 +582,11 @@ impl Browser {
                     })
                     .with_navigation_handler(move |url| {
                         let root = nav_root.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                        if !may_navigate(&url, root.as_deref()) {
+                        #[cfg(target_os = "macos")]
+                        let frame = crate::browser_nav::deciding();
+                        #[cfg(not(target_os = "macos"))]
+                        let frame = Frame::default();
+                        if !may_navigate(&url, root.as_deref(), &frame) {
                             return false;
                         }
                         notices.try_send(Notice::Moved).ok();
@@ -2390,21 +2394,64 @@ fn file_root(url: &str) -> Option<String> {
     Some(if depth < 3 { url.to_owned() } else { root.to_owned() })
 }
 
-/// Whether the webview may go to `url`. The handler also runs for iframes (about:srcdoc, blob:,
-/// data:), so only local files are checked here: they must stay inside the folder the user or an
-/// agent opened, or be exactly the one file opened when that folder was too shallow. WebKit's own
-/// rules handle every other scheme.
-fn may_navigate(url: &str, root: Option<&str>) -> bool {
-    if file_root(url).is_none() {
-        return true;
-    }
-    root.is_some_and(|root| {
-        if root.ends_with('/') {
-            url.starts_with(root)
-        } else {
-            url.split(['?', '#']).next() == Some(root)
+/// Which frame a navigation targets and the address of the document that started it.
+#[derive(Clone)]
+pub struct Frame {
+    /// The top-level document (or a new window).
+    pub main: bool,
+    /// Address of the document that started the navigation, if known.
+    pub source: Option<String>,
+}
+
+/// Unknown counts as a top-level navigation with no known starter, the strictest case.
+impl Default for Frame {
+    fn default() -> Self {
+        Self {
+            main: true,
+            source: None,
         }
-    })
+    }
+}
+
+/// Whether the webview may go to `url`, deny by default. The handler also runs for iframes.
+/// - web pages, `about:blank` and `about:srcdoc` (iframe `srcdoc`) always;
+/// - `data:` only inside a frame, `blob:` inside a frame or at the top when the page that starts it
+///   has the blob's origin;
+/// - local files (any spelling of the `file` scheme) only inside the folder the user or an agent
+///   opened, or exactly the one file opened when that folder was too shallow;
+/// - nothing else (app links and other schemes).
+fn may_navigate(url: &str, root: Option<&str>, frame: &Frame) -> bool {
+    let url = url.trim();
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" => true,
+        "about" => {
+            let page = rest.split(['?', '#']).next().unwrap_or_default();
+            page.eq_ignore_ascii_case("blank") || page.eq_ignore_ascii_case("srcdoc")
+        }
+        "data" => !frame.main,
+        "blob" => {
+            !frame.main
+                || frame
+                    .source
+                    .as_deref()
+                    .and_then(origin_of)
+                    .is_some_and(|source| origin_of(rest) == Some(source))
+        }
+        "file" => {
+            file_root(url).is_some()
+                && root.is_some_and(|root| {
+                    if root.ends_with('/') {
+                        url.starts_with(root)
+                    } else {
+                        url.split(['?', '#']).next() == Some(root)
+                    }
+                })
+        }
+        _ => false,
+    }
 }
 
 fn percent_encode(text: &str, keep: &[u8]) -> String {
@@ -2685,7 +2732,9 @@ mod tests {
 
     #[test]
     fn only_opened_folders_allow_file_navigation() {
-        use super::{file_root, may_navigate};
+        use super::{Frame, file_root};
+        let top = Frame::default();
+        let may_navigate = |url: &str, root: Option<&str>| super::may_navigate(url, root, &top);
         let root = file_root("file:///Users/me/demo/index.html?x#y");
         assert_eq!(root.as_deref(), Some("file:///Users/me/demo/"));
         assert_eq!(file_root("https://a.test/"), None);
@@ -2697,10 +2746,15 @@ mod tests {
         assert!(!may_navigate("file:///Users/me/demo2/a.html", root));
         // 사용자가 연 파일이 없으면(웹 페이지에서) file://로 옮기지 못한다.
         assert!(!may_navigate("file:///Users/me/demo/b.gif", None));
-        assert!(may_navigate("https://a.test/", None));
-        // Iframes and blobs are left to WebKit.
-        for url in ["about:srcdoc", "blob:https://a.test/1", "data:text/html,hi"] {
-            assert!(may_navigate(url, None), "{url}");
+        // Any spelling of the file scheme goes through the same check.
+        for url in [
+            "FILE:///Users/me/secret.txt",
+            "File:///Users/me/demo/../secret.txt",
+            "file:/Users/me/demo/b.gif",
+            "file:Users/me/demo/b.gif",
+            "FILE:/x",
+        ] {
+            assert!(!may_navigate(url, root), "{url}");
         }
         // 홈 폴더 바로 아래 파일은 그 파일만 연다.
         let home = file_root("file:///Users/me/page.html");
@@ -2709,6 +2763,43 @@ mod tests {
         assert!(!may_navigate("file:///Users/me/page.html.bak", home.as_deref()));
         assert!(may_navigate("file:///Users/me/page.html?a#b", home.as_deref()));
         assert_eq!(file_root("file:///x.html").as_deref(), Some("file:///x.html"));
+    }
+
+    #[test]
+    fn navigation_is_deny_by_default() {
+        use super::{Frame, may_navigate};
+        let top = Frame::default();
+        let child = Frame {
+            main: false,
+            source: Some("https://a.test/page".into()),
+        };
+        for url in ["https://a.test/", "HTTP://a.test/", "about:blank", "about:srcdoc"] {
+            assert!(may_navigate(url, None, &top), "{url}");
+        }
+        // Frames may load data: and blob:; the top-level document may not load data:.
+        assert!(may_navigate("data:text/html,hi", None, &child));
+        assert!(!may_navigate("data:text/html,hi", None, &top));
+        assert!(may_navigate("blob:https://b.test/1", None, &child));
+        // A top-level blob only from a page of the blob's own origin.
+        let same = Frame {
+            main: true,
+            source: Some("https://a.test/x".into()),
+        };
+        assert!(may_navigate("blob:https://a.test/1", None, &same));
+        assert!(!may_navigate("blob:https://b.test/1", None, &same));
+        assert!(!may_navigate("blob:https://a.test/1", None, &top));
+        // App links, script addresses and unknown schemes.
+        for url in [
+            "zoommtg://join?x",
+            "mailto:a@b.test",
+            "javascript:alert(1)",
+            "about:config",
+            "x-apple.systempreferences:",
+            "nocolon",
+        ] {
+            assert!(!may_navigate(url, None, &top), "{url}");
+            assert!(!may_navigate(url, None, &child), "{url}");
+        }
     }
 
     #[test]

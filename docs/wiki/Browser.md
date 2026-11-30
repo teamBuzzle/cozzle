@@ -50,7 +50,7 @@ Press Enter to move focus to the page.
 
 - The address bar shows the address of the page you see. While a new page is still loading, it keeps the old address, and if the load is cancelled or fails, the old address stays.
 
-- `file:` addresses open only when you or an agent opened them. A local page can follow links to files in the same folder (and its subfolders); a file opened alone (directly in `/`, a top-level folder or your home folder) allows only that exact file. A web page cannot move to or open a `file:` address. Other addresses, including frames such as `about:srcdoc`, `blob:` and `data:`, follow the web view's own rules. No app links.
+- `file:` addresses open only when you or an agent opened them. A local page can follow links to files in the same folder (and its subfolders); a file opened alone (directly in `/`, a top-level folder or your home folder) allows only that exact file. A web page cannot move to or open a `file:` address. Besides `file:`, cozzle navigates only to `http`, `https`, `about:blank` and `about:srcdoc`; `data:` loads only inside a frame and `blob:` inside a frame or from a page of the blob's own site. No app links or other schemes.
 - Links that open a new window open in the same tab by default. A setting can open them in the default browser of the operating system instead.
 
 ## Buttons and keys

@@ -36,8 +36,77 @@ pub fn attach(webview: &AnyObject) {
         ] {
             objc2::ffi::class_addMethod(class, name, imp, c"v@:@@@".as_ptr());
         }
+        // Wrap the policy method once per class so the navigation handler, which only gets the URL,
+        // can tell which frame navigates and which page started it (`Frame`).
+        let policy = sel!(webView:decidePolicyForNavigationAction:decisionHandler:);
+        if DECIDE.get().is_none() {
+            let method = objc2::ffi::class_getInstanceMethod(class, policy);
+            if !method.is_null() {
+                let ours: Imp = std::mem::transmute(decide as unsafe extern "C-unwind" fn(_, _, _, _, _));
+                if let Some(original) = objc2::ffi::method_setImplementation(method, ours) {
+                    DECIDE.set(original).ok();
+                }
+            }
+        }
         let _: () = msg_send![webview, setNavigationDelegate: &*delegate];
     }
+}
+
+/// The web view library's own policy method, called after `decide` notes the frame.
+static DECIDE: std::sync::OnceLock<Imp> = std::sync::OnceLock::new();
+
+thread_local! {
+    /// The navigation whose policy is being decided right now (the handler runs synchronously inside).
+    static FRAME: RefCell<Frame> = RefCell::new(Frame::default());
+}
+
+use crate::browser::Frame;
+
+/// The frame of the navigation being decided. Call only from the navigation handler.
+pub fn deciding() -> Frame {
+    FRAME.with_borrow(Clone::clone)
+}
+
+unsafe extern "C-unwind" fn decide(
+    this: *mut AnyObject,
+    cmd: Sel,
+    webview: *mut AnyObject,
+    action: *mut AnyObject,
+    handler: *mut AnyObject,
+) {
+    // SAFETY: WKNavigationAction public properties, read on the main thread.
+    let frame = unsafe {
+        let target: Option<Retained<AnyObject>> = msg_send![action, targetFrame];
+        let main = match &target {
+            Some(t) => {
+                let main: objc2::runtime::Bool = msg_send![&**t, isMainFrame];
+                main.as_bool()
+            }
+            None => true,
+        };
+        let source: Option<Retained<AnyObject>> = msg_send![action, sourceFrame];
+        let source = source.and_then(|s| {
+            let request: Option<Retained<AnyObject>> = msg_send![&*s, request];
+            let url: Option<Retained<NSURL>> = msg_send![&*request?, URL];
+            url?.absoluteString().map(|u| u.to_string())
+        });
+        Frame { main, source }
+    };
+    FRAME.with_borrow_mut(|f| *f = frame);
+    if let Some(original) = DECIDE.get() {
+        // SAFETY: the saved implementation of this same selector, called with the same arguments.
+        unsafe {
+            let original: unsafe extern "C-unwind" fn(
+                *mut AnyObject,
+                Sel,
+                *mut AnyObject,
+                *mut AnyObject,
+                *mut AnyObject,
+            ) = std::mem::transmute(*original);
+            original(this, cmd, webview, action, handler);
+        }
+    }
+    FRAME.with_borrow_mut(|f| *f = Frame::default());
 }
 
 unsafe extern "C-unwind" fn failed(
