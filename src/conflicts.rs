@@ -187,7 +187,7 @@ pub fn load(root: &Path) -> State {
         (None, None)
     };
     let status = ws_git::quiet_git(root)
-        .args(["status", "--porcelain=v2", "-z", "--untracked-files=no"])
+        .args(["status", "--porcelain=v2", "-z", "--untracked-files=no", "--ignore-submodules=dirty"])
         .output()
         .map(|o| o.stdout)
         .unwrap_or_default();

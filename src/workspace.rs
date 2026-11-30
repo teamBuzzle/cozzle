@@ -795,6 +795,7 @@ fn repo_marks(root: &Path) -> FileMarks {
             "-z",
             "--ignored",
             "--untracked-files=normal",
+            "--ignore-submodules=dirty",
         ],
     ) else {
         return FileMarks::default();
@@ -978,6 +979,7 @@ pub fn read_repo(root: &Path, path: PathBuf) -> Repo {
             "--porcelain=v1",
             "--branch",
             "-z",
+            "--ignore-submodules=dirty",
         ],
     )
     .unwrap_or_default();
@@ -1462,6 +1464,58 @@ mod tests {
         let _ = git(&repo, &["log", "-1", "--format=%H"]);
         let _ = git(&repo, &["diff", "HEAD"]);
         assert!(!marker.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Submodule status would run git inside the submodule with its own config, whose drivers are
+    /// not blanked; `--ignore-submodules=dirty` reads only the recorded commit.
+    #[test]
+    fn background_reads_skip_submodule_config() {
+        let dir = std::env::temp_dir().join(format!("cozzle-submod-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("r")).unwrap();
+        fs::create_dir_all(dir.join("lib")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let (repo, lib, marker) = (dir.join("r"), dir.join("lib"), dir.join("ran"));
+        let commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i"];
+        for r in [&repo, &lib] {
+            git_result(r, &["init", "-q"]).unwrap();
+            fs::write(r.join("a.txt"), "a").unwrap();
+            git_result(r, &["add", "a.txt"]).unwrap();
+            git_result(r, &commit).unwrap();
+        }
+        let url = lib.display().to_string();
+        git_result(
+            &repo,
+            &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &url, "sub"],
+        )
+        .unwrap();
+        git_result(&repo, &commit).unwrap();
+        let modules = repo.join(".git/modules/sub");
+        fs::write(modules.join("info/attributes"), "* filter=evil\n").unwrap();
+        let clean = format!("touch {}; cat", marker.display());
+        git_result(&repo.join("sub"), &["config", "filter.evil.clean", &clean]).unwrap();
+        // Same size, so git must run the clean filter to compare the content.
+        fs::write(repo.join("sub/a.txt"), "b").unwrap();
+
+        let _ = read_repo(&dir, repo.clone());
+        let _ = file_marks(&dir);
+        assert!(!marker.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The cached driver list follows a config change.
+    #[test]
+    fn driver_cache_sees_new_drivers() {
+        let dir = std::env::temp_dir().join(format!("cozzle-drvcache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        git_result(&dir, &["init", "-q"]).unwrap();
+        let has = |name: &str| config_drivers(&dir).iter().any(|(_, n)| n == name);
+        assert!(!has("late"));
+        assert!(!has("late"));
+        git_result(&dir, &["config", "filter.late.clean", "cat"]).unwrap();
+        assert!(has("late"));
         fs::remove_dir_all(&dir).unwrap();
     }
 

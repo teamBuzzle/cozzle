@@ -787,7 +787,7 @@ pub fn status(root: &Path) -> Status {
         ahead,
         behind,
         stashes: read(&["stash", "list"]).map_or(0, |t| t.lines().count()),
-        dirty: read(&["status", "--porcelain", "--untracked-files=no"])
+        dirty: read(&["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty"])
             .is_some_and(|t| !t.is_empty()),
         pull: Some(pull_mode(
             &read(&["config", "--get", "pull.rebase"]).unwrap_or_default(),

@@ -69,7 +69,7 @@ The right panel works on the current workspace. Choose a section with the icon t
 | `C` | Red | Merge conflict |
 | `I` | Dimmed | Ignored by Git. Only the row where the ignore starts shows `I`; items inside are dimmed. |
 
-- cozzle reads the Git status when you expand a folder, and every 3 seconds while the file list is visible. Outside a Git repository there are no colors.
+- cozzle reads the Git status when you expand a folder, and every 3 seconds while the file list is visible. Outside a Git repository there are no colors. Uncommitted edits inside a submodule are not marked (a submodule moved to another commit is), because reading them would run that submodule's own Git config.
 - The tree shows at most 2,000 rows at a time, so expanding a large `node_modules` does not freeze the screen.
 ### Context menu
 
