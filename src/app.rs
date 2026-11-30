@@ -502,7 +502,10 @@ impl CozzleApp {
         cx.subscribe(&shell_args_input, |this, input, event, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 let args = input.read(cx).value().trim().to_owned();
-                this.write_settings(settings::Scope::User, cx, |s| s.shell_args = args);
+                // Leaving the field without a change must not push settings to every terminal again.
+                if args != this.user_settings.shell_args {
+                    this.write_settings(settings::Scope::User, cx, |s| s.shell_args = args);
+                }
             }
         })
         .detach();
@@ -1752,7 +1755,12 @@ impl CozzleApp {
 
     /// 그 탭이 지금 화면에 보이는지(어느 칸이든).
     fn tab_shown(&self, id: usize) -> bool {
-        self.find_tab(id).is_some_and(|(w, t)| self.is_shown(w, t))
+        // Called per alert on every frame: only the viewed workspace can show a tab, so look only there.
+        let ws = &self.workspaces[self.active_workspace];
+        ws.tabs
+            .iter()
+            .position(|t| t.id == id)
+            .is_some_and(|t| t == self.active_tab || ws.layout.shows(id))
     }
 
     fn apply_agent_states(
@@ -3610,6 +3618,9 @@ impl CozzleApp {
                     .then_some((tab.id, file, now, tab.dirty))
             })
             .collect();
+        if !changed.is_empty() {
+            cx.notify();
+        }
         for (id, file, now, dirty) in changed {
             if let Some(tab) = self.tab_mut(id) {
                 tab.modified = Some(now);
@@ -3644,7 +3655,6 @@ impl CozzleApp {
                 state.set_cursor_position(cursor, window, cx);
             });
         }
-        cx.notify();
     }
 
     /// 보는 편집 탭의 글을 파일에 쓴다.

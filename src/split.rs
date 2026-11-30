@@ -76,6 +76,12 @@ impl CozzleApp {
         let viewing = w == self.active_workspace;
         let ws = &mut self.workspaces[w];
         let order: Vec<usize> = ws.tabs.iter().map(|tab| tab.id).collect();
+        // This runs for every workspace on every frame. When no tab was opened, closed, moved or chosen
+        // since the last pass, the pass below would rebuild the same tree, so it is skipped.
+        let shown = ws.tabs.get(self.active_tab).map(|tab| tab.id);
+        if ws.layout.settled(&order) && (!viewing || ws.layout.focused_tab() == shown) {
+            return;
+        }
         // 포커스 칸에 보이던 탭이 닫혔으면 다음에 볼 탭은 칸 트리가 고른다(그 칸의 다음 탭, 칸이 비면 앞 칸).
         let gone = ws
             .layout
@@ -121,7 +127,7 @@ impl CozzleApp {
                 || self.workspaces[w]
                     .tabs
                     .get(t)
-                    .is_some_and(|tab| self.layout().shown().contains(&tab.id)))
+                    .is_some_and(|tab| self.layout().shows(tab.id)))
     }
 
     /// 탭이 든 칸의 읽는 순서(0부터). 나누지 않은 워크스페이스면 없다.

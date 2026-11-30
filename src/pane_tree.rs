@@ -329,6 +329,17 @@ impl Layout {
         self.panes().iter().filter_map(|p| p.active).collect()
     }
 
+    /// Whether some pane shows `tab`: `shown().contains(&tab)` without building the list.
+    pub fn shows(&self, tab: usize) -> bool {
+        fn walk(node: &Node, tab: usize) -> bool {
+            match node {
+                Node::Pane(pane) => pane.active == Some(tab),
+                Node::Split { children, .. } => children.iter().any(|c| walk(c, tab)),
+            }
+        }
+        walk(&self.root, tab)
+    }
+
     pub fn focused_tab(&self) -> Option<usize> {
         self.pane(self.focused).and_then(|p| p.active)
     }
@@ -590,6 +601,15 @@ impl Layout {
             self.activate(tab);
         }
         self.prune();
+    }
+
+    /// Whether `reconcile(order, None)` would change nothing: the same tabs in the same order, no empty
+    /// pane to prune and focus on a pane that exists. The per-frame sync asks this to skip the work.
+    pub fn settled(&self, order: &[usize]) -> bool {
+        let panes = self.panes();
+        panes.iter().flat_map(|p| &p.tabs).eq(order)
+            && (panes.len() == 1 || panes.iter().all(|p| !p.tabs.is_empty()))
+            && panes.iter().any(|p| p.id == self.focused)
     }
 
     /// placeAt(사이드바에서 끌어 놓기): `order`에서 놓은 자리 이웃 탭과 같은 칸에 둔다.
@@ -857,6 +877,23 @@ mod tests {
     }
 
     #[test]
+    fn settled_means_reconcile_changes_nothing() {
+        let mut l = one(4);
+        l.split_pane(l.focused, false, 3, false).unwrap();
+        l.split_pane(l.focused, true, 4, false).unwrap();
+        let order = l.tab_order();
+        assert!(l.settled(&order));
+        let before = l.clone();
+        l.reconcile(&order, None);
+        assert_eq!(l, before);
+        // A new tab, a closed tab and a new order all need the full pass.
+        assert!(!l.settled(&[1, 2, 3, 4, 5]));
+        assert!(!l.settled(&[1, 2, 3]));
+        assert!(!l.settled(&[2, 1, 3, 4]));
+        assert!(Layout::default().settled(&[]));
+    }
+
+    #[test]
     fn remove_tab_shows_next_then_previous_and_drops_empty_pane() {
         let mut l = one(4);
         l.activate(2);
@@ -1037,6 +1074,7 @@ mod tests {
         assert!(l.arrange(3, false, &[main], area(1400., 800.)));
         assert_eq!(l.count(), 2);
         assert_eq!(l.shown(), vec![1, 3]);
+        assert!(l.shows(1) && l.shows(3) && !l.shows(2));
         // 안 봐도 되는 것은 옆 칸 목록에만.
         l.reconcile(&[1, 2, 3, 4], None);
         assert!(!l.arrange(4, true, &[main], area(1400., 800.)));
