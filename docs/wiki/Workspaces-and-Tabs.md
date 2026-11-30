@@ -70,7 +70,7 @@ Tab icons follow the content. A browser tab shows the page favicon. A terminal t
 |---|---|
 | Rename | Double-click the tab, press `F2`, or right-click → **Rename**. Clear the name and press Enter to restore the default |
 | Reorder | Drag in the sidebar or the tab bar. Tabs move only within their workspace |
-| Duplicate | `⇧⌘D`, or right-click → **Duplicate**. Opens a tab of the same type in the same working folder |
+| Duplicate | Command palette (`⇧⌘P`) → **Duplicate Tab**, or right-click → **Duplicate**. Opens a tab of the same type in the same working folder |
 | Next or previous tab | `⇧⌘]`·`⇧⌘[`, or `⌃Tab`·`⌃⇧Tab` |
 | Go to tab N | `⌘1`…`⌘9`, `⌘0` (10th) |
 | Close | `⌘W`, the tab's × button, or right-click → **Close tab** |

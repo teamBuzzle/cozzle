@@ -2,6 +2,7 @@
 
 ## 2026-12-01
 
+* **Update**: Workspaces and Tabs (EN and KO): Duplicate Tab is in the command palette; `⇧⌘D` splits down.
 * **Update**: All English pages, `_Sidebar.md`, `_Footer.md` and `index.md`: removed the Korean UI labels in parentheses and other Korean text, and use the English labels from `locales/en.json`, since the interface is now in eight languages. Home (EN and KO) and Keyboard Shortcuts: the interface and menu bar follow the cozzle language. Releases and Versioning (EN and KO): commit message examples and summaries are in English.
 * **Update**: Settings (EN and KO): search engines add Daum, Nate, Yahoo! JAPAN, Baidu, Qwant, WEB.DE and UOL.
 * **Update**: Browser, Security and Privacy and Cozzle CLI (EN and KO): the address bar and `cozzle browser open` open local files (`file:///…`, `/path`, `~/path`) with read access to that file's folder only; links stay inside the folder, and web pages still cannot move to or open `file:` addresses.
