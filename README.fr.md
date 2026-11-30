@@ -93,6 +93,11 @@ Windows (x86_64) : téléchargez `cozzle-<version>-windows-x86_64.zip` depuis [R
 
 **Confidentialité** : tout tourne sur votre machine, sans télémétrie. Chaque requête réseau de cozzle est listée dans [Pourquoi les entreprises peuvent faire confiance à cozzle](#enterprise).
 
+**Agents en parallèle avec des worktrees**
+- Clic droit sur un dépôt puis **Essayer avec plusieurs agents…** (ou `cozzle worktree new --agent claude --count 3 --prompt "<tâche>"`) : chaque agent reçoit son propre git worktree et sa branche, et démarre sur la même tâche.
+- **Comparer côte à côte** affiche une colonne par worktree avec ses modifications depuis la branche de base et un aperçu de son serveur de développement ; **Prendre ce fichier** copie un seul fichier.
+- **Fusionner celui-ci et fermer les autres** garde le meilleur résultat. Jusqu’à 4 agents par lancement et 8 par dépôt ; rien n’est forcé.
+
 ## CLI cozzle pour les agents
 
 Dans un terminal cozzle, la commande `cozzle` pilote l'application. Les agents reçoivent automatiquement le guide complet ([`src/agent_guide.md`](src/agent_guide.md)) ; vous pouvez l'afficher avec `cozzle guide`.

@@ -93,6 +93,11 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 
 **개인정보**: 모든 것이 내 컴퓨터에서 돌고 텔레메트리가 없습니다. cozzle이 보내는 네트워크 요청은 [기업이 cozzle을 믿고 쓸 수 있는 이유](#enterprise)에 전부 적어 두었습니다.
 
+**worktree로 여러 에이전트 나란히**
+- 저장소를 우클릭해 **여러 에이전트로 시도…**를 고르면(또는 `cozzle worktree new --agent claude --count 3 --prompt "<일>"`) 에이전트마다 git worktree와 브랜치가 따로 생기고 같은 일을 시작합니다.
+- **나란히 비교**는 worktree마다 한 열씩, 기준 브랜치 이후의 변경과 개발 서버 미리보기를 보여 줍니다. **이 파일 가져오기**로 파일 하나만 가져올 수도 있습니다.
+- **이것을 병합하고 나머지 닫기**로 고른 결과만 남깁니다. 한 번에 4개, 저장소마다 8개까지이며 강제로 하는 것은 없습니다.
+
 ## 에이전트용 cozzle CLI
 
 cozzle 터미널 안에서는 `cozzle` 명령으로 앱을 다룹니다. 에이전트는 전체 안내([`src/agent_guide.md`](src/agent_guide.md))를 자동으로 받고, `cozzle guide`로 직접 볼 수도 있습니다.

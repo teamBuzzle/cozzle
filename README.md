@@ -93,6 +93,11 @@ Windows (x86_64): download `cozzle-<version>-windows-x86_64.zip` from [Releases]
 
 **Privacy**: everything runs on your machine, with no telemetry. Every network request cozzle makes is listed in [Why enterprises can trust cozzle](#enterprise).
 
+**Parallel agents with worktrees**
+- Right-click a repository and choose **Try with Several Agents…** (or run `cozzle worktree new --agent claude --count 3 --prompt "<task>"`): each agent gets its own git worktree and branch and starts on the same task.
+- **Compare Side by Side** shows one column per worktree with its changes since the base branch and a preview of its dev server; **Take This File** copies one file across.
+- **Merge This and Close the Others** keeps the winner. Up to 4 agents per run and 8 per repository; nothing is forced.
+
 ## cozzle CLI for agents
 
 Inside a cozzle terminal, the `cozzle` command controls the app. Agents get the full guide automatically ([`src/agent_guide.md`](src/agent_guide.md)); you can print it with `cozzle guide`.

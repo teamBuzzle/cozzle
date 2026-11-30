@@ -93,6 +93,11 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 
 **隐私**：一切都在你的电脑上运行，没有遥测。cozzle 发出的每个网络请求都列在[企业为什么可以放心使用 cozzle](#enterprise)中。
 
+**用 worktree 并行运行多个智能体**
+- 右键点击仓库并选择 **用多个智能体尝试…**（或运行 `cozzle worktree new --agent claude --count 3 --prompt "<任务>"`）：每个智能体都有自己的 git worktree 和分支，并开始同一项任务。
+- **并排比较** 为每个 worktree 显示一列，包含自基准分支以来的更改及其开发服务器预览；**采用此文件** 可单独复制一个文件。
+- **合并此项并关闭其他** 只保留选中的结果。每次最多 4 个，每个仓库最多 8 个；不会强制执行任何操作。
+
 ## 面向智能体的 cozzle CLI
 
 在 cozzle 终端里，可以用 `cozzle` 命令控制应用。智能体会自动获得完整指南（[`src/agent_guide.md`](src/agent_guide.md)），你也可以用 `cozzle guide` 查看。

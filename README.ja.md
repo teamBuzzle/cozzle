@@ -93,6 +93,11 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 
 **プライバシー**: すべてがあなたのマシン上で動き、テレメトリはありません。cozzle が行うネットワークリクエストはすべて[企業が cozzle を安心して使える理由](#enterprise)に記載しています。
 
+**worktreeで複数エージェントを並行実行**
+- リポジトリを右クリックして **複数のエージェントで試す…** を選ぶと(または `cozzle worktree new --agent claude --count 3 --prompt "<作業>"`)、エージェントごとに専用のgit worktreeとブランチができ、同じ作業を始めます。
+- **並べて比較** はworktreeごとに1列で、基準ブランチ以降の変更と開発サーバーのプレビューを表示します。**このファイルを取り込む** でファイルを1つだけコピーできます。
+- **これをマージして他を閉じる** で選んだ結果だけを残します。1回に4個、リポジトリごとに8個まで。強制的な操作はしません。
+
 ## エージェント向け cozzle CLI
 
 cozzle のターミナル内では `cozzle` コマンドでアプリを操作できます。エージェントには完全なガイド（[`src/agent_guide.md`](src/agent_guide.md)）が自動で渡され、`cozzle guide` で表示することもできます。
