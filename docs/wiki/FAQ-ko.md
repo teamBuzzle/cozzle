@@ -37,11 +37,13 @@ ls target/release/cozzle-cli
 
 ### macOS에서 "확인되지 않은 개발자" 경고로 앱이 안 열린다
 
-릴리스 앱은 아직 공증(notarization)을 받지 않았습니다. 처음 한 번만 Finder에서 cozzle을 **우클릭 → 열기**로 여세요. 또는 아래 명령을 실행합니다.
+릴리스 앱은 Apple Developer ID 서명이 없고, macOS 15부터는 우클릭 → 열기로도 경고를 넘길 수 없습니다. cozzle을 한 번 열어 본 뒤 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르세요. 또는 아래 명령을 실행합니다.
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/cozzle.app
+xattr -cr /Applications/cozzle.app
 ```
+
+설치 스크립트(`curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh`)는 격리 표시를 지워 주므로, 그것으로 설치한 앱은 이 단계 없이 열립니다.
 
 ### "cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다"
 

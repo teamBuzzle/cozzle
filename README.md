@@ -12,7 +12,7 @@ cozzle is an Agentic Development Environment (ADE): one native window where you 
 
 ## Install
 
-macOS (Apple silicon and Intel). Run this in a terminal:
+macOS (Apple silicon and Intel). Run this in a terminal (recommended):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 It downloads the latest release, checks it against `SHA256SUMS.txt` and puts `cozzle.app` in `/Applications` (or `~/Applications`). When a new version is out, cozzle shows **Update Now** and updates itself the same way.
 
-You can also download the `.dmg` from [Releases](https://github.com/teamBuzzle/cozzle/releases). The app is not signed with an Apple Developer ID yet, so on first launch right-click cozzle → Open.
+You can also download the `.dmg` from [Releases](https://github.com/teamBuzzle/cozzle/releases). The app is not signed with an Apple Developer ID, so macOS blocks the first launch, and on macOS 15 and later right-click → Open no longer gets past it. The install command above avoids this because it clears the download quarantine flag. With the `.dmg`, try to open cozzle once, then go to System Settings → Privacy & Security and click **Open Anyway**, or run `xattr -cr /Applications/cozzle.app`.
 
 Linux (x86_64 and aarch64; glibc 2.39 or later, such as Ubuntu 24.04, with WebKitGTK 4.1): the same command puts `cozzle` and `cozzle-cli` in `~/.local/bin` and a menu entry in `~/.local/share/applications`. Run it again to update; on Linux the update card offers **Download** for the new `.tar.gz`.
 

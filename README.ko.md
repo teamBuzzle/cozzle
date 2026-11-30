@@ -12,7 +12,7 @@ cozzle은 에이전트 개발 환경(ADE, Agentic Development Environment)입니
 
 ## 설치
 
-macOS(Apple 실리콘, Intel). 터미널에서 실행하세요:
+macOS(Apple 실리콘, Intel). 터미널에서 실행하세요(권장):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 최신 릴리스를 받아 `SHA256SUMS.txt`로 확인하고 `cozzle.app`을 `/Applications`(또는 `~/Applications`)에 넣습니다. 새 버전이 나오면 cozzle이 **지금 업데이트**를 보여 주고 같은 방식으로 스스로 업데이트합니다.
 
-[릴리스](https://github.com/teamBuzzle/cozzle/releases)에서 `.dmg`를 받아도 됩니다. 아직 Apple Developer ID 서명이 없어 처음 열 때는 cozzle을 우클릭 → 열기를 누르세요.
+[릴리스](https://github.com/teamBuzzle/cozzle/releases)에서 `.dmg`를 받아도 됩니다. Apple Developer ID 서명이 없어 처음 열 때 macOS가 막고, macOS 15부터는 우클릭 → 열기로도 열리지 않습니다. 위 설치 명령은 내려받은 파일의 격리 표시를 지우므로 이 단계가 필요 없습니다. `.dmg`로 설치했다면 cozzle을 한 번 열어 본 뒤 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -cr /Applications/cozzle.app`을 실행하세요.
 
 Linux(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요): 같은 명령이 `cozzle`·`cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣습니다. 업데이트는 같은 명령을 다시 돌리면 되고, Linux의 업데이트 카드는 새 `.tar.gz`를 받는 **내려받기** 단추를 보여 줍니다.
 

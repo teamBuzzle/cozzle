@@ -36,12 +36,21 @@ If [Releases](https://github.com/teamBuzzle/cozzle/releases) is empty, the first
 
 The release app is a universal app for Apple silicon and Intel. It needs macOS 12 or later.[^release]
 
-1. Download `cozzle-<version>-macos-universal.dmg` (or the `.zip`) from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest).
-2. Open the dmg and drag cozzle to the Applications folder.
-3. The first time, open cozzle from Finder with **right-click → Open**. The app is not notarized yet, so a normal open shows a warning. You can also run:
+The recommended way is the install script. It puts `cozzle.app` in `/Applications` (or `~/Applications`) and clears the download quarantine flag, so macOS opens cozzle without a warning:[^install]
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/cozzle.app
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+To install from the dmg instead:
+
+1. Download `cozzle-<version>-macos-universal.dmg` (or the `.zip`) from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest).
+2. Open the dmg and drag cozzle to the Applications folder.
+3. Open cozzle once. The app is not signed with an Apple Developer ID, so macOS blocks it. On macOS 15 and later, right-click → Open no longer gets past this.
+4. Go to System Settings → Privacy & Security and click **Open Anyway**. Or run:
+
+```sh
+xattr -cr /Applications/cozzle.app
 ```
 
 To check the download, compare it with `SHA256SUMS.txt` from the same release:

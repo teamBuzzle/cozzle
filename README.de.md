@@ -12,7 +12,7 @@ cozzle ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Enviro
 
 ## Installation
 
-macOS (Apple Silicon und Intel). Im Terminal ausführen:
+macOS (Apple Silicon und Intel). Im Terminal ausführen (empfohlen):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 Das Skript lädt die neueste Version, prüft sie mit `SHA256SUMS.txt` und legt `cozzle.app` in `/Applications` (oder `~/Applications`). Bei einer neuen Version zeigt cozzle **Jetzt aktualisieren** (지금 업데이트) und aktualisiert sich auf dieselbe Weise.
 
-Du kannst auch die `.dmg` unter [Releases](https://github.com/teamBuzzle/cozzle/releases) laden. Die App ist noch nicht mit einer Apple Developer ID signiert; beim ersten Start daher cozzle per Rechtsklick → Öffnen starten.
+Du kannst auch die `.dmg` unter [Releases](https://github.com/teamBuzzle/cozzle/releases) laden. Die App ist nicht mit einer Apple Developer ID signiert, daher blockiert macOS den ersten Start, und ab macOS 15 hilft Rechtsklick → Öffnen nicht mehr. Der Installationsbefehl oben umgeht das, weil er das Quarantäne-Attribut des Downloads entfernt. Mit der `.dmg` versuchst du cozzle einmal zu öffnen, gehst dann zu Systemeinstellungen → Datenschutz & Sicherheit und klickst auf **Dennoch öffnen**, oder du führst `xattr -cr /Applications/cozzle.app` aus.
 
 Linux (x86_64 und aarch64; glibc 2.39 oder neuer, etwa Ubuntu 24.04, mit WebKitGTK 4.1): Derselbe Befehl legt `cozzle` und `cozzle-cli` in `~/.local/bin` und einen Menüeintrag in `~/.local/share/applications` ab. Zum Aktualisieren erneut ausführen; unter Linux bietet die Update-Karte **Herunterladen** für das neue `.tar.gz` an.
 

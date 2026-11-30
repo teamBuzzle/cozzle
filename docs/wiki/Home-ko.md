@@ -25,9 +25,18 @@ cozzle은 버즐 팀이 쓰는 에이전트 개발 환경(ADE, Agentic Developme
 
 ## 바로 설치하기
 
+터미널에서 아래 명령을 실행하세요(권장). 최신 릴리스를 `/Applications`에 넣고, macOS가 경고 없이 엽니다.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+dmg로 설치하려면:
+
 1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 macOS용 `cozzle-<버전>-macos-universal.dmg`를 받습니다.
 2. dmg를 열고 cozzle을 응용 프로그램 폴더로 끌어 놓습니다.
-3. Finder에서 cozzle을 **우클릭 → 열기**로 처음 한 번 엽니다.
+3. cozzle을 한 번 열어 봅니다. Apple Developer ID 서명이 없어 macOS가 막습니다.
+4. 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -cr /Applications/cozzle.app`을 실행합니다.
 
 Releases가 비어 있으면 아직 첫 릴리스 전이니 직접 빌드하세요. 빌드 방법과 첫 실행은 [시작하기](Getting-Started-ko.md)에 있습니다.
 

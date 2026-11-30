@@ -12,7 +12,7 @@ cozzle 是一个智能体开发环境（ADE，Agentic Development Environment）
 
 ## 安装
 
-macOS(Apple 芯片和 Intel)。在终端中运行:
+macOS(Apple 芯片和 Intel)。在终端中运行(推荐):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 脚本下载最新版本,用 `SHA256SUMS.txt` 校验后把 `cozzle.app` 放进 `/Applications`(或 `~/Applications`)。有新版本时,cozzle 会显示 **立即更新**(지금 업데이트),并用同样的方式自行更新。
 
-也可以从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `.dmg`。应用尚未使用 Apple Developer ID 签名,首次启动时请右键点按 cozzle → 打开。
+也可以从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `.dmg`。应用没有 Apple Developer ID 签名,首次启动会被 macOS 阻止,而且从 macOS 15 起右键点按 → 打开 也无法绕过。上面的安装命令会清除下载的隔离属性,因此不需要这一步。使用 `.dmg` 时,先尝试打开一次 cozzle,然后前往 系统设置 → 隐私与安全性 点按 **仍要打开**,或运行 `xattr -cr /Applications/cozzle.app`。
 
 Linux（x86_64 和 aarch64；需要 glibc 2.39 或更高版本，如 Ubuntu 24.04，以及 WebKitGTK 4.1）：同一条命令会把 `cozzle` 和 `cozzle-cli` 放到 `~/.local/bin`，并在 `~/.local/share/applications` 添加菜单项。再次运行即可更新；Linux 上的更新卡片会提供下载新 `.tar.gz` 的 **下载** 按钮。
 

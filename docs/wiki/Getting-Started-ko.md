@@ -36,12 +36,21 @@ sources:
 
 릴리스 앱은 Apple 실리콘과 Intel에서 모두 도는 유니버설 앱입니다. macOS 12 이상이 필요합니다.[^release]
 
-1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `cozzle-<버전>-macos-universal.dmg`(또는 `.zip`)를 받습니다.
-2. dmg를 열고 cozzle을 응용 프로그램 폴더로 끌어 놓습니다.
-3. Finder에서 cozzle을 **우클릭 → 열기**로 처음 한 번 엽니다. 앱이 아직 공증을 받지 않아 그냥 열면 경고가 뜹니다. 아래 명령으로도 됩니다.
+설치 스크립트를 권장합니다. `cozzle.app`을 `/Applications`(또는 `~/Applications`)에 넣고 내려받은 파일의 격리 표시를 지워, macOS가 경고 없이 엽니다.[^install]
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/cozzle.app
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+dmg로 설치하려면:
+
+1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `cozzle-<버전>-macos-universal.dmg`(또는 `.zip`)를 받습니다.
+2. dmg를 열고 cozzle을 응용 프로그램 폴더로 끌어 놓습니다.
+3. cozzle을 한 번 열어 봅니다. Apple Developer ID 서명이 없어 macOS가 막습니다. macOS 15부터는 우클릭 → 열기로도 열리지 않습니다.
+4. 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누릅니다. 또는 아래 명령을 실행합니다.
+
+```sh
+xattr -cr /Applications/cozzle.app
 ```
 
 받은 파일이 맞는지 확인하려면 같은 릴리스의 `SHA256SUMS.txt`와 비교합니다.
