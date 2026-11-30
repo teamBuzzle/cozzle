@@ -6,6 +6,8 @@
 
 cozzle はエージェント開発環境（ADE: Agentic Development Environment）です。ひとつのネイティブウィンドウの中で、あなたとコーディングエージェント（Claude Code、Codex）がターミナル・ブラウザ・Git 履歴・ファイルを共有します。チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で開発しています。
 
+<p align="center"><img src="assets/screenshots/demo.gif" alt="エージェントがページ上のはみ出したボタンを示し、直して確かめる様子"></p>
+
 <p align="center"><img src="assets/screenshots/main-window.png" alt="ターミナル・ファイルツリー・ステータスバー"></p>
 
 <p align="center"><img src="assets/screenshots/graph-tab.png" alt="Git グラフタブ"></p>
