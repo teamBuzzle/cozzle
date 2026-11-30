@@ -8077,22 +8077,20 @@ impl CozzleApp {
             }
             let _ = this.update(cx, |this, cx| {
                 let mut saved = this.saved_state(cx);
-                for (ws, saved_ws) in this.workspaces.iter().zip(&mut saved.workspaces) {
-                    for (tab, saved_tab) in ws.tabs.iter().zip(&mut saved_ws.tabs) {
-                        let restore = &mut saved_tab.restore;
-                        restore.scrollback = scrollback.remove(&tab.id).unwrap_or_default();
-                        if tab.dirty {
-                            restore.buffer =
-                                tab.editor.as_ref().map(|e| e.read(cx).value().to_string());
-                        }
-                        if saved_tab.resume.is_none() {
-                            restore.rerun = rerun
-                                .iter()
-                                .find(|(id, _)| *id == tab.id)
-                                .map(|(_, c)| c.clone());
-                        }
+                attach_restore(&mut saved, |id, resumes| {
+                    let tab = this.find_tab(id).map(|(w, t)| &this.workspaces[w].tabs[t]);
+                    crate::session::Restore {
+                        scrollback: scrollback.remove(&id).unwrap_or_default(),
+                        buffer: tab
+                            .filter(|tab| tab.dirty)
+                            .and_then(|tab| tab.editor.as_ref())
+                            .map(|e| e.read(cx).value().to_string()),
+                        rerun: (!resumes)
+                            .then(|| rerun.iter().find(|(tab, _)| *tab == id))
+                            .flatten()
+                            .map(|(_, c)| c.clone()),
                     }
-                }
+                });
                 match crate::session::save_with_restore(&saved) {
                     Ok(()) => {
                         this.discard_all();
@@ -8489,6 +8487,20 @@ fn display_model(model: &str) -> String {
     model.trim_start_matches("claude-").to_owned()
 }
 
+/// Fills in what each saved tab hands to the restarted app, found by tab id. The saved list leaves out
+/// agent-team teammate tabs, so it does not line up with the open tabs by position.
+/// `restore` gets the tab id and whether the tab resumes an agent session.
+fn attach_restore(
+    saved: &mut crate::session::Saved,
+    mut restore: impl FnMut(usize, bool) -> crate::session::Restore,
+) {
+    for tab in saved.workspaces.iter_mut().flat_map(|ws| &mut ws.tabs) {
+        if let Some(id) = tab.id {
+            tab.restore = restore(id, tab.resume.is_some());
+        }
+    }
+}
+
 /// 저장하지 않는 탭(`skipped`가 참)을 빼고 셌을 때 `t`번째 탭의 자리.
 fn saved_position(skipped: impl Iterator<Item = bool>, t: usize) -> usize {
     skipped.take(t).filter(|skip| !skip).count()
@@ -8678,6 +8690,56 @@ mod tests {
         let skipped = [false, true, true, false];
         assert_eq!(super::saved_position(skipped.into_iter(), 3), 1);
         assert_eq!(super::saved_position(skipped.into_iter(), 0), 0);
+    }
+
+    fn saved_with_tabs(ids: &[usize]) -> crate::session::Saved {
+        let tab = |id: &usize| crate::session::SavedTab {
+            id: Some(*id),
+            kind: crate::workspace::TabKind::Editor,
+            cwd: "/tmp".into(),
+            title: None,
+            url: None,
+            file: None,
+            repo: None,
+            resume: None,
+            preview: false,
+            cursor: None,
+            restore: Default::default(),
+            pty: None,
+        };
+        crate::session::Saved {
+            workspaces: vec![crate::session::SavedWorkspace {
+                root: "/tmp".into(),
+                open: true,
+                layout: None,
+                tabs: ids.iter().map(tab).collect(),
+            }],
+            active_workspace: 0,
+            active_tab: 0,
+            split: None,
+            sidebar: None,
+            inspector: None,
+            panel: None,
+            settings_tab: None,
+            ai_edits_height: None,
+            window: None,
+        }
+    }
+
+    #[test]
+    fn restore_follows_tab_ids_past_a_teammate_tab() {
+        // Open tabs are 1, 2 (teammate, not saved) and 3. Pairing by position gave tab 3 the data of tab 2.
+        let mut saved = saved_with_tabs(&[1, 3]);
+        super::attach_restore(&mut saved, |id, _| crate::session::Restore {
+            buffer: Some(format!("text of {id}")),
+            ..Default::default()
+        });
+        let buffers: Vec<_> = saved.workspaces[0]
+            .tabs
+            .iter()
+            .map(|t| t.restore.buffer.clone().unwrap())
+            .collect();
+        assert_eq!(buffers, ["text of 1", "text of 3"]);
     }
 
     #[test]
