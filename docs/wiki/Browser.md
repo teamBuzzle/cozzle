@@ -41,7 +41,7 @@ Press `⌘L` or click the address bar to move there. The first click selects the
 | You type | cozzle opens |
 |---|---|
 | `http://…`, `https://…` | As typed |
-| `file:///…`, or a path such as `/Users/me/demo.gif` or `~/demo.html` | The local file. Pages and images can read only files in that file's folder |
+| `file:///…`, or a path such as `/Users/me/demo.gif` or `~/demo.html` | The local file. Pages and images can read only files in that file's folder (only the file itself when it sits directly in `/`, a top-level folder or your home folder) |
 | `localhost:3000`, `127.0.0.1:8080/a` | Adds `http://` |
 | A word with a dot, such as `buzzle.tools` | Adds `https://` |
 | Anything else (text with spaces and so on) | A search with the search engine. Google by default[^settings] |

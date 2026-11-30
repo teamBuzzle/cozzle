@@ -2350,7 +2350,12 @@ fn file_root(url: &str) -> Option<String> {
     }
     let root = &url[..=url.rfind('/')?];
     // `file://` 뒤에 경로가 없으면 범위를 정할 수 없다.
-    (root.len() > "file://".len()).then(|| root.to_owned())
+    if root.len() <= "file://".len() {
+        return None;
+    }
+    // 디스크 맨 위·홈 폴더처럼 얕은 폴더(`/`, `/tmp/`, `/Users/me/`)는 범위가 너무 넓어 그 파일만 허락한다.
+    let depth = root["file://".len()..].matches('/').count() - 1;
+    Some(if depth < 3 { url.to_owned() } else { root.to_owned() })
 }
 
 /// 웹뷰 이동 허락. 웹 주소는 그대로, 로컬 파일은 사용자·에이전트가 연 폴더 안에서만.
@@ -2653,5 +2658,10 @@ mod tests {
         assert!(!may_navigate("file:///Users/me/demo/b.gif", None));
         assert!(may_navigate("https://a.test/", None));
         assert!(!may_navigate("javascript:alert(1)", root));
+        // 홈 폴더 바로 아래 파일은 그 파일만 연다.
+        let home = file_root("file:///Users/me/page.html");
+        assert_eq!(home.as_deref(), Some("file:///Users/me/page.html"));
+        assert!(!may_navigate("file:///Users/me/.ssh/id_rsa", home.as_deref()));
+        assert_eq!(file_root("file:///x.html").as_deref(), Some("file:///x.html"));
     }
 }
