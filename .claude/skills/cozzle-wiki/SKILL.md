@@ -10,13 +10,13 @@ The source of the cozzle wiki is an OKF v0.3 bundle in `docs/wiki/` of this repo
 ## Sources
 
 1. Write only what the code on `main` shows. Read the source files in `src/`, `src/agent_guide.md`, `src/shortcuts.rs` (the shortcut table), `src/commands.rs` (the CLI), `README.md`, and `.github/`.
-2. Do not describe features that are only on a branch or still in progress.
+2. Describe only features on `main`, because the wiki documents what users get; leave out work that is on a branch or in progress.
 3. Give each concept a `sources` list. Use the repository file as `resource`, for example `https://github.com/teamBuzzle/cozzle/blob/main/src/shortcuts.rs`.
 4. Do not invent facts, such as a name origin, a version, or a platform that has not been tested. If you cannot find a source, leave the fact out and tell the user.
 
 ## Bundle layout
 
-1. The bundle root is `docs/wiki/` in this repository. Edit pages there, never in the wiki checkout. On GitHub, the repository file view shows the frontmatter as a table.
+1. The bundle root is `docs/wiki/` in this repository. Edit pages there, not in the wiki checkout, because `publish.py` overwrites the checkout. On GitHub, the repository file view shows the frontmatter as a table.
 2. Write one page per concept, in English and in Korean. The English page is the default. The Korean page has the same file name with the suffix `-ko`, for example `Getting-Started.md` and `Getting-Started-ko.md`.
 3. Give every Korean page a Korean `title`. The published wiki page is named after it, with spaces as hyphens: `Getting-Started-ko.md` with `title: "시작하기"` becomes the page `시작하기`. Each title must give a page name that no other page uses, and it must not contain `\ / : * ? " < > | #`. For example, the Korean CLI page is titled `Cozzle 명령` because `Cozzle-CLI` is the English page.
 4. Link between pages with the file name and `.md`, such as `[시작하기](Getting-Started-ko.md#세션-복원)`. The repository view and the validator understand this form, and `publish.py` rewrites it to the wiki page name.
@@ -37,7 +37,7 @@ Follow the technical writing principles at https://technical-writing.dev/:
 4. Write steps as numbered lists, one action per step. Write options and facts as bulleted lists or tables.
 5. Show a working example, such as a command or a shortcut, near the start.
 6. Keep code, commands, file names, and UI labels exactly as they appear. English pages use the English labels from `locales/en.json` and Korean pages the Korean labels from `locales/ko.json`; do not add Korean labels in parentheses to English pages.
-7. Do not use the names of other products for comparison. Name other products only when the feature needs them, such as Claude Code, Codex, GitHub, or an operating system.
+7. Name other products only when the feature needs them, such as Claude Code, Codex, GitHub, or an operating system, because comparisons in a public wiki read as copying (see `.claude/rules/naming.md`).
 
 The Korean page says the same thing as the English page. Write natural Korean, not a word-for-word translation.
 
@@ -58,5 +58,5 @@ The Korean page says the same thing as the English page. Write natural Korean, n
    - skips `index.md` and `log.md`,
    - deletes wiki pages that the bundle no longer produces,
    - stops with an error when a link points to a page that is not in the bundle or outside the repository, or when two pages would get the same name.
-3. Commit in the wiki checkout with a short message, and push only when the user has asked for the wiki to be published.
+3. Commit in the wiki checkout with a short message, and push only when the user has asked for the wiki to be published, because the wiki is public as soon as it is pushed.
 4. After you push, open the wiki in a browser. Check that no frontmatter text shows, that Korean pages show Korean titles, and that the language line and the sidebar links work.
