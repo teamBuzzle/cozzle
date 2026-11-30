@@ -50,7 +50,7 @@ Press Enter to move focus to the page.
 
 - The address bar shows the address of the page you see. While a new page is still loading, it keeps the old address, and if the load is cancelled or fails, the old address stays.
 
-- cozzle navigates only to `http`, `https` and `about:blank`, and to `file:` addresses you or an agent opened. A local page can follow links to files in the same folder (and its subfolders). A web page cannot move to or open a `file:` address. No app links.
+- `file:` addresses open only when you or an agent opened them. A local page can follow links to files in the same folder (and its subfolders); a file opened alone (directly in `/`, a top-level folder or your home folder) allows only that exact file. A web page cannot move to or open a `file:` address. Other addresses, including frames such as `about:srcdoc`, `blob:` and `data:`, follow the web view's own rules. No app links.
 - Links that open a new window open in the same tab by default. A setting can open them in the default browser of the operating system instead.
 
 ## Buttons and keys
@@ -118,7 +118,7 @@ Install, turn on, turn off and delete them in [Settings](Settings.md#extensions)
 | Kind | Install | Where it applies |
 |---|---|---|
 | Extension | **Install extension** → choose an extension folder, `.zip` or `.crx` | Every browser tab. macOS 15.4 or later only |
-| User script | **Install script** → choose a `.user.js` file | Pages that match an `@match` line in the `// ==UserScript==` header. cozzle injects it after the document loads (DOMContentLoaded). All operating systems |
+| User script | **Install script** → choose a `.user.js` file | Pages that match an `@match` line in the `// ==UserScript==` header and no `@exclude` or `@exclude-match` line. cozzle injects it after the document loads (DOMContentLoaded), also when the page has changed its address within the same site by then. All operating systems |
 
 - An extension with a toolbar action shows its popup with the **Open** button.
 - Installing an extension with the same name replaces the old one.

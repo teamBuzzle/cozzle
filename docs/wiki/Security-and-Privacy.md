@@ -105,14 +105,14 @@ The cozzle Claude Code plugin (`${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-p
 
 - cozzle gives each page a random secret and accepts only messages that carry it. Other scripts on the page cannot fake cozzle shortcuts.
 - cozzle uses a favicon from the page only after it checks the size (64 KB, 256×256) and the PNG format.
-- cozzle navigates only to `http`, `https` and `about:blank`, and to `file:` addresses that you or an agent open (address bar or `cozzle browser open`). A local file is opened with read access to its own folder only (a file directly in `/`, in a top-level folder such as `/tmp`, or in your home folder can read only itself), links stay inside that folder, and a web page cannot move to or open a `file:` address.
+- cozzle opens `file:` addresses only when you or an agent open them (address bar or `cozzle browser open`). A local file is opened with read access to its own folder only (a file directly in `/`, in a top-level folder such as `/tmp`, or in your home folder can read only itself, not a file whose name merely starts the same), links stay inside that folder, and a web page cannot move to or open a `file:` address. Other addresses follow the web view's own rules.
 - JavaScript dialogs from a tab you are not viewing are not shown and get the default answer. A dialog title shows the origin of the site that opened it.[^js-dialogs]
 
 ## Browser extensions and user scripts
 
 - Only what you choose in Settings → Extensions is installed. Agents have no command to install or turn on anything. They can only list items with `cozzle browser extensions`.[^extensions]
 - Because you chose the extension, cozzle grants all the permissions and addresses it requests. Extensions apply to every browser tab, so install only extensions you trust.
-- A user script runs only on pages that match its `@match`.
+- A user script runs only on pages that match its `@match` and none of its `@exclude` or `@exclude-match` lines, and only while the tab is still on the site that asked for it.
 
 ## Workspace settings file
 

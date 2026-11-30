@@ -32,6 +32,8 @@ pub struct UserScript {
     pub file: String,
     pub name: String,
     pub matches: Vec<String>,
+    /// `@exclude` / `@exclude-match`: pages the script must stay out of even when `@match` fits.
+    excludes: Vec<String>,
     pub enabled: bool,
     code: String,
 }
@@ -121,12 +123,13 @@ impl Store {
             .filter_map(|e| {
                 let file = e.file_name().to_string_lossy().into_owned();
                 let code = fs::read_to_string(e.path()).ok()?;
-                let (name, matches) = parse_header(&code)?;
+                let (name, matches, excludes) = parse_header(&code)?;
                 Some(UserScript {
                     enabled: !off_scripts.contains(&file),
                     name: name.unwrap_or_else(|| file.clone()),
                     file,
                     matches,
+                    excludes,
                     code,
                 })
             })
@@ -188,7 +191,7 @@ pub fn user_script_code(url: &str) -> Option<String> {
         let code: Vec<String> = store
             .scripts
             .iter()
-            .filter(|s| s.enabled && s.matches.iter().any(|m| match_pattern(m, url)))
+            .filter(|s| s.enabled && applies(&s.matches, &s.excludes, url))
             .map(|s| {
                 format!(
                     "try {{ (function () {{\n{}\n}})(); }} catch (e) {{ console.error({}, e); }}",
@@ -422,15 +425,17 @@ fn install_extension(source: &Path) -> Result<String, String> {
     installed
 }
 
-/// `// ==UserScript==` 머리에서 @name과 @match. 머리가 없으면 None.
-fn parse_header(code: &str) -> Option<(Option<String>, Vec<String>)> {
+/// @name, @match and the exclude lines from a `// ==UserScript==` header. None without a header.
+#[allow(clippy::type_complexity)]
+fn parse_header(code: &str) -> Option<(Option<String>, Vec<String>, Vec<String>)> {
     let mut lines = code.lines().map(str::trim);
     lines.find(|l| l.starts_with("// ==UserScript=="))?;
     let mut name = None;
     let mut matches = Vec::new();
+    let mut excludes = Vec::new();
     for line in lines {
         if line.starts_with("// ==/UserScript==") {
-            return Some((name, matches));
+            return Some((name, matches, excludes));
         }
         let Some(rest) = line.strip_prefix("//") else {
             continue;
@@ -442,6 +447,7 @@ fn parse_header(code: &str) -> Option<(Option<String>, Vec<String>)> {
         match key {
             "@name" if name.is_none() => name = Some(value.trim().to_string()),
             "@match" => matches.push(value.trim().to_string()),
+            "@exclude" | "@exclude-match" => excludes.push(value.trim().to_string()),
             _ => {}
         }
     }
@@ -450,7 +456,7 @@ fn parse_header(code: &str) -> Option<(Option<String>, Vec<String>)> {
 
 fn install_user_script(source: &Path) -> Result<String, String> {
     let code = fs::read_to_string(source).map_err(|e| e.to_string())?;
-    let (name, matches) = parse_header(&code).ok_or(tr("ext.error.no_header"))?;
+    let (name, matches, _) = parse_header(&code).ok_or(tr("ext.error.no_header"))?;
     if matches.is_empty() {
         return Err(tr("ext.error.no_match").into());
     }
@@ -463,6 +469,16 @@ fn install_user_script(source: &Path) -> Result<String, String> {
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     fs::write(dir.join(format!("{}.user.js", slug(&name))), code).map_err(|e| e.to_string())?;
     Ok(name)
+}
+
+/// Whether a user script goes into `url`: some `@match` fits and no exclude does. An exclude is read
+/// both as a match pattern (`@exclude-match`) and as a whole-URL `*` glob (`@exclude`); excluding too
+/// much is the safe side.
+fn applies(matches: &[String], excludes: &[String], url: &str) -> bool {
+    matches.iter().any(|m| match_pattern(m, url))
+        && !excludes
+            .iter()
+            .any(|e| match_pattern(e, url) || glob(e, url.split('#').next().unwrap_or(url)))
 }
 
 /// 확장 match pattern(`*://*.example.com/*`, `<all_urls>`). 포트가 없는 패턴은 모든 포트에 맞는다.
@@ -1009,7 +1025,7 @@ mod webkit {
 
 #[cfg(test)]
 mod tests {
-    use super::{crx_zip, match_pattern, parse_header, slug};
+    use super::{applies, crx_zip, match_pattern, parse_header, slug};
 
     #[test]
     fn matches_patterns() {
@@ -1047,10 +1063,20 @@ mod tests {
     #[test]
     fn reads_userscript_header() {
         let code = "// ==UserScript==\n// @name  테두리\n// @match https://*/*\n// @match http://localhost/*\n// ==/UserScript==\nalert(1)";
-        let (name, matches) = parse_header(code).unwrap();
+        let (name, matches, _) = parse_header(code).unwrap();
         assert_eq!(name.as_deref(), Some("테두리"));
         assert_eq!(matches, ["https://*/*", "http://localhost/*"]);
         assert!(parse_header("alert(1)").is_none());
+    }
+
+    #[test]
+    fn excludes_keep_a_script_out() {
+        let code = "// ==UserScript==\n// @match https://*/*\n// @exclude https://bank.test/*\n// @exclude-match https://*.mail.test/*\n// ==/UserScript==\n";
+        let (_, matches, excludes) = parse_header(code).unwrap();
+        assert!(applies(&matches, &excludes, "https://news.test/a"));
+        assert!(!applies(&matches, &excludes, "https://bank.test/login"));
+        assert!(!applies(&matches, &excludes, "https://x.mail.test/inbox"));
+        assert!(!applies(&matches, &excludes, "http://news.test/a"));
     }
 
     #[test]

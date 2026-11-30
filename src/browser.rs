@@ -303,6 +303,31 @@ fn origin_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| format!("{scheme}://{host}"))
 }
 
+/// The JS condition user scripts run under, or None when the tab has left the page that asked.
+/// `asked` is the address the document was requested with and `now` the document address at
+/// injection time (it follows `history.replaceState`, so a single-page app that rewrites its address
+/// before DOMContentLoaded still gets its scripts; `@match` is checked against `now`).
+/// Web pages compare origins, since the address may change again within the page; other pages
+/// (file://) have no usable origin and compare the whole address.
+fn user_script_guard(asked: &str, now: &str) -> Option<String> {
+    let web = |u: &str| {
+        let lower = u.to_ascii_lowercase();
+        lower.starts_with("https://") || lower.starts_with("http://")
+    };
+    if web(asked) && web(now) {
+        let origin = origin_of(now)?;
+        (origin_of(asked)? == origin).then(|| {
+            format!(
+                "location.origin === {}",
+                serde_json::Value::from(origin.as_str())
+            )
+        })
+    } else {
+        (asked.split('#').next() == now.split('#').next())
+            .then(|| format!("location.href === {}", serde_json::Value::from(now)))
+    }
+}
+
 /// 주소가 그 origin의 페이지인지. `https://a.b`는 `https://a.b.c`와 다르다.
 fn same_origin(url: &str, origin: &str) -> bool {
     url.strip_prefix(origin)
@@ -729,12 +754,11 @@ impl Browser {
                         }
                         Notice::Key(key) => cx.emit(key),
                         Notice::UserScripts(url) => {
-                            if let Some(js) = crate::extensions::user_script_code(&url) {
-                                // 요청한 뒤 페이지가 다른 주소로 옮겨 갔으면 넣지 않는다(다른 사이트에 스크립트가 들어가지 않게).
-                                let guarded = format!(
-                                    "if (location.href === {}) {{\n{js}\n}}",
-                                    serde_json::Value::from(url.as_str())
-                                );
+                            let now = this.url(cx);
+                            if let Some(guard) = user_script_guard(&url, &now)
+                                && let Some(js) = crate::extensions::user_script_code(&now)
+                            {
+                                let guarded = format!("if ({guard}) {{\n{js}\n}}");
                                 this.view.read(cx).raw().evaluate_script(&guarded).ok();
                             }
                         }
@@ -2361,12 +2385,21 @@ fn file_root(url: &str) -> Option<String> {
     Some(if depth < 3 { url.to_owned() } else { root.to_owned() })
 }
 
-/// 웹뷰 이동 허락. 웹 주소는 그대로, 로컬 파일은 사용자·에이전트가 연 폴더 안에서만.
+/// Whether the webview may go to `url`. The handler also runs for iframes (about:srcdoc, blob:,
+/// data:), so only local files are checked here: they must stay inside the folder the user or an
+/// agent opened, or be exactly the one file opened when that folder was too shallow. WebKit's own
+/// rules handle every other scheme.
 fn may_navigate(url: &str, root: Option<&str>) -> bool {
-    match file_root(url) {
-        Some(_) => root.is_some_and(|root| url.starts_with(root)),
-        None => is_browsable(url),
+    if file_root(url).is_none() {
+        return true;
     }
+    root.is_some_and(|root| {
+        if root.ends_with('/') {
+            url.starts_with(root)
+        } else {
+            url.split(['?', '#']).next() == Some(root)
+        }
+    })
 }
 
 fn percent_encode(text: &str, keep: &[u8]) -> String {
@@ -2660,11 +2693,30 @@ mod tests {
         // 사용자가 연 파일이 없으면(웹 페이지에서) file://로 옮기지 못한다.
         assert!(!may_navigate("file:///Users/me/demo/b.gif", None));
         assert!(may_navigate("https://a.test/", None));
-        assert!(!may_navigate("javascript:alert(1)", root));
+        // Iframes and blobs are left to WebKit.
+        for url in ["about:srcdoc", "blob:https://a.test/1", "data:text/html,hi"] {
+            assert!(may_navigate(url, None), "{url}");
+        }
         // 홈 폴더 바로 아래 파일은 그 파일만 연다.
         let home = file_root("file:///Users/me/page.html");
         assert_eq!(home.as_deref(), Some("file:///Users/me/page.html"));
         assert!(!may_navigate("file:///Users/me/.ssh/id_rsa", home.as_deref()));
+        assert!(!may_navigate("file:///Users/me/page.html.bak", home.as_deref()));
+        assert!(may_navigate("file:///Users/me/page.html?a#b", home.as_deref()));
         assert_eq!(file_root("file:///x.html").as_deref(), Some("file:///x.html"));
+    }
+
+    #[test]
+    fn user_scripts_follow_the_page_not_its_first_address() {
+        use super::user_script_guard;
+        // A single-page app rewrote its address before asking: still the same site.
+        assert_eq!(
+            user_script_guard("https://a.test/", "https://a.test/home?x").as_deref(),
+            Some(r#"location.origin === "https://a.test""#)
+        );
+        assert_eq!(user_script_guard("https://a.test/", "https://b.test/"), None);
+        assert_eq!(user_script_guard("http://a.test/", "https://a.test/"), None);
+        assert!(user_script_guard("file:///t/a.html", "file:///t/a.html#x").is_some());
+        assert_eq!(user_script_guard("file:///t/a.html", "file:///t/b.html"), None);
     }
 }
