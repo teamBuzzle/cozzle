@@ -665,7 +665,12 @@ impl Layout {
             return true;
         }
         let r = rects.iter().find(|(id, _)| *id == home).map(|x| x.1);
-        match r.and_then(|r| cut(r, MAIN_SHARE)).filter(|_| room) {
+        // 칸이 하나뿐이면 최소 크기보다 작아도 옆 칸 하나는 만든다(좁은 창에서도 에이전트가 보여 줄 자리).
+        let lone = rects.len() == 1;
+        match r
+            .and_then(|r| cut(r, MAIN_SHARE).or_else(|| lone.then_some(r.h > r.w)))
+            .filter(|_| room)
+        {
             Some(down) => {
                 self.split_off(home, down, tab, MAIN_SHARE);
                 true
@@ -1011,12 +1016,16 @@ mod tests {
 
     #[test]
     fn arrange_protects_main_pane_and_lists_when_tight() {
-        // 좁은 창: 메인 칸을 못 자르면 목록에만.
+        // 좁은 창이라도 칸이 하나뿐이면 옆 칸 하나는 만든다(포커스·보이는 탭 그대로).
         let mut l = one(2);
         let main = l.focused;
-        assert!(!l.arrange(2, false, &[main], area(800., 600.)));
-        assert_eq!(l.count(), 1);
-        assert_eq!(l.focused_tab(), Some(1));
+        assert!(l.arrange(2, false, &[main], area(800., 500.)));
+        assert_eq!(l.count(), 2);
+        assert_eq!((l.focused, l.focused_tab()), (main, Some(1)));
+        // 이미 둘로 나뉜 좁은 창에서는 더 자르지 않고 옆 칸 앞 탭으로.
+        l.reconcile(&[1, 2, 3], None);
+        assert!(l.arrange(3, false, &[main], area(800., 500.)));
+        assert_eq!(l.count(), 2);
         // 넓으면 메인 칸을 한 번 잘라 60%를 남기고 좌우로 옆 칸을 만든다(포커스·보이는 탭 그대로).
         let mut l = one(3);
         let main = l.focused;

@@ -102,7 +102,7 @@ cozzle tab rename <id> <name>          # an empty name restores the default
 Where `--split`, `tab split`, `browser open --split` and `open` put a tab:
 - The pane of the agent's terminal and the pane the user types in are not changed: their visible tab and the keyboard stay.
 - The first time, that pane is cut once and keeps 60%. Later tabs go to the largest other pane, which is halved when there is room, else the tab is shown at the front of that pane.
-- No pane is cut below 440×280 points. Side by side comes first; `--direction` is ignored. At most 2 panes in a center narrower than 1600 points, 3 from 1600, 4 from 2400 (or 1800×1100).
+- No pane is cut below 440×280 points, except that a single pane always gets one side pane, even in a narrow window. Side by side comes first; `--direction` is ignored. At most 2 panes in a center narrower than 1600 points, 3 from 1600, 4 from 2400 (or 1800×1100).
 - When nothing fits, the tab is only added to a tab bar and the result says `listed: true`.
 - The user's workspace and active tab do not change.
 
