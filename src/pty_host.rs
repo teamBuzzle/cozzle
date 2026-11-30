@@ -11,7 +11,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -47,6 +47,8 @@ struct Session {
     status: Mutex<Option<Value>>,
     /// 마지막 출력·입력 때와 출력 흐름. 일하는지 앱과 같은 방법(`agent_state::decide`)으로 가늠한다.
     seen: Mutex<Seen>,
+    /// The monitor saw the shell exit; it closes the terminal on the next tick if output has not ended it.
+    exited: AtomicBool,
 }
 
 #[derive(Default)]
@@ -61,6 +63,8 @@ struct Host {
     sessions: Mutex<HashMap<u64, Arc<Session>>>,
     next: AtomicU64,
     ever: AtomicBool,
+    /// Spawns not yet in `sessions`; the host must not exit under them. Changed with `sessions` locked.
+    spawning: AtomicUsize,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -69,6 +73,42 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 fn send(conn: &Conn, frame: &Frame) -> bool {
     write_frame(&mut *lock(conn), frame).is_ok()
+}
+
+/// Like `send`, but `None` instead of waiting while another thread writes to a slow client,
+/// so the monitor never stalls all terminals behind one.
+fn send_now(conn: &Conn, frame: &Frame) -> Option<bool> {
+    let mut stream = match conn.try_lock() {
+        Ok(stream) => stream,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    Some(write_frame(&mut *stream, frame).is_ok())
+}
+
+/// Ends a terminal: tells the attached app and forgets it. Safe to call twice.
+fn finish(host: &Host, id: u64, s: &Session, status: Option<portable_pty::ExitStatus>) {
+    let exit = json!({
+        "t": "exit",
+        "code": status.as_ref().map(|s| s.exit_code()),
+        "signal": status.as_ref().and_then(|s| s.signal().map(str::to_owned)),
+    });
+    let client = lock(&s.out).client.take();
+    if let Some(c) = client {
+        send(&c, &Frame::Json(exit));
+    }
+    lock(&host.sessions).remove(&id);
+}
+
+/// Hangs up the shell's process group like a closed terminal, then makes sure the shell ends.
+fn hang_up(s: &Session) {
+    if let Ok(pgid) = libc::pid_t::try_from(s.pid)
+        && pgid > 0
+    {
+        // SAFETY: a plain signal to the group the shell leads (it called setsid).
+        unsafe { libc::killpg(pgid, libc::SIGHUP) };
+    }
+    let _ = lock(&s.child).kill();
 }
 
 pub fn run() -> ExitCode {
@@ -88,13 +128,33 @@ fn random_token() -> std::io::Result<String> {
 }
 
 fn serve() -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     pty_proto::private_dir()?;
     let socket = pty_proto::socket_path().ok_or(std::io::ErrorKind::NotFound)?;
     let token_file = pty_proto::token_path().ok_or(std::io::ErrorKind::NotFound)?;
-    // 이미 도는 호스트가 있으면 그쪽을 쓴다.
-    if UnixStream::connect(&socket).is_ok() {
-        return Ok(());
+    // One host per socket: a second one starting at the same time would replace the first one's socket and token.
+    let lock_file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(socket.with_extension("lock"))?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        // 이미 도는 호스트가 있으면 그쪽을 쓴다.
+        if UnixStream::connect(&socket).is_ok() {
+            return Ok(());
+        }
+        // SAFETY: flock on a file this function keeps open; the lock lasts until the process ends.
+        if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            break;
+        }
+        // The holder is starting (socket soon) or exiting (lock soon free).
+        if Instant::now() > deadline {
+            return Err(std::io::ErrorKind::WouldBlock.into());
+        }
+        std::thread::sleep(Duration::from_millis(30));
     }
     let _ = std::fs::remove_file(&socket);
     let token = random_token()?;
@@ -117,16 +177,30 @@ fn serve() -> std::io::Result<()> {
             let mut tick = 0u32;
             loop {
                 std::thread::sleep(Duration::from_millis(300));
-                let sessions: Vec<_> = lock(&host.sessions).values().cloned().collect();
-                for session in &sessions {
+                let sessions: Vec<_> = lock(&host.sessions)
+                    .iter()
+                    .map(|(id, s)| (*id, s.clone()))
+                    .collect();
+                for (id, session) in &sessions {
                     watch_foreground(session);
+                    // A job that keeps the terminal open (for example one that left the session) keeps
+                    // output from ending, so also watch the shell itself. Wait one tick for its last output.
+                    let status = session.child.try_lock().ok().and_then(|mut c| c.try_wait().ok()?);
+                    if status.is_some() && session.exited.swap(true, Ordering::Relaxed) {
+                        finish(&host, *id, session, status);
+                    }
                 }
+                let sessions: Vec<_> = sessions.into_iter().map(|(_, s)| s).collect();
                 tick = tick.wrapping_add(1);
                 if tick.is_multiple_of(WORK_EVERY) {
                     awake.update(&sessions);
                 }
                 let ever = host.ever.load(Ordering::Relaxed);
-                if sessions.is_empty() && (ever || started.elapsed() > IDLE) {
+                let live = lock(&host.sessions);
+                if live.is_empty()
+                    && host.spawning.load(Ordering::Relaxed) == 0
+                    && (ever || started.elapsed() > IDLE)
+                {
                     let _ = std::fs::remove_file(&socket);
                     let _ = std::fs::remove_file(&token_file);
                     std::process::exit(0);
@@ -181,7 +255,7 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                 }
             }
             Frame::Json(m) => match m["t"].as_str().unwrap_or("") {
-                "spawn" if session.is_none() => match spawn(host, &m) {
+                "spawn" if session.is_none() => match spawning(host, || spawn(host, &m)) {
                     Ok((id, s)) => {
                         attach(&s, &conn, &m, false);
                         send(
@@ -220,7 +294,7 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                 }
                 "kill" => {
                     if let Some(s) = &session {
-                        let _ = lock(&s.child).kill();
+                        hang_up(s);
                     }
                 }
                 "list" => {
@@ -228,8 +302,9 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                     send(&conn, &Frame::Json(json!({"t": "sessions", "ids": ids})));
                 }
                 "shutdown" => {
-                    for s in lock(&host.sessions).values() {
-                        let _ = lock(&s.child).kill();
+                    let all: Vec<_> = lock(&host.sessions).values().cloned().collect();
+                    for s in all {
+                        hang_up(&s);
                     }
                 }
                 _ => {}
@@ -259,7 +334,8 @@ fn program_status_events(s: &Session, events: Vec<program_status::Event>) {
             program_status::Event::Status { state, kind } => {
                 let message = json!({"t": "status", "state": state, "kind": kind});
                 *lock(&s.status) = Some(message.clone());
-                if let Some(c) = lock(&s.out).client.clone() {
+                let client = lock(&s.out).client.clone();
+                if let Some(c) = client {
                     send(&c, &Frame::Json(message));
                 }
             }
@@ -295,6 +371,19 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) {
         std::thread::sleep(Duration::from_millis(30));
     }
     let _ = master.resize(want);
+}
+
+/// Runs a spawn counted in `spawning`, so the monitor does not exit while the shell is being started
+/// (the session is listed only after it runs).
+fn spawning<T>(host: &Host, f: impl FnOnce() -> T) -> T {
+    {
+        let _sessions = lock(&host.sessions);
+        host.spawning.fetch_add(1, Ordering::Relaxed);
+    }
+    let result = f();
+    let _sessions = lock(&host.sessions);
+    host.spawning.fetch_sub(1, Ordering::Relaxed);
+    result
 }
 
 fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
@@ -352,6 +441,7 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
         fg: Mutex::new(None),
         status: Mutex::new(None),
         seen: Mutex::default(),
+        exited: AtomicBool::new(false),
     });
     lock(&host.sessions).insert(id, session.clone());
     host.ever.store(true, Ordering::Relaxed);
@@ -374,28 +464,25 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
             }
             // 묶음으로 싸인 OSC 7501도 푼 뒤에 읽는다.
             program_status_events(&s, scan.feed(&data));
-            let mut out = lock(&s.out);
-            out.ring.extend(&data);
-            let over = out.ring.len().saturating_sub(RING);
-            out.ring.drain(..over);
-            let gone = out
-                .client
-                .as_ref()
-                .is_some_and(|c| !send(c, &Frame::Data(data)));
-            if gone {
-                out.client = None;
+            // Send outside the `out` lock: a slow client must not hold up the monitor, which reads it.
+            let client = {
+                let mut out = lock(&s.out);
+                out.ring.extend(&data);
+                let over = out.ring.len().saturating_sub(RING);
+                out.ring.drain(..over);
+                out.client.clone()
+            };
+            if let Some(c) = client
+                && !send(&c, &Frame::Data(data))
+            {
+                let mut out = lock(&s.out);
+                if out.client.as_ref().is_some_and(|now| Arc::ptr_eq(now, &c)) {
+                    out.client = None;
+                }
             }
         }
         let status = lock(&s.child).wait().ok();
-        let exit = json!({
-            "t": "exit",
-            "code": status.as_ref().map(|s| s.exit_code()),
-            "signal": status.as_ref().and_then(|s| s.signal().map(str::to_owned)),
-        });
-        if let Some(c) = lock(&s.out).client.take() {
-            send(&c, &Frame::Json(exit));
-        }
-        lock(&host.sessions).remove(&id);
+        finish(&host, id, &s, status);
     });
     Ok((id, session))
 }
@@ -480,10 +567,14 @@ fn watch_foreground(s: &Session) {
     if lock(&s.fg).as_ref().is_some_and(|m| *m == message) {
         return;
     }
-    *lock(&s.fg) = Some(message.clone());
-    if let Some(c) = lock(&s.out).client.clone() {
-        send(&c, &Frame::Json(message));
+    let client = lock(&s.out).client.clone();
+    // While the reader is busy writing to a slow client, try again next tick instead of waiting.
+    if let Some(c) = client
+        && send_now(&c, &Frame::Json(message.clone())).is_none()
+    {
+        return;
     }
+    *lock(&s.fg) = Some(message);
 }
 
 /// 프로세스의 (이름, 인자, 작업 폴더).

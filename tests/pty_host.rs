@@ -136,3 +136,111 @@ fn host_keeps_terminals_across_reconnects() {
     assert!(!dir.join(format!("pty-v{VERSION}.sock")).exists());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Kills the host on drop so a failing test does not leave it running.
+struct Host(std::process::Child);
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn start_host(root: &Path) -> (Host, PathBuf, String) {
+    let _ = std::fs::remove_dir_all(root);
+    std::fs::create_dir_all(root).unwrap();
+    let dir = root.join("cozzle");
+    let host = Command::new(env!("CARGO_BIN_EXE_cozzle-cli"))
+        .arg("pty-host")
+        .env("XDG_RUNTIME_DIR", root)
+        .spawn()
+        .unwrap();
+    let host = Host(host);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(t) = std::fs::read_to_string(dir.join(format!("pty-v{VERSION}.token")))
+            && t.len() == 64
+            && UnixStream::connect(dir.join(format!("pty-v{VERSION}.sock"))).is_ok()
+        {
+            return (host, dir, t);
+        }
+        assert!(Instant::now() < deadline, "host did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A background job that keeps the terminal open must not keep a dead shell's tab alive.
+#[test]
+fn shell_exit_closes_terminal_despite_background_job() {
+    let root = std::env::temp_dir().join(format!("cozzle-pty-bg-{}", std::process::id()));
+    let (mut host, dir, token) = start_host(&root);
+    let mut a = connect(&dir, &token);
+    json_reply(&mut a, "welcome");
+    // The job leaves the session, so the terminal stays open after the shell exits on Linux.
+    let script = "perl -MPOSIX -e 'setsid; sleep 60' & echo job-$!.; exit 3";
+    write_frame(
+        &mut a,
+        &Frame::Json(json!({
+            "t": "spawn", "program": "/bin/sh", "argv": ["/bin/sh", "-c", script],
+            "env": [["PATH", "/usr/bin:/bin"]], "cwd": "/", "rows": 24, "cols": 80,
+        })),
+    )
+    .unwrap();
+    json_reply(&mut a, "spawned");
+    let text = output_until(&mut a, ".");
+    let job: i32 = text
+        .split("job-")
+        .nth(1)
+        .and_then(|t| t.split('.').next())
+        .and_then(|p| p.trim().parse().ok())
+        .unwrap();
+    let exit = json_reply(&mut a, "exit");
+    // SAFETY: a plain signal to the job this test started.
+    unsafe { libc::kill(job, libc::SIGKILL) };
+    assert_eq!(exit["code"], 3);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while host.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "host did not exit");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Hosts started at the same time leave one host, and the token file is that host's.
+#[test]
+fn hosts_started_together_agree_on_one() {
+    let root = std::env::temp_dir().join(format!("cozzle-pty-race-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let dir = root.join("cozzle");
+    let mut hosts: Vec<Host> = (0..4)
+        .map(|_| {
+            Host(
+                Command::new(env!("CARGO_BIN_EXE_cozzle-cli"))
+                    .arg("pty-host")
+                    .env("XDG_RUNTIME_DIR", &root)
+                    .spawn()
+                    .unwrap(),
+            )
+        })
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let running = hosts
+            .iter_mut()
+            .map(|h| h.0.try_wait().unwrap().is_none())
+            .filter(|running| *running)
+            .count();
+        if running == 1 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{running} hosts still running");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let token = std::fs::read_to_string(dir.join(format!("pty-v{VERSION}.token"))).unwrap();
+    let mut a = connect(&dir, &token);
+    json_reply(&mut a, "welcome");
+    drop(hosts);
+    let _ = std::fs::remove_dir_all(&root);
+}
