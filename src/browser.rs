@@ -30,7 +30,7 @@ fn private_script(post: &str) -> String {
 
 /// The sender for systems without script worlds: the secret is added with `+` so page code that
 /// hooks JSON serialization never sees it, and the poster is taken before page scripts run.
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(not(target_os = "macos"), test))]
 fn secret_post(secret: &str) -> String {
     format!(
         "((post, stringify) => (message) => post('{{\"secret\":' + {secret} + ',\"m\":' + stringify(message) + '}}'))(window.ipc.postMessage.bind(window.ipc), JSON.stringify)",
@@ -2825,6 +2825,30 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// The Linux and Windows sender produces a message `page_message` accepts. node runs it; skipped
+    /// without node.
+    #[test]
+    fn secret_sender_round_trips() {
+        let Ok(node) = std::process::Command::new("node").arg("--version").output() else {
+            return;
+        };
+        if !node.status.success() {
+            return;
+        }
+        let script = format!(
+            "const window = {{ ipc: {{ postMessage: (s) => console.log(s) }} }};
+             ({})({{ kind: 'key', key: 'w', cmd: true }});",
+            super::secret_post("abc123")
+        );
+        let out = std::process::Command::new("node")
+            .args(["-e", &script])
+            .output()
+            .unwrap();
+        let body = String::from_utf8_lossy(&out.stdout);
+        let value = super::page_message(body.trim(), "abc123").expect("signed message");
+        assert_eq!(value["key"], "w");
     }
 
     #[test]
