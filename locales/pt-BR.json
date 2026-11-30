@@ -939,5 +939,6 @@
   "app.ask.allow_session": "Permitir na sessão",
   "app.ask.deny": "Negar",
   "app.ask.more": "+{n} outros",
-  "app.ask.open_terminal": "Responder no terminal"
+  "app.ask.open_terminal": "Responder no terminal",
+  "app.ask.answer_in_terminal": "Responda no terminal"
 }

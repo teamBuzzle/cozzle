@@ -939,5 +939,6 @@
   "app.ask.allow_session": "本次会话允许",
   "app.ask.deny": "拒绝",
   "app.ask.more": "另有 {n} 个",
-  "app.ask.open_terminal": "在终端中回答"
+  "app.ask.open_terminal": "在终端中回答",
+  "app.ask.answer_in_terminal": "请在终端中回答"
 }

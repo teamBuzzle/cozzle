@@ -40,6 +40,18 @@ fn tick(closed: bool, held: bool, held_for: Duration, expired: bool) -> Tick {
 
 use std::time::Duration;
 
+/// 터미널에 답 키를 보내도 되는지. 키는 지금 떠 있는 프롬프트로 들어가므로, 이 요청이 아직 그 프롬프트라고
+/// 믿을 수 있을 때만 보낸다: 훅 연결이 열려 있고(놓아줬거나 끊겼으면 그 사이 답했거나 다른 프롬프트로 바뀌었을 수 있다),
+/// 같은 터미널에 더 오래된 요청이 없고, OSC 7501 상태를 안다면 `blocked`일 때.
+fn may_send_keys(live: bool, older_on_tab: bool, status: Option<&str>) -> bool {
+    live && !older_on_tab && status.is_none_or(|s| s == "blocked")
+}
+
+/// 붙잡은 훅 연결이 열려 있는지. 놓아준 뒤·끊긴 뒤에는 답할 수 없다.
+fn live(pending: &PendingAsk) -> bool {
+    pending.reply.as_ref().is_some_and(|r| !r.is_closed())
+}
+
 impl CozzleApp {
     /// 훅이 보낸 요청을 받는다. 같은 열쇠면 다시 물은 것이라 카드를 잇는다.
     pub(super) fn receive_ask(
@@ -133,17 +145,23 @@ impl CozzleApp {
         }
     }
 
-    /// 앱에서 답할 수 있는지. 같은 터미널에 더 오래된 프롬프트가 떠 있으면 키가 그쪽에 들어가니 답하지 않는다.
-    fn answerable(&self, pending: &PendingAsk) -> bool {
+    /// 앱에서 답할 수 있는 종류인지. 같은 터미널에 더 오래된 프롬프트가 떠 있으면 키가 그쪽에 들어가니 답하지 않는다.
+    /// 훅 연결이 열려 있는지는 따로 본다(`live`). 놓아준 동안은 단추를 끄고, 다시 물으면 켠다.
+    fn answerable_kind(&self, pending: &PendingAsk) -> bool {
         if pending.ask.background {
             return !pending.ask.is_question();
         }
-        pending.ask.answerable()
-            && pending.tab.is_some()
-            && !self
-                .asks
-                .iter()
-                .any(|a| a.seq < pending.seq && !a.ask.background && a.tab == pending.tab)
+        pending.ask.answerable() && pending.tab.is_some() && !self.older_on_tab(pending)
+    }
+
+    fn answerable(&self, pending: &PendingAsk) -> bool {
+        self.answerable_kind(pending) && live(pending)
+    }
+
+    fn older_on_tab(&self, pending: &PendingAsk) -> bool {
+        self.asks
+            .iter()
+            .any(|a| a.seq < pending.seq && !a.ask.background && a.tab == pending.tab)
     }
 
     /// 답한다. 백그라운드 서브 에이전트는 훅 출력으로, 그 밖에는 그 터미널에 키를 친다.
@@ -168,6 +186,16 @@ impl CozzleApp {
             let Some(keys) = agent_ask::keys(&pending.ask, &choice) else {
                 return;
             };
+            #[cfg(unix)]
+            let status = pending
+                .tab
+                .and_then(crate::pty_client::program_status)
+                .map(|(state, _)| state);
+            #[cfg(not(unix))]
+            let status: Option<String> = None;
+            if !may_send_keys(live(pending), self.older_on_tab(pending), status.as_deref()) {
+                return;
+            }
             let Some(terminal) = pending
                 .tab
                 .and_then(|id| self.find_tab(id))
@@ -222,7 +250,9 @@ impl CozzleApp {
         })?;
         let (title, _) = self.ask_text(&pending.ask, pending.tab);
         let seq = pending.seq;
-        let can = self.answerable(pending);
+        let can = self.answerable_kind(pending);
+        // 놓아줬거나 끊긴 요청: 단추를 끄고 터미널에서 답하게 한다. 다시 물으면 살아난다.
+        let stale = can && !live(pending);
         let ask = &pending.ask;
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
@@ -368,12 +398,22 @@ impl CozzleApp {
                         .child(body),
                 )
             })
+            .when(stale, |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child(tr("app.ask.answer_in_terminal")),
+                )
+            })
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .justify_end()
                     .gap(px(6.))
+                    // 꺼진 단추는 눌러도 `answer_ask`가 거른다.
+                    .when(stale, |d| d.opacity(0.4))
                     .children(buttons),
             );
         Some(
@@ -421,7 +461,7 @@ fn question_text(ask: &Ask) -> String {
 #[cfg(test)]
 mod tests {
     // `super::*`는 앱 모듈의 이름(테스트 매크로 포함)을 끌고 와 `#[test]`를 가린다. 쓰는 것만 가져온다.
-    use super::{Tick, question_text, tick};
+    use super::{Tick, may_send_keys, question_text, tick};
     use crate::agent_ask::Ask;
     use std::time::Duration;
 
@@ -435,6 +475,21 @@ mod tests {
         // 놓아준 뒤에는 다시 물을 때까지 두고, 그 시간이 지나면 거둔다.
         assert_eq!(tick(true, false, s(30), false), Tick::Keep);
         assert_eq!(tick(true, false, s(30), true), Tick::Drop);
+    }
+
+    #[test]
+    fn keys_only_to_live_blocked_prompt() {
+        assert!(may_send_keys(true, false, None));
+        assert!(may_send_keys(true, false, Some("blocked")));
+        // 놓아줬거나 거둘 때가 됐거나 끊긴 요청(훅 연결 없음)에는 키를 보내지 않는다.
+        assert!(!may_send_keys(false, false, None));
+        assert!(!may_send_keys(false, false, Some("blocked")));
+        // 같은 터미널에 더 오래된 요청이 있으면 키가 그쪽에 들어간다.
+        assert!(!may_send_keys(true, true, Some("blocked")));
+        // 프롬프트가 이미 사라졌다고 알린 터미널.
+        for state in ["working", "idle", "done", "error"] {
+            assert!(!may_send_keys(true, false, Some(state)));
+        }
     }
 
     #[test]

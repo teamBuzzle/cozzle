@@ -160,7 +160,7 @@ When Claude Code asks for a permission, a question (`AskUserQuestion`) or a plan
 
 - **Allow**, **Allow for Session** (when Claude Code offers a rule), **Deny**, or an option of a single-choice question. cozzle answers by typing in that terminal, one key every 0.15 seconds: `1`, `2`, `Esc`, or the option number. Claude Code ignores a hook's answer while its own prompt is shown. Questions with several parts or multiple choice, options without a number (10 or more) and a request behind an older prompt in the same terminal show **Answer in Terminal** instead.
 - Subagents running in the background ask only through the hook; there is no prompt in the terminal and keys would land in your input box. cozzle answers those through the hook, and shows their card even while you look at the tab.
-- If you answer in the terminal, Claude Code ends the hook and the card goes away. The hook waits up to 20 seconds at a time and asks again with the same request; a card that is not asked again within 8 seconds goes away.
+- If you answer in the terminal, Claude Code ends the hook and the card goes away. The hook waits up to 20 seconds at a time and asks again with the same request; a card that is not asked again within 8 seconds goes away. Between those, the buttons are off and the card says **Answer in the terminal**, since the prompt may have changed; they come back when the hook asks again. cozzle also types nothing when Claude Code has reported (OSC 7501) that it is no longer waiting. The notification buttons follow the same checks.
 - When cozzle is not running, is an older version or the input is not understood, the hook prints nothing and exits 0, so Claude Code asks as usual. It does nothing for `claude -p` and the SDK.
 
 ## See agent status in the sidebar
