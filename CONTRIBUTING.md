@@ -1,6 +1,6 @@
 # Contributing
 
-cozzle is built by the Buzzle team. **We don't accept pull requests from outside the team** — any that are opened are closed automatically.
+cozzle is built by the Buzzle team. **We don't accept pull requests from outside the team** — any that are opened are closed automatically. This keeps every change reviewed by the people who answer for the app's security and its privacy promises.
 
 You can still help a lot through issues:
 
