@@ -1001,15 +1001,18 @@ fn save_status(dir: &std::path::Path, value: &Value, input: &[u8]) {
 /// 사용자 상태 줄 명령을 Claude Code처럼 셸로 돌린다. 시간을 넘기거나 실패하면 `None`.
 fn run_status_command(command: &str, cwd: &std::path::Path, input: &[u8]) -> Option<Vec<u8>> {
     use std::process::{Command, Stdio};
-    let mut child = Command::new("sh")
+    let mut cmd = Command::new("sh");
+    cmd
         .args(["-c", command])
         .current_dir(cwd)
         .env("COZZLE_STATUSLINE", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    // Its own process group, so a timeout also stops what it started in the background.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let mut child = cmd.spawn().ok()?;
     let mut stdin = child.stdin.take()?;
     let input = input.to_vec();
     // 입력·출력을 따로 흘려 파이프가 차서 멈추지 않게 한다.
@@ -1017,26 +1020,40 @@ fn run_status_command(command: &str, cwd: &std::path::Path, input: &[u8]) -> Opt
         let _ = stdin.write_all(&input);
     });
     let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
+    let (sent, output) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut out = Vec::new();
         let _ = std::io::Read::read_to_end(&mut stdout, &mut out);
-        out
+        let _ = sent.send(out);
     });
-    let start = std::time::Instant::now();
+    let stop = |child: &mut std::process::Child| {
+        #[cfg(unix)]
+        if let Ok(group) = libc::pid_t::try_from(child.id()) {
+            // SAFETY: a plain signal to the process group created above.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    let deadline = std::time::Instant::now() + STATUSLINE_TIMEOUT;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < STATUSLINE_TIMEOUT => {
+            Ok(None) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             _ => {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop(&mut child);
                 return None;
             }
         }
     }
-    reader.join().ok()
+    // A background job that kept stdout open would make the read wait forever.
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    output.recv_timeout(left).ok().or_else(|| {
+        stop(&mut child);
+        None
+    })
 }
 
 /// 안내 글을 cozzle 캐시 폴더의 고정 파일 `name`에 둔다. 내용이 같으면 다시 쓰지 않는다.
@@ -1281,5 +1298,9 @@ mod tests {
         let out = run_status_command("cat; printf ' ok'", &tmp, b"in").unwrap();
         assert_eq!(out, b"in ok");
         assert_eq!(run_status_command("sleep 30", &tmp, b"").as_deref(), None);
+        // A background job holding stdout ends at the timeout instead of hanging the status line.
+        let started = std::time::Instant::now();
+        assert_eq!(run_status_command("sleep 30 & echo x", &tmp, b"").as_deref(), None);
+        assert!(started.elapsed() < STATUSLINE_TIMEOUT + std::time::Duration::from_secs(2));
     }
 }
