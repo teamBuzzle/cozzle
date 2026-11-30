@@ -165,6 +165,8 @@ fn menus() -> Vec<Menu> {
             I::action(tr("shortcuts.toggle_inspector"), ToggleInspector),
             I::action(tr("shortcuts.toggle_workspace"), ToggleWorkspace),
             I::action(tr("shortcuts.toggle_split"), ToggleSplit),
+            I::action(tr("shortcuts.split_right"), SplitRight),
+            I::action(tr("shortcuts.split_down"), SplitDown),
             I::action(tr("shortcuts.focus_left_pane"), FocusLeftPane),
             I::action(tr("shortcuts.focus_right_pane"), FocusRightPane),
             sep(),

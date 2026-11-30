@@ -516,17 +516,7 @@ impl CozzleApp {
             "menu_open": self.menu.is_some(),
             "first_responder": first_responder(),
             // 나눠 보기 몫과 방향(경계를 끈 결과를 화면을 찍지 않고 본다).
-            "split": self.active_split().map(|s| {
-                let b = s.bounds.get();
-                serde_json::json!({
-                    "shown": s.shown,
-                    "active": s.active,
-                    "ratio": s.ratio,
-                    "down": s.down,
-                    "handle_hovered": s.hovered.get(),
-                    "bounds": [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)],
-                })
-            }),
+            "split": self.split_dump(),
             "workspace": self.workspaces.get(self.active_workspace).map(|w| w.root.display().to_string()),
             "agents": self.ai_edit_targets(cx).iter().map(|t| serde_json::json!({
                 "agent": t.agent.label(),

@@ -15,11 +15,11 @@ UI labels below are given in English. The user's UI may be in another language, 
 </background_programs>
 
 <tabs>
-- When the user needs to see something now (a result page, a reproduction, something to review), show it beside their current view with `--split` (`browser open <url> --split`, `tab split <id>`); their view stays.
-- When the user does not need to see it (server logs, builds, tests), create the tab without `--split` or `--focus`; `tab new` never changes what the user sees by itself.
+- When the user needs to see something now (a result page, a reproduction, something to review), show it beside their current view with `--split` (`browser open <url> --split`, `tab split <id>`, `open <file>`); their view stays. If the result has `listed: true`, there was no room for another pane and the tab is only in a tab bar, so tell the user its name.
+- When the user does not need to see it (server logs, builds, tests), create the tab without `--split` or `--focus`; it goes into a tab bar and does not change what the user sees.
 - Use `--focus` only when the user asks you to switch to that tab, because it replaces their view.
 - Keep the tab count down: reuse tabs by giving the same `--name` to the same purpose (`tab new terminal --name dev-server`, `browser open <url> --name preview`), and close temporary tabs when done.
-- In split view each pane has its own tab bar and new tabs land in the pane the user is looking at; use `--split` to put one in the other pane. Closing a pane's last tab ends the split.
+- cozzle places `--split` tabs itself: it never changes the pane the user types in or the pane of your terminal, cuts that pane once (keeping 60%), then reuses the largest other pane, and keeps panes at least 440x280 points, side by side first. `--direction` is accepted but ignored.
 - Browser tabs are shared with the user. Do not close the tab they are looking at; open another with `--name` or `--new` when you need to keep their page.
 - When you point the user at a file or line, open it with `cozzle open <file> --line N` instead of only writing the path.
 - When you finish or need the user's input, send `cozzle notify "<title>" "<body>"`. It goes to the in-app list and, unless the user turned system notifications off, to the OS. Send it for completions and requests only, not progress.
@@ -119,7 +119,7 @@ Use `cozzle settings` to check values when terminal or browser behavior differs 
 
 <command_reference>
 Browser (all take `--tab <id>`/`--name <name>`):
-cozzle browser open <url> [--split [--direction right|down]] [--new] [--name <name>] [--focus]  # reuse the target tab (or the named one, created if missing), wait for load (ok: false after --timeout); --new: new tab. Fails with the reason when the load is cancelled (e.g. by a later open) or fails, or the page stays (204, download, blocked)
+cozzle browser open <url> [--split] [--new] [--name <name>] [--focus]  # reuse the target tab (or the named one, created if missing), wait for load (ok: false after --timeout); --new: new tab. Fails with the reason when the load is cancelled (e.g. by a later open) or fails, or the page stays (204, download, blocked)
 cozzle browser back | forward | reload    # wait like open; back/forward fail when there is no history entry
 cozzle browser info                       # url of the page shown now (not a load still in progress), title
 cozzle browser tabs                       # id, url, title, visible, opener
@@ -160,10 +160,10 @@ cozzle browser devtools                   # open the web inspector for the user
 cozzle browser extensions                 # name, version, enabled, @match
 Tabs and workspaces:
 cozzle status                             # all workspaces and tabs
-cozzle tab list                           # visible: main|split|hidden; pane: 1 left/top, 2 right/bottom, null unsplit
-cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split [--direction right|down]] [--new] [--focus]  # same command and folder is reused (reused: running|rerun); same name and kind too (terminals only when idle; idle|rerun); --new forces a new tab
-cozzle tab split <id> [--direction right|down]  # show it in the other pane, creating the split if needed
-cozzle tab unsplit                        # close the split; tabs stay, pane 2 tabs follow pane 1
+cozzle tab list                           # visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit
+cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus]  # same command and folder is reused (reused: running|rerun); same name and kind too (terminals only when idle; idle|rerun); --new forces a new tab
+cozzle tab split <id>                     # show it beside the user's view; listed: true when there was no room
+cozzle tab unsplit                        # merge all panes into one; tabs stay open
 cozzle tab run <id|self> <command>        # type and press Enter
 cozzle tab send <id|self> <text>          # type without Enter
 cozzle tab read <id|self> [--lines 40]    # terminal screen text
@@ -174,7 +174,7 @@ cozzle worktree list                      # branch, path, changes, workspace (nu
 cozzle worktree merge [branch]            # no branch: this worktree; uncommitted changes refuse; conflicts stop for the user
 cozzle worktree remove [branch] [--yes]   # keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
 Other:
-cozzle open <file> [--line N]             # editor tab; switches to it if already open
+cozzle open <file> [--line N]             # editor tab beside the user's view (like --split); listed: true when there was no room
 cozzle agents [id|self]                   # subagents of that tab's Claude Code or Codex (name, type, state, elapsed, parent)
 cozzle agent config
 cozzle settings [list|get <key>] [--scope user|workspace]  # no scope: effective (default < user < workspace); workspace: only overridden keys; keys as in settings.json (terminalFontSize, browser.zoom)

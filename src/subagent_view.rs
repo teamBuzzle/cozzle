@@ -398,13 +398,12 @@ impl CozzleApp {
     }
 
     /// 서브에이전트를 연다. 이미 열려 있으면 그 탭으로 간다.
-    /// 새 탭은 보던 탭 바로 옆에 둔다. `split`이면 옆 칸에 보인다.
+    /// 새 탭은 보던 탭 바로 옆에 두고 리더 옆 칸에 보인다(`show_beside`).
     /// tmux 창에서 도는 팀원은 그 창에 붙는 터미널 탭, 나머지는 진행 보기 탭이다.
     fn open_subagent(
         &mut self,
         workspace: usize,
         agent: &Subagent,
-        split: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -441,9 +440,23 @@ impl CozzleApp {
             (workspace, at)
         });
         let id = self.workspaces[w].tabs[t].id;
-        if !(split && self.split_with(id, false).is_ok()) {
-            self.select_tab(w, t);
-        }
+        // 리더(이 서브에이전트를 띄운 탭)와, 같은 리더의 다른 서브에이전트·팀원 탭.
+        let (leader, mates) = match self.sub.lists.iter().find(|(_, (_, agents))| {
+            agents.iter().any(|a| view_key(a) == key)
+        }) {
+            Some((&leader, (_, agents))) => {
+                let keys: HashSet<String> = agents.iter().map(view_key).collect();
+                let mates: Vec<usize> = self.workspaces[w]
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab_view_key(tab).is_some_and(|k| keys.contains(&k)))
+                    .map(|tab| tab.id)
+                    .collect();
+                (Some(leader), mates)
+            }
+            None => (None, Vec::new()),
+        };
+        self.show_beside(id, leader, &mates);
         self.focus_active(window, cx);
     }
 
@@ -492,7 +505,7 @@ impl CozzleApp {
                 crate::menu::item(
                     tr("agent.subagent.view_log"),
                     move |this: &mut Self, window, cx| {
-                        this.open_subagent(workspace, &agent, false, window, cx);
+                        this.open_subagent(workspace, &agent, window, cx);
                         cx.notify();
                     },
                 )
@@ -614,9 +627,8 @@ impl CozzleApp {
                                 }
                             }),
                         )
-                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                            let split = event.modifiers().platform;
-                            this.open_subagent(workspace, &clicked, split, window, cx);
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.open_subagent(workspace, &clicked, window, cx);
                             cx.notify();
                         }))
                         .child(mark)
@@ -994,18 +1006,17 @@ impl CozzleApp {
             .collect();
         json!({
             "tabs": tabs,
-            "split": self.active_split().is_some(),
+            "split": self.is_split(),
             "sidebar": sidebar,
             "views": views,
         })
     }
 
-    /// 디버그 빌드의 `COZZLE_TEST_INPUT` `open-subagent <이름> [split]`: 사이드바 줄을 누른 것과 같다.
+    /// 디버그 빌드의 `COZZLE_TEST_INPUT` `open-subagent <이름>`: 사이드바 줄을 누른 것과 같다.
     #[cfg(debug_assertions)]
     pub(crate) fn open_subagent_named(
         &mut self,
         name: &str,
-        split: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1019,7 +1030,7 @@ impl CozzleApp {
             })
         });
         if let Some((w, agent)) = found {
-            self.open_subagent(w, &agent, split, window, cx);
+            self.open_subagent(w, &agent, window, cx);
             cx.notify();
         }
     }

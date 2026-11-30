@@ -202,7 +202,7 @@ impl CozzleApp {
                     self.settings_tab = SettingsTab::Browser;
                 }
                 if w != self.active_workspace {
-                    self.select_tab(w, 0);
+                    self.show_workspace(w);
                     self.focus_active(window, cx);
                 }
                 self.workspaces[w].open = true;

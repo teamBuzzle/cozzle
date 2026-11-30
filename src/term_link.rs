@@ -487,13 +487,12 @@ impl CozzleApp {
             self.workspaces[w].tabs[t].url = Some(url);
             return;
         };
-        let pane = self.active_split().map(|split| split.active);
-        match pane {
-            Some(pane) if self.pane_of(w, t) != Some(pane) => {
-                let id = self.workspaces[w].tabs[t].id;
-                self.move_to_pane(id, pane, None);
-            }
-            _ => self.select_tab(w, t),
+        let id = self.workspaces[w].tabs[t].id;
+        let pane = self.layout().focused;
+        if self.is_split() && self.layout().pane_of(id) != Some(pane) {
+            self.move_to_pane(id, pane, None);
+        } else {
+            self.select_tab(w, t);
         }
         self.focus_active(window, cx);
         cx.notify();

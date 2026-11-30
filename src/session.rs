@@ -63,7 +63,8 @@ pub struct Side {
     pub hidden: bool,
 }
 
-/// 나눠 보던 두 칸. 탭은 워크스페이스 안의 순서로 적는다.
+/// 예전 파일의 나눠 보던 두 칸. 지금은 읽기만 하고 칸 트리(`SavedWorkspace::layout`)로 옮긴다.
+/// 탭은 워크스페이스 안의 순서로 적는다.
 pub struct SavedSplit {
     pub workspace: usize,
     /// 칸마다 보이던 탭.
@@ -78,6 +79,8 @@ pub struct SavedSplit {
 pub struct SavedWorkspace {
     pub root: PathBuf,
     pub open: bool,
+    /// 칸 트리(`pane_tree::Layout::to_json`). 예전 파일에는 없고 `Saved::split`을 옮겨 쓴다.
+    pub layout: Option<Value>,
     pub tabs: Vec<SavedTab>,
 }
 
@@ -190,6 +193,7 @@ fn to_json(saved: &Saved) -> Value {
         "workspaces": saved.workspaces.iter().map(|ws| json!({
             "root": ws.root,
             "open": ws.open,
+            "layout": ws.layout,
             "tabs": ws.tabs.iter().map(|tab| json!({
                 "id": tab.id,
                 "kind": kind_name(tab.kind),
@@ -227,6 +231,7 @@ fn from_json(value: &Value) -> Option<Saved> {
             Some(SavedWorkspace {
                 root: PathBuf::from(ws["root"].as_str()?),
                 open: ws["open"].as_bool().unwrap_or(true),
+                layout: ws.get("layout").filter(|v| v.is_object()).cloned(),
                 tabs: ws["tabs"]
                     .as_array()
                     .into_iter()
@@ -447,6 +452,7 @@ mod tests {
             workspaces: vec![SavedWorkspace {
                 root: "/tmp/a".into(),
                 open: false,
+                layout: Some(json!({ "root": { "tabs": [0, 1], "active": 1 }, "focused": 0 })),
                 tabs: vec![
                     SavedTab {
                         id: Some(7),
@@ -553,6 +559,7 @@ mod tests {
         assert_eq!((tabs[0].id, tabs[1].id), (Some(7), None));
         assert_eq!(tabs[1].url.as_deref(), Some("http://localhost:3000"));
         assert!(!back.workspaces[0].open);
+        assert_eq!(back.workspaces[0].layout, saved.workspaces[0].layout);
         assert!(tabs[2].kind == TabKind::Editor && tabs[2].preview && !tabs[0].preview);
         assert_eq!(
             tabs[2].file.as_deref(),
@@ -593,6 +600,7 @@ mod tests {
             workspaces: vec![SavedWorkspace {
                 root: "/tmp/a".into(),
                 open: true,
+                layout: None,
                 tabs: vec![
                     tab(TabKind::Shell, shell.clone()),
                     tab(TabKind::Browser, Restore::default()),

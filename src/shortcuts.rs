@@ -44,6 +44,8 @@ actions!(
         SaveFile,
         ToggleMarkdownView,
         ToggleSplit,
+        SplitRight,
+        SplitDown,
         FocusLeftPane,
         FocusRightPane,
         ShowShortcuts,
@@ -181,7 +183,8 @@ pub fn table() -> Vec<Shortcut> {
         row(tr("shortcuts.new_browser_tab"), "cmd-shift-b", NewBrowser),
         row(tr("shortcuts.new_graph_tab"), "cmd-shift-h", NewGraph),
         row(tr("common.close_tab"), "cmd-w", CloseTab),
-        row(tr("shortcuts.duplicate_tab"), "cmd-shift-d", DuplicateTab),
+        // ⇧⌘D는 아래로 나누기가 쓴다. 탭 복제는 탭 메뉴·명령 팔레트에 남는다.
+        command(tr("shortcuts.duplicate_tab"), DuplicateTab),
         row(tr("shortcuts.rename_tab"), "f2", RenameTab),
         row(tr("shortcuts.next_tab"), "cmd-shift-]", NextTab),
         row(tr("shortcuts.previous_tab"), "cmd-shift-[", PreviousTab),
@@ -247,6 +250,8 @@ pub fn table() -> Vec<Shortcut> {
             ToggleMarkdownView,
         ),
         row(tr("shortcuts.toggle_split"), "cmd-\\", ToggleSplit),
+        row(tr("shortcuts.split_right"), "cmd-d", SplitRight),
+        row(tr("shortcuts.split_down"), "cmd-shift-d", SplitDown),
         row(
             tr("shortcuts.focus_left_pane"),
             "cmd-alt-left",

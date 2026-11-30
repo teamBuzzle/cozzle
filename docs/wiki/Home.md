@@ -45,7 +45,7 @@ If Releases is empty, the first release has not been published yet, so build fro
 | Area | What it holds |
 |---|---|
 | Left sidebar | Workspaces (folders), their tabs, and the subagents of each tab. **New tab** (새 탭) and **New workspace** (새 워크스페이스) buttons |
-| Center | The tab bar and the current tab. You can split it to show two tabs side by side |
+| Center | The tab bar and the current tab. You can split it into panes to show several tabs at once |
 | Right panel | Four icon tabs: Files, Source Control, Search, Agent. The bell button opens notifications and the gear button opens settings |
 | Status bar | Model, remaining plan limits and remaining context of Claude Code or Codex running in a cozzle terminal. On the right, the working folder of the current tab |
 | Menu bar (macOS) | cozzle, File, Edit, View, Go, Window and Help menus[^menubar] |

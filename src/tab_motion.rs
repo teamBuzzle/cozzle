@@ -2,7 +2,7 @@
 //!
 //! 끄는 탭은 포인터를 따라 목록 위를 미끄러지고, 다른 탭은 비켜서 새 자리로 옮겨 간다.
 //! 놓으면 끌던 탭이 제자리로 스르륵 안착한다. 모델 순서는 놓을 때 한 번만 바꾸고,
-//! 그 사이에는 보이는 자리만 바꾼다. 가운데 영역 오른쪽·아래 가장자리에 놓으면 나눠 본다.
+//! 그 사이에는 보이는 자리만 바꾼다. 칸 본문 가장자리에 놓으면 그쪽에 나누고, 가운데에 놓으면 그 칸으로 옮긴다.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -11,7 +11,9 @@ use std::time::Instant;
 
 use super::*;
 
+use crate::i18n::tr;
 use crate::motion::{MOVE as SLIDE, ease_out};
+use crate::pane_tree::Edge;
 
 /// 끌고 있는 탭.
 #[derive(Clone)]
@@ -19,7 +21,7 @@ pub(super) struct DraggedTab {
     pub id: usize,
     pub workspace: usize,
     pub index: usize,
-    /// 끌기 시작한 칸. 나누지 않았으면 0.
+    /// 끌기 시작한 칸 id.
     pub pane: usize,
     pub place: RenamePlace,
     pub label: SharedString,
@@ -109,16 +111,10 @@ impl Render for DragPreview {
     }
 }
 
-/// 본문에 놓으면 나눌 자리. 나눌 방향과, 끈 탭이 첫 칸(왼쪽·위)으로 가는지.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) struct Zone {
-    pub down: bool,
-    pub first: bool,
-}
-
-/// 본문 안 포인터 자리(0~1)에서 가장 가까운 가장자리. 가장자리에서 1/3 안쪽까지만 친다.
-fn zone_at(x: f32, y: f32) -> Option<Zone> {
-    let side = |down, first| Zone { down, first };
+/// 칸 본문 안 포인터 자리(0~1)에서 가장 가까운 가장자리. 그쪽 길이의 30% 안쪽까지만 친다.
+/// 탭 줄은 본문 밖이라 가장자리로 치지 않는다(탭 줄 위에 놓으면 그 칸에 합류한다).
+fn zone_at(x: f32, y: f32) -> Option<Edge> {
+    let side = |down, first| Edge { down, first };
     [
         (x, side(false, true)),
         (1. - x, side(false, false)),
@@ -126,7 +122,7 @@ fn zone_at(x: f32, y: f32) -> Option<Zone> {
         (1. - y, side(true, false)),
     ]
     .into_iter()
-    .filter(|(distance, _)| *distance < 1. / 3.)
+    .filter(|(distance, _)| *distance < 0.3)
     .min_by(|a, b| a.0.total_cmp(&b.0))
     .map(|(_, zone)| zone)
 }
@@ -186,11 +182,9 @@ impl Slide {
 #[derive(Default)]
 pub(super) struct Motion {
     drag: Option<ListDrag>,
-    /// 나누지 않은 본문에 놓으면 나눌 자리.
-    zone: Option<Zone>,
-    /// 나눠 볼 때 다른 칸 탭을 이 칸 본문 위로 끄는 중이면 그 칸.
-    pane_target: Option<usize>,
-    /// 놓을 자리(`zone`·`pane_target`) 위로 끄는 탭.
+    /// 칸 본문 위로 끄는 중이면 (칸 id, 가장자리). 가장자리가 없으면 그 칸으로 옮긴다.
+    target: Option<(usize, Option<Edge>)>,
+    /// 놓을 자리(`target`) 위로 끄는 탭.
     over: Option<DraggedTab>,
     preview: Rc<Cell<bool>>,
     /// 다른 칸의 탭을 이 칸 탭 줄 위로 끄는 중이면 (칸, 놓을 자리).
@@ -198,12 +192,12 @@ pub(super) struct Motion {
     /// (탭 줄인지, 탭 id) → 자리. 탭 줄 폭은 (2, id)로 둔다.
     // ponytail: 닫힌 탭 항목을 지우지 않는다. 탭을 수천 개 여닫으면 정리를 붙인다.
     slides: Rc<RefCell<HashMap<(u8, usize), Slide>>>,
-    /// 지난 프레임의 칸별 탭 줄 넓이.
-    strip_width: [Rc<Cell<f32>>; 2],
+    /// 지난 프레임의 칸(id)별 탭 줄 넓이.
+    strip_width: RefCell<HashMap<usize, Rc<Cell<f32>>>>,
     /// 칸별 탭 줄의 가로 스크롤. 탭이 아이콘만으로도 넘칠 때 굴린다.
-    strip_scroll: [ScrollHandle; 2],
+    strip_scroll: RefCell<HashMap<usize, ScrollHandle>>,
     /// 칸별로 지난번 보이게 굴린 탭 id와 그 탭이 다 커졌는지. 보는 탭이 바뀌면 그 탭이 보이게 굴린다.
-    strip_shown: [Cell<Option<(usize, bool)>>; 2],
+    strip_shown: RefCell<HashMap<usize, (usize, bool)>>,
     /// 시스템의 "동작 줄이기". 켜져 있으면 자리를 바로 옮긴다.
     reduce: Cell<bool>,
     /// 다른 칸 탭을 끌어올 때 그 칸 탭 줄의 탭 수. 놓을 자리 표시의 위치를 잡는다.
@@ -272,8 +266,16 @@ impl Motion {
     }
 
     /// 탭 줄 넓이를 재는 보이지 않는 요소. 그린 뒤에도 움직이는 탭이 있으면 다음 프레임을 부른다.
+    fn width(&self, pane: usize) -> Rc<Cell<f32>> {
+        self.strip_width.borrow_mut().entry(pane).or_default().clone()
+    }
+
+    fn scroll(&self, pane: usize) -> ScrollHandle {
+        self.strip_scroll.borrow_mut().entry(pane).or_default().clone()
+    }
+
     pub fn strip_meter(&self, pane: usize) -> impl IntoElement {
-        let width = self.strip_width[pane.min(1)].clone();
+        let width = self.width(pane);
         let slides = self.slides.clone();
         canvas(
             move |bounds, window, _| {
@@ -291,14 +293,13 @@ impl Motion {
 
     /// 탭 줄 한 칸의 넓이와 모양.
     pub fn slot(&self, pane: usize, count: usize) -> (f32, TabFit) {
-        fit_tabs(self.strip_width[pane.min(1)].get(), count)
+        fit_tabs(self.width(pane).get(), count)
     }
 
     /// 탭 줄의 가로 스크롤. 보는 탭(`shown`, 목록 안 자리와 id)이 바뀌었으면 그 탭이 보이게 굴린다.
     /// 새 탭은 폭을 키우며 들어오므로 다 커질 때까지, 그리고 다 큰 뒤 한 번 더 굴린다.
     pub fn strip_scroll(&self, pane: usize, shown: Option<(usize, usize)>) -> ScrollHandle {
-        let pane = pane.min(1);
-        let handle = self.strip_scroll[pane].clone();
+        let handle = self.scroll(pane);
         if let Some((local, id)) = shown {
             let growing = self.newest.get().is_some_and(|newest| id > newest)
                 || self
@@ -306,7 +307,7 @@ impl Motion {
                     .borrow()
                     .get(&(2, id))
                     .is_some_and(|s| s.moving(Instant::now()));
-            let before = self.strip_shown[pane].replace(Some((id, !growing)));
+            let before = self.strip_shown.borrow_mut().insert(pane, (id, !growing));
             if before != Some((id, true)) {
                 handle.scroll_to_item(local);
             }
@@ -316,7 +317,7 @@ impl Motion {
 
     /// 탭 줄을 굴린 만큼(포인트, 앞으로 굴렸으면 음수).
     pub fn strip_scrolled(&self, pane: usize) -> f32 {
-        f32::from(self.strip_scroll[pane.min(1)].offset().x)
+        f32::from(self.scroll(pane).offset().x)
     }
 
     /// 다른 칸에서 끌어온 탭을 놓을 자리 표시.
@@ -434,21 +435,45 @@ impl Motion {
         }
     }
 
-    /// 가운데 영역 위 놓을 자리 미리보기.
-    pub fn zone_overlay(&self) -> Option<Div> {
-        let zone = self.zone?;
-        let d = drop_fill();
-        Some(match (zone.down, zone.first) {
-            (false, true) => d.top_0().bottom_0().left_0().w(relative(0.5)),
-            (false, false) => d.top_0().bottom_0().right_0().w(relative(0.5)),
-            (true, true) => d.left_0().right_0().top_0().h(relative(0.5)),
-            (true, false) => d.left_0().right_0().bottom_0().h(relative(0.5)),
-        })
-    }
-
-    /// 나눠 볼 때 칸 본문 전체에 놓을 자리 미리보기.
+    /// 칸 본문 위 놓을 자리 미리보기: 놓일 자리 테두리와 무엇이 될지 한마디.
     pub fn pane_overlay(&self, pane: usize) -> Option<Div> {
-        (self.pane_target == Some(pane)).then(|| drop_fill().inset_0())
+        let (over, edge) = self.target?;
+        if over != pane {
+            return None;
+        }
+        let d = drop_fill();
+        let (d, label) = match edge.map(|e| (e.down, e.first)) {
+            None => (d.inset_0(), tr("split.drop.move")),
+            Some((false, true)) => (
+                d.top_0().bottom_0().left_0().w(relative(0.5)),
+                tr("split.drop.left"),
+            ),
+            Some((false, false)) => (
+                d.top_0().bottom_0().right_0().w(relative(0.5)),
+                tr("split.drop.right"),
+            ),
+            Some((true, true)) => (
+                d.left_0().right_0().top_0().h(relative(0.5)),
+                tr("split.drop.top"),
+            ),
+            Some((true, false)) => (
+                d.left_0().right_0().bottom_0().h(relative(0.5)),
+                tr("split.drop.bottom"),
+            ),
+        };
+        Some(
+            d.flex().items_center().justify_center().child(
+                div()
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .bg(theme::background())
+                    .text_color(theme::text())
+                    .text_size(px(12.))
+                    .font_family(theme::UI_FONT)
+                    .child(label),
+            ),
+        )
     }
 }
 
@@ -580,15 +605,16 @@ impl CozzleApp {
                 self.adopt_pane(d.id);
             }
         }
-        self.motion.zone = None;
+        self.motion.target = None;
         cx.notify();
     }
 
-    /// 나눠 볼 때 칸 본문에 놓았다. 다른 칸 탭이면 이 칸 끝으로 옮긴다.
+    /// 칸 본문에 놓았다. 가운데면 그 칸으로 옮기고, 가장자리면 그쪽에 나눠 끈 탭을 새 칸에 보인다.
     pub(super) fn drop_on_pane(
         &mut self,
         dragged: &DraggedTab,
         pane: usize,
+        edge: Option<Edge>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -596,74 +622,25 @@ impl CozzleApp {
         self.pin_tab(dragged.id);
         self.motion.drag = None;
         self.motion.foreign = None;
-        self.motion.zone = None;
-        self.motion.pane_target = None;
-        let current = self
-            .find_tab(dragged.id)
-            .and_then(|(w, t)| self.pane_of(w, t));
-        if current.is_some_and(|p| p != pane) {
-            self.move_to_pane(dragged.id, pane, None);
+        self.motion.target = None;
+        let w = self.active_workspace;
+        if self.find_tab(dragged.id).is_some_and(|(tw, _)| tw == w) {
+            self.with_layout(w, |l| l.drop_tab(dragged.id, pane, edge));
             self.focus_active(window, cx);
         }
         cx.notify();
     }
 
-    /// 가운데 영역 위에서 끄는 포인터. 오른쪽·아래 가장자리 쪽이면 나눌 자리를 보인다.
-    pub(super) fn drag_over_body(
-        &mut self,
-        event: &DragMoveEvent<DraggedTab>,
-        cx: &mut Context<Self>,
-    ) {
-        let workspace = event.drag(cx).workspace;
-        let (b, p) = (event.bounds, event.event.position);
-        // 이미 나눠 보면 가장자리 대신 칸 본문에 놓아 칸을 옮긴다.
-        let zone =
-            (workspace == self.active_workspace && self.active_split().is_none() && b.contains(&p))
-                .then(|| {
-                    let x = f32::from(p.x - b.left()) / f32::from(b.size.width);
-                    let y = f32::from(p.y - b.top()) / f32::from(b.size.height);
-                    zone_at(x, y)
-                })
-                .flatten();
-        if zone != self.motion.zone {
-            self.motion.zone = zone;
-            cx.notify();
-        }
-        if zone.is_some() {
-            self.motion.over = Some(event.drag(cx).clone());
-        }
-    }
-
-    /// 끌기를 놓은 뗌을 아무도 받지 않았으면, 끄는 동안 고른 놓을 자리(칸 본문·본문 가장자리)에 놓는다.
+    /// 끌기를 놓은 뗌을 아무도 받지 않았으면, 끄는 동안 고른 놓을 자리(칸 본문)에 놓는다.
     pub(super) fn drop_on_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dragged) = self.motion.over.take() else {
             return;
         };
-        if let Some(pane) = self.motion.pane_target {
-            self.drop_on_pane(&dragged, pane, window, cx);
-        } else if self.motion.zone.is_some() {
-            self.drop_on_body(&dragged, window, cx);
-        } else {
+        let Some((pane, edge)) = self.motion.target else {
             return;
-        }
+        };
+        self.drop_on_pane(&dragged, pane, edge, window, cx);
         cx.stop_active_drag(window);
-    }
-
-    /// 가운데 영역에 놓았다. 가장자리면 끈 탭을 그쪽 칸에 보인다.
-    pub(super) fn drop_on_body(
-        &mut self,
-        dragged: &DraggedTab,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // 끌어 옮긴 탭은 계속 둘 탭이다(미리보기 탭이면 고정한다).
-        self.pin_tab(dragged.id);
-        self.motion.drag = None;
-        if let Some(zone) = self.motion.zone.take() {
-            self.split_dropped(dragged.id, zone);
-            self.focus_active(window, cx);
-        }
-        cx.notify();
     }
 
     /// 그리기 앞에 부른다. 어디에도 놓지 않고 끝난 끌기를 치운다.
@@ -671,36 +648,44 @@ impl CozzleApp {
         self.motion.reduce.set(cx.reduce_motion());
         if !cx.has_active_drag() {
             self.motion.drag = None;
-            self.motion.zone = None;
             self.motion.foreign = None;
-            self.motion.pane_target = None;
+            self.motion.target = None;
             self.motion.over = None;
         }
     }
 
-    /// 나눠 볼 때 칸 본문 위에서 끄는 포인터. 다른 칸 탭이면 이 칸 전체를 놓을 자리로 보인다.
+    /// 칸 본문 위에서 끄는 포인터. 가장자리 30% 안이면 그쪽에 나눌 자리, 아니면(다른 칸 탭일 때) 칸 전체를 보인다.
     pub(super) fn drag_over_pane(
         &mut self,
         pane: usize,
         event: &DragMoveEvent<DraggedTab>,
         cx: &mut Context<Self>,
     ) {
-        let id = event.drag(cx).id;
-        let from = self.find_tab(id).and_then(|(w, t)| self.pane_of(w, t));
-        let over = event.bounds.contains(&event.event.position) && from != Some(pane);
-        let target = if over {
-            Some(pane)
-        } else if self.motion.pane_target == Some(pane) {
+        let dragged = event.drag(cx).clone();
+        let (b, p) = (event.bounds, event.event.position);
+        let target = if dragged.workspace == self.active_workspace && b.contains(&p) {
+            let x = f32::from(p.x - b.left()) / f32::from(b.size.width);
+            let y = f32::from(p.y - b.top()) / f32::from(b.size.height);
+            let layout = self.layout();
+            let from = layout.pane_of(dragged.id);
+            // 그 칸에 끈 탭 하나뿐이면 나눌 것도 옮길 것도 없다.
+            let alone = from == Some(pane) && layout.pane(pane).is_some_and(|p| p.tabs.len() < 2);
+            match zone_at(x, y) {
+                Some(edge) if !alone => Some((pane, Some(edge))),
+                None if from != Some(pane) => Some((pane, None)),
+                _ => None,
+            }
+        } else if self.motion.target.is_some_and(|(over, _)| over == pane) {
             None
         } else {
             return;
         };
-        if target != self.motion.pane_target {
-            self.motion.pane_target = target;
+        if target != self.motion.target {
+            self.motion.target = target;
             cx.notify();
         }
         if target.is_some() {
-            self.motion.over = Some(event.drag(cx).clone());
+            self.motion.over = Some(dragged);
         }
     }
 }
@@ -738,13 +723,16 @@ mod tests {
 
     #[test]
     fn picks_nearest_edge() {
-        use super::{Zone, zone_at};
-        let zone = |down, first| Some(Zone { down, first });
+        use super::{Edge, zone_at};
+        let zone = |down, first| Some(Edge { down, first });
         assert_eq!(zone_at(0.9, 0.5), zone(false, false));
         assert_eq!(zone_at(0.1, 0.5), zone(false, true));
         assert_eq!(zone_at(0.5, 0.05), zone(true, true));
         assert_eq!(zone_at(0.6, 0.95), zone(true, false));
+        // 가장자리에서 30% 넘게 안쪽이면 가운데(그 칸으로 옮기기)다.
         assert_eq!(zone_at(0.5, 0.5), None);
+        assert_eq!(zone_at(0.32, 0.5), None);
+        assert_eq!(zone_at(0.28, 0.5), zone(false, true));
     }
 
     #[test]

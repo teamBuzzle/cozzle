@@ -213,11 +213,11 @@ fn parse_kind(name: &str) -> Option<TabKind> {
     })
 }
 
-/// `--direction right|down`. 없으면 오른쪽.
-fn split_down(args: &Args) -> Result<bool, String> {
+/// `--direction right|down`. 예전 명령과 맞추려고 받기만 한다: 에이전트가 여는 칸은 좌우가 먼저이고
+/// 안 맞을 때만 위아래다(`pane_tree::Layout::arrange`).
+fn check_direction(args: &Args) -> Result<(), String> {
     match args.flags.get("--direction").map(String::as_str) {
-        None | Some("right" | "오른쪽") => Ok(false),
-        Some("down" | "아래") => Ok(true),
+        None | Some("right" | "오른쪽" | "down" | "아래") => Ok(()),
         Some(other) => Err(format!("--direction은 right나 down입니다: {other}")),
     }
 }
@@ -375,8 +375,23 @@ impl CozzleApp {
             Some("open") => Answer::Now(match args.word(1) {
                 Some(file) => {
                     let line = args.flags.get("--line").and_then(|n| n.parse().ok());
+                    let viewing = self.active_tab_id();
+                    let caller_tab = self.caller_id(caller);
                     self.open_file(Path::new(file), line, false, window, cx)
-                        .map(|id| json!({ "id": id, "kind": "editor" }))
+                        .map(|id| {
+                            // 사용자가 보던 탭은 그대로 두고 파일은 옆 칸에 보인다.
+                            if let Some((w, t)) = viewing.and_then(|v| self.find_tab(v)) {
+                                self.select_tab(w, t);
+                                self.focus_active(window, cx);
+                            }
+                            let shown =
+                                viewing == Some(id) || self.arrange_for_agent(id, caller_tab, false);
+                            let mut answer = json!({ "id": id, "kind": "editor" });
+                            if !shown {
+                                answer["listed"] = json!(true);
+                            }
+                            answer
+                        })
                 }
                 None => Err("open <파일> [--line N]".into()),
             }),
@@ -465,6 +480,11 @@ impl CozzleApp {
         })
     }
 
+    /// 명령을 부른 터미널 탭 id.
+    fn caller_id(&self, caller: Option<(usize, usize)>) -> Option<usize> {
+        caller.and_then(|(w, t)| Some(self.workspaces.get(w)?.tabs.get(t)?.id))
+    }
+
     fn status_json(&self, cx: &App) -> Value {
         let workspaces: Vec<Value> = self
             .workspaces
@@ -527,7 +547,7 @@ impl CozzleApp {
                         .map(PathBuf::from)
                         .unwrap_or_else(|| self.workspaces[w].root.clone());
                     if let Some((t, reuse)) = self.reusable_tab(w, kind, &cwd, args, cx) {
-                        return Answer::Now(self.show_tab(w, t, Some(reuse), args, window, cx));
+                        return Answer::Now(self.show_tab(w, t, Some(reuse), args, caller, window, cx));
                     }
                     let mut tab = crate::workspace::Tab::new(kind, cwd);
                     tab.title = args.flags.get("--name").cloned();
@@ -538,7 +558,7 @@ impl CozzleApp {
                     // 사용자가 보지 않는 탭이어도 바로 돌게 만든다.
                     self.make_terminal(w, t, window, cx);
                     self.make_browser(w, t, window, cx);
-                    self.show_tab(w, t, None, args, window, cx)
+                    self.show_tab(w, t, None, args, caller, window, cx)
                 }
             },
             Some(op @ ("run" | "send")) => {
@@ -580,18 +600,22 @@ impl CozzleApp {
                 self.close_tabs(w, |_, tab| tab == id);
                 Value::Null
             }),
-            Some("split") => match (args.word(2), split_down(args)) {
+            Some("split") => match (args.word(2), check_direction(args)) {
                 (_, Err(error)) => Err(error),
-                (None, _) => Err("tab split <id> [--direction right|down]".into()),
-                (Some(_), Ok(down)) => self.resolve_tab(args.word(2), caller).and_then(|(w, t)| {
+                (None, _) => Err("tab split <id>".into()),
+                (Some(_), Ok(())) => self.resolve_tab(args.word(2), caller).map(|(w, t)| {
                     let id = self.workspaces[w].tabs[t].id;
-                    self.split_with(id, down)?;
+                    let shown = self.arrange_for_agent(id, self.caller_id(caller), false);
                     let (w, t) = self.find_tab(id).unwrap_or((w, t));
-                    Ok(self.tab_json(w, t, cx))
+                    let mut answer = self.tab_json(w, t, cx);
+                    if !shown {
+                        answer["listed"] = json!(true);
+                    }
+                    answer
                 }),
             },
             Some("unsplit") => {
-                self.split = None;
+                self.merge_panes(self.caller_workspace(caller));
                 Ok(Value::Null)
             }
             Some("rename") => self.resolve_tab(args.word(2), caller).map(|(w, t)| {
@@ -681,7 +705,7 @@ impl CozzleApp {
     }
 
     /// 리더 뒤(그 리더의 마지막 팀원 뒤)에 팀원 터미널 탭을 만든다. 보이는 탭·포커스는 바꾸지 않는다.
-    /// 칸에 놓는 일은 여기 한 곳에서 맡는다. 지금은 목록에만 넣고, 사용자가 누르면 보인다.
+    /// 칸에 놓는 일은 여기 한 곳에서 맡는다: 리더 옆 칸에 보이고, 같은 리더의 팀원 칸이 있으면 그 아래에 쌓는다.
     fn add_teammate(
         &mut self,
         w: usize,
@@ -705,6 +729,20 @@ impl CozzleApp {
             self.active_tab += 1;
         }
         self.make_terminal(w, at, window, cx);
+        let mates: Vec<usize> = self.workspaces[w]
+            .tabs
+            .iter()
+            .filter(|t| t.leader == Some(leader) && t.id != id)
+            .map(|t| t.id)
+            .collect();
+        // 사용자가 보던 칸·탭은 그대로 둔다(showBeside는 새 칸에 포커스를 준다).
+        let viewing = self.workspaces[w].layout.focused_tab();
+        self.with_layout(w, |l| {
+            l.show_beside(id, Some(leader), &mates);
+            if let Some(tab) = viewing {
+                l.activate(tab);
+            }
+        });
         id
     }
 
@@ -795,10 +833,13 @@ impl CozzleApp {
         t: usize,
         reused: Option<&'static str>,
         args: &Args,
+        caller: Option<(usize, usize)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
+        check_direction(args)?;
         let id = self.workspaces[w].tabs[t].id;
+        let caller = self.caller_id(caller);
         if reused == Some("rerun")
             && let Some(command) = args.flags.get("--run")
         {
@@ -809,14 +850,15 @@ impl CozzleApp {
                 terminal.update(cx, |state, cx| state.send_text(text, cx));
             }
         }
-        let mut note = None;
+        let mut listed = false;
         if args.has("--split") {
-            note = split_down(args)
-                .and_then(|down| self.split_with(id, down))
-                .err();
+            listed = !self.arrange_for_agent(id, caller, false);
         } else if args.has("--focus") {
             self.select_tab(w, t);
             self.focus_active(window, cx);
+        } else if reused.is_none() {
+            // 안 봐도 되는 새 탭은 옆 칸(없으면 에이전트 칸) 목록에만 넣는다.
+            self.arrange_for_agent(id, caller, true);
         }
         self.sync_split();
         // 나누면 칸 순서에 맞춰 탭 자리가 바뀐다.
@@ -829,8 +871,8 @@ impl CozzleApp {
             "visible": self.visibility(w, t),
             "pane": self.pane_of(w, t).map(|pane| pane + 1),
         });
-        if let Some(note) = note {
-            answer["split_error"] = json!(note);
+        if listed {
+            answer["listed"] = json!(true);
         }
         Ok(answer)
     }
@@ -868,7 +910,7 @@ impl CozzleApp {
                 Ok(json!({ "number": self.workspaces.len() }))
             }
             Some("select") => number(2).map(|w| {
-                self.select_tab(w, 0);
+                self.show_workspace(w);
                 self.focus_active(window, cx);
                 Value::Null
             }),
@@ -1016,6 +1058,7 @@ impl CozzleApp {
         } else {
             self.target_browser(args, caller)
         };
+        let created = target.is_none();
         let place = match target {
             Some(place) => place,
             None if op == "open" => {
@@ -1036,13 +1079,18 @@ impl CozzleApp {
             return Answer::Now(Err("브라우저를 만들지 못했습니다".into()));
         };
         let tab_id = self.workspaces[place.0].tabs[place.1].id;
+        let caller = self.caller_id(caller);
+        let mut listed = false;
         if args.has("--split") {
-            if let Err(error) = split_down(args).and_then(|down| self.split_with(tab_id, down)) {
+            if let Err(error) = check_direction(args) {
                 return Answer::Now(Err(error));
             }
+            listed = !self.arrange_for_agent(tab_id, caller, false);
         } else if args.has("--focus") {
             self.select_tab(place.0, place.1);
             self.focus_active(window, cx);
+        } else if created {
+            self.arrange_for_agent(tab_id, caller, true);
         }
         let timeout = args.number("--timeout", 15_000);
         let call = |name: &str, values: &[Value]| runtime_call(name, values);
@@ -1129,7 +1177,7 @@ impl CozzleApp {
                 if !nav.started {
                     return Answer::Now(Err(format!("열 수 없는 주소입니다: {url}")));
                 }
-                self.nav_reply(&browser, nav, true, timeout, tab_id, reply, cx);
+                self.nav_reply(&browser, nav, true, timeout, tab_id, listed, reply, cx);
                 Answer::Later
             }
             "info" => Answer::Now(Ok(json!({
@@ -1151,13 +1199,13 @@ impl CozzleApp {
                 if !nav.started {
                     return Answer::Now(Err(format!("{op}: 방문 기록에 갈 페이지가 없습니다")));
                 }
-                self.nav_reply(&browser, nav, false, timeout, tab_id, reply, cx);
+                self.nav_reply(&browser, nav, false, timeout, tab_id, false, reply, cx);
                 Answer::Later
             }
             "reload" => {
                 drop(browser.read(cx).eval("window.__cozzleLeaving = true", cx));
                 let nav = browser.read(cx).reload(cx);
-                self.nav_reply(&browser, nav, true, timeout, tab_id, reply, cx);
+                self.nav_reply(&browser, nav, true, timeout, tab_id, false, reply, cx);
                 Answer::Later
             }
             "device" => match args.word(2).and_then(Device::parse) {
@@ -1901,6 +1949,7 @@ impl CozzleApp {
         fresh: bool,
         timeout: u64,
         tab_id: usize,
+        listed: bool,
         reply: Reply,
         cx: &mut Context<Self>,
     ) {
@@ -1937,12 +1986,17 @@ impl CozzleApp {
                 if let Some(result) = result {
                     let result = result.map(|ok| {
                         cx.update(|cx| {
-                            json!({
+let mut value =                             json!({
                                 "tab": tab_id,
                                 "ok": ok,
                                 "url": browser.read(cx).url(cx),
                                 "title": browser.read(cx).title().unwrap_or_default(),
-                            })
+                            });
+                            // 옆 칸을 만들 자리가 없어 목록에만 넣었으면 에이전트에게 알린다.
+                            if listed {
+                                value["listed"] = json!(true);
+                            }
+                            value
                         })
                     });
                     reply.try_send(result).ok();

@@ -44,12 +44,15 @@ Number keys (`⌘1` → `Ctrl+1`) and `⌘↩` (`Ctrl+Enter`) only swap `⌘` fo
 | New browser tab | `⇧⌘B` | `Ctrl+Alt+Shift+B` |
 | New Git graph tab | `⇧⌘H` | `Ctrl+Alt+Shift+H` |
 | Close tab | `⌘W` | `Ctrl+Shift+W` |
-| Duplicate tab | `⇧⌘D` | `Ctrl+Alt+Shift+D` |
+| Duplicate tab | Command palette | Command palette |
 | Rename tab | `F2` | `F2` |
 | Next tab | `⇧⌘]` (or `⌃Tab`) | `Ctrl+Alt+Shift+]` (or `Ctrl+Tab`) |
 | Previous tab | `⇧⌘[` (or `⌃⇧Tab`) | `Ctrl+Alt+Shift+[` (or `Ctrl+Shift+Tab`) |
 | Tab 1–10 | `⌘1` … `⌘9`, `⌘0` | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` |
 | Split or join view | `⌘\` | `Ctrl+Shift+\` |
+| Split right with a new terminal | `⌘D` | `Ctrl+Shift+D` |
+| Split down with a new terminal | `⇧⌘D` | `Ctrl+Alt+Shift+D` |
+| Previous or next pane | `⌥⌘←`, `⌥⌘→` | `Ctrl+Alt+Left`, `Ctrl+Alt+Right` |
 | New workspace | `⌘N` | `Ctrl+Shift+N` |
 | Close workspace | `⇧⌘W` | `Ctrl+Alt+Shift+W` |
 | Collapse or expand workspace | `⌥⌘[` | `Ctrl+Alt+[` |

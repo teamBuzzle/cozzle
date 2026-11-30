@@ -78,7 +78,7 @@ cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
 ```
 cozzle tab list
 cozzle tab new [terminal|browser|graph] [--cwd path] [--name name] [--run command] [--split] [--new] [--focus]
-cozzle tab split <id> [--direction right|down]   # show that tab in the next pane
+cozzle tab split <id>                            # show that tab beside the user's view
 cozzle tab unsplit                               # close the split (tabs stay open)
 cozzle tab run <id|self> <command>     # type, then Enter
 cozzle tab send <id|self> <text> [--enter]   # type without Enter (--enter adds Enter)
@@ -91,20 +91,27 @@ cozzle tab rename <id> <name>          # an empty name restores the default
 `tab new`:
 - Without a type, it opens a terminal. It also accepts `shell`, `git`, `터미널`, `브라우저` and `그래프`.
 - Without `--cwd`, it opens in the workspace folder.
-- It only creates the tab and does not change what the user sees or where they type. A tab you do not view still starts running at once.
+- It only creates the tab and does not change what the user sees or where they type. The tab goes into the tab bar of another pane (or the agent's pane when there is none). A tab you do not view still starts running at once.
 - With `--run`, it reuses a terminal started with the same command in the same folder. If the command is still running (the terminal's foreground process group is not the shell), nothing is typed and `reused` is `running`; if it has returned to the prompt, the command runs again and `reused` is `rerun`.
 - With `--name`, it reuses a tab of the same name and type. A terminal is reused only when its shell is idle, and `--run` runs in that tab (`rerun`; `idle` without `--run`).
 - `reused` is `false` for a new tab.
 - `--new` creates a new tab even if one with the same name exists.
-- `--split` shows the tab in the pane next to the current one. `--focus` switches to the tab.
-- Result: `{ id, kind, reused, visible }`[^commands]
+- `--split` shows the tab beside the user's view. `--focus` switches to the tab.
+- Result: `{ id, kind, reused, visible, pane }`, and `listed: true` when `--split` found no room and only added the tab to a tab bar.[^commands]
+
+Where `--split`, `tab split`, `browser open --split` and `open` put a tab:
+- The pane of the agent's terminal and the pane the user types in are not changed: their visible tab and the keyboard stay.
+- The first time, that pane is cut once and keeps 60%. Later tabs go to the largest other pane, which is halved when there is room, else the tab is shown at the front of that pane.
+- No pane is cut below 440×280 points. Side by side comes first; `--direction` is ignored. At most 2 panes in a center narrower than 1600 points, 3 from 1600, 4 from 2400 (or 1800×1100).
+- When nothing fits, the tab is only added to a tab bar and the result says `listed: true`.
+- The user's workspace and active tab do not change.
 
 ```sh
 cozzle tab new terminal --name dev --run "pnpm dev"
 cozzle tab read 7 --lines 80
 ```
 
-Tab fields in `tab list` and `status`: `id`, `workspace` (from 1), `kind` (terminal, browser, graph, editor, subagent), `title`, `cwd`, `active`, `visible`. `visible` is `main` (the first visible pane), `split` (the second pane) or `hidden`.
+Tab fields in `tab list` and `status`: `id`, `workspace` (from 1), `kind` (terminal, browser, graph, editor, subagent), `title`, `cwd`, `active`, `visible`. `visible` is `main` (shown in the pane the user types in), `split` (shown in another pane) or `hidden`. `pane` is the pane number in reading order (from 1), or null when the view is not split.
 
 ## Workspaces
 
@@ -155,7 +162,7 @@ cozzle browser device <fit|mobile|tablet|pc|tv>
 cozzle browser extensions               # installed extensions and user scripts
 ```
 
-- `open` reuses the target tab. With `--new`, it opens a new tab. `--split` shows it in the next pane.
+- `open` reuses the target tab. With `--new`, it opens a new tab. `--split` shows it beside the user's view (see [Tabs](#tabs)); a new tab without `--split` only goes into a tab bar.
 - Commands that wait for the page take `--timeout <ms>` (15000 by default).
 - `open`, `back`, `forward` and `reload` answer `tab`, `ok`, `url` and `title` when the page has loaded, or with `ok: false` after the timeout. They fail with the reason (exit code 1) when the load is cancelled, for example by a later `open` on the same tab, when it fails, or when the page stays the same (a 204 answer, a download, or a page that blocks leaving). `back` and `forward` fail when there is no page in the history.
 - Typical order: `open` → `snapshot` → `click` or `fill` with a ref → `snapshot` or `text` again to check.

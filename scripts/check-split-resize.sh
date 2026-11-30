@@ -10,6 +10,8 @@
 #     본문 가장자리에 끌어 놓기, 사이드바 접기, 브라우저 탭 닫기 뒤에 웹뷰가 제 칸에 꼭 맞는지 본다.
 #     마우스를 쓰는 프로그램을 띄운 터미널을 둘째 칸(오른쪽으로 나눔)·첫 칸(아래로 나눔)에 두고, 브라우저 탭 옆 경계도 본다.
 #     경계 손잡이의 양쪽 반을 눌러 앞뒤로 끌고, 포인터를 올리면 손잡이가 맨 위에서 받는지(끌기 커서)도 본다.
+#     칸 트리: ⌘D·⇧⌘D로 칸을 셋·넷으로 늘려 칸 자리가 정수 픽셀로 맞물리는지, 둘째 손잡이를 끌면 그 양옆만 바뀌는지,
+#     다음·이전 칸(⌥⌘→·⌥⌘←)이 읽는 순서로 도는지, ⌘\로 합치면 탭을 닫지 않고 한 칸에 모으는지 본다.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -42,11 +44,10 @@ ratio() { jq '.split.ratio' "$tmp/out/$1.json"; }
 check() { # 이름 jq식
   if jq -n -e "$2" >/dev/null; then echo "ok   $1"; else echo "FAIL $1 ($2)" >&2; fail=1; fi
 }
-# 손잡이 앞 끝 자리(창 좌표, 정수): 두 칸 전체 자리 + 몫. 오른쪽으로 나눴으면 x, 아래로 나눴으면 y.
+# 첫 손잡이 앞 끝 자리(창 좌표, 정수). 오른쪽으로 나눴으면 x, 아래로 나눴으면 y.
 # 손잡이는 여기서 6포인트 두께이고 가운데에 구분선이 있다.
 edge() {
-  jq -r '.split | if .down then .bounds[1] + .bounds[3] * .ratio else .bounds[0] + .bounds[2] * .ratio end | floor' \
-    "$tmp/out/$1.json"
+  jq -r '.split | if .down then .handle[1] else .handle[0] end | floor' "$tmp/out/$1.json"
 }
 # 경계와 엇갈리는 축의 가운데.
 across() {
@@ -85,7 +86,9 @@ both_ways() {
 }
 
 # 처음 탭에서 마우스를 쓰는 프로그램(마우스 보고를 켜고 기다린다)을 띄우고 새 탭을 연다.
-send 'wait 3000' "type printf '\\033[?1000h'; cat > /dev/null" 'key enter' 'wait 800' 'key cmd-t' 'wait 2000'
+# 우측 패널은 접어 둔다: 에이전트가 여는 옆 칸은 440포인트보다 좁게 자르지 않아, 기본 창에서 두 패널을 다 펴면
+# 메인 칸을 자르지 못하고 목록에만 넣는다.
+send 'wait 3000' 'key cmd-alt-b' 'wait 300' "type printf '\\033[?1000h'; cat > /dev/null" 'key enter' 'wait 800' 'key cmd-t' 'wait 2000'
 
 # (a) ⌘\로 오른쪽으로 나눈다. 처음 탭(마우스를 쓰는 프로그램)이 오른쪽 칸에 간다.
 send 'key cmd-\' 'wait 1000'
@@ -95,11 +98,11 @@ wait_for a0
   { echo "FAIL 오른쪽 칸에 마우스를 쓰는 프로그램이 없습니다" >&2; jq -c '.terminals' "$tmp/out/a0.json" >&2; exit 1; }
 both_ways a0 "오른쪽으로 나눔"
 
-# (b) 합친 뒤 보는 셸 탭을 아래로 나눈다. 셸 탭이 아래 칸, 마우스를 쓰는 프로그램이 위 칸에 간다.
+# (b) 합친 뒤 보는 셸 탭을 아래로 나눈다(탭 메뉴). 셸 탭이 아래 칸, 마우스를 쓰는 프로그램이 위 칸에 간다.
 send 'key cmd-\' 'wait 500' 'dump-restore '"$tmp/out/ids.json"
 wait_for ids
 other=$(jq '[.workspaces[0].tabs[] | select((.foreground // "") | index("cat") | not)][0].id' "$tmp/out/ids.json")
-send "type $root/target/debug/cozzle-cli tab split $other --direction down" 'key enter' 'wait 1500'
+send "split-tab $other down" 'wait 1500'
 dump b0
 wait_for b0
 [ "$(jq '.split.down' "$tmp/out/b0.json")" = true ] ||
@@ -123,16 +126,13 @@ frames() {
       (if $p.native.hidden then "\($t.id): 보여야 할 웹뷰가 숨었다" else empty end),
       (if ([$p.native.frame, $p.bounds] | transpose | any(.[0] - .[1] | fabs > 1.5))
         then "\($t.id): 웹뷰 자리 \($p.native.frame) != 그린 자리 \($p.bounds)" else empty end),
-      (if $s.split then $s.split |
-        (if .shown[0] == $t.id then 0 elif .shown[1] == $t.id then 1 else null end) as $k |
-        (if .down then 1 else 0 end) as $a |
-        (if $k == 0 then [.bounds[$a], .bounds[$a] + .bounds[$a + 2] * .ratio]
-         else [.bounds[$a] + .bounds[$a + 2] * .ratio + 6, .bounds[$a] + .bounds[$a + 2]] end) as $r |
+      (if $s.split then
+        ([$s.split.panes[] | select(.active == $t.id) | .rect][0]) as $r |
         $p.native.frame as $f |
-        if $k == null then "\($t.id): 보이는데 어느 칸에도 없다"
-        elif $f[$a] < $r[0] - 1.5 or $f[$a] + $f[$a + 2] > $r[1] + 1.5 then "\($t.id): 웹뷰 \($f)가 칸 \($r) 밖에 있다"
-        elif $a == 0 and $f[2] < $r[1] - $r[0] - 3 then "\($t.id): 웹뷰가 칸 넓이 \($r)를 채우지 않는다"
-        elif $a == 1 and $f[2] < .bounds[2] - 3 then "\($t.id): 웹뷰가 칸 넓이를 채우지 않는다"
+        if $r == null then "\($t.id): 보이는데 어느 칸에도 없다"
+        elif $f[0] < $r[0] - 1.5 or $f[0] + $f[2] > $r[0] + $r[2] + 1.5
+          or $f[1] < $r[1] - 1.5 or $f[1] + $f[3] > $r[1] + $r[3] + 1.5 then "\($t.id): 웹뷰 \($f)가 칸 \($r) 밖에 있다"
+        elif $f[2] < $r[2] - 3 then "\($t.id): 웹뷰가 칸 넓이 \($r)를 채우지 않는다"
         else empty end
       else empty end)
     elif $p.native.hidden then empty
@@ -144,17 +144,13 @@ check_frames() { # 상태 이름표
 }
 # 상태 $1의 칸 $2 본문 안쪽 한 점(창 좌표 x y). 칸 위 탭 줄·주소 줄을 피해 아래쪽을 잡는다.
 pane_mid() {
-  jq -r --argjson k "$2" '.split | (if .down then 1 else 0 end) as $a |
-    (if $k == 0 then [.bounds[$a], .bounds[$a + 2] * .ratio]
-     else [.bounds[$a] + .bounds[$a + 2] * .ratio + 6, .bounds[$a + 2] * (1 - .ratio) - 6] end) as $r |
-    if .down then "\(.bounds[0] + .bounds[2] / 2 | floor) \($r[0] + $r[1] * 0.7 | floor)"
-    else "\($r[0] + $r[1] / 2 | floor) \(.bounds[1] + .bounds[3] * 0.6 | floor)" end' "$tmp/out/$1.json"
+  jq -r --argjson k "$2" '.split.panes[$k].rect as $r |
+    "\($r[0] + $r[2] / 2 | floor) \($r[1] + $r[3] * 0.7 | floor)"' "$tmp/out/$1.json"
 }
 click() { send "${os}move $1" 'wait 100' "${os}down $1" 'wait 50' "${os}up $1" 'wait 300'; }
-resplit() { # 탭 id, 방향: 나누기를 풀고 그 탭을 둘째 칸에 둔다
+resplit() { # 탭 id, 방향: 나누기를 풀고 탭 메뉴의 나눠 보기로 그 탭을 둘째 칸에 둔다
   cli tab unsplit
-  cli tab split "$1" --direction "$2"
-  send 'wait 1000'
+  send "split-tab $1 $2" 'wait 1000'
 }
 
 # (c) 합치고 브라우저 탭을 열어 ⌘\로 나눈다. 브라우저(운영체제 웹뷰)가 왼쪽 칸, 경계 바로 옆에 온다.
@@ -165,10 +161,15 @@ both_ways c0 "브라우저 왼쪽 경계"
 check_frames "브라우저 왼쪽 경계b4" "브라우저 왼쪽 경계를 끈 뒤"
 web=$(browsers c0 | jq '.[0]')
 
-# (d) 브라우저를 오른쪽 칸에(tab split). 오른쪽으로 끌면 포인터가 웹뷰 위로 간다.
-resplit "$web" right
+# (d) 브라우저를 오른쪽 칸에(에이전트의 tab split). 메인 칸을 한 번 잘라 60%를 남기고 옆 칸에 둔다.
+# 오른쪽으로 끌면 포인터가 웹뷰 위로 간다.
+cli tab unsplit
+cli tab split "$web" --direction down
+send 'wait 1000'
 state d0
-check "tab split: 브라우저가 오른쪽 칸에 온다" "$(jq --argjson id "$web" '.split.shown[1] == $id' "$tmp/out/d0.json")"
+check "tab split: 브라우저가 오른쪽 칸에 온다(좌우가 먼저)" \
+  "$(jq --argjson id "$web" '.split.shown[1] == $id and (.split.down | not)' "$tmp/out/d0.json")"
+check "tab split: 메인 칸이 60%를 갖는다" "$(jq '.split.ratio - 0.6 | fabs < 0.01' "$tmp/out/d0.json")"
 check_frames d0 "tab split 오른쪽"
 both_ways d0 "브라우저 오른쪽 경계"
 check_frames "브라우저 오른쪽 경계b4" "브라우저 오른쪽 경계를 끈 뒤"
@@ -221,7 +222,7 @@ resplit "$web" right
 state h0
 # 왼쪽 칸에는 터미널 탭 둘이 있다. 탭 줄을 고르게 나누므로 칸 넓이 1/4 자리가 첫 탭이다.
 moved=$(jq '.tabs[0].id' "$tmp/out/h0.json")
-from=$(jq -r '.split | "\(.bounds[0] + .bounds[2] * .ratio / 4 | floor) \(.bounds[1] + 15 | floor)"' "$tmp/out/h0.json")
+from=$(jq -r '.split.panes[0].rect | "\(.[0] + .[2] / 4 | floor) \(.[1] + 15 | floor)"' "$tmp/out/h0.json")
 to=$(pane_mid h0 1)
 send "${os}move $from" 'wait 100' "${os}down $from" "${os}drag $from $to 30" 'wait 200' "${os}up $to" 'wait 500'
 state h1
@@ -265,6 +266,37 @@ send 'key cmd-w' 'wait 1000'
 state j1
 check "옆 칸 브라우저 탭을 닫으면 그 탭이 없어진다" "$(jq --argjson id "$gone" '[.tabs[].id] | index($id) == null' "$tmp/out/j1.json")"
 check_frames j1 "옆 칸 브라우저 탭을 닫은 뒤"
+
+# (k) 칸 트리: 한 칸에서 ⌘D 두 번이면 좌우로 고른 세 칸, ⇧⌘D면 보는 칸 아래에 넷째 칸.
+cli tab unsplit
+send 'wait 500' 'key cmd-d' 'wait 1000' 'key cmd-d' 'wait 1000'
+state k0
+check "⌘D 두 번: 좌우로 세 칸" "$(jq '(.split.panes | length) == 3 and (.split.down | not)' "$tmp/out/k0.json")"
+check "세 칸이 정수 픽셀로 이어 붙는다(손잡이 6)" "$(jq '.split.panes | map(.rect) as $r |
+  all($r[]; (.[0] | floor) == .[0] and (.[2] | floor) == .[2]) and $r[1][0] == $r[0][0] + $r[0][2] + 6 and $r[2][0] == $r[1][0] + $r[1][2] + 6' "$tmp/out/k0.json")"
+check "세 칸 넓이가 고르다" "$(jq '.split.panes | map(.rect[2]) | (max - min) <= 1' "$tmp/out/k0.json")"
+check "포커스는 새로 연 셋째 칸" "$(jq '.split.active == 2' "$tmp/out/k0.json")"
+# 둘째 손잡이(둘째·셋째 칸 사이)를 왼쪽으로 끌면 첫 칸은 그대로다.
+x=$(jq -r '.split.panes[2].rect[0] - 3 | floor' "$tmp/out/k0.json")
+y=$(jq -r '.split.panes[2].rect | .[1] + .[3] / 2 | floor' "$tmp/out/k0.json")
+send "${os}move $x $y" 'wait 100' "${os}down $x $y" "${os}drag $x $y $((x - 120)) $y 20" "${os}up $((x - 120)) $y"
+state k1
+check "둘째 손잡이를 끌면 둘째 칸만 줄고 셋째 칸이 는다" "$(jq -n --slurpfile a "$tmp/out/k0.json" --slurpfile b "$tmp/out/k1.json" \
+  '($a[0].split.panes | map(.rect[2])) as $p | ($b[0].split.panes | map(.rect[2])) as $q |
+   $q[0] == $p[0] and $q[1] < $p[1] - 60 and $q[2] > $p[2] + 60')"
+send 'key cmd-shift-d' 'wait 1000'
+state k2
+check "⇧⌘D: 보는 칸 아래에 넷째 칸" "$(jq '(.split.panes | length) == 4 and .split.panes[2].rect[0] == .split.panes[3].rect[0] and .split.panes[3].rect[1] > .split.panes[2].rect[1]' "$tmp/out/k2.json")"
+send 'key cmd-alt-right' 'wait 300'
+state k3
+check "다음 칸(⌥⌘→)은 끝에서 첫 칸으로 돈다" "$(jq '.split.active == 0' "$tmp/out/k3.json")"
+send 'key cmd-alt-left' 'wait 300'
+state k4
+check "이전 칸(⌥⌘←)은 첫 칸에서 끝 칸으로 돈다" "$(jq '.split.active == 3' "$tmp/out/k4.json")"
+tabs=$(jq '.tabs | length' "$tmp/out/k4.json")
+send 'key cmd-\' 'wait 800'
+state k5
+check "⌘\\: 한 칸으로 모으고 탭은 닫지 않는다" "$(jq --argjson n "$tabs" '.split == null and (.tabs | length) == $n' "$tmp/out/k5.json")"
 
 [ $fail -eq 0 ] || { echo "check-split-resize: 실패" >&2; exit 1; }
 echo "check-split-resize: ok"

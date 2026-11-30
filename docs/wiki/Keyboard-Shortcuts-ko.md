@@ -44,12 +44,15 @@ macOS 밖에서는 `⌘`를 `Ctrl`로 바꿉니다. 글자·기호 키의 `Ctrl`
 | 새 브라우저 탭 | `⇧⌘B` | `Ctrl+Alt+Shift+B` |
 | 새 Git 그래프 탭 | `⇧⌘H` | `Ctrl+Alt+Shift+H` |
 | 탭 닫기 | `⌘W` | `Ctrl+Shift+W` |
-| 탭 복제 | `⇧⌘D` | `Ctrl+Alt+Shift+D` |
+| 탭 복제 | 명령 팔레트 | 명령 팔레트 |
 | 탭 이름 바꾸기 | `F2` | `F2` |
 | 다음 탭 | `⇧⌘]` (또는 `⌃Tab`) | `Ctrl+Alt+Shift+]` (또는 `Ctrl+Tab`) |
 | 이전 탭 | `⇧⌘[` (또는 `⌃⇧Tab`) | `Ctrl+Alt+Shift+[` (또는 `Ctrl+Shift+Tab`) |
 | 1~10번째 탭 | `⌘1` … `⌘9`, `⌘0` | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` |
 | 화면 나누기·합치기 | `⌘\` | `Ctrl+Shift+\` |
+| 오른쪽에 새 터미널 | `⌘D` | `Ctrl+Shift+D` |
+| 아래에 새 터미널 | `⇧⌘D` | `Ctrl+Alt+Shift+D` |
+| 이전·다음 칸으로 | `⌥⌘←`, `⌥⌘→` | `Ctrl+Alt+Left`, `Ctrl+Alt+Right` |
 | 새 워크스페이스 | `⌘N` | `Ctrl+Shift+N` |
 | 워크스페이스 닫기 | `⇧⌘W` | `Ctrl+Alt+Shift+W` |
 | 워크스페이스 접기·펴기 | `⌥⌘[` | `Ctrl+Alt+[` |

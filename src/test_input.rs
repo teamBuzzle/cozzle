@@ -15,7 +15,8 @@
 //! - `draw` 한 프레임 그리기. 창이 가려져 있으면 운영체제가 그리기를 미뤄 배치·스크롤 값이 묵는다.
 //! - `scroll x y n` 그 자리에서 휠을 n줄 굴리기(양수면 위로)
 //! - `scroll-log dy` / `jump-bottom` 보는 서브에이전트 진행 탭을 dy 포인트 굴리기(양수면 위로) / "맨 아래로" 누르기
-//! - `open-subagent 이름 [split]` 사이드바 서브에이전트 줄 누르기(`split`이면 ⌘-누르기)
+//! - `open-subagent 이름` 사이드바 서브에이전트 줄 누르기(리더 옆 칸에 보인다)
+//! - `split-tab 탭id right|down` 탭 메뉴의 오른쪽·아래에 나눠 보기 누르기
 //! - `dump-graph 경로` 보는 그래프 탭의 상태를 JSON으로 써 두기(화면을 찍지 않고 확인하려고)
 //! - `menu-pick 이름표` 열린 우클릭 메뉴에서 그 이름표의 항목 누르기
 //! - `graph-click 단추` 그래프 탭 툴바 단추(fetch·pull·push…)나 confirm·cancel·name-go 누르기
@@ -133,13 +134,16 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                         });
                     }
                     Some("open-subagent") => {
-                        let split = words.last() == Some(&"split");
-                        let end = if split { words.len() - 1 } else { words.len() };
-                        let name = words[1..end].join(" ");
+                        let name = words[1..].join(" ");
                         let _ = cx.update(|window, cx| {
-                            this.update(cx, |app, cx| {
-                                app.open_subagent_named(&name, split, window, cx)
-                            })
+                            this.update(cx, |app, cx| app.open_subagent_named(&name, window, cx))
+                        });
+                    }
+                    Some("split-tab") => {
+                        let id = words.get(1).and_then(|w| w.parse().ok()).unwrap_or(0);
+                        let down = words.get(2) == Some(&"down");
+                        let _ = cx.update(|window, cx| {
+                            this.update(cx, |app, cx| app.debug_split_tab(id, down, window, cx))
                         });
                     }
                     Some("scroll") => events.push(PlatformInput::Scroll(ScrollEvent {

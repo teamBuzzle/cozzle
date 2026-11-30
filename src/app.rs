@@ -23,12 +23,14 @@ use crate::shortcuts::{
     self, ClearNotifications, CloseTab, CloseWorkspace, CommandPalette, Commit, CycleDevice,
     DuplicateTab, FocusAddress, FocusLeftPane, FocusRightPane, GoBack, GoForward, NewBrowser,
     NewGraph, NewTerminal, NewWorkspace, NextSearchResult, NextTab, PreviousSearchResult,
-    PreviousTab, Push, Reload, RenameTab, SaveFile, SelectTab, SelectWorkspace, ShowAgent,
+    PreviousTab, Push, Reload, RenameTab, SaveFile, SelectTab, SelectWorkspace, ShowAgent, SplitDown,
+    SplitRight,
     ShowFiles, ShowNotifications, ShowSearch, ShowSettings, ShowShortcuts, ShowSourceControl,
     ToggleInspector, ToggleMarkdownView, ToggleSidebar, ToggleSplit, ToggleWorkspace,
 };
 use crate::theme;
 use crate::usage::{self, AgentUsage, Usage};
+use crate::pane_tree::Layout;
 use crate::workspace::{self as ws_git, TabKind, Workspace};
 pub(crate) use settings_view::toggle_row;
 use settings_view::{SettingsTab, scope_words};
@@ -281,8 +283,8 @@ pub struct CozzleApp {
     find: Option<term_find::TermFind>,
     term_links: term_link::TermLinks,
     term_scroll: term_scroll::TermScroll,
-    /// 가운데를 둘로 나눠 보고 있으면 두 칸.
-    split: Option<split::Split>,
+    /// 칸 그리기에 쓰는 지난 프레임 값. 칸 트리는 워크스페이스마다 `layout`에 있다.
+    split_ui: split::PaneUi,
     /// 벨이 울려 잠깐 밝게 보이는 터미널 탭.
     bell_flash: Option<usize>,
     /// 설정의 셸 인자 칸.
@@ -594,7 +596,7 @@ impl CozzleApp {
             find: None,
             term_links: Default::default(),
             term_scroll: Default::default(),
-            split: None,
+            split_ui: Default::default(),
             bell_flash: None,
             shell_args_input,
             sub: Default::default(),
@@ -1653,12 +1655,9 @@ impl CozzleApp {
             .collect()
     }
 
-    /// 그 탭이 지금 화면에 보이는지(보는 탭이나 나눠 보는 옆 칸).
+    /// 그 탭이 지금 화면에 보이는지(어느 칸이든).
     fn tab_shown(&self, id: usize) -> bool {
-        self.active_tab_id() == Some(id)
-            || self
-                .split_partner()
-                .is_some_and(|(w, t)| self.workspaces[w].tabs[t].id == id)
+        self.find_tab(id).is_some_and(|(w, t)| self.is_shown(w, t))
     }
 
     fn apply_agent_states(
@@ -2700,7 +2699,7 @@ impl CozzleApp {
                     this.open_file_from_menu(&file, false, window, cx)
                 },
             ));
-            if self.active_split().is_some() {
+            if self.is_split() {
                 let file = path.clone();
                 entries.push(item(
                     tr("app.files.open_side"),
@@ -2780,13 +2779,11 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let other = side
-            .then(|| self.active_split().map(|s| 1 - s.active))
-            .flatten();
+        let other = side.then(|| self.other_pane()).flatten();
         match self.open_file(path, None, false, window, cx) {
             Ok(id) => {
                 if let Some(other) = other
-                    && self.find_tab(id).and_then(|(w, t)| self.pane_of(w, t)) != Some(other)
+                    && self.layout().pane_of(id) != Some(other)
                 {
                     self.move_to_pane(id, other, None);
                     self.focus_active(window, cx);
@@ -3123,20 +3120,18 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((w, t)) = self.find_tab(tab) else {
+        let Some((w, _)) = self.find_tab(tab) else {
             return;
         };
         if w != self.active_workspace {
             return;
         }
-        self.open_tab_at(TabKind::Shell, cwd, None, window, cx);
-        let new = self.active_tab_id();
-        self.select_tab(w, t);
-        if let Some(new) = new
-            && let Err(error) = self.split_with(new, down)
-        {
-            self.alert(tr("split.alert.failed"), error, true);
-        }
+        self.sync_split();
+        let Some(pane) = self.layout().pane_of(tab) else {
+            return;
+        };
+        let new = self.push_terminal(w, cwd);
+        self.with_layout(w, |l| l.split_pane(pane, down, new, false));
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -4700,12 +4695,9 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         cx.listener(|this: &mut A, action: &SelectWorkspace, window, cx| {
             if action.0 < this.workspaces.len() {
                 this.workspaces[action.0].open = true;
-                let tab = if action.0 == this.active_workspace {
-                    this.active_tab
-                } else {
-                    0
-                };
-                this.select_tab(action.0, tab);
+                if action.0 != this.active_workspace {
+                    this.show_workspace(action.0);
+                }
                 this.focus_active(window, cx);
                 cx.notify();
             }
@@ -4873,13 +4865,19 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     }))
     .on_action(cx.listener(|this: &mut A, _: &SaveFile, _, cx| this.save_file(cx)))
     .on_action(
-        cx.listener(|this: &mut A, _: &FocusLeftPane, window, cx| this.focus_pane(0, window, cx)),
+        cx.listener(|this: &mut A, _: &FocusLeftPane, window, cx| this.step_pane(-1, window, cx)),
     )
     .on_action(
-        cx.listener(|this: &mut A, _: &FocusRightPane, window, cx| this.focus_pane(1, window, cx)),
+        cx.listener(|this: &mut A, _: &FocusRightPane, window, cx| this.step_pane(1, window, cx)),
     )
+    .on_action(cx.listener(|this: &mut A, _: &SplitRight, window, cx| {
+        this.split_new_terminal(false, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &SplitDown, window, cx| {
+        this.split_new_terminal(true, window, cx)
+    }))
     .on_action(cx.listener(|this: &mut A, _: &ToggleSplit, window, cx| {
-        this.toggle_split();
+        this.toggle_split(cx);
         this.focus_active(window, cx);
         cx.notify();
     }))
@@ -5700,7 +5698,7 @@ impl CozzleApp {
                                     id: tab_id,
                                     workspace: index,
                                     index: tab_index,
-                                    pane: self.pane_of(index, tab_index).unwrap_or(0),
+                                    pane: self.workspaces[index].layout.pane_of(tab_id).unwrap_or(0),
                                     place: RenamePlace::Sidebar,
                                     label: label.clone(),
                                 },
@@ -5796,7 +5794,6 @@ impl CozzleApp {
                 let offsets = self
                     .motion
                     .offsets(RenamePlace::Sidebar, index, &ids, &sizes);
-                let partner = self.split_partner();
                 list.child(
                     div()
                         .flex()
@@ -5824,9 +5821,11 @@ impl CozzleApp {
                             let block = block
                                 .top(px(offsets[tab_index]))
                                 // 나눠 보는 옆 칸의 탭은 은은하게 표시한다.
-                                .when(partner == Some((index, tab_index)), |b| {
-                                    b.rounded(px(6.)).bg(rgba(0xFFFFFF0A))
-                                })
+                                .when(
+                                    tab_index != self.active_tab
+                                        && self.is_shown(index, tab_index),
+                                    |b| b.rounded(px(6.)).bg(rgba(0xFFFFFF0A)),
+                                )
                                 .when(lifted, |b| b.rounded(px(6.)).bg(theme::selection()));
                             if lifted {
                                 deferred(block).into_any_element()
@@ -5915,8 +5914,9 @@ impl CozzleApp {
         let ws = &self.workspaces[self.active_workspace];
         let workspace = self.active_workspace;
         // 탭 줄 + 버튼 아래로 펼치는 탭 종류 메뉴.
-        let menu_here =
-            self.strip_menu && self.active_split().is_none_or(|split| split.active == pane);
+        let menu_here = self.strip_menu && self.layout().focused == pane;
+        // 칸이 둘 이상일 때만 포커스 칸을 따로 표시한다.
+        let many = self.is_split();
         let strip_menu = menu_here.then(|| {
             let menu = div()
                 .id("strip-menu")
@@ -6027,15 +6027,12 @@ impl CozzleApp {
                         );
                         let (slot, fit) = self.motion.slot(pane, ids.len());
                         let icon_only = fit == tab_motion::TabFit::Icon;
-                        let partner = self.split_partner().map(|(_, t)| t);
+                        let shown_id = self.layout().pane(pane).and_then(|p| p.active);
                         // 이 칸에 보이는 탭. 바뀌면 그 탭이 보이게 줄을 굴린다.
                         let pane_shown = ws.tabs[range.clone()]
                             .iter()
                             .enumerate()
-                            .find(|&(local, _)| {
-                                let index = range.start + local;
-                                index == self.active_tab || partner == Some(index)
-                            })
+                            .find(|&(_, tab)| Some(tab.id) == shown_id)
                             .map(|(local, tab)| (local, tab.id));
                         let scroll = self.motion.strip_scroll(pane, pane_shown);
                         let tabs: Vec<AnyElement> = ws.tabs[range.clone()]
@@ -6044,8 +6041,8 @@ impl CozzleApp {
                             .map(|(local, tab)| {
                                 let index = range.start + local;
                                 let current = index == self.active_tab;
-                                // 나눠 보는 옆 칸의 탭도 보이는 탭처럼 밝게 둔다.
-                                let shown = current || partner == Some(index);
+                                // 다른 칸에 보이는 탭도 보이는 탭처럼 밝게 둔다.
+                                let shown = current || Some(tab.id) == shown_id;
                                 let visual = tab_visual(tab, 13., cx);
                                 let tab_id = tab.id;
                                 let label = tab_label(tab, cx);
@@ -6097,6 +6094,18 @@ impl CozzleApp {
                                         rgb(0xAEAEB2)
                                     })
                                     .when(current, |t| t.font_weight(FontWeight::SEMIBOLD))
+                                    // 칸이 둘 이상이면 키보드가 있는 칸의 탭 위에 강조선을 둔다.
+                                    .when(current && many, |t| {
+                                        t.child(
+                                            div()
+                                                .absolute()
+                                                .top_0()
+                                                .left_0()
+                                                .right_0()
+                                                .h(px(2.))
+                                                .bg(theme::accent()),
+                                        )
+                                    })
                                     .on_click(cx.listener(
                                         move |this, event: &ClickEvent, window, cx| {
                                             this.select_tab(workspace, index);
@@ -6263,7 +6272,7 @@ impl CozzleApp {
                 .hover(|s| s.bg(theme::selection()))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     // 이 칸의 + 단추면 이 칸을 보는 칸으로 삼아 새 탭이 이 칸에 생기게 한다.
-                    if this.active_split().is_some_and(|s| s.active != pane) {
+                    if this.layout().focused != pane {
                         this.focus_pane(pane, window, cx);
                     }
                     this.strip_menu = !this.strip_menu;
@@ -6290,11 +6299,6 @@ impl CozzleApp {
     }
 
     fn render_main(&self, cx: &Context<Self>) -> impl IntoElement {
-        let strip = self.active_split().is_none().then(|| {
-            let count = self.workspaces[self.active_workspace].tabs.len();
-            self.render_strip(0, 0..count, [true, true], cx)
-        });
-
         div()
             .flex_1()
             .min_w(px(0.))
@@ -6304,7 +6308,6 @@ impl CozzleApp {
             // 보지 않는 터미널도 본문 뒤에 투명하게 그려 둔다. 실제로 그려야 다음 화면이
             // 만들어져서, CLI의 `tab read`가 백그라운드 터미널도 읽을 수 있다.
             .children(self.hidden_terminals())
-            .children(strip)
             .child(self.render_body(cx))
     }
 
@@ -7558,9 +7561,11 @@ impl CozzleApp {
         let workspaces: Vec<crate::session::SavedWorkspace> = self
             .workspaces
             .iter()
-            .map(|ws| crate::session::SavedWorkspace {
+            .enumerate()
+            .map(|(w, ws)| crate::session::SavedWorkspace {
                 root: ws.root.clone(),
                 open: ws.open,
+                layout: Some(self.saved_layout(w)),
                 // 에이전트 팀 팀원 탭은 리더와 함께 사는 것이라 저장하지 않는다.
                 tabs: ws
                     .tabs
@@ -7606,7 +7611,7 @@ impl CozzleApp {
             workspaces,
             active_workspace: self.active_workspace,
             active_tab: self.saved_index(self.active_workspace, self.active_tab),
-            split: self.saved_split(),
+            split: None,
             sidebar: Some(crate::session::Side {
                 width: self.sidebar_width,
                 hidden: self.sidebar_hidden,
@@ -7671,7 +7676,7 @@ impl CozzleApp {
             "update": self.updater.read(cx).debug_stage(),
             "activeWorkspace": self.active_workspace,
             "activeTab": self.active_tab,
-            "split": self.split.is_some(),
+            "split": self.is_split(),
             "panel": Panel::SAVED.iter().position(|&p| p == self.panel),
             "settingsTab": SettingsTab::ALL.iter().position(|&t| t == self.settings_tab),
             "workspaces": self.workspaces.iter().map(|ws| serde_json::json!({
@@ -7807,9 +7812,8 @@ impl CozzleApp {
             self.inspector_hidden = side.hidden;
         }
         self.ai.height = saved.ai_edits_height;
+        // 예전 파일의 두 칸 나누기(워크스페이스 하나).
         let saved_split = saved.split.as_ref();
-        let mut split_ids = [None, None];
-        let mut second_ids = std::collections::BTreeSet::new();
         // 저장한 탭 id를 그대로 쓴다. 이미 만든 탭과 겹치거나 두 번 나온 id는 새 id로 둔다.
         let floor = crate::workspace::Tab::next_id();
         let mut used = std::collections::HashSet::new();
@@ -7828,6 +7832,7 @@ impl CozzleApp {
             }
             let mut workspace = Workspace::open(ws.root.clone());
             workspace.open = ws.open;
+            let mut ids = std::collections::HashMap::new();
             if !ws.tabs.is_empty() {
                 workspace.tabs = ws
                     .tabs
@@ -7867,19 +7872,30 @@ impl CozzleApp {
                         tab.recovered = saved.restore.buffer.clone();
                         tab.cursor = saved.cursor;
                         tab.pty = saved.pty;
-                        if let Some(split) = saved_split.filter(|s| s.workspace == w) {
-                            for (pane, &at) in split.panes.iter().enumerate() {
-                                if at == index {
-                                    split_ids[pane] = Some(tab.id);
-                                }
-                            }
-                            if split.second.contains(&index) {
-                                second_ids.insert(tab.id);
-                            }
-                        }
+                        ids.insert(index, tab.id);
                         tab
                     })
                     .collect();
+            }
+            // 칸 트리는 저장한 순서(자리)로 적혀 있다. 되살리지 않은 탭은 빠진다.
+            let id = |at: usize| ids.get(&at).copied();
+            if let Some(layout) = ws.layout.as_ref().and_then(|v| Layout::from_json(v, id)) {
+                workspace.layout = layout;
+            } else if let Some(split) = saved_split.filter(|s| s.workspace == w) {
+                let (second, first): (Vec<(usize, usize)>, Vec<_>) = (0..ws.tabs.len())
+                    .filter_map(|at| Some((at, id(at)?)))
+                    .partition(|(at, _)| split.second.contains(at));
+                let tabs = |list: Vec<(usize, usize)>| -> Vec<usize> {
+                    list.into_iter().map(|(_, t)| t).collect()
+                };
+                workspace.layout = Layout::two_panes(
+                    tabs(first),
+                    tabs(second),
+                    split.panes.map(|at| id(at).unwrap_or(usize::MAX)),
+                    split.active,
+                    split.down,
+                    split.ratio,
+                );
             }
             self.workspaces.push(workspace);
         }
@@ -7895,15 +7911,6 @@ impl CozzleApp {
             .get(self.active_workspace)
             .map_or(0, |ws| ws.tabs.len());
         self.active_tab = saved.active_tab.min(tabs.saturating_sub(1));
-        if let (Some(split), [Some(first), Some(second)]) = (saved_split, split_ids) {
-            self.split = Some(split::Split::new(
-                [first, second],
-                second_ids,
-                split.active,
-                split.down,
-                split.ratio,
-            ));
-        }
     }
 
     /// 에이전트가 일하고 설정이 켜져 있으면 잠자기를 막고, 일이 멈추고 30초 뒤 푼다.

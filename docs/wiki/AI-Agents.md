@@ -87,7 +87,7 @@ Subagents that Claude Code starts with its Agent (Task) tool, and sub-agents tha
 - A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows only running subagents and the one you are viewing. A subagent started by the tab's running Claude Code process counts as running until it is finished: its description file says so, a `SubagentStop` hook arrived, or (when the description file has no finish mark) its log ends with a finished reply and every background shell, agent or monitor it started has reported back. A reply that only says the work is still running does not count, and an hour without log changes counts as finished. A subagent that Claude Code has not written a log for yet (for example one running in its own worktree) still shows, from its description file. A subagent from an earlier process of a resumed session counts as stopped (멈춤) when its log has not changed for more than 10 minutes without a finish mark.
 - A Codex sub-agent is running after its log records the start of a turn, done (완료) after the end of a turn, and stopped (멈춤) when the turn was interrupted. When it gets more work, it is running again.
 - Click the list header to collapse or expand the list. The header shows the count and how many are running.
-- Click a row to open it in a new tab next to the current tab. `⌘`-click opens it in the split pane instead. Clicking a row whose tab is already open goes to that tab.
+- Click a row to show it in a pane beside its lead's pane. The first one opens to the right of the lead; when another subagent or teammate of the same lead is already in a pane, the next one stacks below it. Clicking a row whose tab is already shown goes to that pane.
 - Right-click a row for **View Log** (기록 보기), or **Close Log Tab** (기록 탭 닫기) when its tab is open.
 
 ### Subagent view
@@ -106,7 +106,7 @@ A subagent runs inside the Claude Code or Codex process and has no terminal of i
 
 A cozzle terminal outside a real tmux tells programs that they run in tmux (`TMUX=cozzle,…`, `TMUX_PANE=%<tab>`), so Claude Code agent teams (`teammateMode` `auto` or `tmux`) open each teammate as a terminal tab instead of a tmux pane. The `tmux` in cozzle's command folder handles only the pane commands Claude Code uses (`split-window`, `respawn-pane`, `send-keys`, `select-pane -T`, `kill-pane`, `display-message`, `list-panes`; layout and color commands succeed without doing anything) and passes everything else, such as `tmux` or `tmux attach` that you type, to the real tmux.
 
-- A teammate tab is placed after its lead's tab without changing what you see. Click it to watch or type.
+- A teammate tab opens in a pane beside its lead's pane, and later teammates of the same lead stack below it. The pane you type in stays focused. Click the tab to type in it.
 - Teammate tabs are not saved in the session, and closing the lead's tab closes them. Only teammates may be changed or closed this way.
 - Programs that see `TMUX` wrap notifications, titles and clipboard writes in tmux passthrough; the terminal host unwraps them, so they work as before. 24-bit color stays on (`CLAUDE_CODE_TMUX_TRUECOLOR=1`). Claude Code does not show inline images in these terminals.
 

@@ -94,26 +94,28 @@ The tab context menu has:
 - Rename, Duplicate
 - Reload (browser tabs)
 - Copy working folder path, Show in Finder
-- Split right (오른쪽에 나눠 보기), Split down (아래에 나눠 보기), when the workspace has two or more tabs
+- Split right (오른쪽에 나눠 보기), Split down (아래에 나눠 보기): moves the tab into a new pane beside or below its pane; when it is the only tab of its pane, opens a new terminal in the same folder there instead
 - Close split (나누기 닫기), while the view is split
 - Close tab, Close other tabs (다른 탭 모두 닫기), Close tabs to the right (오른쪽 탭 모두 닫기)
 
 ## Split view
 
-Split the center into two panes to see two tabs of the same workspace at once.[^split]
+Split the center into panes to see several tabs of the same workspace at once. Each workspace keeps its own panes, and each pane has its own tab bar.[^split]
 
-1. Right-click the tab that you want in the second pane.
-2. Click **Split right** (오른쪽에 나눠 보기) or **Split down** (아래에 나눠 보기).
-3. Drag the border between the panes, either way, to change the ratio. Each pane keeps at least 15%. The pointer becomes a resize cursor and the border turns blue on the handle. Double-click the border to go back to half and half.
+- `⌘D` opens a new terminal in a pane to the right of the active pane, `⇧⌘D` below it (`Ctrl+Shift+D` and `Ctrl+Alt+Shift+D` outside macOS). The new terminal starts in the folder of the active terminal. Splitting the same way again adds an equal pane next to it instead of halving one pane.
+- Right-click a tab → **Split right** (오른쪽에 나눠 보기) or **Split down** (아래에 나눠 보기).
+- Drag a tab onto the page of a pane. Near an edge (within 30% of the pane) it splits toward that edge, in the middle it moves into that pane; the outline and a label (**Split Left**, **Move to This Pane** …) show where it will go. Dropping on a tab bar adds the tab to that pane.
+- `⌘\` (`Ctrl+Shift+\` outside macOS) splits the next tab to the right, or, when the view is split, closes the split: all tabs go into one pane in reading order, with the active tab first. No tab is closed.
 
-`⌘\` (`Ctrl+Shift+\` outside macOS) turns the split on and off. When it turns on, it shows the next tab (or the previous one, if there is no next tab) in the right pane.
+Drag a border between panes, either way, to resize the two panes next to it. Each pane keeps at least 10% of its row or column. The pointer becomes a resize cursor and the border turns blue on the handle. Double-click a border to make its two panes equal.
 
-- The pane you click is highlighted. Shortcuts and closing a tab apply to that pane. Clicking a page in a browser pane makes that pane active and leaves typing in the page.
-- A browser pane works like any other: a border or a tab dragged over the page keeps following the pointer, and a tab dropped on the page moves to that pane (or, without a split, splits toward that edge).
-- Selecting another tab changes the tab in the active pane.
-- The split comes back with [session restore](Getting-Started.md#session-restore).
+- With two or more panes, the active pane's tab has a blue line on top. Shortcuts and closing a tab apply to that pane. Click a pane, or press `⌥⌘→` / `⌥⌘←` to go to the next or previous pane in reading order (left to right, top to bottom).
+- `⌘1`…`⌘9`, the next and previous tab shortcuts and the sidebar list tabs in the same reading order. Selecting a tab of another pane moves to that pane.
+- Closing a pane's last tab removes the pane; the pane before it becomes active.
+- Clicking a page in a browser pane makes that pane active and leaves typing in the page. Terminals and pages are not reloaded when their pane moves or resizes.
+- The panes come back with [session restore](Getting-Started.md#session-restore).
 
-Agents use `cozzle tab split <id>` or the `--split` option to show a result next to what you are looking at. See [cozzle CLI](Cozzle-CLI.md#tabs).
+Agents use `cozzle tab split <id>` or the `--split` option to show a result next to what you are looking at. They never change the pane you or the agent's terminal are in: the first time, the pane is cut once and keeps 60%; after that, the largest other pane is used. A pane is not cut below 440×280 points, and agents open at most 2 panes in a center narrower than 1600 points (3 from 1600, 4 from 2400 or 1800×1100). When nothing fits, the tab is only added to the tab bar. See [cozzle CLI](Cozzle-CLI.md#tabs).
 
 ## Sidebar width and visibility
 

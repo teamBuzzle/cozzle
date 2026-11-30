@@ -144,7 +144,7 @@ cozzle saves its state to `~/.config/cozzle/session.json` every 10 seconds and w
 - The working folder of each terminal
 - The address of each browser tab (`http` and `https` only)
 - The file of each editor tab
-- The split view: the two tabs, the direction and the ratio
+- The panes of each workspace: their tabs, directions and sizes
 - The width and visibility of both sidebars
 - Claude Code and Codex sessions that were running in terminals. cozzle runs `claude --resume <id>` or `codex resume <id>` in the same tab.
 

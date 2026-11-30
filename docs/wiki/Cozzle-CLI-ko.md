@@ -76,7 +76,7 @@ cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
 ```
 cozzle tab list
 cozzle tab new [terminal|browser|graph] [--cwd 경로] [--name 이름] [--run 명령] [--split] [--new] [--focus]
-cozzle tab split <id> [--direction right|down]   # 그 탭을 옆 칸에 보입니다
+cozzle tab split <id>                            # 그 탭을 사용자 화면 옆 칸에 보입니다
 cozzle tab unsplit                               # 나누기를 닫습니다(탭은 그대로)
 cozzle tab run <id|self> <명령>         # 입력 후 Enter
 cozzle tab send <id|self> <글자> [--enter]  # Enter 없이 입력(--enter면 Enter도)
@@ -89,20 +89,27 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 `tab new`:
 - 종류를 빼면 터미널입니다. `shell`, `git`, `터미널`, `브라우저`, `그래프`도 받습니다.
 - `--cwd`를 빼면 워크스페이스 폴더에서 엽니다.
-- 탭만 만들고 사용자가 보는 화면과 키 입력 자리는 바꾸지 않습니다. 보지 않는 탭도 바로 돌기 시작합니다.
+- 탭만 만들고 사용자가 보는 화면과 키 입력 자리는 바꾸지 않습니다. 탭은 다른 칸(없으면 에이전트 칸)의 탭 줄에 들어갑니다. 보지 않는 탭도 바로 돌기 시작합니다.
 - `--run`을 주면 같은 폴더에서 같은 명령으로 띄운 터미널을 다시 씁니다. 그 명령이 아직 돌면(터미널 앞 프로세스 그룹이 셸이 아니면) 아무것도 치지 않고 `reused`가 `running`, 프롬프트로 돌아와 있으면 다시 치고 `rerun`입니다.
 - `--name`을 주면 같은 이름·종류의 탭을 다시 씁니다. 터미널은 셸이 놀고 있을 때만 다시 쓰고, `--run`은 그 탭에서 돕니다(`rerun`, `--run`이 없으면 `idle`).
 - 새 탭이면 `reused`는 `false`입니다.
 - `--new`는 같은 이름이 있어도 새로 만듭니다.
-- `--split`은 그 탭을 지금 화면 옆 칸에 보입니다. `--focus`는 그 탭으로 옮겨 갑니다.
-- 결과: `{ id, kind, reused, visible }`[^commands]
+- `--split`은 그 탭을 사용자 화면 옆 칸에 보입니다. `--focus`는 그 탭으로 옮겨 갑니다.
+- 결과: `{ id, kind, reused, visible, pane }`. `--split`이 자리를 못 찾아 탭 줄에만 넣었으면 `listed: true`가 붙습니다.[^commands]
+
+`--split`, `tab split`, `browser open --split`, `open`이 탭을 두는 자리:
+- 에이전트 터미널이 있는 칸과 사용자가 입력하는 칸은 바꾸지 않습니다. 보이는 탭도 키 입력 자리도 그대로입니다.
+- 처음 한 번은 그 칸을 잘라 60%를 남깁니다. 그 뒤로는 다른 칸 가운데 가장 큰 칸을 자리가 있으면 반으로 나누고, 없으면 그 칸 맨 앞에 보입니다.
+- 어느 칸도 440×280포인트보다 작게 자르지 않습니다. 좌우가 먼저이고 `--direction`은 따르지 않습니다. 가운데 영역이 1600포인트보다 좁으면 칸은 둘까지, 1600부터 셋, 2400(또는 1800×1100)부터 넷입니다.
+- 자리가 없으면 탭 줄에만 넣고 결과에 `listed: true`를 적습니다.
+- 사용자가 보는 워크스페이스와 탭은 바뀌지 않습니다.
 
 ```sh
 cozzle tab new terminal --name dev --run "pnpm dev"
 cozzle tab read 7 --lines 80
 ```
 
-`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(보이는 첫 칸), `split`(옆 칸), `hidden` 중 하나입니다.
+`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(사용자가 입력하는 칸에 보임), `split`(다른 칸에 보임), `hidden` 중 하나입니다. `pane`은 읽는 순서의 칸 번호(1부터)이고, 나누지 않았으면 null입니다.
 
 ## 워크스페이스
 
@@ -153,7 +160,7 @@ cozzle browser device <fit|mobile|tablet|pc|tv>
 cozzle browser extensions               # 설치한 확장·사용자 스크립트 목록
 ```
 
-- `open`은 대상 탭을 다시 씁니다. `--new`면 새 탭에 엽니다. `--split`은 옆 칸에 보입니다.
+- `open`은 대상 탭을 다시 씁니다. `--new`면 새 탭에 엽니다. `--split`은 사용자 화면 옆 칸에 보입니다([탭](#탭) 참고). `--split` 없이 만든 새 탭은 탭 줄에만 들어갑니다.
 - 페이지를 기다리는 명령은 `--timeout <ms>`(기본 15000)를 받습니다.
 - `open`·`back`·`forward`·`reload`는 페이지를 다 열면 `tab`·`ok`·`url`·`title`을 답하고, 시간이 지나면 `ok: false`로 답합니다. 열기가 취소되거나(같은 탭에 뒤이은 `open` 등) 실패하거나, 페이지가 그대로면(204 응답, 내려받기, 떠나기를 막는 페이지) 까닭을 적고 실패합니다(종료 코드 1). `back`·`forward`는 방문 기록에 갈 페이지가 없으면 실패합니다.
 - 작업 순서: `open` → `snapshot` → ref로 `click`·`fill` → 다시 `snapshot`이나 `text`로 확인.

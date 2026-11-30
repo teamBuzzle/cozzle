@@ -350,6 +350,8 @@ pub struct Workspace {
     pub worktree_of: Option<PathBuf>,
     /// worktree의 (브랜치, 커밋 안 한 변경 수). 뒤에서 읽어 채운다.
     pub worktree: Option<(String, usize)>,
+    /// 가운데 영역의 칸 트리. 탭 목록(`tabs`)은 늘 이 트리를 읽는 순서로 맞춘다.
+    pub layout: crate::pane_tree::Layout,
 }
 
 impl Workspace {
@@ -375,6 +377,7 @@ impl Workspace {
             settings_scope: None,
             worktree_of,
             worktree: None,
+            layout: Default::default(),
         }
     }
 

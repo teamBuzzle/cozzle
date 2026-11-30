@@ -112,7 +112,6 @@ macOS ties privacy permissions (files and folders, camera, microphone and so on)
 
 **Screen and tabs**
 - Tabs can be dragged only within their workspace.
-- The split view shows at most two tabs of the workspace you are viewing.
 - Editor tabs cannot be duplicated.
 - The file tree shows at most 2,000 rows at a time.
 - The browser opens only `http` and `https`. New-window links open in the same tab (a setting can send them to the default browser).
