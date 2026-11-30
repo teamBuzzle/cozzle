@@ -8,6 +8,16 @@ cozzle est un environnement de développement agentique (ADE, Agentic Developmen
 
 <p align="center"><img src="assets/screenshots/agent-demo.gif" alt="Un agent signale un bouton qui déborde sur la page, le corrige et vérifie"></p>
 
+## Points forts
+
+- **Les agents utilisent le navigateur que vous voyez.** Claude Code et Codex ouvrent des pages, cliquent, remplissent des formulaires, lisent la console et le réseau, et dessinent des cadres et des étiquettes sur la page, dans l'onglet de navigateur que vous avez sous les yeux.
+- **Un git worktree par agent.** Lancez Claude Code, Codex ou un terminal dans son propre worktree depuis la barre latérale, puis récupérez le travail avec **Fusionner et fermer le worktree**. Les agents font de même avec `cozzle worktree`.
+- **Conçu pour faire tourner plusieurs agents.** Scindez la vue en sous-fenêtres. L'onglet d'un agent qui vous attend reçoit une bordure jaune, les onglets affichent leur nombre de notifications non lues et **À traiter** apparaît en haut des Notifications.
+- **Répondez aux demandes d'autorisation sans chercher le terminal.** Les demandes d'autorisation et les questions de Claude Code s'affichent dans une carte ; cliquez sur **Autoriser**, **Refuser** ou une option, ou utilisez les boutons de la notification système.
+- **Les sessions reviennent.** Rouvrez cozzle : espaces de travail, onglets, sous-fenêtres et adresses de navigateur reviennent, et les agents reprennent où ils en étaient (`claude --resume`, `codex resume`). Quittez avec **Continuer en arrière-plan** et les terminaux continuent de tourner.
+- **Quotas et contexte dans la barre d'état.** Les quotas sur 5 heures et hebdomadaires et le contexte restant de chaque agent en cours, lus localement depuis la ligne d'état de Claude Code.
+- **Natif, local d'abord, MIT.** Rust + gpui, le moteur de terminal Ghostty et la vue web du système. Pas de compte, pas de serveur cozzle, pas de télémétrie.
+
 <table>
   <tr>
     <td><img src="assets/screenshots/main-window.png" alt="Terminal, arborescence de fichiers et barre d'état"></td>
@@ -38,39 +48,50 @@ Windows (x86_64) : téléchargez `cozzle-<version>-windows-x86_64.zip` depuis [R
 
 ## Fonctionnalités
 
-**Espaces de travail et onglets**
+**Agents en parallèle** ([détails](docs/wiki/Workspaces-and-Tabs.md))
 - Ouvrez plusieurs dossiers de projet comme espaces de travail. Chacun a ses propres onglets : terminal, navigateur, graphe Git et éditeur de fichiers.
-- La barre latérale gauche liste les espaces de travail et les onglets. Le panneau de droite regroupe Fichiers, Gestion de versions, Recherche, Agent, Notifications et Réglages.
-- Les icônes d'onglet affichent le favicon du site pour les onglets de navigateur et le programme en cours pour les onglets de terminal.
+- Un git worktree par agent : clic droit sur l'espace de travail d'un dépôt → **Nouveau worktree : Claude Code**, **Nouveau worktree : Codex** ou **Nouveau worktree : Terminal**. Le worktree s'ouvre comme espace de travail sous son dépôt et affiche sa branche et ses modifications non validées. **Fusionner et fermer le worktree** fusionne la branche dans la branche courante du dépôt, retire le worktree et supprime la branche ; rien n'est forcé, et en cas de conflit il s'arrête et ouvre le graphe Git. Les agents utilisent `cozzle worktree new|list|merge|remove`.
+- Vue scindée : le centre de chaque espace de travail se divise en sous-fenêtres, chacune avec sa barre d'onglets. `⌘D` / `⇧⌘D` ouvrent un terminal à droite ou en dessous, `⌥⌘←` / `⌥⌘→` passent d'une sous-fenêtre à l'autre, `⌘\` scinde ou réunit la vue, et glisser un onglet vers le bord d'une sous-fenêtre la scinde de ce côté.
 - La palette de commandes (`⇧⌘P`) lance n'importe quelle action par son nom.
 
-**Terminal**
-- Les onglets de terminal reposent sur le moteur de terminal Ghostty (via `gpui-cn`).
-- Taille de police réglable, et les raccourcis d'édition de ligne de macOS (`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`) sont traduits en touches que le shell comprend.
+**Agents et alertes** ([détails](docs/wiki/AI-Agents.md))
+- Quand vous lancez `claude` ou `codex` dans un terminal cozzle (zsh, bash ou sh), cozzle transmet le guide de la CLI cozzle à l'agent (une courte note et un plugin avec la skill `cozzle` via `--plugin-dir` pour Claude Code ; une courte note `developer_instructions` pour Codex, la skill s'installant depuis les réglages), pour qu'il sache qu'il peut piloter le navigateur, les terminaux et l'éditeur. Les sous-commandes comme `claude mcp` ou `codex login` restent intactes.
+- La ligne de chaque agent dans la barre latérale affiche sa branche et son état : **En cours**, **En attente de saisie** ou **Terminé**. Un onglet qui vous attend garde une bordure jaune jusqu'à ce que vous le regardiez.
+- Notifications : un tour de Claude Code terminé (avec la première ligne de sa dernière réponse), les demandes d'autorisation, les notifications du terminal et les `cozzle notify` des agents. Pour les onglets que vous ne regardez pas, elles partent aussi en notifications système. Chaque onglet affiche ses non lues, et **À traiter** regroupe en haut les demandes en attente.
+- Carte d'autorisation : quand Claude Code demande une autorisation, pose une question ou demande l'approbation d'un plan, une carte affiche la commande, le fichier ou les options. **Autoriser**, **Autoriser pour la session**, **Refuser** ou une option sont répondus pour vous dans ce terminal. Sur macOS, la notification elle-même a **Autoriser** et **Refuser**.
+- Sous-agents et équipes d'agents : les sous-agents (l'outil Agent de Claude Code, `spawn_agent` de Codex) sont listés sous l'onglet qui les a lancés ; cliquez sur l'un d'eux pour ouvrir son journal en direct, en lecture seule, dans une sous-fenêtre à côté de l'agent principal. Les coéquipiers d'une équipe d'agents s'ouvrent comme onglets de terminal à côté de l'agent principal au lieu de volets tmux.
+- La barre d'état affiche le modèle de chaque agent en cours, le contexte restant et les quotas de l'abonnement (5 heures, hebdomadaire, hebdomadaire par modèle et usage supplémentaire).
+- Le panneau Agent affiche la configuration Claude Code et Codex de l'espace de travail (CLAUDE.md, AGENTS.md, skills, règles, commandes, agents, MCP, plugins) et, dans son onglet Sessions, les sessions récentes à reprendre.
+- Restauration de session : quittez puis rouvrez cozzle, vos espaces de travail, onglets, sous-fenêtres et adresses de navigateur reviennent, et les sessions d'agents en cours reprennent (`claude --resume`, `codex resume`).
+- Empêcher la mise en veille : tant qu'un agent travaille, cozzle empêche la machine de se mettre en veille (`caffeinate` sur macOS, `systemd-inhibit` sur Linux). Désactivable.
+- Ignorer les demandes d'autorisation : un interrupteur qui lance Claude Code avec `--permission-mode bypassPermissions` et Codex avec `--dangerously-bypass-approvals-and-sandbox`. **Il est désactivé par défaut** ; activez-le dans les Réglages. Il ne s'applique qu'aux commandes tapées dans un terminal (voir [Pourquoi les entreprises peuvent faire confiance à cozzle](#enterprise)).
 
-**Navigateur intégré**
-- Les onglets de navigateur utilisent la vue web du système (WKWebView sur macOS).
+**Terminal** ([détails](docs/wiki/Terminal.md))
+- Les onglets de terminal tournent sur le moteur de terminal Ghostty (via `gpui-cn`) et peuvent reprendre la police et les couleurs de votre configuration Ghostty.
+- Les terminaux tournent dans un petit hôte en arrière-plan : les shells et les agents continuent quand cozzle redémarre pour une mise à jour. Si vous quittez pendant que des agents travaillent, cozzle demande : **Tout arrêter et quitter** ou **Continuer en arrière-plan**.
+- Recherche dans le terminal (`⌘F`), taille de police réglable, et touches d'édition de ligne macOS (`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`) traduites en ce que comprend le shell.
+
+**Navigateur** ([détails](docs/wiki/Browser.md))
+- Les onglets de navigateur utilisent la vue web du système (WKWebView sur macOS). Connectez-vous une fois et tous les onglets restent connectés.
+- La barre d'adresse ouvre les adresses web, les fichiers locaux (`/chemin`, `~/chemin`, `file:///…`) et les recherches sur le moteur choisi dans les Réglages.
 - Tailles d'écran prédéfinies : ajusté, mobile 390×844, tablette 820×1180, PC 1440×900, TV 1920×1080.
 - Inspecteur web, ainsi que console, réseau, stockage, cookies et performances, consultables par les agents.
 - Les agents peuvent dessiner des cadres, surlignages, flèches et étiquettes par-dessus la page pour vous montrer de quoi ils parlent. Les dessins ne bloquent pas les clics et suivent le défilement.
+- Les identifiants enregistrés gardent le mot de passe uniquement dans le trousseau macOS ; les agents peuvent les remplir sur le site exact sans jamais le voir. Les extensions (macOS 15.4 ou ultérieur) et les scripts utilisateur ne sont installés que par vous.
 
-**Git**
-- Onglet graphe Git : voies de commits, colonnes de branches et de tags, recherche, détail d'un commit, bascule vers une branche, un tag ou un commit, et création de branche. Les opérations destructrices (reset hard, push forcé, suppression d'une branche ou d'un tag) demandent confirmation avant de s'exécuter.
-- Panneau Gestion de versions : voir les modifications, tout committer (`⌘↩`) et pousser.
+**Git** ([détails](docs/wiki/Git-Graph.md))
+- Onglet graphe Git : couloirs de commits, colonnes de branches et de tags, recherche et détails du commit. Une barre d'outils pour fetch, pull, push, branche et stash, et des menus contextuels pour checkout, créer des branches et des tags, cherry-pick, revert, merge, rebase, squash, supprimer un commit, modifier un message et comparer des commits.
+- Conflits : une barre affiche l'opération et les fichiers en conflit, avec **Accepter l'actuel**, **Accepter l'entrant** et **Accepter les deux** par fichier ou par conflit. Les opérations destructrices (hard reset, push forcé, suppression d'une branche ou d'un tag) demandent confirmation avant de s'exécuter.
+- Panneau Contrôle de code source : modifications par dépôt, indexer, désindexer et annuler, commit (`⌘↩`), **Commit et push**, **Commit et synchro** et modification du dernier commit.
 - Avatars des auteurs dans le graphe (voir [Accès réseau](#network-access) pour savoir exactement ce qui est envoyé).
 
-**Fichiers et recherche**
-- Arborescence de fichiers avec icônes ; les fichiers cachés sont grisés.
-- Onglets d'édition avec coloration syntaxique pour Rust, TypeScript/TSX, JavaScript, Python, Go, HTML, CSS, JSON, TOML, YAML, Markdown et Bash. Enregistrez avec `⌘S` ; fermer un onglet non enregistré demande de le refermer une seconde fois avant d'abandonner les modifications. Les fichiers de plus de 2 Mo et les fichiers binaires ne s'ouvrent pas.
-- Le panneau de recherche lance `git grep` sur tout l'espace de travail (fichiers suivis et non suivis).
+**Fichiers et recherche** ([détails](docs/wiki/Side-Panels.md))
+- Arborescence de fichiers avec l'état Git, et un menu contextuel pour créer, renommer, déplacer, copier et supprimer (vers la Corbeille) dans l'espace de travail.
+- **Modifié par l’IA**, sous l'arborescence, liste les fichiers que Claude Code ou Codex viennent de modifier.
+- Onglets d'éditeur avec coloration syntaxique pour Rust, TypeScript/TSX, JavaScript, Python, Go, HTML, CSS, JSON, TOML, YAML, Markdown et Bash, et serveurs de langage (complétion, aller à la définition, marques d'erreur) dans les dossiers auxquels vous faites confiance. Enregistrez avec `⌘S`.
+- Panneau de recherche : casse, mot entier et expressions régulières, globs d'inclusion et d'exclusion, et remplacement dans tout l'espace de travail (fichiers suivis et non suivis, aussi hors de Git).
 
-**Intégration de Claude Code et Codex**
-- Quand vous lancez `claude` ou `codex` dans un terminal cozzle (zsh, bash ou sh), cozzle transmet le guide de la CLI cozzle à l'agent (une courte note et un plugin avec la skill `cozzle` via `--plugin-dir` pour Claude Code ; une courte note `developer_instructions` pour Codex, la skill s'installant depuis les réglages), pour qu'il sache qu'il peut piloter le navigateur, les terminaux et l'éditeur. Les sous-commandes comme `claude mcp` ou `codex login` restent intactes.
-- La barre d'état affiche le modèle de chaque agent en cours, la fenêtre de contexte restante et les quotas restants de l'abonnement (5 heures et hebdomadaire).
-- Le panneau Agent affiche la configuration Claude Code et Codex de l'espace de travail (CLAUDE.md, AGENTS.md, skills, règles, commandes, agents, MCP, plugins) et, dans son onglet Sessions, les sessions récentes à reprendre.
-- Restauration de session : quittez puis rouvrez cozzle, vos espaces de travail, onglets et adresses de navigateur reviennent, et les sessions d'agents en cours reprennent avec `--resume`.
-- Empêcher la mise en veille : tant qu'un agent tourne, cozzle empêche la machine de se mettre en veille (`caffeinate` sur macOS, `systemd-inhibit` sur Linux). Désactivable.
-- Ignorer les demandes d'autorisation : un interrupteur qui lance Claude Code avec `--permission-mode bypassPermissions` et Codex avec `--dangerously-bypass-approvals-and-sandbox`. **Il est désactivé par défaut** ; activez-le dans les Réglages. Il ne s'applique qu'aux commandes tapées dans un terminal (voir [Pourquoi les entreprises peuvent faire confiance à cozzle](#enterprise)).
+**Confidentialité** : tout tourne sur votre machine, sans télémétrie. Chaque requête réseau de cozzle est listée dans [Pourquoi les entreprises peuvent faire confiance à cozzle](#enterprise).
 
 ## CLI cozzle pour les agents
 
@@ -103,7 +124,9 @@ La sortie est au format [TOON](https://github.com/toon-format/toon), une notatio
 |---|---|
 | Palette de commandes | `⇧⌘P` |
 | Nouvel onglet terminal / navigateur / graphe Git | `⌘T` / `⇧⌘B` / `⇧⌘H` |
-| Fermer / dupliquer / renommer l'onglet | `⌘W` / `⇧⌘D` / `F2` |
+| Fermer / renommer l'onglet | `⌘W` / `F2` |
+| Scinder à droite / en bas avec un nouveau terminal | `⌘D` / `⇧⌘D` |
+| Scinder ou fusionner les sous-fenêtres / sous-fenêtre précédente ou suivante | `⌘\` / `⌥⌘←`, `⌥⌘→` |
 | Onglet suivant / précédent | `⇧⌘]` / `⇧⌘[` (aussi `⌃⇥` / `⌃⇧⇥`) |
 | Aller à l'onglet 1–10 / l'espace de travail 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
 | Nouvel espace de travail / le fermer | `⌘N` / `⇧⌘W` |
@@ -115,6 +138,9 @@ La sortie est au format [TOON](https://github.com/toon-format/toon), une notatio
 | Navigateur : barre d'adresse / recharger / précédent / suivant | `⌘L` / `⌘R` / `⌘[` / `⌘]` |
 | Navigateur : changer la taille d'écran | `⇧⌘M` |
 | Enregistrer le fichier | `⌘S` |
+| Rechercher dans le terminal / résultat de recherche suivant ou précédent | `⌘F` / `F4`, `⇧F4` |
+
+Dupliquer l’onglet se trouve dans la palette de commandes.
 
 Sous Linux et Windows, `⌘` devient `Ctrl`, et les touches de lettre reçoivent un modificateur supplémentaire pour que les raccourcis du shell comme `Ctrl+W` et `Ctrl+L` continuent de fonctionner. Le panneau Réglages affiche les touches exactes pour votre système.
 

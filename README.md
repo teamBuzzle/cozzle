@@ -8,6 +8,16 @@ cozzle is an Agentic Development Environment (ADE): one native window where you 
 
 <p align="center"><img src="assets/screenshots/agent-demo.gif" alt="An agent marks an overflowing button on the page, fixes it and checks it"></p>
 
+## Highlights
+
+- **Agents use the browser you see.** Claude Code and Codex open pages, click, fill forms, read the console and network, and draw boxes and labels on the page, all in the browser tab in front of you.
+- **One git worktree per agent.** Start Claude Code, Codex or a terminal in its own worktree from the sidebar, then bring the work back with **Merge and Close Worktree**. Agents do the same with `cozzle worktree`.
+- **Made for running several agents.** Split the view into panes. A tab whose agent waits for you gets a yellow border, tabs show unread counts, and **Needs You** sits at the top of Notifications.
+- **Answer permission prompts without finding the terminal.** Claude Code's permission requests and questions show as a card; click **Allow**, **Deny** or an option, or use the buttons in the system notification.
+- **Sessions come back.** Reopen cozzle and your workspaces, tabs, panes and browser addresses return, and agents continue where they left off (`claude --resume`, `codex resume`). Quit with **Keep Running in Background** and the terminals keep running.
+- **Plan limits and context in the status bar.** 5-hour and weekly limits and the context left for each running agent, read locally from Claude Code's status line.
+- **Native, local-first, MIT.** Rust + gpui, the Ghostty terminal engine and the system web view. No account, no cozzle server, no telemetry.
+
 <table>
   <tr>
     <td><img src="assets/screenshots/main-window.png" alt="Terminal, file tree and status bar"></td>
@@ -38,39 +48,50 @@ Windows (x86_64): download `cozzle-<version>-windows-x86_64.zip` from [Releases]
 
 ## Features
 
-**Workspaces and tabs**
+**Parallel agents** ([details](docs/wiki/Workspaces-and-Tabs.md))
 - Open several project folders as workspaces. Each workspace has its own tabs: terminal, browser, Git graph and file editor.
-- The left sidebar lists workspaces and tabs. The right panel has Files, Source Control, Search, Agent (Claude Code and Codex config and sessions), Notifications and Settings.
-- Tab icons show the site favicon for browser tabs and the running program for terminal tabs.
+- One git worktree per agent: right-click a repository workspace → **New Worktree: Claude Code**, **New Worktree: Codex** or **New Worktree: Terminal**. The worktree opens as a workspace under its repository and shows its branch and uncommitted changes. **Merge and Close Worktree** merges the branch into the repository's current branch, removes the worktree and deletes the branch; it never forces, and on conflicts it stops and opens the Git graph. Agents use `cozzle worktree new|list|merge|remove`.
+- Split view: each workspace's center is a set of panes, each with its own tab bar. `⌘D` / `⇧⌘D` open a terminal to the right or below, `⌥⌘←` / `⌥⌘→` move between panes, `⌘\` splits or joins the view, and dragging a tab to the edge of a pane splits it there.
 - Command palette (`⇧⌘P`) runs any action by name.
 
-**Terminal**
-- Terminal tabs run on the Ghostty terminal engine (via `gpui-cn`).
-- Adjustable font size, and macOS line-editing keys (`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`) mapped to what the shell understands.
+**Agents and attention** ([details](docs/wiki/AI-Agents.md))
+- When you run `claude` or `codex` in a cozzle terminal (zsh, bash or sh), cozzle passes the cozzle CLI guide to the agent (a short note plus a `cozzle` skill plugin via `--plugin-dir` for Claude Code; a short `developer_instructions` note for Codex, with the skill installable in Settings), so the agent knows it can drive the browser, terminals and editor. Subcommands such as `claude mcp` or `codex login` are left untouched.
+- Each agent's tab row in the sidebar shows its branch and state: **Working**, **Needs Input** or **Done**. A tab that waits for you has a yellow border until you look at it.
+- Notifications: a finished Claude Code turn (with the first line of its last reply), permission requests, terminal notifications and `cozzle notify` from agents. They also go out as system notifications for tabs you are not looking at. Each tab shows its unread count, and **Needs You** lists open requests at the top.
+- Permission card: when Claude Code asks for a permission, a question or a plan approval, a card shows the command, file or options. **Allow**, **Allow for Session**, **Deny** or an option is answered in that terminal for you. On macOS the notification itself has **Allow** and **Deny**.
+- Subagents and agent teams: subagents (Claude Code's Agent tool, Codex `spawn_agent`) are listed under the tab that started them; click one to open its live, read-only log in a pane beside the lead. Agent team teammates open as terminal tabs beside the lead instead of tmux panes.
+- Status bar shows each running agent's model, remaining context and plan limits (5-hour, weekly, per-model weekly and extra usage).
+- Agent panel shows the workspace's Claude Code and Codex setup (CLAUDE.md, AGENTS.md, skills, rules, commands, agents, MCP servers, plugins) and, in its Sessions tab, recent sessions to resume.
+- Session restore: quit and reopen cozzle and your workspaces, tabs, panes and browser addresses come back, and agent sessions that were running continue (`claude --resume`, `codex resume`).
+- Keep awake: while an agent is working, cozzle stops the machine from sleeping (`caffeinate` on macOS, `systemd-inhibit` on Linux). Can be turned off.
+- Skip permission prompts: a toggle that starts Claude Code with `--permission-mode bypassPermissions` and Codex with `--dangerously-bypass-approvals-and-sandbox`. **It is off by default**; turn it on in Settings. It applies only to commands you type in a terminal (see [Why enterprises can trust cozzle](#enterprise)).
 
-**Built-in browser**
-- Browser tabs use the operating system's web view (WKWebView on macOS).
+**Terminal** ([details](docs/wiki/Terminal.md))
+- Terminal tabs run on the Ghostty terminal engine (via `gpui-cn`) and can use your Ghostty font and colors.
+- Terminals run in a small background host, so shells and agents keep running when cozzle restarts for an update. When you quit while agents work, cozzle asks: **End All and Quit** or **Keep Running in Background**.
+- Find in the terminal (`⌘F`), adjustable font size, and macOS line-editing keys (`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`) mapped to what the shell understands.
+
+**Browser** ([details](docs/wiki/Browser.md))
+- Browser tabs use the operating system's web view (WKWebView on macOS). Sign in once and every tab stays signed in.
+- The address bar opens web addresses, local files (`/path`, `~/path`, `file:///…`) and searches on the engine you choose in Settings.
 - Viewport presets: fit, mobile 390×844, tablet 820×1180, PC 1440×900, TV 1920×1080.
 - Web inspector, plus console, network, storage, cookie and performance readouts that agents can query.
 - Agents can draw boxes, highlights, arrows and labels on top of the page to show you what they mean. Drawings do not block clicks and follow scrolling.
+- Saved logins keep passwords in the macOS Keychain; agents can fill them on the exact site but never see them. Extensions (macOS 15.4 or later) and user scripts are installed only by you.
 
-**Git**
-- Git graph tab: commit lanes, branch and tag columns, search, commit details, switching to a branch, tag or commit, and creating a branch. Destructive operations (hard reset, force push, deleting a branch or tag) ask before they run.
-- Source Control panel: see changes, commit all changes (`⌘↩`) and push.
+**Git** ([details](docs/wiki/Git-Graph.md))
+- Git graph tab: commit lanes, branch and tag columns, search and commit details. A toolbar for fetch, pull, push, branch and stash, and right-click menus to check out, create branches and tags, cherry-pick, revert, merge, rebase, squash, drop, edit messages and compare commits.
+- Conflicts: a bar shows the operation and conflicted files, with **Accept Current**, **Accept Incoming**, **Accept Both** per file or per conflict. Destructive operations (hard reset, force push, deleting a branch or tag) ask before they run.
+- Source Control panel: changes per repository, stage, unstage and discard, commit (`⌘↩`), Commit & Push, Commit & Sync and amend.
 - Author avatars in the graph (see [Network access](#network-access) for exactly what is sent).
 
-**Files and search**
-- File tree with file icons; hidden files are dimmed.
-- Editor tabs with syntax highlighting for Rust, TypeScript/TSX, JavaScript, Python, Go, HTML, CSS, JSON, TOML, YAML, Markdown and Bash. Save with `⌘S`; closing a tab with unsaved changes asks you to close it again before discarding them. Files over 2 MB and binary files are not opened.
-- Search panel runs `git grep` across the workspace (tracked and untracked files).
+**Files and search** ([details](docs/wiki/Side-Panels.md))
+- File tree with Git status, and a right-click menu to create, rename, move, copy and delete (to the Trash) inside the workspace.
+- **AI Editing** under the tree lists the files Claude Code or Codex just edited.
+- Editor tabs with syntax highlighting for Rust, TypeScript/TSX, JavaScript, Python, Go, HTML, CSS, JSON, TOML, YAML, Markdown and Bash, and language servers (completion, go to definition, error marks) in folders you trust. Save with `⌘S`.
+- Search panel: case, whole word and regular expression, include and exclude globs, and replace across the workspace (tracked and untracked files, also outside Git).
 
-**Claude Code and Codex integration**
-- When you run `claude` or `codex` in a cozzle terminal (zsh, bash or sh), cozzle passes the cozzle CLI guide to the agent (a short note plus a `cozzle` skill plugin via `--plugin-dir` for Claude Code; a short `developer_instructions` note for Codex, with the skill installable in Settings), so the agent knows it can drive the browser, terminals and editor. Subcommands such as `claude mcp` or `codex login` are left untouched.
-- Status bar shows each running agent's model, remaining context window and remaining plan limits (5-hour and weekly).
-- Agent panel shows the workspace's Claude Code and Codex setup (CLAUDE.md, AGENTS.md, skills, rules, commands, agents, MCP servers, plugins) and, in its Sessions tab, recent sessions to resume.
-- Session restore: quit and reopen cozzle and your workspaces, tabs and browser addresses come back, and agent sessions that were running continue with `--resume`.
-- Keep awake: while an agent is running, cozzle stops the machine from sleeping (`caffeinate` on macOS, `systemd-inhibit` on Linux). Can be turned off.
-- Skip permission prompts: a toggle that starts Claude Code with `--permission-mode bypassPermissions` and Codex with `--dangerously-bypass-approvals-and-sandbox`. **It is off by default**; turn it on in Settings. It applies only to commands you type in a terminal (see [Why enterprises can trust cozzle](#enterprise)).
+**Privacy**: everything runs on your machine, with no telemetry. Every network request cozzle makes is listed in [Why enterprises can trust cozzle](#enterprise).
 
 ## cozzle CLI for agents
 
@@ -103,7 +124,9 @@ Output is [TOON](https://github.com/toon-format/toon), a compact JSON notation t
 |---|---|
 | Command palette | `⇧⌘P` |
 | New terminal / browser / Git graph tab | `⌘T` / `⇧⌘B` / `⇧⌘H` |
-| Close / duplicate / rename tab | `⌘W` / `⇧⌘D` / `F2` |
+| Close / rename tab | `⌘W` / `F2` |
+| Split right / down with a new terminal | `⌘D` / `⇧⌘D` |
+| Split or join view / previous or next pane | `⌘\` / `⌥⌘←`, `⌥⌘→` |
 | Next / previous tab | `⇧⌘]` / `⇧⌘[` (also `⌃⇥` / `⌃⇧⇥`) |
 | Go to tab 1–10 / workspace 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
 | New / close workspace | `⌘N` / `⇧⌘W` |
@@ -115,6 +138,9 @@ Output is [TOON](https://github.com/toon-format/toon), a compact JSON notation t
 | Browser: address bar / reload / back / forward | `⌘L` / `⌘R` / `⌘[` / `⌘]` |
 | Browser: cycle viewport size | `⇧⌘M` |
 | Save file | `⌘S` |
+| Find in terminal / next or previous search result | `⌘F` / `F4`, `⇧F4` |
+
+Duplicate Tab is in the command palette.
 
 On Linux and Windows, `⌘` becomes `Ctrl`, and letter keys get an extra modifier so shell keys such as `Ctrl+W` and `Ctrl+L` keep working. The Settings panel shows the exact keys for your system.
 

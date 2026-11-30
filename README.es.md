@@ -8,6 +8,16 @@ cozzle es un entorno de desarrollo agéntico (ADE, Agentic Development Environme
 
 <p align="center"><img src="assets/screenshots/agent-demo.gif" alt="Un agente marca un botón desbordado en la página, lo corrige y lo comprueba"></p>
 
+## Lo más destacado
+
+- **Los agentes usan el navegador que tú ves.** Claude Code y Codex abren páginas, hacen clic, rellenan formularios, leen la consola y la red, y dibujan recuadros y etiquetas sobre la página, todo en la pestaña del navegador que tienes delante.
+- **Un git worktree por agente.** Inicia Claude Code, Codex o una terminal en su propio worktree desde la barra lateral y trae el trabajo de vuelta con **Fusionar y cerrar worktree**. Los agentes hacen lo mismo con `cozzle worktree`.
+- **Pensado para varios agentes a la vez.** Divide la vista en paneles. La pestaña de un agente que te espera recibe un borde amarillo, las pestañas muestran cuántas notificaciones no leídas tienen y **Pendiente** aparece arriba en Notificaciones.
+- **Responde a las solicitudes de permiso sin buscar la terminal.** Las solicitudes de permiso y las preguntas de Claude Code aparecen como una tarjeta; haz clic en **Permitir**, **Denegar** o una opción, o usa los botones de la notificación del sistema.
+- **Las sesiones vuelven.** Al reabrir cozzle recuperas tus espacios de trabajo, pestañas, paneles y direcciones del navegador, y los agentes siguen donde se quedaron (`claude --resume`, `codex resume`). Si sales con **Seguir en segundo plano**, las terminales siguen en marcha.
+- **Límites del plan y contexto en la barra de estado.** Los límites de 5 horas y semanal y el contexto restante de cada agente en marcha, leídos localmente de la línea de estado de Claude Code.
+- **Nativo, local primero, MIT.** Rust + gpui, el motor de terminal Ghostty y la vista web del sistema. Sin cuenta, sin servidor de cozzle, sin telemetría.
+
 <table>
   <tr>
     <td><img src="assets/screenshots/main-window.png" alt="Terminal, árbol de archivos y barra de estado"></td>
@@ -38,39 +48,50 @@ Windows (x86_64): descarga `cozzle-<versión>-windows-x86_64.zip` desde [Release
 
 ## Funciones
 
-**Espacios de trabajo y pestañas**
+**Agentes en paralelo** ([detalles](docs/wiki/Workspaces-and-Tabs.md))
 - Abre varias carpetas de proyecto como espacios de trabajo. Cada uno tiene sus propias pestañas: terminal, navegador, grafo de Git y editor de archivos.
-- La barra lateral izquierda muestra los espacios de trabajo y las pestañas. El panel derecho tiene Archivos, Control de código fuente, Búsqueda, Agente, Notificaciones y Ajustes.
-- Los iconos de pestaña muestran el favicon del sitio en las pestañas de navegador y el programa en ejecución en las de terminal.
+- Un git worktree por agente: clic derecho en el espacio de trabajo de un repositorio → **Nuevo worktree: Claude Code**, **Nuevo worktree: Codex** o **Nuevo worktree: Terminal**. El worktree se abre como espacio de trabajo bajo su repositorio y muestra su rama y los cambios sin confirmar. **Fusionar y cerrar worktree** fusiona la rama en la rama actual del repositorio, quita el worktree y borra la rama; nunca fuerza nada y, si hay conflictos, se detiene y abre el grafo de Git. Los agentes usan `cozzle worktree new|list|merge|remove`.
+- Vista dividida: el centro de cada espacio de trabajo se divide en paneles, cada uno con su propia barra de pestañas. `⌘D` / `⇧⌘D` abren una terminal a la derecha o debajo, `⌥⌘←` / `⌥⌘→` pasan de un panel a otro, `⌘\` divide o une la vista, y arrastrar una pestaña al borde de un panel lo divide por ese lado.
 - La paleta de comandos (`⇧⌘P`) ejecuta cualquier acción por su nombre.
 
-**Terminal**
-- Las pestañas de terminal usan el motor de terminal Ghostty (a través de `gpui-cn`).
-- Tamaño de fuente ajustable, y las teclas de edición de línea de macOS (`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`) se traducen a lo que entiende la shell.
+**Agentes y avisos** ([detalles](docs/wiki/AI-Agents.md))
+- Al ejecutar `claude` o `codex` en una terminal de cozzle (zsh, bash o sh), cozzle le pasa al agente la guía de la CLI de cozzle (una nota breve y un plugin con la skill `cozzle` mediante `--plugin-dir` en Claude Code; una nota breve en `developer_instructions` en Codex, con la skill instalable desde Ajustes), para que sepa que puede manejar el navegador, las terminales y el editor. Los subcomandos como `claude mcp` o `codex login` no se tocan.
+- La fila de cada agente en la barra lateral muestra su rama y su estado: **Trabajando**, **Esperando respuesta** o **Listo**. Una pestaña que te espera tiene un borde amarillo hasta que la miras.
+- Notificaciones: un turno de Claude Code terminado (con la primera línea de su última respuesta), solicitudes de permiso, notificaciones de la terminal y `cozzle notify` de los agentes. Para las pestañas que no estás mirando, también llegan como notificaciones del sistema. Cada pestaña muestra sus no leídas, y **Pendiente** reúne arriba las solicitudes abiertas.
+- Tarjeta de permisos: cuando Claude Code pide un permiso, hace una pregunta o pide aprobar un plan, una tarjeta muestra el comando, el archivo o las opciones. **Permitir**, **Permitir en la sesión**, **Denegar** o una opción se responden por ti en esa terminal. En macOS, la propia notificación tiene **Permitir** y **Denegar**.
+- Subagentes y equipos de agentes: los subagentes (la herramienta Agent de Claude Code, `spawn_agent` de Codex) aparecen bajo la pestaña que los inició; haz clic en uno para abrir su registro en vivo, de solo lectura, en un panel junto al agente principal. Los compañeros de un equipo de agentes se abren como pestañas de terminal junto al agente principal en lugar de paneles de tmux.
+- La barra de estado muestra el modelo de cada agente en ejecución, el contexto restante y los límites del plan (5 horas, semanal, semanal por modelo y uso adicional).
+- El panel Agente muestra la configuración de Claude Code y Codex del espacio de trabajo (CLAUDE.md, AGENTS.md, skills, reglas, comandos, agentes, MCP, plugins) y, en su pestaña Sesiones, las sesiones recientes para reanudarlas.
+- Restauración de sesión: cierra y vuelve a abrir cozzle y recuperarás tus espacios de trabajo, pestañas, paneles y direcciones del navegador; las sesiones de agentes que estaban en marcha continúan (`claude --resume`, `codex resume`).
+- Mantener despierto: mientras un agente trabaja, cozzle evita que el equipo entre en reposo (`caffeinate` en macOS, `systemd-inhibit` en Linux). Se puede desactivar.
+- Omitir confirmaciones de permisos: un interruptor que inicia Claude Code con `--permission-mode bypassPermissions` y Codex con `--dangerously-bypass-approvals-and-sandbox`. **Está desactivado por defecto**; puedes activarlo en Ajustes. Solo se aplica a los comandos que escribes en una terminal (consulta [Por qué las empresas pueden confiar en cozzle](#enterprise)).
 
-**Navegador integrado**
-- Las pestañas de navegador usan la vista web del sistema operativo (WKWebView en macOS).
+**Terminal** ([detalles](docs/wiki/Terminal.md))
+- Las pestañas de terminal usan el motor de terminal Ghostty (a través de `gpui-cn`) y pueden usar la fuente y los colores de tu configuración de Ghostty.
+- Las terminales corren en un pequeño proceso anfitrión en segundo plano, así que las shells y los agentes siguen en marcha cuando cozzle se reinicia para actualizarse. Si sales mientras los agentes trabajan, cozzle pregunta: **Terminar todo y salir** o **Seguir en segundo plano**.
+- Buscar en la terminal (`⌘F`), tamaño de letra ajustable y las teclas de edición de línea de macOS (`⌘←`, `⌘→`, `⌘⌫`, `⌥←`, `⌥→`, `⌥⌫`) traducidas a lo que entiende la shell.
+
+**Navegador** ([detalles](docs/wiki/Browser.md))
+- Las pestañas de navegador usan la vista web del sistema operativo (WKWebView en macOS). Inicia sesión una vez y todas las pestañas la mantienen.
+- La barra de direcciones abre direcciones web, archivos locales (`/ruta`, `~/ruta`, `file:///…`) y búsquedas en el buscador que elijas en Ajustes.
 - Tamaños de pantalla predefinidos: ajustar, móvil 390×844, tableta 820×1180, PC 1440×900, TV 1920×1080.
 - Inspector web, además de consola, red, almacenamiento, cookies y rendimiento, que los agentes pueden consultar.
 - Los agentes pueden dibujar recuadros, resaltados, flechas y etiquetas sobre la página para mostrarte a qué se refieren. Los dibujos no bloquean los clics y siguen el desplazamiento.
+- Los inicios de sesión guardados dejan la contraseña solo en el llavero de macOS; los agentes pueden rellenarlos en el sitio exacto, pero nunca la ven. Las extensiones (macOS 15.4 o posterior) y los scripts de usuario solo los instalas tú.
 
-**Git**
-- Pestaña de grafo de Git: carriles de commits, columnas de ramas y etiquetas, búsqueda, detalle del commit, cambio a una rama, etiqueta o commit, y creación de ramas. Las operaciones destructivas (reset hard, push forzado, borrar una rama o etiqueta) piden confirmación antes de ejecutarse.
-- Panel de control de código fuente: ver cambios, hacer commit de todos los cambios (`⌘↩`) y push.
+**Git** ([detalles](docs/wiki/Git-Graph.md))
+- Pestaña del grafo de Git: carriles de commits, columnas de ramas y etiquetas, búsqueda y detalles del commit. Una barra de herramientas para fetch, pull, push, ramas y stash, y menús contextuales para hacer checkout, crear ramas y etiquetas, cherry-pick, revert, merge, rebase, squash, descartar commits, editar mensajes y comparar commits.
+- Conflictos: una barra muestra la operación y los archivos en conflicto, con **Aceptar actual**, **Aceptar entrante** y **Aceptar ambos** por archivo o por conflicto. Las operaciones destructivas (hard reset, push forzado, borrar una rama o etiqueta) piden confirmación antes de ejecutarse.
+- Panel de Control de código fuente: cambios por repositorio, preparar, quitar del área de preparación y descartar, commit (`⌘↩`), **Commit y subir**, **Commit y sincronizar** y modificar el último commit.
 - Avatares de los autores en el grafo (en [Acceso a la red](#network-access) se detalla exactamente qué se envía).
 
-**Archivos y búsqueda**
-- Árbol de archivos con iconos; los archivos ocultos aparecen atenuados.
-- Pestañas de edición con resaltado de sintaxis para Rust, TypeScript/TSX, JavaScript, Python, Go, HTML, CSS, JSON, TOML, YAML, Markdown y Bash. Guarda con `⌘S`; si cierras una pestaña con cambios sin guardar, hay que cerrarla otra vez para descartarlos. No se abren archivos de más de 2 MB ni binarios.
-- El panel de búsqueda ejecuta `git grep` en todo el espacio de trabajo (archivos con y sin seguimiento).
+**Archivos y búsqueda** ([detalles](docs/wiki/Side-Panels.md))
+- Árbol de archivos con el estado de Git y un menú contextual para crear, renombrar, mover, copiar y borrar (a la Papelera) dentro del espacio de trabajo.
+- **Editando la IA**, bajo el árbol, lista los archivos que Claude Code o Codex acaban de editar.
+- Pestañas de editor con resaltado de sintaxis para Rust, TypeScript/TSX, JavaScript, Python, Go, HTML, CSS, JSON, TOML, YAML, Markdown y Bash, y servidores de lenguaje (autocompletado, ir a la definición, marcas de error) en las carpetas en las que confías. Guarda con `⌘S`.
+- Panel de búsqueda: mayúsculas, palabra completa y expresiones regulares, globs para incluir y excluir, y reemplazo en todo el espacio de trabajo (archivos con y sin seguimiento, también fuera de Git).
 
-**Integración con Claude Code y Codex**
-- Al ejecutar `claude` o `codex` en una terminal de cozzle (zsh, bash o sh), cozzle le pasa al agente la guía de la CLI de cozzle (una nota breve y un plugin con la skill `cozzle` mediante `--plugin-dir` en Claude Code; una nota breve en `developer_instructions` en Codex, con la skill instalable desde Ajustes), para que sepa que puede manejar el navegador, las terminales y el editor. Los subcomandos como `claude mcp` o `codex login` no se tocan.
-- La barra de estado muestra el modelo de cada agente en ejecución, la ventana de contexto restante y los límites restantes del plan (5 horas y semanal).
-- El panel Agente muestra la configuración de Claude Code y Codex del espacio de trabajo (CLAUDE.md, AGENTS.md, skills, reglas, comandos, agentes, MCP, plugins) y, en su pestaña Sesiones, las sesiones recientes para reanudarlas.
-- Restauración de sesión: cierra y vuelve a abrir cozzle y recuperarás tus espacios de trabajo, pestañas y direcciones del navegador; las sesiones de agentes que estaban en marcha continúan con `--resume`.
-- Mantener despierto: mientras un agente está en marcha, cozzle evita que el equipo entre en reposo (`caffeinate` en macOS, `systemd-inhibit` en Linux). Se puede desactivar.
-- Omitir confirmaciones de permisos: un interruptor que inicia Claude Code con `--permission-mode bypassPermissions` y Codex con `--dangerously-bypass-approvals-and-sandbox`. **Está desactivado por defecto**; puedes activarlo en Ajustes. Solo se aplica a los comandos que escribes en una terminal (consulta [Por qué las empresas pueden confiar en cozzle](#enterprise)).
+**Privacidad**: todo se ejecuta en tu equipo, sin telemetría. Cada petición de red que hace cozzle aparece en [Por qué las empresas pueden confiar en cozzle](#enterprise).
 
 ## CLI de cozzle para agentes
 
@@ -103,7 +124,9 @@ La salida usa [TOON](https://github.com/toon-format/toon), una notación compact
 |---|---|
 | Paleta de comandos | `⇧⌘P` |
 | Nueva pestaña de terminal / navegador / grafo de Git | `⌘T` / `⇧⌘B` / `⇧⌘H` |
-| Cerrar / duplicar / renombrar pestaña | `⌘W` / `⇧⌘D` / `F2` |
+| Cerrar / renombrar pestaña | `⌘W` / `F2` |
+| Dividir a la derecha / abajo con una terminal nueva | `⌘D` / `⇧⌘D` |
+| Dividir o unir paneles / panel anterior o siguiente | `⌘\` / `⌥⌘←`, `⌥⌘→` |
 | Pestaña siguiente / anterior | `⇧⌘]` / `⇧⌘[` (también `⌃⇥` / `⌃⇧⇥`) |
 | Ir a la pestaña 1–10 / espacio de trabajo 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
 | Nuevo espacio de trabajo / cerrarlo | `⌘N` / `⇧⌘W` |
@@ -115,6 +138,9 @@ La salida usa [TOON](https://github.com/toon-format/toon), una notación compact
 | Navegador: barra de direcciones / recargar / atrás / adelante | `⌘L` / `⌘R` / `⌘[` / `⌘]` |
 | Navegador: cambiar tamaño de pantalla | `⇧⌘M` |
 | Guardar archivo | `⌘S` |
+| Buscar en la terminal / resultado de búsqueda siguiente o anterior | `⌘F` / `F4`, `⇧F4` |
+
+Duplicar pestaña está en la paleta de comandos.
 
 En Linux y Windows, `⌘` pasa a ser `Ctrl`, y las teclas de letra llevan un modificador extra para que atajos de la shell como `Ctrl+W` y `Ctrl+L` sigan funcionando. El panel de Ajustes muestra las teclas exactas de tu sistema.
 
