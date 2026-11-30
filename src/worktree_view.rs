@@ -404,6 +404,8 @@ impl CozzleApp {
                     Some(n) => n.parse().unwrap_or(0),
                     None => 1,
                 };
+                // Check before anything sizes a list by `count`, so a huge value cannot exhaust memory.
+                worktree::fanout_room(0, count)?;
                 if agent.is_some_and(|a| !matches!(a, "claude" | "codex")) {
                     return Err("worktree new --agent claude|codex".into());
                 }
