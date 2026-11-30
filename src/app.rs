@@ -3267,6 +3267,7 @@ impl CozzleApp {
             .max_by_key(|root| root.as_os_str().len());
         let editor = code_editor::new_editor(path, project, text, window, cx);
         crate::lsp::attach(&editor, path, project, window, cx);
+        crate::blame::attach(&editor, path, cx);
         cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if !matches!(event, InputEvent::Change) {
                 return;
@@ -6457,7 +6458,8 @@ impl CozzleApp {
         }
         if let Some(editor) = &tab.editor {
             let markdown = tab.file.as_deref().is_some_and(code_editor::is_markdown);
-            let body = if markdown && tab.markdown_view {
+            let markdown_shown = markdown && tab.markdown_view;
+            let body = if markdown_shown {
                 let base = tab.file.as_deref().and_then(Path::parent);
                 div()
                     .size_full()
@@ -6487,7 +6489,16 @@ impl CozzleApp {
                 .flex_col()
                 .children(crate::lsp::trust_banner(editor))
                 .children(self.render_conflict_link(tab.file.as_deref(), editor, cx))
-                .child(body)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .relative()
+                        .child(body)
+                        .when(!markdown_shown && self.settings.editor_inline_blame, |d| {
+                            d.children(crate::blame::overlay(editor))
+                        }),
+                )
                 .when(markdown, |d| {
                     let ask_remote = tab.markdown_view
                         && !tab.remote_images_allowed()

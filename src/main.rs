@@ -12,6 +12,7 @@ mod agent_state;
 mod ai_edits;
 mod app;
 mod avatar;
+mod blame;
 mod browser;
 mod browser_data;
 #[cfg(target_os = "macos")]

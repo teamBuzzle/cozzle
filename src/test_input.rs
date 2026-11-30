@@ -10,6 +10,7 @@
 //! - `key cmd-\` 키 누르기
 //! - `type 글` 글자를 차례로 입력하기
 //! - `wait ms` 쉬기
+//! - `open path [line]` open a file in an editor tab
 //! - `sh 명령` 셸 명령 실행
 //! - `dump 파일` 화면 상태를 JSON으로 파일에 쓰기(화면을 찍지 않고 확인하려고). 서브에이전트 탭·목록은 `subagents`에
 //! - `draw` 한 프레임 그리기. 창이 가려져 있으면 운영체제가 그리기를 미뤄 배치·스크롤 값이 묵는다.
@@ -171,6 +172,14 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                         let Ok(state) = state else { return };
                         let text = serde_json::to_string_pretty(&state).unwrap_or_default();
                         let _ = std::fs::write(target, text);
+                    }
+                    Some("open") => {
+                        let path = words.get(1).map(std::path::PathBuf::from).unwrap_or_default();
+                        let line = words.get(2).and_then(|w| w.parse().ok());
+                        let opened = cx.update(|window, cx| {
+                            this.update(cx, |app, cx| app.open_file(&path, line, false, window, cx))
+                        });
+                        eprintln!("open {}: {opened:?}", path.display());
                     }
                     Some("sh") => {
                         let command = line[2..].trim().to_owned();

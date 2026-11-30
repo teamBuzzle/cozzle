@@ -45,6 +45,16 @@ cozzle open src/app.rs --line 120 # cursor on line 120
 - If you close a tab with unsaved changes, cozzle stops the first attempt and shows a notification. **Close it again** to discard the changes.
 - Saving refreshes the change list in Source Control.
 
+## Commit info for the cursor line
+
+In a Git repository, the line with the cursor shows a dim note after its end: the author, how long ago, and the commit summary, such as `Jane Doe, 3 days ago • fix: keep scroll`.[^blame]
+
+- Hover over the note for the short hash, the author, the date in the author's time zone and the full commit message.
+- Lines you added or changed and have not committed show **Not committed yet**. Unsaved edits count: lines below an edit keep their commit.
+- The note updates shortly after you stop typing and after a commit, checkout or reset in the repository.
+- Files outside a repository and files Git does not track show nothing.
+- Turn it off with **Settings → General → Editor → Show commit info for the cursor line**.
+
 ## Good to know
 
 - Editor tabs cannot be duplicated.
@@ -53,4 +63,5 @@ cozzle open src/app.rs --line 120 # cursor on line 120
 
 [^app]: [src/app.rs](../../src/app.rs)
 [^readme]: [README.md](../../README.md)
+[^blame]: [src/blame.rs](../../src/blame.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)

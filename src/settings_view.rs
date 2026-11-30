@@ -99,6 +99,12 @@ const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        tab: SettingsTab::General,
+        title: Some("app.settings.editor"),
+        advanced: false,
+        rows: &[("editorInlineBlame", "app.settings.inline_blame")],
+    },
+    Section {
         tab: SettingsTab::Agent,
         title: None,
         advanced: false,
@@ -906,6 +912,14 @@ impl CozzleApp {
                 s.usage_display,
                 cx,
                 |s, v| s.usage_display = v,
+            ),
+            "editorInlineBlame" => self.flip(
+                key,
+                title,
+                None,
+                s.editor_inline_blame,
+                |s| s.editor_inline_blame = !s.editor_inline_blame,
+                cx,
             ),
             "updateCheck" => self.flip(
                 key,

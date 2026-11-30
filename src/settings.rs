@@ -126,6 +126,8 @@ pub struct Settings {
     pub update_check: bool,
     /// 업데이트 창에서 "나중에"를 누른 버전 태그(`v0.2.0`). 더 새 버전이 나올 때까지 자동으로 띄우지 않는다.
     pub update_later: Option<String>,
+    /// Shows the cursor line's commit after the line in the file editor.
+    pub editor_inline_blame: bool,
     /// 화면 언어(`LANGUAGES`의 저장 값).
     pub language: &'static str,
     /// 상태 줄 사용량 막대가 보여 주는 양(`USAGE_DISPLAYS`의 저장 값).
@@ -453,6 +455,7 @@ const WORKSPACE_KEYS: &[&str] = &[
     "browser.device",
     "browser.zoom",
     "usageDisplay",
+    "editorInlineBlame",
 ];
 
 /// 보호 항목과 워크스페이스 파일이 고를 수 있는 단 하나의(더 안전한) 값.
@@ -811,6 +814,7 @@ impl Settings {
             permissions_intro_seen: flag("permissionsIntroSeen", false),
             update_check: flag("updateCheck", true),
             update_later: text(&value["updateLater"]),
+            editor_inline_blame: flag("editorInlineBlame", true),
             language: pick(&value["language"], LANGUAGES),
             usage_display: pick(&value["usageDisplay"], USAGE_DISPLAYS),
             browser: BrowserSettings::from_json(&value["browser"]),
@@ -920,6 +924,7 @@ impl Settings {
             "permissionsIntroSeen": self.permissions_intro_seen,
             "updateCheck": self.update_check,
             "updateLater": self.update_later,
+            "editorInlineBlame": self.editor_inline_blame,
             "language": self.language,
             "usageDisplay": self.usage_display,
             "browser": self.browser.to_json(),
