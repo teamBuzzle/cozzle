@@ -2,6 +2,12 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.12.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.12.1) - 2026-11-30
+
+### Bug fixes
+
+- **browser:** MacOS가 아닌 빌드에서 웹 대화상자 카드 알림을 건너뛰어 Linux·Windows 빌드가 되게 한다 ([3feb41c](https://github.com/teamBuzzle/cozzle/commit/3feb41c8af3898e839b546518514301a3855be1b))
+
 ## [0.12.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.12.0) - 2026-11-30
 
 ### Features
