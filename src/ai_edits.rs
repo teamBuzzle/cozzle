@@ -59,8 +59,8 @@ pub struct Tails {
     started: Option<SystemTime>,
     /// 결과를 기다리는 셸 명령: 호출 id → 시작한 때.
     shells: HashMap<String, SystemTime>,
-    /// 훅 편집 기록마다 (읽은 자리, 본 줄 중 가장 늦은 시각(밀리초)).
-    hooks: HashMap<PathBuf, (u64, u64)>,
+    /// Per hook edit record: (offset read, latest time seen in ms, file id from `file_id`).
+    hooks: HashMap<PathBuf, (u64, u64, u64)>,
     /// 지난번에 읽은 (프로세스 번호, 기록 파일, 읽은 자리). 화면 상태 덤프가 쓴다.
     pub watched: Vec<(Option<u32>, PathBuf, u64)>,
 }
@@ -84,7 +84,7 @@ impl Tails {
             let mut paths = Vec::new();
             for file in hook_files {
                 paths.extend(self.read_hook(&file, &target.root, now_ms));
-                let offset = self.hooks.get(&file).map_or(0, |(o, _)| *o);
+                let offset = self.hooks.get(&file).map_or(0, |(o, ..)| *o);
                 self.watched.push((target.pid, file, offset));
             }
             for file in self.files(target, now) {
@@ -122,12 +122,14 @@ impl Tails {
 
     /// 훅 편집 기록의 새 줄에서 고친 파일. 지난 `TTL` 안의 줄만 받는다.
     fn read_hook(&mut self, path: &Path, root: &Path, now_ms: u64) -> Vec<PathBuf> {
-        let Ok(len) = std::fs::metadata(path).map(|m| m.len()) else {
+        let Ok(meta) = std::fs::metadata(path) else {
             return Vec::new();
         };
-        let (offset, last) = self.hooks.get(path).copied().unwrap_or((0, 0));
-        // 커져서 끝의 줄만 남기고 새로 썼으면 처음부터 읽되 이미 본 줄은 건너뛴다.
-        let shrunk = len < offset;
+        let (len, file) = (meta.len(), file_id(&meta));
+        let (offset, last, seen) = self.hooks.get(path).copied().unwrap_or((0, 0, file));
+        // Rotated (rewritten with only its tail, as a new file): read from the start but skip lines
+        // already seen. The new file can be longer than the old offset, so the file id tells.
+        let shrunk = len < offset || file != seen;
         let from = if shrunk { 0 } else { offset };
         let (lines, consumed) = read_lines(path, from, len);
         let fresh = now_ms.saturating_sub(TTL.as_millis() as u64);
@@ -152,7 +154,7 @@ impl Tails {
             }
         }
         self.hooks
-            .insert(path.to_path_buf(), (from + consumed, newest));
+            .insert(path.to_path_buf(), (from + consumed, newest, file));
         paths
     }
 
@@ -220,6 +222,17 @@ impl Tails {
 }
 
 /// `offset`부터 `len`까지 읽어 끝난 줄만 돌려준다. 몇 바이트를 썼는지도 함께.
+/// Identity of the file behind a path: a rotation writes a new file and renames it over the old one.
+fn file_id(meta: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    return std::os::unix::fs::MetadataExt::ino(meta);
+    #[cfg(not(unix))]
+    meta.created()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos() as u64)
+}
+
 fn read_lines(path: &Path, offset: u64, len: u64) -> (Vec<String>, u64) {
     if len <= offset {
         return (Vec::new(), 0);
@@ -790,6 +803,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tails.read_hook(&log, &root, end), vec![root.join("b.rs")]);
+        // A rotation renames a new file over the record; one longer than the old offset is still seen.
+        let c = root.join("c.rs").display().to_string();
+        let old = std::fs::read_to_string(&log).unwrap();
+        let padding = line(serde_json::json!({"at": end, "paths": ["/seen-before.rs"]})).repeat(4);
+        let next = log.with_extension("next");
+        let rotated = padding + &old + &line(serde_json::json!({"at": end + 2, "paths": [c]}));
+        std::fs::write(&next, rotated).unwrap();
+        std::fs::rename(&next, &log).unwrap();
+        assert_eq!(tails.read_hook(&log, &root, end), vec![root.join("c.rs")]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -434,11 +434,11 @@ pub const SUB_DONE_EXT: &str = "subdone";
 
 /// 훅이 남기는 편집 기록의 확장자. 한 줄에 JSON 하나씩 덧붙인다.
 pub const EDITS_EXT: &str = "edits";
-/// 편집 기록이 이보다 커지면 끝의 `EDITS_KEEP`줄만 남긴다. 줄이 짧아 수백 줄을 넘지 않는다.
+/// An edit record larger than this is rewritten with only its last `EDITS_KEEP` bytes of whole lines.
 #[allow(dead_code)]
 const EDITS_MAX: u64 = 16 * 1024;
 #[allow(dead_code)]
-const EDITS_KEEP: usize = 100;
+const EDITS_KEEP: usize = 8 * 1024;
 const EDIT_TOOLS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
 
 /// 편집 도구가 고친 파일과 셸 명령이 돈 시간을 편집 기록에 덧붙인다. 경로와 시각만 남긴다.
@@ -504,12 +504,17 @@ fn append_private(path: &Path, line: &str) {
         return;
     };
     if std::fs::metadata(path).is_ok_and(|m| m.len() > EDITS_MAX) {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
-        let lines: Vec<&str> = text.lines().collect();
-        let mut kept = lines[lines.len().saturating_sub(EDITS_KEEP)..].join("\n");
-        kept.push('\n');
-        kept.push_str(line);
-        write_private(dir, &name.to_string_lossy(), kept.as_bytes());
+        // Keep whole lines from the last `EDITS_KEEP` bytes, so the new file is always much
+        // smaller than the old one (readers also check the file id, `ai_edits::file_id`).
+        let mut kept = std::fs::read(path).unwrap_or_default();
+        let cut = kept.len().saturating_sub(EDITS_KEEP);
+        let start = kept[cut..]
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(kept.len(), |i| cut + i + 1);
+        kept.drain(..start);
+        kept.extend_from_slice(line.as_bytes());
+        write_private(dir, &name.to_string_lossy(), &kept);
         return;
     }
     let mut options = std::fs::OpenOptions::new();
@@ -1238,7 +1243,7 @@ mod tests {
         let size = std::fs::metadata(dir.join("s-2.edits")).unwrap().len();
         assert!(size <= EDITS_MAX + 1024, "{size}");
         let found = lines();
-        assert!((EDITS_KEEP..=400).contains(&found.len()), "{}", found.len());
+        assert!((100..=400).contains(&found.len()), "{}", found.len());
         assert!(
             matches!(found.last(), Some(HookEdit::Files(_, p)) if p == &[std::path::PathBuf::from("/w/f1999.rs")])
         );
