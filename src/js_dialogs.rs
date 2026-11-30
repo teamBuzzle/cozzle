@@ -387,10 +387,14 @@ pub fn watch(webview: usize, wake: impl Fn() + 'static) {
     WAKE.with_borrow_mut(|w| w.insert(webview, Box::new(wake)));
 }
 
-/// 탭을 닫을 때. 떠 있던 대화상자는 기본값으로 넘긴다(완료 처리기를 부르지 않으면 WebKit이 멈춘다).
+/// When a tab closes. An open dialog gets the default answer (WebKit hangs if the completion handler
+/// never runs). Pending auto answers and records go too: a later webview at the same address must not
+/// inherit them.
 pub fn forget(webview: usize) {
     WAKE.with_borrow_mut(|w| w.remove(&webview));
     close(webview, false, None, false, "탭 닫힘");
+    AUTO.with_borrow_mut(|a| a.remove(&webview));
+    RECORDS.with_borrow_mut(|r| r.remove(&webview));
 }
 
 /// 그 웹뷰에 지금 떠 있는 대화상자 카드.
@@ -691,8 +695,8 @@ unsafe extern "C-unwind" fn run_prompt(
 #[cfg(test)]
 mod tests {
     use super::{
-        Card, OPEN, Pending, SHOWN, answer_card, answer_open, card, forget, history_json,
-        media_origin_key, origin_title, prompt_text, watch,
+        AUTO, Card, OPEN, Pending, SHOWN, answer_card, answer_next, answer_open, card, forget,
+        history_json, media_origin_key, origin_title, prompt_text, watch,
     };
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
@@ -748,11 +752,35 @@ mod tests {
         answer_card(key, false, None, true);
         assert!(SHOWN.with_borrow(|s| s.muted.contains("https://a.test")));
         // 탭을 닫으면 떠 있던 것을 기본값으로 넘긴다.
+        assert_eq!(history_json(key)["dialogs"].as_array().unwrap().len(), 4);
         open("confirm", None);
         forget(key);
         assert_eq!(got.borrow().last(), Some(&(false, None)));
         assert!(card(key).is_none());
-        assert_eq!(history_json(key)["dialogs"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn a_closed_tab_leaves_nothing_for_the_next_webview_at_its_address() {
+        let key = 0xfee1;
+        answer_next(key, true, None);
+        OPEN.with_borrow_mut(|o| {
+            o.insert(
+                key,
+                Pending {
+                    card: Card {
+                        kind: "alert",
+                        origin: "https://b.test".into(),
+                        message: "hi".into(),
+                        default_text: None,
+                        suppressible: false,
+                    },
+                    done: Box::new(|_, _| {}),
+                },
+            )
+        });
+        forget(key);
+        assert!(AUTO.with_borrow(|a| !a.contains_key(&key)));
+        assert_eq!(history_json(key)["dialogs"].as_array().unwrap().len(), 0);
     }
 
     #[test]
