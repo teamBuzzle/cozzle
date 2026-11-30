@@ -450,10 +450,8 @@ pub fn plan_rewrite(root: &Path, kind: Rewrite, hash: &str) -> Result<RewritePla
     })
 }
 
-/// 셸이 글자 그대로 읽게 작은따옴표로 감싼다. git은 편집기 값을 셸로 돌린다.
-fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
-}
+// git runs the editor value through a shell.
+use crate::sessions::shell_quote;
 
 /// 할 일·메시지를 둘 나만 읽는 임시 폴더(0700). 같은 이름이 이미 있으면 만들지 않는다.
 fn private_temp() -> std::io::Result<std::path::PathBuf> {

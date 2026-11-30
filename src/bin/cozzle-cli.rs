@@ -639,9 +639,7 @@ const INHERITED_SESSION_VARS: &[&str] = &[
     "CLAUDE_CODE_MESSAGING_SOCKET",
 ];
 
-fn quote(arg: &str) -> String {
-    format!("'{}'", arg.replace('\'', r"'\''"))
-}
+use sessions::shell_quote as quote;
 
 /// cozzle 터미널의 `claude`·`codex` 함수가 부른다. 실행 파일과 인자 전체를 셸 인용 형태로 낸다.
 /// 실행 파일이 PATH에 없으면 알려진 설치 자리의 경로를 쓴다. 사용자 PATH는 건드리지 않는다.

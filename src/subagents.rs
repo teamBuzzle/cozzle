@@ -127,10 +127,7 @@ impl Pane {
     }
 }
 
-/// 셸에 그대로 넣어도 되게 작은따옴표로 감싼다.
-fn quote(arg: &str) -> String {
-    format!("'{}'", arg.replace('\'', r"'\''"))
-}
+use sessions::shell_quote as quote;
 
 /// 터미널 앞에서 도는 에이전트가 쓰는 세션 기록. Codex는 세션 내내 열어 둔 기록 파일로 찾는다.
 pub fn tab_session(agent: sessions::Agent, pid: u32, cwd: &Path) -> Option<PathBuf> {

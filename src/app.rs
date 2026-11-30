@@ -8408,10 +8408,7 @@ fn paste_kind(item: &ClipboardItem, warn: bool, agent: bool) -> PasteKind {
     }
 }
 
-/// 셸이 한 낱말로 읽게 작은따옴표로 감싼다.
-fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
-}
+use crate::sessions::shell_quote;
 
 #[cfg(test)]
 mod tests {

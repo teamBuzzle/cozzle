@@ -318,6 +318,11 @@ pub fn agent_of_word(word: &str) -> Option<Agent> {
     }
 }
 
+/// Wraps text in single quotes so a shell reads it as one literal word.
+pub fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
 pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))

@@ -115,7 +115,7 @@ fn command_line(words: &[String]) -> String {
         [one] => one.clone(),
         many => many
             .iter()
-            .map(|w| format!("'{}'", w.replace('\'', r"'\''")))
+            .map(|w| crate::sessions::shell_quote(w))
             .collect::<Vec<_>>()
             .join(" "),
     }
