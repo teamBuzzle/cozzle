@@ -238,18 +238,23 @@ pub fn routes(
 /// The command line of a one-shot run: argv only, the prompt goes on stdin.
 pub fn one_shot_args(agent: Agent) -> Vec<&'static str> {
     match agent {
-        // Plan mode is read-only; the shell and every writing tool are refused as well, and no
-        // MCP server is loaded.
+        // Plan mode is read-only; the shell, every writing tool and the web tools are refused as
+        // well, and no MCP server is loaded. Only the user's own settings are read, so a
+        // repository's `.claude/settings*.json` cannot add hooks or permissions to this run.
         Agent::Claude => vec![
             "-p",
             "--permission-mode",
             "plan",
+            "--setting-sources",
+            "user",
             "--disallowedTools",
             "Bash",
             "Edit",
             "Write",
             "MultiEdit",
             "NotebookEdit",
+            "WebFetch",
+            "WebSearch",
             "--strict-mcp-config",
             "--output-format",
             "text",
@@ -416,5 +421,16 @@ mod tests {
         assert!(one_shot_args(Agent::Codex).contains(&"read-only"));
         assert_eq!(failure_of("Error: please log in"), Failure::SignedOut);
         assert_eq!(failure_of("usage limit reached"), Failure::Limit);
+    }
+
+    #[test]
+    fn one_shot_claude_ignores_project_settings_and_web_tools() {
+        let args = one_shot_args(Agent::Claude);
+        let at = args.iter().position(|a| *a == "--setting-sources").unwrap();
+        assert_eq!(args[at + 1], "user");
+        for tool in ["Bash", "Edit", "Write", "WebFetch", "WebSearch"] {
+            assert!(args.contains(&tool), "{tool} must be refused");
+        }
+        assert!(one_shot_args(Agent::Codex).windows(2).any(|w| w == ["--sandbox", "read-only"]));
     }
 }
