@@ -651,7 +651,7 @@ const MAX_HITS: usize = 500;
 /// 팀원 누구에게나 있는 git만 쓴다.
 pub fn search(root: &Path, query: &str) -> Result<Vec<Hit>, String> {
     let mut command = quiet_git(root);
-    command.args(["grep", "-n", "-I", "-i", "-F", "--untracked", "-e", query]);
+    command.args(["grep", "-z", "-n", "-I", "-i", "-F", "--untracked", "-e", query]);
     match run(command) {
         Ok(out) => Ok(parse_hits(&out)),
         // git grep은 찾은 게 없으면 메시지 없이 실패한다.
@@ -660,17 +660,28 @@ pub fn search(root: &Path, query: &str) -> Result<Vec<Hit>, String> {
     }
 }
 
+/// `git grep -z -n` lines: `path\0line\0text\n`. NUL keeps `:` and newlines in paths apart from the fields.
 fn parse_hits(out: &str) -> Vec<Hit> {
-    out.lines()
-        .filter_map(|line| {
-            let mut parts = line.splitn(3, ':');
-            let path = parts.next()?.to_owned();
-            let line = parts.next()?.parse().ok()?;
-            let text = parts.next()?.trim().chars().take(200).collect();
-            Some(Hit { path, line, text })
-        })
-        .take(MAX_HITS)
-        .collect()
+    let mut hits = Vec::new();
+    let mut rest = out;
+    while hits.len() < MAX_HITS {
+        let Some((path, after)) = rest.split_once('\0') else {
+            break;
+        };
+        let Some((line, after)) = after.split_once('\0') else {
+            break;
+        };
+        let (text, after) = after.split_once('\n').unwrap_or((after, ""));
+        rest = after;
+        if let Ok(line) = line.parse() {
+            hits.push(Hit {
+                path: path.to_owned(),
+                line,
+                text: text.trim().chars().take(200).collect(),
+            });
+        }
+    }
+    hits
 }
 
 /// `git status --porcelain=v1 -z`의 항목들. 이름을 바꾼 항목은 다음 칸에 원래 경로가 온다.
@@ -1241,10 +1252,12 @@ mod tests {
 
     #[test]
     fn parses_grep_hits() {
-        let hits = parse_hits("src/a.rs:12:    let x = 1;\nREADME.md:3:a:b");
+        let hits = parse_hits("src/a.rs\012\0    let x = 1;\nweird:7:name 한.md\03\0a:b\n");
         assert_eq!(hits[0].path, "src/a.rs");
         assert_eq!(hits[0].line, 12);
         assert_eq!(hits[0].text, "let x = 1;");
+        assert_eq!(hits[1].path, "weird:7:name 한.md");
+        assert_eq!(hits[1].line, 3);
         assert_eq!(hits[1].text, "a:b");
     }
 

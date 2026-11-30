@@ -322,7 +322,7 @@ pub fn compare(root: &Path, hash: &str, to: Option<&str>) -> Result<Vec<FileChan
         return Err(tr_args("graph.error.dash_arg", &[("name", &bad)]));
     }
     let output = ws_git::quiet_git(root)
-        .args(["diff", "--no-ext-diff", "--no-textconv", "--numstat", hash])
+        .args(["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", hash])
         .args(to)
         .arg("--")
         .output()
@@ -355,6 +355,7 @@ pub fn detail(root: &Path, hash: &str) -> Result<Detail, String> {
             "--no-ext-diff",
             "--no-textconv",
             "--numstat",
+            "-z",
             "--diff-merges=first-parent",
             "--date=format-local:%Y-%m-%d %H:%M",
             &format!("--format=%ae{SEP}%ad{SEP}%B{SEP}"),
@@ -374,26 +375,43 @@ fn parse_detail(text: &str) -> Option<Detail> {
     let email = f.next()?.to_owned();
     let date = f.next()?.to_owned();
     let message = f.next()?.trim().to_owned();
-    let files = f
-        .next()
-        .unwrap_or("")
-        .lines()
-        .filter_map(|line| {
-            let mut cols = line.splitn(3, '\t');
-            let (added, deleted, path) = (cols.next()?, cols.next()?, cols.next()?);
-            Some(FileChange {
-                path: path.to_owned(),
-                added: added.parse().ok(),
-                deleted: deleted.parse().ok(),
-            })
-        })
-        .collect();
+    let files = parse_numstat(f.next().unwrap_or(""));
     Some(Detail {
         email,
         date,
         message,
         files,
     })
+}
+
+/// `--numstat -z` records: `added\tdeleted\tpath\0`, or for a rename `added\tdeleted\t\0old\0new\0`.
+/// NUL separation keeps tabs, newlines, `=>` and non-ASCII in paths intact; a rename keeps the new path.
+fn parse_numstat(text: &str) -> Vec<FileChange> {
+    let mut files = Vec::new();
+    let mut fields = text.split('\0');
+    while let Some(record) = fields.next() {
+        // The header before the first record ends with a newline.
+        let mut cols = record.trim_start_matches('\n').splitn(3, '\t');
+        let (Some(added), Some(deleted), Some(path)) = (cols.next(), cols.next(), cols.next())
+        else {
+            continue;
+        };
+        let path = if path.is_empty() {
+            let _old = fields.next();
+            match fields.next() {
+                Some(new) => new,
+                None => break,
+            }
+        } else {
+            path
+        };
+        files.push(FileChange {
+            path: path.to_owned(),
+            added: added.parse().ok(),
+            deleted: deleted.parse().ok(),
+        });
+    }
+    files
 }
 
 /// 커밋마다 줄기를 정한다. 입력은 자식이 부모보다 먼저 오는 순서(`--topo-order`)여야 한다.
@@ -634,7 +652,7 @@ mod tests {
     #[test]
     fn parses_detail() {
         let text = format!(
-            "a@b.c{SEP}2026-11-28 10:00{SEP}feat: x\n\n본문\n{SEP}\n\n3\t1\tsrc/a.rs\n-\t-\timg.png\n"
+            "a@b.c{SEP}2026-11-28 10:00{SEP}feat: x\n\n본문\n{SEP}\0\n3\t1\tsrc/a.rs\0-\t-\timg.png\0"
         );
         let d = parse_detail(&text).unwrap();
         assert_eq!(d.message, "feat: x\n\n본문");
@@ -654,6 +672,47 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// Renames and paths with `:`, `=>`, tabs or non-ASCII come through as the new path, in a temporary repository.
+    #[test]
+    fn detail_and_compare_keep_odd_paths() {
+        let root = std::env::temp_dir().join(format!("cozzle-numstat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "{args:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(root.join("a:b.txt"), "1\n2\n3\n").unwrap();
+        std::fs::write(root.join("tab\there.txt"), "x\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "one"]);
+        std::fs::create_dir(root.join("dir")).unwrap();
+        git(&["mv", "a:b.txt", "dir/c => d 한.txt"]);
+        std::fs::write(root.join("tab\there.txt"), "y\n").unwrap();
+        git(&["commit", "-qam", "two"]);
+        let mut want = vec![
+            "dir/c => d 한.txt".to_owned(),
+            "tab\there.txt".to_owned(),
+        ];
+        want.sort();
+        let paths = |files: Vec<FileChange>| {
+            let mut p: Vec<String> = files.into_iter().map(|f| f.path).collect();
+            p.sort();
+            p
+        };
+        assert_eq!(paths(detail(&root, "HEAD").unwrap().files), want);
+        assert_eq!(paths(compare(&root, "HEAD~1", Some("HEAD")).unwrap()), want);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
