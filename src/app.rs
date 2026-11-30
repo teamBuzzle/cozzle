@@ -900,8 +900,7 @@ impl CozzleApp {
 
     /// 파일 목록이 보이면 그 워크스페이스의 Git 상태를 백그라운드에서 다시 읽는다.
     fn refresh_marks(&mut self, cx: &mut Context<Self>) {
-        let workspace = self.active_workspace;
-        let Some(ws) = self.workspaces.get_mut(workspace) else {
+        let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
             return;
         };
         if self.panel != Panel::Files || ws.marks_busy {
@@ -910,22 +909,31 @@ impl CozzleApp {
         ws.marks_busy = true;
         let root = ws.root.clone();
         cx.spawn(async move |this, cx| {
+            let read_root = root.clone();
             let marks = cx
-                .background_spawn(async move { ws_git::file_marks(&root) })
+                .background_spawn(async move { ws_git::file_marks(&read_root) })
                 .await;
             this.update(cx, |this, cx| {
-                if let Some(ws) = this.workspaces.get_mut(workspace) {
+                // The list may have shifted while reading, so the folder finds the workspace again.
+                if let Some(w) = this.ws_index(&root) {
+                    let ws = &mut this.workspaces[w];
                     ws.marks = marks;
                     ws.marks_busy = false;
+                    cx.notify();
                 }
-                cx.notify();
             })
             .ok();
         })
         .detach();
     }
 
-    fn reload_sessions(&self, cx: &mut Context<Self>) {
+    /// Where the workspace opened on `root` is now. Work that waits (a background read, a prompt) keeps
+    /// the folder and asks again here, because a position goes stale when workspaces are added or closed.
+    pub(super) fn ws_index(&self, root: &Path) -> Option<usize> {
+        self.workspaces.iter().position(|ws| ws.root == root)
+    }
+
+    fn reload_sessions(&mut self, cx: &mut Context<Self>) {
         let roots: Vec<PathBuf> = self.workspaces.iter().map(|w| w.root.clone()).collect();
         cx.spawn(async move |this, cx| {
             let loaded = cx
@@ -1351,8 +1359,7 @@ impl CozzleApp {
 
     /// 소스 제어 패널이 보이면 그 워크스페이스의 저장소 상태를 뒤에서 다시 읽는다.
     fn refresh_repos(&mut self, cx: &mut Context<Self>) {
-        let workspace = self.active_workspace;
-        let Some(ws) = self.workspaces.get_mut(workspace) else {
+        let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
             return;
         };
         if self.panel != Panel::SourceControl || ws.repos_busy {
@@ -1367,9 +1374,8 @@ impl CozzleApp {
                 .background_spawn(async move { ws_git::repos(&read_root) })
                 .await;
             this.update(cx, |this, cx| {
-                if let Some(ws) = this.workspaces.get_mut(workspace)
-                    && ws.root == root
-                {
+                if let Some(w) = this.ws_index(&root) {
+                    let ws = &mut this.workspaces[w];
                     ws.repos_busy = false;
                     if ws.repos != repos {
                         ws.repos = repos;
@@ -1950,10 +1956,13 @@ impl CozzleApp {
             .filter(|(i, tab)| close(*i, tab.id))
             .map(|(_, tab)| tab.id)
             .collect();
-        let then = CloseThen::Tabs { workspace, ids };
+        let then = CloseThen::Tabs {
+            root: ws.root.clone(),
+            ids,
+        };
         if self.needs_confirm(&then) {
             self.close_prompt.get_or_insert(then);
-        } else if let CloseThen::Tabs { workspace, ids } = then {
+        } else if let CloseThen::Tabs { ids, .. } = then {
             self.close_tabs_now(workspace, |_, id| ids.contains(&id));
         }
     }
@@ -1962,15 +1971,14 @@ impl CozzleApp {
     fn tabs_to_confirm(&self, then: &CloseThen) -> (Vec<usize>, Vec<usize>) {
         let confirm_busy = self.settings.confirm_close;
         let tabs: Vec<&crate::workspace::Tab> = match then {
-            CloseThen::Tabs { workspace, ids } => self
-                .workspaces
-                .get(*workspace)
+            CloseThen::Tabs { root, ids } => self
+                .ws_index(root)
+                .map(|w| &self.workspaces[w])
                 .map(|ws| ws.tabs.iter().filter(|t| ids.contains(&t.id)).collect())
                 .unwrap_or_default(),
-            CloseThen::Workspace(w) => self
-                .workspaces
-                .get(*w)
-                .map(|ws| ws.tabs.iter().collect())
+            CloseThen::Workspace(root) => self
+                .ws_index(root)
+                .map(|w| self.workspaces[w].tabs.iter().collect())
                 .unwrap_or_default(),
             CloseThen::Quit | CloseThen::Window => self
                 .workspaces
@@ -2088,10 +2096,16 @@ impl CozzleApp {
             }
         }
         match then {
-            CloseThen::Tabs { workspace, ids } => {
-                self.close_tabs_now(workspace, |_, id| ids.contains(&id))
+            CloseThen::Tabs { root, ids } => {
+                if let Some(w) = self.ws_index(&root) {
+                    self.close_tabs_now(w, |_, id| ids.contains(&id));
+                }
             }
-            CloseThen::Workspace(w) => self.remove_workspace_now(w, cx),
+            CloseThen::Workspace(root) => {
+                if let Some(w) = self.ws_index(&root) {
+                    self.remove_workspace_now(w, cx);
+                }
+            }
             // 저장은 끝났다. 일하는 터미널이 있으면 이어서 묻는다.
             then @ (CloseThen::Quit | CloseThen::Window) => {
                 for tab in self.workspaces.iter_mut().flat_map(|ws| ws.tabs.iter_mut()) {
@@ -2571,7 +2585,10 @@ impl CozzleApp {
         if self.workspaces.len() <= 1 {
             return;
         }
-        let then = CloseThen::Workspace(workspace);
+        let Some(ws) = self.workspaces.get(workspace) else {
+            return;
+        };
+        let then = CloseThen::Workspace(ws.root.clone());
         if self.needs_confirm(&then) {
             self.close_prompt.get_or_insert(then);
         } else {
@@ -2605,11 +2622,11 @@ impl CozzleApp {
                 return;
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                // 묻는 사이 순서가 바뀌었을 수 있어 폴더로 다시 찾는다.
-                let Some(w) = this.workspaces.iter().position(|ws| ws.root == root) else {
+                // The order may have changed while asking, so the folder finds it again.
+                let Some(w) = this.ws_index(&root) else {
                     return;
                 };
-                let then = CloseThen::Workspace(w);
+                let then = CloseThen::Workspace(root);
                 if this.tabs_to_confirm(&then).0.is_empty() {
                     this.remove_workspace_now(w, cx);
                 } else {
@@ -2632,9 +2649,12 @@ impl CozzleApp {
             }
         }
         self.workspaces.remove(workspace);
+        // These hold a position in the list, which has just shifted.
+        self.anim.workspace = None;
+        self.new_tab_menu = None;
         if self.active_workspace == workspace {
-            self.active_workspace = workspace.min(self.workspaces.len() - 1);
-            self.active_tab = 0;
+            // The neighbour shows the tab it showed last, not its first one.
+            self.show_workspace(workspace.min(self.workspaces.len() - 1));
         } else if self.active_workspace > workspace {
             self.active_workspace -= 1;
         }
@@ -5369,9 +5389,10 @@ fn kind_hint(kind: TabKind) -> Option<String> {
 
 /// 사용자가 붙인 이름, 없으면 편집 탭의 파일 이름.
 /// 확인한 뒤 할 닫기.
+/// Workspaces are named by folder: the prompt stays open while the list can shift (`ws_index`).
 pub(super) enum CloseThen {
-    Tabs { workspace: usize, ids: Vec<usize> },
-    Workspace(usize),
+    Tabs { root: PathBuf, ids: Vec<usize> },
+    Workspace(PathBuf),
     Quit,
     Window,
 }
