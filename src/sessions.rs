@@ -594,14 +594,56 @@ fn read_codex(path: &Path, roots: &[PathBuf], names: &HashMap<String, String>) -
     }
     let cwd = meta_cwd(&meta)?;
     let root = roots.iter().find(|root| cwd.starts_with(root))?;
-    let modified = fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    let file = fs::metadata(path).ok()?;
+    let modified = file.modified().ok()?;
     let id = meta
         .pointer("/payload/id")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    // Counting messages reads (and decompresses) the whole record, so do it once per file version.
+    // ponytail: the cache keeps one entry per record ever listed; prune it if that ever matters.
+    static SCANNED: std::sync::Mutex<
+        Option<HashMap<PathBuf, (u64, SystemTime, Option<String>, usize)>>,
+    > = std::sync::Mutex::new(None);
+    let key = (file.len(), modified);
+    let cached = SCANNED
+        .lock()
+        .ok()
+        .and_then(|cache| cache.as_ref()?.get(path).cloned())
+        .filter(|(len, at, ..)| (*len, *at) == key);
+    let (first, messages) = match cached {
+        Some((_, _, first, messages)) => (first, messages),
+        None => {
+            let scanned = codex_messages(lines);
+            if let Ok(mut cache) = SCANNED.lock() {
+                cache.get_or_insert_default().insert(
+                    path.to_path_buf(),
+                    (key.0, key.1, scanned.0.clone(), scanned.1),
+                );
+            }
+            scanned
+        }
+    };
+    let title = names.get(&id).cloned().or(first);
+    Some(Session {
+        agent: Agent::Codex,
+        title: title?,
+        workspace: workspace_name(root),
+        branch: meta
+            .pointer("/payload/git/branch")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        modified,
+        messages: Some(messages),
+        id,
+        cwd,
+    })
+}
 
-    let mut title = names.get(&id).cloned();
+/// The first user message as a title, and the number of user and assistant messages.
+fn codex_messages(lines: impl Iterator<Item = Value>) -> (Option<String>, usize) {
+    let mut title = None;
     let mut messages = 0;
     for value in lines {
         if value.pointer("/payload/type").and_then(Value::as_str) != Some("message") {
@@ -623,19 +665,7 @@ fn read_codex(path: &Path, roots: &[PathBuf], names: &HashMap<String, String>) -
             title = prompt_title(text);
         }
     }
-    Some(Session {
-        agent: Agent::Codex,
-        title: title?,
-        workspace: workspace_name(root),
-        branch: meta
-            .pointer("/payload/git/branch")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        modified,
-        messages: Some(messages),
-        id,
-        cwd,
-    })
+    (title, messages)
 }
 
 /// JSON 줄 기록을 앞에서부터 읽는다. `.zst`면 풀면서 읽는다.
@@ -859,6 +889,9 @@ mod tests {
             (session.title.as_str(), session.messages),
             ("이름", Some(1))
         );
+        // The message count is cached per file version; a grown record is counted again.
+        fs::write(&path, format!("{}\n{line}\n{line}\n", meta("cli"))).unwrap();
+        assert_eq!(read_codex(&path, &roots, &names).unwrap().messages, Some(2));
         fs::write(&path, format!("{}\n{line}\n", meta("exec"))).unwrap();
         assert!(read_codex(&path, &roots, &names).is_none());
 
