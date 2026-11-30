@@ -646,6 +646,15 @@ fn hook_stopped(id: &str) -> bool {
 
 /// 기록 끝으로 끝났는지 가늠한다. 대화 줄이 나올 때까지 꼬리를 두 배씩 넓혀 읽는다.
 fn transcript_done(path: &Path) -> bool {
+    // Polled for every listed subagent; an unchanged record gives the same answer.
+    static DONE: sessions::VersionCache<bool> = sessions::VersionCache::new();
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    DONE.get(path, &meta, || transcript_ended(path))
+}
+
+fn transcript_ended(path: &Path) -> bool {
     let mut max = DONE_TAIL;
     loop {
         let lines = tail_lines(path, max);
@@ -897,9 +906,12 @@ fn read_codex(path: &Path, now: SystemTime, leader: Option<SystemTime>) -> Optio
 }
 
 /// 첫 줄 JSON. Codex 첫 줄에는 긴 지침이 들어 있어 줄 하나만 읽는다.
+const FIRST_LINE_MAX: u64 = 4 << 20;
+
 fn first_json(path: &Path) -> Option<Value> {
     let mut line = String::new();
-    BufReader::new(File::open(path).ok()?)
+    // A first line larger than this is not a header worth parsing.
+    BufReader::new(File::open(path).ok()?.take(FIRST_LINE_MAX))
         .read_line(&mut line)
         .ok()?;
     serde_json::from_str(&line).ok()

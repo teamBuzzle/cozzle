@@ -141,8 +141,27 @@ pub fn claude_pid_info(pid: u32) -> Option<Value> {
 /// 그 pid(또는 그 아래 프로세스)의 Codex가 열어 둔 세션 기록. Codex는 세션 내내 기록 파일을 열어 둔다.
 /// 실행 파일을 감싼 프로세스가 앞에 설 수 있어 아래 프로세스까지 본다.
 pub fn codex_pid_session(pid: u32) -> Option<PathBuf> {
+    // Each lookup runs ps and lsof, and several panels ask for the same pid every tick.
+    // ponytail: a short per-pid cache; a new record (`/new`) shows within `FRESH`.
+    const FRESH: Duration = Duration::from_secs(3);
+    type Found = HashMap<u32, (std::time::Instant, Option<PathBuf>)>;
+    static FOUND: std::sync::Mutex<Option<Found>> = std::sync::Mutex::new(None);
+    let lock = || FOUND.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let now = std::time::Instant::now();
+    if let Some((_, path)) = lock()
+        .as_ref()
+        .and_then(|found| found.get(&pid))
+        .filter(|(at, _)| now.duration_since(*at) < FRESH)
+    {
+        return path.clone();
+    }
     let sessions = codex_dir(&home_dir()?).join("sessions");
-    pid_rollout(pid, &sessions)
+    let path = pid_rollout(pid, &sessions);
+    let mut found = lock();
+    let found = found.get_or_insert_default();
+    found.retain(|_, (at, _)| now.duration_since(*at) < FRESH);
+    found.insert(pid, (now, path.clone()));
+    path
 }
 
 fn pid_rollout(pid: u32, sessions: &Path) -> Option<PathBuf> {
@@ -464,7 +483,8 @@ fn claude_head(path: &Path) -> Vec<Value> {
         return Vec::new();
     };
     let mut read = 0;
-    BufReader::new(file)
+    // Cap the bytes read too: `lines` would read a huge first line whole before `take_while` sees it.
+    BufReader::new(file.take(HEAD_BYTES as u64))
         .lines()
         .map_while(Result::ok)
         .take(HEAD_LINES)
@@ -603,28 +623,8 @@ fn read_codex(path: &Path, roots: &[PathBuf], names: &HashMap<String, String>) -
         .to_owned();
     // Counting messages reads (and decompresses) the whole record, so do it once per file version.
     // ponytail: the cache keeps one entry per record ever listed; prune it if that ever matters.
-    static SCANNED: std::sync::Mutex<
-        Option<HashMap<PathBuf, (u64, SystemTime, Option<String>, usize)>>,
-    > = std::sync::Mutex::new(None);
-    let key = (file.len(), modified);
-    let cached = SCANNED
-        .lock()
-        .ok()
-        .and_then(|cache| cache.as_ref()?.get(path).cloned())
-        .filter(|(len, at, ..)| (*len, *at) == key);
-    let (first, messages) = match cached {
-        Some((_, _, first, messages)) => (first, messages),
-        None => {
-            let scanned = codex_messages(lines);
-            if let Ok(mut cache) = SCANNED.lock() {
-                cache.get_or_insert_default().insert(
-                    path.to_path_buf(),
-                    (key.0, key.1, scanned.0.clone(), scanned.1),
-                );
-            }
-            scanned
-        }
-    };
+    static SCANNED: VersionCache<(Option<String>, usize)> = VersionCache::new();
+    let (first, messages) = SCANNED.get(path, &file, || codex_messages(lines));
     let title = names.get(&id).cloned().or(first);
     Some(Session {
         agent: Agent::Codex,
@@ -639,6 +639,35 @@ fn read_codex(path: &Path, roots: &[PathBuf], names: &HashMap<String, String>) -
         id,
         cwd,
     })
+}
+
+/// Results of reading a file, kept per file version (length and modified time), so a record that
+/// did not change is not read again.
+// ponytail: one entry per file ever read; prune if that ever matters.
+pub struct VersionCache<T>(std::sync::Mutex<Option<HashMap<PathBuf, (u64, Option<SystemTime>, T)>>>);
+
+impl<T: Clone> VersionCache<T> {
+    pub const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    /// The cached value for this version of `path` (`meta` is its metadata), or `read` it.
+    pub fn get(&self, path: &Path, meta: &fs::Metadata, read: impl FnOnce() -> T) -> T {
+        let version = (meta.len(), meta.modified().ok());
+        let lock = || self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cached = lock()
+            .as_ref()
+            .and_then(|cache| cache.get(path))
+            .filter(|(len, at, _)| (*len, *at) == version)
+            .map(|(.., value)| value.clone());
+        cached.unwrap_or_else(|| {
+            let value = read();
+            lock()
+                .get_or_insert_default()
+                .insert(path.to_path_buf(), (version.0, version.1, value.clone()));
+            value
+        })
+    }
 }
 
 /// The first user message as a title, and the number of user and assistant messages.
@@ -889,9 +918,20 @@ mod tests {
             (session.title.as_str(), session.messages),
             ("이름", Some(1))
         );
+        let reads = std::cell::Cell::new(0);
+        let cache = VersionCache::new();
+        let read = |cache: &VersionCache<usize>| {
+            let meta = fs::metadata(&path).unwrap();
+            cache.get(&path, &meta, || {
+                reads.set(reads.get() + 1);
+                reads.get()
+            })
+        };
+        assert_eq!((read(&cache), read(&cache)), (1, 1));
         // The message count is cached per file version; a grown record is counted again.
         fs::write(&path, format!("{}\n{line}\n{line}\n", meta("cli"))).unwrap();
         assert_eq!(read_codex(&path, &roots, &names).unwrap().messages, Some(2));
+        assert_eq!(read(&cache), 2);
         fs::write(&path, format!("{}\n{line}\n", meta("exec"))).unwrap();
         assert!(read_codex(&path, &roots, &names).is_none());
 

@@ -140,7 +140,15 @@ pub fn load(claude: Option<(Option<u32>, &Path)>, codex_cwd: Option<&Path>) -> U
 }
 
 /// 파일 끝부분을 점점 넓혀 읽으며 `parse`가 값을 낼 때까지 해 본다.
+/// Read every 15 s, so an unchanged record (an idle agent) is not read again.
+// ponytail: keyed by file only; the Claude parser's 1M-context switch takes effect on the next write.
 fn from_tail(path: &Path, parse: impl Fn(&str) -> Option<AgentUsage>) -> Option<AgentUsage> {
+    static READ: sessions::VersionCache<Option<AgentUsage>> = sessions::VersionCache::new();
+    let meta = std::fs::metadata(path).ok()?;
+    READ.get(path, &meta, || read_tail_usage(path, parse))
+}
+
+fn read_tail_usage(path: &Path, parse: impl Fn(&str) -> Option<AgentUsage>) -> Option<AgentUsage> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     for step in TAIL_STEPS {
