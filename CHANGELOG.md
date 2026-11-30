@@ -2,6 +2,86 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.14.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.14.0) - 2026-11-30
+
+### Features
+
+- **worktree:** Run several agents on one task and compare their worktrees ([0cc4c95](https://github.com/teamBuzzle/cozzle/commit/0cc4c95f62b1c133e4ab335cb2da948ceef5a880))
+- **editor:** Show commit info for the cursor line ([85e2c47](https://github.com/teamBuzzle/cozzle/commit/85e2c470514d4b57da2defbaac0b18563f8c14d6))
+- **editor:** Explain problems and file errors in plain words ([88e65a7](https://github.com/teamBuzzle/cozzle/commit/88e65a7710a8674578d16dd67b7b2a118b319879))
+- **editor:** Redesign the hover card and problem display ([0645ef0](https://github.com/teamBuzzle/cozzle/commit/0645ef05145f8e3c9462949ae58712eaf6951b4a))
+- **editor:** Fix problems and ask about code with an agent ([487ec9a](https://github.com/teamBuzzle/cozzle/commit/487ec9a00f74ca7caabf16d60cff63645cdbc805))
+- **agents:** Support other terminal coding agents from one table ([3ada89e](https://github.com/teamBuzzle/cozzle/commit/3ada89e583a04380879c4990b958d7612d48c6ae))
+
+### Bug fixes
+
+- **worktree:** Check the fan-out count before sizing the agent list ([69d216b](https://github.com/teamBuzzle/cozzle/commit/69d216bb7f5672a9aa8a2c6b6753dd53bcfd74eb))
+- **git:** Stop repository config from running signature programs and odd-named drivers in background reads ([6690797](https://github.com/teamBuzzle/cozzle/commit/66907976ae4f6d338dd99a312d6f3762b75fa109))
+- **update:** Keep downloads in a private per-user cache folder ([4f0393f](https://github.com/teamBuzzle/cozzle/commit/4f0393f9039a1ee09c1aad6582e78d801284cc1f))
+- **files:** Skip links when copying folders outside unix ([880e0da](https://github.com/teamBuzzle/cozzle/commit/880e0da1c441b2bbb8ac90c1597932cb16837915))
+- **worktree:** Treat a failed status as unknown and keep ignored files on take ([786c98e](https://github.com/teamBuzzle/cozzle/commit/786c98e4ec2001f6a0b01bb1ced9db297aafe2e7))
+- **git:** Keep background status reads out of submodule worktrees ([f539d3b](https://github.com/teamBuzzle/cozzle/commit/f539d3b5fbee8444f8ca722a0affaadfb77093f1))
+- **git:** Read numstat and grep output NUL-separated ([70482c6](https://github.com/teamBuzzle/cozzle/commit/70482c603eb16ea4949a085719165d7cf9364280))
+- **graph:** Drop a commit detail that arrives for another commit ([479dce1](https://github.com/teamBuzzle/cozzle/commit/479dce18bd73b047387cb179346da5259bc18c53))
+- **browser:** Set the page dialog button hover style once ([be11d89](https://github.com/teamBuzzle/cozzle/commit/be11d896f95395973055b1fcca3273413463c2c5))
+- **cli:** Keep options inside free text and honor -- ([e57daf5](https://github.com/teamBuzzle/cozzle/commit/e57daf5823ac7416748b57047fe09f8e8b36da39))
+- **terminal:** End dead shells, never stall the host on a slow app, and start one host ([2c76433](https://github.com/teamBuzzle/cozzle/commit/2c76433c35a7b817337ebb755270bb357ecb6354))
+- **security:** Answer OSC 7501 only when Claude Code is in front ([e49999e](https://github.com/teamBuzzle/cozzle/commit/e49999e6c9a8e483c8a757c0d37d23691000349d))
+- **terminal:** Do not panic on a non-ASCII shell name ([e6b09dd](https://github.com/teamBuzzle/cozzle/commit/e6b09dd56d8911c354e01a06ee4d61c3aad3c2e8))
+- **security:** Limit unauthenticated CLI connections and compare tokens in constant time ([857c219](https://github.com/teamBuzzle/cozzle/commit/857c219a43d55eefbb273a7b3f3bf2b20b578107))
+- **security:** Bound the unauthenticated CLI read by a total deadline ([2c94d10](https://github.com/teamBuzzle/cozzle/commit/2c94d103248881aaca0eea4871cf9389791f8207))
+- **agents:** Notice a rotated edit record by its file id ([bb2b951](https://github.com/teamBuzzle/cozzle/commit/bb2b9516cc6e1dd2c9f4d9c621b1d8860f06e524))
+- **agents:** Stop a user status line command that leaves a job holding stdout ([5ee44c4](https://github.com/teamBuzzle/cozzle/commit/5ee44c461308dfedafd11a938657689f2c3d5a65))
+- **browser:** Forget a closed tab's dialog auto answers and records ([aa7f9ef](https://github.com/teamBuzzle/cozzle/commit/aa7f9eff62bb6a2464e6a195f651ac792701bdd9))
+- **browser:** Give every screenshot its own file ([5480c54](https://github.com/teamBuzzle/cozzle/commit/5480c5491dd968aac607fed2dcda78283579024c))
+- **browser:** Check only file navigations and honor user script excludes ([3daa140](https://github.com/teamBuzzle/cozzle/commit/3daa140ecc367d429aa349ede7405989de799ce1))
+- **browser:** Decide navigations deny by default with frame info ([99b30fa](https://github.com/teamBuzzle/cozzle/commit/99b30fa7bfae106c88f526ea421d833fa3020f70))
+- **browser:** Move cozzle's page messages into a separate script world ([7e67465](https://github.com/teamBuzzle/cozzle/commit/7e6746571bb9e40860e8946dc6a059c903b3d7c6))
+- **browser:** Do not re-attach a ref after the page address changed ([529f192](https://github.com/teamBuzzle/cozzle/commit/529f192aa45b066e77d0d062704c2261403a41dc))
+- **browser:** Report an open dialog instead of hanging while polling the page ([e04e9c5](https://github.com/teamBuzzle/cozzle/commit/e04e9c5cea4fa69562d34235c5061eed9eecf1d3))
+- **browser:** Lock filled documents with one allowlist checked at command entry ([3c02e05](https://github.com/teamBuzzle/cozzle/commit/3c02e05ac060516d95487ebdaf3fc01e9c8f6ea1))
+- **browser:** Give a background tab's page a usable size ([94d2a86](https://github.com/teamBuzzle/cozzle/commit/94d2a8677c20bd2a623ea5657e995ddd8c53070c))
+- **git:** Keep blame and its message lookup from running repository-configured programs ([3e48a29](https://github.com/teamBuzzle/cozzle/commit/3e48a29f741d47ce7fe930650e5dc278b596347d))
+- **lsp:** Start TypeScript 7 servers and show language server problems in the editor ([af4f381](https://github.com/teamBuzzle/cozzle/commit/af4f38146ee15020e51aa93f51be80682270d393))
+- **editor:** Keep repository settings and web tools out of one-shot agent runs ([36a990d](https://github.com/teamBuzzle/cozzle/commit/36a990d69538126263c653ad92ec662d44ab653e))
+- **update:** Match restore data to saved tabs by tab id ([519d1e1](https://github.com/teamBuzzle/cozzle/commit/519d1e171c166ad9e85dfef1a1cc69cd65da5fd1))
+- **workspace:** Find the workspace by folder after a wait ([33dcd23](https://github.com/teamBuzzle/cozzle/commit/33dcd23fb4d5af25e1fcb04f19c4e2cfff1aabc1))
+- **session:** Restore the viewed tab past tabs that do not come back ([83ed5f6](https://github.com/teamBuzzle/cozzle/commit/83ed5f664d292814f066ead3e63bf14a4c309990))
+- **agent:** Ignore late session lists and overlapping config reads ([080d545](https://github.com/teamBuzzle/cozzle/commit/080d5459deb6e9460f13b7d20a9faffc07ee972d))
+- **sidebar:** Fold a workspace to the real height of its subagent rows ([09b5195](https://github.com/teamBuzzle/cozzle/commit/09b519583c64e489975c713bdaa62fb9d5cc8643))
+- **tabs:** Forget per-tab records when tabs and panes close ([3f2e48a](https://github.com/teamBuzzle/cozzle/commit/3f2e48a59f1b7f7b4b646a638157bb3a66414a20))
+- **agent:** End the Linux sleep inhibitor with the app ([e455263](https://github.com/teamBuzzle/cozzle/commit/e455263cfe394eb27cea16059a4871f94542b1f0))
+
+### Performance
+
+- **git:** Cache the driver list and read at most four repositories at once ([3355e1f](https://github.com/teamBuzzle/cozzle/commit/3355e1f4e742dfbd51748c05336bdd9a83c78500))
+- **graph:** Ask for each avatar once and wait after a failed lookup ([9b1161c](https://github.com/teamBuzzle/cozzle/commit/9b1161c49e542f85f313329f44924231636b0e78))
+- **graph:** Fetch first only before actions that talk to the remote ([e18ec10](https://github.com/teamBuzzle/cozzle/commit/e18ec104302afd76d046279f4536bfeb2618f72e))
+- **cli:** Run search, git, agents and upload reads off the main thread ([8d91e1d](https://github.com/teamBuzzle/cozzle/commit/8d91e1d28ee54cf0ffcd8f9334289bf95b9b4351))
+- **sessions:** Count Codex messages once per record version ([347359b](https://github.com/teamBuzzle/cozzle/commit/347359b06ace24b4898d548b32a5dcded0be09c2))
+- **agents:** Reuse reads of unchanged records and cache Codex record lookups ([9b3d4f4](https://github.com/teamBuzzle/cozzle/commit/9b3d4f4ba4b3e73a0943ba551b3f4940642af6b6))
+- **browser:** Save session cookies once per burst of page commits ([9811785](https://github.com/teamBuzzle/cozzle/commit/98117850746da40301f239db2120dab974a463a6))
+- **browser:** Stop re-finding a lost drawing target every frame ([fc93f66](https://github.com/teamBuzzle/cozzle/commit/fc93f6601804c6a321f678cb6dea6909a9c3fb2e))
+- **session:** Save the session off the UI thread ([a0f93bc](https://github.com/teamBuzzle/cozzle/commit/a0f93bc74adec6f89ad555922185684b377b17aa))
+- **app:** Skip per-frame and periodic work when nothing changed ([551978a](https://github.com/teamBuzzle/cozzle/commit/551978a17f68a6ee8f77fd63dded2d0fd959e551))
+
+### Refactoring
+
+- Share one shell quoting helper ([f998494](https://github.com/teamBuzzle/cozzle/commit/f998494185367854d6c9514b5818c64092386fbd))
+
+### Documentation
+
+- **readme:** 데모 GIF에서 끝 화면을 빼고 스크린샷 두 장을 가로로 나란히 둔다 ([7874910](https://github.com/teamBuzzle/cozzle/commit/7874910c32a8789b7c3b7a430bf18845971c880f))
+- **readme:** 데모 GIF 이름을 바꿔 끝 화면이 든 옛 이미지 캐시를 피한다 ([2880cc4](https://github.com/teamBuzzle/cozzle/commit/2880cc47c861a419bf91d3b9748b3c265afb3c24))
+- **wiki:** Use English UI labels and drop Korean text from English pages ([ebaf004](https://github.com/teamBuzzle/cozzle/commit/ebaf0049f516924c8f8cbde58dea7f059d146839))
+- Translate project rules to English and make English the default ([2cc73c6](https://github.com/teamBuzzle/cozzle/commit/2cc73c6b1fbafc51b4e71f237e4d84040de100e7))
+- **readme:** Surface parallel-agent features and refresh shortcuts ([3e7a9b6](https://github.com/teamBuzzle/cozzle/commit/3e7a9b6f5c7a69ef684764eeda2119360a83901b))
+- **wiki:** Point Duplicate Tab to the command palette ([bb859ec](https://github.com/teamBuzzle/cozzle/commit/bb859ecf6a8e8f498e7cbd2bb625c425c86d096f))
+- **readme:** Add parallel agents with worktrees to the features ([1631899](https://github.com/teamBuzzle/cozzle/commit/163189994b11ba66a57a33de66d2b7964d438819))
+- **agent:** Rewrite the injected guide and skills per prompting best practices ([a47f03c](https://github.com/teamBuzzle/cozzle/commit/a47f03cc1e380ab34c5a3657a15426ed381fe1a8))
+- **wiki:** Separate the agent sections on the security page ([6e15be7](https://github.com/teamBuzzle/cozzle/commit/6e15be71c97c610c1cdb48e5cbf15f7706d202bf))
+- **readme:** List every feature in plain words and move technical detail to the wiki ([117b331](https://github.com/teamBuzzle/cozzle/commit/117b33171f5fc489da98dc6cb78ccfefa9b1da94))
+
 ## [0.13.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.13.0) - 2026-11-30
 
 ### Features
