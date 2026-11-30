@@ -1,11 +1,11 @@
-# 보안 규칙
+# Security rules
 
-- 워크스페이스 파일은 믿지 않는다. 저장소 안의 파일이 코드 실행으로 이어지면 안 된다.
-  - 프로젝트 `.cozzle/settings.json`은 허용 목록에 있는 표시 설정만 받는다. 셸·명령·링크 처리 같은 값은 사용자 파일에서만 읽는다.
-  - git은 `workspace::quiet_git` 같은 굳힌 호출로만 부른다(저장소 설정의 훅·필터·fsmonitor 등이 돌지 않게). 참조 이름은 `git_ops::refspec`로 검사한다.
-  - statusLine·훅 명령은 정책·사용자 설정에서만 읽고 프로젝트 `.claude/settings*.json`은 실행하지 않는다. 언어 서버는 폴더 신뢰 뒤에만 띄운다.
-- 비밀: OAuth 토큰·비밀번호·키 파일(`~/.claude/sessions/*.key` 등)은 읽거나 기록·로그·화면에 내지 않는다. 키체인으로 요금제를 읽는 기능은 만들지 않는다.
-- 저장된 로그인: 에이전트는 비밀번호를 보지 못한다. 출처(scheme·host·port)가 정확히 같을 때만 채우고, 채운 뒤에는 eval·html·storage를 막는다. 패스키는 사용자만 쓴다.
-- 파일 작업(이름 바꾸기·삭제·붙여넣기·바꾸기)은 워크스페이스 루트 안에서만 하고, 삭제는 휴지통으로 보낸다.
-- 터미널 호스트 소켓·토큰은 0700 폴더, 0600 파일, 같은 사용자만. 안전한 자리가 없으면 앱 안에서 터미널을 돌린다.
-- 바깥으로 보내는 것은 꼭 필요한 것만, HTTPS로. 사용자 이메일·경로·저장소 이름을 이유 없이 보내지 않는다.
+- Do not trust workspace files. A file in a repository must never lead to code execution.
+  - A project `.cozzle/settings.json` accepts only the display settings on the allowlist. Values such as the shell, commands and link handling are read only from the user file.
+  - Call git only through hardened calls such as `workspace::quiet_git` (so that hooks, filters, fsmonitor and the like from the repository config do not run). Check ref names with `git_ops::refspec`.
+  - Read statusLine and hook commands only from policy and user settings; never run a project's `.claude/settings*.json`. Start language servers only after the folder is trusted.
+- Secrets: never read OAuth tokens, passwords or key files (`~/.claude/sessions/*.key` and so on), and never write them to records, logs or the screen. Do not build a feature that reads the plan through the Keychain.
+- Saved logins: agents never see passwords. Fill only when the origin (scheme, host, port) matches exactly, and block eval, html and storage after filling. Only the user uses passkeys.
+- File operations (rename, delete, paste, replace) happen only inside the workspace root, and deletion goes to the Trash.
+- Terminal host sockets and tokens: 0700 folder, 0600 files, same user only. If there is no safe place, run terminals inside the app.
+- Send out only what is needed, over HTTPS. Do not send the user's email, paths or repository names without reason.

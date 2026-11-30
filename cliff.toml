@@ -1,4 +1,4 @@
-# CHANGELOG.md와 다음 버전을 커밋 메시지(Conventional Commits)에서 만든다. 릴리스 워크플로가 쓴다.
+# Builds CHANGELOG.md and the next version from commit messages (Conventional Commits). Used by the release workflow.
 
 [changelog]
 header = """
@@ -39,7 +39,7 @@ tag_pattern = "v[0-9]+\\.[0-9]+\\.[0-9]+"
 sort_commits = "oldest"
 
 [bump]
-# 1.0 전에는 기능 추가가 0.x의 x를, 그 밖의 변경이 마지막 자리를 올린다. 깨지는 변경도 1.0으로 가지 않는다.
+# Before 1.0, features bump the x in 0.x and other changes bump the last digit. Breaking changes do not move to 1.0 either.
 features_always_bump_minor = true
 breaking_always_bump_major = false
 initial_tag = "v0.1.0"

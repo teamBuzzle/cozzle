@@ -36,7 +36,7 @@ Follow the technical writing principles at https://technical-writing.dev/:
 3. Use short sentences and plain words. Use one term for one thing, and keep the terms in the cozzle UI, such as the names in the shortcut table.
 4. Write steps as numbered lists, one action per step. Write options and facts as bulleted lists or tables.
 5. Show a working example, such as a command or a shortcut, near the start.
-6. Keep code, commands, file names, and UI labels exactly as they appear.
+6. Keep code, commands, file names, and UI labels exactly as they appear. English pages use the English labels from `locales/en.json` and Korean pages the Korean labels from `locales/ko.json`; do not add Korean labels in parentheses to English pages.
 7. Do not use the names of other products for comparison. Name other products only when the feature needs them, such as Claude Code, Codex, GitHub, or an operating system.
 
 The Korean page says the same thing as the English page. Write natural Korean, not a word-for-word translation.

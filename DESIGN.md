@@ -1,84 +1,84 @@
-# cozzle 디자인 메모
+# cozzle design notes
 
-macOS 다크 모드 앱처럼 보이게 하는 최소 규칙. 값은 코드에 있고(`src/theme.rs`, `src/motion.rs`), 여기에는 뜻과 쓰는 곳만 적는다. 새 화면은 아래 토큰만 쓴다. 숫자를 직접 적어야 하면 먼저 토큰을 더한다.
+Minimal rules for looking like a macOS dark mode app. The values live in code (`src/theme.rs`, `src/motion.rs`); this file only records what they mean and where they are used. New screens use only the tokens below. If you need to write a number directly, add a token first.
 
-## 색 (`theme.rs`)
+## Color (`theme.rs`)
 
-| 토큰 | 쓰는 곳 |
+| Token | Used for |
 |---|---|
-| `background` · `sidebar` · `inspector` · `tab_strip` | 창의 층. 가운데가 가장 어둡고 옆 패널이 한 단계 밝다 |
-| `popover` | 메뉴·팝오버처럼 창 위에 뜬 층. 테두리 `border`와 `shadow_lg`를 함께 |
-| `group` | 설정 묶음 카드 바탕 |
-| `control` / `control_hover` | 보조 단추, 고르기 단추(위아래 화살표), −·+ 단추 |
-| `control_off` | 꺼진 스위치 바탕. 켜지면 `accent` |
-| `row_hover` | 줄에 마우스를 올렸을 때(`motion::hover_fill`) |
-| `selection` | 고른 줄(사이드바 탭, 파일) |
-| `segment_track` / `segment_on` | 분절 컨트롤의 바탕과 고른 칸 |
-| `text` / `text_secondary` / `text_muted` | 본문 / 값·보조 글 / 설명·묶음 제목 |
-| `accent` | 누를 수 있는 것과 켜짐에만. 같은 파랑을 장식에 쓰지 않는다 |
-| `deleted` | 실패·지우기 |
-| `gauge(남은 %)` | 남은 양 배터리 채움. 넉넉하면 초록(`added`), 20% 이하 주황, 10% 이하 빨강(`badge`) |
+| `background` · `sidebar` · `inspector` · `tab_strip` | Window layers. The center is darkest; side panels are one step lighter |
+| `popover` | Layers floating above the window, such as menus and popovers. Together with the `border` border and `shadow_lg` |
+| `group` | Background of settings group cards |
+| `control` / `control_hover` | Secondary buttons, pop-up buttons (up/down arrows), − and + buttons |
+| `control_off` | Background of a switch that is off. `accent` when on |
+| `row_hover` | Row under the mouse (`motion::hover_fill`) |
+| `selection` | Selected row (sidebar tab, file) |
+| `segment_track` / `segment_on` | Background and selected segment of a segmented control |
+| `text` / `text_secondary` / `text_muted` | Body / values and secondary text / descriptions and group titles |
+| `accent` | Only for things you can press and for "on". Do not use the same blue for decoration |
+| `deleted` | Failure, delete |
+| `gauge(% left)` | Battery fill for the amount left. Green (`added`) when plenty, orange at 20% or less, red (`badge`) at 10% or less |
 
-## 글자
+## Type
 
-| 토큰 | 크기 | 쓰는 곳 |
+| Token | Size | Used for |
 |---|---|---|
-| `TEXT` | 13 | 본문, 줄 제목, 메뉴 |
-| `TEXT_SMALL` | 12 | 컨트롤 안 글, 탭 이름, 조밀한 목록 |
-| `TEXT_CAPTION` | 11 | 설명, 범위 표시, 묶음 제목. 이보다 작게 쓰지 않는다(배지 숫자 10만 예외) |
+| `TEXT` | 13 | Body, row titles, menus |
+| `TEXT_SMALL` | 12 | Text inside controls, tab names, dense lists |
+| `TEXT_CAPTION` | 11 | Descriptions, scope labels, group titles. Never smaller than this (badge numbers at 10 are the only exception) |
 
-굵기는 본문 보통, 고른 탭과 묶음 제목은 SEMIBOLD, 고른 분절 칸은 MEDIUM. 한 화면에서 세 단계를 넘기지 않는다.
+Weight: regular for body, SEMIBOLD for the selected tab and group titles, MEDIUM for the selected segment. No more than three levels on one screen.
 
-## 간격·크기·모서리
+## Spacing, size, corners
 
-- 간격은 4의 배수(4·8·12·16). 패널 안쪽 여백은 10. 설정 카드는 내용 칸 넓이를 다 쓰고, 묶음 제목·페이지 제목은 카드 안 글자(13)에 맞춘다.
-- `ROW_H` 32: 설정·목록 한 줄의 최소 높이. 설명이 붙으면 늘어난다.
-- `CONTROL_H` 22: 단추·고르기 단추·−+ 단추·분절 칸. 한 줄의 컨트롤은 같은 높이.
-- 메뉴 항목 24, 아이콘 단추 28(아이콘 16).
-- 상태 줄 남은 양은 macOS 메뉴 막대 배터리 모양 `motion::battery`(몸통 25×12, 꼭지 1.5×4, 테두리 1 `text_secondary`, 채움 안쪽 여백 1.5). 짧은 이름, 남은 %, 배터리 순으로 두고 자세한 값은 도움말 풍선에.
-- 모서리: 컨트롤 `RADIUS_CONTROL` 6, 메뉴 `RADIUS_MENU` 8, 설정 카드 `RADIUS_GROUP` 10, 스위치·점은 완전히 둥글게.
+- Spacing in multiples of 4 (4, 8, 12, 16). Panel padding is 10. Settings cards use the full width of the content column, and group and page titles align with the card text (13).
+- `ROW_H` 32: minimum height of one settings or list row. It grows when a description is attached.
+- `CONTROL_H` 22: buttons, pop-up buttons, −/+ buttons, segments. Controls in one row have the same height.
+- Menu items 24, icon buttons 28 (icon 16).
+- The amount left in the status bar uses the macOS menu bar battery shape `motion::battery` (body 25×12, tip 1.5×4, border 1 `text_secondary`, fill inset 1.5). Order: short name, % left, battery; details go in the tooltip.
+- Corners: controls `RADIUS_CONTROL` 6, menus `RADIUS_MENU` 8, settings cards `RADIUS_GROUP` 10, switches and dots fully round.
 
-## 컨트롤 모양
+## Control shapes
 
-- 주 단추(채움 `accent`)는 한 묶음에 하나. 나머지는 보조 단추(`control`)나 글 링크.
-- 고르는 값은 위아래 화살표(`chevrons-up-down`)가 붙은 고르기 단추. 누르면 체크가 붙은 메뉴.
-- 켜고 끄기는 `motion::switch` 하나(32×18). 줄 어디를 눌러도 바뀐다.
-- 둘 중 하나 고르기는 분절 컨트롤(`segment_track` 위 `segment_on`).
-- 설정은 왼쪽 라벨, 오른쪽 컨트롤. 묶음은 둥근 카드에 담고 줄 사이는 선 대신 간격으로 가른다.
-- 설정 화면: 왼쪽 분류 막대(좁으면 아이콘만, 440 이상이면 이름까지), 맨 위 찾기 칸, 분류 끝 접힌 "고급". 어느 분류에 어떤 줄이 있는지는 `settings_view.rs`의 `SECTIONS` 한 표에 둔다.
-- 한 줄 설명은 이름 아래 흐린 글로 꼭 필요할 때만. 긴 설명은 이름 옆 ⓘ 도움말 풍선으로.
-- 설정 컨트롤은 모두 Tab으로 닿고 Space·Enter로 누른다. 키보드 포커스일 때만 강조색 테두리.
+- One primary button (filled `accent`) per group. Others are secondary buttons (`control`) or text links.
+- A value to choose is a pop-up button with up/down arrows (`chevrons-up-down`). Pressing it opens a menu with a check mark.
+- On/off is the single `motion::switch` (32×18). Clicking anywhere on the row toggles it.
+- Choosing one of two is a segmented control (`segment_on` on `segment_track`).
+- Settings: label on the left, control on the right. Groups sit in rounded cards, and rows are separated by spacing, not lines.
+- Settings screen: category bar on the left (icons only when narrow, names too at 440 or wider), search field at the top, collapsed "Advanced" at the end of a category. Which row is in which category lives in one table, `SECTIONS` in `settings_view.rs`.
+- A one-line description goes under the name in dim text only when really needed. Longer explanations go in an ⓘ tooltip next to the name.
+- Every settings control is reachable with Tab and pressed with Space or Enter. The accent border shows only for keyboard focus.
 
-## 설정 범위의 말
+## Words for settings scope
 
-화면·문서·에이전트 안내 모두 두 말만 쓴다.
+The UI, docs and agent guide all use only two terms.
 
-- **이 프로젝트**: `<프로젝트>/.cozzle/settings.json`. 항목 표시는 이름 아래 파란 점 + "이 프로젝트"와 되돌리기 아이콘(도움말 "모든 프로젝트 값으로").
-- **모든 프로젝트**: `~/.config/cozzle/settings.json`. 이 프로젝트에 저장하는 동안 프로젝트 파일에 둘 수 없는 항목은 이름 옆 자물쇠(도움말 "모든 프로젝트에 저장됨").
-- 줄에는 늘 실제로 쓰이는 값을 보인다. 저장할 곳은 분류 맨 위 분절 컨트롤 "모든 프로젝트 | 이 프로젝트"와 그 아래 한 줄 설명으로 고른다(프로젝트가 없으면 "이 프로젝트"는 흐리게). 화면의 말은 `settings_view.rs`의 `scope_words` 한 곳에 둔다.
+- **This Project**: `<project>/.cozzle/settings.json`. A row shows it with a blue dot + "This Project" under the name and a reset icon (tooltip "Use All-Projects Value").
+- **All Projects**: `~/.config/cozzle/settings.json`. While saving to this project, a row that cannot go in the project file shows a lock next to the name (tooltip "Saved for all projects").
+- A row always shows the value actually in effect. Where to save is chosen with the segmented control "All Projects | This Project" at the top of a category and the one-line description below it ("This Project" is dimmed when no project is open). The UI words live in one place, `scope_words` in `settings_view.rs`.
 
-## 말투
+## Voice
 
-- 화면 글은 짧게 쓴다. 풀어 쓰는 설명은 화면에 두지 않는다. 설명은 위키가 맡는다.
-- 화면에 남기는 말은 사용자가 꼭 알아야 하는 것뿐이다: 오류, 확인, 해야 할 일, 설정 범위. 한 줄(한국어 40자 안팎), 덧붙이는 설명 없이.
-- 설정 줄의 설명은 제목으로 뜻이 서면 쓰지 않고, 아니면 짧은 구로 쓴다. 빈 화면은 짧은 명사구, 도움말 풍선은 몇 단어.
-- 글은 `locales/<언어>.json`에 키로 두고 `i18n::tr`로 읽는다. 새 글은 8개 언어 파일에 모두 넣는다(`cargo test`가 키와 `{자리}`를 맞춰 본다).
-- 운영체제 개념은 그 언어의 macOS 표준 말을 쓴다(설정, 전체 디스크 접근 권한, Settings, Full Disk Access 등).
+- Keep UI text short. Do not put long explanations on screen; the wiki explains.
+- Text left on screen is only what the user must know: errors, confirmations, things to do, settings scope. One line (about 40 Korean characters), with no extra explanation.
+- Leave out a settings row description when the title already makes the meaning clear; otherwise use a short phrase. Empty states are short noun phrases, tooltips a few words.
+- Text lives as keys in `locales/<language>.json` and is read with `i18n::tr`. Put new text in all 8 language files (`cargo test` checks keys and `{placeholders}`).
+- For operating system concepts, use the standard macOS term in that language (설정, 전체 디스크 접근 권한, Settings, Full Disk Access and so on).
 
-## 움직임 (`motion.rs`)
+## Motion (`motion.rs`)
 
-장난스러운 움직임은 쓰지 않는다. 튕김·흔들기·확대 없이 위치·투명도·색만.
+No playful motion. No bounce, shake or zoom; only position, opacity and color.
 
-| 상수 | 시간 | 곡선 | 쓰는 곳 |
+| Constant | Duration | Curve | Used for |
 |---|---|---|---|
-| `HOVER` | 90ms | 감속 | 줄 배경 차오르기 |
-| `FADE` | 120ms | 감속 | 내용이 바뀔 때 |
-| `ENTER` / `EXIT` | 140 / 110ms | 감속 / 가속 | 메뉴·팔레트 나타나기 / 사라지기 |
-| `SWITCH` | 180ms | 감속 | 스위치 손잡이와 바탕색 |
-| `MOVE` | 200ms | 양끝 부드럽게 | 사이드바 넓이, 접고 펴기, 상태 줄 배터리(`battery`) 채움 |
-| `PULSE` | 1200ms 되풀이 | 양끝 부드럽게 | 방금 바뀐 것을 알리는 점의 투명도("AI 편집 중") |
+| `HOVER` | 90ms | Ease out | Row background filling in |
+| `FADE` | 120ms | Ease out | Content changing |
+| `ENTER` / `EXIT` | 140 / 110ms | Ease out / ease in | Menus and palette appearing / disappearing |
+| `SWITCH` | 180ms | Ease out | Switch knob and background color |
+| `MOVE` | 200ms | Ease in-out | Sidebar width, folding and unfolding, status bar battery (`battery`) fill |
+| `PULSE` | 1200ms, repeating | Ease in-out | Opacity of a dot that marks something that just changed ("AI Editing") |
 
-- 도중에 되돌리면 지금 자리에서 돌아간다(`Fold`, `hover_fill`, `switch`).
-- 처음 그릴 때는 움직이지 않는다. 값이 바뀐 뒤에만.
-- 탭 바꾸기는 움직이지 않는다. 본문을 덮거나 흐리게 하면 터미널이 깜빡여 보인다.
-- 시스템 "동작 줄이기"가 켜져 있으면 끝 상태로 바로 그린다.
+- Reversing midway goes back from the current position (`Fold`, `hover_fill`, `switch`).
+- Nothing moves on first draw, only after a value changes.
+- Switching tabs does not animate. Covering or dimming the content makes the terminal look like it flickers.
+- When the system "Reduce motion" is on, draw the end state at once.
