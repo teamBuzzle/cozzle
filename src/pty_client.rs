@@ -335,7 +335,8 @@ struct Handle {
 /// 앞 프로그램이 이 터미널이 띄운 셸 자체인지. 실행 파일 이름(리눅스는 15바이트까지만 남긴다)이나
 /// 인자 0(로그인 셸은 `-zsh`, `-/bin/zsh`)으로 가린다. 셸이면 닫을 때 묻지 않는다.
 fn is_shell(shell: &str, name: &str, argv: &[String]) -> bool {
-    let short = &shell[..shell.len().min(15)];
+    // Byte 15 can fall inside a character; such a name cannot match the cut one anyway.
+    let short = shell.get(..shell.len().min(15)).unwrap_or(shell);
     !shell.is_empty()
         && (name == shell
             || name == short
@@ -622,5 +623,7 @@ mod tests {
         assert!(!is_shell("", "zsh", &["zsh".into()]));
         // 리눅스는 실행 파일 이름을 15바이트까지만 남긴다.
         assert!(is_shell("a-very-long-shell-name", "a-very-long-she", &[]));
+        // A cut inside a multibyte character must not panic.
+        assert!(!is_shell("a셸셸셸셸셸", "zsh", &[]));
     }
 }
