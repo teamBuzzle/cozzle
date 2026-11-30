@@ -674,7 +674,13 @@ impl CozzleApp {
             }
         });
         cx.on_app_quit(|this, cx| {
-            this.save_session(cx);
+            crate::browser_data::save_session_cookies();
+            crate::session::save(&this.saved_state(cx));
+            // Sleep is not held back past the app.
+            if let Some(mut child) = this.awake.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             // CLI가 끝난 앱의 주소를 찾지 않게 앱 파일을 지운다(새로 켠 앱이 적었으면 둔다).
             #[cfg(unix)]
             crate::pty_proto::remove_endpoint(std::process::id());
@@ -8304,7 +8310,8 @@ impl CozzleApp {
 
     /// 에이전트가 일하고 설정이 켜져 있으면 잠자기를 막고, 일이 멈추고 30초 뒤 푼다.
     /// 답을 기다리는 것은 일이 아니다. 설정을 끄면 바로 푼다.
-    /// macOS는 caffeinate, Linux는 systemd-inhibit를 쓴다. cozzle이 죽으면 함께 끝난다.
+    /// macOS uses caffeinate and Linux systemd-inhibit. Both watch the cozzle pid, so they end with the
+    /// app even after a crash; a normal quit also stops the process (`on_app_quit`).
     /// 앱을 끄고 백그라운드에서 계속하면 터미널 호스트가 이어 맡는다(`pty_host`).
     // ponytail: Windows는 아직 막지 않는다. 필요하면 SetThreadExecutionState를 부를 것.
     fn update_awake(&mut self, cx: &mut Context<Self>) {
@@ -8338,6 +8345,8 @@ impl CozzleApp {
             return;
         }
         let pid = std::process::id().to_string();
+        // systemd-inhibit holds the lock for as long as its command runs, so the command waits for cozzle.
+        let wait = format!("while kill -0 {pid} 2>/dev/null; do sleep 5; done");
         let command = if cfg!(target_os = "macos") {
             std::process::Command::new("caffeinate")
                 .args(["-dims", "-w", &pid])
@@ -8347,9 +8356,10 @@ impl CozzleApp {
                 .args([
                     "--what=idle:sleep",
                     "--who=cozzle",
-                    "--why=에이전트 작업 중",
-                    "sleep",
-                    "infinity",
+                    "--why=Agents are working",
+                    "sh",
+                    "-c",
+                    &wait,
                 ])
                 .spawn()
         } else {
