@@ -8,6 +8,8 @@
 //! 쿠키를 아예 남기지 않아서, 사용자 데이터 폴더 아래 cozzle 폴더를 준다.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Windows·Linux 웹뷰 데이터 폴더. 모든 브라우저 탭이 같은 폴더를 쓴다.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -31,11 +33,55 @@ fn session_cookies_path() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".config/cozzle/browser-session-cookies.plist"))
 }
 
+/// Bumped when site data is cleared. A cookie read that started before that must not write its
+/// (old) cookies back afterwards.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// Hash of the last file written, so an unchanged cookie list is not written again.
+static LAST_WRITTEN: Mutex<Option<u64>> = Mutex::new(None);
+/// A save is already scheduled (`save_soon`).
+static SAVE_PENDING: AtomicBool = AtomicBool::new(false);
+
 /// 세션 쿠키 파일을 지운다. 사이트 데이터를 지울 때 함께 부른다.
 pub fn forget_session_cookies() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    *LAST_WRITTEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
     if let Some(path) = session_cookies_path() {
         let _ = std::fs::remove_file(path);
     }
+}
+
+/// Whether a cookie list read in `generation` should be written: site data was not cleared since,
+/// and it differs from what is already on disk. Records it as written when true.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn claim_write(generation: u64, bytes: &[u8]) -> bool {
+    use std::hash::{Hash, Hasher};
+    if GENERATION.load(Ordering::SeqCst) != generation {
+        return false;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let hash = hasher.finish();
+    let mut last = LAST_WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    if *last == Some(hash) {
+        return false;
+    }
+    *last = Some(hash);
+    true
+}
+
+/// Saves session cookies once, `SAVE_DELAY` after the first request. Every page commit in every
+/// tab asks, and reading all cookies plus writing the file each time is wasted work.
+pub fn save_soon(cx: &mut gpui_kit::App) {
+    const SAVE_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
+    if SAVE_PENDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(SAVE_DELAY).await;
+        SAVE_PENDING.store(false, Ordering::SeqCst);
+        save_session_cookies();
+    })
+    .detach();
 }
 
 /// 쿠키를 지니는 파일이라 본인만 읽게 쓴다.
@@ -90,9 +136,10 @@ mod mac {
     /// 지금 있는 세션 쿠키를 파일에 적는다. 쿠키 저장소가 답을 주면 그때 쓴다.
     pub fn save_session_cookies() {
         let Some(store) = cookie_store() else { return };
-        let block = RcBlock::new(|cookies: NonNull<AnyObject>| {
+        let generation = super::GENERATION.load(Ordering::SeqCst);
+        let block = RcBlock::new(move |cookies: NonNull<AnyObject>| {
             // SAFETY: WebKit이 NSArray<NSHTTPCookie>를 넘긴다.
-            unsafe { write_session_cookies(cookies.as_ref()) };
+            unsafe { write_session_cookies(cookies.as_ref(), generation) };
         });
         let block: &Block<dyn Fn(NonNull<AnyObject>)> = &block;
         // SAFETY: getAllCookies:는 (NSArray *) -> void 블록을 받는다.
@@ -101,7 +148,7 @@ mod mac {
         }
     }
 
-    unsafe fn write_session_cookies(cookies: &AnyObject) {
+    unsafe fn write_session_cookies(cookies: &AnyObject, generation: u64) {
         let (Some(array), Some(serializer)) = (
             class(c"NSMutableArray"),
             class(c"NSPropertyListSerialization"),
@@ -137,7 +184,9 @@ mod mac {
             } else {
                 std::slice::from_raw_parts(bytes, length)
             };
-            if let Some(path) = super::session_cookies_path() {
+            if let Some(path) = super::session_cookies_path()
+                && super::claim_write(generation, bytes)
+            {
                 let _ = super::write_private(&path, bytes);
             }
         }
@@ -198,5 +247,24 @@ mod mac {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GENERATION, claim_write};
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_cookie_read_from_before_clearing_is_not_written() {
+        let now = GENERATION.load(Ordering::SeqCst);
+        assert!(claim_write(now, b"a"));
+        // The same list again is skipped.
+        assert!(!claim_write(now, b"a"));
+        assert!(claim_write(now, b"b"));
+        // Site data was cleared while the read was in flight (forget_session_cookies bumps this;
+        // calling it here would delete the real file).
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        assert!(!claim_write(now, b"c"));
     }
 }

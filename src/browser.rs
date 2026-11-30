@@ -29,6 +29,8 @@ const FOCUS_SCRIPT: &str = "document.addEventListener('mousedown', (e) => { if (
 enum Notice {
     /// 이동이 정해졌거나(모든 프레임) 맨 위 문서가 바뀌었다. 주소 칸은 실제로 연 문서 주소로 맞춘다.
     Moved,
+    /// The main frame committed a new document.
+    Committed,
     Title(String),
     /// (페이지 origin, PNG 바이트)
     Favicon(String, Vec<u8>),
@@ -586,7 +588,11 @@ impl Browser {
                         notices.try_send(Notice::Moved).ok();
                         true
                     })
-                    .with_on_page_load_handler(move |_, url| {
+                    .with_on_page_load_handler(move |event, url| {
+                        // `Started` is the main frame's commit.
+                        if matches!(event, wry::PageLoadEvent::Started) {
+                            loads.try_send(Notice::Committed).ok();
+                        }
                         // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
                         // 새 탭의 첫 about:blank는 파일을 여는 중에 늦게 닿을 수 있어 거두지 않는다.
                         if is_browsable(&url) && !url.eq_ignore_ascii_case("about:blank") {
@@ -718,9 +724,9 @@ impl Browser {
             while let Ok(notice) = inbox.recv().await {
                 let applied = this.update_in(cx, |this, window, cx| {
                     match notice {
+                        // Sign-ins usually end in a new page, so save session cookies then.
+                        Notice::Committed => crate::browser_data::save_soon(cx),
                         Notice::Moved => {
-                            // 로그인 뒤에는 대개 페이지를 옮기므로 이때 세션 쿠키를 적어 둔다.
-                            crate::browser_data::save_session_cookies();
                             // 이동 요청 주소가 아니라 실제로 연 문서 주소를 쓴다. 요청은 iframe 이동이거나
                             // 취소·실패할 수 있어, 그 주소를 쓰면 문서는 그대로인데 주소만 바뀐다.
                             let url = this.url(cx);
@@ -745,7 +751,6 @@ impl Browser {
                             .detach();
                         }
                         Notice::Title(title) => {
-                            crate::browser_data::save_session_cookies();
                             this.title = Some(title).filter(|t| !t.trim().is_empty());
                         }
                         Notice::Favicon(origin, png) => {
