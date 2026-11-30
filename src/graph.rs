@@ -147,6 +147,11 @@ impl Graph {
 }
 
 pub fn load(root: &Path) -> Result<Vec<Commit>, String> {
+    load_max(root, MAX_COMMITS)
+}
+
+/// The newest `max` commits, so a short log does not read the whole history.
+pub fn load_max(root: &Path, max: usize) -> Result<Vec<Commit>, String> {
     let output = ws_git::quiet_git(root)
         .args([
             "log",
@@ -155,7 +160,7 @@ pub fn load(root: &Path) -> Result<Vec<Commit>, String> {
             "--all",
             "--topo-order",
             "--decorate=full",
-            &format!("--max-count={MAX_COMMITS}"),
+            &format!("--max-count={max}"),
             &format!("--format=%H{SEP}%P{SEP}%D{SEP}%an{SEP}%ae{SEP}%ar{SEP}%s"),
         ])
         .output()

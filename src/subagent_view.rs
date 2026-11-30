@@ -365,19 +365,34 @@ impl CozzleApp {
     }
 
     /// `cozzle agents [탭]`: 그 탭 Claude Code·Codex의 서브에이전트. 기다리지 않고 지금 기록을 읽는다.
-    pub(super) fn subagents_json(&self, w: usize, t: usize, cx: &App) -> serde_json::Value {
+    /// `cozzle agents`: reads the tab state here and returns the process and file reads to run off the main thread.
+    pub(super) fn subagents_json(
+        &self,
+        w: usize,
+        t: usize,
+        cx: &App,
+    ) -> impl FnOnce() -> serde_json::Value + Send + 'static {
         let tab = &self.workspaces[w].tabs[t];
         let process = tab
             .terminal
             .as_ref()
             .and_then(|terminal| Self::tab_agent_process(tab, terminal, cx));
+        let known = self.sub.lists.get(&tab.id).map(|(s, _)| s.clone());
+        move || subagents_value(process, known)
+    }
+}
+
+fn subagents_value(
+    process: Option<(Agent, u32, PathBuf)>,
+    known: Option<PathBuf>,
+) -> serde_json::Value {
         let leader = process
             .as_ref()
             .and_then(|(_, pid, _)| subagents::process_started(*pid));
         let process =
             process.and_then(|(agent, pid, cwd)| subagents::tab_session(agent, pid, &cwd));
         let agents = process
-            .or_else(|| self.sub.lists.get(&tab.id).map(|(s, _)| s.clone()))
+            .or(known)
             .map(|session| subagents::list(&session, leader))
             .unwrap_or_default();
         serde_json::Value::Array(
@@ -395,8 +410,9 @@ impl CozzleApp {
                 })
                 .collect(),
         )
-    }
+}
 
+impl CozzleApp {
     /// 서브에이전트를 연다. 이미 열려 있으면 그 탭으로 간다.
     /// 새 탭은 보던 탭 바로 옆에 두고 리더 옆 칸에 보인다(`show_beside`).
     /// tmux 창에서 도는 팀원은 그 창에 붙는 터미널 탭, 나머지는 진행 보기 탭이다.

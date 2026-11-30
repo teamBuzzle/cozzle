@@ -218,6 +218,88 @@ fn rest_start(words: &[String]) -> Option<usize> {
     }
 }
 
+/// Runs `work` on a background thread and answers with its result.
+fn later(
+    work: impl FnOnce() -> Result<Value, String> + Send + 'static,
+    reply: &Reply,
+    cx: &mut Context<CozzleApp>,
+) -> Answer {
+    let reply = reply.clone();
+    cx.background_spawn(async move {
+        reply.try_send(work()).ok();
+    })
+    .detach();
+    Answer::Later
+}
+
+fn search_json(root: &Path, query: &str) -> Result<Value, String> {
+    let hits = ws_git::search(root, query)?;
+    Ok(Value::Array(
+        hits.into_iter()
+            .map(|h| json!({ "path": h.path, "line": h.line, "text": h.text }))
+            .collect(),
+    ))
+}
+
+fn git_status_json(repos: &[ws_git::Repo], picked: Option<&str>) -> Result<Value, String> {
+    if let Some(rel) = picked
+        && !repos.iter().any(|r| r.rel == rel)
+    {
+        return Err(not_a_repo(rel, repos.iter().map(|r| r.rel.as_str())));
+    }
+    Ok(Value::Array(
+        repos
+            .iter()
+            .filter(|r| picked.is_none_or(|rel| r.rel == rel))
+            .map(|r| {
+                json!({
+                    "repo": r.rel,
+                    "branch": r.branch,
+                    "ahead": r.ahead,
+                    "behind": r.behind,
+                    "changes": r.changes.iter()
+                        .map(|c| json!({ "path": c.path, "change": c.label() }))
+                        .collect::<Vec<_>>(),
+                })
+            })
+            .collect(),
+    ))
+}
+
+fn git_log_json(root: &Path, picked: Option<&str>, limit: usize) -> Result<Value, String> {
+    let repos = ws_git::find_repos(root);
+    let rels: Vec<String> = repos.iter().map(|r| ws_git::rel_path(root, r)).collect();
+    let at = match picked {
+        Some(rel) => rels
+            .iter()
+            .position(|r| r == rel)
+            .ok_or_else(|| not_a_repo(rel, rels.iter().map(String::as_str)))?,
+        None if repos.len() == 1 => 0,
+        None if repos.is_empty() => return Err("Git 저장소가 없습니다".into()),
+        None => {
+            return Err(format!(
+                "워크스페이스가 Git 저장소가 아닙니다. --repo <상대경로>로 고르세요: {}",
+                rels.join(", ")
+            ));
+        }
+    };
+    let commits = graph::load_max(&repos[at], limit)?;
+    Ok(Value::Array(
+        commits
+            .into_iter()
+            .map(|c| {
+                json!({
+                    "hash": c.hash.chars().take(7).collect::<String>(),
+                    "subject": c.subject,
+                    "author": c.author,
+                    "when": c.when,
+                    "refs": c.refs.join(", "),
+                })
+            })
+            .collect(),
+    ))
+}
+
 /// 바로 답하거나, 웹뷰처럼 늦게 답하는 일이면 나중에 `reply`로 보낸다.
 enum Answer {
     Now(Result<Value, String>),
@@ -427,12 +509,22 @@ impl CozzleApp {
             }),
             // 터미널 프로그램이 `$BROWSER`로 연 주소(`cozzle-browser`). 숨은 명령이라 안내에 적지 않는다.
             Some("open-url") => Answer::Now(self.open_program_link(args.word(1), window, cx)),
-            Some("agents") => Answer::Now(
-                self.resolve_tab(args.word(1), caller)
-                    .map(|(w, t)| self.subagents_json(w, t, cx)),
-            ),
-            Some("search") => Answer::Now(self.search_command(&args, caller)),
-            Some("git") => Answer::Now(self.git_command(&args, caller)),
+            // These run processes and read files, so they answer from a background thread.
+            Some("agents") => match self.resolve_tab(args.word(1), caller) {
+                Ok((w, t)) => {
+                    let work = self.subagents_json(w, t, cx);
+                    later(move || Ok(work()), &reply, cx)
+                }
+                Err(error) => Answer::Now(Err(error)),
+            },
+            Some("search") => match args.rest(1) {
+                query if query.is_empty() => Answer::Now(Err("search <검색어>".into())),
+                query => {
+                    let root = self.workspaces[self.caller_workspace(caller)].root.clone();
+                    later(move || search_json(&root, &query), &reply, cx)
+                }
+            },
+            Some("git") => self.git_command(&args, caller, reply.clone(), cx),
             Some("worktree") => Answer::Now(self.worktree_command(&args, caller, window, cx)),
             Some("panel") => Answer::Now(match args.word(1).and_then(parse_panel) {
                 Some(panel) => {
@@ -952,91 +1044,46 @@ impl CozzleApp {
         }
     }
 
-    fn search_command(&self, args: &Args, caller: Option<(usize, usize)>) -> Result<Value, String> {
-        let query = args.rest(1);
-        if query.is_empty() {
-            return Err("search <검색어>".into());
-        }
-        let root = &self.workspaces[self.caller_workspace(caller)].root;
-        let hits = ws_git::search(root, &query)?;
-        Ok(Value::Array(
-            hits.into_iter()
-                .map(|h| json!({ "path": h.path, "line": h.line, "text": h.text }))
-                .collect(),
-        ))
-    }
-
     fn git_command(
         &mut self,
         args: &Args,
         caller: Option<(usize, usize)>,
-    ) -> Result<Value, String> {
+        reply: Reply,
+        cx: &mut Context<Self>,
+    ) -> Answer {
         let w = self.caller_workspace(caller);
         let root = self.workspaces[w].root.clone();
-        let picked = args.flags.get("--repo").map(|r| r.trim_end_matches('/'));
+        let picked = args
+            .flags
+            .get("--repo")
+            .map(|r| r.trim_end_matches('/').to_owned());
         match args.word(1) {
             Some("status") | None => {
-                self.workspaces[w].refresh_git();
-                let repos = &self.workspaces[w].repos;
-                if let Some(rel) = picked
-                    && !repos.iter().any(|r| r.rel == rel)
-                {
-                    return Err(not_a_repo(rel, repos.iter().map(|r| r.rel.as_str())));
-                }
-                Ok(Value::Array(
-                    repos
-                        .iter()
-                        .filter(|r| picked.is_none_or(|rel| r.rel == rel))
-                        .map(|r| {
-                            json!({
-                                "repo": r.rel,
-                                "branch": r.branch,
-                                "ahead": r.ahead,
-                                "behind": r.behind,
-                                "changes": r.changes.iter()
-                                    .map(|c| json!({ "path": c.path, "change": c.label() }))
-                                    .collect::<Vec<_>>(),
-                            })
-                        })
-                        .collect(),
-                ))
+                cx.spawn(async move |this, cx| {
+                    let read_root = root.clone();
+                    let repos = cx
+                        .background_spawn(async move { ws_git::repos(&read_root) })
+                        .await;
+                    reply.try_send(git_status_json(&repos, picked.as_deref())).ok();
+                    this.update(cx, |this, cx| {
+                        if let Some(ws) = this.workspaces.get_mut(w)
+                            && ws.root == root
+                        {
+                            ws.repos = repos;
+                            ws.repos_stale = false;
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+                Answer::Later
             }
             Some("log") => {
                 let limit = args.number("--limit", 20) as usize;
-                let repos = ws_git::find_repos(&root);
-                let rels: Vec<String> = repos.iter().map(|r| ws_git::rel_path(&root, r)).collect();
-                let at = match picked {
-                    Some(rel) => rels
-                        .iter()
-                        .position(|r| r == rel)
-                        .ok_or_else(|| not_a_repo(rel, rels.iter().map(String::as_str)))?,
-                    None if repos.len() == 1 => 0,
-                    None if repos.is_empty() => return Err("Git 저장소가 없습니다".into()),
-                    None => {
-                        return Err(format!(
-                            "워크스페이스가 Git 저장소가 아닙니다. --repo <상대경로>로 고르세요: {}",
-                            rels.join(", ")
-                        ));
-                    }
-                };
-                let commits = graph::load(&repos[at])?;
-                Ok(Value::Array(
-                    commits
-                        .into_iter()
-                        .take(limit)
-                        .map(|c| {
-                            json!({
-                                "hash": c.hash.chars().take(7).collect::<String>(),
-                                "subject": c.subject,
-                                "author": c.author,
-                                "when": c.when,
-                                "refs": c.refs.join(", "),
-                            })
-                        })
-                        .collect(),
-                ))
+                later(move || git_log_json(&root, picked.as_deref(), limit), &reply, cx)
             }
-            Some(other) => Err(format!("모르는 git 명령입니다: {other}")),
+            Some(other) => Answer::Now(Err(format!("모르는 git 명령입니다: {other}"))),
         }
     }
 
@@ -1281,10 +1328,27 @@ impl CozzleApp {
                 _ => Answer::Now(Err("drag <끌 ref|css> <놓을 ref|css>".into())),
             },
             "upload" => match (args.word(2), args.words.get(3..)) {
-                (Some(target), Some(paths)) if !paths.is_empty() => match read_uploads(paths) {
-                    Ok(files) => eval(call("upload", &[json!(target), files]), self, cx),
-                    Err(error) => Answer::Now(Err(error)),
-                },
+                // Up to 25 MB of files: read them off the main thread.
+                (Some(target), Some(paths)) if !paths.is_empty() => {
+                    let (target, paths) = (json!(target), paths.to_vec());
+                    let (browser, reply) = (browser.clone(), reply.clone());
+                    cx.spawn(async move |this, cx| {
+                        match cx.background_spawn(async move { read_uploads(&paths) }).await {
+                            Ok(files) => {
+                                let js = runtime_call("upload", &[target, files]);
+                                this.update(cx, |this, cx| {
+                                    this.eval_reply(&browser, js, timeout, reply, cx);
+                                })
+                                .ok();
+                            }
+                            Err(error) => {
+                                reply.try_send(Err(error)).ok();
+                            }
+                        }
+                    })
+                    .detach();
+                    Answer::Later
+                }
                 _ => Answer::Now(Err("upload <파일 칸 ref|css> <파일>…".into())),
             },
             "screenshot" => {
