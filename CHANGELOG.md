@@ -2,6 +2,82 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.19.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.19.0) - 2026-12-03
+
+### Features
+
+- **agents:** Exact state for Gemini CLI, Qwen Code, Copilot CLI and OpenCode ([e9cc3f5](https://github.com/teamBuzzle/cozzle/commit/e9cc3f50021470eae43a09acca5c40f339abd774))
+- **agents:** Aider rings the bell when it waits for you ([9a3a160](https://github.com/teamBuzzle/cozzle/commit/9a3a16009ee1a5b18fbc90e6b3c22d35e457c5a4))
+- **editor:** Highlight 35 languages, adding SCSS, Dockerfile, Lua, Dart, Scala, Elixir, Zig, Vue and more ([3edb8cb](https://github.com/teamBuzzle/cozzle/commit/3edb8cbbe6ccaa45af4d20b7bdc04b4f78f0e664))
+- **editor:** Find references, go to implementation, rename with preview, format and workspace symbols ([564650f](https://github.com/teamBuzzle/cozzle/commit/564650f4c3ca2d2b9ecf0ca2d4eaea8ca9c7c456))
+- **editor:** Expand and shrink selection by syntax, bracket pair frame, soft wrap and whitespace toggles ([af9b9c4](https://github.com/teamBuzzle/cozzle/commit/af9b9c4210cffdb8f34748771f0c81c6c62bc6a0))
+- **editor:** Go to file by fuzzy name, go to symbol in file, and go back and forward between jumps ([3fa5ec6](https://github.com/teamBuzzle/cozzle/commit/3fa5ec65a69cfbb3535150e37ce4ef1f8bd182e7))
+- **editor:** Problems list, signature card while typing a call, and format on save ([475d9c0](https://github.com/teamBuzzle/cozzle/commit/475d9c07e9a322e64f430ed341a510346a08f9ff))
+- **remote:** Run git, file reads and search on the server over the shared ssh connection ([72a52c7](https://github.com/teamBuzzle/cozzle/commit/72a52c72d2fc52042f260f83a45bb2a98b54d07c))
+- **remote:** Files, editor, search and Git panels on remote workspaces ([cc8146c](https://github.com/teamBuzzle/cozzle/commit/cc8146c87481e061d4596225f9f9ae2ae84747a9))
+- **agents:** Checkpoint the workspace at each agent turn and restore files ([8f5d697](https://github.com/teamBuzzle/cozzle/commit/8f5d697391aa243f8bfcf58a96b9f8c4f1a88354))
+- **git:** Read GitHub pull requests, checks and issues through gh ([58f258f](https://github.com/teamBuzzle/cozzle/commit/58f258f8e6d5162e5129a829692d88e5bed82f37))
+- **git:** Pull request card, issues list and issue agents in the Git panel ([6c2a1ef](https://github.com/teamBuzzle/cozzle/commit/6c2a1ef7d1e4c06320b89421cdc3473d21e6d793))
+- **editor:** Change bars against the last commit and Revert Change ([3ca32e6](https://github.com/teamBuzzle/cozzle/commit/3ca32e6dda820315f33d41b21e7a1a52576f25dc))
+- **agents:** Run an agent in an isolated docker or podman container ([f7050ee](https://github.com/teamBuzzle/cozzle/commit/f7050ee9b30b7da23e7b8387924292cab18f7491))
+- **platform:** Keep Windows awake while agents work and send deletions to the Recycle Bin ([0b7b833](https://github.com/teamBuzzle/cozzle/commit/0b7b833982eef225ef36526ffa9493be880d3d63))
+- **update:** Replace the binaries in place on Linux and Windows ([b67ea8a](https://github.com/teamBuzzle/cozzle/commit/b67ea8a89bb20e364d8e1c2329597bb387f9e497))
+- **settings:** Show the notification sound switch only on macOS ([018c19b](https://github.com/teamBuzzle/cozzle/commit/018c19ba03cf37d4d97b7f9f9ea95459498836de))
+- **platform:** Saved logins in an encrypted vault, safe rendering and a browser retry on Linux and Windows ([43fd656](https://github.com/teamBuzzle/cozzle/commit/43fd656343f48f29a7b0fa58c66864d9383148b7))
+- **notify:** Click-through and Allow/Deny buttons on Linux notifications ([15e5a9f](https://github.com/teamBuzzle/cozzle/commit/15e5a9f2b391b0c0220c9da6f7a55d614aac4ca4))
+- **agents:** Answer Qwen Code, Copilot CLI and OpenCode permission requests on the card ([5cc46f7](https://github.com/teamBuzzle/cozzle/commit/5cc46f782451cda90ba0c7e5b195c7401db571d0))
+- **policy:** Add agentTabInput to forbid agent input into tabs they did not create ([778efde](https://github.com/teamBuzzle/cozzle/commit/778efded1006cd09b5303209a60cef47d0509e38))
+- **tabs:** Copy Tab ID and agent control of any tab with per-tab approval ([f07431f](https://github.com/teamBuzzle/cozzle/commit/f07431f11284257e45fbccd9128f23b6ae2021f3))
+- **browser:** Offer to save or update a password after the user signs in by hand ([97ee4ff](https://github.com/teamBuzzle/cozzle/commit/97ee4ffccfadf64a2b5b07e72affa374473a0a42))
+- **editor:** Vim keys in file editor tabs, off by default ([70da62c](https://github.com/teamBuzzle/cozzle/commit/70da62ccf432cdfe0c1f841af6bbdedebf92bcfe))
+- **editor:** Edit files up to 20 MB and show files up to 50 MB read-only ([a8f51e9](https://github.com/teamBuzzle/cozzle/commit/a8f51e9f71d168a1412c2931754be0a96a83852d))
+- **graph:** Resizable graph columns and sideways scrolling in narrow tabs ([6ec5680](https://github.com/teamBuzzle/cozzle/commit/6ec568076857ad7714a0407140f018651d25d6e8))
+- **debug:** Debug Adapter Protocol client, launch configurations and breakpoint state ([b34aa6b](https://github.com/teamBuzzle/cozzle/commit/b34aa6bd17228583ce63809a914674778e6b579b))
+- **debug:** Debug panel, F5/F9/F10/F11 controls, gutter breakpoints and cozzle debug ([b4953fd](https://github.com/teamBuzzle/cozzle/commit/b4953fd7655b695a736619666799a453ff9942de))
+
+### Bug fixes
+
+- **agents:** Raise no alert for idle reminders, dialogs, unprompted turns or output-only busy ([17269ef](https://github.com/teamBuzzle/cozzle/commit/17269efb3022dc6a1f7ac2c33d5174ddc4b8d15b))
+- **agents:** Say the agent, not Claude Code, when any agent waits for an answer ([50362c9](https://github.com/teamBuzzle/cozzle/commit/50362c90bb52526305103e6df8752bf85ef54bac))
+- **i18n:** Restore the Japanese and Chinese strings dropped while merging checkpoints ([07f0330](https://github.com/teamBuzzle/cozzle/commit/07f03307b00451232bae10e8d1d497c26931abad))
+- **remote:** Refuse saves through links that leave the root and use a fresh temp file ([308861f](https://github.com/teamBuzzle/cozzle/commit/308861f8a0d95e20e1c68af607c7f0f5fe6c626e))
+- **containers:** Guard git metadata, confirm devcontainer images, forward hook state ([2249604](https://github.com/teamBuzzle/cozzle/commit/224960458d63d89a1d44eefd01bdef67e47df00a))
+- **agents:** Key checkpoints by a stable tab key, name the asking agent, never sign ([dcfaf8e](https://github.com/teamBuzzle/cozzle/commit/dcfaf8e3861c47a55a4c7d1e48412653c4bb020d))
+- **containers:** Mount the git dir read-only so nothing the container writes runs in the host's git ([1f3e8a6](https://github.com/teamBuzzle/cozzle/commit/1f3e8a64fbdbff9170c074dcced9aa4b6e704034))
+- **editor:** Stop a deeply nested file from crashing the app while finding fold ranges ([bc9c0e1](https://github.com/teamBuzzle/cozzle/commit/bc9c0e1ddeda4ded0f74f3102f831e7699c2bc7f))
+- **platform:** Use real paths without the Windows verbatim prefix, slash relative paths and detect rotated edit logs on Windows ([6f3c5a8](https://github.com/teamBuzzle/cozzle/commit/6f3c5a8241841a7c52b437d92c85a3b8b6b3b5da))
+- **platform:** Match diff comment owners by real paths on Windows and find cozzle-cli in the target dir in tests ([3f7f5bb](https://github.com/teamBuzzle/cozzle/commit/3f7f5bb900c76ee35eb9fa450b06a64443649bc2))
+- **logins:** Fail closed on Linux and Windows fills and harden the process before any secret ([696f79d](https://github.com/teamBuzzle/cozzle/commit/696f79dbf478fa5e0bc3647bb9b291ddcaf7d018))
+- **logins:** Silence unreachable code warnings where agents cannot be asked ([bad620c](https://github.com/teamBuzzle/cozzle/commit/bad620c61700a7234c8ea7f3ecf6378dc02fc684))
+- **browser:** Keep the eval mark across back/forward moves so a cached page an agent scripted gets no fill ([e825b86](https://github.com/teamBuzzle/cozzle/commit/e825b86358bd2cc781d4ae8808653e47f7c5697d))
+- **tabs:** Prove the calling tab with a per-tab key and gate tab new --run reruns ([bfc7fb6](https://github.com/teamBuzzle/cozzle/commit/bfc7fb688dc928c752b1bdce2331e9d960b3d342))
+- **tabs:** Never apply a grant to an unknown caller ([e2872ca](https://github.com/teamBuzzle/cozzle/commit/e2872ca56acf691e2ca336eab4d5697d173b3d9a))
+- **tabs:** Agent team commands need a proven caller from that team ([8b94fb8](https://github.com/teamBuzzle/cozzle/commit/8b94fb8f5811f95758024c610a9ecd5ef8cf5800))
+- **editor:** Move Expand and Shrink Selection off the editor's select keys outside macOS ([2daaa2e](https://github.com/teamBuzzle/cozzle/commit/2daaa2e2ab51d33122c42f65f194b6a2c308c4ea))
+- **settings:** Keep the settings JSON under the macro recursion limit ([3b81b39](https://github.com/teamBuzzle/cozzle/commit/3b81b3991cc0b9508787bff0fd352cec0d5bd6c3))
+- **debug:** Approval summary shows exactly what is sent, with control characters escaped ([6722fd5](https://github.com/teamBuzzle/cozzle/commit/6722fd5d53f33fdc733c1596fe616829acf11179))
+- **debug:** Escape every control, format and separator character in the approval prompt ([a4aaf04](https://github.com/teamBuzzle/cozzle/commit/a4aaf048f7092e25824c88a6bd1314dac9e60b84))
+- **debug:** Eval grants need a proven caller tab, end with the tab or session, and are audited ([7ac3b1f](https://github.com/teamBuzzle/cozzle/commit/7ac3b1f0f1c40538a3b82553bf1c004f7a2db39c))
+
+### Performance
+
+- **editor:** Keep bracket matching, change bars and expand selection bounded on large files ([41b49ac](https://github.com/teamBuzzle/cozzle/commit/41b49acac8f6a8363ba799ddd4eb6073df03cffa))
+- **editor:** Scan only the text around the cursor for word completion in big files ([ad19acc](https://github.com/teamBuzzle/cozzle/commit/ad19acc308a70f982198434e7e55815167bb8295))
+
+### Documentation
+
+- Explain why cozzle takes changes through issues and not outside pull requests ([13ba082](https://github.com/teamBuzzle/cozzle/commit/13ba082e72281a01bef037e2312e1ef9a2ced92b))
+- Add a maintainer guide for upgrades, agent format changes, dependency PRs and releases ([0f64e4e](https://github.com/teamBuzzle/cozzle/commit/0f64e4efc7e4a2abbb0563d5aaf5ccd12f2f7b76))
+- **readme:** Name MDM in the organization policy line ([48d720f](https://github.com/teamBuzzle/cozzle/commit/48d720f89e9bd7ea53ee4b6b25d28e83828783d2))
+- Say what can be added to cozzle and record the debugger design ([423372b](https://github.com/teamBuzzle/cozzle/commit/423372bf3bfa938dd5f8f98cb20f4c2b410dc003))
+- Say what the editor does and that larger changes go through the agent ([1dae118](https://github.com/teamBuzzle/cozzle/commit/1dae11883f371d3c31df298b0b8aa6f36e846789))
+- **readme:** Drop the stale 12-language and old language-server lines and describe the editor as it is now ([f6a7d58](https://github.com/teamBuzzle/cozzle/commit/f6a7d58d925ead7502ae7dd3df15888578ab2cc3))
+- **security:** Say who maintains cozzle, since when, and how fixes reach users ([841d90f](https://github.com/teamBuzzle/cozzle/commit/841d90fa5a3dc73728c577e08d48d99f0f4e4430))
+- State that cozzle has no remote control from phones, by design ([17f0c1b](https://github.com/teamBuzzle/cozzle/commit/17f0c1bd142770e357eaa1acabb3c6cf9cf41c85))
+- Explain why saved logins stay macOS-only and describe platform CI ([b6dbc2a](https://github.com/teamBuzzle/cozzle/commit/b6dbc2aa7bf32cae75e78010b74dca3c4be4837a))
+- **readme:** Say who maintains cozzle and since when, in all languages ([daeeab7](https://github.com/teamBuzzle/cozzle/commit/daeeab7717bded4ed073485c79ea4f65443e33dd))
+- **readme:** Large-file limits and notification buttons on Linux ([98c85e0](https://github.com/teamBuzzle/cozzle/commit/98c85e0a5ffefdb8832d27c711c5b8bff91cd85b))
+
 ## [0.18.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.18.0) - 2026-12-03
 
 ### Features
