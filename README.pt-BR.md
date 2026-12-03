@@ -144,6 +144,9 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - **Pontos de restauração** abaixo da árvore: os arquivos de cada vez do agente ficam salvos à parte do histórico do Git; veja o que mudou desde então ou restaure os arquivos até ali.
 - Abas de editor com realce de sintaxe para 12 linguagens, entre elas Rust, TypeScript, Python e Go.
 - Servidores de linguagem: autocompletar, cartões com tipos e documentação ao passar o ponteiro, e ir para a definição.
+- Edição: vários cursores e seleção em coluna, expandir a seleção pela sintaxe, ir para arquivo, ir para símbolo, voltar e avançar, e barras de alteração em relação ao último commit com **Reverter alteração**.
+- Servidores de linguagem: autocompletar, cartões de tipos e de assinatura, ir para a definição, encontrar referências e implementações, renomear em vários arquivos com prévia, formatar (também ao salvar) e símbolos do espaço de trabalho, tudo no menu de contexto e na paleta de comandos.
+- O editor é para ler e fazer edições rápidas. Mudanças maiores passam pelo agente: **Perguntar ao agente**, **Corrigir com agente**, ou Claude Code e Codex em um terminal.
 - Os problemas aparecem na própria linha, coloridos pela gravidade, com a mensagem no fim da linha.
 - Um contador de problemas no canto; `F8` e `⇧F8` vão para o próximo problema e para o anterior.
 - Correções rápidas para um problema, pelo cartão dele ou pelo teclado.

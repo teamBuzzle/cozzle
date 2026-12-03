@@ -144,6 +144,9 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - **Checkpoints** under the tree: each agent turn's files are saved apart from your Git history; see what changed since a turn or restore files to it.
 - Editor tabs with syntax highlighting for 12 languages, including Rust, TypeScript, Python and Go.
 - Language servers: completion, hover cards with types and documentation, and go to definition.
+- Editing: multiple cursors and column selection, expand selection by syntax, go to file, go to symbol, back and forward, and change bars against the last commit with **Revert Change**.
+- Language servers: completion, hover and signature cards, go to definition, find references and implementations, rename across files with a preview, format (also on save) and workspace symbols, all in the right-click menu and the command palette.
+- The editor is for reading and quick edits. Larger changes go through the agent: **Ask Agent**, **Fix with Agent**, or Claude Code and Codex in a terminal.
 - Problems are shown inline, colored by severity, with the message at the end of the line.
 - A problem count in the corner; `F8` and `⇧F8` go to the next and previous problem.
 - Quick fixes for a problem, from its hover card or the keyboard.
