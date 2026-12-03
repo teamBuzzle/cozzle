@@ -697,6 +697,19 @@ pub fn hook_usage(pid: u32) -> Option<Value> {
     Some(record["usage"].clone()).filter(Value::is_object)
 }
 
+/// The newest hook record in a folder that holds one tab's records only (an agent container's).
+#[allow(dead_code)] // app only
+pub fn read_only_records(dir: &Path) -> Option<Report> {
+    let record = hook_records(dir)
+        .max_by_key(|(_, r)| r["at"].as_u64().unwrap_or(0))
+        .map(|(_, r)| r)?;
+    Some(Report {
+        state: Some(record_state(&record)),
+        hooked: true,
+        finished: finished(&record),
+    })
+}
+
 /// 그 pid가 남긴 훅 기록 중 가장 새것.
 fn hook_record(dir: &Path, pid: u32) -> Option<Value> {
     hook_records(dir)

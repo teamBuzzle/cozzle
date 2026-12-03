@@ -16,8 +16,10 @@ use crate::sessions::shell_quote;
 /// Where the workspace and the container home are mounted.
 pub const WORKSPACE: &str = "/workspace";
 pub const HOME: &str = "/home/cozzle";
-/// Where the Linux host's cozzle CLI is mounted read-only (the agent hook bridge).
-pub const CLI: &str = "/opt/cozzle/cozzle";
+/// Where the static Linux hook forwarder is mounted read-only.
+pub const HOOK: &str = "/opt/cozzle/cozzle-hook";
+/// Where a Linux host's per-tab app socket is mounted.
+pub const SOCKET: &str = "/run/cozzle.sock";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Runtime {
@@ -112,8 +114,12 @@ pub struct Spec<'a> {
     pub gid: u32,
     pub network: bool,
     pub env: &'a [(String, String)],
-    /// The host CLI to mount read-only, only when it runs inside a Linux container.
-    pub cli: Option<&'a Path>,
+    /// The static Linux hook forwarder (`container-hook`), mounted read-only.
+    pub hook: Option<&'a Path>,
+    /// The tab's app socket (Linux hosts), mounted at `SOCKET`.
+    pub socket: Option<&'a Path>,
+    /// Git data mounts for the workspace (`git_mounts`).
+    pub git: &'a GitMounts,
     /// The line the container shell runs first.
     pub command: &'a str,
 }
@@ -135,7 +141,15 @@ pub fn run_args(spec: &Spec) -> Result<Vec<String>, &'static str> {
     {
         return Err("container.error.path");
     }
-    if spec.cli.is_some_and(|cli| !mount_path_ok(cli)) {
+    let git = spec.git;
+    let extra = [spec.hook, spec.socket, git.common.as_deref()];
+    if extra.iter().flatten().any(|p| !mount_path_ok(p))
+        || git.read_only.iter().any(|(src, dst, _)| !mount_path_ok(src) || !mount_path_ok(Path::new(dst)))
+        || git
+            .common
+            .as_deref()
+            .is_some_and(|c| spec.home.is_some_and(|home| home.starts_with(c)))
+    {
         return Err("container.error.path");
     }
     if spec.env.iter().any(|(k, v)| !env_ok(k, v)) {
@@ -165,10 +179,30 @@ pub fn run_args(spec: &Spec) -> Result<Vec<String>, &'static str> {
         }
         Runtime::Docker => args.push(format!("--mount=type=volume,src={},dst={HOME}", spec.volume)),
     }
-    if let Some(cli) = spec.cli {
+    // A linked worktree's repository git dir, at the path the worktree's pointer names.
+    if let Some(common) = &git.common {
         args.push(format!(
-            "--mount=type=bind,src={},dst={CLI},readonly",
-            cli.display()
+            "--mount=type=bind,src={0},dst={0}",
+            common.display()
+        ));
+    }
+    // Read-only over the read-write mounts: what the host's own git would run or follow.
+    for (src, dst, _) in &git.read_only {
+        args.push(format!(
+            "--mount=type=bind,src={},dst={dst},readonly",
+            src.display()
+        ));
+    }
+    if let Some(hook) = spec.hook {
+        args.push(format!(
+            "--mount=type=bind,src={},dst={HOOK},readonly",
+            hook.display()
+        ));
+    }
+    if let Some(socket) = spec.socket {
+        args.push(format!(
+            "--mount=type=bind,src={},dst={SOCKET}",
+            socket.display()
         ));
     }
     if !spec.network {
@@ -243,12 +277,136 @@ pub fn script(program: &Path, steps: &[Vec<String>]) -> String {
     out.join(" && ")
 }
 
-/// The agent line inside the container. Through the mounted CLI when it reaches the app, so Claude Code
-/// gets cozzle's hooks; otherwise the agent as typed. `agent` comes from the `agent_cli` table.
-pub fn agent_line(agent: &str) -> String {
-    format!(
-        "if [ -x \"$COZZLE_CLI\" ] && __cz=$(\"$COZZLE_CLI\" agent-args {agent}); then eval \"$__cz\"; else {agent}; fi"
-    )
+/// Claude Code events whose hooks go to the app; `PermissionRequest` waits for the user's answer.
+const HOOK_EVENTS: &[&str] = &[
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "Notification",
+    "Stop",
+    "SessionStart",
+    "SessionEnd",
+    "SubagentStop",
+];
+
+/// The agent line inside the container. With the hook forwarder, Claude Code gets cozzle's state and
+/// permission hooks through `--settings` (merged with the user's own). `agent` comes from the table.
+pub fn agent_line(agent: &str, hooks: bool) -> String {
+    if !hooks || agent != crate::agent_cli::CLAUDE {
+        return agent.to_owned();
+    }
+    let handler = |timeout: u64| {
+        serde_json::json!([{ "hooks": [{ "type": "command", "command": HOOK, "timeout": timeout }] }])
+    };
+    let mut map = serde_json::Map::new();
+    for event in HOOK_EVENTS {
+        map.insert((*event).to_owned(), handler(5));
+    }
+    map.insert("PermissionRequest".to_owned(), handler(24 * 3600));
+    let settings = serde_json::json!({ "hooks": map });
+    format!("{agent} --settings {}", shell_quote(&settings.to_string()))
+}
+
+/// The forwarder built for this machine's architecture: next to the app, or in the bundle's Resources.
+pub fn hook_binary() -> Option<PathBuf> {
+    let name = format!("cozzle-hook-linux-{}", std::env::consts::ARCH);
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    [dir.join(&name), dir.join("../Resources").join(&name)]
+        .into_iter()
+        .filter_map(|p| std::fs::canonicalize(p).ok())
+        .find(|p| p.is_file())
+}
+
+/// Git data the container may use, and what must stay read-only so nothing written in the container
+/// runs later in the host's git (config, hooks, attributes) or redirects it (pointer files).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GitMounts {
+    /// A linked worktree's repository git dir, mounted read-write (objects, refs, index) at its own path.
+    pub common: Option<PathBuf>,
+    /// (host path, container path, is a folder).
+    pub read_only: Vec<(PathBuf, String, bool)>,
+}
+
+/// The git mounts for `root`. `origin` is the repository of a worktree cozzle made; only then is the
+/// repository's git dir mounted, and only when the worktree's pointer really leads into it.
+pub fn git_mounts(root: &Path, origin: Option<&Path>) -> Result<GitMounts, &'static str> {
+    let dot = root.join(".git");
+    let Ok(meta) = std::fs::symlink_metadata(&dot) else {
+        return Ok(GitMounts::default());
+    };
+    let inside = |rel: &str| format!("{WORKSPACE}/.git{rel}");
+    let mut out = GitMounts::default();
+    if meta.is_dir() {
+        for (rel, dir) in [("config", false), ("hooks", true), ("info", true)] {
+            out.read_only.push((dot.join(rel), inside(&format!("/{rel}")), dir));
+        }
+        return Ok(out);
+    }
+    if !meta.is_file() {
+        return Ok(out);
+    }
+    out.read_only.push((dot.clone(), inside(""), false));
+    let Some(origin) = origin else {
+        return Ok(out);
+    };
+    let text = std::fs::read_to_string(&dot).map_err(|_| "container.error.path")?;
+    let Some(gitdir) = text
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix("gitdir: "))
+        .map(|p| PathBuf::from(p.trim()))
+        .filter(|p| p.is_absolute())
+    else {
+        return Ok(out);
+    };
+    let Some(common) = gitdir
+        .parent()
+        .filter(|w| w.file_name().is_some_and(|n| n == "worktrees"))
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+    else {
+        return Ok(out);
+    };
+    // The pointer is repository content: follow it only into the recorded repository's own git dir.
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let origin_git = origin.join(".git");
+    let plain_dir = std::fs::symlink_metadata(&origin_git).is_ok_and(|m| m.is_dir());
+    if !plain_dir || real(&common).is_none() || real(&common) != real(&origin_git) {
+        return Ok(out);
+    }
+    for (rel, dir) in [("config", false), ("hooks", true), ("info", true)] {
+        let path = common.join(rel);
+        out.read_only.push((path.clone(), path.display().to_string(), dir));
+    }
+    for rel in ["config.worktree", "commondir", "gitdir"] {
+        let path = gitdir.join(rel);
+        out.read_only.push((path.clone(), path.display().to_string(), false));
+    }
+    out.common = Some(common);
+    Ok(out)
+}
+
+/// Creates missing read-only paths as empty placeholders, so the container cannot create them either.
+/// A link is refused: a bind mount would follow it out of the repository.
+pub fn prepare_git(mounts: &GitMounts) -> Result<(), &'static str> {
+    for (path, _, dir) in &mounts.read_only {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() || meta.is_dir() != *dir => {
+                return Err("container.error.path");
+            }
+            Ok(_) => {}
+            Err(_) if *dir => std::fs::create_dir(path).map_err(|_| "container.error.path")?,
+            Err(_) => {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)
+                    .map_err(|_| "container.error.path")?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `rm -f` stops and removes the container; the config volume stays.
@@ -279,6 +437,10 @@ pub struct Running {
     /// The `sh -c` text the terminal runs.
     pub script: String,
     pub token: Option<String>,
+    /// The tab's hook records (`state_dir`).
+    pub state: Option<PathBuf>,
+    /// The tab's app socket and the flag that stops its relay.
+    pub socket: Option<(PathBuf, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
 }
 
 impl Drop for Running {
@@ -287,7 +449,87 @@ impl Drop for Running {
         if let Some(token) = self.token.take() {
             crate::ipc::revoke(&token);
         }
+        if let Some((path, stop)) = self.socket.take() {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _ = std::fs::remove_file(path);
+        }
+        if let Some(dir) = self.state.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
+}
+
+/// Where a container tab's hook records live: a private folder of its own, so they never mix with
+/// host sessions (whose records the app finds by process id).
+pub fn state_dir(tab: usize) -> Option<PathBuf> {
+    Some(crate::sessions::statusline_dir()?.join("containers").join(tab.to_string()))
+}
+
+/// The state the tab's container agent last reported, if any.
+pub fn state_report(tab: usize) -> Option<crate::agent_state::Report> {
+    crate::agent_state::read_only_records(&state_dir(tab)?)
+}
+
+/// Hook events the container may report.
+const HOOK_INPUT_EVENTS: &[&str] = &[
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "Notification",
+    "Stop",
+    "SessionStart",
+    "SessionEnd",
+    "SubagentStop",
+    "PermissionRequest",
+];
+const HOOK_INPUT_MAX: usize = 256 * 1024;
+
+/// A hook event from a container, reduced to the fields the app uses, each checked. The container is
+/// untrusted: paths (transcript, working folder) are dropped, since they would name host files, and
+/// tool details are kept only where a permission card or its settling needs them.
+pub fn hook_input(text: &str) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    if text.len() > HOOK_INPUT_MAX {
+        return None;
+    }
+    let input: Value = serde_json::from_str(text).ok()?;
+    let event = input["hook_event_name"].as_str().filter(|e| HOOK_INPUT_EVENTS.contains(e))?;
+    let id = |v: &Value| v.as_str().filter(|s| s.len() <= 128 && crate::sessions::safe_id(s)).map(Value::from);
+    let short = |v: &Value, max: usize| {
+        v.as_str()
+            .map(|s| Value::from(s.chars().filter(|c| !c.is_control() || *c == '\n').take(max).collect::<String>()))
+    };
+    let mut out = serde_json::Map::new();
+    out.insert("hook_event_name".into(), event.into());
+    out.insert("session_id".into(), id(&input["session_id"])?);
+    for (key, value) in [
+        ("agent_id", id(&input["agent_id"])),
+        ("source", short(&input["source"], 32)),
+        ("notification_type", short(&input["notification_type"], 64)),
+        ("message", short(&input["message"], 2000)),
+        ("last_assistant_message", short(&input["last_assistant_message"], 2000)),
+    ] {
+        if let Some(value) = value {
+            out.insert(key.into(), value);
+        }
+    }
+    if let Some(tasks) = input["background_tasks"].as_array() {
+        let tasks: Vec<Value> = tasks
+            .iter()
+            .take(64)
+            .filter_map(|t| Some(serde_json::json!({ "type": short(&t["type"], 32)? })))
+            .collect();
+        out.insert("background_tasks".into(), tasks.into());
+    }
+    if matches!(event, "PermissionRequest" | "PostToolUse") {
+        if let Some(tool) = short(&input["tool_name"], 128) {
+            out.insert("tool_name".into(), tool);
+        }
+        if input["tool_input"].is_object() {
+            out.insert("tool_input".into(), input["tool_input"].clone());
+        }
+    }
+    Some(Value::Object(out))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -451,6 +693,8 @@ fn strip_jsonc(text: &str) -> String {
 mod tests {
     use super::*;
 
+    static NO_GIT: GitMounts = GitMounts { common: None, read_only: Vec::new() };
+
     fn spec<'a>(workspace: &'a Path, env: &'a [(String, String)]) -> Spec<'a> {
         Spec {
             runtime: Runtime::Docker,
@@ -463,7 +707,9 @@ mod tests {
             gid: 20,
             network: true,
             env,
-            cli: None,
+            hook: None,
+            socket: None,
+            git: &NO_GIT,
             command: "claude",
         }
     }
@@ -501,22 +747,24 @@ mod tests {
         for bad in ["--privileged", "docker.sock", "SSH_AUTH_SOCK", ".ssh", "--cap-add", "/Users/me,"] {
             assert!(!args.iter().any(|a| a.contains(bad)), "{bad}");
         }
-        // Every mount is the workspace, the config volume or (Linux) the read-only CLI.
+        // Without git data, hook or socket: only the workspace and the config volume.
         let mounts: Vec<_> = args.iter().filter(|a| a.starts_with("--mount") || a.starts_with("--volume")).collect();
         assert_eq!(mounts.len(), 2);
     }
 
     #[test]
-    fn podman_network_and_cli_options() {
+    fn podman_network_and_bridge_options() {
         let mut s = spec(Path::new("/srv/app"), &[]);
         s.runtime = Runtime::Podman;
         s.network = false;
-        s.cli = Some(Path::new("/usr/lib/cozzle/cozzle-cli"));
+        s.hook = Some(Path::new("/opt/cozzle-app/cozzle-hook-linux-x86_64"));
+        s.socket = Some(Path::new("/run/user/1000/cozzle/ct-7.sock"));
         let args = run_args(&s).unwrap();
         assert!(args.contains(&"--userns=keep-id".to_owned()));
         assert!(args.contains(&"--volume=cozzle-home-0123456789abcdef:/home/cozzle:U".to_owned()));
         assert!(args.contains(&"--network=none".to_owned()));
-        assert!(args.contains(&"--mount=type=bind,src=/usr/lib/cozzle/cozzle-cli,dst=/opt/cozzle/cozzle,readonly".to_owned()));
+        assert!(args.contains(&"--mount=type=bind,src=/opt/cozzle-app/cozzle-hook-linux-x86_64,dst=/opt/cozzle/cozzle-hook,readonly".to_owned()));
+        assert!(args.contains(&"--mount=type=bind,src=/run/user/1000/cozzle/ct-7.sock,dst=/run/cozzle.sock".to_owned()));
         // The image comes right after `--`, so it can never be read as an option.
         let end = args.iter().position(|a| a == "--").unwrap();
         assert_eq!(args[end + 1], s.image);
@@ -548,7 +796,15 @@ mod tests {
             assert_eq!(run_args(&spec(Path::new("/srv/app"), &env)), Err("container.error.env"));
         }
         let mut s = spec(Path::new("/srv/app"), &[]);
-        s.cli = Some(Path::new("/opt/a,dst=/x"));
+        s.hook = Some(Path::new("/opt/a,dst=/x"));
+        assert_eq!(run_args(&s), Err("container.error.path"));
+        let mut s = spec(Path::new("/srv/app"), &[]);
+        s.socket = Some(Path::new("relative.sock"));
+        assert_eq!(run_args(&s), Err("container.error.path"));
+        // A repository git dir that contains the home would expose it.
+        let git = GitMounts { common: Some(PathBuf::from("/Users")), read_only: Vec::new() };
+        let mut s = spec(Path::new("/srv/app"), &[]);
+        s.git = &git;
         assert_eq!(run_args(&s), Err("container.error.path"));
     }
 
@@ -699,12 +955,184 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A fresh real (link-free) temp folder.
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cozzle-git-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::canonicalize(dir).unwrap()
+    }
+
+    #[test]
+    fn normal_repository_keeps_config_hooks_and_info_read_only() {
+        let root = temp("normal");
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        std::fs::write(root.join(".git/config"), "").unwrap();
+        let m = git_mounts(&root, None).unwrap();
+        let g = root.join(".git");
+        assert_eq!(
+            m,
+            GitMounts {
+                common: None,
+                read_only: vec![
+                    (g.join("config"), "/workspace/.git/config".into(), false),
+                    (g.join("hooks"), "/workspace/.git/hooks".into(), true),
+                    (g.join("info"), "/workspace/.git/info".into(), true),
+                ],
+            }
+        );
+        // The missing `info` folder is made empty on the host, so the container cannot create it.
+        prepare_git(&m).unwrap();
+        assert!(g.join("info").is_dir() && std::fs::read_dir(g.join("info")).unwrap().next().is_none());
+        // The overlays come after the read-write workspace mount and are read-only.
+        let s = Spec { git: &m, ..spec(&root, &[]) };
+        let args = run_args(&s).unwrap();
+        let ws = args.iter().position(|a| a.ends_with("dst=/workspace")).unwrap();
+        let hooks = format!("--mount=type=bind,src={},dst=/workspace/.git/hooks,readonly", g.join("hooks").display());
+        assert!(args.iter().position(|a| *a == hooks).unwrap() > ws);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn linked_worktree_mounts_the_repository_with_read_only_overlays() {
+        let base = temp("wt");
+        let origin = base.join("repo");
+        let common = origin.join(".git");
+        let gitdir = common.join("worktrees/feat");
+        std::fs::create_dir_all(&gitdir).unwrap();
+        std::fs::create_dir_all(common.join("hooks")).unwrap();
+        std::fs::create_dir_all(common.join("info")).unwrap();
+        std::fs::write(common.join("config"), "").unwrap();
+        std::fs::write(gitdir.join("commondir"), "../..\n").unwrap();
+        let root = base.join("repo-feat");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(gitdir.join("gitdir"), format!("{}/.git\n", root.display())).unwrap();
+        std::fs::write(root.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+        let m = git_mounts(&root, Some(&origin)).unwrap();
+        let same = |p: PathBuf, dir| (p.clone(), p.display().to_string(), dir);
+        assert_eq!(
+            m,
+            GitMounts {
+                common: Some(common.clone()),
+                read_only: vec![
+                    (root.join(".git"), "/workspace/.git".into(), false),
+                    same(common.join("config"), false),
+                    same(common.join("hooks"), true),
+                    same(common.join("info"), true),
+                    same(gitdir.join("config.worktree"), false),
+                    same(gitdir.join("commondir"), false),
+                    same(gitdir.join("gitdir"), false),
+                ],
+            }
+        );
+        prepare_git(&m).unwrap();
+        assert!(gitdir.join("config.worktree").is_file());
+        // Without the recorded repository, only the pointer file is guarded and nothing else is mounted.
+        let m = git_mounts(&root, None).unwrap();
+        assert_eq!((m.common, m.read_only.len()), (None, 1));
+        // A pointer into another repository (or anywhere else) is not followed.
+        let other = base.join("other");
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+        let m = git_mounts(&root, Some(&other)).unwrap();
+        assert_eq!((m.common, m.read_only.len()), (None, 1));
+        std::fs::write(root.join(".git"), "gitdir: /etc/worktrees/x\n").unwrap();
+        let m = git_mounts(&root, Some(&origin)).unwrap();
+        assert_eq!((m.common, m.read_only.len()), (None, 1));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_git_paths_are_refused() {
+        let root = temp("link");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/config"), "").unwrap();
+        std::fs::create_dir_all(root.join(".git/info")).unwrap();
+        // `hooks` pointing elsewhere would mount that folder into the container.
+        std::os::unix::fs::symlink("/etc", root.join(".git/hooks")).unwrap();
+        let m = git_mounts(&root, None).unwrap();
+        assert_eq!(prepare_git(&m), Err("container.error.path"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// The forwarder's wire format, checked against the app's reading of it.
+    mod forwarder {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/container-hook/src/proto.rs"));
+    }
+
+    #[test]
+    fn forwarder_request_is_a_scoped_hook_command() {
+        let input = "{\"hook_event_name\":\"Stop\",\"message\":\"a\\\"b\\nc\"}\n";
+        let line = forwarder::request_line("t\"k", input);
+        assert!(line.starts_with("{\"token\":") && line.ends_with('\n'));
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["token"], "t\"k");
+        assert_eq!(v["args"][0], "hook");
+        assert_eq!(v["args"][1], input);
+        assert!(crate::ipc::scoped_allows(Some("hook")));
+        let wait = serde_json::to_string(&serde_json::json!({"ok": true, "data": {"answer": "wait"}})).unwrap();
+        assert!(forwarder::waits(&wait) && !forwarder::waits("{\"ok\":true,\"data\":null}"));
+        assert_eq!(forwarder::parse_addr("unix:/run/cozzle.sock"), forwarder::Addr::Unix("/run/cozzle.sock"));
+        assert_eq!(forwarder::parse_addr("host.docker.internal:5"), forwarder::Addr::Tcp("host.docker.internal:5"));
+    }
+
+    #[test]
+    fn hook_input_keeps_only_checked_fields() {
+        let event = serde_json::json!({
+            "hook_event_name": "Stop",
+            "session_id": "abc-1",
+            "transcript_path": "/home/cozzle/.claude/x.jsonl",
+            "cwd": "/workspace",
+            "last_assistant_message": "done\u{1b}[2J",
+            "tool_name": "Bash",
+            "tool_input": {"command": "ls"},
+            "background_tasks": [{"type": "shell", "command": "x"}],
+        });
+        let out = hook_input(&event.to_string()).unwrap();
+        assert_eq!(
+            out,
+            serde_json::json!({
+                "hook_event_name": "Stop",
+                "session_id": "abc-1",
+                "last_assistant_message": "done[2J",
+                "background_tasks": [{"type": "shell"}],
+            })
+        );
+        // Tool details only where a card or its settling needs them.
+        let ask = serde_json::json!({"hook_event_name": "PermissionRequest", "session_id": "s", "tool_name": "Bash", "tool_input": {"command": "ls"}});
+        assert_eq!(hook_input(&ask.to_string()).unwrap()["tool_input"]["command"], "ls");
+        for bad in [
+            serde_json::json!({"hook_event_name": "Stop", "session_id": "../x"}),
+            serde_json::json!({"hook_event_name": "Unknown", "session_id": "s"}),
+            serde_json::json!({"hook_event_name": "Stop"}),
+        ] {
+            assert_eq!(hook_input(&bad.to_string()), None, "{bad}");
+        }
+        assert_eq!(hook_input(&"x".repeat(HOOK_INPUT_MAX + 1)), None);
+    }
+
+    #[test]
+    fn container_records_report_the_newest_state() {
+        let dir = temp("records");
+        assert!(crate::agent_state::read_only_records(&dir).is_none());
+        let start = serde_json::json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1"});
+        crate::agent_state::apply_hook(&dir, &start, &[]);
+        let report = crate::agent_state::read_only_records(&dir).unwrap();
+        assert!(report.hooked && report.state.is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn names_and_lines() {
         assert_eq!(volume_name(Path::new("/a")), volume_name(Path::new("/a")));
         assert_ne!(volume_name(Path::new("/a")), volume_name(Path::new("/b")));
         assert!(volume_name(Path::new("/a")).starts_with("cozzle-home-"));
-        assert!(agent_line("claude").contains("agent-args claude)"));
+        assert_eq!(agent_line("claude", false), "claude");
+        assert_eq!(agent_line("codex", true), "codex");
+        let line = agent_line("claude", true);
+        assert!(line.starts_with("claude --settings '{\"hooks\":"), "{line}");
+        assert!(line.contains("\"command\":\"/opt/cozzle/cozzle-hook\"") && line.contains("PermissionRequest"));
+        assert_eq!(line.matches('\'').count(), 2);
         assert_eq!(exit_key(Some(125)), "container.error.start");
         assert_eq!(exit_key(Some(1)), "container.error.closed");
         let b = Build { dockerfile: PathBuf::from("/r/D"), context: PathBuf::from("/r") };

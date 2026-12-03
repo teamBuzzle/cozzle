@@ -105,6 +105,13 @@ if [ "$os" = Linux ]; then
     cp "$src/$exe" "$bin/.$exe.new"
     mv -f "$bin/.$exe.new" "$bin/$exe"
   done
+  # The hook forwarder for agent containers, next to the app.
+  for hook in "$src"/cozzle-hook-linux-*; do
+    [ -f "$hook" ] || continue
+    name=$(basename "$hook")
+    cp "$hook" "$bin/.$name.new"
+    mv -f "$bin/.$name.new" "$bin/$name"
+  done
   cp "$src/cozzle.png" "$share/icons/hicolor/512x512/apps/cozzle.png"
   # 데스크톱 세션의 PATH에 ~/.local/bin이 없을 수 있어 실행 파일을 절대 경로로 적는다.
   sed "s|^Exec=cozzle|Exec=$bin/cozzle|" "$src/cozzle.desktop" > "$share/applications/cozzle.desktop"

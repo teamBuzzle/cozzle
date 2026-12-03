@@ -1209,5 +1209,8 @@
   "app.settings.container_network": "容器网络",
   "settings.container_network.on": "开",
   "settings.container_network.off": "关",
-  "cli.container_required": "你的组织仅允许在容器中运行智能体。请使用“在容器中新建智能体”。"
+  "cli.container_required": "你的组织仅允许在容器中运行智能体。请使用“在容器中新建智能体”。",
+  "container.image_confirm": "使用此仓库的 devcontainer 镜像？",
+  "container.use_image": "使用",
+  "container.use_settings_image": "使用设置中的镜像"
 }

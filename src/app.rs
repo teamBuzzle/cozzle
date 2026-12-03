@@ -345,8 +345,9 @@ pub struct CozzleApp {
     /// 설정의 셸 인자 칸.
     shell_args_input: Entity<InputState>,
     container_image_input: Entity<InputState>,
-    /// Devcontainer builds the user agreed to this run: (workspace root, exact build command).
-    container_consent: Vec<(PathBuf, String)>,
+    /// Answers about a repository's devcontainer image or build this run: (workspace root, exact image
+    /// reference or build command, agreed).
+    container_consent: Vec<(PathBuf, String, bool)>,
     /// 탭마다 띄운 서브에이전트와 진행 보기.
     sub: subagent_view::Subagents,
     /// 파일 패널 아래 "AI 편집 중" 목록.
@@ -1827,6 +1828,11 @@ impl CozzleApp {
                                 let pid = pid.filter(|_| !disowned);
                                 let mut report =
                                     pid.map(crate::agent_state::read).unwrap_or_default();
+                                if pid.is_none()
+                                    && let Some(contained) = crate::container::state_report(tab)
+                                {
+                                    report = contained;
+                                }
                                 // Claude Code가 OSC 7501로 알린 상태가 훅·세션 파일보다 앞선다.
                                 #[cfg(unix)]
                                 if claude.is_some() && !disowned
@@ -1876,6 +1882,10 @@ impl CozzleApp {
             .flat_map(|ws| &ws.tabs)
             .filter_map(|tab| {
                 let terminal = tab.terminal.as_ref()?;
+                // The host sees only the runtime client; the agent's state comes over the tab's channel.
+                if tab.container.is_some() {
+                    return Some((tab.id, None, None, false, true));
+                }
                 let cli = Self::terminal_cli(terminal, cx)?;
                 let agent = cli.deep;
                 let state = terminal.read(cx);

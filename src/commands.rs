@@ -599,6 +599,37 @@ impl CozzleApp {
                     None => Err("ask-done <json>".into()),
                 },
             ),
+            // A container agent's hook event, over its tab's scoped channel only (`cozzle-hook`).
+            Some("hook") => match (
+                caller.filter(|_| request.scope.is_some()),
+                request.args.get(1).and_then(|t| crate::container::hook_input(t)),
+            ) {
+                (Some((w, t)), Some(mut input)) => {
+                    let tab = self.workspaces[w].tabs[t].id;
+                    if let Some(settle) = crate::agent_ask::settles(&input) {
+                        self.settle_asks(&settle, Some(tab), cx);
+                    }
+                    if input["hook_event_name"] == "PermissionRequest" {
+                        let ask = crate::agent_ask::summarize(&input, false).map(|a| a.to_json().to_string());
+                        if self.receive_ask(ask.as_deref(), Some(tab), reply.clone(), cx) {
+                            Answer::Later
+                        } else {
+                            Answer::Now(Ok(Value::Null))
+                        }
+                    } else {
+                        // Tool details stay out of the records: they name container paths, not host files.
+                        if let Some(map) = input.as_object_mut() {
+                            map.remove("tool_name");
+                            map.remove("tool_input");
+                        }
+                        if let Some(dir) = crate::container::state_dir(tab) {
+                            crate::agent_state::apply_hook(&dir, &input, &[]);
+                        }
+                        Answer::Now(Ok(Value::Null))
+                    }
+                }
+                _ => Answer::Now(Err("hook <json>".into())),
+            },
             Some("notify") => Answer::Now(match args.word(1) {
                 Some(title) => {
                     // 부른 탭이 있으면 누르면 그 탭으로 간다.

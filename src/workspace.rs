@@ -1322,6 +1322,18 @@ fn parse_head(text: &str) -> Option<(String, bool)> {
 mod tests {
     use super::*;
 
+    /// A container agent can write the repository's git data, so background git must ignore the
+    /// commands it could plant there: hooks, fsmonitor and transport helpers such as `ext::`.
+    #[test]
+    fn quiet_git_turns_off_hooks_fsmonitor_and_protocols() {
+        let command = quiet_git(Path::new("/r"));
+        let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        for setting in ["core.hooksPath=/dev/null", "core.fsmonitor=false", "protocol.allow=never"] {
+            let at = args.iter().position(|a| a == setting).unwrap_or_else(|| panic!("{setting}"));
+            assert_eq!(args[at - 1], "-c");
+        }
+    }
+
     #[test]
     fn file_errors_read_as_plain_reasons() {
         use std::io::{Error, ErrorKind};

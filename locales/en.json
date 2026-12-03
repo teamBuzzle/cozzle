@@ -1209,5 +1209,8 @@
   "app.settings.container_network": "Container network",
   "settings.container_network.on": "On",
   "settings.container_network.off": "Off",
-  "cli.container_required": "your organization runs agents only in containers. Use New Agent in Container."
+  "cli.container_required": "your organization runs agents only in containers. Use New Agent in Container.",
+  "container.image_confirm": "Use this repository’s devcontainer image?",
+  "container.use_image": "Use",
+  "container.use_settings_image": "Use Settings Image"
 }

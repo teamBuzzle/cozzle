@@ -1209,5 +1209,8 @@
   "app.settings.container_network": "Réseau du conteneur",
   "settings.container_network.on": "Activé",
   "settings.container_network.off": "Désactivé",
-  "cli.container_required": "votre organisation n’exécute les agents qu’en conteneur. Utilisez Nouvel agent en conteneur."
+  "cli.container_required": "votre organisation n’exécute les agents qu’en conteneur. Utilisez Nouvel agent en conteneur.",
+  "container.image_confirm": "Utiliser l’image devcontainer de ce dépôt ?",
+  "container.use_image": "Utiliser",
+  "container.use_settings_image": "Utiliser l’image des réglages"
 }

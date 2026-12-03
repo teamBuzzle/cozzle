@@ -6,3 +6,4 @@
 !.claude/settings.json
 /.codemap
 /target-*/
+/container-hook/target

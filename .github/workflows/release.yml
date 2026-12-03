@@ -123,6 +123,8 @@ jobs:
         run: |
           scripts/bundle-dev.sh assemble dist/cozzle.app "${TAG#v}" \
             target/aarch64-apple-darwin/release target/x86_64-apple-darwin/release
+          # Static Linux hook forwarders for agent containers (Resources, so code signing seals them as data).
+          scripts/build-container-hook.sh dist/cozzle.app/Contents/Resources aarch64 x86_64
       # 알림 센터와 권한 요청이 제대로 돌려면 Developer ID 서명과 공증이 필요하다.
       # 서명 없는(ad-hoc) 번들은 UNUserNotificationCenter가 거절해 앱이 옛 NSUserNotificationCenter로 띄우고,
       # 권한을 허용해도 업데이트마다 서명이 바뀌어 다시 물을 수 있으며, 처음 열 때 Gatekeeper가 막는다.
@@ -328,6 +330,8 @@ jobs:
           name="cozzle-$TAG-linux-$ARCH"
           mkdir -p "dist/$name"
           cp target/release/cozzle target/release/cozzle-cli packaging/linux/cozzle.desktop "dist/$name/"
+          # The static hook forwarder agent containers mount (any image, glibc or musl).
+          scripts/build-container-hook.sh "dist/$name" "$ARCH"
           cp assets/icon/cozzle-512.png "dist/$name/cozzle.png"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           rm -rf "dist/$name"

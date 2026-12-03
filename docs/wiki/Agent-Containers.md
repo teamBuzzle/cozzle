@@ -31,9 +31,11 @@ Example: right-click a workspace in the sidebar and choose **New Agent in Contai
 
 - `docker` or `podman` on your computer (cozzle looks on `PATH` and in `/opt/homebrew/bin` and `/usr/local/bin`). When both exist, cozzle uses `podman`, which runs rootless as your user.
 - An image with the agent installed. cozzle uses, in this order:
-  1. `image` from the workspace's `.devcontainer/devcontainer.json`;
-  2. `build.dockerfile` from that file, built only after you confirm the exact `build` command cozzle shows (once per workspace until you quit cozzle);
+  1. `image` from the workspace's `.devcontainer/devcontainer.json`, used only after you confirm the exact image reference cozzle shows;
+  2. `build.dockerfile` from that file, built only after you confirm the exact `build` command cozzle shows;
   3. **Settings › Agent › Containers › Container image** (`containerImage`, your settings file only; a project file cannot set it).
+
+  cozzle remembers your answer for that workspace and that exact image or command until you quit cozzle. **Use Settings Image** skips the repository's choice and uses option 3.
 
 Without a runtime the menu entries are disabled with **Needs docker or podman**. Without an image cozzle says **Set a container image in Settings**.
 
@@ -53,6 +55,7 @@ If the runtime cannot start the container (for example the image does not exist 
 | | In the container |
 |---|---|
 | Workspace folder (or the worktree) | Mounted read-write at `/workspace` |
+| Git settings that can run programs on your computer | Read-only (see below) |
 | Your home folder, SSH keys, SSH agent | Not mounted, not forwarded |
 | docker or podman socket | Not mounted |
 | User | Your user id and group id, so files you create keep their owner |
@@ -73,18 +76,33 @@ To remove a login, delete the volume with your runtime, for example `docker volu
 
 A repository's `.devcontainer/devcontainer.json` is read only for `image`, `build.dockerfile` and `build.context`. cozzle never uses lifecycle commands (`initializeCommand`, `postCreateCommand` and the others), `mounts`, `runArgs`, `privileged`, `capAdd`, `securityOpt`, `features`, `containerEnv` or `build.args`. A Dockerfile or build context outside the repository, also through a link, is ignored.
 
-## Hooks, permission cards and notifications
+## Git inside the container
 
-- The tab shows activity, bells and terminal notifications the agent sends, like any terminal tab.
-- With the network on, the container gets a token that works only for that tab and only for permission and question cards (`ask`) and `cozzle notify`. It cannot control the browser, other tabs, files or settings. The token ends when the tab closes.
-- The cozzle CLI inside the container is the host's own program, mounted read-only, so it is there only on Linux. On macOS, permission cards and the working, waiting and done states from Claude Code's hooks are not shown for container tabs.
-- On Linux with `docker`, the container usually cannot reach cozzle on the host loopback, so the cards do not appear there either.
+The agent can commit in the container. Its files and commits are repository content it can change, the same as an agent on your computer.
+
+Git also reads settings that can make your computer run a program, for example when you run `git` there later. So cozzle mounts these read-only over the workspace, creating an empty file or folder first when one is missing, so the container cannot create it either:
+
+- `.git/config`, `.git/hooks/`, `.git/info/`;
+- in a worktree: the `.git` pointer file, the main repository's `config`, `hooks/` and `info/`, and the worktree's own `config.worktree`, `commondir` and `gitdir`.
+
+In a worktree, the main repository's `.git` folder is mounted read-write at its own path, so commits, branches and the log work. cozzle's own background `git` calls never run hooks, fsmonitor or transport helpers.
+
+## Working, waiting and permission cards
+
+Claude Code in a container reports its state through hooks, as on your computer: the tab shows working, waiting and done, and permission requests appear as cards. cozzle mounts a small forwarder program (`/opt/cozzle/cozzle-hook`, a static Linux program that works in any image) and passes it to Claude Code with `--settings`. Hook settings in the repository are not used for this.
+
+- On Linux, the forwarder talks to cozzle through a socket file mounted only into that container (`/run/cozzle.sock`), so it works with the network off too.
+- On macOS, docker and podman run containers in a virtual machine that cannot pass a socket file through, so the forwarder uses cozzle's local port through the runtime's host name. This needs **Container network › On**.
+- Either way, the container gets a token that works only for that tab and only for hook events. It cannot control the browser, other tabs, files or settings. The token ends when the tab closes.
+- cozzle drops paths (transcript, working folder) from the events, since they name files inside the container.
+- Codex in a container shows activity, bells and terminal notifications, like any terminal tab.
 
 ## Limits
 
 - macOS and Linux only.
 - Container tabs are not restored after quitting.
-- In a worktree, `git` inside the container cannot reach the repository's main `.git` folder, which is not mounted.
+- The `cozzle` command is not available inside the container.
+- On macOS with the network off, the states and cards are not shown.
 - Skip permission prompts (**Run without permission prompts**) is not applied inside the container.
 
 ## Policy

@@ -7,6 +7,12 @@ use crate::container::{self, Runtime};
 /// Agents offered in a container: the two cozzle integrates deeply.
 const AGENTS: [&str; 2] = [crate::agent_cli::CLAUDE, crate::agent_cli::CODEX];
 
+/// What the repository's devcontainer file asks to run, which the user confirms first.
+enum RepoImage {
+    Image(String),
+    Build(container::Build),
+}
+
 impl CozzleApp {
     /// Workspace menu entries, disabled with the reason when containers cannot run here.
     pub(super) fn container_entries(&self, workspace: usize) -> Vec<menu::Entry<Self>> {
@@ -45,6 +51,14 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// The user's earlier answer for this repository's image or build command, this run of the app.
+    fn container_answer(&self, root: &Path, what: &str) -> Option<bool> {
+        self.container_consent
+            .iter()
+            .find(|(r, w, _)| r == root && w == what)
+            .map(|(_, _, yes)| *yes)
+    }
+
     fn try_container_agent(
         &mut self,
         w: usize,
@@ -61,58 +75,73 @@ impl CozzleApp {
             return Err("container.error.remote");
         }
         let root = ws.root.clone();
-        let repo = ws.worktree_of.clone().unwrap_or_else(|| root.clone());
-        // Repository settings never choose the image: only the user file or the devcontainer file,
-        // whose build the user confirms with the exact command.
+        let origin = ws.worktree_of.clone();
+        let repo = origin.clone().unwrap_or_else(|| root.clone());
+        // The devcontainer file is repository content: its image or build runs only after the user
+        // sees the exact reference or command and agrees. Otherwise the user's own image.
         let dev = container::devcontainer(&root).unwrap_or_default();
-        let mut steps = Vec::new();
-        let image = if let Some(image) = dev.image {
-            image
-        } else if let Some(build) = &dev.build {
-            let tag = format!("cozzle-dev-{}", container::key(&root.to_string_lossy()));
-            let args = container::build_args(build, &tag);
-            let command = container::script(&found.program, std::slice::from_ref(&args));
-            let command = command.trim_start_matches("exec ").to_owned();
-            if !self.container_consent.contains(&(root.clone(), command.clone())) {
-                self.ask_container_build(w, agent, root, command, window, cx);
-                return Ok(());
+        let tag = format!("cozzle-dev-{}", container::key(&root.to_string_lossy()));
+        let offer = match (dev.image, dev.build) {
+            (Some(image), _) => Some((image.clone(), RepoImage::Image(image))),
+            (None, Some(build)) => {
+                let args = container::build_args(&build, &tag);
+                let shown = container::script(&found.program, std::slice::from_ref(&args));
+                Some((shown.trim_start_matches("exec ").to_owned(), RepoImage::Build(build)))
             }
-            steps.push(args);
-            tag
-        } else {
-            self.user_settings
-                .container_image
-                .clone()
-                .ok_or("container.error.no_image")?
+            (None, None) => None,
         };
+        let mut steps = Vec::new();
+        let repo_image = match offer {
+            Some((shown, what)) => match self.container_answer(&root, &shown) {
+                None => {
+                    self.ask_container_repo(w, agent, root, shown, matches!(what, RepoImage::Build(_)), window, cx);
+                    return Ok(());
+                }
+                Some(true) => Some(match what {
+                    RepoImage::Image(image) => image,
+                    RepoImage::Build(build) => {
+                        steps.push(container::build_args(&build, &tag));
+                        tag
+                    }
+                }),
+                Some(false) => None,
+            },
+            None => None,
+        };
+        let image = match repo_image {
+            Some(image) => image,
+            None => self.user_settings.container_image.clone().ok_or("container.error.no_image")?,
+        };
+        let git = container::git_mounts(&root, origin.as_deref())?;
+        container::prepare_git(&git)?;
         let network = self.user_settings.container_network != "off";
         let mut tab = crate::workspace::Tab::new(TabKind::Shell, root.clone());
         let name = format!("cozzle-{}-{}", tab.id, std::process::id());
-        // The hook bridge: a token that speaks only for this tab, sent to the host's loopback alias.
-        let port = self
+        let tcp = self
             .ipc_env
             .iter()
             .find(|(k, _)| k == "COZZLE_ADDR")
-            .and_then(|(_, v)| v.rsplit_once(':'))
-            .map(|(_, port)| port.to_owned());
-        let token = (network && port.is_some()).then(|| crate::ipc::scoped_token(tab.id));
+            .map(|(_, v)| v.clone());
+        // The hook channel. Linux: a per-tab Unix socket mounted into this container only, which works
+        // without a network. macOS: the runtime VM cannot pass a host socket through, so the loopback
+        // port through the runtime's host alias. Either way the token speaks only for this tab.
+        let socket = tcp.as_deref().and_then(|tcp| tab_socket(tab.id, tcp));
+        let addr = match (&socket, &tcp) {
+            (Some(_), _) => Some(format!("unix:{}", container::SOCKET)),
+            (None, Some(tcp)) if network && cfg!(target_os = "macos") => tcp
+                .rsplit_once(':')
+                .map(|(_, port)| format!("{}:{port}", found.runtime.host_alias())),
+            _ => None,
+        };
+        let hook = container::hook_binary().filter(|_| addr.is_some());
+        let token = addr.as_ref().map(|_| crate::ipc::scoped_token(tab.id));
         let mut env = Vec::new();
-        if let (Some(token), Some(port)) = (&token, &port) {
+        if let (Some(addr), Some(token)) = (&addr, &token) {
             env.extend([
-                ("COZZLE_ADDR".to_owned(), format!("{}:{port}", found.runtime.host_alias())),
+                ("COZZLE_ADDR".to_owned(), addr.clone()),
                 ("COZZLE_TOKEN".to_owned(), token.clone()),
                 ("COZZLE_TAB".to_owned(), tab.id.to_string()),
-                ("COZZLE_WORKSPACE".to_owned(), container::WORKSPACE.to_owned()),
             ]);
-        }
-        // The host CLI runs in the container only when both are Linux.
-        let cli = cfg!(target_os = "linux")
-            .then(|| self.ipc_env.iter().find(|(k, _)| k == "COZZLE_CLI"))
-            .flatten()
-            .filter(|_| token.is_some())
-            .map(|(_, v)| PathBuf::from(v));
-        if cli.is_some() {
-            env.push(("COZZLE_CLI".to_owned(), container::CLI.to_owned()));
         }
         #[cfg(unix)]
         // SAFETY: getgid cannot fail.
@@ -121,7 +150,7 @@ impl CozzleApp {
         let (uid, gid) = (1000, 1000);
         let volume = container::volume_name(&repo);
         let home = crate::sessions::home_dir();
-        let line = container::agent_line(agent);
+        let line = container::agent_line(agent, hook.is_some());
         let spec = container::Spec {
             runtime: found.runtime,
             name: &name,
@@ -133,25 +162,33 @@ impl CozzleApp {
             gid,
             network,
             env: &env,
-            cli: cli.as_deref(),
+            hook: hook.as_deref(),
+            socket: socket.as_ref().map(|(p, _)| p.as_path()),
+            git: &git,
             command: &line,
         };
-        let run = container::run_args(&spec).inspect_err(|_| {
-            if let Some(token) = &token {
-                crate::ipc::revoke(token);
-            }
-        })?;
+        let run = container::run_args(&spec);
+        let state = container::state_dir(tab.id);
+        if let Some(dir) = &state {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        // The Running value owns the token, socket and records, and drops them on any error below.
+        let mut running = container::Running {
+            script: String::new(),
+            program: found.program.clone(),
+            name: name.clone(),
+            token,
+            state,
+            socket,
+        };
+        let run = run?;
         if found.runtime == Runtime::Docker {
             steps.push(container::chown_args(&volume, &image, uid, gid));
         }
         steps.push(run);
+        running.script = container::script(&found.program, &steps);
         tab.title = crate::agent_cli::by_id(agent).map(|c| c.label.to_owned());
-        tab.container = Some(container::Running {
-            script: container::script(&found.program, &steps),
-            program: found.program,
-            name,
-            token,
-        });
+        tab.container = Some(running);
         let ws = &mut self.workspaces[w];
         ws.tabs.push(tab);
         ws.open = true;
@@ -161,39 +198,58 @@ impl CozzleApp {
         Ok(())
     }
 
-    /// Building a devcontainer Dockerfile runs the repository's build steps, so it waits for the user,
-    /// who sees the exact command. The answer lasts until the app quits.
-    fn ask_container_build(
+    /// The devcontainer image or build comes from the repository, so it waits for the user, who sees the
+    /// exact image reference or build command. The answer lasts until the app quits; "No" uses the
+    /// image from Settings.
+    #[allow(clippy::too_many_arguments)]
+    fn ask_container_repo(
         &mut self,
         w: usize,
         agent: &'static str,
         root: PathBuf,
-        command: String,
+        shown: String,
+        build: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (title, yes) = if build {
+            (tr("container.build_confirm"), tr("container.build"))
+        } else {
+            (tr("container.image_confirm"), tr("container.use_image"))
+        };
         let answers = [
-            PromptButton::ok(tr("container.build")),
+            PromptButton::ok(yes),
+            PromptButton::new(tr("container.use_settings_image")),
             PromptButton::cancel(tr("common.cancel")),
         ];
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            tr("container.build_confirm"),
-            Some(&command),
-            &answers,
-            cx,
-        );
+        let answer = window.prompt(PromptLevel::Warning, title, Some(&shown), &answers, cx);
         cx.spawn_in(window, async move |this, cx| {
-            if !matches!(answer.await, Ok(0)) {
-                return;
-            }
+            let yes = match answer.await {
+                Ok(0) => true,
+                Ok(1) => false,
+                _ => return,
+            };
             let _ = this.update_in(cx, |this, window, cx| {
                 // Workspaces may have moved while the prompt was open.
                 let w = this.ws_index(&root).unwrap_or(w);
-                this.container_consent.push((root, command));
+                this.container_consent.push((root, shown, yes));
                 this.open_container_agent(w, agent, window, cx);
             });
         })
         .detach();
     }
+}
+
+/// The tab's app socket in the private runtime folder (Linux only; see `ipc::tab_socket`).
+#[cfg(target_os = "linux")]
+fn tab_socket(tab: usize, tcp: &str) -> Option<(PathBuf, std::sync::Arc<std::sync::atomic::AtomicBool>)> {
+    let path = crate::pty_proto::private_dir().ok()?.join(format!("ct-{tab}.sock"));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    crate::ipc::tab_socket(&path, tcp.to_owned(), stop.clone()).ok()?;
+    Some((path, stop))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tab_socket(_: usize, _: &str) -> Option<(PathBuf, std::sync::Arc<std::sync::atomic::AtomicBool>)> {
+    None
 }

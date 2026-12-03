@@ -1,0 +1,17 @@
+[package]
+name = "cozzle-hook"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Forwards Claude Code hook events from a cozzle agent container to the app"
+publish = false
+
+# Built as a static Linux (musl) binary and mounted read-only into agent containers.
+# No dependencies, so it cross-builds anywhere with `rust-lld`.
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "abort"

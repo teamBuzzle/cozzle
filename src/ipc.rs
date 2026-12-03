@@ -67,7 +67,63 @@ fn scope_of(token: &str) -> Option<usize> {
 
 /// The only commands a scoped token may send.
 pub fn scoped_allows(command: Option<&str>) -> bool {
-    matches!(command, Some("ask" | "ask-done" | "notify"))
+    matches!(command, Some("hook" | "notify"))
+}
+
+/// A container tab's app socket (Linux): a 0600 Unix socket, bind-mounted into that container only.
+/// Each connection is relayed to the app's loopback port, where the tab's scoped token is still
+/// checked, so the app is never exposed on a network. Ends when `stop` is set.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // macOS uses the loopback port
+pub fn tab_socket(
+    path: &Path,
+    addr: String,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::remove_file(path);
+    let listener = std::os::unix::net::UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    std::thread::Builder::new()
+        .name("cozzle-tab-socket".into())
+        .spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((unix, _)) => {
+                        let addr = addr.clone();
+                        std::thread::spawn(move || relay(unix, &addr));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                    Err(_) => break,
+                }
+            }
+        })?;
+    Ok(())
+}
+
+/// Copies both ways; when one side ends, the other's writing half is shut so the app sees it close.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn relay(unix: std::os::unix::net::UnixStream, addr: &str) {
+    use std::net::Shutdown;
+    let _ = unix.set_nonblocking(false);
+    let Ok(tcp) = TcpStream::connect(addr) else {
+        return;
+    };
+    let (Ok(mut unix_in), Ok(mut tcp_out)) = (unix.try_clone(), tcp.try_clone()) else {
+        return;
+    };
+    let up = std::thread::spawn(move || {
+        let _ = std::io::copy(&mut unix_in, &mut tcp_out);
+        let _ = tcp_out.shutdown(Shutdown::Write);
+    });
+    let (mut tcp_in, mut unix_out) = (tcp, unix);
+    let _ = std::io::copy(&mut tcp_in, &mut unix_out);
+    let _ = unix_out.shutdown(Shutdown::Write);
+    let _ = up.join();
 }
 
 pub type Reply = smol::channel::Sender<Result<Value, String>>;
@@ -499,13 +555,41 @@ mod tests {
         let line = format!(r#"{{"token":"{token}","args":["ask","{{}}"],"tab":"3","term":"12"}}"#);
         let request = parse(&line, "main").unwrap();
         assert_eq!((request.scope, request.tab, request.term), (Some(41), Some(41), None));
-        assert!(scoped_allows(Some("ask")) && scoped_allows(Some("notify")));
-        for other in ["browser", "tab", "settings", "open", "worktree", "status"] {
+        assert!(scoped_allows(Some("hook")) && scoped_allows(Some("notify")));
+        for other in ["ask", "ask-done", "browser", "tab", "settings", "open", "worktree", "status"] {
             assert!(!scoped_allows(Some(other)), "{other}");
         }
         assert_eq!(parse(r#"{"token":"main","args":[]}"#, "main").unwrap().scope, None);
         revoke(&token);
         assert!(parse(&line, "main").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tab_socket_relays_to_the_app_port_and_stops() {
+        use std::os::unix::fs::PermissionsExt;
+        let app = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = app.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            let (stream, _) = app.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let mut stream = stream;
+            write!(stream, "got {line}").unwrap();
+        });
+        let dir = std::env::temp_dir().join(format!("cozzle-ts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ct-1.sock");
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        tab_socket(&path, addr, stop.clone()).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let mut client = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        writeln!(client, "{{\"token\":\"x\"}}").unwrap();
+        let mut reply = String::new();
+        BufReader::new(&client).read_line(&mut reply).unwrap();
+        assert_eq!(reply, "got {\"token\":\"x\"}\n");
+        stop.store(true, Ordering::Relaxed);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
