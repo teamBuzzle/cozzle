@@ -64,27 +64,57 @@ cli tab new terminal --run "$tmp/agent/claude" > /dev/null
 sleep 2
 cli browser open "http://127.0.0.1:$port/index.html" --focus > /dev/null
 cli browser wait .buy > /dev/null
+state off
+check "agent tab is detected" "$(jq '[.tabs[] | select(.agent == "claude")] | length == 1' "$tmp/out/off.json")"
+frame=$(jq -c '[.tabs[] | select(.kind == "browser") | .page.native.frame][0]' "$tmp/out/off.json")
+pageclicks() { cli browser eval 'window.pageClicks' | tr -dc '0-9'; }
+# Warm-up click on empty page space with Design Mode off: a window in the background may take the
+# first click only to activate, and this also shows that OS clicks reach the page at all.
+wx=$(jq -n --argjson f "$frame" '$f[0] + $f[2] - 30 | floor')
+wy=$(jq -n --argjson f "$frame" '$f[1] + $f[3] - 30 | floor')
+for try in 1 2 3; do
+  send "os-move $wx $wy" 'wait 200' "os-down $wx $wy" 'wait 100' "os-up $wx $wy" 'wait 800'
+  sleep 2
+  before=$(pageclicks)
+  [ "${before:-0}" -gt 0 ] && break
+done
+if [ "${before:-0}" -eq 0 ]; then
+  # Nothing below can be judged without real clicks (seen with a locked screen or asleep display).
+  echo "check-browser-design: SKIP: OS clicks do not reach the page in this session" >&2
+  exit 77
+fi
+echo "ok   OS clicks reach the page with Design Mode off"
+
 cli browser design on > /dev/null
 state on
 [ -n "$shots" ] && send "shot $shots/design-on.png"
-check "agent tab is detected" "$(jq '[.tabs[] | select(.agent == "claude")] | length == 1' "$tmp/out/on.json")"
 
 # Window point of the link: web view frame plus the element's place in the page.
 rect=$(cli browser eval 'JSON.stringify(document.querySelector(".buy.primary").getBoundingClientRect())' | tr -d '\\' | sed 's/^"//; s/"$//')
-frame=$(jq -c '[.tabs[] | select(.kind == "browser") | .page.native.frame][0]' "$tmp/out/on.json")
 x=$(jq -n --argjson r "$rect" --argjson f "$frame" '$f[0] + $r.x + $r.width / 2 | floor')
 y=$(jq -n --argjson r "$rect" --argjson f "$frame" '$f[1] + $r.y + $r.height / 2 | floor')
 send "os-move $x $y" 'wait 300' "os-down $x $y" 'wait 100' "os-up $x $y" 'wait 1500'
 state card
 [ -n "$shots" ] && send "shot $shots/design-card.png"
+after=$(pageclicks)
+check "the page saw no click in Design Mode" "$([ "$after" = "$before" ] && echo true || echo false)"
 send 'wait 300' 'type make it blue' 'wait 300' 'key enter'
-wait_file "$tmp/out/agent.txt"
+n=0
+until [ -s "$tmp/out/agent.txt" ]; do
+  n=$((n + 1))
+  if [ $n -gt 20 ]; then
+    echo "FAIL no note reached the agent (click $x $y, rect $rect, frame $frame)" >&2
+    echo "page: $(cli browser eval 'JSON.stringify({clicks: window.pageClicks, path: location.pathname, ready: document.readyState})' 2>&1)" >&2
+    echo "design: $(cli browser design 2>&1)" >&2
+    tail -30 "$tmp/app.log" >&2
+    exit 1
+  fi
+  sleep 1
+done
 sleep 1
 
-clicks=$(cli browser eval 'window.pageClicks')
 url=$(cli browser eval 'location.pathname')
 note=$tmp/out/agent.txt
-check "the page saw no click" "$(echo "$clicks" | grep -q '0' && echo true || echo false)"
 check "the page did not navigate" "$(echo "$url" | grep -q 'index.html' && echo true || echo false)"
 check "note header" "$(grep -q '^\[cozzle Design Mode\]' "$note" && echo true || echo false)"
 check "selector" "$(grep -q '^selector: #shop > div > a:nth-of-type(1)' "$note" && echo true || echo false)"

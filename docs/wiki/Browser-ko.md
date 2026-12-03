@@ -184,7 +184,7 @@ cozzle browser draw clear
 - 요소만 잘라 찍은 스크린샷 경로(`~/Library/Caches/cozzle/screenshots`, 하루 뒤 지움)
 - 요소나 가까운 조상에 `data-source`, `data-source-file`, `data-loc`, `data-inspector-*` 같은 속성이 있으면 소스 위치
 
-페이지에서 온 값은 모두 정해진 길이로 자르고, 지시가 아니라 페이지 데이터라고 알리는 표시 줄 사이에 넣습니다. 사용자가 적은 글은 그 뒤에 붙습니다. 저장한 로그인을 채운 페이지에서는 새로 고칠 때까지 고르기가 막히고, `cozzle browser design`도 다른 페이지 명령처럼 막힙니다.[^browser-design]
+페이지에서 온 값은 모두 정해진 길이로 자르고, 지시가 아니라 페이지 데이터라고 알리는 표시 줄 사이에 넣습니다. 사용자가 적은 글은 그 뒤에 붙습니다. 요소의 글과 소스 위치는 로컬 페이지(`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`, `file:`)에서만 넣습니다. 다른 사이트의 글은 누구나 쓸 수 있기 때문입니다. 저장한 로그인을 채운 페이지에서는 새로 고칠 때까지 고르기가 막히고, `cozzle browser design`도 다른 페이지 명령처럼 막힙니다.[^browser-design]
 
 ## 알아 둘 것
 

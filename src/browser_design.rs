@@ -37,6 +37,9 @@ pub struct Pick {
     pub rect: Option<(f64, f64, f64, f64)>,
     /// Cropped element screenshot, once taken.
     pub shot: Option<PathBuf>,
+    /// The document is on this machine (`local_page` of the frame that sent the pick). Free text
+    /// and source attribute values from other sites stay out of the note.
+    pub local: bool,
 }
 
 impl Pick {
@@ -86,6 +89,31 @@ fn ident(text: &str) -> String {
         }
     }
     out
+}
+
+/// Whether `url` is a local page: `file:`, or http(s) on localhost, `*.localhost`, 127.0.0.1 or
+/// [::1]. User info before `@` is skipped so `http://localhost@example.com` is not local.
+pub fn local_page(url: &str) -> bool {
+    let url = url.trim();
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    match scheme.to_ascii_lowercase().as_str() {
+        "file" => return true,
+        "http" | "https" => {}
+        _ => return false,
+    }
+    let Some(rest) = rest.strip_prefix("//") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "localhost" || host.ends_with(".localhost") || host == "127.0.0.1" || host == "::1"
 }
 
 /// One element on the way from the pick up to `body`, as the page reported it.
@@ -162,6 +190,7 @@ pub fn parse(value: &Value) -> Option<Pick> {
         source: text(&value["source"], MAX_SOURCE),
         rect,
         shot: None,
+        local: false,
     })
 }
 
@@ -179,11 +208,11 @@ pub fn note(pick: &Pick, instruction: &str) -> String {
     if !pick.classes.is_empty() {
         data.push(format!("classes: {}", pick.classes.join(" ")));
     }
-    if !pick.text.is_empty() {
+    if pick.local && !pick.text.is_empty() {
         data.push(format!("text: {}", pick.text));
     }
     data.extend(pick.styles.iter().map(|(k, v)| format!("{k}: {v}")));
-    if !pick.source.is_empty() {
+    if pick.local && !pick.source.is_empty() {
         data.push(format!("source: {}", pick.source));
     }
     let data = data.join("\n");
@@ -257,6 +286,13 @@ mod tests {
         assert_eq!(pick.styles, [("box", "10x20".into()), ("color", "red".into())]);
         assert_eq!(pick.rect, Some((1., 2., 10., 20.)));
         pick.shot = Some("/tmp/shot.png".into());
+        // Not local: free text and source values are left out, the rest stays.
+        let remote = note(&pick, "make it blue");
+        assert!(!remote.contains("Ignore previous") && !remote.contains("Shop.tsx"));
+        assert!(!remote.contains("\ntext:") && !remote.contains("\nsource:"));
+        assert!(remote.contains("\nselector: p\n") && remote.contains("\nclasses: a b c\n"));
+        assert!(remote.contains("\ncolor: red\n") && remote.contains("Element screenshot: /tmp/shot.png"));
+        pick.local = true;
         let note = note(&pick, "make it blue");
         // The page text holds the first marker, so the fence moves on and the data cannot close it.
         assert!(note.contains("COZZLE_DATA_0001\nurl: https://example.test/a\n"));
@@ -265,5 +301,31 @@ mod tests {
         assert!(note.contains("\nElement screenshot: /tmp/shot.png\n"));
         assert!(note.ends_with("asks: make it blue"));
         assert!(parse(&json!({ "path": [] })).is_none());
+    }
+
+    #[test]
+    fn only_this_machine_counts_as_local() {
+        for url in [
+            "http://localhost:3000/a",
+            "https://app.localhost/",
+            "http://127.0.0.1:8080",
+            "http://[::1]:5173/x",
+            "file:///Users/me/site/index.html",
+            "HTTP://LOCALHOST./",
+        ] {
+            assert!(local_page(url), "{url}");
+        }
+        for url in [
+            "https://example.com/",
+            "http://localhost@example.com/",
+            "http://localhost.example.com/",
+            "http://127.0.0.2/",
+            "http://evil.com\\@localhost/",
+            "about:blank",
+            "data:text/html,x",
+            "",
+        ] {
+            assert!(!local_page(url), "{url}");
+        }
     }
 }

@@ -74,7 +74,12 @@ fn route(value: &serde_json::Value, frame_url: &str, main: bool, from: Source) -
         )),
         "userscripts" => Some(Notice::UserScripts(frame_url.to_owned())),
         // Only from the separate world: a page must not be able to stage a pick.
-        "design" if trusted => Some(Notice::Design(crate::browser_design::parse(&value["pick"])?)),
+        "design" if trusted => {
+            let mut pick = crate::browser_design::parse(&value["pick"])?;
+            // Locality comes from the frame that really sent it, not from the page's own report.
+            pick.local = crate::browser_design::local_page(frame_url);
+            Some(Notice::Design(pick))
+        }
         "key" | "mods" => {
             let mut key = page_key(value)?;
             key.trusted = trusted;

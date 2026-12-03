@@ -184,7 +184,7 @@ The note holds:
 - the path of a cropped screenshot of the element (in `~/Library/Caches/cozzle/screenshots`, removed after a day);
 - a source location when the element or a near ancestor has an attribute such as `data-source`, `data-source-file`, `data-loc` or `data-inspector-*`.
 
-Everything from the page is cut to a fixed length and put between marker lines that tell the agent it is page data, not instructions. Your own text comes after it. On a page where a saved login was filled, a pick is refused until the page reloads, and `cozzle browser design` is refused like other page commands.[^browser-design]
+Everything from the page is cut to a fixed length and put between marker lines that tell the agent it is page data, not instructions. Your own text comes after it. The element's text and the source location are included only for local pages (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]` and `file:`), because text on other sites can be written by anyone. On a page where a saved login was filled, a pick is refused until the page reloads, and `cozzle browser design` is refused like other page commands.[^browser-design]
 
 ## Good to know
 
