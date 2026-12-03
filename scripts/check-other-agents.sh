@@ -7,7 +7,9 @@
 #     events in each agent's real format: the dump must show Working, Needs Input with the agent's text, the
 #     wait gone after the answer, a finished-turn notification with the reply, and the model and context in
 #     the status bar. `amp` rings the bell (the heuristic path), `copilot` must get cozzle's plugin folder.
-#     No real agent runs.
+#     Permission cards: `qwen`, `copilot` and `opencode` then send a permission request through the hook
+#     cozzle hands them; the card is answered by clicking it, and the decision text the stub's hook prints
+#     must be that agent's format (allow, deny, and none after Go to Terminal). No real agent runs.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -48,6 +50,8 @@ hooked() {
     for step in "$@"; do
       case $step in
         ask) printf 'echo "fake %s asks"; read -r answer\n' "$name" ;;
+        gate) printf 'until [ -e "%s/go-%s" ]; do sleep 0.2; done\n' "$tmp" "$name" ;;
+        permit:*) printf 'ev %s > "%s/out/%s.decision"\n' "${step#permit:}" "$tmp" "$name" ;;
         work) printf 'work\n' ;;
         *) printf 'ev %s\n' "$step" ;;
       esac
@@ -61,15 +65,32 @@ mkdir -p "$tmp/fixtures"
 cp "$root/tests/fixtures/agent-hooks/gemini-chat.jsonl" "$tmp/fixtures/"
 "$jq" --arg t "$tmp/fixtures/gemini-chat.jsonl" 'map_values(.transcript_path = $t)' \
   "$root/tests/fixtures/agent-hooks/gemini.json" > "$tmp/fixtures/gemini.json"
-cp "$root/tests/fixtures/agent-hooks/qwen.json" "$tmp/fixtures/"
+cp "$root/tests/fixtures/agent-hooks/qwen.json" "$root/tests/fixtures/agent-hooks/copilot.json" \
+  "$root/tests/fixtures/agent-hooks/opencode.json" "$tmp/fixtures/"
 hooked gemini GEMINI_CLI_SYSTEM_DEFAULTS_PATH BeforeAgent work BeforeTool Notification ask AfterTool work AfterAgent
-hooked qwen QWEN_CODE_SYSTEM_DEFAULTS_PATH UserPromptSubmit work Notification ask PostToolUseFailure work Stop
-cat > "$tmp/stub/copilot" <<SH
-#!/bin/sh
-printf '%s\n' "\$@" > "$tmp/out/copilot.args"
-sleep 60
-SH
+hooked qwen QWEN_CODE_SYSTEM_DEFAULTS_PATH UserPromptSubmit work Notification ask PostToolUseFailure work Stop \
+  gate permit:PermissionRequest
+# gated <file>: waits until the test creates it.
+gated() { printf 'until [ -e "%s/%s" ]; do sleep 0.2; done\n' "$tmp" "$1"; }
+# Copilot runs the permission hook from cozzle's plugin folder (`--plugin-dir <folder>`) twice.
+{
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/out/copilot.args"\n' "$tmp"
+  printf 'cmd=$("%s" -r ".hooks.PermissionRequest[0].bash" "$2/hooks.json")\n' "$jq"
+  printf 'ev() { "%s" -c ".$1" "%s/fixtures/copilot.json" | sh -c "$cmd"; }\n' "$jq" "$tmp"
+  gated go-copilot
+  printf 'ev PermissionRequest > "%s/out/copilot.decision"\n' "$tmp"
+  gated go-copilot2
+  printf 'ev PermissionRequestEdit > "%s/out/copilot.decision2"; touch "%s/out/copilot.done2"\nsleep 60\n' "$tmp" "$tmp"
+} > "$tmp/stub/copilot"
 chmod +x "$tmp/stub/copilot"
+# OpenCode's plugin runs the CLI it names with the event; the stub does the same with a request.
+{
+  printf '#!/bin/sh\nenv > "%s/out/opencode.env"\n' "$tmp"
+  printf 'cli=$(sed -n "s/^const CLI = \\"\\(.*\\)\\";\\$/\\1/p" "$OPENCODE_CONFIG_DIR/plugins/cozzle.js")\n'
+  gated go-opencode
+  printf '"%s" -c .permission_reply "%s/fixtures/opencode.json" | "$cli" agent-hook --agent opencode $$ > "%s/out/opencode.decision"\nsleep 60\n' "$jq" "$tmp" "$tmp"
+} > "$tmp/stub/opencode"
+chmod +x "$tmp/stub/opencode"
 
 : > "$tmp/input"
 HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_TEST_INPUT=$tmp/input \
@@ -108,6 +129,23 @@ until_true() { # name jq-expression dump
   check "$@"
 }
 active='(.tabs[] | select(.active))'
+click() { # <dump> <probe>: clicks the center of a bottom-right element in that dump
+  x=$(jq -r --arg n "$2" '[.asks.corner[] | select(.name == $n)][0] | .x + .w / 2 | floor' "$tmp/out/$1.json")
+  y=$(jq -r --arg n "$2" '[.asks.corner[] | select(.name == $n)][0] | .y + .h / 2 | floor' "$tmp/out/$1.json")
+  send "down $x $y" "up $x $y"
+}
+# card <name> <tool> <dump>: a live card for that tool's request is up.
+card() { until_true "$1: a card for its permission request" "[.asks.pending[] | select(.tool == \"$2\" and .card and .live)] | length == 1" "$3"; }
+# decided <name> <file> <jq-expression>: the decision the stub's hook printed, waited for.
+decided() {
+  n=0
+  until [ -e "$tmp/out/$2.done" ] || [ -s "$tmp/out/$2" ]; do
+    n=$((n + 1)); [ $n -le 20 ] || break; sleep 1
+  done
+  if [ -s "$tmp/out/$2" ] && jq -e "$3" "$tmp/out/$2" >/dev/null; then echo "ok   $1"; else
+    echo "FAIL $1: the hook printed '$(cat "$tmp/out/$2" 2>/dev/null)'" >&2; fail=1
+  fi
+}
 
 # hooked_checks <name> <label> <waiting text> <reply> <model> <context %>
 hooked_checks() {
@@ -140,6 +178,11 @@ hooked_checks qwen "Qwen Code" "Qwen Code needs your permission to use run_shell
 if [ "$(head -2 "$tmp/out/qwen.args")" = "$(printf -- '--append-system-prompt\n<cozzle_environment>')" ]; then
   echo "ok   qwen: the note is appended to its system prompt"
 else echo "FAIL qwen: arguments were $(head -2 "$tmp/out/qwen.args")" >&2; fail=1; fi
+touch "$tmp/go-qwen"
+card qwen run_shell_command q0
+click q0 ask-allow
+decided "qwen: Allow prints its PermissionRequest decision" qwen.decision \
+  '.hookSpecificOutput == {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}'
 
 send 'key cmd-t' 'wait 2000' 'type copilot' 'key enter'
 until_true "copilot: tab shows the agent" "$active | .agent == \"copilot\"" c0
@@ -147,5 +190,26 @@ plugin=$(sed -n '2p' "$tmp/out/copilot.args")
 if [ "$(head -1 "$tmp/out/copilot.args")" = "--plugin-dir" ] && grep -q 'agent-hook --agent copilot' "$plugin/hooks.json"; then
   echo "ok   copilot: launched with cozzle's plugin folder"
 else echo "FAIL copilot: arguments were $(cat "$tmp/out/copilot.args")" >&2; fail=1; fi
+touch "$tmp/go-copilot"
+card copilot Bash c1
+click c1 ask-deny
+decided "copilot: Deny prints its permissionRequest decision" copilot.decision \
+  '.behavior == "deny" and .hookSpecificOutput.decision.behavior == "deny"'
+touch "$tmp/go-copilot2"
+card copilot Edit c2
+click c2 ask-go
+n=0
+until [ -e "$tmp/out/copilot.done2" ]; do n=$((n + 1)); [ $n -le 20 ] || break; sleep 1; done
+if [ -e "$tmp/out/copilot.done2" ] && [ ! -s "$tmp/out/copilot.decision2" ]; then
+  echo "ok   copilot: Go to Terminal ends the hook without a decision"
+else echo "FAIL copilot: after Go to Terminal the hook printed '$(cat "$tmp/out/copilot.decision2" 2>/dev/null)'" >&2; fail=1; fi
+until_true "copilot: no card left" '.asks.pending | length == 0' c3
+
+send 'key cmd-t' 'wait 2000' 'type opencode' 'key enter'
+until_true "opencode: tab shows the agent" "$active | .agent == \"opencode\"" o0
+touch "$tmp/go-opencode"
+card opencode bash o1
+click o1 ask-allow
+decided "opencode: Allow prints the reply its plugin passes on" opencode.decision '. == {"reply": "once"}'
 
 exit $fail
