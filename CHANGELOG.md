@@ -2,6 +2,12 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.19.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.19.1) - 2026-12-03
+
+### Bug fixes
+
+- **editor:** No crash when typing Korean and other multi-byte text in a file with a language server ([6fc2af8](https://github.com/teamBuzzle/cozzle/commit/6fc2af806a82323126847211ec5cd36315ce1a7f))
+
 ## [0.19.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.19.0) - 2026-12-03
 
 ### Features
