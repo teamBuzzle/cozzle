@@ -198,10 +198,16 @@ pub static ALL: &[Cli] = &[
         path_marks: &[],
         icon: ("bot", 0x14B014),
         deep: None,
-        attention: Attention::Activity,
+        // `--notifications` runs `--notifications-command` through the shell whenever Aider waits for
+        // the user (a finished reply or a yes/no question). Its output is captured, so the command
+        // rings the terminal itself.
+        attention: Attention::Bell,
         resume: &["--restore-chat-history"],
         skip: Some((&["--yes-always"], &["--yes-always"])),
-        env: &[],
+        env: &[
+            ("AIDER_NOTIFICATIONS", "true"),
+            ("AIDER_NOTIFICATIONS_COMMAND", "printf '\\a' >/dev/tty"),
+        ],
         guide: Guide::None,
         hooks: Hooks::None,
     },
