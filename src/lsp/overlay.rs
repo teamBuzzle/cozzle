@@ -318,6 +318,7 @@ impl Overlay {
     }
 
     /// Whether the card is open (for tests through the state dump).
+    #[cfg_attr(not(debug_assertions), allow(dead_code))] // debug-build test input and state dumps only
     pub fn card_open(&self) -> bool {
         self.shown.is_some()
     }

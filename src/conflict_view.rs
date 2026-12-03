@@ -319,6 +319,7 @@ impl GraphView {
     }
 
     /// 화면 확인용 덤프.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))] // debug-build test input and state dumps only
     pub(super) fn conflict_debug(&self) -> serde_json::Value {
         let s = &self.conflict.state;
         serde_json::json!({

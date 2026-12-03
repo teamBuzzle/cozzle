@@ -212,12 +212,14 @@ pub fn newest_claim(pid: u32, id: &str, claims: &[(u32, SystemTime, String)]) ->
 /// hook's or status line's candidates for the Claude Code that ran it). The per-session files
 /// cozzle keeps then belong to that one: an older process resumed on the same id must not
 /// overwrite them, or its events land on the owner's tab and the owner's on its own.
+#[allow(dead_code)] // used by cozzle-cli, which shares this module
 pub fn superseded(id: &str, pids: &[u32], alive: impl Fn(u32) -> bool) -> bool {
     home_dir().is_some_and(|home| {
         superseded_in(&claude_dir(&home).join("sessions"), id, pids, alive)
     })
 }
 
+#[allow(dead_code)] // used by cozzle-cli, which shares this module
 fn superseded_in(dir: &Path, id: &str, pids: &[u32], alive: impl Fn(u32) -> bool) -> bool {
     // Only `<pid>.json`: the folder also holds key files that must never be read.
     let claims: Vec<_> = fs::read_dir(dir)

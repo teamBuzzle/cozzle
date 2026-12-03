@@ -4893,6 +4893,7 @@ impl CozzleApp {
     }
 
     /// 화면 확인용(`COZZLE_TEST_INPUT` `menu-pick`): 열린 우클릭 메뉴에서 이름표가 같은 항목을 누른다.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))] // debug-build test input and state dumps only
     pub(crate) fn pick_menu(
         &mut self,
         label: &str,
@@ -4915,6 +4916,7 @@ impl CozzleApp {
     }
 
     /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT` `dump-graph`): 보는 탭의 상태와 열린 메뉴를 JSON으로.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))] // debug-build test input and state dumps only
     pub(crate) fn debug_state(&self, cx: &App) -> serde_json::Value {
         let mut state = self.debug_tab_state(cx);
         state["source_control"] = serde_json::json!(self.panel == Panel::SourceControl);
@@ -4934,6 +4936,7 @@ impl CozzleApp {
     }
 
     /// 화면 확인용(`COZZLE_TEST_INPUT` `graph-click`): 보는 그래프 탭의 단추를 누른다.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))] // debug-build test input and state dumps only
     pub(crate) fn debug_graph_click(
         &mut self,
         id: &str,
@@ -4951,6 +4954,7 @@ impl CozzleApp {
         view.is_some_and(|v| v.update(cx, |v, cx| v.debug_click(id, window, cx)))
     }
 
+    #[cfg_attr(not(debug_assertions), allow(dead_code))] // debug-build test input and state dumps only
     fn debug_tab_state(&self, cx: &App) -> serde_json::Value {
         let tab = self
             .workspaces

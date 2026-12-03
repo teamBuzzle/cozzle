@@ -655,6 +655,7 @@ pub fn has_problem(editor: EntityId, row: usize, cx: &App) -> bool {
 }
 
 /// (errors, warnings, hover card open) for the debug state dump.
+#[cfg_attr(not(debug_assertions), allow(dead_code))] // debug-build test input and state dumps only
 pub fn overlay_state(editor: &Entity<EditorState>, cx: &App) -> (usize, usize, bool) {
     overlay::view_of(editor.entity_id()).map_or((0, 0, false), |o| {
         let o = o.read(cx);

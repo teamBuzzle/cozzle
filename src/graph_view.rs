@@ -938,6 +938,7 @@ impl GraphView {
     }
 
     /// 화면 확인용 상태. 줄마다 제목·작성자·점 모양·줄기 색·이미지를 받았는지·이름표·펼침 정도.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))] // debug-build test input and state dumps only
     pub(crate) fn debug_state(&self, cx: &App) -> serde_json::Value {
         let rows: Vec<serde_json::Value> = self
             .graph
@@ -1033,6 +1034,7 @@ impl GraphView {
     }
 
     /// Column widths for the state dump; `subject` is what the last frame's table gave it.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))] // debug-build test input and state dumps only
     fn columns_debug(&self) -> serde_json::Value {
         let (columns, graph) = (self.columns.get(), self.graph_width());
         let table = self.table_width.get();
@@ -1371,6 +1373,7 @@ impl GraphView {
     }
 
     /// 화면 확인용(`COZZLE_TEST_INPUT` `graph-click`): 툴바 단추·확인·이름 칸 단추를 누른 것과 같다.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))] // debug-build test input and state dumps only
     pub(crate) fn debug_click(
         &mut self,
         id: &str,
