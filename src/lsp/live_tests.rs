@@ -372,6 +372,15 @@ fn rust_analyzer_refactors_across_files() {
         assert!(renamed.contains("lib2::sum(1)"), "{renamed}");
         let symbols = wait(&client, "workspace/symbol", json!({"query": "total_count"})).unwrap_or_default();
         assert!(nav::symbols(&symbols, encoding).iter().any(|(n, _, _)| n == "total_count"), "{symbols}");
+        // Inside `total_count(` on line 2 of main.rs.
+        let help = wait(
+            &client,
+            "textDocument/signatureHelp",
+            json!({"textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 33}}),
+        )
+        .unwrap_or_default();
+        let card = nav::signature_markdown(&help).unwrap_or_default();
+        assert!(card.contains("total_count(a: i32)"), "{help}");
         let formatted = wait(
             &client,
             "textDocument/formatting",

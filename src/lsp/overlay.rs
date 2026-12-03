@@ -281,6 +281,31 @@ impl Overlay {
         cx.notify();
     }
 
+    /// A signature card at `offset`, from signature help markdown.
+    pub(super) fn show_signature(&mut self, offset: usize, markdown: &str, cx: &mut Context<Self>) {
+        if self.in_card {
+            return;
+        }
+        let parts = split_markdown(markdown);
+        let styles = parts
+            .iter()
+            .map(|p| match p {
+                Part::Code { lang, code } => {
+                    let lang = if lang.is_empty() { self.language.as_str() } else { lang };
+                    highlight(lang, code, cx)
+                }
+                Part::Text(_) => Vec::new(),
+            })
+            .collect();
+        self.shown = (!parts.is_empty()).then_some(Shown {
+            range: offset..offset,
+            diags: Vec::new(),
+            parts,
+            styles,
+        });
+        cx.notify();
+    }
+
     pub(super) fn hide(&mut self, cx: &mut Context<Self>) {
         if self.shown.take().is_some() {
             self.in_card = false;

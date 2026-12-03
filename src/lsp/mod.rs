@@ -484,11 +484,13 @@ pub fn attach(
     });
 
     let sync_doc = Rc::downgrade(&doc);
+    let card = overlay_view.downgrade();
     cx.subscribe(editor, move |editor, event: &InputEvent, cx| {
         if matches!(event, InputEvent::Change)
             && let Some(doc) = sync_doc.upgrade()
         {
             doc.sync(&editor.read(cx).text().to_string());
+            signature_on_type(&editor, card.clone(), cx);
         }
     })
     .detach();
@@ -565,6 +567,44 @@ pub fn attach(
 }
 
 pub use overlay::{INLINE as INLINE_PROBLEMS, hide_card};
+
+/// After `(` or `,` shows the signature of the call being typed; after `)` hides it.
+fn signature_on_type(editor: &Entity<EditorState>, card: WeakEntity<overlay::Overlay>, cx: &mut App) {
+    let state = editor.read(cx);
+    let cursor = state.cursor();
+    let before = state.text().slice(cursor.saturating_sub(1)..cursor).to_string();
+    match before.as_str() {
+        "(" | "," => {}
+        ")" => {
+            let _ = card.update(cx, |card, cx| card.hide(cx));
+            return;
+        }
+        _ => return,
+    }
+    let Some(task) = nav::signature(editor, cx) else { return };
+    cx.spawn(async move |cx| {
+        let Some(markdown) = task.await else { return };
+        let _ = card.update(cx, |card, cx| card.show_signature(cursor, &markdown, cx));
+    })
+    .detach();
+}
+
+/// Problems of an editor as (0-based line, column, severity, message), in file order.
+pub fn problems(editor: &Entity<EditorState>, cx: &App) -> Vec<(u32, u32, &'static str, String)> {
+    use gpui_kit::component::input::RopeExt as _;
+    let Some(o) = overlay::view_of(editor.entity_id()) else {
+        return Vec::new();
+    };
+    let rope = editor.read(cx).text();
+    o.read(cx)
+        .diags
+        .iter()
+        .map(|d| {
+            let at = rope.offset_to_position(d.range.start.min(rope.len()));
+            (at.line, at.character, d.severity.label(), overlay::first_line(&d.message, 160))
+        })
+        .collect()
+}
 
 /// What to draw over an editor: problem marks and messages, the problem count, the hover card.
 pub fn overlay(editor: &Entity<EditorState>) -> Option<AnyView> {

@@ -120,6 +120,7 @@ When a server needs you, a bar appears above the editor:
 - Problems are underlined by severity: errors red, warnings yellow, information blue (wavy), hints with a thin gray line. A dot in the gutter marks each line with a problem.
 - The first line of the most severe problem shows dimmed after the end of its line. Turn it off with **Settings → General → Editor → Show problems at the end of the line**. On that line the commit note gives way to the problem.
 - The bottom right of the editor counts errors (✕) and warnings (⚠). Click it, or press `F8`, for the next problem; `⇧F8` goes back. Both wrap around.
+- **Show Problems** in the command palette lists the problems of every open file in this workspace, errors first. Pick one to go there.
 
 ## Hover card
 
@@ -128,6 +129,7 @@ Rest the pointer on a name or an underline for about a third of a second. One ca
 - Problems under the pointer come first: a severity dot, the message with its line breaks and code in a code style, the severity with the source and code (such as `Error · rustc E0308`), and **Quick Fix** (when the server offers fixes) and **Copy**.
 - Then the symbol: the signature in the code font with syntax colors, then its documentation, separated by thin lines. Long cards scroll.
 - Answers that say nothing more than the name show no card.
+- Typing `(` or `,` in a call shows the signature being filled in, with its documentation; `)` closes it.
 - The card stays open while the pointer is on it, so you can select and scroll its text. It closes when the pointer leaves the editor and the card, or with `Esc`.
 - `⌘.` (`Ctrl+.` outside macOS) opens the fixes at the cursor; choosing one changes this file in one undo step. Fixes that would edit other files are not listed; use **Rename Symbol** or the agent for those.
 

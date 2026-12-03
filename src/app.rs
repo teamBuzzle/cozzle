@@ -3784,9 +3784,13 @@ impl CozzleApp {
 
     /// 보는 편집 탭의 글을 파일에 쓴다.
     fn save_file(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.active_tab_id()
-            && let Err((file, error)) = self.save_tab(id, cx)
-        {
+        if let Some(id) = self.active_tab_id() {
+            self.save_tab_or_alert(id, cx);
+        }
+    }
+
+    fn save_tab_or_alert(&mut self, id: usize, cx: &mut Context<Self>) {
+        if let Err((file, error)) = self.save_tab(id, cx) {
             self.alert_at(
                 Some(crate::notify::Target::File(file.clone())),
                 tr("app.alert.file_save_failed"),
@@ -5386,7 +5390,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
             browser.update(cx, |b, cx| b.forward(cx));
         }
     }))
-    .on_action(cx.listener(|this: &mut A, _: &SaveFile, _, cx| this.save_file(cx)))
+    .on_action(cx.listener(|this: &mut A, _: &SaveFile, window, cx| this.save_formatted(window, cx)))
     .on_action(
         cx.listener(|this: &mut A, _: &FocusLeftPane, window, cx| this.step_pane(-1, window, cx)),
     )

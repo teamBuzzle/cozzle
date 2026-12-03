@@ -385,17 +385,15 @@ pub fn edit_editor(
     })
 }
 
-/// Formats the whole document with the server. `false` when no server can.
-pub fn format(editor: &Entity<EditorState>, window: &mut Window, cx: &mut App) -> bool {
-    let Some(path) = doc_of(editor).and_then(|d| uri_path(&d.uri)) else {
-        return false;
-    };
+/// Asks the server to format the file and applies the answer. `None` when no server can.
+pub fn format(editor: &Entity<EditorState>, window: &mut Window, cx: &mut App) -> Option<Task<()>> {
+    let path = doc_of(editor).and_then(|d| uri_path(&d.uri))?;
     let tab = crate::code_editor::editorconfig_tab(
         &path,
         crate::code_editor::default_tab(crate::code_editor::language_id(&path)),
     );
     let (tab_size, hard_tabs) = (tab.tab_size, tab.hard_tabs);
-    let Some((task, encoding)) = send(
+    let (task, encoding) = send(
         editor,
         "textDocument/formatting",
         |uri, _| {
@@ -406,31 +404,53 @@ pub fn format(editor: &Entity<EditorState>, window: &mut Window, cx: &mut App) -
         },
         Duration::from_secs(10),
         cx,
-    ) else {
-        return false;
-    };
+    )?;
     let editor = editor.downgrade();
     let before = editor
         .upgrade()
         .map(|e| e.read(cx).text().to_string())
         .unwrap_or_default();
-    window
-        .spawn(cx, async move |cx| {
-            let Some(value) = task.await else { return };
-            let edits: Vec<TextEdit> = serde_json::from_value(value).unwrap_or_default();
-            if edits.is_empty() {
-                return;
+    Some(window.spawn(cx, async move |cx| {
+        let Some(value) = task.await else { return };
+        let edits: Vec<TextEdit> = serde_json::from_value(value).unwrap_or_default();
+        if edits.is_empty() {
+            return;
+        }
+        let _ = cx.update(|window, cx| {
+            let Some(editor) = editor.upgrade() else { return };
+            // Edits answer the text they were asked about; typing since then moves them.
+            if editor.read(cx).text().to_string() == before {
+                edit_editor(&editor, &edits, encoding, window, cx);
             }
-            let _ = cx.update(|window, cx| {
-                let Some(editor) = editor.upgrade() else { return };
-                // Edits answer the text they were asked about; typing since then moves them.
-                if editor.read(cx).text().to_string() == before {
-                    edit_editor(&editor, &edits, encoding, window, cx);
-                }
-            });
-        })
-        .detach();
-    true
+        });
+    }))
+}
+
+/// The active signature of a signatureHelp answer as hover markdown: the signature as code,
+/// then its documentation.
+pub fn signature_markdown(value: &Value) -> Option<String> {
+    let signatures = value.get("signatures")?.as_array()?;
+    let active = value.get("activeSignature").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let signature = signatures.get(active).or(signatures.first())?;
+    let label = signature.get("label")?.as_str()?;
+    let doc = match signature.get("documentation") {
+        Some(Value::String(s)) => s.as_str(),
+        Some(v) => v.get("value").and_then(Value::as_str).unwrap_or_default(),
+        None => "",
+    };
+    Some(format!("```\n{label}\n```\n{doc}").trim_end().to_owned())
+}
+
+/// Signature help at the cursor, as hover markdown.
+pub fn signature(editor: &Entity<EditorState>, cx: &mut App) -> Option<Task<Option<String>>> {
+    let (task, _) = send(
+        editor,
+        "textDocument/signatureHelp",
+        |uri, position| json!({"textDocument": {"uri": uri}, "position": position}),
+        Duration::from_secs(2),
+        cx,
+    )?;
+    Some(cx.background_spawn(async move { signature_markdown(&task.await?) }))
 }
 
 #[cfg(test)]
@@ -520,5 +540,20 @@ mod tests {
         assert_eq!(rows, [(0, "total = 1".into()), (1, "print(total)".into())]);
         assert_eq!(edit.count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn signature_shows_the_active_one_with_docs() {
+        let answer = json!({
+            "signatures": [
+                {"label": "f(a: i32)"},
+                {"label": "f(a: i32, b: i32)", "documentation": {"kind": "markdown", "value": "Adds."}}
+            ],
+            "activeSignature": 1
+        });
+        assert_eq!(signature_markdown(&answer).unwrap(), "```\nf(a: i32, b: i32)\n```\nAdds.");
+        assert_eq!(signature_markdown(&json!({"signatures": [{"label": "g()"}]})).unwrap(), "```\ng()\n```");
+        assert!(signature_markdown(&json!({"signatures": []})).is_none());
+        assert!(signature_markdown(&Value::Null).is_none());
     }
 }

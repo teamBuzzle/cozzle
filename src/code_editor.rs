@@ -53,6 +53,7 @@ actions!(
         GoToSymbolInFile,
         NavigateBack,
         NavigateForward,
+        ShowProblems,
     ]
 );
 
@@ -283,6 +284,7 @@ fn more_keys() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
             Box::new(gpui_kit::component::input::ToggleCodeActions),
         ),
         ("", "", tr("editor.key.toggle_whitespace"), Box::new(ToggleWhitespace)),
+        ("", "", tr("editor.key.show_problems"), Box::new(ShowProblems)),
     ]
 }
 

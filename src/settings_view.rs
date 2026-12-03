@@ -118,6 +118,7 @@ const SECTIONS: &[Section] = &[
         rows: &[
             ("editorInlineBlame", "app.settings.inline_blame"),
             ("editorInlineProblems", "app.settings.inline_problems"),
+            ("editorFormatOnSave", "app.settings.format_on_save"),
             ("editorAgent", "app.settings.editor_agent"),
         ],
     },
@@ -959,6 +960,14 @@ impl CozzleApp {
                 None,
                 s.editor_inline_problems,
                 |s| s.editor_inline_problems = !s.editor_inline_problems,
+                cx,
+            ),
+            "editorFormatOnSave" => self.flip(
+                key,
+                title,
+                None,
+                s.editor_format_on_save,
+                |s| s.editor_format_on_save = !s.editor_format_on_save,
                 cx,
             ),
             "editorInlineBlame" => self.flip(

@@ -434,6 +434,50 @@ impl CozzleApp {
         self.open_palette_with(PaletteList::Rows(rows), tr("editor.goto.symbol_placeholder"), window, cx);
     }
 
+    /// Problems of every open editor tab in the workspace, errors first.
+    fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ws) = self.workspaces.get(self.active_workspace) else { return };
+        let root = Some(ws.root.as_path());
+        let mut rows: Vec<(usize, Row)> = Vec::new();
+        for tab in &ws.tabs {
+            let (Some(path), Some(editor)) = (&tab.file, &tab.editor) else { continue };
+            for (line, column, severity, message) in crate::lsp::problems(editor, cx) {
+                let place = Location { path: path.clone(), line, column, text: message };
+                let rank = [tr("lsp.severity.error"), tr("lsp.severity.warning")]
+                    .iter()
+                    .position(|s| *s == severity)
+                    .unwrap_or(2);
+                let mut row = open_row(place.text.clone(), &place, root);
+                row.detail = format!("{severity} · {}", row.detail);
+                rows.push((rank, row));
+            }
+        }
+        rows.sort_by_key(|(rank, _)| *rank);
+        let rows: Vec<Row> = rows.into_iter().map(|(_, r)| r).collect();
+        let placeholder = tr_args("editor.lsp.results", &[("n", &rows.len())]);
+        self.open_palette_with(PaletteList::Rows(rows), &placeholder, window, cx);
+    }
+
+    /// Save, formatting first through the language server when the setting is on.
+    pub(super) fn save_formatted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let format = self
+            .settings
+            .editor_format_on_save
+            .then(|| self.active_editor())
+            .flatten()
+            .filter(crate::lsp::ready)
+            .and_then(|editor| nav::format(&editor, window, cx));
+        let (Some(format), Some(id)) = (format, self.active_tab_id()) else {
+            self.save_file(cx);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            format.await;
+            let _ = this.update(cx, |this, cx| this.save_tab_or_alert(id, cx));
+        })
+        .detach();
+    }
+
     fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(here) = self.current_place(cx) {
             self.history.jumped(here);
@@ -480,6 +524,9 @@ pub(super) fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     .on_action(cx.listener(|this: &mut A, _: &code_editor::GoToSymbolInFile, window, cx| {
         this.symbols_in_file(window, cx)
     }))
+    .on_action(cx.listener(|this: &mut A, _: &code_editor::ShowProblems, window, cx| {
+        this.show_problems(window, cx)
+    }))
     .on_action(cx.listener(|this: &mut A, _: &code_editor::NavigateBack, window, cx| {
         this.navigate(false, window, cx)
     }))
@@ -503,7 +550,7 @@ pub(super) fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     }))
     .on_action(cx.listener(|this: &mut A, _: &code_editor::FormatDocument, window, cx| {
         if let Some(editor) = this.active_editor()
-            && !crate::lsp::nav::format(&editor, window, cx)
+            && crate::lsp::nav::format(&editor, window, cx).is_none()
         {
             this.open_palette_with(PaletteList::Rows(Vec::new()), tr("editor.lsp.unavailable"), window, cx);
         }
