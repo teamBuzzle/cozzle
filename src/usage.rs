@@ -464,6 +464,61 @@ pub fn window_label(minutes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions::fixtures;
+
+    /// Contract: context and limits from both transcripts and from the statusLine JSON, unchanged
+    /// when a newer CLI adds fields, records and limit kinds.
+    #[test]
+    fn contract_usage_formats() {
+        let codex = "codex/rollout-2026-11-30T09-00-00-019a0b1c-2d3e-7f40-8152-6374a5b6c7d8.jsonl";
+        for unknowns in [false, true] {
+            let text = |rel: &str| {
+                let text = fixtures::text(rel);
+                if unknowns { fixtures::with_unknowns(&text) } else { text }
+            };
+            let claude = claude_usage(&text("claude-code/session.jsonl"), true).unwrap();
+            assert_eq!(claude.model.as_deref(), Some("claude-opus-5-5"));
+            assert_eq!(claude.context_left, Some(96.0));
+
+            let codex = codex_usage(&text(codex)).unwrap();
+            assert_eq!(codex.model.as_deref(), Some("gpt-5.5"));
+            assert_eq!(codex.context_left, Some(80.0));
+            assert_eq!(
+                codex.limits,
+                vec![
+                    Limit { kind: LimitKind::Window(300), left: 75.0, resets_at: Some(4102444800) },
+                    Limit { kind: LimitKind::Window(10_080), left: 90.0, resets_at: Some(4102963200) },
+                ]
+            );
+        }
+
+        let status = fixtures::json("claude-code/statusline.json");
+        let now = UNIX_EPOCH + Duration::from_secs(1_796_000_000);
+        for status in [status.clone(), fixtures::with_unknown_field(&status)] {
+            let usage = status_usage(&status);
+            assert_eq!(usage.model.as_deref(), Some("claude-opus-5-5"));
+            assert_eq!(usage.model_name.as_deref(), Some("Opus 5.5"));
+            assert_eq!(usage.effort.as_deref(), Some("medium"));
+            assert!(!usage.fast);
+            assert_eq!(usage.context_left, Some(96.0));
+            let limits = parse_status_limits(&status, now);
+            let kinds: Vec<_> = limits.iter().map(|l| (l.kind.clone(), l.left)).collect();
+            assert_eq!(
+                kinds,
+                vec![
+                    (LimitKind::Window(300), 58.0),
+                    (LimitKind::Window(10_080), 82.0),
+                    (LimitKind::ModelWeekly("Opus".into()), 70.0),
+                    (LimitKind::Spend { used: 5.0, limit: 20.0 }, 75.0),
+                ]
+            );
+        }
+        // A limit kind this version does not know is skipped, not shown as a window.
+        let mut status = fixtures::json("claude-code/statusline.json");
+        status["rate_limits"]["seven_day_future_model"] =
+            serde_json::json!({"used_percentage": 99, "resets_at": 4102963200u64});
+        assert_eq!(parse_status_limits(&status, now).len(), 4);
+    }
 
     #[test]
     fn shown_follows_display_mode() {

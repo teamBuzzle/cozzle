@@ -99,6 +99,37 @@ fn parse(body: &[u8]) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions::fixtures;
+
+    /// Contract: the OSC 7501 bodies Claude Code writes (one per line in the fixture), framed as
+    /// in the terminal, plus a field and a state a newer version might add.
+    #[test]
+    fn contract_program_status() {
+        let mut bytes = Vec::new();
+        for body in fixtures::text("claude-code/program-status.txt").lines() {
+            bytes.extend_from_slice(PREFIX);
+            bytes.extend_from_slice(body.as_bytes());
+            bytes.push(0x07);
+        }
+        assert_eq!(
+            Scanner::default().feed(&bytes),
+            vec![
+                Event::Query,
+                status("working", None),
+                status("blocked", Some("permission")),
+                status("done", None),
+                status("idle", None),
+                status("clear", None),
+            ]
+        );
+        let newer = b"\x1b]7501;state=paused:app=claude-code:future=1\x07\x1b]7501;state=working:future=1\x07";
+        assert_eq!(
+            Scanner::default().feed(newer),
+            vec![status("paused", None), status("working", None)]
+        );
+        // A state this version does not know leaves the tab to its other signals.
+        assert_eq!(crate::agent_state::from_program_status("paused", None), None);
+    }
 
     fn status(state: &str, kind: Option<&str>) -> Event {
         Event::Status {

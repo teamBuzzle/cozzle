@@ -1,0 +1,1 @@
+{"pid":41001,"sessionId":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","cwd":"/work/example-app","startedAt":1796000000000,"procStart":"Mon Nov 30 09:00:00 2026","version":"2.1.334","kind":"interactive","entrypoint":"cli","name":"example-app","nameSource":"auto","status":"waiting","waitingFor":"input needed","statusUpdatedAt":1796000020000,"updatedAt":1796000020000,"peerProtocol":1}

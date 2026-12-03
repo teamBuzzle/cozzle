@@ -1,0 +1,39 @@
+{
+  "hook_event_name": "Status",
+  "session_id": "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5",
+  "transcript_path": "/home/example/.claude/projects/-work-example-app/5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5.jsonl",
+  "cwd": "/work/example-app",
+  "model": { "id": "claude-opus-5-5", "display_name": "Opus 5.5" },
+  "workspace": { "current_dir": "/work/example-app", "project_dir": "/work/example-app", "added_dirs": [] },
+  "version": "2.1.334",
+  "output_style": { "name": "default" },
+  "cost": {
+    "total_cost_usd": 0.42,
+    "total_duration_ms": 20000,
+    "total_api_duration_ms": 15000,
+    "total_lines_added": 1,
+    "total_lines_removed": 1
+  },
+  "exceeds_200k_tokens": false,
+  "context_window": {
+    "total_input_tokens": 86118,
+    "total_output_tokens": 450,
+    "context_window_size": 1000000,
+    "current_usage": {
+      "input_tokens": 6,
+      "output_tokens": 210,
+      "cache_creation_input_tokens": 1200,
+      "cache_read_input_tokens": 38794
+    },
+    "used_percentage": 4,
+    "remaining_percentage": 96
+  },
+  "effort": { "level": "medium" },
+  "fast_mode": false,
+  "rate_limits": {
+    "five_hour": { "used_percentage": 42, "resets_at": 4102444800 },
+    "seven_day": { "used_percentage": 18, "resets_at": 4102963200 },
+    "seven_day_opus": { "used_percentage": 30, "resets_at": 4102963200 },
+    "spend_limit": { "used_usd": 5, "limit_usd": 20 }
+  }
+}

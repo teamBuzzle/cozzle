@@ -558,7 +558,65 @@ impl Edits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions::fixtures;
     use std::io::Write;
+
+    /// Contract: edited files and shell runs from both transcripts, unchanged when a newer CLI adds
+    /// fields and records.
+    #[test]
+    fn contract_edit_records() {
+        let cwd = Path::new("/work/example-app");
+        let codex = "codex/rollout-2026-11-30T09-00-00-019a0b1c-2d3e-7f40-8152-6374a5b6c7d8.jsonl";
+        let at = |s: &str| parse_time(s).unwrap();
+        for unknowns in [false, true] {
+            let text = |rel: &str| {
+                let text = fixtures::text(rel);
+                if unknowns { fixtures::with_unknowns(&text) } else { text }
+            };
+            let claude = text("claude-code/session.jsonl");
+            let paths: Vec<PathBuf> = claude.lines().flat_map(|l| claude_paths(l, cwd)).collect();
+            assert_eq!(paths, vec![PathBuf::from("/work/example-app/src/date.rs")]);
+            let shells: Vec<Shell> = claude
+                .lines()
+                .flat_map(|l| shell_events(l, Agent::Claude))
+                .collect();
+            // Every tool result is an end; the reader drops ends whose start it never saw.
+            assert_eq!(
+                shells,
+                vec![
+                    Shell::End("toolu_01ExampleEdit".into()),
+                    Shell::Start("toolu_01ExampleBash".into(), at("2026-11-30T09:00:08.000Z")),
+                    Shell::End("toolu_01ExampleBash".into()),
+                ]
+            );
+
+            let codex = text(codex);
+            let paths: Vec<PathBuf> = codex.lines().flat_map(|l| codex_paths(l, cwd)).collect();
+            let date = PathBuf::from("/work/example-app/src/date.rs");
+            assert_eq!(
+                paths,
+                vec![
+                    date.clone(),
+                    date,
+                    cwd.join("src/date_util.rs"),
+                    cwd.join("src/calendar.rs"),
+                ]
+            );
+            let shells: Vec<Shell> = codex
+                .lines()
+                .flat_map(|l| shell_events(l, Agent::Codex))
+                .collect();
+            assert_eq!(
+                shells,
+                vec![
+                    Shell::Start("call_ExampleA1".into(), at("2026-11-30T09:00:03.000Z")),
+                    Shell::End("call_ExampleA1".into()),
+                    Shell::Start("call_ExampleC3".into(), at("2026-11-30T09:00:12.000Z")),
+                    Shell::End("call_ExampleC3".into()),
+                ]
+            );
+        }
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("cozzle-edits-{name}-{}", std::process::id()));

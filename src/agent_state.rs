@@ -910,6 +910,103 @@ pub fn step(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions::fixtures;
+
+    /// Contract: Claude Code hook payloads, in a session's order, with and without fields a newer
+    /// version might add. Checks the state each one means, the turn end and the edit records.
+    #[test]
+    fn contract_hook_payloads() {
+        let hooks = fixtures::json_lines("claude-code/hooks.jsonl");
+        let event = |h: &Value| h["hook_event_name"].as_str().unwrap().to_owned();
+        let expected: Vec<(&str, Option<(&str, Option<&str>)>)> = vec![
+            ("SessionStart", Some(("idle", None))),
+            ("UserPromptSubmit", Some(("busy", None))),
+            ("PreToolUse", Some(("busy", None))),
+            ("PermissionRequest", None),
+            ("PostToolUse", Some(("busy", None))),
+            ("PostToolUse", Some(("busy", None))),
+            ("PermissionRequest", None),
+            ("Notification", Some(("asking", Some("Claude needs your permission to use Bash")))),
+            ("Notification", Some(("idle", None))),
+            ("SubagentStop", None),
+            ("Stop", Some(("idle", None))),
+            ("SessionStart", None),
+            ("SessionEnd", Some(("end", None))),
+        ];
+        for hooks in [hooks.clone(), hooks.iter().map(fixtures::with_unknown_field).collect()] {
+            let got: Vec<_> = hooks
+                .iter()
+                .map(|h| (event(h), hook_event(h).map(|(s, m)| (s.to_owned(), m))))
+                .collect();
+            let want: Vec<_> = expected
+                .iter()
+                .map(|(e, r)| (e.to_string(), r.map(|(s, m)| (s.to_owned(), m.map(str::to_owned)))))
+                .collect();
+            assert_eq!(got, want);
+
+            let stop = hooks.iter().find(|h| h["hook_event_name"] == "Stop").unwrap();
+            let done = turn_end(stop, 7).unwrap();
+            assert_eq!(
+                finished(&serde_json::json!({ "done": done })),
+                Some(Finished {
+                    at: 7,
+                    message: Some("Leap years now follow the 100 and 400 rules, and the date tests pass.".into()),
+                    background: 1,
+                    waits: true,
+                })
+            );
+
+            // The whole session through `apply_hook`: state file, subagent mark and edit records.
+            let dir = std::env::temp_dir().join(format!("cozzle-hook-contract-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            for hook in hooks.iter().take(10) {
+                apply_hook(&dir, hook, &[41001]);
+            }
+            let record = hook_record(&dir, 41001).unwrap();
+            assert_eq!(record_state(&record), None);
+            assert!(dir.join(format!("sub-a1b2c3d4e5f60718.{SUB_DONE_EXT}")).is_file());
+            let edits: Vec<HookEdit> = edit_files(&dir, 41001)
+                .iter()
+                .flat_map(|p| std::fs::read_to_string(p).unwrap().lines().map(str::to_owned).collect::<Vec<_>>())
+                .filter_map(|l| parse_edit(&l))
+                .collect();
+            assert!(matches!(&edits[..], [HookEdit::Shell(start, end, Some(cwd)), HookEdit::Files(_, files)]
+                if start <= end && cwd == Path::new("/work/example-app")
+                    && files == &[std::path::PathBuf::from("/work/example-app/src/date.rs")]));
+            apply_hook(&dir, &hooks[12], &[41001]);
+            assert!(hook_record(&dir, 41001).is_none());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        // A hook event or notification kind this version does not know changes nothing.
+        let mut unknown = hooks[1].clone();
+        unknown["hook_event_name"] = "FutureEvent".into();
+        assert_eq!(hook_event(&unknown), None);
+        let mut note = hooks[7].clone();
+        note["notification_type"] = "future_kind".into();
+        assert_eq!(hook_event(&note), None);
+    }
+
+    /// Contract: the status Claude Code keeps in `<config>/sessions/<pid>.json`, and the
+    /// interruption mark at the end of a transcript.
+    #[test]
+    fn contract_pid_status_and_interruption() {
+        let info = fixtures::json("claude-code/session-pid.json");
+        for info in [info.clone(), fixtures::with_unknown_field(&info)] {
+            assert_eq!(
+                parse(&info),
+                Some(State::Waiting { what: Some("input needed".into()), asks: true })
+            );
+        }
+        let mut info = info;
+        info["status"] = "future_status".into();
+        assert_eq!(parse(&info), None);
+
+        let interrupted = fixtures::text("claude-code/interrupted.jsonl");
+        assert!(last_turn_interrupted(&interrupted));
+        assert!(last_turn_interrupted(&fixtures::with_unknowns(&interrupted)));
+        assert!(!last_turn_interrupted(&fixtures::text("claude-code/session.jsonl")));
+    }
 
     #[test]
     fn clips_notification_text() {

@@ -345,6 +345,45 @@ pub fn decision(allow: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions::fixtures;
+
+    /// Contract: `PermissionRequest` payloads become the same cards, and the payloads after them
+    /// settle them, also with fields a newer Claude Code might add.
+    #[test]
+    fn contract_permission_payloads() {
+        let hooks = fixtures::json_lines("claude-code/hooks.jsonl");
+        for hooks in [hooks.clone(), hooks.iter().map(fixtures::with_unknown_field).collect()] {
+            let bash = summarize(&hooks[3], false).unwrap();
+            assert_eq!(
+                (bash.tool.as_str(), bash.detail.as_str(), bash.rule, bash.agent.as_deref()),
+                ("Bash", "cargo test date", true, None)
+            );
+            let ask = summarize(&hooks[6], false).unwrap();
+            assert_eq!(ask.tool, "AskUserQuestion");
+            assert_eq!(
+                ask.questions,
+                vec![Question {
+                    text: "Which calendar rule should the parser follow?".into(),
+                    options: vec![
+                        ("Gregorian".into(), "Leap years skip centuries not divisible by 400".into()),
+                        ("Julian".into(), "Every fourth year is a leap year".into()),
+                    ],
+                    multi: false,
+                }]
+            );
+            // The finished tool call settles exactly the card it asked for.
+            let done = settles(&hooks[4]).unwrap();
+            assert!(done.covers(&bash.key, true));
+            let settled: Vec<bool> = hooks.iter().map(|h| settles(h).is_some()).collect();
+            assert_eq!(
+                settled,
+                [false, true, false, false, true, true, false, false, false, true, true, false, true]
+            );
+        }
+        let mut unknown = hooks[4].clone();
+        unknown["hook_event_name"] = "FutureEvent".into();
+        assert_eq!(settles(&unknown), None);
+    }
 
     fn bash() -> Value {
         json!({

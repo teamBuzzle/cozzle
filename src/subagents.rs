@@ -1489,6 +1489,98 @@ fn clip(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions::fixtures;
+
+    /// Contract: subagent description files, transcripts, team configs and Codex sub-agent
+    /// rollouts, unchanged when a newer CLI adds fields and records.
+    #[test]
+    fn contract_subagent_records() {
+        let claude = "claude-code/subagents/agent-a1b2c3d4e5f60718";
+        let codex = "codex/subagent/rollout-2026-11-30T09-02-00-019a0b1d-0000-7000-8000-00000000a001.jsonl";
+        let now = SystemTime::now();
+        for unknowns in [false, true] {
+            let tag = if unknowns { "sub-new" } else { "sub" };
+            let text = |rel: &str| {
+                let text = fixtures::text(rel);
+                if unknowns { fixtures::with_unknowns(&text) } else { text }
+            };
+            let meta = fixtures::json(&format!("{claude}.meta.json"));
+            let meta = if unknowns { fixtures::with_unknown_field(&meta) } else { meta };
+            let path = fixtures::write_temp(tag, "agent-a1b2c3d4e5f60718.jsonl", &text(&format!("{claude}.jsonl")));
+            fs::write(path.with_extension("meta.json"), meta.to_string()).unwrap();
+            let agent = read(path.clone(), now, None).unwrap();
+            assert_eq!(
+                (agent.id.as_str(), agent.name.as_str(), agent.kind.as_str(), agent.state),
+                ("a1b2c3d4e5f60718", "Find parse_date callers", "Explore", State::Done)
+            );
+            assert_eq!((agent.parent.as_deref(), agent.depth), (Some("f0e1d2c3b4a59687"), 2));
+            assert_eq!(
+                log(&path),
+                vec![
+                    Entry::Prompt("Find every caller of parse_date and report the file and line.".into()),
+                    Entry::Text("Searching for callers.".into()),
+                    Entry::Tool { name: "Grep".into(), summary: "/work/example-app/src".into() },
+                    Entry::Result {
+                        lines: vec!["src/main.rs:12".into(), "src/report.rs:40".into(), "src/report.rs:77".into()],
+                        more: 1,
+                        failed: false,
+                    },
+                    Entry::Text("Found four callers of parse_date.".into()),
+                ]
+            );
+            let _ = fs::remove_dir_all(path.parent().unwrap());
+
+            let name = Path::new(codex).file_name().unwrap().to_str().unwrap();
+            let path = fixtures::write_temp(tag, name, &text(codex));
+            let agent = read_codex(&path, now, None).unwrap();
+            assert_eq!(
+                (agent.id.as_str(), agent.name.as_str(), agent.kind.as_str(), agent.state),
+                ("019a0b1d-0000-7000-8000-00000000a001", "Ada", "explorer", State::Done)
+            );
+            assert_eq!(
+                (agent.parent.as_deref(), agent.depth),
+                (Some("019a0b1c-2d3e-7f40-8152-6374a5b6c7d8"), 1)
+            );
+            assert_eq!(
+                log(&path),
+                vec![
+                    Entry::Prompt("Find every caller of parse_date.".into()),
+                    Entry::Tool { name: "exec_command".into(), summary: "grep -rn parse_date src".into() },
+                    Entry::Result {
+                        lines: vec!["src/main.rs:12".into(), "src/report.rs:40".into()],
+                        more: 0,
+                        failed: false,
+                    },
+                    Entry::Text("Two callers: src/main.rs:12 and src/report.rs:40.".into()),
+                ]
+            );
+            let _ = fs::remove_dir_all(path.parent().unwrap());
+
+            let interrupted: Vec<Value> = text("claude-code/interrupted.jsonl")
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+            assert_eq!(tail_of(&interrupted).end, End::Cancelled);
+        }
+
+        let team = fixtures::json("claude-code/team-config.json");
+        for team in [team.clone(), fixtures::with_unknown_field(&team)] {
+            let members = team_panes(&team, "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5");
+            // Only the tmux member with a well-formed pane id; the in-process lead has no pane.
+            let found: Vec<_> = members.iter().map(|m| (m.name.as_str(), m.pane.as_str(), m.kind.as_str())).collect();
+            assert_eq!(found, vec![("tester", "%7", "general-purpose")]);
+            assert!(team_panes(&team, "another-session").is_empty());
+        }
+    }
+
+    /// An event kind this version does not know keeps the turn state it had.
+    #[test]
+    fn unknown_codex_events_keep_the_turn_state() {
+        let event = |kind: &str| serde_json::json!({"type": "event_msg", "payload": {"type": kind}});
+        let lines = [event("task_started"), event("task_complete"), event("future_event")];
+        assert_eq!(codex_end(&lines), End::Finished);
+        assert_eq!(codex_end(&[event("task_started"), event("future_event")]), End::Open);
+    }
 
     #[test]
     fn subagent_end_waits_for_background_work() {

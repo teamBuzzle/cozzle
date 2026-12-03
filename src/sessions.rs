@@ -876,8 +876,153 @@ pub fn time_ago(time: SystemTime) -> String {
     }
 }
 
+/// Agent-format contract fixtures (`tests/fixtures/agents`), shared by every parser's tests.
+/// The fixtures are sanitized copies of what the agent CLIs write; `docs/MAINTAINING.md` says how to refresh them.
+#[cfg(test)]
+#[allow(dead_code)] // Each binary uses a different subset.
+pub mod fixtures {
+    use std::path::{Path, PathBuf};
+
+    use serde_json::Value;
+
+    pub fn path(rel: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/agents")
+            .join(rel)
+    }
+
+    pub fn text(rel: &str) -> String {
+        std::fs::read_to_string(path(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+    }
+
+    pub fn json(rel: &str) -> Value {
+        serde_json::from_str(&text(rel)).unwrap()
+    }
+
+    pub fn json_lines(rel: &str) -> Vec<Value> {
+        text(rel)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// Records a newer CLI might add: an unknown record type, and unknown event and item kinds
+    /// inside the envelopes both CLIs use.
+    pub const UNKNOWN_LINES: [&str; 3] = [
+        r#"{"type":"future_record","futureField":{"nested":[1,"x"]},"timestamp":"2026-11-30T09:00:30.000Z"}"#,
+        r#"{"type":"event_msg","payload":{"type":"future_event","futureField":true}}"#,
+        r#"{"type":"response_item","payload":{"type":"future_item","futureField":true}}"#,
+    ];
+
+    /// `value` with an unknown field on it and on every object directly under it. Deeper objects
+    /// are left alone: some are maps whose keys are data (file paths, limit names), not fields.
+    pub fn with_unknown_field(value: &Value) -> Value {
+        let mut value = value.clone();
+        if let Some(object) = value.as_object_mut() {
+            for child in object.values_mut() {
+                if let Some(child) = child.as_object_mut() {
+                    child.insert("futureField".into(), serde_json::json!({"nested": [1, "x"]}));
+                }
+            }
+            object.insert("futureField".into(), serde_json::json!({"nested": [1, "x"]}));
+        }
+        value
+    }
+
+    /// A JSON-lines record as a newer CLI might write it: an unknown field on every record, and
+    /// unknown records after every line (the first line keeps its place).
+    pub fn with_unknowns(text: &str) -> String {
+        let mut out = String::new();
+        for line in text.lines() {
+            let value: Value = serde_json::from_str(line).unwrap();
+            out.push_str(&with_unknown_field(&value).to_string());
+            out.push('\n');
+            for unknown in UNKNOWN_LINES {
+                out.push_str(unknown);
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    /// Writes `text` as `name` in a fresh temp folder for parsers that take a path.
+    pub fn write_temp(tag: &str, name: &str, text: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cozzle-contract-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::fixtures;
+
+    /// Contract: session records as Claude Code and Codex write them, and as a newer version
+    /// might (unknown fields and records), list the same session.
+    #[test]
+    fn contract_session_records() {
+        let root = Path::new("/work/example-app");
+        let claude = "claude-code/session.jsonl";
+        let codex = "codex/rollout-2026-11-30T09-00-00-019a0b1c-2d3e-7f40-8152-6374a5b6c7d8.jsonl";
+        let names = codex_thread_names(&fixtures::path("codex"));
+        assert_eq!(
+            names["019a0b1c-2d3e-7f40-8152-6374a5b6c7d8"],
+            "Leap year fix"
+        );
+        for unknowns in [false, true] {
+            let text = |rel: &str| {
+                let text = fixtures::text(rel);
+                if unknowns { fixtures::with_unknowns(&text) } else { text }
+            };
+            let tag = if unknowns { "sessions-new" } else { "sessions" };
+            let path = fixtures::write_temp(tag, "session.jsonl", &text(claude));
+            assert!(claude_interactive(&path));
+            let session = read_claude(&path, root).unwrap();
+            assert_eq!(session.title, "Fix leap year date parsing");
+            assert_eq!(session.branch.as_deref(), Some("feature/date-fix"));
+
+            let name = Path::new(codex).file_name().unwrap().to_str().unwrap();
+            let path = fixtures::write_temp(tag, name, &text(codex));
+            let roots = [root.to_path_buf()];
+            let session = read_codex(&path, &roots, &HashMap::new()).unwrap();
+            assert_eq!(session.title, "Fix the failing date parsing test");
+            assert_eq!(session.id, "019a0b1c-2d3e-7f40-8152-6374a5b6c7d8");
+            assert_eq!(session.branch.as_deref(), Some("feature/date-fix"));
+            assert_eq!(session.messages, Some(2));
+            assert_eq!(
+                read_codex(&path, &roots, &names).unwrap().title,
+                "Leap year fix"
+            );
+            let _ = fs::remove_dir_all(path.parent().unwrap());
+        }
+        // A Codex sub-agent rollout has a structured `source`; it is still an interactive record.
+        let sub = fixtures::json_lines(
+            "codex/subagent/rollout-2026-11-30T09-02-00-019a0b1d-0000-7000-8000-00000000a001.jsonl",
+        );
+        assert!(codex_interactive(&sub[0]));
+    }
+
+    /// Contract: `<config>/sessions/<pid>.json` gives the session id, folder and start time.
+    #[test]
+    fn contract_pid_session_file() {
+        let info = fixtures::json("claude-code/session-pid.json");
+        let id = info["sessionId"].as_str().unwrap();
+        assert!(safe_id(id));
+        for info in [info.clone(), fixtures::with_unknown_field(&info)] {
+            let dir = temp("pid-contract");
+            fs::write(dir.join("41001.json"), info.to_string()).unwrap();
+            let mut newer = info.clone();
+            newer["startedAt"] = (info["startedAt"].as_u64().unwrap() + 1000).into();
+            fs::write(dir.join("41002.json"), newer.to_string()).unwrap();
+            assert!(superseded_in(&dir, id, &[41001], |_| true));
+            assert!(!superseded_in(&dir, id, &[41002], |_| true));
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
     #[test]
     fn older_process_on_a_shared_session_is_superseded() {
         let dir = std::env::temp_dir().join(format!("cozzle-superseded-{}", std::process::id()));
