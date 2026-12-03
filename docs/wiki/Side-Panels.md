@@ -121,9 +121,10 @@ At the start of each agent turn, cozzle takes a checkpoint of the workspace file
 - Commits and branches are never rewritten. If you committed after the checkpoint, only the files go back and the notification says the commits were kept.
 - Only Git repositories get checkpoints. In other folders the section says so.
 - Ignored files and files over 5 MB are left out, and SSH workspaces have none.
+- Checkpoints follow the tab through restarts. Those of tabs that are gone (closed, or not restored) are listed under **Earlier sessions**, never under another tab.
 - When a turn starts: Claude Code's `UserPromptSubmit` hook, before the agent does anything. For Codex and other agents, when the tab turns to working, up to 2 seconds later.
 - cozzle keeps the newest 50 per workspace. Set `checkpointLimit` (1–1000) in `~/.config/cozzle/settings.json` to change it.
-- A checkpoint is a commit under `refs/cozzle/checkpoints/<tab>/<time>`, made with a temporary index. Your index, branches, stash and reflog do not change, and the Git graph does not show these refs. `git log --all` does.
+- A checkpoint is a commit under `refs/cozzle/checkpoints/<tab key>/<time>`, made with a temporary index. Your index, branches, stash and reflog do not change, and the Git graph does not show these refs. `git log --all` does.
 - Agents can list, compare and restore them with [`cozzle checkpoint`](Cozzle-CLI.md); a restore from an agent waits for your **Allow** on the request card.
 
 ## Source Control

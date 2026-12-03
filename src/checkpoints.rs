@@ -28,10 +28,11 @@ const IDENT: [(&str, &str); 4] = [
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Checkpoint {
-    /// `<tab>/<unix ms>`, the ref name under `REF_ROOT`.
+    /// `<tab key>/<unix ms>`, the ref name under `REF_ROOT`.
     pub id: String,
     pub commit: String,
-    pub tab: usize,
+    /// `Tab::key` of the terminal tab, stable across restarts. Older checkpoints carry the tab number.
+    pub tab: String,
     pub at_ms: u64,
     /// First line of the prompt that started the turn, when known.
     pub prompt: String,
@@ -97,8 +98,22 @@ fn git(
 ) -> Result<String, String> {
     let mut command = quiet_git(dir);
     command
-        // Never log checkpoint ref updates, even with `core.logAllRefUpdates=always`.
-        .args(["-c", "core.logAllRefUpdates=false"])
+        // Never log checkpoint ref updates, even with `core.logAllRefUpdates=always`, and never sign:
+        // a cloned repository's config must not pick a program to run.
+        .args([
+            "-c",
+            "core.logAllRefUpdates=false",
+            "-c",
+            "commit.gpgSign=false",
+            "-c",
+            "gpg.program=false",
+            "-c",
+            "gpg.openpgp.program=false",
+            "-c",
+            "gpg.ssh.program=false",
+            "-c",
+            "gpg.x509.program=false",
+        ])
         .args(args)
         .env("GIT_LITERAL_PATHSPECS", "1")
         .envs(env.iter().copied())
@@ -257,7 +272,7 @@ pub fn first_line(prompt: &str) -> String {
 /// Takes a checkpoint for terminal tab `tab`. `Ok(None)`: the folder is not in a Git repository.
 pub fn take(
     root: &Path,
-    tab: usize,
+    tab: &str,
     prompt: &str,
     limit: usize,
 ) -> Result<Option<Checkpoint>, String> {
@@ -266,11 +281,14 @@ pub fn take(
 
 fn take_kind(
     root: &Path,
-    tab: usize,
+    tab: &str,
     prompt: &str,
     before_restore: bool,
     limit: usize,
 ) -> Result<Option<Checkpoint>, String> {
+    if !valid_key(tab) {
+        return Err(format!("bad tab key: {tab}"));
+    }
     let Some(repo) = repo(root) else {
         return Ok(None);
     };
@@ -300,7 +318,7 @@ fn take_kind(
         SUBJECT
     };
     let message = format!("{subject}\n\n{prompt}\n");
-    let mut args = vec!["commit-tree", tree.as_str()];
+    let mut args = vec!["commit-tree", "--no-gpg-sign", tree.as_str()];
     if let Some(h) = &head {
         args.extend(["-p", h.as_str()]);
     }
@@ -318,7 +336,7 @@ fn take_kind(
     Ok(Some(Checkpoint {
         id,
         commit,
-        tab,
+        tab: tab.to_owned(),
         at_ms: at,
         prompt,
         before_restore,
@@ -368,7 +386,7 @@ fn list_repo(repo: &Repo) -> Vec<Checkpoint> {
             let head = f.next().map(str::to_owned).filter(|h| !h.is_empty());
             let subject = f.next()?;
             let prompt = f.next().unwrap_or("").trim().to_owned();
-            let (tab, at_ms) = parse_id(&id)?;
+            let (tab, at_ms) = parse_id(&id).map(|(t, at)| (t.to_owned(), at))?;
             Some(Checkpoint {
                 id,
                 commit,
@@ -384,11 +402,31 @@ fn list_repo(repo: &Repo) -> Vec<Checkpoint> {
     all
 }
 
-/// `<tab>/<unix ms>`, digits only, so a name from the CLI cannot reach another ref.
-pub fn parse_id(id: &str) -> Option<(usize, u64)> {
+/// `<tab key>/<unix ms>`: lowercase hex and digits only, so a name from the CLI cannot reach another ref.
+pub fn parse_id(id: &str) -> Option<(&str, u64)> {
     let (tab, at) = id.split_once('/')?;
-    let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
-    (digits(tab) && digits(at)).then_some((tab.parse().ok()?, at.parse().ok()?))
+    let digits = !at.is_empty() && at.len() <= 20 && at.bytes().all(|b| b.is_ascii_digit());
+    (valid_key(tab) && digits).then_some((tab, at.parse().ok()?))
+}
+
+/// A tab key that is safe in a ref name: 1 to 32 lowercase hex characters.
+pub fn valid_key(key: &str) -> bool {
+    (1..=32).contains(&key.len()) && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Splits a workspace's checkpoints into tab `tab`'s and earlier ones: those of tabs that are no
+/// longer open (`open` holds the open tabs' keys), such as before a restart that lost the tab.
+pub fn by_tab<'a>(
+    list: &'a [Checkpoint],
+    tab: &str,
+    open: &[&str],
+) -> (Vec<&'a Checkpoint>, Vec<&'a Checkpoint>) {
+    let mine = list.iter().filter(|c| c.tab == tab).collect();
+    let earlier = list
+        .iter()
+        .filter(|c| c.tab != tab && !open.contains(&c.tab.as_str()))
+        .collect();
+    (mine, earlier)
 }
 
 fn delete_refs(repo: &Repo, ids: &[String]) -> Result<(), String> {
@@ -484,7 +522,7 @@ fn diff(repo: &Repo, from: &str, to_tree: &str) -> Result<Vec<Change>, String> {
 pub fn restore(
     root: &Path,
     id: &str,
-    tab: usize,
+    tab: &str,
     limit: usize,
     trash: impl Fn(&Path) -> Result<(), String>,
 ) -> Result<Restored, String> {
@@ -590,7 +628,9 @@ mod tests {
         fs::write(dir.join("staged.txt"), "s\n").unwrap();
         sh(&dir, &["add", "staged.txt"]);
         let before = user_state(&dir);
-        let c = take(&dir, 7, "Fix the parser\nmore", 50).unwrap().unwrap();
+        let c = take(&dir, "a7", "Fix the parser\nmore", 50)
+            .unwrap()
+            .unwrap();
         assert_eq!(user_state(&dir), before);
         assert!(!dir.join(".git/logs/refs/cozzle").exists());
         assert_eq!(c.prompt, "Fix the parser");
@@ -610,7 +650,7 @@ mod tests {
     fn restores_modified_deleted_and_new_files() {
         let dir = repo_dir("restore");
         fs::write(dir.join("big.bin"), vec![0u8; MAX_FILE as usize + 1]).unwrap();
-        let c = take(&dir, 1, "turn", 50).unwrap().unwrap();
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
         assert!(!sh(&dir, &["ls-tree", "-r", "--name-only", &c.commit]).contains("big.bin"));
         fs::write(dir.join("a.txt"), "agent\n").unwrap();
         fs::remove_file(dir.join("gone.txt")).unwrap();
@@ -632,7 +672,7 @@ mod tests {
         );
         let index = fs::read(dir.join(".git/index")).unwrap();
         let trashed = std::cell::RefCell::new(Vec::new());
-        let done = restore(&dir, &c.id, 1, 50, |p| {
+        let done = restore(&dir, &c.id, "a1", 50, |p| {
             trashed.borrow_mut().push(p.to_path_buf());
             fs::remove_file(p).map_err(|e| e.to_string())
         })
@@ -649,7 +689,7 @@ mod tests {
         assert_eq!(fs::read(dir.join(".git/index")).unwrap(), index);
         // The restore itself can be undone.
         assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "a1\n");
-        restore(&dir, &done.before.id, 1, 50, |_| Ok(())).unwrap();
+        restore(&dir, &done.before.id, "a1", 50, |_| Ok(())).unwrap();
         assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "agent\n");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -657,11 +697,11 @@ mod tests {
     #[test]
     fn restore_after_a_commit_keeps_the_commit() {
         let dir = repo_dir("commit");
-        let c = take(&dir, 1, "", 50).unwrap().unwrap();
+        let c = take(&dir, "a1", "", 50).unwrap().unwrap();
         fs::write(dir.join("a.txt"), "committed\n").unwrap();
         sh(&dir, &["commit", "-qam", "user"]);
         let head = sh(&dir, &["rev-parse", "HEAD"]);
-        let done = restore(&dir, &c.id, 1, 50, |_| Ok(())).unwrap();
+        let done = restore(&dir, &c.id, "a1", 50, |_| Ok(())).unwrap();
         assert!(done.committed_since);
         assert_eq!(sh(&dir, &["rev-parse", "HEAD"]), head);
         assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "a1\n");
@@ -673,7 +713,7 @@ mod tests {
         let dir = repo_dir("prune");
         for i in 0..4 {
             fs::write(dir.join("a.txt"), format!("{i}\n")).unwrap();
-            take(&dir, 2, &format!("p{i}"), 3).unwrap();
+            take(&dir, "a2", &format!("p{i}"), 3).unwrap();
         }
         let kept = list(&dir);
         assert_eq!(
@@ -681,9 +721,33 @@ mod tests {
             ["p3", "p2", "p1"]
         );
         // Same files right after: the hook and the tab state reported one turn.
-        let again = take(&dir, 2, "p3", 3).unwrap().unwrap();
+        let again = take(&dir, "a2", "p3", 3).unwrap().unwrap();
         assert_eq!(again.id, kept[0].id);
         assert_eq!(list(&dir).len(), 3);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    // git 2.54's commit-tree ignores commit.gpgSign; this fails if any checkpoint call signs (`-S`).
+    fn never_runs_the_repositorys_signing_program() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = repo_dir("sign");
+        let marker = dir.join("signed-marker");
+        let script = dir.join(".git/fake-gpg");
+        fs::write(
+            &script,
+            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        sh(&dir, &["config", "commit.gpgSign", "true"]);
+        sh(&dir, &["config", "gpg.program", script.to_str().unwrap()]);
+        sh(&dir, &["config", "gpg.format", "openpgp"]);
+        fs::write(dir.join("a.txt"), "changed\n").unwrap();
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        restore(&dir, &c.id, "a1", 50, |_| Ok(())).unwrap();
+        assert!(!marker.exists(), "the repository's gpg.program ran");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -694,17 +758,43 @@ mod tests {
         fs::write(dir.join("x.txt"), "x").unwrap();
         // GIT_CEILING_DIRECTORIES is not set here, so the temp folder must not be inside a repository.
         if repo(&dir).is_none() {
-            assert_eq!(take(&dir, 1, "", 50).unwrap(), None);
+            assert_eq!(take(&dir, "a1", "", 50).unwrap(), None);
             assert!(list(&dir).is_empty());
         }
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn ids_are_digits_only() {
-        assert_eq!(parse_id("3/1700000000000"), Some((3, 1_700_000_000_000)));
-        for bad in ["", "3", "3/", "../x", "3/1/2", "a/1", "3/-1"] {
+    fn ids_are_hex_keys_and_digits() {
+        assert_eq!(parse_id("3/1700000000000"), Some(("3", 1_700_000_000_000)));
+        assert_eq!(parse_id("0a9f/12"), Some(("0a9f", 12)));
+        for bad in ["", "3", "3/", "../x", "3/1/2", "A/1", "g/1", "3/-1", "3/x"] {
             assert_eq!(parse_id(bad), None, "{bad}");
         }
+        assert!(take(Path::new("."), "../x", "", 50).is_err());
+    }
+
+    fn at(tab: &str, ms: u64) -> Checkpoint {
+        Checkpoint {
+            id: format!("{tab}/{ms}"),
+            commit: String::new(),
+            tab: tab.into(),
+            at_ms: ms,
+            prompt: String::new(),
+            before_restore: false,
+            head: None,
+        }
+    }
+
+    #[test]
+    fn closed_tabs_show_as_earlier_never_under_another_tab() {
+        // "7" is an old tab number from before restarts; "bb" is a tab that is still open.
+        let list = [at("aa", 3), at("7", 2), at("bb", 1), at("cc", 0)];
+        let (mine, earlier) = by_tab(&list, "aa", &["aa", "bb"]);
+        assert_eq!(mine.iter().map(|c| c.at_ms).collect::<Vec<_>>(), [3]);
+        assert_eq!(
+            earlier.iter().map(|c| c.tab.as_str()).collect::<Vec<_>>(),
+            ["7", "cc"]
+        );
     }
 }

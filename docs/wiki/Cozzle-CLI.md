@@ -295,7 +295,7 @@ The agent guide tells agents not to edit settings files and to ask the user inst
 
 ```
 cozzle search <query>                  # git grep in this workspace (path, line, text)
-cozzle checkpoint list                 # agent turn checkpoints of this workspace (id, tab, at_ms, prompt, files_changed_since)
+cozzle checkpoint list                 # agent turn checkpoints of this workspace (id, tab key, this_tab, at_ms, prompt, files_changed_since)
 cozzle checkpoint diff <id>            # files changed since (status A|D|M, path)
 cozzle checkpoint restore <id>         # asks you on the request card first; returns files, committed_since, undo
 cozzle git status                      # changed files (path, change)

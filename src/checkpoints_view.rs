@@ -11,7 +11,8 @@ use crate::checkpoints::{self as cp, Change, Checkpoint};
 /// Checkpoints of a workspace and the files changed since each (None while unknown).
 enum Listing {
     NotRepo,
-    List(Vec<(Checkpoint, Option<usize>)>),
+    /// Newest first, and the files changed since each by id.
+    List(Vec<Checkpoint>, HashMap<String, Option<usize>>),
 }
 
 #[derive(Default)]
@@ -36,6 +37,12 @@ impl CozzleApp {
         ws.remote.is_none().then(|| ws.root.clone())
     }
 
+    /// `Tab::key`, which names the tab's checkpoints across restarts.
+    fn tab_key(&self, tab: usize) -> Option<String> {
+        let (w, t) = self.find_tab(tab)?;
+        Some(self.workspaces[w].tabs[t].key.clone())
+    }
+
     /// Takes a checkpoint at the start of a turn in `tab`. `reply` answers the hook that asked.
     pub(super) fn take_checkpoint(
         &mut self,
@@ -44,7 +51,7 @@ impl CozzleApp {
         reply: Option<crate::ipc::Reply>,
         cx: &mut Context<Self>,
     ) {
-        let Some(root) = self.tab_root(tab) else {
+        let (Some(root), Some(key)) = (self.tab_root(tab), self.tab_key(tab)) else {
             if let Some(reply) = reply {
                 reply.try_send(Err("no local workspace".into())).ok();
             }
@@ -54,7 +61,7 @@ impl CozzleApp {
         cx.spawn(async move |this, cx| {
             let work = root.clone();
             let taken = cx
-                .background_spawn(async move { cp::take(&work, tab, &prompt, limit) })
+                .background_spawn(async move { cp::take(&work, &key, &prompt, limit) })
                 .await;
             if let Some(reply) = reply {
                 let answer = match &taken {
@@ -85,11 +92,14 @@ impl CozzleApp {
                 .background_spawn(async move {
                     let list = cp::list(&work);
                     let counts = cp::counts(&work, &list);
-                    list.into_iter().zip(counts).collect::<Vec<_>>()
+                    let counts = list.iter().map(|c| c.id.clone()).zip(counts).collect();
+                    (list, counts)
                 })
                 .await;
             this.update(cx, |this, cx| {
-                this.checkpoints.lists.insert(root, Listing::List(listed));
+                this.checkpoints
+                    .lists
+                    .insert(root, Listing::List(listed.0, listed.1));
                 cx.notify();
             })
             .ok();
@@ -100,7 +110,7 @@ impl CozzleApp {
     /// A turn ended in `tab`: the counts are stale.
     pub(super) fn checkpoint_turn_ended(&mut self, tab: usize, cx: &mut Context<Self>) {
         if let Some(root) = self.tab_root(tab)
-            && matches!(self.checkpoints.lists.get(&root), Some(Listing::List(_)))
+            && matches!(self.checkpoints.lists.get(&root), Some(Listing::List(..)))
         {
             self.refresh_checkpoints(root, cx);
         }
@@ -146,12 +156,13 @@ impl CozzleApp {
         reply: Option<crate::ipc::Reply>,
         cx: &mut Context<Self>,
     ) {
-        if self.checkpoints.busy {
+        let key = self.tab_key(tab).filter(|_| !self.checkpoints.busy);
+        let Some(key) = key else {
             if let Some(reply) = reply {
                 reply.try_send(Err("a restore is running".into())).ok();
             }
             return;
-        }
+        };
         self.checkpoints.busy = true;
         self.checkpoints.confirm = None;
         self.checkpoints.open = None;
@@ -162,7 +173,7 @@ impl CozzleApp {
             let done = cx
                 .background_spawn(async move {
                     let top = work.clone();
-                    cp::restore(&work, &id, tab, limit, |path| {
+                    cp::restore(&work, &id, &key, limit, |path| {
                         crate::file_ops::trash(&top, path)
                     })
                 })
@@ -229,6 +240,7 @@ impl CozzleApp {
             }
             (Some("list"), _) => {
                 let reply = reply.clone();
+                let mine = tab.and_then(|t| self.tab_key(t)).unwrap_or_default();
                 cx.background_spawn(async move {
                     let list = cp::list(&root);
                     let counts = cp::counts(&root, &list);
@@ -238,6 +250,7 @@ impl CozzleApp {
                         .map(|(c, n)| {
                             let mut v = c.to_json();
                             v["files_changed_since"] = json!(n);
+                            v["this_tab"] = json!(c.tab == mine);
                             v
                         })
                         .collect();
@@ -347,16 +360,25 @@ impl CozzleApp {
     pub(super) fn render_checkpoints(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let tab = self.active_tab_id()?;
         let root = self.tab_root(tab)?;
-        let rows: Vec<&(Checkpoint, Option<usize>)> = match self.checkpoints.lists.get(&root)? {
-            Listing::NotRepo => Vec::new(),
-            Listing::List(list) => {
-                let mine: Vec<_> = list.iter().filter(|(c, _)| c.tab == tab).collect();
-                if mine.is_empty() {
+        let key = self.tab_key(tab)?;
+        let (mine, earlier, counts) = match self.checkpoints.lists.get(&root)? {
+            Listing::NotRepo => (Vec::new(), Vec::new(), None),
+            Listing::List(list, counts) => {
+                let open: Vec<&str> = self
+                    .workspaces
+                    .iter()
+                    .flat_map(|ws| &ws.tabs)
+                    .map(|t| t.key.as_str())
+                    .collect();
+                let (mine, earlier) = cp::by_tab(list, &key, &open);
+                if mine.is_empty() && earlier.is_empty() {
                     return None;
                 }
-                mine
+                (mine, earlier, Some(counts))
             }
         };
+        let files = |c: &Checkpoint| counts.and_then(|n| n.get(&c.id).copied().flatten());
+        let total = mine.len() + earlier.len();
         let folded = self.checkpoints.folded;
         let header = div()
             .id("checkpoints-head")
@@ -394,31 +416,47 @@ impl CozzleApp {
                 div()
                     .text_size(px(theme::TEXT_CAPTION))
                     .text_color(theme::text_muted())
-                    .child(rows.len().to_string()),
+                    .child(total.to_string()),
             );
-        let body = if rows.is_empty() {
-            div()
-                .px(px(6.))
-                .py(px(4.))
-                .text_size(px(theme::TEXT_CAPTION))
-                .text_color(theme::text_muted())
-                .child(tr("app.checkpoints.not_repo"))
-                .into_any_element()
-        } else {
-            div()
-                .id("checkpoints-rows")
-                .max_h(px(240.))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .children(
-                    rows.into_iter()
-                        .enumerate()
-                        .map(|(i, (c, n))| self.checkpoint_row(i, &root, tab, c, *n, cx)),
-                )
-                .into_any_element()
-        };
+        let body =
+            if total == 0 {
+                div()
+                    .px(px(6.))
+                    .py(px(4.))
+                    .text_size(px(theme::TEXT_CAPTION))
+                    .text_color(theme::text_muted())
+                    .child(tr("app.checkpoints.not_repo"))
+                    .into_any_element()
+            } else {
+                div()
+                    .id("checkpoints-rows")
+                    .max_h(px(240.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .children(
+                        mine.iter()
+                            .enumerate()
+                            .map(|(i, c)| self.checkpoint_row(i, &root, tab, c, files(c), cx)),
+                    )
+                    // Checkpoints of tabs that are gone (closed, or lost in a restart), never under another tab.
+                    .when(!earlier.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .px(px(6.))
+                                .pt(px(6.))
+                                .text_size(px(theme::TEXT_CAPTION))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::text_muted())
+                                .child(tr("app.checkpoints.earlier")),
+                        )
+                    })
+                    .children(earlier.iter().enumerate().map(|(i, c)| {
+                        self.checkpoint_row(mine.len() + i, &root, tab, c, files(c), cx)
+                    }))
+                    .into_any_element()
+            };
         Some(
             div()
                 .flex_shrink_0()

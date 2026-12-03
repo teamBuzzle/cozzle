@@ -293,7 +293,7 @@ cozzle settings --scope workspace
 
 ```
 cozzle search <검색어>                 # 이 워크스페이스에서 git grep (path, line, text)
-cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab, at_ms, prompt, files_changed_since)
+cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab 키, this_tab, at_ms, prompt, files_changed_since)
 cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M, path)
 cozzle checkpoint restore <id>         # 먼저 요청 카드에서 묻습니다. files, committed_since, undo를 돌려줌
 cozzle git status                      # 바뀐 파일 (path, change)

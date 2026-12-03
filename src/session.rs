@@ -89,6 +89,8 @@ pub struct SavedWorkspace {
 pub struct SavedTab {
     /// 탭 id. 다시 켜도 같은 id를 써서 지난 실행의 알림이 그 탭으로 간다.
     pub id: Option<usize>,
+    /// `Tab::key`. Older files do not have it.
+    pub key: Option<String>,
     pub kind: TabKind,
     pub cwd: PathBuf,
     pub title: Option<String>,
@@ -201,6 +203,7 @@ fn to_json(saved: &Saved) -> Value {
             "layout": ws.layout,
             "tabs": ws.tabs.iter().map(|tab| json!({
                 "id": tab.id,
+                "key": tab.key,
                 "kind": kind_name(tab.kind),
                 "cwd": tab.cwd,
                 "title": tab.title,
@@ -262,6 +265,10 @@ fn from_json(value: &Value) -> Option<Saved> {
                         });
                         Some(SavedTab {
                             id: tab["id"].as_u64().map(|id| id as usize),
+                            key: tab["key"]
+                                .as_str()
+                                .filter(|k| crate::checkpoints::valid_key(k))
+                                .map(str::to_owned),
                             kind,
                             cwd: PathBuf::from(tab["cwd"].as_str().unwrap_or_default()),
                             title: text(&tab["title"]),
@@ -520,6 +527,7 @@ mod tests {
                 tabs: vec![
                     SavedTab {
                         id: Some(7),
+                        key: Some("0123456789abcdef".into()),
                         kind: TabKind::Shell,
                         cwd: "/tmp/a/src".into(),
                         title: Some("dev".into()),
@@ -535,6 +543,7 @@ mod tests {
                     },
                     SavedTab {
                         id: None,
+                        key: None,
                         kind: TabKind::Browser,
                         cwd: "/tmp/a".into(),
                         title: None,
@@ -550,6 +559,7 @@ mod tests {
                     },
                     SavedTab {
                         id: None,
+                        key: None,
                         kind: TabKind::Editor,
                         cwd: "/tmp/a".into(),
                         title: None,
@@ -565,6 +575,7 @@ mod tests {
                     },
                     SavedTab {
                         id: None,
+                        key: None,
                         kind: TabKind::Graph,
                         cwd: "/tmp/a".into(),
                         title: None,
@@ -625,6 +636,9 @@ mod tests {
         assert_eq!(back.workspaces[0].remote.as_deref(), Some("me@h:/srv"));
         let tabs = &back.workspaces[0].tabs;
         assert_eq!(tabs[0].resume.as_ref().unwrap().1, "abc-123");
+        // The checkpoint key survives a restart.
+        assert_eq!(tabs[0].key.as_deref(), Some("0123456789abcdef"));
+        assert_eq!(tabs[1].key, None);
         assert_eq!((tabs[0].cont, tabs[3].cont), (None, Some("gemini")));
         // Only table agents with a documented resume line come back; the line is never read from the file.
         let odd = json!({"workspaces": [{"root": "/a", "tabs": [
@@ -654,6 +668,7 @@ mod tests {
     fn restore_round_trips_scrollback_and_unsaved_buffers() {
         let tab = |kind, restore| SavedTab {
             id: None,
+            key: None,
             kind,
             cwd: "/tmp/a".into(),
             title: None,

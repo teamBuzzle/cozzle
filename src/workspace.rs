@@ -50,6 +50,9 @@ pub enum FileNotice {
 pub struct Tab {
     /// 탭을 닫아 순서가 바뀌어도 같은 탭을 찾을 수 있게 붙이는 번호.
     pub id: usize,
+    /// Random key kept across restarts (`id` may change on restore and is reused later). Names the
+    /// tab's agent turn checkpoints.
+    pub key: String,
     pub kind: TabKind,
     pub cwd: PathBuf,
     /// 사용자가 붙인 이름. 없으면 종류나 페이지 제목을 쓴다.
@@ -126,6 +129,7 @@ impl Tab {
     pub fn new(kind: TabKind, cwd: PathBuf) -> Self {
         Self {
             id: NEXT_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            key: crate::ipc::token()[..16].to_owned(),
             kind,
             cwd,
             title: None,
@@ -673,6 +677,10 @@ pub fn quiet_git(dir: &Path) -> Command {
     let mut pairs: Vec<(String, String)> = [
         // Signature checks run gpg/ssh programs named by the repository config.
         ("log.showSignature", "false"),
+        // Nothing run through here is a commit the user asked for (those use plain git and keep
+        // signing), so never sign either.
+        ("commit.gpgSign", "false"),
+        ("tag.gpgSign", "false"),
         ("gpg.program", ""),
         ("gpg.openpgp.program", ""),
         ("gpg.x509.program", ""),

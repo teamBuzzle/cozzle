@@ -198,16 +198,29 @@ impl CozzleApp {
         true
     }
 
+    /// Who asks: the agent running in the asking tab (cozzle itself relays requests from Codex and
+    /// other agents too), or a neutral "The agent".
+    fn asker(&self, tab: Option<usize>, cx: &App) -> String {
+        tab.and_then(|id| self.find_tab(id))
+            .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.as_ref())
+            .and_then(|term| Self::terminal_cli(term, cx))
+            .map_or_else(|| tr("app.ask.the_agent").to_owned(), |c| c.label.to_owned())
+    }
+
     /// 알림 제목·본문: 권한은 도구와 명령·파일 한 줄, 질문은 문항마다 질문과 선택지.
     fn ask_text(&self, ask: &Ask, tab: Option<usize>, cx: &App) -> (String, String) {
         let place = tab.map(|id| self.alert_source(id, cx)).unwrap_or_default();
         let who = ask.agent.as_ref().map_or_else(String::new, |a| format!(" ({a})"));
+        let agent = self.asker(tab, cx);
         let title = if ask.is_question() {
-            tr_args("app.ask.question_title", &[("who", &who), ("name", &place)])
+            tr_args(
+                "app.ask.question_title",
+                &[("agent", &agent), ("who", &who), ("name", &place)],
+            )
         } else {
             tr_args(
                 "app.ask.permission_title",
-                &[("tool", &ask.tool), ("who", &who), ("name", &place)],
+                &[("agent", &agent), ("tool", &ask.tool), ("who", &who), ("name", &place)],
             )
         };
         let body = if ask.is_question() {
@@ -659,12 +672,13 @@ impl CozzleApp {
             .agent
             .as_ref()
             .map_or_else(String::new, |a| format!(" ({a})"));
+        let agent = self.asker(pending.tab, cx);
         let title = if ask.is_question() {
-            tr_args("app.ask.card_question", &[("who", &who)])
+            tr_args("app.ask.card_question", &[("agent", &agent), ("who", &who)])
         } else {
             tr_args(
                 "app.ask.card_permission",
-                &[("who", &who), ("tool", &ask.tool)],
+                &[("agent", &agent), ("who", &who), ("tool", &ask.tool)],
             )
         };
         let place = pending

@@ -8386,6 +8386,7 @@ impl CozzleApp {
                             .map(|c| c.id);
                         crate::session::SavedTab {
                             id: Some(tab.id),
+                            key: Some(tab.key.clone()),
                             kind: tab.kind,
                             title: tab.title.clone(),
                             url: tab
@@ -8678,6 +8679,9 @@ impl CozzleApp {
                         let mut tab = crate::workspace::Tab::new(saved.kind, cwd);
                         if let Some(id) = saved.id.filter(|id| *id >= floor && used.insert(*id)) {
                             tab.id = id;
+                        }
+                        if let Some(key) = &saved.key {
+                            tab.key = key.clone();
                         }
                         tab.title = saved.title.clone();
                         tab.url = saved.url.clone();
@@ -9273,6 +9277,7 @@ mod tests {
     fn saved_with_tabs(ids: &[usize]) -> crate::session::Saved {
         let tab = |id: &usize| crate::session::SavedTab {
             id: Some(*id),
+            key: None,
             kind: crate::workspace::TabKind::Editor,
             cwd: "/tmp".into(),
             title: None,
