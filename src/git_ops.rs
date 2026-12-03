@@ -1237,12 +1237,22 @@ mod tests {
     }
 
     /// The cozzle-cli of this build: in the first folder above the test executable that has one.
-    /// Cargo puts test executables in `target/<profile>/deps/` or, with the newer build folder layout,
-    /// deeper under `target/<profile>/build/`.
+    /// Cargo puts test executables in `target/<profile>/deps/`, deeper under `target/<profile>/build/`
+    /// with the newer layout, or in a separate build dir (`CARGO_BUILD_BUILD_DIR`); the binaries
+    /// then stay in the target dir.
     fn test_cli() -> Option<std::path::PathBuf> {
         let exe = std::env::current_exe().ok()?;
         let name = format!("cozzle-cli{}", std::env::consts::EXE_SUFFIX);
-        let cli = exe.ancestors().skip(1).map(|dir| dir.join(&name)).find(|p| p.is_file());
+        let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+        let target = std::env::var_os("CARGO_TARGET_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target"));
+        let cli = exe
+            .ancestors()
+            .skip(1)
+            .map(|dir| dir.join(&name))
+            .chain([target.join(profile).join(&name)])
+            .find(|p| p.is_file());
         assert!(cli.is_some(), "cargo build first: no {name} above {}", exe.display());
         cli
     }

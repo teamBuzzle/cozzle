@@ -146,7 +146,7 @@ impl CozzleApp {
             self.alert(tr("policy.off"), String::new(), false);
             return false;
         }
-        let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+        let real = dunce::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
         let has_agent = |this: &Self, tab: usize| {
             this.tab_ref(tab)
                 .and_then(|t| Self::terminal_agent(t.terminal.as_ref()?, cx))
