@@ -53,9 +53,26 @@ To work in a folder on another machine, open it as a remote workspace. Its termi
 - Agents run on the remote host: type `claude` or `codex` in the terminal as on your machine. The cozzle CLI bridge (`cozzle browser`, `cozzle notify` and the rest) is not forwarded, so remote agents cannot drive the cozzle browser or open tabs.
 - Terminals survive an app restart like local ones, and remote workspaces are saved with the session and reconnect on launch.
 - When a terminal cannot connect (ssh exits with 255) or the connection ends abnormally, the workspace shows **Can't connect** or **Connection closed** with **Retry**, which opens a new terminal.
-- The Files, Source Control and Search panels show **Local folders only** for a remote workspace. Editing remote files and Git actions are not supported yet; use the terminal.[^remote]
+
+#### Files, search and Git on the server
+
+The Files, Search and Source Control panels, the file editor and Git graph tabs work on the remote folder. cozzle installs nothing on the server; it runs the server's own tools over the terminals' shared connection.[^remote-fs]
+
+| Panel | What runs on the server |
+|---|---|
+| Files | `find` lists the folder and each open subfolder in one round trip |
+| File editor | `cat` opens a file (2 MB at most, text only); a save writes a temp file next to it, keeps its mode and moves it into place with `mv` |
+| Search | `rg` when the server has it, otherwise `grep -r`; replace reads and saves each file like the editor |
+| Source Control and Git graph | the server's `git`, with the same safety settings as for a local folder (no hooks, filters or fsmonitor on background reads) |
+
+- These background calls never ask for a password (`BatchMode`). They share the connection a terminal opened, so if your host needs a password, keep a terminal of that workspace open.
+- The panels read the server when you open or switch to them, after a save or a Git action, when the cozzle window comes back to the front, and otherwise every 10 seconds. Open editor tabs check for changes every 10 seconds; a tab with unsaved edits shows the changed-on-disk notice instead of reloading.
+- While the server is read, panels and editor tabs show **Loading…**. When it cannot be reached they show **Can't connect** with **Retry**; the window does not wait for the server.
+- Names from the server are only shown and opened inside the workspace folder: entries with `/`, `..` or control characters are dropped, and every path and argument is quoted for the remote shell.
+- Not on remote folders: rewording, dropping or squashing a commit in the Git graph (it says **Not available on remote folders**), language servers, renaming, deleting and creating files from the Files panel, and moving new files to the Trash when you discard them.
 
 [^remote]: [src/remote.rs](../../src/remote.rs)
+[^remote-fs]: [src/remote_fs.rs](../../src/remote_fs.rs), [src/remote_view.rs](../../src/remote_view.rs)
 
 ### Worktree per agent
 

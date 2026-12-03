@@ -402,15 +402,18 @@ impl CozzleApp {
         let loading = ws.repos_stale || ws.repos_busy;
         let root = ws.root.clone();
         let busy = self.git_busy.contains(&root);
+        let unreachable = self.remote_repos_status(cx);
+        let offline = unreachable.is_some();
         div()
             .flex()
             .flex_col()
             .pb(px(8.))
-            .when(ws.repos.is_empty() && loading, |d| {
+            .children(unreachable)
+            .when(ws.repos.is_empty() && loading && !offline, |d| {
                 d.child(note(tr("app.git.loading_repos")))
             })
             // 저장소가 없으면 워크스페이스 폴더를 저장소로 만들 수 있게 한다.
-            .when(ws.repos.is_empty() && !loading, |d| {
+            .when(ws.repos.is_empty() && !loading && !offline, |d| {
                 d.child(note(tr("app.git.no_repo"))).child(
                     div().px(px(10.)).child(
                         div()

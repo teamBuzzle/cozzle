@@ -279,6 +279,10 @@ pub struct CozzleApp {
     /// Open Remote Folder's address field is open; inside, the locale key of the last error.
     remote_ask: Option<Option<&'static str>>,
     remote_input: Entity<InputState>,
+    /// Editor tabs of remote files being read, by tab id: None while reading, then the result.
+    remote_loads: std::collections::HashMap<usize, Option<remote_view::Loaded>>,
+    /// Remote editor files are being checked for changes on the server.
+    remote_checking: bool,
     /// The "Try with Several Agents" form under a repository workspace, and its task field.
     fanout_ask: Option<worktree_view::FanOut>,
     fanout_input: Entity<InputState>,
@@ -673,6 +677,8 @@ impl CozzleApp {
             worktree_input,
             remote_ask: None,
             remote_input,
+            remote_loads: Default::default(),
+            remote_checking: false,
             fanout_ask: None,
             fanout_input,
             compare_pick: Vec::new(),
@@ -830,6 +836,7 @@ impl CozzleApp {
                 for view in this.visible_graphs() {
                     view.update(cx, |v, cx| v.auto_fetch(cx));
                 }
+                this.refresh_remote_on_focus(window, cx);
             }
             // 창이 돌아오면 보이는 탭의 알림·대기 테두리를 본 것으로 칠하게 다시 그린다.
             cx.notify();
@@ -880,9 +887,12 @@ impl CozzleApp {
         cx.spawn(async move |this, cx| {
             loop {
                 let alive = this.update(cx, |this, cx| {
-                    this.refresh_marks(cx);
+                    // A remote workspace is read over the network, so its panels poll less often.
+                    if this.remote_poll_due() {
+                        this.refresh_marks(cx);
+                        this.refresh_repos(cx);
+                    }
                     this.reload_settings(cx);
-                    this.refresh_repos(cx);
                 });
                 if alive.is_err() {
                     break;
@@ -983,7 +993,16 @@ impl CozzleApp {
         let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
             return;
         };
-        if self.panel != Panel::Files || ws.marks_busy {
+        if self.panel != Panel::Files {
+            return;
+        }
+        if ws.remote.is_some() {
+            self.refresh_remote_files(cx);
+        }
+        let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
+            return;
+        };
+        if ws.marks_busy {
             return;
         }
         ws.marks_busy = true;
@@ -1446,15 +1465,35 @@ impl CozzleApp {
         ws.repos_busy = true;
         ws.repos_stale = false;
         let root = ws.root.clone();
+        let remote = ws.remote.is_some();
         cx.spawn(async move |this, cx| {
             let read_root = root.clone();
-            let repos = cx
-                .background_spawn(async move { ws_git::repos(&read_root) })
+            let read = cx
+                .background_spawn(async move {
+                    // Git failures look like "no repository", so first check the server answers.
+                    if remote {
+                        crate::remote_fs::list_dirs(std::slice::from_ref(&read_root))?;
+                    }
+                    Ok::<_, String>(ws_git::repos(&read_root))
+                })
                 .await;
             this.update(cx, |this, cx| {
                 if let Some(w) = this.ws_index(&root) {
                     let ws = &mut this.workspaces[w];
                     ws.repos_busy = false;
+                    let repos = match read {
+                        Ok(repos) => {
+                            if remote {
+                                ws.remote_files.error = None;
+                            }
+                            repos
+                        }
+                        Err(error) => {
+                            ws.remote_files.error = Some(error);
+                            cx.notify();
+                            return;
+                        }
+                    };
                     if ws.repos != repos {
                         ws.repos = repos;
                         cx.notify();
@@ -1571,7 +1610,8 @@ impl CozzleApp {
     /// 단축키로 커밋·올리기할 저장소. 정하지 못하면 알리고 None.
     fn target_repo(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<PathBuf> {
         let w = self.active_workspace;
-        if self.workspaces[w].repos.is_empty() {
+        // A server is not read on the UI thread; its list fills in the background.
+        if self.workspaces[w].repos.is_empty() && self.workspaces[w].remote.is_none() {
             self.workspaces[w].refresh_git();
         }
         let target = self.shortcut_repo(window, cx);
@@ -3354,6 +3394,9 @@ impl CozzleApp {
         let Some(file) = self.tab_mut(id).and_then(|t| t.file.clone()) else {
             return;
         };
+        if crate::remote::locate(&file).is_some() {
+            return self.reload_remote(id, editor, file, window, cx);
+        }
         match ws_git::read_text(&file) {
             Ok(text) => {
                 editor.update(cx, |state, cx| {
@@ -3551,9 +3594,14 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<usize, String> {
-        let path = path
-            .canonicalize()
-            .map_err(|e| format!("파일을 찾지 못했습니다: {e}"))?;
+        // A remote file is read in the background once its tab shows (`ensure_editor`).
+        let remote = crate::remote::locate(path).is_some();
+        let path = if remote {
+            path.to_path_buf()
+        } else {
+            path.canonicalize()
+                .map_err(|e| format!("파일을 찾지 못했습니다: {e}"))?
+        };
         let open = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
             ws.tabs
                 .iter()
@@ -3568,7 +3616,11 @@ impl CozzleApp {
                 (w, t)
             }
             None => {
-                let text = ws_git::read_text(&path)?;
+                let text = if remote {
+                    None
+                } else {
+                    Some(ws_git::read_text(&path)?)
+                };
                 // 파일이 든 워크스페이스에 연다. 어디에도 없으면 지금 워크스페이스.
                 let w = self
                     .workspaces
@@ -3580,7 +3632,7 @@ impl CozzleApp {
                 let cwd = path
                     .parent()
                     .map_or_else(|| self.workspaces[w].root.clone(), Path::to_path_buf);
-                let editor = self.make_editor(&path, text, window, cx);
+                let editor = text.map(|text| self.make_editor(&path, text, window, cx));
                 let reuse = preview
                     .then(|| self.workspaces[w].tabs.iter().position(|tab| tab.preview))
                     .flatten();
@@ -3599,10 +3651,20 @@ impl CozzleApp {
                 tab.dirty = false;
                 tab.preview = preview;
                 tab.markdown_view = code_editor::is_markdown(&path);
-                tab.modified = ws_git::modified_time(&path);
-                tab.editor = Some(editor);
+                tab.modified = if remote {
+                    None
+                } else {
+                    ws_git::modified_time(&path)
+                };
+                tab.editor = editor;
                 tab.file = Some(path);
+                if remote {
+                    tab.file_notice = None;
+                    tab.cursor = line.map(|l| (l.saturating_sub(1), 0));
+                }
+                let id = tab.id;
                 ws.open = true;
+                self.remote_loads.remove(&id);
                 (w, t)
             }
         };
@@ -3633,7 +3695,10 @@ impl CozzleApp {
             .filter(|root| path.starts_with(root))
             .max_by_key(|root| root.as_os_str().len());
         let editor = code_editor::new_editor(path, project, text, window, cx);
-        crate::lsp::attach(&editor, path, project, window, cx);
+        // Language servers run here and cannot read a server's files.
+        if crate::remote::locate(path).is_none() {
+            crate::lsp::attach(&editor, path, project, window, cx);
+        }
         crate::blame::attach(&editor, path, cx);
         cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if !matches!(event, InputEvent::Change) {
@@ -3671,33 +3736,17 @@ impl CozzleApp {
         }
         let (id, file) = (tab.id, tab.file.clone().unwrap_or_default());
         let recovered = tab.recovered.clone();
-        let cursor = tab.cursor;
+        if recovered.is_none() && crate::remote::locate(&file).is_some() {
+            return self.load_remote_editor(id, file, window, cx);
+        }
         let read = match recovered.clone() {
             Some(text) => Ok(text),
             None => ws_git::read_text(&file),
         };
         match read {
             Ok(text) => {
-                let editor = self.make_editor(&file, text, window, cx);
-                if let Some((line, column)) = cursor {
-                    editor.update(cx, |state, cx| {
-                        state.set_cursor_position(
-                            gpui_kit::component::input::Position::new(line, column),
-                            window,
-                            cx,
-                        )
-                    });
-                }
-                if let Some(tab) = self.tab_mut(id) {
-                    tab.editor = Some(editor);
-                    tab.modified = ws_git::modified_time(&file);
-                    // 저장하지 않았던 글은 고친 탭으로 되살린다.
-                    tab.dirty = recovered.is_some();
-                    tab.recovered = None;
-                    tab.cursor = None;
-                }
-                // 복원한 편집 탭도 열자마자 입력을 받는다.
-                self.focus_active(window, cx);
+                let modified = ws_git::modified_time(&file);
+                self.install_editor(id, &file, text, modified, recovered.is_some(), window, cx);
             }
             Err(error) => {
                 self.alert_at(
@@ -3711,16 +3760,61 @@ impl CozzleApp {
         }
     }
 
+    /// Gives editor tab `id` its editor with `text`. `recovered` text was unsaved, so the tab stays dirty.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn install_editor(
+        &mut self,
+        id: usize,
+        file: &Path,
+        text: String,
+        modified: Option<std::time::SystemTime>,
+        recovered: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cursor) = self.tab_mut(id).map(|t| t.cursor) else {
+            return;
+        };
+        let editor = self.make_editor(file, text, window, cx);
+        if let Some((line, column)) = cursor {
+            editor.update(cx, |state, cx| {
+                state.set_cursor_position(
+                    gpui_kit::component::input::Position::new(line, column),
+                    window,
+                    cx,
+                )
+            });
+        }
+        if let Some(tab) = self.tab_mut(id) {
+            tab.editor = Some(editor);
+            tab.modified = modified;
+            // 저장하지 않았던 글은 고친 탭으로 되살린다.
+            tab.dirty = recovered;
+            tab.recovered = None;
+            tab.cursor = None;
+        }
+        // 복원한 편집 탭도 열자마자 입력을 받는다.
+        if self.active_tab_id() == Some(id) {
+            self.focus_active(window, cx);
+        }
+    }
+
     /// 편집 탭 파일이 디스크에서 바뀌었는지 2초마다 본다. 고치지 않은 탭은 다시 읽고,
     /// 고치던 탭은 덮어쓰지 않고 알린다.
     fn watch_files(window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
-            loop {
+            for tick in 1usize.. {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(2))
                     .await;
                 if this
-                    .update_in(cx, |this, window, cx| this.check_files(window, cx))
+                    .update_in(cx, |this, window, cx| {
+                        this.check_files(window, cx);
+                        // Files on a server are asked about less often.
+                        if tick % 5 == 0 {
+                            this.check_remote_files(window, cx);
+                        }
+                    })
                     .is_err()
                 {
                     break;
@@ -3810,6 +3904,11 @@ impl CozzleApp {
         let (Some(file), Some(editor)) = (tab.file.clone(), tab.editor.clone()) else {
             return Ok(());
         };
+        if crate::remote::locate(&file).is_some() {
+            let text = editor.read(cx).value().to_string();
+            self.save_remote(id, file, text, cx);
+            return Ok(());
+        }
         if let Err(error) = std::fs::write(&file, editor.read(cx).value().as_bytes()) {
             let reason = ws_git::io_reason(&error);
             let tab = &mut self.workspaces[w].tabs[t];
@@ -6927,6 +7026,12 @@ impl CozzleApp {
                 .child(browser.clone())
                 .into_any_element();
         }
+        if tab.editor.is_none()
+            && let Some(state) = self.remote_loads.get(&tab.id)
+        {
+            let error = state.as_ref().and_then(|r| r.as_ref().err());
+            return remote_view::load_body(tab.id, error.map(String::as_str), cx);
+        }
         if let Some(editor) = &tab.editor {
             let markdown = tab.file.as_deref().is_some_and(code_editor::is_markdown);
             let markdown_shown = markdown && tab.markdown_view;
@@ -7347,11 +7452,7 @@ impl CozzleApp {
         .when(self.panel == Panel::Settings, |b| b.bg(theme::selection()))
         .on_click(toggle(Panel::Settings));
 
-        let remote = self.workspaces[self.active_workspace].remote.is_some();
         let body: AnyElement = match self.panel {
-            Panel::Files | Panel::SourceControl | Panel::Search if remote => {
-                remote_view::local_only()
-            }
             Panel::Files => self.render_files(cx).into_any_element(),
             Panel::SourceControl => self.render_changes(cx).into_any_element(),
             Panel::Search => self.render_search(cx).into_any_element(),
@@ -7448,7 +7549,13 @@ impl CozzleApp {
             .filter(|(dir, _)| dir == root)
             .map(|(_, is_dir)| new_row(0, *is_dir));
 
-        div().flex().flex_col().gap(px(1.)).children(top).children(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .children(self.remote_files_status(workspace, cx))
+            .children(top)
+            .children(
             rows.into_iter().enumerate().flat_map(|(index, row)| {
                 let below = creating
                     .as_ref()
@@ -8457,6 +8564,10 @@ impl CozzleApp {
                         saved.kind != TabKind::Subagent
                             && (saved.kind != TabKind::Editor
                                 || saved.file.as_ref().is_some_and(|f| f.is_file())
+                                // A remote file is checked when its tab loads.
+                                || saved.file.as_deref().is_some_and(|f| {
+                                    crate::remote::locate(f).is_some()
+                                })
                                 || saved.restore.buffer.is_some())
                     })
                     .map(|(index, saved)| {

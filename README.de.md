@@ -53,7 +53,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 
 **Workspaces, Tabs und Bereiche** ([Details](docs/wiki/Workspaces-and-Tabs.md))
 - Öffne mehrere Projektordner als Workspaces, jeder mit eigenen Tabs.
-- **Remote-Ordner öffnen …** öffnet `benutzer@host:/pfad` über das `ssh` des Systems: Terminals und Agenten laufen auf diesem Host und verbinden sich nach einem Neustart wieder (Datei- und Git-Panels nur für lokale Ordner) ([Details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
+- **Remote-Ordner öffnen …** öffnet `benutzer@host:/pfad` über das `ssh` des Systems: Terminals und Agenten laufen auf diesem Host und verbinden sich nach einem Neustart wieder; Dateien-, Such- und Quellcodeverwaltungs-Panel und der Editor arbeiten über dieselbe Verbindung auf dem Server ([Details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - Vier Arten von Tabs: Terminal, Browser, Git-Graph und Dateieditor.
 - Teile die Ansicht in Bereiche, jeder mit eigener Tableiste; zieh einen Tab an den Rand eines Bereichs, um dort zu teilen, und zieh an einer Grenze, um die Größe zu ändern.
 - Tabs umbenennen, umsortieren, duplizieren und schließen; das Symbol eines Tabs zeigt das Programm oder die Seite darin.

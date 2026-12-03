@@ -488,6 +488,11 @@ impl CozzleApp {
                 "target": ws.remote.as_ref().map(crate::remote::Target::spec),
                 "error": ws.remote_error,
                 "name": ws.name,
+                "files_error": ws.remote_files.error,
+                "repos": ws.repos.iter().map(|r| serde_json::json!({
+                    "branch": r.branch,
+                    "changes": r.changes.iter().map(|c| c.path.clone()).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
             })),
             "remote_ask": self.remote_ask.map(|e| e.map(tr)),
             "settings_focus": self.settings_focused(window),
