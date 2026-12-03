@@ -65,7 +65,7 @@ while IFS="$(printf '\t')" read -r wt branch lock; do
     grep -Fxq -- "$(git -C "$root" log -1 --format=%s "$sha")" "$subjects" || left=$((left + 1))
   done
   if [ $left -gt 0 ]; then
-    kept="$kept\n  $name: main에 없는 커밋 $left개"; continue
+    kept="$kept\n  $name: main에 없는 커밋 ${left}개"; continue
   fi
   [ -z "$lock" ] || act "$name 잠금 풀기(끝난 pid)" git -C "$root" worktree unlock "$wt"
   act "$name 지우기 + 브랜치 $branch" sh -c 'git -C "$1" worktree remove "$2" && git -C "$1" branch -D "$3"' _ "$root" "$wt" "$branch"
