@@ -1119,5 +1119,11 @@
   "editor.rename.preview": "確認して適用",
   "editor.rename.apply": "適用: {files} ファイルの {n} か所",
   "editor.rename.none": "ここは名前を変更できません",
-  "editor.rename.failed": "一部のファイルで名前を変更できませんでした"
+  "editor.rename.failed": "一部のファイルで名前を変更できませんでした",
+  "editor.key.expand_selection": "選択範囲を拡大",
+  "editor.key.shrink_selection": "選択範囲を縮小",
+  "editor.key.toggle_soft_wrap": "折り返しの切り替え",
+  "editor.key.toggle_whitespace": "空白文字の表示を切り替え",
+  "editor.key.add_cursor_above": "上にカーソルを追加",
+  "editor.key.add_cursor_below": "下にカーソルを追加"
 }

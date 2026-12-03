@@ -46,6 +46,10 @@ actions!(
         FormatDocument,
         WorkspaceSymbols,
         ApplyRename,
+        ExpandSelection,
+        ShrinkSelection,
+        ToggleSoftWrap,
+        ToggleWhitespace,
     ]
 );
 
@@ -179,6 +183,24 @@ fn key_table() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
             Box::new(WorkspaceSymbols),
         ),
         (
+            "ctrl-shift-right",
+            "shift-alt-right",
+            tr("editor.key.expand_selection"),
+            Box::new(ExpandSelection),
+        ),
+        (
+            "ctrl-shift-left",
+            "shift-alt-left",
+            tr("editor.key.shrink_selection"),
+            Box::new(ShrinkSelection),
+        ),
+        (
+            "alt-z",
+            "alt-z",
+            tr("editor.key.toggle_soft_wrap"),
+            Box::new(ToggleSoftWrap),
+        ),
+        (
             "f8",
             "f8",
             tr("editor.key.next_problem"),
@@ -222,31 +244,42 @@ pub fn key_bindings(cx: &App) -> Vec<KeyBinding> {
     bindings
 }
 
+/// Keys the editor component binds itself, and commands with no key, in `key_table`'s shape.
+fn more_keys() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>)> {
+    use gpui_kit::base::input::{AddCursorAbove, AddCursorBelow};
+    vec![
+        ("cmd-alt-up", "ctrl-alt-up", tr("editor.key.add_cursor_above"), Box::new(AddCursorAbove)),
+        ("cmd-alt-down", "ctrl-alt-down", tr("editor.key.add_cursor_below"), Box::new(AddCursorBelow)),
+        (
+            "cmd-.",
+            "ctrl-.",
+            tr("editor.key.code_actions"),
+            Box::new(gpui_kit::component::input::ToggleCodeActions),
+        ),
+        ("", "", tr("editor.key.toggle_whitespace"), Box::new(ToggleWhitespace)),
+    ]
+}
+
 /// Editor commands for the command palette while an editor tab is in front. Keys that only
 /// move between snippet placeholders are left out.
 pub fn palette_commands() -> Vec<crate::shortcuts::Shortcut> {
-    let mut rows: Vec<crate::shortcuts::Shortcut> = key_table()
+    key_table()
         .into_iter()
-        .filter(|(_, _, _, action)| {
-            !action.partial_eq(&TabKey) && !action.partial_eq(&ShiftTabKey)
-        })
+        .chain(more_keys())
+        .filter(|(_, _, _, action)| !action.partial_eq(&TabKey) && !action.partial_eq(&ShiftTabKey))
         .map(|(mac, other, label, action)| {
             let keys = if cfg!(target_os = "macos") { mac } else { other };
             crate::shortcuts::editor_command(label, keys, action)
         })
-        .collect();
-    rows.push(crate::shortcuts::editor_command(
-        tr("editor.key.code_actions"),
-        if cfg!(target_os = "macos") { "cmd-." } else { "ctrl-." },
-        Box::new(gpui_kit::component::input::ToggleCodeActions),
-    ));
-    rows
+        .collect()
 }
 
 /// (설명, 화면에 적는 키). 설정 패널 목록에 붙인다.
 pub fn key_list() -> Vec<(String, String)> {
     key_table()
         .into_iter()
+        .chain(more_keys())
+        .filter(|(mac, ..)| !mac.is_empty())
         .map(|(mac, other, label, _)| {
             let keys = if cfg!(target_os = "macos") {
                 mac
@@ -555,6 +588,7 @@ fn comment_tokens(id: &str) -> (&'static str, &'static str) {
         "python" | "ruby" | "yaml" | "toml" | "shellscript" | "dockerfile" | "makefile"
         | "cmake" | "elixir" | "graphql" => ("#", ""),
         "sql" | "lua" => ("--", ""),
+        "scss" | "less" | "dart" | "scala" | "zig" | "proto" => ("//", ""),
         "html" | "vue" | "svelte" | "markdown" => ("<!--", "-->"),
         "css" => ("/*", "*/"),
         _ => ("//", ""),
@@ -728,6 +762,11 @@ thread_local! {
         RefCell::new(HashMap::new());
     /// ⌘D가 다음에 찾기 시작할 자리.
     static NEXT_FROM: RefCell<HashMap<EntityId, usize>> = RefCell::new(HashMap::new());
+    /// Selections that Expand Selection grew from, newest last, so Shrink can go back.
+    static GROWN: RefCell<HashMap<EntityId, Vec<(Range<usize>, Range<usize>)>>> =
+        RefCell::new(HashMap::new());
+    /// Soft wrap and whitespace marks per editor, (wrap, whitespace).
+    static VIEW: RefCell<HashMap<EntityId, (bool, bool)>> = RefCell::new(HashMap::new());
 }
 
 fn info(editor: EntityId) -> Option<Rc<Info>> {
@@ -774,9 +813,105 @@ pub fn new_editor(
         SESSION.with(|m| m.borrow_mut().remove(&key));
         OFFERED.with(|m| m.borrow_mut().remove(&key));
         NEXT_FROM.with(|m| m.borrow_mut().remove(&key));
+        GROWN.with(|m| m.borrow_mut().remove(&key));
+        VIEW.with(|m| m.borrow_mut().remove(&key));
     })
     .detach();
+    watch_brackets(&editor, cx);
     editor
+}
+
+/// Frames the bracket at the cursor and its partner, following the cursor.
+fn watch_brackets(editor: &Entity<EditorState>, cx: &mut App) {
+    use gpui_kit::component::input::RangeDecoration;
+    let marks = editor.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
+    let last = std::cell::Cell::new(None);
+    cx.observe(editor, move |editor, cx| {
+        let state = editor.read(cx);
+        let cursor = state.cursor();
+        let key = (cursor, state.text().len());
+        if last.replace(Some(key)) == Some(key) {
+            return;
+        }
+        let text = state.text();
+        // Look only at lines near the cursor, so a huge file stays fast.
+        let row = text.offset_to_point(cursor).row;
+        let rows = row.saturating_sub(2000)..(row + 2000).min(text.lines_len());
+        let start = text.line_start_offset(rows.start);
+        let window = text.slice_lines(rows).to_string();
+        let found = crate::syntax::matching_bracket(&window, cursor - start).map(|(a, b)| {
+            vec![
+                RangeDecoration::new(start + a..start + a + 1),
+                RangeDecoration::new(start + b..start + b + 1),
+            ]
+        });
+        marks.set(found.unwrap_or_default(), cx);
+    })
+    .detach();
+}
+
+fn expand_selection(state: &mut EditorState, _: &mut Window, cx: &mut Context<EditorState>) {
+    let key = cx.entity_id();
+    let Some(info) = INFO.with(|m| m.borrow().get(&key).cloned()) else {
+        return;
+    };
+    let text = state.text().to_string();
+    let range = state.selected_range();
+    let Some(next) = crate::syntax::parse(grammar(info.id), &text)
+        .and_then(|tree| crate::syntax::larger(&tree, range.clone()))
+    else {
+        return;
+    };
+    GROWN.with(|m| {
+        let mut m = m.borrow_mut();
+        let stack = m.entry(key).or_default();
+        // A selection made some other way starts a new chain.
+        if stack.last().is_some_and(|(_, to)| *to != range) {
+            stack.clear();
+        }
+        stack.push((range, next.clone()));
+    });
+    state.set_selected_range(next, cx);
+}
+
+fn shrink_selection(state: &mut EditorState, _: &mut Window, cx: &mut Context<EditorState>) {
+    let key = cx.entity_id();
+    let current = state.selected_range();
+    let back = GROWN.with(|m| {
+        let mut m = m.borrow_mut();
+        let stack = m.get_mut(&key)?;
+        match stack.last() {
+            Some((from, to)) if *to == current => {
+                let from = from.clone();
+                stack.pop();
+                Some(from)
+            }
+            _ => None,
+        }
+    });
+    if let Some(range) = back {
+        state.set_selected_range(range, cx);
+    }
+}
+
+fn toggle_view(state: &mut EditorState, wrap: bool, window: &mut Window, cx: &mut Context<EditorState>) {
+    let key = cx.entity_id();
+    // The editor starts with soft wrap on and whitespace marks off.
+    let (wrapped, marked) = VIEW.with(|m| {
+        let mut m = m.borrow_mut();
+        let view = m.entry(key).or_insert((true, false));
+        if wrap {
+            view.0 = !view.0;
+        } else {
+            view.1 = !view.1;
+        }
+        *view
+    });
+    if wrap {
+        state.set_soft_wrap(wrapped, window, cx);
+    } else {
+        state.set_show_whitespaces(marked, window, cx);
+    }
 }
 
 /// 편집기를 감싼 칸에 편집 동작을 건다. 키는 편집기 안에서 눌리고 이 칸으로 올라온다.
@@ -798,6 +933,12 @@ pub fn with_actions(element: Div, editor: &Entity<EditorState>) -> Div {
         on(|s, w, cx| duplicate_lines(s, false, w, cx)),
         on(select_next_occurrence),
     );
+    let (grow, shrink, wrap, spaces) = (
+        on(expand_selection),
+        on(shrink_selection),
+        on(|s, w, cx| toggle_view(s, true, w, cx)),
+        on(|s, w, cx| toggle_view(s, false, w, cx)),
+    );
     let (tab, back, escape) = (editor.clone(), editor.clone(), editor.clone());
     element
         .on_action(move |_: &ToggleComment, w, cx| a(w, cx))
@@ -806,6 +947,10 @@ pub fn with_actions(element: Div, editor: &Entity<EditorState>) -> Div {
         .on_action(move |_: &DuplicateLineUp, w, cx| d(w, cx))
         .on_action(move |_: &DuplicateLineDown, w, cx| f(w, cx))
         .on_action(move |_: &SelectNextOccurrence, w, cx| g(w, cx))
+        .on_action(move |_: &ExpandSelection, w, cx| grow(w, cx))
+        .on_action(move |_: &ShrinkSelection, w, cx| shrink(w, cx))
+        .on_action(move |_: &ToggleSoftWrap, w, cx| wrap(w, cx))
+        .on_action(move |_: &ToggleWhitespace, w, cx| spaces(w, cx))
         .on_action(move |_: &NextProblem, w, cx| next(w, cx))
         .on_action(move |_: &PreviousProblem, w, cx| previous(w, cx))
         .on_action(move |_: &TabKey, window, cx| {

@@ -1119,5 +1119,11 @@
   "editor.rename.preview": "Review, then Apply",
   "editor.rename.apply": "Apply: {n} changes in {files} files",
   "editor.rename.none": "Nothing to rename here",
-  "editor.rename.failed": "Couldn't rename in some files"
+  "editor.rename.failed": "Couldn't rename in some files",
+  "editor.key.expand_selection": "Expand Selection",
+  "editor.key.shrink_selection": "Shrink Selection",
+  "editor.key.toggle_soft_wrap": "Toggle Soft Wrap",
+  "editor.key.toggle_whitespace": "Toggle Whitespace Marks",
+  "editor.key.add_cursor_above": "Add Cursor Above",
+  "editor.key.add_cursor_below": "Add Cursor Below"
 }

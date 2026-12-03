@@ -45,6 +45,28 @@ cozzle open src/app.rs --line 120 # cursor on line 120
 - If you close a tab with unsaved changes, cozzle stops the first attempt and shows a notification. **Close it again** to discard the changes.
 - Saving refreshes the change list in Source Control.
 
+## Editing
+
+Keys outside macOS are in parentheses. All of these are also in the command palette while an editor tab is in front.
+
+| Action | Key |
+|---|---|
+| Add the next match of the selection or word | `⌘D` (`Ctrl+D`) |
+| Add a cursor above or below | `⌥⌘↑`, `⌥⌘↓` (`Ctrl+Alt+↑`, `Ctrl+Alt+↓`) |
+| Column selection | `⌥`-drag (`Alt`-drag) |
+| Expand or shrink the selection by syntax (word, expression, statement, block…) | `⌃⇧→`, `⌃⇧←` (`Shift+Alt+→`, `Shift+Alt+←`) |
+| Move the line up or down | `⌥↑`, `⌥↓` |
+| Duplicate the line up or down | `⇧⌥↑`, `⇧⌥↓` |
+| Toggle line comment | `⌘/` (`Ctrl+/`) |
+| Toggle soft wrap | `⌥Z` (`Alt+Z`) |
+| Toggle whitespace marks | Command palette |
+
+- Brackets and quotes close as you type them, except inside strings and comments. Return between a pair of brackets puts the cursor on its own indented line, and a new line keeps the indentation of the line above.
+- The bracket next to the cursor and its partner get a thin frame.
+- Click the arrow in the gutter next to a block to fold or unfold it.
+- Indent guides show each indentation level.
+- Soft wrap starts on; the toggle applies to that tab until it closes.
+
 ## Language features
 
 With a language server for the file's language, the editor shows completions, a card with the type and documentation when you hover over a name, and error and warning underlines. `⌃Space` opens completions. See [Settings → Language servers](Settings.md#language-servers) for installing servers.[^lsp]

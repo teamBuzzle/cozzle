@@ -1119,5 +1119,11 @@
   "editor.rename.preview": "Revisa y aplica",
   "editor.rename.apply": "Aplicar: {n} cambios en {files} archivos",
   "editor.rename.none": "Aquí no hay nada que renombrar",
-  "editor.rename.failed": "No se pudo renombrar en algunos archivos"
+  "editor.rename.failed": "No se pudo renombrar en algunos archivos",
+  "editor.key.expand_selection": "Ampliar selección",
+  "editor.key.shrink_selection": "Reducir selección",
+  "editor.key.toggle_soft_wrap": "Alternar ajuste de línea",
+  "editor.key.toggle_whitespace": "Alternar marcas de espacios",
+  "editor.key.add_cursor_above": "Añadir cursor arriba",
+  "editor.key.add_cursor_below": "Añadir cursor abajo"
 }

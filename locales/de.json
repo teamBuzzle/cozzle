@@ -1119,5 +1119,11 @@
   "editor.rename.preview": "Prüfen, dann anwenden",
   "editor.rename.apply": "Anwenden: {n} Änderungen in {files} Dateien",
   "editor.rename.none": "Hier gibt es nichts umzubenennen",
-  "editor.rename.failed": "Umbenennen in einigen Dateien fehlgeschlagen"
+  "editor.rename.failed": "Umbenennen in einigen Dateien fehlgeschlagen",
+  "editor.key.expand_selection": "Auswahl erweitern",
+  "editor.key.shrink_selection": "Auswahl verkleinern",
+  "editor.key.toggle_soft_wrap": "Zeilenumbruch umschalten",
+  "editor.key.toggle_whitespace": "Leerzeichen anzeigen umschalten",
+  "editor.key.add_cursor_above": "Cursor darüber hinzufügen",
+  "editor.key.add_cursor_below": "Cursor darunter hinzufügen"
 }

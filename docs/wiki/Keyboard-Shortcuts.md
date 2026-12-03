@@ -116,6 +116,10 @@ These work while an editor tab has focus. In an editor, `F2` renames the symbol 
 | Rename symbol | `F2` | `F2` |
 | Format document | `⇧⌥F` | `Shift+Alt+F` |
 | Go to symbol in workspace | `⌥⌘O` | `Ctrl+Alt+O` |
+| Add next match | `⌘D` | `Ctrl+D` |
+| Add cursor above or below | `⌥⌘↑`, `⌥⌘↓` | `Ctrl+Alt+↑`, `Ctrl+Alt+↓` |
+| Expand or shrink selection | `⌃⇧→`, `⌃⇧←` | `Shift+Alt+→`, `Shift+Alt+←` |
+| Toggle soft wrap | `⌥Z` | `Alt+Z` |
 | Open completions | `⌃Space` | `Ctrl+Space` |
 | Next or previous problem | `F8`, `⇧F8` | `F8`, `Shift+F8` |
 | Quick fixes at the cursor | `⌘.` | `Ctrl+.` |
