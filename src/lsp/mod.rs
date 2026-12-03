@@ -17,8 +17,8 @@ mod overlay;
 mod live_tests;
 pub mod nav;
 mod provider;
-mod rpc;
-mod servers;
+pub(crate) mod rpc;
+pub(crate) mod servers;
 mod trust;
 
 use std::cell::{Cell, RefCell};
