@@ -2,6 +2,7 @@
 
 ## 2026-12-03
 
+* **Update**: Workspaces and Tabs (EN and KO): on a remote folder, a save or search replace refuses a file whose link leads outside the folder, and writes through a fresh temp file.
 * **Update**: AI Agents (EN and KO): an idle tab raises no alert. Claude Code's idle reminder, a dialog (no longer a request), a turn that ends with no prompt sent since cozzle started (a resumed or woken session), and output-only redraws no longer raise **Needs Input**, **Done** or a notification.
 * **Update**: AI Agents (EN and KO), Settings (agent rows), README (8 languages): new **Agent support levels** with a capability matrix per agent. Gemini CLI and Qwen Code (a cozzle settings file named by their system-defaults variable), GitHub Copilot CLI (`--plugin-dir`) and OpenCode (`OPENCODE_CONFIG_DIR` plugin) now report Working, Needs Input with their own text and Done with the reply through `cozzle-cli agent-hook --agent <id>`; Gemini CLI, Qwen Code and OpenCode also show model and context in the status bar. Aider rings the bell through `AIDER_NOTIFICATIONS_COMMAND`. Cursor CLI, Kiro CLI, Amp, Goose and Crush stay on the estimate (hooks only from user or repository files). Permission cards stay Claude Code only. Security and Privacy (EN and KO): what those hook files hold and where they live.
 * **Update**: File Editor (EN and KO): new **Changes since the last commit** section: change bars in the gutter and **Revert Change**.

@@ -212,15 +212,35 @@ pub fn read_text(path: &Path) -> Result<(String, Option<SystemTime>), String> {
     parse_read(&run(&t, &read_script(&t.path), None)?)
 }
 
-/// Writes standard input to the file atomically: a temp file in the same folder that keeps the old
-/// mode, then `mv`. A link is written through, as a local save would. Prints the new modification time.
-fn write_script(path: &str) -> String {
+/// Resolves `$1` on the server into `x` with `realpath` or `readlink -f`. The `/` marker keeps a
+/// trailing newline in a name from being cut off by `$(...)`.
+const RESOLVE: &str = r#"rp() { { realpath "$1" 2>/dev/null || readlink -f "$1" 2>/dev/null; } && echo /; }; res() { x=$(rp "$1") && x=${x%?/} && [ -n "$x" ]; }; "#;
+
+/// Writes standard input to `path` in one round-trip. The root and the file are resolved on the
+/// server first: a link in the workspace may point anywhere, so a file that resolves outside the root
+/// (exit 7) or is not a regular file (exit 8) is refused. A link inside the root is written through.
+/// The new text goes to a fresh `mktemp` file (or a noclobber create) with the old mode, then `mv`.
+/// Prints the new modification time.
+fn write_script(root: &str, path: &str) -> String {
     format!(
-        "{MTIME}f={}; t=\"$f.cozzle-save.$$\"; [ -d \"$f\" ] && exit 6; \
-         if [ -L \"$f\" ]; then cat > \"$f\" || exit 1; else \
-         if [ -e \"$f\" ]; then cp -p -- \"$f\" \"$t\" 2>/dev/null || : > \"$t\" || exit 1; fi; \
-         cat > \"$t\" && mv -f -- \"$t\" \"$f\" || {{ rm -f -- \"$t\"; exit 1; }}; fi; m \"$f\"",
-        sh_path(path)
+        r#"{MTIME}{RESOLVE}res {root} || exit 7; r=$x; f={path}; [ -d "$f" ] && exit 6
+if [ -e "$f" ] || [ -L "$f" ]; then
+  res "$f" || exit 7; d=$x; [ -f "$d" ] || exit 8
+else
+  p=${{f%/*}}; n=${{f##*/}}; res "${{p:-/}}" || exit 7; d=${{x%/}}/$n
+fi
+[ "$r" = / ] || case "$d" in "$r"/*) ;; *) exit 7;; esac
+t=$(mktemp "$d.cozzle-save.XXXXXX" 2>/dev/null) || {{ t=$d.cozzle-save.$$; (set -C; : > "$t") 2>/dev/null || exit 1; }}
+trap 'rm -f -- "$t"' EXIT
+if [ -e "$d" ]; then
+  mode=$(stat -c %a -- "$d" 2>/dev/null || stat -f %Lp -- "$d" 2>/dev/null) && chmod "$mode" "$t" || exit 1
+else
+  chmod "$(printf %o $((0666 & ~$(umask))))" "$t" 2>/dev/null
+fi
+cat > "$t" && mv -f -- "$t" "$d" || exit 1
+m "$d""#,
+        root = sh_path(root),
+        path = sh_path(path),
     )
 }
 
@@ -228,6 +248,11 @@ fn parse_write(output: &Output) -> Result<Option<SystemTime>, (String, String)> 
     match output.status.code() {
         Some(0) => Ok(seconds(&String::from_utf8_lossy(&output.stdout))),
         Some(6) => Err((tr("ws.io.is_dir").into(), String::new())),
+        Some(7) => Err((tr("app.files.outside").into(), String::new())),
+        Some(8) => {
+            let raw = "not a regular file".to_owned();
+            Err((tr_args("ws.io.other", &[("error", &raw)]), raw))
+        }
         _ => {
             let raw = stderr(output);
             Err((reason(&raw), raw))
@@ -235,10 +260,13 @@ fn parse_write(output: &Output) -> Result<Option<SystemTime>, (String, String)> 
     }
 }
 
-/// Saves `bytes` to a remote file. Err is (plain reason, what the server said).
-pub fn write(path: &Path, bytes: &[u8]) -> Result<Option<SystemTime>, (String, String)> {
+/// Saves `bytes` to a remote file of the workspace at `root`. Err is (plain reason, what the server said).
+pub fn write(root: &Path, path: &Path, bytes: &[u8]) -> Result<Option<SystemTime>, (String, String)> {
     let t = target(path).map_err(|e| (e, String::new()))?;
-    let output = run(&t, &write_script(&t.path), Some(bytes)).map_err(|e| (e.clone(), e))?;
+    let base = remote::locate(root)
+        .filter(|r| r.destination() == t.destination())
+        .ok_or_else(|| (tr("app.files.outside").to_owned(), String::new()))?;
+    let output = run(&t, &write_script(&base.path, &t.path), Some(bytes)).map_err(|e| (e.clone(), e))?;
     parse_write(&output)
 }
 
@@ -273,7 +301,13 @@ pub fn mtimes(paths: &[PathBuf]) -> Result<Vec<Option<SystemTime>>, String> {
 
 #[cfg(test)]
 pub(crate) fn run_local(script: &str, input: Option<&[u8]>) -> Output {
-    let mut command = Command::new("sh");
+    run_in("sh", script, input)
+}
+
+/// Runs a script in a given shell, for checking the scripts under the shells servers use as `sh`.
+#[cfg(test)]
+fn run_in(shell: &str, script: &str, input: Option<&[u8]>) -> Output {
+    let mut command = Command::new(shell);
     command.args(["-c", script]);
     finish(command, input).unwrap()
 }
@@ -339,7 +373,8 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o751)).unwrap();
         }
-        let saved = parse_write(&run_local(&write_script(&file), Some(b"new $(x)\n"))).unwrap();
+        let root = dir.to_str().unwrap();
+        let saved = parse_write(&run_local(&write_script(root, &file), Some(b"new $(x)\n"))).unwrap();
         assert!(saved.is_some());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "new $(x)\n");
         #[cfg(unix)]
@@ -356,9 +391,70 @@ mod tests {
             .count();
         assert_eq!(leftovers, 0);
         let fresh = dir.join("-new file").to_str().unwrap().to_owned();
-        parse_write(&run_local(&write_script(&fresh), Some(b"x"))).unwrap();
+        parse_write(&run_local(&write_script(root, &fresh), Some(b"x"))).unwrap();
         assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "x");
+        // Without `mktemp` the temp file is made with a noclobber create.
+        let no_mktemp = format!("mktemp() {{ return 1; }}; {}", write_script(root, &file));
+        parse_write(&run_local(&no_mktemp, Some(b"y"))).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "y");
+        // A write that fails after the temp file exists removes it and keeps the file.
+        let failing = format!("cat() {{ return 1; }}; {}", write_script(root, &file));
+        assert!(parse_write(&run_local(&failing, Some(b"z"))).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "y");
+        let leftovers = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains("cozzle-save"))
+            .count();
+        assert_eq!(leftovers, 0);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writes_only_inside_the_resolved_root() {
+        use std::os::unix::fs::symlink;
+        let dir = hostile_dir("link");
+        let outside = std::env::temp_dir().join(format!("cozzle-rfs-out-{}", std::process::id()));
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret"), "keep").unwrap();
+        symlink(outside.join("secret"), dir.join("to secret")).unwrap();
+        symlink(&outside, dir.join("out dir")).unwrap();
+        symlink(dir.join("a b.txt"), dir.join("inner $(x)")).unwrap();
+        symlink(dir.join("nowhere"), dir.join("dangling")).unwrap();
+        let root = dir.to_str().unwrap();
+        // Servers' `sh` is often dash; check it too where it is installed.
+        let shells = ["sh", "/bin/dash"];
+        for shell in shells.iter().filter(|s| *s == &"sh" || Path::new(s).exists()) {
+            let write = |name: &str| {
+                let path = dir.join(name);
+                let script = write_script(root, path.to_str().unwrap());
+                parse_write(&run_in(shell, &script, Some(shell.as_bytes())))
+            };
+            let outside_err = Err((tr("app.files.outside").to_owned(), String::new()));
+            // A link out of the root, a new file in a linked folder outside, and a link to nowhere.
+            assert_eq!(write("to secret"), outside_err, "{shell}");
+            assert_eq!(write("out dir/new.txt"), outside_err, "{shell}");
+            assert!(write("dangling").is_err(), "{shell}");
+            assert!(!dir.join("nowhere").exists());
+            assert_eq!(std::fs::read_to_string(outside.join("secret")).unwrap(), "keep");
+            assert!(!outside.join("new.txt").exists());
+            // A link inside the root is written through and stays a link.
+            write("inner $(x)").unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("a b.txt")).unwrap(), *shell);
+            assert!(std::fs::symlink_metadata(dir.join("inner $(x)")).unwrap().file_type().is_symlink());
+        }
+        // No temp file is left anywhere, refused or not.
+        for folder in [&dir, &outside] {
+            let leftovers = std::fs::read_dir(folder)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().contains("cozzle-save"))
+                .count();
+            assert_eq!(leftovers, 0);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(outside);
     }
 
     #[test]
@@ -372,7 +468,7 @@ mod tests {
         let big = dir.join("big");
         std::fs::write(&big, vec![b'a'; ws::MAX_EDIT_BYTES as usize + 1]).unwrap();
         assert!(read(&big).unwrap_err().contains("2.0"));
-        let into_dir = parse_write(&run_local(&write_script(dir.join("sub dir").to_str().unwrap()), Some(b"x")));
+        let into_dir = parse_write(&run_local(&write_script(dir.to_str().unwrap(), dir.join("sub dir").to_str().unwrap()), Some(b"x")));
         assert!(into_dir.is_err());
         let _ = std::fs::remove_dir_all(dir);
     }

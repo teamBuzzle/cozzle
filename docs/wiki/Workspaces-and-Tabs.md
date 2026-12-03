@@ -61,7 +61,7 @@ The Files, Search and Source Control panels, the file editor and Git graph tabs 
 | Panel | What runs on the server |
 |---|---|
 | Files | `find` lists the folder and each open subfolder in one round trip |
-| File editor | `cat` opens a file (2 MB at most, text only); a save writes a temp file next to it, keeps its mode and moves it into place with `mv` |
+| File editor | `cat` opens a file (2 MB at most, text only); a save writes a fresh temp file next to it, keeps its mode and moves it into place with `mv`. A save or replace refuses a file whose link leads outside the folder |
 | Search | `rg` when the server has it, otherwise `grep -r`; replace reads and saves each file like the editor |
 | Source Control and Git graph | the server's `git`, with the same safety settings as for a local folder (no hooks, filters or fsmonitor on background reads) |
 

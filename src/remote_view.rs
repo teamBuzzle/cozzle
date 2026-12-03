@@ -360,10 +360,13 @@ impl CozzleApp {
         if let Some(tab) = self.tab_mut(id) {
             tab.preview = false;
         }
+        let Some(root) = self.find_tab(id).map(|(w, _)| self.workspaces[w].root.clone()) else {
+            return;
+        };
         cx.spawn(async move |this, cx| {
             let (path, bytes) = (file.clone(), text.clone());
             let written = cx
-                .background_spawn(async move { crate::remote_fs::write(&path, bytes.as_bytes()) })
+                .background_spawn(async move { crate::remote_fs::write(&root, &path, bytes.as_bytes()) })
                 .await;
             this.update(cx, |this, cx| {
                 let Some((w, t)) = this.find_tab(id) else {

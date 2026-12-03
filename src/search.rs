@@ -423,12 +423,12 @@ pub fn replace_file(
     target: Target,
 ) -> Result<usize, String> {
     if crate::remote::locate(root).is_some() {
-        // `locate` refuses `..`, so the file stays under the root; the server's own tools do the rest.
+        // `locate` refuses `..`; the write resolves links on the server and refuses one that leaves the root.
         let file = root.join(rel);
         let (text, _) = crate::remote_fs::read_text(&file)?;
         let (next, count) = replace_text(&text, regex, with, expand, target);
         if count > 0 {
-            crate::remote_fs::write(&file, next.as_bytes()).map_err(|(reason, _)| reason)?;
+            crate::remote_fs::write(root, &file, next.as_bytes()).map_err(|(reason, _)| reason)?;
         }
         return Ok(count);
     }
