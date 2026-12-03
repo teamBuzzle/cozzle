@@ -17,6 +17,9 @@ sources:
   - id: split
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/split.rs
     title: "src/split.rs"
+  - id: remote
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/remote.rs
+    title: "src/remote.rs"
 ---
 
 English | [한국어](Workspaces-and-Tabs-ko.md)
@@ -37,6 +40,22 @@ A workspace is one folder. Tabs belong to a workspace, and a new tab starts in t
 You cannot close the last workspace; its × is dimmed and its tooltip says so. The × in the sidebar always asks first, and the question names the workspace, its number of tabs and how many of them run a program. If an editor tab has unsaved changes, cozzle then asks whether to save them.[^app]
 
 Right-click a workspace name for **New terminal tab**, **New browser tab**, **New Git graph tab**, **Copy path** and **Show in Finder** (Explorer on Windows, the file manager on Linux). In a Git repository it also has the worktree items below.
+
+### Remote folders over SSH
+
+To work in a folder on another machine, open it as a remote workspace. Its terminals run on that host through your system `ssh`.
+
+1. Choose **File → Open Remote Folder…**, or run **Open Remote Folder…** from the command palette (`⇧⌘P`). An address field opens at the top of the sidebar.
+2. Type `user@host:/path` and press `Enter`. `Esc` cancels. Examples: `me@build.example.com:/srv/app`, `devbox:~/code/app` (a `Host` alias from `~/.ssh/config`), or just `devbox` for the remote home folder.
+
+- cozzle checks the address with `ssh -G` before it opens anything. User and host may contain only letters, digits, `.`, `_` and `-`, must not start with `-`, and the path must be absolute or start with `~/`.
+- Each terminal tab runs `ssh -t -- <host> 'cd -- <path> && exec "$SHELL" -l'`. Terminals of one host share one connection (`ControlMaster`, kept 10 minutes after the last one closes); its socket is in cozzle's private runtime folder (0700). Host key checking, keys and passwords follow your ssh config; if ssh asks for a password, type it in the terminal.
+- Agents run on the remote host: type `claude` or `codex` in the terminal as on your machine. The cozzle CLI bridge (`cozzle browser`, `cozzle notify` and the rest) is not forwarded, so remote agents cannot drive the cozzle browser or open tabs.
+- Terminals survive an app restart like local ones, and remote workspaces are saved with the session and reconnect on launch.
+- When a terminal cannot connect (ssh exits with 255) or the connection ends abnormally, the workspace shows **Can't connect** or **Connection closed** with **Retry**, which opens a new terminal.
+- The Files, Source Control and Search panels show **Local folders only** for a remote workspace. Editing remote files and Git actions are not supported yet; use the terminal.[^remote]
+
+[^remote]: [src/remote.rs](../../src/remote.rs)
 
 ### Worktree per agent
 

@@ -78,6 +78,8 @@ pub struct SavedSplit {
 
 pub struct SavedWorkspace {
     pub root: PathBuf,
+    /// An SSH remote workspace's target (`user@host:/path`). Older files do not have it.
+    pub remote: Option<String>,
     pub open: bool,
     /// 칸 트리(`pane_tree::Layout::to_json`). 예전 파일에는 없고 `Saved::split`을 옮겨 쓴다.
     pub layout: Option<Value>,
@@ -194,6 +196,7 @@ fn to_json(saved: &Saved) -> Value {
         })),
         "workspaces": saved.workspaces.iter().map(|ws| json!({
             "root": ws.root,
+            "remote": ws.remote,
             "open": ws.open,
             "layout": ws.layout,
             "tabs": ws.tabs.iter().map(|tab| json!({
@@ -233,6 +236,7 @@ fn from_json(value: &Value) -> Option<Saved> {
         .filter_map(|ws| {
             Some(SavedWorkspace {
                 root: PathBuf::from(ws["root"].as_str()?),
+                remote: text(&ws["remote"]),
                 open: ws["open"].as_bool().unwrap_or(true),
                 layout: ws.get("layout").filter(|v| v.is_object()).cloned(),
                 tabs: ws["tabs"]
@@ -510,6 +514,7 @@ mod tests {
         let saved = Saved {
             workspaces: vec![SavedWorkspace {
                 root: "/tmp/a".into(),
+                remote: Some("me@h:/srv".into()),
                 open: false,
                 layout: Some(json!({ "root": { "tabs": [0, 1], "active": 1 }, "focused": 0 })),
                 tabs: vec![
@@ -617,6 +622,7 @@ mod tests {
             })
         );
         assert_eq!(back.inspector, None);
+        assert_eq!(back.workspaces[0].remote.as_deref(), Some("me@h:/srv"));
         let tabs = &back.workspaces[0].tabs;
         assert_eq!(tabs[0].resume.as_ref().unwrap().1, "abc-123");
         assert_eq!((tabs[0].cont, tabs[3].cont), (None, Some("gemini")));
@@ -673,6 +679,7 @@ mod tests {
         let saved = Saved {
             workspaces: vec![SavedWorkspace {
                 root: "/tmp/a".into(),
+                remote: None,
                 open: true,
                 layout: None,
                 tabs: vec![

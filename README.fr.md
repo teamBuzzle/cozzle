@@ -53,6 +53,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 
 **Espaces de travail, onglets et sous-fenêtres** ([détails](docs/wiki/Workspaces-and-Tabs.md))
 - Ouvrez plusieurs dossiers de projet comme espaces de travail, chacun avec ses propres onglets.
+- **Ouvrir un dossier distant…** ouvre `utilisateur@hôte:/chemin` avec le `ssh` du système : les terminaux et les agents tournent sur cet hôte (les panneaux Fichiers et Git restent réservés aux dossiers locaux).
 - Quatre types d'onglet : terminal, navigateur, graphe Git et éditeur de fichiers.
 - Scindez la vue en sous-fenêtres, chacune avec sa barre d'onglets ; faites glisser un onglet vers le bord d'une sous-fenêtre pour scinder à cet endroit, et faites glisser une bordure pour redimensionner.
 - Renommez, réordonnez, dupliquez et fermez les onglets ; l'icône d'un onglet indique le programme ou la page qu'il contient.

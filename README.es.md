@@ -53,6 +53,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 
 **Espacios de trabajo, pestañas y paneles** ([detalles](docs/wiki/Workspaces-and-Tabs.md))
 - Abre varias carpetas de proyecto como espacios de trabajo, cada uno con sus propias pestañas.
+- **Abrir carpeta remota…** abre `usuario@host:/ruta` con el `ssh` del sistema: las terminales y los agentes se ejecutan en ese host (los paneles de archivos y Git son solo para carpetas locales).
 - Cuatro tipos de pestaña: terminal, navegador, grafo de Git y editor de archivos.
 - Divide la vista en paneles, cada uno con su barra de pestañas; arrastra una pestaña al borde de un panel para dividir ahí y arrastra un borde para cambiar el tamaño.
 - Renombra, reordena, duplica y cierra pestañas; el icono de cada pestaña muestra el programa o la página que contiene.

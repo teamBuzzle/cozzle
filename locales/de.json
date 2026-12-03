@@ -1077,5 +1077,14 @@
   "split.drop.left": "Links teilen",
   "split.drop.move": "In diesen Bereich",
   "split.drop.right": "Rechts teilen",
-  "split.drop.top": "Oben teilen"
+  "split.drop.top": "Oben teilen",
+  "shortcuts.open_remote": "Remote-Ordner öffnen …",
+  "remote.placeholder": "benutzer@host:/pfad",
+  "remote.error.invalid": "Ungültige Adresse",
+  "remote.error.host": "Unbekannter Host",
+  "remote.error.no_ssh": "ssh nicht gefunden",
+  "remote.error.connect": "Verbindung nicht möglich",
+  "remote.error.closed": "Verbindung getrennt",
+  "remote.retry": "Erneut versuchen",
+  "remote.local_only": "Nur lokale Ordner"
 }

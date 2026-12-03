@@ -135,6 +135,7 @@ fn menus() -> Vec<Menu> {
             I::action(tr("shortcuts.new_graph_tab"), NewGraph),
             sep(),
             I::action(tr("menu.file.open_workspace"), NewWorkspace),
+            I::action(tr("shortcuts.open_remote"), OpenRemote),
             I::action(tr("shortcuts.close_workspace"), CloseWorkspace),
             sep(),
             I::action(tr("common.save"), SaveFile),

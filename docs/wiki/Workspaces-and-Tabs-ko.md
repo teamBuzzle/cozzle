@@ -17,6 +17,9 @@ sources:
   - id: split
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/split.rs
     title: "src/split.rs"
+  - id: remote
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/remote.rs
+    title: "src/remote.rs"
 ---
 
 [English](Workspaces-and-Tabs.md) | 한국어
@@ -37,6 +40,22 @@ sources:
 마지막 워크스페이스 하나는 닫을 수 없습니다. 사이드바의 ×는 늘 먼저 묻고, 워크스페이스 이름과 탭 수, 그중 프로그램이 도는 탭 수를 보여 줍니다. 저장하지 않은 편집 탭이 있으면 저장할지 한 번 더 묻습니다.[^app]
 
 워크스페이스 이름 우클릭 메뉴: **새 터미널 탭**, **새 브라우저 탭**, **새 Git 그래프 탭**, **경로 복사**, **Finder에서 보기**(Windows는 탐색기, Linux는 파일 관리자). Git 저장소면 아래 worktree 항목도 있습니다.
+
+### SSH 원격 폴더
+
+다른 컴퓨터의 폴더에서 일하려면 원격 워크스페이스로 엽니다. 그 워크스페이스의 터미널은 시스템 `ssh`로 그 호스트에서 돕니다.
+
+1. **파일 → 원격 폴더 열기…**를 고르거나, 명령 팔레트(`⇧⌘P`)에서 **원격 폴더 열기…**를 실행합니다. 사이드바 맨 위에 주소 칸이 열립니다.
+2. `user@host:/경로`를 적고 `Enter`를 누릅니다. `Esc`는 취소합니다. 예: `me@build.example.com:/srv/app`, `devbox:~/code/app`(`~/.ssh/config`의 `Host` 별칭), 원격 홈 폴더라면 `devbox`만.
+
+- 열기 전에 `ssh -G`로 주소를 확인합니다. 사용자와 호스트에는 영문자, 숫자, `.`, `_`, `-`만 쓸 수 있고 `-`로 시작할 수 없습니다. 경로는 절대 경로이거나 `~/`로 시작해야 합니다.
+- 터미널 탭마다 `ssh -t -- <호스트> 'cd -- <경로> && exec "$SHELL" -l'`을 실행합니다. 한 호스트의 터미널은 연결 하나를 나눠 씁니다(`ControlMaster`, 마지막 터미널이 닫힌 뒤 10분 유지). 그 소켓은 cozzle 전용 실행 폴더(0700)에 둡니다. 호스트 키 확인, 키, 비밀번호는 사용자의 ssh 설정을 따릅니다. ssh가 비밀번호를 물으면 터미널에 입력합니다.
+- 에이전트는 원격 호스트에서 돕니다. 내 컴퓨터에서처럼 터미널에 `claude`나 `codex`를 입력합니다. cozzle CLI 연결(`cozzle browser`, `cozzle notify` 등)은 원격으로 넘기지 않으므로, 원격 에이전트는 cozzle 브라우저를 다루거나 탭을 열 수 없습니다.
+- 터미널은 로컬 터미널처럼 앱을 다시 켜도 이어집니다. 원격 워크스페이스는 세션에 저장되고 켤 때 다시 연결합니다.
+- 터미널이 연결하지 못하거나(ssh 종료 코드 255) 연결이 비정상으로 끝나면, 워크스페이스 아래에 **연결할 수 없어요** 또는 **연결이 끊겼어요**와 **다시 시도**가 보입니다. **다시 시도**는 새 터미널을 엽니다.
+- 원격 워크스페이스에서 파일·소스 제어·검색 패널은 **로컬 폴더만 지원**이라고 보입니다. 원격 파일 편집과 Git 동작은 아직 지원하지 않으니 터미널을 쓰세요.[^remote]
+
+[^remote]: [src/remote.rs](../../src/remote.rs)
 
 ### 에이전트마다 worktree
 

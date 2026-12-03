@@ -1077,5 +1077,14 @@
   "split.drop.left": "左に分割",
   "split.drop.move": "このペインに移動",
   "split.drop.right": "右に分割",
-  "split.drop.top": "上に分割"
+  "split.drop.top": "上に分割",
+  "shortcuts.open_remote": "リモートフォルダを開く…",
+  "remote.placeholder": "user@host:/パス",
+  "remote.error.invalid": "アドレスが正しくありません",
+  "remote.error.host": "不明なホスト",
+  "remote.error.no_ssh": "ssh が見つかりません",
+  "remote.error.connect": "接続できません",
+  "remote.error.closed": "接続が切れました",
+  "remote.retry": "再試行",
+  "remote.local_only": "ローカルフォルダのみ"
 }

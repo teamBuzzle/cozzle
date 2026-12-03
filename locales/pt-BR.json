@@ -1077,5 +1077,14 @@
   "split.drop.left": "Dividir à esquerda",
   "split.drop.move": "Mover para este painel",
   "split.drop.right": "Dividir à direita",
-  "split.drop.top": "Dividir acima"
+  "split.drop.top": "Dividir acima",
+  "shortcuts.open_remote": "Abrir Pasta Remota…",
+  "remote.placeholder": "usuario@host:/caminho",
+  "remote.error.invalid": "Endereço inválido",
+  "remote.error.host": "Host desconhecido",
+  "remote.error.no_ssh": "ssh não encontrado",
+  "remote.error.connect": "Não foi possível conectar",
+  "remote.error.closed": "Conexão encerrada",
+  "remote.retry": "Tentar novamente",
+  "remote.local_only": "Somente pastas locais"
 }

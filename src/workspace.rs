@@ -387,6 +387,10 @@ pub struct Workspace {
     pub worktree: Option<(String, usize)>,
     /// 가운데 영역의 칸 트리. 탭 목록(`tabs`)은 늘 이 트리를 읽는 순서로 맞춘다.
     pub layout: crate::pane_tree::Layout,
+    /// Set for an SSH remote workspace: its terminals run on that host and `root` is a placeholder.
+    pub remote: Option<crate::remote::Target>,
+    /// Why the last remote terminal ended, shown with Retry.
+    pub remote_error: Option<String>,
 }
 
 impl Workspace {
@@ -413,7 +417,18 @@ impl Workspace {
             worktree_of,
             worktree: None,
             layout: Default::default(),
+            remote: None,
+            remote_error: None,
         }
+    }
+
+    /// A remote workspace. None when there is no private runtime folder for its placeholder root.
+    pub fn open_remote(target: crate::remote::Target) -> Option<Self> {
+        let mut ws = Self::open(target.root()?);
+        ws.name = target.name();
+        ws.repos_stale = false;
+        ws.remote = Some(target);
+        Some(ws)
     }
 
     /// 저장소 상태를 지금 바로 읽는다. CLI처럼 기다려도 되는 곳에서만 부른다.

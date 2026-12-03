@@ -1077,5 +1077,14 @@
   "split.drop.left": "Dividir a la izquierda",
   "split.drop.move": "Mover a este panel",
   "split.drop.right": "Dividir a la derecha",
-  "split.drop.top": "Dividir hacia arriba"
+  "split.drop.top": "Dividir hacia arriba",
+  "shortcuts.open_remote": "Abrir carpeta remota…",
+  "remote.placeholder": "usuario@host:/ruta",
+  "remote.error.invalid": "Dirección no válida",
+  "remote.error.host": "Host desconocido",
+  "remote.error.no_ssh": "No se encontró ssh",
+  "remote.error.connect": "No se puede conectar",
+  "remote.error.closed": "Conexión cerrada",
+  "remote.retry": "Reintentar",
+  "remote.local_only": "Solo carpetas locales"
 }

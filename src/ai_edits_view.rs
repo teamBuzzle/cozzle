@@ -484,6 +484,12 @@ impl CozzleApp {
             })
             .collect();
         serde_json::json!({
+            "remote": self.workspaces.get(self.active_workspace).map(|ws| serde_json::json!({
+                "target": ws.remote.as_ref().map(crate::remote::Target::spec),
+                "error": ws.remote_error,
+                "name": ws.name,
+            })),
+            "remote_ask": self.remote_ask.map(|e| e.map(tr)),
             "settings_focus": self.settings_focused(window),
             "panel_files": files,
             "ai_edits": {

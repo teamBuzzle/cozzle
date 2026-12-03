@@ -1077,5 +1077,14 @@
   "split.drop.left": "Scinder à gauche",
   "split.drop.move": "Déplacer ici",
   "split.drop.right": "Scinder à droite",
-  "split.drop.top": "Scinder en haut"
+  "split.drop.top": "Scinder en haut",
+  "shortcuts.open_remote": "Ouvrir un dossier distant…",
+  "remote.placeholder": "utilisateur@hôte:/chemin",
+  "remote.error.invalid": "Adresse non valide",
+  "remote.error.host": "Hôte inconnu",
+  "remote.error.no_ssh": "ssh introuvable",
+  "remote.error.connect": "Connexion impossible",
+  "remote.error.closed": "Connexion fermée",
+  "remote.retry": "Réessayer",
+  "remote.local_only": "Dossiers locaux uniquement"
 }

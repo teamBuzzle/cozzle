@@ -1077,5 +1077,14 @@
   "split.drop.left": "왼쪽에 분할",
   "split.drop.move": "이 칸으로 이동",
   "split.drop.right": "오른쪽에 분할",
-  "split.drop.top": "위에 분할"
+  "split.drop.top": "위에 분할",
+  "shortcuts.open_remote": "원격 폴더 열기…",
+  "remote.placeholder": "user@host:/경로",
+  "remote.error.invalid": "주소가 올바르지 않아요",
+  "remote.error.host": "알 수 없는 호스트",
+  "remote.error.no_ssh": "ssh가 없어요",
+  "remote.error.connect": "연결할 수 없어요",
+  "remote.error.closed": "연결이 끊겼어요",
+  "remote.retry": "다시 시도",
+  "remote.local_only": "로컬 폴더만 지원"
 }

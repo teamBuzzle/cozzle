@@ -1077,5 +1077,14 @@
   "split.drop.left": "Split Left",
   "split.drop.move": "Move to This Pane",
   "split.drop.right": "Split Right",
-  "split.drop.top": "Split Up"
+  "split.drop.top": "Split Up",
+  "shortcuts.open_remote": "Open Remote Folder…",
+  "remote.placeholder": "user@host:/path",
+  "remote.error.invalid": "Invalid address",
+  "remote.error.host": "Unknown host",
+  "remote.error.no_ssh": "ssh not found",
+  "remote.error.connect": "Can't connect",
+  "remote.error.closed": "Connection closed",
+  "remote.retry": "Retry",
+  "remote.local_only": "Local folders only"
 }

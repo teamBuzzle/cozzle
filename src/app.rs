@@ -66,6 +66,8 @@ mod term_find;
 mod term_link;
 #[path = "term_scroll.rs"]
 mod term_scroll;
+#[path = "remote_view.rs"]
+mod remote_view;
 #[path = "worktree_view.rs"]
 mod worktree_view;
 
@@ -258,6 +260,9 @@ pub struct CozzleApp {
     /// 새 worktree의 브랜치 이름을 적는 중인 (워크스페이스 폴더, 원래 저장소, 띄울 에이전트).
     worktree_ask: Option<(PathBuf, PathBuf, Option<Agent>)>,
     worktree_input: Entity<InputState>,
+    /// Open Remote Folder's address field is open; inside, the locale key of the last error.
+    remote_ask: Option<Option<&'static str>>,
+    remote_input: Entity<InputState>,
     /// The "Try with Several Agents" form under a repository workspace, and its task field.
     fanout_ask: Option<worktree_view::FanOut>,
     fanout_input: Entity<InputState>,
@@ -477,6 +482,17 @@ impl CozzleApp {
             },
         )
         .detach();
+        let remote_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("remote.placeholder")));
+        cx.subscribe_in(&remote_input, window, |this, _, event, window, cx| match event {
+            InputEvent::PressEnter { .. } => this.commit_remote(window, cx),
+            InputEvent::Blur => {
+                this.remote_ask = None;
+                cx.notify();
+            }
+            _ => {}
+        })
+        .detach();
         let fanout_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("worktree.fanout.placeholder")));
         cx.subscribe_in(&fanout_input, window, |this, _, event, window, cx| {
@@ -623,6 +639,8 @@ impl CozzleApp {
             file_input,
             worktree_ask: None,
             worktree_input,
+            remote_ask: None,
+            remote_input,
             fanout_ask: None,
             fanout_input,
             compare_pick: Vec::new(),
@@ -3741,7 +3759,13 @@ impl CozzleApp {
         // 그 탭의 워크스페이스 값을 쓴다. 셸·셸 인자는 사용자 설정에만 있다.
         let s = self.settings_for(w);
         let font = px(s.terminal_font_size);
-        let env = self.ipc_env.clone();
+        let remote = self.workspaces.get(w).and_then(|ws| ws.remote.clone());
+        // The CLI bridge is not forwarded to a remote host: no cozzle env, agent functions or replay file.
+        let env = if remote.is_some() {
+            Vec::new()
+        } else {
+            self.ipc_env.clone()
+        };
         let config = gpui_cn::terminal::TerminalConfig::default()
             .with_colors(Self::terminal_colors(&s))
             .with_appearance(s.appearance());
@@ -3758,7 +3782,14 @@ impl CozzleApp {
         let mut options = LocalTerminalOptions::default()
             .with_cwd(WorkingDirectory::Path(tab.cwd.clone()))
             .with_engine(engine);
-        if let Some(shell) = shell {
+        if let Some(target) = &remote {
+            let (program, args) = crate::remote::terminal_command(target);
+            options = options
+                .with_program(program, args)
+                .with_cwd(WorkingDirectory::Home)
+                // The remote host rarely has this terminal's own terminfo entry.
+                .with_env("TERM", "xterm-256color");
+        } else if let Some(shell) = shell {
             options = options.with_program(shell, shell_args.split_whitespace());
         }
         for (key, value) in &env {
@@ -4206,6 +4237,8 @@ impl CozzleApp {
             return;
         };
         match event {
+            // A remote shell reports remote paths; they must not point local features at local files.
+            TerminalEvent::CwdChanged if self.workspaces[workspace].remote.is_some() => return,
             TerminalEvent::CwdChanged => {
                 if let Some(cwd) = terminal.read(cx).cwd() {
                     self.workspaces[workspace].tabs[index].cwd = cwd.to_path_buf();
@@ -4287,6 +4320,10 @@ impl CozzleApp {
             // 끝내는 중에 셸이 끝나도(exit 0) 탭을 닫지 않는다. 닫으면 저장 세션에서 빠진다.
             TerminalEvent::Exited(_) if self.quitting => return,
             TerminalEvent::Exited(status) => {
+                if status.is_abnormal() && self.workspaces[workspace].remote.is_some() {
+                    let key = crate::remote::exit_key(status.code());
+                    self.workspaces[workspace].remote_error = Some(tr(key).to_owned());
+                }
                 if status.is_abnormal() {
                     let code = status
                         .code()
@@ -4735,6 +4772,7 @@ impl Render for CozzleApp {
                 } else if this.renaming.take().is_some()
                     || this.file_edit.take().is_some()
                     || this.worktree_ask.take().is_some()
+                    || this.remote_ask.take().is_some()
                     || this.fanout_ask.take().is_some()
                 {
                     this.focus_active(window, cx);
@@ -5067,6 +5105,9 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         }),
     )
     .on_action(cx.listener(|this: &mut A, _: &NewWorkspace, _, cx| this.add_workspace(cx)))
+    .on_action(cx.listener(|this: &mut A, _: &shortcuts::OpenRemote, window, cx| {
+        this.ask_remote(window, cx)
+    }))
     .on_action(cx.listener(|this: &mut A, _: &shortcuts::Quit, _, cx| {
         if this.confirm_exit(CloseThen::Quit, cx) {
             cx.quit();
@@ -5883,6 +5924,7 @@ impl CozzleApp {
                     .gap(px(4.))
                     .px(px(8.))
                     .pb(px(8.))
+                    .children(self.remote_input_row())
                     .children(workspaces),
             )
             .child(self.resize_handle(true, cx))
@@ -6005,6 +6047,7 @@ impl CozzleApp {
             // worktree는 원래 저장소 아래에 들여 보인다.
             .when(ws.worktree_of.is_some(), |d| d.pl(px(12.)))
             .child(header)
+            .children(self.remote_error_row(index, ws, cx))
             .children(self.worktree_input_row(ws))
             .children(self.fanout_row(ws, cx))
             .when(ws.open || fold.is_some(), |list| {
@@ -7167,7 +7210,11 @@ impl CozzleApp {
         .when(self.panel == Panel::Settings, |b| b.bg(theme::selection()))
         .on_click(toggle(Panel::Settings));
 
+        let remote = self.workspaces[self.active_workspace].remote.is_some();
         let body: AnyElement = match self.panel {
+            Panel::Files | Panel::SourceControl | Panel::Search if remote => {
+                remote_view::local_only()
+            }
             Panel::Files => self.render_files(cx).into_any_element(),
             Panel::SourceControl => self.render_changes(cx).into_any_element(),
             Panel::Search => self.render_search(cx).into_any_element(),
@@ -7967,6 +8014,7 @@ impl CozzleApp {
             .enumerate()
             .map(|(w, ws)| crate::session::SavedWorkspace {
                 root: ws.root.clone(),
+                remote: ws.remote.as_ref().map(crate::remote::Target::spec),
                 open: ws.open,
                 layout: Some(self.saved_layout(w)),
                 // 에이전트 팀 팀원 탭은 리더와 함께 사는 것이라 저장하지 않는다.
@@ -8240,11 +8288,25 @@ impl CozzleApp {
         // The id of the tab that was in view. Workspaces and tabs that are not brought back shift the
         // saved positions, so the saved numbers cannot be used as they are.
         let mut viewed = None;
+        // A remote workspace comes back without a local folder; its terminals reconnect over ssh.
+        let remote_of = |ws: &crate::session::SavedWorkspace| {
+            ws.remote
+                .as_deref()
+                .and_then(|spec| crate::remote::Target::parse(spec).ok())
+        };
+        let restorable = |ws: &crate::session::SavedWorkspace| match &ws.remote {
+            Some(_) => remote_of(ws).and_then(|t| t.root()).is_some(),
+            None => ws.root.is_dir(),
+        };
         for (w, ws) in saved.workspaces.iter().enumerate() {
-            if !ws.root.is_dir() {
+            if !restorable(ws) {
                 continue;
             }
-            let mut workspace = Workspace::open(ws.root.clone());
+            let mut workspace = match remote_of(ws).and_then(Workspace::open_remote) {
+                Some(remote) => remote,
+                None => Workspace::open(ws.root.clone()),
+            };
+            let is_remote = workspace.remote.is_some();
             workspace.open = ws.open;
             let mut ids = std::collections::HashMap::new();
             if !ws.tabs.is_empty() {
@@ -8261,10 +8323,10 @@ impl CozzleApp {
                                 || saved.restore.buffer.is_some())
                     })
                     .map(|(index, saved)| {
-                        let cwd = if saved.cwd.is_dir() {
+                        let cwd = if saved.cwd.is_dir() && !is_remote {
                             saved.cwd.clone()
                         } else {
-                            ws.root.clone()
+                            workspace.root.clone()
                         };
                         let mut tab = crate::workspace::Tab::new(saved.kind, cwd);
                         if let Some(id) = saved.id.filter(|id| *id >= floor && used.insert(*id)) {
@@ -8323,7 +8385,7 @@ impl CozzleApp {
             self.workspaces.push(workspace);
         }
         self.ensure_workspace();
-        let kept = saved.workspaces.iter().map(|ws| ws.root.is_dir());
+        let kept = saved.workspaces.iter().map(restorable);
         let w = restored_position(kept, saved.active_workspace).min(self.workspaces.len() - 1);
         let tab =
             viewed.and_then(|id| self.workspaces[w].tabs.iter().position(|t| t.id == id));
@@ -8853,6 +8915,7 @@ mod tests {
         crate::session::Saved {
             workspaces: vec![crate::session::SavedWorkspace {
                 root: "/tmp".into(),
+                remote: None,
                 open: true,
                 layout: None,
                 tabs: ids.iter().map(tab).collect(),

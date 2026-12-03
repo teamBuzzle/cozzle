@@ -53,6 +53,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 
 **Workspaces, abas e painéis** ([detalhes](docs/wiki/Workspaces-and-Tabs.md))
 - Abra várias pastas de projeto como workspaces, cada um com as próprias abas.
+- **Abrir Pasta Remota…** abre `usuario@host:/caminho` pelo `ssh` do sistema: terminais e agentes rodam nesse host (os painéis de arquivos e Git são somente para pastas locais).
 - Quatro tipos de aba: terminal, navegador, grafo do Git e editor de arquivos.
 - Divida a visualização em painéis, cada um com a própria barra de abas; arraste uma aba até a borda de um painel para dividir ali e arraste uma divisória para redimensionar.
 - Renomeie, reordene, duplique e feche abas; o ícone da aba mostra o programa ou a página que está nela.

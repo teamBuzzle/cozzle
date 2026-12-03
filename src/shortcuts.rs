@@ -20,6 +20,7 @@ actions!(
         NextTab,
         PreviousTab,
         NewWorkspace,
+        OpenRemote,
         CloseWorkspace,
         ToggleWorkspace,
         ToggleSidebar,
@@ -189,6 +190,7 @@ pub fn table() -> Vec<Shortcut> {
         row(tr("shortcuts.next_tab"), "cmd-shift-]", NextTab),
         row(tr("shortcuts.previous_tab"), "cmd-shift-[", PreviousTab),
         row(tr("shortcuts.new_workspace"), "cmd-n", NewWorkspace),
+        command(tr("shortcuts.open_remote"), OpenRemote),
         row(
             tr("shortcuts.close_workspace"),
             "cmd-shift-w",
@@ -518,6 +520,8 @@ mod tests {
         for convert in [str::to_owned as fn(&str) -> String, other_os_keys] {
             let mut keys: Vec<String> = table()
                 .iter()
+                // Palette-only rows have no key.
+                .filter(|s| !s.mac.is_empty())
                 .map(|s| convert(&s.mac))
                 .chain(extra_bindings().iter().map(|(k, _)| convert(k)))
                 .collect();

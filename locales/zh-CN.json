@@ -1077,5 +1077,14 @@
   "split.drop.left": "向左拆分",
   "split.drop.move": "移到此窗格",
   "split.drop.right": "向右拆分",
-  "split.drop.top": "向上拆分"
+  "split.drop.top": "向上拆分",
+  "shortcuts.open_remote": "打开远程文件夹…",
+  "remote.placeholder": "user@host:/路径",
+  "remote.error.invalid": "地址无效",
+  "remote.error.host": "未知主机",
+  "remote.error.no_ssh": "未找到 ssh",
+  "remote.error.connect": "无法连接",
+  "remote.error.closed": "连接已断开",
+  "remote.retry": "重试",
+  "remote.local_only": "仅限本地文件夹"
 }

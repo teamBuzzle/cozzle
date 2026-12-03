@@ -53,6 +53,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 
 **Workspaces, tabs and panes** ([details](docs/wiki/Workspaces-and-Tabs.md))
 - Open several project folders as workspaces, each with its own tabs.
+- **Open Remote Folder…** opens `user@host:/path` over your system `ssh`: terminals and agents run on that host (files and Git panels stay local only).
 - Four kinds of tab: terminal, browser, Git graph and file editor.
 - Split the view into panes, each with its own tab bar; drag a tab to the edge of a pane to split there, and drag a border to resize.
 - Rename, reorder, duplicate and close tabs; a tab's icon shows the program or page in it.
