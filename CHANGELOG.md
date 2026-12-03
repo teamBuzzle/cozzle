@@ -2,6 +2,12 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.19.2](https://github.com/teamBuzzle/cozzle/releases/tag/v0.19.2) - 2026-12-03
+
+### Bug fixes
+
+- **agents:** Drop the yellow border around a tab that waits for you ([4a76d6d](https://github.com/teamBuzzle/cozzle/commit/4a76d6debcdaf39adf008ec423d74ec7c186943d))
+
 ## [0.19.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.19.1) - 2026-12-03
 
 ### Bug fixes
