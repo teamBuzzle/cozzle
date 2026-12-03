@@ -312,6 +312,8 @@ pub struct CozzleApp {
     inspector_hidden: bool,
     sidebar_width: f32,
     inspector_width: f32,
+    /// Git graph column widths, shared by every graph tab.
+    graph_columns: std::rc::Rc<std::cell::Cell<graph_view::Columns>>,
     /// ⌘(다른 운영체제는 Ctrl)를 누르고 있어 버튼 위에 단축키를 보일지.
     /// 오래 누르고 있는 보조 키(⌘ 또는 ⌥). 그 키를 쓰는 버튼 위에 단축키를 보인다.
     show_hints: Option<&'static str>,
@@ -729,6 +731,7 @@ impl CozzleApp {
             inspector_hidden: false,
             sidebar_width: SIDEBAR_WIDTH,
             inspector_width: INSPECTOR_WIDTH,
+            graph_columns: Default::default(),
             show_hints: None,
             hint_press: 0,
             palette: None,
@@ -4505,6 +4508,7 @@ impl CozzleApp {
                                     id,
                                     repos,
                                     app,
+                                    this.graph_columns.clone(),
                                     cx,
                                 )
                             });
@@ -8587,6 +8591,7 @@ impl CozzleApp {
                 .iter()
                 .position(|&t| t == self.settings_tab),
             ai_edits_height: self.ai.height,
+            graph_columns: Some(self.graph_columns.get().to_json()),
             window: self.window_state,
         };
         (saved, asks)
@@ -8772,6 +8777,10 @@ impl CozzleApp {
             self.inspector_hidden = side.hidden;
         }
         self.ai.height = saved.ai_edits_height;
+        if let Some(columns) = &saved.graph_columns {
+            self.graph_columns
+                .set(graph_view::Columns::from_json(columns));
+        }
         // 예전 파일의 두 칸 나누기(워크스페이스 하나).
         let saved_split = saved.split.as_ref();
         // 저장한 탭 id를 그대로 쓴다. 이미 만든 탭과 겹치거나 두 번 나온 id는 새 id로 둔다.
@@ -9486,6 +9495,7 @@ mod tests {
             panel: None,
             settings_tab: None,
             ai_edits_height: None,
+            graph_columns: None,
             window: None,
         }
     }

@@ -130,7 +130,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - Web 检查器、缩放、新标签页起始页，以及 macOS 上的打印。
 
 **Git**（[详情](docs/wiki/Git-Graph.md)）
-- Git 图标签页：提交轨道、分支和标签的标记、作者头像、搜索，以及带改动文件的提交详情。
+- Git 图标签页：提交轨道、分支和标签的标记、作者头像、搜索、带改动文件的提交详情，以及可拖动调整宽度的列（标签页较窄时表格和工具栏可横向滚动）。
 - 图会在后台 fetch，始终保持最新。
 - 工具栏：fetch、pull、push、发布分支、创建分支和 stash。
 - 右键菜单中的图操作：检出、创建分支和标签、cherry-pick、revert、合并、rebase、reset、squash、丢弃提交、编辑提交信息、比较提交，以及在 GitHub 上打开。

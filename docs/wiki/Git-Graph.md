@@ -39,6 +39,8 @@ Press `⇧⌘H` to open it. The tab shows the latest 1,000 commits of all branch
 - Labels take the color of their lane. Icons distinguish local branches, remote branches and tags.
 - A local and a remote branch with the same name on the same commit share one label. Refs such as `origin/HEAD` are hidden. Each stash entry (`stash@{n}`) shows as a label with a box icon on the commit it was made on, instead of its own row.
 - With more than 8 lanes, the graph is cut so that the text does not shift.
+- Drag a boundary between column titles to change a column's width, like a common table. Double-click a boundary to put that column back to its default width. The Description column takes the width that is left, and the widths are kept for every Git graph tab and after a restart.
+- Columns never get narrower than their minimum and titles stay on one line. When the tab is narrower than the table, the table scrolls sideways (trackpad or Shift and the scroll wheel) instead of squeezing the columns.
 
 ## Details panel
 
@@ -51,7 +53,7 @@ Click a commit row to open its details below. Click the same row again to close 
 
 ## Toolbar
 
-The buttons right of the search box act on the repository the tab shows (with nested repositories, the one picked in the repository switcher).[^ops]
+When the tab is too narrow for every button, the toolbar scrolls sideways; no button is hidden. The buttons right of the search box act on the repository the tab shows (with nested repositories, the one picked in the repository switcher).[^ops]
 
 | Button | Git command that runs | Available when |
 |---|---|---|

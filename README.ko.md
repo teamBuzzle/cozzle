@@ -130,7 +130,7 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - 웹 인스펙터, 확대·축소, 새 탭 시작 페이지, macOS에서 인쇄.
 
 **Git** ([자세히](docs/wiki/Git-Graph-ko.md))
-- Git 그래프 탭: 커밋 줄기, 브랜치·태그 이름표, 작성자 사진, 검색, 바뀐 파일이 보이는 커밋 상세.
+- Git 그래프 탭: 커밋 줄기, 브랜치·태그 이름표, 작성자 사진, 검색, 바뀐 파일이 보이는 커밋 상세, 끌어서 넓이를 바꾸는 열(좁은 탭에서는 표와 툴바가 옆으로 스크롤).
 - 그래프는 백그라운드에서 fetch해 늘 최신 상태를 보여 줍니다.
 - 도구 줄: fetch, pull, push, 브랜치 게시, 브랜치 만들기, stash.
 - 우클릭 메뉴의 그래프 동작: 체크아웃, 브랜치·태그 만들기, cherry-pick, revert, 병합, rebase, reset, squash, 커밋 삭제, 메시지 고치기, 커밋 비교, GitHub에서 열기.

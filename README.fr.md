@@ -130,7 +130,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Inspecteur web, zoom, page de démarrage des nouveaux onglets et impression sur macOS.
 
 **Git** ([détails](docs/wiki/Git-Graph.md))
-- Onglet graphe Git : couloirs de commits, étiquettes de branches et de tags, avatars des auteurs, recherche et détails du commit avec les fichiers modifiés.
+- Onglet graphe Git : couloirs de commits, étiquettes de branches et de tags, avatars des auteurs, recherche, détails du commit avec les fichiers modifiés et colonnes redimensionnables par glisser (dans un onglet étroit, le tableau et la barre d'outils défilent horizontalement).
 - Le graphe reste à jour grâce à un fetch en arrière-plan.
 - Barre d'outils : fetch, pull, push, publier une branche, créer une branche et stash.
 - Actions du graphe depuis le menu contextuel : checkout, création de branches et de tags, cherry-pick, revert, merge, rebase, reset, squash, suppression d'un commit, modification d'un message, comparaison de commits et ouverture sur GitHub.

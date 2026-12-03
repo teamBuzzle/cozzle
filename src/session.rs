@@ -24,6 +24,8 @@ pub struct Saved {
     pub settings_tab: Option<usize>,
     /// 파일 패널 아래 "AI 편집 중" 묶음의 높이. 끌어서 정하기 전에는 없다.
     pub ai_edits_height: Option<f32>,
+    /// Git graph column widths the user dragged (`graph_view::Columns` JSON).
+    pub graph_columns: Option<Value>,
     /// 창 자리·크기와 모양. 다시 켤 때(업데이트 뒤 포함) 그대로 연다. 예전 파일에는 없다.
     pub window: Option<SavedWindow>,
 }
@@ -193,6 +195,7 @@ fn to_json(saved: &Saved) -> Value {
         "panel": saved.panel,
         "settingsTab": saved.settings_tab,
         "aiEditsHeight": saved.ai_edits_height,
+        "graphColumns": saved.graph_columns,
         "window": saved.window.map(|w| json!({
             "x": w.x, "y": w.y, "width": w.width, "height": w.height, "mode": w.mode,
         })),
@@ -303,6 +306,7 @@ fn from_json(value: &Value) -> Option<Saved> {
         panel: value["panel"].as_u64().map(|n| n as usize),
         settings_tab: value["settingsTab"].as_u64().map(|n| n as usize),
         ai_edits_height: value["aiEditsHeight"].as_f64().map(|h| h as f32),
+        graph_columns: value.get("graphColumns").filter(|v| v.is_object()).cloned(),
         window: window_from(&value["window"]),
     })
 }
@@ -609,6 +613,7 @@ mod tests {
             panel: Some(5),
             settings_tab: Some(1),
             ai_edits_height: Some(140.),
+            graph_columns: Some(json!({ "author": 90.0 })),
             window: Some(SavedWindow {
                 x: 10.,
                 y: 20.,
@@ -619,6 +624,7 @@ mod tests {
         };
         let back = from_json(&to_json(&saved)).unwrap();
         assert_eq!(back.ai_edits_height, Some(140.));
+        assert_eq!(back.graph_columns, saved.graph_columns);
         assert_eq!(back.window, saved.window);
         assert_eq!(back.active_tab, 1);
         let split = back.split.as_ref().unwrap();
@@ -711,6 +717,7 @@ mod tests {
             panel: Some(5),
             settings_tab: Some(1),
             ai_edits_height: None,
+            graph_columns: None,
             window: None,
         };
         let mut back = from_json(&to_json(&saved)).unwrap();

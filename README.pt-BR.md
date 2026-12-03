@@ -130,7 +130,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Inspetor web, zoom, página inicial para novas abas e impressão no macOS.
 
 **Git** ([detalhes](docs/wiki/Git-Graph.md))
-- Aba de grafo do Git: trilhas de commits, rótulos de branches e tags, avatares dos autores, busca e detalhes do commit com os arquivos alterados.
+- Aba de grafo do Git: trilhas de commits, rótulos de branches e tags, avatares dos autores, busca, detalhes do commit com os arquivos alterados e colunas que se redimensionam arrastando (numa aba estreita, a tabela e a barra de ferramentas rolam na horizontal).
 - O grafo se mantém atualizado com fetch em segundo plano.
 - Barra de ferramentas: fetch, pull, push, publicar um branch, criar um branch e stash.
 - Ações do grafo pelo menu de contexto: checkout, criar branches e tags, cherry-pick, revert, merge, rebase, reset, squash, remover um commit, editar uma mensagem, comparar commits e abrir no GitHub.

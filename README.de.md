@@ -130,7 +130,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Web-Inspektor, Zoom, Startseite für neue Tabs und Drucken unter macOS.
 
 **Git** ([Details](docs/wiki/Git-Graph.md))
-- Git-Graph-Tab: Commit-Bahnen, Branch- und Tag-Labels, Avatare der Autoren, Suche und Commit-Details mit den geänderten Dateien.
+- Git-Graph-Tab: Commit-Bahnen, Branch- und Tag-Labels, Avatare der Autoren, Suche, Commit-Details mit den geänderten Dateien und Spalten, deren Breite sich per Ziehen ändern lässt (in einem schmalen Tab scrollen Tabelle und Werkzeugleiste seitlich).
 - Der Graph bleibt durch Fetch im Hintergrund aktuell.
 - Symbolleiste: Fetch, Pull, Push, Branch veröffentlichen, Branch anlegen und Stash.
 - Graph-Aktionen im Rechtsklick-Menü: auschecken, Branches und Tags anlegen, Cherry-Pick, Revert, Merge, Rebase, Reset, Squash, Commit entfernen, Nachricht bearbeiten, Commits vergleichen und auf GitHub öffnen.

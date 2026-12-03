@@ -130,7 +130,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Web inspector, zoom, a start page for new tabs, and printing on macOS.
 
 **Git** ([details](docs/wiki/Git-Graph.md))
-- Git graph tab: commit lanes, branch and tag labels, author avatars, search and commit details with the changed files.
+- Git graph tab: commit lanes, branch and tag labels, author avatars, search, commit details with the changed files, and columns you can resize by dragging (the table and toolbar scroll sideways in a narrow tab).
 - The graph stays current by fetching in the background.
 - Toolbar: fetch, pull, push, publish a branch, create a branch and stash.
 - Graph actions from the right-click menu: check out, create branches and tags, cherry-pick, revert, merge, rebase, reset, squash, drop, edit a message, compare commits and open on GitHub.

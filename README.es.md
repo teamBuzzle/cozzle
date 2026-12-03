@@ -130,7 +130,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - Inspector web, zoom, página de inicio para pestañas nuevas e impresión en macOS.
 
 **Git** ([detalles](docs/wiki/Git-Graph.md))
-- Pestaña de grafo de Git: carriles de commits, etiquetas de ramas y tags, avatares de autores, búsqueda y detalles del commit con los archivos cambiados.
+- Pestaña de grafo de Git: carriles de commits, etiquetas de ramas y tags, avatares de autores, búsqueda, detalles del commit con los archivos cambiados y columnas que se redimensionan arrastrando (en una pestaña estrecha, la tabla y la barra de herramientas se desplazan en horizontal).
 - El grafo se mantiene al día con fetch en segundo plano.
 - Barra de herramientas: fetch, pull, push, publicar una rama, crear una rama y stash.
 - Acciones del grafo desde el menú contextual: checkout, crear ramas y tags, cherry-pick, revert, merge, rebase, reset, squash, eliminar un commit, editar un mensaje, comparar commits y abrir en GitHub.

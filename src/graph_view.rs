@@ -44,7 +44,125 @@ const REFS_EXPAND: f32 = 560.;
 /// 밝은 줄기 색 위에 올리는 글자 색.
 const ON_LANE: u32 = 0x111114;
 
+/// Space between table cells and right padding of each row.
+const CELL_GAP: f32 = 12.;
+const ROW_PAD_RIGHT: f32 = 16.;
+/// The subject takes the remaining width but never less than this; below it the table scrolls.
+const SUBJECT_MIN: f32 = 140.;
+const COL_MAX: f32 = 1200.;
+
 type Avatars = Rc<HashMap<String, Arc<Image>>>;
+
+/// A table column with a width the user can drag. The subject column fills what is left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Col {
+    Refs,
+    Graph,
+    Author,
+    Date,
+    Hash,
+}
+
+impl Col {
+    const ALL: [Col; 5] = [Col::Refs, Col::Graph, Col::Author, Col::Date, Col::Hash];
+
+    fn key(self) -> &'static str {
+        match self {
+            Col::Refs => "refs",
+            Col::Graph => "graph",
+            Col::Author => "author",
+            Col::Date => "date",
+            Col::Hash => "hash",
+        }
+    }
+
+    fn min(self) -> f32 {
+        match self {
+            Col::Refs => 60.,
+            Col::Graph => 32.,
+            Col::Author | Col::Date => 50.,
+            Col::Hash => 56.,
+        }
+    }
+
+    /// `graph` is the width that fits the lanes of the open history.
+    fn default_width(self, graph: f32) -> f32 {
+        match self {
+            Col::Refs => REFS_WIDTH,
+            Col::Graph => graph,
+            Col::Author => AUTHOR_WIDTH,
+            Col::Date => DATE_WIDTH,
+            Col::Hash => HASH_WIDTH,
+        }
+    }
+
+    /// Columns right of the subject are sized from their left edge, so the dragged boundary follows
+    /// the pointer while the subject absorbs the difference.
+    fn after_subject(self) -> bool {
+        matches!(self, Col::Author | Col::Date | Col::Hash)
+    }
+}
+
+/// Column widths the user dragged, shared by every graph tab and kept in the saved state.
+/// `None` is the default width.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Columns([Option<f32>; 5]);
+
+impl Columns {
+    fn width(&self, col: Col, graph: f32) -> f32 {
+        self.0[col as usize].unwrap_or_else(|| col.default_width(graph))
+    }
+
+    fn set(&mut self, col: Col, width: f32) {
+        self.0[col as usize] = Some(width.clamp(col.min(), COL_MAX));
+    }
+
+    fn reset(&mut self, col: Col) {
+        self.0[col as usize] = None;
+    }
+
+    /// Narrowest the table gets: below this the tab scrolls sideways instead of squeezing columns.
+    fn min_table(&self, graph: f32) -> f32 {
+        let fixed: f32 = Col::ALL.iter().map(|&c| self.width(c, graph)).sum();
+        fixed + SUBJECT_MIN + CELL_GAP * Col::ALL.len() as f32 + ROW_PAD_RIGHT
+    }
+
+    /// Subject width in a table `available` wide. The layout gets it from flex; the state dump and
+    /// tests use this.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    fn subject(&self, graph: f32, available: f32) -> f32 {
+        (available - self.min_table(graph) + SUBJECT_MIN).max(SUBJECT_MIN)
+    }
+
+    pub(crate) fn to_json(self) -> serde_json::Value {
+        Col::ALL
+            .iter()
+            .filter_map(|&c| Some((c.key().to_owned(), self.0[c as usize]?.into())))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    }
+
+    pub(crate) fn from_json(value: &serde_json::Value) -> Self {
+        let mut columns = Self::default();
+        for c in Col::ALL {
+            if let Some(w) = value[c.key()].as_f64().filter(|w| w.is_finite()) {
+                columns.set(c, w as f32);
+            }
+        }
+        columns
+    }
+}
+
+/// The column boundary being dragged.
+struct ColResize;
+
+/// Pointer x and column width when a boundary drag started.
+#[derive(Clone, Copy)]
+struct ColDrag {
+    col: Col,
+    x: f32,
+    width: f32,
+}
 
 #[path = "conflict_view.rs"]
 mod conflict_view;
@@ -93,6 +211,10 @@ pub(crate) struct GraphView {
     last_fetch: Option<Instant>,
     /// 멈춘 합치기·리베이스 등과 충돌 파일.
     conflict: conflict_view::Ui,
+    columns: Rc<std::cell::Cell<Columns>>,
+    col_drag: Option<ColDrag>,
+    /// Visible table width from the last frame, for the state dump.
+    table_width: Rc<std::cell::Cell<f32>>,
 }
 
 /// 툴바 아래 한 줄로 묻는 것.
@@ -144,6 +266,7 @@ impl GraphView {
         tab: usize,
         repos: Vec<Repo>,
         app: WeakEntity<CozzleApp>,
+        columns: Rc<std::cell::Cell<Columns>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
@@ -172,6 +295,9 @@ impl GraphView {
             compare_base: None,
             last_fetch: None,
             conflict: Default::default(),
+            columns,
+            col_drag: None,
+            table_width: Rc::default(),
         };
         view.load_avatars(cx);
         view.load_status(cx);
@@ -844,6 +970,7 @@ impl GraphView {
                 Err(t) => serde_json::json!({ "error": t }),
             }),
             "refs_open": self.refs_open,
+            "columns": self.columns_debug(),
             "toolbar": self.actions().iter().map(|a| serde_json::json!({
                 "id": a.id, "label": a.label, "enabled": a.enabled,
             })).collect::<Vec<_>>(),
@@ -904,7 +1031,138 @@ impl GraphView {
     fn graph_width(&self) -> f32 {
         (LANE * self.graph.lanes.min(MAX_LANES) as f32 + PAD * 2.).max(64.)
     }
+
+    /// Column widths for the state dump; `subject` is what the last frame's table gave it.
+    fn columns_debug(&self) -> serde_json::Value {
+        let (columns, graph) = (self.columns.get(), self.graph_width());
+        let table = self.table_width.get();
+        let mut widths = serde_json::Map::new();
+        for c in Col::ALL {
+            widths.insert(c.key().into(), columns.width(c, graph).into());
+        }
+        widths.insert("subject".into(), columns.subject(graph, table).into());
+        serde_json::json!({
+            "widths": widths, "table": table, "min_table": columns.min_table(graph),
+            "scrolls": table < columns.min_table(graph),
+        })
+    }
+
+    /// Widths of the dragged columns, indexed by `Col`.
+    fn col_widths(&self) -> [f32; 5] {
+        let (columns, graph) = (self.columns.get(), self.graph_width());
+        Col::ALL.map(|c| columns.width(c, graph))
+    }
+
+    fn drag_column(
+        &mut self,
+        event: &DragMoveEvent<ColResize>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.col_drag else {
+            return;
+        };
+        let dx = f32::from(event.event.position.x) - drag.x;
+        let width = if drag.col.after_subject() {
+            drag.width - dx
+        } else {
+            drag.width + dx
+        };
+        let mut columns = self.columns.get();
+        columns.set(drag.col, width);
+        if columns != self.columns.get() {
+            self.columns.set(columns);
+            cx.notify();
+        }
+    }
+
+    /// Column titles on one line each, with a drag handle on every boundary of a sized column.
+    /// Double-clicking a handle puts that column back to its default width.
+    fn render_header(&self, cols: &[f32; 5], cx: &mut Context<Self>) -> impl IntoElement {
+        let cell = |text: &'static str| {
+            div()
+                .relative()
+                .flex_shrink_0()
+                .h_full()
+                .flex()
+                .items_center()
+                .text_size(px(11.))
+                .text_color(theme::text_muted())
+                .child(div().min_w(px(0.)).truncate().child(text))
+        };
+        let sized = |col: Col, text: &'static str| {
+            let width = cols[col as usize];
+            let group = SharedString::from(format!("graph-col-{}", col.key()));
+            let handle = div()
+                .id(group.clone())
+                .group(group.clone())
+                .absolute()
+                .top_0()
+                .bottom_0()
+                // Centred in the gap between the two cells.
+                .map(|d| {
+                    let edge = -(CELL_GAP + HANDLE) / 2.;
+                    if col.after_subject() {
+                        d.left(px(edge))
+                    } else {
+                        d.right(px(edge))
+                    }
+                })
+                .w(px(HANDLE))
+                .flex()
+                .justify_center()
+                .cursor_col_resize()
+                .child(
+                    div()
+                        .w(px(2.))
+                        .h_full()
+                        .group_hover(group, |s| s.bg(theme::accent())),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                        this.col_drag = Some(ColDrag {
+                            col,
+                            x: f32::from(event.position.x),
+                            width,
+                        });
+                    }),
+                )
+                .on_drag(ColResize, |_, _, _, cx| cx.new(|_| super::NoPreview))
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    if event.click_count() == 2 {
+                        let mut columns = this.columns.get();
+                        columns.reset(col);
+                        this.columns.set(columns);
+                        cx.notify();
+                    }
+                }));
+            cell(text).w(px(width)).child(handle)
+        };
+        div()
+            .h(px(26.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(CELL_GAP))
+            .pr(px(ROW_PAD_RIGHT))
+            .border_b_1()
+            .border_color(theme::border())
+            .child(sized(Col::Refs, tr("graph.col.refs")).pl(px(12.)))
+            .child(sized(Col::Graph, tr("graph.col.graph")).pl(px(PAD)))
+            .child(
+                cell(tr("graph.col.subject"))
+                    .flex_1()
+                    .min_w(px(SUBJECT_MIN)),
+            )
+            .child(sized(Col::Author, tr("graph.col.author")))
+            .child(sized(Col::Date, tr("graph.col.date")))
+            .child(sized(Col::Hash, tr("graph.col.hash")))
+    }
 }
+
+/// Width of a column boundary handle.
+const HANDLE: f32 = 8.;
 
 fn lane_color(lane: usize) -> Rgba {
     rgb(theme::LANE_COLORS[lane % theme::LANE_COLORS.len()])
@@ -950,7 +1208,7 @@ impl Render for GraphView {
             avatars: self.avatars.clone(),
             hits: self.hits.clone(),
             selected: self.selected,
-            width: self.graph_width(),
+            cols: self.col_widths(),
             refs: [self.refs_open, self.refs_closing]
                 .into_iter()
                 .flatten()
@@ -966,6 +1224,39 @@ impl Render for GraphView {
         .track_scroll(&self.scroll)
         .flex_1()
         .min_h(px(0.));
+        // Sideways swipes belong to the table's own sideways scroll, not to the list.
+        let mut list = list;
+        list.interactivity().base_style.restrict_scroll_to_axis = Some(true);
+        let min_table = self.columns.get().min_table(self.graph_width());
+        let table_width = self.table_width.clone();
+        let table = div()
+            .id("graph-table")
+            .relative()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .on_drag_move(cx.listener(Self::drag_column))
+            .child(
+                canvas(
+                    move |bounds, _, _| table_width.set(f32::from(bounds.size.width)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .min_w(px(min_table))
+                    .flex()
+                    .flex_col()
+                    .child(self.render_header(&ctx.cols, cx))
+                    .child(list),
+            );
 
         div()
             .flex_1()
@@ -982,8 +1273,7 @@ impl Render for GraphView {
             .map(|el| match self.render_conflict_file(cx) {
                 Some(view) => el.child(view),
                 None => el
-                    .child(header(ctx.width))
-                    .child(list)
+                    .child(table)
                     .when_some(self.selected, |el, index| {
                         el.child(self.render_detail(index, &ctx, cx))
                     }),
@@ -1157,6 +1447,7 @@ impl GraphView {
                 .rounded(px(6.))
                 .text_size(px(12.))
                 .text_color(color)
+                .whitespace_nowrap()
                 .child(icon(a.icon, 13., color))
                 .child(a.label)
                 .when(a.enabled, |d| {
@@ -1208,7 +1499,10 @@ impl GraphView {
             });
             div().flex().items_center().child(main).children(chooser)
         });
+        // A narrow tab scrolls the toolbar sideways so every button stays reachable.
         div()
+            .id("graph-toolbar")
+            .overflow_x_scroll()
             .h(px(40.))
             .flex_shrink_0()
             .flex()
@@ -1237,7 +1531,14 @@ impl GraphView {
                     })
             }))
             .child(div().flex_1())
-            .child(div().flex().items_center().gap(px(2.)).children(buttons))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .children(buttons),
+            )
     }
 
     /// 툴바 아래 한 줄: 확인, 이름 칸, 진행 중, 마지막 오류 중 하나.
@@ -1713,39 +2014,14 @@ impl Render for RepoPicker {
     }
 }
 
-/// 열 머리글. 줄과 같은 폭을 쓴다.
-fn header(graph_width: f32) -> impl IntoElement {
-    let cell = |text: &'static str| {
-        div()
-            .flex_shrink_0()
-            .text_size(px(11.))
-            .text_color(theme::text_muted())
-            .child(text)
-    };
-    div()
-        .h(px(26.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .pr(px(16.))
-        .border_b_1()
-        .border_color(theme::border())
-        .child(cell(tr("graph.col.refs")).w(px(REFS_WIDTH)).pl(px(12.)))
-        .child(cell(tr("graph.col.graph")).w(px(graph_width)).pl(px(PAD)))
-        .child(cell(tr("graph.col.subject")).flex_1().min_w(px(0.)))
-        .child(cell(tr("graph.col.author")).w(px(AUTHOR_WIDTH)))
-        .child(cell(tr("graph.col.date")).w(px(DATE_WIDTH)))
-        .child(cell(tr("graph.col.hash")).w(px(HASH_WIDTH)))
-}
-
 /// 목록의 줄을 그릴 때 함께 넘기는 것.
 struct RowContext {
     graph: Rc<Graph>,
     avatars: Avatars,
     hits: Option<Rc<Vec<bool>>>,
     selected: Option<usize>,
-    width: f32,
+    /// Column widths, indexed by `Col`.
+    cols: [f32; 5],
     /// 이름표 칸이 펼쳐진 줄과 펼쳐진 정도.
     refs: Vec<(usize, f32)>,
     view: WeakEntity<GraphView>,
@@ -1872,8 +2148,9 @@ fn lanes(ctx: &RowContext, index: usize) -> impl IntoElement {
     div()
         .relative()
         .flex_shrink_0()
-        .w(px(ctx.width))
+        .w(px(ctx.cols[Col::Graph as usize]))
         .h_full()
+        .overflow_hidden()
         .child(lines)
         .children(dot)
 }
@@ -2554,7 +2831,7 @@ fn refs_cell(commit: &Commit, index: usize, color: Rgba, ctx: &RowContext) -> im
         .left_0()
         .top(px((ROW - 26.) / 2.))
         .h(px(26.))
-        .max_w(px(REFS_WIDTH + REFS_EXPAND * amount))
+        .max_w(px(ctx.cols[Col::Refs as usize] + REFS_EXPAND * amount))
         .pl(px(12.))
         .pr(px(if open { 6. } else { 0. }))
         .flex()
@@ -2599,7 +2876,7 @@ fn refs_cell(commit: &Commit, index: usize, color: Rgba, ctx: &RowContext) -> im
     div()
         .relative()
         .flex_shrink_0()
-        .w(px(REFS_WIDTH))
+        .w(px(ctx.cols[Col::Refs as usize]))
         .h_full()
         // 펼친 칸만 줄기 그림보다 나중에 그려 위에 올라온다. 접힌 칸까지 미뤄 그리면 목록 밖으로
         // 잘리지 않아 아래 상세 칸 위에 겹친다.
@@ -2630,8 +2907,8 @@ fn graph_row(ctx: &RowContext, index: usize) -> AnyElement {
         .w_full()
         .flex()
         .items_center()
-        .gap(px(12.))
-        .pr(px(16.))
+        .gap(px(CELL_GAP))
+        .pr(px(ROW_PAD_RIGHT))
         .when(dimmed, |d| d.opacity(0.35))
         .when(selected, |d| d.bg(faded(color, 0.18)))
         .when(!selected, |d| d.hover(|s| s.bg(theme::selection())))
@@ -2653,7 +2930,7 @@ fn graph_row(ctx: &RowContext, index: usize) -> AnyElement {
         .child(
             div()
                 .flex_1()
-                .min_w(px(0.))
+                .min_w(px(SUBJECT_MIN))
                 .truncate()
                 .text_color(if merge {
                     theme::text_muted()
@@ -2665,7 +2942,7 @@ fn graph_row(ctx: &RowContext, index: usize) -> AnyElement {
         .child(
             div()
                 .flex_shrink_0()
-                .w(px(AUTHOR_WIDTH))
+                .w(px(ctx.cols[Col::Author as usize]))
                 .truncate()
                 .text_color(theme::text_secondary())
                 .child(commit.author.clone()),
@@ -2673,7 +2950,7 @@ fn graph_row(ctx: &RowContext, index: usize) -> AnyElement {
         .child(
             div()
                 .flex_shrink_0()
-                .w(px(DATE_WIDTH))
+                .w(px(ctx.cols[Col::Date as usize]))
                 .truncate()
                 .text_color(theme::text_muted())
                 .child(commit.when.clone()),
@@ -2681,7 +2958,7 @@ fn graph_row(ctx: &RowContext, index: usize) -> AnyElement {
         .child(
             div()
                 .flex_shrink_0()
-                .w(px(HASH_WIDTH))
+                .w(px(ctx.cols[Col::Hash as usize]))
                 .font_family(theme::mono_font())
                 .text_size(px(11.))
                 .text_color(theme::text_muted())
@@ -2959,7 +3236,49 @@ fn file_row(file: &graph::FileChange) -> Div {
 #[cfg(test)]
 mod tests {
     // `gpui_kit::*`의 `test` 매크로가 `#[test]`를 가리지 않게 하나씩 가져온다.
-    use super::{item, menu, tidy, web_path};
+    use super::{
+        AUTHOR_WIDTH, COL_MAX, Col, Columns, SUBJECT_MIN, item, menu, tidy, web_path,
+    };
+
+    #[test]
+    fn columns_clamp_to_minimum_and_reset_to_default() {
+        let mut c = Columns::default();
+        c.set(Col::Author, 1.);
+        assert_eq!(c.width(Col::Author, 80.), Col::Author.min());
+        c.set(Col::Graph, 1e9);
+        assert_eq!(c.width(Col::Graph, 80.), COL_MAX);
+        c.reset(Col::Author);
+        assert_eq!(c.width(Col::Author, 80.), AUTHOR_WIDTH);
+        // Graph follows the lanes until the user sizes it.
+        c.reset(Col::Graph);
+        assert_eq!(c.width(Col::Graph, 120.), 120.);
+    }
+
+    #[test]
+    fn subject_takes_the_rest_but_keeps_its_minimum() {
+        let c = Columns::default();
+        let min = c.min_table(80.);
+        assert_eq!(c.subject(80., min), SUBJECT_MIN);
+        assert_eq!(c.subject(80., min + 300.), SUBJECT_MIN + 300.);
+        // Narrower than the table: the subject does not shrink, the table scrolls.
+        assert_eq!(c.subject(80., 200.), SUBJECT_MIN);
+        let mut wide = c;
+        wide.set(Col::Hash, 160.);
+        assert_eq!(wide.min_table(80.), min + 100.);
+    }
+
+    #[test]
+    fn columns_survive_a_json_round_trip() {
+        let mut c = Columns::default();
+        c.set(Col::Refs, 222.);
+        c.set(Col::Date, 1.);
+        let json = c.to_json();
+        assert_eq!(json, serde_json::json!({ "refs": 222.0, "date": 50.0 }));
+        assert_eq!(Columns::from_json(&json), c);
+        // Bad or missing values fall back to defaults.
+        let bad = Columns::from_json(&serde_json::json!({ "refs": "x", "hash": null }));
+        assert_eq!(bad, Columns::default());
+    }
 
     #[test]
     fn web_path_escapes_url_characters() {
