@@ -227,12 +227,18 @@ fn quote(s: &str) -> String {
     }
 }
 
-/// `s` with control characters (line breaks, escapes, direction marks) written as `\u{..}`.
+/// `s` with every control (Cc), format (Cf: direction marks, zero-width characters, byte order mark)
+/// and line or paragraph separator (Zl, Zp) written as `\u{..}`. Other text, such as Korean paths,
+/// stays readable.
 fn shown(s: &str) -> String {
+    use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
     s.chars()
-        .map(|c| {
-            let hidden = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-            if c.is_control() || hidden { c.escape_unicode().to_string() } else { c.to_string() }
+        .map(|c| match c.general_category() {
+            GeneralCategory::Control
+            | GeneralCategory::Format
+            | GeneralCategory::LineSeparator
+            | GeneralCategory::ParagraphSeparator => c.escape_unicode().to_string(),
+            _ => c.to_string(),
         })
         .collect()
 }
@@ -461,6 +467,11 @@ mod tests {
         assert_eq!(launch.summary().lines().count(), 3, "{}", launch.summary());
         assert!(launch.summary().contains(r"'x\u{a}cd /safe'"));
         assert!(launch.summary().ends_with(r"OK='1\u{a}FAKE=2'"));
+        // Separators, zero-width and byte order marks too; Korean stays as is.
+        let tricky = &one(r#"{"type": "python", "program": "\u2028a\ufeffb\u200bc\u061c/한글.py"}"#).unwrap()[0];
+        let first = tricky.summary().lines().next().unwrap().to_owned();
+        assert!(first.ends_with(r"\u{2028}a\u{feff}b\u{200b}c\u{61c}/한글.py'"), "{first}");
+        assert_eq!(tricky.summary().lines().count(), 2);
         // The arguments still carry the real text.
         assert_eq!(launch.arguments()["env"]["OK"], "1\nFAKE=2");
         // Attach: one target only, to this computer, and the prompt names what is sent.

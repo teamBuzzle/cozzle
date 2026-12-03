@@ -1299,6 +1299,7 @@ dependencies = [
  "tree-sitter-dart",
  "tree-sitter-scss",
  "tree-sitter-vue-next",
+ "unicode-properties",
  "windows-sys 0.61.2",
  "zeroize",
 ]
