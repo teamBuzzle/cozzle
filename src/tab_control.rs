@@ -63,7 +63,8 @@ pub(super) fn gate(
         Some(c) if c == target => Gate::Own,
         Some((w, id)) if w == target.0 && spawned_by == Some(id) => Gate::Spawned,
         _ if !policy_allows => Gate::Policy,
-        _ if granted => Gate::Granted,
+        // A grant belongs to a known caller; an unknown one never has one.
+        Some(_) if granted => Gate::Granted,
         _ => Gate::Ask,
     }
 }
