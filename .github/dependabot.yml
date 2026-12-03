@@ -1,0 +1,24 @@
+# Weekly dependency updates. Each pull request must pass the 3-OS CI before a team member merges it.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      # Minor and patch bumps land together; pre-1.0 UI and terminal crates stay separate because they break APIs.
+      patches:
+        update-types: [minor, patch]
+        exclude-patterns: [gpui*, ghostty*, wry, lb-wry]
+      ui-engine:
+        patterns: [gpui*, ghostty*, wry, lb-wry]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]

@@ -1,4 +1,5 @@
 # cozzle accepts issues only. Pull requests from people outside the team are closed with a note.
+# Dependency update pull requests from the repository's own update bot stay open for review.
 name: Close external pull requests
 
 on:
@@ -10,7 +11,7 @@ permissions:
 
 jobs:
   close:
-    if: ${{ !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association) }}
+    if: ${{ !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association) && github.event.pull_request.user.login != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     steps:
       # The pull request code is never checked out or run.
