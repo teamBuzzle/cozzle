@@ -268,9 +268,12 @@ impl CozzleApp {
                     .map_or_else(|| card.file.clone(), |ws| ws.root.clone());
                 let region = card.region.clone();
                 let tab = card.tab;
+                let timeout = std::time::Duration::from_secs(self.settings.editor_agent_timeout);
                 cx.spawn(async move |this, cx| {
                     let result = cx
-                        .background_spawn(async move { ea::run_one_shot(agent, &prompt, &cwd) })
+                        .background_spawn(
+                            async move { ea::run_one_shot(agent, &prompt, &cwd, timeout) },
+                        )
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         if let Some(card) = this.agent_card.as_mut().filter(|c| c.tab == tab) {

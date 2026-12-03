@@ -25,6 +25,8 @@ pub const MAX_LINE_HEIGHT: f32 = 2.;
 pub const MIN_SCROLL: f32 = 0.1;
 pub const MAX_SCROLL: f32 = 10.;
 /// Scroll speeds the Settings menu offers. The file accepts any value in the range.
+/// Seconds a one-shot Fix with Agent / Ask Agent run may take (`editorAgentTimeout`).
+pub const EDITOR_AGENT_TIMEOUT: (u64, u64, u64) = (180, 30, 1800);
 pub const SCROLL_STEPS: [f32; 8] = [0.25, 0.5, 0.75, 1., 1.5, 2., 3., 5.];
 
 /// 고르는 설정의 (저장 값, 화면 이름의 번역 키). 첫 항목이 기본값이다.
@@ -156,6 +158,8 @@ pub struct Settings {
     pub editor_inline_problems: bool,
     /// `EDITOR_AGENTS`의 저장 값. Runs a program, so only the user file sets it.
     pub editor_agent: &'static str,
+    /// Seconds before a one-shot agent run is stopped. Only the user file sets it.
+    pub editor_agent_timeout: u64,
     /// Writes a local audit log (JSONL) of agent actions.
     pub audit_log: bool,
     /// Audit log file. `None`: `~/.config/cozzle/audit.jsonl`.
@@ -888,6 +892,13 @@ impl Settings {
             editor_inline_blame: flag("editorInlineBlame", true),
             editor_inline_problems: flag("editorInlineProblems", true),
             editor_agent: pick(&value["editorAgent"], EDITOR_AGENTS),
+            editor_agent_timeout: {
+                let (default, min, max) = EDITOR_AGENT_TIMEOUT;
+                value["editorAgentTimeout"]
+                    .as_f64()
+                    .map_or(default, |s| s.round() as u64)
+                    .clamp(min, max)
+            },
             audit_log: flag("auditLog", false),
             audit_log_path: text(&value["auditLogPath"]),
             language: pick(&value["language"], LANGUAGES),
@@ -1039,6 +1050,7 @@ impl Settings {
             "editorInlineBlame": self.editor_inline_blame,
             "editorInlineProblems": self.editor_inline_problems,
             "editorAgent": self.editor_agent,
+            "editorAgentTimeout": self.editor_agent_timeout,
             "auditLog": self.audit_log,
             "auditLogPath": self.audit_log_path,
             "language": self.language,
@@ -1379,6 +1391,16 @@ mod tests {
             r#"{"terminalFontSize": 20}"#
         );
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn editor_agent_timeout_is_clamped_and_user_only() {
+        let secs = |v: Value| Settings::from_json(&json!({"editorAgentTimeout": v})).editor_agent_timeout;
+        assert_eq!(Settings::default().editor_agent_timeout, 180);
+        assert_eq!((secs(json!(5)), secs(json!(600)), secs(json!(99999))), (30, 600, 1800));
+        assert_eq!((secs(json!(-1)), secs(json!("x"))), (30, 180));
+        let overlay = Overlay::parse(r#"{"editorAgentTimeout": 1800}"#);
+        assert!(overlay.values.is_empty() && user_only("editorAgentTimeout"));
     }
 
     #[test]

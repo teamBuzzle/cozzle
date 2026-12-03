@@ -14,8 +14,6 @@ use crate::sessions::Agent;
 
 /// Lines around a problem sent as context, on each side.
 pub const CONTEXT_LINES: usize = 12;
-/// A one-shot run that takes longer than this is stopped.
-pub const TIMEOUT: Duration = Duration::from_secs(180);
 
 /// What the user asked for.
 #[derive(Clone, Debug, PartialEq)]
@@ -397,7 +395,13 @@ pub fn failure_of(output: &str) -> Failure {
 }
 
 /// Runs the agent once with `prompt` on stdin in `cwd`. Blocks; call it off the UI thread.
-pub fn run_one_shot(agent: Agent, prompt: &str, cwd: &Path) -> Result<String, Failure> {
+/// Stops the run after `timeout` (the `editorAgentTimeout` setting).
+pub fn run_one_shot(
+    agent: Agent,
+    prompt: &str,
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<String, Failure> {
     let name = match agent {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
@@ -433,7 +437,7 @@ pub fn run_one_shot(agent: Agent, prompt: &str, cwd: &Path) -> Result<String, Fa
         }
         s
     });
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let status = loop {
         if let Ok(Some(status)) = child.try_wait() {
             break status;

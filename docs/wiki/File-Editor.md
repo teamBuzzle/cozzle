@@ -88,7 +88,7 @@ Where it goes:
 
 - If Claude Code or Codex runs in a terminal tab of this workspace, the request is typed into that session (the tab you are on first, then the most recent). The agent edits the file itself; its edits show up in the editor and in the AI Editing list. **Show Tab** switches to the session. With several sessions, the card lets you pick one.
 - Otherwise a one-off run of the agent chosen in **Settings → General → Editor → Agent when none is running** (Claude Code by default, or Codex, or **Ask Each Time**) answers in the card. The run can read files but cannot run commands or change files. A proposed change shows as a diff of the lines sent; **Apply** puts it in the editor as one undo step, **Discard** closes the card. If those lines changed meanwhile, Apply refuses and asks you to ask again.
-- When the run fails, the card says why in a few words: not installed, not signed in, usage limit, took too long (3 minutes), or could not answer with the agent's last message.
+- When the run fails, the card says why in a few words: not installed, not signed in, usage limit, took too long (3 minutes by default; set `editorAgentTimeout` in seconds, 30–1800, in `~/.config/cozzle/settings.json`), or could not answer with the agent's last message.
 
 ## When something goes wrong
 
