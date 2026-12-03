@@ -144,11 +144,9 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - **Modifié par l’IA**, sous l'arborescence, liste les fichiers qu'un agent est en train de modifier ou vient de modifier, avec le nom de l'agent.
 - Onglets d'éditeur avec coloration syntaxique pour 35 langages, dont TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue et Dockerfile.
 - **Points de contrôle** sous l’arborescence : les fichiers de chaque tour d’agent sont gardés à part de l’historique Git ; voyez ce qui a changé depuis un tour ou restaurez les fichiers à ce point.
-- Onglets d'éditeur avec coloration syntaxique pour 12 langages, dont Rust, TypeScript, Python et Go.
-- Serveurs de langage : complétion, cartes au survol avec types et documentation, et accès à la définition.
 - Édition : curseurs multiples et sélection en colonne, extension de la sélection selon la syntaxe, aller au fichier, aller au symbole, retour et avance, et barres de modifications par rapport au dernier commit avec **Annuler la modification**.
 - Serveurs de langage : complétion, cartes de types et de signature, accès à la définition, recherche des références et implémentations, renommage sur plusieurs fichiers avec aperçu, formatage (aussi à l'enregistrement) et symboles de l'espace de travail, le tout dans le menu contextuel et la palette de commandes.
-- L'éditeur sert à lire et à faire de petites modifications. Les changements plus lourds passent par l'agent : **Demander à l'agent**, **Corriger avec l'agent**, ou Claude Code et Codex dans un terminal.
+- Pour le travail le plus lourd, confie-le à l'agent à côté de l'éditeur : **Demander à l'agent**, **Corriger avec l'agent**, ou Claude Code et Codex dans un terminal. Il n'y a pas encore de débogueur pas à pas intégré.
 - Les problèmes s'affichent dans la ligne, colorés selon leur gravité, avec le message en fin de ligne.
 - Un compteur de problèmes dans le coin ; `F8` et `⇧F8` passent au problème suivant et au précédent.
 - Corrections rapides pour un problème, depuis sa carte ou au clavier.

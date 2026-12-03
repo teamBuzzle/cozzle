@@ -144,11 +144,9 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - **KI bearbeitet** unter dem Baum listet die Dateien, die ein Agent gerade bearbeitet oder eben bearbeitet hat, mit dem Namen des Agenten.
 - Editor-Tabs mit Syntaxhervorhebung für 35 Sprachen, darunter TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue und Dockerfile.
 - **Checkpoints** unter dem Baum: Die Dateien jedes Agent-Durchlaufs werden getrennt vom Git-Verlauf gesichert; sieh, was sich seitdem geändert hat, oder setze die Dateien darauf zurück.
-- Editor-Tabs mit Syntaxhervorhebung für 12 Sprachen, darunter Rust, TypeScript, Python und Go.
-- Sprachserver: Vervollständigung, Hover-Karten mit Typen und Dokumentation und „Gehe zu Definition“.
 - Bearbeiten: mehrere Cursor und Spaltenauswahl, Auswahl nach Syntax erweitern, Gehe zu Datei, Gehe zu Symbol, Zurück und Vorwärts sowie Änderungsbalken gegenüber dem letzten Commit mit **Änderung zurücksetzen**.
 - Sprachserver: Vervollständigung, Typ- und Signaturkarten, Gehe zu Definition, Referenzen und Implementierungen finden, Umbenennen über mehrere Dateien mit Vorschau, Formatieren (auch beim Speichern) und Arbeitsbereichssymbole, alles im Kontextmenü und in der Befehlspalette.
-- Der Editor ist zum Lesen und für kleine Änderungen da. Größere Änderungen laufen über den Agenten: **Agent fragen**, **Mit Agent beheben** oder Claude Code und Codex im Terminal.
+- Die schwerste Arbeit gibst du an den Agenten neben dem Editor: **Agent fragen**, **Mit Agent beheben** oder Claude Code und Codex in einem Terminal. Einen Schritt-für-Schritt-Debugger gibt es noch nicht.
 - Probleme stehen direkt in der Zeile, farbig nach Schweregrad, mit der Meldung am Zeilenende.
 - Ein Problemzähler in der Ecke; `F8` und `⇧F8` springen zum nächsten und vorherigen Problem.
 - Schnellkorrekturen für ein Problem, über seine Karte oder per Tastatur.

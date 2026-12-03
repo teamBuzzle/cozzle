@@ -144,11 +144,9 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - **Editando la IA**, bajo el árbol, lista los archivos que un agente está editando o acaba de editar, con el nombre del agente.
 - Pestañas de editor con resaltado de sintaxis para 35 lenguajes, entre ellos TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue y Dockerfile.
 - **Puntos de control** bajo el árbol: los archivos de cada turno del agente se guardan aparte del historial de Git; mira qué cambió desde un turno o restaura los archivos a ese punto.
-- Pestañas de editor con resaltado de sintaxis para 12 lenguajes, entre ellos Rust, TypeScript, Python y Go.
-- Servidores de lenguaje: autocompletado, tarjetas con tipos y documentación al pasar el puntero, e ir a la definición.
 - Edición: varios cursores y selección en columna, ampliar la selección por sintaxis, ir al archivo, ir al símbolo, atrás y adelante, y barras de cambios respecto al último commit con **Revertir cambio**.
 - Servidores de lenguaje: autocompletado, tarjetas de tipos y de firma, ir a la definición, buscar referencias e implementaciones, renombrar en varios archivos con vista previa, formatear (también al guardar) y símbolos del espacio de trabajo, todo en el menú contextual y en la paleta de comandos.
-- El editor es para leer y hacer cambios rápidos. Los cambios grandes pasan por el agente: **Preguntar al agente**, **Corregir con agente**, o Claude Code y Codex en una terminal.
+- El trabajo más pesado se lo pasas al agente junto al editor: **Preguntar al agente**, **Corregir con agente**, o Claude Code y Codex en una terminal. Todavía no hay un depurador paso a paso integrado.
 - Los problemas se muestran en la propia línea, con color según su gravedad y el mensaje al final de la línea.
 - Un contador de problemas en la esquina; `F8` y `⇧F8` van al problema siguiente y al anterior.
 - Correcciones rápidas para un problema, desde su tarjeta o con el teclado.
