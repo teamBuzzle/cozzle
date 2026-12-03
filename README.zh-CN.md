@@ -95,7 +95,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - 智能体面板显示 Claude Code 和 Codex 在该工作区加载的内容：规则、技能、子智能体、命令、MCP 服务器和钩子。
 - 会话列表显示最近的会话，用 **恢复此会话** 继续其中一个。
 - 重启后，之前在运行的智能体会在原来的标签页中继续会话。
-- 防止睡眠：智能体工作时电脑不会进入睡眠（macOS 和 Linux）。
+- 防止睡眠：智能体工作时电脑不会进入睡眠。
 - 跳过权限确认：一个可选的开关，默认关闭。
 - 其他终端智能体：Gemini CLI、Qwen Code、GitHub Copilot CLI 和 OpenCode 通过 cozzle 在启动时交给它们的钩子报告工作中、等待输入和完成，Gemini CLI、Qwen Code 和 OpenCode 还会在状态栏显示模型和上下文。Goose、Amp、Aider、Cursor CLI、Kiro CLI 和 Crush 有标签页名称、根据输出显示的工作中，以及根据其自身通知或响铃显示的等待输入。在其文档支持时都有会话恢复；权限卡片仅用于 Claude Code（[详情](docs/wiki/AI-Agents.md#agent-support-levels)）。
 
@@ -168,7 +168,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - 可以按名称搜索设置。
 - 界面提供 8 种语言，默认跟随系统语言。
 - **权限** 显示 cozzle 在 macOS 上可以使用的项目；**摄像头** 和 **麦克风** 会先为需要它们的网站向 macOS 申请访问（[详情](docs/wiki/Settings.md)）。
-- **立即更新** 会下载新版本并校验其签名和校验和，然后在原处重启，终端继续运行（macOS；Linux 上提供 **下载**）（[详情](docs/wiki/Security-and-Privacy.md#update-signatures)）。
+- **立即更新** 会下载新版本并校验其签名和校验和，然后在原处重启，终端继续运行（[详情](docs/wiki/Security-and-Privacy.md#update-signatures)）。
 - 提供全部快捷键的列表，在 macOS 上还有完整的菜单栏。
 
 **隐私**：一切都在你的电脑上运行，没有遥测。cozzle 发出的每个网络请求都列在[企业为什么可以放心使用 cozzle](#enterprise)中。
@@ -263,7 +263,7 @@ cargo build --release                        # 生成 target/release/cozzle 和 
 ## 平台支持
 
 - **macOS**：主要平台。cozzle 在 macOS 上开发并日常使用。
-- **Linux 和 Windows**：发布版本包含 Linux tar.gz（x86_64、aarch64）和 Windows zip（x86_64），每次推送都会在 CI 中构建和测试。**立即更新** 会就地替换应用。浏览器登录信息仅在 macOS 上可用，因为在这些系统上你运行的任何程序都能读取已存储的密码；其他差异见 [FAQ](docs/wiki/FAQ.md#known-limitations)。智能体集成需要 zsh、bash 或 sh。
+- **Linux**（x86_64、aarch64）和 **Windows**（x86_64）：每次推送到 `main`、每个拉取请求以及每周都会在 CI 中构建和测试。终端、智能体、Git、文件、浏览器、**立即更新**（就地替换并校验签名）、防止睡眠和保存登录信息均可使用。登录信息保存在用主密码解锁的加密保险库中，因为这些系统的密码存储可被你运行的任何程序读取。仅 macOS 支持：设计模式、浏览器扩展、页面对话框卡片、`browser screenshot`、代理使用已保存登录前的确认卡片和菜单栏。在 Windows 上，退出应用时终端也会结束（没有终端宿主）。完整表格：[平台支持](docs/wiki/Platform-Support.md)。智能体集成需要 zsh、bash 或 sh。
 - 界面提供简体中文、英语、韩语、日语、西班牙语、葡萄牙语（巴西）、德语和法语。在 设置 → 通用 → 语言 中选择，默认跟随系统语言。
 
 ## 贡献 / 反馈

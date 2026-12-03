@@ -88,6 +88,12 @@ pub const CONTAINER_NETWORKS: Choices = &[
     ("off", "settings.container_network.off"),
 ];
 
+/// Linux web view safe rendering (`webkit_env`). Applies at the next launch.
+pub const SAFE_RENDERINGS: Choices = &[
+    ("auto", "settings.safe_rendering.auto"),
+    ("on", "settings.safe_rendering.on"),
+    ("off", "settings.safe_rendering.off"),
+];
 pub const BELLS: Choices = &[
     ("off", "settings.bell.off"),
     ("sound", "settings.bell.sound"),
@@ -181,6 +187,8 @@ pub struct Settings {
     pub language: &'static str,
     /// 상태 줄 사용량 막대가 보여 주는 양(`USAGE_DISPLAYS`의 저장 값).
     pub usage_display: &'static str,
+    /// `browserSafeRendering` (`SAFE_RENDERINGS`), Linux only, user file only.
+    pub browser_safe_rendering: &'static str,
     pub browser: BrowserSettings,
     /// Ghostty 설정을 따른다. `None`이면 Ghostty 설정 파일이 있을 때 따른다.
     pub follow_ghostty: Option<bool>,
@@ -949,6 +957,7 @@ impl Settings {
             audit_log_path: text(&value["auditLogPath"]),
             language: pick(&value["language"], LANGUAGES),
             usage_display: pick(&value["usageDisplay"], USAGE_DISPLAYS),
+            browser_safe_rendering: pick(&value["browserSafeRendering"], SAFE_RENDERINGS),
             browser: BrowserSettings::from_json(&value["browser"]),
             follow_ghostty: value[FOLLOW_KEY].as_bool(),
             explicit: explicit_keys(value),
@@ -1064,7 +1073,11 @@ impl Settings {
     }
 
     pub fn to_json(&self) -> Value {
-        json!({
+        // Two maps: one `json!` with every key exceeds the macro recursion limit.
+        let mut more = json!({
+            "browserSafeRendering": self.browser_safe_rendering,
+        });
+        let mut all = json!({
             "terminalFontSize": self.terminal_font_size,
             "terminalFont": self.font_family,
             "terminalFontWeight": self.font_weight,
@@ -1107,7 +1120,11 @@ impl Settings {
             "usageDisplay": self.usage_display,
             "browser": self.browser.to_json(),
             FOLLOW_KEY: self.follow_ghostty,
-        })
+        });
+        if let (Some(all_map), Some(more_map)) = (all.as_object_mut(), more.as_object_mut()) {
+            all_map.append(more_map);
+        }
+        all
     }
 
     /// 열린 터미널에도 바로 바꿔 넣는 글꼴·커서·복사 설정. 글자 크기는 따로 맞춘다.

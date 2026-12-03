@@ -104,11 +104,12 @@ macOS ties privacy permissions (files and folders, camera, microphone and so on)
 ## Known limitations
 
 **Operating systems**
-- Saved browser logins work only on macOS. On Linux and Windows any program running as you could read the stored passwords; see [Security and privacy](Security-and-Privacy.md#what-stays-on-disk).
+- On Linux and Windows, saved browser logins live in an encrypted vault you unlock with a master password, not in the system password store; see [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows). The request card before agents use them is macOS-only, so there agents are refused while that setting is on.
 - Only on macOS does cozzle show browser JS dialogs (`alert`, `confirm`, `prompt`) itself. Other systems use the web view engine's default behavior.
 - Browser extensions need macOS 15.4 or later.
 - The info panel (About cozzle) and the menu bar exist only on macOS.
-- Linux and Windows builds are built and tested on every push to `main`, but cozzle is used daily only on macOS. On Windows, terminals do not survive a restart, because there is no terminal host.
+- Linux and Windows builds are built and tested on every push to `main`, on pull requests and every week, but cozzle is used daily only on macOS. On Windows, terminals do not survive a restart, because there is no terminal host. Every difference is in [Platform support](Platform-Support.md).
+- On Linux, a browser tab that stays blank or crashes: set Settings → Browser → Advanced → **Safe rendering** to **On** and restart. See [Browser](Browser.md#linux-rendering).
 
 **Screen and tabs**
 - Tabs can be dragged only within their workspace.

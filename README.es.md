@@ -95,7 +95,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - El panel Agente muestra lo que Claude Code y Codex cargan en el espacio de trabajo: reglas, skills, subagentes, comandos, servidores MCP y hooks.
 - La lista de sesiones muestra las sesiones recientes; **Reanudar esta sesión** continúa una.
 - Tras un reinicio, los agentes que estaban en marcha continúan su sesión en la misma pestaña.
-- Mantener despierto: el equipo no entra en reposo mientras un agente trabaja (macOS y Linux).
+- Mantener despierto: el equipo no entra en reposo mientras un agente trabaja.
 - Omitir las confirmaciones de permisos: un interruptor opcional, desactivado por defecto.
 - Otros agentes de terminal: Gemini CLI, Qwen Code, GitHub Copilot CLI y OpenCode informan Trabajando, Esperando y Terminado mediante hooks que cozzle les pasa al arrancar, y Gemini CLI, Qwen Code y OpenCode muestran además su modelo y contexto en la barra de estado. Goose, Amp, Aider, Cursor CLI, Kiro CLI y Crush tienen nombre de pestaña, Trabajando según la salida y Esperando a partir de sus propias notificaciones o campana. Todos tienen restauración de sesión cuando la documentan; las tarjetas de permisos son solo para Claude Code ([detalles](docs/wiki/AI-Agents.md#agent-support-levels)).
 
@@ -168,7 +168,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - Busca los ajustes por su nombre.
 - La interfaz está en 8 idiomas y sigue el idioma del sistema por defecto.
 - **Permisos** muestra lo que cozzle puede usar en macOS; **Cámara** y **Micrófono** piden acceso a macOS primero, para los sitios web que los necesitan ([detalles](docs/wiki/Settings.md)).
-- **Actualizar ahora** descarga la versión nueva, comprueba su firma y su suma de verificación, y reinicia donde estabas, con las terminales aún en marcha (macOS; en Linux ofrece **Descargar**) ([detalles](docs/wiki/Security-and-Privacy.md#update-signatures)).
+- **Actualizar ahora** descarga la versión nueva, comprueba su firma y su suma de verificación, y reinicia donde estabas, con las terminales aún en marcha ([detalles](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - Una lista con todos los atajos y, en macOS, una barra de menús completa.
 
 **Privacidad**: todo se ejecuta en tu equipo, sin telemetría. Cada petición de red que hace cozzle está listada en [Por qué las empresas pueden confiar en cozzle](#enterprise).
@@ -263,7 +263,7 @@ En macOS, `scripts/bundle-dev.sh release` compila y abre una `cozzle.app` de des
 ## Plataformas compatibles
 
 - **macOS**: la plataforma principal. cozzle se desarrolla y se usa a diario en macOS.
-- **Linux y Windows**: las versiones publicadas incluyen un tarball para Linux (x86_64, aarch64) y un zip para Windows (x86_64), que se compilan y prueban en CI con cada push. **Actualizar ahora** reemplaza la app en su lugar. Los inicios de sesión guardados del navegador son solo de macOS, porque en estos sistemas cualquier programa que ejecutes podría leer las contraseñas guardadas; las demás diferencias están en las [FAQ](docs/wiki/FAQ.md#known-limitations). La integración con agentes requiere zsh, bash o sh.
+- **Linux** (x86_64, aarch64) **y Windows** (x86_64): se compilan y prueban en CI con cada push a `main`, en cada pull request y cada semana. Funcionan las terminales, los agentes, Git, los archivos, el navegador, **Actualizar ahora** (en su lugar, con firma comprobada), mantener despierto y los inicios de sesión guardados. Estos se guardan en un almacén cifrado que abres con una contraseña maestra, porque en estos sistemas cualquier programa que ejecutes puede leer el almacén de contraseñas del sistema. Solo en macOS: modo de diseño, extensiones del navegador, tarjetas de diálogo de la página, `browser screenshot`, la tarjeta de confirmación antes de que los agentes usen inicios de sesión guardados y la barra de menús. En Windows, las terminales terminan al cerrar la app (sin host de terminales). Tabla completa: [Compatibilidad de plataformas](docs/wiki/Platform-Support.md). La integración con agentes requiere zsh, bash o sh.
 - La interfaz está disponible en español, inglés, coreano, japonés, chino simplificado, portugués de Brasil, alemán y francés. Se elige en Ajustes → General → Idioma; por defecto sigue el idioma del sistema.
 
 ## Contribuir / Comentarios

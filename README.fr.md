@@ -95,7 +95,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Le panneau Agent montre ce que Claude Code et Codex chargent dans l'espace de travail : règles, skills, sous-agents, commandes, serveurs MCP et hooks.
 - La liste des sessions montre les sessions récentes ; **Reprendre cette session** en continue une.
 - Après un redémarrage, les agents qui tournaient reprennent leur session dans le même onglet.
-- Maintien en éveil : l'ordinateur ne se met pas en veille pendant qu'un agent travaille (macOS et Linux).
+- Maintien en éveil : l'ordinateur ne se met pas en veille pendant qu'un agent travaille.
 - Ignorer les demandes d'autorisation : un interrupteur facultatif, désactivé par défaut.
 - Autres agents de terminal : Gemini CLI, Qwen Code, GitHub Copilot CLI et OpenCode signalent En cours, En attente et Terminé par des hooks que cozzle leur passe au lancement, et Gemini CLI, Qwen Code et OpenCode affichent aussi leur modèle et leur contexte dans la barre d'état. Goose, Amp, Aider, Cursor CLI, Kiro CLI et Crush ont le nom d'onglet, En cours d'après la sortie et En attente d'après leurs propres notifications ou leur cloche. Tous ont la reprise de session quand ils la documentent ; les cartes de permission restent réservées à Claude Code ([détails](docs/wiki/AI-Agents.md#agent-support-levels)).
 
@@ -168,7 +168,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Cherchez un réglage par son nom.
 - L'interface existe en 8 langues et suit la langue du système par défaut.
 - **Autorisations** montre ce que cozzle peut utiliser sur macOS ; **Caméra** et **Micro** demandent d'abord l'accès à macOS, pour les sites web qui en ont besoin ([détails](docs/wiki/Settings.md)).
-- **Mettre à jour** télécharge la nouvelle version, vérifie sa signature et sa somme de contrôle, puis redémarre là où vous étiez, terminaux toujours actifs (macOS ; sous Linux, **Télécharger**) ([détails](docs/wiki/Security-and-Privacy.md#update-signatures)).
+- **Mettre à jour** télécharge la nouvelle version, vérifie sa signature et sa somme de contrôle, puis redémarre là où vous étiez, terminaux toujours actifs ([détails](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - La liste de tous les raccourcis et, sur macOS, une barre des menus complète.
 
 **Confidentialité** : tout tourne sur votre machine, sans télémétrie. Chaque requête réseau émise par cozzle est listée dans [Pourquoi les entreprises peuvent faire confiance à cozzle](#enterprise).
@@ -263,7 +263,7 @@ Sur macOS, `scripts/bundle-dev.sh release` compile et ouvre une `cozzle.app` de 
 ## Plateformes prises en charge
 
 - **macOS** : la plateforme principale. cozzle est développé et utilisé au quotidien sur macOS.
-- **Linux et Windows** : les versions publiées incluent une archive Linux (x86_64, aarch64) et un zip Windows (x86_64), compilés et testés en CI à chaque push. **Mettre à jour** remplace l'app sur place. Les identifiants enregistrés du navigateur sont réservés à macOS, car sur ces systèmes tout programme que vous lancez pourrait lire les mots de passe enregistrés ; les autres différences sont dans la [FAQ](docs/wiki/FAQ.md#known-limitations). L'intégration des agents nécessite zsh, bash ou sh.
+- **Linux** (x86_64, aarch64) **et Windows** (x86_64) : compilés et testés en CI à chaque push sur `main`, à chaque pull request et chaque semaine. Les terminaux, les agents, Git, les fichiers, le navigateur, **Mettre à jour** (sur place, signature vérifiée), le maintien en éveil et les identifiants enregistrés fonctionnent. Les identifiants sont gardés dans un coffre chiffré que vous ouvrez avec un mot de passe principal, car sur ces systèmes tout programme que vous lancez peut lire le stockage de mots de passe du système. Uniquement sous macOS : le mode design, les extensions du navigateur, les cartes de dialogue des pages, `browser screenshot`, la carte de confirmation avant que les agents utilisent les identifiants et la barre de menus. Sous Windows, les terminaux s'arrêtent quand l'app se ferme (pas d'hôte de terminaux). Tableau complet : [Plateformes prises en charge](docs/wiki/Platform-Support.md). L'intégration des agents nécessite zsh, bash ou sh.
 - L'interface est disponible en français, anglais, coréen, japonais, chinois simplifié, espagnol, portugais du Brésil et allemand. Choisissez-la dans Réglages → Général → Langue ; par défaut, elle suit la langue du système.
 
 ## Contribuer / Retours

@@ -84,7 +84,9 @@ Download `cozzle-<version>-windows-x86_64.zip`, unzip it anywhere and run `cozzl
 
 **Update Now** downloads the new zip, checks it against `SHA256SUMS.txt` and its signature, swaps `cozzle.exe` and `cozzle-cli.exe` in their folder and restarts. Windows cannot overwrite a running program, so cozzle renames the old files aside first and deletes them at a later update. A cozzle installed with winget updates through winget.[^update]
 
-Every push to `main` builds and tests cozzle on macOS, Linux and Windows. cozzle is used daily on macOS, and some features are macOS-only; see [FAQ](FAQ.md#known-limitations).
+Every push to `main`, every pull request and a weekly run build and test cozzle on macOS, Linux and Windows. cozzle is used daily on macOS, and some features are macOS-only; see [Platform support](Platform-Support.md).
+
+On Linux the app links WebKitGTK 4.1 for browser tabs and does not start without it. The install script checks for it first and prints the package to install, for example `sudo apt install libwebkit2gtk-4.1-0` on Debian or Ubuntu. If the library is there but a browser tab cannot start, that tab shows **Browser needs WebKitGTK 4.1** with **Retry**, and terminals, files and Git keep working.
 
 ### Build from source
 

@@ -5,6 +5,12 @@ description: "How to use browser tabs: the address bar, viewport sizes, staying 
 tags: [browser]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-29T09:00:00Z" }
 sources:
+  - id: vault
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/login_vault.rs
+    title: "src/login_vault.rs"
+  - id: webkit-env
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/webkit_env.rs
+    title: "src/webkit_env.rs"
   - id: settings
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
     title: "src/settings.rs"
@@ -92,12 +98,18 @@ Agents use the session you signed in with. The agent guide tells them not to ask
 
 ### Saved logins
 
-Settings → Browser → **Logins** keeps a username and password per site. The password stays in the macOS Keychain.[^logins] Saved logins are macOS-only; [Security and privacy](Security-and-Privacy.md#what-stays-on-disk) explains why.
+Settings → Browser → **Logins** keeps a username and password per site. On macOS the password stays in the macOS Keychain. On Linux and Windows it stays in cozzle's encrypted vault:[^logins][^vault]
+
+1. The first time, choose a master password (at least 8 characters) and click **Create Vault**. It cannot be recovered; to start over, delete `~/.config/cozzle/logins.vault`.
+2. After each launch, enter it and click **Unlock**. Until then the logins are hidden, nothing is filled, and agent fills and saves answer that saved logins are locked.
+3. **Lock** closes it again. cozzle also locks it after 15 minutes without a fill or save, and when the computer wakes from sleep.
+
+[Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows) explains why cozzle does not use the system password store there.
 
 - An agent fills a saved login with `cozzle browser login --submit`. cozzle fills it only when the tab's site (scheme, host, port) is exactly the saved site, and the agent never sees the password. After a fill, only `snapshot` (field values hidden), `text`, `wait`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and they take only refs or `text:` targets, not CSS selectors. Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot`, is refused. On forms that ask for the username first, cozzle fills the username, goes to the next screen and fills the password in the same call.
 - When you give an agent a site, username and password and ask it to sign in or save them, it saves them with `cozzle browser login save`. The agent can only add new logins. It cannot change, delete or read existing ones; do that yourself in Settings.
 - Each fill and each save appears in Notifications. A save shows "An agent saved a login: <site> · <username>"; click it to open the Logins list.
-- With **Ask before agents use saved logins** on (the default), cozzle asks you in the browser tab before an agent fills or saves an account, once per account until cozzle quits.
+- With **Ask before agents use saved logins** on (the default), cozzle asks you in the browser tab before an agent fills or saves an account, once per account until cozzle quits. Linux and Windows have no such request card yet, so there the agent is refused and told to ask you; fill with the key button in the address bar, or turn the setting off.
 
 ### Passkeys
 
@@ -193,13 +205,27 @@ Everything from the page is cut to a fixed length and put between marker lines t
 - Downloads go to your Downloads folder. When a file with the same name exists, the new one gets a number (`name (1).ext`), and `cozzle browser downloads` shows that final path.
 - A tab you can see in cozzle keeps running animations and transitions even when another window covers cozzle, so agents can work on it while you use another app.
 - After a restart, browser tabs restore their `http` and `https` addresses.
-- If cozzle cannot create the web view, the tab turns into a terminal tab and a notification gives the reason.
+- If cozzle cannot create the web view, the tab stays a browser tab and shows the reason with **Retry**, and a notification says so. Terminals, files and Git keep working.
+
+## Linux rendering
+
+With some graphics drivers, most often the NVIDIA proprietary driver on Wayland, WebKitGTK shows blank pages or its page process crashes. Settings → Browser → Advanced → **Safe rendering** (`browserSafeRendering`, Linux only, user settings file only) turns on the known workaround at the next launch:[^webkit-env]
+
+| Value | What happens |
+|---|---|
+| **Automatic** (default) | On with the NVIDIA proprietary driver on Wayland, and after a launch that died or failed while making a web view. After such a launch it stays on until you choose **Off** |
+| **On** | Always on |
+| **Off** | Never on |
+
+Safe rendering sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`; after a failed launch also `WEBKIT_DISABLE_COMPOSITING_MODE=1`, which is slower. If you already set either variable yourself, cozzle leaves both alone. cozzle prints which choice it made when it starts.
 
 [^settings]: [src/settings.rs](../../src/settings.rs)
+[^webkit-env]: [src/webkit_env.rs](../../src/webkit_env.rs)
 [^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
 [^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
 [^webmcp]: [src/browser_webmcp.js](../../src/browser_webmcp.js), [src/webmcp.rs](../../src/webmcp.rs)
 [^logins]: [src/logins.rs](../../src/logins.rs)
+[^vault]: [src/login_vault.rs](../../src/login_vault.rs)
 [^browser-design]: [src/browser_design.rs](../../src/browser_design.rs)

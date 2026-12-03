@@ -5,6 +5,9 @@ description: "cozzle이 네트워크로 보내는 것, 디스크에 남기는 �
 tags: [security, privacy, license]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
+  - id: vault
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/login_vault.rs
+    title: "src/login_vault.rs"
   - id: agent-guide
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md
     title: "src/agent_guide.md"
@@ -188,7 +191,21 @@ cozzle은 Claude·Codex 토큰과 키를 저장하지 않습니다. 다만 브�
 
 브라우저에 저장한 로그인 정보의 비밀번호와 2단계 인증(TOTP) 비밀값은 macOS 키체인에만 둡니다. 서비스 이름이 `Cozzle Browser Login`인 cozzle 전용 일반 암호 항목입니다. 다른 앱이 키체인에 저장한 항목은 읽지 않습니다.[^logins]
 
-Linux와 Windows에서는 로그인 정보를 저장하지 않습니다. 키체인은 항목을 만든 앱만 묻지 않고 읽게 합니다. Linux의 Secret Service와 Windows의 자격 증명 관리자에는 이런 앱별 제한이 없어, 로그인한 동안에는 cozzle 터미널의 에이전트를 포함해 내 계정으로 도는 어떤 프로그램이든 모든 항목을 읽을 수 있습니다. 항목을 암호화해도 그 키를 같은 프로그램이 읽을 수 있는 곳에 둘 수밖에 없어 소용이 없습니다. 거기에 비밀번호를 두면 에이전트는 비밀번호를 보지 못한다는 규칙이 깨지므로, 이 운영체제들에서는 로그인 정보 저장을 거절합니다.
+### Linux와 Windows의 로그인 정보
+
+키체인은 항목을 만든 앱만 묻지 않고 읽게 합니다. Linux의 Secret Service와 Windows의 자격 증명 관리자에는 이런 앱별 제한이 없어, cozzle 터미널의 에이전트를 포함해 내 계정으로 도는 어떤 프로그램이든 모든 항목을 읽을 수 있습니다. 그래서 cozzle은 이 저장소를 쓰지 않고, 비밀번호와 2단계 인증 비밀값을 자기 보관함 파일 `~/.config/cozzle/logins.vault`에 둡니다.[^vault]
+
+- 파일은 마스터 비밀번호에서 Argon2id(64 MiB, 3회)로 만든 키로 ChaCha20-Poly1305 암호화합니다. 비용 값과 솔트도 암호문에 묶여 있어, 파일을 고치면 비밀번호가 틀린 것과 똑같이 실패합니다.
+- 마스터 비밀번호는 어디에도 저장하지 않습니다. 키는 보관함이 열린 동안 cozzle 메모리에만 있고, **잠그기**, 15분 동안 쓰지 않음, 잠자기에서 깨어남 때 지웁니다.
+- 에이전트가 파일을 읽어도 암호문뿐이고, 마스터 비밀번호를 짐작해 보려면 한 번에 64 MiB 메모리가 듭니다.
+- 채우기 규칙은 macOS와 같습니다. 사이트가 정확히 같을 때만 채우고, 에이전트가 읽을 것은 없으며, 채운 페이지에서는 `eval`·`html`·`storage` 같은 명령을 거절합니다. 따로 떨어진 스크립트 세계가 없어서 cozzle이 페이지마다 채움·`eval` 표시를 직접 들고 있고, 에이전트가 이미 `eval`을 돌린 페이지에는 채우지 않습니다.
+
+이 운영체제들에서 내 계정으로 도는 프로그램이 할 수 있어 보관함이 막지 못하는 것:
+
+- 열려 있는 동안 키는 cozzle 메모리에 있습니다. Linux에서는 cozzle이 자신을 덤프 불가로 표시해 내 다른 프로그램이 추적하거나 `/proc/<pid>/mem`을 읽지 못합니다. Windows에서는 내 계정의 프로그램이 cozzle을 열어 메모리를 읽을 수 있으니, 에이전트를 지켜보지 않고 돌릴 때는 보관함을 잠그세요.
+- 키보드를 엿볼 수 있는 프로그램(X11 세션의 아무 프로그램, Windows의 훅)은 입력하는 마스터 비밀번호를 볼 수 있고, cozzle 실행 파일을 바꿀 수 있는 프로그램은 다음 실행의 동작을 바꿀 수 있습니다.
+
+macOS에서는 키체인과 코드 서명이 이런 경우를 막아서, macOS는 계속 키체인을 씁니다.
 
 사용자가 준 로그인을 에이전트가 저장할 때(`cozzle browser login save`) 비밀번호는 명령의 표준 입력으로만 들어가, cozzle 터미널만 받는 실행별 토큰이 붙은 로컬 `cozzle` 연결(127.0.0.1)로 앱에 건너가고, 앱이 키체인에 씁니다. 명령 인자로 준 비밀번호는 거절합니다. 다른 프로그램이 인자를 볼 수 있기 때문입니다. 비밀번호는 명령 출력·알림·오류 글에 넣지 않고, 저장한 뒤 메모리의 사본을 지웁니다. 에이전트는 새 로그인만 더할 수 있습니다. 같은 사이트·아이디가 있으면 거절하고, 저장한 비밀번호를 고치거나 지우거나 읽는 에이전트 명령은 없습니다.
 
@@ -239,3 +256,4 @@ cozzle은 [MIT 라이선스](https://github.com/teamBuzzle/cozzle/blob/main/LICE
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
 [^install]: [scripts/install.sh](../../scripts/install.sh)
+[^vault]: [src/login_vault.rs](../../src/login_vault.rs)

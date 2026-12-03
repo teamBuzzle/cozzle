@@ -95,7 +95,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - The Agent panel shows what Claude Code and Codex load in the workspace: rules, skills, subagents, commands, MCP servers and hooks.
 - The Sessions list shows recent sessions; **Resume This Session** continues one.
 - After a restart, agents that were running continue their sessions in the same tabs.
-- Keep awake: the computer does not sleep while an agent works (macOS and Linux).
+- Keep awake: the computer does not sleep while an agent works.
 - Skip permission prompts: an optional switch, off by default.
 - Other terminal agents: Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode report Working, Needs Input and Done through hooks cozzle hands them at launch, and Gemini CLI, Qwen Code and OpenCode also show their model and context in the status bar. Goose, Amp, Aider, Cursor CLI, Kiro CLI and Crush get their tab name, Working from output and Needs Input from their own notifications or bell. All of them get session restore where they document one; permission cards stay Claude Code only ([details](docs/wiki/AI-Agents.md#agent-support-levels)).
 
@@ -168,7 +168,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Search the settings by name.
 - The interface comes in 8 languages and follows the system language by default.
 - **Permissions** shows what cozzle may use on macOS; **Camera** and **Microphone** ask macOS for access first, for websites that need them ([details](docs/wiki/Settings.md)).
-- **Update Now** downloads the new version, checks its signature and checksum, and restarts where you were, with terminals still running (macOS; Linux offers **Download**) ([details](docs/wiki/Security-and-Privacy.md#update-signatures)).
+- **Update Now** downloads the new version, checks its signature and checksum, and restarts where you were, with terminals still running ([details](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - A list of every shortcut, and a full menu bar on macOS.
 
 **Privacy**: everything runs on your machine, with no telemetry. Every network request cozzle makes is listed in [Why enterprises can trust cozzle](#enterprise).
@@ -263,7 +263,7 @@ On macOS, `scripts/bundle-dev.sh release` builds and opens a development `cozzle
 ## Platform support
 
 - **macOS**: the primary platform. cozzle is developed and used daily on macOS.
-- **Linux and Windows**: releases include a Linux tarball (x86_64, aarch64) and a Windows zip (x86_64), built and tested in CI on every push. **Update Now** replaces the app in place. Saved browser logins are macOS-only, because on these systems any program you run could read the stored passwords; other differences are in the [FAQ](docs/wiki/FAQ.md#known-limitations). Agent integration requires zsh, bash or sh.
+- **Linux** (x86_64, aarch64) **and Windows** (x86_64): built and tested in CI on every push to `main`, on pull requests and every week. Terminals, agents, Git, files, the browser, **Update Now** (in place, signature checked), keep-awake and saved logins work. Saved logins are kept in an encrypted vault that you unlock with a master password, because these systems let any program you run read their password stores. Only on macOS: Design Mode, browser extensions, page dialog cards, `browser screenshot`, the request card before agents use saved logins, and the menu bar. On Windows, terminals end when the app quits (no terminal host). Full table: [Platform support](docs/wiki/Platform-Support.md). Agent integration requires zsh, bash or sh.
 - The interface is available in English, Korean, Japanese, Simplified Chinese, Spanish, Brazilian Portuguese, German and French. Choose it in Settings → General → Language; by default it follows the system language.
 
 ## Contributing / Feedback

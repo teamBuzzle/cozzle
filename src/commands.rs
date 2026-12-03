@@ -2001,9 +2001,12 @@ impl CozzleApp {
             run(self, cx);
             return Answer::Later;
         }
+        // There is no request sheet here yet, so asking means refusing: the user fills with the key
+        // button, or turns off "Ask before agents use saved logins".
         #[cfg(not(target_os = "macos"))]
         {
-            run(self, cx);
+            drop(run);
+            return Answer::Now(Err(crate::i18n::tr("logins.error.ask_unavailable").into()));
         }
         #[cfg(target_os = "macos")]
         {
@@ -2072,9 +2075,9 @@ impl CozzleApp {
                     .into(),
             ));
         }
-        if !crate::logins::SUPPORTED {
+        if !crate::logins::unlocked() {
             secret.wipe();
-            return Answer::Now(Err(crate::i18n::tr("logins.unsupported").into()));
+            return Answer::Now(Err(crate::i18n::tr("logins.vault.locked").into()));
         }
         let site = args.flags.get("--site").map_or("", String::as_str);
         let username = args.flags.get("--username").map_or("", String::as_str);
@@ -2125,7 +2128,8 @@ impl CozzleApp {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = browser;
-            run(self, cx);
+            drop(run);
+            return Answer::Now(Err(crate::i18n::tr("logins.error.ask_unavailable").into()));
         }
         #[cfg(target_os = "macos")]
         {

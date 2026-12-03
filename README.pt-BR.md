@@ -95,7 +95,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - O painel Agente mostra o que Claude Code e Codex carregam no workspace: regras, skills, subagentes, comandos, servidores MCP e hooks.
 - A lista de sessões mostra as sessões recentes; **Retomar Esta Sessão** continua uma delas.
 - Depois de reiniciar, os agentes que estavam rodando continuam a sessão na mesma aba.
-- Manter acordado: o computador não entra em repouso enquanto um agente trabalha (macOS e Linux).
+- Manter acordado: o computador não entra em repouso enquanto um agente trabalha.
 - Pular pedidos de permissão: uma chave opcional, desligada por padrão.
 - Outros agentes de terminal: Gemini CLI, Qwen Code, GitHub Copilot CLI e OpenCode informam Trabalhando, Aguardando e Concluído por hooks que o cozzle passa a eles ao iniciar, e Gemini CLI, Qwen Code e OpenCode também mostram modelo e contexto na barra de status. Goose, Amp, Aider, Cursor CLI, Kiro CLI e Crush ganham nome na aba, Trabalhando pela saída e Aguardando a partir das próprias notificações ou do sino. Todos ganham restauração de sessão quando a documentam; os cartões de permissão ficam só para o Claude Code ([detalhes](docs/wiki/AI-Agents.md#agent-support-levels)).
 
@@ -168,7 +168,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Busque as configurações pelo nome.
 - A interface está em 8 idiomas e segue o idioma do sistema por padrão.
 - **Permissões** mostra o que o cozzle pode usar no macOS; **Câmera** e **Microfone** pedem acesso ao macOS primeiro, para os sites que precisam deles ([detalhes](docs/wiki/Settings.md)).
-- **Atualizar Agora** baixa a nova versão, verifica a assinatura e a soma de verificação e reinicia de onde você estava, com os terminais ainda rodando (macOS; no Linux, **Baixar**) ([detalhes](docs/wiki/Security-and-Privacy.md#update-signatures)).
+- **Atualizar Agora** baixa a nova versão, verifica a assinatura e a soma de verificação e reinicia de onde você estava, com os terminais ainda rodando ([detalhes](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - Uma lista com todos os atalhos e, no macOS, uma barra de menus completa.
 
 **Privacidade**: tudo roda na sua máquina, sem telemetria. Cada requisição de rede que o cozzle faz está listada em [Por que empresas podem confiar no cozzle](#enterprise).
@@ -263,7 +263,7 @@ No macOS, `scripts/bundle-dev.sh release` compila e abre um `cozzle.app` de dese
 ## Plataformas suportadas
 
 - **macOS**: a plataforma principal. O cozzle é desenvolvido e usado diariamente no macOS.
-- **Linux e Windows**: as versões publicadas incluem um tarball para Linux (x86_64, aarch64) e um zip para Windows (x86_64), compilados e testados no CI a cada push. **Atualizar Agora** substitui o app no lugar. Logins salvos do navegador existem só no macOS, porque nesses sistemas qualquer programa que você executar poderia ler as senhas salvas; as outras diferenças estão no [FAQ](docs/wiki/FAQ.md#known-limitations). A integração com agentes exige zsh, bash ou sh.
+- **Linux** (x86_64, aarch64) **e Windows** (x86_64): compilados e testados no CI a cada push para `main`, em pull requests e toda semana. Funcionam os terminais, os agentes, o Git, os arquivos, o navegador, **Atualizar Agora** (no lugar, com assinatura verificada), manter acordado e os logins salvos. Os logins ficam em um cofre criptografado que você abre com uma senha mestra, porque nesses sistemas qualquer programa que você executar pode ler o armazenamento de senhas do sistema. Só no macOS: modo de design, extensões do navegador, cartões de diálogo da página, `browser screenshot`, o cartão de confirmação antes de agentes usarem logins salvos e a barra de menus. No Windows, os terminais terminam quando o app fecha (sem host de terminais). Tabela completa: [Suporte a plataformas](docs/wiki/Platform-Support.md). A integração com agentes exige zsh, bash ou sh.
 - A interface está disponível em português do Brasil, inglês, coreano, japonês, chinês simplificado, espanhol, alemão e francês. Escolha em Ajustes → Geral → Idioma; por padrão, segue o idioma do sistema.
 
 ## Contribuições / Feedback

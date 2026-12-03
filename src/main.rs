@@ -43,6 +43,8 @@ mod ipc;
 mod js_dialogs;
 mod key_route;
 mod logins;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod login_vault;
 mod logins_view;
 mod lsp;
 mod menu;
@@ -85,6 +87,8 @@ mod update;
 mod usage;
 mod webmcp;
 mod workspace;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod webkit_env;
 mod worktree;
 
 use std::path::PathBuf;
@@ -176,6 +180,11 @@ fn main() {
             unsafe { std::env::remove_var(&name) };
         }
     }
+    #[cfg(target_os = "linux")]
+    webkit_env::apply(settings::Settings::load().browser_safe_rendering);
+    // After the environment is final: this starts a thread.
+    #[cfg(not(target_os = "macos"))]
+    login_vault::watch();
     let roots = workspace_roots();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)

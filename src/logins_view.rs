@@ -1,5 +1,6 @@
 //! 설정 > 브라우저의 "로그인 정보" 묶음. 사이트별 아이디·비밀번호를 더하고 고치고 지운다.
-//! 비밀번호·2단계 인증 비밀값은 `logins`가 키체인에만 둔다. 이 화면은 입력 칸에만 잠깐 들고 있는다.
+//! 비밀번호·2단계 인증 비밀값은 `logins`가 키체인(macOS)이나 암호화한 보관함(Linux, Windows)에만 둔다.
+//! 이 화면은 입력 칸에만 잠깐 들고 있는다. On Linux and Windows the vault must be unlocked here first.
 
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -22,9 +23,16 @@ struct Form {
     loaded: bool,
 }
 
+/// Master password fields for the vault (Linux, Windows): one to unlock, two to create.
+struct Unlock {
+    password: Entity<InputState>,
+    confirm: Entity<InputState>,
+}
+
 #[derive(Default)]
 pub struct LoginsPanel {
     form: Option<Form>,
+    unlock: Option<Unlock>,
     /// 지우기를 한 번 눌러 확인을 기다리는 항목 (origin, 아이디).
     confirm_delete: Option<(String, String)>,
     error: Option<String>,
@@ -129,6 +137,27 @@ impl LoginsPanel {
         cx.notify();
     }
 
+    /// Creates the vault (both fields must match) or unlocks it, then clears the fields.
+    fn open_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(unlock) = &self.unlock else {
+            return;
+        };
+        let vault = crate::login_vault::shared();
+        let password = zeroize::Zeroizing::new(unlock.password.read(cx).value().to_string());
+        let result = if vault.exists() {
+            vault.unlock(&password)
+        } else if unlock.confirm.read(cx).value().as_ref() != password.as_str() {
+            Err(tr("logins.vault.mismatch").to_owned())
+        } else {
+            vault.create(&password)
+        };
+        for field in [&unlock.password, &unlock.confirm] {
+            field.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.error = result.err();
+        cx.notify();
+    }
+
     fn delete(&mut self, origin: &str, username: &str, cx: &mut Context<Self>) {
         self.confirm_delete = None;
         self.error = logins::remove(origin, username).err();
@@ -158,25 +187,40 @@ fn muted(text: impl Into<SharedString>) -> Div {
 }
 
 impl Render for LoginsPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = logins::load();
         let root = div().px(px(10.)).py(px(6.)).flex().flex_col().gap(px(8.));
-        let header =
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(tr("logins.title"))
-                .when(logins::SUPPORTED && self.form.is_none(), |d| {
-                    d.child(chip("login-add", tr("logins.add")).on_click(
-                        cx.listener(|this, _, window, cx| this.open_form(None, window, cx)),
-                    ))
-                });
-        if !logins::SUPPORTED {
-            return root.child(header).child(muted(tr("logins.unsupported")));
-        }
         if !crate::policy::current().saved_logins() {
             return root.child(div().child(tr("logins.title"))).child(muted(tr("policy.managed")));
+        }
+        let unlocked = logins::unlocked();
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(tr("logins.title"))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .when(unlocked && self.form.is_none(), |d| {
+                        d.child(chip("login-add", tr("logins.add")).on_click(
+                            cx.listener(|this, _, window, cx| this.open_form(None, window, cx)),
+                        ))
+                    })
+                    .when(unlocked && !cfg!(target_os = "macos"), |d| {
+                        d.child(chip("login-lock", tr("logins.vault.lock")).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                crate::login_vault::shared().lock();
+                                this.form = None;
+                                this.error = None;
+                                cx.notify();
+                            }),
+                        ))
+                    }),
+            );
+        if !unlocked {
+            return self.render_locked(root.child(header), window, cx);
         }
 
         let rows = list.iter().enumerate().map(|(i, login)| {
@@ -283,7 +327,11 @@ impl Render for LoginsPanel {
                                 }),
                             )),
                     )
-                    .child(muted(tr("logins.keychain_note")))
+                    .child(muted(if cfg!(target_os = "macos") {
+                        tr("logins.keychain_note")
+                    } else {
+                        tr("logins.vault_note")
+                    }))
             });
 
         root.child(header)
@@ -295,5 +343,51 @@ impl Render for LoginsPanel {
                     .text_color(theme::deleted())
                     .child(e)
             }))
+    }
+}
+
+impl LoginsPanel {
+    /// The locked vault: master password (and its repeat when there is no vault yet) and one button.
+    fn render_locked(&mut self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let creating = !crate::login_vault::shared().exists();
+        if self.unlock.is_none() {
+            let mut field = |placeholder: &'static str| {
+                cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).masked(true))
+            };
+            let password = field(tr("logins.vault.password"));
+            let confirm = field(tr("logins.vault.confirm"));
+            self.unlock = Some(Unlock { password, confirm });
+        }
+        let Some(unlock) = &self.unlock else {
+            return root;
+        };
+        let (password, confirm) = (unlock.password.clone(), unlock.confirm.clone());
+        root.child(muted(if creating {
+            tr("logins.vault.create_hint")
+        } else {
+            tr("logins.vault.locked")
+        }))
+        .child(Input::new(&password).mask_toggle())
+        .when(creating, |d| d.child(Input::new(&confirm).mask_toggle()))
+        .child(
+            div().flex().child(
+                chip(
+                    "login-unlock",
+                    if creating {
+                        tr("logins.vault.create")
+                    } else {
+                        tr("logins.vault.unlock")
+                    },
+                )
+                .bg(theme::accent())
+                .on_click(cx.listener(|this, _, window, cx| this.open_vault(window, cx))),
+            ),
+        )
+        .children(self.error.clone().map(|e| {
+            div()
+                .text_size(px(12.))
+                .text_color(theme::deleted())
+                .child(e)
+        }))
     }
 }

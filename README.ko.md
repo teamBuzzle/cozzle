@@ -95,7 +95,7 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - 에이전트 패널은 Claude Code와 Codex가 이 워크스페이스에서 읽는 것을 보여 줍니다: 규칙, 스킬, 서브에이전트, 명령, MCP 서버, 훅.
 - 세션 목록에 최근 세션이 보이고, **이 세션 이어서 열기**로 이어 갑니다.
 - cozzle을 다시 켜면 돌고 있던 에이전트가 같은 탭에서 세션을 이어 갑니다.
-- 잠자기 막기: 에이전트가 일하는 동안 컴퓨터가 잠들지 않습니다(macOS, Linux).
+- 잠자기 막기: 에이전트가 일하는 동안 컴퓨터가 잠들지 않습니다.
 - 권한 확인 없이 실행: 원할 때만 켜는 스위치이고 기본은 꺼짐입니다.
 - 다른 터미널 에이전트: Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode는 cozzle이 실행할 때 넘기는 훅으로 작업 중·입력 대기·완료를 알리고, Gemini CLI, Qwen Code, OpenCode는 모델과 컨텍스트도 상태 줄에 보입니다. Goose, Amp, Aider, Cursor CLI, Kiro CLI, Crush는 탭 이름, 출력에 따른 작업 중, 에이전트가 직접 보낸 알림·벨에 따른 입력 대기를 받습니다. 문서화된 경우 모두 세션 복원을 받고, 권한 카드는 Claude Code만 씁니다([자세히](docs/wiki/AI-Agents-ko.md#에이전트별-지원-수준)).
 
@@ -168,7 +168,7 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - 설정을 이름으로 찾습니다.
 - 화면 언어는 8개이고 기본은 시스템 언어를 따릅니다.
 - **권한**에서 macOS가 cozzle에 허락한 것을 봅니다. **카메라**와 **마이크**는 그것이 필요한 웹사이트를 위해 macOS에 먼저 허락을 구합니다([자세히](docs/wiki/Settings-ko.md)).
-- **지금 업데이트**는 새 버전을 받아 서명과 체크섬을 확인하고, 터미널을 살려 둔 채 하던 자리에서 다시 켭니다(macOS. Linux는 **내려받기**)([자세히](docs/wiki/Security-and-Privacy-ko.md#업데이트-서명)).
+- **지금 업데이트**는 새 버전을 받아 서명과 체크섬을 확인하고, 터미널을 살려 둔 채 하던 자리에서 다시 켭니다([자세히](docs/wiki/Security-and-Privacy-ko.md#업데이트-서명)).
 - 모든 단축키 목록이 있고, macOS에서는 메뉴 막대도 다 갖췄습니다.
 
 **개인정보**: 모든 것이 내 컴퓨터에서 돌고 텔레메트리가 없습니다. cozzle이 보내는 네트워크 요청은 [기업이 cozzle을 믿고 쓸 수 있는 이유](#enterprise)에 전부 적었습니다.
@@ -263,7 +263,7 @@ macOS에서는 `scripts/bundle-dev.sh release`가 개발용 `cozzle.app`을 만�
 ## 지원 플랫폼
 
 - **macOS**: 주력 플랫폼입니다. cozzle은 macOS에서 개발하고 매일 씁니다.
-- **Linux·Windows**: 릴리스에 Linux tar.gz(x86_64, aarch64)와 Windows zip(x86_64)이 있고, 커밋마다 CI에서 빌드·테스트합니다. **지금 업데이트**가 앱을 제자리에서 바꿉니다. 브라우저 로그인 정보는 macOS에서만 씁니다. 이 운영체제들에서는 내가 실행한 어떤 프로그램이든 저장한 비밀번호를 읽을 수 있기 때문입니다. 그 밖의 차이는 [FAQ](docs/wiki/FAQ.md#known-limitations)에 있습니다. 에이전트 통합에는 zsh, bash, sh 중 하나가 필요합니다.
+- **Linux**(x86_64, aarch64)·**Windows**(x86_64): `main`에 올라오는 커밋, 풀 리퀘스트, 매주 CI에서 빌드·테스트합니다. 터미널, 에이전트, Git, 파일, 브라우저, **지금 업데이트**(제자리 교체, 서명 확인), 잠자기 막기, 로그인 정보 저장이 됩니다. 로그인 정보는 마스터 비밀번호로 여는 암호화한 보관함에 둡니다. 이 운영체제들의 비밀번호 저장소는 내가 실행한 어떤 프로그램이든 읽을 수 있기 때문입니다. macOS에서만 되는 것: 디자인 모드, 브라우저 확장, 페이지 대화상자 카드, `browser screenshot`, 에이전트가 로그인 정보를 쓰기 전 묻는 카드, 메뉴 막대. Windows에서는 앱을 끄면 터미널도 끝납니다(터미널 호스트 없음). 전체 표: [지원 플랫폼](docs/wiki/Platform-Support-ko.md). 에이전트 통합에는 zsh, bash, sh 중 하나가 필요합니다.
 - 화면은 한국어, 영어, 일본어, 중국어(간체), 스페인어, 포르투갈어(브라질), 독일어, 프랑스어로 볼 수 있습니다. 설정 → 일반 → 언어에서 고르고, 기본은 시스템 언어를 따릅니다.
 
 ## 기여 / 의견

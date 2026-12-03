@@ -95,7 +95,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Das Agent-Panel zeigt, was Claude Code und Codex im Workspace laden: Regeln, Skills, Subagenten, Befehle, MCP-Server und Hooks.
 - Die Sitzungsliste zeigt die letzten Sitzungen; **Diese Sitzung fortsetzen** macht mit einer weiter.
 - Nach einem Neustart setzen Agenten, die liefen, ihre Sitzung im selben Tab fort.
-- Wach bleiben: Der Rechner geht nicht in den Ruhezustand, solange ein Agent arbeitet (macOS und Linux).
+- Wach bleiben: Der Rechner geht nicht in den Ruhezustand, solange ein Agent arbeitet.
 - Berechtigungsabfragen überspringen: ein optionaler Schalter, standardmäßig aus.
 - Andere Terminal-Agenten: Gemini CLI, Qwen Code, GitHub Copilot CLI und OpenCode melden „Arbeitet“, „Wartet“ und „Fertig“ über Hooks, die cozzle ihnen beim Start übergibt, und Gemini CLI, Qwen Code und OpenCode zeigen zusätzlich Modell und Kontext in der Statusleiste. Goose, Amp, Aider, Cursor CLI, Kiro CLI und Crush bekommen Tab-Namen, „Arbeitet“ aus der Ausgabe und „Wartet“ aus ihren eigenen Benachrichtigungen oder der Glocke. Alle bekommen Sitzungswiederherstellung, wo sie eine dokumentieren; Berechtigungskarten gibt es nur für Claude Code ([Details](docs/wiki/AI-Agents.md#agent-support-levels)).
 
@@ -168,7 +168,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Durchsuche die Einstellungen nach Namen.
 - Die Oberfläche gibt es in 8 Sprachen; standardmäßig folgt sie der Systemsprache.
 - **Rechte** zeigt, was cozzle unter macOS nutzen darf; **Kamera** und **Mikrofon** fragen macOS zuerst um Zugriff, für Websites, die sie brauchen ([Details](docs/wiki/Settings.md)).
-- **Jetzt aktualisieren** lädt die neue Version, prüft ihre Signatur und Prüfsumme und startet dort neu, wo du warst, während die Terminals weiterlaufen (macOS; unter Linux **Herunterladen**) ([Details](docs/wiki/Security-and-Privacy.md#update-signatures)).
+- **Jetzt aktualisieren** lädt die neue Version, prüft ihre Signatur und Prüfsumme und startet dort neu, wo du warst, während die Terminals weiterlaufen ([Details](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - Eine Liste aller Tastenkürzel und unter macOS eine vollständige Menüleiste.
 
 **Datenschutz**: Alles läuft auf deinem Rechner, ohne Telemetrie. Jede Netzwerkanfrage von cozzle steht unter [Warum Unternehmen cozzle vertrauen können](#enterprise).
@@ -263,7 +263,7 @@ Unter macOS baut und öffnet `scripts/bundle-dev.sh release` eine Entwicklungs-`
 ## Plattformunterstützung
 
 - **macOS**: die Hauptplattform. cozzle wird auf macOS entwickelt und täglich genutzt.
-- **Linux und Windows**: Releases enthalten ein Linux-Tarball (x86_64, aarch64) und ein Windows-Zip (x86_64), die bei jedem Push in der CI gebaut und getestet werden. **Jetzt aktualisieren** ersetzt die App an Ort und Stelle. Gespeicherte Browser-Logins gibt es nur unter macOS, weil auf diesen Systemen jedes Programm, das du startest, die gespeicherten Passwörter lesen könnte; weitere Unterschiede stehen in der [FAQ](docs/wiki/FAQ.md#known-limitations). Die Agent-Integration setzt zsh, bash oder sh voraus.
+- **Linux** (x86_64, aarch64) **und Windows** (x86_64): werden bei jedem Push auf `main`, bei Pull Requests und jede Woche in der CI gebaut und getestet. Terminals, Agenten, Git, Dateien, der Browser, **Jetzt aktualisieren** (an Ort und Stelle, Signatur geprüft), Wachhalten und gespeicherte Logins funktionieren. Logins liegen in einem verschlüsselten Tresor, den du mit einem Master-Passwort öffnest, weil auf diesen Systemen jedes Programm, das du startest, den Passwortspeicher des Systems lesen kann. Nur unter macOS: Design-Modus, Browser-Erweiterungen, Dialogkarten der Seite, `browser screenshot`, die Rückfrage, bevor Agenten gespeicherte Logins nutzen, und die Menüleiste. Unter Windows enden Terminals, wenn die App beendet wird (kein Terminal-Host). Vollständige Tabelle: [Plattformunterstützung](docs/wiki/Platform-Support.md). Die Agent-Integration setzt zsh, bash oder sh voraus.
 - Die Oberfläche gibt es auf Deutsch, Englisch, Koreanisch, Japanisch, vereinfachtem Chinesisch, Spanisch, brasilianischem Portugiesisch und Französisch. Du wählst sie unter Einstellungen → Allgemein → Sprache; standardmäßig folgt sie der Systemsprache.
 
 ## Mitwirken / Feedback

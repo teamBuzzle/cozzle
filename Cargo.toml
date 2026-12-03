@@ -68,6 +68,8 @@ ring = { version = "0.17", default-features = false }
 sha1_smol = "1.0.1"
 # 에이전트가 넘긴 비밀번호를 다 쓴 뒤 메모리에서 지운다. 이미 의존 트리에 있는 판이다.
 zeroize = "1.9"
+# Derives the saved-login vault key from the master password on Linux and Windows (login_vault.rs).
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 # Real paths without the Windows `\\?\` prefix, which git and path comparisons reject. wry already uses it.
 dunce = "1"
 smol = "2"

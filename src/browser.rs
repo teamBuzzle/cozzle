@@ -260,6 +260,38 @@ pub fn passkeys_available() -> bool {
     true
 }
 
+/// Per-document marks where there is no separate script world (Linux, Windows). `document` counts
+/// main-frame commits; a mark holds the count it was made in, so a new document clears it.
+/// A fill counts for the document current when its answer arrives.
+// ponytail: an answer racing a commit could mark the wrong document; marking both would block
+// eval on the next page too. Revisit if script worlds become available here.
+#[derive(Default)]
+pub struct DocMarks {
+    document: std::sync::atomic::AtomicU64,
+    filled: std::sync::atomic::AtomicU64,
+    scripted: std::sync::atomic::AtomicU64,
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+impl DocMarks {
+    // Stored as document + 1 so 0 means never.
+    fn now(&self) -> u64 {
+        self.document.load(Ordering::SeqCst) + 1
+    }
+    fn mark_filled(&self) {
+        self.filled.store(self.now(), Ordering::SeqCst);
+    }
+    fn mark_scripted(&self) {
+        self.scripted.store(self.now(), Ordering::SeqCst);
+    }
+    fn filled(&self) -> bool {
+        self.filled.load(Ordering::SeqCst) == self.now()
+    }
+    fn scripted(&self) -> bool {
+        self.scripted.load(Ordering::SeqCst) == self.now()
+    }
+}
+
 /// 채움 여부를 읽는 떨어진 세계 스크립트. 한 스크립트라 채우기(login_fill.js)와 섞여 돌지 않는다.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn filled_check_script(scripted: bool) -> &'static str {
@@ -585,6 +617,9 @@ pub struct Browser {
     /// Design Mode is on: hovering outlines, a click picks instead of reaching the page.
     design: bool,
     design_card: Option<DesignCard>,
+    /// Without a separate script world the filled and eval marks live here, per document.
+    #[cfg(not(target_os = "macos"))]
+    marks: Arc<DocMarks>,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -609,6 +644,10 @@ impl Browser {
         let external = external_links.clone();
         let files = Arc::new(Mutex::new(None::<String>));
         let (nav_root, load_root) = (files.clone(), files.clone());
+        #[cfg(not(target_os = "macos"))]
+        let marks = Arc::new(DocMarks::default());
+        #[cfg(not(target_os = "macos"))]
+        let load_marks = marks.clone();
         let view = build_view(
             move |builder| {
                 let builder = crate::extensions::with_extensions(builder)
@@ -665,6 +704,9 @@ impl Browser {
                     .with_on_page_load_handler(move |event, url| {
                         // `Started` is the main frame's commit.
                         if matches!(event, wry::PageLoadEvent::Started) {
+                            // A new document: counted here, synchronously, so no fill can slip between.
+                            #[cfg(not(target_os = "macos"))]
+                            load_marks.document.fetch_add(1, Ordering::SeqCst);
                             loads.try_send(Notice::Committed).ok();
                         }
                         // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
@@ -764,6 +806,10 @@ impl Browser {
             b.search = settings.search;
             b.device = Device::parse(&settings.device).unwrap_or(Device::Fit);
             b.base_zoom = settings.zoom;
+            #[cfg(not(target_os = "macos"))]
+            {
+                b.marks = marks;
+            }
             cx.notify();
         });
         Ok(browser)
@@ -935,6 +981,8 @@ impl Browser {
             dialog: None,
             design: false,
             design_card: None,
+            #[cfg(not(target_os = "macos"))]
+            marks: Default::default(),
             _pump: pump,
             _address: address_sub,
         }
@@ -1109,7 +1157,7 @@ impl Browser {
         #[cfg(target_os = "macos")]
         drop(self.eval_isolated("window.__cozzleScripted = true; 'ok'", cx));
         #[cfg(not(target_os = "macos"))]
-        let _ = cx;
+        self.marks.mark_scripted();
     }
 
     /// 지금 문서에 로그인 정보를 채웠는지(답: JSON `true`/`false`). 채운 문서에서는 칸 값을 읽을 수 있는
@@ -1125,8 +1173,11 @@ impl Browser {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = cx;
+            if scripted {
+                self.marks.mark_scripted();
+            }
             let (sender, receiver) = smol::channel::bounded(1);
-            sender.try_send("false".into()).ok();
+            sender.try_send(self.marks.filled().to_string()).ok();
             receiver
         }
     }
@@ -1142,8 +1193,31 @@ impl Browser {
     ) -> Result<smol::channel::Receiver<String>, String> {
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (origin, fill, submit, cx);
-            Err(tr("logins.unsupported").into())
+            let url = self.url(cx);
+            fill_target_ok(&url, self.loading(cx), origin)?;
+            no_injected_scripts(crate::extensions::injects_into(&url))?;
+            if self.marks.scripted() {
+                return Err(tr("logins.error.scripted").into());
+            }
+            // The script runs in the page world here. The page can always read its own fields;
+            // what matters is that agents cannot, which the marks enforce after the fill.
+            let marks = self.marks.clone();
+            let (sender, receiver) = smol::channel::bounded(1);
+            self.view
+                .read(cx)
+                .raw()
+                .evaluate_script_with_callback(&fill_script(origin, fill, submit), move |answer| {
+                    // wry hands back the JSON of the returned string.
+                    let text = serde_json::from_str::<String>(&answer).unwrap_or(answer);
+                    if serde_json::from_str::<serde_json::Value>(&text)
+                        .is_ok_and(|v| v["ok"] == true)
+                    {
+                        marks.mark_filled();
+                    }
+                    sender.try_send(text).ok();
+                })
+                .map_err(|e| e.to_string())?;
+            Ok(receiver)
         }
         #[cfg(target_os = "macos")]
         {
@@ -1165,9 +1239,18 @@ impl Browser {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (origin, cx);
+            let args = serde_json::json!({ "origin": origin, "mode": "probe" });
+            let js = include_str!("login_fill.js").replace("__ARGS__", &args.to_string());
             let (sender, receiver) = smol::channel::bounded(1);
-            sender.try_send(r#"{"ok":false}"#.into()).ok();
+            let sent = self.view.read(cx).raw().evaluate_script_with_callback(&js, move |answer| {
+                let text = serde_json::from_str::<String>(&answer).unwrap_or(answer);
+                sender.try_send(text).ok();
+            });
+            if sent.is_err() {
+                let (sender, failed) = smol::channel::bounded(1);
+                sender.try_send(r#"{"ok":false}"#.into()).ok();
+                return failed;
+            }
             receiver
         }
     }
@@ -2648,13 +2731,21 @@ fn build_view(
         static CONTEXT: std::cell::RefCell<wry::WebContext> =
             std::cell::RefCell::new(wry::WebContext::new(crate::browser_data::data_dir()));
     }
-    CONTEXT.with_borrow_mut(|context| {
+    // A launch that dies inside WebKitGTK leaves the marker, and the next one starts in safe rendering.
+    #[cfg(target_os = "linux")]
+    crate::webkit_env::begin();
+    let view = CONTEXT.with_borrow_mut(|context| {
         WebView::build(
             configure(wry::WebViewBuilder::new_with_web_context(context)),
             window,
             cx,
         )
-    })
+    });
+    #[cfg(target_os = "linux")]
+    if view.is_ok() {
+        crate::webkit_env::succeeded();
+    }
+    view
 }
 
 /// 저장한 로그인 정보를 채울 무엇.

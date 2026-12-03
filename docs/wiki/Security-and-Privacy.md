@@ -5,6 +5,9 @@ description: "What cozzle sends over the network, what it keeps on disk, how the
 tags: [security, privacy, license]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T09:30:00Z" }
 sources:
+  - id: vault
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/login_vault.rs
+    title: "src/login_vault.rs"
   - id: agent-guide
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md
     title: "src/agent_guide.md"
@@ -189,7 +192,21 @@ cozzle never stores Claude or Codex tokens or keys. Like any browser, browser ta
 
 Saved browser logins keep their passwords and two-factor (TOTP) secrets only in the macOS Keychain, as cozzle's own generic password items with the service name `Cozzle Browser Login`. cozzle never reads Keychain items that other apps saved.[^logins]
 
-Saved logins are not available on Linux and Windows. The Keychain lets only the app that created an item read it without asking. The Secret Service on Linux and Credential Manager on Windows have no such per-app control: any program running as you, including the agents in cozzle terminals, can read every item once you are signed in. Encrypting the items would not help, because the key would have to sit where those same programs can read it. Storing passwords there would break the rule that agents never see them, so cozzle refuses to save logins on those systems.
+### Saved logins on Linux and Windows
+
+The Keychain lets only the app that created an item read it without asking. The Secret Service on Linux and Credential Manager on Windows have no such per-app control: any program running as you, including the agents in cozzle terminals, can read every item. So cozzle does not use them. It keeps passwords and two-factor secrets in its own vault file, `~/.config/cozzle/logins.vault`:[^vault]
+
+- The file is encrypted with ChaCha20-Poly1305 under a key derived from your master password with Argon2id (64 MiB, 3 passes). The cost and salt are bound into the ciphertext, so a changed file fails like a wrong password.
+- The master password is never stored. The key exists only in cozzle's memory while the vault is unlocked, and is wiped on **Lock**, after 15 minutes without use and when the computer wakes from sleep.
+- An agent reading the file gets only ciphertext; guessing the master password offline costs 64 MiB of memory per try.
+- Fills follow the same rules as on macOS: exact site, nothing for the agent to read, and `eval`, `html`, `storage` and the like refused on the filled page. Without a separate script world, cozzle keeps the filled and `eval` marks for each page itself, and refuses to fill a page where an agent already ran `eval`.
+
+What the vault cannot stop, because a program running as you can do it on these systems:
+
+- While unlocked, the key is in cozzle's memory. On Linux cozzle marks itself non-dumpable, so other programs of yours cannot trace it or read `/proc/<pid>/mem`. On Windows a program running as you can open cozzle and read its memory; lock the vault when you leave agents running unattended.
+- A program that can watch your keyboard (any program on an X11 session, or a hook on Windows) can see the master password as you type it, and a program that can replace the cozzle binary can change what it does next time.
+
+On macOS the Keychain and the code signature cover these cases, which is why macOS keeps using the Keychain.
 
 When an agent saves a login you gave it (`cozzle browser login save`), the password travels only on the command's standard input and then over the local `cozzle` connection (127.0.0.1, with the per-run token that only cozzle terminals get) to the app, which writes it to the Keychain. cozzle refuses passwords given as command arguments, because other programs can see arguments. The password is not put in the command's output, notifications or error messages, and cozzle clears its copies from memory after the save. Agents can only add new logins: a site and username that already exist are refused, and there is no agent command to edit, delete or read saved passwords.
 
@@ -240,3 +257,4 @@ cozzle is released under the [MIT License](https://github.com/teamBuzzle/cozzle/
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
 [^install]: [scripts/install.sh](../../scripts/install.sh)
+[^vault]: [src/login_vault.rs](../../src/login_vault.rs)

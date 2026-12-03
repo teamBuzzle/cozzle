@@ -191,6 +191,9 @@ pub struct CozzleApp {
     attention: std::collections::HashMap<usize, (std::time::Instant, Option<String>)>,
     /// 탭을 가리키는 알림을 마지막으로 띄운 때. 마쳤다는 터미널 알림이 겹치지 않게 본다.
     tab_alerts: std::collections::HashMap<usize, std::time::Instant>,
+    /// Browser tabs whose web view could not be made, with the reason. They show it with **Retry**
+    /// instead of trying again on every frame.
+    browser_failed: std::collections::HashMap<usize, String>,
     /// cozzle 훅이 상태를 알리는 탭. 이 탭의 터미널 알림은 훅과 같은 일이라 버린다.
     hooked_tabs: std::collections::HashSet<usize>,
     /// 탭마다 마지막으로 본 끝난 차례(`Stop` 훅이 적은 때). 같은 차례를 두 번 알리지 않는다.
@@ -653,6 +656,7 @@ impl CozzleApp {
             terminal_notices: Default::default(),
             attention: Default::default(),
             tab_alerts: Default::default(),
+            browser_failed: Default::default(),
             hooked_tabs: Default::default(),
             turns_seen: Default::default(),
             busy_reported: Default::default(),
@@ -2107,6 +2111,7 @@ impl CozzleApp {
         self.turns_seen.retain(|tab, _| tabs.contains(tab));
         self.terminal_notices.retain(|tab, _| tabs.contains(tab));
         self.tab_alerts.retain(|tab, _| tabs.contains(tab));
+        self.browser_failed.retain(|tab, _| tabs.contains(tab));
         // A notification about a closed tab cannot be opened: keep it in the list, but not as unread.
         for alert in &mut self.alerts {
             if let Some(crate::notify::Target::Tab(id)) = alert.target
@@ -4240,6 +4245,9 @@ impl CozzleApp {
         if let Some(browser) = &tab.browser {
             return Some(browser.clone());
         }
+        if self.browser_failed.contains_key(&tab.id) {
+            return None;
+        }
         match Browser::open(&settings, window, cx) {
             Ok(browser) => {
                 cx.observe(&browser, |_, _, cx| cx.notify()).detach();
@@ -4284,9 +4292,10 @@ impl CozzleApp {
                 Some(browser)
             }
             Err(error) => {
-                // 다시 그릴 때마다 실패를 되풀이하지 않게 탭을 터미널로 바꾼다.
-                tab.kind = TabKind::Shell;
+                // The tab keeps its place and shows the reason with Retry; the rest of the app goes on.
                 let id = tab.id;
+                eprintln!("cozzle: browser: could not create the web view: {error}");
+                self.browser_failed.insert(id, error.to_string());
                 self.alert_at(
                     Some(crate::notify::Target::Tab(id)),
                     tr("app.alert.browser_failed"),
@@ -7102,6 +7111,61 @@ impl CozzleApp {
             .into_any_element()
     }
 
+    /// A browser tab whose web view could not be made: why, how to fix it on Linux, and Retry.
+    fn render_browser_failed(&self, id: usize, error: &str, cx: &Context<Self>) -> AnyElement {
+        let title = if cfg!(target_os = "linux") {
+            tr("browser.failed.webkit")
+        } else {
+            tr("app.alert.browser_failed")
+        };
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .when(cfg!(target_os = "linux"), |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child(tr("browser.failed.webkit_hint")),
+                )
+            })
+            .child(
+                div()
+                    .max_w(px(480.))
+                    .text_size(px(11.))
+                    .text_color(theme::text_muted())
+                    .child(error.to_owned()),
+            )
+            .child(
+                div()
+                    .id("browser-retry")
+                    .px(px(10.))
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.))
+                    .bg(theme::selection())
+                    .text_size(px(12.))
+                    .hover(|s| s.bg(theme::segment_on()))
+                    .child(tr("browser.failed.retry"))
+                    .on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.browser_failed.remove(&id);
+                        if let Some((w, t)) = this.find_tab(id) {
+                            this.make_browser(w, t, window, cx);
+                        }
+                        cx.notify();
+                    },
+                )),
+            )
+            .into_any_element()
+    }
+
     fn render_tab_body_inner(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let ws = &self.workspaces[self.active_workspace];
         let Some(tab) = ws.tabs.get(index) else {
@@ -7127,6 +7191,9 @@ impl CozzleApp {
         {
             let error = state.as_ref().and_then(|r| r.as_ref().err());
             return remote_view::load_body(tab.id, error.map(String::as_str), cx);
+        }
+        if let Some(error) = self.browser_failed.get(&tab.id) {
+            return self.render_browser_failed(tab.id, error, cx);
         }
         if let Some(editor) = &tab.editor {
             let markdown = tab.file.as_deref().is_some_and(code_editor::is_markdown);

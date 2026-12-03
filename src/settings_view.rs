@@ -248,6 +248,15 @@ const SECTIONS: &[Section] = &[
         advanced: true,
         rows: &[(SITE_DATA, "app.site_data.title")],
     },
+    Section {
+        tab: SettingsTab::Browser,
+        title: None,
+        advanced: true,
+        rows: &[(
+            "browserSafeRendering",
+            "app.browser_settings.safe_rendering",
+        )],
+    },
 ];
 
 /// 찾는 말에 맞는 설정 줄: 화면 이름이나 settings.json 키에 그 말이 들어 있으면(대소문자 무시).
@@ -678,18 +687,20 @@ impl CozzleApp {
     }
 
     fn render_section(&self, section: &Section, cx: &Context<Self>) -> Div {
+        let rows: Vec<_> = section
+            .rows
+            .iter()
+            .filter_map(|&(key, title)| self.setting(key, title, cx))
+            .collect();
+        // Every row hidden on this system (or by another switch): no empty card.
+        if rows.is_empty() {
+            return div();
+        }
         div()
             .flex()
             .flex_col()
             .children(section.title.map(|t| group_label(tr(t))))
-            .child(
-                group().children(
-                    section
-                        .rows
-                        .iter()
-                        .filter_map(|&(key, title)| self.setting(key, title, cx)),
-                ),
-            )
+            .child(group().children(rows))
     }
 
     /// 찾은 줄을 분류별 카드로. 설정 파일이 없는 분류는 이름이 맞으면 그 분류로 가는 줄을, 단축키는 맞는 키를 보인다.
@@ -944,11 +955,24 @@ impl CozzleApp {
         if key == "notificationSound" && !cfg!(target_os = "macos") {
             return None;
         }
+        // A WebKitGTK workaround; the other systems' web views do not read it.
+        if key == "browserSafeRendering" && !cfg!(target_os = "linux") {
+            return None;
+        }
         let title = tr(title);
         let new_tabs =
             || Some(caption(tr("app.terminal_settings.new_tabs_only")).into_any_element());
         Some(match key {
             "language" => self.language_choice(title, s.language, cx),
+            "browserSafeRendering" => self.choices(
+                key,
+                title,
+                Some(caption(tr("app.browser_settings.safe_rendering_hint")).into_any_element()),
+                settings::SAFE_RENDERINGS,
+                s.browser_safe_rendering,
+                cx,
+                |s, v| s.browser_safe_rendering = v,
+            ),
             "usageDisplay" => self.choices(
                 key,
                 title,

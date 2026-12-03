@@ -40,6 +40,12 @@ case "$os" in
       *) fail "only x86_64 and aarch64 are supported on Linux" ;;
     esac
     tools="curl sha256sum tar"
+    # The app links WebKitGTK 4.1 directly (the browser tabs), so it cannot start without it.
+    webkit=libwebkit2gtk-4.1.so.0
+    if ! { ldconfig -p 2>/dev/null | grep -q "$webkit"; } \
+      && ! ls /usr/lib/*/"$webkit" /usr/lib64/"$webkit" /usr/lib/"$webkit" >/dev/null 2>&1; then
+      fail "cozzle needs WebKitGTK 4.1. Install it first, for example on Debian or Ubuntu: sudo apt install libwebkit2gtk-4.1-0 (Fedora: sudo dnf install webkit2gtk4.1, Arch: sudo pacman -S webkit2gtk-4.1)"
+    fi
     ;;
   *) fail "only macOS and Linux are supported (on Windows, download the zip from the releases page)" ;;
 esac

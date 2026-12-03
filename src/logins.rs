@@ -1,8 +1,9 @@
 //! 브라우저 탭의 사이트별 로그인 정보.
 //!
 //! 목록(사이트 origin·아이디·메모·2단계 인증 여부)만 `~/.config/cozzle/logins.json`에 평문으로 둔다.
-//! 비밀번호와 2단계 인증(TOTP) 비밀값은 macOS 키체인에만 넣는다(generic password,
-//! service "Cozzle Browser Login", account = "origin 아이디"). 비밀값은 파일·로그·CLI 출력에 남기지 않는다.
+//! Passwords and two-factor (TOTP) secrets go to the macOS Keychain (generic password, service
+//! "Cozzle Browser Login", account "origin username"), and on Linux and Windows to the encrypted
+//! vault (`login_vault`), never to the system password store. 비밀값은 파일·로그·CLI 출력에 남기지 않는다.
 //! 채우기는 origin이 정확히 같을 때만 한다(하위 도메인·http/https가 다르면 다른 사이트다).
 
 use std::fs;
@@ -46,7 +47,7 @@ impl Secret {
 }
 
 fn path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     Some(PathBuf::from(home).join(".config/cozzle/logins.json"))
 }
 
@@ -231,6 +232,10 @@ pub fn add_new(login: Login, secret: Secret) -> Result<(), String> {
 }
 
 pub fn remove(origin: &str, username: &str) -> Result<(), String> {
+    // A locked vault would keep the secret after the row is gone.
+    if !unlocked() {
+        return Err(crate::i18n::tr("logins.vault.locked").into());
+    }
     let mut list = load_file();
     list.retain(|l| !(l.origin == origin && l.username == username));
     keychain::delete(&service(), &account(origin, username)).ok();
@@ -363,26 +368,29 @@ mod keychain {
     }
 }
 
-/// 다른 운영체제는 아직 비밀값 저장소에 잇지 않았다.
+/// Linux and Windows: the encrypted vault, which must be unlocked with the master password first.
 #[cfg(not(target_os = "macos"))]
 mod keychain {
     use super::Secret;
+    use crate::login_vault::shared;
 
-    pub fn set(_: &str, _: &str, _: &Secret) -> Result<(), String> {
-        Err(crate::i18n::tr("logins.unsupported").into())
+    pub fn set(_: &str, account: &str, secret: &Secret) -> Result<(), String> {
+        shared().set(account, secret)
     }
 
-    pub fn get(_: &str, _: &str) -> Result<Secret, String> {
-        Err(crate::i18n::tr("logins.unsupported").into())
+    pub fn get(_: &str, account: &str) -> Result<Secret, String> {
+        shared().get(account)
     }
 
-    pub fn delete(_: &str, _: &str) -> Result<(), String> {
-        Err(crate::i18n::tr("logins.unsupported").into())
+    pub fn delete(_: &str, account: &str) -> Result<(), String> {
+        shared().delete(account)
     }
 }
 
-/// 이 운영체제에서 로그인 정보를 저장할 수 있는지.
-pub const SUPPORTED: bool = cfg!(target_os = "macos");
+/// Whether secrets can be read or written now: always on macOS, while the vault is open elsewhere.
+pub fn unlocked() -> bool {
+    cfg!(target_os = "macos") || crate::login_vault::shared().is_unlocked()
+}
 
 /// 2단계 인증 비밀값(base32, 또는 `otpauth://` 주소)으로 지금 코드를 만든다(RFC 6238, HMAC-SHA1).
 pub fn totp_now(secret: &str) -> Result<String, String> {

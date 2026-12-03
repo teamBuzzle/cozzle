@@ -5,6 +5,12 @@ description: "브라우저 탭의 주소 칸, 화면 크기, 로그인 유지, �
 tags: [browser]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-29T09:00:00Z" }
 sources:
+  - id: vault
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/login_vault.rs
+    title: "src/login_vault.rs"
+  - id: webkit-env
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/webkit_env.rs
+    title: "src/webkit_env.rs"
   - id: settings
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
     title: "src/settings.rs"
@@ -92,12 +98,18 @@ Enter를 누르면 포커스가 페이지로 옮겨 갑니다.
 
 ### 저장한 로그인
 
-설정 → 브라우저 → **로그인 정보**에 사이트별 아이디·비밀번호를 둡니다. 비밀번호는 macOS 키체인에만 있습니다.[^logins] 로그인 정보는 macOS에서만 씁니다. 까닭은 [보안과 개인정보](Security-and-Privacy-ko.md#디스크에-남는-것)에 있습니다.
+설정 → 브라우저 → **로그인 정보**에 사이트별 아이디·비밀번호를 둡니다. macOS에서는 비밀번호가 macOS 키체인에만 있습니다. Linux와 Windows에서는 cozzle의 암호화한 보관함에 있습니다.[^logins][^vault]
+
+1. 처음에는 마스터 비밀번호(8자 이상)를 정하고 **보관함 만들기**를 누릅니다. 잊으면 되찾을 수 없습니다. 처음부터 다시 하려면 `~/.config/cozzle/logins.vault`를 지웁니다.
+2. 켤 때마다 마스터 비밀번호를 넣고 **열기**를 누릅니다. 그 전에는 목록이 보이지 않고, 아무것도 채우지 않으며, 에이전트의 채우기·저장은 로그인 정보가 잠겨 있다고 답합니다.
+3. **잠그기**로 다시 닫습니다. 채우기·저장 없이 15분이 지나거나 컴퓨터가 잠자기에서 깨어나도 cozzle이 잠급니다.
+
+그곳에서 운영체제 비밀번호 저장소를 쓰지 않는 까닭은 [보안과 개인정보](Security-and-Privacy-ko.md#linux와-windows의-로그인-정보)에 있습니다.
 
 - 에이전트는 `cozzle browser login --submit`으로 저장한 로그인을 채웁니다. 탭의 사이트(scheme·host·port)가 저장한 사이트와 정확히 같을 때만 채우고, 에이전트는 비밀번호를 보지 못합니다. 채운 뒤에는 그 페이지를 떠날 때까지 `snapshot`(칸 값은 숨김)·`text`·`wait`·`click`·`hover`·`scroll`·`draw`·`press`·`type`·`select`·`check`·`uncheck`·`drag`·`upload`·`fill`·`perf`만 돌고, 대상은 CSS 선택자가 아니라 ref나 `text:`만 받습니다. `eval`·`html`·`storage`·`console`·`network`·`tools`·`call`·`screenshot`을 비롯한 나머지는 막습니다. 아이디를 먼저 받는 폼이면 아이디를 넣고 다음 화면으로 넘겨 비밀번호까지 한 번에 채웁니다.
 - 사이트·아이디·비밀번호를 에이전트에게 주고 로그인하거나 저장해 달라고 하면, 에이전트가 `cozzle browser login save`로 저장합니다. 에이전트는 새 로그인만 더할 수 있고, 있는 로그인을 고치거나 지우거나 읽지 못합니다. 그런 일은 설정에서 직접 합니다.
 - 채울 때와 저장할 때마다 알림에 남습니다. 저장하면 "에이전트가 로그인을 저장했습니다: <사이트> · <아이디>"가 뜨고, 누르면 로그인 정보 목록이 열립니다.
-- **에이전트가 로그인 정보를 쓸 때 묻기**를 켜면(기본값), 에이전트가 계정을 채우거나 저장하기 전에 브라우저 탭에서 묻습니다. 계정마다 cozzle을 끌 때까지 한 번입니다.
+- **에이전트가 로그인 정보를 쓸 때 묻기**를 켜면(기본값), 에이전트가 계정을 채우거나 저장하기 전에 브라우저 탭에서 묻습니다. 계정마다 cozzle을 끌 때까지 한 번입니다. Linux와 Windows에는 아직 이 확인 카드가 없어, 에이전트를 거절하고 사용자에게 부탁하라고 답합니다. 주소 줄의 열쇠 단추로 직접 채우거나 설정을 끄세요.
 
 ### 패스키
 
@@ -193,13 +205,27 @@ cozzle browser draw clear
 - 내려받은 파일은 다운로드 폴더에 둡니다. 같은 이름의 파일이 있으면 번호를 붙이고(`이름 (1).ext`), `cozzle browser downloads`가 그 마지막 경로를 보입니다.
 - cozzle에서 보이는 탭은 다른 창이 cozzle을 가려도 애니메이션과 전환이 멈추지 않습니다. 다른 앱을 쓰는 동안에도 에이전트가 그 탭을 다룰 수 있습니다.
 - 다시 켜면 브라우저 탭이 보던 `http`·`https` 주소가 복원됩니다.
-- 웹뷰를 만들지 못하면 그 탭은 터미널 탭으로 바뀌고 알림에 이유가 남습니다.
+- 웹뷰를 만들지 못하면 그 탭은 브라우저 탭 그대로 이유와 **다시 시도**를 보이고 알림도 남습니다. 터미널·파일·Git은 그대로 씁니다.
+
+## Linux 렌더링
+
+어떤 그래픽 드라이버(대개 Wayland의 NVIDIA 독점 드라이버)에서는 WebKitGTK 페이지가 비거나 페이지 프로세스가 꺼집니다. 설정 → 브라우저 → 고급 → **안전한 렌더링**(`browserSafeRendering`, Linux만, 사용자 설정 파일만)이 다음 실행부터 알려진 우회책을 켭니다.[^webkit-env]
+
+| 값 | 동작 |
+|---|---|
+| **자동**(기본값) | Wayland의 NVIDIA 독점 드라이버이거나, 직전 실행이 웹뷰를 만들다 꺼졌거나 실패했을 때 켭니다. 그런 실행 뒤에는 **끄기**를 고를 때까지 켜 둡니다 |
+| **켜기** | 늘 켭니다 |
+| **끄기** | 켜지 않습니다 |
+
+안전한 렌더링은 `WEBKIT_DISABLE_DMABUF_RENDERER=1`을, 실행이 실패한 뒤에는 더 느린 `WEBKIT_DISABLE_COMPOSITING_MODE=1`도 둡니다. 둘 중 하나라도 직접 정해 두었으면 cozzle은 둘 다 건드리지 않습니다. 켤 때 어느 쪽을 골랐는지 출력합니다.
 
 [^settings]: [src/settings.rs](../../src/settings.rs)
+[^webkit-env]: [src/webkit_env.rs](../../src/webkit_env.rs)
 [^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
 [^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
 [^webmcp]: [src/browser_webmcp.js](../../src/browser_webmcp.js), [src/webmcp.rs](../../src/webmcp.rs)
 [^logins]: [src/logins.rs](../../src/logins.rs)
+[^vault]: [src/login_vault.rs](../../src/login_vault.rs)
 [^browser-design]: [src/browser_design.rs](../../src/browser_design.rs)

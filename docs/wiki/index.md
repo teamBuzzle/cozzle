@@ -29,6 +29,7 @@ English pages are the default. Each page has a Korean version with the suffix `-
 * [cozzle CLI](Cozzle-CLI.md) - Reference for every cozzle command that controls the app from a cozzle terminal.
 * [Keyboard shortcuts](Keyboard-Shortcuts.md) - Every cozzle keyboard shortcut for macOS, Windows and Linux, and the macOS menu bar.
 * [Settings](Settings.md) - Every cozzle setting with its default value, the settings file and the other files cozzle uses.
+* [Platform support](Platform-Support.md) - What works on macOS, Linux and Windows, and why the rest is macOS-only.
 
 ## Policies
 
@@ -54,6 +55,7 @@ English pages are the default. Each page has a Korean version with the suffix `-
 * [cozzle 명령](Cozzle-CLI-ko.md) - cozzle 터미널에서 앱을 다루는 cozzle 명령 전체 레퍼런스입니다.
 * [단축키](Keyboard-Shortcuts-ko.md) - macOS·Windows·Linux의 cozzle 단축키 전체와 macOS 메뉴 막대를 정리합니다.
 * [설정](Settings-ko.md) - cozzle 설정 항목과 기본값, 설정 파일, cozzle이 쓰는 그 밖의 파일을 정리합니다.
+* [지원 플랫폼](Platform-Support-ko.md) - macOS, Linux, Windows에서 되는 것과 macOS에서만 되는 기능의 까닭.
 * [보안과 개인정보](Security-and-Privacy-ko.md) - cozzle이 네트워크로 보내는 것, 디스크에 남기는 것, CLI 통로를 지키는 방식, 라이선스 조건을 정리합니다.
 * [조직에서 쓰기](For-Organizations-ko.md) - 관리 정책(macOS 프로필, Windows 레지스트리, Linux 파일), 로컬 감사 기록과 형식, 프록시와 회사 루트 인증서.
 * [제보와 이슈](Feedback-and-Issues-ko.md) - 버그 제보, 기능 요청, 문의, 보안 문제 제보 방법과 이슈 라벨의 뜻을 정리합니다.
