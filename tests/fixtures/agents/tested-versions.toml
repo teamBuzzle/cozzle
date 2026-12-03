@@ -1,0 +1,80 @@
+# Upstream versions cozzle was last checked against.
+# - claude-code, codex: the fixtures in this folder match what this version writes.
+# - The other agents: the flags and paths in src/agent_cli.rs match this version's docs.
+# - gpui-cn, ghostty-vt: the version in Cargo.lock that passed the 3-OS build and the app check.
+# .github/workflows/upstream-watch.yml compares these weekly with the registries and opens one issue.
+# Raise a version only after checking it (docs/MAINTAINING.md). Agents without a registry are not listed.
+#
+# registry: npm | pypi | crates | github (latest release of `package` as owner/repo)
+
+[claude-code]
+registry = "npm"
+package = "@anthropic-ai/claude-code"
+version = "2.1.334"
+changelog = "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md"
+
+[codex]
+registry = "npm"
+package = "@openai/codex"
+version = "0.143.0"
+changelog = "https://github.com/openai/codex/releases"
+
+[gemini]
+registry = "npm"
+package = "@google/gemini-cli"
+version = "0.72.0"
+changelog = "https://github.com/google-gemini/gemini-cli/releases"
+
+[opencode]
+registry = "npm"
+package = "opencode-ai"
+version = "1.19.6"
+changelog = "https://github.com/sst/opencode/releases"
+
+[amp]
+registry = "npm"
+package = "@sourcegraph/amp"
+version = "0.0.1796270436-ge5665e"
+changelog = "https://ampcode.com/news"
+
+[aider]
+registry = "pypi"
+package = "aider-chat"
+version = "0.86.2"
+changelog = "https://aider.chat/HISTORY.html"
+
+[copilot]
+registry = "npm"
+package = "@github/copilot"
+version = "1.0.119"
+changelog = "https://github.com/github/copilot-cli/releases"
+
+[qwen]
+registry = "npm"
+package = "@qwen-code/qwen-code"
+version = "0.29.3"
+changelog = "https://github.com/QwenLM/qwen-code/releases"
+
+[goose]
+registry = "github"
+package = "aaif-goose/goose"
+version = "1.61.1"
+changelog = "https://github.com/aaif-goose/goose/releases"
+
+[crush]
+registry = "npm"
+package = "@charmland/crush"
+version = "0.104.0"
+changelog = "https://github.com/charmbracelet/crush/releases"
+
+[gpui-cn]
+registry = "crates"
+package = "gpui-cn"
+version = "0.9.0"
+changelog = "https://github.com/prabirshrestha/gpui-cn/releases"
+
+[ghostty-vt]
+registry = "crates"
+package = "ghostty-vt"
+version = "0.9.0+ghostty-vt.1.0.1"
+changelog = "https://github.com/prabirshrestha/gpui-cn/releases"

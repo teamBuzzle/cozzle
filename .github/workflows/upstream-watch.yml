@@ -1,0 +1,47 @@
+# Weekly check of the agent CLIs and the UI and terminal crates cozzle depends on.
+# Compares the latest published versions with tests/fixtures/agents/tested-versions.toml and keeps
+# one open issue, "Upstream updates to verify", listing what is newer. It reads public registry
+# metadata only: no agent CLI is installed or run, and no secret other than GITHUB_TOKEN is used.
+name: Upstream watch
+
+on:
+  schedule:
+    - cron: "0 1 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compare published versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/upstream-watch.py tests/fixtures/agents/tested-versions.toml > "$RUNNER_TEMP/body.md"
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Upstream updates to verify
+        run: |
+          if [ ! -s "$RUNNER_TEMP/body.md" ]; then
+            echo "Every upstream version matches tested-versions.toml."
+            exit 0
+          fi
+          number=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" \
+            --json number,title --jq 'map(select(.title == env.TITLE)) | first | .number // empty')
+          if [ -n "$number" ]; then
+            gh issue edit "$number" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          fi
