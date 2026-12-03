@@ -76,6 +76,49 @@ fn capture(_camera: bool) -> Option<State> {
     None
 }
 
+/// Ask for camera or microphone access. macOS lists an app in System Settings only after it
+/// has asked once, so opening the settings pane first would show nothing to turn on.
+#[cfg(target_os = "macos")]
+fn request_capture(camera: bool) {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, Bool};
+    use objc2_foundation::NSString;
+
+    #[link(name = "AVFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static AVMediaTypeVideo: &'static NSString;
+        static AVMediaTypeAudio: &'static NSString;
+    }
+    let Some(class) = AnyClass::get(c"AVCaptureDevice") else {
+        return;
+    };
+    let done = block2::RcBlock::new(|_granted: Bool| {});
+    // SAFETY: an AVFoundation class method with its exported media type constant and a block
+    // that outlives the call (AVFoundation copies it).
+    unsafe {
+        let kind = if camera {
+            AVMediaTypeVideo
+        } else {
+            AVMediaTypeAudio
+        };
+        let _: () = msg_send![class, requestAccessForMediaType: kind, completionHandler: &*done];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn request_capture(_camera: bool) {}
+
+/// Camera or microphone: ask first, open System Settings only once there is an answer to change.
+fn capture_action(id: &'static str, camera: bool, url: String) -> Option<Stateful<Div>> {
+    match capture(camera)? {
+        State::NotAsked => Some(
+            button(id, tr("perm.notify.request")).on_click(move |_, _, _| request_capture(camera)),
+        ),
+        State::Denied => Some(settings_button(id, url)),
+        State::Allowed => None,
+    }
+}
+
 fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)
@@ -262,19 +305,21 @@ pub fn settings_panel() -> Div {
             tr("perm.camera.title"),
             Some(state_label(capture(true))),
             tr("perm.capture.detail"),
-            Some(settings_button("perm-camera", privacy("Camera"))),
+            capture_action("perm-camera", true, privacy("Camera")),
         ))
         .child(row(
             tr("perm.mic.title"),
             Some(state_label(capture(false))),
             tr("perm.capture.detail"),
-            Some(settings_button("perm-mic", privacy("Microphone"))),
+            capture_action("perm-mic", false, privacy("Microphone")),
         ))
+        // No button: cozzle itself never controls other apps, so it is not listed under
+        // Automation until a program in a terminal asks, and macOS asks per app at that moment.
         .child(row(
             tr("perm.automation.title"),
             None,
             tr("perm.automation.detail"),
-            Some(settings_button("perm-automation", privacy("Automation"))),
+            None,
         ))
 }
 
