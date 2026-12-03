@@ -1069,7 +1069,7 @@
   "app.ask.allow_session": "Für Sitzung erlauben",
   "app.ask.deny": "Ablehnen",
   "app.ask.more": "+{n} weitere",
-  "app.ask.open_terminal": "Im Terminal antworten",
+  "app.ask.open_terminal": "Zum Terminal",
   "app.ask.answer_in_terminal": "Im Terminal antworten",
   "shortcuts.split_down": "Unten mit neuem Terminal teilen",
   "shortcuts.split_right": "Rechts mit neuem Terminal teilen",

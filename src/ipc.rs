@@ -359,12 +359,18 @@ fn wait_answer(
     }
 }
 
-/// 상대가 연결을 닫았는지 읽지 않고 엿본다.
+/// Peeks, without reading, whether the peer is gone: closed (0 bytes) or reset (any error but "no data yet").
 fn peer_closed(stream: &TcpStream) -> bool {
     if stream.set_nonblocking(true).is_err() {
-        return false;
+        return true;
     }
-    let closed = matches!(stream.peek(&mut [0u8; 1]), Ok(0));
+    let closed = match stream.peek(&mut [0u8; 1]) {
+        Ok(n) => n == 0,
+        Err(e) => !matches!(
+            e.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+        ),
+    };
     let _ = stream.set_nonblocking(false);
     closed
 }

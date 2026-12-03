@@ -1069,7 +1069,7 @@
   "app.ask.allow_session": "세션 동안 허용",
   "app.ask.deny": "거부",
   "app.ask.more": "외 {n}개",
-  "app.ask.open_terminal": "터미널에서 답하기",
+  "app.ask.open_terminal": "터미널로 이동",
   "app.ask.answer_in_terminal": "터미널에서 답하세요",
   "shortcuts.split_down": "아래에 새 터미널",
   "shortcuts.split_right": "오른쪽에 새 터미널",

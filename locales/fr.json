@@ -1069,7 +1069,7 @@
   "app.ask.allow_session": "Autoriser pour la session",
   "app.ask.deny": "Refuser",
   "app.ask.more": "+{n} autres",
-  "app.ask.open_terminal": "Répondre dans le terminal",
+  "app.ask.open_terminal": "Aller au terminal",
   "app.ask.answer_in_terminal": "Répondez dans le terminal",
   "shortcuts.split_down": "Scinder en bas avec un nouveau terminal",
   "shortcuts.split_right": "Scinder à droite avec un nouveau terminal",

@@ -1,7 +1,9 @@
 //! Claude Code가 묻는 권한·질문을 앱에서 받고 답하기(`agent_ask`). 오른쪽 아래 카드, 인박스, 알림 단추가 같은 답을 낸다.
 //!
-//! 수명: 훅은 앱에 최대 `HOLD` 붙잡혔다가 같은 열쇠로 다시 묻는다. 터미널에서 직접 답하면 Claude Code가 훅을 끝내
-//! 연결이 끊기고(`ipc`가 엿봄) 카드를 거둔다. 놓아준 뒤 `REASK` 안에 다시 묻지 않아도 거둔다.
+//! Lifetime: the app holds a hook for at most `HOLD`, then the hook asks again with the same key. A request stops
+//! being pending when the hook connection closes (`ipc` peeks), when it is not asked again within `REASK`, when
+//! its terminal's OSC 7501 status leaves `blocked` (answered in the terminal, turn over), or when its tab
+//! closes (`sweep`).
 
 use super::*;
 use crate::agent_ask::{self, Ask, Choice};
@@ -17,6 +19,10 @@ pub(super) struct PendingAsk {
     held: std::time::Instant,
     /// 다시 묻기를 기다리는 끝.
     expire: Option<std::time::Instant>,
+    /// Closed with ×: no card, but still pending (the agent keeps waiting in its terminal).
+    hidden: bool,
+    /// The tab's status showed `blocked` after this request came, so leaving it means the prompt is gone.
+    seen_blocked: bool,
 }
 
 /// 붙잡은 요청이 놓아줄 때가 되었는지, 놓아준 요청이 거둘 때가 되었는지.
@@ -39,6 +45,79 @@ fn tick(closed: bool, held: bool, held_for: Duration, expired: bool) -> Tick {
 }
 
 use std::time::Duration;
+
+/// How long a resolved key is remembered: a hook still running may ask again after its hold ends.
+const GONE_FOR: Duration =
+    Duration::from_secs(agent_ask::HOLD.as_secs() + agent_ask::REASK.as_secs());
+
+/// Drops requests that are no longer pending and returns their keys. `alive` says whether a tab still
+/// exists, `status` gives a tab's OSC 7501 state. A tab leaving `blocked` answers only its oldest request;
+/// the others there must see `blocked` again. A held hook of a dropped request gets "done" so it exits.
+fn sweep(
+    asks: &mut Vec<PendingAsk>,
+    now: std::time::Instant,
+    alive: impl Fn(usize) -> bool,
+    status: impl Fn(usize) -> Option<String>,
+) -> Vec<String> {
+    let mut answered: Vec<usize> = Vec::new();
+    let mut gone = Vec::new();
+    asks.retain_mut(|a| {
+        let mut resolved = a.tab.is_some_and(|id| !alive(id));
+        if !resolved
+            && !a.ask.background
+            && let Some(id) = a.tab
+        {
+            match status(id).as_deref() {
+                Some("blocked") => a.seen_blocked = true,
+                _ if !a.seen_blocked => {}
+                _ if answered.contains(&id) => a.seen_blocked = false,
+                _ => {
+                    answered.push(id);
+                    resolved = true;
+                }
+            }
+        }
+        let verdict = if resolved {
+            Tick::Drop
+        } else {
+            tick(
+                a.reply.as_ref().is_none_or(|r| r.is_closed()),
+                a.reply.is_some(),
+                now.duration_since(a.held),
+                a.expire.is_some_and(|e| now >= e),
+            )
+        };
+        match verdict {
+            Tick::Keep => true,
+            Tick::Drop => {
+                if let Some(reply) = a.reply.take() {
+                    reply.try_send(Ok(json!({ "answer": "done" }))).ok();
+                }
+                gone.push(a.ask.key.clone());
+                false
+            }
+            Tick::Release => {
+                if let Some(reply) = a.reply.take() {
+                    reply.try_send(Ok(json!({ "answer": "wait" }))).ok();
+                }
+                a.expire = Some(now + agent_ask::REASK);
+                true
+            }
+        }
+    });
+    gone
+}
+
+/// The terminal's OSC 7501 state, if its host reported one.
+fn tab_status(tab: usize) -> Option<String> {
+    #[cfg(unix)]
+    return crate::pty_client::program_status(tab).map(|(state, _)| state);
+    #[cfg(not(unix))]
+    {
+        let _ = tab;
+        None
+    }
+}
 
 /// 터미널에 답 키를 보내도 되는지. 키는 지금 떠 있는 프롬프트로 들어가므로, 이 요청이 아직 그 프롬프트라고
 /// 믿을 수 있을 때만 보낸다: 훅 연결이 열려 있고(놓아줬거나 끊겼으면 그 사이 답했거나 다른 프롬프트로 바뀌었을 수 있다),
@@ -68,6 +147,13 @@ impl CozzleApp {
             return false;
         };
         let now = std::time::Instant::now();
+        // Resolved while released (answered in the terminal): end the hook instead of a new card.
+        self.asks_gone
+            .retain(|(_, at)| now.duration_since(*at) < GONE_FOR);
+        if self.asks_gone.iter().any(|(key, _)| *key == ask.key) {
+            reply.try_send(Ok(json!({ "answer": "done" }))).ok();
+            return true;
+        }
         if let Some(pending) = self.asks.iter_mut().find(|a| a.ask.key == ask.key) {
             pending.reply = Some(reply);
             pending.held = now;
@@ -84,6 +170,8 @@ impl CozzleApp {
             reply: Some(reply),
             held: now,
             expire: None,
+            hidden: false,
+            seen_blocked: false,
         });
         let target = tab.map(crate::notify::Target::Tab);
         let buttons = self.asks.last().is_some_and(|a| self.answerable(a));
@@ -112,35 +200,31 @@ impl CozzleApp {
         (title, body)
     }
 
-    /// 0.25초마다: 끊긴 요청을 거두고, 오래 붙잡은 요청은 놓아준다.
+    /// Every 0.25 s: drops requests that are no longer pending and releases long-held ones (`sweep`).
     pub(super) fn tick_asks(&mut self, cx: &mut Context<Self>) {
         if self.asks.is_empty() {
             return;
         }
         let now = std::time::Instant::now();
-        let before = self.asks.len();
-        self.asks.retain_mut(|a| {
-            let closed = a.reply.as_ref().is_none_or(|r| r.is_closed());
-            match tick(
-                closed,
-                a.reply.is_some(),
-                now.duration_since(a.held),
-                a.expire.is_some_and(|e| now >= e),
-            ) {
-                Tick::Keep => true,
-                Tick::Drop => false,
-                Tick::Release => {
-                    if let Some(reply) = a.reply.take() {
-                        reply.try_send(Ok(json!({ "answer": "wait" }))).ok();
-                    }
-                    a.expire = Some(now + agent_ask::REASK);
-                    true
-                }
-            }
-        });
-        if self.asks.len() != before {
+        let mut asks = std::mem::take(&mut self.asks);
+        let gone = sweep(&mut asks, now, |id| self.find_tab(id).is_some(), tab_status);
+        self.asks = asks;
+        if !gone.is_empty() {
+            self.asks_gone
+                .extend(gone.into_iter().map(|key| (key, now)));
             cx.notify();
         }
+    }
+
+    /// × on the card: hide it without answering. The request stays pending in its terminal and the inbox.
+    pub(super) fn dismiss_ask(&mut self, seq: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pending) = self.asks.iter_mut().find(|a| a.seq == seq) {
+            pending.hidden = true;
+        }
+        if self.ask_focus.is_focused(window) {
+            self.focus_active(window, cx);
+        }
+        cx.notify();
     }
 
     /// 앱에서 답할 수 있는 종류인지. 같은 터미널에 더 오래된 프롬프트가 떠 있으면 키가 그쪽에 들어가니 답하지 않는다.
@@ -259,26 +343,24 @@ impl CozzleApp {
 
     /// 오른쪽 아래 카드. 그 터미널을 보고 있으면(창이 앞에 있고 그 탭이 보임) 터미널 프롬프트로 답하면 되니 띄우지 않는다.
     /// 백그라운드 서브 에이전트는 터미널에 프롬프트가 없어 보고 있어도 띄운다. 오래된 것부터 하나씩.
+    /// Placed by the caller in the bottom-right stack (`render_corner`).
     pub(super) fn render_ask_card(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let pending = self.asks.iter().find(|a| {
-            a.ask.background
-                || !(self.window_active && a.tab.is_some_and(|id| self.tab_shown(id)))
-        })?;
+        let pending = self.asks.iter().find(|a| self.ask_card_shown(a))?;
         let (title, _) = self.ask_text(&pending.ask, pending.tab, cx);
         let seq = pending.seq;
         let can = self.answerable_kind(pending);
         // 놓아줬거나 끊긴 요청: 단추를 끄고 터미널에서 답하게 한다. 다시 물으면 살아난다.
         let stale = can && !live(pending);
         let ask = &pending.ask;
-        let button = |id: &'static str, label: &'static str, primary: bool| {
+        let button = |id: ElementId, label: SharedString, primary: bool| {
             div()
-                .id((id, seq as usize))
+                .id(id)
                 .h(px(26.))
                 .px(px(10.))
                 .flex()
                 .items_center()
-                .rounded(px(6.))
-                .text_size(px(12.))
+                .rounded(px(theme::RADIUS_CONTROL))
+                .text_size(px(theme::TEXT_SMALL))
                 .cursor_pointer()
                 .when(primary, |d| {
                     d.bg(theme::accent())
@@ -291,86 +373,122 @@ impl CozzleApp {
                 })
                 .child(label)
         };
+        // Option buttons stand for the options, so the body keeps only the questions.
+        let options =
+            can && ask.is_question() && ask.questions.len() == 1 && !ask.questions[0].multi;
+        let answers = can && !ask.is_question();
         let mut buttons: Vec<AnyElement> = Vec::new();
-        let tab = pending.tab;
-        if !can {
-            // 번호 없는 선택지, 더 오래된 프롬프트 등: 터미널에서 답한다.
-            if let Some(id) = tab {
-                buttons.push(
-                    button("ask-open", tr("app.ask.open_terminal"), true)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.go_to(&crate::notify::Target::Tab(id), window, cx);
-                        }))
-                        .into_any_element(),
-                );
-            }
-        } else if ask.is_question() {
-            let single = ask.questions.len() == 1 && !ask.questions[0].multi;
-            if single {
-                for (i, (label, _)) in ask.questions[0].options.iter().enumerate() {
-                    buttons.push(
-                        div()
-                            .id(("ask-option", i))
-                            .h(px(26.))
-                            .px(px(10.))
-                            .flex()
-                            .items_center()
-                            .rounded(px(6.))
-                            .text_size(px(12.))
-                            .cursor_pointer()
-                            .bg(theme::selection())
-                            .hover(|s| s.bg(theme::segment_on()))
-                            .child(format!("{}. {label}", i + 1))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.answer_ask(seq, Choice::Pick(vec![vec![i]]), cx);
-                            }))
-                            .into_any_element(),
-                    );
+        if let Some(id) = pending.tab {
+            // Primary only when the card offers no answer of its own (answer in the terminal).
+            let go = button(
+                ("ask-go", seq as usize).into(),
+                tr("app.ask.open_terminal").into(),
+                !options && !answers,
+            )
+            .relative()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.go_to(&crate::notify::Target::Tab(id), window, cx);
+            }))
+            .children(self.corner_probe("ask-go"));
+            buttons.push(go.into_any_element());
+        }
+        let answer =
+            move |this: &mut Self, choice: Choice, window: &mut Window, cx: &mut Context<Self>| {
+                this.answer_ask(seq, choice, cx);
+                if this.ask_focus.is_focused(window) {
+                    this.focus_active(window, cx);
                 }
-            } else if let Some(id) = tab {
-                // ponytail: 여러 문항·여러 개 고르기는 터미널로 보낸다. 앱에서 고르는 화면이 필요하면 그때 더한다.
+            };
+        if options {
+            for (i, (label, _)) in ask.questions[0].options.iter().enumerate() {
                 buttons.push(
-                    button("ask-open", tr("app.ask.open_terminal"), true)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.go_to(&crate::notify::Target::Tab(id), window, cx);
-                        }))
-                        .into_any_element(),
-                );
-            }
-        } else {
-            buttons.push(
-                button("ask-deny", tr("app.ask.deny"), false)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.answer_ask(seq, Choice::Deny, cx);
+                    button(
+                        ("ask-option", i).into(),
+                        format!("{}. {label}", i + 1).into(),
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        answer(this, Choice::Pick(vec![vec![i]]), window, cx);
                     }))
                     .into_any_element(),
+                );
+            }
+        } else if answers {
+            buttons.push(
+                button(
+                    ("ask-deny", seq as usize).into(),
+                    tr("app.ask.deny").into(),
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    answer(this, Choice::Deny, window, cx);
+                }))
+                .into_any_element(),
             );
             if ask.rule && !ask.background {
                 buttons.push(
-                    button("ask-session", tr("app.ask.allow_session"), false)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.answer_ask(seq, Choice::AllowSession, cx);
-                        }))
-                        .into_any_element(),
+                    button(
+                        ("ask-session", seq as usize).into(),
+                        tr("app.ask.allow_session").into(),
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        answer(this, Choice::AllowSession, window, cx);
+                    }))
+                    .into_any_element(),
                 );
             }
             buttons.push(
-                button("ask-allow", tr("app.ask.allow"), true)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.answer_ask(seq, Choice::Allow, cx);
-                    }))
-                    .into_any_element(),
+                button(
+                    ("ask-allow", seq as usize).into(),
+                    tr("app.ask.allow").into(),
+                    true,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    answer(this, Choice::Allow, window, cx);
+                }))
+                .into_any_element(),
             );
         }
-        let body = if ask.is_question() {
-            question_text(ask)
-        } else {
-            ask.detail.clone()
-        };
-        let more = self.asks.len() - 1;
+        let body = card_body(ask, options);
+        let more = self
+            .asks
+            .iter()
+            .filter(|a| a.seq != seq && self.ask_card_shown(a))
+            .count();
+        let close = div()
+            .id(("ask-close", seq as usize))
+            .relative()
+            .size(px(20.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(px(theme::RADIUS_CONTROL))
+            .cursor_pointer()
+            .hover(|d| d.bg(theme::control_hover()))
+            .tooltip(tip(tr("common.close")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.dismiss_ask(seq, window, cx);
+            }))
+            .child(icon("x", 12., theme::text_muted()))
+            .children(self.corner_probe("ask-close"));
         let card = div()
             .id(("ask-card", seq as usize))
+            .track_focus(&self.ask_focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.ask_focus.focus(window, cx)),
+            )
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.dismiss_ask(seq, window, cx);
+                }
+            }))
             .occlude()
+            .relative()
             .w(px(420.))
             .flex()
             .flex_col()
@@ -381,14 +499,15 @@ impl CozzleApp {
             .border_1()
             .border_color(theme::modified())
             .shadow_lg()
-            .text_size(px(13.))
+            .text_size(px(theme::TEXT))
             .child(
                 div()
                     .flex()
-                    .justify_between()
+                    .items_center()
                     .gap(px(8.))
                     .child(
                         div()
+                            .flex_1()
                             .min_w(px(0.))
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -399,16 +518,17 @@ impl CozzleApp {
                         d.child(
                             div()
                                 .flex_none()
-                                .text_size(px(11.))
+                                .text_size(px(theme::TEXT_CAPTION))
                                 .text_color(theme::text_muted())
                                 .child(tr_args("app.ask.more", &[("n", &more)])),
                         )
-                    }),
+                    })
+                    .child(close),
             )
             .when(!body.is_empty(), |d| {
                 d.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(theme::TEXT_SMALL))
                         .font_family(theme::mono_font())
                         .text_color(theme::text_secondary())
                         .child(body),
@@ -417,7 +537,7 @@ impl CozzleApp {
             .when(stale, |d| {
                 d.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(theme::TEXT_SMALL))
                         .text_color(theme::text_muted())
                         .child(tr("app.ask.answer_in_terminal")),
                 )
@@ -431,18 +551,16 @@ impl CozzleApp {
                     // 꺼진 단추는 눌러도 `answer_ask`가 거른다.
                     .when(stale, |d| d.opacity(0.4))
                     .children(buttons),
-            );
-        Some(
-            deferred(
-                div()
-                    .absolute()
-                    .right(px(16.))
-                    .bottom(px(34.))
-                    .child(card),
             )
-            .with_priority(2)
-            .into_any_element(),
-        )
+            .children(self.corner_probe("ask-card"));
+        Some(card.into_any_element())
+    }
+
+    /// Whether this request gets the card: not closed with ×, and its terminal is not in view.
+    pub(super) fn ask_card_shown(&self, a: &PendingAsk) -> bool {
+        !a.hidden
+            && (a.ask.background
+                || !(self.window_active && a.tab.is_some_and(|id| self.tab_shown(id))))
     }
 
     /// 알림의 허용·거부 단추를 눌렀다. 앱을 앞으로 가져오지 않고 답한다.
@@ -454,6 +572,87 @@ impl CozzleApp {
     ) {
         let choice = if allow { Choice::Allow } else { Choice::Deny };
         self.answer_ask(seq, choice, cx);
+    }
+
+    /// Bottom-right cards in one column so they never overlap: requests on top, the update card below.
+    pub(super) fn render_corner(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.corner_probes.borrow_mut().clear();
+        let update = self.updater.read(cx).shown().then(|| {
+            div()
+                .relative()
+                .child(self.updater.clone())
+                .children(self.corner_probe("update-card"))
+        });
+        deferred(
+            div()
+                .absolute()
+                .right(px(16.))
+                // Just above the status bar (26).
+                .bottom(px(34.))
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(8.))
+                .children(self.render_ask_card(cx))
+                .children(update),
+        )
+        .with_priority(2)
+        .into_any_element()
+    }
+
+    /// Debug builds: records where a bottom-right element was drawn, for the state dump.
+    fn corner_probe(&self, name: &'static str) -> Option<AnyElement> {
+        if !cfg!(debug_assertions) {
+            return None;
+        }
+        let probes = self.corner_probes.clone();
+        Some(
+            canvas(
+                move |bounds, _, _| probes.borrow_mut().push((name.to_owned(), bounds)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element(),
+        )
+    }
+
+    /// `COZZLE_TEST_INPUT` `dump`: pending requests and the bottom-right stack.
+    #[cfg(debug_assertions)]
+    pub(crate) fn asks_dump(&self, window: &Window) -> Value {
+        json!({
+            "pending": self.asks.iter().map(|a| json!({
+                "seq": a.seq,
+                "tab": a.tab,
+                "tool": a.ask.tool,
+                "hidden": a.hidden,
+                "live": live(a),
+                "card": self.ask_card_shown(a),
+            })).collect::<Vec<_>>(),
+            "focused": self.ask_focus.is_focused(window),
+            "corner": self.corner_probes.borrow().iter().map(|(name, b)| json!({
+                "name": name,
+                "x": f32::from(b.origin.x),
+                "y": f32::from(b.origin.y),
+                "w": f32::from(b.size.width),
+                "h": f32::from(b.size.height),
+            })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// Card body: the command or file line, or the questions. Option buttons already list the options.
+fn card_body(ask: &Ask, option_buttons: bool) -> String {
+    if !ask.is_question() {
+        ask.detail.clone()
+    } else if option_buttons {
+        ask.questions
+            .iter()
+            .map(|q| q.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        question_text(ask)
     }
 }
 
@@ -477,9 +676,10 @@ fn question_text(ask: &Ask) -> String {
 #[cfg(test)]
 mod tests {
     // `super::*`는 앱 모듈의 이름(테스트 매크로 포함)을 끌고 와 `#[test]`를 가린다. 쓰는 것만 가져온다.
-    use super::{Tick, may_send_keys, question_text, tick};
+    use super::{PendingAsk, Tick, card_body, may_send_keys, question_text, sweep, tick};
     use crate::agent_ask::Ask;
-    use std::time::Duration;
+    use serde_json::Value;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn hold_release_and_drop() {
@@ -524,5 +724,78 @@ mod tests {
             agent: None,
         };
         assert_eq!(question_text(&ask), "Which?\n1. A  2. B");
+        // With option buttons the card body keeps only the question, so each option shows once.
+        assert_eq!(card_body(&ask, true), "Which?");
+        assert_eq!(card_body(&ask, false), "Which?\n1. A  2. B");
+    }
+
+    fn pending(
+        seq: u64,
+        tab: usize,
+    ) -> (PendingAsk, smol::channel::Receiver<Result<Value, String>>) {
+        let (reply, hook) = smol::channel::bounded(1);
+        let ask = Ask {
+            key: format!("k{seq}"),
+            tool: "Bash".into(),
+            detail: "ls".into(),
+            questions: Vec::new(),
+            rule: false,
+            background: false,
+            agent: None,
+        };
+        let now = Instant::now();
+        let p = PendingAsk {
+            seq,
+            ask,
+            tab: Some(tab),
+            reply: Some(reply),
+            held: now,
+            expire: None,
+            hidden: false,
+            seen_blocked: false,
+        };
+        (p, hook)
+    }
+
+    #[test]
+    fn sweep_drops_resolved_requests() {
+        let now = Instant::now();
+        let alive = |_| true;
+        // Answered in the terminal: the tab shows `blocked`, then leaves it. The held hook is told to end.
+        let (a, hook) = pending(1, 7);
+        let mut asks = vec![a];
+        assert!(sweep(&mut asks, now, alive, |_| Some("blocked".into())).is_empty());
+        assert_eq!(
+            sweep(&mut asks, now, alive, |_| Some("working".into())),
+            ["k1"]
+        );
+        assert!(asks.is_empty());
+        assert_eq!(hook.try_recv().unwrap().unwrap()["answer"], "done");
+        // A status that was never `blocked` for this request says nothing about it.
+        let (a, _hook) = pending(2, 7);
+        let mut asks = vec![a];
+        assert!(sweep(&mut asks, now, alive, |_| Some("working".into())).is_empty());
+        assert!(sweep(&mut asks, now, alive, |_| None).is_empty());
+        assert_eq!(asks.len(), 1);
+        // Hook connection closed.
+        let (a, hook) = pending(3, 7);
+        drop(hook);
+        let mut asks = vec![a];
+        assert_eq!(sweep(&mut asks, now, alive, |_| None), ["k3"]);
+        // Tab closed.
+        let (a, _hook) = pending(4, 7);
+        let mut asks = vec![a];
+        assert_eq!(sweep(&mut asks, now, |id| id != 7, |_| None), ["k4"]);
+        // Two prompts on one tab: leaving `blocked` answers the older; the newer waits for `blocked` again.
+        let (a, _h1) = pending(5, 7);
+        let (b, _h2) = pending(6, 7);
+        let mut asks = vec![a, b];
+        sweep(&mut asks, now, alive, |_| Some("blocked".into()));
+        assert_eq!(
+            sweep(&mut asks, now, alive, |_| Some("working".into())),
+            ["k5"]
+        );
+        assert!(sweep(&mut asks, now, alive, |_| Some("working".into())).is_empty());
+        assert_eq!(asks[0].seq, 6);
     }
 }

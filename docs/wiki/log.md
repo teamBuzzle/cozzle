@@ -10,6 +10,7 @@
 * **Update**: Settings, Cozzle CLI and Security and Privacy (EN and KO): **Audit log** setting, rows locked with **Managed by your organization**, `cozzle settings --scope policy` and the `managed` list, proxy handling of the update check and avatars.
 * **Update**: AI Agents and Cozzle CLI (EN and KO): subagent states come only from explicit records, with a state table (Running, Needs Input, Done, Failed, Cancelled, Unknown); a quiet log no longer counts as finished, and a subagent whose process is gone is Unknown instead of running. `cozzle agents` reports `state` as running, waiting, done, failed, cancelled or unknown.
 * **Update**: AI Agents (EN and KO): when several running Claude Code processes report one session, only the newest owns it, so other tabs no longer list the same subagents and a restart resumes that session in one tab only.
+* **Update**: AI Agents (EN and KO): the permission and question card goes away as soon as the request is no longer pending (answered in the terminal, turn over, hook ended or disconnected, tab closed), has **Go to Terminal** and **×** (also `Esc`), shows question options once as buttons, and stacks with the update card at the bottom right without overlapping.
 
 ## 2026-12-01
 

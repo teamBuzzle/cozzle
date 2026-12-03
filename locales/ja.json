@@ -1069,7 +1069,7 @@
   "app.ask.allow_session": "セッション中は許可",
   "app.ask.deny": "拒否",
   "app.ask.more": "ほか {n} 件",
-  "app.ask.open_terminal": "ターミナルで答える",
+  "app.ask.open_terminal": "ターミナルへ移動",
   "app.ask.answer_in_terminal": "ターミナルで回答してください",
   "shortcuts.split_down": "下に新しいターミナル",
   "shortcuts.split_right": "右に新しいターミナル",

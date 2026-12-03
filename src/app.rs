@@ -195,6 +195,12 @@ pub struct CozzleApp {
     /// 앱에서 답할 수 있는 권한·질문 요청(`asks`). 오래된 것이 앞이다.
     asks: Vec<asks::PendingAsk>,
     ask_seq: u64,
+    /// Keys of requests that resolved lately, so a hook that asks again gets no new card.
+    asks_gone: Vec<(String, std::time::Instant)>,
+    /// The request card, focusable so Esc closes it.
+    ask_focus: FocusHandle,
+    /// Where bottom-right cards and their buttons were drawn (debug builds, for the state dump).
+    corner_probes: std::rc::Rc<std::cell::RefCell<Vec<(String, Bounds<Pixels>)>>>,
     /// 우측 검색 패널.
     search: search_view::SearchUi,
     /// 저장소마다 따로 적는 커밋 메시지 칸. 소스 제어 패널을 그릴 때 만든다.
@@ -604,6 +610,9 @@ impl CozzleApp {
             wait_seen: Default::default(),
             asks: Vec::new(),
             ask_seq: 0,
+            asks_gone: Vec::new(),
+            ask_focus: cx.focus_handle(),
+            corner_probes: Default::default(),
             search,
             commit_inputs: Default::default(),
             scm: Default::default(),
@@ -4632,6 +4641,11 @@ impl Render for CozzleApp {
         self.mark_seen_alerts();
         self.mark_seen_waits();
         self.settle_drag(cx);
+        // The focused request card went away (resolved elsewhere): give keys back to the view.
+        if self.ask_focus.is_focused(window) && !self.asks.iter().any(|a| self.ask_card_shown(a))
+        {
+            self.focus_active(window, cx);
+        }
         self.ensure_terminal(window, cx);
         self.ensure_graph(cx);
         self.watch_graphs(cx);
@@ -4805,8 +4819,7 @@ impl Render for CozzleApp {
             .children(context_menu)
             .children(leaving_palette)
             .children(palette)
-            .child(self.updater.clone())
-            .children(self.render_ask_card(cx))
+            .child(self.render_corner(cx))
     }
 }
 

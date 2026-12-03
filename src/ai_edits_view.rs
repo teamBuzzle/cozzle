@@ -508,6 +508,10 @@ impl CozzleApp {
                 "rows": rows,
             },
             "status_bar": self.dump_status_bar(cx),
+            "asks": self.asks_dump(window),
+            "update": self.updater.read(cx).debug_stage(),
+            "active_tab_id": self.active_tab_id(),
+            "active_workspace": self.active_workspace,
             "window": { "width": f32::from(size.width), "height": f32::from(size.height) },
             "inspector_width": self.inspector_width,
             "watched": self.ai.watched.iter().map(|(pid, path, offset)| serde_json::json!({

@@ -826,6 +826,11 @@ impl Updater {
     }
 
     /// 업데이트 알림을 눌렀다. 닫은 카드를 다시 띄우고, 찾은 버전이 없으면 메뉴의 확인처럼 다시 확인한다.
+    /// Whether the card is up.
+    pub fn shown(&self) -> bool {
+        self.flow.stage != Stage::Hidden
+    }
+
     pub fn reveal(&mut self, cx: &mut Context<Self>) {
         if self.flow.stage != Stage::Hidden {
             return;
@@ -1199,16 +1204,8 @@ impl Render for Updater {
             .children(notes)
             .children(self.render_interrupted(cx))
             .child(buttons);
-        deferred(
-            div()
-                .absolute()
-                .right(px(16.))
-                // 아래 상태 줄(26) 바로 위, 오른쪽 아래에 띄운다.
-                .bottom(px(34.))
-                .child(crate::motion::rise_in(card, "update-in")),
-        )
-        .with_priority(1)
-        .into_any_element()
+        // The app places it in the bottom-right stack with the other cards (`render_corner`).
+        crate::motion::rise_in(card, "update-in").into_any_element()
     }
 }
 
