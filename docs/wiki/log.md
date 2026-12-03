@@ -2,7 +2,7 @@
 
 ## 2026-12-03
 
-* **Update**: AI Agents (EN and KO): sidebar subagent rows show only the state; the running time moved to the tooltip.
+* **Update**: AI Agents (EN and KO): sidebar subagent rows and the subagent tab header show only the state; the running time is in the tooltip.
 * **Update**: Side Panels (EN and KO): agent and terminal notification titles name the source tab (with its workspace when several are open) instead of only the workspace.
 * **Update**: Side Panels and For Organizations (EN and KO): line comments on a source-control diff (click a line number, `⇧`-click for a range), kept in memory until removed or sent; **Send** delivers them as one message to the agent tab that last edited the file, or the focused agent tab; `editorAgentActions` also turns this off, and the new `diff.comments` audit event.
 

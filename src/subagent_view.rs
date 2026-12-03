@@ -908,12 +908,7 @@ impl CozzleApp {
             .or_else(|| tab.title.clone())
             .unwrap_or_default();
         let detail = agent.map(|a| {
-            format!(
-                "{} · {} · {}",
-                a.kind,
-                a.state.title(),
-                subagents::elapsed_text(a.elapsed)
-            )
+            format!("{} · {}", a.kind, a.state.title())
         });
         let mut lines = Vec::new();
         match log {

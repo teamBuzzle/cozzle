@@ -109,7 +109,7 @@ A subagent runs inside the Claude Code or Codex process and has no terminal of i
 
 - `>` the request, `⏺` answers and tool calls such as `Bash(cargo test)`, and `⎿` the first 3 lines of each tool result with `… +N lines` for the rest. Failed results are red.
 - New lines appear as they are written (the visible view rereads the log every 0.4 seconds). The view follows the end of the log only while you are at the bottom. Scroll up to stop following; **Jump to bottom** resumes it. A long run shows its last 400 steps.
-- The header shows the description (cut with … when long), the agent type, its state and the elapsed time, and a **Read-only** badge because typing does nothing here; hover it for **Read-only · subagents don't take input**. You can select and copy text.
+- The header shows the description (cut with … when long), the agent type, its state, and a **Read-only** badge because typing does nothing here; hover it for **Read-only · subagents don't take input**. You can select and copy text.
 - Until the log has lines, the view shows the description and **No activity yet**. When the log file does not exist at all, it says **No transcript file · it isn't written when session saving is off**.
 - When the subagent is done, the last line shows **Done · took** and the elapsed time. Once it has ended (done, failed or cancelled), the tab stays open and the log is no longer reread.
 - Subagent view tabs are not restored when cozzle starts again.
