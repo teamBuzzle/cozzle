@@ -239,6 +239,7 @@ Tous les raccourcis, ainsi que les touches pour Linux et Windows, sont dans [Key
 ## Pour les organisations
 
 - **Des réglages fixés par votre service informatique.** Un profil de configuration macOS déployé par votre MDM, une clé de registre Windows ou un fichier sous Linux peuvent désactiver l'exécution sans demande d'autorisation, les extensions, les scripts utilisateur, les identifiants enregistrés, la recherche de mises à jour, Corriger avec un agent / Demander à un agent, les dossiers distants et le mode design, garder **Demander avant que les agents utilisent des identifiants enregistrés** activé, et limiter les agents pris en charge et combien démarrent à la fois. Ces lignes affichent **Géré par votre organisation** et ne peuvent pas être modifiées.
+- **Téléchargements vérifiables.** Chaque fichier de version porte une preuve de compilation GitHub (`gh attestation verify <fichier> -R teamBuzzle/cozzle`) et une somme de contrôle signée, pour qu'une équipe de sécurité puisse approuver cozzle avant même la signature de code de la plateforme ([détails](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - **Un journal d'audit local.** Une ligne par action d'agent (commandes, pages ouvertes, réponses aux autorisations, identifiants remplis, fusions de worktree) dans un fichier sur cet ordinateur uniquement. Les mots de passe et le texte saisi ne sont jamais écrits.
 - **Fonctionne derrière un proxy d'entreprise.** Les terminaux gardent vos réglages de proxy et de certificats, et la recherche de mises à jour de cozzle suit le proxy du système.
 

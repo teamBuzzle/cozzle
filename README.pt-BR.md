@@ -239,6 +239,7 @@ Todos os atalhos, e as teclas para Linux e Windows, estão em [Keyboard shortcut
 ## Para organizações
 
 - **Configurações que a TI define.** Um perfil de configuração do macOS distribuído pelo seu MDM, uma chave do registro do Windows ou um arquivo no Linux podem desativar a execução sem pedir permissão, extensões, scripts de usuário, logins salvos, a verificação de atualizações, Corrigir com agente / Perguntar ao agente, pastas remotas e o Modo Design, manter **Perguntar antes de agentes usarem logins salvos** ligado, e limitar com quais agentes o cozzle trabalha e quantos iniciam de uma vez. Essas linhas mostram **Gerenciado pela sua organização** e não podem ser alteradas.
+- **Downloads verificáveis.** Cada arquivo da versão traz uma prova de build do GitHub (`gh attestation verify <arquivo> -R teamBuzzle/cozzle`) e uma soma de verificação assinada, para que a equipe de segurança possa aprovar o cozzle mesmo antes da assinatura de código da plataforma ([detalhes](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - **Um registro de auditoria local.** Uma linha por ação de agente (comandos, páginas abertas, respostas a permissões, logins preenchidos, merges de worktree) em um arquivo só neste computador. Senhas e texto digitado nunca são gravados.
 - **Funciona atrás de um proxy corporativo.** Os terminais mantêm suas configurações de proxy e certificados, e a verificação de atualizações do cozzle segue o proxy do sistema.
 

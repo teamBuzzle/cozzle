@@ -239,6 +239,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 ## 面向组织
 
 - **由 IT 固定的设置。** 通过 通过 MDM 下发的 macOS 配置描述文件、Windows 注册表或 Linux 文件，可以关闭跳过权限确认、扩展、用户脚本、已保存的登录、更新检查、让代理修复 / 询问代理、远程文件夹和设计模式，让 **代理使用存储的登录信息前询问** 保持开启，并限定 cozzle 集成哪些代理、一次最多启动几个。这些设置行会显示 **由你的组织管理**，用户无法更改。
+- **可验证的下载。** 每个发布文件都带有 GitHub 构建证明（`gh attestation verify <文件> -R teamBuzzle/cozzle`）和签名的校验和，即使还没有平台代码签名，安全团队也有批准的依据（[详情](docs/wiki/Security-and-Privacy.md#update-signatures)）。
 - **本地审计日志。** 把代理的每个操作（命令、打开的页面、权限回答、登录填充、worktree 合并）逐行写入本机文件。密码和输入的文字从不写入。
 - **在公司代理后也能用。** 终端原样保留代理和证书设置，cozzle 自己的更新检查遵循系统代理。
 

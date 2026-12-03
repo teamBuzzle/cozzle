@@ -100,6 +100,8 @@ Every release signs `SHA256SUMS.txt` with the team's own Ed25519 key and uploads
 - **Update Now** downloads both files, checks the signature with the public key built into cozzle, and then checks the downloaded zip against the signed hash. If either check fails, it deletes the download, installs nothing and says why on the update card. A release without a signature is not installed either, and neither is an older signed release passed off as the latest: the signed file name must carry the advertised version, and that version must be newer than the running one.[^update]
 - The install script checks the signature too when `openssl` can read Ed25519 keys (OpenSSL 3, found on most Linux systems and in Homebrew). The `openssl` that comes with macOS cannot, so there the script checks only the SHA-256 checksum and says so.[^install]
 - Homebrew installs keep updating through `brew`, and winget installs through `winget`.
+- Every release file also has GitHub build provenance: a signed statement that it was built by this repository's release workflow from the tagged commit. Your security team can check any download with `gh attestation verify <file> -R teamBuzzle/cozzle`.
+- The binaries are not yet signed with an Apple Developer ID or a Windows code-signing certificate. If your organization blocks unsigned programs, the provenance and the signed checksums above give your security team what it needs to approve cozzle, or you can build and sign your own copy from source.
 
 ## How cozzle gets Claude usage
 

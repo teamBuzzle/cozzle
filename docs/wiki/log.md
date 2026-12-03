@@ -2,6 +2,7 @@
 
 ## 2026-12-03
 
+* **Update**: Security-and-Privacy (EN and KO): release files carry GitHub build provenance, checked with `gh attestation verify`.
 * **Update**: Agent-Containers (EN and KO): the `.git` folder is read-only in a container; commit from your computer.
 * **Update**: Workspaces and Tabs (EN and KO): on a remote folder, a save or search replace refuses a file whose link leads outside the folder, and writes through a fresh temp file.
 * **Update**: Agents in containers (EN and KO): a devcontainer `image` is used only after confirming the exact reference (**Use Settings Image** skips it); git settings that can run programs on the host (`.git/config`, `hooks/`, `info/`, and in a worktree the main repository's and the worktree's pointer files) are mounted read-only; worktrees mount the main repository's `.git` so commits work; Claude Code's states and permission cards now reach the tab through a static hook forwarder (`/opt/cozzle/cozzle-hook`), over a per-tab socket on Linux and the loopback port on macOS; the `cozzle` command is no longer in the container.

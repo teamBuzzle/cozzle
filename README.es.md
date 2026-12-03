@@ -239,6 +239,7 @@ Todos los atajos, y las teclas para Linux y Windows, están en [Keyboard shortcu
 ## Para organizaciones
 
 - **Ajustes que fija tu equipo de TI.** Un perfil de configuración de macOS distribuido por tu MDM, una clave del registro de Windows o un archivo en Linux pueden desactivar la omisión de permisos, las extensiones, los scripts de usuario, los inicios de sesión guardados, la búsqueda de actualizaciones, Arreglar con agente / Preguntar al agente, las carpetas remotas y el modo diseño, dejar siempre activado **Preguntar antes de que los agentes usen inicios de sesión guardados**, y limitar con qué agentes trabaja cozzle y cuántos se inician a la vez. Esas filas muestran **Administrado por tu organización** y nadie puede cambiarlas.
+- **Descargas verificables.** Cada archivo de la versión lleva una prueba de compilación de GitHub (`gh attestation verify <archivo> -R teamBuzzle/cozzle`) y una suma de comprobación firmada, para que un equipo de seguridad pueda aprobar cozzle aunque aún no tenga firma de código de la plataforma ([detalles](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - **Un registro de auditoría local.** Una línea por cada acción de un agente (comandos, páginas abiertas, respuestas a permisos, inicios de sesión rellenados, fusiones de worktree) en un archivo solo en este equipo. Nunca se escriben contraseñas ni texto escrito.
 - **Funciona detrás de un proxy de empresa.** Los terminales conservan tu proxy y tus certificados, y la búsqueda de actualizaciones de cozzle sigue el proxy del sistema.
 
