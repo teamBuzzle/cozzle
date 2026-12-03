@@ -136,3 +136,9 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# gpui-component with one fix: fold ranges are collected with an explicit stack, not recursion,
+# so a deeply nested file no longer overflows the highlighter thread's stack and crashes the app.
+# Drop this when the upstream crate collects them without recursion.
+[patch.crates-io]
+gpui-component = { path = "vendor/gpui-component" }
