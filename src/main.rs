@@ -49,6 +49,7 @@ mod permissions;
 // 앱은 상태 이름만 쓰고, 출력에서 찾기는 터미널 호스트(cozzle-cli)가 한다.
 #[allow(dead_code)]
 mod program_status;
+mod proxy;
 #[cfg(unix)]
 mod pty_client;
 #[cfg(unix)]

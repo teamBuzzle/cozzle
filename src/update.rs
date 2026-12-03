@@ -269,6 +269,7 @@ fn fetch_to(
         }
         let mut command = Command::new("curl");
         command
+            .args(crate::proxy::curl_args())
             .args(["-sS", "--proto", proto, "--max-filesize"])
             .arg(max.to_string())
             .args(["-H", &agent, "-H", "Accept: application/vnd.github+json"])

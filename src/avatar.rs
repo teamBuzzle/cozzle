@@ -144,6 +144,7 @@ fn get(url: &str, max: u64, accept: &str) -> Got {
             "=https",
             "-L",
         ])
+        .args(crate::proxy::curl_args())
         .args(["--max-redirs", "3", "--max-time", "8", "--max-filesize"])
         .arg(max.to_string())
         .args(["-A", "cozzle", "-H"])

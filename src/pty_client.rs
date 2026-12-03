@@ -536,6 +536,9 @@ mod tests {
             ("HOME".to_owned(), "/Users/a".to_owned()),
             ("ZDOTDIR".to_owned(), "/Users/a/.zsh".to_owned()),
             ("VTE_VERSION".to_owned(), "x".to_owned()),
+            ("HTTPS_PROXY".to_owned(), "http://proxy:3128".to_owned()),
+            ("no_proxy".to_owned(), ".corp".to_owned()),
+            ("NODE_EXTRA_CA_CERTS".to_owned(), "/etc/corp-ca.pem".to_owned()),
         ];
         let s = build(&options, base, Path::new("/res"), Path::new("/ti"));
         let env: HashMap<_, _> = s.env.iter().cloned().collect();
@@ -548,6 +551,10 @@ mod tests {
         assert_eq!(env["GHOSTTY_ZSH_ZDOTDIR"], "/Users/a/.zsh");
         assert_eq!(env["COZZLE_TAB"], "7");
         assert!(!env.contains_key("VTE_VERSION"));
+        // Company proxy and root certificate variables reach the shell unchanged.
+        assert_eq!(env["HTTPS_PROXY"], "http://proxy:3128");
+        assert_eq!(env["no_proxy"], ".corp");
+        assert_eq!(env["NODE_EXTRA_CA_CERTS"], "/etc/corp-ca.pem");
         // 셸을 정하지 않으면 로그인 셸로 띄운다.
         let login = build(
             &LocalTerminalOptions::default(),
