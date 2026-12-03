@@ -40,6 +40,7 @@ macOS 밖에서는 `⌘`를 `Ctrl`로 바꿉니다. 글자·기호 키의 `Ctrl`
 | 동작 | macOS | Windows·Linux |
 |---|---|---|
 | 명령 팔레트 | `⇧⌘P` | `Ctrl+Alt+Shift+P` |
+| 파일로 이동 | `⌘P` | `Ctrl+Shift+P` |
 | 새 탭 (터미널) | `⌘T` | `Ctrl+Shift+T` |
 | 새 브라우저 탭 | `⇧⌘B` | `Ctrl+Alt+Shift+B` |
 | 새 Git 그래프 탭 | `⇧⌘H` | `Ctrl+Alt+Shift+H` |
@@ -120,6 +121,8 @@ macOS에서만 표에 들어 있습니다. 다른 운영체제는 창 관리자�
 | 위·아래에 커서 추가 | `⌥⌘↑`, `⌥⌘↓` | `Ctrl+Alt+↑`, `Ctrl+Alt+↓` |
 | 선택 넓히기·좁히기 | `⌃⇧→`, `⌃⇧←` | `Shift+Alt+→`, `Shift+Alt+←` |
 | 자동 줄 바꿈 켜고 끄기 | `⌥Z` | `Alt+Z` |
+| 파일 안 기호로 이동 | `⇧⌘O` | `Ctrl+Shift+O` |
+| 뒤로·앞으로 이동 | `⌃-`, `⌃⇧-` | `Alt+←`, `Alt+→` |
 | 완성 목록 열기 | `⌃Space` | `Ctrl+Space` |
 | 다음·이전 문제 | `F8`, `⇧F8` | `F8`, `Shift+F8` |
 | 커서 자리의 빠른 수정 | `⌘.` | `Ctrl+.` |

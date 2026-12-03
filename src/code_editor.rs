@@ -50,8 +50,16 @@ actions!(
         ShrinkSelection,
         ToggleSoftWrap,
         ToggleWhitespace,
+        GoToSymbolInFile,
+        NavigateBack,
+        NavigateForward,
     ]
 );
+
+/// Opens a file without moving its cursor.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = cozzle_editor, no_json)]
+pub struct OpenPath(pub PathBuf);
 
 /// Opens a file at a place (0-based line, column in characters), such as a definition in
 /// another file or a reference picked in the palette.
@@ -193,6 +201,24 @@ fn key_table() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
             "shift-alt-left",
             tr("editor.key.shrink_selection"),
             Box::new(ShrinkSelection),
+        ),
+        (
+            "cmd-shift-o",
+            "ctrl-shift-o",
+            tr("editor.key.go_to_symbol_in_file"),
+            Box::new(GoToSymbolInFile),
+        ),
+        (
+            "ctrl--",
+            "alt-left",
+            tr("editor.key.navigate_back"),
+            Box::new(NavigateBack),
+        ),
+        (
+            "ctrl-shift--",
+            "alt-right",
+            tr("editor.key.navigate_forward"),
+            Box::new(NavigateForward),
         ),
         (
             "alt-z",

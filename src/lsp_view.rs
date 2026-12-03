@@ -11,6 +11,7 @@ use gpui_kit::*;
 use super::{CozzleApp, Palette};
 use crate::code_editor::{self, OpenLocation};
 use crate::i18n::{tr, tr_args};
+use crate::goto::Place;
 use crate::lsp::nav::{self, Location, WorkspaceEdit};
 use crate::shortcuts;
 
@@ -27,6 +28,46 @@ pub(super) enum PaletteList {
     },
     /// The new name for the symbol at the cursor. Return asks for the preview.
     Rename(Entity<EditorState>),
+    /// Files of a workspace, matched by fuzzy name.
+    Files {
+        root: std::path::PathBuf,
+        files: Vec<String>,
+    },
+}
+
+/// The best files for `query`: name on the left, folder on the right.
+pub(super) fn file_rows(root: &Path, files: &[String], query: &str) -> Vec<Row> {
+    crate::goto::best(files, query, 100)
+        .into_iter()
+        .map(|rel| {
+            let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+            Row {
+                label: name.to_owned(),
+                detail: dir.to_owned(),
+                action: Box::new(code_editor::OpenPath(root.join(rel))),
+            }
+        })
+        .collect()
+}
+
+/// The outline of `text` as palette rows, nested names indented.
+fn outline_rows(path: &Path, language: &str, text: &str) -> Vec<Row> {
+    let Some(tree) = crate::syntax::parse(language, text) else {
+        return Vec::new();
+    };
+    crate::syntax::outline(&tree, text)
+        .into_iter()
+        .map(|s| {
+            let before = &text[..s.offset];
+            let line = before.matches('\n').count() as u32;
+            let column = before.rsplit('\n').next().unwrap_or_default().chars().count() as u32;
+            Row {
+                label: format!("{}{}", "  ".repeat(s.depth), s.name),
+                detail: (line + 1).to_string(),
+                action: Box::new(OpenLocation { path: path.to_owned(), line, column }),
+            }
+        })
+        .collect()
 }
 
 /// One palette line: text on the left, a dim detail (keys or place) on the right.
@@ -321,15 +362,84 @@ impl CozzleApp {
     }
 
     pub(super) fn open_location(&mut self, at: &OpenLocation, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(here) = self.current_place(cx) {
+            self.history.jumped(here);
+        }
+        let place = Place { path: at.path.clone(), line: at.line, column: at.column };
+        self.go_to_place(&place, window, cx);
+    }
+
+    fn go_to_place(&mut self, place: &Place, window: &mut Window, cx: &mut Context<Self>) {
         let preview = true;
-        match self.open_file(&at.path, None, preview, window, cx) {
+        match self.open_file(&place.path, None, preview, window, cx) {
             Ok(_) => {
                 if let Some(editor) = self.active_editor() {
-                    let position = gpui_kit::component::input::Position::new(at.line, at.column);
+                    let position = gpui_kit::component::input::Position::new(place.line, place.column);
                     editor.update(cx, |state, cx| state.set_cursor_position(position, window, cx));
                 }
             }
             Err(error) => self.alert(tr("common.open_file_failed"), error, true),
+        }
+    }
+
+    /// The editor tab in front and its cursor.
+    fn current_place(&self, cx: &App) -> Option<Place> {
+        let tab = self.workspaces.get(self.active_workspace)?.tabs.get(self.active_tab)?;
+        let (path, editor) = (tab.file.clone()?, tab.editor.as_ref()?);
+        let at = editor.read(cx).cursor_position();
+        Some(Place { path, line: at.line, column: at.character })
+    }
+
+    fn navigate(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.current_place(cx);
+        let to = if forward { self.history.forward(here) } else { self.history.back(here) };
+        if let Some(to) = to {
+            self.go_to_place(&to, window, cx);
+        }
+    }
+
+    pub(super) fn go_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.active_root() else { return };
+        self.open_palette_with(
+            PaletteList::Files { root: root.clone(), files: Vec::new() },
+            tr("editor.goto.file_placeholder"),
+            window,
+            cx,
+        );
+        let task = cx.background_spawn({
+            let root = root.clone();
+            async move { crate::goto::list_files(&root, 50_000) }
+        });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(palette) = &mut this.palette
+                    && let PaletteList::Files { root: r, files } = &mut palette.list
+                    && *r == root
+                {
+                    *files = found;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn symbols_in_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(place) = self.current_place(cx) else { return };
+        let Some(editor) = self.active_editor() else { return };
+        let text = editor.read(cx).text().to_string();
+        let language = code_editor::grammar(code_editor::language_id(&place.path));
+        let rows = outline_rows(&place.path, language, &text);
+        self.open_palette_with(PaletteList::Rows(rows), tr("editor.goto.symbol_placeholder"), window, cx);
+    }
+
+    fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(here) = self.current_place(cx) {
+            self.history.jumped(here);
+        }
+        if let Err(error) = self.open_file(path, None, true, window, cx) {
+            self.alert(tr("common.open_file_failed"), error, true);
         }
     }
 }
@@ -360,6 +470,21 @@ pub(super) fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     type A = CozzleApp;
     root.on_action(cx.listener(|this: &mut A, at: &OpenLocation, window, cx| {
         this.open_location(at, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, at: &code_editor::OpenPath, window, cx| {
+        this.open_path(&at.0, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &shortcuts::GoToFile, window, cx| {
+        this.go_to_file(window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &code_editor::GoToSymbolInFile, window, cx| {
+        this.symbols_in_file(window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &code_editor::NavigateBack, window, cx| {
+        this.navigate(false, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &code_editor::NavigateForward, window, cx| {
+        this.navigate(true, window, cx)
     }))
     .on_action(cx.listener(|this: &mut A, _: &code_editor::FindReferences, window, cx| {
         this.find_places(false, window, cx)
@@ -397,7 +522,7 @@ pub(super) fn new_palette(input: Entity<InputState>, editor: bool) -> Palette {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: gpui's `test` attribute would shadow the standard one.
-    use super::{Location, Path, filter, open_row};
+    use super::{Location, Path, filter, open_row, outline_rows};
 
     #[test]
     fn rows_filter_on_label_and_place() {
@@ -412,5 +537,14 @@ mod tests {
         assert_eq!(filter(&rows, "total a.rs").len(), 1);
         assert_eq!(filter(&rows, "missing").len(), 0);
         assert_eq!(filter(&rows, "").len(), 1);
+    }
+
+    #[test]
+    fn outline_rows_point_at_names() {
+        let text = "fn a() {}\nstruct B {\n    c: u8,\n}\nimpl B {\n    fn d() {}\n}\n";
+        let rows = outline_rows(Path::new("/w/x.rs"), "rust", text);
+        let labels: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.detail.as_str())).collect();
+        assert_eq!(labels, [("a", "1"), ("B", "2"), ("B", "5"), ("  d", "6")]);
+        assert!(outline_rows(Path::new("/w/x.txt"), "text", text).is_empty());
     }
 }

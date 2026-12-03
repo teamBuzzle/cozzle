@@ -1125,5 +1125,11 @@
   "editor.key.toggle_soft_wrap": "切换自动换行",
   "editor.key.toggle_whitespace": "切换空白字符显示",
   "editor.key.add_cursor_above": "在上方添加光标",
-  "editor.key.add_cursor_below": "在下方添加光标"
+  "editor.key.add_cursor_below": "在下方添加光标",
+  "shortcuts.go_to_file": "转到文件",
+  "editor.key.go_to_symbol_in_file": "转到文件中的符号",
+  "editor.key.navigate_back": "后退",
+  "editor.key.navigate_forward": "前进",
+  "editor.goto.file_placeholder": "文件名",
+  "editor.goto.symbol_placeholder": "符号名"
 }

@@ -40,6 +40,7 @@ Number keys (`⌘1` → `Ctrl+1`) and `⌘↩` (`Ctrl+Enter`) only swap `⌘` fo
 | Action | macOS | Windows and Linux |
 |---|---|---|
 | Command palette | `⇧⌘P` | `Ctrl+Alt+Shift+P` |
+| Go to file | `⌘P` | `Ctrl+Shift+P` |
 | New tab (terminal) | `⌘T` | `Ctrl+Shift+T` |
 | New browser tab | `⇧⌘B` | `Ctrl+Alt+Shift+B` |
 | New Git graph tab | `⇧⌘H` | `Ctrl+Alt+Shift+H` |
@@ -120,6 +121,8 @@ These work while an editor tab has focus. In an editor, `F2` renames the symbol 
 | Add cursor above or below | `⌥⌘↑`, `⌥⌘↓` | `Ctrl+Alt+↑`, `Ctrl+Alt+↓` |
 | Expand or shrink selection | `⌃⇧→`, `⌃⇧←` | `Shift+Alt+→`, `Shift+Alt+←` |
 | Toggle soft wrap | `⌥Z` | `Alt+Z` |
+| Go to symbol in file | `⇧⌘O` | `Ctrl+Shift+O` |
+| Go back, go forward | `⌃-`, `⌃⇧-` | `Alt+←`, `Alt+→` |
 | Open completions | `⌃Space` | `Ctrl+Space` |
 | Next or previous problem | `F8`, `⇧F8` | `F8`, `Shift+F8` |
 | Quick fixes at the cursor | `⌘.` | `Ctrl+.` |

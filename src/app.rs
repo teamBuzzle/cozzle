@@ -303,6 +303,8 @@ pub struct CozzleApp {
     palette: Option<Palette>,
     /// The rename the palette previews, applied by `ApplyRename`.
     pending_rename: Option<crate::lsp::nav::WorkspaceEdit>,
+    /// Places jumped from in editor tabs.
+    history: crate::goto::History,
     settings_tab: SettingsTab,
     /// 설정 찾기 칸.
     settings_search: Entity<InputState>,
@@ -686,6 +688,7 @@ impl CozzleApp {
             hint_press: 0,
             palette: None,
             pending_rename: None,
+            history: Default::default(),
             settings_tab: SettingsTab::General,
             settings_search,
             settings_advanced: Default::default(),
@@ -2488,6 +2491,7 @@ impl CozzleApp {
                 return lsp_view::filter(rows, &query);
             }
             PaletteList::Rename(_) => return Vec::new(),
+            PaletteList::Files { root, files } => return lsp_view::file_rows(root, files, &query),
         };
         // `:12`는 보는 편집 탭의 12번째 줄로 간다.
         if let Some(line) = query.strip_prefix(':') {

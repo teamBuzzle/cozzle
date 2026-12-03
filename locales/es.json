@@ -1125,5 +1125,11 @@
   "editor.key.toggle_soft_wrap": "Alternar ajuste de línea",
   "editor.key.toggle_whitespace": "Alternar marcas de espacios",
   "editor.key.add_cursor_above": "Añadir cursor arriba",
-  "editor.key.add_cursor_below": "Añadir cursor abajo"
+  "editor.key.add_cursor_below": "Añadir cursor abajo",
+  "shortcuts.go_to_file": "Ir al archivo",
+  "editor.key.go_to_symbol_in_file": "Ir al símbolo del archivo",
+  "editor.key.navigate_back": "Atrás",
+  "editor.key.navigate_forward": "Adelante",
+  "editor.goto.file_placeholder": "Nombre de archivo",
+  "editor.goto.symbol_placeholder": "Nombre del símbolo"
 }

@@ -1125,5 +1125,11 @@
   "editor.key.toggle_soft_wrap": "Zeilenumbruch umschalten",
   "editor.key.toggle_whitespace": "Leerzeichen anzeigen umschalten",
   "editor.key.add_cursor_above": "Cursor darüber hinzufügen",
-  "editor.key.add_cursor_below": "Cursor darunter hinzufügen"
+  "editor.key.add_cursor_below": "Cursor darunter hinzufügen",
+  "shortcuts.go_to_file": "Gehe zu Datei",
+  "editor.key.go_to_symbol_in_file": "Gehe zu Symbol in Datei",
+  "editor.key.navigate_back": "Zurück",
+  "editor.key.navigate_forward": "Vorwärts",
+  "editor.goto.file_placeholder": "Dateiname",
+  "editor.goto.symbol_placeholder": "Symbolname"
 }

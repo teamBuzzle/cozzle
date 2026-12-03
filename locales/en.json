@@ -1125,5 +1125,11 @@
   "editor.key.toggle_soft_wrap": "Toggle Soft Wrap",
   "editor.key.toggle_whitespace": "Toggle Whitespace Marks",
   "editor.key.add_cursor_above": "Add Cursor Above",
-  "editor.key.add_cursor_below": "Add Cursor Below"
+  "editor.key.add_cursor_below": "Add Cursor Below",
+  "shortcuts.go_to_file": "Go to File",
+  "editor.key.go_to_symbol_in_file": "Go to Symbol in File",
+  "editor.key.navigate_back": "Go Back",
+  "editor.key.navigate_forward": "Go Forward",
+  "editor.goto.file_placeholder": "File name",
+  "editor.goto.symbol_placeholder": "Symbol name"
 }

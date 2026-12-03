@@ -27,6 +27,7 @@ cozzle picks the syntax highlighting language from the file extension.[^app] Hig
 ## Open a file
 
 - Click a file in the [Files panel](Side-Panels.md#files) on the right.
+- Press `⌘P` (`Ctrl+Shift+P` outside macOS) and type part of the name: **Go to File** lists the workspace's files, best match first. Letters only need to come in order (`apvi` finds `app_view.rs`). Files that `.gitignore` leaves out are not listed.
 - Run `cozzle open` in a terminal, or let an agent run it.
 
 ```sh
@@ -37,6 +38,20 @@ cozzle open src/app.rs --line 120 # cursor on line 120
 - If the file is already open, cozzle switches to that tab instead of opening a new one.
 - The tab opens in the workspace that contains the file. If no workspace contains it, it opens in the current workspace.
 - Files over 2 MB and files that are not UTF-8 text (images, binaries) do not open. A notification gives the reason.[^readme]
+
+## Move around
+
+| Action | Key |
+|---|---|
+| Go to File | `⌘P` (`Ctrl+Shift+P`) |
+| Go to Symbol in File: functions, types and other definitions of this file, nested ones indented | `⇧⌘O` (`Ctrl+Shift+O`) |
+| Go to line | Command palette, type `:` and the line number |
+| Go Back, Go Forward | `⌃-`, `⌃⇧-` (`Alt+←`, `Alt+→`) |
+
+- **Go to Symbol in File** reads the file's syntax, so it works without a language server.
+- Go Back returns to where you were before a jump from the palette (a file, a symbol, a reference or a definition in another file). Go Forward undoes it.
+- To see two files side by side, split the tab area (`⌘\`); see [Workspaces and tabs](Workspaces-and-Tabs.md).
+- Files opened from Go to File, search results or references open as a preview tab, which the next preview replaces until you edit it.
 
 ## Save
 

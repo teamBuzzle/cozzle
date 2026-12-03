@@ -1125,5 +1125,11 @@
   "editor.key.toggle_soft_wrap": "Activer/désactiver le retour à la ligne",
   "editor.key.toggle_whitespace": "Afficher/masquer les espaces",
   "editor.key.add_cursor_above": "Ajouter un curseur au-dessus",
-  "editor.key.add_cursor_below": "Ajouter un curseur en dessous"
+  "editor.key.add_cursor_below": "Ajouter un curseur en dessous",
+  "shortcuts.go_to_file": "Aller au fichier",
+  "editor.key.go_to_symbol_in_file": "Aller au symbole du fichier",
+  "editor.key.navigate_back": "Revenir",
+  "editor.key.navigate_forward": "Avancer",
+  "editor.goto.file_placeholder": "Nom du fichier",
+  "editor.goto.symbol_placeholder": "Nom du symbole"
 }

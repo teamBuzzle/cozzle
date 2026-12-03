@@ -1125,5 +1125,11 @@
   "editor.key.toggle_soft_wrap": "자동 줄 바꿈 켜고 끄기",
   "editor.key.toggle_whitespace": "공백 표시 켜고 끄기",
   "editor.key.add_cursor_above": "위에 커서 추가",
-  "editor.key.add_cursor_below": "아래에 커서 추가"
+  "editor.key.add_cursor_below": "아래에 커서 추가",
+  "shortcuts.go_to_file": "파일로 이동",
+  "editor.key.go_to_symbol_in_file": "파일 안 기호로 이동",
+  "editor.key.navigate_back": "뒤로 이동",
+  "editor.key.navigate_forward": "앞으로 이동",
+  "editor.goto.file_placeholder": "파일 이름",
+  "editor.goto.symbol_placeholder": "기호 이름"
 }
