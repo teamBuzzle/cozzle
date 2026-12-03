@@ -287,7 +287,7 @@ impl Op {
 
 /// 올릴 이름을 `refs/<kind>/<name>:refs/<kind>/<name>`로 못 박는다. `+`(강제)나 `:`(다른 곳에 쓰기·지우기)가
 /// 든 이름이 refspec으로 읽히지 않게 막는다.
-fn refspec(kind: &str, name: &str) -> Result<String, String> {
+pub(crate) fn refspec(kind: &str, name: &str) -> Result<String, String> {
     check(name)?;
     if name.starts_with('+') || name.contains(':') {
         return Err(tr_args("graph.error.bad_name", &[("name", &name)]));

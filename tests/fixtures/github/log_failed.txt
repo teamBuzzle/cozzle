@@ -1,0 +1,5 @@
+test	Set up job	2024-05-01T10:00:00.1234567Z Starting
+test	Run tests	2024-05-01T10:00:01.1234567Z running 3 tests
+test	Run tests	2024-05-01T10:00:02.1234567Z error: test failed
+test	Run tests	2024-05-01T10:00:03.1234567Z process exited with 1
+lint	Clippy	2024-05-01T10:00:04.1234567Z [31mwarning as error[0m

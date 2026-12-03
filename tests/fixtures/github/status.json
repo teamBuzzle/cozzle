@@ -1,0 +1,12 @@
+{"data":{"repository":{"defaultBranchRef":{"name":"main"},"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false,"viewerDefaultMergeMethod":"SQUASH","pullRequests":{"nodes":[
+{"number":43,"title":"Fork change","url":"https://github.com/acme/demo/pull/43","state":"OPEN","isDraft":false,"baseRefName":"main","headRefOid":"1111111111111111111111111111111111111111","reviewDecision":null,"headRepositoryOwner":{"login":"forker"},"commits":{"nodes":[]},"reviewThreads":{"nodes":[]}},
+{"number":42,"title":"Fix login","url":"https://github.com/acme/demo/pull/42","state":"OPEN","isDraft":false,"baseRefName":"main","headRefOid":"0123456789abcdef0123456789abcdef01234567","reviewDecision":"CHANGES_REQUESTED","headRepositoryOwner":{"login":"acme"},
+"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[
+{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/acme/demo/actions/runs/900/job/1"},
+{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/acme/demo/actions/runs/900/job/2"},
+{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/acme/demo/actions/runs/900/job/3"},
+{"__typename":"CheckRun","name":"e2e","status":"IN_PROGRESS","conclusion":null,"detailsUrl":"https://github.com/acme/demo/actions/runs/901/job/4"},
+{"__typename":"StatusContext","context":"ci/legacy","state":"SUCCESS"}]}}}}]},
+"reviewThreads":{"nodes":[
+{"isResolved":false,"path":"src/lib.rs","line":12,"originalLine":11,"diffSide":"RIGHT","comments":{"nodes":[{"author":{"login":"reviewer"},"body":"Handle the None case here."}]}},
+{"isResolved":true,"path":"src/main.rs","line":3,"originalLine":3,"diffSide":"RIGHT","comments":{"nodes":[{"author":{"login":"reviewer"},"body":"Done."}]}}]}}]}}}}

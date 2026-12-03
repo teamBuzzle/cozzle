@@ -1,0 +1,4 @@
+{"total_count":3,"check_runs":[
+{"name":"build","status":"completed","conclusion":"success","details_url":"https://github.com/acme/demo/actions/runs/901/job/1"},
+{"name":"test","status":"completed","conclusion":"failure","details_url":"https://github.com/acme/demo/actions/runs/901/job/5"},
+{"name":"e2e","status":"in_progress","conclusion":null,"details_url":"https://github.com/acme/demo/actions/runs/901/job/6"}]}
