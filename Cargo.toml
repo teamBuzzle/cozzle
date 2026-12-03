@@ -8,7 +8,7 @@ repository = "https://github.com/teamBuzzle/cozzle"
 
 [dependencies]
 gpui-cn = { version = "0.9", features = ["ghostty", "jetbrains-mono", "webview"] }
-# 파일 편집 탭의 구문 강조. JSON은 tree-sitter 기본에 들어 있다.
+# Syntax highlighting in editor tabs. JSON comes with the tree-sitter base feature.
 gpui-kit = { version = "0.8", features = [
     "tree-sitter-bash",
     "tree-sitter-c",
@@ -32,7 +32,23 @@ gpui-kit = { version = "0.8", features = [
     "tree-sitter-tsx",
     "tree-sitter-typescript",
     "tree-sitter-yaml",
+    "tree-sitter-cmake",
+    "tree-sitter-diff",
+    "tree-sitter-elixir",
+    "tree-sitter-graphql",
+    "tree-sitter-jsdoc",
+    "tree-sitter-lua",
+    "tree-sitter-make",
+    "tree-sitter-proto",
+    "tree-sitter-scala",
+    "tree-sitter-zig",
 ] }
+# Grammars gpui-kit does not ship, registered at startup (src/syntax.rs).
+tree-sitter = "0.26"
+tree-sitter-dart = "0.3"
+tree-sitter-vue-next = "0.1"
+tree-sitter-scss = "1"
+tree-sitter-containerfile = "0.9"
 # 편집기 스니펫 자동 완성(CompletionProvider) 형식. 둘 다 gpui-kit이 이미 쓰는 판이다.
 anyhow = "1"
 lsp-types = { version = "0.97", features = ["proposed"] }

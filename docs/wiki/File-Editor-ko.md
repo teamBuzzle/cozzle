@@ -22,7 +22,7 @@ sources:
 
 편집 탭에서 파일 하나를 열어 고치고 저장합니다. 에이전트가 보여 주는 코드 위치도 이 탭에 열립니다.
 
-확장자로 구문 강조 언어를 고릅니다.[^app] 구문 강조: Rust, TypeScript·TSX, JavaScript(`.js`, `.jsx`, `.mjs`, `.cjs`), JSON, HTML, CSS, Markdown, Python, Go, TOML, YAML, Bash(`.sh`, `.zsh` 등).
+확장자로 구문 강조 언어를 고릅니다.[^app] 구문 강조 언어는 35가지입니다: TypeScript·TSX, JavaScript·JSX, Python, Go, Rust, Java, Kotlin, Swift, C, C++, C#, Ruby, PHP, 셸 스크립트(`.sh`, `.zsh`, `.bashrc` 등), HTML, CSS(Less는 CSS 색으로), SCSS, JSON, YAML, TOML, Markdown, SQL, Dockerfile(`Dockerfile`, `Containerfile`, `*.dockerfile`), Lua, Dart, Scala, Elixir, Zig, Vue, Svelte, Makefile, CMake, GraphQL, Protocol Buffers, diff·patch 파일. 그 밖의 파일은 일반 텍스트로 엽니다.
 
 ## 열기
 

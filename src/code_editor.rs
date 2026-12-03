@@ -219,6 +219,10 @@ pub fn language_id(path: &Path) -> &'static str {
     let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
     match (name.as_str(), ext) {
         (".bashrc" | ".zshrc" | ".profile" | ".bash_profile" | ".zprofile", _) => "shellscript",
+        ("dockerfile" | "containerfile", _) => "dockerfile",
+        (n, _) if n.starts_with("dockerfile.") || n.starts_with("containerfile.") => "dockerfile",
+        ("makefile" | "gnumakefile", _) => "makefile",
+        ("cmakelists.txt", _) => "cmake",
         (_, "rs") => "rust",
         (_, "js" | "mjs" | "cjs") => "javascript",
         (_, "jsx") => "javascriptreact",
@@ -246,6 +250,17 @@ pub fn language_id(path: &Path) -> &'static str {
         (_, "toml") => "toml",
         (_, "md" | "mdx" | "markdown") => "markdown",
         (_, "sh" | "bash" | "zsh") => "shellscript",
+        (_, "dockerfile" | "containerfile") => "dockerfile",
+        (_, "mk" | "mak") => "makefile",
+        (_, "cmake") => "cmake",
+        (_, "lua") => "lua",
+        (_, "dart") => "dart",
+        (_, "scala" | "sc" | "sbt") => "scala",
+        (_, "ex" | "exs") => "elixir",
+        (_, "zig" | "zon") => "zig",
+        (_, "graphql" | "gql") => "graphql",
+        (_, "proto") => "proto",
+        (_, "diff" | "patch") => "diff",
         _ => "text",
     }
 }
@@ -426,14 +441,15 @@ pub fn is_markdown(path: &Path) -> bool {
     language_id(path) == "markdown"
 }
 
-/// gpui-kit 구문 강조 문법 이름. 문법이 없는 언어는 가까운 문법을 빌린다.
+/// Highlighting grammar name (gpui-kit or `syntax::register`). A language without its own
+/// grammar borrows the closest one.
 pub fn grammar(id: &str) -> &str {
     match id {
         "javascriptreact" => "javascript",
         "typescriptreact" => "tsx",
-        "vue" => "html",
-        "scss" | "less" => "css",
+        "less" => "css",
         "shellscript" => "bash",
+        "makefile" => "make",
         other => other,
     }
 }
@@ -468,8 +484,9 @@ pub fn default_tab(id: &str) -> TabSize {
 /// (여는 주석, 닫는 주석). 닫는 주석이 비면 줄 주석이다.
 fn comment_tokens(id: &str) -> (&'static str, &'static str) {
     match id {
-        "python" | "ruby" | "yaml" | "toml" | "shellscript" => ("#", ""),
-        "sql" => ("--", ""),
+        "python" | "ruby" | "yaml" | "toml" | "shellscript" | "dockerfile" | "makefile"
+        | "cmake" | "elixir" | "graphql" => ("#", ""),
+        "sql" | "lua" => ("--", ""),
         "html" | "vue" | "svelte" | "markdown" => ("<!--", "-->"),
         "css" => ("/*", "*/"),
         _ => ("//", ""),
@@ -1385,7 +1402,9 @@ mod tests {
     fn picks_languages_and_tabs() {
         assert_eq!(language_id(Path::new("/a/Main.kt")), "kotlin");
         assert_eq!(language_id(Path::new("/a/App.tsx")), "typescriptreact");
-        assert_eq!(grammar(language_id(Path::new("x.scss"))), "css");
+        assert_eq!(grammar(language_id(Path::new("x.scss"))), "scss");
+        assert_eq!(grammar(language_id(Path::new("x.less"))), "css");
+        assert_eq!(language_id(Path::new("/a/Dockerfile.dev")), "dockerfile");
         assert!(default_tab("go").hard_tabs);
         assert_eq!(default_tab("rust").tab_size, 4);
         assert_eq!(default_tab("typescript").tab_size, 2);

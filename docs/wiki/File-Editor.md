@@ -22,7 +22,7 @@ English | [한국어](File-Editor-ko.md)
 
 Use an editor tab to open, edit and save one file. Code locations that an agent shows you also open in this tab.
 
-cozzle picks the syntax highlighting language from the file extension.[^app] Highlighting covers Rust, TypeScript and TSX, JavaScript (`.js`, `.jsx`, `.mjs`, `.cjs`), JSON, HTML, CSS, Markdown, Python, Go, TOML, YAML and Bash (`.sh`, `.zsh` and similar).
+cozzle picks the syntax highlighting language from the file extension.[^app] Highlighting covers 35 languages: TypeScript and TSX, JavaScript and JSX, Python, Go, Rust, Java, Kotlin, Swift, C, C++, C#, Ruby, PHP, shell scripts (`.sh`, `.zsh`, `.bashrc` and similar), HTML, CSS (Less uses CSS colors), SCSS, JSON, YAML, TOML, Markdown, SQL, Dockerfile (`Dockerfile`, `Containerfile`, `*.dockerfile`), Lua, Dart, Scala, Elixir, Zig, Vue, Svelte, Makefile, CMake, GraphQL, Protocol Buffers and diff/patch files. Other files open as plain text.
 
 ## Open a file
 

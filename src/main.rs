@@ -70,6 +70,7 @@ mod settings;
 mod shortcuts;
 mod snippets;
 mod subagents;
+mod syntax;
 mod term_activity;
 #[cfg(debug_assertions)]
 mod test_input;
@@ -195,6 +196,7 @@ fn main() {
             cx.bind_keys(editor_keys);
             cx.bind_keys(shortcuts::commit_box_key_bindings());
             code_editor::apply_theme(cx);
+            syntax::register();
             menubar::init(cx);
             // 번들로 돌면 처음 켤 때 운영체제 알림 권한을 묻는다.
             notify::prepare();

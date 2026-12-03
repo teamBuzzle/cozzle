@@ -136,7 +136,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 **Files and editor** ([details](docs/wiki/File-Editor.md))
 - File tree with Git status colors and a right-click menu to create, rename, move, copy and delete (to the Trash).
 - **AI Editing** under the tree lists the files an agent is editing or just edited, with the agent's name.
-- Editor tabs with syntax highlighting for 12 languages, including Rust, TypeScript, Python and Go.
+- Editor tabs with syntax highlighting for 35 languages, including TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue and Dockerfile.
 - Language servers: completion, hover cards with types and documentation, and go to definition.
 - Problems are shown inline, colored by severity, with the message at the end of the line.
 - A problem count in the corner; `F8` and `⇧F8` go to the next and previous problem.

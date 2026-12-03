@@ -136,7 +136,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 **文件与编辑器**（[详情](docs/wiki/File-Editor.md)）
 - 用颜色显示 Git 状态的文件树，右键菜单可以新建、重命名、移动、复制和删除（移到废纸篓）。
 - 文件树下方的 **AI 正在编辑** 列出智能体正在编辑或刚刚编辑的文件，并标明是哪个智能体。
-- 编辑器标签页支持 12 种语言的语法高亮，包括 Rust、TypeScript、Python 和 Go。
+- 编辑器标签页支持 35 种语言的语法高亮，包括 TypeScript、Python、Go、Rust、Java、Swift、C/C++、Dart、Vue 和 Dockerfile。
 - 语言服务器：代码补全、显示类型和文档的悬停卡片，以及跳转到定义。
 - 问题直接显示在代码行内，按严重程度着色，行尾显示说明。
 - 角落显示问题数量；`F8` 和 `⇧F8` 跳到下一个和上一个问题。

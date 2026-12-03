@@ -136,7 +136,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 **Dateien und Editor** ([Details](docs/wiki/File-Editor.md))
 - Dateibaum mit Git-Statusfarben und einem Rechtsklick-Menü zum Anlegen, Umbenennen, Verschieben, Kopieren und Löschen (in den Papierkorb).
 - **KI bearbeitet** unter dem Baum listet die Dateien, die ein Agent gerade bearbeitet oder eben bearbeitet hat, mit dem Namen des Agenten.
-- Editor-Tabs mit Syntaxhervorhebung für 12 Sprachen, darunter Rust, TypeScript, Python und Go.
+- Editor-Tabs mit Syntaxhervorhebung für 35 Sprachen, darunter TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue und Dockerfile.
 - Sprachserver: Vervollständigung, Hover-Karten mit Typen und Dokumentation und „Gehe zu Definition“.
 - Probleme stehen direkt in der Zeile, farbig nach Schweregrad, mit der Meldung am Zeilenende.
 - Ein Problemzähler in der Ecke; `F8` und `⇧F8` springen zum nächsten und vorherigen Problem.

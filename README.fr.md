@@ -136,7 +136,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 **Fichiers et éditeur** ([détails](docs/wiki/File-Editor.md))
 - Arborescence de fichiers aux couleurs de l'état Git, avec un menu contextuel pour créer, renommer, déplacer, copier et supprimer (vers la Corbeille).
 - **Modifié par l’IA**, sous l'arborescence, liste les fichiers qu'un agent est en train de modifier ou vient de modifier, avec le nom de l'agent.
-- Onglets d'éditeur avec coloration syntaxique pour 12 langages, dont Rust, TypeScript, Python et Go.
+- Onglets d'éditeur avec coloration syntaxique pour 35 langages, dont TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue et Dockerfile.
 - Serveurs de langage : complétion, cartes au survol avec types et documentation, et accès à la définition.
 - Les problèmes s'affichent dans la ligne, colorés selon leur gravité, avec le message en fin de ligne.
 - Un compteur de problèmes dans le coin ; `F8` et `⇧F8` passent au problème suivant et au précédent.
