@@ -2,8 +2,10 @@
 //! system `ssh`. Host aliases come from the user's ssh config (`ssh -G`); keys are never read here.
 //!
 //! A remote workspace gets a placeholder local root inside the private (0700) cozzle runtime folder that
-//! is never created, so local file, Git and search code finds nothing there instead of reading a local
-//! folder that happens to share the remote path.
+//! is never created, so local file code finds nothing there instead of reading a local folder that
+//! happens to share the remote path. The placeholder encodes the target, so `locate` maps any path under
+//! it back to the host and remote path; the file, search and Git panels run the server's own tools there
+//! over the terminals' multiplexed ssh connection (`exec_args`, `git_script`, `crate::remote_fs`).
 
 use std::path::{Path, PathBuf};
 
@@ -131,6 +133,119 @@ impl Target {
         args.extend(["--".to_owned(), self.destination(), self.remote_command()]);
         args
     }
+
+    /// Arguments after `ssh` for a background command: no terminal, never a password prompt (the
+    /// terminal does that and opens the shared connection), a bounded connect wait, and the terminals'
+    /// multiplexing socket. The login shell only starts `sh`, so `script` is POSIX sh whatever the
+    /// user's shell is.
+    // ponytail: a newline inside a quoted path breaks under a csh-family login shell; send an encoded
+    // script if anyone runs one.
+    pub fn exec_args(&self, control: Option<&Path>, script: &str) -> Vec<String> {
+        let mut options = vec![
+            "BatchMode=yes".to_owned(),
+            "ConnectTimeout=10".to_owned(),
+            "ServerAliveInterval=15".to_owned(),
+        ];
+        if let Some(path) = control {
+            options.extend([
+                "ControlMaster=auto".to_owned(),
+                "ControlPersist=600".to_owned(),
+                format!("ControlPath={}", path.display()),
+            ]);
+        }
+        let mut args = vec!["-T".to_owned()];
+        for option in options {
+            args.extend(["-o".to_owned(), option]);
+        }
+        args.extend([
+            "--".to_owned(),
+            self.destination(),
+            format!("sh -c {}", shell_quote(script)),
+        ]);
+        args
+    }
+}
+
+/// Single-quotes `path` for a POSIX `sh` script, keeping a leading `~` outside the quotes as `"$HOME"`.
+/// Paths are absolute or home-relative, so the result never starts with `-`.
+pub fn sh_path(path: &str) -> String {
+    if path == "~" {
+        "\"$HOME\"".to_owned()
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        format!("\"$HOME\"/{}", shell_quote(rest))
+    } else {
+        shell_quote(path)
+    }
+}
+
+/// The target for `path` when it lies under a remote placeholder root in `base`; its `path` is the
+/// remote path of `path` itself. `Target::parse` refuses `.`, `..` and control characters, so a path
+/// never leaves the folder it names.
+pub fn locate_in(base: &Path, path: &Path) -> Option<Target> {
+    let rel = path.strip_prefix(base.join("ssh")).ok()?;
+    let mut parts = rel.components().map(|c| match c {
+        std::path::Component::Normal(part) => part.to_str(),
+        _ => None,
+    });
+    let dest = parts.next()??;
+    let rest: Vec<&str> = parts.collect::<Option<_>>()?;
+    let remote = match rest.split_first() {
+        None => "/".to_owned(),
+        Some((&"~", [])) => "~".to_owned(),
+        Some((&"~", tail)) => format!("~/{}", tail.join("/")),
+        Some(_) => format!("/{}", rest.join("/")),
+    };
+    Target::parse(&format!("{dest}:{remote}")).ok()
+}
+
+/// `locate_in` under the runtime folder: the remote side of a path in a remote workspace.
+pub fn locate(path: &Path) -> Option<Target> {
+    locate_in(&base_dir()?, path)
+}
+
+/// Variables the app sets on its git commands that mean the same on the server. Path- and
+/// program-valued ones stay local.
+#[allow(dead_code)] // the app runs it through `cozzle-cli remote-git`
+fn forwarded_env(key: &str) -> bool {
+    matches!(
+        key,
+        "GIT_TERMINAL_PROMPT"
+            | "GIT_OPTIONAL_LOCKS"
+            | "GIT_ATTR_SOURCE"
+            | "GIT_LITERAL_PATHSPECS"
+            | "GIT_CONFIG_COUNT"
+    ) || key.starts_with("GIT_CONFIG_KEY_")
+        || key.starts_with("GIT_CONFIG_VALUE_")
+}
+
+/// The `sh` script `cozzle-cli remote-git` runs on the server for `git args`. Arguments under the
+/// placeholder of `dest` in `base` (such as `-C <root>`) become remote paths; the rest are quoted.
+/// `GIT_EDITOR` is `true`: no editor can open there.
+#[allow(dead_code)]
+pub fn git_script(
+    base: &Path,
+    dest: &str,
+    args: &[String],
+    env: &[(String, String)],
+) -> Result<String, String> {
+    let own = base.join("ssh").join(dest);
+    let mut script = String::from("GIT_EDITOR=true exec env");
+    for (key, value) in env.iter().filter(|(k, _)| forwarded_env(k)) {
+        script.push(' ');
+        script.push_str(&shell_quote(&format!("{key}={value}")));
+    }
+    script.push_str(" git");
+    for arg in args {
+        script.push(' ');
+        let path = Path::new(arg);
+        if path.starts_with(&own) {
+            let target = locate_in(base, path).ok_or_else(|| format!("bad path: {arg}"))?;
+            script.push_str(&sh_path(&target.path));
+        } else {
+            script.push_str(&shell_quote(arg));
+        }
+    }
+    Ok(script)
 }
 
 /// Unix socket paths are limited to about 104 bytes, and ssh adds a 17-byte temporary suffix.
@@ -149,24 +264,35 @@ pub fn control_path_in(dir: &Path, dest: &str) -> Option<PathBuf> {
 }
 
 #[cfg(unix)]
-fn base_dir() -> Option<PathBuf> {
+pub fn base_dir() -> Option<PathBuf> {
     crate::pty_proto::dir()
 }
 
 #[cfg(not(unix))]
-fn base_dir() -> Option<PathBuf> {
+pub fn base_dir() -> Option<PathBuf> {
     Some(crate::sessions::home_dir()?.join(".cache/cozzle/remote"))
+}
+
+fn control_path(target: &Target) -> Option<PathBuf> {
+    #[cfg(unix)]
+    return crate::pty_proto::private_dir()
+        .ok()
+        .and_then(|dir| control_path_in(&dir, &target.destination()));
+    #[cfg(not(unix))]
+    {
+        let _ = target;
+        None
+    }
 }
 
 /// The ssh program and arguments for a terminal on `target`.
 pub fn terminal_command(target: &Target) -> (PathBuf, Vec<String>) {
-    #[cfg(unix)]
-    let control = crate::pty_proto::private_dir()
-        .ok()
-        .and_then(|dir| control_path_in(&dir, &target.destination()));
-    #[cfg(not(unix))]
-    let control: Option<PathBuf> = None;
-    (PathBuf::from("ssh"), target.ssh_args(control.as_deref()))
+    (PathBuf::from("ssh"), target.ssh_args(control_path(target).as_deref()))
+}
+
+/// The ssh arguments that run `script` with `sh` on `target`, sharing the terminals' connection.
+pub fn exec_command(target: &Target, script: &str) -> Vec<String> {
+    target.exec_args(control_path(target).as_deref(), script)
 }
 
 /// Asks the local ssh whether it accepts the destination (config aliases included). No network.
@@ -277,6 +403,122 @@ mod tests {
         let t = Target::parse("h:~/x").unwrap();
         assert_eq!(t.root_in(base), Path::new("/base/ssh/h/~/x"));
         assert_ne!(Target::parse("h").unwrap().root_in(base), t.root_in(base));
+    }
+
+    #[test]
+    fn locates_paths_under_the_placeholder() {
+        let base = Path::new("/base");
+        let t = Target::parse("me@h:/srv/app").unwrap();
+        let found = locate_in(base, &t.root_in(base).join("src/main.rs")).unwrap();
+        assert_eq!(found.destination(), "me@h");
+        assert_eq!(found.path, "/srv/app/src/main.rs");
+        let home = Target::parse("h:~/x").unwrap();
+        assert_eq!(locate_in(base, &home.root_in(base)).unwrap().path, "~/x");
+        let bare = Target::parse("h").unwrap().root_in(base);
+        assert_eq!(locate_in(base, &bare).unwrap().path, "~");
+        let slash = Target::parse("h:/").unwrap().root_in(base);
+        assert_eq!(locate_in(base, &slash).unwrap().path, "/");
+        for bad in [
+            "/base/ssh/h/srv/../etc/passwd",
+            "/base/ssh/-oProxyCommand=x/srv",
+            "/base/ssh/h/srv/a\nb",
+            "/base/ssh/h/srv/~/x",
+            "/other/ssh/h/srv",
+            "/base/ssh",
+        ] {
+            assert_eq!(locate_in(base, Path::new(bad)), None, "{bad:?}");
+        }
+    }
+
+    /// What `sh` makes of a quoted path.
+    fn through_sh(quoted: &str) -> String {
+        let out = std::process::Command::new("sh")
+            .args(["-c", &format!("printf %s {quoted}")])
+            .env("HOME", "/home/me")
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[test]
+    fn quotes_hostile_paths_for_sh() {
+        for path in [
+            "/srv/a b",
+            "/srv/it's",
+            "/srv/$(touch x)",
+            "/srv/`id`",
+            "/srv/a\nb",
+            "/srv/-rf",
+            "/srv/\"q\"",
+            "/srv/*",
+            "/srv/a\\b",
+        ] {
+            assert_eq!(through_sh(&sh_path(path)), path, "{path:?}");
+        }
+        assert_eq!(through_sh(&sh_path("~")), "/home/me");
+        assert_eq!(through_sh(&sh_path("~/a $(b)/'c'")), "/home/me/a $(b)/'c'");
+        assert!(sh_path("/-x").starts_with('\''));
+    }
+
+    #[test]
+    fn builds_background_ssh_args() {
+        let t = Target::parse("me@h:/srv").unwrap();
+        let args = t.exec_args(Some(Path::new("/run/c/ssh-1")), "echo 'a b'");
+        assert_eq!(args[0], "-T");
+        for option in ["BatchMode=yes", "ControlMaster=auto", "ControlPath=/run/c/ssh-1"] {
+            assert!(args.contains(&option.to_owned()), "{option}");
+        }
+        assert!(!args.iter().any(|a| a.contains("StrictHostKeyChecking")));
+        let end = args.iter().position(|a| a == "--").unwrap();
+        assert_eq!(args[end + 1], "me@h");
+        // The login shell hands the whole script to `sh` as one word.
+        let command = &args[end + 2];
+        let inner = command.strip_prefix("sh -c ").unwrap();
+        assert_eq!(through_sh(inner), "echo 'a b'");
+    }
+
+    #[test]
+    fn git_script_maps_the_root_and_quotes_the_rest() {
+        let base = Path::new("/base");
+        let root = Target::parse("me@h:~/app").unwrap().root_in(base);
+        let root = root.to_str().unwrap();
+        let args: Vec<String> = ["-C", root, "commit", "--message", "x $(y) 'z'\nw", "--", "-a b"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let env = [
+            ("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned()),
+            ("GIT_CONFIG_KEY_0".to_owned(), "filter.a b.clean".to_owned()),
+            ("GIT_SEQUENCE_EDITOR".to_owned(), "/local/cli".to_owned()),
+            ("PATH".to_owned(), "/bin".to_owned()),
+        ];
+        let script = git_script(base, "me@h", &args, &env).unwrap();
+        assert!(script.starts_with(
+            "GIT_EDITOR=true exec env 'GIT_TERMINAL_PROMPT=0' 'GIT_CONFIG_KEY_0=filter.a b.clean' git '-C' \"$HOME\"/'app' "
+        ));
+        assert!(!script.contains("SEQUENCE") && !script.contains("PATH="));
+        // Every argument reaches git as it was: print them with a stand-in `git`.
+        let shown = script.replacen("exec env", "env", 1).replacen(
+            " git ",
+            " sh -c 'for a; do printf \"[%s]\" \"$a\"; done' git ",
+            1,
+        );
+        let out = std::process::Command::new("sh")
+            .args(["-c", &shown])
+            .env("HOME", "/home/me")
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            "[-C][/home/me/app][commit][--message][x $(y) 'z'\nw][--][-a b]"
+        );
+        // Another host's placeholder is just text here, and escapes are refused.
+        let other = Target::parse("h2:/srv").unwrap().root_in(base);
+        let other = other.to_str().unwrap().to_owned();
+        assert!(git_script(base, "me@h", &[other.clone()], &[])
+            .unwrap()
+            .ends_with(&shell_quote(&other)));
+        assert!(git_script(base, "me@h", &[format!("{root}/../../etc")], &[]).is_err());
     }
 
     #[test]

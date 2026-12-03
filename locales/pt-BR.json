@@ -1114,7 +1114,6 @@
   "remote.error.connect": "Não foi possível conectar",
   "remote.error.closed": "Conexão encerrada",
   "remote.retry": "Tentar novamente",
-  "remote.local_only": "Somente pastas locais",
   "editor.key.find_references": "Localizar referências",
   "editor.key.go_to_implementation": "Ir para a implementação",
   "editor.key.rename_symbol": "Renomear símbolo",
@@ -1144,5 +1143,7 @@
   "editor.key.navigate_back": "Voltar",
   "editor.key.navigate_forward": "Avançar",
   "editor.goto.file_placeholder": "Nome do arquivo",
-  "editor.goto.symbol_placeholder": "Nome do símbolo"
+  "editor.goto.symbol_placeholder": "Nome do símbolo",
+  "remote.loading": "Carregando…",
+  "remote.unsupported": "Indisponível em pastas remotas"
 }

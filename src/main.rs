@@ -63,6 +63,7 @@ mod pty_proto;
 #[allow(dead_code)]
 mod rebase_todo;
 mod remote;
+mod remote_fs;
 mod scm;
 mod search;
 mod session;

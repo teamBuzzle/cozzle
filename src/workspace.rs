@@ -324,7 +324,7 @@ pub fn modified_time(path: &Path) -> Option<std::time::SystemTime> {
 }
 
 /// 편집 탭이 여는 가장 큰 파일.
-const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
+pub const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
 
 /// What a file error means for the user, in a few words.
 pub fn io_reason(e: &std::io::Error) -> String {
@@ -342,18 +342,32 @@ pub fn io_reason(e: &std::io::Error) -> String {
 }
 
 /// 편집 탭에 띄울 글을 읽는다. 너무 크거나 글자가 아닌 파일은 열지 않는다.
+/// A remote file is read over ssh, so call this off the UI thread for those.
 pub fn read_text(path: &Path) -> Result<String, String> {
+    if crate::remote::locate(path).is_some() {
+        return crate::remote_fs::read_text(path).map(|(text, _)| text);
+    }
     let size = fs::metadata(path)
         .map_err(|e| tr_args("ws.file.read_failed", &[("error", &io_reason(&e))]))?
         .len();
+    check_size(size)?;
+    let bytes =
+        fs::read(path).map_err(|e| tr_args("ws.file.read_failed", &[("error", &io_reason(&e))]))?;
+    decode_text(bytes)
+}
+
+pub fn check_size(size: u64) -> Result<(), String> {
     if size > MAX_EDIT_BYTES {
         return Err(tr_args(
             "ws.file.too_large",
             &[("size", &format!("{:.1}", size as f64 / 1024. / 1024.))],
         ));
     }
-    let bytes =
-        fs::read(path).map_err(|e| tr_args("ws.file.read_failed", &[("error", &io_reason(&e))]))?;
+    Ok(())
+}
+
+/// The text of a file's bytes, or why the editor will not open it.
+pub fn decode_text(bytes: Vec<u8>) -> Result<String, String> {
     if bytes.contains(&0) {
         return Err(tr("ws.file.not_text").into());
     }
@@ -390,6 +404,21 @@ pub struct Workspace {
     pub remote: Option<crate::remote::Target>,
     /// Why the last remote terminal ended, shown with Retry.
     pub remote_error: Option<String>,
+    /// A remote workspace's file list, read from the server in the background.
+    pub remote_files: RemoteFiles,
+}
+
+#[derive(Default)]
+pub struct RemoteFiles {
+    /// What each read folder holds.
+    pub dirs: HashMap<PathBuf, crate::remote_fs::Entries>,
+    pub busy: bool,
+    /// Asked again while busy (a folder opened): read once more when the current read ends.
+    pub again: bool,
+    /// Why the last read failed, shown with Retry.
+    pub error: Option<String>,
+    /// When the panels last read the server on their own timer; they poll it less often.
+    pub polled: Option<std::time::Instant>,
 }
 
 impl Workspace {
@@ -418,6 +447,7 @@ impl Workspace {
             layout: Default::default(),
             remote: None,
             remote_error: None,
+            remote_files: RemoteFiles::default(),
         }
     }
 
@@ -425,7 +455,6 @@ impl Workspace {
     pub fn open_remote(target: crate::remote::Target) -> Option<Self> {
         let mut ws = Self::open(target.root()?);
         ws.name = target.name();
-        ws.repos_stale = false;
         ws.remote = Some(target);
         Some(ws)
     }
@@ -444,8 +473,34 @@ impl Workspace {
 
     pub fn file_rows(&self) -> Vec<FileRow> {
         let mut rows = Vec::new();
-        push_dir(&self.root, 0, &self.expanded, &mut rows);
+        if self.remote.is_some() {
+            let list = |dir: &Path| -> Vec<(String, PathBuf, bool)> {
+                let entries = self.remote_files.dirs.get(dir);
+                entries
+                    .into_iter()
+                    .flatten()
+                    .map(|(name, is_dir)| (name.clone(), dir.join(name), *is_dir))
+                    .collect()
+            };
+            push_dir(&self.root, 0, &self.expanded, &mut rows, &list);
+        } else {
+            push_dir(&self.root, 0, &self.expanded, &mut rows, &read_dir_entries);
+        }
         rows
+    }
+
+    /// Folders a remote file list reads: the root and every open folder inside it.
+    pub fn remote_dirs(&self) -> Vec<PathBuf> {
+        let mut open: Vec<PathBuf> = self
+            .expanded
+            .iter()
+            .filter(|d| d.starts_with(&self.root))
+            .cloned()
+            .collect();
+        open.sort();
+        let mut dirs = vec![self.root.clone()];
+        dirs.extend(open);
+        dirs
     }
 }
 
@@ -457,10 +512,13 @@ pub struct FileRow {
     pub expanded: bool,
 }
 
-fn push_dir(dir: &Path, depth: usize, expanded: &HashSet<PathBuf>, rows: &mut Vec<FileRow>) {
-    let Ok(read) = fs::read_dir(dir) else { return };
-    let mut entries: Vec<(String, PathBuf, bool)> = read
-        .flatten()
+type Lister<'a> = &'a dyn Fn(&Path) -> Vec<(String, PathBuf, bool)>;
+
+fn read_dir_entries(dir: &Path) -> Vec<(String, PathBuf, bool)> {
+    let Ok(read) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    read.flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name == ".git" || name == ".DS_Store" {
@@ -469,7 +527,17 @@ fn push_dir(dir: &Path, depth: usize, expanded: &HashSet<PathBuf>, rows: &mut Ve
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
             Some((name, entry.path(), is_dir))
         })
-        .collect();
+        .collect()
+}
+
+fn push_dir(
+    dir: &Path,
+    depth: usize,
+    expanded: &HashSet<PathBuf>,
+    rows: &mut Vec<FileRow>,
+    list: Lister,
+) {
+    let mut entries = list(dir);
     entries.sort_by(|a, b| {
         b.2.cmp(&a.2)
             .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
@@ -488,7 +556,7 @@ fn push_dir(dir: &Path, depth: usize, expanded: &HashSet<PathBuf>, rows: &mut Ve
             expanded: is_open,
         });
         if is_open {
-            push_dir(&path, depth + 1, expanded, rows);
+            push_dir(&path, depth + 1, expanded, rows, list);
         }
     }
 }
@@ -544,14 +612,29 @@ impl Change {
     }
 }
 
+/// `git -C dir`. In a remote workspace the same arguments run the server's git through
+/// `cozzle-cli remote-git`, which maps `dir` to the remote folder, so callers stay the same.
+/// With remote folders turned off by policy, git runs on the empty placeholder and finds nothing.
+pub fn git_at(dir: &Path) -> Command {
+    let target = crate::remote::locate(dir)
+        .filter(|_| crate::policy::current().remote_workspaces());
+    if let (Some(target), Some(cli)) = (target, crate::git_ops::cli_path()) {
+        let mut command = Command::new(cli);
+        command.args(["remote-git", &target.destination()]);
+        command.arg("-C").arg(dir);
+        return command;
+    }
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir);
+    command
+}
+
 /// 사용자가 누르지 않았는데 뒤에서 도는 읽기 전용 git. 남의 저장소 `.git/config`가
 /// 명령을 끼워 넣는 설정(fsmonitor·훅·외부 diff·페이저·ssh 명령)을 꺼서 아무것도 실행되지 않게 한다.
 /// 사용자가 직접 누르는 커밋·올리기·체크아웃은 훅이 돌아야 하므로 이것을 쓰지 않는다.
 pub fn quiet_git(dir: &Path) -> Command {
-    let mut command = Command::new("git");
+    let mut command = git_at(dir);
     command
-        .arg("-C")
-        .arg(dir)
         .args([
             "-c",
             "core.fsmonitor=false",
@@ -667,6 +750,9 @@ fn config_stamp(dir: &Path) -> Option<Stamp> {
 /// Filter and diff driver names for `dir`, cached until a config file changes, so each background
 /// git call does not spawn a second `git config`.
 fn config_drivers(dir: &Path) -> Vec<(String, String)> {
+    if crate::remote::locate(dir).is_some() {
+        return remote_drivers(dir);
+    }
     type Cache = HashMap<PathBuf, (Stamp, Vec<(String, String)>)>;
     static CACHE: std::sync::LazyLock<std::sync::Mutex<Cache>> =
         std::sync::LazyLock::new(Default::default);
@@ -691,12 +777,44 @@ fn config_drivers(dir: &Path) -> Vec<(String, String)> {
     names
 }
 
+/// `config_drivers` on a server: its config files cannot be stamped from here, so the names are read
+/// again after a short while instead of costing a second round trip on every call.
+fn remote_drivers(dir: &Path) -> Vec<(String, String)> {
+    type Cache = HashMap<PathBuf, (std::time::Instant, Vec<(String, String)>)>;
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<Cache>> =
+        std::sync::LazyLock::new(Default::default);
+    const FRESH: std::time::Duration = std::time::Duration::from_secs(30);
+    if let Some((read, names)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(dir)
+        && read.elapsed() < FRESH
+    {
+        return names.clone();
+    }
+    let output = driver_config(dir);
+    let names = output
+        .as_ref()
+        .map(|o| parse_drivers(&o.stdout))
+        .unwrap_or_default();
+    // Keep only a real answer (1 is "none set"): after a dropped connection, read again next time.
+    if output.is_ok_and(|o| matches!(o.status.code(), Some(0 | 1))) {
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(dir.to_path_buf(), (std::time::Instant::now(), names.clone()));
+    }
+    names
+}
+
 /// Filter and diff driver names defined in the repository config (includes followed),
 /// as (`filter`|`diff`, name). Reading config runs nothing.
 fn read_drivers(dir: &Path) -> Vec<(String, String)> {
-    let Ok(output) = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    driver_config(dir)
+        .map(|o| parse_drivers(&o.stdout))
+        .unwrap_or_default()
+}
+
+fn driver_config(dir: &Path) -> std::io::Result<std::process::Output> {
+    git_at(dir)
         .args([
             "config",
             "-z",
@@ -706,10 +824,6 @@ fn read_drivers(dir: &Path) -> Vec<(String, String)> {
         ])
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
-    else {
-        return Vec::new();
-    };
-    parse_drivers(&output.stdout)
 }
 
 /// Parses `git config -z --name-only` output: NUL-separated keys such as `filter.a=b.clean`.

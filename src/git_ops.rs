@@ -314,9 +314,7 @@ pub fn run(root: &Path, op: &Op) -> Result<String, String> {
         refresh_index(root);
     }
     let args = op.args()?;
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
+    let output = ws_git::git_at(root)
         .args(&args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
@@ -493,6 +491,10 @@ fn rewrite_with(
     message: Option<&str>,
     cli: Option<std::path::PathBuf>,
 ) -> Result<String, String> {
+    // The rewrite runs this app as git's editor, which a server cannot reach.
+    if crate::remote::locate(root).is_some() {
+        return Err(tr("remote.unsupported").into());
+    }
     let plan = plan_rewrite(root, kind, hash)?;
     if kind != Rewrite::Drop && message.is_none_or(|m| m.trim().is_empty()) {
         return Err(tr("graph.error.message_empty").into());

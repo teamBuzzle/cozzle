@@ -157,6 +157,13 @@ pub fn search(
 ) -> Result<Found, String> {
     let regex = build_regex(&options.query)?;
     let globs = overrides(root, &options.include, &options.exclude)?;
+    if let Some(target) = crate::remote::locate(root) {
+        let output = crate::remote_fs::run(&target, &remote_script(&target.path, options), None)?;
+        if output.status.code() == Some(3) {
+            return Err(crate::i18n::tr("ws.io.not_found").into());
+        }
+        return Ok(remote_found(&output.stdout, &regex, &globs));
+    }
     let mut walk = WalkBuilder::new(root);
     walk.overrides(globs)
         .sort_by_file_name(|a, b| a.cmp(b))
@@ -200,6 +207,93 @@ pub fn search(
         }
     }
     Ok(found)
+}
+
+/// The search on a server: `rg` when it is there (same regex syntax and ignore rules as here), else
+/// `grep -r`. It only finds the lines; `remote_found` matches them again here so highlights and
+/// replacements agree with a local search.
+fn remote_script(dir: &str, options: &Options) -> String {
+    use crate::sessions::shell_quote as q;
+    let query = &options.query;
+    let mut rg = String::from(
+        "rg --no-config --null --line-number --no-heading --with-filename --color never \
+         --no-messages --sort path --hidden --max-filesize 16M -g '!.git'",
+    );
+    let mut grep = String::from("grep -rnI --null --exclude-dir=.git");
+    if options.ignored {
+        rg.push_str(" --no-ignore");
+    }
+    let case = if query.case { " -s" } else { " -i" };
+    rg.push_str(case);
+    if !query.case {
+        grep.push_str(" -i");
+    }
+    let kind = if query.regex { " -E" } else { " -F" };
+    if !query.regex {
+        rg.push_str(" -F");
+    }
+    grep.push_str(kind);
+    if query.word {
+        rg.push_str(" -w");
+        grep.push_str(" -w");
+    }
+    for line in glob_lines(&options.include, &options.exclude) {
+        rg.push_str(" -g ");
+        rg.push_str(&q(&line));
+    }
+    let pattern = format!(" -e {} -- .", q(&query.text));
+    format!(
+        "cd -- {} || exit 3; if command -v rg >/dev/null 2>&1; then {rg}{pattern}; else {grep}{pattern}; fi \
+         2>/dev/null | head -n {MAX_MATCHES}",
+        crate::remote::sh_path(dir)
+    )
+}
+
+/// Turns `path\0line:text\n` records into hits. Paths that are not plain relative paths inside the
+/// folder are dropped, and the include and exclude globs apply here too (`grep` has none).
+fn remote_found(out: &[u8], regex: &Regex, globs: &Override) -> Found {
+    let text = String::from_utf8_lossy(out);
+    let mut found = Found::default();
+    let mut rest: &str = &text;
+    while let Some((path, after)) = rest.split_once('\0') {
+        let (record, next) = after.split_once('\n').unwrap_or((after, ""));
+        rest = next;
+        let path = path.strip_prefix("./").unwrap_or(path);
+        let plain = !path.is_empty()
+            && Path::new(path)
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)));
+        let Some((line, body)) = record.split_once(':') else {
+            continue;
+        };
+        let Ok(line) = line.parse::<usize>() else {
+            continue;
+        };
+        if !plain || globs.matched(path, false).is_ignore() {
+            continue;
+        }
+        let room = MAX_MATCHES - found.total;
+        let mut hits = find_in_text(body.trim_end_matches('\r'), regex, room);
+        if hits.is_empty() {
+            continue;
+        }
+        for hit in &mut hits {
+            hit.line = line;
+        }
+        found.total += hits.len();
+        match found.files.last_mut() {
+            Some(last) if last.path == path => last.hits.extend(hits),
+            _ => found.files.push(FileHits {
+                path: path.to_owned(),
+                hits,
+            }),
+        }
+        if found.total >= MAX_MATCHES {
+            found.capped = true;
+            break;
+        }
+    }
+    found
 }
 
 /// 찾을 만한 글 파일이면 그 글. 너무 크거나 바이너리면 `None`.
@@ -328,6 +422,16 @@ pub fn replace_file(
     expand: bool,
     target: Target,
 ) -> Result<usize, String> {
+    if crate::remote::locate(root).is_some() {
+        // `locate` refuses `..`, so the file stays under the root; the server's own tools do the rest.
+        let file = root.join(rel);
+        let (text, _) = crate::remote_fs::read_text(&file)?;
+        let (next, count) = replace_text(&text, regex, with, expand, target);
+        if count > 0 {
+            crate::remote_fs::write(&file, next.as_bytes()).map_err(|(reason, _)| reason)?;
+        }
+        return Ok(count);
+    }
     let file = inside(root, rel)?;
     let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
     if is_binary(&bytes) {
@@ -543,5 +647,46 @@ mod tests {
         assert_eq!(found.files[0].path, "skip/b.txt");
         assert_eq!(found.files.len(), 1);
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn remote_search_with_rg_or_grep_finds_hostile_names() {
+        let root = std::env::temp_dir().join(format!("cozzle-rsearch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a dir")).unwrap();
+        std::fs::write(root.join("a dir/it's $(x).txt"), "one\nTwo one\n").unwrap();
+        std::fs::write(root.join("-n.md"), "one: colon\n").unwrap();
+        std::fs::write(root.join("bin.dat"), b"one\0one").unwrap();
+        let options = Options {
+            query: query("one", false, false, false),
+            include: String::new(),
+            exclude: "*.md".into(),
+            ignored: false,
+        };
+        let regex = build_regex(&options.query).unwrap();
+        let globs = overrides(&root, &options.include, &options.exclude).unwrap();
+        let script = remote_script(root.to_str().unwrap(), &options);
+        // The second PATH has no `rg`, so the script falls back to `grep`.
+        for path in [std::env::var("PATH").unwrap(), "/usr/bin:/bin".to_owned()] {
+            let out = std::process::Command::new("sh")
+                .args(["-c", &script])
+                .env("PATH", &path)
+                .output()
+                .unwrap();
+            let found = remote_found(&out.stdout, &regex, &globs);
+            assert_eq!(found.files.len(), 1, "{path}");
+            assert_eq!(found.files[0].path, "a dir/it's $(x).txt");
+            let lines: Vec<usize> = found.files[0].hits.iter().map(|h| h.line).collect();
+            assert_eq!(lines, [1, 2]);
+            assert_eq!(found.files[0].hits[1].matched, "one");
+            assert_eq!(found.total, 2);
+        }
+        assert!(!root.join("a dir/x").exists());
+        // Records that point outside the folder are dropped.
+        let forged = b"../etc/passwd\x001:one\n/etc/x\x001:one\n./ok\x002:one\n";
+        let found = remote_found(forged, &regex, &globs);
+        assert_eq!(found.files.len(), 1);
+        assert_eq!((found.files[0].path.as_str(), found.files[0].hits[0].line), ("ok", 2));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

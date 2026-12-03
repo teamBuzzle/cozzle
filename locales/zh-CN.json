@@ -1114,7 +1114,6 @@
   "remote.error.connect": "无法连接",
   "remote.error.closed": "连接已断开",
   "remote.retry": "重试",
-  "remote.local_only": "仅限本地文件夹",
   "editor.key.find_references": "查找引用",
   "editor.key.go_to_implementation": "转到实现",
   "editor.key.rename_symbol": "重命名符号",
@@ -1144,5 +1143,7 @@
   "editor.key.navigate_back": "后退",
   "editor.key.navigate_forward": "前进",
   "editor.goto.file_placeholder": "文件名",
-  "editor.goto.symbol_placeholder": "符号名"
+  "editor.goto.symbol_placeholder": "符号名",
+  "remote.loading": "正在加载…",
+  "remote.unsupported": "远程文件夹不支持此操作"
 }

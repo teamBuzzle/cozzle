@@ -1114,7 +1114,6 @@
   "remote.error.connect": "Can't connect",
   "remote.error.closed": "Connection closed",
   "remote.retry": "Retry",
-  "remote.local_only": "Local folders only",
   "editor.key.find_references": "Find References",
   "editor.key.go_to_implementation": "Go to Implementation",
   "editor.key.rename_symbol": "Rename Symbol",
@@ -1144,5 +1143,7 @@
   "editor.key.navigate_back": "Go Back",
   "editor.key.navigate_forward": "Go Forward",
   "editor.goto.file_placeholder": "File name",
-  "editor.goto.symbol_placeholder": "Symbol name"
+  "editor.goto.symbol_placeholder": "Symbol name",
+  "remote.loading": "Loading…",
+  "remote.unsupported": "Not available on remote folders"
 }

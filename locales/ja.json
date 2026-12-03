@@ -1114,7 +1114,6 @@
   "remote.error.connect": "接続できません",
   "remote.error.closed": "接続が切れました",
   "remote.retry": "再試行",
-  "remote.local_only": "ローカルフォルダのみ",
   "editor.key.find_references": "参照を検索",
   "editor.key.go_to_implementation": "実装へ移動",
   "editor.key.rename_symbol": "シンボル名を変更",
@@ -1144,5 +1143,7 @@
   "editor.key.navigate_back": "戻る",
   "editor.key.navigate_forward": "進む",
   "editor.goto.file_placeholder": "ファイル名",
-  "editor.goto.symbol_placeholder": "シンボル名"
+  "editor.goto.symbol_placeholder": "シンボル名",
+  "remote.loading": "読み込み中…",
+  "remote.unsupported": "リモートフォルダでは使えません"
 }

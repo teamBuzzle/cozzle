@@ -1114,7 +1114,6 @@
   "remote.error.connect": "Verbindung nicht möglich",
   "remote.error.closed": "Verbindung getrennt",
   "remote.retry": "Erneut versuchen",
-  "remote.local_only": "Nur lokale Ordner",
   "editor.key.find_references": "Verweise suchen",
   "editor.key.go_to_implementation": "Zur Implementierung",
   "editor.key.rename_symbol": "Symbol umbenennen",
@@ -1144,5 +1143,7 @@
   "editor.key.navigate_back": "Zurück",
   "editor.key.navigate_forward": "Vorwärts",
   "editor.goto.file_placeholder": "Dateiname",
-  "editor.goto.symbol_placeholder": "Symbolname"
+  "editor.goto.symbol_placeholder": "Symbolname",
+  "remote.loading": "Wird geladen…",
+  "remote.unsupported": "In Remote-Ordnern nicht verfügbar"
 }

@@ -71,6 +71,10 @@ mod agent_skill;
 #[path = "../tmux_shim.rs"]
 mod tmux_shim;
 
+#[path = "../remote.rs"]
+#[allow(dead_code)]
+mod remote;
+
 use agent_skill::{BRIEF, GUIDE};
 
 /// 사용자가 하위 명령을 부르면 손대지 않는다. 대화 세션을 열 때만 안내와 권한 옵션을 붙인다.
@@ -186,6 +190,10 @@ fn main() -> ExitCode {
             (ppid, _) => agent_hook(ppid),
         }
         return ExitCode::SUCCESS;
+    }
+    // The app's git for a remote workspace. Hidden, so not in the help.
+    if args.first().map(String::as_str) == Some("remote-git") {
+        return remote_git(&args[1..]);
     }
     // 앱이 띄우는 터미널 호스트. 앱을 다시 켜도 셸이 살아 있게 한다.
     #[cfg(unix)]
@@ -983,6 +991,43 @@ fn claude_settings(hooks: bool) -> Option<String> {
         settings["hooks"] = hook_handlers(&exe);
     }
     Some(settings.to_string())
+}
+
+/// `remote-git <destination> <git args...>`: the app's git for a remote workspace. Runs the same git on
+/// the server over the shared ssh connection, so every caller keeps building a plain git command.
+/// Standard input and output pass through.
+fn remote_git(args: &[String]) -> ExitCode {
+    let fail = |error: &str| {
+        eprintln!("cozzle: {error}");
+        ExitCode::from(2)
+    };
+    let Some((dest, git_args)) = args.split_first() else {
+        return fail("usage: remote-git <destination> <git args...>");
+    };
+    let Ok(target) = remote::Target::parse(dest) else {
+        return fail("bad destination");
+    };
+    let Some(base) = remote::base_dir() else {
+        return fail("no runtime folder");
+    };
+    let env: Vec<(String, String)> = std::env::vars().collect();
+    let script = match remote::git_script(&base, &target.destination(), git_args, &env) {
+        Ok(script) => script,
+        Err(error) => return fail(&error),
+    };
+    let mut ssh = std::process::Command::new("ssh");
+    ssh.args(remote::exec_command(&target, &script));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let error = ssh.exec();
+        fail(&error.to_string())
+    }
+    #[cfg(not(unix))]
+    match ssh.status() {
+        Ok(status) => ExitCode::from(status.code().unwrap_or(255).clamp(0, 255) as u8),
+        Err(error) => fail(&error.to_string()),
+    }
 }
 
 /// `agent-hook [<Claude Code pid>]`: 훅 입력을 읽어 탭 상태 파일을 고친다. 오류는 모두 숨긴다.

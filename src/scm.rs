@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::git_ops::{self, Op};
 use crate::i18n::{tr, tr_args};
@@ -17,9 +17,7 @@ pub const MAX_DIFF_LINES: usize = 2000;
 
 /// 사용자의 git을 돌린다. 성공하면 표준 출력(비었으면 표준 오류), 실패하면 오류 메시지.
 fn user_git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
+    let output = ws_git::git_at(root)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_LITERAL_PATHSPECS", "1")
@@ -233,7 +231,8 @@ fn ignore_line(rel: &str) -> String {
 pub fn diff(root: &Path, change: &Change, staged: bool) -> Result<String, String> {
     if !staged && change.staged == '?' {
         let path = root.join(&change.path);
-        if path.is_dir() {
+        // A new folder ends in `/`; on a server `is_dir` cannot see it.
+        if change.path.ends_with('/') || path.is_dir() {
             return Ok(String::new());
         }
         let text = ws_git::read_text(&path)?;
