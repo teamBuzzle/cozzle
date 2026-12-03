@@ -87,7 +87,7 @@ Agents only read values, with `cozzle settings`. See [cozzle CLI](Cozzle-CLI.md#
 | Needs input | On | In the **Notifications** group. A system notification when an agent asks for permission or waits for your answer. Key `notifyNeedsInput` |
 | Turn done | On | A system notification when an agent finishes its turn. Key `notifyTurnDone` |
 | Failures | On | A system notification when something fails, such as a Git action or saving a file. Key `notifyFailed` |
-| Sound | On | Plays the notification sound with system notifications (macOS). Key `notificationSound` |
+| Sound | On | Plays the notification sound with system notifications. Shown only on macOS; elsewhere the system's own notification settings decide. Key `notificationSound` |
 
 ## Agent
 

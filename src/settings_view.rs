@@ -940,6 +940,10 @@ impl CozzleApp {
         {
             return None;
         }
+        // The sound switch drives macOS's own notification sound; elsewhere the system decides.
+        if key == "notificationSound" && !cfg!(target_os = "macos") {
+            return None;
+        }
         let title = tr(title);
         let new_tabs =
             || Some(caption(tr("app.terminal_settings.new_tabs_only")).into_any_element());
