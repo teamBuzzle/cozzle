@@ -2,6 +2,12 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.16.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.16.1) - 2026-12-03
+
+### Bug fixes
+
+- **browser:** Scroll the device preset row sideways instead of clipping it in a narrow pane ([561054b](https://github.com/teamBuzzle/cozzle/commit/561054b1873292dcf7b2417747f4a06cf884b3f0))
+
 ## [0.16.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.16.0) - 2026-12-03
 
 ### Features
