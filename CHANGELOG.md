@@ -2,6 +2,17 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.18.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.18.0) - 2026-12-03
+
+### Features
+
+- **settings:** Pick Save for all or Save to project once at the top of Settings ([22c937b](https://github.com/teamBuzzle/cozzle/commit/22c937bcb14c9181e831226707f4a98a71739a6e))
+
+### Documentation
+
+- **readme:** Cover remote folders, request card, subagent states, notification switches and signed updates ([4a7a567](https://github.com/teamBuzzle/cozzle/commit/4a7a5670d4efd07458ca60f402902d46cefc21ed))
+- **wiki:** Point terminal scroll speed at its new Settings row ([5179260](https://github.com/teamBuzzle/cozzle/commit/5179260a10bc80243fcbb3c27e7a6389806a8294))
+
 ## [0.17.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.17.0) - 2026-12-03
 
 ### Features
