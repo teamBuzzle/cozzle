@@ -2,6 +2,7 @@
 
 ## 2026-12-03
 
+* **Update**: Security-and-Privacy (EN and KO): no remote control from phones, on purpose.
 * **Update**: Security-and-Privacy (EN and KO): release files carry GitHub build provenance, checked with `gh attestation verify`.
 * **Update**: Agent-Containers (EN and KO): the `.git` folder is read-only in a container; commit from your computer.
 * **Update**: Workspaces and Tabs (EN and KO): on a remote folder, a save or search replace refuses a file whose link leads outside the folder, and writes through a fresh temp file.

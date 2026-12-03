@@ -214,6 +214,8 @@ Alle Tastenkürzel und die Tasten für Linux und Windows stehen im Wiki unter [K
 
 **Die CLI ist lokal und eng begrenzt.** Der Befehl `cozzle` erreicht die App nur auf diesem Rechner, mit einem zufälligen Token, das nur von cozzle geöffnete Terminals erhalten. Andere Rechner kommen nicht heran, und Anfragen ohne Token werden abgelehnt. ([Details](docs/wiki/Security-and-Privacy.md#the-cozzle-cli-channel))
 
+**Bewusst keine Fernsteuerung per Smartphone.** cozzle hat keine Mobil-App, keinen Relay-Server und keine Kopplung, um Agenten vom Telefon oder aus einem anderen Netz zu steuern. Das würde ein Cloud-Relay oder einen offenen Port bedeuten, der in Terminals mit Ihrem Code und Ihren Zugangsdaten tippen kann, deshalb lässt cozzle es für den Unternehmenseinsatz weg. Alles wird an dem Rechner bedient, auf dem cozzle läuft.
+
 **Updates sind signiert.** Die Prüfsummendatei jedes Releases ist mit dem eigenen Schlüssel des Teams signiert, und cozzle installiert kein Update, dessen Signatur oder Prüfsumme nicht passt. ([Details](docs/wiki/Security-and-Privacy.md#update-signatures))
 
 **Was cozzle auf der Festplatte speichert.** Einstellungen, den Zustand zum Wiederherstellen sowie Cookies und Websitedaten des Browsers, damit du angemeldet bleibst. cozzle speichert niemals Tokens oder Schlüssel von Claude oder Codex. Einstellungen → Browser → Erweitert → Websitedaten → **Löschen…** entfernt die Browserdaten. ([alle Dateien](docs/wiki/Security-and-Privacy.md#what-stays-on-disk))

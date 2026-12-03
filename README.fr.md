@@ -214,6 +214,8 @@ Tous les raccourcis, ainsi que les touches pour Linux et Windows, sont dans [Key
 
 **La CLI est locale et cloisonnée.** La commande `cozzle` n'atteint l'application que sur cet ordinateur, avec un jeton aléatoire que seuls les terminaux ouverts par cozzle reçoivent. Les autres ordinateurs ne peuvent pas l'atteindre, et les requêtes sans jeton sont rejetées. ([détails](docs/wiki/Security-and-Privacy.md#the-cozzle-cli-channel))
 
+**Pas de contrôle à distance depuis un téléphone, volontairement.** cozzle n'a ni application mobile, ni serveur relais, ni appairage pour piloter vos agents depuis un téléphone ou un autre réseau. Une telle fonction supposerait un relais cloud ou un port ouvert capable d'écrire dans des terminaux qui contiennent votre code et vos identifiants ; cozzle l'écarte donc pour un usage en entreprise. Tout se pilote depuis l'ordinateur où il tourne.
+
 **Les mises à jour sont signées.** Le fichier de sommes de contrôle de chaque version est signé avec la clé de l'équipe, et cozzle refuse d'installer une mise à jour dont la signature ou la somme ne correspond pas. ([détails](docs/wiki/Security-and-Privacy.md#update-signatures))
 
 **Ce que cozzle garde sur le disque.** Les réglages, l'état de restauration, ainsi que les cookies et les données de sites du navigateur pour que vous restiez connecté. cozzle n'enregistre jamais de jetons ni de clés Claude ou Codex. Réglages → Navigateur → Avancé → Données de sites → **Effacer…** supprime les données du navigateur. ([tous les fichiers](docs/wiki/Security-and-Privacy.md#what-stays-on-disk))

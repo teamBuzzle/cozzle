@@ -214,6 +214,8 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 
 **CLI 仅限本地，范围受控。** `cozzle` 命令只能在这台电脑上访问应用，并使用一个只有 cozzle 打开的终端才会拿到的随机令牌。其他电脑无法访问，没有令牌的请求会被拒绝。（[详情](docs/wiki/Security-and-Privacy.md#the-cozzle-cli-channel)）
 
+**有意不提供手机远程控制。** cozzle 没有用于从手机或其他网络操控代理的移动应用、中继服务器或设备配对功能。这类功能意味着需要一个能向存有代码和凭据的终端输入内容的云中继或开放端口，因此为了企业使用而不提供。所有操作都只在运行 cozzle 的电脑上进行。
+
 **更新经过签名。** 每个发布的校验和文件都用团队自己的密钥签名，签名或校验和不匹配的更新不会被安装。([详情](docs/wiki/Security-and-Privacy.md#update-signatures))
 
 **cozzle 在磁盘上保存的内容。** 设置、用于恢复的状态，以及让你保持登录的浏览器 Cookie 和网站数据。cozzle 从不保存 Claude 或 Codex 的 token 或密钥。设置 → 浏览器 → 高级 → 网站数据 → **清除…** 可以删除浏览器数据。（[全部文件](docs/wiki/Security-and-Privacy.md#what-stays-on-disk)）

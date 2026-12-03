@@ -93,6 +93,10 @@ All other network use comes from something you or an agent asked for:
 - Requests from browser extensions and user scripts that you installed.
 - **Push** in Source Control (`git push`), commands you run in terminals, and the traffic of Claude Code and Codex themselves.
 
+## No remote control from phones
+
+cozzle has no mobile app, relay server or device pairing for driving agents from a phone or another network. Such a feature needs a cloud relay or an open port that can type into terminals holding your code and credentials, so it is left out on purpose for enterprise use. The `cozzle` CLI reaches the app only on the same computer ([details](#the-cozzle-cli-channel)).
+
 ## Update signatures
 
 Every release signs `SHA256SUMS.txt` with the team's own Ed25519 key and uploads the signature as `SHA256SUMS.txt.sig`. The release fails instead of publishing unsigned files when the key is missing.[^release]

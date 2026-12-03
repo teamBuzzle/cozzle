@@ -214,6 +214,8 @@ All shortcuts, and the keys for Linux and Windows, are in [Keyboard shortcuts](d
 
 **The CLI is local and scoped.** The `cozzle` command reaches the app only on this computer, with a random token that only terminals opened by cozzle receive. Other computers cannot reach it, and requests without the token are rejected. ([details](docs/wiki/Security-and-Privacy.md#the-cozzle-cli-channel))
 
+**No remote control from phones, on purpose.** cozzle has no mobile app, relay server or pairing feature for driving your agents from a phone or another network. Such a feature would mean a cloud relay or an open port that can type into terminals holding your code and credentials, so cozzle leaves it out for enterprise use. Everything is driven from the computer it runs on.
+
 **Updates are signed.** Every release's checksum file is signed with the team's own key, and cozzle refuses to install an update whose signature or checksum does not match. ([details](docs/wiki/Security-and-Privacy.md#update-signatures))
 
 **What cozzle keeps on disk.** Settings, the state to restore, and browser cookies and site data so you stay signed in. cozzle never stores Claude or Codex tokens or keys. Settings → Browser → Advanced → Site data → **Clear…** removes the browser data. ([every file](docs/wiki/Security-and-Privacy.md#what-stays-on-disk))
