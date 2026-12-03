@@ -69,7 +69,7 @@ Keys outside macOS are in parentheses. All of these are also in the command pale
 | Add the next match of the selection or word | `⌘D` (`Ctrl+D`) |
 | Add a cursor above or below | `⌥⌘↑`, `⌥⌘↓` (`Ctrl+Alt+↑`, `Ctrl+Alt+↓`) |
 | Column selection | `⌥`-drag (`Alt`-drag) |
-| Expand or shrink the selection by syntax (word, expression, statement, block…) | `⌃⇧→`, `⌃⇧←` (`Shift+Alt+→`, `Shift+Alt+←`) |
+| Expand or shrink the selection by syntax (word, expression, statement, block…) | `⌃⇧→`, `⌃⇧←` (`Ctrl+Alt+Shift+→`, `Ctrl+Alt+Shift+←`) |
 | Move the line up or down | `⌥↑`, `⌥↓` |
 | Duplicate the line up or down | `⇧⌥↑`, `⇧⌥↓` |
 | Toggle line comment | `⌘/` (`Ctrl+/`) |

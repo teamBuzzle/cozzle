@@ -119,7 +119,7 @@ These work while an editor tab has focus. In an editor, `F2` renames the symbol 
 | Go to symbol in workspace | `⌥⌘O` | `Ctrl+Alt+O` |
 | Add next match | `⌘D` | `Ctrl+D` |
 | Add cursor above or below | `⌥⌘↑`, `⌥⌘↓` | `Ctrl+Alt+↑`, `Ctrl+Alt+↓` |
-| Expand or shrink selection | `⌃⇧→`, `⌃⇧←` | `Shift+Alt+→`, `Shift+Alt+←` |
+| Expand or shrink selection | `⌃⇧→`, `⌃⇧←` | `Ctrl+Alt+Shift+→`, `Ctrl+Alt+Shift+←` |
 | Toggle soft wrap | `⌥Z` | `Alt+Z` |
 | Go to symbol in file | `⇧⌘O` | `Ctrl+Shift+O` |
 | Go back, go forward | `⌃-`, `⌃⇧-` | `Alt+←`, `Alt+→` |

@@ -3,6 +3,7 @@
 ## 2026-12-03
 
 * **Update**: Browser, Platform Support (EN and KO), README (8 languages): after a sign-in by hand on an `https` page, a bar offers **Save**, **Update** (same username, new password) or adding another account, with **Not now** and **Never for this site** (managed under Logins). macOS only; the typed password is read in the separate script world, and agent actions, `eval`, tool calls and user or extension scripts on the page suppress the bar.
+* **Update**: File Editor and Keyboard Shortcuts (EN and KO): outside macOS, Expand Selection and Shrink Selection move to `Ctrl+Alt+Shift+→` and `Ctrl+Alt+Shift+←`, because the editor uses `Shift+Alt+→` and `Shift+Alt+←` to select.
 * **New**: Workspaces and Tabs (EN and KO), README (8 languages): **Copy Tab ID** in the tab menu and the command palette, with a short toast; tab tooltips show the ID.
 * **Update**: Cozzle CLI (EN and KO): agents control any tab by ID: `tab send --keys`, `tab clear`, `tab read --scrollback` and `--until <regex> --timeout`, `tab status`, `tab cwd`, `tab save`, `tab reload`, `tab move --pane --index`, `tab focus`; editor `tab read` returns unsaved text. Typing into a terminal tab the agent did not create (or one in another workspace) asks on a request card (**Allow**, **Allow for This Tab**, **Deny**); an agent proves its tab with `COZZLE_TAB_KEY`, and `tab new --run` reruns a command only in a tab it may type into without asking.
 * **Update**: For Organizations (EN and KO): new off-only policy key `agentTabInput`, and the `tab.input` audit event.

@@ -194,13 +194,13 @@ fn key_table() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
         ),
         (
             "ctrl-shift-right",
-            "shift-alt-right",
+            "ctrl-alt-shift-right",
             tr("editor.key.expand_selection"),
             Box::new(ExpandSelection),
         ),
         (
             "ctrl-shift-left",
-            "shift-alt-left",
+            "ctrl-alt-shift-left",
             tr("editor.key.shrink_selection"),
             Box::new(ShrinkSelection),
         ),
@@ -1633,6 +1633,35 @@ impl CompletionProvider for SnippetCompletions {
 
 #[cfg(test)]
 mod tests {
+    /// Editor keys are unique, and take over an app key only where that is meant.
+    #[test]
+    fn editor_keys_do_not_clash() {
+        use crate::shortcuts::{other_os_keys, table};
+        // In an editor, F2 renames the symbol (not the tab) and cmd-d adds the next match (not
+        // a split).
+        let meant = ["f2", "cmd-d", "ctrl-d"];
+        for mac in [true, false] {
+            let editor: Vec<&str> = super::key_table()
+                .iter()
+                .chain(super::more_keys().iter())
+                .map(|(m, o, ..)| if mac { *m } else { *o })
+                .filter(|k| !k.is_empty())
+                .collect();
+            let mut unique = editor.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(unique.len(), editor.len(), "{editor:?}");
+            for s in table().iter().filter(|s| !s.mac.is_empty()) {
+                let app = if mac { s.mac.clone() } else { other_os_keys(&s.mac) };
+                assert!(
+                    meant.contains(&app.as_str()) || !editor.contains(&app.as_str()),
+                    "{app} is both {} and an editor key",
+                    s.label
+                );
+            }
+        }
+    }
+
     #[test]
     fn next_problem_wraps_around() {
         let starts = [5, 20, 40];

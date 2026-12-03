@@ -143,7 +143,7 @@ pub struct SelectWorkspace(pub usize);
 pub struct Shortcut {
     pub label: String,
     /// macOS 키. 다른 운영체제 키는 여기서 만든다.
-    mac: String,
+    pub(crate) mac: String,
     pub action: Box<dyn Action>,
     /// 설정 패널 목록에 따로 보일지. 번호 키는 한 줄로 묶어 보인다.
     pub listed: bool,
@@ -331,7 +331,7 @@ fn host_keys(mac: &str) -> String {
 
 /// macOS 키를 다른 OS 키로 바꾼다. ⌘은 Ctrl이 되는데, 글자 키의 Ctrl은 터미널이 쓰므로
 /// ⌘X → Ctrl+Shift+X, ⇧⌘X → Ctrl+Alt+Shift+X, ⌥⌘X → Ctrl+Alt+X로 나눠 서로 겹치지 않게 한다.
-fn other_os_keys(mac: &str) -> String {
+pub(crate) fn other_os_keys(mac: &str) -> String {
     let Some(rest) = mac.strip_prefix("cmd-") else {
         return mac.to_owned();
     };
