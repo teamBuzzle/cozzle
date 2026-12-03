@@ -60,6 +60,9 @@ pub struct Finished {
     pub background: usize,
     /// 끝나면 세션을 깨우는 일(서브 에이전트·워크플로)을 기다리려고 끝낸 차례인지. 이때는 완료가 아니다.
     pub waits: bool,
+    /// When the user last sent a prompt in this session (ms), 0 if no hook saw one. A turn that no
+    /// prompt of this app run led to (a resumed or woken session) is not news for the user.
+    pub prompt: u64,
 }
 
 /// 훅 상태와 세션 파일 상태를 합친다. 훅이 앞서되 세션 파일이 더 잘 아는 두 경우만 그쪽을 따른다.
@@ -91,13 +94,21 @@ pub fn read(pid: u32) -> Report {
 pub fn from_program_status(state: &str, kind: Option<&str>) -> Option<Option<State>> {
     match state {
         "working" => Some(Some(State::Busy)),
+        // Only a permission or question asks. A dialog (no kind) or a paused background agent is not a request.
         "blocked" => Some(Some(State::Waiting {
             what: kind.map(str::to_owned),
-            asks: true,
+            asks: kind.is_some(),
         })),
         "done" | "idle" | "error" => Some(None),
         _ => None,
     }
+}
+
+/// Whether a finished turn is news: new since `seen`, not waiting on background agents, not a teammate's,
+/// and led by a prompt the user sent after the app started (`started_ms`). A session resumed or woken
+/// with no such prompt only replays old work.
+pub fn turn_is_news(done: &Finished, seen: u64, teammate: bool, started_ms: u64) -> bool {
+    done.at > seen && !done.waits && !teammate && done.prompt >= started_ms
 }
 
 /// 훅 기록의 끝난 차례.
@@ -108,6 +119,7 @@ fn finished(record: &Value) -> Option<Finished> {
         message: done["message"].as_str().map(str::to_owned),
         background: done["background"].as_u64().unwrap_or(0) as usize,
         waits: done["waits"].as_bool().unwrap_or(false),
+        prompt: record["prompt"].as_u64().unwrap_or(0),
     })
 }
 
@@ -298,7 +310,8 @@ const AGENT_TEXTS: &[(&str, &str, Kind)] = &[
 /// Claude Code가 세션 정보 파일의 `waitingFor`에 적는 짧은 까닭. 입력 대기 문장 안에 넣는다.
 const WAIT_REASONS: &[(&str, &str, Kind)] = &[
     ("input needed", "agent.reason.input_needed", Kind::Answer),
-    ("dialog open", "agent.reason.dialog_open", Kind::Answer),
+    // Any dialog (a picker, status, settings), not a question: it never counts as a request.
+    ("dialog open", "agent.reason.dialog_open", Kind::Other),
     ("goal proposal", "agent.reason.goal_proposal", Kind::Answer),
     (
         "sandbox request",
@@ -337,6 +350,12 @@ fn lookup(text: &str) -> Option<(&'static str, Kind, Vec<(&'static str, &str)>)>
         .iter()
         .chain(WAIT_REASONS)
         .find_map(|(pattern, key, kind)| Some((*key, *kind, fill(pattern, text)?)))
+}
+
+/// Whether the text is Claude Code's idle reminder ("waiting for your input", sent after a minute
+/// at the prompt). It is neither a question nor a finished turn, so it must raise no alert.
+pub fn is_idle_reminder(text: &str) -> bool {
+    lookup(text).is_some_and(|(key, ..)| key == "agent.notice.idle")
 }
 
 /// 알림 글의 뜻. 모르는 글은 `Other`.
@@ -423,6 +442,16 @@ pub fn apply_hook(dir: &Path, input: &Value, pids: &[u32]) {
         return;
     }
     let at = now_ms();
+    // The last user prompt survives later events, so a `Stop` can tell whether a prompt led to it.
+    let prompt = if input["hook_event_name"] == "UserPromptSubmit" {
+        at
+    } else {
+        std::fs::read(dir.join(&name))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|r| r["prompt"].as_u64())
+            .unwrap_or(0)
+    };
     let record = serde_json::json!({
         "state": state,
         "event": input["hook_event_name"].as_str(),
@@ -430,6 +459,7 @@ pub fn apply_hook(dir: &Path, input: &Value, pids: &[u32]) {
         "pids": pids,
         "transcript": input["transcript_path"].as_str(),
         "at": at,
+        "prompt": prompt,
         "done": turn_end(input, at),
     });
     write_private(dir, &name, record.to_string().as_bytes());
@@ -1161,6 +1191,50 @@ mod tests {
     }
 
     #[test]
+    fn idle_reminders_dialogs_and_unprompted_turns_raise_nothing() {
+        // The idle reminder is recognized in any text form the agent sends, and nothing else is.
+        assert!(is_idle_reminder("Claude is waiting for your input"));
+        assert!(!is_idle_reminder("Claude needs your permission"));
+        assert!(!is_idle_reminder("Agent turn complete"));
+        // A dialog (OSC 7501 blocked, no kind) and `waitingFor: dialog open` are no request.
+        assert_eq!(
+            from_program_status("blocked", None),
+            Some(Some(State::Waiting { what: None, asks: false }))
+        );
+        assert_eq!(
+            waiting(Some("dialog open".into()), None),
+            Some(State::Waiting { what: Some("dialog open".into()), asks: false })
+        );
+        // A turn is news only when a prompt after app start led to it.
+        let done = |at, prompt| Finished { at, message: None, background: 0, waits: false, prompt };
+        assert!(turn_is_news(&done(20, 15), 10, false, 12));
+        assert!(!turn_is_news(&done(20, 0), 10, false, 12), "no prompt seen");
+        assert!(!turn_is_news(&done(20, 11), 10, false, 12), "prompt from an earlier app run");
+        assert!(!turn_is_news(&done(10, 15), 10, false, 12), "already announced");
+        assert!(!turn_is_news(&done(20, 15), 10, true, 12), "teammate");
+    }
+
+    #[test]
+    fn hook_carries_the_last_prompt_to_the_finished_turn() {
+        let dir = std::env::temp_dir().join(format!("cozzle-hook-prompt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let hook = |event: &str| {
+            let input = serde_json::json!({"session_id": "s-p", "hook_event_name": event});
+            apply_hook(&dir, &input, &[71]);
+            hook_record(&dir, 71).as_ref().and_then(finished)
+        };
+        // A resumed session's Stop and an idle reminder come with no prompt.
+        assert_eq!(hook("SessionStart"), None);
+        assert_eq!(hook("Stop").unwrap().prompt, 0);
+        assert_eq!(hook("Notification").map(|d| d.prompt), None);
+        // After a prompt, later events keep it and the next Stop carries it.
+        hook("UserPromptSubmit");
+        hook("PostToolUse");
+        assert!(hook("Stop").unwrap().prompt > 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn program_status_maps_to_states() {
         assert_eq!(from_program_status("working", None), Some(Some(State::Busy)));
         assert_eq!(
@@ -1183,6 +1257,7 @@ mod tests {
             message: Some("\n  다 고쳤어요.\n자세히는…".into()),
             background: 0,
             waits: false,
+            prompt: 0,
         };
         assert_eq!(done_body(&done), "다 고쳤어요.");
         done.background = 2;
@@ -1700,7 +1775,7 @@ mod tests {
         assert_eq!(kind("Codex wants to edit 2 files"), Kind::Permission);
         assert_eq!(kind("Claude Code needs your input"), Kind::Answer);
         assert_eq!(kind("Plan mode prompt: Go?"), Kind::Answer);
-        assert_eq!(kind("dialog open"), Kind::Answer);
+        assert_eq!(kind("dialog open"), Kind::Other);
         assert_eq!(kind("Claude Code login successful"), Kind::Quiet);
         assert_eq!(kind("tester failed"), Kind::Other);
     }

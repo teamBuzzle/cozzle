@@ -35,6 +35,9 @@ for tool in jq python3 lsof; do
     *) ln -s "$found" "$tmp/tools/$tool" ;;
   esac
 done
+# Run from a cozzle terminal, this shell holds that app's COZZLE_ADDR and COZZLE_TOKEN, and an app keeps
+# variables it finds set. Without this the test's `cozzle` commands would drive the user's real app.
+for v in $(env | sed -n 's/^\(COZZLE_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
 export PATH="$tmp/stub:/usr/bin:/bin:/usr/sbin:/sbin:$tmp/tools"
 # Stub `cozzle-cli agent-hook` calls run with the real HOME: keep their state files in the test's.
 export XDG_STATE_HOME="$tmp/home/.local/state"

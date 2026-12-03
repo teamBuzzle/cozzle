@@ -188,6 +188,8 @@ pub struct CozzleApp {
     turns_seen: std::collections::HashMap<usize, u64>,
     /// 앱을 켠 때(밀리초). 그 전에 끝난 차례는 알리지 않는다.
     started_ms: u64,
+    /// Tabs whose last Busy came from a hook or OSC 7501 report, not only from output.
+    busy_reported: std::collections::HashSet<usize>,
     /// 창이 앞에 있는지. 앞에 있고 탭이 보이면 그 탭의 알림은 울리지 않고 읽음으로 둔다.
     window_active: bool,
     /// 지금 기다림을 사용자가 이미 본 탭. 대기 테두리를 지운다. 기다림이 끝나면 뺀다.
@@ -613,6 +615,7 @@ impl CozzleApp {
             tab_alerts: Default::default(),
             hooked_tabs: Default::default(),
             turns_seen: Default::default(),
+            busy_reported: Default::default(),
             started_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64),
@@ -1828,6 +1831,7 @@ impl CozzleApp {
         let others: std::collections::HashSet<usize> =
             read.iter().filter(|r| !r.3).map(|r| r.0).collect();
         self.attention.retain(|tab, _| others.contains(tab));
+        self.busy_reported.retain(|tab| tabs.contains(tab));
         for (tab, report, teammate, deep, disowned) in read {
             // An older Claude Code on a session a newer process owns: that session's events belong
             // to the owner's tab, so this tab shows no state, finished turn or terminal notification.
@@ -1864,7 +1868,8 @@ impl CozzleApp {
                     .turns_seen
                     .insert(tab, done.at)
                     .unwrap_or(self.started_ms);
-                if done.at > seen && !done.waits && !teammate {
+                // Only a turn some prompt of this app run led to: a resumed or woken session replays old work.
+                if crate::agent_state::turn_is_news(&done, seen, teammate, self.started_ms) {
                     finished.push((tab, done));
                 }
             }
@@ -1875,18 +1880,32 @@ impl CozzleApp {
                 now,
             );
             streams.insert(tab, stream);
+            let busy_reported = matches!(reported, Some(Some(crate::agent_state::State::Busy)));
+            let unreported = reported.is_none();
             let state = crate::agent_state::decide(reported, &stream, now);
             // 일하다 멈췄는데 그 탭을 안 보고 있으면 마쳤다고 표시한다. 다시 일하면 지운다.
+            // Busy that only the output heuristic saw (a redraw, a status line tick) is not work done.
             if state.is_some() {
                 self.agent_done.remove(&tab);
-            } else if deep && self.agent_states.contains_key(&tab) && !self.tab_shown(tab) {
+            } else if deep
+                && self.agent_states.contains_key(&tab)
+                && (self.busy_reported.contains(&tab) || unreported)
+                && !self.tab_shown(tab)
+            {
                 self.agent_done.insert(tab);
+            }
+            if busy_reported {
+                self.busy_reported.insert(tab);
+            } else if state.is_none() {
+                self.busy_reported.remove(&tab);
             }
             // 훅이 없는 탭(Codex, 훅 전에 띄운 Claude Code)은 일하다 멈추면 끝난 것으로 본다.
             // Only for Claude Code and Codex: other agents' quiet output is not a finished turn.
             if deep
                 && !report.hooked
                 && !teammate
+                // The user has typed in this app run; output alone never makes a turn.
+                && times.typed.is_some()
                 && state.is_none()
                 && self.agent_states.get(&tab).is_some_and(|t| {
                     t.state == crate::agent_state::State::Busy
@@ -1900,6 +1919,7 @@ impl CozzleApp {
                         message: None,
                         background: 0,
                         waits: false,
+                        prompt: 0,
                     },
                 ));
             }
@@ -4306,6 +4326,10 @@ impl CozzleApp {
                 // 훅이 붙은 탭의 터미널 알림은 훅(끝난 차례·묻는 알림)과 같은 일이다. 로그인 성공 같은 알림은 알릴 것이 없다.
                 if self.hooked_tabs.contains(&id) || kind(body) == Kind::Quiet || kind(title) == Kind::Quiet
                 {
+                    return;
+                }
+                // The reminder Claude Code sends after a minute idle asks nothing and finished nothing.
+                if crate::agent_state::is_idle_reminder(body) || crate::agent_state::is_idle_reminder(title) {
                     return;
                 }
                 // 마쳤다는 알림(Claude Code가 오래 쉬면 보내는 "입력을 기다린다" 포함)은 그 탭에 방금
