@@ -272,7 +272,7 @@ Operating system notifications:
 - When cozzle runs as a macOS app bundle, it uses Notification Center. The build scripts sign the app with the bundle ID as its signing identifier, which Notification Center needs to accept an ad-hoc signed build. If Notification Center still refuses the signature, cozzle uses the older notification center. cozzle asks for notification permission the first time it starts.
 - In Notification Center, notifications are grouped per tab. A permission notification has **Allow** and **Deny** buttons that answer without bringing cozzle to the front.
 - When cozzle runs as a plain executable on macOS (not an app bundle), it shows no operating system notification. The notification stays in the list.
-- Linux uses `notify-send` and Windows uses a PowerShell toast. Clicking these does not move you inside cozzle.
+- Linux uses `notify-send`: clicking a notification goes where it points, and a permission notification has **Allow** and **Deny**, as on macOS (a `notify-send` without actions shows a plain notification). Windows uses a PowerShell toast, which does not move you inside cozzle.
 
 ### Clicking a notification
 

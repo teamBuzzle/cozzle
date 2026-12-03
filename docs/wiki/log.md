@@ -3,6 +3,7 @@
 ## 2026-12-03
 
 * **Update**: Security-and-Privacy (EN and KO): no remote control from phones, on purpose.
+* **Update**: Platform support, Side Panels (EN and KO), README (8 languages): Linux and Windows are first-class; the support table marks each feature per system with a one-line reason for each gap, and Linux notifications go where they point when clicked and carry **Allow** and **Deny** on permission requests.
 * **Update**: Security-and-Privacy (EN and KO): release files carry GitHub build provenance, checked with `gh attestation verify`.
 * **Update**: Agent-Containers (EN and KO): the `.git` folder is read-only in a container; commit from your computer.
 * **Update**: Workspaces and Tabs (EN and KO): on a remote folder, a save or search replace refuses a file whose link leads outside the folder, and writes through a fresh temp file.

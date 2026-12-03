@@ -21,35 +21,36 @@ sources:
 
 English | [한국어](Platform-Support-ko.md)
 
-This page is for anyone choosing or running cozzle on Linux or Windows. It lists what works on each system and gives a one-line reason for each feature that is macOS-only.
+This page is for anyone choosing or running cozzle on Linux or Windows, or setting it up for a team on all three. Linux and Windows are first-class: ✓ means the feature works there, the same way or through that system's own equivalent, and each gap has a one-line reason.
 
 cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on every push to `main`, on every pull request and once a week.[^ci] It is used daily on macOS.
 
-## Works everywhere
+## Support by system
 
-Terminals, agents and their status, notifications, Git and the Git graph, the file editor and language servers, search, the browser tab and agent browser commands, managed policy and the audit log.
-
-## Differences
-
-| Feature | macOS | Linux | Windows | Why |
+| Feature | macOS | Linux | Windows | How, or why not |
 |---|---|---|---|---|
-| **Update Now** | Replaces the app | Replaces both binaries | Replaces both binaries, or runs winget | Same signed checksum and version check everywhere.[^install] A folder cozzle cannot write to opens the download instead |
-| Saved logins | Keychain | Encrypted vault | Encrypted vault | The system password stores there let any program you run read them. See [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows)[^vault] |
-| Request card before agents use saved logins | Yes | Agents are refused | Agents are refused | The card is drawn by the macOS page dialog code; until it exists elsewhere, refusing is the safe answer |
-| Prevent sleep while agents work | `caffeinate` | `systemd-inhibit` | `SetThreadExecutionState` | |
-| Delete to the Trash | Trash | `gio trash` | Recycle Bin | |
-| Terminals survive an app restart | Yes | Yes | No | The terminal host needs Unix sockets and passing terminals between processes |
-| Page dialog cards (`alert`, `confirm`, `prompt`, `browser dialog`) | Yes | Engine default | Engine default | They hook WKWebView's UI delegate; the other engines show their own dialogs |
-| Design Mode | Yes | No | No | It runs in a separate script world, which the other web views do not offer |
-| `browser screenshot` | Yes | No | No | It uses WKWebView's snapshot call |
-| Browser extensions | macOS 15.4+ | No | No | They use WKWebExtension |
-| Passkeys | Signed builds | Engine default | Engine default | They need the app's signed entitlement |
-| Notification buttons and click-through | Yes | Plain notification | Plain notification | They use the macOS notification center |
-| Notification sound switch | Yes | Hidden | Hidden | The system's own notification settings decide there |
-| Permissions page (camera, microphone, disk) | Yes | Not needed | Not needed | Only macOS asks per app |
-| Menu bar, About, Dock icon | Yes | No | No | macOS concepts |
-| Language order from the system | System list | `LANG` | `LANG` | |
-| Browser safe rendering | No | Setting | No | A WebKitGTK workaround. See [Browser](Browser.md#linux-rendering) |
+| Terminals, agents, Git, files, editor, search, browser tab, agent browser commands | ✓ | ✓ | ✓ | |
+| Managed policy and audit log | ✓ | ✓ | ✓ | Configuration profile, `/etc/cozzle/policy.json` (root-owned), `HKLM\Software\Policies\Buzzle\cozzle` |
+| **Update Now** (signed checksum and version check) | ✓ | ✓ | ✓ | Replaces the app, or both binaries; winget installs update through winget.[^install] A folder cozzle cannot write to opens the download instead |
+| Saved logins | ✓ | ✓ | ✓ | Keychain on macOS; an encrypted vault elsewhere, because those password stores let any program you run read them. See [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows)[^vault] |
+| Prevent sleep while agents work | ✓ | ✓ | ✓ | `caffeinate`, `systemd-inhibit`, `SetThreadExecutionState` |
+| Delete to the Trash | ✓ | ✓ | ✓ | Trash, `gio trash`, Recycle Bin |
+| Notifications | ✓ | ✓ | ✓ | Notification center, `notify-send`, a system toast |
+| Notification click-through and Allow/Deny buttons | ✓ | ✓ | ✗ | Linux uses notification actions. A Windows toast can only call back into an app registered with a COM activator, which a portable zip cannot register |
+| Notification sound switch | ✓ | — | — | Not needed: the system's own notification settings decide the sound there |
+| Permissions page (camera, microphone, disk) | ✓ | — | — | Not needed: only macOS asks per app |
+| Terminals survive an app restart | ✓ | ✓ | ✗ | The terminal host needs Unix sockets and passing terminals between processes |
+| Request card before agents use saved logins | ✓ | ✗ | ✗ | The card is drawn by the page dialog code below; until then agents are refused while the setting is on, which is the safe answer |
+| Page dialog cards (`alert`, `confirm`, `prompt`, `browser dialog`) | ✓ | ✗ | ✗ | They hook WKWebView's UI delegate; the other web views show their own dialogs and the web view library does not let cozzle answer them |
+| Design Mode | ✓ | ✗ | ✗ | It runs in a separate script world, which the other web views do not offer; in the page world a page could forge its edits |
+| `browser screenshot` | ✓ | ✗ | ✗ | It uses WKWebView's snapshot call, which the web view library does not offer for the others |
+| Browser extensions | ✓ (15.4+) | ✗ | ✗ | They use WKWebExtension |
+| Passkeys | ✓ (signed builds) | engine | engine | They need the app's signed entitlement on macOS; elsewhere the web view's own support applies |
+| Menu bar, About, Dock icon | ✓ | — | — | macOS concepts; the same commands are in the command palette and shortcuts |
+| Language order from the system | ✓ | ✓ | ✓ | System list, `LANG` |
+| Browser safe rendering | — | ✓ | — | A WebKitGTK workaround. See [Browser](Browser.md#linux-rendering) |
+
+✓ works, ✗ missing, — not needed on that system.
 
 ## Requirements
 

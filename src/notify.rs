@@ -152,9 +152,16 @@ pub fn send(
             macos::warn_unbundled();
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
-        // ponytail: the sound switch is macOS only; elsewhere the system's own notification sound rules apply.
+        // The sound switch is macOS only; elsewhere the system's own notification sound rules apply.
+        let _ = sound;
+        linux::send(title, body, encode(launch(), alert, target), ask);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        // ponytail: Windows toasts from PowerShell cannot call back into cozzle; actions need a
+        // registered app id with a COM activator.
         let _ = (alert, target, ask, sound);
         fallback(title, body);
     }
@@ -208,6 +215,57 @@ pub fn request() {
     if macos::bundled() {
         macos::request();
     }
+}
+
+/// Linux: `notify-send --wait` with actions. Clicking the notification goes where it points, like
+/// on macOS, and a permission notification gets Allow and Deny buttons. The chosen action comes
+/// back on stdout. A notify-send too old for actions fails, and the plain notification is shown.
+#[cfg(target_os = "linux")]
+mod linux {
+    pub fn send(title: &str, body: &str, click: String, ask: Option<u64>) {
+        let (title, body) = (title.to_owned(), body.to_owned());
+        std::thread::spawn(move || {
+            let output = command(&title, &body, ask)
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output();
+            match output {
+                Ok(out) if out.status.success() => {
+                    let chosen = String::from_utf8_lossy(&out.stdout);
+                    if let Some(click) = super::action_click(&chosen, &click, ask) {
+                        super::clicks_channel().0.try_send(click).ok();
+                    }
+                }
+                _ => super::fallback(&title, &body),
+            }
+        });
+    }
+
+    pub fn command(title: &str, body: &str, ask: Option<u64>) -> std::process::Command {
+        let mut command = std::process::Command::new("notify-send");
+        command.args(["--app-name=cozzle", "--wait", "--action=default=cozzle"]);
+        if ask.is_some() {
+            command.arg(format!("--action=allow={}", crate::i18n::tr("app.ask.allow")));
+            command.arg(format!("--action=deny={}", crate::i18n::tr("app.ask.deny")));
+        }
+        command.args(["--", title, body]);
+        command
+    }
+}
+
+/// What the user chose on a notification with actions (`notify-send --wait` prints the action key).
+/// Dismissed or timed out prints nothing: no click.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn action_click(chosen: &str, click: &str, ask: Option<u64>) -> Option<Click> {
+    let mut out = decode(click, launch());
+    match chosen.trim() {
+        "default" => {}
+        "allow" | "deny" if ask.is_some() => {
+            out.answer = ask.map(|seq| (seq, chosen.trim() == "allow"));
+        }
+        _ => return None,
+    }
+    Some(out)
 }
 
 /// macOS 밖에서 운영체제 명령으로 띄운다.
@@ -632,7 +690,7 @@ mod macos {
 
 #[cfg(test)]
 mod tests {
-    use super::{Click, Target, decode, encode};
+    use super::{Click, Target, action_click, decode, encode, launch};
     use std::path::PathBuf;
 
     #[test]
@@ -700,6 +758,29 @@ mod tests {
         ] {
             assert_eq!(decode(text, "L").target, None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn notification_actions_become_clicks() {
+        let click = encode(launch(), 7, Some(&Target::Tab(3)));
+        let open = action_click("default\n", &click, None).unwrap();
+        assert_eq!((open.alert, open.target, open.answer), (Some(7), Some(Target::Tab(3)), None));
+        assert_eq!(action_click("allow\n", &click, Some(9)).unwrap().answer, Some((9, true)));
+        assert_eq!(action_click("deny", &click, Some(9)).unwrap().answer, Some((9, false)));
+        // Dismissed, timed out, or an answer without a pending request: nothing happens.
+        assert_eq!(action_click("", &click, Some(9)), None);
+        assert_eq!(action_click("allow", &click, None), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_actions_keep_text_as_arguments() {
+        let title = "--action=x=y";
+        let command = super::linux::command(title, "body", Some(1));
+        let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let dash = args.iter().position(|a| a == "--").unwrap();
+        assert_eq!(args[dash + 1..], [title.to_owned(), "body".to_owned()]);
+        assert!(args.iter().any(|a| a.starts_with("--action=allow=")));
     }
 
     #[test]
