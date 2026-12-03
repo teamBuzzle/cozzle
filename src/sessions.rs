@@ -82,15 +82,69 @@ pub fn load(roots: &[PathBuf]) -> Vec<Session> {
 }
 
 /// 다시 켤 때 이어서 열 세션 번호. Claude Code는 터미널 앞 프로세스 `pid`가 남긴 세션을 먼저 쓴다.
+#[cfg(test)]
 pub fn resume_id(agent: Agent, pid: Option<u32>, cwd: &Path) -> Option<String> {
-    if agent == Agent::Claude
-        && let Some(info) = pid.and_then(claude_pid_info)
-    {
-        // 세션 정보가 있으면 그 세션만 믿는다. 아직 기록이 없으면 이어 열 것도 없다.
-        let path = claude_pid_session(&info, cwd).filter(|p| p.is_file())?;
-        return Some(path.file_stem()?.to_string_lossy().into_owned());
+    own_resume_id(agent, pid, &|_, _| true).unwrap_or_else(|| latest_id(agent, cwd))
+}
+
+/// The session the tab's own Claude Code process reports: `Some` decides (`Some(None)`: nothing
+/// to resume), `None` when the process left no session file and the folder's latest is the guess.
+/// `owns(pid, id)` says whether that process owns the session (several can report one).
+fn own_resume_id(
+    agent: Agent,
+    pid: Option<u32>,
+    owns: &dyn Fn(u32, &str) -> bool,
+) -> Option<Option<String>> {
+    if agent != Agent::Claude {
+        return None;
     }
-    latest_id(agent, cwd)
+    let pid = pid?;
+    let info = claude_pid_info(pid)?;
+    // 세션 정보가 있으면 그 세션만 믿는다. 아직 기록이 없거나 다른 프로세스가 가진 세션이면 이어 열 것도 없다.
+    let cwd = info["cwd"].as_str().map(PathBuf::from).unwrap_or_default();
+    Some(
+        claude_pid_session(&info, &cwd)
+            .filter(|p| p.is_file())
+            .and_then(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
+            .filter(|id| owns(pid, id)),
+    )
+}
+
+/// Session ids to resume for several tabs (agent, foreground pid, folder), one per tab.
+/// One id goes to one tab only, or the restarted tabs would all open the same session: ids the
+/// tabs' own processes report come first, then the folder's latest session for each tab that
+/// has none, while no other tab took it.
+pub fn resume_ids(
+    tabs: &[(Agent, Option<u32>, &Path)],
+    owns: &dyn Fn(u32, &str) -> bool,
+) -> Vec<Option<String>> {
+    let found = tabs
+        .iter()
+        .map(
+            |(agent, pid, cwd)| match own_resume_id(*agent, *pid, owns) {
+                Some(id) => (true, id),
+                None => (false, latest_id(*agent, cwd)),
+            },
+        )
+        .collect();
+    assign_resume(found)
+}
+
+/// `found` is (reported by the tab's own process, id) per tab.
+fn assign_resume(found: Vec<(bool, Option<String>)>) -> Vec<Option<String>> {
+    let mut taken = std::collections::HashSet::new();
+    let mut out = vec![None; found.len()];
+    for own in [true, false] {
+        for (i, (mine, id)) in found.iter().enumerate() {
+            if *mine == own
+                && let Some(id) = id
+                && taken.insert(id.clone())
+            {
+                out[i] = Some(id.clone());
+            }
+        }
+    }
+    out
 }
 
 /// 이 폴더에서 가장 최근에 쓴 대화형 세션 번호.
@@ -146,7 +200,11 @@ pub fn codex_pid_session(pid: u32) -> Option<PathBuf> {
     const FRESH: Duration = Duration::from_secs(3);
     type Found = HashMap<u32, (std::time::Instant, Option<PathBuf>)>;
     static FOUND: std::sync::Mutex<Option<Found>> = std::sync::Mutex::new(None);
-    let lock = || FOUND.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let lock = || {
+        FOUND
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
     let now = std::time::Instant::now();
     if let Some((_, path)) = lock()
         .as_ref()
@@ -1037,6 +1095,26 @@ mod tests {
     }
 
     /// 실제 기록으로 목록·짝짓기가 되는지 본다. 제목 같은 내용은 찍지 않고 개수와 걸린 시간만 찍는다.
+    #[test]
+    fn restored_tabs_do_not_share_a_session() {
+        let id = |s: &str| Some(s.to_owned());
+        // Two tabs guess the folder's latest session: only the first gets it.
+        assert_eq!(
+            assign_resume(vec![(false, id("a")), (false, id("a"))]),
+            [id("a"), None]
+        );
+        // A tab's own session wins over another tab's guess, whatever the order.
+        assert_eq!(
+            assign_resume(vec![
+                (false, id("a")),
+                (true, id("a")),
+                (true, id("b")),
+                (true, None)
+            ]),
+            [None, id("a"), id("b"), None]
+        );
+    }
+
     /// 폴더는 `COZZLE_SCAN_ROOT`(없으면 지금 폴더). `cargo test -- --ignored --nocapture real_sessions`.
     #[test]
     #[ignore]

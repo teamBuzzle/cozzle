@@ -139,7 +139,89 @@ pub fn tab_session(agent: sessions::Agent, pid: u32, cwd: &Path) -> Option<PathB
 
 /// 이 터미널의 Claude Code 프로세스가 쓰는 세션 기록 파일.
 pub fn session_file(pid: u32, cwd: &Path) -> Option<PathBuf> {
-    known_session(pid, cwd).or_else(|| session_by_start(pid, cwd))
+    match known_session(pid, cwd) {
+        // Another process resumed with the same id may own it; then this tab has no session.
+        Some(path) => path
+            .file_stem()
+            .is_some_and(|id| owns_session(pid, &id.to_string_lossy()))
+            .then_some(path),
+        None => session_by_start(pid, cwd),
+    }
+}
+
+/// Whether the Claude Code process `pid` owns session `id`. Several live processes can report one
+/// session (the same `--resume` id typed in several terminals, by pid file, hook record or
+/// arguments); only the one started last owns it, so the others list no subagents and resume nothing.
+pub fn owns_session(pid: u32, id: &str) -> bool {
+    newest_claim(pid, id, &session_claims())
+}
+
+/// No other claim on `id` started after `pid` (`claims`: pid, start, session id).
+/// A pid missing from the snapshot cannot be judged and keeps its session.
+fn newest_claim(pid: u32, id: &str, claims: &[(u32, SystemTime, String)]) -> bool {
+    let Some(me) = claims
+        .iter()
+        .find(|(p, ..)| *p == pid)
+        .map(|(_, at, _)| (*at, pid))
+    else {
+        return true;
+    };
+    !claims
+        .iter()
+        .any(|(p, at, sid)| *p != pid && sid == id && (*at, *p) > me)
+}
+
+/// Live Claude Code processes and the session each reports: its pid file (with `startedAt`), else
+/// the cozzle hook record, else `--resume`/`--session-id` in its arguments. One `ps` per
+/// `FRESH`, shared by every tab.
+fn session_claims() -> Vec<(u32, SystemTime, String)> {
+    const FRESH: Duration = Duration::from_secs(2);
+    type Snapshot = (std::time::Instant, Vec<(u32, SystemTime, String)>);
+    static LAST: std::sync::Mutex<Option<Snapshot>> = std::sync::Mutex::new(None);
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, claims)) = last.as_ref()
+        && at.elapsed() < FRESH
+    {
+        return claims.clone();
+    }
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-A", "-o", "pid=,etime=,args="])
+        .output()
+    else {
+        return Vec::new();
+    };
+    let now = SystemTime::now();
+    let claims: Vec<_> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid: u32 = words.next()?.parse().ok()?;
+            let etime = parse_etime(words.next()?)?;
+            let args: Vec<String> = words.map(str::to_owned).collect();
+            if sessions::agent_of_word(args.first()?) != Some(sessions::Agent::Claude) {
+                return None;
+            }
+            let info = sessions::claude_pid_info(pid);
+            let id = info
+                .as_ref()
+                .and_then(|i| i["sessionId"].as_str().map(str::to_owned))
+                .or_else(|| {
+                    let path = crate::agent_state::hook_transcript(pid)?;
+                    Some(path.file_stem()?.to_string_lossy().into_owned())
+                })
+                .or_else(|| sessions::claude_arg_session(&args))?;
+            // The pid file's millisecond start orders processes started in the same second.
+            let start = info
+                .and_then(|i| i["startedAt"].as_u64())
+                .map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms))
+                .or_else(|| now.checked_sub(Duration::from_secs(etime)))?;
+            Some((pid, start, id))
+        })
+        .collect();
+    *last = Some((std::time::Instant::now(), claims.clone()));
+    claims
 }
 
 /// 프로세스가 남긴 표시로 찾은 세션 기록.
@@ -1366,6 +1448,32 @@ mod tests {
         assert_eq!(live.unwrap().state, State::Running);
         assert_eq!(resumed.unwrap().state, State::Stopped);
         assert_eq!(gone.unwrap().state, State::Stopped);
+    }
+
+    #[test]
+    fn one_session_belongs_to_one_process() {
+        let t = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        // Three live processes resumed with the same id (by pid file, hook record or `--resume`
+        // argument, all the same here): only the one started last owns it.
+        let claims = vec![
+            (10, t(100), "s".to_owned()),
+            (11, t(300), "s".to_owned()),
+            (12, t(200), "s".to_owned()),
+            (13, t(900), "other".to_owned()),
+        ];
+        assert!(newest_claim(11, "s", &claims));
+        assert!(!newest_claim(10, "s", &claims));
+        assert!(!newest_claim(12, "s", &claims));
+        // A process that ended is not in the snapshot and does not count.
+        let rest: Vec<_> = claims.iter().filter(|c| c.0 != 11).cloned().collect();
+        assert!(newest_claim(12, "s", &rest));
+        // A different session is not a claim.
+        assert!(newest_claim(13, "other", &claims));
+        // Same start: the higher pid wins, so exactly one owns it.
+        let tie = vec![(20, t(5), "u".to_owned()), (21, t(5), "u".to_owned())];
+        assert!(newest_claim(21, "u", &tie) && !newest_claim(20, "u", &tie));
+        // A pid the snapshot does not have keeps its session.
+        assert!(newest_claim(99, "s", &claims));
     }
 
     #[test]

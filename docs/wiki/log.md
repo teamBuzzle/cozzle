@@ -5,6 +5,7 @@
 * **Update**: Side Panels (EN and KO): agent and terminal notification titles name the source tab (with its workspace when several are open) instead of only the workspace.
 * **Create**: For organizations (EN and KO): managed policy read from a macOS configuration profile, `HKLM\Software\Policies\Buzzle\cozzle` or a root-owned `/etc/cozzle/policy.json`, with the keys `bypassPermissions`, `allowedAgents`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `fanOut`, `editorAgentActions`, `auditLog` and `auditLogPath`; the local audit log (JSONL, 0600, 10 MB × 5 rotation) with its event schema and redaction rules; proxy and company root certificates for the app's own requests and for terminals.
 * **Update**: Settings, Cozzle CLI and Security and Privacy (EN and KO): **Audit log** setting, rows locked with **Managed by your organization**, `cozzle settings --scope policy` and the `managed` list, proxy handling of the update check and avatars.
+* **Update**: AI Agents (EN and KO): when several running Claude Code processes report one session, only the newest owns it, so other tabs no longer list the same subagents and a restart resumes that session in one tab only.
 
 ## 2026-12-01
 

@@ -8607,9 +8607,13 @@ type ResumeAsk = (usize, usize, sessions::Agent, Option<u32>);
 /// Looks up the session each agent tab resumes. Reads session files, so not for the UI thread
 /// outside quitting.
 fn fill_resume(saved: &mut crate::session::Saved, asks: Vec<ResumeAsk>) {
-    for (w, t, agent, pid) in asks {
-        let tab = &mut saved.workspaces[w].tabs[t];
-        tab.resume = sessions::resume_id(agent, pid, &tab.cwd).map(|id| (agent, id));
+    let tabs: Vec<(sessions::Agent, Option<u32>, &Path)> = asks
+        .iter()
+        .map(|(w, t, agent, pid)| (*agent, *pid, saved.workspaces[*w].tabs[*t].cwd.as_path()))
+        .collect();
+    let ids = sessions::resume_ids(&tabs, &crate::subagents::owns_session);
+    for ((w, t, agent, _), id) in asks.into_iter().zip(ids) {
+        saved.workspaces[w].tabs[t].resume = id.map(|id| (agent, id));
     }
 }
 
