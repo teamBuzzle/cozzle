@@ -1,0 +1,17 @@
+#!/bin/sh
+# A stand-in for `ssh` in checks: no network, no sshd. It drops the options up to `--`, logs them to
+# $FAKE_SSH_LOG, and runs the remote command here with `sh`, the way a server's login shell would.
+#   PATH="<dir holding this file as ssh>:$PATH"
+while [ $# -gt 0 ] && [ "$1" != "--" ]; do
+  [ -n "${FAKE_SSH_LOG-}" ] && printf '%s\n' "$1" >> "$FAKE_SSH_LOG"
+  shift
+done
+[ "${1-}" = "--" ] || { echo "fake-ssh: no --" >&2; exit 255; }
+shift
+if [ -n "${FAKE_SSH_DOWN-}" ] && [ -e "$FAKE_SSH_DOWN" ]; then
+  [ -n "${FAKE_SSH_LOG-}" ] && echo "refused" >> "$FAKE_SSH_LOG"
+  echo "fake-ssh: connection refused" >&2
+  exit 255
+fi
+shift # destination
+exec /bin/sh -c "$*"
