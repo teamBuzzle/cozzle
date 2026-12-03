@@ -7,6 +7,8 @@ license = "MIT"
 repository = "https://github.com/teamBuzzle/cozzle"
 
 [dependencies]
+# Line diff for the editor's change bars (already built for the editor component).
+similar = "2.7"
 gpui-cn = { version = "0.9", features = ["ghostty", "jetbrains-mono", "webview"] }
 # Syntax highlighting in editor tabs. JSON comes with the tree-sitter base feature.
 gpui-kit = { version = "0.8", features = [

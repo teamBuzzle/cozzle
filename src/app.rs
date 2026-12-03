@@ -3737,6 +3737,7 @@ impl CozzleApp {
             crate::lsp::attach(&editor, path, project, window, cx);
         }
         crate::blame::attach(&editor, path, cx);
+        crate::git_gutter::attach(&editor, path, cx);
         cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if !matches!(event, InputEvent::Change) {
                 return;
@@ -7115,6 +7116,7 @@ impl CozzleApp {
                         .when(!markdown_shown && self.settings.editor_inline_blame, |d| {
                             d.children(crate::blame::overlay(editor))
                         })
+                        .when(!markdown_shown, |d| d.children(crate::git_gutter::overlay(editor)))
                         .children(self.render_agent_card(tab.id, cx))
                         .when(!markdown_shown, |d| {
                             crate::lsp::INLINE_PROBLEMS

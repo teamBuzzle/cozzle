@@ -156,6 +156,13 @@ Where it goes:
 
 Reasons are short: the file or its folder no longer exists, no permission for this file, the disk is full, the disk is read-only, a folder and not a file. Other errors show the system message in parentheses. Tabs without unsaved changes reload by themselves when the file changes on disk.
 
+## Changes since the last commit
+
+In a Git repository, a thin bar at the left edge of the gutter marks lines that differ from the last commit: green for added lines, yellow for changed lines, and a short red mark where lines were deleted. Unsaved edits count. The bars update shortly after you stop typing.
+
+- **Revert Change** in the command palette puts the change at the cursor back to the committed lines, as one undo step. It changes the editor only; save to write it.
+- New files that Git does not track show no bars.
+
 ## Commit info for the cursor line
 
 In a Git repository, the line with the cursor shows a dim note after its end: the author, how long ago, and the commit summary, such as `Jane Doe, 3 days ago • fix: keep scroll`.[^blame]

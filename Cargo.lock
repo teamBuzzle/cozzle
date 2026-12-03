@@ -1268,6 +1268,7 @@ dependencies = [
  "serde_json",
  "sha1_smol",
  "sha2 0.11.2",
+ "similar",
  "smol",
  "toon-format",
  "tree-sitter",

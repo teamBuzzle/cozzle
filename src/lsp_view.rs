@@ -524,6 +524,11 @@ pub(super) fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     .on_action(cx.listener(|this: &mut A, _: &code_editor::GoToSymbolInFile, window, cx| {
         this.symbols_in_file(window, cx)
     }))
+    .on_action(cx.listener(|this: &mut A, _: &code_editor::RevertChange, window, cx| {
+        if let Some(editor) = this.active_editor() {
+            crate::git_gutter::revert_at_cursor(&editor, window, cx);
+        }
+    }))
     .on_action(cx.listener(|this: &mut A, _: &code_editor::ShowProblems, window, cx| {
         this.show_problems(window, cx)
     }))

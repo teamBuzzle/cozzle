@@ -54,6 +54,7 @@ actions!(
         NavigateBack,
         NavigateForward,
         ShowProblems,
+        RevertChange,
     ]
 );
 
@@ -285,6 +286,7 @@ fn more_keys() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
         ),
         ("", "", tr("editor.key.toggle_whitespace"), Box::new(ToggleWhitespace)),
         ("", "", tr("editor.key.show_problems"), Box::new(ShowProblems)),
+        ("", "", tr("editor.key.revert_change"), Box::new(RevertChange)),
     ]
 }
 
