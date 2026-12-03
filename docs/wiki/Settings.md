@@ -40,7 +40,7 @@ Open Settings with the gear button at the top of the right panel, or press `⌘,
 
 ## Your settings and project overrides
 
-Every change in Settings is your own setting, used in every project. A project can override some settings for itself. The value in effect is your organization's policy first, then the project's override, then your setting, then the default.[^settings]
+A setting can be saved for all projects or only for the open project. The value in effect is your organization's policy first, then the project's value, then your value for all projects, then the default.[^settings]
 
 | Who sets it | File | Applies to |
 |---|---|---|
@@ -49,9 +49,10 @@ Every change in Settings is your own setting, used in every project. A project c
 | You | `~/.config/cozzle/settings.json` | Every project, for each setting the project does not override |
 
 - Each row shows the value in effect.
-- With a project open, the General, Agent, Terminal and Browser pages start with the project's name, **Overrides your settings**, and **Override…**. **Override…** lists the settings on that page a project file can hold; pick one to give the project its own value, starting from the value in use. Settings a project cannot override are not listed and have no project control.
-- An overridden row shows a blue dot with the project's name and **Revert**. Changing that row changes the project's value. **Revert** (**Use Your Setting**) removes the override.
-- cozzle creates `.cozzle/settings.json` with the project's first override and shows **Created .cozzle/settings.json** with **Show**, which opens the file in an editor tab. cozzle does not add the file to `.gitignore`, so your team can share it.
+- With a project open, the top of Settings shows **Save for all | Save to project**. It starts on **Save for all**, and you can switch it for each open project. Point at **Save to project** to see the file it writes.
+- While **Save to project** is on, a change to a setting the project file can hold goes to `.cozzle/settings.json`. A setting it cannot hold still saves for all projects, and its row says **All projects only**.
+- A row whose value comes from the project file shows a blue dot with the project's name and **Revert**. **Revert** (**Use the value for all projects**) removes the key from the project file. Changing that row with **Save for all** on saves your value for all projects, and the row says **Project value still applies** because the project's value still wins.
+- cozzle creates `.cozzle/settings.json` with the project's first value and shows **Created .cozzle/settings.json** with **Show**, which opens the file in an editor tab. cozzle does not add the file to `.gitignore`, so your team can share it.
 - Open terminals and browser tabs use the values of their own project. When a file changes outside cozzle, cozzle reads it again within a few seconds.
 - Both files accept `//` and `/* */` comments and trailing commas.
 
@@ -61,8 +62,8 @@ A project file comes with the repository, so someone else can write it. cozzle l
 |---|---|
 | Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, scroll speed, new tab folder, scrollback; browser search engine, new tab viewport size, zoom; usage gauge; commit info for the cursor line; problems at the end of the line |
 | Managed by your organization | A row your organization's policy fixes shows the enforced value, cannot be changed, and says **Managed by your organization**. The policy wins over both files. See [For organizations](For-Organizations.md) |
-| Safer value only | Run without permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing an override the other way saves it as your setting, removes the override, and shows **Saved as your setting** |
-| Yours only (no override) | Language, shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications and their kinds and sound, check for updates automatically, shortcuts, extensions |
+| Safer value only | Run without permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing them the other way with **Save to project** on saves for all projects, removes the project value, and shows **Saved for all projects** |
+| All projects only | Language, shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications and their kinds and sound, check for updates automatically, shortcuts, extensions |
 
 - Keys that are not accepted are ignored, and a notification tells you. A file that cannot be read is ignored as a whole, and Settings does not overwrite it.
 - cozzle neither reads nor writes the `.cozzle` folder or the settings file if it is a symbolic link.

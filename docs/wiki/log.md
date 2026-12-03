@@ -3,6 +3,7 @@
 ## 2026-12-03
 
 * **Update**: AI Agents (EN and KO): the **Working** label pulses instead of a separate dot.
+* **Update**: Settings (EN and KO), README (8 languages): the per-page project bar and **Override…** are replaced by one **Save for all | Save to project** control at the top of Settings (only with a project open, starts on **Save for all**). With **Save to project**, settings a project file can hold go to `.cozzle/settings.json`; the rest still save for all projects and their rows say **All projects only**. Rows whose value comes from the project keep the project's name with **Revert**. Precedence: policy, project, all projects, default.
 * **Update**: AI Agents (EN and KO): when several running Claude Code processes report one session, only the newest one's tab gets that session's state, **Done**, notifications, AI edits and context usage; older processes' hooks and status lines no longer overwrite the shared records, and a turn ending in one tab no longer clears another tab's request card.
 * **Update**: Settings › Permissions: Camera and Microphone ask for access first (macOS lists an app only after it asks); Automation has no button because cozzle never controls other apps itself.
 

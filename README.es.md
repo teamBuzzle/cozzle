@@ -155,7 +155,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - Reemplaza una coincidencia, un archivo o todo.
 
 **Ajustes y actualizaciones** ([detalles](docs/wiki/Settings.md))
-- Los ajustes son tuyos en todos los proyectos. Un proyecto puede sobrescribir algunos en un archivo que tu equipo puede compartir.
+- Guarda los ajustes **para todos** los proyectos o **en el proyecto**, en un archivo que tu equipo puede compartir; lo eliges arriba en Ajustes.
 - Busca los ajustes por su nombre.
 - La interfaz está en 8 idiomas y sigue el idioma del sistema por defecto.
 - **Permisos** muestra lo que cozzle puede usar en macOS; **Cámara** y **Micrófono** piden acceso a macOS primero, para los sitios web que los necesitan ([detalles](docs/wiki/Settings.md)).

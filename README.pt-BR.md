@@ -155,7 +155,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Substitua uma ocorrência, um arquivo ou tudo.
 
 **Configurações e atualizações** ([detalhes](docs/wiki/Settings.md))
-- As configurações são suas em todos os projetos. Um projeto pode substituir algumas em um arquivo que sua equipe pode compartilhar.
+- Salve as configurações **para todos** os projetos ou **no projeto**, em um arquivo que sua equipe pode compartilhar; a escolha fica no topo das Configurações.
 - Busque as configurações pelo nome.
 - A interface está em 8 idiomas e segue o idioma do sistema por padrão.
 - **Permissões** mostra o que o cozzle pode usar no macOS; **Câmera** e **Microfone** pedem acesso ao macOS primeiro, para os sites que precisam deles ([detalhes](docs/wiki/Settings.md)).

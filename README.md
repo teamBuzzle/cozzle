@@ -155,7 +155,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Replace one match, one file or everything.
 
 **Settings and updates** ([details](docs/wiki/Settings.md))
-- Settings are yours in every project. A project can override some of them in a file your team can share.
+- Pick where settings are saved at the top of Settings: **Save for all** projects, or **Save to project** in a file your team can share.
 - Search the settings by name.
 - The interface comes in 8 languages and follows the system language by default.
 - **Permissions** shows what cozzle may use on macOS; **Camera** and **Microphone** ask macOS for access first, for websites that need them ([details](docs/wiki/Settings.md)).

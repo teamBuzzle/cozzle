@@ -378,6 +378,8 @@ pub struct Workspace {
     pub marks_busy: bool,
     /// `.cozzle/settings.json`이 사용자 설정을 덮어쓰는 값.
     pub settings: crate::settings::Overlay,
+    /// Where the Settings screen saves edits while this project is open. Starts at all projects.
+    pub save_target: crate::settings::SaveTarget,
     /// 이 폴더가 git worktree면 그 원래 저장소. 사이드바에서 원래 저장소 아래에 묶어 보인다.
     pub worktree_of: Option<PathBuf>,
     /// worktree의 (브랜치, 커밋 안 한 변경 수). 뒤에서 읽어 채운다.
@@ -410,6 +412,7 @@ impl Workspace {
             marks: FileMarks::default(),
             marks_busy: false,
             settings,
+            save_target: Default::default(),
             worktree_of,
             worktree: None,
             layout: Default::default(),

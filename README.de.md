@@ -155,7 +155,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Ersetze einen Treffer, eine Datei oder alles.
 
 **Einstellungen und Updates** ([Details](docs/wiki/Settings.md))
-- Einstellungen sind deine, in jedem Projekt. Ein Projekt kann einige davon in einer Datei überschreiben, die dein Team teilen kann.
+- Speichere Einstellungen oben in den Einstellungen **Für alle** Projekte oder **Im Projekt**, in einer Datei, die dein Team teilen kann.
 - Durchsuche die Einstellungen nach Namen.
 - Die Oberfläche gibt es in 8 Sprachen; standardmäßig folgt sie der Systemsprache.
 - **Rechte** zeigt, was cozzle unter macOS nutzen darf; **Kamera** und **Mikrofon** fragen macOS zuerst um Zugriff, für Websites, die sie brauchen ([Details](docs/wiki/Settings.md)).

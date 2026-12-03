@@ -1030,54 +1030,58 @@ impl CozzleApp {
         self.write_settings(cx, change);
     }
 
-    /// Applies `change` to the values in use and saves each changed key: your own setting, unless this
-    /// project overrides that key (`settings::split_changes`).
+    /// Applies `change` to the values in use and saves each changed key where the save target says
+    /// (`settings::route`). Without an open project everything goes to the user file.
     fn write_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         let w = self.active_workspace;
         let before = self.settings_for(w);
         let mut after = before.clone();
         change(&mut after);
         let changes = before.changes(&after);
-        let (project, user, moved) = match self.workspaces.get(w) {
-            Some(ws) => settings::split_changes(&ws.settings, changes),
-            None => (Default::default(), changes, Vec::new()),
+        let policy = crate::policy::current();
+        let empty = settings::Overlay::default();
+        let (target, overlay) = match self.workspaces.get(w) {
+            Some(ws) => (ws.save_target, &ws.settings),
+            None => (settings::SaveTarget::All, &empty),
         };
+        let routed = settings::route(target, overlay, changes, |key| policy.locks(key));
         let mut error = None;
-        if !user.is_empty() {
-            self.user_settings = self.user_settings.with_values(&user);
+        if !routed.user.is_empty() {
+            self.user_settings = self.user_settings.with_values(&routed.user);
             error = self.user_settings.save().err();
             self.user_stamp = settings::user_stamp();
         }
-        if !project.is_empty()
+        let mut created = false;
+        if !routed.project.is_empty()
             && let Some(ws) = self.workspaces.get_mut(w)
-            && let Err(e) = ws.settings.update(&ws.root, &project)
         {
-            let target = Some(crate::notify::Target::Settings(ws.root.clone()));
-            self.alert_at(target, scope_words::save_failed(), e.clone(), true);
-            error = Some(e);
+            let existed = ws.settings.exists();
+            let saved = ws.settings.update(&ws.root, &routed.project);
+            created = !existed && ws.settings.exists();
+            if let Err(e) = saved {
+                let target = Some(crate::notify::Target::Settings(ws.root.clone()));
+                self.alert_at(target, scope_words::save_failed(), e.clone(), true);
+                error = Some(e);
+            }
         }
         self.settings_error = error;
-        if let Some(key) = moved.last() {
+        // Say so when a change landed somewhere other than the target picked, or did not take effect.
+        if created {
+            self.show_settings_notice(None, scope_words::created(), cx);
+        } else if let Some(key) = routed.moved.last() {
             self.show_settings_notice(Some(key.clone()), scope_words::saved_all(), cx);
+        } else if let Some(key) = routed.shadowed.last() {
+            self.show_settings_notice(Some(key.clone()), scope_words::project_wins(), cx);
         }
         self.apply_settings(cx);
     }
 
-    /// Starts a project override of `key` with the value in use (or a safeguard's safer value).
-    fn override_setting(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(value) = settings::override_value(key, &self.settings) else {
-            return;
-        };
-        let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
-            return;
-        };
-        let existed = ws.settings.exists();
-        let changes = std::collections::BTreeMap::from([(key.to_owned(), value)]);
-        self.settings_error = ws.settings.update(&ws.root, &changes).err();
-        if !existed && ws.settings.exists() {
-            self.show_settings_notice(None, scope_words::created(), cx);
+    /// Picks where the Settings screen saves while this project is open.
+    fn set_save_target(&mut self, target: settings::SaveTarget, cx: &mut Context<Self>) {
+        if let Some(ws) = self.workspaces.get_mut(self.active_workspace) {
+            ws.save_target = target;
         }
-        self.apply_settings(cx);
+        cx.notify();
     }
 
     /// 설정 줄 밑(`key`)이나 화면 위(`None`)에 한마디를 몇 초 띄운다.

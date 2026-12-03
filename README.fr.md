@@ -155,7 +155,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Remplacez une occurrence, un fichier ou tout.
 
 **Réglages et mises à jour** ([détails](docs/wiki/Settings.md))
-- Les réglages sont les vôtres dans tous les projets. Un projet peut en remplacer certains dans un fichier que votre équipe peut partager.
+- Enregistrez les réglages **pour tous** les projets ou **dans le projet**, dans un fichier que votre équipe peut partager ; le choix est en haut des Réglages.
 - Cherchez un réglage par son nom.
 - L'interface existe en 8 langues et suit la langue du système par défaut.
 - **Autorisations** montre ce que cozzle peut utiliser sur macOS ; **Caméra** et **Micro** demandent d'abord l'accès à macOS, pour les sites web qui en ont besoin ([détails](docs/wiki/Settings.md)).

@@ -252,8 +252,8 @@ fn matching(query: &str) -> Vec<(SettingsTab, &'static str, &'static str)> {
         .collect()
 }
 
-/// 설정 범위 화면의 말. 범위 이름은 둘뿐이다: "이 프로젝트"(`.cozzle/settings.json`)와
-/// "모든 프로젝트"(`~/.config/cozzle/settings.json`).
+/// Words for where settings are saved: the project (`.cozzle/settings.json`) or all projects
+/// (`~/.config/cozzle/settings.json`).
 pub(super) mod scope_words {
     use crate::i18n::tr;
 
@@ -271,6 +271,18 @@ pub(super) mod scope_words {
     }
     pub fn saved_all() -> &'static str {
         tr("app.scope_words.saved_all")
+    }
+    pub fn project_wins() -> &'static str {
+        tr("app.scope_words.project_wins")
+    }
+    pub fn save_all() -> &'static str {
+        tr("app.scope_words.save_all")
+    }
+    pub fn save_project() -> &'static str {
+        tr("app.scope_words.save_project")
+    }
+    pub fn all_only() -> &'static str {
+        tr("app.scope_words.all_only")
     }
     pub fn save_failed() -> &'static str {
         tr("app.scope_words.save_failed")
@@ -540,6 +552,7 @@ impl CozzleApp {
                     .flex()
                     .flex_col()
                     .child(div().pb(px(8.)).child(search))
+                    .when(show_scope, |d| d.children(self.render_save_target(cx)))
                     .child(
                         div()
                             .id("settings-scroll")
@@ -555,9 +568,6 @@ impl CozzleApp {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(tab.label()),
                                 )
-                            })
-                            .when(!searching && tab.has_scope(), |d| {
-                                d.children(self.render_project_bar(tab, cx))
                             })
                             .child(crate::motion::appear(
                                 body,
@@ -1595,24 +1605,52 @@ impl CozzleApp {
             .or_else(|| self.settings_error.clone())
     }
 
-    /// The open project's line above a settings page: its name, what its overrides do, and
-    /// **Override…**, a menu of this page's settings the project file may hold. Edits otherwise go to
-    /// your own settings, so there is no per-page switch. None without an open project.
-    fn render_project_bar(&self, tab: SettingsTab, cx: &Context<Self>) -> Option<Div> {
+    /// Where edits are saved, once at the top of the panel: "Save for all | Save to project". Only
+    /// with an open project. Segments share the width and their labels wrap, so a narrow panel never
+    /// overlaps them. Below it: the project file just created (with Show) or why it cannot be used.
+    fn render_save_target(&self, cx: &Context<Self>) -> Option<Div> {
         use scope_words as w;
         let ws = self.workspaces.get(self.active_workspace)?;
-        let policy = crate::policy::current();
-        let open: Vec<(&'static str, &'static str)> = SECTIONS
-            .iter()
-            .filter(|s| s.tab == tab)
-            .flat_map(|s| s.rows.iter().copied())
-            .filter(|(key, _)| {
-                !ACTIONS.contains(key)
-                    && !settings::user_only(key)
-                    && !policy.locks(key)
-                    && !ws.settings.has(key)
-            })
-            .collect();
+        let segment = |to: settings::SaveTarget, label: &'static str| {
+            let on = ws.save_target == to;
+            let id = format!("settings-save-{to:?}");
+            let seg = div()
+                .id(SharedString::from(id.clone()))
+                .flex_1()
+                .min_w(px(0.))
+                .min_h(px(22.))
+                .px(px(6.))
+                .py(px(2.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_center()
+                .rounded(px(4.))
+                .text_size(px(theme::TEXT_CAPTION))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if on {
+                    rgb(0xFFFFFF)
+                } else {
+                    theme::text_secondary()
+                })
+                .when(on, |s| s.bg(theme::segment_on()))
+                .when(!on, |s| s.hover(|s| s.text_color(theme::text())))
+                .child(label);
+            focusable(seg, &self.settings_focus(&id, cx))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_save_target(to, cx)))
+        };
+        let tip_text = tr_args("app.scope_words.project_tip", &[("name", &ws.name)]);
+        let track = div()
+            .flex()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(theme::RADIUS_CONTROL))
+            .bg(theme::segment_track())
+            .child(segment(settings::SaveTarget::All, w::save_all()))
+            .child(
+                segment(settings::SaveTarget::Project, w::save_project())
+                    .tooltip(move |_, cx| cx.new(|_| Tip(tip_text.clone().into())).into()),
+            );
         // Creating the project file shows here for a few seconds, with Show.
         let created = self
             .settings_notice
@@ -1622,9 +1660,11 @@ impl CozzleApp {
                 let root = ws.root.clone();
                 crate::motion::appear(
                     div()
+                        .px(px(2.))
                         .flex()
+                        .flex_wrap()
                         .items_center()
-                        .gap(px(8.))
+                        .gap_x(px(8.))
                         .text_size(px(theme::TEXT_CAPTION))
                         .text_color(theme::text_secondary())
                         .child(n.text)
@@ -1645,68 +1685,22 @@ impl CozzleApp {
                     ("settings-notice", n.id),
                     crate::motion::FADE,
                 )
-                .into_any_element()
             });
-        let name = div()
-            .flex()
-            .flex_col()
-            .gap(px(1.))
-            .min_w(px(0.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(theme::TEXT_SMALL))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(icon("folder", 12., theme::text_muted()))
-                    .child(ws.name.clone()),
-            )
-            .child(created.unwrap_or_else(|| {
-                caption(tr("app.scope_words.bar_caption")).into_any_element()
-            }));
-        let button = (!open.is_empty() && ws.settings.error.is_none()).then(|| {
-            let hint = tr_args("app.scope_words.override_tip", &[("name", &ws.name)]);
-            self.settings_button("settings-override", tr("app.scope_words.override"), cx)
-                .flex_shrink_0()
-                .tooltip(move |_, cx| cx.new(|_| Tip(hint.clone().into())).into())
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    let list = open
-                        .iter()
-                        .map(|&(key, title)| {
-                            menu::item(tr(title), move |this: &mut CozzleApp, _, cx| {
-                                this.override_setting(key, cx)
-                            })
-                        })
-                        .collect();
-                    this.open_menu(event.position(), list, cx);
-                }))
-        });
         Some(
             div()
-                .mb(px(6.))
+                .pb(px(8.))
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(
-                    div()
-                        .px(px(10.))
-                        .py(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(10.))
-                        .rounded(px(theme::RADIUS_CONTROL))
-                        .bg(theme::segment_track())
-                        .child(name)
-                        .children(button),
-                )
+                .child(track)
+                .children(created)
                 .children(self.settings_problem().map(|e| status_line(e, true).px(px(2.)))),
         )
     }
 
-    /// 이름 밑에 붙는 값의 출처 한 줄. `key`는 settings.json의 키(브라우저는 `browser.zoom`처럼).
-    /// Ghostty 값이면 "Ghostty", 이 프로젝트 값이면 파란 점·"이 프로젝트"와 되돌리기 단추, 방금 저장한 곳의 한마디.
+    /// The line under a row's name about where its value comes from (`key` as in settings.json):
+    /// "Ghostty", the project name with Revert for a project value, "All projects only" for a key a
+    /// project file cannot hold while saving to the project, or a short notice after a save.
     fn scope_tag(&self, key: &'static str, cx: &Context<Self>) -> Option<AnyElement> {
         use scope_words as w;
         if ACTIONS.contains(&key) {
@@ -1714,6 +1708,7 @@ impl CozzleApp {
         }
         let line = || {
             div()
+                .min_w(px(0.))
                 .flex()
                 .items_center()
                 .gap(px(5.))
@@ -1741,9 +1736,15 @@ impl CozzleApp {
             );
         }
         let ws = self.workspaces.get(self.active_workspace)?;
+        // A policy-fixed row already says so; neither file decides its value.
+        if crate::policy::current().locks(key) {
+            return None;
+        }
         let overridden = ws.settings.has(key);
         if !overridden && notice.is_none() {
-            return None;
+            let all_only =
+                ws.save_target == settings::SaveTarget::Project && settings::user_only(key);
+            return all_only.then(|| caption(w::all_only()).into_any_element());
         }
         let text = |text: &'static str| match notice {
             Some(n) => crate::motion::appear(
@@ -1779,7 +1780,7 @@ impl CozzleApp {
                 .child(dot())
                 .child(match notice {
                     Some(n) => text(n.text),
-                    None => div().child(name).into_any_element(),
+                    None => div().min_w(px(0.)).truncate().child(name).into_any_element(),
                 })
                 .child(
                     focusable(reset, &self.settings_focus(&id, cx))

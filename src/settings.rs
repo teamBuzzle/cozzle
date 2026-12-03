@@ -515,39 +515,56 @@ pub fn user_only(key: &str) -> bool {
     !WORKSPACE_KEYS.contains(&key) && safer_value(key).is_none()
 }
 
-/// Splits changed keys between the project file and the user file. Your own setting is the default;
-/// a key this project already overrides keeps editing the override. A weaker safeguard value cannot stay
-/// in a project file, so it becomes your setting and the override goes (`moved`).
-/// Returns (project changes, user changes, moved keys). Pass the project changes to `Overlay::update`,
-/// which drops the keys it cannot hold.
-#[allow(dead_code)] // app only
-pub fn split_changes(
-    overlay: &Overlay,
-    changes: BTreeMap<String, Value>,
-) -> (BTreeMap<String, Value>, BTreeMap<String, Value>, Vec<String>) {
-    let (project, mut user): (BTreeMap<_, _>, BTreeMap<_, _>) =
-        changes.into_iter().partition(|(key, _)| overlay.has(key));
-    let moved: Vec<String> = project
-        .iter()
-        .filter(|(key, value)| !allowed(key, value))
-        .map(|(key, _)| key.clone())
-        .collect();
-    for key in &moved {
-        user.insert(key.clone(), project[key].clone());
-    }
-    (project, user, moved)
+/// Where the Settings screen saves edits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SaveTarget {
+    /// The user file, for every project.
+    #[default]
+    All,
+    /// The open project's `.cozzle/settings.json`, for the keys it may hold.
+    Project,
 }
 
-/// The value a new project override of `key` starts with: the value in use, or for a safeguard its
-/// safer value. `None` for a key a project file cannot hold.
+/// Changed keys sorted by file.
+#[derive(Debug, Default, PartialEq)]
+pub struct Routed {
+    pub project: BTreeMap<String, Value>,
+    pub user: BTreeMap<String, Value>,
+    /// A safeguard set to a weaker value while saving to the project: it went to the user file
+    /// (a project file holds only the safer value) and the project override, if any, goes.
+    pub moved: Vec<String>,
+    /// Saved to the user file while the project file overrides the key, so the value in use stays.
+    pub shadowed: Vec<String>,
+}
+
+/// Sorts `changes` by `target`. Keys the policy `locked` are dropped, since the policy value wins.
+/// Keys a project file cannot hold go to the user file whatever the target. Pass `project` to
+/// `Overlay::update`, which removes an override whose new value it cannot hold.
 #[allow(dead_code)] // app only
-pub fn override_value(key: &str, shown: &Settings) -> Option<Value> {
-    if user_only(key) {
-        return None;
+pub fn route(
+    target: SaveTarget,
+    overlay: &Overlay,
+    changes: BTreeMap<String, Value>,
+    locked: impl Fn(&str) -> bool,
+) -> Routed {
+    let mut out = Routed::default();
+    for (key, value) in changes {
+        if locked(&key) {
+            continue;
+        }
+        if target == SaveTarget::Project && allowed(&key, &value) {
+            out.project.insert(key, value);
+            continue;
+        }
+        if target == SaveTarget::Project && !user_only(&key) {
+            out.moved.push(key.clone());
+            out.project.insert(key.clone(), value.clone());
+        } else if overlay.has(&key) {
+            out.shadowed.push(key.clone());
+        }
+        out.user.insert(key, value);
     }
-    safer_value(key)
-        .map(Value::Bool)
-        .or_else(|| flat(&shown.to_json()).remove(key))
+    out
 }
 
 /// 설정 JSON을 점으로 이은 키(`browser.zoom`) 한 줄씩으로 편다.
@@ -804,7 +821,8 @@ impl Settings {
         }
     }
 
-    /// These settings with the organization's policy applied on top (policy > user > project).
+    /// These settings with the organization's policy applied on top. Applied after `with_overlay`, so
+    /// the value in use is policy > project file > user file > default.
     pub fn managed(self) -> Self {
         self.with_policy(&crate::policy::current())
     }
@@ -1514,26 +1532,59 @@ mod tests {
     }
 
     #[test]
-    fn changes_go_to_your_setting_unless_the_project_overrides_the_key() {
+    fn save_target_routes_allowlisted_keys_and_skips_locked_ones() {
         let mut overlay = Overlay::default();
         overlay.values.insert("terminalFontSize".into(), json!(15));
         overlay.values.insert("terminalPasteWarning".into(), json!(true));
-        let changes = BTreeMap::from([
-            ("terminalFontSize".to_owned(), json!(18)),
-            ("terminalTheme".to_owned(), json!("light")),
-            ("terminalPasteWarning".to_owned(), json!(false)),
-        ]);
-        let (project, user, moved) = split_changes(&overlay, changes);
-        assert_eq!(project.keys().collect::<Vec<_>>(), ["terminalFontSize", "terminalPasteWarning"]);
-        // A weaker safeguard leaves the project and becomes your setting.
-        assert_eq!(user.keys().collect::<Vec<_>>(), ["terminalPasteWarning", "terminalTheme"]);
-        assert_eq!(moved, ["terminalPasteWarning"]);
-        // Overrides start from the value in use; safeguards from their safer value; user-only keys never.
-        let shown = Settings::from_json(&json!({"terminalFontSize": 16, "bypassPermissions": true}));
-        assert_eq!(override_value("terminalFontSize", &shown), Some(json!(16.0)));
-        assert_eq!(override_value("bypassPermissions", &shown), Some(json!(false)));
-        assert_eq!(override_value("terminalShell", &shown), None);
-        assert_eq!(override_value("language", &shown), None);
+        let changes = || {
+            BTreeMap::from([
+                ("terminalFontSize".to_owned(), json!(18)),
+                ("terminalShell".to_owned(), json!("/bin/zsh")),
+                ("terminalPasteWarning".to_owned(), json!(false)),
+                ("bypassPermissions".to_owned(), json!(false)),
+            ])
+        };
+        let keys = |m: &BTreeMap<String, Value>| m.keys().cloned().collect::<Vec<_>>();
+        let locked = |key: &str| key == "bypassPermissions";
+
+        // Project: allowlisted keys to the project file; a user-only key to the user file (no
+        // notice, its row says so); a weaker safeguard to the user file, dropping the override.
+        let r = route(SaveTarget::Project, &overlay, changes(), locked);
+        assert_eq!(keys(&r.project), ["terminalFontSize", "terminalPasteWarning"]);
+        assert_eq!(keys(&r.user), ["terminalPasteWarning", "terminalShell"]);
+        assert_eq!(r.moved, ["terminalPasteWarning"]);
+        assert!(r.shadowed.is_empty());
+
+        // All projects: everything to the user file; keys the project overrides are shadowed.
+        let r = route(SaveTarget::All, &overlay, changes(), locked);
+        assert!(r.project.is_empty());
+        assert_eq!(
+            keys(&r.user),
+            ["terminalFontSize", "terminalPasteWarning", "terminalShell"]
+        );
+        assert_eq!(r.shadowed, ["terminalFontSize", "terminalPasteWarning"]);
+        assert!(r.moved.is_empty());
+        // The policy-locked key went nowhere either way.
+        assert!(!r.user.contains_key("bypassPermissions"));
+    }
+
+    #[test]
+    fn value_in_use_is_policy_then_project_then_user_then_default() {
+        let user = Settings::from_json(&json!({
+            "terminalFontSize": 14,
+            "terminalTheme": "light",
+            "bypassPermissions": true,
+        }));
+        let mut overlay = Overlay::default();
+        overlay.values.insert("terminalFontSize".into(), json!(16));
+        overlay.values.insert("bypassPermissions".into(), json!(false));
+        let (policy, _) = crate::policy::Policy::from_json(&json!({"updateCheck": false}));
+        let shown = user.with_overlay(&overlay).with_policy(&policy);
+        assert_eq!(shown.terminal_font_size, 16.); // project over user
+        assert!(!shown.bypass_permissions); // project over user
+        assert_eq!(shown.to_json()["terminalTheme"], json!("light")); // user
+        assert!(!shown.update_check); // policy over the default
+        assert_eq!(shown.line_height, Settings::default().line_height); // default
     }
 
     #[test]
