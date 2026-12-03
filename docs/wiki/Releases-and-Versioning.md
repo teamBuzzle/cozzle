@@ -54,7 +54,7 @@ Breaking changes (`feat!:` and so on) also raise only the middle part, not 1.0.
 
 At the same time it builds Linux (x86_64 and aarch64, on Ubuntu 24.04) and Windows (x86_64, unsigned) and uploads `cozzle-vX.Y.Z-linux-<arch>.tar.gz` and `cozzle-vX.Y.Z-windows-x86_64.zip`. `SHA256SUMS.txt` covers every file, and `SHA256SUMS.txt.sig` is its Ed25519 signature made with the repository secret `COZZLE_UPDATE_SIGNING_KEY`; without that secret the release fails instead of going out unsigned (see [Security and privacy](Security-and-Privacy.md#update-signatures)). If a Linux or Windows build fails, the release still goes out with the macOS files and the notes say which file is missing.
 
-Separately, the CI workflow runs `cargo build --release` and `cargo test --release` on macOS, Linux (Ubuntu 24.04, x86_64) and Windows on every push to `main`, so a break on one system shows before the next release.[^ci]
+Separately, the CI workflow runs `cargo build --release` and `cargo test --release` on macOS, Linux (Ubuntu 24.04, x86_64) and Windows on every push to `main`, on every pull request to `main` (such as dependency updates) and once a week, so a break on one system shows before the next release. Pull requests run with a read-only token and no repository secrets.[^ci]
 
 > The release bot pushes a commit to `main`. After 9:00, rebase your work branch on `main`.
 

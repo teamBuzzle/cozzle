@@ -5,6 +5,13 @@ name: CI
 on:
   push:
     branches: [main]
+  # Pull requests such as dependency updates. `pull_request` (never `pull_request_target`) runs the
+  # PR code with the read-only token below and without repository secrets.
+  pull_request:
+    branches: [main]
+  # Weekly, so toolchain or system package changes surface even in a quiet week.
+  schedule:
+    - cron: "17 3 * * 1"
   workflow_dispatch:
 
 concurrency:
