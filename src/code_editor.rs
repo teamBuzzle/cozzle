@@ -40,8 +40,24 @@ actions!(
         NextProblem,
         PreviousProblem,
         AskAgent,
+        FindReferences,
+        GoToImplementation,
+        RenameSymbol,
+        FormatDocument,
+        WorkspaceSymbols,
+        ApplyRename,
     ]
 );
+
+/// Opens a file at a place (0-based line, column in characters), such as a definition in
+/// another file or a reference picked in the palette.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = cozzle_editor, no_json)]
+pub struct OpenLocation {
+    pub path: PathBuf,
+    pub line: u32,
+    pub column: u32,
+}
 
 /// "Fix with Agent" on the problem that starts at this byte offset of the active editor.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
@@ -132,6 +148,37 @@ fn key_table() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
             Box::new(AskAgent),
         ),
         (
+            "shift-f12",
+            "shift-f12",
+            tr("editor.key.find_references"),
+            Box::new(FindReferences),
+        ),
+        (
+            "cmd-f12",
+            "ctrl-f12",
+            tr("editor.key.go_to_implementation"),
+            Box::new(GoToImplementation),
+        ),
+        // In an editor F2 renames the symbol; the tab is still renamed from its menu.
+        (
+            "f2",
+            "f2",
+            tr("editor.key.rename_symbol"),
+            Box::new(RenameSymbol),
+        ),
+        (
+            "shift-alt-f",
+            "shift-alt-f",
+            tr("editor.key.format_document"),
+            Box::new(FormatDocument),
+        ),
+        (
+            "cmd-alt-o",
+            "ctrl-alt-o",
+            tr("editor.key.workspace_symbols"),
+            Box::new(WorkspaceSymbols),
+        ),
+        (
             "f8",
             "f8",
             tr("editor.key.next_problem"),
@@ -173,6 +220,27 @@ pub fn key_bindings(cx: &App) -> Vec<KeyBinding> {
         bindings.push(binding);
     }
     bindings
+}
+
+/// Editor commands for the command palette while an editor tab is in front. Keys that only
+/// move between snippet placeholders are left out.
+pub fn palette_commands() -> Vec<crate::shortcuts::Shortcut> {
+    let mut rows: Vec<crate::shortcuts::Shortcut> = key_table()
+        .into_iter()
+        .filter(|(_, _, _, action)| {
+            !action.partial_eq(&TabKey) && !action.partial_eq(&ShiftTabKey)
+        })
+        .map(|(mac, other, label, action)| {
+            let keys = if cfg!(target_os = "macos") { mac } else { other };
+            crate::shortcuts::editor_command(label, keys, action)
+        })
+        .collect();
+    rows.push(crate::shortcuts::editor_command(
+        tr("editor.key.code_actions"),
+        if cfg!(target_os = "macos") { "cmd-." } else { "ctrl-." },
+        Box::new(gpui_kit::component::input::ToggleCodeActions),
+    ));
+    rows
 }
 
 /// (설명, 화면에 적는 키). 설정 패널 목록에 붙인다.

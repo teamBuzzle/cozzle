@@ -106,11 +106,16 @@ See [Terminal](Terminal.md#line-editing-keys-macos): line editing (`⌘←`, `�
 
 ## In the file editor
 
-These work while an editor tab has focus. See [File editor](File-Editor.md).
+These work while an editor tab has focus. In an editor, `F2` renames the symbol instead of the tab. See [File editor](File-Editor.md).
 
 | Action | macOS | Windows and Linux |
 |---|---|---|
 | Go to definition | `F12` or `⌘`-click | `F12` |
+| Go to implementation | `⌘F12` | `Ctrl+F12` |
+| Find references | `⇧F12` | `Shift+F12` |
+| Rename symbol | `F2` | `F2` |
+| Format document | `⇧⌥F` | `Shift+Alt+F` |
+| Go to symbol in workspace | `⌥⌘O` | `Ctrl+Alt+O` |
 | Open completions | `⌃Space` | `Ctrl+Space` |
 | Next or previous problem | `F8`, `⇧F8` | `F8`, `Shift+F8` |
 | Quick fixes at the cursor | `⌘.` | `Ctrl+.` |

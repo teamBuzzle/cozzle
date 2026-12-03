@@ -294,7 +294,13 @@ impl Drop for Pending {
 fn client_capabilities() -> Value {
     json!({
         "general": { "positionEncodings": ["utf-32", "utf-16"] },
-        "workspace": { "configuration": true, "workspaceFolders": true },
+        "workspace": {
+            "configuration": true,
+            "workspaceFolders": true,
+            "symbol": {},
+            // Only text edits are applied; no file creates, renames or deletes.
+            "workspaceEdit": { "documentChanges": true, "resourceOperations": [] },
+        },
         "textDocument": {
             "synchronization": { "didSave": true, "dynamicRegistration": false },
             "completion": {
@@ -314,6 +320,10 @@ fn client_capabilities() -> Value {
                 "signatureInformation": { "documentationFormat": ["markdown", "plaintext"] }
             },
             "definition": { "linkSupport": true },
+            "implementation": { "linkSupport": true },
+            "references": {},
+            "rename": { "prepareSupport": false },
+            "formatting": {},
             "diagnostic": { "dynamicRegistration": false },
             "codeAction": {
                 "codeActionLiteralSupport": {

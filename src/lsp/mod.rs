@@ -15,6 +15,7 @@ mod fallback;
 mod overlay;
 #[cfg(test)]
 mod live_tests;
+pub mod nav;
 mod provider;
 mod rpc;
 mod servers;
@@ -451,6 +452,32 @@ pub fn attach(
         lsp.hover_provider = Some(provider.clone());
         lsp.definition_provider = Some(provider.clone());
         lsp.code_action_providers.push(provider);
+        // A definition in another file opens that file in its own tab.
+        let target_doc = Rc::downgrade(&doc);
+        lsp.show_document = Some(Rc::new(move |params, window, cx| {
+            let Some(doc) = target_doc.upgrade() else {
+                return false;
+            };
+            let (uri, Some(range)) = (params.uri.as_str(), params.selection) else {
+                return false;
+            };
+            if uri == doc.uri {
+                return false;
+            }
+            let found = nav::locations(&json!({"uri": uri, "range": range}), doc.encoding());
+            let Some(place) = found.into_iter().next() else {
+                return false;
+            };
+            window.dispatch_action(
+                Box::new(crate::code_editor::OpenLocation {
+                    path: place.path,
+                    line: place.line,
+                    column: place.column,
+                }),
+                cx,
+            );
+            true
+        }));
         lsp.completion_menu.max_width = px(460.);
         lsp.set_completion_highlighter(Rc::new(provider::highlight));
         cx.notify();
@@ -610,6 +637,11 @@ pub enum Status {
 
 fn doc_of(editor: &Entity<EditorState>) -> Option<Rc<Doc>> {
     DOCS.with(|docs| docs.borrow().get(&editor.entity_id())?.upgrade())
+}
+
+/// Whether a server is ready to answer for this editor, for enabling menu items.
+pub fn ready(editor: &Entity<EditorState>) -> bool {
+    doc_of(editor).is_some_and(|doc| doc.client.borrow().as_ref().is_some_and(|c| c.is_ready()))
 }
 
 /// `None` when the file's language has no server.

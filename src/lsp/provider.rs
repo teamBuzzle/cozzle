@@ -483,8 +483,9 @@ impl DefinitionProvider for Provider {
     }
 }
 
-/// 정의 답(Location · Location[] · LocationLink[])에서 이 파일 안의 것만 편집기 위치로 바꾼다.
-/// 다른 파일로 가는 이동은 앱이 탭을 열어야 해서 아직 다루지 않는다.
+/// Definition answers (Location, Location[] or LocationLink[]) as links. Ranges in this file
+/// become editor positions; links to other files keep server positions, and the editor hands
+/// them to the `show_document` handler, which opens that file.
 fn same_file_links(
     value: &Value,
     uri: &str,
@@ -495,8 +496,11 @@ fn same_file_links(
         Value::Array(list) => list.clone(),
         other => vec![other.clone()],
     };
-    let range = |v: &Value| -> Option<lsp_types::Range> {
+    let range = |v: &Value, here: bool| -> Option<lsp_types::Range> {
         let r: lsp_types::Range = serde_json::from_value(v.clone()).ok()?;
+        if !here {
+            return Some(r);
+        }
         Some(lsp_types::Range::new(
             convert::to_editor(text, &r.start, encoding),
             convert::to_editor(text, &r.end, encoding),
@@ -505,11 +509,9 @@ fn same_file_links(
     list.iter()
         .filter_map(|loc| {
             let target = loc["targetUri"].as_str().or(loc["uri"].as_str())?;
-            if target != uri {
-                return None;
-            }
-            let full = range(&loc["targetRange"]).or_else(|| range(&loc["range"]))?;
-            let selection = range(&loc["targetSelectionRange"]).unwrap_or(full);
+            let here = target == uri;
+            let full = range(&loc["targetRange"], here).or_else(|| range(&loc["range"], here))?;
+            let selection = range(&loc["targetSelectionRange"], here).unwrap_or(full);
             Some(lsp_types::LocationLink {
                 origin_selection_range: None,
                 target_uri: lsp_types::Uri::from_str(target).ok()?,
@@ -865,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn definition_keeps_same_file() {
+    fn definition_links_convert_only_this_file() {
         let uri = "file:///a.rs";
         let text = "fn 가() {}\n";
         let at = |line: u32, a: u32, b: u32| json!({"start": {"line": line, "character": a}, "end": {"line": line, "character": b}});
@@ -874,7 +876,9 @@ mod tests {
             {"uri": "file:///b.rs", "range": at(0, 0, 1)},
         ]);
         let links = same_file_links(&value, uri, text, Encoding::Utf16);
-        assert_eq!(links.len(), 1);
+        assert_eq!(links.len(), 2);
         assert_eq!(links[0].target_selection_range.start, Position::new(0, 3));
+        assert_eq!(links[1].target_uri.as_str(), "file:///b.rs");
+        assert_eq!(links[1].target_selection_range.end, Position::new(0, 1));
     }
 }

@@ -66,6 +66,9 @@ mod term_find;
 mod term_link;
 #[path = "term_scroll.rs"]
 mod term_scroll;
+#[path = "lsp_view.rs"]
+mod lsp_view;
+use lsp_view::PaletteList;
 #[path = "remote_view.rs"]
 mod remote_view;
 #[path = "worktree_view.rs"]
@@ -298,6 +301,8 @@ pub struct CozzleApp {
     /// 보조 키를 누를 때마다 올린다. 늦게 끝난 타이머가 지난 누름에 반응하지 않게 한다.
     hint_press: u64,
     palette: Option<Palette>,
+    /// The rename the palette previews, applied by `ApplyRename`.
+    pending_rename: Option<crate::lsp::nav::WorkspaceEdit>,
     settings_tab: SettingsTab,
     /// 설정 찾기 칸.
     settings_search: Entity<InputState>,
@@ -389,6 +394,7 @@ type RunningAgent = (Option<u32>, PathBuf);
 struct Palette {
     input: Entity<InputState>,
     selected: usize,
+    list: PaletteList,
 }
 
 /// 파일 목록에서 이름을 적는 일.
@@ -679,6 +685,7 @@ impl CozzleApp {
             show_hints: None,
             hint_press: 0,
             palette: None,
+            pending_rename: None,
             settings_tab: SettingsTab::General,
             settings_search,
             settings_advanced: Default::default(),
@@ -2451,6 +2458,7 @@ impl CozzleApp {
                         palette.selected = 0;
                     }
                     let _ = input;
+                    this.palette_changed(window, cx);
                     cx.notify();
                 }
                 _ => {}
@@ -2459,20 +2467,28 @@ impl CozzleApp {
         .detach();
         let focus = input.read(cx).focus_handle(cx);
         focus.focus(window, cx);
-        self.palette = Some(Palette { input, selected: 0 });
+        let editor = self.active_editor().is_some();
+        self.palette = Some(lsp_view::new_palette(input, editor));
         self.close_menu(cx);
         cx.notify();
     }
 
     /// 팔레트 검색어에 맞는 단축키 표의 줄.
-    fn palette_matches(&self, cx: &App) -> Vec<shortcuts::Shortcut> {
+    fn palette_matches(&self, cx: &App) -> Vec<lsp_view::Row> {
         self.palette
             .as_ref()
             .map_or_else(Vec::new, |palette| Self::palette_rows(palette, cx))
     }
 
-    fn palette_rows(palette: &Palette, cx: &App) -> Vec<shortcuts::Shortcut> {
+    fn palette_rows(palette: &Palette, cx: &App) -> Vec<lsp_view::Row> {
         let query = palette.input.read(cx).value().to_lowercase();
+        let editor = match &palette.list {
+            PaletteList::Commands { editor } => *editor,
+            PaletteList::Rows(rows) | PaletteList::Symbols { rows, .. } => {
+                return lsp_view::filter(rows, &query);
+            }
+            PaletteList::Rename(_) => return Vec::new(),
+        };
         // `:12`는 보는 편집 탭의 12번째 줄로 간다.
         if let Some(line) = query.strip_prefix(':') {
             return line
@@ -2485,6 +2501,7 @@ impl CozzleApp {
                         &tr_args("app.palette.goto_line", &[("n", &n)]),
                         code_editor::GoToLineNumber(n),
                     )
+                    .into()
                 })
                 .into_iter()
                 .collect();
@@ -2492,11 +2509,13 @@ impl CozzleApp {
         let words: Vec<&str> = query.split_whitespace().collect();
         shortcuts::table()
             .into_iter()
+            .chain(editor.then(code_editor::palette_commands).into_iter().flatten())
             .filter(|s| !s.action.partial_eq(&CommandPalette))
             .filter(|s| {
                 let label = s.label.to_lowercase();
                 words.iter().all(|w| label.contains(w))
             })
+            .map(Into::into)
             .collect()
     }
 
@@ -2509,6 +2528,10 @@ impl CozzleApp {
     }
 
     fn run_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.palette.as_ref().map(|p| &p.list), Some(PaletteList::Rename(_))) {
+            self.request_rename(window, cx);
+            return;
+        }
         let selected = self.palette.as_ref().map_or(0, |p| p.selected);
         let action = self
             .palette_matches(cx)
@@ -4888,6 +4911,7 @@ impl Render for CozzleApp {
             .flex()
             .flex_col()
             .map(|root| with_actions(root, cx))
+            .map(|root| lsp_view::with_actions(root, cx))
             .bg(theme::background())
             .text_color(theme::text())
             .font_family(theme::UI_FONT)
@@ -4968,7 +4992,7 @@ impl CozzleApp {
                         d.child(note(tr("app.palette.empty")))
                     })
                     .children(matches.into_iter().enumerate().map(|(i, s)| {
-                        let keys = s.keys();
+                        let keys = s.detail;
                         div()
                             .id(("palette-row", i))
                             .h(px(30.))
@@ -4989,9 +5013,13 @@ impl CozzleApp {
                                     this.run_palette(window, cx);
                                 }))
                             })
-                            .child(s.label)
+                            .gap(px(12.))
+                            .child(div().min_w(px(0.)).truncate().child(s.label))
                             .child(
                                 div()
+                                    .flex_shrink_0()
+                                    .max_w(px(260.))
+                                    .truncate()
                                     .text_size(px(12.))
                                     .text_color(theme::text_secondary())
                                     .child(keys),
@@ -6910,7 +6938,9 @@ impl CozzleApp {
                     ))
                     .into_any_element()
             } else {
+                let menu_editor = editor.clone();
                 Editor::new(editor)
+                    .context_menu(move |menu, _, cx| lsp_view::context_menu(&menu_editor, menu, cx))
                     .bordered(false)
                     .font_family(theme::mono_font())
                     .size_full()

@@ -165,6 +165,17 @@ fn row(label: &str, mac: &str, action: impl Action) -> Shortcut {
     }
 }
 
+/// A palette row for an editor command. `keys` are already this system's keys.
+pub fn editor_command(label: &str, keys: &str, action: Box<dyn Action>) -> Shortcut {
+    Shortcut {
+        label: label.to_owned(),
+        mac: keys.to_owned(),
+        action,
+        listed: false,
+        outside_terminal: false,
+    }
+}
+
 /// 키 없이 명령 팔레트에만 보이는 줄.
 pub fn command(label: &str, action: impl Action) -> Shortcut {
     row(label, "", action)

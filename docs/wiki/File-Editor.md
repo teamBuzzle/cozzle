@@ -47,7 +47,24 @@ cozzle open src/app.rs --line 120 # cursor on line 120
 
 ## Language features
 
-With a language server for the file's language, the editor shows completions, a card with the type and documentation when you hover over a name, and error and warning underlines. To go to a definition, hold `⌘` and click a name, press `F12`, or right-click it. `⌃Space` opens completions. See [Settings → Language servers](Settings.md#language-servers) for installing servers.[^lsp]
+With a language server for the file's language, the editor shows completions, a card with the type and documentation when you hover over a name, and error and warning underlines. `⌃Space` opens completions. See [Settings → Language servers](Settings.md#language-servers) for installing servers.[^lsp]
+
+The editor is for reading, reviewing and quick edits. These commands cover the everyday refactoring and navigation; larger refactors go faster through the agent in a terminal tab. Each command is in the editor's right-click menu and in the command palette (`⇧⌘P`) while an editor tab is in front. Keys outside macOS are in parentheses.
+
+| Command | Key | What it does |
+|---|---|---|
+| **Go to Definition** | `F12`, or `⌘`-click | Moves to the definition. A definition in another file opens that file in a tab |
+| **Go to Implementation** | `⌘F12` (`Ctrl+F12`) | Lists the implementations in the palette |
+| **Find References** | `⇧F12` | Lists every use in the palette, with the file, line and the line's code |
+| **Rename Symbol** | `F2` | Asks for the new name, then previews every change in the palette (first row **Apply: … changes in … files**) |
+| **Quick Fix** | `⌘.` (`Ctrl+.`) | The server's fixes and refactorings at the cursor |
+| **Format Document** | `⇧⌥F` (`Shift+Alt+F`) | Formats the file with the server, as one undo step |
+| **Go to Symbol in Workspace** | `⌥⌘O` (`Ctrl+Alt+O`) | Searches the server's symbols as you type |
+
+- In the palette, type to filter the rows, move with `↑` `↓`, and press Return or click a row to open the file at that line.
+- Rename changes open tabs as one undo step each, without saving them. Files that are not open are rewritten on disk, only inside the workspace. Files that cannot be changed are listed in a notification.
+- In an editor, `F2` renames the symbol. Rename a tab from its menu or the command palette.
+- Without a ready server, the commands say **No language server for this file**.
 
 When a server needs you, a bar appears above the editor:
 
@@ -75,7 +92,7 @@ Rest the pointer on a name or an underline for about a third of a second. One ca
 - Then the symbol: the signature in the code font with syntax colors, then its documentation, separated by thin lines. Long cards scroll.
 - Answers that say nothing more than the name show no card.
 - The card stays open while the pointer is on it, so you can select and scroll its text. It closes when the pointer leaves the editor and the card, or with `Esc`.
-- `⌘.` (`Ctrl+.` outside macOS) opens the fixes at the cursor; choosing one changes this file in one undo step. Fixes that would edit other files are not listed.
+- `⌘.` (`Ctrl+.` outside macOS) opens the fixes at the cursor; choosing one changes this file in one undo step. Fixes that would edit other files are not listed; use **Rename Symbol** or the agent for those.
 
 ## Fix with Agent and Ask Agent
 

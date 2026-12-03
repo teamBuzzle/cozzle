@@ -1,0 +1,416 @@
+//! Language server commands that need the app: references, implementations, workspace symbols
+//! and rename show their answers in the command palette, and picking a row opens the file.
+//! Also the editor's context menu.
+
+use std::path::Path;
+
+use gpui_kit::component::input::{EditorState, InputState};
+use gpui_kit::component::native_menu::NativeMenu;
+use gpui_kit::*;
+
+use super::{CozzleApp, Palette};
+use crate::code_editor::{self, OpenLocation};
+use crate::i18n::{tr, tr_args};
+use crate::lsp::nav::{self, Location, WorkspaceEdit};
+use crate::shortcuts;
+
+/// What the palette lists.
+pub(super) enum PaletteList {
+    /// The shortcut table, and editor commands when an editor tab is in front.
+    Commands { editor: bool },
+    /// Answers from the server (places, rename preview), filtered by what is typed.
+    Rows(Vec<Row>),
+    /// Workspace symbols, asked again as the query changes.
+    Symbols {
+        editor: Entity<EditorState>,
+        rows: Vec<Row>,
+    },
+    /// The new name for the symbol at the cursor. Return asks for the preview.
+    Rename(Entity<EditorState>),
+}
+
+/// One palette line: text on the left, a dim detail (keys or place) on the right.
+pub(super) struct Row {
+    pub label: String,
+    pub detail: String,
+    pub action: Box<dyn Action>,
+}
+
+impl Clone for Row {
+    fn clone(&self) -> Self {
+        Self {
+            label: self.label.clone(),
+            detail: self.detail.clone(),
+            action: self.action.boxed_clone(),
+        }
+    }
+}
+
+impl From<shortcuts::Shortcut> for Row {
+    fn from(s: shortcuts::Shortcut) -> Self {
+        Self {
+            detail: s.keys(),
+            label: s.label,
+            action: s.action,
+        }
+    }
+}
+
+/// Rows whose label or detail contains every typed word.
+pub(super) fn filter(rows: &[Row], query: &str) -> Vec<Row> {
+    let words: Vec<&str> = query.split_whitespace().collect();
+    rows.iter()
+        .filter(|r| {
+            let text = format!("{} {}", r.label, r.detail).to_lowercase();
+            words.iter().all(|w| text.contains(w))
+        })
+        .cloned()
+        .collect()
+}
+
+/// `path:line` shown next to a place, relative to `root` when inside it.
+fn place(location: &Location, root: Option<&Path>) -> String {
+    let path = root
+        .and_then(|r| location.path.strip_prefix(r).ok())
+        .unwrap_or(&location.path);
+    format!("{}:{}", path.display(), location.line + 1)
+}
+
+fn open_row(label: String, location: &Location, root: Option<&Path>) -> Row {
+    Row {
+        label,
+        detail: place(location, root),
+        action: Box::new(OpenLocation {
+            path: location.path.clone(),
+            line: location.line,
+            column: location.column,
+        }),
+    }
+}
+
+/// The rename preview: one row that applies it, then every changed line.
+pub(super) fn rename_rows(edit: &WorkspaceEdit, root: Option<&Path>) -> Vec<Row> {
+    let mut rows = vec![Row {
+        label: tr_args(
+            "editor.rename.apply",
+            &[("n", &edit.count()), ("files", &edit.files.len())],
+        ),
+        detail: String::new(),
+        action: Box::new(code_editor::ApplyRename),
+    }];
+    rows.extend(
+        edit.preview()
+            .iter()
+            .map(|l| open_row(l.text.clone(), l, root)),
+    );
+    rows
+}
+
+impl CozzleApp {
+    fn root_of(&self, path: &Path) -> Option<std::path::PathBuf> {
+        self.workspaces
+            .iter()
+            .map(|ws| ws.root.as_path())
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.as_os_str().len())
+            .map(Path::to_path_buf)
+    }
+
+    fn active_root(&self) -> Option<std::path::PathBuf> {
+        self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone())
+    }
+
+    /// Opens the palette over `list`, with `placeholder` in its field.
+    pub(super) fn open_palette_with(
+        &mut self,
+        list: PaletteList,
+        placeholder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_palette(window, cx);
+        if let Some(palette) = &mut self.palette {
+            palette.list = list;
+            palette
+                .input
+                .update(cx, |input, cx| input.set_placeholder(placeholder.to_owned(), window, cx));
+        }
+        cx.notify();
+    }
+
+    fn set_palette_rows(&mut self, rows: Vec<Row>, placeholder: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(palette) = &mut self.palette else { return };
+        palette.list = PaletteList::Rows(rows);
+        palette.selected = 0;
+        palette.input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.set_placeholder(placeholder.to_owned(), window, cx);
+        });
+        cx.notify();
+    }
+
+    /// References or implementations of the symbol at the cursor, listed in the palette.
+    pub(super) fn find_places(&mut self, implementation: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.active_editor() else { return };
+        let Some(task) = nav::find(&editor, implementation, cx) else {
+            self.open_palette_with(PaletteList::Rows(Vec::new()), tr("editor.lsp.unavailable"), window, cx);
+            return;
+        };
+        let searching = if implementation {
+            tr("editor.key.go_to_implementation")
+        } else {
+            tr("editor.key.find_references")
+        };
+        self.open_palette_with(PaletteList::Rows(Vec::new()), searching, window, cx);
+        let root = self.active_root();
+        cx.spawn_in(window, async move |this, cx| {
+            let places = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !matches!(this.palette.as_ref().map(|p| &p.list), Some(PaletteList::Rows(r)) if r.is_empty()) {
+                    return;
+                }
+                let rows = places
+                    .iter()
+                    .map(|l| open_row(l.text.clone(), l, root.as_deref()))
+                    .collect();
+                let placeholder = tr_args("editor.lsp.results", &[("n", &places.len())]);
+                this.set_palette_rows(rows, &placeholder, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn workspace_symbols(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.active_editor() else { return };
+        if !crate::lsp::ready(&editor) {
+            self.open_palette_with(PaletteList::Rows(Vec::new()), tr("editor.lsp.unavailable"), window, cx);
+            return;
+        }
+        self.open_palette_with(
+            PaletteList::Symbols { editor, rows: Vec::new() },
+            tr("editor.lsp.symbols_placeholder"),
+            window,
+            cx,
+        );
+    }
+
+    /// Asks again for workspace symbols after the query stops changing for a moment.
+    pub(super) fn palette_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(palette) = &self.palette else { return };
+        let PaletteList::Symbols { editor, .. } = &palette.list else { return };
+        let (editor, input) = (editor.clone(), palette.input.clone());
+        let query = input.read(cx).value().to_string();
+        let root = self.active_root();
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
+            let Ok(Some(task)) = this.update(cx, |_, cx| {
+                (input.read(cx).value() == query.as_str())
+                    .then(|| nav::workspace_symbols(&editor, query.clone(), cx))
+                    .flatten()
+            }) else {
+                return;
+            };
+            let found = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(palette) = &mut this.palette else { return };
+                if palette.input.read(cx).value() != query.as_str() {
+                    return;
+                }
+                if let PaletteList::Symbols { rows, .. } = &mut palette.list {
+                    *rows = found
+                        .iter()
+                        .map(|(name, container, l)| {
+                            let mut row = open_row(name.clone(), l, root.as_deref());
+                            if !container.is_empty() {
+                                row.detail = format!("{container} · {}", row.detail);
+                            }
+                            row
+                        })
+                        .collect();
+                    palette.selected = 0;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn start_symbol_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.active_editor() else { return };
+        if !crate::lsp::ready(&editor) {
+            self.open_palette_with(PaletteList::Rows(Vec::new()), tr("editor.lsp.unavailable"), window, cx);
+            return;
+        }
+        let word = nav::word_at_cursor(&editor, cx);
+        self.open_palette_with(PaletteList::Rename(editor), tr("editor.rename.placeholder"), window, cx);
+        if let Some(palette) = &self.palette {
+            palette.input.update(cx, |input, cx| {
+                input.set_value(word, window, cx);
+                input.select_all(window, cx);
+            });
+        }
+    }
+
+    /// Return in the rename field: ask the server and show the preview.
+    pub(super) fn request_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(palette) = &self.palette else { return };
+        let PaletteList::Rename(editor) = &palette.list else { return };
+        let name = palette.input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        let editor = editor.clone();
+        let Some(task) = nav::rename(&editor, name, cx) else { return };
+        let root = self.active_root();
+        cx.spawn_in(window, async move |this, cx| {
+            let edit = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !matches!(this.palette.as_ref().map(|p| &p.list), Some(PaletteList::Rename(_))) {
+                    return;
+                }
+                match edit {
+                    Some(edit) => {
+                        let rows = rename_rows(&edit, root.as_deref());
+                        this.pending_rename = Some(edit);
+                        this.set_palette_rows(rows, tr("editor.rename.preview"), window, cx);
+                    }
+                    None => this.set_palette_rows(Vec::new(), tr("editor.rename.none"), window, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Applies the previewed rename: open tabs get the edits as one undo step each, other
+    /// files inside a workspace are rewritten on disk.
+    pub(super) fn apply_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.pending_rename.take() else { return };
+        let mut failed: Vec<String> = Vec::new();
+        for file in &edit.files {
+            let Some(path) = nav::uri_path(&file.uri).and_then(|p| p.canonicalize().ok()) else {
+                failed.push(file.uri.clone());
+                continue;
+            };
+            let open = self
+                .workspaces
+                .iter()
+                .flat_map(|ws| ws.tabs.iter())
+                .find(|tab| tab.file.as_deref() == Some(path.as_path()))
+                .and_then(|tab| tab.editor.clone());
+            let done = match open {
+                Some(editor) => nav::edit_editor(&editor, &file.edits, edit.encoding, window, cx),
+                None => self.rewrite_file(&path, &file.edits, edit.encoding).is_ok(),
+            };
+            if !done {
+                failed.push(path.display().to_string());
+            }
+        }
+        if !failed.is_empty() {
+            self.alert(tr("editor.rename.failed"), failed.join("\n"), true);
+        }
+        cx.notify();
+    }
+
+    fn rewrite_file(&self, path: &Path, edits: &[lsp_types::TextEdit], encoding: nav::Encoding) -> Result<(), String> {
+        let root = self.root_of(path).ok_or("outside")?;
+        let rel = path.strip_prefix(&root).map_err(|e| e.to_string())?;
+        let file = crate::search::inside(&root, &rel.to_string_lossy())?;
+        let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        let next = nav::apply_edits(&text, edits, encoding).ok_or("overlap")?;
+        crate::search::write_atomic(&file, &next)
+    }
+
+    pub(super) fn open_location(&mut self, at: &OpenLocation, window: &mut Window, cx: &mut Context<Self>) {
+        let preview = true;
+        match self.open_file(&at.path, None, preview, window, cx) {
+            Ok(_) => {
+                if let Some(editor) = self.active_editor() {
+                    let position = gpui_kit::component::input::Position::new(at.line, at.column);
+                    editor.update(cx, |state, cx| state.set_cursor_position(position, window, cx));
+                }
+            }
+            Err(error) => self.alert(tr("common.open_file_failed"), error, true),
+        }
+    }
+}
+
+/// The editor's right-click menu: language commands first, then the usual edit commands.
+pub(super) fn context_menu(editor: &Entity<EditorState>, menu: NativeMenu, cx: &App) -> NativeMenu {
+    use gpui_kit::component::input::{Copy, Cut, GoToDefinition, Paste, SelectAll, ToggleCodeActions};
+    let ready = !crate::lsp::ready(editor);
+    let state = editor.read(cx);
+    let selected = !state.selected_range().is_empty();
+    menu.menu_with_disabled(tr("editor.key.go_to_definition"), ready, Box::new(GoToDefinition))
+        .menu_with_disabled(tr("editor.key.go_to_implementation"), ready, Box::new(code_editor::GoToImplementation))
+        .menu_with_disabled(tr("editor.key.find_references"), ready, Box::new(code_editor::FindReferences))
+        .menu_with_disabled(tr("editor.key.rename_symbol"), ready, Box::new(code_editor::RenameSymbol))
+        .separator()
+        .menu_with_disabled(tr("editor.key.code_actions"), ready, Box::new(ToggleCodeActions))
+        .menu_with_disabled(tr("editor.key.format_document"), ready, Box::new(code_editor::FormatDocument))
+        .separator()
+        .menu_with_disabled(tr("editor.menu.cut"), !selected, Box::new(Cut))
+        .menu_with_disabled(tr("editor.menu.copy"), !selected, Box::new(Copy))
+        .menu(tr("editor.menu.paste"), Box::new(Paste))
+        .separator()
+        .menu(tr("editor.menu.select_all"), Box::new(SelectAll))
+}
+
+/// Binds the language commands on the app root.
+pub(super) fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
+    type A = CozzleApp;
+    root.on_action(cx.listener(|this: &mut A, at: &OpenLocation, window, cx| {
+        this.open_location(at, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &code_editor::FindReferences, window, cx| {
+        this.find_places(false, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &code_editor::GoToImplementation, window, cx| {
+        this.find_places(true, window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &code_editor::WorkspaceSymbols, window, cx| {
+        this.workspace_symbols(window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &code_editor::RenameSymbol, window, cx| {
+        this.start_symbol_rename(window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &code_editor::ApplyRename, window, cx| {
+        this.apply_rename(window, cx)
+    }))
+    .on_action(cx.listener(|this: &mut A, _: &code_editor::FormatDocument, window, cx| {
+        if let Some(editor) = this.active_editor()
+            && !crate::lsp::nav::format(&editor, window, cx)
+        {
+            this.open_palette_with(PaletteList::Rows(Vec::new()), tr("editor.lsp.unavailable"), window, cx);
+        }
+    }))
+}
+
+/// Keeps `Palette` constructible where the app makes it.
+pub(super) fn new_palette(input: Entity<InputState>, editor: bool) -> Palette {
+    Palette {
+        input,
+        selected: 0,
+        list: PaletteList::Commands { editor },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: gpui's `test` attribute would shadow the standard one.
+    use super::{Location, Path, filter, open_row};
+
+    #[test]
+    fn rows_filter_on_label_and_place() {
+        let at = Location {
+            path: "/w/src/a.rs".into(),
+            line: 4,
+            column: 2,
+            text: "let total = 1;".into(),
+        };
+        let rows = vec![open_row(at.text.clone(), &at, Some(Path::new("/w")))];
+        assert_eq!(rows[0].detail, "src/a.rs:5");
+        assert_eq!(filter(&rows, "total a.rs").len(), 1);
+        assert_eq!(filter(&rows, "missing").len(), 0);
+        assert_eq!(filter(&rows, "").len(), 1);
+    }
+}

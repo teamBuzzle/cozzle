@@ -282,3 +282,108 @@ fn rust_analyzer_completes_std() {
     };
     assert!(applied(&text, &items, "push").contains("v.push("));
 }
+
+/// Writes `files` into `dir`, starts `server_id` there and opens the files it handles.
+fn open_project(server_id: &str, dir: &Path, files: &[(&str, &str)]) -> Option<(Arc<Client>, Encoding)> {
+    let server = servers::SERVERS.iter().find(|s| s.id == server_id)?;
+    for (name, text) in files {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+    }
+    let opened: Vec<_> = files
+        .iter()
+        .filter(|(name, _)| servers::language_id(Path::new(name)).is_some())
+        .collect();
+    let root = servers::root_for(server, &dir.join(opened.first()?.0));
+    let store = super::trust::Store::default();
+    let Some((program, args)) = servers::find(server, Some(dir), Some(&root), &store) else {
+        eprintln!("{server_id}: no server, skipped");
+        return None;
+    };
+    let env = servers::path_env(Some(dir), &store);
+    let client = Client::start(server.id, &program, args, &root, &env, Arc::new(|_, _| {})).ok()?;
+    let started = Instant::now();
+    while !client.is_ready() {
+        if client.is_dead() || started.elapsed() > Duration::from_secs(30) {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for (name, text) in opened {
+        let path = dir.join(name);
+        client.notify(
+            "textDocument/didOpen",
+            json!({"textDocument": {
+                "uri": convert::file_uri(&path),
+                "languageId": servers::language_id(&path).unwrap(),
+                "version": 0,
+                "text": text,
+            }}),
+        );
+    }
+    let encoding = Encoding::from_capabilities(client.capabilities());
+    Some((client, encoding))
+}
+
+/// References, rename across files, workspace symbols and formatting answer in shapes the
+/// editor reads. Asks a few times while the server indexes.
+#[test]
+fn rust_analyzer_refactors_across_files() {
+    use super::nav;
+    let dir = scratch("rs-nav");
+    let lib = "pub fn total_count(a: i32) -> i32 {\n    a\n}\n";
+    let main = "mod lib2;\nfn main() {\n    let x   =  lib2::total_count(1);\n    println!(\"{x}\");\n}\n";
+    let files = [
+        ("Cargo.toml", "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("src/main.rs", main),
+        ("src/lib2.rs", lib),
+    ];
+    let Some((client, encoding)) = open_project("rust", &dir, &files) else {
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    };
+    let lib_uri = convert::file_uri(&dir.join("src/lib2.rs"));
+    let main_uri = convert::file_uri(&dir.join("src/main.rs"));
+    let at = json!({"textDocument": {"uri": lib_uri}, "position": {"line": 0, "character": 8}});
+    let mut found = Vec::new();
+    for _ in 0..60 {
+        let mut params = at.clone();
+        params["context"] = json!({"includeDeclaration": true});
+        if let Some(v) = wait(&client, "textDocument/references", params) {
+            found = nav::locations(&v, encoding);
+        }
+        if found.len() >= 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    if found.len() < 2 {
+        eprintln!("rust-analyzer: references not ready in time, skipped");
+    } else {
+        assert!(found.iter().any(|l| l.path.ends_with("src/main.rs") && l.line == 2), "{found:?}");
+        let mut params = at.clone();
+        params["newName"] = json!("sum");
+        let edit = wait(&client, "textDocument/rename", params).unwrap();
+        let changed = nav::workspace_edits(&edit);
+        assert_eq!(changed.len(), 2, "{edit}");
+        let main_edit = changed.iter().find(|f| f.uri == main_uri).unwrap();
+        let renamed = nav::apply_edits(main, &main_edit.edits, encoding).unwrap();
+        assert!(renamed.contains("lib2::sum(1)"), "{renamed}");
+        let symbols = wait(&client, "workspace/symbol", json!({"query": "total_count"})).unwrap_or_default();
+        assert!(nav::symbols(&symbols, encoding).iter().any(|(n, _, _)| n == "total_count"), "{symbols}");
+        let formatted = wait(
+            &client,
+            "textDocument/formatting",
+            json!({"textDocument": {"uri": main_uri}, "options": {"tabSize": 4, "insertSpaces": true}}),
+        );
+        // rustfmt may be missing; when the server formats, the spacing is fixed.
+        if let Some(v) = formatted.filter(|v| v.is_array()) {
+            let edits: Vec<lsp_types::TextEdit> = serde_json::from_value(v).unwrap();
+            let tidy = nav::apply_edits(main, &edits, encoding).unwrap();
+            assert!(tidy.contains("let x = lib2::"), "{tidy}");
+        }
+    }
+    client.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
