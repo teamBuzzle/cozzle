@@ -275,6 +275,8 @@ cozzle is built by the Buzzle team, and pull requests from outside the team are 
 
 Why: cozzle runs next to your terminals, browser sessions and credentials, so every line is written and reviewed by the team that answers for it. That closes a supply-chain path, keeps the privacy promises checkable, and issues usually become fixes faster than pull requests would. The MIT license still lets you audit, fork and change everything. [Read more](CONTRIBUTING.md#why-cozzle-works-this-way).
 
+Who maintains it: the Buzzle team, which has built and run Buzzle continuously since February 2022. cozzle is the tool the team uses every day to build Buzzle, so it is maintained because the team depends on it: frequent signed releases, weekly dependency and upstream checks, and an MIT license that lets your organization build and sign its own copy at any time. [Details](SECURITY.md#who-maintains-cozzle-and-for-how-long).
+
 Please report security vulnerabilities privately through a [security advisory](https://github.com/teamBuzzle/cozzle/security/advisories/new), not a public issue. See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License

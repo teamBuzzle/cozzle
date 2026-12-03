@@ -275,6 +275,8 @@ cozzle lo desarrolla el equipo de Buzzle y no se aceptan pull requests de fuera 
 
 Por qué: cozzle se ejecuta junto a tus terminales, tus sesiones del navegador y tus credenciales, así que cada línea la escribe y revisa el equipo que responde por ella. Eso cierra una vía de ataque a la cadena de suministro, mantiene verificables las promesas de privacidad y un issue suele convertirse en una corrección antes que un pull request. La licencia MIT te sigue permitiendo auditar, hacer fork y cambiarlo todo. [Más información](CONTRIBUTING.md#why-cozzle-works-this-way).
 
+Quién lo mantiene: el equipo de Buzzle, que desarrolla y opera Buzzle sin interrupción desde febrero de 2022. cozzle es la herramienta que el equipo usa a diario para construir Buzzle, así que se mantiene porque el equipo depende de ella: versiones firmadas frecuentes, revisión semanal de dependencias y cambios de terceros, y una licencia MIT que permite a tu organización compilar y firmar su propia copia en cualquier momento. [Detalles](SECURITY.md#who-maintains-cozzle-and-for-how-long).
+
 Informa de las vulnerabilidades de seguridad de forma privada mediante un [aviso de seguridad](https://github.com/teamBuzzle/cozzle/security/advisories/new), no en un issue público. Consulta [SECURITY.md](SECURITY.md) y [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licencia

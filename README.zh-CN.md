@@ -275,6 +275,8 @@ cozzle 由 Buzzle 团队开发，不接受团队外部的 Pull Request（会被�
 
 原因：cozzle 运行在你的终端、已登录的浏览器和凭据旁边，因此每一行代码都由对其负责的团队亲自编写和审查。这样可以堵住供应链攻击的路径，让隐私承诺始终可以核实，而且 Issue 通常比 Pull Request 更快变成修复。MIT 许可证仍然允许你审计、fork 和修改全部代码。[了解更多](CONTRIBUTING.md#why-cozzle-works-this-way)
 
+谁在维护：自 2022 年 2 月起持续开发和运营 Buzzle 的 Buzzle 团队。cozzle 是团队每天开发 Buzzle 所用的工具，只要团队在用就会持续维护：频繁发布签名版本，每周检查依赖和上游变化，MIT 许可证让组织随时可以自行构建和签名。[详情](SECURITY.md#who-maintains-cozzle-and-for-how-long)。
+
 安全漏洞请不要公开提交 Issue，而是通过[非公开安全公告](https://github.com/teamBuzzle/cozzle/security/advisories/new)报告。详见 [SECURITY.md](SECURITY.md) 和 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 许可证

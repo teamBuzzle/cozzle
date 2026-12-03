@@ -275,6 +275,8 @@ cozzle は Buzzle チームが開発しており、チーム外からのプル�
 
 理由: cozzle はターミナル、ログイン済みのブラウザ、認証情報のすぐそばで動くため、すべてのコードを責任を持つチームが自ら書いてレビューします。これによりサプライチェーン攻撃の経路が閉じ、プライバシーの約束を確かめ続けられ、Issue は多くの場合 PR より早く修正につながります。MIT ライセンスなので、誰でも監査・フォーク・改変できます。[詳しく](CONTRIBUTING.md#why-cozzle-works-this-way)
 
+誰が保守しているか: 2022年2月から Buzzle を途切れずに開発・運用してきた Buzzle チームです。cozzle はチームが毎日 Buzzle を作るのに使うツールなので、チームが使う限り保守されます。署名付きリリースを頻繁に出し、依存関係と上流の変化を毎週確認し、MIT ライセンスなので組織はいつでも自前でビルドして署名できます。[詳細](SECURITY.md#who-maintains-cozzle-and-for-how-long)。
+
 セキュリティ上の問題は、公開 Issue ではなく[非公開のセキュリティアドバイザリ](https://github.com/teamBuzzle/cozzle/security/advisories/new)で報告してください。[SECURITY.md](SECURITY.md) と [CONTRIBUTING.md](CONTRIBUTING.md) も参照してください。
 
 ## ライセンス

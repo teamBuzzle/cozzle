@@ -275,6 +275,8 @@ cozzle은 버즐 팀이 만들며, 팀 밖에서 온 PR은 받지 않습니다(�
 
 이렇게 하는 이유: cozzle은 터미널, 로그인된 브라우저, 인증 정보 바로 옆에서 돌기 때문에 모든 코드를 책임지는 팀이 직접 쓰고 검토합니다. 그래서 공급망 공격 경로가 막히고, 개인정보 약속을 계속 확인할 수 있으며, 이슈가 PR보다 보통 더 빨리 수정으로 이어집니다. MIT 라이선스라 누구나 코드를 검토하고 포크해 바꿀 수 있습니다. [자세히](CONTRIBUTING.md#why-cozzle-works-this-way)
 
+누가 유지보수하나요: 2022년 2월부터 버즐을 쉬지 않고 만들고 운영해 온 버즐 팀입니다. cozzle은 팀이 버즐을 만들 때 매일 쓰는 도구라서, 팀이 쓰는 한 계속 유지됩니다. 서명된 릴리스를 자주 내고, 의존성과 상위 변화를 매주 확인하며, MIT 라이선스라 조직이 언제든 직접 빌드하고 서명할 수 있습니다. [자세히](SECURITY.md#who-maintains-cozzle-and-for-how-long).
+
 보안 문제는 공개 이슈가 아니라 [비공개 보안 권고](https://github.com/teamBuzzle/cozzle/security/advisories/new)로 알려 주세요. [SECURITY.md](SECURITY.md)와 [CONTRIBUTING.md](CONTRIBUTING.md)를 참고하세요.
 
 ## 라이선스
