@@ -258,6 +258,8 @@ No macOS, `scripts/bundle-dev.sh release` compila e abre um `cozzle.app` de dese
 
 O cozzle é desenvolvido pelo time Buzzle, e pull requests de fora do time não são aceitos (são fechados automaticamente). A forma de ajudar é pelas issues: [abra uma](https://github.com/teamBuzzle/cozzle/issues/new/choose) como relato de bug, pedido de recurso ou dúvida. As dúvidas podem ser escritas em qualquer idioma. Os guias de uso ficam na [wiki](https://github.com/teamBuzzle/cozzle/wiki).
 
+Por quê: o cozzle roda ao lado dos seus terminais, das sessões do navegador e das suas credenciais, então cada linha é escrita e revisada pelo time que responde por ela. Isso fecha um caminho de ataque à cadeia de suprimentos, mantém as promessas de privacidade verificáveis, e uma issue costuma virar correção mais rápido que um pull request. A licença MIT continua permitindo auditar, fazer fork e mudar tudo. [Saiba mais](CONTRIBUTING.md#why-cozzle-works-this-way).
+
 Relate vulnerabilidades de segurança de forma privada por um [aviso de segurança](https://github.com/teamBuzzle/cozzle/security/advisories/new), e não em uma issue pública. Veja [SECURITY.md](SECURITY.md) e [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licença

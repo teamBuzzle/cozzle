@@ -258,6 +258,8 @@ macOS에서는 `scripts/bundle-dev.sh release`가 개발용 `cozzle.app`을 만�
 
 cozzle은 버즐 팀이 만들며, 팀 밖에서 온 PR은 받지 않습니다(자동으로 닫힙니다). 대신 이슈로 도와주세요. 버그 리포트·기능 요청·문의 중 하나로 [이슈를 열면](https://github.com/teamBuzzle/cozzle/issues/new/choose) 됩니다. 문의는 어느 나라 말로 써도 괜찮습니다. 사용법은 [위키](https://github.com/teamBuzzle/cozzle/wiki)에 있습니다.
 
+이렇게 하는 이유: cozzle은 터미널, 로그인된 브라우저, 인증 정보 바로 옆에서 돌기 때문에 모든 코드를 책임지는 팀이 직접 쓰고 검토합니다. 그래서 공급망 공격 경로가 막히고, 개인정보 약속을 계속 확인할 수 있으며, 이슈가 PR보다 보통 더 빨리 수정으로 이어집니다. MIT 라이선스라 누구나 코드를 검토하고 포크해 바꿀 수 있습니다. [자세히](CONTRIBUTING.md#why-cozzle-works-this-way)
+
 보안 문제는 공개 이슈가 아니라 [비공개 보안 권고](https://github.com/teamBuzzle/cozzle/security/advisories/new)로 알려 주세요. [SECURITY.md](SECURITY.md)와 [CONTRIBUTING.md](CONTRIBUTING.md)를 참고하세요.
 
 ## 라이선스

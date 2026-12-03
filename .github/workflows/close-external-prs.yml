@@ -18,4 +18,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.html_url }}
         run: |
-          gh pr close "$PR" --comment "Thanks for your interest in cozzle! We don't accept outside pull requests. Please open an issue (bug report, feature request or question) instead: https://github.com/teamBuzzle/cozzle/issues/new/choose"
+          gh pr close "$PR" --comment "Thanks for your interest in cozzle! cozzle runs next to your terminals, browser sessions and credentials, so every change is written and reviewed by the team that answers for it, and outside pull requests are closed. Please open an issue instead (bug report, feature request or question); issues usually become fixes quickly: https://github.com/teamBuzzle/cozzle/issues/new/choose. Why we work this way: https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md#why-cozzle-works-this-way"

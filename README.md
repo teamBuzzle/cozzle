@@ -258,6 +258,8 @@ On macOS, `scripts/bundle-dev.sh release` builds and opens a development `cozzle
 
 cozzle is built by the Buzzle team, and pull requests from outside the team are not accepted (they are closed automatically). Issues are the way to help: [open one](https://github.com/teamBuzzle/cozzle/issues/new/choose) as a bug report, a feature request or a question. Questions can be written in any language. How-to guides live in the [wiki](https://github.com/teamBuzzle/cozzle/wiki).
 
+Why: cozzle runs next to your terminals, browser sessions and credentials, so every line is written and reviewed by the team that answers for it. That closes a supply-chain path, keeps the privacy promises checkable, and issues usually become fixes faster than pull requests would. The MIT license still lets you audit, fork and change everything. [Read more](CONTRIBUTING.md#why-cozzle-works-this-way).
+
 Please report security vulnerabilities privately through a [security advisory](https://github.com/teamBuzzle/cozzle/security/advisories/new), not a public issue. See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License

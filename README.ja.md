@@ -258,6 +258,8 @@ macOS では、`scripts/bundle-dev.sh release` が開発用の `cozzle.app` を�
 
 cozzle は Buzzle チームが開発しており、チーム外からのプルリクエストは受け付けていません（自動的にクローズされます）。代わりに Issue で協力していただけます。バグ報告・機能リクエスト・質問のいずれかで [Issue を作成](https://github.com/teamBuzzle/cozzle/issues/new/choose)してください。質問はどの言語で書いても構いません。使い方は [Wiki](https://github.com/teamBuzzle/cozzle/wiki) にあります。
 
+理由: cozzle はターミナル、ログイン済みのブラウザ、認証情報のすぐそばで動くため、すべてのコードを責任を持つチームが自ら書いてレビューします。これによりサプライチェーン攻撃の経路が閉じ、プライバシーの約束を確かめ続けられ、Issue は多くの場合 PR より早く修正につながります。MIT ライセンスなので、誰でも監査・フォーク・改変できます。[詳しく](CONTRIBUTING.md#why-cozzle-works-this-way)
+
 セキュリティ上の問題は、公開 Issue ではなく[非公開のセキュリティアドバイザリ](https://github.com/teamBuzzle/cozzle/security/advisories/new)で報告してください。[SECURITY.md](SECURITY.md) と [CONTRIBUTING.md](CONTRIBUTING.md) も参照してください。
 
 ## ライセンス

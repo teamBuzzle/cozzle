@@ -258,6 +258,8 @@ Sur macOS, `scripts/bundle-dev.sh release` compile et ouvre une `cozzle.app` de 
 
 cozzle est développé par l'équipe Buzzle, et les pull requests venant de l'extérieur de l'équipe ne sont pas acceptées (elles sont fermées automatiquement). Pour aider, passez par les issues : [ouvrez-en une](https://github.com/teamBuzzle/cozzle/issues/new/choose) sous forme de rapport de bug, de demande de fonctionnalité ou de question. Les questions peuvent être rédigées dans n'importe quelle langue. Les guides d'utilisation se trouvent dans le [wiki](https://github.com/teamBuzzle/cozzle/wiki).
 
+Pourquoi : cozzle tourne à côté de tes terminaux, de tes sessions de navigateur et de tes identifiants, donc chaque ligne est écrite et relue par l'équipe qui en répond. Cela ferme une voie d'attaque de la chaîne d'approvisionnement, garde les promesses de confidentialité vérifiables, et un issue devient souvent un correctif plus vite qu'une pull request. La licence MIT te permet toujours d'auditer, de forker et de tout modifier. [En savoir plus](CONTRIBUTING.md#why-cozzle-works-this-way).
+
 Signalez les vulnérabilités de sécurité en privé via un [avis de sécurité](https://github.com/teamBuzzle/cozzle/security/advisories/new), et non dans une issue publique. Voir [SECURITY.md](SECURITY.md) et [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence

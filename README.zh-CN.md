@@ -258,6 +258,8 @@ cargo build --release                        # 生成 target/release/cozzle 和 
 
 cozzle 由 Buzzle 团队开发，不接受团队外部的 Pull Request（会被自动关闭）。欢迎通过 Issue 帮助我们：以错误报告、功能请求或问题咨询的形式[提交 Issue](https://github.com/teamBuzzle/cozzle/issues/new/choose)。咨询可以用任何语言书写。使用说明见 [Wiki](https://github.com/teamBuzzle/cozzle/wiki)。
 
+原因：cozzle 运行在你的终端、已登录的浏览器和凭据旁边，因此每一行代码都由对其负责的团队亲自编写和审查。这样可以堵住供应链攻击的路径，让隐私承诺始终可以核实，而且 Issue 通常比 Pull Request 更快变成修复。MIT 许可证仍然允许你审计、fork 和修改全部代码。[了解更多](CONTRIBUTING.md#why-cozzle-works-this-way)
+
 安全漏洞请不要公开提交 Issue，而是通过[非公开安全公告](https://github.com/teamBuzzle/cozzle/security/advisories/new)报告。详见 [SECURITY.md](SECURITY.md) 和 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 许可证
