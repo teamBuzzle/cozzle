@@ -192,6 +192,50 @@ pub fn claude_pid_info(pid: u32) -> Option<Value> {
     serde_json::from_str(&text).ok()
 }
 
+/// No other claim on `id` started after `pid` (`claims`: pid, start, session id). Several live
+/// Claude Code processes can report one session (the same `--resume` id in several terminals); only
+/// the one started last owns it. A pid missing from `claims` cannot be judged and keeps its session.
+pub fn newest_claim(pid: u32, id: &str, claims: &[(u32, SystemTime, String)]) -> bool {
+    let Some(me) = claims
+        .iter()
+        .find(|(p, ..)| *p == pid)
+        .map(|(_, at, _)| (*at, pid))
+    else {
+        return true;
+    };
+    !claims
+        .iter()
+        .any(|(p, at, sid)| *p != pid && sid == id && (*at, *p) > me)
+}
+
+/// Whether a newer live Claude Code process owns session `id` than the caller (`pids`: the
+/// hook's or status line's candidates for the Claude Code that ran it). The per-session files
+/// cozzle keeps then belong to that one: an older process resumed on the same id must not
+/// overwrite them, or its events land on the owner's tab and the owner's on its own.
+pub fn superseded(id: &str, pids: &[u32], alive: impl Fn(u32) -> bool) -> bool {
+    home_dir().is_some_and(|home| {
+        superseded_in(&claude_dir(&home).join("sessions"), id, pids, alive)
+    })
+}
+
+fn superseded_in(dir: &Path, id: &str, pids: &[u32], alive: impl Fn(u32) -> bool) -> bool {
+    // Only `<pid>.json`: the folder also holds key files that must never be read.
+    let claims: Vec<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let pid: u32 = name.to_str()?.strip_suffix(".json")?.parse().ok()?;
+            let info: Value = serde_json::from_slice(&fs::read(entry.path()).ok()?).ok()?;
+            let start = SystemTime::UNIX_EPOCH + Duration::from_millis(info["startedAt"].as_u64()?);
+            (info["sessionId"] == id && alive(pid)).then(|| (pid, start, id.to_owned()))
+        })
+        .collect();
+    pids.iter()
+        .any(|p| claims.iter().any(|c| c.0 == *p) && !newest_claim(*p, id, &claims))
+}
+
 /// 그 pid(또는 그 아래 프로세스)의 Codex가 열어 둔 세션 기록. Codex는 세션 내내 기록 파일을 열어 둔다.
 /// 실행 파일을 감싼 프로세스가 앞에 설 수 있어 아래 프로세스까지 본다.
 pub fn codex_pid_session(pid: u32) -> Option<PathBuf> {
@@ -834,6 +878,34 @@ pub fn time_ago(time: SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn older_process_on_a_shared_session_is_superseded() {
+        let dir = std::env::temp_dir().join(format!("cozzle-superseded-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid_file = |pid: u32, id: &str, at: u64| {
+            let info = format!(r#"{{"pid":{pid},"sessionId":"{id}","startedAt":{at}}}"#);
+            std::fs::write(dir.join(format!("{pid}.json")), info).unwrap();
+        };
+        // Three processes resumed on one session (the newest is 30), another on its own session.
+        pid_file(10, "s", 1_000);
+        pid_file(20, "s", 2_000);
+        pid_file(30, "s", 3_000);
+        pid_file(40, "t", 9_000);
+        std::fs::write(dir.join("40.key"), "not json").unwrap();
+        let live = |_| true;
+        let check = |pids: &[u32]| super::superseded_in(&dir, "s", pids, live);
+        // A hook runs with (claude pid, shell pid): only the newest process may write.
+        assert!(!check(&[30, 31]));
+        assert!(check(&[10, 11]));
+        assert!(check(&[20, 20]));
+        // Another session, or a caller without a pid file, is not judged.
+        assert!(!super::superseded_in(&dir, "t", &[40], live));
+        assert!(!check(&[99]));
+        // A process that ended leaves its pid file behind; it does not own anything.
+        assert!(!super::superseded_in(&dir, "s", &[20], |p| p != 30));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn claude_session_from_args() {
         let a = |s: &str| {

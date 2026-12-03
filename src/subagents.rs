@@ -186,6 +186,7 @@ impl Pane {
 }
 
 use sessions::shell_quote as quote;
+use sessions::newest_claim;
 
 /// 터미널 앞에서 도는 에이전트가 쓰는 세션 기록. Codex는 세션 내내 열어 둔 기록 파일로 찾는다.
 pub fn tab_session(agent: sessions::Agent, pid: u32, cwd: &Path) -> Option<PathBuf> {
@@ -214,19 +215,14 @@ pub fn owns_session(pid: u32, id: &str) -> bool {
     newest_claim(pid, id, &session_claims())
 }
 
-/// No other claim on `id` started after `pid` (`claims`: pid, start, session id).
-/// A pid missing from the snapshot cannot be judged and keeps its session.
-fn newest_claim(pid: u32, id: &str, claims: &[(u32, SystemTime, String)]) -> bool {
-    let Some(me) = claims
+/// Whether a newer live Claude Code process owns the session that `pid` reports, so this one's
+/// tab must take no state, notification, edit or usage from that shared session.
+pub fn disowned(pid: u32) -> bool {
+    let claims = session_claims();
+    claims
         .iter()
         .find(|(p, ..)| *p == pid)
-        .map(|(_, at, _)| (*at, pid))
-    else {
-        return true;
-    };
-    !claims
-        .iter()
-        .any(|(p, at, sid)| *p != pid && sid == id && (*at, *p) > me)
+        .is_some_and(|(_, _, id)| !newest_claim(pid, id, &claims))
 }
 
 /// Live Claude Code processes and the session each reports: its pid file (with `startedAt`), else

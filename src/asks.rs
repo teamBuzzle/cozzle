@@ -116,6 +116,13 @@ fn end_hook(a: &mut PendingAsk) {
     }
 }
 
+/// Whether a hook event from tab `from` can settle a request asked in tab `asked`. Keys carry only
+/// the session id, and older processes resumed on the same session run in other tabs: a turn
+/// ending in one must not clear another's request. An unknown sender (an older CLI) settles any.
+fn same_process(asked: Option<usize>, from: Option<usize>) -> bool {
+    from.is_none() || asked == from
+}
+
 /// The terminal's OSC 7501 state, if its host reported one.
 fn tab_status(tab: usize) -> Option<String> {
     #[cfg(unix)]
@@ -224,11 +231,18 @@ impl CozzleApp {
     }
 
     /// A hook event settled requests (`agent_ask::settles`): the tool finished, the turn ended.
-    pub(super) fn settle_asks(&mut self, settle: &agent_ask::Settle, cx: &mut Context<Self>) {
-        let exact = self.asks.iter().any(|a| settle.covers(&a.ask.key, true));
+    /// `tab` is the terminal tab whose hook sent it, when known.
+    pub(super) fn settle_asks(
+        &mut self,
+        settle: &agent_ask::Settle,
+        tab: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let mine = |a: &PendingAsk| same_process(a.tab, tab) && settle.covers(&a.ask.key, true);
+        let exact = self.asks.iter().any(mine);
         let mut gone = Vec::new();
         self.asks.retain_mut(|a| {
-            if !settle.covers(&a.ask.key, exact) {
+            if !same_process(a.tab, tab) || !settle.covers(&a.ask.key, exact) {
                 return true;
             }
             end_hook(a);
@@ -1039,11 +1053,22 @@ mod tests {
     // `super::*`는 앱 모듈의 이름(테스트 매크로 포함)을 끌고 와 `#[test]`를 가린다. 쓰는 것만 가져온다.
     use super::{
         PendingAsk, Tick, detail_overflows, may_send_keys, question_parts, question_text,
-        step_cursor, sweep, tick,
+        same_process, step_cursor, sweep, tick,
     };
     use crate::agent_ask::Ask;
     use serde_json::Value;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_turn_ending_in_one_tab_keeps_another_tabs_request() {
+        // Two processes resumed on one session ask with the same key prefix; a Stop from tab 1
+        // settles only tab 1's request.
+        assert!(same_process(Some(1), Some(1)));
+        assert!(!same_process(Some(2), Some(1)));
+        assert!(!same_process(None, Some(1)));
+        // A sender that names no tab (an older command line tool) settles as before.
+        assert!(same_process(Some(2), None));
+    }
 
     #[test]
     fn hold_release_and_drop() {

@@ -1719,6 +1719,8 @@ impl CozzleApp {
                         targets
                             .into_iter()
                             .map(|(tab, claude, cwd, teammate, deep)| {
+                                let disowned = claude.is_some_and(crate::subagents::disowned);
+                                let claude = claude.filter(|_| !disowned);
                                 let mut report =
                                     claude.map(crate::agent_state::read).unwrap_or_default();
                                 // Claude Code가 OSC 7501로 알린 상태가 훅·세션 파일보다 앞선다.
@@ -1732,7 +1734,7 @@ impl CozzleApp {
                                     report.state = Some(state);
                                 }
                                 let branch = cwd.and_then(|d| crate::workspace::head_branch(&d));
-                                ((tab, report, teammate, deep), (tab, branch))
+                                ((tab, report, teammate, deep, disowned), (tab, branch))
                             })
                             .unzip()
                     })
@@ -1799,7 +1801,7 @@ impl CozzleApp {
 
     fn apply_agent_states(
         &mut self,
-        read: Vec<(usize, crate::agent_state::Report, bool, bool)>,
+        read: Vec<(usize, crate::agent_state::Report, bool, bool, bool)>,
         cx: &mut Context<Self>,
     ) {
         let now = std::time::Instant::now();
@@ -1822,7 +1824,14 @@ impl CozzleApp {
         let others: std::collections::HashSet<usize> =
             read.iter().filter(|r| !r.3).map(|r| r.0).collect();
         self.attention.retain(|tab, _| others.contains(tab));
-        for (tab, report, teammate, deep) in read {
+        for (tab, report, teammate, deep, disowned) in read {
+            // An older Claude Code on a session a newer process owns: that session's events belong
+            // to the owner's tab, so this tab shows no state, finished turn or terminal notification.
+            if disowned {
+                self.hooked_tabs.insert(tab);
+                self.agent_done.remove(&tab);
+                continue;
+            }
             let times = crate::term_activity::times(tab);
             // Other agents report nothing; they wait only while their own notification or bell
             // stands unanswered. Typing in the tab answers it.

@@ -570,7 +570,8 @@ impl CozzleApp {
                     .and_then(|v| crate::agent_ask::Settle::from_json(&v))
                 {
                     Some(settle) => {
-                        self.settle_asks(&settle, cx);
+                        let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
+                        self.settle_asks(&settle, tab, cx);
                         Ok(Value::Null)
                     }
                     None => Err("ask-done <json>".into()),

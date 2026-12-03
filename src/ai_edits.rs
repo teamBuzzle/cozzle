@@ -164,10 +164,10 @@ impl Tails {
     fn files(&mut self, target: &Target, now: Instant) -> Vec<PathBuf> {
         match target.agent {
             Agent::Claude => {
-                let session = match target.pid {
-                    Some(pid) => crate::subagents::session_file(pid, &target.cwd),
-                    None => sessions::latest_file(Agent::Claude, &target.cwd),
-                };
+                // Only the session this process owns: the folder's latest record may be another tab's.
+                let session = target
+                    .pid
+                    .and_then(|pid| crate::subagents::session_file(pid, &target.cwd));
                 let Some(session) = session else {
                     return Vec::new();
                 };

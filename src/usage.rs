@@ -109,10 +109,8 @@ pub struct Usage {
 pub fn load(claude: Option<(Option<u32>, &Path)>, codex_cwd: Option<&Path>) -> Usage {
     Usage {
         claude: claude.map_or_else(AgentUsage::default, |(pid, cwd)| {
-            let session = match pid {
-                Some(pid) => crate::subagents::session_file(pid, cwd),
-                None => sessions::latest_file(Agent::Claude, cwd),
-            };
+            // Only the session this process owns: the folder's latest record may be another tab's.
+            let session = pid.and_then(|pid| crate::subagents::session_file(pid, cwd));
             let dir = sessions::statusline_dir();
             let status = session
                 .as_deref()

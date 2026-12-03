@@ -890,7 +890,11 @@ fn agent_hook(ppid: Option<&str>) {
     // 셸이 이 명령으로 바로 바뀌었으면 우리 부모가 Claude Code다.
     #[cfg(unix)]
     pids.push(std::os::unix::process::parent_id());
-    if let Some(dir) = sessions::statusline_dir() {
+    // An older process resumed on a session a newer one owns writes nothing to the shared record.
+    let superseded = value["session_id"]
+        .as_str()
+        .is_some_and(|id| sessions::superseded(id, &pids, app_alive));
+    if !superseded && let Some(dir) = sessions::statusline_dir() {
         agent_state::apply_hook(&dir, &value, &pids);
     }
     if value["hook_event_name"] == "PermissionRequest"
@@ -912,8 +916,11 @@ fn settle_app(settle: &agent_ask::Settle) {
     let (Ok(addr), Ok(token)) = (std::env::var("COZZLE_ADDR"), std::env::var("COZZLE_TOKEN")) else {
         return;
     };
+    // The sending terminal, so only requests asked in this tab settle.
     let mut body = json!({
         "token": token,
+        "tab": std::env::var("COZZLE_TAB").ok(),
+        "term": std::env::var("COZZLE_TERM").ok(),
         "args": ["ask-done", settle.to_json().to_string()],
     });
     if send(&addr, &body).is_ok_and(|r| r["code"] != "token") {
@@ -1037,7 +1044,15 @@ fn statusline() {
         return;
     }
     let value: Value = serde_json::from_slice(&input).unwrap_or_default();
-    if let Some(dir) = sessions::statusline_dir() {
+    // Claude Code runs this through a shell that usually becomes us, so our parent is Claude Code.
+    #[cfg(unix)]
+    let pids = [std::os::unix::process::parent_id()];
+    #[cfg(not(unix))]
+    let pids: [u32; 0] = [];
+    let superseded = value["session_id"]
+        .as_str()
+        .is_some_and(|id| sessions::superseded(id, &pids, app_alive));
+    if !superseded && let Some(dir) = sessions::statusline_dir() {
         save_status(&dir, &value, &input);
     }
     let cwd = value["cwd"]
