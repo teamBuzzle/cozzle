@@ -2,6 +2,7 @@
 
 ## 2026-12-03
 
+* **Update**: Cozzle CLI (EN and KO): `cozzle debug eval` grants last until the tab closes or a new debug session starts, and the audit log keeps the decision without the expression.
 * **Update**: Documented the debugger in File Editor (EN and KO): breakpoints with conditions, `F5`/`F9`/`F10`/`F11` controls, the Debug panel, `.cozzle/launch.json` with its first-run approval, debugpy and lldb-dap from `~/.config/cozzle/debug.json` or PATH, and `cozzle debug` in Cozzle CLI. Added the debug keys to Keyboard Shortcuts and replaced the "no debugger yet" note in Settings.
 * **Update**: Browser, Platform Support (EN and KO), README (8 languages): after a sign-in by hand on an `https` page, a bar offers **Save**, **Update** (same username, new password) or adding another account, with **Not now** and **Never for this site** (managed under Logins). macOS only; the typed password is read in the separate script world, and agent actions, `eval`, tool calls and user or extension scripts on the page suppress the bar.
 * **Update**: File Editor, FAQ and Workspaces and Tabs (EN and KO): files up to 20 MB open for editing (was 2 MB), files up to 50 MB open read-only with a bar that says so, and files over 1 MB open with soft wrap off.

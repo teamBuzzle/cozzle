@@ -509,7 +509,13 @@ impl CozzleApp {
                 Answer::Now(self.team_command(&args, me, window, cx))
             }
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
-            Some("debug") => self.debug_command(&args, caller, &reply, cx),
+            // Like `tab`: an eval grant belongs to a tab, so only a caller that proves its tab uses one.
+            Some("debug") => {
+                let me = caller.filter(|&(w, t)| {
+                    crate::ipc::key_matches(request.tab_key.as_deref(), &self.workspaces[w].tabs[t].input_key)
+                });
+                self.debug_command(&args, me, caller, &reply, cx)
+            }
             Some("browser") => {
                 self.browser_command(&args, caller, reply.clone(), None, window, cx)
             }

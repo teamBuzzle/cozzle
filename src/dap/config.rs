@@ -230,7 +230,7 @@ fn quote(s: &str) -> String {
 /// `s` with every control (Cc), format (Cf: direction marks, zero-width characters, byte order mark)
 /// and line or paragraph separator (Zl, Zp) written as `\u{..}`. Other text, such as Korean paths,
 /// stays readable.
-fn shown(s: &str) -> String {
+pub fn shown(s: &str) -> String {
     use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
     s.chars()
         .map(|c| match c.general_category() {
@@ -314,11 +314,6 @@ pub fn approve(fingerprint: String) -> Result<(), String> {
     }
     let text = serde_json::to_string_pretty(&store.to_json()).map_err(|e| e.to_string())?;
     std::fs::write(path, text).map_err(|e| e.to_string())
-}
-
-#[cfg(test)]
-pub fn set_store_for_test(store: Store) {
-    *CACHE.lock().unwrap() = Some(store);
 }
 
 /// A folder holding nothing from any repository, for running adapters and probes, so a module file in

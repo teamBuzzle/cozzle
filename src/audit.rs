@@ -143,7 +143,7 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
     ];
     let plain = |a: &str| !a.is_empty() && a.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
     // Commands whose second word is a subcommand; for the others it is already user text.
-    const WITH_SUB: &[&str] = &["browser", "tab", "worktree", "settings", "git", "workspace", "panel", "agent"];
+    const WITH_SUB: &[&str] = &["browser", "tab", "worktree", "settings", "git", "workspace", "panel", "agent", "debug"];
     let with_sub = args.first().is_some_and(|c| WITH_SUB.contains(&c.as_str()));
     let opens = args.first().map(String::as_str) == Some("browser")
         && args.get(1).map(String::as_str) == Some("open");
@@ -268,6 +268,8 @@ mod tests {
             redact_args(&argv(&["browser", "eval", "document.cookie"])),
             ["browser", "eval", "redacted"]
         );
+        assert_eq!(redact_args(&argv(&["debug", "eval", "x", "*", "2"])), ["debug", "eval", "redacted", "redacted", "redacted"]);
+        assert_eq!(redact_args(&argv(&["debug", "status"])), ["debug", "status"]);
         assert_eq!(
             redact_args(&argv(&["x", "--token", "abc", "--api-key=zzz", "--password-stdin", "--tab", "3"])),
             ["x", "--token", "redacted", "--api-key=redacted", "--password-stdin", "--tab", "3"]

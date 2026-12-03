@@ -251,6 +251,8 @@ impl CozzleApp {
         ) {
             Ok(session) => {
                 self.debug.session = Some(session);
+                // Grants were for the last program; a new one asks again.
+                self.debug.eval_grants.clear();
                 self.debug.shown_stop = 0;
                 self.debug.expanded.clear();
                 self.debug.last = Some((root, launch, command));
@@ -743,10 +745,13 @@ impl CozzleApp {
 
 impl CozzleApp {
     /// `cozzle debug status|stack|vars|eval <expression>`. Reading is free; an agent tab evaluates
-    /// only after the user allows it, because an expression can change the program's state.
+    /// only after the user allows it, because an expression can change the program's state. `me` is
+    /// the caller only when it proved its tab with the input key; grants are looked up and given for
+    /// `me` alone, so a shell that merely names a tab always gets the card.
     pub(super) fn debug_command(
         &mut self,
         args: &Args,
+        me: Option<(usize, usize)>,
         caller: Option<(usize, usize)>,
         reply: &crate::ipc::Reply,
         cx: &mut Context<Self>,
@@ -763,11 +768,23 @@ impl CozzleApp {
                 if expression.trim().is_empty() {
                     return Answer::Now(Err("debug eval <expression>".into()));
                 }
-                let caller_id = self.caller_id(caller);
-                if caller_id.is_some_and(|c| self.debug.eval_grants.contains(&c)) {
+                let me_id = self.caller_id(me);
+                // A grant ends when its tab closes; ids are not reused while the app runs.
+                let alive: HashSet<usize> =
+                    self.workspaces.iter().flat_map(|ws| ws.tabs.iter().map(|t| t.id)).collect();
+                self.debug.eval_grants.retain(|c| alive.contains(c));
+                let root = self.workspaces[caller.map_or(self.active_workspace, |(w, _)| w)].root.clone();
+                let (actor, _) = crate::audit::caller();
+                // The expression stays out of the log, like typed text for `tab.input`.
+                let audit = move |decision: &str| {
+                    let detail = serde_json::json!({ "session": session_name(&root), "decision": decision });
+                    crate::audit::record(Some(&root), me_id, actor.clone(), "debug.eval", detail);
+                };
+                if eval_granted(&self.debug.eval_grants, me_id) {
+                    audit("granted");
                     run_eval(session, expression, reply.clone());
                 } else {
-                    self.ask_eval(session, caller_id, expression, reply.clone(), cx);
+                    self.ask_eval(session, me_id, expression, reply.clone(), audit, cx);
                 }
                 Answer::Later
             }
@@ -781,12 +798,14 @@ impl CozzleApp {
         caller_id: Option<usize>,
         expression: String,
         reply: crate::ipc::Reply,
+        audit: impl Fn(&str) + 'static,
         cx: &mut Context<Self>,
     ) {
         let ask = serde_json::json!({
             "key": format!("{DEBUG_EVAL_KEY}{}:{}", caller_id.unwrap_or(usize::MAX), &crate::ipc::token()[..8]),
             "tool": tr_args("app.ask.card_debug_eval", &[("agent", &self.asker(caller_id, cx))]),
-            "detail": expression,
+            // Escaped like the launch prompt: hidden characters and line breaks show.
+            "detail": config::shown(&expression),
             "questions": [],
             "rule": false,
             // Answered through the reply channel, not by typing into a terminal.
@@ -808,6 +827,7 @@ impl CozzleApp {
                             {
                                 this.debug.eval_grants.insert(caller);
                             }
+                            audit(if choice == "allow_tab" { "allowed_tab" } else { "allowed_once" });
                             run_eval(session.clone(), expression.clone(), reply.clone());
                             false
                         }
@@ -816,6 +836,7 @@ impl CozzleApp {
                             true
                         }
                         Some("deny") => {
+                            audit("denied");
                             reply.try_send(Err("the user declined the evaluation".into())).ok();
                             false
                         }
@@ -832,6 +853,16 @@ impl CozzleApp {
         })
         .detach();
     }
+}
+
+/// Whether a verified caller tab may evaluate without asking.
+fn eval_granted(grants: &HashSet<usize>, me: Option<usize>) -> bool {
+    me.is_some_and(|c| grants.contains(&c))
+}
+
+/// The workspace folder name for the audit record.
+fn session_name(root: &Path) -> String {
+    root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// Evaluates on a thread, shown in the debug console like the user's own lines.
@@ -914,6 +945,18 @@ mod tests {
 
     fn var(name: &str, reference: i64) -> Var {
         Var { name: name.into(), value: "v".into(), reference }
+    }
+
+    #[test]
+    fn eval_grants_need_a_verified_tab() {
+        let grants = HashSet::from([3]);
+        assert!(super::eval_granted(&grants, Some(3)));
+        // A caller that did not prove its tab has no id here, so it is always asked.
+        assert!(!super::eval_granted(&grants, None));
+        assert!(!super::eval_granted(&grants, Some(4)));
+        // The card shows hidden characters and line breaks escaped.
+        let shown = crate::dap::config::shown("x\n= 1\u{202e}\u{2028}");
+        assert_eq!(shown, "x\\u{a}= 1\\u{202e}\\u{2028}");
     }
 
     #[test]

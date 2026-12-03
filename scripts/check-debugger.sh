@@ -5,7 +5,8 @@
 #     Builds the debug app and starts it with a temp HOME and folder. `python` is an interpreter that
 #     has debugpy (default: python3 on PATH); it goes into the temp user's debug.json. Opens a script,
 #     sets a breakpoint with F9, starts with F5, checks that the repository's launch.json asks first,
-#     presses Run, and checks the stop, stack, variables, console and the program's output. With a
+#     presses Run, and checks the stop, stack, variables, console and the program's output, then
+#     `cozzle debug status` and `cozzle debug eval` from the app's terminal, allowed on the request card. With a
 #     shots folder it also saves the window at the prompt and at the stop (`shot` feature).
 set -eu
 
@@ -16,13 +17,21 @@ python=${1:-$(command -v python3)}
 shots=${2:-}
 if [ -n "$shots" ]; then
   mkdir -p "$shots"
-  cargo build --manifest-path "$root/Cargo.toml" --bin cozzle --features shot
+  cargo build --manifest-path "$root/Cargo.toml" --bins --features shot
 else
-  cargo build --manifest-path "$root/Cargo.toml" --bin cozzle
+  cargo build --manifest-path "$root/Cargo.toml" --bins
 fi
 tmp=$(cd "$(mktemp -d)" && pwd -P)
 . "$root/scripts/check-lib.sh"
-check_settings '{}'
+check_settings '{"systemNotifications": false, "language": "en", "auditLog": true}'
+# The first terminal tab writes its cozzle variables, so this script can call the CLI as that tab.
+cat > "$tmp/zdot/.zshrc" <<RC
+PROMPT='$ '
+if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
+  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI COZZLE_PID; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
+  mv "$tmp/env.tmp" "$tmp/env"
+fi
+RC
 mkdir -p "$tmp/run" "$tmp/ws/.cozzle" "$tmp/out" "$tmp/home/.config/cozzle"
 jq -n --arg p "$python" '{adapters: {python: [$p, "-I", "-m", "debugpy.adapter"]}}' > "$tmp/home/.config/cozzle/debug.json"
 printf 'def twice(n):\n    doubled = n * 2\n    return doubled\n\nprint("total", twice(21))\n' > "$tmp/ws/main.py"
@@ -37,7 +46,7 @@ pid=$!
 
 dump() {
   rm -f "$tmp/out/$1.json"
-  printf 'dump %s\n' "$tmp/out/$1.json" >> "$tmp/input"
+  printf 'draw\nwait 300\ndump %s\n' "$tmp/out/$1.json" >> "$tmp/input"
   n=0
   until [ -s "$tmp/out/$1.json" ]; do
     n=$((n + 1))
@@ -85,8 +94,57 @@ shot stopped
 # The approval is remembered for this configuration.
 jq -e '.approved | length == 1' "$tmp/home/.config/cozzle/debug.json" >/dev/null || fail "approval not saved" stopped
 
+# An agent reads the session freely; eval waits for the user's answer on the request card.
+[ -s "$tmp/env" ] || { echo "check-debugger: no terminal environment" >&2; exit 1; }
+. "$tmp/env"
+unset COZZLE_TERM
+export XDG_RUNTIME_DIR=$tmp/run
+# The CLI prints TOON (`key: value` lines).
+"$bin/cozzle-cli" debug status > "$tmp/out/cli-status.txt"
+grep -q '^state: stopped$' "$tmp/out/cli-status.txt" || { cat "$tmp/out/cli-status.txt" >&2; fail "cozzle debug status" stopped; }
+"$bin/cozzle-cli" debug eval 'n * 2' > "$tmp/out/cli-eval.txt" 2>&1 &
+eval_pid=$!
+sleep 2
+dump asking
+jq -e 'any(.asks.pending[]; .tool | test("debugger"))' "$tmp/out/asking.json" >/dev/null || fail "eval did not ask" asking
+press() {
+  x=$(jq -r "[.asks.corner[] | select(.name == \"$2\")][0] | .x + .w / 2 | floor" "$tmp/out/$1.json")
+  y=$(jq -r "[.asks.corner[] | select(.name == \"$2\")][0] | .y + .h / 2 | floor" "$tmp/out/$1.json")
+  printf 'down %s %s\nup %s %s\n' "$x" "$y" "$x" "$y" >> "$tmp/input"
+}
+finish() {
+  n=0
+  while kill -0 "$1" 2>/dev/null; do
+    n=$((n + 1)); [ $n -le 20 ] || { kill "$1"; fail "eval did not answer" asking; }
+    sleep 1
+  done
+}
+# Allow for This Tab: this tab's next eval runs without a card.
+press asking ask-session
+finish "$eval_pid"
+grep -q '^result: "*42"*$' "$tmp/out/cli-eval.txt" || { cat "$tmp/out/cli-eval.txt" >&2; fail "eval result" asking; }
+"$bin/cozzle-cli" debug eval 'n + 1' > "$tmp/out/cli-eval2.txt" 2>&1
+grep -q '^result: "*22"*$' "$tmp/out/cli-eval2.txt" || { cat "$tmp/out/cli-eval2.txt" >&2; fail "granted eval" asking; }
+# A caller that only names the tab, without its input key, does not get the grant.
+COZZLE_TAB_KEY= "$bin/cozzle-cli" debug eval 'n - 1' > "$tmp/out/cli-eval3.txt" 2>&1 &
+eval_pid=$!
+sleep 2
+dump unproven
+jq -e 'any(.asks.pending[]; .tool | test("debugger"))' "$tmp/out/unproven.json" >/dev/null || fail "unproven caller was not asked" unproven
+press unproven ask-deny
+finish "$eval_pid"
+grep -q 'declined' "$tmp/out/cli-eval3.txt" || { cat "$tmp/out/cli-eval3.txt" >&2; fail "denied eval" unproven; }
+
 printf 'key f5\nwait 3000\n' >> "$tmp/input"
 dump ended
-jq -e '.debug.status.state == "ended" and any(.debug.console[]; . == "total 42")' \
+jq -e '.debug.status.state == "ended" and any(.debug.console[]; . == "total 42")
+  and any(.debug.console[]; . == "> n * 2") and all(.debug.console[]; . != "> n - 1")' \
   "$tmp/out/ended.json" >/dev/null || fail "program did not finish" ended
+# The audit log has each decision and none of the expressions.
+log=$tmp/home/.config/cozzle/audit.jsonl
+for decision in allowed_tab granted denied; do
+  jq -se --arg d "$decision" 'any(.[]; .event == "debug.eval" and .detail.decision == $d)' "$log" >/dev/null \
+    || fail "no audit $decision" ended
+done
+! grep -q 'n \* 2\|n + 1\|n - 1' "$log" || fail "expression in the audit log" ended
 echo "check-debugger: ok"

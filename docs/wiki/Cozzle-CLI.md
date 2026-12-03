@@ -335,7 +335,7 @@ cozzle guide                           # same as help, --help, -h
 ```
 
 - `panel` also accepts `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림` and `설정`. `sessions` and `세션` open the Sessions tab of the Agent section.
-- `debug status`, `debug stack` and `debug vars` read your debug session (state, stopped place, frames, the selected frame's variables). `debug eval <expression>` asks you on the request card first; **Allow for This Tab** lets that agent evaluate for the rest of the run, and each evaluation shows in the debug console.
+- `debug status`, `debug stack` and `debug vars` read your debug session (state, stopped place, frames, the selected frame's variables). `debug eval <expression>` asks you on the request card first; **Allow for This Tab** lets that agent tab evaluate until the tab closes or a new debug session starts; each evaluation shows in the debug console, and the audit log records the decision without the expression.
 - `notify` also shows an operating system notification unless the user turned off system notifications in Settings.
 
 ## Example: check a screen
