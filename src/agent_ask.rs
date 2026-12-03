@@ -41,7 +41,11 @@ pub struct Ask {
     /// "세션 동안 허용" 규칙을 제안하는지(`permission_suggestions`).
     pub rule: bool,
     /// 백그라운드 서브 에이전트의 요청. 훅의 decision으로 답한다.
+    /// Other agents' requests too: their hook answers by decision (`agent_hooks::decision`).
     pub background: bool,
+    /// The agent waits for this hook before asking in its terminal, so "Go to Terminal" releases the
+    /// hook without a decision and the agent asks there (other agents' requests).
+    pub release: bool,
     /// 서브 에이전트 종류(서브 에이전트가 물었으면).
     pub agent: Option<String>,
 }
@@ -86,24 +90,25 @@ fn clip_block(text: &str) -> String {
     out.join("\n")
 }
 
-/// 도구 입력에서 보일 한 줄.
+/// The line shown for a tool input. Claude Code names first, then other agents' tools (Qwen Code's own
+/// names, GitHub Copilot CLI's runtime arguments under Claude names).
 fn detail(tool: &str, input: &Value) -> String {
-    let field = match tool {
-        "Bash" => "command",
-        "Edit" | "MultiEdit" | "Write" | "Read" => "file_path",
-        "NotebookEdit" => "notebook_path",
-        "WebFetch" => "url",
-        "WebSearch" => "query",
-        "Grep" | "Glob" => "pattern",
-        "ExitPlanMode" => "plan",
-        _ => "",
+    let fields: &[&str] = match tool {
+        "Bash" | "run_shell_command" => &["command"],
+        "Edit" | "MultiEdit" | "Write" | "Read" | "write_file" | "edit" | "replace" | "read_file" => {
+            &["file_path", "path", "absolute_path"]
+        }
+        "NotebookEdit" => &["notebook_path"],
+        "WebFetch" | "web_fetch" => &["url"],
+        "WebSearch" => &["query"],
+        "Grep" | "Glob" => &["pattern"],
+        "ExitPlanMode" => &["plan"],
+        _ => &[],
     };
-    let text = input[field].as_str().or_else(|| {
-        input
-            .as_object()?
-            .values()
-            .find_map(Value::as_str)
-    });
+    let text = fields
+        .iter()
+        .find_map(|f| input[*f].as_str())
+        .or_else(|| input.as_object()?.values().find_map(Value::as_str));
     text.map(clip_block).unwrap_or_default()
 }
 
@@ -154,6 +159,7 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
             .as_array()
             .is_some_and(|s| !s.is_empty()),
         background,
+        release: false,
         agent: input["agent_type"]
             .as_str()
             .filter(|_| input["agent_id"].is_string())
@@ -180,6 +186,7 @@ impl Ask {
             })).collect::<Vec<_>>(),
             "rule": self.rule,
             "background": self.background,
+            "release": self.release,
             "agent": self.agent,
         })
     }
@@ -207,6 +214,7 @@ impl Ask {
                 .collect(),
             rule: v["rule"].as_bool().unwrap_or(false),
             background: v["background"].as_bool().unwrap_or(false),
+            release: v["release"].as_bool().unwrap_or(false),
             agent: v["agent"].as_str().map(str::to_owned),
         })
     }

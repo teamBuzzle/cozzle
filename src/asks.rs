@@ -279,6 +279,17 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// "Go to Terminal" on a request the agent holds for its hook (`Ask::release`): end the hook without
+    /// a decision, so the agent asks in its terminal instead.
+    pub(super) fn release_ask(&mut self, seq: u64, cx: &mut Context<Self>) {
+        let Some(at) = self.asks.iter().position(|a| a.seq == seq && a.ask.release) else {
+            return;
+        };
+        let mut pending = self.asks.remove(at);
+        end_hook(&mut pending);
+        self.forget_asks(vec![(seq, pending.ask.key)], cx);
+    }
+
     /// × on the card: hide it without answering. The request stays pending in its terminal and the inbox.
     pub(super) fn dismiss_ask(&mut self, seq: u64, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(pending) = self.asks.iter_mut().find(|a| a.seq == seq) {
@@ -575,6 +586,8 @@ impl CozzleApp {
                     tr("app.ask.deny").into(),
                     false,
                 )
+                .relative()
+                .children(self.corner_probe("ask-deny"))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     answer(this, Choice::Deny, window, cx);
                 }))
@@ -625,6 +638,7 @@ impl CozzleApp {
                 .child(icon("terminal", 14., theme::text_secondary()))
                 .child(tr("app.ask.open_terminal"))
                 .on_click(cx.listener(move |this, _, window, cx| {
+                    this.release_ask(seq, cx);
                     this.go_to(&crate::notify::Target::Tab(id), window, cx);
                 }))
                 .children(self.corner_probe("ask-go"))
@@ -1126,6 +1140,7 @@ mod tests {
             }],
             rule: false,
             background: false,
+            release: false,
             agent: None,
         };
         assert_eq!(question_text(&ask), "Which?\n1. A  2. B");
@@ -1163,6 +1178,7 @@ mod tests {
             questions: Vec::new(),
             rule: false,
             background: false,
+            release: false,
             agent: None,
         };
         let now = Instant::now();

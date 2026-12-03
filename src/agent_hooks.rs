@@ -26,6 +26,14 @@ use serde_json::{Map, Value, json};
 
 /// Hook timeout. A state hook only writes a small file.
 const TIMEOUT_SECS: u64 = 5;
+/// How long a permission hook waits for an answer in the app before it denies.
+pub const ASK_DEADLINE_SECS: u64 = 900;
+/// The agent's timeout for the permission hook: longer than the deadline, so cozzle's deny comes first
+/// (each agent's own timeout falls through to its terminal prompt). Under 1000, which Qwen Code reads
+/// as milliseconds.
+const ASK_TIMEOUT_SECS: u64 = 960;
+/// Longest tool name a request may carry.
+const TOOL_MAX: usize = 64;
 /// Notification text kept for the wait reason.
 const MESSAGE_MAX: usize = 200;
 /// The end of a chat record read for the last reply's tokens.
@@ -83,7 +91,13 @@ pub fn settings_file(agent: &str, command: &str) -> Value {
             ((*e).to_owned(), json!([{ "hooks": [hook] }]))
         })
         .collect();
-    json!({ "hooks": hooks })
+    let mut settings = json!({ "hooks": hooks });
+    // Qwen Code waits for this hook before its terminal prompt; Gemini CLI has no hook that can approve.
+    if agent == "qwen" {
+        let hook = json!({ "type": "command", "command": command, "timeout": ASK_TIMEOUT_SECS });
+        settings["hooks"]["PermissionRequest"] = json!([{ "hooks": [hook] }]);
+    }
+    settings
 }
 
 /// `hooks.json` of cozzle's GitHub Copilot CLI plugin (`--plugin-dir`). Unix shells only: there is no
@@ -96,12 +110,20 @@ pub fn copilot_hooks(command: &str) -> Value {
             ((*e).to_owned(), json!([hook]))
         })
         .collect();
-    json!({ "version": 1, "hooks": hooks })
+    let mut file = json!({ "version": 1, "hooks": hooks });
+    let ask = json!({ "type": "command", "bash": command, "timeoutSec": ASK_TIMEOUT_SECS });
+    file["hooks"]["PermissionRequest"] = json!([ask]);
+    file
 }
 
 /// cozzle's OpenCode plugin (`plugins/cozzle.js` in the folder `OPENCODE_CONFIG_DIR` names). It sends
 /// the events of top-level sessions to `agent-hook`; subagent (child) sessions are skipped so they do
 /// not flip the tab's state. Errors are swallowed: a missing app must not break the session.
+///
+/// A permission request waits for the hook's answer (`{"reply":"once"|"reject"}`, `decision`) and passes
+/// it to the documented reply call of the plugin's SDK client. An OpenCode whose client lacks that call
+/// gets no card (`reply: false`) and asks in its terminal as before. The terminal prompt stays up
+/// meanwhile; when it is answered there, the waiting hook is stopped so its card goes.
 pub fn opencode_plugin(exe: &str) -> String {
     let exe = Value::from(exe);
     format!(
@@ -112,12 +134,29 @@ const FORWARD = new Set(["session.status", "session.idle", "permission.asked", "
 export const CozzleState = async ({{ client }}) => {{
   const children = new Set();
   const limits = new Map();
+  const asking = new Map();
+  const canReply = typeof client?.postSessionIdPermissionsPermissionId === "function";
+  const spawn = (event, stdout) => {{
+    const proc = Bun.spawn([CLI, "agent-hook", "--agent", "opencode", String(process.pid)],
+      {{ stdin: "pipe", stdout, stderr: "ignore" }});
+    proc.stdin.write(JSON.stringify(event));
+    proc.stdin.end();
+    return proc;
+  }};
   const send = (event) => {{
+    try {{ spawn(event, "ignore"); }} catch {{}}
+  }};
+  const ask = async (event, id) => {{
     try {{
-      const proc = Bun.spawn([CLI, "agent-hook", "--agent", "opencode", String(process.pid)],
-        {{ stdin: "pipe", stdout: "ignore", stderr: "ignore" }});
-      proc.stdin.write(JSON.stringify(event));
-      proc.stdin.end();
+      const proc = spawn(event, "pipe");
+      asking.set(id, proc);
+      const out = (await new Response(proc.stdout).text()).trim();
+      if (asking.get(id) !== proc) return;
+      asking.delete(id);
+      const reply = out ? JSON.parse(out).reply : undefined;
+      if (reply !== "once" && reply !== "reject") return;
+      await client.postSessionIdPermissionsPermissionId({{
+        path: {{ id: event.session_id, permissionID: id }}, body: {{ response: reply }} }});
     }} catch {{}}
   }};
   const limit = async (provider, model) => {{
@@ -143,11 +182,23 @@ export const CozzleState = async ({{ client }}) => {{
       }}
       const session = p.sessionID ?? info.sessionID;
       if (!session || children.has(session)) return;
+      if (event.type === "permission.replied") {{
+        const id = p.requestID ?? p.permissionID;
+        asking.get(id)?.kill();
+        asking.delete(id);
+      }}
       if (FORWARD.has(event.type)) {{
         const q = p.questions?.[0];
-        send({{ type: event.type, session_id: session, status: p.status?.type,
-          permission: p.permission ?? p.title, pattern: p.patterns?.[0] ?? p.pattern,
-          question: q?.question ?? q?.header }});
+        const out = {{ type: event.type, session_id: session, status: p.status?.type,
+          permission: p.permission ?? p.title, pattern: (p.patterns ?? []).join(" ") || p.pattern,
+          question: q?.question ?? q?.header }};
+        if (event.type === "permission.asked" && typeof p.id === "string" && canReply) {{
+          out.id = p.id;
+          out.reply = true;
+          ask(out, p.id);
+        }} else {{
+          send(out);
+        }}
       }} else if (event.type === "message.updated" && info.role === "assistant" && info.time?.completed && info.tokens) {{
         send({{ type: event.type, session_id: session, model: info.modelID, tokens: info.tokens,
           limit: await limit(info.providerID, info.modelID) }});
@@ -157,6 +208,94 @@ export const CozzleState = async ({{ client }}) => {{
 }};
 "#
     )
+}
+
+/// A permission request the agent lets its hook answer, as the Claude Code `PermissionRequest` input
+/// `agent_ask::summarize` reads. None for other events, for malformed input, and for requests a
+/// decision cannot answer: questions (they collect answers the card does not pass on) and GitHub
+/// Copilot CLI sandbox escapes (an allow there is ignored by design).
+pub fn permission_request(agent: &str, input: &Value) -> Option<Value> {
+    let (session, tool, mut tool_input) = match agent {
+        "qwen" | "copilot" if input["hook_event_name"] == "PermissionRequest" => (
+            input["session_id"].as_str()?,
+            input["tool_name"].as_str()?,
+            input["tool_input"].clone(),
+        ),
+        // Only when the plugin can pass the answer on (`opencode_plugin`).
+        "opencode" if input["type"] == "permission.asked" && input["reply"] == true => {
+            let id = input["id"].as_str().filter(|id| safe_id(id))?;
+            let pattern = input["pattern"].as_str().unwrap_or_default();
+            (
+                input["session_id"].as_str()?,
+                input["permission"].as_str()?,
+                // The request id keeps two asks with the same pattern apart.
+                json!({ "pattern": pattern, "request": id }),
+            )
+        }
+        _ => return None,
+    };
+    let tool_ok = !tool.is_empty()
+        && tool.len() <= TOOL_MAX
+        && tool.chars().all(|c| c.is_ascii_alphanumeric() || "_-.:/".contains(c));
+    if !safe_id(session) || !tool_ok || !tool_input.is_object() {
+        return None;
+    }
+    if matches!(tool, "AskUserQuestion" | "ask_user_question" | "ask_user" | "question")
+        || tool_input["requestSandboxBypass"] == true
+    {
+        return None;
+    }
+    if let Some(map) = tool_input.as_object_mut() {
+        map.remove("requestSandboxBypass");
+    }
+    let mut out = json!({
+        "session_id": session,
+        "hook_event_name": "PermissionRequest",
+        "tool_name": tool,
+        "tool_input": tool_input,
+    });
+    if let Some(id) = input["agent_id"].as_str().filter(|id| safe_id(id)) {
+        out["agent_id"] = id.into();
+    }
+    Some(out)
+}
+
+/// The hook output that answers a permission request, in each agent's documented format.
+/// - Qwen Code: `hookSpecificOutput.decision.behavior` (docs/users/features/hooks.md, PermissionRequest).
+/// - GitHub Copilot CLI: `behavior` (hooks reference, "permissionRequest decision control"); the
+///   Claude-format `hookSpecificOutput` it also carries says the same, for plugins read as Claude ones.
+/// - OpenCode: cozzle's own plugin reads `reply` and passes it to the SDK (`once` or `reject`).
+pub fn decision(agent: &str, allow: bool) -> Option<Value> {
+    let behavior = if allow { "allow" } else { "deny" };
+    let claude = json!({
+        "hookEventName": "PermissionRequest",
+        "decision": { "behavior": behavior },
+    });
+    match agent {
+        "qwen" => Some(json!({ "hookSpecificOutput": claude })),
+        "copilot" => Some(json!({ "behavior": behavior, "hookSpecificOutput": claude })),
+        "opencode" => Some(json!({ "reply": if allow { "once" } else { "reject" } })),
+        _ => None,
+    }
+}
+
+/// The flags that make GitHub Copilot CLI allow tools by its own rules. Its permission hook runs before
+/// those rules, so a card would ask about calls the user already allowed: cozzle leaves them to Copilot.
+pub fn copilot_allows_itself(args: &[String]) -> bool {
+    args.iter().any(|a| {
+        let flag = a.split('=').next().unwrap_or_default();
+        matches!(
+            flag,
+            "--allow-all" | "--yolo" | "--allow-all-tools" | "--allow-tool" | "--allow-all-paths"
+                | "--allow-all-urls" | "--allow-url"
+        )
+    })
+}
+
+fn safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// Model and context left of the latest reply.
@@ -219,6 +358,13 @@ pub fn normalize(
                 event
             }
             "PostToolUseFailure" => "PostToolUse",
+            // Qwen Code asks this hook only when it would prompt (GitHub Copilot CLI asks before its
+            // rules, so there it says nothing about waiting).
+            "PermissionRequest" if agent == "qwen" => {
+                out["notification_type"] = "permission_prompt".into();
+                out["message"] = message(&input["tool_name"]);
+                "Notification"
+            }
             "Notification" => {
                 // Background shells and subagents also notify; only a prompt waits for the user.
                 let kind = match input["notification_type"].as_str()? {
@@ -467,7 +613,9 @@ mod tests {
             run("qwen", "SubagentPreToolUse").unwrap()["agent_id"],
             "agent-7"
         );
-        assert_eq!(run("qwen", "PermissionRequest"), None);
+        let asked = run("qwen", "PermissionRequest").unwrap();
+        assert_eq!(asked["notification_type"], "permission_prompt");
+        assert_eq!(asked["message"], "run_shell_command");
     }
 
     #[test]
@@ -505,6 +653,85 @@ mod tests {
         assert_eq!(usage["usage"]["context_left"].as_f64(), Some(75.));
     }
 
+    fn request(agent: &str, key: &str) -> Option<Value> {
+        permission_request(agent, &fixture(agent)[key])
+    }
+
+    #[test]
+    fn reads_permission_requests() {
+        // Qwen Code: its own tool names; the card shows the command or the file.
+        let bash = request("qwen", "PermissionRequest").unwrap();
+        assert_eq!(bash["tool_name"], "run_shell_command");
+        assert_eq!(bash["hook_event_name"], "PermissionRequest");
+        let ask = crate::agent_ask::summarize(&bash, true).unwrap();
+        assert_eq!(ask.detail, "npm run build");
+        let write = request("qwen", "PermissionRequestWrite").unwrap();
+        assert_eq!(
+            crate::agent_ask::summarize(&write, true).unwrap().detail,
+            "/home/dev/example-app/src/health.ts"
+        );
+        // A subagent's request keeps its id; questions stay in the terminal.
+        assert_eq!(request("qwen", "SubagentPermissionRequest").unwrap()["agent_id"], "agent-7");
+        assert_eq!(request("qwen", "PermissionRequestQuestion"), None);
+        // GitHub Copilot CLI: Claude tool names with its runtime arguments.
+        let publish = request("copilot", "PermissionRequest").unwrap();
+        assert_eq!(crate::agent_ask::summarize(&publish, true).unwrap().detail, "npm publish");
+        let edit = request("copilot", "PermissionRequestEdit").unwrap();
+        assert_eq!(
+            crate::agent_ask::summarize(&edit, true).unwrap().detail,
+            "/home/dev/example-app/src/app.ts"
+        );
+        // An allow cannot approve a sandbox escape, so no card offers one.
+        assert_eq!(request("copilot", "SandboxBypass"), None);
+        // OpenCode: only when cozzle's plugin can pass the answer on.
+        let push = request("opencode", "permission_reply").unwrap();
+        let ask = crate::agent_ask::summarize(&push, true).unwrap();
+        assert_eq!((ask.tool.as_str(), ask.detail.as_str()), ("bash", "git push origin main"));
+        assert_eq!(request("opencode", "permission"), None);
+        // State events, other agents and malformed input ask nothing.
+        assert_eq!(request("qwen", "Stop"), None);
+        assert_eq!(permission_request("gemini", &fixture("gemini")["BeforeTool"]), None);
+        let mut bad = fixture("qwen")["PermissionRequest"].clone();
+        bad["session_id"] = "../../x".into();
+        assert_eq!(permission_request("qwen", &bad), None);
+        let mut bad = fixture("qwen")["PermissionRequest"].clone();
+        bad["tool_input"] = "rm -rf /".into();
+        assert_eq!(permission_request("qwen", &bad), None);
+        let mut bad = fixture("qwen")["PermissionRequest"].clone();
+        bad["tool_name"] = "\u{1b}[2Jx".into();
+        assert_eq!(permission_request("qwen", &bad), None);
+        let mut bad = fixture("opencode")["permission_reply"].clone();
+        bad["id"] = "a b".into();
+        assert_eq!(permission_request("opencode", &bad), None);
+    }
+
+    #[test]
+    fn decision_formats() {
+        assert_eq!(
+            decision("qwen", true),
+            Some(json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}))
+        );
+        assert_eq!(
+            decision("qwen", false).unwrap()["hookSpecificOutput"]["decision"]["behavior"],
+            "deny"
+        );
+        let copilot = decision("copilot", false).unwrap();
+        assert_eq!(copilot["behavior"], "deny");
+        assert_eq!(copilot["hookSpecificOutput"]["decision"]["behavior"], "deny");
+        assert_eq!(decision("copilot", true).unwrap()["behavior"], "allow");
+        assert_eq!(decision("opencode", true), Some(json!({"reply": "once"})));
+        assert_eq!(decision("opencode", false), Some(json!({"reply": "reject"})));
+        assert_eq!(decision("gemini", true), None);
+    }
+
+    #[test]
+    fn copilot_allow_flags() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(copilot_allows_itself(&args(&["copilot", "--yolo"])));
+        assert!(copilot_allows_itself(&args(&["copilot", "--allow-tool=shell(git)"])));
+        assert!(!copilot_allows_itself(&args(&["copilot", "--continue"])));
+    }
+
     #[test]
     fn notification_text_is_one_short_line() {
         let long = format!("{}\nsecond line", "x".repeat(400));
@@ -531,10 +758,15 @@ mod tests {
         );
         let qwen = settings_file("qwen", &cmd);
         assert_eq!(qwen["hooks"]["Stop"][0]["hooks"][0]["timeout"], 5);
+        // The permission hook waits for the user; Gemini CLI gets none (its hooks cannot approve).
+        assert_eq!(qwen["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"], 960);
+        assert!(gemini["hooks"].get("PermissionRequest").is_none());
         let copilot = copilot_hooks(&cmd);
         assert_eq!(copilot["version"], 1);
+        assert_eq!(copilot["hooks"]["PermissionRequest"][0]["timeoutSec"], 960);
         assert_eq!(copilot["hooks"]["Stop"][0]["bash"], cmd.as_str());
         let plugin = opencode_plugin("/x/it's/cozzle-cli");
         assert!(plugin.contains(r#"const CLI = "/x/it's/cozzle-cli";"#));
+        assert!(plugin.contains("postSessionIdPermissionsPermissionId"));
     }
 }

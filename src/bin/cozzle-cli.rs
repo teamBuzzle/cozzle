@@ -942,22 +942,52 @@ fn copilot_plugin() -> Option<std::path::PathBuf> {
 }
 
 /// `agent-hook --agent <id> [<agent pid>]`: another agent's hook or plugin event (`agent_hooks`).
-/// Reads the event on stdin and updates the tab state record. Errors are ignored.
+/// Reads the event on stdin and updates the tab state record. A permission request the agent lets its
+/// hook answer is shown in the app, and the answer is printed in the agent's decision format. Errors
+/// are ignored.
 fn other_agent_hook(agent: &str, ppid: Option<&str>) {
     let mut input = Vec::new();
     let _ = std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut input);
     let Ok(value) = serde_json::from_slice::<Value>(&input) else {
         return;
     };
-    let Some(event) = agent_hooks::normalize(agent, &value, agent_hooks::tail) else {
-        return;
-    };
     let mut pids: Vec<u32> = ppid.and_then(|p| p.parse().ok()).into_iter().collect();
     #[cfg(unix)]
     pids.push(std::os::unix::process::parent_id());
-    if let Some(dir) = sessions::statusline_dir() {
+    if let Some(event) = agent_hooks::normalize(agent, &value, agent_hooks::tail)
+        && let Some(dir) = sessions::statusline_dir()
+    {
         agent_state::apply_hook(&dir, &event, &pids);
         prune_old(&dir);
+    }
+    let Some(request) = agent_hooks::permission_request(agent, &value) else {
+        return;
+    };
+    // GitHub Copilot CLI asks its hook before its own rules: leave allow-all launches to those rules.
+    let allows_itself = agent == "copilot"
+        && pids
+            .first()
+            .and_then(|pid| sessions::process_args(*pid))
+            .is_some_and(|args| agent_hooks::copilot_allows_itself(&args));
+    if allows_itself {
+        return;
+    }
+    let Some(mut ask) = agent_ask::summarize(&request, true) else {
+        return;
+    };
+    ask.release = true;
+    if let Some(out) = other_agent_answer(agent, hold_in_app(&ask, agent_hooks::ASK_DEADLINE_SECS)) {
+        println!("{out}");
+    }
+}
+
+/// The hook output for another agent's held request. Unanswered in time is a deny, never an allow;
+/// no app, an answer in the terminal or "Go to Terminal" print nothing, so the agent asks there.
+fn other_agent_answer(agent: &str, held: Held) -> Option<Value> {
+    match held {
+        Held::Allow => agent_hooks::decision(agent, true),
+        Held::Deny | Held::Expired => agent_hooks::decision(agent, false),
+        Held::Gone => None,
     }
 }
 
@@ -1129,42 +1159,62 @@ fn ask_app(input: &Value) -> Option<Value> {
         return None;
     }
     let ask = agent_ask::summarize(input, background_subagent(input))?;
-    let (mut addr, mut token) = (
-        std::env::var("COZZLE_ADDR").ok()?,
-        std::env::var("COZZLE_TOKEN").ok()?,
-    );
+    match hold_in_app(&ask, ASK_TIMEOUT) {
+        Held::Allow if ask.background => Some(agent_ask::decision(true)),
+        Held::Deny if ask.background => Some(agent_ask::decision(false)),
+        _ => None,
+    }
+}
+
+/// How a request held in the app ended.
+#[derive(Debug, PartialEq)]
+enum Held {
+    Allow,
+    Deny,
+    /// No answer within the time limit.
+    Expired,
+    /// No app, an old app, answered by keys or in the terminal, or released.
+    Gone,
+}
+
+/// Shows the request in the app and waits up to `limit_secs` for the answer.
+fn hold_in_app(ask: &agent_ask::Ask, limit_secs: u64) -> Held {
+    let (Ok(mut addr), Ok(mut token)) = (std::env::var("COZZLE_ADDR"), std::env::var("COZZLE_TOKEN")) else {
+        return Held::Gone;
+    };
     let mut body = json!({
         "tab": std::env::var("COZZLE_TAB").ok(),
         "term": std::env::var("COZZLE_TERM").ok(),
         "args": ["ask", ask.to_json().to_string()],
     });
     // 앱이 `HOLD`마다 "다시 물어라"로 놓아준다. 같은 열쇠로 다시 물어 같은 카드를 잇는다.
-    for _ in 0..(ASK_TIMEOUT / agent_ask::HOLD.as_secs()) {
+    for _ in 0..(limit_secs / agent_ask::HOLD.as_secs()) {
         body["token"] = token.clone().into();
         let reply = match send(&addr, &body) {
             Ok(reply) if reply["code"] != "token" => reply,
             // 앱을 다시 켰으면 지금 앱을 찾아 한 번 더 보낸다.
             _ => {
-                let (new_addr, new_token) = discover()?;
+                let Some((new_addr, new_token)) = discover() else {
+                    return Held::Gone;
+                };
                 if (&new_addr, &new_token) == (&addr, &token) {
-                    return None;
+                    return Held::Gone;
                 }
                 (addr, token) = (new_addr, new_token);
                 continue;
             }
         };
         if reply["ok"] != true {
-            return None;
+            return Held::Gone;
         }
         match reply["data"]["answer"].as_str() {
             Some("wait") => continue,
-            Some(answer @ ("allow" | "deny")) if ask.background => {
-                return Some(agent_ask::decision(answer == "allow"));
-            }
-            _ => return None,
+            Some("allow") => return Held::Allow,
+            Some("deny") => return Held::Deny,
+            _ => return Held::Gone,
         }
     }
-    None
+    Held::Expired
 }
 
 /// 백그라운드로 도는 서브 에이전트(설명 파일 `requestNonInteractive`)의 요청인지.
@@ -1375,6 +1425,17 @@ fn guide_file(name: &str, text: &str) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_agent_requests_never_allow_unanswered() {
+        let behavior = |held| other_agent_answer("qwen", held).map(|v| v["hookSpecificOutput"]["decision"]["behavior"].clone());
+        assert_eq!(behavior(Held::Allow), Some(json!("allow")));
+        assert_eq!(behavior(Held::Deny), Some(json!("deny")));
+        assert_eq!(behavior(Held::Expired), Some(json!("deny")));
+        assert_eq!(behavior(Held::Gone), None);
+        assert_eq!(other_agent_answer("copilot", Held::Expired).unwrap()["behavior"], "deny");
+        assert_eq!(other_agent_answer("opencode", Held::Expired), Some(json!({"reply": "reject"})));
+    }
 
     #[test]
     fn required_containers_refuse_host_launches() {

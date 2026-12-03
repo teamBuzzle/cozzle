@@ -13,7 +13,7 @@ cozzle 是一个智能体开发环境（ADE，Agentic Development Environment）
 - **智能体使用你正在看的浏览器。** Claude Code 和 Codex 在你眼前的浏览器标签页里打开页面、点击、填写表单、读取控制台和网络，并在页面上绘制方框和标签。
 - **让多个智能体做同一件事，再比较结果。** 每个智能体在自己的 git worktree 中工作。用 **用多个智能体尝试…** 让它们开始同一个任务，用 **并排比较** 分列查看结果，再用 **合并此项并关闭其他** 留下最好的一个。
 - **为同时运行多个智能体而做。** 把视图拆分成多个窗格。智能体在等你的标签页会出现黄色边框，标签页显示未读数，通知顶部汇总 **待处理** 的请求。
-- **不用找终端就能回答权限确认。** Claude Code 的权限请求和问题以卡片显示；点击 **允许**、**拒绝** 或某个选项，用 **前往终端** 跳到对应标签页，或者使用系统通知中的按钮。
+- **不用找终端就能回答权限确认。** Claude Code 的权限请求和问题，以及 Qwen Code、GitHub Copilot CLI 和 OpenCode 的权限请求，以卡片显示；点击 **允许**、**拒绝** 或某个选项，用 **前往终端** 跳到对应标签页，或者使用系统通知中的按钮。
 - **在编辑器里把代码交给智能体。** 针对问题的 **用智能体修复** 和针对选中内容的 **询问智能体**，只有在你点击时才会发送代码；提出的修改只有在你同意后才会应用。
 - **会话会恢复。** 重新打开 cozzle，工作区、标签页、窗格和浏览器地址都会回来，智能体从中断处继续。用 **在后台继续** 退出时，终端会继续运行。
 - **状态栏显示套餐额度和上下文。** 每个运行中的智能体的 5 小时和每周额度以及剩余上下文，在本地从 Claude Code 的状态栏数据读取。
@@ -97,7 +97,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - 重启后，之前在运行的智能体会在原来的标签页中继续会话。
 - 防止睡眠：智能体工作时电脑不会进入睡眠。
 - 跳过权限确认：一个可选的开关，默认关闭。
-- 其他终端智能体：Gemini CLI、Qwen Code、GitHub Copilot CLI 和 OpenCode 通过 cozzle 在启动时交给它们的钩子报告工作中、等待输入和完成，Gemini CLI、Qwen Code 和 OpenCode 还会在状态栏显示模型和上下文。Goose、Amp、Aider、Cursor CLI、Kiro CLI 和 Crush 有标签页名称、根据输出显示的工作中，以及根据其自身通知或响铃显示的等待输入。在其文档支持时都有会话恢复；权限卡片仅用于 Claude Code（[详情](docs/wiki/AI-Agents.md#agent-support-levels)）。
+- 其他终端智能体：Gemini CLI、Qwen Code、GitHub Copilot CLI 和 OpenCode 通过 cozzle 在启动时交给它们的钩子报告工作中、等待输入和完成，Gemini CLI、Qwen Code 和 OpenCode 还会在状态栏显示模型和上下文。Goose、Amp、Aider、Cursor CLI、Kiro CLI 和 Crush 有标签页名称、根据输出显示的工作中，以及根据其自身通知或响铃显示的等待输入。在其文档支持时都有会话恢复；Qwen Code、GitHub Copilot CLI（默认模式）和 OpenCode 的权限请求会以带 **允许** 和 **拒绝** 的卡片显示，并通过它们自己的钩子回答；Gemini CLI、Codex 等其他智能体在终端中回答（**前往终端**）（[详情](docs/wiki/AI-Agents.md#agent-support-levels)）。
 
 **终端**（[详情](docs/wiki/Terminal.md)）
 - 终端标签页基于 Ghostty 终端引擎运行，可以沿用你的 Ghostty 字体和配色。

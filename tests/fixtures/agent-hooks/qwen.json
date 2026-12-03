@@ -17,7 +17,9 @@
     "timestamp": "2026-12-01T11:00:09.000Z",
     "permission_mode": "default",
     "tool_name": "run_shell_command",
-    "tool_input": { "command": "npm run build" },
+    "tool_input": {
+      "command": "npm run build"
+    },
     "tool_use_id": "toolu_1764586809000_k2j3h4g5f",
     "error": "exit code 1"
   },
@@ -30,7 +32,9 @@
     "permission_mode": "default",
     "agent_id": "agent-7",
     "tool_name": "read_file",
-    "tool_input": { "absolute_path": "/home/dev/example-app/package.json" },
+    "tool_input": {
+      "absolute_path": "/home/dev/example-app/package.json"
+    },
     "tool_use_id": "toolu_1764586810000_a1b2c3d4e"
   },
   "Notification": {
@@ -52,7 +56,9 @@
     "timestamp": "2026-12-01T11:00:12.000Z",
     "permission_mode": "default",
     "tool_name": "run_shell_command",
-    "tool_input": { "command": "npm run build" }
+    "tool_input": {
+      "command": "npm run build"
+    }
   },
   "Stop": {
     "session_id": "a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4",
@@ -69,5 +75,53 @@
     "input_tokens": 55222,
     "background_tasks": [],
     "crons": []
+  },
+  "PermissionRequestWrite": {
+    "session_id": "a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4",
+    "transcript_path": "/home/dev/.qwen/projects/-home-dev-example-app/chats/a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "PermissionRequest",
+    "timestamp": "2026-12-01T11:00:12.000Z",
+    "permission_mode": "default",
+    "tool_name": "write_file",
+    "tool_input": {
+      "file_path": "/home/dev/example-app/src/health.ts",
+      "content": "export const ok = true;\n"
+    }
+  },
+  "PermissionRequestQuestion": {
+    "session_id": "a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4",
+    "transcript_path": "/home/dev/.qwen/projects/-home-dev-example-app/chats/a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "PermissionRequest",
+    "timestamp": "2026-12-01T11:00:12.000Z",
+    "permission_mode": "default",
+    "tool_name": "ask_user_question",
+    "tool_input": {
+      "questions": [
+        {
+          "question": "Which port?",
+          "options": [
+            {
+              "label": "3000"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "SubagentPermissionRequest": {
+    "session_id": "a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4",
+    "transcript_path": "/home/dev/.qwen/projects/-home-dev-example-app/chats/a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "PermissionRequest",
+    "timestamp": "2026-12-01T11:00:12.000Z",
+    "permission_mode": "default",
+    "tool_name": "run_shell_command",
+    "tool_input": {
+      "command": "npm test"
+    },
+    "agent_id": "agent-7",
+    "agent_type": "general-purpose"
   }
 }

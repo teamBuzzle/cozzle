@@ -178,6 +178,7 @@ Claude Code가 권한·질문(`AskUserQuestion`)·계획 승인을 물으면 coz
 - 백그라운드로 도는 서브 에이전트는 훅으로만 묻고 터미널에 프롬프트가 없어, 키를 치면 입력칸에 들어갑니다. 이런 요청은 훅으로 답하고, 그 탭을 보고 있어도 카드를 보입니다.
 - 요청이 더는 기다리는 중이 아니면 카드는 바로 사라집니다. 터미널에서 답했거나 차례가 끝났을 때(그 도구의 다음 훅 이벤트, `Stop`, `UserPromptSubmit`, `SessionEnd`, 또는 OSC 7501로 더 기다리지 않는다고 알림), 훅이 끝났거나 연결이 끊겼을 때, 탭을 닫았을 때입니다. 그 알림도 목록에서 사라집니다. 사라진 요청의 훅이 아직 돌면 멈추라고 알리고, 30초쯤 안에 같은 요청으로 다시 물어도 새 카드를 띄우지 않습니다. 훅은 한 번에 최대 20초 기다렸다가 같은 요청으로 다시 묻고, 8초 안에 다시 묻지 않는 카드는 거둡니다. 그 사이에는 프롬프트가 바뀌었을 수 있어 단추를 끄고 **터미널에서 답하세요**를 보이며, 훅이 다시 물으면 단추가 살아납니다. Claude Code가 더는 기다리지 않는다고 알렸으면(OSC 7501) 키를 치지 않습니다. 알림 단추도 같은 검사를 거칩니다.
 - cozzle이 꺼져 있거나 옛 판이거나 입력을 모르면 훅은 아무것도 찍지 않고 0으로 끝나 Claude Code가 그대로 묻습니다. `claude -p`와 SDK에서는 아무것도 하지 않습니다.
+- Qwen Code, GitHub Copilot CLI, OpenCode: 권한 요청이 같은 카드에 **허용**·**거부**로 뜨고, cozzle은 키를 치지 않고 그 에이전트의 훅이 내는 결정으로 답합니다([에이전트별 지원 수준](#에이전트별-지원-수준)). Qwen Code와 GitHub Copilot CLI는 훅이 끝나야 자기 확인 창을 띄우므로, 그 탭을 보고 있어도 카드가 뜹니다. **터미널로 이동**은 결정 없이 훅을 끝내서 에이전트가 터미널에서 평소처럼 묻게 합니다. 15분 안에 답하지 않은 요청은 거부되며, cozzle이 스스로 허용하는 일은 없습니다. cozzle이 꺼져 있으면 훅은 아무것도 찍지 않고 에이전트가 터미널에서 묻습니다. 이 에이전트들의 질문은 터미널에 남습니다.
 
 ## 사이드바에서 에이전트 상태 보기
 
@@ -241,20 +242,21 @@ Gemini CLI, Qwen Code, OpenCode는 [cozzle 훅](#에이전트별-지원-수준)�
 | Claude Code | 정확함(OSC 7501, 훅) | 모델, 컨텍스트, 요금제 한도 | **허용**·**거부**·선택지가 있는 카드 | 있음 | 그 세션 ID |
 | Codex | 출력과 Codex 알림 | 모델, 컨텍스트, 한도 | 알림, **터미널로 이동** | 있음 | 그 세션 ID |
 | Gemini CLI | 정확함(훅) | 모델, 컨텍스트 | 알림, **터미널로 이동** | 없음 | 최근 세션 |
-| Qwen Code | 정확함(훅) | 컨텍스트 | 알림, **터미널로 이동** | 없음 | 최근 세션 |
-| GitHub Copilot CLI | 정확함(훅, 플러그인) | 없음 | 알림, **터미널로 이동** | 없음 | 최근 세션 |
-| OpenCode | 정확함(플러그인) | 모델, 컨텍스트 | 알림, **터미널로 이동** | 없음 | 최근 세션 |
+| Qwen Code | 정확함(훅) | 컨텍스트 | **허용**·**거부** 카드(질문은 터미널) | 없음 | 최근 세션 |
+| GitHub Copilot CLI | 정확함(훅, 플러그인) | 없음 | 기본 모드에서 **허용**·**거부** 카드(질문은 터미널) | 없음 | 최근 세션 |
+| OpenCode | 정확함(플러그인) | 모델, 컨텍스트 | **허용**·**거부** 카드(질문은 터미널) | 없음 | 최근 세션 |
 | Goose, Amp, Aider | 출력과 벨 | 없음 | 벨만 | 없음 | Goose, Aider: 최근 세션 |
 | Cursor CLI, Kiro CLI, Crush | 출력, 그리고 켜 두면 그 알림 | 없음 | 알림만 | 없음 | Cursor CLI, Kiro CLI: 최근 세션 |
 
 cozzle이 훅을 넘기는 방법과, 나머지가 어림으로 남는 까닭:
 
-- **Gemini CLI**: `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`로 cozzle 설정 파일을 넘깁니다. `BeforeAgent`, `BeforeTool`, `AfterTool`, `Notification`(`ToolPermission`), `AfterAgent`, `SessionStart`, `SessionEnd` 훅이 들어 있습니다. Gemini CLI는 설정 층마다의 훅 목록을 합치므로 사용자 훅도 그대로 돕니다. 모델과 토큰 수는 `AfterAgent`가 알려 주는 대화 기록의 마지막 답에서 읽고, 컨텍스트 창은 모델 이름으로 정합니다(Gemini 2.x·3은 1M). `Notification` 훅은 답할 수 없어서 요청은 터미널에 남습니다. 컴퓨터에 시스템 기본 설정 파일(`/Library/Application Support/GeminiCli/system-defaults.json`, `/etc/gemini-cli/system-defaults.json`)이 따로 있으면 그것을 그대로 두고, 그 탭은 예전처럼 알림을 씁니다.
-- **Qwen Code**: 같은 방식으로 `QWEN_CODE_SYSTEM_DEFAULTS_PATH`에 `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `StopFailure`, `SessionStart`, `SessionEnd` 훅을 넘깁니다. 남은 컨텍스트는 `Stop`의 `context_usage`로 압니다. Qwen Code는 거기에 모델을 넣지 않습니다. `PermissionRequest` 훅은 확인 창을 띄우기 전에 돌고 훅이 끝날 때까지 창을 붙잡아서 카드에 쓰지 않습니다.
-- **GitHub Copilot CLI**: `--plugin-dir`로 cozzle 플러그인을 넘깁니다. 그 `hooks.json`은 `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`(`permission_prompt`, `elicitation_dialog`), `Stop`, `SessionStart`, `SessionEnd`를 받습니다. 대화형으로 시작할 때만, macOS와 Linux에서만 붙습니다(훅이 셸 명령이라서). 모델과 컨텍스트는 사용자 설정의 상태 줄 명령에만 주어져서 보이지 않습니다. `permissionRequest`도 확인 창보다 먼저 돌며 창을 붙잡습니다.
-- **OpenCode**: `OPENCODE_CONFIG_DIR`로 cozzle 폴더를 넘기고, 그 안의 `plugins/cozzle.js`가 최상위 세션의 `session.status`, `session.idle`, `permission.asked`·`replied`, `question.asked`·`replied`·`rejected`와 끝난 답을 보냅니다(서브에이전트 세션은 뺍니다). 컨텍스트 창은 OpenCode가 알려 주는 제공자 목록에서 읽습니다. 권한에 답하려면 OpenCode 서버 API가 필요한데 판마다 달라서 터미널에 맡깁니다.
+- **Gemini CLI**: `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`로 cozzle 설정 파일을 넘깁니다. `BeforeAgent`, `BeforeTool`, `AfterTool`, `Notification`(`ToolPermission`), `AfterAgent`, `SessionStart`, `SessionEnd` 훅이 들어 있습니다. Gemini CLI는 설정 층마다의 훅 목록을 합치므로 사용자 훅도 그대로 돕니다. 모델과 토큰 수는 `AfterAgent`가 알려 주는 대화 기록의 마지막 답에서 읽고, 컨텍스트 창은 모델 이름으로 정합니다(Gemini 2.x·3은 1M). Gemini CLI에는 도구를 허용할 수 있는 훅이 없습니다. `BeforeTool`은 거부하거나 확인 창을 띄우게 할 수만 있고 Gemini CLI 정책이 물을지 정하기 전에 돌며, `Notification` 훅은 지켜보기만 합니다. 그래서 요청은 터미널에 남습니다. 컴퓨터에 시스템 기본 설정 파일(`/Library/Application Support/GeminiCli/system-defaults.json`, `/etc/gemini-cli/system-defaults.json`)이 따로 있으면 그것을 그대로 두고, 그 탭은 예전처럼 알림을 씁니다.
+- **Qwen Code**: 같은 방식으로 `QWEN_CODE_SYSTEM_DEFAULTS_PATH`에 `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `StopFailure`, `SessionStart`, `SessionEnd` 훅을 넘깁니다. 남은 컨텍스트는 `Stop`의 `context_usage`로 압니다. Qwen Code는 거기에 모델을 넣지 않습니다. `PermissionRequest` 훅(제한 960초)은 Qwen Code가 사용자에게 물을 요청을 받습니다. cozzle은 카드를 보이고 `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`(또는 `"deny"`)를 찍으며, 그러면 Qwen Code는 자기 확인 창을 띄우지 않습니다. 질문(`ask_user_question`)은 터미널에 맡깁니다.
+- **GitHub Copilot CLI**: `--plugin-dir`로 cozzle 플러그인을 넘깁니다. 그 `hooks.json`은 `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`(`permission_prompt`, `elicitation_dialog`), `Stop`, `SessionStart`, `SessionEnd`를 받습니다. 대화형으로 시작할 때만, macOS와 Linux에서만 붙습니다(훅이 셸 명령이라서). 모델과 컨텍스트는 사용자 설정의 상태 줄 명령에만 주어져서 보이지 않습니다. `PermissionRequest` 훅(제한 960초)은 Copilot 자신의 규칙과 확인 창보다 먼저 모든 요청을 받습니다. cozzle은 카드를 보이고 `{"behavior":"allow"}`(또는 `"deny"`, 같은 답을 `hookSpecificOutput` 꼴로도 함께)를 찍습니다. 훅이 Copilot 규칙보다 먼저 돌기 때문에, Copilot을 `--allow-all`, `--yolo`, `--allow-all-tools`, `--allow-tool`, `--allow-all-paths`, `--allow-url`, `--allow-all-urls`로 시작했으면 cozzle은 묻지 않습니다. 세션 안에서 준 허용(**세션 동안 허용**, `/allow-all`)은 cozzle이 알 수 없어서 그런 호출에도 카드가 뜰 수 있고, **터미널로 이동**하면 Copilot에 다시 맡깁니다. 훅이 허용할 수 없는 샌드박스 밖 실행 요청(`requestSandboxBypass`)과 질문(`ask_user`)은 터미널에 남습니다.
+- **OpenCode**: `OPENCODE_CONFIG_DIR`로 cozzle 폴더를 넘기고, 그 안의 `plugins/cozzle.js`가 최상위 세션의 `session.status`, `session.idle`, `permission.asked`·`replied`, `question.asked`·`replied`·`rejected`와 끝난 답을 보냅니다(서브에이전트 세션은 뺍니다). 컨텍스트 창은 OpenCode가 알려 주는 제공자 목록에서 읽습니다. `permission.asked`이면 플러그인이 훅의 답을 기다렸다가 OpenCode가 플러그인에 주는 SDK 클라이언트의 답하기 호출(`postSessionIdPermissionsPermissionId`, `once`나 `reject`)로 넘깁니다. 그동안 OpenCode 자신의 확인 창도 떠 있고, 거기서 답하면 플러그인이 훅을 멈춰 카드가 사라집니다. 플러그인 클라이언트에 그 호출이 없는 OpenCode는 카드 없이 터미널에서 묻습니다. 질문(`question.asked`)은 터미널에 남습니다.
+- **Codex**: 답할 수 있는 `PermissionRequest` 훅이 있지만, Codex는 사용자가 `/hooks` 화면에서 검토해 믿는다고 한 훅(또는 관리되는 훅)만 돌립니다. cozzle이 그 목록에 자신을 넣어야 해서 요청은 터미널에 남습니다.
 - **Aider**: 훅이 없습니다. cozzle이 `AIDER_NOTIFICATIONS=true`와 터미널 벨을 울리는 `AIDER_NOTIFICATIONS_COMMAND`를 넣고, Aider는 사용자를 기다릴 때마다(답을 마쳤거나 예/아니요를 물을 때) 그 명령을 돌립니다.
-- **Cursor CLI, Kiro CLI, Amp, Goose, Crush**: 훅이나 플러그인을 사용자 폴더나 저장소(`~/.cursor/hooks.json`, `~/.kiro/hooks/`, `~/.config/amp/plugins/`, `~/.config/goose/hooks.json`, `crush.json`)에서만 읽고 실행할 때 파일을 더할 옵션이나 변수가 없습니다. 쓰려면 사용자 설정에 파일을 써야 해서 출력·알림 어림으로 남습니다.
+- **Cursor CLI, Kiro CLI, Amp, Goose, Crush**: 훅이나 플러그인을 사용자 폴더나 저장소(`~/.cursor/hooks.json`, `~/.kiro/hooks/`, `~/.config/amp/plugins/`, `~/.config/goose/hooks.json`, `crush.json`)에서만 읽고 실행할 때 파일을 더할 옵션이나 변수가 없습니다. 쓰려면 사용자 설정에 파일을 써야 해서 출력·알림 어림으로 남고, 훅이나 플러그인이 답할 수 있는 경우(Amp의 `tool.call`, Cursor의 `beforeShellExecution`)에도 요청은 터미널에 남습니다.
 - `Esc`로 멈춘 차례는 끝 이벤트가 없을 수 있습니다. Claude Code가 아닌 훅 에이전트가 **작업 중**인데 터미널이 20초 조용하면 쉬는 것으로 봅니다. 이 에이전트들은 일하는 동안 화면이 움직입니다.
 - 아직 없는 것: 이 에이전트들의 서브에이전트 기록(형식이 다릅니다)과 특정 세션 ID로 이어 열기.
 
