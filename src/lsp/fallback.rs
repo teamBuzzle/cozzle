@@ -489,6 +489,16 @@ fn matches(label: &str, query: &str) -> bool {
     super::provider::fuzzy_score(label, query).is_some()
 }
 
+/// The most text word completion scans in one document.
+pub const WORD_SCAN_BYTES: usize = 256 * 1024;
+
+/// At most `WORD_SCAN_BYTES` of `text` centered on `offset`.
+pub fn around(text: &str, offset: usize) -> &str {
+    let start = text.floor_char_boundary(offset.saturating_sub(WORD_SCAN_BYTES / 2));
+    let end = text.ceil_char_boundary((start + WORD_SCAN_BYTES).min(text.len()));
+    &text[start..end]
+}
+
 /// 키워드·내장 이름과 `docs`(지금 문서가 맨 앞)의 단어 중 `query`에 맞는 것.
 /// 커서에서 치고 있는 단어 자체(`query`와 같은 단어)는 뺀다.
 pub fn candidates<'a>(
@@ -527,6 +537,14 @@ pub fn candidates<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scans_only_around_the_cursor_in_big_text() {
+        let text = "é".repeat(WORD_SCAN_BYTES);
+        let near = around(&text, text.len() - 1);
+        assert!(near.len() <= WORD_SCAN_BYTES + 1 && near.len() >= WORD_SCAN_BYTES / 2);
+        assert_eq!(around("abc", 1), "abc");
+    }
 
     #[test]
     fn mixes_keywords_builtins_and_words() {

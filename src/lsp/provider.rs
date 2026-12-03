@@ -294,7 +294,10 @@ impl CompletionProvider for Provider {
             .as_ref()
             .map(|p| p.completions(rope, offset, trigger.clone(), window, cx));
         let texts = self.doc.open_texts();
-        let fallback = fallback::candidates(self.doc.language, &query, texts.iter().map(|t| &**t));
+        // Word completion scans text on every key: in a big file only the part around the cursor.
+        let near = fallback::around(&text, offset);
+        let others = texts.iter().skip(1).map(|t| &**t).filter(|t| t.len() <= fallback::WORD_SCAN_BYTES);
+        let fallback = fallback::candidates(self.doc.language, &query, std::iter::once(near).chain(others));
 
         let client = self.doc.client().filter(|c| c.is_ready());
         let request = client.as_ref().map(|client| {
