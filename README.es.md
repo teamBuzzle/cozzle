@@ -127,6 +127,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - Los conflictos con una respuesta segura se resuelven solos, y una resolución que hiciste una vez se reutiliza.
 - Las acciones que pierden trabajo (hard reset, push forzado, borrar una rama o un tag) preguntan antes.
 - Panel Control de código fuente: ve los cambios por repositorio; stage, unstage, descartar, commit, **Commit y subir**, **Commit y sincronizar**, enmendar, cambiar de rama y stash.
+- Comenta líneas de un cambio en ese panel y envía los comentarios con **Enviar** al agente que hizo el cambio.
 
 **Archivos y editor** ([detalles](docs/wiki/File-Editor.md))
 - Árbol de archivos con colores de estado de Git y un menú contextual para crear, renombrar, mover, copiar y eliminar (a la Papelera).

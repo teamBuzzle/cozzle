@@ -5,7 +5,7 @@
 //!
 //! 줄 형식(좌표는 창 안 포인트):
 //! - `move x y` 누르지 않고 움직이기
-//! - `down x y` / `up x y` 왼쪽 버튼, `rdown x y` / `rup x y` 오른쪽 버튼. 끝에 `cmd`를 붙이면 ⌘와 함께
+//! - `down x y` / `up x y` 왼쪽 버튼, `rdown x y` / `rup x y` 오른쪽 버튼. 끝에 `cmd`를 붙이면 ⌘와 함께(`shift`면 Shift와 함께)
 //! - `drag x1 y1 x2 y2 steps` 누른 채 프레임마다 한 걸음씩 움직이기
 //! - `key cmd-\` 키 누르기
 //! - `type 글` 글자를 차례로 입력하기
@@ -66,6 +66,7 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                 let at = |i: usize| point(px(num(i)), px(num(i + 1)));
                 let held = || Modifiers {
                     platform: words.get(3) == Some(&"cmd"),
+                    shift: words.get(3) == Some(&"shift"),
                     ..Default::default()
                 };
                 let mut events = Vec::new();

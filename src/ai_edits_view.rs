@@ -21,6 +21,9 @@ const DIVIDER: f32 = 5.;
 #[derive(Default)]
 pub(super) struct AiEdits {
     pub(super) edits: Edits,
+    /// File → terminal tab that last edited it. Kept after the row fades so diff comments can
+    /// go back to that agent.
+    pub(super) owners: std::collections::HashMap<PathBuf, usize>,
     folded: bool,
     /// 끌어서 정한 묶음 높이. 없으면 줄 수만큼.
     pub(super) height: Option<f32>,
@@ -84,6 +87,7 @@ impl CozzleApp {
                     let now = std::time::Instant::now();
                     let mut changed = !found.is_empty();
                     for edit in found {
+                        this.ai.owners.insert(edit.path.clone(), edit.tab);
                         this.ai.edits.record(edit, now);
                     }
                     changed |= this.ai.edits.expire(now, !cx.reduce_motion());
@@ -117,6 +121,7 @@ impl CozzleApp {
                         .cwd()
                         .map_or_else(|| tab.cwd.clone(), Path::to_path_buf),
                     pid: state.foreground().map(|p| p.pid()),
+                    tab: tab.id,
                 })
             })
             .collect()

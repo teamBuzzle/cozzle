@@ -58,7 +58,7 @@ cozzle settings --scope policy
 | `savedLogins` | `false` | 저장된 로그인을 숨기고, 더할 수 없게 하며, 사용자든 에이전트든 채우지 않습니다. 목록 파일과 키체인 항목은 디스크에 그대로 둡니다. |
 | `updateCheck` | `false` | 자동·수동 업데이트 확인을 모두 막습니다. **업데이트 확인…**은 조직에서 껐다고 알립니다. |
 | `fanOut` | 숫자 | **여러 에이전트로 시도…** 한 번에 띄울 수 있는 에이전트 수(최대 4). `0`이면 끕니다. 에이전트 없는 worktree는 그대로 됩니다. |
-| `editorAgentActions` | `false` | 파일 편집기의 **에이전트로 고치기**와 **에이전트에게 묻기**를 끕니다. |
+| `editorAgentActions` | `false` | 파일 편집기의 **에이전트로 고치기**와 **에이전트에게 묻기**, 소스 제어에서 변경 댓글 보내기를 끕니다. |
 | `auditLog` | `true` 또는 `false` | [감사 기록](#감사-기록)을 켜거나 끈 채로 고정합니다. |
 | `auditLogPath` | 절대 경로 | 감사 기록을 쓸 파일. |
 
@@ -186,6 +186,7 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 | `login.fill` | `site`(origin), `account` | 사용자나 에이전트가 저장된 로그인을 채움 |
 | `fanout.start` | `agents`, `started` | **여러 에이전트로 시도…** 또는 `cozzle worktree new --agent` |
 | `editor.agent` | `action`(`fix`, `ask`), `agent`, `route`(`session`, `one-shot`), `file`, `lines` | **에이전트로 고치기**·**에이전트에게 묻기**가 코드를 보냄 |
+| `diff.comments` | `file`, `comments`(개수), `route`(`session`) | 변경 댓글을 에이전트 탭으로 보냄 |
 | `worktree.merge` | `branch`, `closedOthers`(나머지를 닫았을 때) | worktree를 병합함 |
 
 ### 절대 남기지 않는 것

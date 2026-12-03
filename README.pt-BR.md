@@ -127,6 +127,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Conflitos com resposta certa são resolvidos para você, e uma resolução feita uma vez é reaproveitada.
 - Ações que perdem trabalho (hard reset, push forçado, apagar um branch ou uma tag) perguntam antes.
 - Painel Controle de Código-Fonte: veja as alterações por repositório; stage, unstage, descartar, commit, **Commit e enviar**, **Commit e sincronizar**, amend, trocar de branch e stash.
+- Comente linhas de uma alteração nesse painel e envie os comentários com **Enviar** ao agente que a fez.
 
 **Arquivos e editor** ([detalhes](docs/wiki/File-Editor.md))
 - Árvore de arquivos com as cores de estado do Git e um menu de contexto para criar, renomear, mover, copiar e apagar (para o Lixo).

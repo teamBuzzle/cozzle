@@ -127,6 +127,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Konflikte mit eindeutiger Antwort werden für dich gelöst, und eine einmal getroffene Lösung wird wiederverwendet.
 - Aktionen, bei denen Arbeit verloren geht (Hard-Reset, Force-Push, Löschen eines Branches oder Tags), fragen vorher nach.
 - Panel Versionskontrolle: Änderungen pro Repository ansehen; stagen, unstagen, verwerfen, committen, **Commit und Push**, **Commit und Sync**, Amend, Branch wechseln und Stash.
+- Kommentiere Zeilen einer Änderung in diesem Panel und schicke die Kommentare mit **Senden** an den Agenten, der sie gemacht hat.
 
 **Dateien und Editor** ([Details](docs/wiki/File-Editor.md))
 - Dateibaum mit Git-Statusfarben und einem Rechtsklick-Menü zum Anlegen, Umbenennen, Verschieben, Kopieren und Löschen (in den Papierkorb).

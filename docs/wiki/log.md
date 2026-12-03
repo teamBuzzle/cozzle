@@ -3,6 +3,8 @@
 ## 2026-12-03
 
 * **Update**: Side Panels (EN and KO): agent and terminal notification titles name the source tab (with its workspace when several are open) instead of only the workspace.
+* **Update**: Side Panels and For Organizations (EN and KO): line comments on a source-control diff (click a line number, `⇧`-click for a range), kept in memory until removed or sent; **Send** delivers them as one message to the agent tab that last edited the file, or the focused agent tab; `editorAgentActions` also turns this off, and the new `diff.comments` audit event.
+
 * **Create**: For organizations (EN and KO): managed policy read from a macOS configuration profile, `HKLM\Software\Policies\Buzzle\cozzle` or a root-owned `/etc/cozzle/policy.json`, with the keys `bypassPermissions`, `allowedAgents`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `fanOut`, `editorAgentActions`, `auditLog` and `auditLogPath`; the local audit log (JSONL, 0600, 10 MB × 5 rotation) with its event schema and redaction rules; proxy and company root certificates for the app's own requests and for terminals.
 * **Update**: Settings, Cozzle CLI and Security and Privacy (EN and KO): **Audit log** setting, rows locked with **Managed by your organization**, `cozzle settings --scope policy` and the `managed` list, proxy handling of the update check and avatars.
 * **Update**: AI Agents and Cozzle CLI (EN and KO): subagent states come only from explicit records, with a state table (Running, Needs Input, Done, Failed, Cancelled, Unknown); a quiet log no longer counts as finished, and a subagent whose process is gone is Unknown instead of running. `cozzle agents` reports `state` as running, waiting, done, failed, cancelled or unknown.

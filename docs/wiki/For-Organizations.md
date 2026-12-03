@@ -58,7 +58,7 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 | `savedLogins` | `false` | Saved logins are hidden, cannot be added and are never filled (by you or an agent). The list and Keychain items stay on disk. |
 | `updateCheck` | `false` | No automatic or manual update check; **Check for Updates…** says it is turned off by your organization. |
 | `fanOut` | number | Most agents one **Try with Several Agents…** run may start (at most 4). `0` turns it off. A plain worktree is still allowed. |
-| `editorAgentActions` | `false` | **Fix with Agent** and **Ask Agent** in the file editor are turned off. |
+| `editorAgentActions` | `false` | **Fix with Agent** and **Ask Agent** in the file editor, and sending diff comments from source control, are turned off. |
 | `auditLog` | `true` or `false` | Forces the [audit log](#audit-log) on or off. |
 | `auditLogPath` | absolute path | Where the audit log is written. |
 
@@ -186,6 +186,7 @@ One JSON object per line:
 | `login.fill` | `site` (origin), `account` | A saved login is filled, by you or by an agent |
 | `fanout.start` | `agents`, `started` | **Try with Several Agents…** or `cozzle worktree new --agent` |
 | `editor.agent` | `action` (`fix`, `ask`), `agent`, `route` (`session`, `one-shot`), `file`, `lines` | **Fix with Agent** or **Ask Agent** sends code |
+| `diff.comments` | `file`, `comments` (count), `route` (`session`) | Diff comments are sent to an agent tab |
 | `worktree.merge` | `branch`, `closedOthers` (when others were closed) | A worktree is merged |
 
 ### What is never logged

@@ -30,7 +30,7 @@ pub(super) struct AgentCard {
 impl CozzleApp {
     /// Claude Code and Codex sessions in terminal tabs of the active workspace, the active tab
     /// first and then the most recent tabs.
-    fn agent_sessions(&self, cx: &App) -> Vec<(usize, Agent)> {
+    pub(super) fn agent_sessions(&self, cx: &App) -> Vec<(usize, Agent)> {
         let Some(ws) = self.workspaces.get(self.active_workspace) else {
             return Vec::new();
         };
@@ -78,6 +78,63 @@ impl CozzleApp {
             _ => self.agent_send_first(window, cx),
         }
         cx.notify();
+    }
+
+    /// Pastes `prompt` into the agent session of terminal tab `tab` and submits it.
+    pub(super) fn type_into_session(&self, tab: usize, prompt: String, cx: &mut App) {
+        if let Some(terminal) = self.tab_ref(tab).and_then(|t| t.terminal.clone()) {
+            terminal.update(cx, |state, cx| {
+                state.paste_text(prompt, cx);
+                state.send_text("\r", cx);
+            });
+        }
+    }
+
+    /// Sends diff comments on `file` as one message to the agent tab that last edited the file,
+    /// or else the workspace's focused agent tab, and shows that tab. False when nothing took it.
+    pub(super) fn send_diff_comments(
+        &mut self,
+        file: &Path,
+        comments: &[ea::LineComment],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !crate::policy::current().editor_agent_actions() {
+            self.alert(tr("policy.off"), String::new(), false);
+            return false;
+        }
+        let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+        let has_agent = |this: &Self, tab: usize| {
+            this.tab_ref(tab)
+                .and_then(|t| Self::terminal_agent(t.terminal.as_ref()?, cx))
+                .is_some()
+        };
+        let owner = [file, real.as_path()]
+            .iter()
+            .find_map(|p| self.ai.owners.get(*p).copied())
+            .filter(|tab| has_agent(self, *tab));
+        let Some(tab) = owner.or_else(|| self.agent_sessions(cx).first().map(|(tab, _)| *tab))
+        else {
+            self.alert(tr("app.git.no_agent"), String::new(), false);
+            return false;
+        };
+        // Like the editor requests: what was sent where, not the code or the comments.
+        crate::audit::event(
+            self.workspaces.get(self.active_workspace).map(|ws| ws.root.as_path()),
+            "diff.comments",
+            serde_json::json!({
+                "file": file.display().to_string(),
+                "comments": comments.len(),
+                "route": "session",
+            }),
+        );
+        self.type_into_session(tab, ea::comments_prompt(file, comments), cx);
+        if let Some((w, t)) = self.find_tab(tab) {
+            self.select_tab(w, t);
+            self.focus_active(window, cx);
+        }
+        cx.notify();
+        true
     }
 
     /// With a single place to send to, the click that opened the card sends it.
@@ -165,13 +222,7 @@ impl CozzleApp {
         match route {
             Route::Session { tab, agent } => {
                 card.state = CardState::Sent { agent, tab };
-                let terminal = self.tab_ref(tab).and_then(|t| t.terminal.clone());
-                if let Some(terminal) = terminal {
-                    terminal.update(cx, |state, cx| {
-                        state.paste_text(prompt, cx);
-                        state.send_text("\r", cx);
-                    });
-                }
+                self.type_into_session(tab, prompt, cx);
             }
             Route::OneShot(agent) => {
                 card.state = CardState::Running(agent);

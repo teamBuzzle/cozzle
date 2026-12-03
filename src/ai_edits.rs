@@ -40,6 +40,8 @@ pub struct Target {
     pub root: PathBuf,
     pub cwd: PathBuf,
     pub pid: Option<u32>,
+    /// The terminal tab, so a diff comment can go back to the agent that made the change.
+    pub tab: usize,
 }
 
 /// 기록에서 찾은 편집 한 건. `path`는 정리한 절대 경로다.
@@ -48,6 +50,7 @@ pub struct Found {
     pub agent: Agent,
     pub root: PathBuf,
     pub path: PathBuf,
+    pub tab: usize,
 }
 
 /// 기록 파일마다 읽은 자리.
@@ -115,7 +118,7 @@ impl Tails {
                     }
                 }
             }
-            add_unique(&mut found, target.agent, &target.root, paths);
+            add_unique(&mut found, target.agent, &target.root, target.tab, paths);
         }
         found
     }
@@ -379,7 +382,7 @@ pub fn shell_events(line: &str, agent: Agent) -> Vec<Shell> {
 }
 
 /// 워크스페이스 안의 파일만, 이미 있는 파일은 빼고 더한다. 훅과 세션 기록이 같은 편집을 함께 알린다.
-fn add_unique(found: &mut Vec<Found>, agent: Agent, root: &Path, paths: Vec<PathBuf>) {
+fn add_unique(found: &mut Vec<Found>, agent: Agent, root: &Path, tab: usize, paths: Vec<PathBuf>) {
     for path in paths {
         let Some(path) = inside(&path, root) else {
             continue;
@@ -389,6 +392,7 @@ fn add_unique(found: &mut Vec<Found>, agent: Agent, root: &Path, paths: Vec<Path
                 agent,
                 path,
                 root: root.to_path_buf(),
+                tab,
             });
         }
     }
@@ -824,6 +828,7 @@ mod tests {
             agent,
             root: root.clone(),
             path: root.join("a.rs"),
+            tab: 0,
         };
         // 훅이 먼저, 세션 기록이 다음 갱신에 같은 파일을 알린다.
         edits.record(found(Agent::Claude), t0);
@@ -833,7 +838,7 @@ mod tests {
         let dir = temp("dedupe");
         let mut list = Vec::new();
         let paths = vec![dir.join("a.rs"), dir.join("src/../a.rs"), dir.join("b.rs")];
-        add_unique(&mut list, Agent::Claude, &dir, paths);
+        add_unique(&mut list, Agent::Claude, &dir, 0, paths);
         let got: Vec<_> = list.iter().map(|f| f.path.clone()).collect();
         assert_eq!(got, vec![dir.join("a.rs"), dir.join("b.rs")]);
         let _ = std::fs::remove_dir_all(dir);
@@ -888,6 +893,7 @@ mod tests {
             agent: Agent::Claude,
             root: PathBuf::from("/w"),
             path: PathBuf::from(p),
+            tab: 0,
         };
         let mut edits = Edits::default();
         edits.record(found("/w/a"), t0);

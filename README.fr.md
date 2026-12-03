@@ -127,6 +127,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Les conflits dont la réponse est certaine sont résolus pour vous, et une résolution déjà faite est réutilisée.
 - Les actions qui font perdre du travail (hard reset, push forcé, suppression d'une branche ou d'un tag) demandent d'abord confirmation.
 - Panneau Contrôle de source : voyez les modifications par dépôt ; stage, unstage, annulation, commit, **Commit et push**, **Commit et synchro**, amend, changement de branche et stash.
+- Commentez des lignes d'une modification dans ce panneau et envoyez les commentaires avec **Envoyer** à l'agent qui l'a faite.
 
 **Fichiers et éditeur** ([détails](docs/wiki/File-Editor.md))
 - Arborescence de fichiers aux couleurs de l'état Git, avec un menu contextuel pour créer, renommer, déplacer, copier et supprimer (vers la Corbeille).

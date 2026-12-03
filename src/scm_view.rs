@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::component::input::{Textarea, TextareaState};
 
 use super::*;
+use crate::editor_agent::{self as ea, LineComment};
 use crate::git_ops;
 use crate::scm;
 use crate::workspace::Change;
@@ -64,9 +65,17 @@ struct DiffView {
     text: Option<Result<String, String>>,
 }
 
+/// A file diff: repository, path and group.
+type DiffKey = (PathBuf, String, Group);
+
 #[derive(Default)]
 pub(super) struct ScmView {
     diff: Option<DiffView>,
+    /// Comments waiting to go to the agent, per file diff. In memory only, so they outlive
+    /// closing the diff but not the app.
+    comments: HashMap<DiffKey, Vec<LineComment>>,
+    /// The comment being written: its diff, first and last row, and field.
+    draft: Option<(DiffKey, usize, usize, Entity<InputState>)>,
     /// 접은 묶음(저장소, 묶음).
     folded: HashSet<(PathBuf, Group)>,
     /// 새 브랜치 이름을 적는 저장소와 칸, 이름 오류.
@@ -1039,7 +1048,7 @@ impl CozzleApp {
             .flex()
             .flex_col()
             .child(line)
-            .children(open_diff.map(|d| render_diff(d.text.as_ref())))
+            .children(open_diff.map(|d| self.render_diff(d, cx)))
     }
 
     /// 파일 줄의 우클릭 메뉴.
@@ -1100,53 +1109,302 @@ impl CozzleApp {
     }
 }
 
-/// 펼친 비교 보기. 더한 줄은 초록, 뺀 줄은 빨강, 덩어리 머리는 흐리게.
-fn render_diff(text: Option<&Result<String, String>>) -> Div {
-    let body = div()
-        .mx(px(8.))
-        .mb(px(4.))
-        .px(px(8.))
-        .py(px(6.))
-        .rounded(px(6.))
-        .bg(theme::group())
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .text_size(px(11.))
-        .font_family(theme::mono_font());
-    match text {
-        None => body.child(status_line(tr("app.git.running").into(), false)),
-        Some(Err(error)) => body.child(status_line(error.clone(), true)),
-        Some(Ok(text)) if text.trim().is_empty() => {
-            body.child(status_line(tr("app.git.no_diff").into(), false))
+impl CozzleApp {
+    /// A click on a diff row's line number starts a comment there; with Shift it stretches the
+    /// comment being written over the rows in between.
+    fn comment_row(
+        &mut self,
+        key: DiffKey,
+        row: usize,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if shift
+            && let Some((k, first, last, _)) = &mut self.scm.draft
+            && *k == key
+        {
+            (*first, *last) = ((*first).min(row), (*last).max(row));
+            // The click on the line number took focus from the field.
+            let input = self.scm.draft.as_ref().map(|d| d.3.clone());
+            if let Some(input) = input {
+                input.read(cx).focus_handle(cx).focus(window, cx);
+            }
+            cx.notify();
+            return;
         }
-        Some(Ok(text)) => {
-            let total = text.lines().count();
-            body.children(text.lines().take(scm::MAX_DIFF_LINES).map(|line| {
-                let color = match line.chars().next() {
-                    Some('+') => theme::added(),
-                    Some('-') => theme::deleted(),
-                    Some('@') | Some('\\') => theme::text_muted(),
-                    _ => theme::text_secondary(),
-                };
+        // Keep what was typed in the open field instead of dropping it.
+        self.add_comment(cx);
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("app.git.comment")));
+        cx.subscribe(&input, |this, _, event, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.add_comment(cx);
+            }
+        })
+        .detach();
+        input.read(cx).focus_handle(cx).focus(window, cx);
+        self.scm.draft = Some((key, row, row, input));
+        cx.notify();
+    }
+
+    fn add_comment(&mut self, cx: &mut Context<Self>) {
+        let Some((key, first, last, input)) = self.scm.draft.take() else {
+            return;
+        };
+        let text = input.read(cx).value().trim().to_owned();
+        let diff = self
+            .scm
+            .diff
+            .as_ref()
+            .filter(|d| d.repo == key.0 && d.path == key.1 && d.group == key.2)
+            .and_then(|d| d.text.as_ref()?.as_ref().ok());
+        match diff {
+            Some(diff) if !text.is_empty() => {
+                let comment = ea::comment_at(diff, first, last, &text);
+                self.scm.comments.entry(key).or_default().push(comment);
+            }
+            // Nothing typed yet: keep the field open.
+            _ => self.scm.draft = Some((key, first, last, input)),
+        }
+        cx.notify();
+    }
+
+    fn remove_comment(&mut self, key: &DiffKey, index: usize, cx: &mut Context<Self>) {
+        if let Some(list) = self.scm.comments.get_mut(key) {
+            if index < list.len() {
+                list.remove(index);
+            }
+            if list.is_empty() {
+                self.scm.comments.remove(key);
+            }
+        }
+        cx.notify();
+    }
+
+    fn send_comments(&mut self, key: &DiffKey, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(comments) = self.scm.comments.get(key).cloned() else {
+            return;
+        };
+        if self.send_diff_comments(&key.0.join(&key.1), &comments, window, cx) {
+            self.scm.comments.remove(key);
+        }
+    }
+
+    /// The open diff. Added lines green, removed red, hunk headers dim; line numbers to comment
+    /// on, and the comments under their rows.
+    fn render_diff(&self, view: &DiffView, cx: &Context<Self>) -> Div {
+        let body = div()
+            .mx(px(8.))
+            .mb(px(4.))
+            .px(px(8.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .bg(theme::group())
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .text_size(px(11.))
+            .font_family(theme::mono_font());
+        let text = match &view.text {
+            None => return body.child(status_line(tr("app.git.running").into(), false)),
+            Some(Err(error)) => return body.child(status_line(error.clone(), true)),
+            Some(Ok(text)) if text.trim().is_empty() => {
+                return body.child(status_line(tr("app.git.no_diff").into(), false));
+            }
+            Some(Ok(text)) => text,
+        };
+        let key: DiffKey = (view.repo.clone(), view.path.clone(), view.group);
+        let comments: &[LineComment] = self.scm.comments.get(&key).map_or(&[], Vec::as_slice);
+        let draft = self.scm.draft.as_ref().filter(|d| d.0 == key);
+        let numbers = ea::diff_numbers(text);
+        let total = numbers.len();
+        let shown = total.min(scm::MAX_DIFF_LINES);
+        // A comment on a row past the cut, or on a diff that got shorter, shows under the last row.
+        let under = |row: usize| row.min(shown.saturating_sub(1));
+        let mut rows = Vec::new();
+        for (row, (line, number)) in text.lines().zip(&numbers).take(shown).enumerate() {
+            let color = match line.chars().next() {
+                Some('+') => theme::added(),
+                Some('-') => theme::deleted(),
+                Some('@') | Some('\\') => theme::text_muted(),
+                _ => theme::text_secondary(),
+            };
+            let picked = draft.is_some_and(|d| (d.1..=d.2).contains(&row));
+            let number = number.and_then(|(old, new)| new.or(old));
+            let gutter = div()
+                .id(SharedString::from(format!("scm-diff-line-{row}")))
+                .w(px(32.))
+                .flex_shrink_0()
+                .pr(px(6.))
+                .flex()
+                .justify_end()
+                .rounded(px(4.))
+                .relative()
+                .text_color(theme::text_muted())
+                .when_some(number, |d, n| {
+                    let key = key.clone();
+                    d.child(crate::motion::hover_fill(theme::row_hover(), 4.))
+                        .cursor_pointer()
+                        .tooltip(tip(tr("app.git.comment")))
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                            let shift = event.modifiers().shift;
+                            this.comment_row(key.clone(), row, shift, window, cx)
+                        }))
+                        .child(n.to_string())
+                });
+            rows.push(
                 div()
-                    .whitespace_nowrap()
-                    .truncate()
-                    .text_color(color)
-                    .child(if line.is_empty() {
-                        " ".to_owned()
-                    } else {
-                        line.to_owned()
-                    })
-            }))
+                    .flex()
+                    .when(picked, |d| d.bg(theme::selection()))
+                    .child(gutter)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .whitespace_nowrap()
+                            .truncate()
+                            .text_color(color)
+                            .child(if line.is_empty() {
+                                " ".to_owned()
+                            } else {
+                                line.to_owned()
+                            }),
+                    )
+                    .into_any_element(),
+            );
+            for (i, comment) in comments.iter().enumerate() {
+                if under(comment.last) == row {
+                    rows.push(self.render_comment(&key, i, comment, cx));
+                }
+            }
+            if let Some((_, _, last, input)) = draft
+                && under(*last) == row
+            {
+                rows.push(render_draft(input, cx));
+            }
+        }
+        body.children(rows)
             .when(total > scm::MAX_DIFF_LINES, |d| {
                 d.child(status_line(
                     tr_args("app.git.diff_cut", &[("n", &(total - scm::MAX_DIFF_LINES))]),
                     false,
                 ))
             })
-        }
+            .when(!comments.is_empty(), |d| {
+                d.child(
+                    div()
+                        .mt(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(8.))
+                        .font_family(theme::UI_FONT)
+                        .text_color(theme::text_secondary())
+                        .child(tr_args("app.git.comments", &[("n", &comments.len())]))
+                        .child(
+                            comment_button("scm-comments-send", tr("editor.agent.send"), true)
+                                .tooltip(tip(tr("app.git.comments_send")))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.send_comments(&key, window, cx)
+                                })),
+                        ),
+                )
+            })
     }
+
+    /// A pending comment under its rows: the lines it covers, the text, and a remove button.
+    fn render_comment(
+        &self,
+        key: &DiffKey,
+        index: usize,
+        comment: &LineComment,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let key = key.clone();
+        div()
+            .ml(px(32.))
+            .my(px(3.))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(theme::RADIUS_CONTROL))
+            .bg(theme::control())
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .font_family(theme::UI_FONT)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(theme::text_muted())
+                    .child(comment.lines.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .whitespace_normal()
+                    .text_color(theme::text())
+                    .child(comment.text.clone()),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("scm-comment-remove-{index}")))
+                    .flex_shrink_0()
+                    .p(px(2.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::control_hover()))
+                    .tooltip(tip(tr("app.git.comment_remove")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.remove_comment(&key, index, cx)
+                    }))
+                    .child(icon("x", 12., theme::text_muted())),
+            )
+            .into_any_element()
+    }
+}
+
+/// The field for the comment being written, with Cancel and Add.
+fn render_draft(input: &Entity<InputState>, cx: &Context<CozzleApp>) -> AnyElement {
+    div()
+        .ml(px(32.))
+        .my(px(4.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .font_family(theme::UI_FONT)
+        .child(div().flex_1().w_full().min_w(px(0.)).child(Input::new(input)))
+        .child(
+            comment_button("scm-comment-cancel", tr("common.cancel"), false).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.scm.draft = None;
+                    cx.notify();
+                }),
+            ),
+        )
+        .child(
+            comment_button("scm-comment-add", tr("app.git.comment_add"), true)
+                .on_click(cx.listener(|this, _, _, cx| this.add_comment(cx))),
+        )
+        .into_any_element()
+}
+
+fn comment_button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .px(px(10.))
+        .h(px(theme::CONTROL_H))
+        .flex()
+        .items_center()
+        .rounded(px(theme::RADIUS_CONTROL))
+        .text_size(px(theme::TEXT_SMALL))
+        .cursor_pointer()
+        .when(primary, |b| b.bg(theme::accent()).text_color(gpui_kit::white()))
+        .when(!primary, |b| {
+            b.bg(theme::control()).hover(|b| b.bg(theme::control_hover()))
+        })
+        .child(label)
 }
 
 #[cfg(test)]

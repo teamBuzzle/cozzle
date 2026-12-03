@@ -127,6 +127,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Conflicts with a certain answer are resolved for you, and a resolution you made once is reused.
 - Actions that lose work (hard reset, force push, deleting a branch or tag) ask first.
 - Source Control panel: see changes per repository, stage, unstage, discard, commit, Commit & Push, Commit & Sync, amend, switch branches and stash.
+- Comment on lines of a change in that panel and **Send** the comments to the agent that made the change.
 
 **Files and editor** ([details](docs/wiki/File-Editor.md))
 - File tree with Git status colors and a right-click menu to create, rename, move, copy and delete (to the Trash).
