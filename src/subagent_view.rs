@@ -685,7 +685,7 @@ impl CozzleApp {
                                 .flex_shrink_0()
                                 .text_size(px(11.))
                                 .text_color(color)
-                                .child(row_label(agent, state)),
+                                .child(row_label(state)),
                         ),
                     appear,
                 )
@@ -999,7 +999,7 @@ impl CozzleApp {
                             "indent": indent,
                             "kind": a.kind,
                             "state": state.label(),
-                            "label": row_label(a, state),
+                            "label": row_label(state),
                             "tip": row_tip(a, state, SystemTime::now()),
                             "pane": a.pane.as_ref().map(|p| p.attach_command()),
                             "current": viewing.as_ref() == Some(&view_key(a)),
@@ -1135,16 +1135,9 @@ fn state_color(state: State) -> Rgba {
     }
 }
 
-/// The right end of a row: the state, and the elapsed time while it runs.
-fn row_label(agent: &Subagent, state: State) -> String {
-    match state {
-        State::Running => format!(
-            "{} {}",
-            state.title(),
-            subagents::elapsed_text(agent.elapsed)
-        ),
-        _ => state.title().to_owned(),
-    }
+/// The right end of a row: the state only. A running time said little and kept changing.
+fn row_label(state: State) -> String {
+    state.title().to_owned()
 }
 
 fn row_tip(agent: &Subagent, state: State, now: SystemTime) -> String {
@@ -1367,21 +1360,16 @@ mod tests {
 
     #[test]
     fn rows_say_their_state() {
-        let mut running = agent("a", None, State::Running);
-        running.elapsed = Duration::from_secs(65);
-        let label = row_label(&running, State::Running);
-        // Only a running row counts time.
-        assert!(
-            label.starts_with(State::Running.title()) && label.len() > State::Running.title().len()
-        );
+        let running = agent("a", None, State::Running);
         for state in [
+            State::Running,
             State::Waiting,
             State::Done,
             State::Failed,
             State::Cancelled,
             State::Unknown,
         ] {
-            assert_eq!(row_label(&running, state), state.title());
+            assert_eq!(row_label(state), state.title());
         }
         // Every state reads differently.
         let titles: HashSet<&str> = [

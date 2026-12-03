@@ -85,13 +85,13 @@ The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBu
 
 Subagents that Claude Code starts with its Agent (Task) tool, and sub-agents that Codex starts with `spawn_agent`, appear in the left sidebar, below the terminal tab that started them. Agent team teammates that run in tmux panes appear in the same list.[^subagents]
 
-- Each row shows the name (the Agent tool's `description`, the teammate name, or for Codex the agent's nickname, else the first line of its task) and, on the right, its state in the state's color. A running row adds the elapsed time. The tooltip shows the type (the Agent tool's agent type or the Codex role), what the state means, how long it took and how long ago it ended.
+- Each row shows the name (the Agent tool's `description`, the teammate name, or for Codex the agent's nickname, else the first line of its task) and, on the right, its state in the state's color. The tooltip shows the type (the Agent tool's agent type or the Codex role), what the state means, how long it took and how long ago it ended.
 - A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows running and waiting subagents, the others for 5 minutes after their last activity, and those with an open log tab.
 - The state comes only from records that say so, never from a quiet log:
 
 | State | Mark | When |
 |---|---|---|
-| **Running** | breathing blue dot, elapsed time | No finish record yet, and the Claude Code or Codex process of the tab that owns it is alive. A background subagent keeps running after the parent's turn ends, however long its log is quiet. |
+| **Running** | breathing blue dot | No finish record yet, and the Claude Code or Codex process of the tab that owns it is alive. A background subagent keeps running after the parent's turn ends, however long its log is quiet. |
 | **Needs Input** | yellow dot | Running, and one of its permission requests or questions waits for you. |
 | **Done** | green check | The description file's finish mark, the `SubagentStop` hook, a `SubagentStop` hook line or a finished reply at the end of its log, once every background shell, agent or monitor it started has reported back. For Codex, the end of its turn. |
 | **Failed** | red circled cross | Its log ends on an API error (a rate limit, for example). For Codex, an error in its turn. |
