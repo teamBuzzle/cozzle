@@ -806,11 +806,14 @@ impl Settings {
 
     fn with_policy(mut self, policy: &crate::policy::Policy) -> Self {
         for (key, value) in policy.setting_values() {
-            match key.as_str() {
+            match key {
                 "bypassPermissions" => self.bypass_permissions = value == &Value::Bool(true),
                 "updateCheck" => self.update_check = value == &Value::Bool(true),
                 "auditLog" => self.audit_log = value == &Value::Bool(true),
                 "auditLogPath" => self.audit_log_path = text(value),
+                "browser.agentLoginConfirm" => {
+                    self.browser.agent_login_confirm = value == &Value::Bool(true)
+                }
                 _ => {}
             }
         }
@@ -1127,6 +1130,10 @@ mod tests {
         assert_eq!(s.audit_log_path.as_deref(), Some("/var/log/cozzle.jsonl"));
         // Without a policy the user value stays.
         assert!(user.clone().with_policy(&Default::default()).update_check);
+        // agentLoginConfirm forces the saved-login prompt on over a user who turned it off.
+        let off = Settings::from_json(&json!({ "browser": { "agentLoginConfirm": false } }));
+        let (ask, _) = crate::policy::Policy::from_json(&json!({ "agentLoginConfirm": true }));
+        assert!(off.with_policy(&ask).browser.agent_login_confirm);
     }
 
     #[test]

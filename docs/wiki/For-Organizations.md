@@ -61,10 +61,11 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 | `editorAgentActions` | `false` | **Fix with Agent** and **Ask Agent** in the file editor, and sending diff comments from source control, are turned off. |
 | `remoteWorkspaces` | `false` | **Open Remote Folder…** is turned off, and remote workspaces that are restored or already open do not connect (their row says **Turned off by your organization**). |
 | `designMode` | `false` | **Design Mode** in the browser toolbar and `cozzle browser design on` are turned off; a pick made before the policy arrived is not sent. |
+| `agentLoginConfirm` | `true` | **Ask before agents use saved logins** is forced on; the Settings row is locked. |
 | `auditLog` | `true` or `false` | Forces the [audit log](#audit-log) on or off. |
 | `auditLogPath` | absolute path | Where the audit log is written. |
 
-Only the stricter value of a switch is accepted: `"updateCheck": true` in a policy is ignored.
+Only the stricter value of a switch is accepted: `"updateCheck": true` and `"agentLoginConfirm": false` in a policy are ignored.
 
 An update channel or a pinned version is not a policy key. To control versions, set `updateCheck` to `false` and deploy the version you want with your software distribution tool.
 
@@ -115,7 +116,7 @@ cozzle reads `HKLM\Software\Policies\Buzzle\cozzle` (with `reg query`). Set it w
 
 | Value | Type |
 |---|---|
-| `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `auditLog` | `REG_DWORD` (`0` off, `1` on) |
+| `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `agentLoginConfirm`, `auditLog` | `REG_DWORD` (`0` off, `1` on) |
 | `fanOut` | `REG_DWORD` |
 | `allowedAgents` | `REG_MULTI_SZ`, or `REG_SZ` with ids separated by commas |
 | `auditLogPath` | `REG_SZ` |

@@ -5,6 +5,7 @@
 * **Update**: Settings › Permissions: Camera and Microphone ask for access first (macOS lists an app only after it asks); Automation has no button because cozzle never controls other apps itself.
 
 * **Update**: AI Agents (EN and KO): sidebar subagent rows and the subagent tab header show only the state; the running time is in the tooltip.
+* **Update**: For Organizations (EN and KO): new on-only policy key `agentLoginConfirm` that forces **Ask before agents use saved logins** on and locks its Settings row.
 * **Update**: For Organizations (EN and KO): new off-only policy keys `remoteWorkspaces` (Open Remote Folder and connecting remote workspaces) and `designMode` (browser Design Mode and `cozzle browser design on`).
 * **Update**: Settings and File Editor (EN and KO): `editorAgentTimeout` (seconds, default 180, 30–1800, user file only) sets how long a one-shot **Fix with Agent** / **Ask Agent** run may take.
 * **Update**: Settings (EN and KO): new **Needs input**, **Turn done**, **Failures** and **Sound** switches under **System notifications** (`notifyNeedsInput`, `notifyTurnDone`, `notifyFailed`, `notificationSound`), all on by default; the in-app list still records every notification.

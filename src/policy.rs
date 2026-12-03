@@ -33,6 +33,8 @@ const OFF_ONLY: &[&str] = &[
     "remoteWorkspaces",
     "designMode",
 ];
+/// Keys that may only turn a safeguard on (`true`).
+const ON_ONLY: &[&str] = &["agentLoginConfirm"];
 /// All keys read from the platform store.
 pub const KEYS: &[&str] = &[
     "bypassPermissions",
@@ -45,11 +47,18 @@ pub const KEYS: &[&str] = &[
     "editorAgentActions",
     "remoteWorkspaces",
     "designMode",
+    "agentLoginConfirm",
     "auditLog",
     "auditLogPath",
 ];
-/// Settings rows that a policy key locks (settings key = policy key).
-const SETTING_KEYS: &[&str] = &["bypassPermissions", "updateCheck", "auditLog", "auditLogPath"];
+/// Settings rows that a policy key locks: (policy key, settings key).
+const SETTING_KEYS: &[(&str, &str)] = &[
+    ("bypassPermissions", "bypassPermissions"),
+    ("updateCheck", "updateCheck"),
+    ("auditLog", "auditLog"),
+    ("auditLogPath", "auditLogPath"),
+    ("agentLoginConfirm", "browser.agentLoginConfirm"),
+];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Policy {
@@ -65,6 +74,7 @@ impl Policy {
         for (key, v) in value.as_object().into_iter().flatten() {
             let ok = match key.as_str() {
                 k if OFF_ONLY.contains(&k) => *v == Value::Bool(false),
+                k if ON_ONLY.contains(&k) => *v == Value::Bool(true),
                 "auditLog" => v.is_boolean(),
                 "auditLogPath" => v.as_str().is_some_and(|p| PathBuf::from(p).is_absolute()),
                 "fanOut" => v.as_u64().is_some(),
@@ -135,16 +145,18 @@ impl Policy {
             .map_or(max, |n| max.min(n as usize))
     }
 
-    /// The settings row `key` is fixed by the policy.
+    /// The settings row `key` (a settings key) is fixed by the policy.
     pub fn locks(&self, key: &str) -> bool {
-        SETTING_KEYS.contains(&key) && self.values.contains_key(key)
+        SETTING_KEYS
+            .iter()
+            .any(|(policy, setting)| *setting == key && self.values.contains_key(*policy))
     }
 
     /// Policy values that replace user and project settings, as settings keys.
-    pub fn setting_values(&self) -> impl Iterator<Item = (&String, &Value)> {
-        self.values
+    pub fn setting_values(&self) -> impl Iterator<Item = (&'static str, &Value)> {
+        SETTING_KEYS
             .iter()
-            .filter(|(k, _)| SETTING_KEYS.contains(&k.as_str()))
+            .filter_map(|(policy, setting)| Some((*setting, self.values.get(*policy)?)))
     }
 }
 
@@ -361,6 +373,12 @@ mod tests {
         // Off-only: a policy cannot force them on.
         let (on, dropped) = Policy::from_json(&json!({ "remoteWorkspaces": true, "designMode": true }));
         assert!(on.is_empty() && dropped.len() == 2);
+        // On-only: it can force the saved-login prompt on, never off, and locks that row.
+        let (ask, dropped) = Policy::from_json(&json!({ "agentLoginConfirm": true }));
+        assert!(dropped.is_empty() && ask.locks("browser.agentLoginConfirm"));
+        assert!(!ask.locks("agentLoginConfirm"));
+        let (_, dropped) = Policy::from_json(&json!({ "agentLoginConfirm": false }));
+        assert_eq!(dropped, ["agentLoginConfirm"]);
         assert_eq!(Policy::default().fan_out_max(4), 4);
     }
 

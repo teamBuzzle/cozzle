@@ -61,10 +61,11 @@ cozzle settings --scope policy
 | `editorAgentActions` | `false` | 파일 편집기의 **에이전트로 고치기**와 **에이전트에게 묻기**, 소스 제어에서 변경 댓글 보내기를 끕니다. |
 | `remoteWorkspaces` | `false` | **원격 폴더 열기…**를 끕니다. 복원되거나 이미 열린 원격 워크스페이스도 연결하지 않고, 그 줄에 **조직에서 끈 기능입니다**가 나옵니다. |
 | `designMode` | `false` | 브라우저 도구 막대의 **디자인 모드**와 `cozzle browser design on`을 끕니다. 정책이 오기 전에 고른 요소도 보내지 않습니다. |
+| `agentLoginConfirm` | `true` | **에이전트가 로그인 정보를 쓸 때 묻기**를 켠 채로 고정하고, 설정의 그 줄을 잠급니다. |
 | `auditLog` | `true` 또는 `false` | [감사 기록](#감사-기록)을 켜거나 끈 채로 고정합니다. |
 | `auditLogPath` | 절대 경로 | 감사 기록을 쓸 파일. |
 
-스위치는 더 엄격한 값만 받습니다. 정책의 `"updateCheck": true`는 무시합니다.
+스위치는 더 엄격한 값만 받습니다. 정책의 `"updateCheck": true`와 `"agentLoginConfirm": false`는 무시합니다.
 
 업데이트 채널이나 버전 고정은 정책 키가 아닙니다. 버전을 관리하려면 `updateCheck`를 `false`로 두고 원하는 버전을 소프트웨어 배포 도구로 까세요.
 
@@ -115,7 +116,7 @@ cozzle은 `HKLM\Software\Policies\Buzzle\cozzle`을 `reg query`로 읽습니다.
 
 | 값 | 형식 |
 |---|---|
-| `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `auditLog` | `REG_DWORD`(`0` 끔, `1` 켬) |
+| `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `agentLoginConfirm`, `auditLog` | `REG_DWORD`(`0` 끔, `1` 켬) |
 | `fanOut` | `REG_DWORD` |
 | `allowedAgents` | `REG_MULTI_SZ`, 또는 쉼표로 나눈 `REG_SZ` |
 | `auditLogPath` | `REG_SZ` |
