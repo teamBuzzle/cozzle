@@ -5,6 +5,7 @@
 * **Update**: Settings › Permissions: Camera and Microphone ask for access first (macOS lists an app only after it asks); Automation has no button because cozzle never controls other apps itself.
 
 * **Update**: AI Agents (EN and KO): sidebar subagent rows and the subagent tab header show only the state; the running time is in the tooltip.
+* **Update**: Settings (EN and KO): new **Needs input**, **Turn done**, **Failures** and **Sound** switches under **System notifications** (`notifyNeedsInput`, `notifyTurnDone`, `notifyFailed`, `notificationSound`), all on by default; the in-app list still records every notification.
 * **Update**: Settings (EN and KO): new **Scroll speed** row under Terminal › Behavior (`terminalScrollMultiplier`, 0.25× to 5× in the menu, 0.1 to 10 in the file).
 * **Update**: Browser (EN and KO): **Ask before agents use saved logins** is on by default in the code too (it was off), matching Settings; a file without `browser.agentLoginConfirm` now asks.
 * **Update**: Settings (EN and KO): a user settings file that does not parse keeps the current settings with one notification and is not overwritten until it reads again; the file is saved through a temporary file and a rename.

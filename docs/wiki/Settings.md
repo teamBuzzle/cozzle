@@ -62,7 +62,7 @@ A project file comes with the repository, so someone else can write it. cozzle l
 | Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, scroll speed, new tab folder, scrollback; browser search engine, new tab viewport size, zoom; usage gauge; commit info for the cursor line; problems at the end of the line |
 | Managed by your organization | A row your organization's policy fixes shows the enforced value, cannot be changed, and says **Managed by your organization**. The policy wins over both files. See [For organizations](For-Organizations.md) |
 | Safer value only | Run without permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing them the other way while saving to **This Project** saves to all projects, removes the project value, and shows **Saved to all projects** |
-| All projects only | Language, shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications, check for updates automatically, shortcuts, extensions |
+| All projects only | Language, shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications and their kinds and sound, check for updates automatically, shortcuts, extensions |
 
 - Keys that are not accepted are ignored, and a notification tells you. A file that cannot be read is ignored as a whole, and Settings does not overwrite it.
 - cozzle neither reads nor writes the `.cozzle` folder or the settings file if it is a symbolic link.
@@ -80,6 +80,10 @@ Agents only read values, with `cozzle settings`. See [cozzle CLI](Cozzle-CLI.md#
 | Show problems at the end of the line | On | In the **Editor** group. Shows the first line of each line's most severe problem after the line. See [File editor](File-Editor.md#problems) |
 | Agent when none is running | Claude Code | In the **Editor** group. Which agent answers **Fix with Agent** and **Ask Agent** when no session runs in the workspace: Claude Code, Codex, or **Ask Each Time**. Falls back to whichever is installed. All projects only. See [File editor](File-Editor.md#fix-with-agent-and-ask-agent) |
 | System notifications | On | In the **Notifications** group. Also shows notifications in the operating system's notification center. Check it with **Send** on the **Test notification** row below. See [Notifications](Side-Panels.md#notifications) |
+| Needs input | On | In the **Notifications** group. A system notification when an agent asks for permission or waits for your answer. Key `notifyNeedsInput` |
+| Turn done | On | A system notification when an agent finishes its turn. Key `notifyTurnDone` |
+| Failures | On | A system notification when something fails, such as a Git action or saving a file. Key `notifyFailed` |
+| Sound | On | Plays the notification sound with system notifications (macOS). Key `notificationSound` |
 
 ## Agent
 

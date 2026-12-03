@@ -127,7 +127,15 @@ fn thread(target: Option<&Target>) -> String {
 /// 알림을 띄운다. `alert`·`target`은 눌렀을 때 읽음으로 칠할 알림과 갈 곳이다.
 /// `ask`는 권한 요청 번호다. 있으면 허용·거부 단추를 단다(이번 실행에서만 답할 수 있다).
 /// 실패해도 앱 안 알림 목록에는 남으므로 조용히 넘긴다.
-pub fn send(title: &str, body: &str, alert: u64, target: Option<&Target>, ask: Option<u64>) {
+/// `sound` plays the system notification sound (macOS).
+pub fn send(
+    title: &str,
+    body: &str,
+    alert: u64,
+    target: Option<&Target>,
+    ask: Option<u64>,
+    sound: bool,
+) {
     #[cfg(target_os = "macos")]
     {
         if macos::bundled() {
@@ -138,6 +146,7 @@ pub fn send(title: &str, body: &str, alert: u64, target: Option<&Target>, ask: O
                 &encode(launch(), alert, target),
                 &thread(target),
                 ask.as_deref(),
+                sound,
             );
         } else {
             macos::warn_unbundled();
@@ -145,7 +154,8 @@ pub fn send(title: &str, body: &str, alert: u64, target: Option<&Target>, ask: O
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (alert, target, ask);
+        // ponytail: the sound switch is macOS only; elsewhere the system's own notification sound rules apply.
+        let _ = (alert, target, ask, sound);
         fallback(title, body);
     }
 }
@@ -529,10 +539,17 @@ mod macos {
         }
     }
 
-    pub fn send(title: &str, body: &str, click: &str, thread: &str, ask: Option<&str>) {
+    pub fn send(
+        title: &str,
+        body: &str,
+        click: &str,
+        thread: &str,
+        ask: Option<&str>,
+        sound: bool,
+    ) {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         if LEGACY.load(Ordering::Relaxed) {
-            send_legacy(title, body, click);
+            send_legacy(title, body, click, sound);
             return;
         }
         if REFUSED.load(Ordering::Relaxed) {
@@ -547,7 +564,7 @@ mod macos {
         if ask.is_some() {
             content.setCategoryIdentifier(&NSString::from_str(PERMISSION));
         }
-        if !quiet() {
+        if sound && !quiet() {
             content.setSound(Some(&UNNotificationSound::defaultSound()));
         }
         // SAFETY: 키·값 모두 NSString이라 plist로 옮길 수 있다.
@@ -564,18 +581,18 @@ mod macos {
             if unsafe { error.as_ref() }.is_some() && !REFUSED.load(Ordering::Relaxed) {
                 // 권한 응답보다 먼저 보낸 첫 알림이 서명 때문에 거절된 경우. 옛 알림 센터로 띄운다.
                 LEGACY.store(true, Ordering::Relaxed);
-                send_legacy(&title, &body, &click);
+                send_legacy(&title, &body, &click, sound);
             }
         });
         center.addNotificationRequest_withCompletionHandler(&request, Some(&done));
     }
 
     /// 옛 NSUserNotificationCenter로 띄운다. 처음이면 macOS가 cozzle 이름으로 허용을 묻는다.
-    fn send_legacy(title: &str, body: &str, click: &str) {
+    fn send_legacy(title: &str, body: &str, click: &str, sound: bool) {
         let notification = NSUserNotification::new();
         notification.setTitle(Some(&NSString::from_str(title)));
         notification.setInformativeText(Some(&NSString::from_str(body)));
-        if !quiet() {
+        if sound && !quiet() {
             // SAFETY: Foundation이 내보내는 상수다.
             notification.setSoundName(Some(unsafe { NSUserNotificationDefaultSoundName }));
         }

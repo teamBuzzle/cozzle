@@ -104,6 +104,10 @@ const SECTIONS: &[Section] = &[
         advanced: false,
         rows: &[
             ("systemNotifications", "app.settings.system_notifications"),
+            ("notifyNeedsInput", "app.settings.notify_needs_input"),
+            ("notifyTurnDone", "app.settings.notify_turn_done"),
+            ("notifyFailed", "app.settings.notify_failed"),
+            ("notificationSound", "app.settings.notification_sound"),
             (NOTIFY_TEST, "app.settings.notify_test"),
         ],
     },
@@ -998,6 +1002,38 @@ impl CozzleApp {
                     cx,
                 )
             }
+            "notifyNeedsInput" => self.flip(
+                key,
+                title,
+                None,
+                s.notify_needs_input,
+                |s| s.notify_needs_input = !s.notify_needs_input,
+                cx,
+            ),
+            "notifyTurnDone" => self.flip(
+                key,
+                title,
+                None,
+                s.notify_turn_done,
+                |s| s.notify_turn_done = !s.notify_turn_done,
+                cx,
+            ),
+            "notifyFailed" => self.flip(
+                key,
+                title,
+                None,
+                s.notify_failed,
+                |s| s.notify_failed = !s.notify_failed,
+                cx,
+            ),
+            "notificationSound" => self.flip(
+                key,
+                title,
+                None,
+                s.notification_sound,
+                |s| s.notification_sound = !s.notification_sound,
+                cx,
+            ),
             NOTIFY_TEST => row_frame(
                 key,
                 None,

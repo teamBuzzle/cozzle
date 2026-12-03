@@ -186,7 +186,8 @@ impl CozzleApp {
         let target = tab.map(crate::notify::Target::Tab);
         let buttons = self.asks.last().is_some_and(|a| self.answerable(a));
         let ask_id = buttons.then_some(seq);
-        self.alert_full(target, title, body, false, ask_id);
+        let kind = crate::settings::NotifyKind::NeedsInput;
+        self.alert_full(target, title, body, false, ask_id, kind);
         true
     }
 

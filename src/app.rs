@@ -1954,7 +1954,9 @@ impl CozzleApp {
                 "app.agent.waiting_title",
                 &[("name", &self.alert_source(tab, cx))],
             );
-            self.alert_at(Some(crate::notify::Target::Tab(tab)), title, body, false);
+            let target = Some(crate::notify::Target::Tab(tab));
+            let kind = settings::NotifyKind::NeedsInput;
+            self.alert_full(target, title, body, false, None, kind);
             if let Some(alert) = self.alerts.first_mut() {
                 alert.wait = true;
             }
@@ -1997,7 +1999,8 @@ impl CozzleApp {
                 &[("name", &self.alert_source(tab, cx))],
             );
             let body = crate::agent_state::done_body(&done);
-            self.alert_at(Some(crate::notify::Target::Tab(tab)), title, body, false);
+            let target = Some(crate::notify::Target::Tab(tab));
+            self.alert_full(target, title, body, false, None, settings::NotifyKind::TurnDone);
         }
         if changed {
             cx.notify();
@@ -4320,6 +4323,13 @@ impl CozzleApp {
                 {
                     return;
                 }
+                let notify = match (kind(body), kind(title)) {
+                    (Kind::Done, _) | (_, Kind::Done) => settings::NotifyKind::TurnDone,
+                    (Kind::Permission | Kind::Answer, _) | (_, Kind::Permission | Kind::Answer) => {
+                        settings::NotifyKind::NeedsInput
+                    }
+                    _ => settings::NotifyKind::Other,
+                };
                 let title = if title.is_empty() {
                     tr("app.terminal.notification").to_owned()
                 } else {
@@ -4334,11 +4344,13 @@ impl CozzleApp {
                     self.attention
                         .insert(id, (now, what.map(|t| crate::agent_state::clip(t))));
                 }
-                self.alert_at(
+                self.alert_full(
                     Some(crate::notify::Target::Tab(id)),
                     format!("{title} · {place}"),
                     localize(body),
                     false,
+                    None,
+                    notify,
                 );
             }
             TerminalEvent::ForegroundChanged => {

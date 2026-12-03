@@ -87,6 +87,16 @@ pub const BELLS: Choices = &[
     ("flash", "settings.bell.flash"),
 ];
 
+/// What a notification is about, for the per-kind switches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // app only
+pub enum NotifyKind {
+    NeedsInput,
+    TurnDone,
+    Failed,
+    Other,
+}
+
 /// 저장 값의 화면 이름(지금 언어).
 pub fn label(choices: Choices, key: &str) -> &'static str {
     let label = choices
@@ -128,6 +138,12 @@ pub struct Settings {
     pub persistent_terminals: bool,
     /// 앱 안 알림을 운영체제 알림으로도 띄운다.
     pub system_notifications: bool,
+    /// Per-kind system notifications, under the master switch above.
+    pub notify_needs_input: bool,
+    pub notify_turn_done: bool,
+    pub notify_failed: bool,
+    /// Plays the notification sound.
+    pub notification_sound: bool,
     /// 처음 켤 때 보이는 권한 안내를 닫았다.
     pub permissions_intro_seen: bool,
     /// 새 cozzle 버전을 켤 때와 몇 시간마다 확인한다.
@@ -862,6 +878,10 @@ impl Settings {
             keep_awake: flag("keepAwake", true),
             persistent_terminals: flag("persistentTerminals", true),
             system_notifications: flag("systemNotifications", true),
+            notify_needs_input: flag("notifyNeedsInput", true),
+            notify_turn_done: flag("notifyTurnDone", true),
+            notify_failed: flag("notifyFailed", true),
+            notification_sound: flag("notificationSound", true),
             permissions_intro_seen: flag("permissionsIntroSeen", false),
             update_check: flag("updateCheck", true),
             update_later: text(&value["updateLater"]),
@@ -931,6 +951,18 @@ impl Settings {
         s
     }
 
+    /// Whether a notification of this kind goes to the operating system.
+    #[allow(dead_code)] // app only
+    pub fn notifies(&self, kind: NotifyKind) -> bool {
+        self.system_notifications
+            && match kind {
+                NotifyKind::NeedsInput => self.notify_needs_input,
+                NotifyKind::TurnDone => self.notify_turn_done,
+                NotifyKind::Failed => self.notify_failed,
+                NotifyKind::Other => true,
+            }
+    }
+
     /// Ghostty 설정을 따르는지. `exists`는 Ghostty 설정 파일이 있는지.
     pub fn follows_ghostty(&self, exists: bool) -> bool {
         self.follow_ghostty.unwrap_or(exists)
@@ -997,6 +1029,10 @@ impl Settings {
             "keepAwake": self.keep_awake,
             "persistentTerminals": self.persistent_terminals,
             "systemNotifications": self.system_notifications,
+            "notifyNeedsInput": self.notify_needs_input,
+            "notifyTurnDone": self.notify_turn_done,
+            "notifyFailed": self.notify_failed,
+            "notificationSound": self.notification_sound,
             "permissionsIntroSeen": self.permissions_intro_seen,
             "updateCheck": self.update_check,
             "updateLater": self.update_later,
@@ -1343,6 +1379,25 @@ mod tests {
             r#"{"terminalFontSize": 20}"#
         );
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn notification_switches_default_on_and_sit_under_the_master() {
+        let all = [
+            NotifyKind::NeedsInput,
+            NotifyKind::TurnDone,
+            NotifyKind::Failed,
+            NotifyKind::Other,
+        ];
+        let s = Settings::default();
+        assert!(all.iter().all(|k| s.notifies(*k)) && s.notification_sound);
+        let done_off = Settings::from_json(&json!({"notifyTurnDone": false}));
+        assert!(!done_off.notifies(NotifyKind::TurnDone));
+        assert!(done_off.notifies(NotifyKind::NeedsInput) && done_off.notifies(NotifyKind::Failed));
+        let master_off = Settings::from_json(&json!({"systemNotifications": false}));
+        assert!(all.iter().all(|k| !master_off.notifies(*k)));
+        // User file only: a cloned repository cannot silence them.
+        assert!(user_only("notifyNeedsInput") && user_only("notificationSound"));
     }
 
     #[test]

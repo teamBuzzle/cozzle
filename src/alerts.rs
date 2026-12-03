@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::notify::Target;
+use crate::settings::NotifyKind;
 
 /// 알림이 가리키는 곳을 지금 열린 화면에서 찾은 결과.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,10 +85,12 @@ impl CozzleApp {
         body: impl Into<String>,
         failed: bool,
     ) {
-        self.alert_full(target, title.into(), body.into(), failed, None);
+        let kind = if failed { NotifyKind::Failed } else { NotifyKind::Other };
+        self.alert_full(target, title.into(), body.into(), failed, None, kind);
     }
 
     /// `alert_at`에 권한 요청 번호(`ask`)를 더한 것. 있으면 운영체제 알림에 허용·거부 단추를 단다.
+    /// `kind` picks the Settings switch that decides whether the system notification shows.
     pub(super) fn alert_full(
         &mut self,
         target: Option<Target>,
@@ -95,14 +98,16 @@ impl CozzleApp {
         body: String,
         failed: bool,
         ask: Option<u64>,
+        kind: NotifyKind,
     ) {
         if let Some(Target::Tab(id)) = &target {
             self.tab_alerts.insert(*id, std::time::Instant::now());
         }
         // 창이 앞에 있고 그 탭이 어느 칸이든 보이면 이미 보고 있다. 울리지 않고 읽음으로만 남긴다.
         let seen = seen(target.as_ref(), self.window_active, |id| self.tab_shown(id));
-        if self.settings.system_notifications && !seen {
-            crate::notify::send(&title, &body, self.alert_seq, target.as_ref(), ask);
+        if self.settings.notifies(kind) && !seen {
+            let sound = self.settings.notification_sound;
+            crate::notify::send(&title, &body, self.alert_seq, target.as_ref(), ask, sound);
         }
         self.push_alert(target, title, body, failed);
         if let Some(alert) = self.alerts.first_mut() {
