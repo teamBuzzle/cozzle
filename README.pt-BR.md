@@ -12,7 +12,7 @@ O cozzle é um ambiente de desenvolvimento agêntico (ADE, Agentic Development E
 
 - **Os agentes usam o navegador que você vê.** Claude Code e Codex abrem páginas, clicam, preenchem formulários, leem o console e a rede e desenham caixas e rótulos na página, tudo na aba do navegador que está na sua frente.
 - **Teste uma tarefa com vários agentes e compare.** Cada agente trabalha no próprio git worktree. **Testar com vários agentes…** coloca todos na mesma tarefa, **Comparar lado a lado** mostra os resultados em colunas e **Mesclar este e fechar os outros** fica com o melhor.
-- **Feito para rodar vários agentes.** Divida a visualização em painéis. A aba de um agente que espera por você ganha uma borda amarela, as abas mostram quantas notificações não lidas têm e **Pendentes** fica no topo das Notificações.
+- **Feito para rodar vários agentes.** Divida a visualização em painéis. A aba de um agente que espera por você ganha um ponto amarelo, as abas mostram quantas notificações não lidas têm e **Pendentes** fica no topo das Notificações.
 - **Responda a pedidos de permissão sem procurar o terminal.** Pedidos de permissão e perguntas do Claude Code, e pedidos de permissão do Qwen Code, GitHub Copilot CLI e OpenCode, aparecem em um cartão; clique em **Permitir**, **Negar** ou em uma opção, vá até a aba com **Ir para o terminal**, ou use os botões da notificação do sistema.
 - **Passe código para um agente direto do editor.** **Corrigir com agente** em um problema e **Perguntar ao agente** em uma seleção enviam código só quando você clica, e uma alteração proposta só é aplicada quando você aprova.
 - **As sessões voltam.** Reabra o cozzle e seus workspaces, abas, painéis e endereços do navegador voltam, e os agentes continuam de onde pararam. Saia com **Continuar em segundo plano** e os terminais continuam rodando.
@@ -84,7 +84,6 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 **Agentes e avisos** ([detalhes](docs/wiki/AI-Agents.md))
 - Execute `claude` ou `codex` em um terminal do cozzle como sempre; o cozzle explica ao agente como usar o navegador, os terminais e o editor, sem nada para configurar.
 - A linha da aba de cada agente mostra o branch e o estado: **Trabalhando** (pulsando), **Aguardando Resposta** ou **Concluído**.
-- Uma aba que espera por você fica com uma borda amarela até você olhar para ela.
 - Notificações de turnos concluídos, pedidos de permissão e mensagens dos agentes, no app e como notificações do sistema; clique em uma para ir até a aba.
 - As notificações do sistema podem ser desligadas por tipo (**Precisa de resposta**, **Vez concluída**, **Falhas**), e o **Som** também ([detalhes](docs/wiki/Settings.md#general)).
 - Quando várias abas retomam a mesma sessão do Claude Code, só a mais recente recebe o estado e as notificações dela ([detalhes](docs/wiki/AI-Agents.md#subagents)).

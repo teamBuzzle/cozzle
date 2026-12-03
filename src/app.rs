@@ -214,7 +214,6 @@ pub struct CozzleApp {
     /// 창이 앞에 있는지. 앞에 있고 탭이 보이면 그 탭의 알림은 울리지 않고 읽음으로 둔다.
     window_active: bool,
     /// 지금 기다림을 사용자가 이미 본 탭. 대기 테두리를 지운다. 기다림이 끝나면 뺀다.
-    wait_seen: std::collections::HashSet<usize>,
     /// 앱에서 답할 수 있는 권한·질문 요청(`asks`). 오래된 것이 앞이다.
     asks: Vec<asks::PendingAsk>,
     ask_seq: u64,
@@ -682,7 +681,6 @@ impl CozzleApp {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64),
             window_active: false,
-            wait_seen: Default::default(),
             asks: Vec::new(),
             ask_seq: 0,
             asks_gone: Vec::new(),
@@ -5059,7 +5057,6 @@ impl Render for CozzleApp {
         self.sync_split();
         self.window_active = window.is_window_active();
         self.mark_seen_alerts();
-        self.mark_seen_waits();
         self.settle_drag(cx);
         // The focused request card went away (resolved elsewhere): give keys back to the view.
         if self.ask_focus.is_focused(window) && !self.asks.iter().any(|a| self.ask_card_shown(a))
@@ -6529,9 +6526,6 @@ impl CozzleApp {
                             .rounded(px(6.))
                             .when(current, |row| row.bg(theme::selection()))
                             .when(!current, |row| row.hover(|s| s.bg(rgba(0xFFFFFF0F))))
-                            .when(self.wait_ringing(tab_id), |row| {
-                                row.border_1().border_color(theme::modified())
-                            })
                             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                                 this.select_tab(index, tab_index);
                                 if event.click_count() >= 2 {
@@ -6941,9 +6935,6 @@ impl CozzleApp {
                                         theme::tab_inactive()
                                     })
                                     .when(!shown, |t| t.border_b_1())
-                                    .when(self.wait_ringing(tab_id), |t| {
-                                        t.border_t_2().border_color(theme::modified())
-                                    })
                                     // 보는 칸의 탭은 진하게, 옆 칸에 보이는 탭은 한 단계 흐리게 적어 포커스를 가린다.
                                     .text_color(if current {
                                         theme::text()
@@ -7198,32 +7189,9 @@ impl CozzleApp {
         })
     }
 
-    /// 탭 본문. 답을 기다리는 에이전트 탭이면 본문 둘레에 대기 색 테두리를 얹는다(보면 사라진다).
-    /// 칸을 어떻게 나누든 본문은 이 함수 하나로 그리므로 테두리도 여기에만 둔다.
+    /// The body of a tab. Every split draws its body through this one function.
     fn render_tab_body(&self, index: usize, cx: &Context<Self>) -> AnyElement {
-        let body = self.render_tab_body_inner(index, cx);
-        let ringing = self.workspaces[self.active_workspace]
-            .tabs
-            .get(index)
-            .is_some_and(|t| self.wait_ringing(t.id));
-        if !ringing {
-            return body;
-        }
-        div()
-            .flex_1()
-            .min_h(px(0.))
-            .flex()
-            .flex_col()
-            .relative()
-            .child(body)
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .border_2()
-                    .border_color(theme::modified()),
-            )
-            .into_any_element()
+        self.render_tab_body_inner(index, cx)
     }
 
     /// A browser tab whose web view could not be made: why, how to fix it on Linux, and Retry.

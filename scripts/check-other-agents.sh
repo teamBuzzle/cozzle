@@ -112,7 +112,7 @@ fail=0
 check() { # name jq-expression dump
   if jq -e "$2" "$tmp/out/$3.json" >/dev/null; then echo "ok   $1"; else
     echo "FAIL $1 ($2)" >&2
-    jq -c '[.tabs[] | {id, label, agent, agent_state, wait_ringing}], .alerts, .terminal' "$tmp/out/$3.json" >&2
+    jq -c '[.tabs[] | {id, label, agent, agent_state}], .alerts, .terminal' "$tmp/out/$3.json" >&2
     fail=1
   fi
 }

@@ -12,7 +12,7 @@ cozzle est un environnement de développement agentique (ADE, Agentic Developmen
 
 - **Les agents utilisent le navigateur que vous voyez.** Claude Code et Codex ouvrent des pages, cliquent, remplissent des formulaires, lisent la console et le réseau, et dessinent des cadres et des étiquettes sur la page, dans l'onglet de navigateur que vous avez sous les yeux.
 - **Confiez une tâche à plusieurs agents, puis comparez.** Chaque agent travaille dans son propre git worktree. **Essayer avec plusieurs agents…** les lance sur la même tâche, **Comparer côte à côte** affiche les résultats en colonnes et **Fusionner celui-ci et fermer les autres** garde le meilleur.
-- **Conçu pour faire tourner plusieurs agents.** Scindez la vue en sous-fenêtres. L'onglet d'un agent qui vous attend reçoit une bordure jaune, les onglets affichent leur nombre de notifications non lues et **À traiter** apparaît en haut des Notifications.
+- **Conçu pour faire tourner plusieurs agents.** Scindez la vue en sous-fenêtres. L'onglet d'un agent qui vous attend reçoit un point jaune, les onglets affichent leur nombre de notifications non lues et **À traiter** apparaît en haut des Notifications.
 - **Répondez aux demandes d'autorisation sans chercher le terminal.** Les demandes d'autorisation et les questions de Claude Code, ainsi que les demandes d'autorisation de Qwen Code, GitHub Copilot CLI et OpenCode, s'affichent dans une carte ; cliquez sur **Autoriser**, **Refuser** ou une option, allez à l'onglet avec **Aller au terminal**, ou utilisez les boutons de la notification système.
 - **Passez du code à un agent depuis l'éditeur.** **Corriger avec l'agent** sur un problème et **Demander à l'agent** sur une sélection n'envoient du code que lorsque vous cliquez, et une modification proposée n'est appliquée que si vous l'approuvez.
 - **Les sessions reviennent.** Rouvrez cozzle : espaces de travail, onglets, sous-fenêtres et adresses de navigateur reviennent, et les agents reprennent où ils en étaient. Quittez avec **Continuer en arrière-plan** et les terminaux continuent de tourner.
@@ -84,7 +84,6 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 **Agents et alertes** ([détails](docs/wiki/AI-Agents.md))
 - Lancez `claude` ou `codex` dans un terminal cozzle comme d'habitude ; cozzle explique à l'agent comment utiliser le navigateur, les terminaux et l'éditeur, sans rien à configurer.
 - La ligne d'onglet de chaque agent affiche sa branche et son état : **En cours** (qui pulse), **En attente de saisie** ou **Terminé**.
-- Un onglet qui vous attend garde une bordure jaune jusqu'à ce que vous le regardiez.
 - Notifications pour les tours terminés, les demandes d'autorisation et les messages des agents, dans l'application et en notifications système ; cliquez sur l'une d'elles pour aller à son onglet.
 - Les notifications système se désactivent par type (**Réponse requise**, **Tour terminé**, **Échecs**), tout comme leur **Son** ([détails](docs/wiki/Settings.md#general)).
 - Quand plusieurs onglets reprennent la même session Claude Code, seul le plus récent reçoit son état et ses notifications ([détails](docs/wiki/AI-Agents.md#subagents)).

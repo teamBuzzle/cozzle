@@ -136,35 +136,6 @@ impl CozzleApp {
         changed
     }
 
-    /// 답을 기다리는(권한·질문) 탭 중 창이 앞에 있는 동안 화면에 보인 것은 본 것으로 친다.
-    /// 기다림이 끝난 탭은 지워 다음 기다림에 다시 테두리가 뜨게 한다.
-    pub(super) fn mark_seen_waits(&mut self) {
-        let asking: Vec<usize> = self
-            .agent_states
-            .iter()
-            .filter(|(_, t)| {
-                matches!(t.state, crate::agent_state::State::Waiting { asks: true, .. })
-            })
-            .map(|(id, _)| *id)
-            .collect();
-        self.wait_seen.retain(|id| asking.contains(id));
-        if self.window_active {
-            for id in asking {
-                if self.tab_shown(id) {
-                    self.wait_seen.insert(id);
-                }
-            }
-        }
-    }
-
-    /// 대기 테두리를 그릴 탭인지: 답을 기다리는데 아직 보지 않았다.
-    pub(super) fn wait_ringing(&self, id: usize) -> bool {
-        !self.wait_seen.contains(&id)
-            && self.agent_states.get(&id).is_some_and(|t| {
-                matches!(t.state, crate::agent_state::State::Waiting { asks: true, .. })
-            })
-    }
-
     /// 그 탭을 가리키는 읽지 않은 알림 수. 탭 줄·왼쪽 목록의 배지가 쓴다.
     pub(super) fn tab_unread(&self, id: usize) -> usize {
         self.alerts

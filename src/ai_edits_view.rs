@@ -457,7 +457,6 @@ impl CozzleApp {
                                 crate::agent_state::State::Busy => serde_json::json!("busy"),
                                 crate::agent_state::State::Waiting { what, .. } => serde_json::json!({ "waiting": what }),
                             }),
-                            "wait_ringing": self.wait_ringing(tab.id),
                             "unread": self.tab_unread(tab.id),
                         })
                     })

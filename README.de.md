@@ -12,7 +12,7 @@ cozzle ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Enviro
 
 - **Agenten nutzen den Browser, den du siehst.** Claude Code und Codex öffnen Seiten, klicken, füllen Formulare aus, lesen Konsole und Netzwerk und zeichnen Rahmen und Beschriftungen auf die Seite, alles im Browser-Tab vor dir.
 - **Eine Aufgabe mit mehreren Agenten probieren, dann vergleichen.** Jeder Agent arbeitet in seinem eigenen git worktree. **Mit mehreren Agenten versuchen…** startet sie mit derselben Aufgabe, **Nebeneinander vergleichen** zeigt die Ergebnisse in Spalten, und **Diesen mergen und die anderen schließen** behält das beste.
-- **Für mehrere Agenten gleichzeitig gemacht.** Teile die Ansicht in Bereiche. Der Tab eines Agenten, der auf dich wartet, bekommt einen gelben Rahmen, Tabs zeigen ihre ungelesenen Benachrichtigungen, und **Wartet auf dich** steht oben in den Benachrichtigungen.
+- **Für mehrere Agenten gleichzeitig gemacht.** Teile die Ansicht in Bereiche. Der Tab eines Agenten, der auf dich wartet, bekommt einen gelben Punkt, Tabs zeigen ihre ungelesenen Benachrichtigungen, und **Wartet auf dich** steht oben in den Benachrichtigungen.
 - **Berechtigungsabfragen beantworten, ohne das Terminal zu suchen.** Berechtigungsanfragen und Fragen von Claude Code sowie Berechtigungsanfragen von Qwen Code, GitHub Copilot CLI und OpenCode erscheinen als Karte; klicke **Erlauben**, **Ablehnen** oder eine Option, springe mit **Zum Terminal** zum Tab, oder nutze die Buttons der Systembenachrichtigung.
 - **Code direkt aus dem Editor an einen Agenten geben.** **Mit Agent beheben** bei einem Problem und **Agent fragen** bei einer Auswahl senden Code nur, wenn du klickst, und eine vorgeschlagene Änderung wird nur übernommen, wenn du zustimmst.
 - **Sitzungen kommen zurück.** Öffne cozzle erneut, und Workspaces, Tabs, Bereiche und Browser-Adressen sind wieder da; Agenten machen dort weiter, wo sie waren. Beendest du mit **Im Hintergrund weiterlaufen**, laufen die Terminals weiter.
@@ -84,7 +84,6 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 **Agenten und Hinweise** ([Details](docs/wiki/AI-Agents.md))
 - Starte `claude` oder `codex` wie gewohnt in einem cozzle-Terminal; cozzle erklärt dem Agenten, wie er Browser, Terminals und Editor nutzt, ganz ohne Einrichtung.
 - Die Tab-Zeile jedes Agenten zeigt seinen Branch und seinen Zustand: ein pulsierendes **Arbeitet**, **Wartet auf Eingabe** oder **Fertig**.
-- Ein Tab, der auf dich wartet, behält einen gelben Rahmen, bis du ihn ansiehst.
 - Benachrichtigungen für abgeschlossene Durchgänge, Berechtigungsanfragen und Nachrichten von Agenten, in der App und als Systembenachrichtigung; ein Klick führt zum zugehörigen Tab.
 - Systembenachrichtigungen lassen sich je Art abschalten (**Eingabe nötig**, **Antwort fertig**, **Fehler**), ebenso ihr **Ton** ([Details](docs/wiki/Settings.md#general)).
 - Setzen mehrere Tabs dieselbe Claude-Code-Sitzung fort, bekommt nur der neueste Tab ihren Zustand und ihre Benachrichtigungen ([Details](docs/wiki/AI-Agents.md#subagents)).

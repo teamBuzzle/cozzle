@@ -12,7 +12,7 @@ cozzle is an Agentic Development Environment (ADE): one native window where you 
 
 - **Agents use the browser you see.** Claude Code and Codex open pages, click, fill forms, read the console and network, and draw boxes and labels on the page, all in the browser tab in front of you.
 - **Try one task with several agents, then compare.** Each agent works in its own git worktree. **Try with Several Agents…** starts them on the same task, **Compare Side by Side** shows the results in columns, and **Merge This and Close the Others** keeps the best one.
-- **Made for running several agents.** Split the view into panes. A tab whose agent waits for you gets a yellow border, tabs show unread counts, and **Needs You** sits at the top of Notifications.
+- **Made for running several agents.** Split the view into panes. A tab whose agent waits for you gets a yellow dot, tabs show unread counts, and **Needs You** sits at the top of Notifications.
 - **Answer permission prompts without finding the terminal.** Claude Code's permission requests and questions, and the permission requests of Qwen Code, GitHub Copilot CLI and OpenCode, show as a card; click **Allow**, **Deny** or an option, jump there with **Go to Terminal**, or use the buttons in the system notification.
 - **Hand code to an agent from the editor.** **Fix with Agent** on a problem and **Ask Agent** on a selection send code only when you click, and a proposed change is applied only when you approve it.
 - **Sessions come back.** Reopen cozzle and your workspaces, tabs, panes and browser addresses return, and agents continue where they left off. Quit with **Keep Running in Background** and the terminals keep running.
@@ -84,7 +84,6 @@ Every feature is listed here in one line. Commands, options and setting names ar
 **Agents and attention** ([details](docs/wiki/AI-Agents.md))
 - Run `claude` or `codex` in a cozzle terminal as usual; cozzle tells the agent how to use the browser, terminals and editor, with nothing to set up.
 - Each agent's tab row shows its branch and state: a pulsing **Working**, **Needs Input** or **Done**.
-- A tab that waits for you has a yellow border until you look at it.
 - Notifications for finished turns, permission requests and messages from agents, in the app and as system notifications; click one to go to its tab.
 - System notifications can be turned off per kind (**Needs input**, **Turn done**, **Failures**), and so can their **Sound** ([details](docs/wiki/Settings.md#general)).
 - When several tabs resume the same Claude Code session, only the newest tab gets its state and notifications ([details](docs/wiki/AI-Agents.md#subagents)).

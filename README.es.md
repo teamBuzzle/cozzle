@@ -12,7 +12,7 @@ cozzle es un entorno de desarrollo agéntico (ADE, Agentic Development Environme
 
 - **Los agentes usan el navegador que tú ves.** Claude Code y Codex abren páginas, hacen clic, rellenan formularios, leen la consola y la red, y dibujan recuadros y etiquetas sobre la página, todo en la pestaña del navegador que tienes delante.
 - **Prueba una tarea con varios agentes y compara.** Cada agente trabaja en su propio git worktree. **Probar con varios agentes…** los pone a trabajar en la misma tarea, **Comparar lado a lado** muestra los resultados en columnas y **Fusionar este y cerrar los demás** se queda con el mejor.
-- **Pensado para varios agentes a la vez.** Divide la vista en paneles. La pestaña de un agente que te espera recibe un borde amarillo, las pestañas muestran cuántas notificaciones no leídas tienen y **Pendiente** aparece arriba en Notificaciones.
+- **Pensado para varios agentes a la vez.** Divide la vista en paneles. La pestaña de un agente que te espera recibe un punto amarillo, las pestañas muestran cuántas notificaciones no leídas tienen y **Pendiente** aparece arriba en Notificaciones.
 - **Responde a las solicitudes de permiso sin buscar la terminal.** Las solicitudes de permiso y las preguntas de Claude Code, y las solicitudes de permiso de Qwen Code, GitHub Copilot CLI y OpenCode, aparecen como una tarjeta; haz clic en **Permitir**, **Denegar** o una opción, ve a la pestaña con **Ir a la terminal**, o usa los botones de la notificación del sistema.
 - **Pasa código a un agente desde el editor.** **Corregir con agente** en un problema y **Preguntar al agente** en una selección envían código solo cuando haces clic, y un cambio propuesto se aplica solo cuando lo apruebas.
 - **Las sesiones vuelven.** Al reabrir cozzle recuperas tus espacios de trabajo, pestañas, paneles y direcciones del navegador, y los agentes siguen donde se quedaron. Si sales con **Seguir en segundo plano**, las terminales siguen en marcha.
@@ -84,7 +84,6 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 **Agentes y avisos** ([detalles](docs/wiki/AI-Agents.md))
 - Ejecuta `claude` o `codex` en una terminal de cozzle como siempre; cozzle le explica al agente cómo usar el navegador, las terminales y el editor, sin configurar nada.
 - La fila de la pestaña de cada agente muestra su rama y su estado: **Trabajando** (con pulso), **Esperando respuesta** o **Listo**.
-- Una pestaña que te espera tiene un borde amarillo hasta que la miras.
 - Notificaciones de turnos terminados, solicitudes de permiso y mensajes de los agentes, en la app y como notificaciones del sistema; haz clic en una para ir a su pestaña.
 - Las notificaciones del sistema se pueden desactivar por tipo (**Requiere respuesta**, **Turno terminado**, **Errores**), y también su **Sonido** ([detalles](docs/wiki/Settings.md#general)).
 - Cuando varias pestañas reanudan la misma sesión de Claude Code, solo la más reciente recibe su estado y sus notificaciones ([detalles](docs/wiki/AI-Agents.md#subagents)).

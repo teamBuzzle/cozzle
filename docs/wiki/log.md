@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-04
+
+* **Update**: AI Agents (EN and KO), README (8 languages): a tab whose agent waits for you no longer gets a yellow border on its sidebar row, tab and pane; the yellow **Needs Input** dot, the notification and the unread count remain.
+
 ## 2026-12-03
 
 * **Update**: Cozzle CLI (EN and KO): `cozzle debug eval` grants last until the tab closes or a new debug session starts, and the audit log keeps the decision without the expression.
