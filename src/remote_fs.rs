@@ -178,7 +178,7 @@ fn read_script(path: &str) -> String {
          s=$(wc -c < \"$f\" | tr -d ' ') || exit 5; [ \"$s\" -le {} ] || {{ echo \"$s\"; exit 4; }}; \
          m \"$f\" || echo 0; exec cat -- \"$f\"",
         sh_path(path),
-        ws::MAX_EDIT_BYTES
+        ws::MAX_VIEW_BYTES
     )
 }
 
@@ -472,8 +472,8 @@ mod tests {
         std::fs::write(dir.join("bin"), [1u8, 0, 2]).unwrap();
         assert_eq!(read(&dir.join("bin")).unwrap_err(), tr("ws.file.not_text"));
         let big = dir.join("big");
-        std::fs::write(&big, vec![b'a'; ws::MAX_EDIT_BYTES as usize + 1]).unwrap();
-        assert!(read(&big).unwrap_err().contains("2.0"));
+        std::fs::write(&big, vec![b'a'; ws::MAX_VIEW_BYTES as usize + 1]).unwrap();
+        assert!(read(&big).unwrap_err().contains("50.0"));
         let into_dir = parse_write(&run_local(&write_script(dir.to_str().unwrap(), dir.join("sub dir").to_str().unwrap()), Some(b"x")));
         assert!(into_dir.is_err());
         let _ = std::fs::remove_dir_all(dir);

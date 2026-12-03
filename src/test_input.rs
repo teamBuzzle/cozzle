@@ -70,6 +70,7 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                     ..Default::default()
                 };
                 let mut events = Vec::new();
+                let started = std::time::Instant::now();
                 match words.first().copied() {
                     Some("wait") => {
                         cx.background_executor()
@@ -368,6 +369,8 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                         return;
                     }
                 }
+                // How long each command took on the UI thread (`open`, `type`, `draw`), for timing checks.
+                eprintln!("took {:.1} ms: {line}", started.elapsed().as_secs_f64() * 1000.);
             }
         }
     })

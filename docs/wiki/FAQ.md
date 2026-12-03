@@ -123,7 +123,7 @@ macOS ties privacy permissions (files and folders, camera, microphone and so on)
 - Avatars are downloaded one author at a time. In a repository with many authors, it takes a while until all appear.
 
 **Editor**
-- Files over 2 MB and files that are not UTF-8 do not open.
+- Files up to 20 MB open for editing, files up to 50 MB open read-only, and bigger files and files that are not UTF-8 do not open.
 - An open tab does not reload a file that changed outside cozzle.
 
 **Agents**

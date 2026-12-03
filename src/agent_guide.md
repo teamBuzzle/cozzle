@@ -122,7 +122,7 @@ Passkeys (WebAuthn) are the user's to use. When a site asks for one, ask the use
 - `cozzle open` resolves relative paths against your shell's directory, puts the cursor on line N (1-based), and opens a pinned tab that stays when the user clicks other files.
 - After opening a fix, bug location or review line, `notify` the user what to look at.
 - The user may have unsaved edits in that tab. Before you change the same file on disk, ask them to save (⌘S).
-- Files over 2 MB and non-text files do not open.
+- Files over 20 MB open read-only, files over 50 MB and non-text files do not open.
 - `.md`/`.mdx` open as a rendered view; the user switches with the View | Edit toggle (top right) or ⇧⌘V. To show a line, ask them to switch to Edit or name the heading.
 </files>
 

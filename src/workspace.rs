@@ -340,8 +340,13 @@ pub fn modified_time(path: &Path) -> Option<std::time::SystemTime> {
     fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// 편집 탭이 여는 가장 큰 파일.
-pub const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
+/// The biggest file an editor tab edits. Measured in a debug build: a 20 MB file opens and draws
+/// in about 1.2 s and takes about 60 ms per typed key with its frame.
+pub const MAX_EDIT_BYTES: u64 = 20 * 1024 * 1024;
+
+/// The biggest file an editor tab shows, read-only above `MAX_EDIT_BYTES` (50 MB: about 3 s to
+/// open and draw in a debug build).
+pub const MAX_VIEW_BYTES: u64 = 50 * 1024 * 1024;
 
 /// What a file error means for the user, in a few words.
 pub fn io_reason(e: &std::io::Error) -> String {
@@ -374,10 +379,13 @@ pub fn read_text(path: &Path) -> Result<String, String> {
 }
 
 pub fn check_size(size: u64) -> Result<(), String> {
-    if size > MAX_EDIT_BYTES {
+    if size > MAX_VIEW_BYTES {
         return Err(tr_args(
             "ws.file.too_large",
-            &[("size", &format!("{:.1}", size as f64 / 1024. / 1024.))],
+            &[
+                ("size", &format!("{:.1}", size as f64 / 1024. / 1024.)),
+                ("max", &(MAX_VIEW_BYTES / 1024 / 1024).to_string()),
+            ],
         ));
     }
     Ok(())
@@ -1558,7 +1566,7 @@ mod tests {
         fs::write(&binary, [0x89, b'P', 0, 1]).unwrap();
         assert!(read_text(&binary).is_err());
         let big = dir.join("big.txt");
-        fs::write(&big, vec![b'a'; MAX_EDIT_BYTES as usize + 1]).unwrap();
+        fs::write(&big, vec![b'a'; MAX_VIEW_BYTES as usize + 1]).unwrap();
         assert!(read_text(&big).unwrap_err().contains("MB"));
         fs::remove_dir_all(&dir).unwrap();
     }
