@@ -1,0 +1,5 @@
+{
+  "env": {
+    "CARGO_BUILD_BUILD_DIR": "{cargo-cache-home}/build/cozzle"
+  }
+}

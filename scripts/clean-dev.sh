@@ -6,6 +6,7 @@
 #         살아 있는 프로세스가 잠근 것, 바뀐 파일이 있는 것은 건드리지 않고 목록만 보인다.
 #     (b) 남은 worktree의 target/ 중 7일 넘게 쓰지 않은 것을 지운다.
 #     (c) 메인 target/debug가 N GB(기본 15)를 넘으면 `cargo clean --profile dev`를 권하고, --yes면 돌린다.
+#     (c2) worktree들이 함께 쓰는 빌드 폴더(~/.cargo/build/cozzle)가 N GB를 넘으면 통째로 지운다.
 #     (d) 부모가 끝나 남은 시험용 터미널 호스트(이 저장소의 target/ 아래 cozzle-cli)와 웹 서버를 끈다.
 #         사용자가 설치한 cozzle과 그 호스트는 경로가 달라 걸리지 않는다.
 #     (e) /tmp·$TMPDIR의 하루 넘은 cozzle 시험 부산물(cozzle-*, 시험 스크립트의 임시 폴더)을 지운다.
@@ -17,7 +18,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --yes) yes=1 ;;
     --max-gb) max_gb=$2; shift ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "clean-dev: 모르는 인자 $1" >&2; exit 2 ;;
   esac
   shift
@@ -88,6 +89,20 @@ if [ -d "$root/target/debug" ]; then
     act "${gb}GB ≥ ${max_gb}GB: cargo clean --profile dev" cargo clean --manifest-path "$root/Cargo.toml" --profile dev
   else
     echo "  ${gb}GB (기준 ${max_gb}GB 아래)"
+  fi
+fi
+
+# Agent sessions share one build dir across worktrees (.claude/settings.json). Old dependency
+# builds pile up there, so clear it whole once it grows past the same limit.
+echo "[c2] shared build dir"
+shared="${CARGO_HOME:-$HOME/.cargo}/build/cozzle"
+if [ -d "$shared" ]; then
+  kb=$(du -sk "$shared" 2>/dev/null | cut -f1)
+  gb=$((kb / 1024 / 1024))
+  if [ "$gb" -ge "$max_gb" ]; then
+    act "${gb}GB ≥ ${max_gb}GB: rm -rf $shared" rm -rf "$shared"
+  else
+    echo "  ${gb}GB (limit ${max_gb}GB)"
   fi
 fi
 

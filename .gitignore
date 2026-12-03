@@ -3,5 +3,6 @@
 .claude/*
 !.claude/skills/
 !.claude/rules/
+!.claude/settings.json
 /.codemap
 /target-*/
