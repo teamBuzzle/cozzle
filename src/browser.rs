@@ -279,6 +279,8 @@ pub struct DocMarks {
     scripted: std::sync::atomic::AtomicU64,
     ever_filled: AtomicBool,
     uncertain: AtomicBool,
+    ever_scripted: AtomicBool,
+    scripted_uncertain: AtomicBool,
 }
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -290,12 +292,17 @@ impl DocMarks {
     /// A main-frame commit: a new document.
     fn committed(&self) {
         self.uncertain.store(false, Ordering::SeqCst);
+        self.scripted_uncertain.store(false, Ordering::SeqCst);
         self.document.fetch_add(1, Ordering::SeqCst);
     }
     /// Any navigation request, including back and forward. See the type comment.
     fn navigating(&self) {
         if self.ever_filled.load(Ordering::SeqCst) {
             self.uncertain.store(true, Ordering::SeqCst);
+        }
+        // Same for page scripts: a cached page an agent ran `eval` on must not get a fill.
+        if self.ever_scripted.load(Ordering::SeqCst) {
+            self.scripted_uncertain.store(true, Ordering::SeqCst);
         }
     }
     /// Right before the fill script runs. The returned token goes to `fill_answered`.
@@ -316,13 +323,15 @@ impl DocMarks {
         }
     }
     fn mark_scripted(&self) {
+        self.ever_scripted.store(true, Ordering::SeqCst);
         self.scripted.store(self.now(), Ordering::SeqCst);
     }
     fn filled(&self) -> bool {
         self.uncertain.load(Ordering::SeqCst) || self.filled.load(Ordering::SeqCst) == self.now()
     }
     fn scripted(&self) -> bool {
-        self.scripted.load(Ordering::SeqCst) == self.now()
+        self.scripted_uncertain.load(Ordering::SeqCst)
+            || self.scripted.load(Ordering::SeqCst) == self.now()
     }
 }
 
@@ -3142,6 +3151,15 @@ mod tests {
         m.committed();
         assert!(!m.filled());
         let _ = new;
+        // Back/forward after an eval: the cached page may still run that script, so no fill.
+        let e = DocMarks::default();
+        e.mark_scripted();
+        e.committed();
+        assert!(!e.scripted());
+        e.navigating();
+        assert!(e.scripted());
+        e.committed();
+        assert!(!e.scripted());
         // Back/forward after a fill: no commit may come (cached page), so it stays filled.
         m.navigating();
         assert!(m.filled());
