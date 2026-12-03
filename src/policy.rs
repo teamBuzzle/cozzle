@@ -32,6 +32,7 @@ const OFF_ONLY: &[&str] = &[
     "editorAgentActions",
     "remoteWorkspaces",
     "designMode",
+    "agentTabInput",
 ];
 /// Keys that may only turn a safeguard on (`true`).
 const ON_ONLY: &[&str] = &["agentLoginConfirm"];
@@ -47,6 +48,7 @@ pub const KEYS: &[&str] = &[
     "editorAgentActions",
     "remoteWorkspaces",
     "designMode",
+    "agentTabInput",
     "agentLoginConfirm",
     "agentContainers",
     "auditLog",
@@ -128,6 +130,11 @@ impl Policy {
     #[allow(dead_code)] // app only
     pub fn design_mode(&self) -> bool {
         !self.off("designMode")
+    }
+    /// `agentTabInput: false`: agents cannot type into tabs they did not create, even with approval.
+    #[allow(dead_code)] // app only
+    pub fn agent_tab_input(&self) -> bool {
+        !self.off("agentTabInput")
     }
 
     /// `agentContainers`: "off" turns agent containers off, "required" runs every agent cozzle starts in one.
@@ -379,8 +386,10 @@ mod tests {
         let (off, dropped) = Policy::from_json(&json!({
             "remoteWorkspaces": false,
             "designMode": false,
+            "agentTabInput": false,
         }));
         assert!(dropped.is_empty() && !off.remote_workspaces() && !off.design_mode());
+        assert!(!off.agent_tab_input() && Policy::default().agent_tab_input());
         // Off-only: a policy cannot force them on.
         let (on, dropped) = Policy::from_json(&json!({ "remoteWorkspaces": true, "designMode": true }));
         assert!(on.is_empty() && dropped.len() == 2);
