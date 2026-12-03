@@ -2,6 +2,20 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.15.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.15.0) - 2026-12-03
+
+### Features
+
+- **network:** Pass the macOS system proxy to the app's own curl calls ([e8ef9b6](https://github.com/teamBuzzle/cozzle/commit/e8ef9b65a3d40b1e79039d6d27f94a8f1606459d))
+- **policy:** Add managed policy and a local audit log for organizations ([ecd8c81](https://github.com/teamBuzzle/cozzle/commit/ecd8c81ee3d7d17bd88385ca71acf8a10c97ba14))
+
+### Bug fixes
+
+- **policy:** Redact audit arguments by allowlist and honor the extensions policy for every new web view ([71df469](https://github.com/teamBuzzle/cozzle/commit/71df46969bd96e53360c989a785fff125c45f3dc))
+- **policy:** Redact numeric text typed or sent through the CLI in the audit log ([03cb844](https://github.com/teamBuzzle/cozzle/commit/03cb844058d0e9ebabe64f9965d2360c78e36967))
+- **alerts:** Name the source tab in agent and terminal notification titles ([6b21406](https://github.com/teamBuzzle/cozzle/commit/6b214069f3a5cf1a5f93f43496995c92ba17d82c))
+- **dev:** Clean-dev.sh stopped at an unbound variable before cleaning anything ([684326b](https://github.com/teamBuzzle/cozzle/commit/684326b1263b57d05f7904c0d8df37a67f3fa3ef))
+
 ## [0.14.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.14.0) - 2026-11-30
 
 ### Features
