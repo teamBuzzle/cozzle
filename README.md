@@ -13,7 +13,7 @@ cozzle is an Agentic Development Environment (ADE): one native window where you 
 - **Agents use the browser you see.** Claude Code and Codex open pages, click, fill forms, read the console and network, and draw boxes and labels on the page, all in the browser tab in front of you.
 - **Try one task with several agents, then compare.** Each agent works in its own git worktree. **Try with Several Agents…** starts them on the same task, **Compare Side by Side** shows the results in columns, and **Merge This and Close the Others** keeps the best one.
 - **Made for running several agents.** Split the view into panes. A tab whose agent waits for you gets a yellow border, tabs show unread counts, and **Needs You** sits at the top of Notifications.
-- **Answer permission prompts without finding the terminal.** Claude Code's permission requests and questions show as a card; click **Allow**, **Deny** or an option, or use the buttons in the system notification.
+- **Answer permission prompts without finding the terminal.** Claude Code's permission requests and questions show as a card; click **Allow**, **Deny** or an option, jump there with **Go to Terminal**, or use the buttons in the system notification.
 - **Hand code to an agent from the editor.** **Fix with Agent** on a problem and **Ask Agent** on a selection send code only when you click, and a proposed change is applied only when you approve it.
 - **Sessions come back.** Reopen cozzle and your workspaces, tabs, panes and browser addresses return, and agents continue where they left off. Quit with **Keep Running in Background** and the terminals keep running.
 - **Plan limits and context in the status bar.** 5-hour and weekly limits and the context left for each running agent, read locally from Claude Code's status line.
@@ -53,7 +53,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 
 **Workspaces, tabs and panes** ([details](docs/wiki/Workspaces-and-Tabs.md))
 - Open several project folders as workspaces, each with its own tabs.
-- **Open Remote Folder…** opens `user@host:/path` over your system `ssh`: terminals and agents run on that host (files and Git panels stay local only).
+- **Open Remote Folder…** opens `user@host:/path` over your system `ssh`: terminals and agents run on that host and reconnect after a restart (files and Git panels stay local only) ([details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - Four kinds of tab: terminal, browser, Git graph and file editor.
 - Split the view into panes, each with its own tab bar; drag a tab to the edge of a pane to split there, and drag a border to resize.
 - Rename, reorder, duplicate and close tabs; a tab's icon shows the program or page in it.
@@ -76,12 +76,14 @@ Every feature is listed here in one line. Commands, options and setting names ar
 
 **Agents and attention** ([details](docs/wiki/AI-Agents.md))
 - Run `claude` or `codex` in a cozzle terminal as usual; cozzle tells the agent how to use the browser, terminals and editor, with nothing to set up.
-- Each agent's tab row shows its branch and state: **Working**, **Needs Input** or **Done**.
+- Each agent's tab row shows its branch and state: a pulsing **Working**, **Needs Input** or **Done**.
 - A tab that waits for you has a yellow border until you look at it.
 - Notifications for finished turns, permission requests and messages from agents, in the app and as system notifications; click one to go to its tab.
+- System notifications can be turned off per kind (**Needs input**, **Turn done**, **Failures**), and so can their **Sound** ([details](docs/wiki/Settings.md#general)).
+- When several tabs resume the same Claude Code session, only the newest tab gets its state and notifications ([details](docs/wiki/AI-Agents.md#subagents)).
 - Each tab shows its unread count, and **Needs You** gathers every open request at the top of Notifications.
-- Permission card: answer a permission, question or plan approval with **Allow**, **Allow for Session**, **Deny** or an option; on macOS the system notification has the buttons too.
-- Subagents are listed under the tab that started them; click one to watch its live, read-only log beside the lead.
+- Permission card: answer a permission, question or plan approval with **Allow**, **Allow for Session**, **Deny** or an option row (for multiple choice, tick several and **Submit**); **Go to Terminal** opens the tab that asked, **×** closes the card, and it goes away once the request is answered anywhere. On macOS the system notification has the buttons too ([details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- Subagents are listed under the tab that started them, with their state: **Running**, **Needs Input**, **Done**, **Failed**, **Cancelled** or **Unknown**; click one to watch its live, read-only log beside the lead ([details](docs/wiki/AI-Agents.md#subagents)).
 - Agent team teammates open as terminal tabs beside their lead.
 - The status bar shows each running agent's model, remaining context and plan limits (5-hour, weekly, per-model weekly and extra usage).
 - The Agent panel shows what Claude Code and Codex load in the workspace: rules, skills, subagents, commands, MCP servers and hooks.
@@ -100,21 +102,21 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Click a link to open it in the cozzle browser or your default browser, or to copy it.
 - Paste an image for Claude Code or Codex to read; files paste as paths, and a multi-line paste asks first.
 - Right-click menu: copy, paste, clear, split and open a new terminal in the same folder.
-- Font, size, color theme, cursor, bell and scrollback settings.
+- Font, size, color theme, cursor, bell, scroll speed and scrollback settings ([details](docs/wiki/Settings.md#terminal)).
 - macOS line-editing keys such as `⌘←` and `⌥⌫` work as in other apps.
 - Closing a tab with a running program asks first.
 
 **Browser** ([details](docs/wiki/Browser.md))
 - Browser tabs use the operating system's web view; sign in once and every tab stays signed in, also after a restart.
 - The address bar opens web addresses and local files, and searches with the search engine you choose.
-- Device presets: fit, mobile, tablet, PC and TV sizes.
+- Device presets: fit, mobile, tablet, PC and TV sizes; in a narrow pane the row scrolls sideways.
 - Agents click, type, read the page, the console and the network in the tab you see.
 - Agents draw boxes, highlights, arrows and labels on the page to show you what they mean.
 - Page tools (WebMCP): when a site offers tools for AI agents, agents use them instead of clicking through the page.
-- Design Mode: click an element on the page and type what should change; your agent gets its selector, styles and a screenshot (macOS).
+- Design Mode (macOS): click an element on the page and type what should change; your agent gets its selector, styles and a screenshot ([details](docs/wiki/Browser.md#design-mode)).
 - Page dialogs (alert, confirm, prompt) show as a card in their tab, so other tabs stay usable (macOS).
 - Downloads go to your Downloads folder.
-- Saved logins (macOS): passwords stay in the Keychain, and agents fill them on the exact site without ever seeing them; cozzle asks you first.
+- Saved logins (macOS): passwords stay in the Keychain, and agents fill them on the exact site without ever seeing them; by default cozzle asks you first ([details](docs/wiki/Browser.md#saved-logins)).
 - Passkeys stay with you: only you can start a passkey request, never an agent (signed macOS release).
 - Extensions (macOS 15.4 or later) and user scripts, installed only by you.
 - Web inspector, zoom, a start page for new tabs, and printing on macOS.
@@ -129,7 +131,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Conflicts with a certain answer are resolved for you, and a resolution you made once is reused.
 - Actions that lose work (hard reset, force push, deleting a branch or tag) ask first.
 - Source Control panel: see changes per repository, stage, unstage, discard, commit, Commit & Push, Commit & Sync, amend, switch branches and stash.
-- Comment on lines of a change in that panel and **Send** the comments to the agent that made the change.
+- Comment on lines of a change in that panel and **Send** the comments to the agent that last edited the file ([details](docs/wiki/Side-Panels.md#source-control)).
 
 **Files and editor** ([details](docs/wiki/File-Editor.md))
 - File tree with Git status colors and a right-click menu to create, rename, move, copy and delete (to the Trash).
@@ -141,6 +143,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Quick fixes for a problem, from its hover card or the keyboard.
 - **Fix with Agent** sends a problem to Claude Code or Codex.
 - **Ask Agent** asks about the selected lines; a proposed change shows as a diff that you **Apply** or **Discard**.
+- A one-off answer stops after 3 minutes by default; the limit is a setting ([details](docs/wiki/File-Editor.md#fix-with-agent-and-ask-agent)).
 - Commit info on the cursor line: who changed it, when and in which commit; hover for details.
 - Plain-language file errors with actions: **Reload from Disk** or **Keep My Changes** when a file changed on disk, and **Retry** when a save fails.
 - Language-server hints with one click: **Trust** the folder, **Install** a missing server or **Retry** a stopped one.
@@ -155,7 +158,8 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Settings are yours in every project. A project can override some of them in a file your team can share.
 - Search the settings by name.
 - The interface comes in 8 languages and follows the system language by default.
-- **Update Now** downloads and checks the new version and restarts where you were, with terminals still running (macOS; Linux offers **Download**).
+- **Permissions** shows what cozzle may use on macOS; **Camera** and **Microphone** ask macOS for access first, for websites that need them ([details](docs/wiki/Settings.md)).
+- **Update Now** downloads the new version, checks its signature and checksum, and restarts where you were, with terminals still running (macOS; Linux offers **Download**) ([details](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - A list of every shortcut, and a full menu bar on macOS.
 
 **Privacy**: everything runs on your machine, with no telemetry. Every network request cozzle makes is listed in [Why enterprises can trust cozzle](#enterprise).
@@ -225,7 +229,7 @@ All shortcuts, and the keys for Linux and Windows, are in [Keyboard shortcuts](d
 
 ## For organizations
 
-- **Settings your IT team fixes.** A macOS configuration profile, a Windows registry key or a Linux file can turn off skipping permission prompts, extensions, user scripts, saved logins, update checks and Fix with Agent / Ask Agent, limit which agents cozzle works with and how many start at once. Those rows show **Managed by your organization**, and users cannot change them.
+- **Settings your IT team fixes.** A macOS configuration profile, a Windows registry key or a Linux file can turn off skipping permission prompts, extensions, user scripts, saved logins, update checks, Fix with Agent / Ask Agent, remote folders and Design Mode, keep **Ask before agents use saved logins** on, and limit which agents cozzle works with and how many start at once. Those rows show **Managed by your organization**, and users cannot change them.
 - **A local audit log.** One line per agent action (commands, pages opened, permission answers, login fills, worktree merges) in a file only on this computer. Passwords and typed text are never written.
 - **Works behind a company proxy.** Terminals keep your proxy and certificate settings, and cozzle's own update check follows the system proxy.
 

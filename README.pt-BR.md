@@ -13,7 +13,7 @@ O cozzle é um ambiente de desenvolvimento agêntico (ADE, Agentic Development E
 - **Os agentes usam o navegador que você vê.** Claude Code e Codex abrem páginas, clicam, preenchem formulários, leem o console e a rede e desenham caixas e rótulos na página, tudo na aba do navegador que está na sua frente.
 - **Teste uma tarefa com vários agentes e compare.** Cada agente trabalha no próprio git worktree. **Testar com vários agentes…** coloca todos na mesma tarefa, **Comparar lado a lado** mostra os resultados em colunas e **Mesclar este e fechar os outros** fica com o melhor.
 - **Feito para rodar vários agentes.** Divida a visualização em painéis. A aba de um agente que espera por você ganha uma borda amarela, as abas mostram quantas notificações não lidas têm e **Pendentes** fica no topo das Notificações.
-- **Responda a pedidos de permissão sem procurar o terminal.** Pedidos de permissão e perguntas do Claude Code aparecem em um cartão; clique em **Permitir**, **Negar** ou em uma opção, ou use os botões da notificação do sistema.
+- **Responda a pedidos de permissão sem procurar o terminal.** Pedidos de permissão e perguntas do Claude Code aparecem em um cartão; clique em **Permitir**, **Negar** ou em uma opção, vá até a aba com **Ir para o terminal**, ou use os botões da notificação do sistema.
 - **Passe código para um agente direto do editor.** **Corrigir com agente** em um problema e **Perguntar ao agente** em uma seleção enviam código só quando você clica, e uma alteração proposta só é aplicada quando você aprova.
 - **As sessões voltam.** Reabra o cozzle e seus workspaces, abas, painéis e endereços do navegador voltam, e os agentes continuam de onde pararam. Saia com **Continuar em segundo plano** e os terminais continuam rodando.
 - **Limites do plano e contexto na barra de status.** Limites de 5 horas e semanal e o contexto restante de cada agente em execução, lidos localmente da linha de status do Claude Code.
@@ -53,7 +53,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 
 **Workspaces, abas e painéis** ([detalhes](docs/wiki/Workspaces-and-Tabs.md))
 - Abra várias pastas de projeto como workspaces, cada um com as próprias abas.
-- **Abrir Pasta Remota…** abre `usuario@host:/caminho` pelo `ssh` do sistema: terminais e agentes rodam nesse host (os painéis de arquivos e Git são somente para pastas locais).
+- **Abrir Pasta Remota…** abre `usuario@host:/caminho` pelo `ssh` do sistema: terminais e agentes rodam nesse host e se reconectam após reiniciar (os painéis de arquivos e Git são somente para pastas locais) ([detalhes](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - Quatro tipos de aba: terminal, navegador, grafo do Git e editor de arquivos.
 - Divida a visualização em painéis, cada um com a própria barra de abas; arraste uma aba até a borda de um painel para dividir ali e arraste uma divisória para redimensionar.
 - Renomeie, reordene, duplique e feche abas; o ícone da aba mostra o programa ou a página que está nela.
@@ -76,12 +76,14 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 
 **Agentes e avisos** ([detalhes](docs/wiki/AI-Agents.md))
 - Execute `claude` ou `codex` em um terminal do cozzle como sempre; o cozzle explica ao agente como usar o navegador, os terminais e o editor, sem nada para configurar.
-- A linha da aba de cada agente mostra o branch e o estado: **Trabalhando**, **Aguardando Resposta** ou **Concluído**.
+- A linha da aba de cada agente mostra o branch e o estado: **Trabalhando** (pulsando), **Aguardando Resposta** ou **Concluído**.
 - Uma aba que espera por você fica com uma borda amarela até você olhar para ela.
 - Notificações de turnos concluídos, pedidos de permissão e mensagens dos agentes, no app e como notificações do sistema; clique em uma para ir até a aba.
+- As notificações do sistema podem ser desligadas por tipo (**Precisa de resposta**, **Vez concluída**, **Falhas**), e o **Som** também ([detalhes](docs/wiki/Settings.md#general)).
+- Quando várias abas retomam a mesma sessão do Claude Code, só a mais recente recebe o estado e as notificações dela ([detalhes](docs/wiki/AI-Agents.md#subagents)).
 - Cada aba mostra quantas você ainda não leu, e **Pendentes** reúne todos os pedidos em aberto no topo das Notificações.
-- Cartão de permissão: responda a uma permissão, uma pergunta ou a aprovação de um plano com **Permitir**, **Permitir na sessão**, **Negar** ou uma opção; no macOS a notificação do sistema também tem os botões.
-- Os subagentes aparecem abaixo da aba que os iniciou; clique em um para acompanhar o registro ao vivo, somente leitura, ao lado do principal.
+- Cartão de permissão: responda a uma permissão, uma pergunta ou a aprovação de um plano com **Permitir**, **Permitir na sessão**, **Negar** ou uma linha de opção (em múltipla escolha, marque várias e clique em **Enviar**); **Ir para o terminal** abre a aba que perguntou, **×** fecha o cartão, e ele some assim que o pedido é respondido em qualquer lugar. No macOS a notificação do sistema também tem os botões ([detalhes](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- Os subagentes aparecem abaixo da aba que os iniciou, com o estado: **Em execução**, **Aguardando Resposta**, **Concluído**, **Falhou**, **Cancelado** ou **Desconhecido**; clique em um para acompanhar o registro ao vivo, somente leitura, ao lado do principal ([detalhes](docs/wiki/AI-Agents.md#subagents)).
 - Os colegas de uma equipe de agentes abrem como abas de terminal ao lado do líder.
 - A barra de status mostra o modelo, o contexto restante e os limites do plano de cada agente em execução (5 horas, semanal, semanal por modelo e uso extra).
 - O painel Agente mostra o que Claude Code e Codex carregam no workspace: regras, skills, subagentes, comandos, servidores MCP e hooks.
@@ -100,21 +102,21 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Clique em um link para abrir no navegador do cozzle ou no navegador padrão, ou para copiar.
 - Cole uma imagem para o Claude Code ou o Codex ler; arquivos são colados como caminhos, e uma colagem de várias linhas pergunta antes.
 - Menu de contexto: copiar, colar, limpar, dividir e abrir um novo terminal na mesma pasta.
-- Configurações de fonte, tamanho, tema de cores, cursor, campainha e histórico de rolagem.
+- Configurações de fonte, tamanho, tema de cores, cursor, campainha, velocidade de rolagem e histórico de rolagem ([detalhes](docs/wiki/Settings.md#terminal)).
 - As teclas de edição de linha do macOS, como `⌘←` e `⌥⌫`, funcionam como em outros apps.
 - Fechar uma aba com um programa em execução pergunta antes.
 
 **Navegador** ([detalhes](docs/wiki/Browser.md))
 - As abas do navegador usam a visualização web do sistema operacional; entre uma vez e todas as abas continuam conectadas, mesmo depois de reiniciar.
 - A barra de endereço abre endereços da web e arquivos locais, e busca com o buscador que você escolher.
-- Tamanhos de dispositivo predefinidos: ajustado, celular, tablet, PC e TV.
+- Tamanhos de dispositivo predefinidos: ajustado, celular, tablet, PC e TV; em um painel estreito a linha rola para o lado.
 - Os agentes clicam, digitam e leem a página, o console e a rede na aba que você vê.
 - Os agentes desenham caixas, destaques, setas e rótulos na página para mostrar do que estão falando.
 - Ferramentas de página (WebMCP): quando um site oferece ferramentas para agentes de IA, os agentes as usam em vez de sair clicando pela página.
-- Modo Design: clique em um elemento da página e escreva o que deve mudar; seu agente recebe o seletor, os estilos e uma captura (macOS).
+- Modo Design (macOS): clique em um elemento da página e escreva o que deve mudar; seu agente recebe o seletor, os estilos e uma captura ([detalhes](docs/wiki/Browser.md#design-mode)).
 - Os diálogos da página (alert, confirm, prompt) aparecem como um cartão na própria aba, e as outras abas continuam utilizáveis (macOS).
 - Os downloads vão para a pasta Downloads.
-- Logins salvos (macOS): as senhas ficam nas Chaves, e os agentes preenchem no site exato sem nunca vê-las; o cozzle pergunta a você antes.
+- Logins salvos (macOS): as senhas ficam nas Chaves, e os agentes preenchem no site exato sem nunca vê-las; por padrão, o cozzle pergunta a você antes ([detalhes](docs/wiki/Browser.md#saved-logins)).
 - As chaves-senha ficam com você: só você pode iniciar um pedido de chave-senha, nunca um agente (versão assinada para macOS).
 - Extensões (macOS 15.4 ou posterior) e scripts de usuário, instalados só por você.
 - Inspetor web, zoom, página inicial para novas abas e impressão no macOS.
@@ -129,7 +131,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Conflitos com resposta certa são resolvidos para você, e uma resolução feita uma vez é reaproveitada.
 - Ações que perdem trabalho (hard reset, push forçado, apagar um branch ou uma tag) perguntam antes.
 - Painel Controle de Código-Fonte: veja as alterações por repositório; stage, unstage, descartar, commit, **Commit e enviar**, **Commit e sincronizar**, amend, trocar de branch e stash.
-- Comente linhas de uma alteração nesse painel e envie os comentários com **Enviar** ao agente que a fez.
+- Comente linhas de uma alteração nesse painel e envie os comentários com **Enviar** ao agente que editou o arquivo por último ([detalhes](docs/wiki/Side-Panels.md#source-control)).
 
 **Arquivos e editor** ([detalhes](docs/wiki/File-Editor.md))
 - Árvore de arquivos com as cores de estado do Git e um menu de contexto para criar, renomear, mover, copiar e apagar (para o Lixo).
@@ -141,6 +143,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Correções rápidas para um problema, pelo cartão dele ou pelo teclado.
 - **Corrigir com agente** envia um problema para o Claude Code ou o Codex.
 - **Perguntar ao agente** pergunta sobre as linhas selecionadas; uma alteração proposta aparece como um diff para você **Aplicar** ou **Descartar**.
+- Uma resposta avulsa para após 3 minutos por padrão; o limite é uma configuração ([detalhes](docs/wiki/File-Editor.md#fix-with-agent-and-ask-agent)).
 - Informações do commit na linha do cursor: quem alterou, quando e em qual commit; passe o ponteiro para ver os detalhes.
 - Erros de arquivo em linguagem simples e com ações: **Recarregar do disco** ou **Manter minhas alterações** quando um arquivo mudou no disco, e **Tentar de novo** quando um salvamento falha.
 - Avisos do servidor de linguagem resolvidos com um clique: **Confiar** na pasta, **Instalar** um servidor que falta ou **Tentar de novo** um que parou.
@@ -155,7 +158,8 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - As configurações são suas em todos os projetos. Um projeto pode substituir algumas em um arquivo que sua equipe pode compartilhar.
 - Busque as configurações pelo nome.
 - A interface está em 8 idiomas e segue o idioma do sistema por padrão.
-- **Atualizar Agora** baixa e verifica a nova versão e reinicia de onde você estava, com os terminais ainda rodando (macOS; no Linux, **Baixar**).
+- **Permissões** mostra o que o cozzle pode usar no macOS; **Câmera** e **Microfone** pedem acesso ao macOS primeiro, para os sites que precisam deles ([detalhes](docs/wiki/Settings.md)).
+- **Atualizar Agora** baixa a nova versão, verifica a assinatura e a soma de verificação e reinicia de onde você estava, com os terminais ainda rodando (macOS; no Linux, **Baixar**) ([detalhes](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - Uma lista com todos os atalhos e, no macOS, uma barra de menus completa.
 
 **Privacidade**: tudo roda na sua máquina, sem telemetria. Cada requisição de rede que o cozzle faz está listada em [Por que empresas podem confiar no cozzle](#enterprise).
@@ -225,7 +229,7 @@ Todos os atalhos, e as teclas para Linux e Windows, estão em [Keyboard shortcut
 
 ## Para organizações
 
-- **Configurações que a TI define.** Um perfil de configuração do macOS, uma chave do registro do Windows ou um arquivo no Linux podem desativar a execução sem pedir permissão, extensões, scripts de usuário, logins salvos, a verificação de atualizações e Corrigir com agente / Perguntar ao agente, e limitar com quais agentes o cozzle trabalha e quantos iniciam de uma vez. Essas linhas mostram **Gerenciado pela sua organização** e não podem ser alteradas.
+- **Configurações que a TI define.** Um perfil de configuração do macOS, uma chave do registro do Windows ou um arquivo no Linux podem desativar a execução sem pedir permissão, extensões, scripts de usuário, logins salvos, a verificação de atualizações, Corrigir com agente / Perguntar ao agente, pastas remotas e o Modo Design, manter **Perguntar antes de agentes usarem logins salvos** ligado, e limitar com quais agentes o cozzle trabalha e quantos iniciam de uma vez. Essas linhas mostram **Gerenciado pela sua organização** e não podem ser alteradas.
 - **Um registro de auditoria local.** Uma linha por ação de agente (comandos, páginas abertas, respostas a permissões, logins preenchidos, merges de worktree) em um arquivo só neste computador. Senhas e texto digitado nunca são gravados.
 - **Funciona atrás de um proxy corporativo.** Os terminais mantêm suas configurações de proxy e certificados, e a verificação de atualizações do cozzle segue o proxy do sistema.
 
