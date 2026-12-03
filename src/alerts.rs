@@ -188,6 +188,7 @@ impl CozzleApp {
                 // 목록이 열려 있어도 읽지 않음으로 둔다. 읽음은 누르거나 보거나 "모두 읽음"으로 바꾼다.
                 read: false,
                 ask: None,
+                wait: false,
             },
         );
         self.alert_seq += 1;
@@ -387,6 +388,7 @@ mod tests {
             target: None,
             read,
             ask: None,
+            wait: false,
         };
         let mut list = vec![alert(0, false), alert(1, true), alert(2, false)];
         assert_eq!(unread(&list), 2);

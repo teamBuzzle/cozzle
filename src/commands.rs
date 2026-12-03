@@ -561,6 +561,21 @@ impl CozzleApp {
                     Answer::Now(Err("ask <json>".into()))
                 }
             }
+            // A hook event that shows requests are no longer pending (tool done, turn over).
+            Some("ask-done") => Answer::Now(
+                match request
+                    .args
+                    .get(1)
+                    .and_then(|t| serde_json::from_str::<Value>(t).ok())
+                    .and_then(|v| crate::agent_ask::Settle::from_json(&v))
+                {
+                    Some(settle) => {
+                        self.settle_asks(&settle, cx);
+                        Ok(Value::Null)
+                    }
+                    None => Err("ask-done <json>".into()),
+                },
+            ),
             Some("notify") => Answer::Now(match args.word(1) {
                 Some(title) => {
                     // 부른 탭이 있으면 누르면 그 탭으로 간다.

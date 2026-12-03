@@ -23,6 +23,9 @@ pub(super) struct PendingAsk {
     hidden: bool,
     /// The tab's status showed `blocked` after this request came, so leaving it means the prompt is gone.
     seen_blocked: bool,
+    /// Checked options of a multiple choice, and the row focused with the arrow keys.
+    picked: Vec<usize>,
+    cursor: Option<usize>,
 }
 
 /// 붙잡은 요청이 놓아줄 때가 되었는지, 놓아준 요청이 거둘 때가 되었는지.
@@ -58,7 +61,7 @@ fn sweep(
     now: std::time::Instant,
     alive: impl Fn(usize) -> bool,
     status: impl Fn(usize) -> Option<String>,
-) -> Vec<String> {
+) -> Vec<(u64, String)> {
     let mut answered: Vec<usize> = Vec::new();
     let mut gone = Vec::new();
     asks.retain_mut(|a| {
@@ -90,10 +93,8 @@ fn sweep(
         match verdict {
             Tick::Keep => true,
             Tick::Drop => {
-                if let Some(reply) = a.reply.take() {
-                    reply.try_send(Ok(json!({ "answer": "done" }))).ok();
-                }
-                gone.push(a.ask.key.clone());
+                end_hook(a);
+                gone.push((a.seq, a.ask.key.clone()));
                 false
             }
             Tick::Release => {
@@ -106,6 +107,13 @@ fn sweep(
         }
     });
     gone
+}
+
+/// Tells a held hook its request is settled, so it exits without output.
+fn end_hook(a: &mut PendingAsk) {
+    if let Some(reply) = a.reply.take() {
+        reply.try_send(Ok(json!({ "answer": "done" }))).ok();
+    }
 }
 
 /// The terminal's OSC 7501 state, if its host reported one.
@@ -172,6 +180,8 @@ impl CozzleApp {
             expire: None,
             hidden: false,
             seen_blocked: false,
+            picked: Vec::new(),
+            cursor: None,
         });
         let target = tab.map(crate::notify::Target::Tab);
         let buttons = self.asks.last().is_some_and(|a| self.answerable(a));
@@ -209,11 +219,36 @@ impl CozzleApp {
         let mut asks = std::mem::take(&mut self.asks);
         let gone = sweep(&mut asks, now, |id| self.find_tab(id).is_some(), tab_status);
         self.asks = asks;
-        if !gone.is_empty() {
-            self.asks_gone
-                .extend(gone.into_iter().map(|key| (key, now)));
-            cx.notify();
+        self.forget_asks(gone, cx);
+    }
+
+    /// A hook event settled requests (`agent_ask::settles`): the tool finished, the turn ended.
+    pub(super) fn settle_asks(&mut self, settle: &agent_ask::Settle, cx: &mut Context<Self>) {
+        let exact = self.asks.iter().any(|a| settle.covers(&a.ask.key, true));
+        let mut gone = Vec::new();
+        self.asks.retain_mut(|a| {
+            if !settle.covers(&a.ask.key, exact) {
+                return true;
+            }
+            end_hook(a);
+            gone.push((a.seq, a.ask.key.clone()));
+            false
+        });
+        self.forget_asks(gone, cx);
+    }
+
+    /// Requests that went: remember their keys (a running hook may ask again) and drop their
+    /// notifications, which would still say a request is waiting.
+    fn forget_asks(&mut self, gone: Vec<(u64, String)>, cx: &mut Context<Self>) {
+        if gone.is_empty() {
+            return;
         }
+        let now = std::time::Instant::now();
+        self.alerts
+            .retain(|alert| !gone.iter().any(|(seq, _)| alert.ask == Some(*seq)));
+        self.asks_gone
+            .extend(gone.into_iter().map(|(_, key)| (key, now)));
+        cx.notify();
     }
 
     /// × on the card: hide it without answering. The request stays pending in its terminal and the inbox.
@@ -314,31 +349,28 @@ impl CozzleApp {
             })
             .detach();
         }
-        self.asks.remove(at);
+        let key = self.asks.remove(at).ask.key;
         let (root, tab, detail) = audit;
         crate::audit::record(root.as_deref(), tab, crate::audit::actor(None), "permission.answer", detail);
-        // 이 요청을 알린 알림은 읽음으로.
-        for alert in &mut self.alerts {
-            if alert.ask == Some(seq) {
-                alert.read = true;
-            }
-        }
-        cx.notify();
+        self.forget_asks(vec![(seq, key)], cx);
     }
 
     /// 인박스에 넣을 앱이 답할 수 있는 요청(오래 기다린 순): (탭, 이름).
+    /// One row per tab (the oldest request there), so several requests of one terminal are not listed twice.
     pub(super) fn inbox_asks(&self) -> Vec<(usize, &'static str)> {
-        self.asks
-            .iter()
-            .filter_map(|a| {
-                let label = if a.ask.is_question() {
-                    tr("app.ask.question")
-                } else {
-                    tr("app.ask.permission")
-                };
-                Some((a.tab?, label))
-            })
-            .collect()
+        let mut rows: Vec<(usize, &'static str)> = Vec::new();
+        for a in &self.asks {
+            let Some(tab) = a.tab.filter(|t| !rows.iter().any(|(r, _)| r == t)) else {
+                continue;
+            };
+            let label = if a.ask.is_question() {
+                tr("app.ask.question")
+            } else {
+                tr("app.ask.permission")
+            };
+            rows.push((tab, label));
+        }
+        rows
     }
 
     /// 오른쪽 아래 카드. 그 터미널을 보고 있으면(창이 앞에 있고 그 탭이 보임) 터미널 프롬프트로 답하면 되니 띄우지 않는다.
@@ -346,18 +378,20 @@ impl CozzleApp {
     /// Placed by the caller in the bottom-right stack (`render_corner`).
     pub(super) fn render_ask_card(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let pending = self.asks.iter().find(|a| self.ask_card_shown(a))?;
-        let (title, _) = self.ask_text(&pending.ask, pending.tab, cx);
         let seq = pending.seq;
         let can = self.answerable_kind(pending);
         // 놓아줬거나 끊긴 요청: 단추를 끄고 터미널에서 답하게 한다. 다시 물으면 살아난다.
         let stale = can && !live(pending);
         let ask = &pending.ask;
+        let rows = option_rows(ask, can);
+        let multi = rows && ask.questions[0].multi;
         let button = |id: ElementId, label: SharedString, primary: bool| {
             div()
                 .id(id)
                 .h(px(26.))
                 .px(px(10.))
                 .flex()
+                .flex_none()
                 .items_center()
                 .rounded(px(theme::RADIUS_CONTROL))
                 .text_size(px(theme::TEXT_SMALL))
@@ -368,30 +402,11 @@ impl CozzleApp {
                         .font_weight(FontWeight::SEMIBOLD)
                 })
                 .when(!primary, |d| {
-                    d.bg(theme::selection())
-                        .hover(|s| s.bg(theme::segment_on()))
+                    d.bg(theme::control())
+                        .hover(|s| s.bg(theme::control_hover()))
                 })
                 .child(label)
         };
-        // Option buttons stand for the options, so the body keeps only the questions.
-        let options =
-            can && ask.is_question() && ask.questions.len() == 1 && !ask.questions[0].multi;
-        let answers = can && !ask.is_question();
-        let mut buttons: Vec<AnyElement> = Vec::new();
-        if let Some(id) = pending.tab {
-            // Primary only when the card offers no answer of its own (answer in the terminal).
-            let go = button(
-                ("ask-go", seq as usize).into(),
-                tr("app.ask.open_terminal").into(),
-                !options && !answers,
-            )
-            .relative()
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.go_to(&crate::notify::Target::Tab(id), window, cx);
-            }))
-            .children(self.corner_probe("ask-go"));
-            buttons.push(go.into_any_element());
-        }
         let answer =
             move |this: &mut Self, choice: Choice, window: &mut Window, cx: &mut Context<Self>| {
                 this.answer_ask(seq, choice, cx);
@@ -399,22 +414,134 @@ impl CozzleApp {
                     this.focus_active(window, cx);
                 }
             };
-        if options {
-            for (i, (label, _)) in ask.questions[0].options.iter().enumerate() {
-                buttons.push(
-                    button(
-                        ("ask-option", i).into(),
-                        format!("{}. {label}", i + 1).into(),
-                        false,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        answer(this, Choice::Pick(vec![vec![i]]), window, cx);
-                    }))
-                    .into_any_element(),
+
+        let mut body = div()
+            .id(("ask-body", seq as usize))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .min_h(px(0.))
+            .flex_shrink(1.)
+            .overflow_y_scroll();
+        if ask.is_question() {
+            for (text, options) in question_parts(ask, rows) {
+                body = body.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(div().text_color(theme::text()).child(text))
+                        .children(options.map(|o| {
+                            div()
+                                .text_size(px(theme::TEXT_SMALL))
+                                .text_color(theme::text_secondary())
+                                .child(o)
+                        })),
                 );
             }
-        } else if answers {
-            buttons.push(
+        } else if !ask.detail.is_empty() {
+            body = body.child(detail_block(&ask.detail));
+        }
+        if rows {
+            let rows_el = ask.questions[0]
+                .options
+                .iter()
+                .enumerate()
+                .map(|(i, (label, note))| {
+                    let picked = pending.picked.contains(&i);
+                    let focused = pending.cursor == Some(i);
+                    div()
+                        .id(("ask-option", i))
+                        .relative()
+                        .w_full()
+                        .flex()
+                        .items_start()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(px(theme::RADIUS_CONTROL))
+                        .border_1()
+                        .border_color(if focused {
+                            theme::accent()
+                        } else {
+                            rgba(0x00000000)
+                        })
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::row_hover()))
+                        .when(multi, |d| d.child(check_box(picked)))
+                        .child(
+                            div()
+                                .flex_none()
+                                .min_w(px(16.))
+                                .text_color(theme::text_muted())
+                                .child(format!("{}.", i + 1)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(div().text_color(theme::text()).child(label.clone()))
+                                .when(!note.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(px(theme::TEXT_CAPTION))
+                                            .text_color(theme::text_muted())
+                                            .child(note.clone()),
+                                    )
+                                }),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if multi {
+                                this.toggle_pick(seq, i, cx);
+                            } else {
+                                answer(this, Choice::Pick(vec![vec![i]]), window, cx);
+                            }
+                        }))
+                        .children(
+                            (i == 0)
+                                .then(|| self.corner_probe("ask-option-1"))
+                                .flatten(),
+                        )
+                });
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .when(stale, |d| d.opacity(0.4))
+                    .children(rows_el),
+            );
+        }
+        if stale {
+            body = body.child(
+                div()
+                    .text_size(px(theme::TEXT_SMALL))
+                    .text_color(theme::text_muted())
+                    .child(tr("app.ask.answer_in_terminal")),
+            );
+        }
+
+        // Footer: Go to Terminal quietly on the left, the answer on the right with the primary last.
+        let mut actions: Vec<AnyElement> = Vec::new();
+        if multi {
+            let empty = pending.picked.is_empty();
+            actions.push(
+                button(
+                    ("ask-submit", seq as usize).into(),
+                    tr("app.ask.submit").into(),
+                    true,
+                )
+                .when(empty, |d| d.opacity(0.4))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.submit_picks(seq, window, cx);
+                }))
+                .into_any_element(),
+            );
+        } else if can && !ask.is_question() {
+            actions.push(
                 button(
                     ("ask-deny", seq as usize).into(),
                     tr("app.ask.deny").into(),
@@ -426,7 +553,7 @@ impl CozzleApp {
                 .into_any_element(),
             );
             if ask.rule && !ask.background {
-                buttons.push(
+                actions.push(
                     button(
                         ("ask-session", seq as usize).into(),
                         tr("app.ask.allow_session").into(),
@@ -438,7 +565,7 @@ impl CozzleApp {
                     .into_any_element(),
                 );
             }
-            buttons.push(
+            actions.push(
                 button(
                     ("ask-allow", seq as usize).into(),
                     tr("app.ask.allow").into(),
@@ -450,7 +577,44 @@ impl CozzleApp {
                 .into_any_element(),
             );
         }
-        let body = card_body(ask, options);
+        let go = pending.tab.map(|id| {
+            div()
+                .id(("ask-go", seq as usize))
+                .relative()
+                .h(px(26.))
+                .px(px(8.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(theme::RADIUS_CONTROL))
+                .text_size(px(theme::TEXT_SMALL))
+                .text_color(theme::text_secondary())
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::control_hover()).text_color(theme::text()))
+                .child(icon("terminal", 14., theme::text_secondary()))
+                .child(tr("app.ask.open_terminal"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.go_to(&crate::notify::Target::Tab(id), window, cx);
+                }))
+                .children(self.corner_probe("ask-go"))
+        });
+        let footer = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .children(go)
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    // 꺼진 단추는 눌러도 `answer_ask`가 거른다.
+                    .when(stale, |d| d.opacity(0.4))
+                    .children(actions),
+            );
+
         let more = self
             .asks
             .iter()
@@ -459,7 +623,7 @@ impl CozzleApp {
         let close = div()
             .id(("ask-close", seq as usize))
             .relative()
-            .size(px(20.))
+            .size(px(22.))
             .flex()
             .flex_none()
             .items_center()
@@ -474,6 +638,66 @@ impl CozzleApp {
             }))
             .child(icon("x", 12., theme::text_muted()))
             .children(self.corner_probe("ask-close"));
+        let who = ask
+            .agent
+            .as_ref()
+            .map_or_else(String::new, |a| format!(" ({a})"));
+        let title = if ask.is_question() {
+            tr_args("app.ask.card_question", &[("who", &who)])
+        } else {
+            tr_args(
+                "app.ask.card_permission",
+                &[("who", &who), ("tool", &ask.tool)],
+            )
+        };
+        let place = pending
+            .tab
+            .and_then(|id| self.find_tab(id))
+            .map(|(w, t)| {
+                let ws = &self.workspaces[w];
+                format!("{} · {}", ws.name, tab_label(&ws.tabs[t], cx))
+            })
+            .unwrap_or_default();
+        let header = div()
+            .flex()
+            .flex_none()
+            .items_start()
+            .gap(px(8.))
+            .child(div().pt(px(1.)).child(icon("sparkles", 16., rgb(0xD97757))))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(title),
+                    )
+                    .when(!place.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .truncate()
+                                .text_size(px(theme::TEXT_CAPTION))
+                                .text_color(theme::text_muted())
+                                .child(place),
+                        )
+                    }),
+            )
+            .when(more > 0, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .pt(px(2.))
+                        .text_size(px(theme::TEXT_CAPTION))
+                        .text_color(theme::text_muted())
+                        .child(tr_args("app.ask.more", &[("n", &more)])),
+                )
+            })
+            .child(close);
         let card = div()
             .id(("ask-card", seq as usize))
             .track_focus(&self.ask_focus)
@@ -482,17 +706,15 @@ impl CozzleApp {
                 cx.listener(|this, _, window, cx| this.ask_focus.focus(window, cx)),
             )
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    this.dismiss_ask(seq, window, cx);
-                }
+                this.ask_key(seq, event, window, cx);
             }))
             .occlude()
             .relative()
             .w(px(420.))
+            .max_h(px(CARD_MAX_H))
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(12.))
             .p(px(14.))
             .rounded(px(10.))
             .bg(theme::sidebar())
@@ -500,60 +722,106 @@ impl CozzleApp {
             .border_color(theme::modified())
             .shadow_lg()
             .text_size(px(theme::TEXT))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child(title),
-                    )
-                    .when(more > 0, |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(theme::TEXT_CAPTION))
-                                .text_color(theme::text_muted())
-                                .child(tr_args("app.ask.more", &[("n", &more)])),
-                        )
-                    })
-                    .child(close),
-            )
-            .when(!body.is_empty(), |d| {
-                d.child(
-                    div()
-                        .text_size(px(theme::TEXT_SMALL))
-                        .font_family(theme::mono_font())
-                        .text_color(theme::text_secondary())
-                        .child(body),
-                )
-            })
-            .when(stale, |d| {
-                d.child(
-                    div()
-                        .text_size(px(theme::TEXT_SMALL))
-                        .text_color(theme::text_muted())
-                        .child(tr("app.ask.answer_in_terminal")),
-                )
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap(px(6.))
-                    // 꺼진 단추는 눌러도 `answer_ask`가 거른다.
-                    .when(stale, |d| d.opacity(0.4))
-                    .children(buttons),
-            )
+            .child(header)
+            .child(body)
+            .child(footer)
             .children(self.corner_probe("ask-card"));
         Some(card.into_any_element())
+    }
+
+    /// Keys on the focused card: Esc closes it, 1–9 pick (or toggle) an option, ↑↓ move, Space toggles,
+    /// Enter picks the focused option or submits a multiple choice.
+    fn ask_key(
+        &mut self,
+        seq: u64,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let k = &event.keystroke;
+        if k.modifiers.modified() {
+            return;
+        }
+        if k.key == "escape" {
+            cx.stop_propagation();
+            return self.dismiss_ask(seq, window, cx);
+        }
+        let Some(pending) = self.asks.iter().find(|a| a.seq == seq) else {
+            return;
+        };
+        if !option_rows(&pending.ask, self.answerable_kind(pending)) {
+            return;
+        }
+        let count = pending.ask.questions[0].options.len();
+        let multi = pending.ask.questions[0].multi;
+        let cursor = pending.cursor;
+        let pick = |this: &mut Self, i: usize, window: &mut Window, cx: &mut Context<Self>| {
+            if multi {
+                this.toggle_pick(seq, i, cx);
+            } else {
+                this.answer_ask(seq, Choice::Pick(vec![vec![i]]), cx);
+                this.focus_active(window, cx);
+            }
+        };
+        match k.key.as_str() {
+            digit if digit.len() == 1 && digit.chars().all(|c| ('1'..='9').contains(&c)) => {
+                let i = digit.parse::<usize>().unwrap_or(1) - 1;
+                if i < count {
+                    pick(self, i, window, cx);
+                }
+            }
+            "down" | "up" => {
+                let next = step_cursor(cursor, count, k.key == "down");
+                if let Some(p) = self.asks.iter_mut().find(|a| a.seq == seq) {
+                    p.cursor = Some(next);
+                }
+                cx.notify();
+            }
+            "space" if multi => {
+                if let Some(i) = cursor {
+                    pick(self, i, window, cx);
+                }
+            }
+            "enter" if multi => self.submit_picks(seq, window, cx),
+            "enter" => {
+                if let Some(i) = cursor {
+                    pick(self, i, window, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn toggle_pick(&mut self, seq: u64, i: usize, cx: &mut Context<Self>) {
+        if let Some(p) = self.asks.iter_mut().find(|a| a.seq == seq) {
+            match p.picked.iter().position(|x| *x == i) {
+                Some(at) => {
+                    p.picked.remove(at);
+                }
+                None => p.picked.push(i),
+            }
+            p.cursor = Some(i);
+        }
+        cx.notify();
+    }
+
+    /// Answers a multiple choice with the checked options (in option order). Nothing checked: nothing sent.
+    fn submit_picks(&mut self, seq: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut picked) = self
+            .asks
+            .iter()
+            .find(|a| a.seq == seq)
+            .map(|a| a.picked.clone())
+            .filter(|p| !p.is_empty())
+        else {
+            return;
+        };
+        picked.sort_unstable();
+        self.answer_ask(seq, Choice::Pick(vec![picked]), cx);
+        if self.ask_focus.is_focused(window) {
+            self.focus_active(window, cx);
+        }
     }
 
     /// Whether this request gets the card: not closed with ×, and its terminal is not in view.
@@ -626,6 +894,7 @@ impl CozzleApp {
                 "tab": a.tab,
                 "tool": a.ask.tool,
                 "hidden": a.hidden,
+                "picked": a.picked,
                 "live": live(a),
                 "card": self.ask_card_shown(a),
             })).collect::<Vec<_>>(),
@@ -641,18 +910,109 @@ impl CozzleApp {
     }
 }
 
-/// Card body: the command or file line, or the questions. Option buttons already list the options.
-fn card_body(ask: &Ask, option_buttons: bool) -> String {
-    if !ask.is_question() {
-        ask.detail.clone()
-    } else if option_buttons {
-        ask.questions
-            .iter()
-            .map(|q| q.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        question_text(ask)
+/// Tallest the request card gets; its body scrolls inside.
+const CARD_MAX_H: f32 = 460.;
+/// Lines of a command or file shown before it fades out.
+const DETAIL_LINES: usize = 6;
+const DETAIL_LINE_H: f32 = 18.;
+/// About how many monospace characters fit on one line of the detail block.
+const DETAIL_COLUMNS: usize = 50;
+
+/// Whether the card lists the options as rows to pick: one question with numbered options that the app
+/// can answer. Several questions or unnumbered options are answered in the terminal.
+fn option_rows(ask: &Ask, can: bool) -> bool {
+    can && ask.is_question() && ask.questions.len() == 1
+}
+
+/// Each question's text, and its options as one line when they are not rows (shown once either way).
+fn question_parts(ask: &Ask, rows: bool) -> Vec<(String, Option<String>)> {
+    ask.questions
+        .iter()
+        .map(|q| {
+            let options = (!rows).then(|| {
+                q.options
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (label, _))| format!("{}. {label}", i + 1))
+                    .collect::<Vec<_>>()
+                    .join("  ")
+            });
+            (q.text.clone(), options)
+        })
+        .collect()
+}
+
+/// Whether a command or file text runs past `DETAIL_LINES` once wrapped, so the block fades out.
+fn detail_overflows(text: &str) -> bool {
+    let lines: usize = text
+        .lines()
+        .map(|l| l.chars().count().div_ceil(DETAIL_COLUMNS).max(1))
+        .sum();
+    lines > DETAIL_LINES
+}
+
+/// The command or file of a permission request: monospace, up to `DETAIL_LINES` lines, then a fade.
+fn detail_block(text: &str) -> Div {
+    let fade = detail_overflows(text);
+    let bg = theme::background();
+    div()
+        .relative()
+        .flex_none()
+        .max_h(px(DETAIL_LINE_H * DETAIL_LINES as f32 + 16.))
+        .overflow_hidden()
+        .px(px(10.))
+        .py(px(8.))
+        .rounded(px(theme::RADIUS_CONTROL))
+        .bg(bg)
+        .font_family(theme::mono_font())
+        .text_size(px(theme::TEXT_SMALL))
+        .line_height(px(DETAIL_LINE_H))
+        .text_color(theme::text_secondary())
+        .child(text.to_owned())
+        .when(fade, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(DETAIL_LINE_H * 2.))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(Rgba { a: 0., ..bg }, 0.),
+                        linear_color_stop(bg, 1.),
+                    )),
+            )
+        })
+}
+
+/// The check box of a multiple-choice row.
+fn check_box(on: bool) -> Div {
+    div()
+        .flex_none()
+        .mt(px(2.))
+        .size(px(14.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .border_1()
+        .border_color(if on {
+            theme::accent()
+        } else {
+            theme::text_muted()
+        })
+        .when(on, |d| d.bg(theme::accent()))
+        .when(on, |d| d.child(icon("check", 10., rgb(0xFFFFFF))))
+}
+
+/// The next focused row for ↑/↓, wrapping around. With none focused, ↓ starts at the top, ↑ at the bottom.
+fn step_cursor(cursor: Option<usize>, count: usize, down: bool) -> usize {
+    match (cursor, down) {
+        (None, true) => 0,
+        (None, false) => count.saturating_sub(1),
+        (Some(i), true) => (i + 1) % count.max(1),
+        (Some(i), false) => (i + count.max(1) - 1) % count.max(1),
     }
 }
 
@@ -676,7 +1036,10 @@ fn question_text(ask: &Ask) -> String {
 #[cfg(test)]
 mod tests {
     // `super::*`는 앱 모듈의 이름(테스트 매크로 포함)을 끌고 와 `#[test]`를 가린다. 쓰는 것만 가져온다.
-    use super::{PendingAsk, Tick, card_body, may_send_keys, question_text, sweep, tick};
+    use super::{
+        PendingAsk, Tick, detail_overflows, may_send_keys, question_parts, question_text,
+        step_cursor, sweep, tick,
+    };
     use crate::agent_ask::Ask;
     use serde_json::Value;
     use std::time::{Duration, Instant};
@@ -725,8 +1088,25 @@ mod tests {
         };
         assert_eq!(question_text(&ask), "Which?\n1. A  2. B");
         // With option buttons the card body keeps only the question, so each option shows once.
-        assert_eq!(card_body(&ask, true), "Which?");
-        assert_eq!(card_body(&ask, false), "Which?\n1. A  2. B");
+        assert_eq!(question_parts(&ask, true), [("Which?".to_owned(), None)]);
+        assert_eq!(
+            question_parts(&ask, false),
+            [("Which?".to_owned(), Some("1. A  2. B".to_owned()))]
+        );
+        assert!(!detail_overflows("cargo test"));
+        assert!(detail_overflows(&"x\n".repeat(7)));
+        assert!(detail_overflows(&"x".repeat(400)));
+        assert_eq!(
+            (step_cursor(None, 4, true), step_cursor(None, 4, false)),
+            (0, 3)
+        );
+        assert_eq!(
+            (
+                step_cursor(Some(3), 4, true),
+                step_cursor(Some(0), 4, false)
+            ),
+            (0, 3)
+        );
     }
 
     fn pending(
@@ -753,6 +1133,8 @@ mod tests {
             expire: None,
             hidden: false,
             seen_blocked: false,
+            picked: Vec::new(),
+            cursor: None,
         };
         (p, hook)
     }
@@ -767,7 +1149,7 @@ mod tests {
         assert!(sweep(&mut asks, now, alive, |_| Some("blocked".into())).is_empty());
         assert_eq!(
             sweep(&mut asks, now, alive, |_| Some("working".into())),
-            ["k1"]
+            [(1, "k1".to_owned())]
         );
         assert!(asks.is_empty());
         assert_eq!(hook.try_recv().unwrap().unwrap()["answer"], "done");
@@ -781,11 +1163,17 @@ mod tests {
         let (a, hook) = pending(3, 7);
         drop(hook);
         let mut asks = vec![a];
-        assert_eq!(sweep(&mut asks, now, alive, |_| None), ["k3"]);
+        assert_eq!(
+            sweep(&mut asks, now, alive, |_| None),
+            [(3, "k3".to_owned())]
+        );
         // Tab closed.
         let (a, _hook) = pending(4, 7);
         let mut asks = vec![a];
-        assert_eq!(sweep(&mut asks, now, |id| id != 7, |_| None), ["k4"]);
+        assert_eq!(
+            sweep(&mut asks, now, |id| id != 7, |_| None),
+            [(4, "k4".to_owned())]
+        );
         // Two prompts on one tab: leaving `blocked` answers the older; the newer waits for `blocked` again.
         let (a, _h1) = pending(5, 7);
         let (b, _h2) = pending(6, 7);
@@ -793,7 +1181,7 @@ mod tests {
         sweep(&mut asks, now, alive, |_| Some("blocked".into()));
         assert_eq!(
             sweep(&mut asks, now, alive, |_| Some("working".into())),
-            ["k5"]
+            [(5, "k5".to_owned())]
         );
         assert!(sweep(&mut asks, now, alive, |_| Some("working".into())).is_empty());
         assert_eq!(asks[0].seq, 6);

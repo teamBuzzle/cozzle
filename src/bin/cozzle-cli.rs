@@ -898,6 +898,32 @@ fn agent_hook(ppid: Option<&str>) {
     {
         println!("{out}");
     }
+    if let Some(settle) = agent_ask::settles(&value) {
+        settle_app(&settle);
+    }
+}
+
+/// Tells the app that requests this hook event settled, so their cards go even when Claude Code keeps
+/// the permission hook running. Best effort: errors are ignored.
+fn settle_app(settle: &agent_ask::Settle) {
+    if std::env::var("CLAUDE_CODE_ENTRYPOINT").ok().as_deref() != Some("cli") {
+        return;
+    }
+    let (Ok(addr), Ok(token)) = (std::env::var("COZZLE_ADDR"), std::env::var("COZZLE_TOKEN")) else {
+        return;
+    };
+    let mut body = json!({
+        "token": token,
+        "args": ["ask-done", settle.to_json().to_string()],
+    });
+    if send(&addr, &body).is_ok_and(|r| r["code"] != "token") {
+        return;
+    }
+    // The app restarted: send to the running one.
+    if let Some((addr, token)) = discover() {
+        body["token"] = token.into();
+        let _ = send(&addr, &body);
+    }
 }
 
 /// 권한·질문을 앱에 보이고 답을 기다린다. 백그라운드 서브 에이전트의 답만 훅 출력(decision)으로 돌려준다.

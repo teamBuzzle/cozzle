@@ -434,6 +434,8 @@ struct Alert {
     read: bool,
     /// 권한·질문 요청(`asks`)을 알린 알림이면 그 요청 번호. 답하면 읽음으로 칠한다.
     ask: Option<u64>,
+    /// A tab's "needs input" notification: dropped when that wait ends.
+    wait: bool,
 }
 
 /// 알림을 이만큼만 남긴다.
@@ -1909,6 +1911,14 @@ impl CozzleApp {
                 .any(|(tab, t)| self.agent_states.get(tab).map(|p| &p.state) != Some(&t.state));
         self.agent_states = next;
         self.agent_streams = streams;
+        // A "needs input" notification is no longer true once that wait ends: drop it.
+        let states = &self.agent_states;
+        self.alerts.retain(|a| match (a.wait, &a.target) {
+            (true, Some(crate::notify::Target::Tab(tab))) => states.get(tab).is_some_and(|t| {
+                matches!(t.state, crate::agent_state::State::Waiting { asks: true, .. })
+            }),
+            _ => true,
+        });
         for (tab, state) in alerts {
             if self.find_tab(tab).is_none() {
                 continue;
@@ -1923,11 +1933,22 @@ impl CozzleApp {
                 &[("name", &self.alert_source(tab, cx))],
             );
             self.alert_at(Some(crate::notify::Target::Tab(tab)), title, body, false);
+            if let Some(alert) = self.alerts.first_mut() {
+                alert.wait = true;
+            }
         }
         // Per-tab records of closed tabs go here, on the same two-second beat.
         self.turns_seen.retain(|tab, _| tabs.contains(tab));
         self.terminal_notices.retain(|tab, _| tabs.contains(tab));
         self.tab_alerts.retain(|tab, _| tabs.contains(tab));
+        // A notification about a closed tab cannot be opened: keep it in the list, but not as unread.
+        for alert in &mut self.alerts {
+            if let Some(crate::notify::Target::Tab(id)) = alert.target
+                && !tabs.contains(&id)
+            {
+                alert.read = true;
+            }
+        }
         crate::term_activity::retain(|tab| tabs.contains(&tab));
         let panes = self
             .workspaces

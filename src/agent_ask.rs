@@ -17,6 +17,8 @@ pub const REASK: std::time::Duration = std::time::Duration::from_secs(8);
 pub const KEY_GAP: std::time::Duration = std::time::Duration::from_millis(150);
 /// 한 줄 요약의 최대 길이.
 const DETAIL_MAX: usize = 200;
+/// Lines kept of a command or question; the card shows six and fades the rest.
+const BLOCK_LINES: usize = 12;
 
 /// 질문 하나(AskUserQuestion).
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +66,26 @@ fn clip(text: &str) -> String {
     out
 }
 
+/// Several lines (a command, a long question): up to `BLOCK_LINES` lines of up to `DETAIL_MAX` characters.
+fn clip_block(text: &str) -> String {
+    let lines: Vec<&str> = text.trim().lines().map(str::trim_end).collect();
+    let mut out: Vec<String> = lines
+        .iter()
+        .take(BLOCK_LINES)
+        .map(|line| {
+            let mut kept: String = line.chars().take(DETAIL_MAX).collect();
+            if line.chars().count() > DETAIL_MAX {
+                kept.push('…');
+            }
+            kept
+        })
+        .collect();
+    if lines.len() > BLOCK_LINES {
+        out.push("…".to_owned());
+    }
+    out.join("\n")
+}
+
 /// 도구 입력에서 보일 한 줄.
 fn detail(tool: &str, input: &Value) -> String {
     let field = match tool {
@@ -82,7 +104,7 @@ fn detail(tool: &str, input: &Value) -> String {
             .values()
             .find_map(Value::as_str)
     });
-    text.map(clip).unwrap_or_default()
+    text.map(clip_block).unwrap_or_default()
 }
 
 /// 훅 입력을 앱에 보낼 요청으로 줄인다. 물을 도구가 없으면 None.
@@ -95,7 +117,7 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
             .into_iter()
             .flatten()
             .map(|q| Question {
-                text: q["question"].as_str().map(clip).unwrap_or_default(),
+                text: q["question"].as_str().map(clip_block).unwrap_or_default(),
                 options: q["options"]
                     .as_array()
                     .into_iter()
@@ -240,6 +262,76 @@ pub fn keys(ask: &Ask, choice: &Choice) -> Option<Vec<&'static str>> {
     }
 }
 
+/// Requests that a hook event shows are no longer pending: the tool call finished, the turn or subagent
+/// ended, a new prompt came, or the session ended. Keys are `session:agent:tool:hash` (`summarize`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settle {
+    session: String,
+    /// The subagent id, empty for the lead. None: every agent of the session.
+    agent: Option<String>,
+    tool: Option<String>,
+    /// The exact request when the tool input is the same as when it asked.
+    key: Option<String>,
+}
+
+/// What a hook event settles. None for events that settle nothing.
+pub fn settles(input: &Value) -> Option<Settle> {
+    let session = input["session_id"]
+        .as_str()
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+    let agent = input["agent_id"].as_str().unwrap_or("").to_owned();
+    let (agent, tool, key) = match input["hook_event_name"].as_str()? {
+        "PostToolUse" => (
+            Some(agent),
+            input["tool_name"].as_str().map(str::to_owned),
+            summarize(input, false).map(|a| a.key),
+        ),
+        "Stop" | "UserPromptSubmit" if agent.is_empty() => (Some(agent), None, None),
+        "SubagentStop" if !agent.is_empty() => (Some(agent), None, None),
+        "SessionEnd" => (None, None, None),
+        _ => return None,
+    };
+    Some(Settle {
+        session,
+        agent,
+        tool,
+        key,
+    })
+}
+
+impl Settle {
+    /// Whether this settles the request with `key`. `exact` says whether some pending request has the
+    /// exact key: then only that one goes, so a parallel call of the same tool keeps its card.
+    pub fn covers(&self, key: &str, exact: bool) -> bool {
+        if exact {
+            return self.key.as_deref() == Some(key);
+        }
+        let mut parts = key.splitn(4, ':');
+        let (Some(session), Some(agent), Some(tool)) = (parts.next(), parts.next(), parts.next())
+        else {
+            return false;
+        };
+        session == self.session
+            && self.agent.as_deref().is_none_or(|a| a == agent)
+            && self.tool.as_deref().is_none_or(|t| t == tool)
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({ "session": self.session, "agent": self.agent, "tool": self.tool, "key": self.key })
+    }
+
+    pub fn from_json(v: &Value) -> Option<Settle> {
+        let text = |v: &Value| v.as_str().map(str::to_owned);
+        Some(Settle {
+            session: text(&v["session"])?,
+            agent: text(&v["agent"]),
+            tool: text(&v["tool"]),
+            key: text(&v["key"]),
+        })
+    }
+}
+
 /// 백그라운드 서브 에이전트에 답하는 훅 출력.
 pub fn decision(allow: bool) -> Value {
     json!({
@@ -268,7 +360,7 @@ mod tests {
     fn summarizes_permission_requests() {
         let ask = summarize(&bash(), false).unwrap();
         assert_eq!(ask.tool, "Bash");
-        assert_eq!(ask.detail, "cargo test --release…");
+        assert_eq!(ask.detail, "cargo test --release\necho done");
         assert!(ask.rule && !ask.background && !ask.is_question());
         assert_eq!(Ask::from_json(&ask.to_json()), Some(ask.clone()));
         // 같은 입력은 같은 열쇠, 다른 입력은 다른 열쇠.
@@ -335,6 +427,36 @@ mod tests {
         let many = ask(vec![question(10, false)]);
         assert!(!many.answerable());
         assert_eq!(keys(&many, &Choice::Pick(vec![vec![0]])), None);
+    }
+
+    #[test]
+    fn hook_events_settle_requests() {
+        let asked = summarize(&bash(), false).unwrap();
+        let mut done = bash();
+        done["hook_event_name"] = json!("PostToolUse");
+        let settle = settles(&done).unwrap();
+        assert_eq!(Settle::from_json(&settle.to_json()), Some(settle.clone()));
+        assert!(settle.covers(&asked.key, true));
+        // AskUserQuestion's input gains the answers, so the key differs: the same tool still matches.
+        let ask = json!({"session_id": "s", "tool_name": "AskUserQuestion", "tool_input": {"questions": []}});
+        let question = summarize(&ask, false).unwrap();
+        let mut answered = ask.clone();
+        answered["hook_event_name"] = json!("PostToolUse");
+        answered["tool_input"]["answers"] = json!({"q": "a"});
+        let settle = settles(&answered).unwrap();
+        assert!(settle.covers(&question.key, false));
+        assert!(!settle.covers(&asked.key, false));
+        // The turn ending settles the lead's requests, not a subagent's or another session's.
+        let stop = settles(&json!({"session_id": "s", "hook_event_name": "Stop"})).unwrap();
+        assert!(stop.covers(&asked.key, false));
+        assert!(!stop.covers("s:agent-1:Bash:1", false));
+        assert!(!stop.covers("t::Bash:1", false));
+        let end = settles(&json!({"session_id": "s", "hook_event_name": "SessionEnd"})).unwrap();
+        assert!(end.covers("s:agent-1:Bash:1", false));
+        assert_eq!(
+            settles(&json!({"session_id": "s", "hook_event_name": "PreToolUse"})),
+            None
+        );
     }
 
     #[test]
