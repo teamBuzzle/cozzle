@@ -451,6 +451,8 @@ fn call_app(
         "token": token,
         "tab": std::env::var("COZZLE_TAB").ok(),
         "term": std::env::var("COZZLE_TERM").ok(),
+        // Proves the call comes from this tab; the app trusts COZZLE_TAB alone only to name it.
+        "tab_key": std::env::var("COZZLE_TAB_KEY").ok(),
         "args": args,
     });
     if let Some(secret) = secret {

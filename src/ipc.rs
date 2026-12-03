@@ -40,6 +40,13 @@ pub struct Request {
     pub secret: Option<crate::logins::Secret>,
     /// Set when a container tab's scoped token sent it: that tab, which `tab` then also names.
     pub scope: Option<usize>,
+    /// The sending shell's `COZZLE_TAB_KEY`, checked against the tab's `input_key` (`key_matches`).
+    pub tab_key: Option<String>,
+}
+
+/// Whether `sent` is the tab's input key. An empty key never matches.
+pub fn key_matches(sent: Option<&str>, expected: &str) -> bool {
+    sent.is_some_and(|s| !expected.is_empty() && same_token(s, expected))
 }
 
 /// Tokens handed to container tabs: each may only send that tab's hook and notify requests.
@@ -481,6 +488,7 @@ fn parse(line: &str, expected: &str) -> Result<Request, String> {
     // A scoped request always speaks for its own tab.
     let tab = scope.or_else(|| value["tab"].as_str().and_then(|t| t.parse().ok()));
     let term = value["term"].as_str().and_then(|t| t.parse().ok()).filter(|_| scope.is_none());
+    let tab_key = value["tab_key"].as_str().map(str::to_owned).filter(|_| scope.is_none());
     // 글을 복사하지 않고 꺼내 와 비밀값이 한 군데에만 남게 한다.
     let mut raw = value["secret"].take();
     let secret = raw.is_object().then(|| {
@@ -499,6 +507,7 @@ fn parse(line: &str, expected: &str) -> Result<Request, String> {
         term,
         secret,
         scope,
+        tab_key,
     })
 }
 
@@ -560,6 +569,13 @@ mod tests {
             assert!(!scoped_allows(Some(other)), "{other}");
         }
         assert_eq!(parse(r#"{"token":"main","args":[]}"#, "main").unwrap().scope, None);
+        // A scoped request cannot claim another tab's input key either.
+        let keyed = format!(r#"{{"token":"{token}","args":["hook"],"tab_key":"k"}}"#);
+        assert_eq!(parse(&keyed, "main").unwrap().tab_key, None);
+        let keyed = parse(r#"{"token":"main","args":[],"tab":"3","tab_key":"k3"}"#, "main").unwrap();
+        assert_eq!(keyed.tab_key.as_deref(), Some("k3"));
+        assert!(key_matches(Some("k3"), "k3"));
+        assert!(!key_matches(Some("k4"), "k3") && !key_matches(None, "k3") && !key_matches(Some(""), ""));
         revoke(&token);
         assert!(parse(&line, "main").is_err());
     }

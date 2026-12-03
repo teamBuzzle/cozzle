@@ -107,8 +107,9 @@ Terminal tabs:
 
 Typing into a terminal can run any command as you, so cozzle checks who types where (`tab run`, `tab send`, `tab clear`):
 - An agent types without asking into its own tab and into tabs it created with `tab new` in the same workspace.
-- Any other tab (yours, one another agent created or runs in, or one in another workspace) needs your answer on a request card: "*agent* wants to type into tab 3 · *title*", showing what it would type. **Allow** types it once, **Allow for This Tab** also lets that agent type into that tab again until the tab closes, **Deny** refuses. The command waits for your answer. A tab created by an agent counts as its own only until cozzle restarts.
-- With `--run` and `--name`, `tab new` reruns a command only in a tab an agent started with `--run`, never in a tab of yours that has the same name.
+- Any other tab (yours, one another agent created or runs in, or one in another workspace) needs your answer on a request card: "*agent* wants to type into tab 3 · *title*", showing what it would type. **Allow** types it once, **Allow for This Tab** also lets that agent type into that tab again until the tab closes, **Deny** refuses. The command waits for your answer.
+- An agent proves which tab it runs in with `COZZLE_TAB_KEY`, a secret cozzle gives each terminal; `COZZLE_TAB` alone only names a tab. A call without the matching key counts as an unknown agent and always gets the card. Terminals that kept running through a cozzle restart keep their old key, so after a restart their agents get the card for their own tabs too.
+- `tab new --run` reruns the command in an idle terminal only when the agent may type there without asking (see above); otherwise it opens a new tab, so it never types into your tab with the same name or command.
 - Organizations can forbid typing into tabs an agent did not create with the policy key `agentTabInput` ([For organizations](For-Organizations.md)).
 - Reading (`tab read`, `tab status`) needs no approval. A screen can show secrets, so the agent guide tells agents not to repeat them.
 - With the audit log on, each attempt is a `tab.input` event with the target tab, the kind (`text`, `keys`, `clear`) and the decision (`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`); the typed text is never logged.
@@ -118,7 +119,7 @@ Typing into a terminal can run any command as you, so cozzle checks who types wh
 - Without `--cwd`, it opens in the workspace folder.
 - It only creates the tab and does not change what the user sees or where they type. The tab goes into the tab bar of another pane (or the agent's pane when there is none). A tab you do not view still starts running at once.
 - With `--run`, it reuses a terminal started with the same command in the same folder. If the command is still running (the terminal's foreground process group is not the shell), nothing is typed and `reused` is `running`; if it has returned to the prompt, the command runs again and `reused` is `rerun`.
-- With `--name`, it reuses a tab of the same name and type. A terminal is reused only when its shell is idle, and `--run` runs in that tab (`rerun`; `idle` without `--run`). With `--run`, only a terminal an agent started with `--run` is reused this way.
+- With `--name`, it reuses a tab of the same name and type. A terminal is reused only when its shell is idle, and `--run` runs in that tab (`rerun`; `idle` without `--run`). With `--run`, a terminal is rerun only when the agent may type into it without asking; otherwise a new tab opens.
 - `reused` is `false` for a new tab.
 - `--new` creates a new tab even if one with the same name exists.
 - `--split` shows the tab beside the user's view. `--focus` switches to the tab.

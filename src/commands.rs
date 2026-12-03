@@ -490,7 +490,14 @@ impl CozzleApp {
             Some("browser") if args.word(1) == Some("login") && args.word(2) == Some("save") => {
                 self.agent_save_login(&args, caller, secret.take(), reply.clone(), cx)
             }
-            Some("tab") => self.tab_command(&args, caller, &reply, window, cx),
+            Some("tab") => {
+                // The caller counts as itself (own tab, tabs it spawned, its grants) only when it sent
+                // its tab's input key; `tab`/`term` alone can name any tab.
+                let me = caller.filter(|&(w, t)| {
+                    crate::ipc::key_matches(request.tab_key.as_deref(), &self.workspaces[w].tabs[t].input_key)
+                });
+                self.tab_command(&args, caller, me, &reply, window, cx)
+            }
             // `tmux` 흉내가 보내는 에이전트 팀 칸 명령. 안내에는 적지 않는다.
             Some("team") => Answer::Now(self.team_command(&args, caller, window, cx)),
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
@@ -752,6 +759,7 @@ impl CozzleApp {
         &mut self,
         args: &Args,
         caller: Option<(usize, usize)>,
+        me: Option<(usize, usize)>,
         reply: &Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -774,14 +782,14 @@ impl CozzleApp {
                         .get("--cwd")
                         .map(PathBuf::from)
                         .unwrap_or_else(|| self.workspaces[w].root.clone());
-                    if let Some((t, reuse)) = self.reusable_tab(w, kind, &cwd, args, cx) {
+                    if let Some((t, reuse)) = self.reusable_tab(w, kind, &cwd, args, me, cx) {
                         return Answer::Now(self.show_tab(w, t, Some(reuse), args, caller, window, cx));
                     }
                     let mut tab = crate::workspace::Tab::new(kind, cwd);
                     tab.title = args.flags.get("--name").cloned();
                     tab.startup = args.flags.get("--run").map(|c| format!("{c}\n"));
                     tab.run = args.flags.get("--run").cloned();
-                    tab.spawned_by = self.caller_id(caller);
+                    tab.spawned_by = self.caller_id(me);
                     self.workspaces[w].tabs.push(tab);
                     let t = self.workspaces[w].tabs.len() - 1;
                     // 사용자가 보지 않는 탭이어도 바로 돌게 만든다.
@@ -791,7 +799,7 @@ impl CozzleApp {
                 }
             },
             Some(op @ ("run" | "send" | "clear" | "read" | "status" | "cwd" | "save" | "reload" | "move")) => {
-                return self.tab_control(op, args, caller, reply, window, cx);
+                return self.tab_control(op, args, caller, me, reply, window, cx);
             }
             Some("select" | "focus") => self.resolve_tab(args.word(2), caller).map(|(w, t)| {
                 self.select_tab(w, t);
@@ -988,6 +996,7 @@ impl CozzleApp {
         kind: TabKind,
         cwd: &Path,
         args: &Args,
+        me: Option<(usize, usize)>,
         cx: &App,
     ) -> Option<(usize, &'static str)> {
         if args.has("--new") {
@@ -1008,7 +1017,10 @@ impl CozzleApp {
                 .as_ref()
                 .and_then(|terminal| terminal.read(cx).foreground())
                 .is_some_and(|p| p.is_shell());
-            return Some((t, if idle { "rerun" } else { "running" }));
+            // Rerunning types the command, so it needs what typing needs; otherwise a new tab opens.
+            if let Some(reuse) = super::tab_control::run_reuse(idle, self.may_type(me, w, t)) {
+                return Some((t, reuse));
+            }
         }
         let name = args.flags.get("--name")?;
         let reuse = if args.flags.contains_key("--run") {
@@ -1017,11 +1029,12 @@ impl CozzleApp {
             "idle"
         };
         tabs.iter()
-            .position(|tab| {
+            .enumerate()
+            .position(|(t, tab)| {
             tab.kind == kind
                 && tab.title.as_ref() == Some(name)
-                // Rerunning types a command, so a name alone never picks a tab no agent started.
-                && (reuse != "rerun" || kind != TabKind::Shell || tab.run.is_some())
+                // Rerunning types a command: only into a tab the caller may type into without asking.
+                && (reuse != "rerun" || kind != TabKind::Shell || self.may_type(me, w, t))
                 && (kind != TabKind::Shell
                     || match &tab.terminal {
                         Some(terminal) => {
@@ -1048,6 +1061,7 @@ impl CozzleApp {
         check_direction(args)?;
         let id = self.workspaces[w].tabs[t].id;
         let caller = self.caller_id(caller);
+        // `reusable_tab` gives "rerun" only for a tab the caller may type into (`may_type`).
         if reused == Some("rerun")
             && let Some(command) = args.flags.get("--run")
         {

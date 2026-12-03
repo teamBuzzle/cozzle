@@ -10,6 +10,8 @@
 #         answer, "Allow for This Tab" types it, and the next input from B goes in without a card
 #     (d) B types into tab C (created by A): Deny refuses it and nothing is typed
 #     (e) the audit log has tab.input events with their decisions and none of the typed text
+#     (f) a call that names tab A without A's COZZLE_TAB_KEY is not A: typing into A's tab B asks
+#     (g) `tab new --run` with the same command does not rerun it in an idle tab B may not type into
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,7 +25,7 @@ check_settings '{"systemNotifications": false, "language": "en", "updateCheck": 
 cat > "$tmp/zdot/.zshrc" <<RC
 PROMPT='$ '
 if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
-  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_CLI COZZLE_PID; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
+  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI COZZLE_PID; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
   mv "$tmp/env.tmp" "$tmp/env"
 fi
 RC
@@ -66,7 +68,16 @@ wait_file "$tmp/env"
 unset COZZLE_TERM
 export XDG_RUNTIME_DIR=$tmp/run
 a=$COZZLE_TAB
-as() { t=$1; shift; COZZLE_TAB=$t "$COZZLE_CLI" "$@" 2>&1; }
+akey=$COZZLE_TAB_KEY
+bkey=
+# Calls `cozzle` as that tab, with its input key when the script knows it.
+as() {
+  t=$1; shift
+  key=
+  [ "$t" = "$a" ] && key=$akey
+  [ "$t" = "${b-}" ] && key=$bkey
+  COZZLE_TAB=$t COZZLE_TAB_KEY=$key "$COZZLE_CLI" "$@" 2>&1
+}
 id_of() { sed -n 's/^id: //p' | head -1; }
 
 # (a) A's own new tab needs no card.
@@ -77,6 +88,9 @@ as "$a" tab run "$b" 'echo $((40+2))' > /dev/null
 as "$a" tab read "$b" --until '(?m)^42\s*$' --timeout 30000 > "$tmp/out/a.txt" \
   && ok "a: read --until saw the output" || no "a: read --until failed ($(cat "$tmp/out/a.txt"))"
 as "$a" tab status "$b" | grep -q 'input: allowed' && ok "a: status says input allowed" || no "a: status input"
+as "$a" tab run "$b" "printf %s \"\$COZZLE_TAB_KEY\" > $tmp/bkey" > /dev/null
+wait_file "$tmp/bkey"
+bkey=$(cat "$tmp/bkey")
 
 # (b) Control keys.
 as "$a" tab send "$b" --keys ctrl-c enter > /dev/null && ok "b: --keys ctrl-c enter" || no "b: --keys failed"
@@ -107,6 +121,24 @@ press d0 ask-deny
 ! finish $typing && grep -q declined "$tmp/out/d.txt" && ok "d: denied" || no "d: not denied ($(cat "$tmp/out/d.txt"))"
 sleep 1
 as "$a" tab read "$c" | grep -q '42xc' && no "d: typed after Deny" || ok "d: nothing typed"
+
+# (f) Naming A without A's key is an unknown caller.
+COZZLE_TAB=$a COZZLE_TAB_KEY= "$COZZLE_CLI" tab run "$b" 'echo $((6*7))xf' > "$tmp/out/f.txt" 2>&1 &
+typing=$!
+sleep 2
+dump f0
+jq -e "[.asks.pending[] | select(.tool | test(\"type into tab $b\"))] | length == 1" "$tmp/out/f0.json" > /dev/null \
+  && ok "f: forged caller asks" || no "f: forged caller typed without a card"
+press f0 ask-deny
+! finish $typing && ok "f: denied" || no "f: not denied ($(cat "$tmp/out/f.txt"))"
+
+# (g) A rerun only where the caller may type.
+r1=$(as "$a" tab new terminal --name r --run 'echo r-ran' | id_of)
+as "$a" tab read "$r1" --until '(?m)^r-ran\s*$' --timeout 30000 > /dev/null
+r2=$(as "$b" tab new terminal --name r --run 'echo r-ran' | id_of)
+[ -n "$r1" ] && [ -n "$r2" ] && [ "$r1" != "$r2" ] && ok "g: B got a new tab ($r1, $r2)" || no "g: B reused $r1 ($r2)"
+r3=$(as "$a" tab new terminal --name r --run 'echo r-ran' | id_of)
+[ "$r3" = "$r1" ] && ok "g: A reruns its own tab" || no "g: A did not reuse $r1 ($r3)"
 
 # (e) Audit log.
 log=$tmp/home/.config/cozzle/audit.jsonl

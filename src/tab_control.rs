@@ -108,6 +108,16 @@ pub(super) fn key_bytes(names: &[&str]) -> Result<String, String> {
     Ok(out)
 }
 
+/// `tab new --run` found a terminal started with the same command: reuse it as is while it runs, rerun
+/// it when idle only if the caller may type there, else None (a new tab opens).
+pub(super) fn run_reuse(idle: bool, may_type: bool) -> Option<&'static str> {
+    match (idle, may_type) {
+        (false, _) => Some("running"),
+        (true, true) => Some("rerun"),
+        (true, false) => None,
+    }
+}
+
 /// The last `keep` lines of a terminal screen, without the blank rows below the prompt.
 fn screen_tail(text: &str, keep: usize) -> String {
     let lines: Vec<&str> = text.trim_end().lines().collect();
@@ -115,12 +125,33 @@ fn screen_tail(text: &str, keep: usize) -> String {
 }
 
 impl CozzleApp {
-    /// `tab run|send|clear|read|status|cwd|save|reload|move`.
+    /// Whether the verified caller `me` may type into tab (w, t), and why. An unverified caller is None.
+    pub(super) fn input_gate(&self, me: Option<(usize, usize)>, w: usize, t: usize) -> Gate {
+        let tab = &self.workspaces[w].tabs[t];
+        let me_id = self.caller_id(me);
+        let granted = me_id.is_some_and(|c| self.tab_grants.contains(&(c, tab.id)));
+        gate(
+            me.zip(me_id).map(|((cw, _), id)| (cw, id)),
+            (w, tab.id),
+            tab.spawned_by,
+            granted,
+            crate::policy::current().agent_tab_input(),
+        )
+    }
+
+    pub(super) fn may_type(&self, me: Option<(usize, usize)>, w: usize, t: usize) -> bool {
+        matches!(self.input_gate(me, w, t), Gate::Own | Gate::Spawned | Gate::Granted)
+    }
+
+    /// `tab run|send|clear|read|status|cwd|save|reload|move`. `caller` names the calling tab (for `self`
+    /// and its workspace); `me` is the same tab only when the call proved it with the tab's input key.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn tab_control(
         &mut self,
         op: &str,
         args: &Args,
         caller: Option<(usize, usize)>,
+        me: Option<(usize, usize)>,
         reply: &crate::ipc::Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -148,12 +179,12 @@ impl CozzleApp {
                     }
                 };
                 return match input {
-                    Ok((text, shown, kind)) => self.type_into(w, t, caller, text, shown, kind, reply, cx),
+                    Ok((text, shown, kind)) => self.type_into(w, t, caller, me, text, shown, kind, reply, cx),
                     Err(error) => Answer::Now(Err(error)),
                 };
             }
             "read" => return self.read_tab(w, t, args, reply, cx),
-            "status" => Ok(self.tab_status(w, t, caller, cx)),
+            "status" => Ok(self.tab_status(w, t, me, cx)),
             "cwd" => Ok(json!(self.tab_cwd(w, t, cx))),
             "save" => {
                 let tab = &self.workspaces[w].tabs[t];
@@ -180,6 +211,7 @@ impl CozzleApp {
         w: usize,
         t: usize,
         caller: Option<(usize, usize)>,
+        me: Option<(usize, usize)>,
         text: String,
         shown: String,
         kind: &'static str,
@@ -194,19 +226,13 @@ impl CozzleApp {
                 kind_name(tab.kind)
             )));
         }
-        let caller_id = self.caller_id(caller);
+        // Grants, the card's agent name and the audit tab come only from a verified caller.
+        let caller_id = self.caller_id(me);
         // "Allow for This Tab" ends when the tab closes; ids are not reused while the app runs.
         let alive: std::collections::HashSet<usize> =
             self.workspaces.iter().flat_map(|ws| ws.tabs.iter().map(|t| t.id)).collect();
         self.tab_grants.retain(|(c, t)| alive.contains(c) && alive.contains(t));
-        let granted = caller_id.is_some_and(|c| self.tab_grants.contains(&(c, target)));
-        let gate = gate(
-            caller.zip(caller_id).map(|((cw, _), id)| (cw, id)),
-            (w, target),
-            tab.spawned_by,
-            granted,
-            crate::policy::current().agent_tab_input(),
-        );
+        let gate = self.input_gate(me, w, t);
         let (actor, _) = crate::audit::caller();
         let root = self.workspaces[caller.map_or(w, |(cw, _)| cw)].root.clone();
         // Typed text stays out of the log, like the `cli` event's redacted arguments.
@@ -389,7 +415,7 @@ impl CozzleApp {
     }
 
     /// `tab_json` plus what runs there: program, agent and its state, and whether the caller may type.
-    fn tab_status(&self, w: usize, t: usize, caller: Option<(usize, usize)>, cx: &App) -> Value {
+    fn tab_status(&self, w: usize, t: usize, me: Option<(usize, usize)>, cx: &App) -> Value {
         let tab = &self.workspaces[w].tabs[t];
         let mut value = self.tab_json(w, t, cx);
         value["cwd"] = json!(self.tab_cwd(w, t, cx));
@@ -408,16 +434,7 @@ impl CozzleApp {
                 value["agent_state"] =
                     json!(crate::pty_client::program_status(tab.id).map(|(state, _)| state));
             }
-            let caller_id = self.caller_id(caller);
-            let granted = caller_id.is_some_and(|c| self.tab_grants.contains(&(c, tab.id)));
-            let gate = gate(
-                caller.zip(caller_id).map(|((cw, _), id)| (cw, id)),
-                (w, tab.id),
-                tab.spawned_by,
-                granted,
-                crate::policy::current().agent_tab_input(),
-            );
-            value["input"] = json!(match gate {
+            value["input"] = json!(match self.input_gate(me, w, t) {
                 Gate::Own | Gate::Spawned | Gate::Granted => "allowed",
                 Gate::Ask => "ask",
                 Gate::Policy => "blocked",
@@ -542,7 +559,7 @@ impl CozzleApp {
 #[cfg(test)]
 mod tests {
     // `super::*` would bring the app module's test macro and shadow `#[test]`.
-    use super::{Gate, gate, key_bytes, screen_tail};
+    use super::{Gate, gate, key_bytes, run_reuse, screen_tail};
 
     #[test]
     fn gate_exempts_own_and_spawned_tabs_only() {
@@ -561,6 +578,23 @@ mod tests {
         assert_eq!(gate(Some((0, 5)), (0, 3), None, true, false), Gate::Policy);
         assert_eq!(gate(Some((0, 5)), (0, 7), Some(5), false, false), Gate::Spawned);
         assert_eq!(gate(Some((0, 5)), (0, 5), None, false, false), Gate::Own);
+    }
+
+    #[test]
+    fn rerun_needs_input_permission() {
+        assert_eq!(run_reuse(false, false), Some("running"));
+        assert_eq!(run_reuse(true, true), Some("rerun"));
+        // An idle terminal the caller may not type into is never rerun (a new tab opens instead).
+        assert_eq!(run_reuse(true, false), None);
+    }
+
+    #[test]
+    fn unverified_caller_never_counts_as_the_tab() {
+        // A call that only names tab 5 (no input key) is an unknown caller: tab 5 itself and the
+        // tabs it spawned still ask, and a grant does not apply.
+        assert_eq!(gate(None, (0, 5), None, false, true), Gate::Ask);
+        assert_eq!(gate(None, (0, 7), Some(5), true, true), Gate::Ask);
+        assert_eq!(gate(None, (0, 7), Some(5), false, false), Gate::Policy);
     }
 
     #[test]

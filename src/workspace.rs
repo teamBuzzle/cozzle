@@ -105,6 +105,10 @@ pub struct Tab {
     /// Terminal tab whose agent created this tab with `cozzle tab new`. That agent may type into it
     /// without asking. Not saved, so a restart asks again.
     pub spawned_by: Option<usize>,
+    /// Secret the tab's shell gets as `COZZLE_TAB_KEY`. A `cozzle` call that sends it proves it comes
+    /// from this tab, because `COZZLE_TAB` alone can be set to any number. Not saved: a shell that
+    /// outlives an app restart keeps an old key and counts as unverified.
+    pub input_key: String,
     /// `tab new --run`으로 띄운 명령. 같은 폴더·같은 명령의 `tab new`가 이 탭을 다시 쓴다.
     pub run: Option<String>,    /// Extra environment for the shell, such as the fan-out prompt (`COZZLE_PROMPT`). Not saved.
     pub env: Vec<(String, String)>,
@@ -159,6 +163,7 @@ impl Tab {
             pty: None,
             leader: None,
             spawned_by: None,
+            input_key: crate::ipc::token(),
             run: None,
             env: Vec::new(),
             container: None,

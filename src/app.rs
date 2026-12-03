@@ -4115,6 +4115,7 @@ impl CozzleApp {
         let mut replay_file = None;
         if !env.is_empty() {
             options = options.with_env("COZZLE_TAB", tab.id.to_string());
+            options = options.with_env("COZZLE_TAB_KEY", tab.input_key.clone());
             // CLI가 이 워크스페이스의 설정 파일을 찾는 자리.
             if let Some(root) = root {
                 options = options.with_env("COZZLE_WORKSPACE", root.to_string_lossy().into_owned());
