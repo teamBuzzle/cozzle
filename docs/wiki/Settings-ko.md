@@ -188,7 +188,9 @@ cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스입니
 
 위는 일부입니다. 파일에는 터미널 항목(`terminalFont`, `terminalFontWeight`, `terminalLineHeight`, `terminalCursor`, `terminalCursorBlink`, `terminalCopyOnSelect`, `terminalPasteWarning`, `terminalConfirmClose`, `terminalBell`, `terminalShellArgs`, `terminalStartDir`, `terminalScrollback`)이 모두 적힙니다.
 
-- 파일이 없거나 깨졌으면 기본값을 씁니다.
+- 파일이 없으면 기본값을 씁니다.
+- 직접 고친 파일을 읽지 못하면(JSON 오류 등) 지금 설정을 그대로 두고 **settings.json을 읽지 못해 지금 설정을 유지합니다** 알림을 한 번 띄웁니다. 파일을 다시 읽을 수 있을 때까지 설정을 바꿔도 파일에 쓰지 않으므로 고치던 내용이 지워지지 않습니다.
+- 파일은 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔 넣으므로, 저장 중에 꺼져도 반쯤 쓴 파일이 남지 않습니다.
 - 모르는 값이나 범위를 벗어난 값은 기본값이나 가장 가까운 끝값으로 맞춥니다.
 - 저장에 실패하면 설정 패널에 "설정을 저장하지 못했습니다"와 이유가 나옵니다.
 

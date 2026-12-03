@@ -5,6 +5,8 @@
 * **Update**: Settings › Permissions: Camera and Microphone ask for access first (macOS lists an app only after it asks); Automation has no button because cozzle never controls other apps itself.
 
 * **Update**: AI Agents (EN and KO): sidebar subagent rows and the subagent tab header show only the state; the running time is in the tooltip.
+* **Update**: Settings (EN and KO): a user settings file that does not parse keeps the current settings with one notification and is not overwritten until it reads again; the file is saved through a temporary file and a rename.
+* **Update**: AI Agents (EN and KO): sidebar subagent rows show only the state; the running time moved to the tooltip.
 * **Update**: Side Panels (EN and KO): agent and terminal notification titles name the source tab (with its workspace when several are open) instead of only the workspace.
 * **Update**: Side Panels and For Organizations (EN and KO): line comments on a source-control diff (click a line number, `⇧`-click for a range), kept in memory until removed or sent; **Send** delivers them as one message to the agent tab that last edited the file, or the focused agent tab; `editorAgentActions` also turns this off, and the new `diff.comments` audit event.
 

@@ -188,7 +188,9 @@ User settings are in `~/.config/cozzle/settings.json` (`%USERPROFILE%\.config\co
 
 This is an excerpt. The file also holds every terminal setting: `terminalFont`, `terminalFontWeight`, `terminalLineHeight`, `terminalCursor`, `terminalCursorBlink`, `terminalCopyOnSelect`, `terminalPasteWarning`, `terminalConfirmClose`, `terminalBell`, `terminalShellArgs`, `terminalStartDir` and `terminalScrollback`.
 
-- If the file is missing or broken, cozzle uses the defaults.
+- If the file is missing, cozzle uses the defaults.
+- If a hand-edited file cannot be read (a JSON error, for example), cozzle keeps the settings it has and shows **Can't read settings.json; keeping current settings** once. Until the file reads again, changes in Settings are not written to it, so your edits are never overwritten.
+- cozzle writes the file to a temporary file in the same folder and then swaps it in, so a crash while saving never leaves half a file.
 - Unknown values become the default, and values out of range become the nearest limit.
 - If saving fails, the Settings panel shows "Couldn't save settings:" and the reason.
 

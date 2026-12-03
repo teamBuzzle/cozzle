@@ -752,13 +752,29 @@ fn explicit_keys(value: &Value) -> BTreeSet<&'static str> {
 }
 
 impl Settings {
-    /// 파일이 없거나 깨졌으면 기본값을 쓴다.
+    /// Defaults when the file is missing or broken. The app uses `read` to keep its values instead.
     pub fn load() -> Self {
-        path()
-            .and_then(|p| fs::read_to_string(p).ok())
-            .and_then(|text| parse_jsonc(&text).ok())
-            .map(|value| Self::from_json(&value))
-            .unwrap_or_default()
+        Self::read().unwrap_or_default()
+    }
+
+    /// The user file, defaults when it is missing, or why it cannot be read.
+    pub fn read() -> Result<Self, String> {
+        path().map_or(Ok(Self::default()), |p| Self::read_from(&p))
+    }
+
+    fn read_from(path: &Path) -> Result<Self, String> {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse_file(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn parse_file(text: &str) -> Result<Self, String> {
+        match parse_jsonc(text)? {
+            value @ Value::Object(_) => Ok(Self::from_json(&value)),
+            _ => Err(tr("settings.error.not_object").into()),
+        }
     }
 
     /// These settings with the organization's policy applied on top (policy > user > project).
@@ -927,12 +943,33 @@ impl Settings {
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let path = path().ok_or(tr("settings.error.no_home"))?;
+        self.save_to(&path().ok_or(tr("settings.error.no_home"))?)
+    }
+
+    /// Refuses to overwrite a file that does not parse (it holds the user's hand edits), then
+    /// writes a temp file in the same folder and renames it so a crash never leaves half a file.
+    fn save_to(&self, path: &Path) -> Result<(), String> {
+        if let Err(error) = Self::read_from(path) {
+            return Err(tr_args("settings.error.fix_user_first", &[("error", &error)]));
+        }
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let text = serde_json::to_string_pretty(&self.file_json()).map_err(|e| e.to_string())?;
-        fs::write(path, text).map_err(|e| e.to_string())
+        let temp = path.with_file_name(format!(".settings.json.{}.tmp", std::process::id()));
+        // A temp file left by a crash of this same pid would block create_new.
+        let _ = fs::remove_file(&temp);
+        let written = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
+            .and_then(|()| fs::rename(&temp, path));
+        if let Err(e) = written {
+            let _ = fs::remove_file(&temp);
+            return Err(e.to_string());
+        }
+        Ok(())
     }
 
     pub fn to_json(&self) -> Value {
@@ -1300,6 +1337,31 @@ mod tests {
             r#"{"terminalFontSize": 20}"#
         );
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn broken_user_file_is_reported_and_never_overwritten() {
+        let dir = std::env::temp_dir().join(format!("cozzle-settings-user-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let file = dir.join("settings.json");
+        // Missing file: defaults, and saving creates it with no temp file left behind.
+        assert_eq!(Settings::read_from(&file), Ok(Settings::default()));
+        Settings::from_json(&json!({"terminalFontSize": 20}))
+            .save_to(&file)
+            .unwrap();
+        assert_eq!(Settings::read_from(&file).unwrap().terminal_font_size, 20.);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        // A hand edit with a typo is an error, not defaults, and saving refuses to replace it.
+        let broken = r#"{"terminalFontSize": 18,, }"#;
+        fs::write(&file, broken).unwrap();
+        assert!(Settings::read_from(&file).is_err());
+        assert!(Settings::default().save_to(&file).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), broken);
+        assert!(Settings::parse_file("[1]").is_err());
+        // Once it parses again, saving works.
+        fs::write(&file, r#"{"terminalFontSize": 18}"#).unwrap();
+        assert!(Settings::default().save_to(&file).is_ok());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

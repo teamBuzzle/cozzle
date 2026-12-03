@@ -233,6 +233,11 @@ pub struct CozzleApp {
     /// 사용자 설정 파일의 값.
     user_settings: Settings,
     user_stamp: Option<std::time::SystemTime>,
+    /// Why the user file did not parse. While set, `user_settings` keeps the last good values and
+    /// `Settings::save` refuses to overwrite the file.
+    user_file_error: Option<String>,
+    /// `user_file_error` was alerted, so the 3 s reload does not repeat it.
+    user_file_reported: bool,
     /// 읽은 Ghostty 설정. 파일이 없으면 `None`.
     ghostty: Option<std::sync::Arc<crate::ghostty::Ghostty>>,
     /// Ghostty 설정을 읽을 때 앱이 어두운 모양이었는지. 바뀌면 `light:X,dark:Y` 테마를 다시 고른다.
@@ -517,7 +522,10 @@ impl CozzleApp {
             }
         })
         .detach();
-        let settings = Settings::load();
+        let (settings, user_file_error) = match Settings::read() {
+            Ok(settings) => (settings, None),
+            Err(error) => (Settings::default(), Some(error)),
+        };
         crate::audit::configure(&settings.clone().managed());
         let shell_args_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -631,6 +639,8 @@ impl CozzleApp {
             settings_root: None,
             user_settings: settings,
             user_stamp: settings::user_stamp(),
+            user_file_error,
+            user_file_reported: false,
             ghostty: None,
             ghostty_dark: true,
             settings_error: None,
@@ -1358,9 +1368,21 @@ impl CozzleApp {
         let mut changed = false;
         let stamp = settings::user_stamp();
         if stamp != self.user_stamp {
-            self.user_settings = Settings::load();
             self.user_stamp = stamp;
-            changed = true;
+            match Settings::read() {
+                Ok(settings) => {
+                    self.user_settings = settings;
+                    self.user_file_error = None;
+                    self.user_file_reported = false;
+                    changed = true;
+                }
+                // Keep the last good values; applying defaults would let the next change save them over the file.
+                Err(error) => self.user_file_error = Some(error),
+            }
+        }
+        if let Some(error) = self.user_file_error.clone().filter(|_| !self.user_file_reported) {
+            self.user_file_reported = true;
+            self.alert(tr("app.alert.user_settings_ignored"), error, true);
         }
         // Ghostty 설정은 고친 때만 본다. 테마가 밝음·어두움을 따르면 모양이 바뀔 때도 다시 읽는다.
         let dark = Self::dark_appearance(cx);
