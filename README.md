@@ -229,7 +229,7 @@ All shortcuts, and the keys for Linux and Windows, are in [Keyboard shortcuts](d
 
 ## For organizations
 
-- **Settings your IT team fixes.** A macOS configuration profile, a Windows registry key or a Linux file can turn off skipping permission prompts, extensions, user scripts, saved logins, update checks, Fix with Agent / Ask Agent, remote folders and Design Mode, keep **Ask before agents use saved logins** on, and limit which agents cozzle works with and how many start at once. Those rows show **Managed by your organization**, and users cannot change them.
+- **Settings your IT team fixes.** A macOS configuration profile pushed by your MDM, a Windows registry key or a Linux file can turn off skipping permission prompts, extensions, user scripts, saved logins, update checks, Fix with Agent / Ask Agent, remote folders and Design Mode, keep **Ask before agents use saved logins** on, and limit which agents cozzle works with and how many start at once. Those rows show **Managed by your organization**, and users cannot change them.
 - **A local audit log.** One line per agent action (commands, pages opened, permission answers, login fills, worktree merges) in a file only on this computer. Passwords and typed text are never written.
 - **Works behind a company proxy.** Terminals keep your proxy and certificate settings, and cozzle's own update check follows the system proxy.
 

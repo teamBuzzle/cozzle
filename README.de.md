@@ -229,7 +229,7 @@ Alle Tastenkürzel und die Tasten für Linux und Windows stehen im Wiki unter [K
 
 ## Für Organisationen
 
-- **Einstellungen, die deine IT festlegt.** Ein macOS-Konfigurationsprofil, ein Windows-Registrierungsschlüssel oder eine Datei unter Linux kann das Überspringen von Berechtigungsabfragen, Erweiterungen, Benutzerskripte, gespeicherte Anmeldungen, die Update-Prüfung, Mit Agent beheben / Agent fragen, Remote-Ordner und den Designmodus abschalten, **Fragen, bevor Agents gesicherte Logins nutzen** eingeschaltet halten und festlegen, mit welchen Agenten cozzle arbeitet und wie viele gleichzeitig starten. Diese Zeilen zeigen **Von deiner Organisation verwaltet** und lassen sich nicht ändern.
+- **Einstellungen, die deine IT festlegt.** Ein per MDM verteiltes macOS-Konfigurationsprofil, ein Windows-Registrierungsschlüssel oder eine Datei unter Linux kann das Überspringen von Berechtigungsabfragen, Erweiterungen, Benutzerskripte, gespeicherte Anmeldungen, die Update-Prüfung, Mit Agent beheben / Agent fragen, Remote-Ordner und den Designmodus abschalten, **Fragen, bevor Agents gesicherte Logins nutzen** eingeschaltet halten und festlegen, mit welchen Agenten cozzle arbeitet und wie viele gleichzeitig starten. Diese Zeilen zeigen **Von deiner Organisation verwaltet** und lassen sich nicht ändern.
 - **Ein lokales Audit-Protokoll.** Eine Zeile pro Agent-Aktion (Befehle, geöffnete Seiten, Antworten auf Berechtigungen, ausgefüllte Anmeldungen, Worktree-Merges) in einer Datei nur auf diesem Computer. Passwörter und eingegebener Text werden nie geschrieben.
 - **Funktioniert hinter einem Firmen-Proxy.** Terminals behalten deine Proxy- und Zertifikatseinstellungen, und die Update-Prüfung von cozzle folgt dem System-Proxy.
 
