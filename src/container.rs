@@ -179,10 +179,10 @@ pub fn run_args(spec: &Spec) -> Result<Vec<String>, &'static str> {
         }
         Runtime::Docker => args.push(format!("--mount=type=volume,src={},dst={HOME}", spec.volume)),
     }
-    // A linked worktree's repository git dir, at the path the worktree's pointer names.
+    // A linked worktree's repository git dir, read-only at the path the worktree's pointer names.
     if let Some(common) = &git.common {
         args.push(format!(
-            "--mount=type=bind,src={0},dst={0}",
+            "--mount=type=bind,src={0},dst={0},readonly",
             common.display()
         ));
     }
@@ -318,11 +318,12 @@ pub fn hook_binary() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Git data the container may use, and what must stay read-only so nothing written in the container
-/// runs later in the host's git (config, hooks, attributes) or redirects it (pointer files).
+/// Git data the container may read. All of it is read-only: anything the container could write there
+/// (config, hooks, attributes, `commondir`, submodule and worktree metadata) is trusted by the host's
+/// own git later. The agent commits from the host, not inside the container.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GitMounts {
-    /// A linked worktree's repository git dir, mounted read-write (objects, refs, index) at its own path.
+    /// A linked worktree's repository git dir, mounted read-only at its own path.
     pub common: Option<PathBuf>,
     /// (host path, container path, is a folder).
     pub read_only: Vec<(PathBuf, String, bool)>,
@@ -338,9 +339,7 @@ pub fn git_mounts(root: &Path, origin: Option<&Path>) -> Result<GitMounts, &'sta
     let inside = |rel: &str| format!("{WORKSPACE}/.git{rel}");
     let mut out = GitMounts::default();
     if meta.is_dir() {
-        for (rel, dir) in [("config", false), ("hooks", true), ("info", true)] {
-            out.read_only.push((dot.join(rel), inside(&format!("/{rel}")), dir));
-        }
+        out.read_only.push((dot, inside(""), true));
         return Ok(out);
     }
     if !meta.is_file() {
@@ -374,14 +373,6 @@ pub fn git_mounts(root: &Path, origin: Option<&Path>) -> Result<GitMounts, &'sta
     let plain_dir = std::fs::symlink_metadata(&origin_git).is_ok_and(|m| m.is_dir());
     if !plain_dir || real(&common).is_none() || real(&common) != real(&origin_git) {
         return Ok(out);
-    }
-    for (rel, dir) in [("config", false), ("hooks", true), ("info", true)] {
-        let path = common.join(rel);
-        out.read_only.push((path.clone(), path.display().to_string(), dir));
-    }
-    for rel in ["config.worktree", "commondir", "gitdir"] {
-        let path = gitdir.join(rel);
-        out.read_only.push((path.clone(), path.display().to_string(), false));
     }
     out.common = Some(common);
     Ok(out)
@@ -964,32 +955,21 @@ mod tests {
     }
 
     #[test]
-    fn normal_repository_keeps_config_hooks_and_info_read_only() {
+    fn normal_repository_git_dir_is_read_only() {
         let root = temp("normal");
         std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
         std::fs::write(root.join(".git/config"), "").unwrap();
         let m = git_mounts(&root, None).unwrap();
         let g = root.join(".git");
-        assert_eq!(
-            m,
-            GitMounts {
-                common: None,
-                read_only: vec![
-                    (g.join("config"), "/workspace/.git/config".into(), false),
-                    (g.join("hooks"), "/workspace/.git/hooks".into(), true),
-                    (g.join("info"), "/workspace/.git/info".into(), true),
-                ],
-            }
-        );
-        // The missing `info` folder is made empty on the host, so the container cannot create it.
+        // The whole git dir: a planted `commondir`, `modules/*/config` or hook would run in the host's git.
+        assert_eq!(m, GitMounts { common: None, read_only: vec![(g.clone(), "/workspace/.git".into(), true)] });
         prepare_git(&m).unwrap();
-        assert!(g.join("info").is_dir() && std::fs::read_dir(g.join("info")).unwrap().next().is_none());
-        // The overlays come after the read-write workspace mount and are read-only.
+        // The overlay comes after the read-write workspace mount and is read-only.
         let s = Spec { git: &m, ..spec(&root, &[]) };
         let args = run_args(&s).unwrap();
         let ws = args.iter().position(|a| a.ends_with("dst=/workspace")).unwrap();
-        let hooks = format!("--mount=type=bind,src={},dst=/workspace/.git/hooks,readonly", g.join("hooks").display());
-        assert!(args.iter().position(|a| *a == hooks).unwrap() > ws);
+        let dot = format!("--mount=type=bind,src={},dst=/workspace/.git,readonly", g.display());
+        assert!(args.iter().position(|a| *a == dot).unwrap() > ws);
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -1009,24 +989,18 @@ mod tests {
         std::fs::write(gitdir.join("gitdir"), format!("{}/.git\n", root.display())).unwrap();
         std::fs::write(root.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
         let m = git_mounts(&root, Some(&origin)).unwrap();
-        let same = |p: PathBuf, dir| (p.clone(), p.display().to_string(), dir);
         assert_eq!(
             m,
             GitMounts {
                 common: Some(common.clone()),
-                read_only: vec![
-                    (root.join(".git"), "/workspace/.git".into(), false),
-                    same(common.join("config"), false),
-                    same(common.join("hooks"), true),
-                    same(common.join("info"), true),
-                    same(gitdir.join("config.worktree"), false),
-                    same(gitdir.join("commondir"), false),
-                    same(gitdir.join("gitdir"), false),
-                ],
+                read_only: vec![(root.join(".git"), "/workspace/.git".into(), false)],
             }
         );
         prepare_git(&m).unwrap();
-        assert!(gitdir.join("config.worktree").is_file());
+        // The repository's git dir is mounted read-only too.
+        let s = Spec { git: &m, ..spec(&root, &[]) };
+        let args = run_args(&s).unwrap();
+        assert!(args.contains(&format!("--mount=type=bind,src={0},dst={0},readonly", common.display())));
         // Without the recorded repository, only the pointer file is guarded and nothing else is mounted.
         let m = git_mounts(&root, None).unwrap();
         assert_eq!((m.common, m.read_only.len()), (None, 1));
@@ -1045,12 +1019,10 @@ mod tests {
     #[test]
     fn linked_git_paths_are_refused() {
         let root = temp("link");
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        std::fs::write(root.join(".git/config"), "").unwrap();
-        std::fs::create_dir_all(root.join(".git/info")).unwrap();
-        // `hooks` pointing elsewhere would mount that folder into the container.
-        std::os::unix::fs::symlink("/etc", root.join(".git/hooks")).unwrap();
-        let m = git_mounts(&root, None).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        // A `.git` that is a link would mount wherever it points into the container.
+        std::os::unix::fs::symlink("/etc", root.join(".git")).unwrap();
+        let m = GitMounts { common: None, read_only: vec![(root.join(".git"), "/workspace/.git".into(), true)] };
         assert_eq!(prepare_git(&m), Err("container.error.path"));
         std::fs::remove_dir_all(&root).ok();
     }

@@ -78,14 +78,11 @@ A repository's `.devcontainer/devcontainer.json` is read only for `image`, `buil
 
 ## Git inside the container
 
-The agent can commit in the container. Its files and commits are repository content it can change, the same as an agent on your computer.
+The agent can read the repository's history in the container (`git log`, `git diff`, `git status`), but the `.git` folder is read-only there, so it cannot commit, switch branches or stash. Commit from your computer: in the Git panel, or by asking an agent outside the container.
 
-Git also reads settings that can make your computer run a program, for example when you run `git` there later. So cozzle mounts these read-only over the workspace, creating an empty file or folder first when one is missing, so the container cannot create it either:
+Why: your computer's `git` trusts everything in `.git`. A container that could write there could plant a setting, a hook, a `commondir` pointer or submodule metadata that runs a program the next time you use `git` on your computer. In a worktree, the main repository's `.git` folder is also mounted read-only at its own path. cozzle's own background `git` calls never run hooks, fsmonitor or transport helpers.
 
-- `.git/config`, `.git/hooks/`, `.git/info/`;
-- in a worktree: the `.git` pointer file, the main repository's `config`, `hooks/` and `info/`, and the worktree's own `config.worktree`, `commondir` and `gitdir`.
-
-In a worktree, the main repository's `.git` folder is mounted read-write at its own path, so commits, branches and the log work. cozzle's own background `git` calls never run hooks, fsmonitor or transport helpers.
+The working files themselves are repository content the agent can change, the same as an agent on your computer.
 
 ## Working, waiting and permission cards
 
