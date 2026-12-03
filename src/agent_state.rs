@@ -983,6 +983,7 @@ mod tests {
                     message: Some("Leap years now follow the 100 and 400 rules, and the date tests pass.".into()),
                     background: 1,
                     waits: true,
+                    prompt: 0,
                 })
             );
 
