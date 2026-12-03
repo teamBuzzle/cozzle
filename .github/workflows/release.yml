@@ -353,6 +353,8 @@ jobs:
       TAG: ${{ needs.version.outputs.tag }}
       GHOSTTY_VT_PREBUILT_MSVC: "1"
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+      # Some grammar crates pass GCC-style warning flags that cl.exe rejects; clang-cl takes them.
+      CC_x86_64_pc_windows_msvc: clang-cl
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

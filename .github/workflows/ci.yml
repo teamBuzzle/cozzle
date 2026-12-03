@@ -52,6 +52,8 @@ jobs:
         run: |
           echo "GHOSTTY_VT_PREBUILT_MSVC=1" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld" >> "$GITHUB_ENV"
+          # Some grammar crates pass GCC-style warning flags that cl.exe rejects; clang-cl takes them.
+          echo "CC_x86_64_pc_windows_msvc=clang-cl" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build
         run: cargo build --release --locked
