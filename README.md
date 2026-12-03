@@ -89,7 +89,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - System notifications can be turned off per kind (**Needs input**, **Turn done**, **Failures**), and so can their **Sound** ([details](docs/wiki/Settings.md#general)).
 - When several tabs resume the same Claude Code session, only the newest tab gets its state and notifications ([details](docs/wiki/AI-Agents.md#subagents)).
 - Each tab shows its unread count, and **Needs You** gathers every open request at the top of Notifications.
-- Permission card: answer a permission, question or plan approval with **Allow**, **Allow for Session**, **Deny** or an option row (for multiple choice, tick several and **Submit**); **Go to Terminal** opens the tab that asked, **×** closes the card, and it goes away once the request is answered anywhere. On macOS the system notification has the buttons too ([details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- Permission card: answer a permission, question or plan approval with **Allow**, **Allow for Session**, **Deny** or an option row (for multiple choice, tick several and **Submit**); **Go to Terminal** opens the tab that asked, **×** closes the card, and it goes away once the request is answered anywhere. On macOS and Linux the system notification has the buttons too ([details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Subagents are listed under the tab that started them, with their state: **Running**, **Needs Input**, **Done**, **Failed**, **Cancelled** or **Unknown**; click one to watch its live, read-only log beside the lead ([details](docs/wiki/AI-Agents.md#subagents)).
 - Agent team teammates open as terminal tabs beside their lead.
 - Agents control any tab by its ID: type into terminals, send keys such as Ctrl+C, wait for output, read an editor's unsaved text, save, reload and move tabs. Before an agent types into a terminal tab it did not create, a card asks you: **Allow**, **Allow for This Tab** or **Deny** ([details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
@@ -151,6 +151,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Language servers: completion, hover and signature cards, go to definition, find references and implementations, rename across files with a preview, format (also on save) and workspace symbols, all in the right-click menu and the command palette.
 - For the heaviest work, hand it to the agent beside the editor: **Ask Agent**, **Fix with Agent**, or Claude Code and Codex in a terminal.
 - Debugger for Python (debugpy) and C, C++, Rust and Swift (lldb-dap): breakpoints with conditions, step controls, call stack, variables, watch expressions and a debug console ([details](docs/wiki/File-Editor.md#debugger)).
+- Large files: up to 20 MB open for editing and up to 50 MB read-only, with long-line wrapping and language servers turned off where they would slow typing ([details](docs/wiki/File-Editor.md)).
 - Problems are shown inline, colored by severity, with the message at the end of the line.
 - A problem count in the corner; `F8` and `⇧F8` go to the next and previous problem.
 - Quick fixes for a problem, from its hover card or the keyboard.
