@@ -146,6 +146,13 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
     let with_sub = args.first().is_some_and(|c| WITH_SUB.contains(&c.as_str()));
     let opens = args.first().map(String::as_str) == Some("browser")
         && args.get(1).map(String::as_str) == Some("open");
+    // Subcommands whose operands are typed or sent text: an OTP or PIN is all digits, so
+    // there only element refs survive. Commands without a subcommand take free text too.
+    const TEXT_SUBS: &[&str] = &[
+        "fill", "type", "press", "eval", "call", "select", "dialog", "find", "send", "run",
+        "rename", "new", "ask",
+    ];
+    let free_text = !with_sub || args.get(1).is_some_and(|s| TEXT_SUBS.contains(&s.as_str()));
     let mut out = Vec::with_capacity(args.len());
     let mut i = 0;
     while i < args.len() {
@@ -172,7 +179,10 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
             out.push(a.clone());
         } else if opens && i == 2 {
             out.push(clean_url(a));
-        } else if is_ref(a) || a.parse::<u64>().is_ok() || KEYWORDS.contains(&a.as_str()) {
+        } else if is_ref(a)
+            || (!free_text && (a.parse::<u64>().is_ok() || KEYWORDS.contains(&a.as_str())))
+            || (free_text && with_sub && i == 2 && is_target(&args[0], a))
+        {
             out.push(a.clone());
         } else {
             out.push(REDACTED.to_owned());
@@ -180,6 +190,11 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
         i += 1;
     }
     out
+}
+
+/// The first operand of a text subcommand may name what it acts on: a tab number or `self`.
+fn is_target(cmd: &str, a: &str) -> bool {
+    cmd == "tab" && (a == "self" || a.parse::<u64>().is_ok())
 }
 
 fn is_ref(a: &str) -> bool {
@@ -278,6 +293,17 @@ mod tests {
             ["tab", "rename", "4", "redacted"]
         );
         assert_eq!(redact_args(&argv(&["search", "sk-live"])), ["search", "redacted"]);
+        // A numeric code typed or sent as text is a secret, not a count.
+        assert_eq!(
+            redact_args(&argv(&["browser", "fill", "e3", "482913"])),
+            ["browser", "fill", "e3", "redacted"]
+        );
+        assert_eq!(redact_args(&argv(&["browser", "type", "1234"])), ["browser", "type", "redacted"]);
+        assert_eq!(
+            redact_args(&argv(&["tab", "send", "2", "9911"])),
+            ["tab", "send", "2", "redacted"]
+        );
+        assert_eq!(redact_args(&argv(&["notify", "4321"])), ["notify", "redacted"]);
         assert_eq!(
             redact_args(&argv(&["browser", "scroll", "bottom", "--tab", "2"])),
             ["browser", "scroll", "bottom", "--tab", "2"]
