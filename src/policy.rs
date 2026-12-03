@@ -48,6 +48,7 @@ pub const KEYS: &[&str] = &[
     "remoteWorkspaces",
     "designMode",
     "agentLoginConfirm",
+    "agentContainers",
     "auditLog",
     "auditLogPath",
 ];
@@ -78,6 +79,7 @@ impl Policy {
                 "auditLog" => v.is_boolean(),
                 "auditLogPath" => v.as_str().is_some_and(|p| PathBuf::from(p).is_absolute()),
                 "fanOut" => v.as_u64().is_some(),
+                "agentContainers" => matches!(v.as_str(), Some("off" | "required")),
                 "allowedAgents" => v
                     .as_array()
                     .is_some_and(|a| a.iter().all(|id| id.as_str().is_some_and(|s| !s.is_empty()))),
@@ -126,6 +128,15 @@ impl Policy {
     #[allow(dead_code)] // app only
     pub fn design_mode(&self) -> bool {
         !self.off("designMode")
+    }
+
+    /// `agentContainers`: "off" turns agent containers off, "required" runs every agent cozzle starts in one.
+    #[allow(dead_code)] // app only
+    pub fn containers_allowed(&self) -> bool {
+        self.values.get("agentContainers").and_then(Value::as_str) != Some("off")
+    }
+    pub fn containers_required(&self) -> bool {
+        self.values.get("agentContainers").and_then(Value::as_str) == Some("required")
     }
 
     /// Whether cozzle integrates this agent (guide injection, skip-prompts flag, launch environment).
@@ -380,6 +391,20 @@ mod tests {
         let (_, dropped) = Policy::from_json(&json!({ "agentLoginConfirm": false }));
         assert_eq!(dropped, ["agentLoginConfirm"]);
         assert_eq!(Policy::default().fan_out_max(4), 4);
+    }
+
+    #[test]
+    fn agent_containers_off_or_required() {
+        let d = Policy::default();
+        assert!(d.containers_allowed() && !d.containers_required());
+        let (off, dropped) = Policy::from_json(&json!({ "agentContainers": "off" }));
+        assert!(dropped.is_empty() && !off.containers_allowed() && !off.containers_required());
+        let (req, _) = Policy::from_json(&json!({ "agentContainers": "required" }));
+        assert!(req.containers_allowed() && req.containers_required());
+        for bad in [json!(true), json!("on"), json!(1)] {
+            let (p, dropped) = Policy::from_json(&json!({ "agentContainers": bad }));
+            assert!(p.is_empty() && dropped == ["agentContainers"]);
+        }
     }
 
     #[test]

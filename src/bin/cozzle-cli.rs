@@ -706,6 +706,13 @@ fn agent_args(args: &[String]) -> String {
             .with_overlay(&settings::Overlay::load(&workspace_root()))
             .managed()
             .bypass_permissions;
+    // The organization runs agents only in containers: refuse on the host.
+    if let Some(refused) = container_refusal(
+        policy::current().containers_required(),
+        std::env::var("COZZLE_CONTAINER").ok().as_deref(),
+    ) {
+        return refused;
+    }
     // An agent the organization did not allow runs as typed: no guide, no flags, no environment.
     if !policy::current().agent_allowed(agent) {
         let mut out = vec![format!("command {path}")];
@@ -728,6 +735,17 @@ fn agent_args(args: &[String]) -> String {
             .map(|a| quote(a)),
     );
     out.join(" ")
+}
+
+/// The shell text that refuses a host launch when the policy requires containers. Only cozzle's own
+/// launches go through here; the container sets `COZZLE_CONTAINER=1`.
+fn container_refusal(required: bool, inside: Option<&str>) -> Option<String> {
+    (required && inside != Some("1")).then(|| {
+        format!(
+            "printf '%s\\n' {} >&2; false",
+            quote(&format!("cozzle: {}", i18n::tr("cli.container_required")))
+        )
+    })
 }
 
 /// 사용자 인자 앞에 cozzle 안내와 권한 옵션을 붙인 인자 목록.
@@ -1357,6 +1375,15 @@ fn guide_file(name: &str, text: &str) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn required_containers_refuse_host_launches() {
+        assert_eq!(container_refusal(false, None), None);
+        assert_eq!(container_refusal(true, Some("1")), None);
+        let refused = container_refusal(true, None).unwrap();
+        assert!(refused.starts_with("printf '%s\\n' 'cozzle: ") && refused.ends_with(" >&2; false"));
+        assert!(container_refusal(true, Some("0")).is_some());
+    }
 
     #[test]
     fn request_line_puts_the_token_first() {

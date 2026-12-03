@@ -77,6 +77,8 @@ use lsp_view::PaletteList;
 mod remote_view;
 #[path = "worktree_view.rs"]
 mod worktree_view;
+#[path = "container_view.rs"]
+mod container_view;
 
 /// 탭에 알림을 띄운 뒤 이만큼 안에 온 "마쳤다" 터미널 알림은 보내지 않는다.
 const DONE_QUIET: std::time::Duration = std::time::Duration::from_secs(90);
@@ -342,6 +344,9 @@ pub struct CozzleApp {
     bell_flash: Option<usize>,
     /// 설정의 셸 인자 칸.
     shell_args_input: Entity<InputState>,
+    container_image_input: Entity<InputState>,
+    /// Devcontainer builds the user agreed to this run: (workspace root, exact build command).
+    container_consent: Vec<(PathBuf, String)>,
     /// 탭마다 띄운 서브에이전트와 진행 보기.
     sub: subagent_view::Subagents,
     /// 파일 패널 아래 "AI 편집 중" 목록.
@@ -563,6 +568,21 @@ impl CozzleApp {
             }
         })
         .detach();
+        let container_image_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr("app.settings.container_image_placeholder"))
+                .default_value(settings.container_image.clone().unwrap_or_default())
+        });
+        cx.subscribe(&container_image_input, |this, input, event, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let image = input.read(cx).value().trim().to_owned();
+                let image = (!image.is_empty()).then_some(image);
+                if image != this.user_settings.container_image {
+                    this.write_settings(cx, |s| s.container_image = image);
+                }
+            }
+        })
+        .detach();
         let settings_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("app.settings.search")));
         cx.subscribe(&settings_search, |_, _, event, cx| {
@@ -718,6 +738,8 @@ impl CozzleApp {
             split_ui: Default::default(),
             bell_flash: None,
             shell_args_input,
+            container_image_input,
+            container_consent: Vec::new(),
             sub: Default::default(),
             ai: Default::default(),
             checkpoints: Default::default(),
@@ -745,6 +767,12 @@ impl CozzleApp {
             }
         });
         cx.on_app_quit(|this, cx| {
+            // Stop and remove agent containers; their config volumes stay.
+            for ws in &mut this.workspaces {
+                for tab in &mut ws.tabs {
+                    tab.container.take();
+                }
+            }
             crate::browser_data::save_session_cookies();
             crate::session::save(&this.saved_state(cx));
             // Sleep is not held back past the app.
@@ -3009,6 +3037,7 @@ impl CozzleApp {
                 )
             })
             .collect();
+        entries.extend(self.container_entries(workspace));
         entries.extend(self.worktree_entries(workspace));
         entries.extend(path_entries(root, None, tr("common.copy_path")));
         if self.workspaces.len() > 1 {
@@ -4027,10 +4056,20 @@ impl CozzleApp {
         if tab.terminal.is_some() || tab.kind != TabKind::Shell {
             return false;
         }
+        // A container tab runs the runtime directly: no host shell, cozzle env or terminal host
+        // (its container goes with the tab, not with a restart).
+        let container = tab.container.as_ref().map(|c| c.script.clone());
+        let (env, persistent) = if container.is_some() {
+            (Vec::new(), false)
+        } else {
+            (env, persistent)
+        };
         let mut options = LocalTerminalOptions::default()
             .with_cwd(WorkingDirectory::Path(tab.cwd.clone()))
             .with_engine(engine);
-        if let Some(target) = &remote {
+        if let Some(script) = container {
+            options = options.with_program(PathBuf::from("/bin/sh"), ["-c".to_owned(), script]);
+        } else if let Some(target) = &remote {
             let (program, args) = crate::remote::terminal_command(target);
             options = options
                 .with_program(program, args)
@@ -4590,6 +4629,11 @@ impl CozzleApp {
                     self.workspaces[workspace].remote_error = Some(tr(key).to_owned());
                 }
                 if status.is_abnormal() {
+                    let title = if self.workspaces[workspace].tabs[index].container.is_some() {
+                        tr(crate::container::exit_key(status.code()))
+                    } else {
+                        tr("app.terminal.abnormal_exit")
+                    };
                     let code = status
                         .code()
                         .map_or(tr("app.terminal.signal").into(), |c| c.to_string());
@@ -4598,7 +4642,7 @@ impl CozzleApp {
                         Some(crate::notify::Target::Workspace(
                             self.workspaces[workspace].root.clone(),
                         )),
-                        tr("app.terminal.abnormal_exit"),
+                        title,
                         tr_args(
                             "app.terminal.exit_code",
                             &[("name", &self.workspaces[workspace].name), ("code", &code)],
@@ -5796,6 +5840,9 @@ fn tab_name(tab: &crate::workspace::Tab) -> Option<String> {
 
 /// 탭 아이콘. 브라우저는 페이지 파비콘, 터미널은 앞에서 도는 프로그램, 없으면 종류 아이콘.
 fn tab_visual(tab: &crate::workspace::Tab, size: f32, cx: &App) -> AnyElement {
+    if tab.container.is_some() {
+        return icon("container", size, theme::accent()).into_any_element();
+    }
     if let Some(favicon) = tab.browser.as_ref().and_then(|b| b.read(cx).favicon(cx)) {
         return img(favicon)
             .size(px(size))
@@ -8306,7 +8353,8 @@ impl CozzleApp {
                 tabs: ws
                     .tabs
                     .iter()
-                    .filter(|tab| tab.leader.is_none())
+                    // Container tabs are not restored: the container ends with the tab.
+                    .filter(|tab| tab.leader.is_none() && tab.container.is_none())
                     .enumerate()
                     .map(|(t, tab)| {
                         let cwd = tab

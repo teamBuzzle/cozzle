@@ -61,6 +61,7 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 | `editorAgentActions` | `false` | **Fix with Agent** and **Ask Agent** in the file editor, sending diff comments from source control, and sending failing checks or review comments to an agent, are turned off. |
 | `remoteWorkspaces` | `false` | **Open Remote Folder…** is turned off, and remote workspaces that are restored or already open do not connect (their row says **Turned off by your organization**). |
 | `designMode` | `false` | **Design Mode** in the browser toolbar and `cozzle browser design on` are turned off; a pick made before the policy arrived is not sent. |
+| `agentContainers` | `"off"` or `"required"` | [Agents in containers](Agent-Containers.md): `"off"` disables **New Agent in Container**; `"required"` starts the worktree agents in a container and makes cozzle's own agent launch (the `claude`, `codex` and other agent commands in cozzle terminals) refuse to run on the host. A command run another way, such as `command claude`, is not stopped. |
 | `agentLoginConfirm` | `true` | **Ask before agents use saved logins** is forced on; the Settings row is locked. |
 | `auditLog` | `true` or `false` | Forces the [audit log](#audit-log) on or off. |
 | `auditLogPath` | absolute path | Where the audit log is written. |
@@ -119,7 +120,7 @@ cozzle reads `HKLM\Software\Policies\Buzzle\cozzle` (with `reg query`). Set it w
 | `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `agentLoginConfirm`, `auditLog` | `REG_DWORD` (`0` off, `1` on) |
 | `fanOut` | `REG_DWORD` |
 | `allowedAgents` | `REG_MULTI_SZ`, or `REG_SZ` with ids separated by commas |
-| `auditLogPath` | `REG_SZ` |
+| `auditLogPath`, `agentContainers` | `REG_SZ` |
 
 ```reg
 Windows Registry Editor Version 5.00

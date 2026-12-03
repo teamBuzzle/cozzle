@@ -54,6 +54,8 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 **ワークスペース、タブ、ペイン** （[詳細](docs/wiki/Workspaces-and-Tabs.md)）
 - 複数のプロジェクトフォルダをワークスペースとして開けます。タブはワークスペースごとに持ちます。
 - **リモートフォルダを開く…** で `user@host:/パス` をシステムの `ssh` で開けます。ターミナルとエージェントはそのホストで動き、再起動後も再接続します。ファイル・検索・ソース管理のパネルとエディタも同じ接続でサーバー上のファイルと Git を扱います（[詳細](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
+- **リモートフォルダを開く…** で `user@host:/パス` をシステムの `ssh` で開けます。ターミナルとエージェントはそのホストで動き、再起動後も再接続します(ファイルと Git のパネルはローカルフォルダのみ)（[詳細](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
+- **コンテナで新しいエージェント** は Claude Code や Codex を、ワークスペースフォルダだけが見える `docker`・`podman` コンテナで動かします。ホームフォルダ、SSH 鍵、ほかのリポジトリは見えず、すべての capability を外し、ログインはボリュームに残ります（[詳細](docs/wiki/Agent-Containers.md)）。
 - タブは 4 種類: ターミナル、ブラウザ、Git グラフ、ファイルエディタ。
 - 画面をペインに分割でき、ペインごとにタブバーがあります。タブをペインの端にドラッグするとそこで分割され、境界をドラッグするとサイズが変わります。
 - タブの名前変更、並べ替え、複製、クローズ。タブのアイコンは中のプログラムやページを表します。

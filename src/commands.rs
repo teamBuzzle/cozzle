@@ -468,6 +468,11 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) {
         let args = Args::parse(&request.args);
+        // A container tab's token reaches only its own hooks and notifications.
+        if request.scope.is_some() && !crate::ipc::scoped_allows(args.word(0)) {
+            reply.try_send(Err("not allowed from a container".into())).ok();
+            return;
+        }
         let mut secret = request.secret;
         self.sync_split();
         // 셸의 탭 번호는 앱을 다시 켜면 낡는다. 호스트 터미널 번호를 아는 탭이 있으면 그쪽이 맞다.

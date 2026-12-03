@@ -102,6 +102,9 @@ pub struct Tab {
     /// `tab new --run`으로 띄운 명령. 같은 폴더·같은 명령의 `tab new`가 이 탭을 다시 쓴다.
     pub run: Option<String>,    /// Extra environment for the shell, such as the fan-out prompt (`COZZLE_PROMPT`). Not saved.
     pub env: Vec<(String, String)>,
+    /// Set for an agent in a container: the terminal runs the container. Not saved; dropping it removes
+    /// the container.
+    pub container: Option<crate::container::Running>,
 }
 
 impl Tab {
@@ -150,6 +153,7 @@ impl Tab {
             leader: None,
             run: None,
             env: Vec::new(),
+            container: None,
         }
     }
 }

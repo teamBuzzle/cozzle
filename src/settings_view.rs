@@ -141,6 +141,15 @@ const SECTIONS: &[Section] = &[
         rows: &[(AGENTS, "app.settings.agents")],
     },
     Section {
+        tab: SettingsTab::Agent,
+        title: Some("app.settings.containers"),
+        advanced: true,
+        rows: &[
+            ("containerImage", "app.settings.container_image"),
+            ("containerNetwork", "app.settings.container_network"),
+        ],
+    },
+    Section {
         tab: SettingsTab::Terminal,
         title: None,
         advanced: false,
@@ -1247,6 +1256,22 @@ impl CozzleApp {
                 )
                 .into_any_element()
             }
+            "containerImage" => row_frame(
+                key,
+                None,
+                self.row_label(key, title, None, None, cx),
+                div().w(px(220.)).child(Input::new(&self.container_image_input)),
+            )
+            .into_any_element(),
+            "containerNetwork" => self.choices(
+                key,
+                title,
+                None,
+                settings::CONTAINER_NETWORKS,
+                s.container_network,
+                cx,
+                |s, v| s.container_network = v,
+            ),
             "terminalScrollback" => self.choices(
                 key,
                 title,

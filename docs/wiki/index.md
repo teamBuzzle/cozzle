@@ -20,6 +20,7 @@ English pages are the default. Each page has a Korean version with the suffix `-
 * [Git graph](Git-Graph.md) - How to read the Git graph tab, check out branches and commits, create branches and search commits.
 * [GitHub pull requests and issues](GitHub.md) - The branch's pull request, checks and review comments in the Git panel, creating and merging pull requests, sending failures and comments to an agent, and starting agents from issues.
 * [File editor](File-Editor.md) - How to open, edit and save files in editor tabs.
+* [Agents in containers](Agent-Containers.md) - How to run Claude Code or Codex in an isolated docker or podman container that sees only the workspace folder, what is isolated, how to log in once, and what does not work there.
 * [AI agents](AI-Agents.md) - How cozzle works with Claude Code and Codex: the added guide, subagents, permissions, keeping awake and the usage display.
 * [FAQ and troubleshooting](FAQ.md) - Fixes for common cozzle problems, listed by symptom, and the known limitations.
 
@@ -47,6 +48,7 @@ English pages are the default. Each page has a Korean version with the suffix `-
 * [Git 그래프](Git-Graph-ko.md) - Git 그래프 탭을 읽고, 브랜치·커밋을 체크아웃하고, 브랜치를 만들고, 커밋을 찾는 법입니다.
 * [GitHub 풀 리퀘스트와 이슈](GitHub-ko.md) - Git 패널에서 브랜치의 풀 리퀘스트·검사·리뷰 댓글을 보고, 풀 리퀘스트를 만들고 병합하고, 실패와 댓글을 에이전트에 보내고, 이슈에서 에이전트를 시작하는 법입니다.
 * [파일 편집기](File-Editor-ko.md) - 편집 탭에서 파일을 열고 고치고 저장하는 법입니다.
+* [컨테이너 안의 에이전트](Agent-Containers-ko.md) - Claude Code·Codex를 워크스페이스 폴더만 보이는 docker·podman 컨테이너에서 돌리는 법, 무엇이 막히는지, 한 번 로그인하는 법, 그 안에서 안 되는 것을 다룹니다.
 * [AI 에이전트](AI-Agents-ko.md) - cozzle이 Claude Code·Codex와 함께 동작하는 방식: 붙이는 안내, 서브에이전트, 권한, 잠자기 막기, 사용량 표시를 다룹니다.
 * [자주 묻는 질문·문제 해결](FAQ-ko.md) - 증상별 cozzle 문제 해결 방법과 알려진 한계를 정리합니다.
 * [cozzle 명령](Cozzle-CLI-ko.md) - cozzle 터미널에서 앱을 다루는 cozzle 명령 전체 레퍼런스입니다.

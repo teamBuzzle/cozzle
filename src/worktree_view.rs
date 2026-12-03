@@ -101,12 +101,20 @@ impl CozzleApp {
             return;
         };
         let branch = self.worktree_input.read(cx).value().trim().to_owned();
-        let run = agent.map(|a| match a {
-            Agent::Claude => "claude".to_owned(),
-            Agent::Codex => "codex".to_owned(),
+        let id = agent.map(|a| match a {
+            Agent::Claude => crate::agent_cli::CLAUDE,
+            Agent::Codex => crate::agent_cli::CODEX,
         });
-        if let Err(error) = self.start_worktree(&origin, Some(&branch), run, None, None, true, window, cx) {
-            self.alert(tr("worktree.failed"), error, true);
+        // When the organization requires containers, the worktree's agent starts in one.
+        let contained = crate::policy::current().containers_required();
+        let run = id.filter(|_| !contained).map(str::to_owned);
+        match self.start_worktree(&origin, Some(&branch), run, None, None, true, window, cx) {
+            Ok(started) => {
+                if let (Some(id), true, Some(w)) = (id, contained, started["workspace"].as_u64()) {
+                    self.open_container_agent(w as usize - 1, id, window, cx);
+                }
+            }
+            Err(error) => self.alert(tr("worktree.failed"), error, true),
         }
         cx.notify();
     }

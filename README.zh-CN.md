@@ -54,6 +54,8 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 **工作区、标签页和窗格**（[详情](docs/wiki/Workspaces-and-Tabs.md)）
 - 可以把多个项目文件夹作为工作区打开，每个工作区有自己的标签页。
 - **打开远程文件夹…** 通过系统的 `ssh` 打开 `user@host:/路径`：终端和智能体在该主机上运行，重启后会重新连接；文件、搜索、源代码管理面板和编辑器也通过同一连接处理服务器上的文件和 Git（[详情](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
+- **打开远程文件夹…** 通过系统的 `ssh` 打开 `user@host:/路径`：终端和智能体在该主机上运行，重启后会重新连接（文件和 Git 面板仅限本地文件夹）（[详情](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
+- **在容器中新建智能体** 在只能看到工作区文件夹的 `docker` 或 `podman` 容器中运行 Claude Code 或 Codex：看不到主目录、SSH 密钥和其他仓库，去掉所有 capability，登录保存在卷中（[详情](docs/wiki/Agent-Containers.md)）。
 - 标签页有四种：终端、浏览器、Git 图和文件编辑器。
 - 把视图拆分成多个窗格，每个窗格有自己的标签栏；把标签页拖到窗格边缘即可在那里拆分，拖动边界可以调整大小。
 - 重命名、排序、复制和关闭标签页；标签页图标显示其中的程序或页面。

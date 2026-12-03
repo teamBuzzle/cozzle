@@ -68,6 +68,7 @@ Releases가 비어 있으면 아직 첫 릴리스 전이니 직접 빌드하세�
 
 **에이전트**
 - [AI 에이전트](AI-Agents-ko.md): Claude Code·Codex 연동, 서브에이전트, 권한
+- [컨테이너 안의 에이전트](Agent-Containers-ko.md): 워크스페이스만 보이는 docker·podman 컨테이너에서 에이전트 실행
 - [cozzle 명령](Cozzle-CLI-ko.md): `cozzle` 명령 레퍼런스
 
 **참고**

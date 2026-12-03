@@ -54,6 +54,8 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 **워크스페이스, 탭, 화면 나누기** ([자세히](docs/wiki/Workspaces-and-Tabs-ko.md))
 - 프로젝트 폴더 여러 개를 워크스페이스로 열고, 워크스페이스마다 탭을 따로 둡니다.
 - **원격 폴더 열기…**로 `user@host:/경로`를 시스템 `ssh`로 엽니다. 터미널과 에이전트가 그 호스트에서 돌고 다시 켜도 다시 연결됩니다. 파일·검색·소스 제어 패널과 편집기도 같은 연결로 서버의 파일과 Git을 다룹니다([자세히](docs/wiki/Workspaces-and-Tabs-ko.md#ssh-원격-폴더)).
+- **원격 폴더 열기…**로 `user@host:/경로`를 시스템 `ssh`로 엽니다. 터미널과 에이전트가 그 호스트에서 돌고 다시 켜도 다시 연결됩니다. 파일·Git 패널은 아직 로컬 폴더만 지원합니다([자세히](docs/wiki/Workspaces-and-Tabs-ko.md#ssh-원격-폴더)).
+- **컨테이너에서 새 에이전트**는 Claude Code·Codex를 워크스페이스 폴더만 보이는 `docker`·`podman` 컨테이너에서 돌립니다. 홈 폴더, SSH 키, 다른 저장소는 보이지 않고 모든 capability를 빼며, 로그인은 볼륨에 남습니다([자세히](docs/wiki/Agent-Containers-ko.md)).
 - 탭은 네 가지입니다: 터미널, 브라우저, Git 그래프, 파일 편집기.
 - 화면을 여러 칸으로 나누고 칸마다 탭 줄을 둡니다. 탭을 칸 가장자리로 끌면 그쪽으로 나뉘고, 경계를 끌면 크기가 바뀝니다.
 - 탭 이름 바꾸기, 순서 바꾸기, 복제, 닫기. 탭 아이콘은 그 안의 프로그램이나 페이지를 보여 줍니다.

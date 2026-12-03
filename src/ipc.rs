@@ -38,6 +38,36 @@ pub struct Request {
     /// `browser login save`가 표준 입력으로 받은 비밀값. 인자(`args`)에 두지 않아
     /// 명령 줄처럼 다루는 곳(로그·오류 글)에 섞이지 않는다.
     pub secret: Option<crate::logins::Secret>,
+    /// Set when a container tab's scoped token sent it: that tab, which `tab` then also names.
+    pub scope: Option<usize>,
+}
+
+/// Tokens handed to container tabs: each may only send that tab's hook and notify requests.
+static SCOPED: std::sync::Mutex<Vec<(String, usize)>> = std::sync::Mutex::new(Vec::new());
+
+/// A new token for `tab` alone. Ends with `revoke`.
+pub fn scoped_token(tab: usize) -> String {
+    let token = token();
+    SCOPED.lock().unwrap_or_else(|e| e.into_inner()).push((token.clone(), tab));
+    token
+}
+
+pub fn revoke(token: &str) {
+    SCOPED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(t, _)| t != token);
+}
+
+fn scope_of(token: &str) -> Option<usize> {
+    SCOPED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(t, _)| same_token(t, token))
+        .map(|(_, tab)| *tab)
+}
+
+/// The only commands a scoped token may send.
+pub fn scoped_allows(command: Option<&str>) -> bool {
+    matches!(command, Some("ask" | "ask-done" | "notify"))
 }
 
 pub type Reply = smol::channel::Sender<Result<Value, String>>;
@@ -301,7 +331,7 @@ fn read_request(
         .strip_prefix(b"{\"token\":\"".as_slice())
         .and_then(|t| t.strip_suffix(b"\"".as_slice()))
         .and_then(|t| std::str::from_utf8(t).ok());
-    if !token.is_some_and(|t| same_token(t, expected)) {
+    if !token.is_some_and(|t| same_token(t, expected) || scope_of(t).is_some()) {
         return Err(TOKEN_ERROR.to_owned());
     }
     authed();
@@ -378,9 +408,12 @@ fn peer_closed(stream: &TcpStream) -> bool {
 fn parse(line: &str, expected: &str) -> Result<Request, String> {
     let mut value: Value =
         serde_json::from_str(line).map_err(|e| format!("요청 형식이 잘못됐습니다: {e}"))?;
-    if !same_token(value["token"].as_str().unwrap_or(""), expected) {
-        return Err(TOKEN_ERROR.to_owned());
-    }
+    let sent = value["token"].as_str().unwrap_or("");
+    let scope = if same_token(sent, expected) {
+        None
+    } else {
+        Some(scope_of(sent).ok_or_else(|| TOKEN_ERROR.to_owned())?)
+    };
     let args = value["args"]
         .as_array()
         .map(|a| {
@@ -389,8 +422,9 @@ fn parse(line: &str, expected: &str) -> Result<Request, String> {
                 .collect()
         })
         .unwrap_or_default();
-    let tab = value["tab"].as_str().and_then(|t| t.parse().ok());
-    let term = value["term"].as_str().and_then(|t| t.parse().ok());
+    // A scoped request always speaks for its own tab.
+    let tab = scope.or_else(|| value["tab"].as_str().and_then(|t| t.parse().ok()));
+    let term = value["term"].as_str().and_then(|t| t.parse().ok()).filter(|_| scope.is_none());
     // 글을 복사하지 않고 꺼내 와 비밀값이 한 군데에만 남게 한다.
     let mut raw = value["secret"].take();
     let secret = raw.is_object().then(|| {
@@ -408,6 +442,7 @@ fn parse(line: &str, expected: &str) -> Result<Request, String> {
         tab,
         term,
         secret,
+        scope,
     })
 }
 
@@ -456,6 +491,21 @@ mod tests {
         let (read, authed, took) = read_from(slow, Duration::from_millis(100));
         assert!(read.is_err() && !authed);
         assert!(took < Duration::from_millis(600), "{took:?}");
+    }
+
+    #[test]
+    fn scoped_token_speaks_only_for_its_tab() {
+        let token = scoped_token(41);
+        let line = format!(r#"{{"token":"{token}","args":["ask","{{}}"],"tab":"3","term":"12"}}"#);
+        let request = parse(&line, "main").unwrap();
+        assert_eq!((request.scope, request.tab, request.term), (Some(41), Some(41), None));
+        assert!(scoped_allows(Some("ask")) && scoped_allows(Some("notify")));
+        for other in ["browser", "tab", "settings", "open", "worktree", "status"] {
+            assert!(!scoped_allows(Some(other)), "{other}");
+        }
+        assert_eq!(parse(r#"{"token":"main","args":[]}"#, "main").unwrap().scope, None);
+        revoke(&token);
+        assert!(parse(&line, "main").is_err());
     }
 
     #[test]

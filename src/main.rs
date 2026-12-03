@@ -27,6 +27,7 @@ mod browser_world;
 mod code_editor;
 mod editor_agent;
 mod conflicts;
+mod container;
 mod extensions;
 mod file_ops;
 mod ghostty;

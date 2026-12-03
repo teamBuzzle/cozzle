@@ -83,6 +83,11 @@ pub const EDITOR_AGENTS: Choices = &[
     ("codex", "settings.editor_agent.codex"),
     ("ask", "settings.editor_agent.ask"),
 ];
+pub const CONTAINER_NETWORKS: Choices = &[
+    ("on", "settings.container_network.on"),
+    ("off", "settings.container_network.off"),
+];
+
 pub const BELLS: Choices = &[
     ("off", "settings.bell.off"),
     ("sound", "settings.bell.sound"),
@@ -138,6 +143,10 @@ pub struct Settings {
     pub keep_awake: bool,
     /// 터미널을 앱과 따로 도는 호스트에 띄워 앱을 다시 켜도(업데이트·충돌) 셸과 프로그램이 살아 있게 한다. 화면에 없는 설정.
     pub persistent_terminals: bool,
+    /// Image for agents in a container when the workspace has no devcontainer image. User file only.
+    pub container_image: Option<String>,
+    /// Network for agent containers: "on" or "off". User file only.
+    pub container_network: &'static str,
     /// 앱 안 알림을 운영체제 알림으로도 띄운다.
     pub system_notifications: bool,
     /// Per-kind system notifications, under the master switch above.
@@ -911,6 +920,8 @@ impl Settings {
             bypass_permissions: flag("bypassPermissions", false),
             keep_awake: flag("keepAwake", true),
             persistent_terminals: flag("persistentTerminals", true),
+            container_image: text(&value["containerImage"]),
+            container_network: pick(&value["containerNetwork"], CONTAINER_NETWORKS),
             system_notifications: flag("systemNotifications", true),
             notify_needs_input: flag("notifyNeedsInput", true),
             notify_turn_done: flag("notifyTurnDone", true),
@@ -1074,6 +1085,8 @@ impl Settings {
             "bypassPermissions": self.bypass_permissions,
             "keepAwake": self.keep_awake,
             "persistentTerminals": self.persistent_terminals,
+            "containerImage": self.container_image,
+            "containerNetwork": self.container_network,
             "systemNotifications": self.system_notifications,
             "notifyNeedsInput": self.notify_needs_input,
             "notifyTurnDone": self.notify_turn_done,
