@@ -2,6 +2,27 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.17.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.17.0) - 2026-12-03
+
+### Features
+
+- **settings:** Add a Scroll speed row for terminalScrollMultiplier ([1c0dcd8](https://github.com/teamBuzzle/cozzle/commit/1c0dcd837084feb29719dea7be02b348775e8fd2))
+- **notifications:** Add per-kind switches and a sound switch under system notifications ([d41b334](https://github.com/teamBuzzle/cozzle/commit/d41b3341d0fa86f8836628397c51a32eec9eea3e))
+- **editor:** Add editorAgentTimeout for one-shot Fix with Agent / Ask Agent runs ([3830717](https://github.com/teamBuzzle/cozzle/commit/3830717994143bdde05905995f80a6f958808c5d))
+- **policy:** Add off-only remoteWorkspaces and designMode keys ([23dd4d9](https://github.com/teamBuzzle/cozzle/commit/23dd4d9801a1177ceb5b0428708f2892b3e18937))
+- **policy:** Add on-only agentLoginConfirm key that locks the saved-login prompt on ([ab2b1ce](https://github.com/teamBuzzle/cozzle/commit/ab2b1ced070244393e9608877cfb643b363a11ec))
+- **settings:** Edit your own settings by default and make project overrides an explicit choice ([d90f505](https://github.com/teamBuzzle/cozzle/commit/d90f5055eb6b4eb8adf93f2360af62125b6a0336))
+
+### Bug fixes
+
+- **agent:** Show only the state on sidebar subagent rows, not a ticking time ([c5ce9df](https://github.com/teamBuzzle/cozzle/commit/c5ce9df57323751c354e85cc50203c49ce8a96a7))
+- **agent:** Drop the running time from the subagent tab header too ([6844aa9](https://github.com/teamBuzzle/cozzle/commit/6844aa9eefcda0fff62f71f7408de674a74d5e3e))
+- **permissions:** Ask for camera and microphone before sending users to an empty settings pane ([215c3f1](https://github.com/teamBuzzle/cozzle/commit/215c3f1886c6e57e00368166fbc453ecca6e0da4))
+- **settings:** Keep current values when the user file does not parse and never overwrite it ([ca25e24](https://github.com/teamBuzzle/cozzle/commit/ca25e246a874501aa499f18a81f7c3c7c132e666))
+- **browser:** Ask before agents use saved logins by default ([c8de908](https://github.com/teamBuzzle/cozzle/commit/c8de908773712a01ce31385252126a1c2c730853))
+- **settings:** Hide the per-kind notification switches while system notifications are off ([ccfa623](https://github.com/teamBuzzle/cozzle/commit/ccfa62363855ed0b9088d7a258ca5d89753612c9))
+- **agent:** Give a shared Claude Code session's events only to the owner's tab ([351c3f0](https://github.com/teamBuzzle/cozzle/commit/351c3f0175b7cff2e653a1f9f7d18fb87b0a43e4))
+
 ## [0.16.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.16.1) - 2026-12-03
 
 ### Bug fixes
