@@ -201,6 +201,8 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 
 **CLI는 로컬 전용이고 범위가 좁습니다.** `cozzle` 명령은 이 컴퓨터 안에서만 앱에 닿고, cozzle이 연 터미널만 받는 무작위 토큰을 씁니다. 다른 컴퓨터에서는 닿을 수 없고, 토큰이 없는 요청은 거절합니다. ([자세히](docs/wiki/Security-and-Privacy-ko.md#cozzle-cli-통로))
 
+**업데이트는 서명돼 있습니다.** 릴리스마다 체크섬 파일을 팀의 자체 키로 서명하고, 서명이나 체크섬이 맞지 않는 업데이트는 설치하지 않습니다. ([자세히](docs/wiki/Security-and-Privacy-ko.md#업데이트-서명))
+
 **cozzle이 디스크에 남기는 것.** 설정, 복원 상태, 그리고 로그인이 유지되도록 브라우저 쿠키와 사이트 데이터를 남깁니다. Claude·Codex 토큰과 키는 저장하지 않습니다. 설정 → 브라우저 → 고급 → 사이트 데이터 → **지우기…**로 브라우저 데이터를 지웁니다. ([파일 전체 목록](docs/wiki/Security-and-Privacy-ko.md#디스크에-남는-것))
 
 **에이전트는 저장한 비밀번호를 보지 못하고, 로그인 정보 저장은 macOS에서만 됩니다.** 비밀번호는 macOS 키체인에 두는데, 키체인 항목은 저장한 앱에 묶입니다. Linux와 Windows의 비밀번호 저장소는 같은 사용자로 도는 앱이면 읽을 수 있어서 cozzle은 거기에 저장하지 않습니다. 에이전트는 정확히 그 사이트에서 채우기만 하고 읽지 못하며, 패스키 요청은 사용자만 시작할 수 있습니다. ([자세히](docs/wiki/Browser-ko.md#저장한-로그인))

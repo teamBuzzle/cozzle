@@ -201,6 +201,8 @@ Todos os atalhos, e as teclas para Linux e Windows, estão em [Keyboard shortcut
 
 **A CLI é local e restrita.** O comando `cozzle` alcança o app apenas neste computador, com um token aleatório que só os terminais abertos pelo cozzle recebem. Outros computadores não conseguem alcançá-lo, e requisições sem o token são rejeitadas. ([detalhes](docs/wiki/Security-and-Privacy.md#the-cozzle-cli-channel))
 
+**As atualizações são assinadas.** O arquivo de somas de cada versão é assinado com a chave própria da equipe, e o cozzle não instala uma atualização cuja assinatura ou soma não confira. ([detalhes](docs/wiki/Security-and-Privacy.md#update-signatures))
+
 **O que o cozzle guarda no disco.** Configurações, o estado de restauração e os cookies e dados de sites do navegador, para você continuar conectado. O cozzle nunca guarda tokens ou chaves do Claude ou do Codex. Configurações → Navegador → Avançado → Dados de sites → **Limpar…** remove os dados do navegador. ([todos os arquivos](docs/wiki/Security-and-Privacy.md#what-stays-on-disk))
 
 **Os agentes nunca veem as senhas salvas, e os logins salvos existem só no macOS.** As senhas ficam nas Chaves do macOS, onde cada item pertence ao app que o salvou. No Linux e no Windows, qualquer app que rode como o mesmo usuário consegue ler os cofres de senhas, por isso o cozzle não salva logins neles. Os agentes podem preencher um login no site exato, mas não lê-lo, e só você pode iniciar um pedido de chave-senha. ([detalhes](docs/wiki/Browser.md#saved-logins))

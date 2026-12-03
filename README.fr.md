@@ -201,6 +201,8 @@ Tous les raccourcis, ainsi que les touches pour Linux et Windows, sont dans [Key
 
 **La CLI est locale et cloisonnée.** La commande `cozzle` n'atteint l'application que sur cet ordinateur, avec un jeton aléatoire que seuls les terminaux ouverts par cozzle reçoivent. Les autres ordinateurs ne peuvent pas l'atteindre, et les requêtes sans jeton sont rejetées. ([détails](docs/wiki/Security-and-Privacy.md#the-cozzle-cli-channel))
 
+**Les mises à jour sont signées.** Le fichier de sommes de contrôle de chaque version est signé avec la clé de l'équipe, et cozzle refuse d'installer une mise à jour dont la signature ou la somme ne correspond pas. ([détails](docs/wiki/Security-and-Privacy.md#update-signatures))
+
 **Ce que cozzle garde sur le disque.** Les réglages, l'état de restauration, ainsi que les cookies et les données de sites du navigateur pour que vous restiez connecté. cozzle n'enregistre jamais de jetons ni de clés Claude ou Codex. Réglages → Navigateur → Avancé → Données de sites → **Effacer…** supprime les données du navigateur. ([tous les fichiers](docs/wiki/Security-and-Privacy.md#what-stays-on-disk))
 
 **Les agents ne voient jamais les mots de passe enregistrés, et les identifiants enregistrés n'existent que sur macOS.** Les mots de passe restent dans le Trousseau de macOS, où un élément appartient à l'application qui l'a enregistré. Sous Linux et Windows, toute application exécutée par le même utilisateur peut lire les coffres de mots de passe ; cozzle n'y enregistre donc pas d'identifiants. Les agents peuvent saisir un identifiant sur le site exact, mais pas le lire, et vous seul pouvez lancer une demande de clé d'accès. ([détails](docs/wiki/Browser.md#saved-logins))

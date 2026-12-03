@@ -50,6 +50,12 @@ sources:
   - id: license
     resource: https://github.com/teamBuzzle/cozzle/blob/main/LICENSE
     title: "LICENSE"
+  - id: release
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/release.yml
+    title: ".github/workflows/release.yml"
+  - id: install
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/scripts/install.sh
+    title: "scripts/install.sh"
 ---
 
 [English](Security-and-Privacy.md) | 한국어
@@ -70,7 +76,7 @@ cozzle이 스스로 보내는 요청은 프로필 이미지와 업데이트 확�
 | 〃 (작성자가 GitHub noreply 주소일 때) | `avatars.githubusercontent.com`, `github.com` | 주소에 이미 들어 있는 GitHub 사용자 번호나 로그인 |
 | 〃 (저장소 `origin`이 github.com일 때) | `GET https://api.github.com/repos/<소유자>/<저장소>/commits?per_page=100`, 찾지 못한 작성자는 10명까지 `&sha=<해시>`로 한 번 더. 받은 주소의 이미지는 `avatars.githubusercontent.com` | 저장소 이름과 커밋 해시. 이메일과 로그인 토큰은 보내지 않습니다 |
 | 켜고 10초 뒤, 그 뒤 6시간마다, 메뉴에서 **업데이트 확인…**을 누를 때 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | 없음. 로그인 정보 없이 `User-Agent: cozzle/<버전>` 헤더만 붙습니다 |
-| 업데이트 카드에서 **지금 업데이트**를 누를 때 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | 없음. 릴리스 zip과 `SHA256SUMS.txt`를 받습니다 |
+| 업데이트 카드에서 **지금 업데이트**를 누를 때 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | 없음. 릴리스 zip, `SHA256SUMS.txt`, `SHA256SUMS.txt.sig`를 받습니다 |
 | 소스에서 빌드한 앱의 업데이트 카드에서 **설치**를 누를 때 | `raw.githubusercontent.com`, 이어서 위 릴리스 호스트 | 없음. 눈에 보이는 터미널 탭에서 `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh \| sh`를 실행합니다 |
 
 프로필 이미지는 `~/.cache/cozzle/avatars-v2/`에 둡니다. "이미지 없음" 응답은 하루 동안 기억하고, 네트워크 오류는 기억하지 않습니다.
@@ -86,6 +92,14 @@ Claude 사용량을 얻으려고 보내는 요청은 없습니다. [Claude 사�
 - 소스 제어의 **올리기**(`git push`), 터미널에서 실행한 명령, Claude Code·Codex 자신의 통신.
 
 두 요청은 `HTTPS_PROXY`·`ALL_PROXY`·`NO_PROXY`를 따릅니다. macOS에서 이 값 없이(Dock에서) 앱을 열면 시스템 프록시를 `curl`에 넘깁니다. 터미널은 프록시와 인증서 변수를 그대로 받습니다. [조직에서 쓰기](For-Organizations-ko.md#프록시와-회사-루트-인증서)를 보세요.
+
+## 업데이트 서명
+
+릴리스마다 `SHA256SUMS.txt`를 팀의 자체 Ed25519 키로 서명하고 서명을 `SHA256SUMS.txt.sig`로 올립니다. 키가 없으면 서명 없는 파일을 올리지 않고 릴리스가 실패합니다.[^release]
+
+- **지금 업데이트**는 두 파일을 받아 cozzle에 들어 있는 공개 키로 서명을 확인한 뒤, 받은 zip을 서명된 해시와 맞춰 봅니다. 둘 중 하나라도 맞지 않으면 받은 파일을 지우고 아무것도 설치하지 않으며, 업데이트 카드에 까닭을 보여 줍니다. 서명이 없는 릴리스도 설치하지 않습니다.[^update]
+- 설치 스크립트도 `openssl`이 Ed25519 키를 읽을 수 있으면(OpenSSL 3. 대부분의 Linux와 Homebrew에 있음) 서명을 확인합니다. macOS에 기본으로 든 `openssl`은 읽지 못해서, 그때는 SHA-256 체크섬만 확인하고 그렇다고 알립니다.[^install]
+- Homebrew로 설치했으면 계속 `brew`로, winget으로 설치했으면 `winget`으로 업데이트합니다.
 
 ## Claude 사용량을 얻는 방식
 
@@ -215,3 +229,5 @@ cozzle은 [MIT 라이선스](https://github.com/teamBuzzle/cozzle/blob/main/LICE
 [^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
 [^license]: [LICENSE](../../LICENSE)
 [^settings]: [src/settings.rs](../../src/settings.rs)
+[^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
+[^install]: [scripts/install.sh](../../scripts/install.sh)

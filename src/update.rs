@@ -34,6 +34,12 @@ const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 const MAX_SMALL: u64 = 1024 * 1024;
 /// 카드에 보이는 릴리스 노트 글자 수 상한.
 const MAX_NOTES: usize = 20_000;
+/// Raw ed25519 public key that signs every release's SHA256SUMS.txt (`SHA256SUMS.txt.sig`).
+/// The private half lives only in the release workflow secret `COZZLE_UPDATE_SIGNING_KEY`.
+const UPDATE_KEY: [u8; 32] = [
+    0xde, 0x37, 0xc6, 0x50, 0xd0, 0x3a, 0x6c, 0x2a, 0x15, 0x21, 0x19, 0x8c, 0xdc, 0x1c, 0xd2, 0xc7,
+    0xe6, 0xbb, 0x67, 0xa4, 0xed, 0xcf, 0x19, 0xb5, 0x73, 0x21, 0x20, 0xde, 0x67, 0x44, 0x9b, 0x39,
+];
 /// 릴리스 파일을 내려주는 호스트. github.com이 아래 호스트로 리다이렉트한다.
 const HOSTS: &[&str] = &[
     "github.com",
@@ -99,6 +105,7 @@ pub struct Release {
     /// 이 운영체제용 파일. macOS는 이 아키텍처용 zip(`arch_suffix`), 없으면 유니버설 앱 zip(`ASSET_SUFFIX`)이다.
     zip: Option<Asset>,
     sums: Option<Asset>,
+    sig: Option<Asset>,
 }
 
 /// 테스트용 API 주소. 디버그 빌드에서만 읽는다(릴리스 빌드는 늘 GitHub API).
@@ -190,6 +197,7 @@ fn parse_release(value: &Value) -> Option<Release> {
             .and_then(|suffix| find(&|n| n.ends_with(suffix)))
             .or_else(|| find(&|n| n.ends_with(ASSET_SUFFIX))),
         sums: find(&|n| n == "SHA256SUMS.txt"),
+        sig: find(&|n| n == "SHA256SUMS.txt.sig"),
         tag,
         version,
         page,
@@ -400,18 +408,31 @@ fn expected_sum(sums: &str, name: &str) -> Option<String> {
     })
 }
 
+/// The hash of `name` from SHA256SUMS.txt, only when `sig` is `key`'s signature over the whole file.
+fn signed_sum(sums: &[u8], sig: &[u8], key: &[u8], name: &str) -> Result<String, String> {
+    use ring::signature::{ED25519, UnparsedPublicKey};
+    let bad = || tr("update.error.bad_signature").to_owned();
+    UnparsedPublicKey::new(&ED25519, key)
+        .verify(sums, sig)
+        .map_err(|_| bad())?;
+    let text = std::str::from_utf8(sums).map_err(|_| bad())?;
+    expected_sum(text, name).ok_or_else(|| tr("update.error.no_hash").into())
+}
+
 fn sha256(path: &Path) -> Result<String, String> {
-    let out = Command::new("/usr/bin/shasum")
-        .args(["-a", "256"])
-        .arg(path)
-        .output()
-        .map_err(|e| e.to_string())?;
-    String::from_utf8_lossy(&out.stdout)
-        .split_whitespace()
-        .next()
-        .filter(|_| out.status.success())
-        .map(str::to_ascii_lowercase)
-        .ok_or_else(|| tr("update.error.hash_failed").into())
+    use sha2::{Digest, Sha256};
+    let failed = |_| tr("update.error.hash_failed").to_owned();
+    let mut file = std::fs::File::open(path).map_err(failed)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0; 1 << 16];
+    loop {
+        let n = std::io::Read::read(&mut file, &mut buf).map_err(failed)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -693,7 +714,7 @@ impl Updater {
         self.set_stage(Stage::Working(tr("update.step.preparing").into(), None), cx);
         let (tx, rx) = smol::channel::unbounded();
         std::thread::spawn(move || {
-            let done = install::run(&method, release.zip.as_ref(), release.sums.as_ref(), &tx);
+            let done = install::run(&method, &release, &tx);
             let _ = tx.send_blocking(install::Progress::Done(done));
         });
         cx.spawn(async move |this, cx| {
@@ -1214,8 +1235,8 @@ mod tests {
     // `super::*`는 gpui의 `test` 속성까지 가져와 표준 `#[test]`를 가린다.
     use super::{
         ASSET_SUFFIX, Flow, Interrupted, RELEASES, Stage, Value, allowed_url, arch_suffix, current,
-        expected_sum, fetch_latest, fresh_file, parse_release, parse_version, plain_line,
-        primary_last,
+        UPDATE_KEY, expected_sum, fetch_latest, fresh_file, parse_release, parse_version,
+        plain_line, primary_last, sha256, signed_sum,
     };
     use serde_json::json;
 
@@ -1297,7 +1318,9 @@ mod tests {
                 {"name": "cozzle-v9.0.0-windows-x86_64.zip", "size": 13,
                  "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/cozzle-v9.0.0-windows-x86_64.zip"},
                 {"name": "SHA256SUMS.txt", "size": 1,
-                 "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/SHA256SUMS.txt"}
+                 "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/SHA256SUMS.txt"},
+                {"name": "SHA256SUMS.txt.sig", "size": 64,
+                 "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v9.0.0/SHA256SUMS.txt.sig"}
             ]
         }"###)
         .unwrap();
@@ -1309,7 +1332,7 @@ mod tests {
         if cfg!(target_os = "macos") {
             assert_eq!(zip.name, "cozzle-v9.0.0-macos-universal.zip");
         }
-        assert!(r.sums.is_some() && !r.notes.contains('\u{7}'));
+        assert!(r.sums.is_some() && r.sig.is_some() && !r.notes.contains('\u{7}'));
         for (key, value) in [
             ("draft", json!(true)),
             ("prerelease", json!(true)),
@@ -1381,6 +1404,32 @@ mod tests {
         );
         assert_eq!(expected_sum(&sums, "nope.dmg"), None);
         assert_eq!(expected_sum("zz  a.dmg", "a.dmg"), None);
+    }
+
+    #[test]
+    fn sums_need_a_good_signature() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let key = pair.public_key().as_ref();
+        let dir = std::env::temp_dir().join(format!("cozzle-sig-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.zip");
+        std::fs::write(&file, b"cozzle app bytes").unwrap();
+        let sums = format!("{}  a.zip\n", sha256(&file).unwrap());
+        let sig = pair.sign(sums.as_bytes());
+        let sig = sig.as_ref();
+
+        let good = signed_sum(sums.as_bytes(), sig, key, "a.zip").unwrap();
+        assert_eq!(good, sha256(&file).unwrap());
+        // A tampered asset no longer matches the signed hash.
+        std::fs::write(&file, b"cozzle app bytes!").unwrap();
+        assert_ne!(good, sha256(&file).unwrap());
+        // A tampered sums file, a wrong key or a cut signature fails.
+        let tampered = format!("{}  a.zip\n", "0".repeat(64));
+        assert!(signed_sum(tampered.as_bytes(), sig, key, "a.zip").is_err());
+        assert!(signed_sum(sums.as_bytes(), sig, &UPDATE_KEY, "a.zip").is_err());
+        assert!(signed_sum(sums.as_bytes(), &sig[..63], key, "a.zip").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

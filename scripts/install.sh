@@ -1,7 +1,7 @@
 #!/bin/sh
 # cozzle 설치 스크립트(macOS·Linux).
 #   curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
-# 최신 릴리스 파일을 받아 SHA256SUMS.txt로 확인하고 넣는다.
+# Downloads the latest release, checks the signature of SHA256SUMS.txt and the file's hash, and installs it.
 # - macOS: 이 아키텍처용 zip(없으면 유니버설 zip)의 앱을 /Applications(쓸 수 없으면 ~/Applications)에 넣는다.
 #   앱이 "지금 업데이트"로 같은 방식의 업데이트를 하도록 ~/.config/cozzle/install.json에 설치 방식과 위치를 적는다.
 # - Linux(x86_64·aarch64): tar.gz의 cozzle·cozzle-cli를 ~/.local/bin에, 메뉴 항목(.desktop)과 아이콘을 ~/.local/share에 넣는다.
@@ -10,6 +10,13 @@ set -eu
 
 REPO=teamBuzzle/cozzle
 API="https://api.github.com/repos/$REPO/releases/latest"
+# Signs SHA256SUMS.txt (raw ed25519). The same key is UPDATE_KEY in src/update.rs, and the release
+# workflow checks its signature against this block.
+UPDATE_KEY='
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEA3jfGUNA6bCoVIRmM3BzSx+a7Z6Ttzxm1cyEg3mdEmzk=
+-----END PUBLIC KEY-----
+'
 
 fail() { echo "cozzle install: $*" >&2; exit 1; }
 
@@ -52,12 +59,29 @@ file_url=
 [ -n "${arch_suffix:-}" ] && file_url=$(printf '%s\n' "$urls" | grep -- "$arch_suffix\$" | head -n 1 || true)
 [ -n "$file_url" ] || file_url=$(printf '%s\n' "$urls" | grep -- "$suffix\$" | head -n 1 || true)
 sums_url=$(printf '%s\n' "$urls" | grep '/SHA256SUMS\.txt$' | head -n 1 || true)
-[ -n "$file_url" ] && [ -n "$sums_url" ] || fail "the release has no file for this OS or no SHA256SUMS.txt"
+sig_url=$(printf '%s\n' "$urls" | grep '/SHA256SUMS\.txt\.sig$' | head -n 1 || true)
+[ -n "$file_url" ] && [ -n "$sums_url" ] && [ -n "$sig_url" ] \
+  || fail "the release has no file for this OS, no SHA256SUMS.txt or no signature"
 asset=${file_url##*/}
 
 echo "Downloading $asset"
 curl -fL --proto '=https' --proto-redir '=https' --progress-bar "$file_url" -o "$work/$asset"
 curl -fsSL --proto '=https' --proto-redir '=https' "$sums_url" -o "$work/SHA256SUMS.txt"
+curl -fsSL --proto '=https' --proto-redir '=https' "$sig_url" -o "$work/SHA256SUMS.txt.sig"
+# Ed25519 needs OpenSSL 3 (pkeyutl -rawin), which most Linux systems have. The openssl that ships
+# with macOS cannot read Ed25519 keys, so there this checks only the SHA-256 checksum below; the
+# app's own updater checks the signature on every later update.
+printf '%s\n' "$UPDATE_KEY" > "$work/update-key.pem"
+if command -v openssl >/dev/null 2>&1 \
+  && openssl pkey -pubin -in "$work/update-key.pem" -noout >/dev/null 2>&1 \
+  && openssl pkeyutl -help 2>&1 | grep -q -- '-rawin'; then
+  openssl pkeyutl -verify -pubin -inkey "$work/update-key.pem" -rawin \
+    -in "$work/SHA256SUMS.txt" -sigfile "$work/SHA256SUMS.txt.sig" >/dev/null 2>&1 \
+    || fail "signature check failed"
+  echo "Signature verified"
+else
+  echo "No openssl with Ed25519 support; checking the SHA-256 checksum only"
+fi
 if [ "$os" = Darwin ]; then
   check="shasum -a 256 -c -"
 else

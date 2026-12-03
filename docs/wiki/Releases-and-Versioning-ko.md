@@ -49,7 +49,7 @@ cozzle 팀원을 위한 페이지입니다. 릴리스가 나오는 때, 버전�
 4. 저장소에 프로젝트 자체 코드 서명 인증서가 있으면 그것으로 서명해, 업데이트해도 macOS가 알림·폴더 권한을 다시 묻지 않습니다. 없으면 임시(ad-hoc) 서명만 하고, 이때는 업데이트 뒤 권한을 다시 물을 수 있습니다. 공증은 하지 않아서 dmg로 설치하면 처음 열 때 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**가 필요합니다(설치 스크립트는 필요 없음).
 5. GitHub Releases에 `cozzle-vX.Y.Z-macos-universal.dmg`, `.zip`, `SHA256SUMS.txt`를 올리고, 이번 버전의 CHANGELOG를 릴리스 노트로 씁니다. `cozzle-vX.Y.Z-macos-arm64.zip`과 `cozzle-vX.Y.Z-macos-x86_64.zip`도 올립니다. 서명한 같은 앱에서 아키텍처 하나만 남긴 것이라 유니버설 zip의 절반쯤 됩니다. **지금 업데이트**와 설치 스크립트는 이 파일을 받습니다. 유니버설 파일은 처음 설치와 옛 버전을 위해 그대로 둡니다.
 
-같은 때 Linux(x86_64·aarch64, Ubuntu 24.04에서 빌드)와 Windows(x86_64, 서명 없음)도 빌드해 `cozzle-vX.Y.Z-linux-<아키텍처>.tar.gz`와 `cozzle-vX.Y.Z-windows-x86_64.zip`을 올립니다. `SHA256SUMS.txt`에는 모든 파일이 들어갑니다. Linux나 Windows 빌드가 실패해도 macOS 파일로 릴리스를 내고, 빠진 파일을 노트에 적습니다.
+같은 때 Linux(x86_64·aarch64, Ubuntu 24.04에서 빌드)와 Windows(x86_64, 서명 없음)도 빌드해 `cozzle-vX.Y.Z-linux-<아키텍처>.tar.gz`와 `cozzle-vX.Y.Z-windows-x86_64.zip`을 올립니다. `SHA256SUMS.txt`에는 모든 파일이 들어가고, `SHA256SUMS.txt.sig`는 저장소 비밀 값 `COZZLE_UPDATE_SIGNING_KEY`로 만든 그 파일의 Ed25519 서명입니다. 비밀 값이 없으면 서명 없이 내지 않고 릴리스가 실패합니다([보안과 개인정보](Security-and-Privacy-ko.md#업데이트-서명) 참고). Linux나 Windows 빌드가 실패해도 macOS 파일로 릴리스를 내고, 빠진 파일을 노트에 적습니다.
 
 > 릴리스 봇이 `main`에 커밋을 올리므로, 오전 9시 뒤에는 작업 브랜치를 `main`에 다시 맞춰(rebase) 주세요.
 

@@ -201,6 +201,8 @@ All shortcuts, and the keys for Linux and Windows, are in [Keyboard shortcuts](d
 
 **The CLI is local and scoped.** The `cozzle` command reaches the app only on this computer, with a random token that only terminals opened by cozzle receive. Other computers cannot reach it, and requests without the token are rejected. ([details](docs/wiki/Security-and-Privacy.md#the-cozzle-cli-channel))
 
+**Updates are signed.** Every release's checksum file is signed with the team's own key, and cozzle refuses to install an update whose signature or checksum does not match. ([details](docs/wiki/Security-and-Privacy.md#update-signatures))
+
 **What cozzle keeps on disk.** Settings, the state to restore, and browser cookies and site data so you stay signed in. cozzle never stores Claude or Codex tokens or keys. Settings → Browser → Advanced → Site data → **Clear…** removes the browser data. ([every file](docs/wiki/Security-and-Privacy.md#what-stays-on-disk))
 
 **Agents never see saved passwords, and saved logins are macOS only.** Passwords stay in the macOS Keychain, where an item belongs to the app that saved it. On Linux and Windows the password stores can be read by any app that runs as the same user, so cozzle does not save logins there. Agents can fill a login on the exact site but cannot read it, and only you can start a passkey request. ([details](docs/wiki/Browser.md#saved-logins))

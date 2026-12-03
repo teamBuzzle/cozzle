@@ -44,6 +44,8 @@ ignore = "0.4.35"
 regex = "1.13"
 # Claude Code 키체인 항목 이름의 설정 폴더 해시. 이미 의존 트리에 있는 판이다.
 sha2 = "0.11"
+# Verifies the release signature on SHA256SUMS.txt (ed25519). Already in the tree through rustls.
+ring = { version = "0.17", default-features = false }
 # 로그인 정보의 2단계 인증 코드(HMAC-SHA1). 이미 다른 의존성이 쓰는 판이다.
 sha1_smol = "1.0.1"
 # 에이전트가 넘긴 비밀번호를 다 쓴 뒤 메모리에서 지운다. 이미 의존 트리에 있는 판이다.

@@ -201,6 +201,8 @@ Alle Tastenkürzel und die Tasten für Linux und Windows stehen im Wiki unter [K
 
 **Die CLI ist lokal und eng begrenzt.** Der Befehl `cozzle` erreicht die App nur auf diesem Rechner, mit einem zufälligen Token, das nur von cozzle geöffnete Terminals erhalten. Andere Rechner kommen nicht heran, und Anfragen ohne Token werden abgelehnt. ([Details](docs/wiki/Security-and-Privacy.md#the-cozzle-cli-channel))
 
+**Updates sind signiert.** Die Prüfsummendatei jedes Releases ist mit dem eigenen Schlüssel des Teams signiert, und cozzle installiert kein Update, dessen Signatur oder Prüfsumme nicht passt. ([Details](docs/wiki/Security-and-Privacy.md#update-signatures))
+
 **Was cozzle auf der Festplatte speichert.** Einstellungen, den Zustand zum Wiederherstellen sowie Cookies und Websitedaten des Browsers, damit du angemeldet bleibst. cozzle speichert niemals Tokens oder Schlüssel von Claude oder Codex. Einstellungen → Browser → Erweitert → Websitedaten → **Löschen…** entfernt die Browserdaten. ([alle Dateien](docs/wiki/Security-and-Privacy.md#what-stays-on-disk))
 
 **Agenten sehen gespeicherte Passwörter nie, und gespeicherte Logins gibt es nur unter macOS.** Passwörter bleiben im macOS-Schlüsselbund, wo ein Eintrag der App gehört, die ihn gesichert hat. Unter Linux und Windows kann jede App, die als derselbe Benutzer läuft, die Passwortspeicher lesen, deshalb speichert cozzle dort keine Logins. Agenten können einen Login nur auf genau der passenden Website ausfüllen, aber nicht lesen, und nur du kannst eine Passkey-Anfrage starten. ([Details](docs/wiki/Browser.md#saved-logins))

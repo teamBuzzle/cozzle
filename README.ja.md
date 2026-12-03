@@ -201,6 +201,8 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 
 **CLI はローカル限定で範囲も限定的。** `cozzle` コマンドはこのコンピュータの中でだけアプリに届き、cozzle が開いたターミナルだけが受け取るランダムなトークンを使います。他のコンピュータからは届かず、トークンのないリクエストは拒否されます。（[詳細](docs/wiki/Security-and-Privacy.md#the-cozzle-cli-channel)）
 
+**アップデートは署名済み。** リリースごとにチェックサムファイルをチーム独自の鍵で署名し、署名やチェックサムが合わないアップデートはインストールしません。([詳しく](docs/wiki/Security-and-Privacy.md#update-signatures))
+
 **cozzle がディスクに残すもの。** 設定、復元用の状態、そしてサインインを保つためのブラウザの Cookie とサイトデータです。Claude や Codex のトークンや鍵は保存しません。設定 → ブラウザ → 詳細 → サイトデータ → **消去…** でブラウザのデータを削除できます。（[すべてのファイル](docs/wiki/Security-and-Privacy.md#what-stays-on-disk)）
 
 **エージェントは保存したパスワードを見られず、ログインの保存は macOS だけです。** パスワードは macOS のキーチェーンに保管され、キーチェーンの項目は保存したアプリに結び付けられます。Linux と Windows のパスワード保管庫は、同じユーザーで動くアプリなら読めてしまうため、cozzle はそこにログインを保存しません。エージェントは完全に一致するサイトで入力できるだけで中身は読めず、パスキーのリクエストを始められるのはあなただけです。（[詳細](docs/wiki/Browser.md#saved-logins)）

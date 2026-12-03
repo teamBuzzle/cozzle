@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 
 use crate::i18n::{tr, tr_args};
 
-use super::{Asset, MAX_DOWNLOAD, MAX_SMALL, expected_sum, fetch_to, sha256, work_dir};
+use super::{
+    Asset, MAX_DOWNLOAD, MAX_SMALL, Release, UPDATE_KEY, fetch_to, sha256, signed_sum, work_dir,
+};
 
 /// 번들 식별자. 서명이 없는(ad-hoc) 빌드는 새 앱이 이 값과 같은지로 확인한다.
 const BUNDLE_ID: &str = "tools.buzzle.cozzle";
@@ -201,12 +203,7 @@ fn step(tx: &Tx, text: &str) {
 }
 
 /// 방식대로 설치한다. 뒤에서(블로킹) 부른다.
-pub fn run(
-    method: &Method,
-    zip: Option<&Asset>,
-    sums: Option<&Asset>,
-    tx: &Tx,
-) -> Result<Installed, String> {
+pub fn run(method: &Method, release: &Release, tx: &Tx) -> Result<Installed, String> {
     match method {
         Method::Brew { brew, app } => {
             let (program, args) = brew_command(brew);
@@ -225,10 +222,11 @@ pub fn run(
             })
         }
         Method::Script { app } | Method::App { app } => {
-            let (Some(zip), Some(sums)) = (zip, sums) else {
+            let (Some(zip), Some(sums), Some(sig)) = (&release.zip, &release.sums, &release.sig)
+            else {
                 return Err(tr("update.error.missing_assets").into());
             };
-            let installed = replace_app(app, zip, sums, tx)?;
+            let installed = replace_app(app, zip, sums, sig, tx)?;
             if matches!(method, Method::Script { .. }) {
                 write_marker(&installed.app);
             }
@@ -279,21 +277,34 @@ fn run_logged(program: &Path, args: &[&str], tx: &Tx) -> Result<(), String> {
     Err(tail.into_iter().rev().collect::<Vec<_>>().join(" · "))
 }
 
-/// 릴리스 asset을 받아 SHA256SUMS.txt와 맞춰 본다. 맞지 않으면 지운다.
-fn download_verified(asset: &Asset, sums: &Asset, tx: &Tx) -> Result<PathBuf, String> {
+/// Downloads a small release file whole, or fails with `sums_failed` unless it comes back as 200.
+fn fetch_small(asset: &Asset, dest: &Path) -> Result<Vec<u8>, String> {
+    let code = fetch_to(&asset.url, dest, MAX_SMALL, false, &|_| {});
+    let bytes = std::fs::read(dest).unwrap_or_default();
+    let _ = std::fs::remove_file(dest);
+    if code? != 200 {
+        return Err(tr("update.error.sums_failed").into());
+    }
+    Ok(bytes)
+}
+
+/// Downloads a release asset and checks it against SHA256SUMS.txt after checking the signature
+/// of SHA256SUMS.txt. Deletes the download when it does not match.
+fn download_verified(
+    asset: &Asset,
+    sums: &Asset,
+    sig: &Asset,
+    tx: &Tx,
+) -> Result<PathBuf, String> {
     if asset.size > MAX_DOWNLOAD {
         return Err(tr("update.error.too_large").into());
     }
     let dir = work_dir()?;
     step(tx, tr("update.step.fetch_sums"));
-    let sums_file = dir.join(format!("SHA256SUMS-{}.txt", std::process::id()));
-    let code = fetch_to(&sums.url, &sums_file, MAX_SMALL, false, &|_| {});
-    let sums_text = std::fs::read_to_string(&sums_file).unwrap_or_default();
-    let _ = std::fs::remove_file(&sums_file);
-    if code? != 200 {
-        return Err(tr("update.error.sums_failed").into());
-    }
-    let expected = expected_sum(&sums_text, &asset.name).ok_or(tr("update.error.no_hash"))?;
+    let pid = std::process::id();
+    let sums_bytes = fetch_small(sums, &dir.join(format!("SHA256SUMS-{pid}.txt")))?;
+    let sig_bytes = fetch_small(sig, &dir.join(format!("SHA256SUMS-{pid}.txt.sig")))?;
+    let expected = signed_sum(&sums_bytes, &sig_bytes, &UPDATE_KEY, &asset.name)?;
     let part = dir.join(format!("{}.part", asset.name));
     let _ = std::fs::remove_file(&part);
     step(tx, tr("update.step.downloading"));
@@ -384,8 +395,14 @@ fn writable(dir: &Path) -> bool {
 }
 
 /// zip을 받아 확인하고 `app` 자리에 새 앱을 바꿔 넣는다.
-fn replace_app(app: &Path, zip: &Asset, sums: &Asset, tx: &Tx) -> Result<Installed, String> {
-    let file = download_verified(zip, sums, tx)?;
+fn replace_app(
+    app: &Path,
+    zip: &Asset,
+    sums: &Asset,
+    sig: &Asset,
+    tx: &Tx,
+) -> Result<Installed, String> {
+    let file = download_verified(zip, sums, sig, tx)?;
     step(tx, tr("update.step.unzipping"));
     let unpacked = work_dir()?.join(format!("unpacked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&unpacked);
