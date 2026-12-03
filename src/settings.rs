@@ -269,7 +269,7 @@ pub struct BrowserSettings {
     pub zoom: f64,
     /// 새 창으로 여는 링크를 운영체제 기본 브라우저로 연다. 끄면 같은 탭에서 연다.
     pub external_links: bool,
-    /// 에이전트가 저장한 로그인 정보를 처음 쓰는 계정에서 사용자에게 묻는다. 기본은 묻지 않고 바로 채운다.
+    /// Asks the user the first time an agent fills or saves each account. On by default, the safer choice.
     pub agent_login_confirm: bool,
 }
 
@@ -286,7 +286,7 @@ impl Default for BrowserSettings {
             device: "fit".into(),
             zoom: 1.,
             external_links: false,
-            agent_login_confirm: false,
+            agent_login_confirm: true,
         }
     }
 }
@@ -1101,6 +1101,10 @@ mod tests {
             agent_login_confirm: true,
         };
         assert_eq!(BrowserSettings::from_json(&browser.to_json()), browser);
+        // A file without the key asks before agents use saved logins.
+        assert!(Settings::from_json(&json!({"browser": {}})).browser.agent_login_confirm);
+        let off = json!({"browser": {"agentLoginConfirm": false}});
+        assert!(!Settings::from_json(&off).browser.agent_login_confirm);
         // 워크스페이스 파일은 로그인 확인을 켜기만 한다.
         assert!(super::allowed("browser.agentLoginConfirm", &json!(true)));
         assert!(!super::allowed("browser.agentLoginConfirm", &json!(false)));
