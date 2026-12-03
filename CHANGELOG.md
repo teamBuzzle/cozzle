@@ -2,6 +2,24 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.16.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.16.0) - 2026-12-03
+
+### Features
+
+- **git:** Comment on diff lines and send the comments to the agent ([0e049c3](https://github.com/teamBuzzle/cozzle/commit/0e049c303546b898d035695c3fe54e63ebdef692))
+- **workspace:** Open remote folders over SSH ([7348bcf](https://github.com/teamBuzzle/cozzle/commit/7348bcfb003b216beea994b3447824b9918aab84))
+- **agents:** Clear requests on hook events and redesign the request card ([6f4d8d5](https://github.com/teamBuzzle/cozzle/commit/6f4d8d5e49cc13431b6a8f3cd57ce39ca96c52b1))
+- **browser:** Add Design Mode to pick a page element and send it to the agent ([7a69b35](https://github.com/teamBuzzle/cozzle/commit/7a69b35a3f61577e25967ecd805c0f9c12547e2d))
+- **update:** Sign release checksums and verify them before installing ([995c96e](https://github.com/teamBuzzle/cozzle/commit/995c96e0283bc2f9df95d69f74d4a937ed854c62))
+
+### Bug fixes
+
+- **agent:** Give a shared session to only the newest Claude Code process ([471b1b8](https://github.com/teamBuzzle/cozzle/commit/471b1b8d0fea62f33d090058a961482f92bb271b))
+- **agent:** Take subagent states only from explicit records ([de44ace](https://github.com/teamBuzzle/cozzle/commit/de44ace415976da419bd3b751de32d1a4bab7fa7))
+- **agent:** Clear the ask card once the request resolves, add close and Go to Terminal ([b3b4808](https://github.com/teamBuzzle/cozzle/commit/b3b48083bacedaab1e70d6eeb63b1785aca02ee3))
+- **browser:** Keep page text and source values out of Design Mode notes for non-local pages ([cdbf7ac](https://github.com/teamBuzzle/cozzle/commit/cdbf7ac4e5591685a3afb6229c9bb55e8a68a679))
+- **update:** Refuse an older signed release served as the latest ([440d5cb](https://github.com/teamBuzzle/cozzle/commit/440d5cb17bbbd70968cdcd8f7201d8a15beac5a2))
+
 ## [0.15.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.15.0) - 2026-12-03
 
 ### Features
