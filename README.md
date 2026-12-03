@@ -74,6 +74,10 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Nothing is forced: a conflict stops and opens the Git graph, and uncommitted work is never thrown away without asking.
 - Agents can start and merge worktrees themselves with the cozzle CLI.
 
+**GitHub** ([details](docs/wiki/GitHub.md))
+- The Git panel shows the branch's pull request with its checks, review decision and unresolved comments, through your signed-in `gh`. **Create PR**, **Merge** (confirmed inline), and send failing check logs or review comments to the agent in one click.
+- **Issues** lists the repository's open issues; **Start** creates a worktree, opens a `#123` tab and starts your agent on the issue. More issues than the agent limit wait in a queue.
+
 **Agents and attention** ([details](docs/wiki/AI-Agents.md))
 - Run `claude` or `codex` in a cozzle terminal as usual; cozzle tells the agent how to use the browser, terminals and editor, with nothing to set up.
 - Each agent's tab row shows its branch and state: a pulsing **Working**, **Needs Input** or **Done**.

@@ -47,6 +47,8 @@ mod checkpoints_view;
 mod commands;
 #[path = "editor_agent_view.rs"]
 mod editor_agent_view;
+#[path = "github_view.rs"]
+mod github_view;
 #[path = "graph_view.rs"]
 pub(crate) mod graph_view;
 #[path = "scm_view.rs"]
@@ -215,6 +217,8 @@ pub struct CozzleApp {
         std::collections::HashMap<PathBuf, Entity<gpui_kit::component::input::TextareaState>>,
     /// 소스 제어 패널의 비교 보기·접은 묶음·새 브랜치 칸.
     scm: scm_view::ScmView,
+    /// Pull requests, issues and the issue agent queue (`github_view`).
+    github: github_view::GithubView,
     /// 커밋·올리기가 도는 저장소. 그 묶음의 버튼만 잠근다.
     git_busy: std::collections::HashSet<PathBuf>,
     /// 저장소마다 마지막 커밋·올리기의 결과.
@@ -644,6 +648,7 @@ impl CozzleApp {
             search,
             commit_inputs: Default::default(),
             scm: Default::default(),
+            github: Default::default(),
             git_busy: Default::default(),
             git_result: Default::default(),
             repo_toggled: Default::default(),
@@ -841,6 +846,7 @@ impl CozzleApp {
                     view.update(cx, |v, cx| v.auto_fetch(cx));
                 }
                 this.refresh_remote_on_focus(window, cx);
+                this.github_stale(None, false);
             }
             // 창이 돌아오면 보이는 탭의 알림·대기 테두리를 본 것으로 칠하게 다시 그린다.
             cx.notify();
@@ -897,6 +903,7 @@ impl CozzleApp {
                         this.refresh_repos(cx);
                     }
                     this.reload_settings(cx);
+                    this.github_tick(cx);
                 });
                 if alive.is_err() {
                     break;
@@ -1518,6 +1525,7 @@ impl CozzleApp {
             self.refresh_repos(cx);
         }
         self.prepare_commit_inputs(window, cx);
+        self.prepare_github(window, cx);
         // 커밋해서 묶음이 접히면 커밋 칸이 화면에서 빠져 키 입력이 갈 곳을 잃는다. 보는 탭으로 돌려준다.
         let ws = &self.workspaces[self.active_workspace];
         let many = ws.repos.len() > 1;
@@ -1691,6 +1699,8 @@ impl CozzleApp {
                     this.clear_commit_message(&repo, cx);
                 }
                 this.git_busy.remove(&repo);
+                // A push or any other action can change the pull request and its checks.
+                this.github_stale(Some(&repo), true);
                 let (title, body, failed) = match &result {
                     Ok(out) => (
                         tr("app.git.done"),
@@ -2076,6 +2086,7 @@ impl CozzleApp {
             .collect();
         self.motion.prune(&tabs, &panes);
         for (tab, done) in finished {
+            self.issue_turn_done(tab);
             if self.find_tab(tab).is_none() {
                 continue;
             }
@@ -4890,6 +4901,7 @@ impl Render for CozzleApp {
         {
             self.focus_active(window, cx);
         }
+        self.run_issue_queue(window, cx);
         self.ensure_terminal(window, cx);
         self.ensure_graph(cx);
         self.watch_graphs(cx);

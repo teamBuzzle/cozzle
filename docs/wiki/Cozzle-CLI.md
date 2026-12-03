@@ -149,6 +149,21 @@ Several agents on one task (see [Workspaces and tabs](Workspaces-and-Tabs.md#sev
 - `take` copies the file at `<path>` (relative to the repository root) from that worktree into the calling workspace's checkout. It refuses paths outside the worktree, `.git`, symbolic links, and a file that has uncommitted changes in the checkout.
 - `merge --close-others` merges like `merge`, then closes the other worktrees of the same run (their branches stay). Ones with uncommitted changes stay open and cozzle asks the user; `--yes` moves them to the Trash instead.
 
+## GitHub
+
+Read the calling terminal's branch's pull request and the repository's issues through the user's `gh` (see [GitHub pull requests and issues](GitHub.md)). Errors from `gh` come back as they are.
+
+```
+cozzle pr status                    # number, title, url, state (open|draft|merged|closed), base, review, unresolved, checks (passed, failed, pending, failed_names); pr: null when none
+cozzle pr checks                    # failed job log tails (trimmed) of up to 3 failed runs
+cozzle pr comments                  # unresolved review threads: path, line, comments (author, body)
+cozzle issue list [--mine] [--search <text>]  # open issues: number, title, url (50 at most)
+cozzle issue start <number>         # worktree and branch issue-<n>-<title>, tab "#<n>", the default agent with the issue; queued past the agent limit
+cozzle issue queue                  # running (issue, tab), waiting and done issue numbers
+```
+
+`pr status` answers from what the Git panel read in the last minute when it can, so it does not always ask GitHub.
+
 ## Browser
 
 cozzle picks the target tab in this order:[^commands]

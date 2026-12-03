@@ -116,7 +116,7 @@ impl CozzleApp {
     /// the typed command; `group` records the fan-out.
     // ponytail: `git worktree add`를 화면 스레드에서 기다린다. 큰 저장소에서 멈칫하면 뒤로 돌린다.
     #[allow(clippy::too_many_arguments)]
-    fn start_worktree(
+    pub(super) fn start_worktree(
         &mut self,
         origin: &Path,
         branch: Option<&str>,

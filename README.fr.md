@@ -74,6 +74,10 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Rien n'est forcé : un conflit arrête l'opération et ouvre le graphe Git, et le travail non validé n'est jamais jeté sans vous demander.
 - Les agents peuvent créer et fusionner des worktrees eux-mêmes avec la CLI cozzle.
 
+**GitHub** ([détails](docs/wiki/GitHub.md))
+- Le panneau Git affiche la pull request de la branche avec ses checks, la décision de revue et les commentaires non résolus, via votre `gh` déjà connecté. **Créer une PR**, **Fusionner** (confirmé sur place), et envoyer en un clic à l'agent les logs des checks en échec ou les commentaires de revue.
+- **Tickets** liste les tickets ouverts du dépôt ; **Démarrer** crée un worktree, ouvre un onglet `#123` et lance votre agent sur le ticket. Au-delà de la limite d'agents, les tickets attendent dans une file.
+
 **Agents et alertes** ([détails](docs/wiki/AI-Agents.md))
 - Lancez `claude` ou `codex` dans un terminal cozzle comme d'habitude ; cozzle explique à l'agent comment utiliser le navigateur, les terminaux et l'éditeur, sans rien à configurer.
 - La ligne d'onglet de chaque agent affiche sa branche et son état : **En cours** (qui pulse), **En attente de saisie** ou **Terminé**.

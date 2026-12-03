@@ -58,7 +58,7 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 | `savedLogins` | `false` | Saved logins are hidden, cannot be added and are never filled (by you or an agent). The list and Keychain items stay on disk. |
 | `updateCheck` | `false` | No automatic or manual update check; **Check for Updates…** says it is turned off by your organization. |
 | `fanOut` | number | Most agents one **Try with Several Agents…** run may start (at most 4). `0` turns it off. A plain worktree is still allowed. |
-| `editorAgentActions` | `false` | **Fix with Agent** and **Ask Agent** in the file editor, and sending diff comments from source control, are turned off. |
+| `editorAgentActions` | `false` | **Fix with Agent** and **Ask Agent** in the file editor, sending diff comments from source control, and sending failing checks or review comments to an agent, are turned off. |
 | `remoteWorkspaces` | `false` | **Open Remote Folder…** is turned off, and remote workspaces that are restored or already open do not connect (their row says **Turned off by your organization**). |
 | `designMode` | `false` | **Design Mode** in the browser toolbar and `cozzle browser design on` are turned off; a pick made before the policy arrived is not sent. |
 | `agentLoginConfirm` | `true` | **Ask before agents use saved logins** is forced on; the Settings row is locked. |
@@ -190,6 +190,10 @@ One JSON object per line:
 | `fanout.start` | `agents`, `started` | **Try with Several Agents…** or `cozzle worktree new --agent` |
 | `editor.agent` | `action` (`fix`, `ask`), `agent`, `route` (`session`, `one-shot`), `file`, `lines` | **Fix with Agent** or **Ask Agent** sends code |
 | `diff.comments` | `file`, `comments` (count), `route` (`session`) | Diff comments are sent to an agent tab |
+| `github.send` | `what` (`checks` or `review`), `route` (`session`) | Failing checks or review comments are sent to an agent tab |
+| `github.create` | `draft`, `issue` | **Create PR** |
+| `github.merge` | `pr` | A pull request is merged from the Git panel |
+| `issue.start` | `issue`, `agent` | An agent is started from an issue |
 | `worktree.merge` | `branch`, `closedOthers` (when others were closed) | A worktree is merged |
 
 ### What is never logged

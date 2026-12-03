@@ -19,6 +19,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--lines",
     "--max",
     "--limit",
+    "--search",
     "--color",
     "--label",
     "--line",
@@ -536,6 +537,16 @@ impl CozzleApp {
                 }
             }
             Some("worktree") => Answer::Now(self.worktree_command(&args, caller, window, cx)),
+            Some("pr") => match self.pr_command(&args, caller, reply.clone(), cx) {
+                Ok(Some(value)) => Answer::Now(Ok(value)),
+                Ok(None) => Answer::Later,
+                Err(error) => Answer::Now(Err(error)),
+            },
+            Some("issue") => match self.issue_command(&args, caller, reply.clone(), window, cx) {
+                Ok(Some(value)) => Answer::Now(Ok(value)),
+                Ok(None) => Answer::Later,
+                Err(error) => Answer::Now(Err(error)),
+            },
             Some("panel") => Answer::Now(match args.word(1).and_then(parse_panel) {
                 Some(panel) => {
                     // 예전 이름 `sessions`는 에이전트 패널의 세션 탭으로 간다.

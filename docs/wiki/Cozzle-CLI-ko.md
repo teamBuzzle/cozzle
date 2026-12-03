@@ -147,6 +147,21 @@ cozzle worktree remove [브랜치] [--yes] # worktree를 떼고 브랜치는 남
 - `take`는 그 worktree의 `<경로>`(저장소 맨 위 기준) 파일을 부른 워크스페이스의 체크아웃으로 복사합니다. worktree 밖 경로, `.git`, 심볼릭 링크, 체크아웃에서 커밋 안 한 변경이 있는 파일은 하지 않습니다.
 - `merge --close-others`는 `merge`처럼 병합한 뒤 같은 실행의 다른 worktree를 닫습니다(브랜치는 남습니다). 커밋 안 한 변경이 있는 것은 열어 두고 사용자에게 묻고, `--yes`면 휴지통으로 보냅니다.
 
+## GitHub
+
+부른 터미널 브랜치의 풀 리퀘스트와 저장소 이슈를 사용자의 `gh`로 읽습니다([GitHub 풀 리퀘스트와 이슈](GitHub-ko.md) 참고). `gh` 오류는 그대로 돌려줍니다.
+
+```
+cozzle pr status                    # number, title, url, state(open|draft|merged|closed), base, review, unresolved, checks(passed, failed, pending, failed_names). 없으면 pr: null
+cozzle pr checks                    # 실패한 실행 3개까지의 실패 작업 로그 끝부분(잘라 냄)
+cozzle pr comments                  # 해결하지 않은 리뷰 스레드: path, line, comments(author, body)
+cozzle issue list [--mine] [--search <text>]  # 열린 이슈: number, title, url(최대 50개)
+cozzle issue start <number>         # worktree와 브랜치 issue-<n>-<제목>, 탭 "#<n>", 이슈를 받은 기본 에이전트. 한도를 넘으면 대기열
+cozzle issue queue                  # 실행 중(issue, tab), 대기, 마친 이슈 번호
+```
+
+`pr status`는 Git 패널이 1분 안에 읽은 것이 있으면 그것으로 답해, 늘 GitHub에 묻지는 않습니다.
+
 ## 브라우저
 
 대상 탭은 이 순서로 고릅니다.[^commands]

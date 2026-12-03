@@ -20,6 +20,8 @@ pub(super) enum Group {
     Staged,
     /// 아직 올리지 않은 변경(새 파일 포함).
     Changes,
+    /// A file of the branch's pull request, against its base (`github_view`).
+    Pr,
 }
 
 impl Group {
@@ -28,6 +30,7 @@ impl Group {
             Group::Merge => tr("app.git.merge_changes"),
             Group::Staged => tr("app.git.staged_changes"),
             Group::Changes => tr("app.git.changes"),
+            Group::Pr => tr("github.files"),
         }
     }
 
@@ -36,6 +39,7 @@ impl Group {
             Group::Merge => change.conflict(),
             Group::Staged => change.in_index(),
             Group::Changes => change.in_tree(),
+            Group::Pr => false,
         }
     }
 
@@ -44,6 +48,7 @@ impl Group {
             Group::Merge => "merge",
             Group::Staged => "staged",
             Group::Changes => "changes",
+            Group::Pr => "pr",
         }
     }
 }
@@ -57,12 +62,12 @@ pub(super) enum Then {
 }
 
 /// 파일 줄 아래 펼친 비교 보기 하나.
-struct DiffView {
-    repo: PathBuf,
-    path: String,
-    group: Group,
-    /// 읽는 중이면 None.
-    text: Option<Result<String, String>>,
+pub(super) struct DiffView {
+    pub(super) repo: PathBuf,
+    pub(super) path: String,
+    pub(super) group: Group,
+    /// None while reading.
+    pub(super) text: Option<Result<String, String>>,
 }
 
 /// A file diff: repository, path and group.
@@ -70,7 +75,7 @@ type DiffKey = (PathBuf, String, Group);
 
 #[derive(Default)]
 pub(super) struct ScmView {
-    diff: Option<DiffView>,
+    pub(super) diff: Option<DiffView>,
     /// Comments waiting to go to the agent, per file diff. In memory only, so they outlive
     /// closing the diff but not the app.
     comments: HashMap<DiffKey, Vec<LineComment>>,
@@ -88,6 +93,7 @@ pub(super) struct ScmView {
 fn mark_code(change: &Change, group: Group) -> char {
     match group {
         Group::Merge => 'C',
+        Group::Pr => 'M',
         Group::Staged => match change.staged {
             'A' | 'C' => 'A',
             'D' => 'D',
@@ -439,6 +445,7 @@ impl CozzleApp {
                 let is_target = target.is_some_and(|t| *t == repo.path);
                 self.render_repo(ix, repo, many, is_target, cx)
             }))
+            .children(self.render_issues(cx))
     }
 
     fn render_repo(
@@ -520,6 +527,7 @@ impl CozzleApp {
             .child(header)
             .when(!folded, |d| {
                 d.child(self.render_toolbar(ix, repo, busy, cx))
+                    .children(self.render_pr(ix, repo, cx))
                     .children(self.render_new_branch(repo, cx))
                     .child(self.render_commit_box(ix, repo, busy, is_target, cx))
                     .children(
@@ -957,6 +965,7 @@ impl CozzleApp {
             );
         }
         match group {
+            Group::Pr => {}
             Group::Staged => {
                 let (r, c) = (root.clone(), change.clone());
                 actions.push(action("unstage", "minus", tr("app.git.unstage")).on_click(
@@ -1195,7 +1204,7 @@ impl CozzleApp {
 
     /// The open diff. Added lines green, removed red, hunk headers dim; line numbers to comment
     /// on, and the comments under their rows.
-    fn render_diff(&self, view: &DiffView, cx: &Context<Self>) -> Div {
+    pub(super) fn render_diff(&self, view: &DiffView, cx: &Context<Self>) -> Div {
         let body = div()
             .mx(px(8.))
             .mb(px(4.))
@@ -1233,6 +1242,7 @@ impl CozzleApp {
                 _ => theme::text_secondary(),
             };
             let picked = draft.is_some_and(|d| (d.1..=d.2).contains(&row));
+            let pair = *number;
             let number = number.and_then(|(old, new)| new.or(old));
             let gutter = div()
                 .id(SharedString::from(format!("scm-diff-line-{row}")))
@@ -1275,6 +1285,7 @@ impl CozzleApp {
                     )
                     .into_any_element(),
             );
+            rows.extend(self.review_notes(&view.repo, &view.path, view.group, pair));
             for (i, comment) in comments.iter().enumerate() {
                 if under(comment.last) == row {
                     rows.push(self.render_comment(&key, i, comment, cx));

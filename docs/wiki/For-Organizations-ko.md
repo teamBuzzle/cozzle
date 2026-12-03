@@ -58,7 +58,7 @@ cozzle settings --scope policy
 | `savedLogins` | `false` | 저장된 로그인을 숨기고, 더할 수 없게 하며, 사용자든 에이전트든 채우지 않습니다. 목록 파일과 키체인 항목은 디스크에 그대로 둡니다. |
 | `updateCheck` | `false` | 자동·수동 업데이트 확인을 모두 막습니다. **업데이트 확인…**은 조직에서 껐다고 알립니다. |
 | `fanOut` | 숫자 | **여러 에이전트로 시도…** 한 번에 띄울 수 있는 에이전트 수(최대 4). `0`이면 끕니다. 에이전트 없는 worktree는 그대로 됩니다. |
-| `editorAgentActions` | `false` | 파일 편집기의 **에이전트로 고치기**와 **에이전트에게 묻기**, 소스 제어에서 변경 댓글 보내기를 끕니다. |
+| `editorAgentActions` | `false` | 파일 편집기의 **에이전트로 고치기**와 **에이전트에게 묻기**, 소스 제어에서 변경 댓글 보내기, 실패한 검사·리뷰 댓글을 에이전트에 보내기를 끕니다. |
 | `remoteWorkspaces` | `false` | **원격 폴더 열기…**를 끕니다. 복원되거나 이미 열린 원격 워크스페이스도 연결하지 않고, 그 줄에 **조직에서 끈 기능입니다**가 나옵니다. |
 | `designMode` | `false` | 브라우저 도구 막대의 **디자인 모드**와 `cozzle browser design on`을 끕니다. 정책이 오기 전에 고른 요소도 보내지 않습니다. |
 | `agentLoginConfirm` | `true` | **에이전트가 로그인 정보를 쓸 때 묻기**를 켠 채로 고정하고, 설정의 그 줄을 잠급니다. |
@@ -190,6 +190,10 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 | `fanout.start` | `agents`, `started` | **여러 에이전트로 시도…** 또는 `cozzle worktree new --agent` |
 | `editor.agent` | `action`(`fix`, `ask`), `agent`, `route`(`session`, `one-shot`), `file`, `lines` | **에이전트로 고치기**·**에이전트에게 묻기**가 코드를 보냄 |
 | `diff.comments` | `file`, `comments`(개수), `route`(`session`) | 변경 댓글을 에이전트 탭으로 보냄 |
+| `github.send` | `what`(`checks` 또는 `review`), `route`(`session`) | 실패한 검사나 리뷰 댓글을 에이전트 탭으로 보냄 |
+| `github.create` | `draft`, `issue` | **PR 만들기** |
+| `github.merge` | `pr` | Git 패널에서 풀 리퀘스트를 병합함 |
+| `issue.start` | `issue`, `agent` | 이슈에서 에이전트를 시작함 |
 | `worktree.merge` | `branch`, `closedOthers`(나머지를 닫았을 때) | worktree를 병합함 |
 
 ### 절대 남기지 않는 것

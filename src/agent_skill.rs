@@ -27,7 +27,7 @@ Before your first `cozzle` command, read the cozzle skill or run `cozzle guide`.
 ";
 
 /// 스킬 설명. 세션 시작에 이것만 컨텍스트에 들어가니 언제 쓰는지를 분명히 적는다.
-const DESCRIPTION: &str = "Control the cozzle app that this terminal runs in (COZZLE_ADDR is set). Use it for any web browsing, page check, screenshot, form filling or sign-in: drive the cozzle browser the user sees with `cozzle browser` instead of launching another browser, headless browser or browser automation tool. Also use it to run long-lived programs in visible terminal tabs, show files to the user, send notifications, read subagents and settings, and run several agents on one task in git worktrees and compare their results. Read it before the first `cozzle` command.";
+const DESCRIPTION: &str = "Control the cozzle app that this terminal runs in (COZZLE_ADDR is set). Use it for any web browsing, page check, screenshot, form filling or sign-in: drive the cozzle browser the user sees with `cozzle browser` instead of launching another browser, headless browser or browser automation tool. Also use it to run long-lived programs in visible terminal tabs, show files to the user, send notifications, read subagents and settings, check the branch's GitHub pull request, checks and review comments, start agents on GitHub issues, and run several agents on one task in git worktrees and compare their results. Read it before the first `cozzle` command.";
 
 /// 스킬·플러그인 이름. Claude Code에서는 `cozzle:cozzle`이 된다.
 const NAME: &str = "cozzle";
@@ -50,6 +50,11 @@ pub const ALLOWED_COMMANDS: &[&str] = &[
     "browser network",
     "git status",
     "git log",
+    "pr status",
+    "pr checks",
+    "pr comments",
+    "issue list",
+    "issue queue",
     "agents",
     "agent config",
     "settings",

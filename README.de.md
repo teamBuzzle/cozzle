@@ -74,6 +74,10 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Nichts wird erzwungen: Bei einem Konflikt hält cozzle an und öffnet den Git-Graph, und nicht committete Arbeit wird nie ohne Nachfrage verworfen.
 - Agenten können Worktrees mit der cozzle-CLI auch selbst anlegen und mergen.
 
+**GitHub** ([Details](docs/wiki/GitHub.md))
+- Das Git-Panel zeigt den Pull Request des Branches mit Checks, Review-Entscheidung und offenen Kommentaren, über dein angemeldetes `gh`. **PR erstellen**, **Zusammenführen** (direkt bestätigt) und fehlgeschlagene Check-Logs oder Review-Kommentare mit einem Klick an den Agenten senden.
+- **Issues** listet die offenen Issues des Repositorys; **Starten** legt einen Worktree an, öffnet einen Tab `#123` und startet deinen Agenten mit dem Issue. Mehr Issues als das Agentenlimit warten in einer Warteschlange.
+
 **Agenten und Hinweise** ([Details](docs/wiki/AI-Agents.md))
 - Starte `claude` oder `codex` wie gewohnt in einem cozzle-Terminal; cozzle erklärt dem Agenten, wie er Browser, Terminals und Editor nutzt, ganz ohne Einrichtung.
 - Die Tab-Zeile jedes Agenten zeigt seinen Branch und seinen Zustand: ein pulsierendes **Arbeitet**, **Wartet auf Eingabe** oder **Fertig**.

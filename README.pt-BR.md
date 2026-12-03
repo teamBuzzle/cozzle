@@ -74,6 +74,10 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Nada é forçado: um conflito interrompe a operação e abre o grafo do Git, e trabalho não commitado nunca é descartado sem perguntar.
 - Os agentes podem criar e mesclar worktrees por conta própria com a CLI do cozzle.
 
+**GitHub** ([detalhes](docs/wiki/GitHub.md))
+- O painel Git mostra o pull request do branch com os checks, a decisão de revisão e os comentários não resolvidos, usando o seu `gh` já autenticado. **Criar PR**, **Mesclar** (confirmado ali mesmo) e enviar ao agente, com um clique, os logs dos checks com falha ou os comentários de revisão.
+- **Issues** lista as issues abertas do repositório; **Iniciar** cria um worktree, abre uma aba `#123` e coloca o seu agente na issue. As que passam do limite de agentes esperam numa fila.
+
 **Agentes e avisos** ([detalhes](docs/wiki/AI-Agents.md))
 - Execute `claude` ou `codex` em um terminal do cozzle como sempre; o cozzle explica ao agente como usar o navegador, os terminais e o editor, sem nada para configurar.
 - A linha da aba de cada agente mostra o branch e o estado: **Trabalhando** (pulsando), **Aguardando Resposta** ou **Concluído**.
