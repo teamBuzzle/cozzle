@@ -572,10 +572,9 @@ pub use overlay::{INLINE as INLINE_PROBLEMS, hide_card};
 fn signature_on_type(editor: &Entity<EditorState>, card: WeakEntity<overlay::Overlay>, cx: &mut App) {
     let state = editor.read(cx);
     let cursor = state.cursor();
-    let before = state.text().slice(cursor.saturating_sub(1)..cursor).to_string();
-    match before.as_str() {
-        "(" | "," => {}
-        ")" => {
+    match byte_before(state.text(), cursor) {
+        Some(b'(' | b',') => {}
+        Some(b')') => {
             let _ = card.update(cx, |card, cx| card.hide(cx));
             return;
         }
@@ -587,6 +586,13 @@ fn signature_on_type(editor: &Entity<EditorState>, card: WeakEntity<overlay::Ove
         let _ = card.update(cx, |card, cx| card.show_signature(cursor, &markdown, cx));
     })
     .detach();
+}
+
+/// The byte just before `offset`. Not a text slice: after a multi-byte character (Korean typed
+/// through an input method) `offset - 1` is inside it, and slicing there panics. The bytes this
+/// is compared with are ASCII, which never occur inside a multi-byte character.
+fn byte_before(text: &gpui_kit::component::input::Rope, offset: usize) -> Option<u8> {
+    text.get_byte(offset.checked_sub(1)?)
 }
 
 /// Problems of an editor as (0-based line, column, severity, message), in file order.
@@ -1248,4 +1254,16 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
                 .text_color(crate::theme::text_muted())
                 .child(tr("lsp.settings.paths")),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn byte_before_never_splits_a_character() {
+        let text = gpui_kit::component::input::Rope::from("f(한");
+        assert_eq!(super::byte_before(&text, 2), Some(b'('));
+        assert_eq!(super::byte_before(&text, 0), None);
+        // Right after the 3-byte character: no panic, and not a trigger byte.
+        assert!(!matches!(super::byte_before(&text, text.len()), Some(b'(' | b',' | b')')));
+    }
 }
