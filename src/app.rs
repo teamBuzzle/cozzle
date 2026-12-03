@@ -41,6 +41,8 @@ mod ai_edits_view;
 mod alerts;
 #[path = "asks.rs"]
 mod asks;
+#[path = "checkpoints_view.rs"]
+mod checkpoints_view;
 #[path = "commands.rs"]
 mod commands;
 #[path = "editor_agent_view.rs"]
@@ -340,6 +342,7 @@ pub struct CozzleApp {
     sub: subagent_view::Subagents,
     /// 파일 패널 아래 "AI 편집 중" 목록.
     ai: ai_edits_view::AiEdits,
+    checkpoints: checkpoints_view::Checkpoints,
     /// 지난번에 그린 창 자리·모양. 세션에 적어 다시 켤 때 그대로 연다.
     window_state: Option<crate::session::SavedWindow>,
     /// 움직이는 중인 화면 조각.
@@ -712,6 +715,7 @@ impl CozzleApp {
             shell_args_input,
             sub: Default::default(),
             ai: Default::default(),
+            checkpoints: Default::default(),
             window_state: None,
             anim: Anim::default(),
             motion: Default::default(),
@@ -1999,6 +2003,28 @@ impl CozzleApp {
             || next
                 .iter()
                 .any(|(tab, t)| self.agent_states.get(tab).map(|p| &p.state) != Some(&t.state));
+        // Turn starts and ends. Hooked tabs get their checkpoint from the `UserPromptSubmit` hook, which
+        // runs before the agent does anything; the others from here, up to one poll late.
+        let busy = |t: &crate::agent_state::Tracked| t.state == crate::agent_state::State::Busy;
+        let started: Vec<usize> = next
+            .iter()
+            .filter(|(tab, t)| {
+                busy(t) && !self.agent_states.contains_key(*tab) && !self.hooked_tabs.contains(*tab)
+            })
+            .map(|(tab, _)| *tab)
+            .collect();
+        let ended: Vec<usize> = self
+            .agent_states
+            .iter()
+            .filter(|(tab, t)| busy(t) && !next.contains_key(*tab))
+            .map(|(tab, _)| *tab)
+            .collect();
+        for tab in started {
+            self.take_checkpoint(tab, String::new(), None, cx);
+        }
+        for tab in ended {
+            self.checkpoint_turn_ended(tab, cx);
+        }
         self.agent_states = next;
         self.agent_streams = streams;
         // A "needs input" notification is no longer true once that wait ends: drop it.
@@ -7507,6 +7533,7 @@ impl CozzleApp {
             )
             .when(self.panel == Panel::Files, |d| {
                 d.children(self.render_ai_edits(cx))
+                    .children(self.render_checkpoints(cx))
             })
             .child(self.resize_handle(false, cx))
     }

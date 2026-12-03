@@ -162,6 +162,8 @@ pub struct Settings {
     pub editor_agent: &'static str,
     /// Seconds before a one-shot agent run is stopped. Only the user file sets it.
     pub editor_agent_timeout: u64,
+    /// Agent turn checkpoints kept per workspace (`checkpointLimit`). Only the user file sets it.
+    pub checkpoint_limit: usize,
     /// Writes a local audit log (JSONL) of agent actions.
     pub audit_log: bool,
     /// Audit log file. `None`: `~/.config/cozzle/audit.jsonl`.
@@ -928,6 +930,10 @@ impl Settings {
                     .map_or(default, |s| s.round() as u64)
                     .clamp(min, max)
             },
+            checkpoint_limit: value["checkpointLimit"]
+                .as_u64()
+                .map_or(50, |n| n as usize)
+                .clamp(1, 1000),
             audit_log: flag("auditLog", false),
             audit_log_path: text(&value["auditLogPath"]),
             language: pick(&value["language"], LANGUAGES),
@@ -1081,6 +1087,7 @@ impl Settings {
             "editorFormatOnSave": self.editor_format_on_save,
             "editorAgent": self.editor_agent,
             "editorAgentTimeout": self.editor_agent_timeout,
+            "checkpointLimit": self.checkpoint_limit,
             "auditLog": self.audit_log,
             "auditLogPath": self.audit_log_path,
             "language": self.language,

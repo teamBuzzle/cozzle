@@ -1,0 +1,624 @@
+//! "Checkpoints" under the Files panel: the active tab's agent turns, with what changed since each and
+//! a restore. What a checkpoint is lives in `checkpoints.rs`.
+
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::checkpoints::{self as cp, Change, Checkpoint};
+
+/// Checkpoints of a workspace and the files changed since each (None while unknown).
+enum Listing {
+    NotRepo,
+    List(Vec<(Checkpoint, Option<usize>)>),
+}
+
+#[derive(Default)]
+pub(super) struct Checkpoints {
+    lists: HashMap<PathBuf, Listing>,
+    folded: bool,
+    /// Checkpoint whose restore waits for the second click.
+    confirm: Option<String>,
+    /// Checkpoint whose changed files are shown, and the files (None while reading).
+    open: Option<(String, Option<Result<Vec<Change>, String>>)>,
+    /// A restore is running.
+    busy: bool,
+    /// Restore requests from agents, to give each ask card its own key.
+    asked: u64,
+}
+
+impl CozzleApp {
+    fn tab_root(&self, tab: usize) -> Option<PathBuf> {
+        let (w, _) = self.find_tab(tab)?;
+        let ws = &self.workspaces[w];
+        // An SSH workspace's files are on the other host.
+        ws.remote.is_none().then(|| ws.root.clone())
+    }
+
+    /// Takes a checkpoint at the start of a turn in `tab`. `reply` answers the hook that asked.
+    pub(super) fn take_checkpoint(
+        &mut self,
+        tab: usize,
+        prompt: String,
+        reply: Option<crate::ipc::Reply>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.tab_root(tab) else {
+            if let Some(reply) = reply {
+                reply.try_send(Err("no local workspace".into())).ok();
+            }
+            return;
+        };
+        let limit = self.settings.checkpoint_limit;
+        cx.spawn(async move |this, cx| {
+            let work = root.clone();
+            let taken = cx
+                .background_spawn(async move { cp::take(&work, tab, &prompt, limit) })
+                .await;
+            if let Some(reply) = reply {
+                let answer = match &taken {
+                    Ok(Some(c)) => Ok(c.to_json()),
+                    Ok(None) => Ok(json!({ "skipped": "not a Git repository" })),
+                    Err(e) => Err(e.clone()),
+                };
+                reply.try_send(answer).ok();
+            }
+            this.update(cx, |this, cx| {
+                if matches!(taken, Ok(None)) {
+                    this.checkpoints.lists.insert(root, Listing::NotRepo);
+                    cx.notify();
+                } else {
+                    this.refresh_checkpoints(root, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Rereads a workspace's checkpoints and how many files changed since each.
+    pub(super) fn refresh_checkpoints(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let work = root.clone();
+            let listed = cx
+                .background_spawn(async move {
+                    let list = cp::list(&work);
+                    let counts = cp::counts(&work, &list);
+                    list.into_iter().zip(counts).collect::<Vec<_>>()
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.checkpoints.lists.insert(root, Listing::List(listed));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A turn ended in `tab`: the counts are stale.
+    pub(super) fn checkpoint_turn_ended(&mut self, tab: usize, cx: &mut Context<Self>) {
+        if let Some(root) = self.tab_root(tab)
+            && matches!(self.checkpoints.lists.get(&root), Some(Listing::List(_)))
+        {
+            self.refresh_checkpoints(root, cx);
+        }
+    }
+
+    fn toggle_checkpoint_changes(&mut self, root: PathBuf, id: String, cx: &mut Context<Self>) {
+        if self
+            .checkpoints
+            .open
+            .as_ref()
+            .is_some_and(|(o, _)| *o == id)
+        {
+            self.checkpoints.open = None;
+            cx.notify();
+            return;
+        }
+        self.checkpoints.open = Some((id.clone(), None));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let key = id.clone();
+            let files = cx
+                .background_spawn(async move { cp::changes(&root, &key) })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some((open, slot)) = &mut this.checkpoints.open
+                    && *open == id
+                {
+                    *slot = Some(files);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Restores files to checkpoint `id`; files created since go to the Trash.
+    fn restore_checkpoint(
+        &mut self,
+        root: PathBuf,
+        id: String,
+        tab: usize,
+        reply: Option<crate::ipc::Reply>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.checkpoints.busy {
+            if let Some(reply) = reply {
+                reply.try_send(Err("a restore is running".into())).ok();
+            }
+            return;
+        }
+        self.checkpoints.busy = true;
+        self.checkpoints.confirm = None;
+        self.checkpoints.open = None;
+        let limit = self.settings.checkpoint_limit;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let work = root.clone();
+            let done = cx
+                .background_spawn(async move {
+                    let top = work.clone();
+                    cp::restore(&work, &id, tab, limit, |path| {
+                        crate::file_ops::trash(&top, path)
+                    })
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.checkpoints.busy = false;
+                let target = Some(crate::notify::Target::Tab(tab));
+                match &done {
+                    Ok(r) => {
+                        let n = r.files.to_string();
+                        let key = if r.committed_since {
+                            "app.checkpoints.restored_commits"
+                        } else {
+                            "app.checkpoints.restored"
+                        };
+                        this.alert_at(target, tr_args(key, &[("n", &n)]), String::new(), false);
+                    }
+                    Err(e) => this.alert_at(target, tr("app.checkpoints.failed"), e.clone(), true),
+                }
+                if let Some(reply) = reply {
+                    reply
+                        .try_send(done.map(|r| {
+                            json!({
+                                "files": r.files,
+                                "committed_since": r.committed_since,
+                                "undo": r.before.id,
+                            })
+                        }))
+                        .ok();
+                }
+                this.refresh_checkpoints(root, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `cozzle checkpoint list|diff <id>|restore <id>` (and `take`, sent by the Claude Code hook).
+    pub(super) fn checkpoint_command(
+        &mut self,
+        args: &[String],
+        prompt: Option<&String>,
+        caller: Option<(usize, usize)>,
+        reply: &crate::ipc::Reply,
+        cx: &mut Context<Self>,
+    ) -> Option<Result<Value, String>> {
+        const USAGE: &str = "checkpoint list|diff <id>|restore <id>";
+        let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
+        let root = match tab.and_then(|t| self.tab_root(t)) {
+            Some(root) => root,
+            None => return Some(Err("run it in a local workspace terminal".into())),
+        };
+        let word = |i: usize| args.get(i).map(String::as_str);
+        match (word(1), word(2)) {
+            (Some("take"), _) => {
+                let tab = tab?;
+                self.take_checkpoint(
+                    tab,
+                    prompt.cloned().unwrap_or_default(),
+                    Some(reply.clone()),
+                    cx,
+                );
+                None
+            }
+            (Some("list"), _) => {
+                let reply = reply.clone();
+                cx.background_spawn(async move {
+                    let list = cp::list(&root);
+                    let counts = cp::counts(&root, &list);
+                    let items: Vec<Value> = list
+                        .iter()
+                        .zip(counts)
+                        .map(|(c, n)| {
+                            let mut v = c.to_json();
+                            v["files_changed_since"] = json!(n);
+                            v
+                        })
+                        .collect();
+                    reply.try_send(Ok(Value::Array(items))).ok();
+                })
+                .detach();
+                None
+            }
+            (Some("diff"), Some(id)) => {
+                let (reply, id) = (reply.clone(), id.to_owned());
+                cx.background_spawn(async move {
+                    let files = cp::changes(&root, &id).map(|files| {
+                        files
+                            .iter()
+                            .map(|f| json!({ "status": f.status.to_string(), "path": f.path }))
+                            .collect::<Vec<_>>()
+                            .into()
+                    });
+                    reply.try_send(files).ok();
+                })
+                .detach();
+                None
+            }
+            (Some("restore"), Some(id)) => {
+                let tab = tab?;
+                let Some(found) =
+                    cp::parse_id(id).and_then(|_| cp::list(&root).into_iter().find(|c| c.id == id))
+                else {
+                    return Some(Err(format!("no checkpoint {id}")));
+                };
+                self.ask_restore(root, found, tab, reply.clone(), cx);
+                None
+            }
+            _ => Some(Err(USAGE.into())),
+        }
+    }
+
+    /// An agent asked to restore: the user answers on the ask card before anything changes.
+    fn ask_restore(
+        &mut self,
+        root: PathBuf,
+        checkpoint: Checkpoint,
+        tab: usize,
+        reply: crate::ipc::Reply,
+        cx: &mut Context<Self>,
+    ) {
+        self.checkpoints.asked += 1;
+        let detail = format!(
+            "{} · {}",
+            checkpoint_title(&checkpoint),
+            crate::sessions::time_ago(at_time(checkpoint.at_ms))
+        );
+        let ask = json!({
+            "key": format!("cozzle-checkpoint:{}:{}", checkpoint.id, self.checkpoints.asked),
+            "tool": tr("app.checkpoints.restore"),
+            "detail": detail,
+            "questions": [],
+            "rule": false,
+            // Answered through the reply channel, not by typing into the terminal.
+            "background": true,
+        })
+        .to_string();
+        let (tx, rx) = smol::channel::unbounded();
+        self.receive_ask(Some(&ask), Some(tab), tx.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            loop {
+                let answer = rx.recv().await.ok().and_then(Result::ok);
+                let answer = answer.as_ref().and_then(|v| v["answer"].as_str());
+                let go_on = this
+                    .update(cx, |this, cx| match answer {
+                        Some("allow") => {
+                            this.restore_checkpoint(
+                                root.clone(),
+                                checkpoint.id.clone(),
+                                tab,
+                                Some(reply.clone()),
+                                cx,
+                            );
+                            false
+                        }
+                        // The card's hold ended: hold it again while the agent still waits.
+                        Some("wait") if !reply.is_closed() => {
+                            this.receive_ask(Some(&ask), Some(tab), tx.clone(), cx);
+                            true
+                        }
+                        Some("deny") => {
+                            reply
+                                .try_send(Err("the user declined the restore".into()))
+                                .ok();
+                            false
+                        }
+                        _ => {
+                            reply.try_send(Err("not answered".into())).ok();
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !go_on {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The section for the active tab: its checkpoints, or why there are none. Hidden for tabs without any.
+    pub(super) fn render_checkpoints(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let tab = self.active_tab_id()?;
+        let root = self.tab_root(tab)?;
+        let rows: Vec<&(Checkpoint, Option<usize>)> = match self.checkpoints.lists.get(&root)? {
+            Listing::NotRepo => Vec::new(),
+            Listing::List(list) => {
+                let mine: Vec<_> = list.iter().filter(|(c, _)| c.tab == tab).collect();
+                if mine.is_empty() {
+                    return None;
+                }
+                mine
+            }
+        };
+        let folded = self.checkpoints.folded;
+        let header = div()
+            .id("checkpoints-head")
+            .h(px(26.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(6.))
+            .rounded(px(6.))
+            .relative()
+            .child(crate::motion::hover_fill(theme::row_hover(), 6.))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.checkpoints.folded = !this.checkpoints.folded;
+                cx.notify();
+            }))
+            .child(icon(
+                if folded {
+                    "chevron-right"
+                } else {
+                    "chevron-down"
+                },
+                10.,
+                theme::text_muted(),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(theme::TEXT_CAPTION))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text_muted())
+                    .child(tr("app.checkpoints.title")),
+            )
+            .child(
+                div()
+                    .text_size(px(theme::TEXT_CAPTION))
+                    .text_color(theme::text_muted())
+                    .child(rows.len().to_string()),
+            );
+        let body = if rows.is_empty() {
+            div()
+                .px(px(6.))
+                .py(px(4.))
+                .text_size(px(theme::TEXT_CAPTION))
+                .text_color(theme::text_muted())
+                .child(tr("app.checkpoints.not_repo"))
+                .into_any_element()
+        } else {
+            div()
+                .id("checkpoints-rows")
+                .max_h(px(240.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .children(
+                    rows.into_iter()
+                        .enumerate()
+                        .map(|(i, (c, n))| self.checkpoint_row(i, &root, tab, c, *n, cx)),
+                )
+                .into_any_element()
+        };
+        Some(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .px(px(8.))
+                .pt(px(4.))
+                .pb(px(8.))
+                .border_t_1()
+                .border_color(theme::border())
+                .child(header)
+                .when(!folded, |d| d.child(body))
+                .into_any_element(),
+        )
+    }
+
+    fn checkpoint_row(
+        &self,
+        i: usize,
+        root: &Path,
+        tab: usize,
+        c: &Checkpoint,
+        files: Option<usize>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let confirming = self.checkpoints.confirm.as_deref() == Some(c.id.as_str());
+        let open = self.checkpoints.open.as_ref().filter(|(o, _)| *o == c.id);
+        let busy = self.checkpoints.busy;
+        let meta = format!(
+            "{} · {}",
+            crate::sessions::time_ago(at_time(c.at_ms)),
+            match files {
+                Some(n) => tr_args("app.checkpoints.files", &[("n", &n)]),
+                None => "…".into(),
+            }
+        );
+        let (r1, id1) = (root.to_path_buf(), c.id.clone());
+        let (r2, id2) = (root.to_path_buf(), c.id.clone());
+        let id3 = c.id.clone();
+        let unchanged = files == Some(0);
+        let actions = if confirming {
+            let n = files.unwrap_or(0).to_string();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_color(theme::text())
+                        .child(tr_args("app.checkpoints.confirm", &[("n", &n)])),
+                )
+                .child(
+                    link(("ckpt-yes", i), tr("app.checkpoints.restore_now"), true).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.restore_checkpoint(r2.clone(), id2.clone(), tab, None, cx)
+                        }),
+                    ),
+                )
+                .child(
+                    link(("ckpt-no", i), tr("common.cancel"), false).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.checkpoints.confirm = None;
+                            cx.notify();
+                        },
+                    )),
+                )
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    link(("ckpt-diff", i), tr("app.checkpoints.changes"), false).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.toggle_checkpoint_changes(r1.clone(), id1.clone(), cx)
+                        }),
+                    ),
+                )
+                .when(!busy && !unchanged, |d| {
+                    d.child(
+                        link(("ckpt-restore", i), tr("app.checkpoints.restore"), false).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.checkpoints.confirm = Some(id3.clone());
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                })
+        };
+        let changed = open.map(|(_, files)| match files {
+            None => caption("…".into()).into_any_element(),
+            Some(Err(e)) => caption(e.clone()).into_any_element(),
+            Some(Ok(list)) if list.is_empty() => {
+                caption(tr("app.checkpoints.no_changes").into()).into_any_element()
+            }
+            Some(Ok(list)) => div()
+                .flex()
+                .flex_col()
+                .children(list.iter().enumerate().map(|(j, f)| {
+                    let color = match f.status {
+                        'A' => theme::added(),
+                        'D' => theme::deleted(),
+                        _ => theme::text_secondary(),
+                    };
+                    let path = root.join(&f.path);
+                    let gone = f.status == 'A' && !path.exists() || f.status == 'D';
+                    div()
+                        .id(SharedString::from(format!("ckpt-file-{i}-{j}")))
+                        .flex()
+                        .gap(px(6.))
+                        .px(px(4.))
+                        .rounded(px(4.))
+                        .relative()
+                        .text_size(px(theme::TEXT_CAPTION))
+                        .child(
+                            div()
+                                .w(px(10.))
+                                .text_color(color)
+                                .child(f.status.to_string()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_color(theme::text())
+                                .child(f.path.clone()),
+                        )
+                        .when(!gone, |d| {
+                            d.child(crate::motion::hover_fill(theme::row_hover(), 4.))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_file(&path, None, true, window, cx).ok();
+                                    cx.notify();
+                                }))
+                        })
+                }))
+                .into_any_element(),
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .px(px(6.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .when(confirming, |d| d.bg(theme::row_hover()))
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(theme::TEXT_SMALL))
+                    .text_color(theme::text())
+                    .child(checkpoint_title(c)),
+            )
+            .child(
+                div()
+                    .text_size(px(theme::TEXT_CAPTION))
+                    .text_color(theme::text_muted())
+                    .child(meta),
+            )
+            .child(div().text_size(px(theme::TEXT_CAPTION)).child(actions))
+            .children(changed)
+            .into_any_element()
+    }
+}
+
+fn at_time(ms: u64) -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms)
+}
+
+fn checkpoint_title(c: &Checkpoint) -> String {
+    if c.before_restore {
+        tr("app.checkpoints.before_restore").into()
+    } else if c.prompt.is_empty() {
+        tr("app.checkpoints.no_prompt").into()
+    } else {
+        c.prompt.clone()
+    }
+}
+
+fn caption(text: String) -> Div {
+    div()
+        .px(px(4.))
+        .text_size(px(theme::TEXT_CAPTION))
+        .text_color(theme::text_muted())
+        .child(text)
+}
+
+/// A text action. `strong` is the confirming one.
+fn link(id: impl Into<ElementId>, label: &str, strong: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .text_color(if strong {
+            theme::accent()
+        } else {
+            theme::text_secondary()
+        })
+        .when(strong, |d| d.font_weight(FontWeight::SEMIBOLD))
+        .hover(|s| s.text_color(theme::text()))
+        .child(label.to_owned())
+}

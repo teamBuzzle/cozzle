@@ -137,6 +137,8 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Árvore de arquivos com as cores de estado do Git e um menu de contexto para criar, renomear, mover, copiar e apagar (para o Lixo).
 - **IA editando**, abaixo da árvore, lista os arquivos que um agente está editando ou acabou de editar, com o nome do agente.
 - Abas de editor com realce de sintaxe para 35 linguagens, entre elas TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue e Dockerfile.
+- **Pontos de restauração** abaixo da árvore: os arquivos de cada vez do agente ficam salvos à parte do histórico do Git; veja o que mudou desde então ou restaure os arquivos até ali.
+- Abas de editor com realce de sintaxe para 12 linguagens, entre elas Rust, TypeScript, Python e Go.
 - Servidores de linguagem: autocompletar, cartões com tipos e documentação ao passar o ponteiro, e ir para a definição.
 - Os problemas aparecem na própria linha, coloridos pela gravidade, com a mensagem no fim da linha.
 - Um contador de problemas no canto; `F8` e `⇧F8` vão para o próximo problema e para o anterior.

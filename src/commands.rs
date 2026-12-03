@@ -529,6 +529,12 @@ impl CozzleApp {
                 }
             },
             Some("git") => self.git_command(&args, caller, reply.clone(), cx),
+            Some("checkpoint") => {
+                match self.checkpoint_command(&args.words, args.flags.get("--prompt"), caller, &reply, cx) {
+                    Some(result) => Answer::Now(result),
+                    None => Answer::Later,
+                }
+            }
             Some("worktree") => Answer::Now(self.worktree_command(&args, caller, window, cx)),
             Some("panel") => Answer::Now(match args.word(1).and_then(parse_panel) {
                 Some(panel) => {

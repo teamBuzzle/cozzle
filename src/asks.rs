@@ -586,6 +586,8 @@ impl CozzleApp {
                     tr("app.ask.allow").into(),
                     true,
                 )
+                .relative()
+                .children(self.corner_probe("ask-allow"))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     answer(this, Choice::Allow, window, cx);
                 }))

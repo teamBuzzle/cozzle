@@ -137,6 +137,8 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - Árbol de archivos con colores de estado de Git y un menú contextual para crear, renombrar, mover, copiar y eliminar (a la Papelera).
 - **Editando la IA**, bajo el árbol, lista los archivos que un agente está editando o acaba de editar, con el nombre del agente.
 - Pestañas de editor con resaltado de sintaxis para 35 lenguajes, entre ellos TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue y Dockerfile.
+- **Puntos de control** bajo el árbol: los archivos de cada turno del agente se guardan aparte del historial de Git; mira qué cambió desde un turno o restaura los archivos a ese punto.
+- Pestañas de editor con resaltado de sintaxis para 12 lenguajes, entre ellos Rust, TypeScript, Python y Go.
 - Servidores de lenguaje: autocompletado, tarjetas con tipos y documentación al pasar el puntero, e ir a la definición.
 - Los problemas se muestran en la propia línea, con color según su gravedad y el mensaje al final de la línea.
 - Un contador de problemas en la esquina; `F8` y `⇧F8` van al problema siguiente y al anterior.

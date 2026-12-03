@@ -157,6 +157,8 @@ pub fn load_max(root: &Path, max: usize) -> Result<Vec<Commit>, String> {
             "log",
             // 치워 둔 변경은 커밋 줄 대신 바탕 커밋의 이름표로 보인다.
             "--exclude=refs/stash",
+            // Agent turn checkpoints are not the user's history.
+            "--exclude=refs/cozzle/*",
             "--all",
             "--topo-order",
             "--decorate=full",

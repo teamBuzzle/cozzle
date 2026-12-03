@@ -1048,6 +1048,9 @@ fn agent_hook(ppid: Option<&str>) {
     if !superseded && let Some(dir) = sessions::statusline_dir() {
         agent_state::apply_hook(&dir, &value, &pids);
     }
+    if !superseded && value["hook_event_name"] == "UserPromptSubmit" {
+        checkpoint_app(value["prompt"].as_str().unwrap_or_default());
+    }
     if value["hook_event_name"] == "PermissionRequest"
         && let Some(out) = ask_app(&value)
     {
@@ -1056,6 +1059,22 @@ fn agent_hook(ppid: Option<&str>) {
     if let Some(settle) = agent_ask::settles(&value) {
         settle_app(&settle);
     }
+}
+
+/// Asks the app for a checkpoint of the workspace before the turn starts, and waits for it so the agent
+/// edits nothing first. Best effort: errors are ignored.
+fn checkpoint_app(prompt: &str) {
+    let (Ok(addr), Ok(token)) = (std::env::var("COZZLE_ADDR"), std::env::var("COZZLE_TOKEN")) else {
+        return;
+    };
+    let line: String = prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect();
+    let body = json!({
+        "token": token,
+        "tab": std::env::var("COZZLE_TAB").ok(),
+        "term": std::env::var("COZZLE_TERM").ok(),
+        "args": ["checkpoint", "take", "--prompt", line],
+    });
+    let _ = send(&addr, &body);
 }
 
 /// Tells the app that requests this hook event settled, so their cards go even when Claude Code keeps

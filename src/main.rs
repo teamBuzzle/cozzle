@@ -14,6 +14,7 @@ mod agent_state;
 mod ai_edits;
 mod audit;
 mod app;
+mod checkpoints;
 mod avatar;
 mod blame;
 mod browser;

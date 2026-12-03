@@ -123,6 +123,12 @@ Passkeys (WebAuthn) are the user's to use. When a site asks for one, ask the use
 - The view only reads the transcript; closing it does not stop the subagent.
 </subagents>
 
+<checkpoints>
+cozzle takes a checkpoint of the workspace files at the start of each of your turns (Git repositories only; ignored files and files over 5 MB are left out). It never touches the user's index, branches, stash or reflog.
+- Use `cozzle checkpoint list` and `cozzle checkpoint diff <id>` to see what changed since a turn, for example before you undo your own work.
+- `cozzle checkpoint restore <id>` asks the user in the app first and waits for the answer; run it only when the user wants files put back. It restores files only (commits stay), moves files created since to the Trash, and returns `undo`, the id of a checkpoint taken just before.
+</checkpoints>
+
 <agent_config>
 When you start work and need to know which skills, rules, instructions (CLAUDE.md/AGENTS.md chain) and MCP servers apply, run `cozzle agent config` and read the files you need by `path`.
 - Columns: tool (claude|codex), kind (instructions|settings|skill|command|prompt|agent|output-style|workflow|agent-memory|rule|mcp|plugin), scope (project|parent|user|managed|plugin; managed = administrator policy), name, detail, path.
@@ -206,6 +212,9 @@ cozzle agents [id|self]                   # subagents of that tab's Claude Code 
 cozzle agent config
 cozzle settings [list|get <key>] [--scope user|workspace|policy]  # no scope: effective (default < user < workspace < policy; `managed` lists what the organization fixed, do not ask to change it); workspace: only overridden keys; keys as in settings.json (terminalFontSize, browser.zoom)
 cozzle search <query>                     # git grep in this workspace
+cozzle checkpoint list                    # this workspace's turn checkpoints, newest first: id, tab, at_ms, prompt, files_changed_since, commit
+cozzle checkpoint diff <id>               # files changed since: status (A created, D deleted, M changed), path from the repository root
+cozzle checkpoint restore <id>            # asks the user; returns files, committed_since, undo
 cozzle git status | log [--limit 20] [--repo <rel-path>]  # multi-repo folders: status groups by repo (repo, branch, ahead, behind, changes); log errors with the repo list, pass one via --repo
 cozzle panel <files|scm|search|agent|notifications|settings>  # sessions = agent panel's sessions tab
 cozzle notify <title> [body]

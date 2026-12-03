@@ -111,6 +111,21 @@ sources:
 - Codex: `apply_patch`로 바꾼 파일. 한 폴더에서 Codex 세션을 여럿 띄워도 탭마다 제 프로세스가 연 세션 기록을 따라갑니다.
 - 셸 명령(Claude Code `Bash`, Codex `exec_command`): 명령이 도는 동안 워크스페이스에서 수정 시각이 바뀐 파일. Claude Code 명령이 워크스페이스 안의 Git 워크트리에서 돌면 그 워크트리를 봅니다. 그사이 직접 저장한 파일도 나올 수 있습니다. `.git`, `node_modules`, `target`, `.next`, `dist`, `build`는 건너뜁니다.
 
+### 체크포인트
+
+에이전트 차례가 시작될 때마다 cozzle은 Git 기록과 따로 워크스페이스 파일의 체크포인트를 남깁니다.[^checkpoints] 나무 아래 **체크포인트**에 보고 있는 탭의 차례가 최근 것부터 보입니다.
+
+- 줄마다 프롬프트 첫 줄(모르면 **에이전트 차례**), 얼마 전인지, 그 뒤로 바뀐 파일 수가 보입니다.
+- **이후 변경**은 그 파일들을 보입니다: `A` 새로 생김, `D` 지워짐, `M` 바뀜. 누르면 파일을 엽니다.
+- **여기로 파일 되돌리기**를 누르면 줄 안에서 **파일 N개를 되돌릴까요?**라고 묻고, **되돌리기**를 눌러야 진행합니다. 먼저 **되돌리기 전** 체크포인트를 남겨서 되돌리기도 같은 방법으로 되돌릴 수 있습니다. 바뀐 파일과 지워진 파일은 돌아오고, 그 뒤에 생긴 파일은 휴지통으로 갑니다. 바뀌지 않은 파일은 그대로입니다.
+- 커밋과 브랜치는 고쳐 쓰지 않습니다. 체크포인트 뒤에 커밋했으면 파일만 되돌리고, 알림에 커밋은 그대로라고 적습니다.
+- Git 저장소에만 체크포인트가 생깁니다. 다른 폴더에서는 그렇다고 알려 줍니다.
+- 무시하는 파일과 5 MB가 넘는 파일은 빠지고, SSH 워크스페이스에는 없습니다.
+- 차례 시작: Claude Code는 `UserPromptSubmit` 훅으로, 에이전트가 무엇을 하기 전에 남깁니다. Codex와 다른 에이전트는 탭이 작업 중으로 바뀔 때, 최대 2초 늦게 남깁니다.
+- 워크스페이스마다 최근 50개를 둡니다. `~/.config/cozzle/settings.json`의 `checkpointLimit`(1–1000)로 바꿉니다.
+- 체크포인트는 임시 인덱스로 만든 `refs/cozzle/checkpoints/<탭>/<시각>` 커밋입니다. 인덱스, 브랜치, stash, reflog는 바뀌지 않고, Git 그래프에도 나오지 않습니다. `git log --all`에는 나옵니다.
+- 에이전트는 [`cozzle checkpoint`](Cozzle-CLI-ko.md)로 목록을 보고, 비교하고, 되돌릴 수 있습니다. 에이전트가 되돌리려 하면 요청 카드에서 **허용**을 누를 때까지 기다립니다.
+
 ## 소스 제어
 
 소스 제어에는 워크스페이스 안 Git 저장소마다 묶음이 하나씩 보입니다. 바뀐 게 있는 묶음이 위에 옵니다. 저장소가 여럿이면 묶음 머리를 눌러 접고 펼칩니다.[^scm]
@@ -283,6 +298,7 @@ cozzle 안 알림을 모으고, 운영체제 알림으로도 띄웁니다.[^noti
 [^app]: [src/app.rs](../../src/app.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
 [^ai-edits]: [src/ai_edits.rs](../../src/ai_edits.rs)
+[^checkpoints]: [src/checkpoints.rs](../../src/checkpoints.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^sessions]: [src/sessions.rs](../../src/sessions.rs)
 [^notify]: [src/notify.rs](../../src/notify.rs)

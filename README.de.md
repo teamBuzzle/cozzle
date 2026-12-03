@@ -137,6 +137,8 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Dateibaum mit Git-Statusfarben und einem Rechtsklick-Menü zum Anlegen, Umbenennen, Verschieben, Kopieren und Löschen (in den Papierkorb).
 - **KI bearbeitet** unter dem Baum listet die Dateien, die ein Agent gerade bearbeitet oder eben bearbeitet hat, mit dem Namen des Agenten.
 - Editor-Tabs mit Syntaxhervorhebung für 35 Sprachen, darunter TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue und Dockerfile.
+- **Checkpoints** unter dem Baum: Die Dateien jedes Agent-Durchlaufs werden getrennt vom Git-Verlauf gesichert; sieh, was sich seitdem geändert hat, oder setze die Dateien darauf zurück.
+- Editor-Tabs mit Syntaxhervorhebung für 12 Sprachen, darunter Rust, TypeScript, Python und Go.
 - Sprachserver: Vervollständigung, Hover-Karten mit Typen und Dokumentation und „Gehe zu Definition“.
 - Probleme stehen direkt in der Zeile, farbig nach Schweregrad, mit der Meldung am Zeilenende.
 - Ein Problemzähler in der Ecke; `F8` und `⇧F8` springen zum nächsten und vorherigen Problem.

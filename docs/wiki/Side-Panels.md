@@ -111,6 +111,21 @@ cozzle reads what the agent reports, so your own edits usually do not appear:
 - Codex: file changes from `apply_patch`. When several Codex sessions run in one folder, each tab follows the session record that its own process has open.
 - Shell commands (Claude Code `Bash`, Codex `exec_command`): files in the workspace whose modification time changed while the command ran. When a Claude Code command runs in a Git worktree inside the workspace, cozzle looks in that worktree. A file you save yourself during that time can appear too. `.git`, `node_modules`, `target`, `.next`, `dist` and `build` are skipped.
 
+### Checkpoints
+
+At the start of each agent turn, cozzle takes a checkpoint of the workspace files, apart from your Git history.[^checkpoints] **Checkpoints** below the tree lists the turns of the tab you are on, newest first.
+
+- Each row shows the first line of the prompt (or **Agent turn** when cozzle does not know it), how long ago, and how many files changed since.
+- **Changes Since** lists those files: `A` created, `D` deleted, `M` changed. Click one to open it.
+- **Restore Files to Here** asks **Restore N files?** in the row; click **Restore** to go on. cozzle first takes a **Before restore** checkpoint, so you can undo the restore the same way. Changed and deleted files come back, and files created since go to the Trash. Files that did not change are left alone.
+- Commits and branches are never rewritten. If you committed after the checkpoint, only the files go back and the notification says the commits were kept.
+- Only Git repositories get checkpoints. In other folders the section says so.
+- Ignored files and files over 5 MB are left out, and SSH workspaces have none.
+- When a turn starts: Claude Code's `UserPromptSubmit` hook, before the agent does anything. For Codex and other agents, when the tab turns to working, up to 2 seconds later.
+- cozzle keeps the newest 50 per workspace. Set `checkpointLimit` (1–1000) in `~/.config/cozzle/settings.json` to change it.
+- A checkpoint is a commit under `refs/cozzle/checkpoints/<tab>/<time>`, made with a temporary index. Your index, branches, stash and reflog do not change, and the Git graph does not show these refs. `git log --all` does.
+- Agents can list, compare and restore them with [`cozzle checkpoint`](Cozzle-CLI.md); a restore from an agent waits for your **Allow** on the request card.
+
 ## Source Control
 
 Source Control shows one block per Git repository in the workspace. Blocks with changes come first. With several repositories, click a block header to fold or unfold it.[^scm]
@@ -283,6 +298,7 @@ Unread notifications have an accent bar at the left and a bold title. Read ones 
 [^app]: [src/app.rs](../../src/app.rs)
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
 [^ai-edits]: [src/ai_edits.rs](../../src/ai_edits.rs)
+[^checkpoints]: [src/checkpoints.rs](../../src/checkpoints.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^sessions]: [src/sessions.rs](../../src/sessions.rs)
 [^notify]: [src/notify.rs](../../src/notify.rs)
