@@ -1,0 +1,91 @@
+# Maintaining cozzle
+
+For team members. cozzle leans on three things that move fast: the pre-1.0 UI crate `gpui-cn`, the Ghostty terminal engine (`ghostty-vt`, shipped with `gpui-cn`), and the agent CLIs it reads (Claude Code, Codex and the others in `src/agent_cli.rs`). This page lists where each one touches cozzle and what to check when it changes. Every step ends in something you can run.
+
+## Where the rules live
+
+- Working rules (naming, language, security, testing, git and release): `.claude/rules/`. Read them before any change.
+- User docs and team policy pages: `docs/wiki/` (English and `*-ko.md`, log in `docs/wiki/log.md`). Releases: `docs/wiki/Releases-and-Versioning.md`.
+- Text injected into agents: `src/agent_guide.md`.
+
+## Weekly inputs
+
+| What | Where it shows up | What to do |
+|---|---|---|
+| Dependency updates | Pull requests from `.github/dependabot.yml` every Monday: `ui-engine` (gpui, ghostty, wry), `patches` (other minor and patch bumps), `actions` | See [Dependency pull requests](#dependency-pull-requests) |
+| New agent CLI or crate releases | The issue "Upstream updates to verify", kept by `.github/workflows/upstream-watch.yml` | See [When an agent CLI changes](#when-an-agent-cli-changes) and [Upgrading gpui-cn and ghostty-vt](#upgrading-gpui-cn-and-ghostty-vt) |
+
+The watch compares the registries with `tests/fixtures/agents/tested-versions.toml`. It never installs or runs a CLI. Run it locally with `python3 scripts/upstream-watch.py`; it prints the issue body, or nothing when every version matches.
+
+## Dependency pull requests
+
+1. Merge only when the CI workflow (macOS, Linux and Windows) is green on that pull request. A red or missing check is a no, even for a one-line bump.
+2. `patches` and `actions`: merge when green.
+3. `ui-engine`: treat it as an upgrade. Check it out locally and follow the next section before merging.
+4. After merging, `git pull --rebase` locally and run `cargo build --release && cargo test --release`.
+
+## Upgrading gpui-cn and ghostty-vt
+
+The seams, so you know what to read in the upstream changelog:
+
+| Seam | Files |
+|---|---|
+| Window, elements, input, focus | `src/app.rs`, `src/*_view.rs`, `src/main.rs`, `src/menubar.rs`, `src/shortcuts.rs` |
+| Terminal view and colors (`gpui_cn::terminal`) | `src/app.rs`, `src/term_find.rs`, `src/term_link.rs`, `src/term_activity.rs`, `src/ghostty.rs`, `src/theme.rs`, `src/settings.rs` |
+| Terminal engine (`ghostty_vt`): shell integration, terminfo, pinned version | `src/pty_client.rs` (the terminal host in `src/pty_host.rs` holds the shells) |
+| Browser (`gpui_cn::webview`, `wry`) | `src/browser*.rs` |
+| Feature flags | `Cargo.toml` (`gpui-cn` features `ghostty`, `jetbrains-mono`, `webview`; `ghostty-vt` feature `png`) |
+
+Checklist:
+
+- [ ] `cargo build --release` and `cargo test --release` pass (includes `tests/pty_host.rs`).
+- [ ] The terminal checks pass: `scripts/check-terminal-scroll.sh`, `scripts/check-terminal-links.sh`, `scripts/check-split-resize.sh`, `scripts/check-background-tabs.sh`.
+- [ ] The browser checks pass: `scripts/check-browser-nav.sh`, `scripts/check-browser-visible.sh`, `scripts/check-browser-draw.sh`.
+- [ ] Terminals survive an app restart (the `cozzle-cli pty-host` path): open a tab, quit, reopen.
+- [ ] The CI workflow is green on all three platforms.
+- [ ] Raise `gpui-cn` and `ghostty-vt` in `tests/fixtures/agents/tested-versions.toml` to the versions in `Cargo.lock`.
+
+## When an agent CLI changes
+
+cozzle reads these formats. Each has a fixture under `tests/fixtures/agents/` and a `contract_*` test next to its parser:
+
+| Format | Fixture | Parser and test |
+|---|---|---|
+| Claude Code transcript | `claude-code/session.jsonl`, `claude-code/interrupted.jsonl` | `src/sessions.rs`, `src/usage.rs`, `src/ai_edits.rs`, `src/agent_state.rs` |
+| `<config>/sessions/<pid>.json` | `claude-code/session-pid.json` | `src/sessions.rs`, `src/agent_state.rs` |
+| Hook payloads (`cozzle-cli agent-hook`) | `claude-code/hooks.jsonl` | `src/agent_state.rs`, `src/agent_ask.rs` |
+| statusLine JSON (`cozzle-cli statusline`) | `claude-code/statusline.json` | `src/usage.rs` |
+| Subagent transcript and `.meta.json`, team config | `claude-code/subagents/`, `claude-code/team-config.json` | `src/subagents.rs` |
+| Program status (OSC 7501) | `claude-code/program-status.txt` | `src/program_status.rs` |
+| Codex rollout and `session_index.jsonl` | `codex/rollout-*.jsonl`, `codex/session_index.jsonl` | `src/sessions.rs`, `src/usage.rs`, `src/ai_edits.rs`, `src/subagents.rs` |
+| Codex sub-agent rollout | `codex/subagent/rollout-*.jsonl` | `src/subagents.rs` |
+
+Every contract test also runs the fixture with an unknown field and unknown records added (`sessions::fixtures::with_unknowns`): parsers must ignore what they do not know, never panic or guess a state.
+
+The other agents in `src/agent_cli.rs` (Gemini CLI, OpenCode and so on) have no parsed format; their rows hold documented flags and paths with a source link above each.
+
+When a new version is out:
+
+1. Read its changelog (linked from the issue) for changes to transcripts, hooks, statusLine, session files or flags.
+2. Compare a real record from the new version with the fixture. Look at keys and types only, for example `jq -c 'keys' <file>`; never copy content.
+3. If the format changed, update the fixture first. Use made-up content: paths under `/work/example-app`, made-up ids, no real names, emails, tokens or repository names. Then fix the parser until `cargo test --release contract` passes.
+4. For a doc-only agent, recheck the flags and paths in its `src/agent_cli.rs` row against the linked docs.
+5. Raise the version in `tests/fixtures/agents/tested-versions.toml` in the same commit. Close the issue when every row is handled; the next run opens a new one if needed.
+
+## Releases
+
+- Releases are automatic: `.github/workflows/release.yml` runs daily and on `gh workflow run release.yml -R teamBuzzle/cozzle`. Commit types decide the version (`docs/wiki/Releases-and-Versioning.md`).
+- Before a manual run: remote `main` is up to date and green. Watch the run until it finishes.
+- The release signs `SHA256SUMS.txt` with an ed25519 key. The app (`UPDATE_KEY` in `src/update.rs`) and `scripts/install.sh` (PEM block) hold the public key; the private key exists only in the repository secret `COZZLE_UPDATE_SIGNING_KEY`. A missing secret or a mismatched key stops the release.
+
+### Rotating the update signing key
+
+Rotate only when the key is lost or exposed. Never commit, paste or log the private key.
+
+1. On a trusted machine, make a key pair: `openssl genpkey -algorithm ed25519 -out new-key.pem` (keep it outside any repository, mode 0600).
+2. Public key as PEM for `scripts/install.sh`: `openssl pkey -in new-key.pem -pubout`.
+3. Raw 32 bytes for `UPDATE_KEY` in `src/update.rs`: `openssl pkey -in new-key.pem -pubout -outform DER | tail -c 32 | xxd -i`.
+4. Replace both public keys in one commit.
+5. Replace the secret: `gh secret set COZZLE_UPDATE_SIGNING_KEY -R teamBuzzle/cozzle < new-key.pem`, then delete `new-key.pem` securely.
+6. Run a release and watch the "Sign checksums" step verify against the new key.
+7. Installed apps carry the old public key and refuse releases signed with the new one. Tell users to reinstall with `scripts/install.sh` (say so in the release notes and the wiki). If the old key is still safe, avoid this by first releasing a version that carries the new public key while still signed with the old secret, then switching the secret.

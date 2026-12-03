@@ -24,4 +24,6 @@ cozzle is not an ordinary app. It runs your coding agents next to your terminals
 
 On macOS, run cozzle through `scripts/bundle-dev.sh` (debug) or `scripts/bundle-dev.sh release` instead of `cargo run`. It builds `target/<profile>/cozzle.app` the same way the release workflow does, signs it ad-hoc and opens it, so notifications, permission prompts and the Full Disk Access list show the cozzle name and icon. A bare binary sends no system notifications; its alerts stay in the in-app notification list.
 
+Upgrading the UI and terminal crates, keeping up with agent CLI format changes, merging dependency pull requests, releases and the signing key: see [docs/MAINTAINING.md](docs/MAINTAINING.md).
+
 Security vulnerabilities: please report them privately via [Security advisories](https://github.com/teamBuzzle/cozzle/security/advisories/new), not as public issues. See [SECURITY.md](SECURITY.md).
