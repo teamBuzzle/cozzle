@@ -1253,5 +1253,12 @@
   "app.tab.id_copied": "ID da aba {id} copiado",
   "app.tab.id_tip": "ID da aba {id}",
   "app.ask.card_type": "{agent} quer digitar na aba {id} · {title}",
-  "app.ask.allow_tab": "Permitir nesta aba"
+  "app.ask.allow_tab": "Permitir nesta aba",
+  "app.settings.format_on_save": "Formatar ao salvar",
+  "app.settings.vim_mode": "Teclas do Vim",
+  "app.vim.normal": "NORMAL",
+  "app.vim.insert": "INSERÇÃO",
+  "app.vim.visual": "VISUAL",
+  "app.vim.visual_line": "VISUAL LINHA",
+  "app.file_notice.read_only": "Somente leitura: arquivos acima de {max} MB abrem só para visualização"
 }

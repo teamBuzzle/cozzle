@@ -874,6 +874,44 @@ impl CozzleApp {
             }
         })
         .detach();
+        // Vim keys run before any shortcut, so ⌘ and Ctrl shortcuts still reach the app.
+        let weak = cx.weak_entity();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let app = this.read(cx);
+            if !app.settings.editor_vim_mode {
+                return;
+            }
+            let Some(editor) = app
+                .active_editor()
+                .filter(|e| e.read(cx).focus_handle(cx).is_focused(window))
+            else {
+                return;
+            };
+            if !crate::vim::takes(&editor, &event.keystroke) {
+                return;
+            }
+            let was_insert = crate::vim::status(&editor).is_some_and(|(m, _)| m == crate::vim::Mode::Insert);
+            let indent = crate::code_editor::indent(editor.entity_id());
+            let effects = crate::vim::handle(&editor, &indent, &event.keystroke, window, cx);
+            // Esc that leaves insert mode still closes a completion menu; elsewhere vim keeps it.
+            if !was_insert {
+                cx.stop_propagation();
+            }
+            for effect in effects {
+                use crate::vim::Effect;
+                if matches!(effect, Effect::Save | Effect::SaveQuit) {
+                    window.dispatch_action(Box::new(SaveFile), cx);
+                }
+                if matches!(effect, Effect::Quit | Effect::SaveQuit) {
+                    window.dispatch_action(Box::new(CloseTab), cx);
+                }
+            }
+            this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             crate::motion::sync_reduce_motion(cx);
             // 창이 다시 앞에 오면 보이는 그래프를 가져온다(너무 잦으면 그래프 쪽에서 건너뛴다).
@@ -3412,6 +3450,10 @@ impl CozzleApp {
     ) -> Option<Stateful<Div>> {
         use crate::lsp::{banner_button, bar};
         let id = tab.id;
+        if tab.file_notice.is_none() && code_editor::read_only(editor, cx) {
+            let max = (ws_git::MAX_EDIT_BYTES / 1024 / 1024).to_string();
+            return Some(bar("file-read-only", tr_args("app.file_notice.read_only", &[("max", &max)]), None));
+        }
         match tab.file_notice.as_ref()? {
             ws_git::FileNotice::Changed => {
                 let editor = editor.clone();
@@ -3786,9 +3828,10 @@ impl CozzleApp {
             .map(|ws| ws.root.as_path())
             .filter(|root| path.starts_with(root))
             .max_by_key(|root| root.as_os_str().len());
+        let read_only = text.len() as u64 > ws_git::MAX_EDIT_BYTES;
         let editor = code_editor::new_editor(path, project, text, window, cx);
-        // Language servers run here and cannot read a server's files.
-        if crate::remote::locate(path).is_none() {
+        // Language servers run here and cannot read a server's files; a read-only file needs none.
+        if crate::remote::locate(path).is_none() && !read_only {
             crate::lsp::attach(&editor, path, project, window, cx);
         }
         crate::blame::attach(&editor, path, cx);
@@ -4943,6 +4986,22 @@ impl CozzleApp {
             .get(self.active_tab)?
             .browser
             .clone()
+    }
+
+    /// The vim mode name and the keys typed so far, while a file editor tab is shown.
+    fn vim_status(&self) -> Option<(String, String)> {
+        if !self.settings.editor_vim_mode {
+            return None;
+        }
+        let editor = self.active_editor()?;
+        let (mode, typed) = crate::vim::status(&editor).unwrap_or((crate::vim::Mode::Normal, String::new()));
+        let key = match mode {
+            crate::vim::Mode::Normal => "app.vim.normal",
+            crate::vim::Mode::Insert => "app.vim.insert",
+            crate::vim::Mode::Visual => "app.vim.visual",
+            crate::vim::Mode::VisualLine => "app.vim.visual_line",
+        };
+        Some((tr(key).to_string(), typed))
     }
 
     fn active_editor(&self) -> Option<Entity<EditorState>> {
@@ -7248,6 +7307,7 @@ impl CozzleApp {
             } else {
                 let menu_editor = editor.clone();
                 Editor::new(editor)
+                    .readonly(code_editor::read_only(editor, cx))
                     .context_menu(move |menu, _, cx| lsp_view::context_menu(&menu_editor, menu, cx))
                     .bordered(false)
                     .font_family(theme::mono_font())
@@ -8568,8 +8628,7 @@ impl CozzleApp {
                         "foreground": terminal.and_then(|t| t.foreground()).map(|p| p.argv().to_vec()),
                         "rows": terminal.map(|t| t.frame().rows.iter().map(|r| r.text.trim_end().to_owned()).collect::<Vec<_>>()),
                         "editor": tab.editor.as_ref().map(|e| e.read(cx).value().to_string()),
-                        "cursor": tab.editor.as_ref().map(|e| { let p = e.read(cx).cursor_position(); [p.line, p.character] }),
-                    })
+                        "cursor": tab.editor.as_ref().map(|e| { let p = e.read(cx).cursor_position(); [p.line, p.character] }),                    })
                 })
                 .collect()
         };
@@ -9025,6 +9084,20 @@ impl CozzleApp {
                     .items_center()
                     .gap(px(6.))
                     .min_w(px(0.))
+                    .children(self.vim_status().map(|(mode, typed)| {
+                        div()
+                            .mr(px(18.))
+                            .flex()
+                            .gap(px(6.))
+                            .font_family(theme::mono_font())
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme::accent())
+                                    .child(mode),
+                            )
+                            .child(div().text_color(theme::text_secondary()).child(typed))
+                    }))
                     .child(icon("folder", 13., theme::accent()))
                     .child(
                         div()

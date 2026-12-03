@@ -37,7 +37,8 @@ cozzle open src/app.rs --line 120 # cursor on line 120
 
 - If the file is already open, cozzle switches to that tab instead of opening a new one.
 - The tab opens in the workspace that contains the file. If no workspace contains it, it opens in the current workspace.
-- Files over 2 MB and files that are not UTF-8 text (images, binaries) do not open. A notification gives the reason.[^readme]
+- Files up to 20 MB open for editing. Files from 20 MB to 50 MB open read-only, with a bar above the text that says so; language servers do not start for them. Bigger files and files that are not UTF-8 text (images, binaries) do not open. A notification gives the reason.[^readme]
+- Files over 1 MB open with soft wrap off, so they show at once; turn it on with `⌥Z` (`Alt+Z`) if you need it.
 
 ## Move around
 
@@ -81,6 +82,20 @@ Keys outside macOS are in parentheses. All of these are also in the command pale
 - Click the arrow in the gutter next to a block to fold or unfold it.
 - Indent guides show each indentation level.
 - Soft wrap starts on; the toggle applies to that tab until it closes.
+
+## Vim keys
+
+Turn them on with **Settings → General → Editor → Vim keys**. They are off by default. The status bar shows the mode (**NORMAL**, **INSERT**, **VISUAL**, **VISUAL LINE**) and the keys typed so far.
+
+- Moves: `h` `j` `k` `l`, `w` `b` `e`, `W` `B` `E`, `0` `^` `$`, `gg` `G`, `f` `t` `F` `T` with `;` and `,`, `%`, `{` `}`.
+- Operators `d`, `c`, `y`, `>`, `<` take a move or a text object: `iw` `aw`, `i"` `a"`, `i(` `a(`, `i{` `a{`, `i[` `a[`. Double them (`dd`, `cc`, `yy`, `>>`) for whole lines.
+- `x` `X`, `p` `P`, `u` and `Ctrl+R`, `o` `O`, `a` `A` `i` `I`, `r`, `J`, `~`, `D` `C` `Y` `s` `S`.
+- `v` and `V` start visual and visual line mode; an operator then works on the selection.
+- A number before a command repeats it (`3dw`, `2dd`). `.` repeats the last change, including the text typed with it.
+- Registers: yanks and deletes go to the unnamed register, `"0` keeps the last yank, and `"+` is the system clipboard (`"+yy`, `"+p`).
+- `:w` saves, `:q` closes the tab, `:wq` and `:x` do both, and `:{number}` goes to that line.
+- Keys with `⌘`, `Ctrl` or `Alt` (except `Ctrl+R`) still run cozzle's shortcuts, so the command palette and the other shortcuts work in every mode.
+- In normal mode `Esc` stays in the editor and does not close a panel.
 
 ## Language features
 

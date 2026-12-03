@@ -119,6 +119,7 @@ const SECTIONS: &[Section] = &[
             ("editorInlineBlame", "app.settings.inline_blame"),
             ("editorInlineProblems", "app.settings.inline_problems"),
             ("editorFormatOnSave", "app.settings.format_on_save"),
+            ("editorVimMode", "app.settings.vim_mode"),
             ("editorAgent", "app.settings.editor_agent"),
         ],
     },
@@ -997,6 +998,14 @@ impl CozzleApp {
                 None,
                 s.editor_inline_problems,
                 |s| s.editor_inline_problems = !s.editor_inline_problems,
+                cx,
+            ),
+            "editorVimMode" => self.flip(
+                key,
+                title,
+                None,
+                s.editor_vim_mode,
+                |s| s.editor_vim_mode = !s.editor_vim_mode,
                 cx,
             ),
             "editorFormatOnSave" => self.flip(

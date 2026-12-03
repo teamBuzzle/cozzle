@@ -598,6 +598,10 @@ fn snippet_names(id: &str) -> Vec<&str> {
     }
 }
 
+/// Bigger files open with soft wrap off: wrapping lays out every line before the first frame
+/// (about 1 s per MB in a debug build), while unwrapped lines are laid out only when visible.
+pub const SOFT_WRAP_MAX_BYTES: usize = 1024 * 1024;
+
 /// 언어 관례 들여쓰기. Go는 탭, C 계열·Python·Rust 등은 4칸, 웹 쪽은 2칸.
 pub fn default_tab(id: &str) -> TabSize {
     let (tab_size, hard_tabs) = match id {
@@ -806,6 +810,21 @@ fn info(editor: EntityId) -> Option<Rc<Info>> {
     INFO.with(|m| m.borrow().get(&editor).cloned())
 }
 
+/// Whether the editor shows a file too big to edit. The editor element takes this on every
+/// render, so it is not stored on the editor.
+pub fn read_only(editor: &Entity<EditorState>, cx: &App) -> bool {
+    editor.read(cx).text().len() as u64 > crate::workspace::MAX_EDIT_BYTES
+}
+
+/// One indent level of the editor's file.
+pub fn indent(editor: EntityId) -> String {
+    match info(editor).map(|i| i.tab) {
+        Some(TabSize { hard_tabs: true, .. }) => "\t".into(),
+        Some(tab) => " ".repeat(tab.tab_size),
+        None => "    ".into(),
+    }
+}
+
 /// 파일 글을 담은 코드 편집기. 언어·들여쓰기·스니펫 자동 완성을 맞춘다.
 pub fn new_editor(
     path: &Path,
@@ -822,6 +841,7 @@ pub fn new_editor(
             .tab_size(tab)
             .line_number(true)
             .indent_guides(true)
+            .soft_wrap(text.len() <= SOFT_WRAP_MAX_BYTES)
             .default_value(text)
     });
     let info = Rc::new(Info {
@@ -942,10 +962,10 @@ fn shrink_selection(state: &mut EditorState, _: &mut Window, cx: &mut Context<Ed
 
 fn toggle_view(state: &mut EditorState, wrap: bool, window: &mut Window, cx: &mut Context<EditorState>) {
     let key = cx.entity_id();
-    // The editor starts with soft wrap on and whitespace marks off.
+    // The editor starts with soft wrap on (off for a big file) and whitespace marks off.
     let (wrapped, marked) = VIEW.with(|m| {
         let mut m = m.borrow_mut();
-        let view = m.entry(key).or_insert((true, false));
+        let view = m.entry(key).or_insert((state.text().len() <= SOFT_WRAP_MAX_BYTES, false));
         if wrap {
             view.0 = !view.0;
         } else {
@@ -1032,6 +1052,10 @@ pub fn with_actions(element: Div, editor: &Entity<EditorState>) -> Div {
 /// 바뀜 알림이 목록보다 늦게 와서 고르기도 전에 사라진다.
 pub fn after_change(editor: &Entity<EditorState>, cx: &mut App) {
     let key = editor.entity_id();
+    // Copying the text costs a lot in a big file; only do it while a snippet is offered.
+    if OFFERED.with(|m| m.borrow().get(&key).is_none_or(|o| o.is_empty())) {
+        return;
+    }
     editor.update(cx, |state, cx| {
         let cursor = state.cursor();
         let text = state.text().to_string();

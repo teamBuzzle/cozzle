@@ -1253,5 +1253,12 @@
   "app.tab.id_copied": "탭 ID {id} 복사됨",
   "app.tab.id_tip": "탭 ID {id}",
   "app.ask.card_type": "{agent}가 탭 {id} · {title}에 입력하려 합니다",
-  "app.ask.allow_tab": "이 탭에서 허용"
+  "app.ask.allow_tab": "이 탭에서 허용",
+  "app.settings.format_on_save": "저장할 때 서식 정리",
+  "app.settings.vim_mode": "Vim 키",
+  "app.vim.normal": "노멀",
+  "app.vim.insert": "입력",
+  "app.vim.visual": "비주얼",
+  "app.vim.visual_line": "비주얼 줄",
+  "app.file_notice.read_only": "읽기 전용: {max}MB가 넘는 파일은 보기로만 엽니다"
 }

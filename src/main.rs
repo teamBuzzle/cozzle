@@ -85,6 +85,7 @@ mod test_input;
 mod theme;
 mod update;
 mod usage;
+mod vim;
 mod webmcp;
 mod workspace;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]

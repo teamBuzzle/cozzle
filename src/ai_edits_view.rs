@@ -546,6 +546,8 @@ impl CozzleApp {
                         "problems": [crate::lsp::overlay_state(e, cx).0, crate::lsp::overlay_state(e, cx).1],
                         "completions": state.completion_menu_state().items.len(),
                         "lsp": format!("{:?}", crate::lsp::status(e)),
+                        "vim": crate::vim::status(e).map(|(m, typed)| format!("{m:?}{typed}")),
+                        "read_only": !state.is_editable(),
                     })
                 }),
             "tabs": tabs,

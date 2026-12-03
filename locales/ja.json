@@ -1253,5 +1253,12 @@
   "app.tab.id_copied": "タブID {id} をコピーしました",
   "app.tab.id_tip": "タブID {id}",
   "app.ask.card_type": "{agent}がタブ {id} · {title} に入力しようとしています",
-  "app.ask.allow_tab": "このタブで許可"
+  "app.ask.allow_tab": "このタブで許可",
+  "app.settings.format_on_save": "保存時にフォーマット",
+  "app.settings.vim_mode": "Vim キー",
+  "app.vim.normal": "ノーマル",
+  "app.vim.insert": "挿入",
+  "app.vim.visual": "ビジュアル",
+  "app.vim.visual_line": "ビジュアル行",
+  "app.file_notice.read_only": "読み取り専用: {max} MB を超えるファイルは表示のみで開きます"
 }

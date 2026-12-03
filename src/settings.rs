@@ -173,6 +173,8 @@ pub struct Settings {
     pub editor_inline_problems: bool,
     /// Formats a file through its language server before saving it.
     pub editor_format_on_save: bool,
+    /// Vim keys in the file editor.
+    pub editor_vim_mode: bool,
     /// `EDITOR_AGENTS`의 저장 값. Runs a program, so only the user file sets it.
     pub editor_agent: &'static str,
     /// Seconds before a one-shot agent run is stopped. Only the user file sets it.
@@ -941,6 +943,7 @@ impl Settings {
             editor_inline_blame: flag("editorInlineBlame", true),
             editor_inline_problems: flag("editorInlineProblems", true),
             editor_format_on_save: flag("editorFormatOnSave", false),
+            editor_vim_mode: flag("editorVimMode", false),
             editor_agent: pick(&value["editorAgent"], EDITOR_AGENTS),
             editor_agent_timeout: {
                 let (default, min, max) = EDITOR_AGENT_TIMEOUT;
@@ -1111,6 +1114,7 @@ impl Settings {
             "editorInlineBlame": self.editor_inline_blame,
             "editorInlineProblems": self.editor_inline_problems,
             "editorFormatOnSave": self.editor_format_on_save,
+            "editorVimMode": self.editor_vim_mode,
             "editorAgent": self.editor_agent,
             "editorAgentTimeout": self.editor_agent_timeout,
             "checkpointLimit": self.checkpoint_limit,

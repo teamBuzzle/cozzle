@@ -145,6 +145,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Arborescence de fichiers aux couleurs de l'état Git, avec un menu contextuel pour créer, renommer, déplacer, copier et supprimer (vers la Corbeille).
 - **Modifié par l’IA**, sous l'arborescence, liste les fichiers qu'un agent est en train de modifier ou vient de modifier, avec le nom de l'agent.
 - Onglets d'éditeur avec coloration syntaxique pour 35 langages, dont TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue et Dockerfile.
+- Touches Vim en option : modes normal, insertion et visuel, opérateurs avec déplacements et objets texte, compteurs, répétition avec `.`, registres et `:w`/`:q` ([détails](docs/wiki/File-Editor.md#vim-keys)).
 - **Points de contrôle** sous l’arborescence : les fichiers de chaque tour d’agent sont gardés à part de l’historique Git ; voyez ce qui a changé depuis un tour ou restaurez les fichiers à ce point.
 - Édition : curseurs multiples et sélection en colonne, extension de la sélection selon la syntaxe, aller au fichier, aller au symbole, retour et avance, et barres de modifications par rapport au dernier commit avec **Annuler la modification**.
 - Serveurs de langage : complétion, cartes de types et de signature, accès à la définition, recherche des références et implémentations, renommage sur plusieurs fichiers avec aperçu, formatage (aussi à l'enregistrement) et symboles de l'espace de travail, le tout dans le menu contextuel et la palette de commandes.

@@ -145,6 +145,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Árvore de arquivos com as cores de estado do Git e um menu de contexto para criar, renomear, mover, copiar e apagar (para o Lixo).
 - **IA editando**, abaixo da árvore, lista os arquivos que um agente está editando ou acabou de editar, com o nome do agente.
 - Abas de editor com realce de sintaxe para 35 linguagens, entre elas TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue e Dockerfile.
+- Teclas do Vim opcionais: modos normal, inserção e visual, operadores com movimentos e objetos de texto, contagens, repetição com `.`, registradores e `:w`/`:q` ([detalhes](docs/wiki/File-Editor.md#vim-keys)).
 - **Pontos de restauração** abaixo da árvore: os arquivos de cada vez do agente ficam salvos à parte do histórico do Git; veja o que mudou desde então ou restaure os arquivos até ali.
 - Edição: vários cursores e seleção em coluna, expandir a seleção pela sintaxe, ir para arquivo, ir para símbolo, voltar e avançar, e barras de alteração em relação ao último commit com **Reverter alteração**.
 - Servidores de linguagem: autocompletar, cartões de tipos e de assinatura, ir para a definição, encontrar referências e implementações, renomear em vários arquivos com prévia, formatar (também ao salvar) e símbolos do espaço de trabalho, tudo no menu de contexto e na paleta de comandos.

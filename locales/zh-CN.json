@@ -1253,5 +1253,12 @@
   "app.tab.id_copied": "已复制标签页 ID {id}",
   "app.tab.id_tip": "标签页 ID {id}",
   "app.ask.card_type": "{agent} 想在标签页 {id} · {title} 中输入",
-  "app.ask.allow_tab": "在此标签页允许"
+  "app.ask.allow_tab": "在此标签页允许",
+  "app.settings.format_on_save": "保存时格式化",
+  "app.settings.vim_mode": "Vim 按键",
+  "app.vim.normal": "普通",
+  "app.vim.insert": "插入",
+  "app.vim.visual": "可视",
+  "app.vim.visual_line": "可视行",
+  "app.file_notice.read_only": "只读：超过 {max} MB 的文件仅供查看"
 }

@@ -145,6 +145,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - File tree with Git status colors and a right-click menu to create, rename, move, copy and delete (to the Trash).
 - **AI Editing** under the tree lists the files an agent is editing or just edited, with the agent's name.
 - Editor tabs with syntax highlighting for 35 languages, including TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue and Dockerfile.
+- Optional Vim keys: normal, insert and visual modes, operators with motions and text objects, counts, `.` repeat, registers and `:w`/`:q` ([details](docs/wiki/File-Editor.md#vim-keys)).
 - **Checkpoints** under the tree: each agent turn's files are saved apart from your Git history; see what changed since a turn or restore files to it.
 - Editing: multiple cursors and column selection, expand selection by syntax, go to file, go to symbol, back and forward, and change bars against the last commit with **Revert Change**.
 - Language servers: completion, hover and signature cards, go to definition, find references and implementations, rename across files with a preview, format (also on save) and workspace symbols, all in the right-click menu and the command palette.

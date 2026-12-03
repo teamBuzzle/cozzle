@@ -1253,5 +1253,12 @@
   "app.tab.id_copied": "Tab-ID {id} kopiert",
   "app.tab.id_tip": "Tab-ID {id}",
   "app.ask.card_type": "{agent} möchte in Tab {id} · {title} tippen",
-  "app.ask.allow_tab": "Für diesen Tab erlauben"
+  "app.ask.allow_tab": "Für diesen Tab erlauben",
+  "app.settings.format_on_save": "Beim Speichern formatieren",
+  "app.settings.vim_mode": "Vim-Tasten",
+  "app.vim.normal": "NORMAL",
+  "app.vim.insert": "EINFÜGEN",
+  "app.vim.visual": "VISUELL",
+  "app.vim.visual_line": "VISUELL ZEILE",
+  "app.file_notice.read_only": "Schreibgeschützt: Dateien über {max} MB werden nur zum Ansehen geöffnet"
 }

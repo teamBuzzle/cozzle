@@ -1253,5 +1253,12 @@
   "app.tab.id_copied": "ID de pestaña {id} copiado",
   "app.tab.id_tip": "ID de pestaña {id}",
   "app.ask.card_type": "{agent} quiere escribir en la pestaña {id} · {title}",
-  "app.ask.allow_tab": "Permitir en esta pestaña"
+  "app.ask.allow_tab": "Permitir en esta pestaña",
+  "app.settings.format_on_save": "Formatear al guardar",
+  "app.settings.vim_mode": "Teclas de Vim",
+  "app.vim.normal": "NORMAL",
+  "app.vim.insert": "INSERTAR",
+  "app.vim.visual": "VISUAL",
+  "app.vim.visual_line": "VISUAL LÍNEA",
+  "app.file_notice.read_only": "Solo lectura: los archivos de más de {max} MB se abren solo para ver"
 }

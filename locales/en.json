@@ -1253,5 +1253,12 @@
   "app.tab.id_copied": "Copied tab ID {id}",
   "app.tab.id_tip": "Tab ID {id}",
   "app.ask.card_type": "{agent} wants to type into tab {id} · {title}",
-  "app.ask.allow_tab": "Allow for This Tab"
+  "app.ask.allow_tab": "Allow for This Tab",
+  "app.settings.format_on_save": "Format on save",
+  "app.settings.vim_mode": "Vim keys",
+  "app.vim.normal": "NORMAL",
+  "app.vim.insert": "INSERT",
+  "app.vim.visual": "VISUAL",
+  "app.vim.visual_line": "VISUAL LINE",
+  "app.file_notice.read_only": "Read-only: files over {max} MB open for viewing"
 }

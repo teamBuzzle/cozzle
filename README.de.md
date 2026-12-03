@@ -145,6 +145,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Dateibaum mit Git-Statusfarben und einem Rechtsklick-Menü zum Anlegen, Umbenennen, Verschieben, Kopieren und Löschen (in den Papierkorb).
 - **KI bearbeitet** unter dem Baum listet die Dateien, die ein Agent gerade bearbeitet oder eben bearbeitet hat, mit dem Namen des Agenten.
 - Editor-Tabs mit Syntaxhervorhebung für 35 Sprachen, darunter TypeScript, Python, Go, Rust, Java, Swift, C/C++, Dart, Vue und Dockerfile.
+- Optionale Vim-Tasten: Normal-, Einfüge- und Visual-Modus, Operatoren mit Bewegungen und Textobjekten, Zähler, Wiederholen mit `.`, Register und `:w`/`:q` ([Details](docs/wiki/File-Editor.md#vim-keys)).
 - **Checkpoints** unter dem Baum: Die Dateien jedes Agent-Durchlaufs werden getrennt vom Git-Verlauf gesichert; sieh, was sich seitdem geändert hat, oder setze die Dateien darauf zurück.
 - Bearbeiten: mehrere Cursor und Spaltenauswahl, Auswahl nach Syntax erweitern, Gehe zu Datei, Gehe zu Symbol, Zurück und Vorwärts sowie Änderungsbalken gegenüber dem letzten Commit mit **Änderung zurücksetzen**.
 - Sprachserver: Vervollständigung, Typ- und Signaturkarten, Gehe zu Definition, Referenzen und Implementierungen finden, Umbenennen über mehrere Dateien mit Vorschau, Formatieren (auch beim Speichern) und Arbeitsbereichssymbole, alles im Kontextmenü und in der Befehlspalette.

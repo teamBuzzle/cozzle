@@ -1253,5 +1253,12 @@
   "app.tab.id_copied": "ID d’onglet {id} copié",
   "app.tab.id_tip": "ID d’onglet {id}",
   "app.ask.card_type": "{agent} veut écrire dans l’onglet {id} · {title}",
-  "app.ask.allow_tab": "Autoriser pour cet onglet"
+  "app.ask.allow_tab": "Autoriser pour cet onglet",
+  "app.settings.format_on_save": "Formater à l’enregistrement",
+  "app.settings.vim_mode": "Touches Vim",
+  "app.vim.normal": "NORMAL",
+  "app.vim.insert": "INSERTION",
+  "app.vim.visual": "VISUEL",
+  "app.vim.visual_line": "VISUEL LIGNE",
+  "app.file_notice.read_only": "Lecture seule : les fichiers de plus de {max} Mo s’ouvrent en consultation"
 }
