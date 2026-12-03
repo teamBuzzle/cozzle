@@ -364,7 +364,16 @@ fn rust_analyzer_refactors_across_files() {
         assert!(found.iter().any(|l| l.path.ends_with("src/main.rs") && l.line == 2), "{found:?}");
         let mut params = at.clone();
         params["newName"] = json!("sum");
-        let edit = wait(&client, "textDocument/rename", params).unwrap();
+        // The server can answer null while it is still indexing; ask again for a while.
+        let edit = (0..20)
+            .find_map(|_| {
+                let found = wait(&client, "textDocument/rename", params.clone()).filter(|v| !v.is_null());
+                if found.is_none() {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                found
+            })
+            .unwrap_or_default();
         let changed = nav::workspace_edits(&edit);
         assert_eq!(changed.len(), 2, "{edit}");
         let main_edit = changed.iter().find(|f| f.uri == main_uri).unwrap();

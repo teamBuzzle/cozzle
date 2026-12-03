@@ -150,11 +150,12 @@ impl Gutter {
     // ponytail: the committed file is read again only after an edit, so a commit made with the
     // buffer untouched leaves the bars until the next edit; watch the index like blame if it matters.
     fn compare(&mut self, editor: Entity<EditorState>, file: PathBuf, cx: &mut Context<Self>) {
-        let text = editor.read(cx).text().to_string();
+        let rope = editor.read(cx).text().clone();
         self._compare = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLE).await;
             let found = cx
                 .background_spawn(async move {
+                    let text = rope.to_string();
                     let old = committed(&file);
                     let hunks = old.as_ref().map(|o| hunks(o, &text)).unwrap_or_default();
                     (old, hunks)

@@ -77,12 +77,15 @@ pub fn larger(tree: &tree_sitter::Tree, range: std::ops::Range<usize>) -> Option
     }
 }
 
+/// How far from the cursor a bracket's partner is looked for, in bytes.
+pub const BRACKET_REACH: usize = 64 * 1024;
+
 /// The bracket next to `offset` (after it first, then before it) and its partner, as byte
 /// offsets of the two bracket characters.
 // ponytail: plain scan that does not skip brackets inside strings or comments, bounded to
-// `MAX_SCAN` bytes so a huge file stays fast; parse with tree-sitter if that misleads.
+// `BRACKET_REACH` bytes so a huge file stays fast; parse with tree-sitter if that misleads.
 pub fn matching_bracket(text: &str, offset: usize) -> Option<(usize, usize)> {
-    const MAX_SCAN: usize = 64 * 1024;
+    const MAX_SCAN: usize = BRACKET_REACH;
     const PAIRS: [(u8, u8); 3] = [(b'(', b')'), (b'[', b']'), (b'{', b'}')];
     let bytes = text.as_bytes();
     let at = [Some(offset), offset.checked_sub(1)];
@@ -278,5 +281,32 @@ mod tests {
                 .unwrap_or_else(|| panic!("{file}: no grammar named {name}"));
             assert!(config.has_grammar(), "{file}: {name} cannot parse");
         }
+    }
+
+    /// Per-edit costs on a 10 MB file and a 10 MB line. Run with
+    /// `cargo test --release large_file_costs -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn large_file_costs() {
+        use std::time::Instant;
+        let line = "    let total = add(first, second) + compute(value, [1, 2, 3]);\n";
+        let file: String = line.repeat(10 * 1024 * 1024 / line.len());
+        let long_line: String = "f(a, [b, c]) + ".repeat(10 * 1024 * 1024 / 15);
+        let time = |name: &str, f: &mut dyn FnMut()| {
+            let start = Instant::now();
+            f();
+            eprintln!("{name}: {:.1} ms", start.elapsed().as_secs_f64() * 1000.);
+        };
+        let rope = gpui_kit::component::input::Rope::from(file.as_str());
+        time("rope to text (10 MB)", &mut || assert_eq!(rope.to_string().len(), file.len()));
+        let mut edited = file.clone();
+        edited.insert_str(file.len() / 2, "x");
+        time("change bars diff (10 MB, one edit)", &mut || {
+            assert_eq!(crate::git_gutter::hunks(&file, &edited).len(), 1)
+        });
+        let mid = long_line.len() / 2;
+        let mid = (mid..).find(|&i| long_line.as_bytes()[i] == b'(').unwrap();
+        time("bracket pair (10 MB line)", &mut || assert!(matching_bracket(&long_line, mid).is_some()));
+        time("syntax parse for expand selection (10 MB)", &mut || assert!(parse("rust", &file).is_some()));
     }
 }

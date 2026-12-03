@@ -795,6 +795,9 @@ thread_local! {
     /// Selections that Expand Selection grew from, newest last, so Shrink can go back.
     static GROWN: RefCell<HashMap<EntityId, Vec<(Range<usize>, Range<usize>)>>> =
         RefCell::new(HashMap::new());
+    /// The last syntax tree Expand Selection parsed, with the text it parsed.
+    static PARSED: RefCell<HashMap<EntityId, (gpui_kit::component::input::Rope, tree_sitter::Tree)>> =
+        RefCell::new(HashMap::new());
     /// Soft wrap and whitespace marks per editor, (wrap, whitespace).
     static VIEW: RefCell<HashMap<EntityId, (bool, bool)>> = RefCell::new(HashMap::new());
 }
@@ -844,6 +847,7 @@ pub fn new_editor(
         OFFERED.with(|m| m.borrow_mut().remove(&key));
         NEXT_FROM.with(|m| m.borrow_mut().remove(&key));
         GROWN.with(|m| m.borrow_mut().remove(&key));
+        PARSED.with(|m| m.borrow_mut().remove(&key));
         VIEW.with(|m| m.borrow_mut().remove(&key));
     })
     .detach();
@@ -864,11 +868,11 @@ fn watch_brackets(editor: &Entity<EditorState>, cx: &mut App) {
             return;
         }
         let text = state.text();
-        // Look only at lines near the cursor, so a huge file stays fast.
-        let row = text.offset_to_point(cursor).row;
-        let rows = row.saturating_sub(2000)..(row + 2000).min(text.lines_len());
-        let start = text.line_start_offset(rows.start);
-        let window = text.slice_lines(rows).to_string();
+        // Copy only the bytes the scan can reach, so a huge file or a very long line stays fast.
+        let reach = crate::syntax::BRACKET_REACH;
+        let start = text.floor_char_boundary(cursor.saturating_sub(reach));
+        let end = text.ceil_char_boundary((cursor + reach + 1).min(text.len()));
+        let window = text.slice(start..end).to_string();
         let found = crate::syntax::matching_bracket(&window, cursor - start).map(|(a, b)| {
             vec![
                 RangeDecoration::new(start + a..start + a + 1),
@@ -885,11 +889,23 @@ fn expand_selection(state: &mut EditorState, _: &mut Window, cx: &mut Context<Ed
     let Some(info) = INFO.with(|m| m.borrow().get(&key).cloned()) else {
         return;
     };
-    let text = state.text().to_string();
     let range = state.selected_range();
-    let Some(next) = crate::syntax::parse(grammar(info.id), &text)
-        .and_then(|tree| crate::syntax::larger(&tree, range.clone()))
-    else {
+    // Pressing again on the same text reuses the parse; a 10 MB file takes about a second.
+    let rope = state.text().clone();
+    let cached = PARSED.with(|m| {
+        m.borrow()
+            .get(&key)
+            .filter(|(text, _)| *text == rope)
+            .map(|(_, tree)| tree.clone())
+    });
+    let Some(tree) = cached.or_else(|| {
+        let tree = crate::syntax::parse(grammar(info.id), &rope.to_string())?;
+        PARSED.with(|m| m.borrow_mut().insert(key, (rope, tree.clone())));
+        Some(tree)
+    }) else {
+        return;
+    };
+    let Some(next) = crate::syntax::larger(&tree, range.clone()) else {
         return;
     };
     GROWN.with(|m| {
