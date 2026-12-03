@@ -914,6 +914,12 @@ impl CozzleApp {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let s = self.shown();
+        // Which notifications and their sound only matter while system notifications are on.
+        if !s.system_notifications
+            && matches!(key, "notifyNeedsInput" | "notifyTurnDone" | "notifyFailed" | "notificationSound")
+        {
+            return None;
+        }
         let title = tr(title);
         let new_tabs =
             || Some(caption(tr("app.terminal_settings.new_tabs_only")).into_any_element());
