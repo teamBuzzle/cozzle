@@ -333,6 +333,7 @@
   "app.terminal_settings.appearance": "Aparência",
   "app.terminal_settings.behavior": "Comportamento",
   "app.terminal_settings.bell": "Sino",
+  "app.terminal_settings.scroll_speed": "Velocidade de rolagem",
   "app.terminal_settings.confirm_close": "Confirmar ao fechar em execução",
   "app.terminal_settings.copy_on_select": "Copiar ao selecionar",
   "app.terminal_settings.cursor_blink": "Cursor piscante",

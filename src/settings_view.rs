@@ -184,6 +184,10 @@ const SECTIONS: &[Section] = &[
             ),
             ("terminalStartDir", "app.terminal_settings.start_dir"),
             ("terminalBell", "app.terminal_settings.bell"),
+            (
+                "terminalScrollMultiplier",
+                "app.terminal_settings.scroll_speed",
+            ),
         ],
     },
     Section {
@@ -1163,6 +1167,20 @@ impl CozzleApp {
                     s.bell = v
                 })
             }
+            "terminalScrollMultiplier" => {
+                let current = s.scroll_multiplier;
+                let times = |m: f32| format!("{}×", (f64::from(m) * 100.).round() / 100.);
+                self.choice(key, title, None, times(current), cx, move |_, _| {
+                    settings::SCROLL_STEPS
+                        .into_iter()
+                        .map(|step| {
+                            check_item(times(step), (step - current).abs() < 0.001, move |s| {
+                                s.scroll_multiplier = step
+                            })
+                        })
+                        .collect()
+                })
+            }
             "terminalShell" => {
                 let shell = s
                     .shell
@@ -1849,6 +1867,9 @@ mod tests {
         assert_eq!(zoom.len(), 1);
         assert_eq!(zoom[0].0, SettingsTab::Browser);
         assert!(matching("no-such-setting-xyz").is_empty());
+        let scroll = matching("ScrollMultiplier");
+        assert_eq!(scroll.len(), 1);
+        assert_eq!(scroll[0].0, SettingsTab::Terminal);
     }
 
     /// 범위 컨트롤은 설정 파일 값이 있는 분류에만.

@@ -333,6 +333,7 @@
   "app.terminal_settings.appearance": "Apparence",
   "app.terminal_settings.behavior": "Comportement",
   "app.terminal_settings.bell": "Alerte sonore",
+  "app.terminal_settings.scroll_speed": "Vitesse de défilement",
   "app.terminal_settings.confirm_close": "Confirmer la fermeture pendant l’exécution",
   "app.terminal_settings.copy_on_select": "Copier lors de la sélection",
   "app.terminal_settings.cursor_blink": "Curseur clignotant",

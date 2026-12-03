@@ -24,6 +24,8 @@ pub const MAX_LINE_HEIGHT: f32 = 2.;
 /// 터미널 스크롤 배수의 범위.
 pub const MIN_SCROLL: f32 = 0.1;
 pub const MAX_SCROLL: f32 = 10.;
+/// Scroll speeds the Settings menu offers. The file accepts any value in the range.
+pub const SCROLL_STEPS: [f32; 8] = [0.25, 0.5, 0.75, 1., 1.5, 2., 3., 5.];
 
 /// 고르는 설정의 (저장 값, 화면 이름의 번역 키). 첫 항목이 기본값이다.
 pub type Choices = &'static [(&'static str, &'static str)];

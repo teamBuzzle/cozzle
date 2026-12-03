@@ -333,6 +333,7 @@
   "app.terminal_settings.appearance": "外观",
   "app.terminal_settings.behavior": "行为",
   "app.terminal_settings.bell": "响铃",
+  "app.terminal_settings.scroll_speed": "滚动速度",
   "app.terminal_settings.confirm_close": "运行时关闭需确认",
   "app.terminal_settings.copy_on_select": "选中即拷贝",
   "app.terminal_settings.cursor_blink": "光标闪烁",

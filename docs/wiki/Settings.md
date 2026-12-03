@@ -59,7 +59,7 @@ A project file comes with the repository, so someone else can write it. cozzle l
 
 | Kind | Settings |
 |---|---|
-| Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, new tab folder, scrollback; browser search engine, new tab viewport size, zoom; usage gauge; commit info for the cursor line; problems at the end of the line |
+| Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, scroll speed, new tab folder, scrollback; browser search engine, new tab viewport size, zoom; usage gauge; commit info for the cursor line; problems at the end of the line |
 | Managed by your organization | A row your organization's policy fixes shows the enforced value, cannot be changed, and says **Managed by your organization**. The policy wins over both files. See [For organizations](For-Organizations.md) |
 | Safer value only | Run without permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing them the other way while saving to **This Project** saves to all projects, removes the project value, and shows **Saved to all projects** |
 | All projects only | Language, shell and shell arguments, new tab start page, new-window links, prevent sleep while working, system notifications, check for updates automatically, shortcuts, extensions |
@@ -110,6 +110,7 @@ Agents only read values, with `cozzle settings`. See [cozzle CLI](Cozzle-CLI.md#
 | Behavior | Confirm close while running | On | A tab with a running program closes only on the second try |
 | Behavior | New tab folder | Workspace root | Workspace root, current tab folder, home |
 | Behavior | Bell | Off | Off, Sound, Flash screen |
+| Behavior | Scroll speed | 1× | 0.25×, 0.5×, 0.75×, 1×, 1.5×, 2×, 3×, 5×. At 1× a trackpad scrolls as far as you move and a wheel notch scrolls three lines. Key `terminalScrollMultiplier`; the file accepts any value from 0.1 to 10 |
 | Advanced › Shell | Shell | Login shell | Login shell, or a shell from `/etc/shells`. Choosing one adds a **Shell arguments** field |
 | Advanced › Shell | Scrollback | Default (10 MB) | Default (10 MB), 1,000 lines, 10,000 lines, 100,000 lines |
 

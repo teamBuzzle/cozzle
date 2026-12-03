@@ -333,6 +333,7 @@
   "app.terminal_settings.appearance": "外観",
   "app.terminal_settings.behavior": "動作",
   "app.terminal_settings.bell": "ベル",
+  "app.terminal_settings.scroll_speed": "スクロール速度",
   "app.terminal_settings.confirm_close": "実行中は閉じる前に確認",
   "app.terminal_settings.copy_on_select": "選択時にコピー",
   "app.terminal_settings.cursor_blink": "カーソルの点滅",

@@ -333,6 +333,7 @@
   "app.terminal_settings.appearance": "모양",
   "app.terminal_settings.behavior": "동작",
   "app.terminal_settings.bell": "벨",
+  "app.terminal_settings.scroll_speed": "스크롤 속도",
   "app.terminal_settings.confirm_close": "실행 중이면 닫기 확인",
   "app.terminal_settings.copy_on_select": "선택하면 복사",
   "app.terminal_settings.cursor_blink": "커서 깜빡임",
