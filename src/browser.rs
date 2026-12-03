@@ -146,6 +146,8 @@ impl EventEmitter<LoginFilled> for Browser {}
 pub enum Design {
     Send(String),
     Blocked,
+    /// The organization's policy turned Design Mode off.
+    Off,
 }
 
 impl EventEmitter<Design> for Browser {}
@@ -1749,6 +1751,12 @@ impl Browser {
 
     /// Turns Design Mode on or off in cozzle's own page script (separate world, macOS only).
     pub fn set_design(&mut self, on: bool, cx: &mut Context<Self>) {
+        let on = if on && !crate::policy::current().design_mode() {
+            cx.emit(Design::Off);
+            false
+        } else {
+            on
+        };
         self.design = on;
         if !on {
             self.design_card = None;

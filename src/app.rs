@@ -3815,6 +3815,13 @@ impl CozzleApp {
         let s = self.settings_for(w);
         let font = px(s.terminal_font_size);
         let remote = self.workspaces.get(w).and_then(|ws| ws.remote.clone());
+        // Restored and already open remote workspaces stop connecting once the policy turns them off.
+        if remote.is_some() && !crate::policy::current().remote_workspaces() {
+            if let Some(ws) = self.workspaces.get_mut(w) {
+                ws.remote_error = Some(tr("policy.off").to_owned());
+            }
+            return false;
+        }
         // The CLI bridge is not forwarded to a remote host: no cozzle env, agent functions or replay file.
         let env = if remote.is_some() {
             Vec::new()

@@ -59,6 +59,8 @@ cozzle settings --scope policy
 | `updateCheck` | `false` | 자동·수동 업데이트 확인을 모두 막습니다. **업데이트 확인…**은 조직에서 껐다고 알립니다. |
 | `fanOut` | 숫자 | **여러 에이전트로 시도…** 한 번에 띄울 수 있는 에이전트 수(최대 4). `0`이면 끕니다. 에이전트 없는 worktree는 그대로 됩니다. |
 | `editorAgentActions` | `false` | 파일 편집기의 **에이전트로 고치기**와 **에이전트에게 묻기**, 소스 제어에서 변경 댓글 보내기를 끕니다. |
+| `remoteWorkspaces` | `false` | **원격 폴더 열기…**를 끕니다. 복원되거나 이미 열린 원격 워크스페이스도 연결하지 않고, 그 줄에 **조직에서 끈 기능입니다**가 나옵니다. |
+| `designMode` | `false` | 브라우저 도구 막대의 **디자인 모드**와 `cozzle browser design on`을 끕니다. 정책이 오기 전에 고른 요소도 보내지 않습니다. |
 | `auditLog` | `true` 또는 `false` | [감사 기록](#감사-기록)을 켜거나 끈 채로 고정합니다. |
 | `auditLogPath` | 절대 경로 | 감사 기록을 쓸 파일. |
 
@@ -113,7 +115,7 @@ cozzle은 `HKLM\Software\Policies\Buzzle\cozzle`을 `reg query`로 읽습니다.
 
 | 값 | 형식 |
 |---|---|
-| `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `auditLog` | `REG_DWORD`(`0` 끔, `1` 켬) |
+| `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `auditLog` | `REG_DWORD`(`0` 끔, `1` 켬) |
 | `fanOut` | `REG_DWORD` |
 | `allowedAgents` | `REG_MULTI_SZ`, 또는 쉼표로 나눈 `REG_SZ` |
 | `auditLogPath` | `REG_SZ` |

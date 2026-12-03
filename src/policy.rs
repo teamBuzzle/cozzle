@@ -30,6 +30,8 @@ const OFF_ONLY: &[&str] = &[
     "savedLogins",
     "updateCheck",
     "editorAgentActions",
+    "remoteWorkspaces",
+    "designMode",
 ];
 /// All keys read from the platform store.
 pub const KEYS: &[&str] = &[
@@ -41,6 +43,8 @@ pub const KEYS: &[&str] = &[
     "updateCheck",
     "fanOut",
     "editorAgentActions",
+    "remoteWorkspaces",
+    "designMode",
     "auditLog",
     "auditLogPath",
 ];
@@ -104,6 +108,14 @@ impl Policy {
     }
     pub fn editor_agent_actions(&self) -> bool {
         !self.off("editorAgentActions")
+    }
+    #[allow(dead_code)] // app only
+    pub fn remote_workspaces(&self) -> bool {
+        !self.off("remoteWorkspaces")
+    }
+    #[allow(dead_code)] // app only
+    pub fn design_mode(&self) -> bool {
+        !self.off("designMode")
     }
 
     /// Whether cozzle integrates this agent (guide injection, skip-prompts flag, launch environment).
@@ -340,6 +352,15 @@ mod tests {
         assert!(p.agent_allowed("claude") && !p.agent_allowed("gemini"));
         assert!(p.locks("updateCheck") && p.locks("auditLog") && !p.locks("bypassPermissions"));
         assert!(Policy::default().agent_allowed("gemini"));
+        assert!(Policy::default().remote_workspaces() && Policy::default().design_mode());
+        let (off, dropped) = Policy::from_json(&json!({
+            "remoteWorkspaces": false,
+            "designMode": false,
+        }));
+        assert!(dropped.is_empty() && !off.remote_workspaces() && !off.design_mode());
+        // Off-only: a policy cannot force them on.
+        let (on, dropped) = Policy::from_json(&json!({ "remoteWorkspaces": true, "designMode": true }));
+        assert!(on.is_empty() && dropped.len() == 2);
         assert_eq!(Policy::default().fan_out_max(4), 4);
     }
 

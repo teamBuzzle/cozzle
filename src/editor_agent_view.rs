@@ -60,6 +60,13 @@ impl CozzleApp {
             crate::browser::Design::Blocked => {
                 return self.alert_at(target, tr("browser.design.filled"), String::new(), false);
             }
+            crate::browser::Design::Off => {
+                return self.alert_at(target, tr("policy.off"), String::new(), false);
+            }
+            // A policy that arrived while Design Mode was on still stops the send.
+            crate::browser::Design::Send(_) if !crate::policy::current().design_mode() => {
+                return self.alert_at(target, tr("policy.off"), String::new(), false);
+            }
             crate::browser::Design::Send(note) => note.clone(),
         };
         let Some((w, _)) = self.find_tab(opener) else { return };

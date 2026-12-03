@@ -59,6 +59,8 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 | `updateCheck` | `false` | No automatic or manual update check; **Check for Updates…** says it is turned off by your organization. |
 | `fanOut` | number | Most agents one **Try with Several Agents…** run may start (at most 4). `0` turns it off. A plain worktree is still allowed. |
 | `editorAgentActions` | `false` | **Fix with Agent** and **Ask Agent** in the file editor, and sending diff comments from source control, are turned off. |
+| `remoteWorkspaces` | `false` | **Open Remote Folder…** is turned off, and remote workspaces that are restored or already open do not connect (their row says **Turned off by your organization**). |
+| `designMode` | `false` | **Design Mode** in the browser toolbar and `cozzle browser design on` are turned off; a pick made before the policy arrived is not sent. |
 | `auditLog` | `true` or `false` | Forces the [audit log](#audit-log) on or off. |
 | `auditLogPath` | absolute path | Where the audit log is written. |
 
@@ -113,7 +115,7 @@ cozzle reads `HKLM\Software\Policies\Buzzle\cozzle` (with `reg query`). Set it w
 
 | Value | Type |
 |---|---|
-| `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `auditLog` | `REG_DWORD` (`0` off, `1` on) |
+| `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `auditLog` | `REG_DWORD` (`0` off, `1` on) |
 | `fanOut` | `REG_DWORD` |
 | `allowedAgents` | `REG_MULTI_SZ`, or `REG_SZ` with ids separated by commas |
 | `auditLogPath` | `REG_SZ` |

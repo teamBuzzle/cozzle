@@ -1400,6 +1400,9 @@ impl CozzleApp {
                 Answer::Now(Err("design: Design Mode needs macOS".into()))
             }
             "design" => match args.word(2) {
+                Some("on") if !crate::policy::current().design_mode() => {
+                    Answer::Now(Err(format!("design: {}", crate::i18n::tr("policy.off"))))
+                }
                 Some(word @ ("on" | "off")) => {
                     browser.update(cx, |b, cx| b.set_design(word == "on", cx));
                     Answer::Now(Ok(json!({ "design": word == "on" })))

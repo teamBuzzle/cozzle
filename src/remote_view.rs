@@ -7,6 +7,9 @@ use crate::remote::Target;
 impl CozzleApp {
     /// Opens the address field (`user@host:/path`).
     pub(super) fn ask_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::policy::current().remote_workspaces() {
+            return self.alert(tr("policy.off"), String::new(), false);
+        }
         self.remote_ask = Some(None);
         self.remote_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
@@ -21,6 +24,11 @@ impl CozzleApp {
     pub(super) fn commit_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.remote_ask.is_none() {
             return;
+        }
+        if !crate::policy::current().remote_workspaces() {
+            self.remote_ask = None;
+            cx.notify();
+            return self.alert(tr("policy.off"), String::new(), false);
         }
         let text = self.remote_input.read(cx).value().to_string();
         // ponytail: `ssh -G` runs on the UI thread; it reads only local config and returns at once.
