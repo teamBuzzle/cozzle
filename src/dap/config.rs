@@ -79,23 +79,26 @@ pub fn parse(text: &str, root: &Path, file: Option<&Path>) -> Result<Vec<Launch>
     configs
         .iter()
         .map(|c| {
-            let name = c["name"].as_str().unwrap_or("debug").to_owned();
+            let name = shown(c["name"].as_str().unwrap_or("debug"));
             let kind = c["type"].as_str().unwrap_or_default();
             let adapter = Adapter::parse(kind).ok_or_else(|| format!("{name}: unknown type \"{kind}\""))?;
             let target = match c["request"].as_str().unwrap_or("launch") {
                 "launch" => {
                     let program = text_of(&c["program"]).ok_or_else(|| format!("{name}: no program"))?;
                     let program = absolute(&program, root);
+                    let mut env = BTreeMap::new();
+                    for (k, v) in c["env"].as_object().into_iter().flatten() {
+                        // A key with a line break or `=` could fake lines in the approval prompt.
+                        if !env_key(k) {
+                            return Err(format!("{name}: bad env name {}", quote(k)));
+                        }
+                        env.insert(k.clone(), text_of(v).ok_or_else(|| format!("{name}: env {k} is not text"))?);
+                    }
                     Target::Launch {
                         program,
                         args: c["args"].as_array().into_iter().flatten().filter_map(text_of).collect(),
                         cwd: text_of(&c["cwd"]).map_or_else(|| root_text.to_string(), |d| absolute(&d, root)),
-                        env: c["env"]
-                            .as_object()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|(k, v)| Some((k.clone(), text_of(v)?)))
-                            .collect(),
+                        env,
                         stop_on_entry: c["stopOnEntry"].as_bool().unwrap_or(false),
                     }
                 }
@@ -105,8 +108,15 @@ pub fn parse(text: &str, root: &Path, file: Option<&Path>) -> Result<Vec<Launch>
                         let host = o.get("host").and_then(Value::as_str).unwrap_or("127.0.0.1");
                         Some((host.to_owned(), u16::try_from(o.get("port")?.as_u64()?).ok()?))
                     });
-                    if pid.is_none() && connect.is_none() {
-                        return Err(format!("{name}: attach needs pid or connect"));
+                    match (&pid, &connect, adapter) {
+                        (None, None, _) => return Err(format!("{name}: attach needs pid or connect")),
+                        (Some(_), Some(_), _) => return Err(format!("{name}: attach takes pid or connect, not both")),
+                        (_, Some(_), Adapter::Lldb) => return Err(format!("{name}: lldb attaches by pid")),
+                        // A program on another machine would get the user's breakpoints and evaluations.
+                        (_, Some((host, _)), _) if !loopback(host) => {
+                            return Err(format!("{name}: connect only to this computer, not {}", quote(host)));
+                        }
+                        _ => {}
                     }
                     Target::Attach { pid, connect }
                 }
@@ -147,42 +157,53 @@ impl Launch {
 
     /// The `launch` or `attach` request arguments. Nothing outside this list reaches the adapter.
     pub fn arguments(&self) -> Value {
-        match (&self.target, self.adapter) {
-            (Target::Launch { program, args, cwd, env, stop_on_entry }, Adapter::Python) => json!({
-                "name": self.name, "program": program, "args": args, "cwd": cwd, "env": env,
-                "stopOnEntry": stop_on_entry, "console": "internalConsole", "justMyCode": true,
-            }),
-            (Target::Launch { program, args, cwd, env, stop_on_entry }, Adapter::Lldb) => json!({
-                "name": self.name, "program": program, "args": args, "cwd": cwd,
-                "env": env.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(),
-                "stopOnEntry": stop_on_entry,
-            }),
-            (Target::Attach { pid, connect }, Adapter::Python) => match connect {
-                Some((host, port)) => json!({"name": self.name, "connect": {"host": host, "port": port}}),
-                None => json!({"name": self.name, "processId": pid}),
-            },
-            (Target::Attach { pid, .. }, Adapter::Lldb) => json!({"name": self.name, "pid": pid}),
-        }
+        self.request().0
     }
 
-    /// What will run, as the user sees it before approving: the command line, folder and environment.
+    /// What will run, as the user sees it before approving: the command line, folder and environment,
+    /// or the process or port to attach to. Control characters are shown escaped.
     pub fn summary(&self) -> String {
-        match &self.target {
-            Target::Launch { program, args, cwd, env, .. } => {
-                let mut line = std::iter::once(program)
-                    .chain(args)
-                    .map(|a| quote(a))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                line.push_str(&format!("\ncd {}", quote(cwd)));
-                for (k, v) in env {
-                    line.push_str(&format!("\n{k}={}", quote(v)));
-                }
-                line
+        self.request().1
+    }
+
+    /// The arguments and their summary from one match, so the prompt always shows what is sent.
+    fn request(&self) -> (Value, String) {
+        let command_line = |program: &String, args: &[String], cwd: &str, env: &BTreeMap<String, String>| {
+            let mut line = std::iter::once(program).chain(args).map(|a| quote(a)).collect::<Vec<_>>().join(" ");
+            line.push_str(&format!("\ncd {}", quote(cwd)));
+            for (k, v) in env {
+                line.push_str(&format!("\n{}={}", quote(k), quote(v)));
             }
-            Target::Attach { pid: Some(pid), .. } => format!("attach {pid}"),
-            Target::Attach { connect: Some((host, port)), .. } => format!("attach {host}:{port}"),
-            Target::Attach { .. } => String::new(),
+            line
+        };
+        match (&self.target, self.adapter) {
+            (Target::Launch { program, args, cwd, env, stop_on_entry }, Adapter::Python) => (
+                json!({
+                    "name": self.name, "program": program, "args": args, "cwd": cwd, "env": env,
+                    "stopOnEntry": stop_on_entry, "console": "internalConsole", "justMyCode": true,
+                }),
+                command_line(program, args, cwd, env),
+            ),
+            (Target::Launch { program, args, cwd, env, stop_on_entry }, Adapter::Lldb) => (
+                json!({
+                    "name": self.name, "program": program, "args": args, "cwd": cwd,
+                    "env": env.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(),
+                    "stopOnEntry": stop_on_entry,
+                }),
+                command_line(program, args, cwd, env),
+            ),
+            (Target::Attach { connect: Some((host, port)), .. }, Adapter::Python) => (
+                json!({"name": self.name, "connect": {"host": host, "port": port}}),
+                format!("attach {}:{port}", quote(host)),
+            ),
+            (Target::Attach { pid, .. }, Adapter::Python) => (
+                json!({"name": self.name, "processId": pid}),
+                format!("attach pid {}", pid.map_or("?".into(), |p| p.to_string())),
+            ),
+            (Target::Attach { pid, .. }, Adapter::Lldb) => (
+                json!({"name": self.name, "pid": pid}),
+                format!("attach pid {}", pid.map_or("?".into(), |p| p.to_string())),
+            ),
         }
     }
 
@@ -197,12 +218,33 @@ impl Launch {
     }
 }
 
+/// Shell-like quoting with control characters escaped, so text cannot add lines to the prompt.
 fn quote(s: &str) -> String {
     if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,@+%".contains(c)) {
         s.to_owned()
     } else {
-        format!("'{}'", s.replace('\'', r"'\''"))
+        format!("'{}'", shown(&s.replace('\'', r"'\''")))
     }
+}
+
+/// `s` with control characters (line breaks, escapes, direction marks) written as `\u{..}`.
+fn shown(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            let hidden = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            if c.is_control() || hidden { c.escape_unicode().to_string() } else { c.to_string() }
+        })
+        .collect()
+}
+
+fn env_key(k: &str) -> bool {
+    let mut chars = k.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn loopback(host: &str) -> bool {
+    host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// `~/.config/cozzle/debug.json`: adapter commands and approved configurations. The user file only.
@@ -399,7 +441,37 @@ mod tests {
         assert_ne!(configs[0].fingerprint(Path::new("/w/other")), configs[0].fingerprint(root));
         assert_eq!(configs[0].fingerprint(root), configs[0].fingerprint(root));
         assert!(current_file(Path::new("/w/app/a.rs"), root).is_none());
+        assert_eq!(configs[2].summary(), "attach 127.0.0.1:5678");
         assert_eq!(current_file(Path::new("/w/app/a.py"), root).unwrap().adapter, Adapter::Python);
+    }
+
+    #[test]
+    fn prompt_cannot_be_spoofed() {
+        let root = Path::new("/w/app");
+        let one = |config: &str| parse(&format!(r#"{{"configurations": [{config}]}}"#), root, None);
+        // Env names with line breaks, `=` or spaces are refused.
+        for key in ["A\\nB", "A=B", "1A", "", "A B"] {
+            let config = format!(r#"{{"type": "python", "program": "a.py", "env": {{"{key}": "x"}}}}"#);
+            assert!(one(&config).is_err(), "{key}");
+        }
+        // Control characters in values, arguments and the name show escaped, on one line each.
+        let launch = &one(r#"{"name": "a\nb", "type": "python", "program": "a.py",
+            "args": ["x\ncd /safe"], "env": {"OK": "1\nFAKE=2"}}"#).unwrap()[0];
+        assert_eq!(launch.name, "a\\u{a}b");
+        assert_eq!(launch.summary().lines().count(), 3, "{}", launch.summary());
+        assert!(launch.summary().contains(r"'x\u{a}cd /safe'"));
+        assert!(launch.summary().ends_with(r"OK='1\u{a}FAKE=2'"));
+        // The arguments still carry the real text.
+        assert_eq!(launch.arguments()["env"]["OK"], "1\nFAKE=2");
+        // Attach: one target only, to this computer, and the prompt names what is sent.
+        assert!(one(r#"{"type": "python", "request": "attach", "pid": 4, "connect": {"port": 1}}"#).is_err());
+        assert!(one(r#"{"type": "lldb", "request": "attach", "connect": {"port": 1}}"#).is_err());
+        assert!(one(r#"{"type": "python", "request": "attach", "connect": {"host": "10.0.0.2", "port": 1}}"#).is_err());
+        let local = &one(r#"{"type": "python", "request": "attach", "connect": {"host": "::1", "port": 9}}"#).unwrap()[0];
+        assert_eq!(local.summary(), "attach ::1:9");
+        assert_eq!(local.arguments()["connect"]["host"], "::1");
+        let pid = &one(r#"{"type": "lldb", "request": "attach", "pid": 42}"#).unwrap()[0];
+        assert_eq!((pid.summary().as_str(), &pid.arguments()["pid"]), ("attach pid 42", &json!(42)));
     }
 
     #[test]
