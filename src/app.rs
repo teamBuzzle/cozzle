@@ -1883,9 +1883,9 @@ impl CozzleApp {
         self.agent_states = next;
         self.agent_streams = streams;
         for (tab, state) in alerts {
-            let Some((w, _)) = self.find_tab(tab) else {
+            if self.find_tab(tab).is_none() {
                 continue;
-            };
+            }
             let what = match &state {
                 crate::agent_state::State::Waiting { what, .. } => what.as_deref(),
                 crate::agent_state::State::Busy => None,
@@ -1893,7 +1893,7 @@ impl CozzleApp {
             let body = crate::agent_state::waiting_body(what);
             let title = tr_args(
                 "app.agent.waiting_title",
-                &[("name", &self.workspaces[w].name)],
+                &[("name", &self.alert_source(tab, cx))],
             );
             self.alert_at(Some(crate::notify::Target::Tab(tab)), title, body, false);
         }
@@ -1910,9 +1910,9 @@ impl CozzleApp {
             .collect();
         self.motion.prune(&tabs, &panes);
         for (tab, done) in finished {
-            let Some((w, _)) = self.find_tab(tab) else {
+            if self.find_tab(tab).is_none() {
                 continue;
-            };
+            }
             // 같은 차례를 터미널 알림(Codex의 "차례 끝" 등)으로 이미 알렸으면 넘긴다.
             if self
                 .tab_alerts
@@ -1924,7 +1924,7 @@ impl CozzleApp {
             }
             let title = tr_args(
                 "app.agent.done_title",
-                &[("name", &self.workspaces[w].name)],
+                &[("name", &self.alert_source(tab, cx))],
             );
             let body = crate::agent_state::done_body(&done);
             self.alert_at(Some(crate::notify::Target::Tab(tab)), title, body, false);
@@ -4236,7 +4236,7 @@ impl CozzleApp {
                 } else {
                     localize(title)
                 };
-                let place = self.workspaces[workspace].name.clone();
+                let place = self.alert_source(id, cx);
                 self.terminal_notices.insert(id, now);
                 if Self::terminal_cli(&terminal, cx).is_some_and(|c| c.deep.is_none()) {
                     let what = [body.as_ref(), title.as_str()]

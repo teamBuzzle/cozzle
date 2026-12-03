@@ -241,6 +241,8 @@ cozzle 안 알림을 모으고, 운영체제 알림으로도 띄웁니다.[^noti
 - 커밋·올리기 결과, 파일 열기·저장 실패
 - 에이전트가 `cozzle notify "제목" "내용"`을 부를 때
 
+에이전트·터미널 알림 제목 끝에는 알림을 낸 탭 이름이 탭 줄에 보이는 그대로 붙고, 워크스페이스를 둘 이상 열었으면 괄호 안에 워크스페이스 이름도 붙습니다. 누르면 그 탭으로 갑니다.
+
 알림 언어:
 - Claude Code와 Codex는 알림을 영어로만 보냅니다. cozzle은 아는 알림("Claude needs your permission to use Bash", Codex의 "Approval requested: …" 등)을 cozzle 화면 언어로 바꿔 보이고, 도구 이름·명령은 받은 그대로 둡니다. 모르는 글은 그대로 보입니다.[^agent-state]
 - Claude Code는 차례를 마치고 1분 동안 쉬면 "Claude is waiting for your input"을 보냅니다. cozzle은 이것을 입력 요청이 아니라 마침 알림("Claude가 작업을 마쳤습니다")으로 보이고, 그 탭에 90초 안에 다른 알림이 있었으면 띄우지 않습니다.

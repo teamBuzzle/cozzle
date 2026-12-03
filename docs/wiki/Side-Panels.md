@@ -241,6 +241,8 @@ cozzle creates a notification when:
 - a commit or push finishes, or a file fails to open or save,
 - an agent runs `cozzle notify "title" "body"`.
 
+Agent and terminal notifications end their title with the name of the tab they came from, as the tab strip shows it, with the workspace in parentheses when more than one workspace is open. Clicking one goes to that tab.
+
 Notification language:
 - Claude Code and Codex send their notifications in English only. cozzle shows the ones it knows, such as "Claude needs your permission to use Bash" or Codex's "Approval requested: …", in the cozzle UI language, with the tool name or command kept as sent. Text it does not know stays as sent.[^agent-state]
 - Claude Code sends "Claude is waiting for your input" when a finished turn has been idle for a minute. cozzle shows it as a finished notice ("Claude has finished"), not as a request for input, and skips it when that tab already had a notification in the last 90 seconds.

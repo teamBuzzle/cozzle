@@ -59,6 +59,7 @@ impl CozzleApp {
         text: Option<&str>,
         tab: Option<usize>,
         reply: crate::ipc::Reply,
+        cx: &App,
     ) -> bool {
         let Some(ask) = text
             .and_then(|t| serde_json::from_str::<Value>(t).ok())
@@ -75,7 +76,7 @@ impl CozzleApp {
         }
         self.ask_seq += 1;
         let seq = self.ask_seq;
-        let (title, body) = self.ask_text(&ask, tab);
+        let (title, body) = self.ask_text(&ask, tab, cx);
         self.asks.push(PendingAsk {
             seq,
             ask,
@@ -92,11 +93,8 @@ impl CozzleApp {
     }
 
     /// 알림 제목·본문: 권한은 도구와 명령·파일 한 줄, 질문은 문항마다 질문과 선택지.
-    fn ask_text(&self, ask: &Ask, tab: Option<usize>) -> (String, String) {
-        let place = tab
-            .and_then(|id| self.find_tab(id))
-            .map(|(w, _)| self.workspaces[w].name.clone())
-            .unwrap_or_default();
+    fn ask_text(&self, ask: &Ask, tab: Option<usize>, cx: &App) -> (String, String) {
+        let place = tab.map(|id| self.alert_source(id, cx)).unwrap_or_default();
         let who = ask.agent.as_ref().map_or_else(String::new, |a| format!(" ({a})"));
         let title = if ask.is_question() {
             tr_args("app.ask.question_title", &[("who", &who), ("name", &place)])
@@ -266,7 +264,7 @@ impl CozzleApp {
             a.ask.background
                 || !(self.window_active && a.tab.is_some_and(|id| self.tab_shown(id)))
         })?;
-        let (title, _) = self.ask_text(&pending.ask, pending.tab);
+        let (title, _) = self.ask_text(&pending.ask, pending.tab, cx);
         let seq = pending.seq;
         let can = self.answerable_kind(pending);
         // 놓아줬거나 끊긴 요청: 단추를 끄고 터미널에서 답하게 한다. 다시 물으면 살아난다.

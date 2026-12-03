@@ -69,6 +69,13 @@ impl CozzleApp {
         self.alert_at(None, title, body, failed);
     }
 
+    /// Source tab name for alert titles, as the tab strip shows it (without the unsaved dot).
+    pub(super) fn alert_source(&self, id: usize, cx: &App) -> String {
+        source_name(&self.workspaces, id, |t| {
+            tab_name(t).unwrap_or_else(|| auto_label(t, cx).to_string())
+        })
+    }
+
     /// 알림을 남기고 운영체제 알림으로도 띄운다. `target`은 누르면 갈 곳이다.
     pub(crate) fn alert_at(
         &mut self,
@@ -334,6 +341,26 @@ fn seen(target: Option<&Target>, window_active: bool, shown: impl Fn(usize) -> b
     window_active && matches!(target, Some(Target::Tab(id)) if shown(*id))
 }
 
+/// The name an alert title gives its source tab. The workspace name alone made every tab of one
+/// workspace read the same, so it is added only to tell workspaces apart.
+fn source_name(
+    workspaces: &[Workspace],
+    id: usize,
+    label: impl Fn(&crate::workspace::Tab) -> String,
+) -> String {
+    workspaces
+        .iter()
+        .find_map(|ws| {
+            let label = label(ws.tabs.iter().find(|t| t.id == id)?);
+            Some(if workspaces.len() > 1 {
+                format!("{label} ({})", ws.name)
+            } else {
+                label
+            })
+        })
+        .unwrap_or_default()
+}
+
 /// 탭 배지 글. 9를 넘으면 `9+`.
 pub(super) fn badge_text(n: usize) -> String {
     if n > 9 { "9+".to_owned() } else { n.to_string() }
@@ -341,7 +368,7 @@ pub(super) fn badge_text(n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Alert, Jump, Panel, Target, badge_text, resolve, seen, unread};
+    use super::{Alert, Jump, Panel, Target, badge_text, resolve, seen, source_name, unread};
     use crate::workspace::{Tab, TabKind, Workspace};
     use std::path::PathBuf;
 
@@ -379,6 +406,25 @@ mod tests {
         assert_eq!(badge_text(3), "3");
         assert_eq!(badge_text(9), "9");
         assert_eq!(badge_text(10), "9+");
+    }
+
+    #[test]
+    fn source_name_is_the_tab_not_the_workspace() {
+        let mut ws = workspace("/nowhere/ws");
+        for title in ["first", "second"] {
+            let mut tab = Tab::new(TabKind::Shell, ws.root.clone());
+            tab.title = Some(title.to_owned());
+            ws.tabs.push(tab);
+        }
+        let second = ws.tabs[2].id;
+        let label = |t: &Tab| t.title.clone().unwrap_or_default();
+        let mut list = vec![ws];
+        assert_eq!(source_name(&list, second, label), "second");
+        // With several workspaces open the workspace is named too.
+        list.push(workspace("/nowhere/other"));
+        let ws_name = list[0].name.clone();
+        assert_eq!(source_name(&list, second, label), format!("second ({ws_name})"));
+        assert_eq!(source_name(&list, usize::MAX, label), "");
     }
 
     #[test]
