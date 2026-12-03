@@ -1237,5 +1237,10 @@
   "cli.container_required": "組織のポリシーにより、エージェントはコンテナ内でのみ実行できます。「コンテナで新しいエージェント」を使ってください。",
   "container.image_confirm": "このリポジトリの devcontainer イメージを使いますか?",
   "container.use_image": "使う",
-  "container.use_settings_image": "設定のイメージを使う"
+  "container.use_settings_image": "設定のイメージを使う",
+  "shortcuts.copy_tab_id": "タブIDをコピー",
+  "app.tab.id_copied": "タブID {id} をコピーしました",
+  "app.tab.id_tip": "タブID {id}",
+  "app.ask.card_type": "{agent}がタブ {id} · {title} に入力しようとしています",
+  "app.ask.allow_tab": "このタブで許可"
 }

@@ -59,6 +59,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Quatro tipos de aba: terminal, navegador, grafo do Git e editor de arquivos.
 - Divida a visualização em painéis, cada um com a própria barra de abas; arraste uma aba até a borda de um painel para dividir ali e arraste uma divisória para redimensionar.
 - Renomeie, reordene, duplique e feche abas; o ícone da aba mostra o programa ou a página que está nela.
+- **Copiar ID da aba** no menu de contexto de uma aba ou na paleta de comandos copia o número que os agentes usam, para você dizer "controle a aba 7"; a dica da aba também mostra.
 - A paleta de comandos executa qualquer ação pelo nome.
 - Segure `⌘` por alguns segundos para ver os atalhos nos botões e nas abas.
 - Redimensione ou oculte a barra lateral esquerda e o painel direito.
@@ -91,6 +92,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Cartão de permissão: responda a uma permissão, uma pergunta ou a aprovação de um plano com **Permitir**, **Permitir na sessão**, **Negar** ou uma linha de opção (em múltipla escolha, marque várias e clique em **Enviar**); **Ir para o terminal** abre a aba que perguntou, **×** fecha o cartão, e ele some assim que o pedido é respondido em qualquer lugar. No macOS a notificação do sistema também tem os botões ([detalhes](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Os subagentes aparecem abaixo da aba que os iniciou, com o estado: **Em execução**, **Aguardando Resposta**, **Concluído**, **Falhou**, **Cancelado** ou **Desconhecido**; clique em um para acompanhar o registro ao vivo, somente leitura, ao lado do principal ([detalhes](docs/wiki/AI-Agents.md#subagents)).
 - Os colegas de uma equipe de agentes abrem como abas de terminal ao lado do líder.
+- Agentes controlam qualquer aba pelo ID: digitam em terminais, enviam teclas como Ctrl+C, esperam uma saída, leem o texto não salvo de um editor, salvam, recarregam e movem abas. Antes de digitar em uma aba de terminal que não criou, um cartão pergunta a você: **Permitir**, **Permitir nesta aba** ou **Negar** ([detalhes](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - A barra de status mostra o modelo, o contexto restante e os limites do plano de cada agente em execução (5 horas, semanal, semanal por modelo e uso extra).
 - O painel Agente mostra o que Claude Code e Codex carregam no workspace: regras, skills, subagentes, comandos, servidores MCP e hooks.
 - A lista de sessões mostra as sessões recentes; **Retomar Esta Sessão** continua uma delas.

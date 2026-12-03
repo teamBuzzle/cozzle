@@ -59,6 +59,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Quatre types d'onglet : terminal, navigateur, graphe Git et éditeur de fichiers.
 - Scindez la vue en sous-fenêtres, chacune avec sa barre d'onglets ; faites glisser un onglet vers le bord d'une sous-fenêtre pour scinder à cet endroit, et faites glisser une bordure pour redimensionner.
 - Renommez, réordonnez, dupliquez et fermez les onglets ; l'icône d'un onglet indique le programme ou la page qu'il contient.
+- **Copier l’ID de l’onglet** dans le menu contextuel d’un onglet ou la palette de commandes copie le numéro qu’utilisent les agents, pour dire « contrôle l’onglet 7 » ; l’info-bulle de l’onglet l’affiche aussi.
 - La palette de commandes exécute n'importe quelle action par son nom.
 - Maintenez `⌘` quelques secondes pour afficher les raccourcis sur les boutons et les onglets.
 - Redimensionnez ou masquez la barre latérale gauche et le panneau de droite.
@@ -91,6 +92,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Carte d'autorisation : répondez à une autorisation, une question ou l'approbation d'un plan avec **Autoriser**, **Autoriser pour la session**, **Refuser** ou une ligne d'option (pour un choix multiple, cochez-en plusieurs puis **Envoyer**) ; **Aller au terminal** ouvre l'onglet qui a demandé, **×** ferme la carte, et elle disparaît dès que la demande reçoit une réponse, où que ce soit. Sur macOS, la notification système porte aussi les boutons ([détails](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Les sous-agents sont listés sous l'onglet qui les a lancés, avec leur état : **En cours**, **En attente de saisie**, **Terminé**, **Échec**, **Annulé** ou **Inconnu** ; cliquez sur l'un d'eux pour suivre son journal en direct, en lecture seule, à côté du principal ([détails](docs/wiki/AI-Agents.md#subagents)).
 - Les coéquipiers d'une équipe d'agents s'ouvrent comme onglets de terminal à côté de leur responsable.
+- Les agents pilotent n’importe quel onglet par son ID : écrire dans un terminal, envoyer des touches comme Ctrl+C, attendre une sortie, lire le texte non enregistré d’un éditeur, enregistrer, recharger et déplacer des onglets. Avant d’écrire dans un onglet de terminal qu’il n’a pas créé, une carte vous demande : **Autoriser**, **Autoriser pour cet onglet** ou **Refuser** ([détails](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - La barre d'état affiche le modèle, le contexte restant et les quotas de chaque agent en cours (5 heures, hebdomadaire, hebdomadaire par modèle et usage supplémentaire).
 - Le panneau Agent montre ce que Claude Code et Codex chargent dans l'espace de travail : règles, skills, sous-agents, commandes, serveurs MCP et hooks.
 - La liste des sessions montre les sessions récentes ; **Reprendre cette session** en continue une.

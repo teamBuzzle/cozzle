@@ -130,12 +130,14 @@ Tab icons follow the content. A browser tab shows the page favicon. A terminal t
 | Next or previous tab | `⇧⌘]`·`⇧⌘[`, or `⌃Tab`·`⌃⇧Tab` |
 | Go to tab N | `⌘1`…`⌘9`, `⌘0` (10th) |
 | Close | `⌘W`, the tab's × button, or right-click → **Close tab** |
+| Copy tab ID | Right-click → **Copy Tab ID**, or command palette → **Copy Tab ID** for the tab in front. Point at a tab to see its ID in the tooltip |
 
 - The sidebar tab row shows × when you point at it, and always on the tab you are viewing. A tab with no running program (a shell waiting at its prompt) closes at once. If a program runs or an editor tab has unsaved changes, cozzle asks first, the same as `⌘W`.
 - Agent tab rows also show the branch and the agent status. See [AI agents](AI-Agents.md#see-agent-status-in-the-sidebar).
 - A tab without a custom name shows its type. A browser tab shows the page title, and an editor tab shows the file name.
 - An editor tab with unsaved changes has `●` before its name.
 - Editor tabs cannot be duplicated, because editing the same file in two tabs would overwrite one set of changes.
+- The tab ID is the number `cozzle` commands take, so you can tell an agent "control tab 7". The agent reads any tab and can drive terminal, browser, editor and Git graph tabs; before it types into a terminal tab it did not create, cozzle asks you on a card (**Allow**, **Allow for This Tab**, **Deny**). See [Typing into other tabs](Cozzle-CLI.md#typing-into-other-tabs). An ID can change when cozzle restarts.
 
 When the tab bar gets crowded, tabs share its width evenly and shrink:
 
@@ -150,6 +152,7 @@ The tab context menu has:
 - Rename, Duplicate
 - Reload (browser tabs)
 - Copy working folder path, Show in Finder
+- Copy Tab ID
 - Split right, Split down: moves the tab into a new pane beside or below its pane; when it is the only tab of its pane, opens a new terminal in the same folder there instead
 - Close split, while the view is split
 - Close tab, Close other tabs, Close tabs to the right

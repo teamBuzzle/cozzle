@@ -66,10 +66,10 @@ cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
 
 ## 공통 규칙
 
-- `self`는 명령을 부른 터미널 탭입니다. 탭 id는 `cozzle tab list`로 봅니다.
+- `self`는 명령을 부른 터미널 탭입니다. 탭 id는 `cozzle tab list`로 보거나, 탭을 오른쪽 클릭해 **탭 ID 복사**를 누릅니다(명령 팔레트에서는 앞에 보이는 탭, 탭 도움말에도 ID가 보입니다). 모든 `tab` 명령이 같은 `<id>`나 `self`를 받습니다. id는 cozzle을 다시 켜면 바뀔 수 있습니다.
 - 따옴표 없이 쓴 낱말들은 이어 붙여 한 문장으로 받습니다(`cozzle notify 빌드 끝 모두 통과` → 제목 `빌드`, 내용 `끝 모두 통과`).
 - 자유 글(`tab run`, `tab send`, `tab rename`, `notify`, `search`)에서는 첫 낱말 뒤의 `--옵션`도 글에 들어갑니다: `cozzle tab run self ls --color auto`는 `ls --color auto`를 실행합니다. 어느 명령이든 `--` 뒤는 옵션으로 읽지 않습니다. `tab send` 끝의 `--enter`는 그대로 옵션입니다.
-- 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --color --label --line --direction`. 그 밖의 `--무엇`은 켜고 끄는 옵션입니다.[^commands]
+- 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --color --label --line --direction --until --pane --index`. 그 밖의 `--무엇`은 켜고 끄는 옵션입니다.[^commands]
 - 워크스페이스를 정하지 않는 명령은 명령을 부른 터미널의 워크스페이스를 씁니다.
 
 ## 탭
@@ -81,18 +81,42 @@ cozzle tab split <id>                            # 그 탭을 사용자 화면 �
 cozzle tab unsplit                               # 나누기를 닫습니다(탭은 그대로)
 cozzle tab run <id|self> <명령>         # 입력 후 Enter
 cozzle tab send <id|self> <글자> [--enter]  # Enter 없이 입력(--enter면 Enter도)
-cozzle tab read <id|self> [--lines 40]  # 터미널 화면 글자, 끝에서 N줄
-cozzle tab select <id>
+cozzle tab send <id|self> --keys <키>...     # 제어 키, 아래 참고
+cozzle tab clear <id|self>              # Ctrl+L: 셸 프롬프트에서 화면을 지웁니다
+cozzle tab read <id|self> [--lines 40] [--scrollback] [--until <정규식> [--timeout 10000]]
+cozzle tab status <id|self>             # 거기서 도는 것과 입력해도 되는지
+cozzle tab cwd <id|self>                # 셸의 지금 폴더
+cozzle tab save <id>                    # 편집 탭: 버퍼 저장
+cozzle tab reload <id>                  # 편집 탭: 파일 다시 읽기, 브라우저 탭: 새로고침
+cozzle tab move <id> [--pane N] [--index N]  # N번 칸으로, 그리고/또는 탭 목록 N번째로
+cozzle tab select <id>                  # `tab focus`도 같습니다
 cozzle tab close <id>
 cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으로
 ```
+
+터미널 탭:
+- `--keys` 이름: `enter`, `tab`, `esc`, `backspace`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`, `ctrl-a`~`ctrl-z`(`ctrl+c`도 됩니다). 모르는 이름이면 실패하고 아무것도 보내지 않습니다.
+- `tab read`는 화면 끝 `--lines`줄을 찍습니다. `--scrollback`은 화면 위 줄까지 읽습니다(탭이 위로 굴렀다 돌아옵니다). `--until <정규식>`은 화면이 맞을 때까지(0.2초마다, `--timeout` ms까지, 기본 10000, 최대 600000) 기다렸다 찍고, 시간이 지나면 화면을 담아 실패합니다. 한 줄 전체는 `(?m)^…$`로 맞춥니다.
+- `tab status`는 탭 항목에 더해 `program`(셸 앞에서 도는 명령, 프롬프트면 null), `agent`(Claude Code, Codex 등 아는 에이전트), `agent_state`(에이전트가 알린 상태: working, blocked, idle…), `input`(`allowed`, `ask`, `blocked`)을 줍니다. 프로그램이 끝나면 탭이 닫히므로 종료 코드는 없습니다.
+- 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줍니다. `tab reload`는 저장하지 않은 편집이 있으면 거절합니다(사라지기 때문입니다). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.
+- 브라우저 탭: `browser` 명령은 `--tab <id>`를 받습니다. `tab reload`, `tab status`(`url` 포함), `tab move`, `tab select`, `tab close`도 됩니다.
+
+### 다른 탭에 입력하기
+
+터미널에 입력하면 사용자 권한으로 어떤 명령이든 돌 수 있어서, cozzle은 누가 어디에 입력하는지 봅니다(`tab run`, `tab send`, `tab clear`).
+- 에이전트는 자기 탭과, 같은 워크스페이스에서 `tab new`로 자기가 만든 탭에는 묻지 않고 입력합니다.
+- 그 밖의 탭(사용자 탭, 다른 에이전트가 만들었거나 도는 탭, 다른 워크스페이스의 탭)은 요청 카드로 사용자에게 묻습니다: "*에이전트*가 탭 3 · *제목*에 입력하려 합니다"와 입력할 내용. **허용**은 한 번, **이 탭에서 허용**은 그 탭이 닫힐 때까지 그 에이전트가 그 탭에 다시 입력하게 두고, **거부**는 막습니다. 명령은 답을 기다립니다. 에이전트가 만든 탭은 cozzle을 다시 켜기 전까지만 그 에이전트의 탭으로 칩니다.
+- `--run`과 `--name`을 함께 준 `tab new`는 에이전트가 `--run`으로 띄운 탭에서만 명령을 다시 칩니다. 이름이 같은 사용자 탭에는 치지 않습니다.
+- 조직은 정책 키 `agentTabInput`으로 에이전트가 만들지 않은 탭에 입력하는 것을 막을 수 있습니다([조직에서 쓰기](For-Organizations-ko.md)).
+- 읽기(`tab read`, `tab status`)는 묻지 않습니다. 화면에 비밀값이 보일 수 있어, 에이전트 안내는 그것을 옮겨 적지 말라고 합니다.
+- 감사 로그를 켜면 시도마다 `tab.input` 이벤트에 대상 탭, 종류(`text`, `keys`, `clear`), 결정(`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`)을 남깁니다. 입력한 글은 남기지 않습니다.
 
 `tab new`:
 - 종류를 빼면 터미널입니다. `shell`, `git`, `터미널`, `브라우저`, `그래프`도 받습니다.
 - `--cwd`를 빼면 워크스페이스 폴더에서 엽니다.
 - 탭만 만들고 사용자가 보는 화면과 키 입력 자리는 바꾸지 않습니다. 탭은 다른 칸(없으면 에이전트 칸)의 탭 줄에 들어갑니다. 보지 않는 탭도 바로 돌기 시작합니다.
 - `--run`을 주면 같은 폴더에서 같은 명령으로 띄운 터미널을 다시 씁니다. 그 명령이 아직 돌면(터미널 앞 프로세스 그룹이 셸이 아니면) 아무것도 치지 않고 `reused`가 `running`, 프롬프트로 돌아와 있으면 다시 치고 `rerun`입니다.
-- `--name`을 주면 같은 이름·종류의 탭을 다시 씁니다. 터미널은 셸이 놀고 있을 때만 다시 쓰고, `--run`은 그 탭에서 돕니다(`rerun`, `--run`이 없으면 `idle`).
+- `--name`을 주면 같은 이름·종류의 탭을 다시 씁니다. 터미널은 셸이 놀고 있을 때만 다시 쓰고, `--run`은 그 탭에서 돕니다(`rerun`, `--run`이 없으면 `idle`). `--run`을 주면 에이전트가 `--run`으로 띄운 터미널만 이렇게 다시 씁니다.
 - 새 탭이면 `reused`는 `false`입니다.
 - `--new`는 같은 이름이 있어도 새로 만듭니다.
 - `--split`은 그 탭을 사용자 화면 옆 칸에 보입니다. `--focus`는 그 탭으로 옮겨 갑니다.
@@ -108,6 +132,8 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 ```sh
 cozzle tab new terminal --name dev --run "pnpm dev"
 cozzle tab read 7 --lines 80
+cozzle tab run 7 "pnpm test" && cozzle tab read 7 --until "(?m)^(PASS|FAIL)" --timeout 120000
+cozzle tab send 7 --keys ctrl-c
 ```
 
 `tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(사용자가 입력하는 칸에 보임), `split`(다른 칸에 보임), `hidden` 중 하나입니다. `pane`은 읽는 순서의 칸 번호(1부터)이고, 나누지 않았으면 null입니다.

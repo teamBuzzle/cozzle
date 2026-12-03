@@ -1237,5 +1237,10 @@
   "cli.container_required": "your organization runs agents only in containers. Use New Agent in Container.",
   "container.image_confirm": "Use this repository’s devcontainer image?",
   "container.use_image": "Use",
-  "container.use_settings_image": "Use Settings Image"
+  "container.use_settings_image": "Use Settings Image",
+  "shortcuts.copy_tab_id": "Copy Tab ID",
+  "app.tab.id_copied": "Copied tab ID {id}",
+  "app.tab.id_tip": "Tab ID {id}",
+  "app.ask.card_type": "{agent} wants to type into tab {id} · {title}",
+  "app.ask.allow_tab": "Allow for This Tab"
 }

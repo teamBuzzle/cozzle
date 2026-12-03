@@ -1237,5 +1237,10 @@
   "cli.container_required": "sua organização executa agentes só em contêineres. Use Novo agente em contêiner.",
   "container.image_confirm": "Usar a imagem devcontainer deste repositório?",
   "container.use_image": "Usar",
-  "container.use_settings_image": "Usar imagem dos Ajustes"
+  "container.use_settings_image": "Usar imagem dos Ajustes",
+  "shortcuts.copy_tab_id": "Copiar ID da aba",
+  "app.tab.id_copied": "ID da aba {id} copiado",
+  "app.tab.id_tip": "ID da aba {id}",
+  "app.ask.card_type": "{agent} quer digitar na aba {id} · {title}",
+  "app.ask.allow_tab": "Permitir nesta aba"
 }

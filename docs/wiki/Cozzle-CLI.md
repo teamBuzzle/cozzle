@@ -68,10 +68,10 @@ cozzle: Works only in a terminal opened in the cozzle app
 
 ## Common rules
 
-- `self` is the terminal tab that ran the command. Get tab IDs with `cozzle tab list`.
+- `self` is the terminal tab that ran the command. Get tab IDs with `cozzle tab list`, or right-click a tab and choose **Copy Tab ID** (also in the command palette for the tab in front; the tab's tooltip shows its ID). Every `tab` command takes the same `<id>` or `self`. An ID can change when cozzle restarts.
 - Unquoted words are joined into one text (`cozzle notify Build done all passed` → title `Build`, body `done all passed`).
 - In free text (`tab run`, `tab send`, `tab rename`, `notify`, `search`), `--options` after its first word belong to the text: `cozzle tab run self ls --color auto` runs `ls --color auto`. `--` ends options for any command. `tab send` still takes a trailing `--enter`.
-- Options that take a value: `--tab --cwd --name --run --timeout --lines --max --limit --color --label --line --direction`. Any other `--option` is an on/off switch.[^commands]
+- Options that take a value: `--tab --cwd --name --run --timeout --lines --max --limit --color --label --line --direction --until --pane --index`. Any other `--option` is an on/off switch.[^commands]
 - Commands that do not name a workspace use the workspace of the terminal that ran them.
 
 ## Tabs
@@ -83,18 +83,42 @@ cozzle tab split <id>                            # show that tab beside the user
 cozzle tab unsplit                               # close the split (tabs stay open)
 cozzle tab run <id|self> <command>     # type, then Enter
 cozzle tab send <id|self> <text> [--enter]   # type without Enter (--enter adds Enter)
-cozzle tab read <id|self> [--lines 40] # terminal screen text, last N lines
-cozzle tab select <id>
+cozzle tab send <id|self> --keys <key>...    # control keys, see below
+cozzle tab clear <id|self>             # Ctrl+L: clears the screen at a shell prompt
+cozzle tab read <id|self> [--lines 40] [--scrollback] [--until <regex> [--timeout 10000]]
+cozzle tab status <id|self>            # what runs there and whether you may type
+cozzle tab cwd <id|self>               # the shell's current folder
+cozzle tab save <id>                   # editor: save the buffer
+cozzle tab reload <id>                 # editor: read the file again; browser: reload the page
+cozzle tab move <id> [--pane N] [--index N]  # into pane N and/or to place N in the tab list
+cozzle tab select <id>                 # also `tab focus`
 cozzle tab close <id>
 cozzle tab rename <id> <name>          # an empty name restores the default
 ```
+
+Terminal tabs:
+- `--keys` names: `enter`, `tab`, `esc`, `backspace`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`, `ctrl-a` to `ctrl-z` (`ctrl+c` works too). An unknown name fails and nothing is sent.
+- `tab read` prints the last `--lines` lines of the screen. `--scrollback` also reads lines above the screen (the tab scrolls up and back). `--until <regex>` waits until the screen matches (checked every 0.2 s, up to `--timeout` ms, default 10000, at most 600000) and then prints; on timeout it fails with the screen in the message. Use `(?m)^…$` to match a whole line.
+- `tab status` adds to the tab fields: `program` (the command running in front of the shell, null at the prompt), `agent` (Claude Code, Codex and the other known agents), `agent_state` (the state the agent reports: working, blocked, idle…), and `input`: `allowed`, `ask` or `blocked`. A finished program closes its tab, so there is no exit code to read.
+- Editor tabs: `tab read` gives `{ file, dirty, text }` with unsaved edits. `tab reload` is refused while the tab has unsaved edits, because they would be lost. Open a file at a line with `cozzle open <file> --line N`.
+- Browser tabs: `browser` commands take `--tab <id>` (see [Browser commands](#browser)); `tab reload`, `tab status` (with `url`), `tab move`, `tab select` and `tab close` work on them too.
+
+### Typing into other tabs
+
+Typing into a terminal can run any command as you, so cozzle checks who types where (`tab run`, `tab send`, `tab clear`):
+- An agent types without asking into its own tab and into tabs it created with `tab new` in the same workspace.
+- Any other tab (yours, one another agent created or runs in, or one in another workspace) needs your answer on a request card: "*agent* wants to type into tab 3 · *title*", showing what it would type. **Allow** types it once, **Allow for This Tab** also lets that agent type into that tab again until the tab closes, **Deny** refuses. The command waits for your answer. A tab created by an agent counts as its own only until cozzle restarts.
+- With `--run` and `--name`, `tab new` reruns a command only in a tab an agent started with `--run`, never in a tab of yours that has the same name.
+- Organizations can forbid typing into tabs an agent did not create with the policy key `agentTabInput` ([For organizations](For-Organizations.md)).
+- Reading (`tab read`, `tab status`) needs no approval. A screen can show secrets, so the agent guide tells agents not to repeat them.
+- With the audit log on, each attempt is a `tab.input` event with the target tab, the kind (`text`, `keys`, `clear`) and the decision (`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`); the typed text is never logged.
 
 `tab new`:
 - Without a type, it opens a terminal. It also accepts `shell`, `git`, `터미널`, `브라우저` and `그래프`.
 - Without `--cwd`, it opens in the workspace folder.
 - It only creates the tab and does not change what the user sees or where they type. The tab goes into the tab bar of another pane (or the agent's pane when there is none). A tab you do not view still starts running at once.
 - With `--run`, it reuses a terminal started with the same command in the same folder. If the command is still running (the terminal's foreground process group is not the shell), nothing is typed and `reused` is `running`; if it has returned to the prompt, the command runs again and `reused` is `rerun`.
-- With `--name`, it reuses a tab of the same name and type. A terminal is reused only when its shell is idle, and `--run` runs in that tab (`rerun`; `idle` without `--run`).
+- With `--name`, it reuses a tab of the same name and type. A terminal is reused only when its shell is idle, and `--run` runs in that tab (`rerun`; `idle` without `--run`). With `--run`, only a terminal an agent started with `--run` is reused this way.
 - `reused` is `false` for a new tab.
 - `--new` creates a new tab even if one with the same name exists.
 - `--split` shows the tab beside the user's view. `--focus` switches to the tab.
@@ -110,6 +134,8 @@ Where `--split`, `tab split`, `browser open --split` and `open` put a tab:
 ```sh
 cozzle tab new terminal --name dev --run "pnpm dev"
 cozzle tab read 7 --lines 80
+cozzle tab run 7 "pnpm test" && cozzle tab read 7 --until "(?m)^(PASS|FAIL)" --timeout 120000
+cozzle tab send 7 --keys ctrl-c
 ```
 
 Tab fields in `tab list` and `status`: `id`, `workspace` (from 1), `kind` (terminal, browser, graph, editor, subagent), `title`, `cwd`, `active`, `visible`. `visible` is `main` (shown in the pane the user types in), `split` (shown in another pane) or `hidden`. `pane` is the pane number in reading order (from 1), or null when the view is not split.

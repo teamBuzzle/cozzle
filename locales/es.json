@@ -1237,5 +1237,10 @@
   "cli.container_required": "tu organización solo ejecuta agentes en contenedores. Usa Nuevo agente en contenedor.",
   "container.image_confirm": "¿Usar la imagen devcontainer de este repositorio?",
   "container.use_image": "Usar",
-  "container.use_settings_image": "Usar imagen de Ajustes"
+  "container.use_settings_image": "Usar imagen de Ajustes",
+  "shortcuts.copy_tab_id": "Copiar ID de pestaña",
+  "app.tab.id_copied": "ID de pestaña {id} copiado",
+  "app.tab.id_tip": "ID de pestaña {id}",
+  "app.ask.card_type": "{agent} quiere escribir en la pestaña {id} · {title}",
+  "app.ask.allow_tab": "Permitir en esta pestaña"
 }

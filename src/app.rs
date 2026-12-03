@@ -20,7 +20,7 @@ use crate::menu::{self, Menu, danger, item, separator, with_keys};
 use crate::sessions::{self, Agent, Session};
 use crate::settings::{self, Settings};
 use crate::shortcuts::{
-    self, ClearNotifications, CloseTab, CloseWorkspace, CommandPalette, Commit, CycleDevice,
+    self, ClearNotifications, CloseTab, CloseWorkspace, CommandPalette, Commit, CopyTabId, CycleDevice,
     DuplicateTab, FocusAddress, FocusLeftPane, FocusRightPane, GoBack, GoForward, NewBrowser,
     NewGraph, NewTerminal, NewWorkspace, NextSearchResult, NextTab, PreviousSearchResult,
     PreviousTab, Push, Reload, RenameTab, SaveFile, SelectTab, SelectWorkspace, ShowAgent, SplitDown,
@@ -61,6 +61,8 @@ mod settings_view;
 mod split;
 #[path = "subagent_view.rs"]
 mod subagent_view;
+#[path = "tab_control.rs"]
+mod tab_control;
 #[path = "tab_motion.rs"]
 mod tab_motion;
 use tab_motion::DraggedTab;
@@ -345,6 +347,10 @@ pub struct CozzleApp {
     split_ui: split::PaneUi,
     /// 벨이 울려 잠깐 밝게 보이는 터미널 탭.
     bell_flash: Option<usize>,
+    /// "Allow for This Tab" answers: (agent tab, tab it may type into). See `tab_control`.
+    tab_grants: std::collections::HashSet<(usize, usize)>,
+    /// Short message in the bottom-right corner, and when it was shown.
+    toast: Option<(String, std::time::Instant)>,
     /// 설정의 셸 인자 칸.
     shell_args_input: Entity<InputState>,
     container_image_input: Entity<InputState>,
@@ -742,6 +748,8 @@ impl CozzleApp {
             term_scroll: Default::default(),
             split_ui: Default::default(),
             bell_flash: None,
+            tab_grants: Default::default(),
+            toast: None,
             shell_args_input,
             container_image_input,
             container_consent: Vec::new(),
@@ -2984,6 +2992,9 @@ impl CozzleApp {
             }));
         }
         entries.extend(path_entries(cwd, None, tr("app.menu.copy_cwd")));
+        entries.push(item(tr("shortcuts.copy_tab_id"), move |this: &mut Self, _, cx| {
+            this.copy_tab_id(id, cx)
+        }));
         entries.push(separator());
         entries.push(item(
             tr("common.close_tab"),
@@ -5399,6 +5410,11 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
             cx.notify();
         }
     }))
+    .on_action(cx.listener(|this: &mut A, _: &CopyTabId, _, cx| {
+        if let Some(id) = this.active_tab_id() {
+            this.copy_tab_id(id, cx);
+        }
+    }))
     .on_action(cx.listener(|this: &mut A, _: &RenameTab, window, cx| {
         if let Some(id) = this.active_tab_id() {
             this.start_rename(id, RenamePlace::Strip, window, cx);
@@ -5904,6 +5920,12 @@ fn saved_window(bounds: WindowBounds) -> crate::session::SavedWindow {
     }
 }
 
+/// A tab's tooltip: its name and the id `cozzle tab` commands take.
+fn tab_id_tip(label: &str, id: usize) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = format!("{label} · {}", tr_args("app.tab.id_tip", &[("id", &id)]));
+    move |_, cx| cx.new(|_| Tip(text.clone().into())).into()
+}
+
 fn tab_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
     let name = tab_name(tab)
         .map(SharedString::from)
@@ -6406,6 +6428,7 @@ impl CozzleApp {
                         let unread = self.tab_unread(tab_id);
                         let row = div()
                             .id(("sidebar-tab", tab_id))
+                            .tooltip(tab_id_tip(&label, tab_id))
                             .h(px(ROW_HEIGHT))
                             .flex()
                             .items_center()
@@ -6797,6 +6820,7 @@ impl CozzleApp {
                                 let unread = self.tab_unread(tab_id);
                                 let element = div()
                                     .id(("tab", tab_id))
+                                    .tooltip(tab_id_tip(&label, tab_id))
                                     .group(group.clone())
                                     .flex_1()
                                     .min_w(px(tab_motion::TAB_ICON_WIDTH * grow))

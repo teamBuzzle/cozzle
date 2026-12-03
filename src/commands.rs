@@ -35,6 +35,9 @@ const VALUE_FLAGS: &[&str] = &[
     "--agent",
     "--prompt",
     "--count",
+    "--until",
+    "--pane",
+    "--index",
 ];
 
 /// `browser upload`로 한 번에 넣을 수 있는 파일 크기 합. 파일은 base64 글로 페이지에 넘어간다.
@@ -192,7 +195,7 @@ impl Args {
     }
 
     /// i번째부터 끝까지 이어 붙인 글. 따옴표 없이 쓴 문장도 받는다.
-    fn rest(&self, i: usize) -> String {
+    pub(super) fn rest(&self, i: usize) -> String {
         self.words.get(i..).map(|w| w.join(" ")).unwrap_or_default()
     }
 
@@ -200,7 +203,7 @@ impl Args {
         self.flags.contains_key(flag)
     }
 
-    fn number(&self, flag: &str, default: u64) -> u64 {
+    pub(super) fn number(&self, flag: &str, default: u64) -> u64 {
         self.flags
             .get(flag)
             .and_then(|v| v.parse().ok())
@@ -303,7 +306,7 @@ fn git_log_json(root: &Path, picked: Option<&str>, limit: usize) -> Result<Value
 }
 
 /// 바로 답하거나, 웹뷰처럼 늦게 답하는 일이면 나중에 `reply`로 보낸다.
-enum Answer {
+pub(super) enum Answer {
     Now(Result<Value, String>),
     Later,
 }
@@ -487,7 +490,7 @@ impl CozzleApp {
             Some("browser") if args.word(1) == Some("login") && args.word(2) == Some("save") => {
                 self.agent_save_login(&args, caller, secret.take(), reply.clone(), cx)
             }
-            Some("tab") => self.tab_command(&args, caller, window, cx),
+            Some("tab") => self.tab_command(&args, caller, &reply, window, cx),
             // `tmux` 흉내가 보내는 에이전트 팀 칸 명령. 안내에는 적지 않는다.
             Some("team") => Answer::Now(self.team_command(&args, caller, window, cx)),
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
@@ -689,7 +692,7 @@ impl CozzleApp {
         caller.map_or(self.active_workspace, |(w, _)| w)
     }
 
-    fn tab_json(&self, w: usize, t: usize, cx: &App) -> Value {
+    pub(super) fn tab_json(&self, w: usize, t: usize, cx: &App) -> Value {
         let tab = &self.workspaces[w].tabs[t];
         json!({
             "id": tab.id,
@@ -705,7 +708,7 @@ impl CozzleApp {
     }
 
     /// 명령을 부른 터미널 탭 id.
-    fn caller_id(&self, caller: Option<(usize, usize)>) -> Option<usize> {
+    pub(super) fn caller_id(&self, caller: Option<(usize, usize)>) -> Option<usize> {
         caller.and_then(|(w, t)| Some(self.workspaces.get(w)?.tabs.get(t)?.id))
     }
 
@@ -728,7 +731,7 @@ impl CozzleApp {
     }
 
     /// `self`나 탭 id를 탭 자리로 바꾼다.
-    fn resolve_tab(
+    pub(super) fn resolve_tab(
         &self,
         word: Option<&str>,
         caller: Option<(usize, usize)>,
@@ -749,6 +752,7 @@ impl CozzleApp {
         &mut self,
         args: &Args,
         caller: Option<(usize, usize)>,
+        reply: &Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
@@ -777,6 +781,7 @@ impl CozzleApp {
                     tab.title = args.flags.get("--name").cloned();
                     tab.startup = args.flags.get("--run").map(|c| format!("{c}\n"));
                     tab.run = args.flags.get("--run").cloned();
+                    tab.spawned_by = self.caller_id(caller);
                     self.workspaces[w].tabs.push(tab);
                     let t = self.workspaces[w].tabs.len() - 1;
                     // 사용자가 보지 않는 탭이어도 바로 돌게 만든다.
@@ -785,33 +790,10 @@ impl CozzleApp {
                     self.show_tab(w, t, None, args, caller, window, cx)
                 }
             },
-            Some(op @ ("run" | "send")) => {
-                self.resolve_tab(args.word(2), caller).and_then(|(w, t)| {
-                    let terminal = self.workspaces[w].tabs[t]
-                        .terminal
-                        .clone()
-                        .ok_or("터미널 탭이 아닙니다")?;
-                    let mut text = args.rest(3);
-                    if op == "run" || args.has("--enter") {
-                        text.push('\r');
-                    }
-                    terminal.update(cx, |state, cx| state.send_text(text, cx));
-                    Ok(Value::Null)
-                })
+            Some(op @ ("run" | "send" | "clear" | "read" | "status" | "cwd" | "save" | "reload" | "move")) => {
+                return self.tab_control(op, args, caller, reply, window, cx);
             }
-            Some("read") => self.resolve_tab(args.word(2), caller).and_then(|(w, t)| {
-                let terminal = self.workspaces[w].tabs[t]
-                    .terminal
-                    .clone()
-                    .ok_or("터미널 탭이 아닙니다")?;
-                let text = terminal.read(cx).frame().text();
-                // 화면 아래 빈 줄은 세지 않는다.
-                let lines: Vec<&str> = text.trim_end().lines().collect();
-                let keep = args.number("--lines", 40) as usize;
-                let tail = lines[lines.len().saturating_sub(keep)..].join("\n");
-                Ok(Value::String(tail.trim_end().to_owned()))
-            }),
-            Some("select") => self.resolve_tab(args.word(2), caller).map(|(w, t)| {
+            Some("select" | "focus") => self.resolve_tab(args.word(2), caller).map(|(w, t)| {
                 self.select_tab(w, t);
                 self.focus_active(window, cx);
                 Value::Null
@@ -1038,6 +1020,8 @@ impl CozzleApp {
             .position(|tab| {
             tab.kind == kind
                 && tab.title.as_ref() == Some(name)
+                // Rerunning types a command, so a name alone never picks a tab no agent started.
+                && (reuse != "rerun" || kind != TabKind::Shell || tab.run.is_some())
                 && (kind != TabKind::Shell
                     || match &tab.terminal {
                         Some(terminal) => {

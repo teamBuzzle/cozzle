@@ -1237,5 +1237,10 @@
   "cli.container_required": "deine Organisation führt Agenten nur in Containern aus. Nutze Neuer Agent im Container.",
   "container.image_confirm": "devcontainer-Image dieses Repositorys verwenden?",
   "container.use_image": "Verwenden",
-  "container.use_settings_image": "Image aus Einstellungen"
+  "container.use_settings_image": "Image aus Einstellungen",
+  "shortcuts.copy_tab_id": "Tab-ID kopieren",
+  "app.tab.id_copied": "Tab-ID {id} kopiert",
+  "app.tab.id_tip": "Tab-ID {id}",
+  "app.ask.card_type": "{agent} möchte in Tab {id} · {title} tippen",
+  "app.ask.allow_tab": "Für diesen Tab erlauben"
 }

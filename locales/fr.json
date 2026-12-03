@@ -1237,5 +1237,10 @@
   "cli.container_required": "votre organisation n’exécute les agents qu’en conteneur. Utilisez Nouvel agent en conteneur.",
   "container.image_confirm": "Utiliser l’image devcontainer de ce dépôt ?",
   "container.use_image": "Utiliser",
-  "container.use_settings_image": "Utiliser l’image des réglages"
+  "container.use_settings_image": "Utiliser l’image des réglages",
+  "shortcuts.copy_tab_id": "Copier l’ID de l’onglet",
+  "app.tab.id_copied": "ID d’onglet {id} copié",
+  "app.tab.id_tip": "ID d’onglet {id}",
+  "app.ask.card_type": "{agent} veut écrire dans l’onglet {id} · {title}",
+  "app.ask.allow_tab": "Autoriser pour cet onglet"
 }

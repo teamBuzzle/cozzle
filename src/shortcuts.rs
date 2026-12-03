@@ -16,6 +16,7 @@ actions!(
         NewGraph,
         CloseTab,
         DuplicateTab,
+        CopyTabId,
         RenameTab,
         NextTab,
         PreviousTab,
@@ -199,6 +200,7 @@ pub fn table() -> Vec<Shortcut> {
         row(tr("common.close_tab"), "cmd-w", CloseTab),
         // ⇧⌘D는 아래로 나누기가 쓴다. 탭 복제는 탭 메뉴·명령 팔레트에 남는다.
         command(tr("shortcuts.duplicate_tab"), DuplicateTab),
+        command(tr("shortcuts.copy_tab_id"), CopyTabId),
         row(tr("shortcuts.rename_tab"), "f2", RenameTab),
         row(tr("shortcuts.next_tab"), "cmd-shift-]", NextTab),
         row(tr("shortcuts.previous_tab"), "cmd-shift-[", PreviousTab),

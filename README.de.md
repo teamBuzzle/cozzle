@@ -59,6 +59,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Vier Arten von Tabs: Terminal, Browser, Git-Graph und Dateieditor.
 - Teile die Ansicht in Bereiche, jeder mit eigener Tableiste; zieh einen Tab an den Rand eines Bereichs, um dort zu teilen, und zieh an einer Grenze, um die Größe zu ändern.
 - Tabs umbenennen, umsortieren, duplizieren und schließen; das Symbol eines Tabs zeigt das Programm oder die Seite darin.
+- **Tab-ID kopieren** im Kontextmenü eines Tabs oder in der Befehlspalette kopiert die Nummer, die Agenten verwenden, damit du „steuere Tab 7“ sagen kannst; der Tooltip des Tabs zeigt sie auch.
 - Die Befehlspalette führt jede Aktion über ihren Namen aus.
 - Halte `⌘` ein paar Sekunden gedrückt, um die Tastenkürzel an Buttons und Tabs zu sehen.
 - Die linke Seitenleiste und das rechte Panel lassen sich in der Breite ändern oder ausblenden.
@@ -91,6 +92,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Berechtigungskarte: Beantworte eine Berechtigung, eine Frage oder eine Planfreigabe mit **Erlauben**, **Für Sitzung erlauben**, **Ablehnen** oder einer Optionszeile (bei Mehrfachauswahl mehrere ankreuzen und **Senden**); **Zum Terminal** öffnet den fragenden Tab, **×** schließt die Karte, und sie verschwindet, sobald die Anfrage irgendwo beantwortet ist. Unter macOS hat auch die Systembenachrichtigung die Buttons ([Details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Subagenten stehen mit ihrem Zustand unter dem Tab, der sie gestartet hat: **Läuft**, **Wartet auf Eingabe**, **Fertig**, **Fehlgeschlagen**, **Abgebrochen** oder **Unbekannt**; ein Klick zeigt ihr Live-Protokoll, nur lesbar, neben dem Hauptagenten ([Details](docs/wiki/AI-Agents.md#subagents)).
 - Mitglieder eines Agenten-Teams öffnen sich als Terminal-Tabs neben ihrem Lead.
+- Agenten steuern jeden Tab über seine ID: in Terminals tippen, Tasten wie Strg+C senden, auf Ausgaben warten, ungespeicherten Text eines Editors lesen, speichern, neu laden und Tabs verschieben. Bevor ein Agent in einen Terminal-Tab tippt, den er nicht erstellt hat, fragt dich eine Karte: **Erlauben**, **Für diesen Tab erlauben** oder **Ablehnen** ([Details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - Die Statusleiste zeigt Modell, verbleibenden Kontext und Plan-Limits jedes laufenden Agenten (5 Stunden, Woche, Woche pro Modell und Zusatznutzung).
 - Das Agent-Panel zeigt, was Claude Code und Codex im Workspace laden: Regeln, Skills, Subagenten, Befehle, MCP-Server und Hooks.
 - Die Sitzungsliste zeigt die letzten Sitzungen; **Diese Sitzung fortsetzen** macht mit einer weiter.

@@ -1,0 +1,581 @@
+//! Agents controlling the tabs next to them (`cozzle tab ...`): who may type where (approval card,
+//! policy), key names, status, editor read/save/reload, moving tabs, and Copy Tab ID.
+//!
+//! Typing into a terminal can run any command as the user, so an agent types without asking only into
+//! its own tab and tabs it created in the same workspace. Every other tab needs the user's approval on
+//! the request card ("Allow for This Tab" lasts until that tab closes), and the managed policy key
+//! `agentTabInput: false` refuses them outright. Reading needs no approval (see the agent guide).
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::asks::TAB_INPUT_KEY;
+use super::commands::{Answer, Args, kind_name};
+use super::*;
+
+/// How long the Copy Tab ID toast stays.
+const TOAST_FOR: Duration = Duration::from_millis(1600);
+/// `tab read --until`: how often the screen is checked, the default wait and the longest one.
+const READ_POLL: Duration = Duration::from_millis(200);
+const READ_TIMEOUT: u64 = 10_000;
+const READ_TIMEOUT_MAX: u64 = 600_000;
+const KEY_NAMES: &str =
+    "enter, tab, esc, backspace, space, up, down, left, right, home, end, pageup, pagedown, delete, ctrl-a..ctrl-z";
+
+/// Whether the agent in one tab may type into another.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Gate {
+    /// Its own tab.
+    Own,
+    /// A tab it created with `tab new` in the same workspace.
+    Spawned,
+    /// The user chose "Allow for This Tab" earlier.
+    Granted,
+    /// The user decides on the request card.
+    Ask,
+    /// The managed policy forbids it.
+    Policy,
+}
+
+impl Gate {
+    fn name(self) -> &'static str {
+        match self {
+            Gate::Own => "own",
+            Gate::Spawned => "spawned",
+            Gate::Granted => "granted",
+            Gate::Ask => "ask",
+            Gate::Policy => "policy",
+        }
+    }
+}
+
+/// `caller` and `target` are (workspace index, tab id). A tab in another workspace never counts as
+/// spawned, so input across workspaces always goes through the user. The policy wins over a grant.
+pub(super) fn gate(
+    caller: Option<(usize, usize)>,
+    target: (usize, usize),
+    spawned_by: Option<usize>,
+    granted: bool,
+    policy_allows: bool,
+) -> Gate {
+    match caller {
+        Some(c) if c == target => Gate::Own,
+        Some((w, id)) if w == target.0 && spawned_by == Some(id) => Gate::Spawned,
+        _ if !policy_allows => Gate::Policy,
+        _ if granted => Gate::Granted,
+        _ => Gate::Ask,
+    }
+}
+
+/// `tab send --keys` names to the bytes a terminal reads. Cursor keys use the normal-mode sequences.
+pub(super) fn key_bytes(names: &[&str]) -> Result<String, String> {
+    let mut out = String::new();
+    for name in names {
+        let lower = name.to_ascii_lowercase();
+        let seq = match lower.as_str() {
+            "enter" | "return" => "\r",
+            "tab" => "\t",
+            "esc" | "escape" => "\x1b",
+            "backspace" => "\x7f",
+            "space" => " ",
+            "up" => "\x1b[A",
+            "down" => "\x1b[B",
+            "right" => "\x1b[C",
+            "left" => "\x1b[D",
+            "home" => "\x1b[H",
+            "end" => "\x1b[F",
+            "pageup" => "\x1b[5~",
+            "pagedown" => "\x1b[6~",
+            "delete" => "\x1b[3~",
+            _ => match lower
+                .strip_prefix("ctrl-")
+                .or_else(|| lower.strip_prefix("ctrl+"))
+                .map(str::as_bytes)
+            {
+                Some(&[c @ b'a'..=b'z']) => {
+                    out.push(char::from(c - b'a' + 1));
+                    continue;
+                }
+                _ => return Err(format!("unknown key: {name}. Keys: {KEY_NAMES}")),
+            },
+        };
+        out.push_str(seq);
+    }
+    if out.is_empty() {
+        return Err(format!("tab send <id|self> --keys <key>... Keys: {KEY_NAMES}"));
+    }
+    Ok(out)
+}
+
+/// The last `keep` lines of a terminal screen, without the blank rows below the prompt.
+fn screen_tail(text: &str, keep: usize) -> String {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    lines[lines.len().saturating_sub(keep)..].join("\n").trim_end().to_owned()
+}
+
+impl CozzleApp {
+    /// `tab run|send|clear|read|status|cwd|save|reload|move`.
+    pub(super) fn tab_control(
+        &mut self,
+        op: &str,
+        args: &Args,
+        caller: Option<(usize, usize)>,
+        reply: &crate::ipc::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let (w, t) = match self.resolve_tab(args.word(2), caller) {
+            Ok(at) => at,
+            Err(error) => return Answer::Now(Err(error)),
+        };
+        let result = match op {
+            "run" | "send" | "clear" => {
+                let words = args.rest(3);
+                let input = match op {
+                    "clear" => Ok(("\u{c}".to_owned(), "clear".to_owned(), "clear")),
+                    _ if args.has("--keys") => {
+                        let names: Vec<&str> = words.split_whitespace().collect();
+                        key_bytes(&names).map(|bytes| (bytes, names.join(" "), "keys"))
+                    }
+                    _ if words.is_empty() => Err(format!("tab {op} <id|self> <text>")),
+                    _ => {
+                        let mut text = words.clone();
+                        if op == "run" || args.has("--enter") {
+                            text.push('\r');
+                        }
+                        Ok((text, words, "text"))
+                    }
+                };
+                return match input {
+                    Ok((text, shown, kind)) => self.type_into(w, t, caller, text, shown, kind, reply, cx),
+                    Err(error) => Answer::Now(Err(error)),
+                };
+            }
+            "read" => return self.read_tab(w, t, args, reply, cx),
+            "status" => Ok(self.tab_status(w, t, caller, cx)),
+            "cwd" => Ok(json!(self.tab_cwd(w, t, cx))),
+            "save" => {
+                let tab = &self.workspaces[w].tabs[t];
+                if tab.kind != TabKind::Editor {
+                    Err(format!("tab {} is not an editor tab", tab.id))
+                } else {
+                    let id = tab.id;
+                    self.save_tab(id, cx)
+                        .map(|()| Value::Null)
+                        .map_err(|(_, reason)| format!("save failed: {reason}"))
+                }
+            }
+            "reload" => self.reload_any(w, t, window, cx),
+            "move" => self.move_any(w, t, args),
+            _ => Err(format!("unknown tab command: {op}")),
+        };
+        Answer::Now(result)
+    }
+
+    /// Sends input to a terminal tab when `gate` allows it, else asks the user or refuses.
+    #[allow(clippy::too_many_arguments)]
+    fn type_into(
+        &mut self,
+        w: usize,
+        t: usize,
+        caller: Option<(usize, usize)>,
+        text: String,
+        shown: String,
+        kind: &'static str,
+        reply: &crate::ipc::Reply,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let tab = &self.workspaces[w].tabs[t];
+        let target = tab.id;
+        if tab.terminal.is_none() {
+            return Answer::Now(Err(format!(
+                "tab {target} is not a terminal tab ({})",
+                kind_name(tab.kind)
+            )));
+        }
+        let caller_id = self.caller_id(caller);
+        // "Allow for This Tab" ends when the tab closes; ids are not reused while the app runs.
+        let alive: std::collections::HashSet<usize> =
+            self.workspaces.iter().flat_map(|ws| ws.tabs.iter().map(|t| t.id)).collect();
+        self.tab_grants.retain(|(c, t)| alive.contains(c) && alive.contains(t));
+        let granted = caller_id.is_some_and(|c| self.tab_grants.contains(&(c, target)));
+        let gate = gate(
+            caller.zip(caller_id).map(|((cw, _), id)| (cw, id)),
+            (w, target),
+            tab.spawned_by,
+            granted,
+            crate::policy::current().agent_tab_input(),
+        );
+        let (actor, _) = crate::audit::caller();
+        let root = self.workspaces[caller.map_or(w, |(cw, _)| cw)].root.clone();
+        // Typed text stays out of the log, like the `cli` event's redacted arguments.
+        let audit = move |decision: &str| {
+            let detail = json!({ "target": target, "kind": kind, "decision": decision });
+            crate::audit::record(Some(&root), caller_id, actor.clone(), "tab.input", detail);
+        };
+        match gate {
+            Gate::Own | Gate::Spawned | Gate::Granted => {
+                audit(gate.name());
+                Answer::Now(self.send_input(target, text, cx))
+            }
+            Gate::Policy => {
+                audit(gate.name());
+                Answer::Now(Err(format!(
+                    "your organization's policy (agentTabInput) blocks typing into tab {target}, which you did not create; ask the user to do it"
+                )))
+            }
+            Gate::Ask => {
+                self.ask_input(target, caller_id, text, shown, reply.clone(), audit, cx);
+                Answer::Later
+            }
+        }
+    }
+
+    fn send_input(&mut self, target: usize, text: String, cx: &mut Context<Self>) -> Result<Value, String> {
+        let terminal = self
+            .find_tab(target)
+            .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.clone())
+            .ok_or_else(|| format!("tab {target} is closed"))?;
+        terminal.update(cx, |state, cx| state.send_text(text, cx));
+        Ok(Value::Null)
+    }
+
+    /// The request card: "<agent> wants to type into tab 3 · <title>" with what it would type.
+    #[allow(clippy::too_many_arguments)]
+    fn ask_input(
+        &mut self,
+        target: usize,
+        caller_id: Option<usize>,
+        text: String,
+        shown: String,
+        reply: crate::ipc::Reply,
+        audit: impl Fn(&str) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let label = self
+            .find_tab(target)
+            .map(|(w, t)| tab_label(&self.workspaces[w].tabs[t], cx).to_string())
+            .unwrap_or_default();
+        let title = tr_args(
+            "app.ask.card_type",
+            &[("agent", &self.asker(caller_id, cx)), ("id", &target), ("title", &label)],
+        );
+        let ask = json!({
+            "key": format!("{TAB_INPUT_KEY}{}:{target}:{}", caller_id.unwrap_or(usize::MAX), &crate::ipc::token()[..8]),
+            "tool": title,
+            "detail": shown,
+            "questions": [],
+            "rule": false,
+            // Answered through the reply channel, not by typing into a terminal.
+            "background": true,
+        })
+        .to_string();
+        let (tx, rx) = smol::channel::unbounded();
+        self.receive_ask(Some(&ask), caller_id, tx.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            loop {
+                let answer = rx.recv().await.ok().and_then(Result::ok);
+                let answer = answer.as_ref().and_then(|v| v["answer"].as_str());
+                let go_on = this
+                    .update(cx, |this, cx| match answer {
+                        // The agent gave up (its command was stopped): type nothing.
+                        Some("allow" | "allow_tab") if reply.is_closed() => false,
+                        Some(choice @ ("allow" | "allow_tab")) => {
+                            if choice == "allow_tab"
+                                && let Some(caller) = caller_id
+                            {
+                                this.tab_grants.insert((caller, target));
+                            }
+                            audit(if choice == "allow_tab" { "allowed_tab" } else { "allowed_once" });
+                            reply.try_send(this.send_input(target, text.clone(), cx)).ok();
+                            false
+                        }
+                        // The card's hold ended: hold it again while the agent still waits.
+                        Some("wait") if !reply.is_closed() => {
+                            this.receive_ask(Some(&ask), caller_id, tx.clone(), cx);
+                            true
+                        }
+                        Some("deny") => {
+                            audit("denied");
+                            let error = format!("the user declined typing into tab {target}");
+                            reply.try_send(Err(error)).ok();
+                            false
+                        }
+                        _ => {
+                            reply.try_send(Err("not answered".into())).ok();
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !go_on {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Terminal screen text (`--lines`, `--scrollback`, `--until <regex> [--timeout ms]`), or an
+    /// editor's buffer with unsaved edits.
+    fn read_tab(
+        &mut self,
+        w: usize,
+        t: usize,
+        args: &Args,
+        reply: &crate::ipc::Reply,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let tab = &self.workspaces[w].tabs[t];
+        if tab.kind == TabKind::Editor {
+            let text = match (&tab.editor, &tab.file) {
+                (Some(editor), _) => Ok(editor.read(cx).value().to_string()),
+                (None, Some(file)) => ws_git::read_text(file).map_err(|e| e.to_string()),
+                (None, None) => Err("this editor tab has no file".to_owned()),
+            };
+            let file = tab.file.as_ref().map(|f| f.display().to_string());
+            return Answer::Now(text.map(|text| json!({ "file": file, "dirty": tab.dirty, "text": text })));
+        }
+        let Some(terminal) = tab.terminal.clone() else {
+            let hint = if tab.kind == TabKind::Browser {
+                format!("; read a page with `cozzle browser text --tab {}`", tab.id)
+            } else {
+                String::new()
+            };
+            return Answer::Now(Err(format!(
+                "tab {} is a {} tab{hint}",
+                tab.id,
+                kind_name(tab.kind)
+            )));
+        };
+        let keep = args.number("--lines", 40) as usize;
+        let scrollback = args.has("--scrollback");
+        let until = match args.flags.get("--until").map(|p| regex::Regex::new(p)) {
+            Some(Ok(re)) => Some(re),
+            Some(Err(error)) => return Answer::Now(Err(format!("--until is not a valid regex: {error}"))),
+            None => None,
+        };
+        let timeout = Duration::from_millis(args.number("--timeout", READ_TIMEOUT).min(READ_TIMEOUT_MAX));
+        let reply = reply.clone();
+        cx.spawn(async move |_, cx| {
+            let start = Instant::now();
+            let matched = loop {
+                // A tab nobody draws keeps an old frame; this makes it publish a fresh one.
+                terminal.update(cx, |s, cx| {
+                    s.set_visible(false, cx);
+                    s.set_visible(true, cx);
+                });
+                cx.background_executor().timer(READ_POLL).await;
+                let text = terminal.read_with(cx, |s, _| s.frame().text());
+                let matched = until.as_ref().is_none_or(|re| re.is_match(&text));
+                if matched || start.elapsed() >= timeout || reply.is_closed() {
+                    break matched;
+                }
+            };
+            let text = if scrollback {
+                super::term_find::tail(&terminal, keep, cx).await.join("\n")
+            } else {
+                screen_tail(&terminal.read_with(cx, |s, _| s.frame().text()), keep)
+            };
+            let result = if matched {
+                Ok(json!(text))
+            } else {
+                Err(format!("timed out after {} ms without a match; screen:\n{text}", timeout.as_millis()))
+            };
+            reply.try_send(result).ok();
+        })
+        .detach();
+        Answer::Later
+    }
+
+    /// `tab_json` plus what runs there: program, agent and its state, and whether the caller may type.
+    fn tab_status(&self, w: usize, t: usize, caller: Option<(usize, usize)>, cx: &App) -> Value {
+        let tab = &self.workspaces[w].tabs[t];
+        let mut value = self.tab_json(w, t, cx);
+        value["cwd"] = json!(self.tab_cwd(w, t, cx));
+        if let Some(terminal) = &tab.terminal {
+            let program = terminal.read(cx).foreground().filter(|p| !p.is_shell()).map(|p| {
+                if p.argv().is_empty() {
+                    p.name().to_owned()
+                } else {
+                    p.argv().join(" ")
+                }
+            });
+            value["program"] = json!(program);
+            value["agent"] = json!(Self::terminal_cli(terminal, cx).map(|c| c.id));
+            #[cfg(unix)]
+            {
+                value["agent_state"] =
+                    json!(crate::pty_client::program_status(tab.id).map(|(state, _)| state));
+            }
+            let caller_id = self.caller_id(caller);
+            let granted = caller_id.is_some_and(|c| self.tab_grants.contains(&(c, tab.id)));
+            let gate = gate(
+                caller.zip(caller_id).map(|((cw, _), id)| (cw, id)),
+                (w, tab.id),
+                tab.spawned_by,
+                granted,
+                crate::policy::current().agent_tab_input(),
+            );
+            value["input"] = json!(match gate {
+                Gate::Own | Gate::Spawned | Gate::Granted => "allowed",
+                Gate::Ask => "ask",
+                Gate::Policy => "blocked",
+            });
+        }
+        if let Some(file) = &tab.file {
+            value["file"] = json!(file.display().to_string());
+            value["dirty"] = json!(tab.dirty);
+        }
+        if let Some(browser) = &tab.browser {
+            value["url"] = json!(browser.read(cx).url(cx));
+        }
+        value
+    }
+
+    /// A terminal's current folder as the shell reported it, else the tab's start folder.
+    fn tab_cwd(&self, w: usize, t: usize, cx: &App) -> String {
+        let tab = &self.workspaces[w].tabs[t];
+        tab.terminal
+            .as_ref()
+            .and_then(|term| term.read(cx).cwd().map(Path::to_path_buf))
+            .unwrap_or_else(|| tab.cwd.clone())
+            .display()
+            .to_string()
+    }
+
+    /// Editor: read the file again, refused with unsaved edits (they would be lost). Browser: reload.
+    fn reload_any(&mut self, w: usize, t: usize, window: &mut Window, cx: &mut Context<Self>) -> Result<Value, String> {
+        let tab = &self.workspaces[w].tabs[t];
+        let id = tab.id;
+        if let Some(browser) = &tab.browser {
+            browser.read(cx).reload(cx);
+            return Ok(Value::Null);
+        }
+        if tab.kind != TabKind::Editor {
+            return Err(format!("tab {id} is a {} tab; reload works on editor and browser tabs", kind_name(tab.kind)));
+        }
+        if tab.dirty {
+            return Err(format!("tab {id} has unsaved edits; ask the user to save or discard them"));
+        }
+        if let Some(editor) = tab.editor.clone() {
+            self.reload_tab(id, &editor, window, cx);
+        }
+        Ok(Value::Null)
+    }
+
+    /// `tab move <id> [--pane N] [--index N]`: into pane N (reading order, as `tab list` shows) and/or
+    /// to place N in the workspace's tab list.
+    fn move_any(&mut self, w: usize, t: usize, args: &Args) -> Result<Value, String> {
+        const USAGE: &str = "tab move <id> [--pane N] [--index N]";
+        let id = self.workspaces[w].tabs[t].id;
+        let number = |flag: &str| -> Result<Option<usize>, String> {
+            args.flags
+                .get(flag)
+                .map(|n| n.parse::<usize>().ok().filter(|n| *n > 0).ok_or(USAGE.to_owned()))
+                .transpose()
+        };
+        let (pane, index) = (number("--pane")?, number("--index")?);
+        if pane.is_none() && index.is_none() {
+            return Err(USAGE.into());
+        }
+        if let Some(n) = index {
+            let ws = &mut self.workspaces[w];
+            let active = ws.tabs.get(self.active_tab).map(|t| t.id);
+            let tab = ws.tabs.remove(t);
+            ws.tabs.insert((n - 1).min(ws.tabs.len()), tab);
+            if w == self.active_workspace
+                && let Some(at) = active.and_then(|a| ws.tabs.iter().position(|t| t.id == a))
+            {
+                self.active_tab = at;
+            }
+        }
+        if let Some(n) = pane {
+            let panes: Vec<usize> = self.workspaces[w].layout.panes().iter().map(|p| p.id).collect();
+            let target = *panes
+                .get(n - 1)
+                .ok_or_else(|| format!("no pane {n}; this workspace has {}", panes.len()))?;
+            self.with_layout(w, |l| l.move_tab(id, target, None));
+        }
+        Ok(Value::Null)
+    }
+
+    /// Tab menu and command palette: copies the id `cozzle tab` commands take, with a short toast.
+    pub(super) fn copy_tab_id(&mut self, id: usize, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()));
+        let at = Instant::now();
+        self.toast = Some((tr_args("app.tab.id_copied", &[("id", &id)]), at));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOAST_FOR).await;
+            this.update(cx, |this, cx| {
+                if this.toast.as_ref().is_some_and(|(_, shown)| *shown == at) {
+                    this.toast = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The toast in the bottom-right stack (`render_corner`).
+    pub(super) fn render_toast(&self) -> Option<AnyElement> {
+        let (text, _) = self.toast.as_ref()?;
+        Some(
+            div()
+                .px(px(12.))
+                .py(px(6.))
+                .rounded(px(theme::RADIUS_CONTROL))
+                .bg(theme::sidebar())
+                .border_1()
+                .border_color(theme::border())
+                .shadow_lg()
+                .text_size(px(theme::TEXT_SMALL))
+                .text_color(theme::text())
+                .child(text.clone())
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // `super::*` would bring the app module's test macro and shadow `#[test]`.
+    use super::{Gate, gate, key_bytes, screen_tail};
+
+    #[test]
+    fn gate_exempts_own_and_spawned_tabs_only() {
+        // Own tab, and a tab it created in the same workspace.
+        assert_eq!(gate(Some((0, 5)), (0, 5), None, false, true), Gate::Own);
+        assert_eq!(gate(Some((0, 5)), (0, 7), Some(5), false, true), Gate::Spawned);
+        // Spawned by another agent, or by this one but now in another workspace: ask.
+        assert_eq!(gate(Some((0, 5)), (0, 7), Some(6), false, true), Gate::Ask);
+        assert_eq!(gate(Some((0, 5)), (1, 7), Some(5), false, true), Gate::Ask);
+        // The user's tab: ask, unless allowed for this tab.
+        assert_eq!(gate(Some((0, 5)), (0, 3), None, false, true), Gate::Ask);
+        assert_eq!(gate(Some((0, 5)), (0, 3), None, true, true), Gate::Granted);
+        // Unknown caller always asks.
+        assert_eq!(gate(None, (0, 3), Some(5), false, true), Gate::Ask);
+        // The policy blocks even a granted tab, but not the agent's own tabs.
+        assert_eq!(gate(Some((0, 5)), (0, 3), None, true, false), Gate::Policy);
+        assert_eq!(gate(Some((0, 5)), (0, 7), Some(5), false, false), Gate::Spawned);
+        assert_eq!(gate(Some((0, 5)), (0, 5), None, false, false), Gate::Own);
+    }
+
+    #[test]
+    fn key_names() {
+        assert_eq!(key_bytes(&["ctrl-c"]).unwrap(), "\x03");
+        assert_eq!(key_bytes(&["Ctrl+Z", "enter"]).unwrap(), "\x1a\r");
+        assert_eq!(key_bytes(&["up", "down", "esc", "tab"]).unwrap(), "\x1b[A\x1b[B\x1b\t");
+        assert!(key_bytes(&["ctrl-1"]).unwrap_err().contains("unknown key: ctrl-1"));
+        assert!(key_bytes(&["f13"]).is_err());
+        assert!(key_bytes(&[]).is_err());
+    }
+
+    #[test]
+    fn screen_tail_drops_blank_rows() {
+        assert_eq!(screen_tail("a\nb\nc\n\n\n", 2), "b\nc");
+        assert_eq!(screen_tail("a\n", 40), "a");
+    }
+}

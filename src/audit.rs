@@ -133,7 +133,8 @@ fn rotate(path: &Path) {
 /// Everything else becomes "redacted", so new commands or free text never leak by default.
 pub fn redact_args(args: &[String]) -> Vec<String> {
     const SAFE_FLAGS: &[&str] = &[
-        "tab", "agent", "direction", "timeout", "max", "lines", "limit", "scope", "count",
+        "tab", "agent", "direction", "timeout", "max", "lines", "limit", "scope", "count", "pane",
+        "index",
     ];
     const KEYWORDS: &[&str] = &[
         "top", "bottom", "up", "down", "left", "right", "fit", "mobile", "tablet", "pc", "tv",

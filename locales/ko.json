@@ -1237,5 +1237,10 @@
   "cli.container_required": "조직 정책에 따라 에이전트는 컨테이너에서만 실행됩니다. 컨테이너에서 새 에이전트를 쓰세요.",
   "container.image_confirm": "이 저장소의 devcontainer 이미지를 쓸까요?",
   "container.use_image": "쓰기",
-  "container.use_settings_image": "설정의 이미지 쓰기"
+  "container.use_settings_image": "설정의 이미지 쓰기",
+  "shortcuts.copy_tab_id": "탭 ID 복사",
+  "app.tab.id_copied": "탭 ID {id} 복사됨",
+  "app.tab.id_tip": "탭 ID {id}",
+  "app.ask.card_type": "{agent}가 탭 {id} · {title}에 입력하려 합니다",
+  "app.ask.allow_tab": "이 탭에서 허용"
 }

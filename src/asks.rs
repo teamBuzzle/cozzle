@@ -49,6 +49,14 @@ fn tick(closed: bool, held: bool, held_for: Duration, expired: bool) -> Tick {
 
 use std::time::Duration;
 
+/// Key prefix of a request to type into another tab (`tab_control`). Its card offers "Allow for This
+/// Tab", answered as `allow_tab`, and its `tool` is the whole title.
+pub(super) const TAB_INPUT_KEY: &str = "cozzle-tab-input:";
+
+fn per_tab(ask: &Ask) -> bool {
+    ask.key.starts_with(TAB_INPUT_KEY)
+}
+
 /// How long a resolved key is remembered: a hook still running may ask again after its hold ends.
 const GONE_FOR: Duration =
     Duration::from_secs(agent_ask::HOLD.as_secs() + agent_ask::REASK.as_secs());
@@ -200,7 +208,7 @@ impl CozzleApp {
 
     /// Who asks: the agent running in the asking tab (cozzle itself relays requests from Codex and
     /// other agents too), or a neutral "The agent".
-    fn asker(&self, tab: Option<usize>, cx: &App) -> String {
+    pub(super) fn asker(&self, tab: Option<usize>, cx: &App) -> String {
         tab.and_then(|id| self.find_tab(id))
             .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.as_ref())
             .and_then(|term| Self::terminal_cli(term, cx))
@@ -222,6 +230,11 @@ impl CozzleApp {
                 "app.ask.permission_title",
                 &[("agent", &agent), ("tool", &ask.tool), ("who", &who), ("name", &place)],
             )
+        };
+        let title = if per_tab(ask) {
+            format!("{} · {place}", ask.tool)
+        } else {
+            title
         };
         let body = if ask.is_question() {
             question_text(ask)
@@ -346,14 +359,16 @@ impl CozzleApp {
             json!({ "tool": pending.ask.tool, "answer": answer, "agent": pending.ask.agent }),
         );
         if pending.ask.background {
-            let allow = matches!(choice, Choice::Allow | Choice::AllowSession);
+            let answer = match choice {
+                Choice::AllowSession if per_tab(&pending.ask) => "allow_tab",
+                Choice::Allow | Choice::AllowSession => "allow",
+                _ => "deny",
+            };
             let Some(reply) = &pending.reply else {
                 // 다시 묻기를 기다리는 사이에는 답할 통로가 없다. 다음 물음에서 답한다.
                 return;
             };
-            reply
-                .try_send(Ok(json!({ "answer": if allow { "allow" } else { "deny" } })))
-                .ok();
+            reply.try_send(Ok(json!({ "answer": answer }))).ok();
         } else {
             let Some(keys) = agent_ask::keys(&pending.ask, &choice) else {
                 return;
@@ -593,17 +608,16 @@ impl CozzleApp {
                 }))
                 .into_any_element(),
             );
-            if ask.rule && !ask.background {
+            if (ask.rule && !ask.background) || per_tab(ask) {
+                let label = if per_tab(ask) { "app.ask.allow_tab" } else { "app.ask.allow_session" };
                 actions.push(
-                    button(
-                        ("ask-session", seq as usize).into(),
-                        tr("app.ask.allow_session").into(),
-                        false,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        answer(this, Choice::AllowSession, window, cx);
-                    }))
-                    .into_any_element(),
+                    button(("ask-session", seq as usize).into(), tr(label).into(), false)
+                        .relative()
+                        .children(self.corner_probe("ask-session"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            answer(this, Choice::AllowSession, window, cx);
+                        }))
+                        .into_any_element(),
                 );
             }
             actions.push(
@@ -687,7 +701,9 @@ impl CozzleApp {
             .as_ref()
             .map_or_else(String::new, |a| format!(" ({a})"));
         let agent = self.asker(pending.tab, cx);
-        let title = if ask.is_question() {
+        let title = if per_tab(ask) {
+            ask.tool.clone()
+        } else if ask.is_question() {
             tr_args("app.ask.card_question", &[("agent", &agent), ("who", &who)])
         } else {
             tr_args(
@@ -907,6 +923,7 @@ impl CozzleApp {
                 .items_end()
                 .gap(px(8.))
                 .children(self.render_ask_card(cx))
+                .children(self.render_toast())
                 .children(update),
         )
         .with_priority(2)

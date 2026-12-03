@@ -59,6 +59,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - Cuatro tipos de pestaña: terminal, navegador, grafo de Git y editor de archivos.
 - Divide la vista en paneles, cada uno con su barra de pestañas; arrastra una pestaña al borde de un panel para dividir ahí y arrastra un borde para cambiar el tamaño.
 - Renombra, reordena, duplica y cierra pestañas; el icono de cada pestaña muestra el programa o la página que contiene.
+- **Copiar ID de pestaña** en el menú contextual de una pestaña o en la paleta de comandos copia el número que usan los agentes, para decir "controla la pestaña 7"; también aparece en la ayuda de la pestaña.
 - La paleta de comandos ejecuta cualquier acción por su nombre.
 - Mantén pulsada `⌘` unos segundos para ver los atajos sobre los botones y las pestañas.
 - Cambia el ancho de la barra lateral izquierda y del panel derecho, u ocúltalos.
@@ -91,6 +92,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - Tarjeta de permisos: responde a un permiso, una pregunta o la aprobación de un plan con **Permitir**, **Permitir en la sesión**, **Denegar** o una fila de opción (en las de opción múltiple, marca varias y pulsa **Enviar**); **Ir a la terminal** abre la pestaña que preguntó, **×** cierra la tarjeta, y esta desaparece en cuanto la solicitud se responde en cualquier sitio. En macOS la notificación del sistema también tiene los botones ([detalles](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Los subagentes aparecen bajo la pestaña que los inició, con su estado: **En ejecución**, **Esperando respuesta**, **Listo**, **Falló**, **Cancelado** o **Desconocido**; haz clic en uno para ver su registro en vivo, de solo lectura, junto al principal ([detalles](docs/wiki/AI-Agents.md#subagents)).
 - Los compañeros de un equipo de agentes se abren como pestañas de terminal junto a su líder.
+- Los agentes controlan cualquier pestaña por su ID: escriben en terminales, envían teclas como Ctrl+C, esperan una salida, leen el texto sin guardar de un editor, guardan, recargan y mueven pestañas. Antes de escribir en una pestaña de terminal que no creó, una tarjeta te pregunta: **Permitir**, **Permitir en esta pestaña** o **Denegar** ([detalles](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - La barra de estado muestra el modelo, el contexto restante y los límites del plan de cada agente en marcha (5 horas, semanal, semanal por modelo y uso adicional).
 - El panel Agente muestra lo que Claude Code y Codex cargan en el espacio de trabajo: reglas, skills, subagentes, comandos, servidores MCP y hooks.
 - La lista de sesiones muestra las sesiones recientes; **Reanudar esta sesión** continúa una.

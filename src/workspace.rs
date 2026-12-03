@@ -102,6 +102,9 @@ pub struct Tab {
     pub pty: Option<u64>,
     /// 에이전트 팀 팀원 탭이면 리더 탭 id(tmux_shim). 저장하지 않고, 리더를 닫으면 함께 닫는다.
     pub leader: Option<usize>,
+    /// Terminal tab whose agent created this tab with `cozzle tab new`. That agent may type into it
+    /// without asking. Not saved, so a restart asks again.
+    pub spawned_by: Option<usize>,
     /// `tab new --run`으로 띄운 명령. 같은 폴더·같은 명령의 `tab new`가 이 탭을 다시 쓴다.
     pub run: Option<String>,    /// Extra environment for the shell, such as the fan-out prompt (`COZZLE_PROMPT`). Not saved.
     pub env: Vec<(String, String)>,
@@ -155,6 +158,7 @@ impl Tab {
             cursor: None,
             pty: None,
             leader: None,
+            spawned_by: None,
             run: None,
             env: Vec::new(),
             container: None,
