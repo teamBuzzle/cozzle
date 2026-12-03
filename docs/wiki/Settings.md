@@ -165,6 +165,20 @@ How sign-ins are kept is described in [Browser](Browser.md#staying-signed-in).
 
 Lists every shortcut with the keys of your operating system. You cannot change keys here. See [Keyboard shortcuts](Keyboard-Shortcuts.md).
 
+## What you can add
+
+cozzle has no plug-in system for its own code. You can add these three kinds of things; everything else is built in or goes through the agent.
+
+| You add | Where | How |
+|---|---|---|
+| A language server for a built-in language | **Language Servers** | **Install**, or point to your own build with `"servers": {"<id>": "/absolute/path"}` in `~/.config/cozzle/language.json`. Ids: `rust`, `typescript`, `python`, `go`, `c`, `java`, `kotlin`, `php`, `html`, `css`, `json`, `yaml`, `bash` |
+| A browser extension or user script | **Extensions** | See below and [Browser](Browser.md#extensions-and-user-scripts) |
+| Snippets | `~/.config/cozzle/snippets/<language>.json` (yours), `<workspace>/.cozzle/snippets/<language>.json` (the project's) | Same file name as the language, such as `rust.json`; a later file wins for the same prefix |
+
+- Syntax highlighting (35 languages) and the language server table are built into the app. A language server for another language, or a new highlighting grammar, needs a change in cozzle: open an issue (see [Feedback and issues](Feedback-and-Issues.md)).
+- Workspace files can add snippets (text only) but not servers, commands or extensions, so opening a repository never runs its code.
+- There is no debugger yet. Debug in a terminal tab (`lldb`, `dlv`, `python -m pdb`, `node inspect`) or ask the agent to.
+
 ## Extensions
 
 Install, turn on, turn off and delete browser extensions (folder, `.zip`, `.crx`) and user scripts (`.user.js`). To delete one, click **Delete** and confirm with **Confirm Remove**. Extensions run only on macOS 15.4 or later. See [Browser](Browser.md#extensions-and-user-scripts).[^extensions]
