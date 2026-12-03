@@ -1888,6 +1888,8 @@ impl CozzleApp {
     /// `browser login|otp [--account 아이디] [--submit]`. 저장한 로그인 정보로 앱이 직접 채운다.
     /// 비밀번호·인증 코드는 에이전트에게 돌려주지 않는다. 지금 탭 origin과 정확히 같은 항목만 쓴다.
     #[allow(clippy::too_many_arguments)]
+    // Elsewhere the ask branch returns early, before the macOS request card code.
+    #[cfg_attr(not(target_os = "macos"), allow(unreachable_code))]
     fn agent_login(
         &mut self,
         otp: bool,
@@ -2054,6 +2056,7 @@ impl CozzleApp {
     /// 에이전트가 사용자에게 받은 로그인을 새로 저장만 한다. 있는 로그인은 바꾸거나 지우지 못한다.
     /// 비밀번호는 CLI가 표준 입력으로 받아 요청의 `secret`으로만 오고, 답·알림·오류에 싣지 않는다.
     /// "에이전트가 로그인 정보를 쓸 때 묻기"가 켜져 있으면 저장도 사용자의 허락을 받는다.
+    #[cfg_attr(not(target_os = "macos"), allow(unreachable_code))]
     fn agent_save_login(
         &mut self,
         args: &Args,
