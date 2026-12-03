@@ -18,11 +18,17 @@ pub const PRIVATE: &str = "cozzle";
 pub const PAGE: &str = "cozzlePasskey";
 /// The separate world. Not the login fill world, so fill globals and this script never meet.
 pub const WORLD: &str = "cozzle-ui";
+/// The login world: saved-login fills and the sign-in capture (`login_capture.js`).
+pub const LOGIN_WORLD: &str = "cozzle-login";
+/// Handler name in the login world, for submitted sign-ins only. Its messages carry a password.
+pub const LOGIN: &str = "cozzleLogin";
 
 /// One message: from cozzle's world or the page world, its JSON body, the address of the frame that
 /// sent it and whether that frame is the top-level document.
 pub struct Message {
     pub private: bool,
+    /// From the login world's handler: a submitted sign-in.
+    pub login: bool,
     pub body: String,
     pub frame_url: String,
     pub main: bool,
@@ -56,8 +62,10 @@ define_class!(
                     .and_then(|u| u.absoluteString())
                     .map(|u| u.to_string())
                     .unwrap_or_default();
+                let name = message.name().to_string();
                 (self.ivars().deliver)(Message {
-                    private: message.name().to_string() == PRIVATE,
+                    private: name == PRIVATE,
+                    login: name == LOGIN,
                     body: body.to_string(),
                     frame_url,
                     main: frame.isMainFrame(),
@@ -67,10 +75,14 @@ define_class!(
     }
 );
 
-/// Adds cozzle's world script (`private_js`, main frame only, at document start) and both handlers
-/// to a new webview. Applies from the next document, so call it before the first real page.
+/// Adds cozzle's world script (`private_js`, main frame only, at document start), the sign-in
+/// capture in the login world (`login_js`, same) and the three handlers to a new webview. Applies from the next document, so call it before the first real page.
 /// Returns false when the system has no script worlds (before macOS 11).
-pub fn install(webview: &AnyObject, private_js: &str, deliver: impl Fn(Message) + 'static) -> bool {
+pub fn install(
+    webview: &AnyObject,
+    private_js: &str,
+    login_js: &str,
+    deliver: impl Fn(Message) + 'static) -> bool {
     let (Some(mtm), Some(world_class), Some(script_class)) = (
         MainThreadMarker::new(),
         AnyClass::get(c"WKContentWorld"),
@@ -92,19 +104,24 @@ pub fn install(webview: &AnyObject, private_js: &str, deliver: impl Fn(Message) 
         let world: Retained<AnyObject> =
             msg_send![world_class, worldWithName: &*NSString::from_str(WORLD)];
         let page: Retained<AnyObject> = msg_send![world_class, pageWorld];
+        let login: Retained<AnyObject> =
+            msg_send![world_class, worldWithName: &*NSString::from_str(LOGIN_WORLD)];
         let _: () = msg_send![&controller, addScriptMessageHandler: handler, contentWorld: &*world, name: &*NSString::from_str(PRIVATE)];
         let _: () = msg_send![&controller, addScriptMessageHandler: handler, contentWorld: &*page, name: &*NSString::from_str(PAGE)];
+        let _: () = msg_send![&controller, addScriptMessageHandler: handler, contentWorld: &*login, name: &*NSString::from_str(LOGIN)];
         // WKUserScriptInjectionTimeAtDocumentStart
         let at_start: isize = 0;
-        let script: Allocated<AnyObject> = msg_send![script_class, alloc];
-        let script: Retained<AnyObject> = msg_send![
-            script,
-            initWithSource: &*NSString::from_str(private_js),
-            injectionTime: at_start,
-            forMainFrameOnly: true,
-            inContentWorld: &*world
-        ];
-        let _: () = msg_send![&controller, addUserScript: &*script];
+        for (source, world) in [(private_js, &world), (login_js, &login)] {
+            let script: Allocated<AnyObject> = msg_send![script_class, alloc];
+            let script: Retained<AnyObject> = msg_send![
+                script,
+                initWithSource: &*NSString::from_str(source),
+                injectionTime: at_start,
+                forMainFrameOnly: true,
+                inContentWorld: &**world
+            ];
+            let _: () = msg_send![&controller, addUserScript: &*script];
+        }
     }
     true
 }

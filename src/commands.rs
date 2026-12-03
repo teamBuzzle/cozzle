@@ -1731,6 +1731,26 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// The user saved or updated a password from a browser tab's save bar. In-app list only.
+    pub(super) fn note_login_saved(
+        &mut self,
+        tab: usize,
+        saved: &crate::browser::LoginSaved,
+        cx: &mut Context<Self>,
+    ) {
+        let args: [(&str, &dyn std::fmt::Display); 2] =
+            [("origin", &saved.origin), ("username", &saved.username)];
+        let title = match (&saved.error, saved.updated) {
+            (Some(_), _) => crate::i18n::tr_args("app.login.save_failed", &args),
+            (None, true) => crate::i18n::tr_args("app.login.user_updated", &args),
+            (None, false) => crate::i18n::tr_args("app.login.user_saved", &args),
+        };
+        let error = saved.error.clone().unwrap_or_default();
+        let failed = saved.error.is_some();
+        self.push_alert(Some(crate::notify::Target::Tab(tab)), title, error, failed);
+        cx.notify();
+    }
+
     /// 페이지가 새 창으로 연 주소를 연 탭과 같은 워크스페이스의 새 브라우저 탭으로 연다.
     /// 사용자가 연 탭을 보고 있었으면 새 탭으로 옮긴다(링크를 누른 사람이 결과를 보게).
     pub(super) fn open_popup(

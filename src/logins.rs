@@ -287,6 +287,76 @@ pub fn list_json(current: Option<&str>) -> Value {
     )
 }
 
+/// Sites the user answered "Never for this site" for. A file of its own so the login list keeps its shape.
+fn never_path() -> Option<PathBuf> {
+    path().map(|p| p.with_file_name("logins-never.json"))
+}
+
+/// Origins never offered a save bar.
+pub fn never_list() -> Vec<String> {
+    let text = never_path()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .unwrap_or_default();
+    let value: Value = serde_json::from_str(&text).unwrap_or_default();
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| origin_of(v.as_str()?))
+        .collect()
+}
+
+/// Adds the origin to the never list, or takes it off.
+pub fn set_never(origin: &str, never: bool) -> Result<(), String> {
+    let path = never_path().ok_or(crate::i18n::tr("logins.error.no_home"))?;
+    let mut list = never_list();
+    list.retain(|o| o != origin);
+    if never {
+        list.push(origin.to_owned());
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    fs::write(&path, Value::from(list).to_string()).map_err(|e| e.to_string())
+}
+
+/// What the save bar offers after the user signed in by hand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Offer {
+    Save,
+    Update,
+    /// The site has saved logins, but not this username.
+    AddAccount,
+}
+
+/// Decides the save bar for a sign-in submitted on `origin`. `agent`: an agent acted on or scripted
+/// the document, or user or extension scripts run there, so the submit is not trusted as the user's.
+/// `same_password` reads the saved password of an exact match; None (unreadable) offers nothing.
+pub fn offer(
+    origin: &str,
+    username: &str,
+    agent: bool,
+    saved: &[Login],
+    never: &[String],
+    same_password: impl FnOnce(&Login) -> Option<bool>,
+) -> Option<Offer> {
+    if agent
+        || !origin.starts_with("https://")
+        || username.trim().is_empty()
+        || never.iter().any(|o| o == origin)
+    {
+        return None;
+    }
+    let mut site = saved.iter().filter(|l| l.origin == origin).peekable();
+    if site.peek().is_none() {
+        return Some(Offer::Save);
+    }
+    match site.find(|l| l.username == username) {
+        Some(login) => (!same_password(login)?).then_some(Offer::Update),
+        None => Some(Offer::AddAccount),
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod keychain {
     use super::Secret;
@@ -540,6 +610,40 @@ mod tests {
         allow_agent("https://forge.test", "u");
         assert!(agent_allowed("https://forge.test", "u"));
         assert!(!agent_allowed("https://forge.test", "other"));
+    }
+
+    #[test]
+    fn decides_the_save_bar() {
+        use super::{Offer, offer};
+        let login = |origin: &str, username: &str| Login {
+            origin: origin.into(),
+            username: username.into(),
+            note: String::new(),
+            totp: false,
+        };
+        let saved = vec![login("https://bank.test", "me")];
+        let never = vec!["https://never.test".to_owned()];
+        let same = |_: &Login| Some(true);
+        let differs = |_: &Login| Some(false);
+        let site = "https://bank.test";
+        // A new site: save. A new username on a saved site: add an account.
+        assert_eq!(offer("https://new.test", "me", false, &saved, &never, same), Some(Offer::Save));
+        assert_eq!(offer(site, "you", false, &saved, &never, same), Some(Offer::AddAccount));
+        // The saved login with another password: update. The same password: nothing.
+        assert_eq!(offer(site, "me", false, &saved, &never, differs), Some(Offer::Update));
+        assert_eq!(offer(site, "me", false, &saved, &never, same), None);
+        // A password that cannot be read is not offered for update.
+        assert_eq!(offer(site, "me", false, &saved, &never, |_| None), None);
+        // Never for this site, an agent's or a scripted submit, http, no username: nothing.
+        assert_eq!(offer("https://never.test", "me", false, &saved, &never, same), None);
+        for (origin, username) in [(site, "you"), ("https://new.test", "me"), (site, "me")] {
+            assert_eq!(offer(origin, username, true, &saved, &never, differs), None);
+        }
+        assert_eq!(offer("http://new.test", "me", false, &saved, &never, same), None);
+        assert_eq!(offer("https://new.test", "  ", false, &saved, &never, same), None);
+        // The exact origin is the key: another port or subdomain is a new site.
+        assert_eq!(offer("https://bank.test:8443", "me", false, &saved, &never, same), Some(Offer::Save));
+        assert_eq!(offer("https://www.bank.test", "me", false, &saved, &never, same), Some(Offer::Save));
     }
 
     #[test]

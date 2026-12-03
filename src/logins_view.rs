@@ -334,8 +334,39 @@ impl Render for LoginsPanel {
                     }))
             });
 
+        // Sites answered "Never for this site" on the save bar.
+        let never = logins::never_list();
+        let never = (!never.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(muted(tr("logins.never.title")))
+                .children(never.into_iter().enumerate().map(|(i, origin)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_size(px(12.))
+                                .child(origin.clone()),
+                        )
+                        .child(chip(("login-never-remove", i), tr("logins.never.remove")).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.error = logins::set_never(&origin, false).err();
+                                cx.notify();
+                            }),
+                        ))
+                }))
+        });
+
         root.child(header)
             .children(rows)
+            .children(never)
             .children(form)
             .children(self.error.clone().map(|e| {
                 div()

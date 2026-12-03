@@ -124,7 +124,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Design Mode (macOS): click an element on the page and type what should change; your agent gets its selector, styles and a screenshot ([details](docs/wiki/Browser.md#design-mode)).
 - Page dialogs (alert, confirm, prompt) show as a card in their tab, so other tabs stay usable (macOS).
 - Downloads go to your Downloads folder.
-- Saved logins (macOS): passwords stay in the Keychain, and agents fill them on the exact site without ever seeing them; by default cozzle asks you first ([details](docs/wiki/Browser.md#saved-logins)).
+- Saved logins (macOS): passwords stay in the Keychain, and agents fill them on the exact site without ever seeing them; by default cozzle asks you first; after you sign in by hand, a bar offers to save or update the password ([details](docs/wiki/Browser.md#saved-logins)).
 - Passkeys stay with you: only you can start a passkey request, never an agent (signed macOS release).
 - Extensions (macOS 15.4 or later) and user scripts, installed only by you.
 - Web inspector, zoom, a start page for new tabs, and printing on macOS.
@@ -265,7 +265,7 @@ On macOS, `scripts/bundle-dev.sh release` builds and opens a development `cozzle
 ## Platform support
 
 - **macOS**: the primary platform. cozzle is developed and used daily on macOS.
-- **Linux** (x86_64, aarch64) **and Windows** (x86_64) are first-class: built and tested in CI on every push to `main`, on pull requests and every week. Terminals, agents, Git, files, the browser, **Update Now** (in place, signature checked), keep-awake, notifications and saved logins work the same as on macOS. Saved logins are kept in an encrypted vault that you unlock with a master password, because these systems let any program you run read their password stores. Only on macOS: Design Mode, browser extensions, page dialog cards, `browser screenshot`, the request card before agents use saved logins, and the menu bar. On Windows, notifications have no buttons and terminals end when the app quits (no terminal host). Full table: [Platform support](docs/wiki/Platform-Support.md). Agent integration requires zsh, bash or sh.
+- **Linux** (x86_64, aarch64) **and Windows** (x86_64) are first-class: built and tested in CI on every push to `main`, on pull requests and every week. Terminals, agents, Git, files, the browser, **Update Now** (in place, signature checked), keep-awake, notifications and saved logins work the same as on macOS. Saved logins are kept in an encrypted vault that you unlock with a master password, because these systems let any program you run read their password stores. Only on macOS: Design Mode, browser extensions, page dialog cards, `browser screenshot`, the save-password bar, the request card before agents use saved logins, and the menu bar. On Windows, notifications have no buttons and terminals end when the app quits (no terminal host). Full table: [Platform support](docs/wiki/Platform-Support.md). Agent integration requires zsh, bash or sh.
 - The interface is available in English, Korean, Japanese, Simplified Chinese, Spanish, Brazilian Portuguese, German and French. Choose it in Settings → General → Language; by default it follows the system language.
 
 ## Contributing / Feedback

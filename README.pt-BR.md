@@ -124,7 +124,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Modo Design (macOS): clique em um elemento da página e escreva o que deve mudar; seu agente recebe o seletor, os estilos e uma captura ([detalhes](docs/wiki/Browser.md#design-mode)).
 - Os diálogos da página (alert, confirm, prompt) aparecem como um cartão na própria aba, e as outras abas continuam utilizáveis (macOS).
 - Os downloads vão para a pasta Downloads.
-- Logins salvos (macOS): as senhas ficam nas Chaves, e os agentes preenchem no site exato sem nunca vê-las; por padrão, o cozzle pergunta a você antes ([detalhes](docs/wiki/Browser.md#saved-logins)).
+- Logins salvos (macOS): as senhas ficam nas Chaves, e os agentes preenchem no site exato sem nunca vê-las; por padrão, o cozzle pergunta a você antes; ao entrar à mão, uma barra oferece salvar ou atualizar a senha ([detalhes](docs/wiki/Browser.md#saved-logins)).
 - As chaves-senha ficam com você: só você pode iniciar um pedido de chave-senha, nunca um agente (versão assinada para macOS).
 - Extensões (macOS 15.4 ou posterior) e scripts de usuário, instalados só por você.
 - Inspetor web, zoom, página inicial para novas abas e impressão no macOS.
@@ -265,7 +265,7 @@ No macOS, `scripts/bundle-dev.sh release` compila e abre um `cozzle.app` de dese
 ## Plataformas suportadas
 
 - **macOS**: a plataforma principal. O cozzle é desenvolvido e usado diariamente no macOS.
-- **Linux** (x86_64, aarch64) **e Windows** (x86_64) têm suporte completo: compilados e testados no CI a cada push para `main`, em pull requests e toda semana. Funcionam os terminais, os agentes, o Git, os arquivos, o navegador, **Atualizar Agora** (no lugar, com assinatura verificada), manter acordado, as notificações e os logins salvos, como no macOS. Os logins ficam em um cofre criptografado que você abre com uma senha mestra, porque nesses sistemas qualquer programa que você executar pode ler o armazenamento de senhas do sistema. Só no macOS: modo de design, extensões do navegador, cartões de diálogo da página, `browser screenshot`, o cartão de confirmação antes de agentes usarem logins salvos e a barra de menus. No Windows, os terminais terminam quando o app fecha (sem host de terminais). Tabela completa: [Suporte a plataformas](docs/wiki/Platform-Support.md). A integração com agentes exige zsh, bash ou sh.
+- **Linux** (x86_64, aarch64) **e Windows** (x86_64) têm suporte completo: compilados e testados no CI a cada push para `main`, em pull requests e toda semana. Funcionam os terminais, os agentes, o Git, os arquivos, o navegador, **Atualizar Agora** (no lugar, com assinatura verificada), manter acordado, as notificações e os logins salvos, como no macOS. Os logins ficam em um cofre criptografado que você abre com uma senha mestra, porque nesses sistemas qualquer programa que você executar pode ler o armazenamento de senhas do sistema. Só no macOS: modo de design, extensões do navegador, cartões de diálogo da página, `browser screenshot`, a barra para salvar senhas, o cartão de confirmação antes de agentes usarem logins salvos e a barra de menus. No Windows, os terminais terminam quando o app fecha (sem host de terminais). Tabela completa: [Suporte a plataformas](docs/wiki/Platform-Support.md). A integração com agentes exige zsh, bash ou sh.
 - A interface está disponível em português do Brasil, inglês, coreano, japonês, chinês simplificado, espanhol, alemão e francês. Escolha em Ajustes → Geral → Idioma; por padrão, segue o idioma do sistema.
 
 ## Contribuições / Feedback

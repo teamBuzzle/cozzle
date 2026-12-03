@@ -4292,6 +4292,13 @@ impl CozzleApp {
                     },
                 )
                 .detach();
+                cx.subscribe(
+                    &browser,
+                    move |this, _, saved: &crate::browser::LoginSaved, cx| {
+                        this.note_login_saved(opener, saved, cx)
+                    },
+                )
+                .detach();
                 cx.subscribe(&browser, move |this, _, design: &crate::browser::Design, cx| {
                     this.design_note(opener, design, cx)
                 })

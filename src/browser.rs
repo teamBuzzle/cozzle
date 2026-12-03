@@ -114,7 +114,79 @@ enum Notice {
     Dialog,
     /// The user clicked an element in Design Mode.
     Design(crate::browser_design::Pick),
+    /// A sign-in submitted in the top-level document (macOS login world only).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Submitted(Submitted),
 }
+
+/// A sign-in the user submitted, from `login_capture.js`. The password stays in app memory only and
+/// is wiped on drop; it is never logged, dumped or sent to agents.
+struct Submitted {
+    origin: String,
+    /// The tab's address at submit time, to tell when the page has moved on.
+    url: String,
+    username: String,
+    password: zeroize::Zeroizing<String>,
+    /// An agent acted on or scripted the document: the script sent no secrets.
+    agent: bool,
+    at: std::time::Instant,
+}
+
+/// Reads a login-world message. Only https top-level documents count, and the origin comes from the
+/// frame that really sent it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn submitted(body: &str, frame_url: &str, main: bool) -> Option<Submitted> {
+    let serde_json::Value::Object(mut value) = serde_json::from_str(body).ok()? else {
+        return None;
+    };
+    let origin = crate::logins::origin_of(frame_url).filter(|o| o.starts_with("https://"))?;
+    if !main || value.get("kind")?.as_str()? != "submitted" {
+        return None;
+    }
+    // Moved out of the parsed value, so the only copy is wiped on drop.
+    let mut text = |key: &str| match value.remove(key) {
+        Some(serde_json::Value::String(text)) => zeroize::Zeroizing::new(text),
+        _ => zeroize::Zeroizing::default(),
+    };
+    let (username, password) = (text("username"), text("password"));
+    let agent = value.get("agent") == Some(&serde_json::Value::Bool(true));
+    if !agent && password.is_empty() {
+        return None;
+    }
+    Some(Submitted {
+        origin,
+        url: String::new(),
+        username: username.trim().to_owned(),
+        password,
+        agent,
+        at: std::time::Instant::now(),
+    })
+}
+
+/// The save-password bar under the address bar.
+struct SaveOffer {
+    offer: crate::logins::Offer,
+    origin: String,
+    username: String,
+    password: zeroize::Zeroizing<String>,
+    url: String,
+    shown: std::time::Instant,
+}
+
+/// The user saved or updated a password from the save bar, or saving failed. The app notes it.
+pub struct LoginSaved {
+    pub origin: String,
+    pub username: String,
+    pub updated: bool,
+    pub error: Option<String>,
+}
+
+impl EventEmitter<LoginSaved> for Browser {}
+
+/// A submit older than this when the page moves is not offered.
+const SUBMIT_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
+/// Moves within this time after the bar shows are the sign-in's own redirects; later ones close it.
+const OFFER_REDIRECTS: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// 브라우저가 시작한 이동 하나. 에이전트 명령이 그 이동이 끝났는지·실패했는지 기다릴 때 쓴다.
 pub struct Navigation {
@@ -663,6 +735,9 @@ pub struct Browser {
     /// Without a separate script world the filled and eval marks live here, per document.
     #[cfg(not(target_os = "macos"))]
     marks: Arc<DocMarks>,
+    /// A sign-in the user submitted, waiting for the page to move.
+    submitted: Option<Submitted>,
+    save_offer: Option<SaveOffer>,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -812,7 +887,14 @@ impl Browser {
             let js = private_script(
                 "((handler) => (message) => handler.postMessage(JSON.stringify(message)))(window.webkit.messageHandlers.cozzle)",
             );
-            crate::browser_world::install(&webview, &js, move |message| {
+            crate::browser_world::install(&webview, &js, include_str!("login_capture.js"), move |message| {
+                if message.login {
+                    let body = zeroize::Zeroizing::new(message.body);
+                    if let Some(sign_in) = submitted(&body, &message.frame_url, message.main) {
+                        clicks.try_send(Notice::Submitted(sign_in)).ok();
+                    }
+                    return;
+                }
                 let from = if message.private {
                     Source::Private { trusted: true }
                 } else {
@@ -920,7 +1002,16 @@ impl Browser {
                 let applied = this.update_in(cx, |this, window, cx| {
                     match notice {
                         // Sign-ins usually end in a new page, so save session cookies then.
-                        Notice::Committed => crate::browser_data::save_soon(cx),
+                        Notice::Committed => {
+                            crate::browser_data::save_soon(cx);
+                            this.page_moved(true, cx);
+                        }
+                        Notice::Submitted(mut sign_in) => {
+                            // The address the tab shows, which follows in-page moves; the frame's
+                            // request address may lag behind it and look like a move.
+                            sign_in.url = this.url(cx);
+                            this.submitted = Some(sign_in);
+                        }
                         Notice::Moved => {
                             // 이동 요청 주소가 아니라 실제로 연 문서 주소를 쓴다. 요청은 iframe 이동이거나
                             // 취소·실패할 수 있어, 그 주소를 쓰면 문서는 그대로인데 주소만 바뀐다.
@@ -933,6 +1024,7 @@ impl Browser {
                                 this.login_menu = false;
                             }
                             this.sync_address(window, cx);
+                            this.page_moved(false, cx);
                             // 같은 문서 안 이동(#)은 이동을 정한 뒤에 주소가 바뀌고 commit 소식이 없어 조금 뒤 한 번 더 맞춘다.
                             cx.spawn_in(window, async move |this, cx| {
                                 cx.background_executor()
@@ -1028,6 +1120,8 @@ impl Browser {
             design_card: None,
             #[cfg(not(target_os = "macos"))]
             marks: Default::default(),
+            submitted: None,
+            save_offer: None,
             _pump: pump,
             _address: address_sub,
         }
@@ -1301,7 +1395,7 @@ impl Browser {
     /// 그 세계의 전역·함수는 페이지나 `browser eval`이 보거나 바꿀 수 없다. 스크립트는 글을 돌려줘야 한다.
     #[cfg(target_os = "macos")]
     fn eval_isolated(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
-        self.eval_in_world(js, "cozzle-login", cx)
+        self.eval_in_world(js, crate::browser_world::LOGIN_WORLD, cx)
     }
 
     /// Runs `js` in the top-level document of the named script world.
@@ -1430,6 +1524,188 @@ impl Browser {
             .raw()
             .evaluate_script(&agent_mark_script(script))
             .ok();
+        // A submit on this document is no longer the user's alone: no save bar (login_capture.js).
+        #[cfg(target_os = "macos")]
+        drop(self.eval_isolated("window.__cozzleAgent = true; 'ok'", cx));
+    }
+
+    /// The page moved (`commit`: a new document). A fresh submit turns into the save bar; a bar
+    /// shown a while ago closes, since the user went on.
+    fn page_moved(&mut self, commit: bool, cx: &App) {
+        let url = self.url(cx);
+        if self
+            .save_offer
+            .as_ref()
+            .is_some_and(|o| o.shown.elapsed() > OFFER_REDIRECTS && (commit || o.url != url))
+        {
+            self.save_offer = None;
+        }
+        let Some(sign_in) = self
+            .submitted
+            .take_if(|s| commit || s.url != url || s.at.elapsed() > SUBMIT_FRESH)
+        else {
+            return;
+        };
+        if sign_in.at.elapsed() > SUBMIT_FRESH {
+            return;
+        }
+        // Pages with user or extension scripts get no fill, and no save either.
+        let agent = sign_in.agent || crate::extensions::injects_into(&sign_in.url);
+        if !crate::policy::current().saved_logins() || !crate::logins::unlocked() {
+            return;
+        }
+        let offer = crate::logins::offer(
+            &sign_in.origin,
+            &sign_in.username,
+            agent,
+            &crate::logins::load(),
+            &crate::logins::never_list(),
+            |login| {
+                let mut saved = crate::logins::secret(&login.origin, &login.username).ok()?;
+                let same = saved.password == *sign_in.password;
+                saved.wipe();
+                Some(same)
+            },
+        );
+        self.save_offer = offer.map(|offer| SaveOffer {
+            offer,
+            origin: sign_in.origin,
+            username: sign_in.username,
+            password: sign_in.password,
+            url,
+            shown: std::time::Instant::now(),
+        });
+    }
+
+    /// Save or Update on the save bar: through the same store as Settings (Keychain or vault).
+    fn save_offered(&mut self, cx: &mut Context<Self>) {
+        let Some(offer) = self.save_offer.take() else {
+            return;
+        };
+        let updated = offer.offer == crate::logins::Offer::Update;
+        let result = (|| {
+            let mut secret = crate::logins::Secret {
+                password: offer.password.to_string(),
+                totp: String::new(),
+            };
+            let saved = crate::logins::for_origin(&offer.origin)
+                .into_iter()
+                .find(|l| l.username == offer.username);
+            // An update keeps the note and the two-factor secret.
+            let Some(login) = saved.filter(|_| updated) else {
+                let login = crate::logins::Login {
+                    origin: offer.origin.clone(),
+                    username: offer.username.clone(),
+                    note: String::new(),
+                    totp: false,
+                };
+                return crate::logins::upsert(None, login, Some(secret));
+            };
+            match crate::logins::secret(&login.origin, &login.username) {
+                Ok(mut saved) => {
+                    secret.totp = std::mem::take(&mut saved.totp);
+                    saved.wipe();
+                }
+                Err(error) => {
+                    secret.wipe();
+                    return Err(error);
+                }
+            }
+            let old = (login.origin.clone(), login.username.clone());
+            crate::logins::upsert(Some((&old.0, &old.1)), login, Some(secret))
+        })();
+        if result.is_ok() {
+            crate::audit::event(
+                None,
+                "login.save",
+                serde_json::json!({ "site": offer.origin, "account": offer.username }),
+            );
+        }
+        cx.emit(LoginSaved {
+            origin: offer.origin,
+            username: offer.username,
+            updated,
+            error: result.err(),
+        });
+        cx.notify();
+    }
+
+    /// "Save password for <host>?" with its buttons, under the address bar.
+    fn render_save_offer(&self, cx: &mut Context<Self>) -> Option<Div> {
+        use crate::logins::Offer;
+        let offer = self.save_offer.as_ref()?;
+        let host = offer.origin.trim_start_matches("https://");
+        let (message, primary) = match offer.offer {
+            Offer::Save => (
+                crate::i18n::tr_args("browser.save.ask", &[("host", &host)]),
+                tr("common.save"),
+            ),
+            Offer::AddAccount => (
+                crate::i18n::tr_args(
+                    "browser.save.add",
+                    &[("username", &offer.username), ("host", &host)],
+                ),
+                tr("common.save"),
+            ),
+            Offer::Update => (
+                crate::i18n::tr_args("browser.save.update", &[("username", &offer.username)]),
+                tr("browser.save.update_button"),
+            ),
+        };
+        let action = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .flex_shrink_0()
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(6.))
+                .font_weight(FontWeight::MEDIUM)
+                .hover(|s| s.opacity(0.9))
+                .child(label)
+        };
+        Some(
+            div()
+                .h(px(32.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(12.))
+                .border_b_1()
+                .border_color(theme::border())
+                .bg(theme::selection())
+                .text_size(px(12.))
+                .child(
+                    svg()
+                        .path("icons/key.svg")
+                        .size(px(14.))
+                        .flex_shrink_0()
+                        .text_color(theme::text_secondary()),
+                )
+                .child(div().flex_1().min_w(px(0.)).truncate().child(message))
+                .child(
+                    action("save-offer-save", primary)
+                        .bg(theme::accent())
+                        .text_color(theme::text())
+                        .on_click(cx.listener(|this, _, _, cx| this.save_offered(cx))),
+                )
+                .child(action("save-offer-later", tr("browser.save.not_now")).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.save_offer = None;
+                        cx.notify();
+                    }),
+                ))
+                .when(offer.offer != Offer::Update, |d| {
+                    d.child(action("save-offer-never", tr("browser.save.never")).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            if let Some(offer) = this.save_offer.take() {
+                                crate::logins::set_never(&offer.origin, true).ok();
+                            }
+                            cx.notify();
+                        }),
+                    ))
+                }),
+        )
     }
 
     /// 주소를 연다. 주소 칸은 미리 바꾸지 않는다. 이동이 취소·실패하면 문서는 그대로인데
@@ -2341,6 +2617,7 @@ impl Render for Browser {
                         ),
                     )
             }))
+            .children(self.render_save_offer(cx))
             .children(dialog)
             .children(design_card)
             .child(
@@ -3009,6 +3286,24 @@ mod tests {
         SearchEngine, address_to_url, base64_decode, fit, origin_of, page_favicon, page_message,
         same_origin,
     };
+
+    #[test]
+    fn reads_submitted_sign_ins_only_from_https_top_documents() {
+        let body = r#"{"kind":"submitted","username":" me ","password":"pw"}"#;
+        let sign_in = super::submitted(body, "https://Bank.test/login", true).unwrap();
+        assert_eq!(sign_in.origin, "https://bank.test");
+        assert_eq!((sign_in.username.as_str(), sign_in.password.as_str()), ("me", "pw"));
+        assert!(!sign_in.agent);
+        // http, a subframe, another kind or no password: nothing.
+        assert!(super::submitted(body, "http://bank.test/login", true).is_none());
+        assert!(super::submitted(body, "https://bank.test/login", false).is_none());
+        assert!(super::submitted(r#"{"kind":"focus","password":"pw"}"#, "https://a.test", true).is_none());
+        assert!(super::submitted(r#"{"kind":"submitted","username":"me"}"#, "https://a.test", true).is_none());
+        // An agent-touched document reports no secrets and still counts, to suppress the bar.
+        let agent = super::submitted(r#"{"kind":"submitted","agent":true}"#, "https://a.test", true);
+        let agent = agent.unwrap();
+        assert!(agent.agent && agent.password.is_empty());
+    }
 
     // Parking a hidden page outside the window (and the AppKit rect types) exists only on macOS.
     #[cfg(target_os = "macos")]
