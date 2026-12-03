@@ -1001,9 +1001,13 @@ mod tests {
                 .flat_map(|p| std::fs::read_to_string(p).unwrap().lines().map(str::to_owned).collect::<Vec<_>>())
                 .filter_map(|l| parse_edit(&l))
                 .collect();
+            // The fixture records Unix paths, which are not absolute on Windows.
+            #[cfg(unix)]
             assert!(matches!(&edits[..], [HookEdit::Shell(start, end, Some(cwd)), HookEdit::Files(_, files)]
                 if start <= end && cwd == Path::new("/work/example-app")
                     && files == &[std::path::PathBuf::from("/work/example-app/src/date.rs")]));
+            #[cfg(not(unix))]
+            let _ = edits;
             apply_hook(&dir, &hooks[12], &[41001]);
             assert!(hook_record(&dir, 41001).is_none());
             let _ = std::fs::remove_dir_all(&dir);
