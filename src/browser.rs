@@ -1973,6 +1973,7 @@ impl Render for Browser {
         let device_choices = self.device_menu.then(|| {
             div()
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap(px(2.))
                 .children(Device::ALL.into_iter().map(|device| {
@@ -2110,12 +2111,15 @@ impl Render for Browser {
                         )
                     })
                     .when(self.device_menu && !self.login_menu, |bar| {
+                        // A narrow pane cannot fit every device: scroll sideways instead of clipping.
                         bar.child(
                             div()
+                                .id("device-choices")
                                 .flex_1()
+                                .min_w_0()
+                                .overflow_x_scroll()
                                 .flex()
-                                .justify_center()
-                                .children(device_choices),
+                                .child(div().flex_none().mx_auto().children(device_choices)),
                         )
                     })
                     .when(cfg!(target_os = "macos"), |bar| {
