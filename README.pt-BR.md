@@ -91,7 +91,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Depois de reiniciar, os agentes que estavam rodando continuam a sessão na mesma aba.
 - Manter acordado: o computador não entra em repouso enquanto um agente trabalha (macOS e Linux).
 - Pular pedidos de permissão: uma chave opcional, desligada por padrão.
-- Outros agentes de terminal (Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode) ganham nome na aba, Trabalhando e Aguardando a partir das próprias notificações ou do sino, e restauração de sessão quando a documentam ([detalhes](docs/wiki/AI-Agents.md#other-terminal-agents)).
+- Outros agentes de terminal: Gemini CLI, Qwen Code, GitHub Copilot CLI e OpenCode informam Trabalhando, Aguardando e Concluído por hooks que o cozzle passa a eles ao iniciar, e Gemini CLI, Qwen Code e OpenCode também mostram modelo e contexto na barra de status. Goose, Amp, Aider, Cursor CLI, Kiro CLI e Crush ganham nome na aba, Trabalhando pela saída e Aguardando a partir das próprias notificações ou do sino. Todos ganham restauração de sessão quando a documentam; os cartões de permissão ficam só para o Claude Code ([detalhes](docs/wiki/AI-Agents.md#agent-support-levels)).
 
 **Terminal** ([detalhes](docs/wiki/Terminal.md))
 - As abas de terminal rodam no motor de terminal Ghostty e podem usar a fonte e as cores do seu Ghostty.

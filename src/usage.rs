@@ -103,11 +103,21 @@ const OWN_WEEKLY: &[&str] = &["fable", "mythos"];
 pub struct Usage {
     pub claude: AgentUsage,
     pub codex: AgentUsage,
+    /// Another agent whose cozzle hooks reported model or context: (its `agent_cli` id, usage).
+    pub other: Option<(&'static str, AgentUsage)>,
 }
 
 /// 에이전트가 도는 터미널의 (앞 프로세스 번호, 작업 폴더)를 받아 사용량을 읽는다. 안 도는 쪽은 비워 둔다.
-pub fn load(claude: Option<(Option<u32>, &Path)>, codex_cwd: Option<&Path>) -> Usage {
+/// `other` is another agent with cozzle hooks: (its id, its pid).
+pub fn load(
+    claude: Option<(Option<u32>, &Path)>,
+    codex_cwd: Option<&Path>,
+    other: Option<(&'static str, u32)>,
+) -> Usage {
     Usage {
+        other: other.and_then(|(id, pid)| {
+            Some((id, hook_usage(&crate::agent_state::hook_usage(pid)?)?))
+        }),
         claude: claude.map_or_else(AgentUsage::default, |(pid, cwd)| {
             // Only the session this process owns: the folder's latest record may be another tab's.
             let session = pid.and_then(|pid| crate::subagents::session_file(pid, cwd));
@@ -135,6 +145,17 @@ pub fn load(claude: Option<(Option<u32>, &Path)>, codex_cwd: Option<&Path>) -> U
             .and_then(|path| from_tail(&path, codex_usage))
             .unwrap_or_default(),
     }
+}
+
+/// The `usage` another agent's hooks left in its state record (`agent_hooks`). None when it has
+/// neither model nor context.
+fn hook_usage(value: &Value) -> Option<AgentUsage> {
+    let usage = AgentUsage {
+        model: value["model"].as_str().map(str::to_owned),
+        context_left: value["context_left"].as_f64(),
+        ..AgentUsage::default()
+    };
+    (usage.model.is_some() || usage.context_left.is_some()).then_some(usage)
 }
 
 /// 파일 끝부분을 점점 넓혀 읽으며 `parse`가 값을 낼 때까지 해 본다.
@@ -518,6 +539,17 @@ mod tests {
         status["rate_limits"]["seven_day_future_model"] =
             serde_json::json!({"used_percentage": 99, "resets_at": 4102963200u64});
         assert_eq!(parse_status_limits(&status, now).len(), 4);
+    }
+
+    #[test]
+    fn reads_another_agents_hook_usage() {
+        let usage = hook_usage(&serde_json::json!({"model": "gemini-2.5-pro", "context_left": 90.0})).unwrap();
+        assert_eq!(usage.model.as_deref(), Some("gemini-2.5-pro"));
+        assert_eq!(usage.context_left, Some(90.0));
+        assert!(usage.limits.is_empty());
+        let context_only = hook_usage(&serde_json::json!({"model": null, "context_left": 58.0})).unwrap();
+        assert_eq!(context_only.model, None);
+        assert_eq!(hook_usage(&serde_json::json!({"model": null, "context_left": null})), None);
     }
 
     #[test]

@@ -1,0 +1,65 @@
+{
+  "BeforeAgent": {
+    "session_id": "4b1f0c52-9a1e-4c55-8f53-2a6b1e0c7d11",
+    "transcript_path": "/home/dev/.gemini/tmp/3f2a/chats/session-2026-12-01T10-02-4b1f0c52.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "BeforeAgent",
+    "timestamp": "2026-12-01T10:02:11.120Z",
+    "prompt": "Run the tests and fix what fails"
+  },
+  "BeforeTool": {
+    "session_id": "4b1f0c52-9a1e-4c55-8f53-2a6b1e0c7d11",
+    "transcript_path": "/home/dev/.gemini/tmp/3f2a/chats/session-2026-12-01T10-02-4b1f0c52.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "BeforeTool",
+    "timestamp": "2026-12-01T10:02:14.501Z",
+    "tool_name": "run_shell_command",
+    "tool_input": { "command": "npm test" }
+  },
+  "Notification": {
+    "session_id": "4b1f0c52-9a1e-4c55-8f53-2a6b1e0c7d11",
+    "transcript_path": "/home/dev/.gemini/tmp/3f2a/chats/session-2026-12-01T10-02-4b1f0c52.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "Notification",
+    "timestamp": "2026-12-01T10:02:14.530Z",
+    "notification_type": "ToolPermission",
+    "message": "Action required: Run `npm test`?",
+    "details": { "type": "exec", "title": "Confirm Shell Command", "command": "npm test" }
+  },
+  "AfterTool": {
+    "session_id": "4b1f0c52-9a1e-4c55-8f53-2a6b1e0c7d11",
+    "transcript_path": "/home/dev/.gemini/tmp/3f2a/chats/session-2026-12-01T10-02-4b1f0c52.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "AfterTool",
+    "timestamp": "2026-12-01T10:02:21.004Z",
+    "tool_name": "run_shell_command",
+    "tool_input": { "command": "npm test" },
+    "tool_response": { "llmContent": "12 passing", "returnDisplay": "12 passing" }
+  },
+  "AfterAgent": {
+    "session_id": "4b1f0c52-9a1e-4c55-8f53-2a6b1e0c7d11",
+    "transcript_path": "/home/dev/.gemini/tmp/3f2a/chats/session-2026-12-01T10-02-4b1f0c52.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "AfterAgent",
+    "timestamp": "2026-12-01T10:02:25.880Z",
+    "prompt": "Run the tests and fix what fails",
+    "prompt_response": "All tests pass.",
+    "stop_hook_active": false
+  },
+  "SessionEnd": {
+    "session_id": "4b1f0c52-9a1e-4c55-8f53-2a6b1e0c7d11",
+    "transcript_path": "/home/dev/.gemini/tmp/3f2a/chats/session-2026-12-01T10-02-4b1f0c52.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "SessionEnd",
+    "timestamp": "2026-12-01T10:05:00.000Z",
+    "reason": "exit"
+  },
+  "BeforeModel": {
+    "session_id": "4b1f0c52-9a1e-4c55-8f53-2a6b1e0c7d11",
+    "transcript_path": "/home/dev/.gemini/tmp/3f2a/chats/session-2026-12-01T10-02-4b1f0c52.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "BeforeModel",
+    "timestamp": "2026-12-01T10:02:12.000Z",
+    "llm_request": { "model": "gemini-2.5-pro", "contents": [] }
+  }
+}

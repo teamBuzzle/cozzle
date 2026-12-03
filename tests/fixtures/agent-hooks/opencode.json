@@ -1,0 +1,24 @@
+{
+  "busy": { "type": "session.status", "session_id": "ses_7c1d2e3f4a5b6c7d8e9f0a1b2c", "status": "busy" },
+  "idle_status": { "type": "session.status", "session_id": "ses_7c1d2e3f4a5b6c7d8e9f0a1b2c", "status": "idle" },
+  "permission": {
+    "type": "permission.asked",
+    "session_id": "ses_7c1d2e3f4a5b6c7d8e9f0a1b2c",
+    "permission": "bash",
+    "pattern": "git push"
+  },
+  "question": {
+    "type": "question.asked",
+    "session_id": "ses_7c1d2e3f4a5b6c7d8e9f0a1b2c",
+    "question": "Which database should I use?"
+  },
+  "replied": { "type": "permission.replied", "session_id": "ses_7c1d2e3f4a5b6c7d8e9f0a1b2c" },
+  "idle": { "type": "session.idle", "session_id": "ses_7c1d2e3f4a5b6c7d8e9f0a1b2c" },
+  "message": {
+    "type": "message.updated",
+    "session_id": "ses_7c1d2e3f4a5b6c7d8e9f0a1b2c",
+    "model": "claude-sonnet-4-5",
+    "tokens": { "input": 1200, "output": 800, "reasoning": 0, "cache": { "read": 46000, "write": 2000 } },
+    "limit": 200000
+  }
+}

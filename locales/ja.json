@@ -279,6 +279,7 @@
   "app.settings.agents": "エージェント",
   "app.settings.agents_missing": "未インストール",
   "app.settings.agent_feature.status": "状態",
+  "app.settings.agent_feature.hooks": "正確な状態",
   "app.settings.agent_feature.notify": "通知",
   "app.settings.agent_feature.resume": "再開",
   "app.settings.agent_feature.guide": "cozzle ガイド",

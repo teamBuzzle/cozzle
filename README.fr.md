@@ -91,7 +91,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Après un redémarrage, les agents qui tournaient reprennent leur session dans le même onglet.
 - Maintien en éveil : l'ordinateur ne se met pas en veille pendant qu'un agent travaille (macOS et Linux).
 - Ignorer les demandes d'autorisation : un interrupteur facultatif, désactivé par défaut.
-- Les autres agents de terminal (Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode) ont le nom d'onglet, l'état En cours et En attente d'après leurs propres notifications ou leur cloche, et la reprise de session quand ils la documentent ([détails](docs/wiki/AI-Agents.md#other-terminal-agents)).
+- Autres agents de terminal : Gemini CLI, Qwen Code, GitHub Copilot CLI et OpenCode signalent En cours, En attente et Terminé par des hooks que cozzle leur passe au lancement, et Gemini CLI, Qwen Code et OpenCode affichent aussi leur modèle et leur contexte dans la barre d'état. Goose, Amp, Aider, Cursor CLI, Kiro CLI et Crush ont le nom d'onglet, En cours d'après la sortie et En attente d'après leurs propres notifications ou leur cloche. Tous ont la reprise de session quand ils la documentent ; les cartes de permission restent réservées à Claude Code ([détails](docs/wiki/AI-Agents.md#agent-support-levels)).
 
 **Terminal** ([détails](docs/wiki/Terminal.md))
 - Les onglets de terminal tournent sur le moteur de terminal Ghostty et peuvent reprendre votre police et vos couleurs Ghostty.

@@ -1909,7 +1909,13 @@ fn agents_rows() -> Div {
             .collect()
     });
     div().flex().flex_col().children(ALL.iter().zip(found).map(|(c, found)| {
-        let mut features = vec![tr("app.settings.agent_feature.status")];
+        // cozzle's own hooks report working, waiting and finished exactly; the rest is estimated.
+        let status = if c.hooks == crate::agent_cli::Hooks::None && c.deep.is_none() {
+            "app.settings.agent_feature.status"
+        } else {
+            "app.settings.agent_feature.hooks"
+        };
+        let mut features = vec![tr(status)];
         if c.attention != Attention::Activity {
             features.push(tr("app.settings.agent_feature.notify"));
         }

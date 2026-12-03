@@ -91,7 +91,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - Tras un reinicio, los agentes que estaban en marcha continúan su sesión en la misma pestaña.
 - Mantener despierto: el equipo no entra en reposo mientras un agente trabaja (macOS y Linux).
 - Omitir las confirmaciones de permisos: un interruptor opcional, desactivado por defecto.
-- Otros agentes de terminal (Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode) tienen nombre de pestaña, Trabajando y Esperando a partir de sus propias notificaciones o campana, y restauración de sesión cuando la documentan ([detalles](docs/wiki/AI-Agents.md#other-terminal-agents)).
+- Otros agentes de terminal: Gemini CLI, Qwen Code, GitHub Copilot CLI y OpenCode informan Trabajando, Esperando y Terminado mediante hooks que cozzle les pasa al arrancar, y Gemini CLI, Qwen Code y OpenCode muestran además su modelo y contexto en la barra de estado. Goose, Amp, Aider, Cursor CLI, Kiro CLI y Crush tienen nombre de pestaña, Trabajando según la salida y Esperando a partir de sus propias notificaciones o campana. Todos tienen restauración de sesión cuando la documentan; las tarjetas de permisos son solo para Claude Code ([detalles](docs/wiki/AI-Agents.md#agent-support-levels)).
 
 **Terminal** ([detalles](docs/wiki/Terminal.md))
 - Las pestañas de terminal funcionan con el motor de terminal Ghostty y pueden usar tu tipografía y tus colores de Ghostty.

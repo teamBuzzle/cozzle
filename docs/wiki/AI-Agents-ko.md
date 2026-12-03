@@ -187,14 +187,14 @@ Claude Code나 Codex가 도는 사이드바 탭 줄에는 그 터미널 작업 �
 | 표시 | 뜻 |
 |---|---|
 | 숨 쉬듯 흐려졌다 진해지는 파란 **작업 중** | 에이전트가 일하는 중입니다. 동작 줄이기를 켜면 글자가 멈춰 있습니다 |
-| 노란 **입력 대기** | 권한 확인처럼 사용자의 답을 기다립니다. 도움말에 무엇을 묻는지 나오며, cozzle이 아는 글이면 화면 언어로 바꿉니다. 권한이나 답을 묻는 기다림이면 카드로 이미 알리지 않았을 때 1.5초 뒤 cozzle도 알립니다. 차례를 마치고 쉬는 동안 오는 알림은 기다림이 아닙니다. 기다림이 끝나면 그 알림을 지우고, 닫은 탭의 알림은 읽지 않은 수에 세지 않습니다. 그 탭을 볼 때까지 사이드바 줄, 탭, 그 탭이 보이는 칸에 노란 테두리가 둘립니다. Claude Code, 그리고 알림·벨을 보내는 [다른 에이전트](#다른-터미널-에이전트)에 해당합니다 |
+| 노란 **입력 대기** | 권한 확인처럼 사용자의 답을 기다립니다. 도움말에 무엇을 묻는지 나오며, cozzle이 아는 글이면 화면 언어로 바꿉니다. 권한이나 답을 묻는 기다림이면 카드로 이미 알리지 않았을 때 1.5초 뒤 cozzle도 알립니다. 차례를 마치고 쉬는 동안 오는 알림은 기다림이 아닙니다. 기다림이 끝나면 그 알림을 지우고, 닫은 탭의 알림은 읽지 않은 수에 세지 않습니다. 그 탭을 볼 때까지 사이드바 줄, 탭, 그 탭이 보이는 칸에 노란 테두리가 둘립니다. Claude Code, [cozzle 훅이 붙는 에이전트](#에이전트별-지원-수준), 그리고 알림·벨을 보내는 [다른 에이전트](#다른-터미널-에이전트)에 해당합니다 |
 | 초록 체크와 **마침** | 다른 탭을 보는 사이 일을 마쳤습니다. 그 탭을 열면 사라집니다 |
 
 쉬는 탭은 알림을 만들지 않습니다. 알림과 **마침**은 그 탭 자신의 Claude Code에서 일어난 일에서만 옵니다. 권한·질문, cozzle을 켠 뒤 프롬프트를 보낸 차례의 끝, 실패입니다. 프롬프트 자리에서 1분 쉬면 Claude Code가 보내는 알림("입력을 기다린다"), 선택창 같은 대화상자(요청이 아닙니다), 이어 연 세션이나 백그라운드 에이전트가 깨운 세션에서 프롬프트를 보내기 전에 끝난 차례(훅이 마지막 프롬프트 시각을 적어 둡니다), 에이전트가 쉬는 동안 터미널이 다시 그린 출력은 알림이 되지 않습니다. **마침** 표시는 훅이나 터미널 상태가 알린 **작업 중**이 있어야 하고 출력만으로는 생기지 않습니다.
 
 Claude Code 2.1.295부터는 물음에 답하는 터미널에 상태를 터미널 시퀀스(OSC 7501)로 알립니다. cozzle 터미널 호스트가 이 물음에 답하므로, 이 상태가 있으면 가장 앞섭니다. 없으면 훅을 씁니다. cozzle 플러그인에(플러그인을 못 쓰면 [상태 줄](#사용량컨텍스트-표시)을 정하는 같은 `--settings`에) `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`, `SubagentStop`, `PermissionRequest` 이벤트의 `cozzle-cli agent-hook` 훅을 붙입니다. 사용자 훅도 그대로 함께 돕니다. 백그라운드 서브 에이전트의 권한 요청에 답할 때를 빼면 이 훅은 아무것도 찍지 않고 늘 성공으로 끝나 Claude Code 동작을 바꾸지 않습니다. 훅 상태가 `<설정 폴더>/sessions/<pid>.json`보다 앞섭니다(팀원이 살아 있으면 세션 파일은 차례가 끝나도 busy). 다만 `Esc`로 멈춘 차례는 훅이 없어 세션 파일이 쉬는 것으로 바뀌면 끝으로 보고(세션 기록의 마지막 차례가 중단인지도 봅니다), 질문 뒤에 세션 파일이 busy가 되면 터미널에서 답한 것으로 봅니다. 세션 파일의 `shell`(백그라운드 명령만 남음)은 쉬는 것입니다. 대화 압축 뒤의 `SessionStart`는 상태를 바꾸지 않습니다. 상태는 2초마다 확인합니다.[^cli]
 
-둘 다 없으면(cozzle 0.5.0 전에 띄웠거나 cozzle 밖에서 `--resume`으로 연 Claude Code, Codex) 터미널 출력을 봅니다. 에이전트는 일하는 동안 화면을 1초에 여러 번 다시 그리고 프롬프트에서 기다릴 때는 조용합니다. 그래서 두 번 잇달아 확인할 때 출력이 있으면 **작업 중**으로 보이고, 3초 조용하면 돌아갑니다. 키를 누르거나 크기·포커스를 바꾼 뒤 0.3초 안의 출력은 세지 않습니다. 훅이 쉰다고 했어도 출력이 5초 넘게 이어지면 놓친 훅으로 보고 **작업 중**을 보입니다. **입력 대기**는 Claude Code가 알린 상태나 [다른 에이전트](#다른-터미널-에이전트)가 직접 보낸 알림·벨로만 보입니다.
+둘 다 없으면(cozzle 0.5.0 전에 띄웠거나 cozzle 밖에서 `--resume`으로 연 Claude Code, Codex) 터미널 출력을 봅니다. 에이전트는 일하는 동안 화면을 1초에 여러 번 다시 그리고 프롬프트에서 기다릴 때는 조용합니다. 그래서 두 번 잇달아 확인할 때 출력이 있으면 **작업 중**으로 보이고, 3초 조용하면 돌아갑니다. 키를 누르거나 크기·포커스를 바꾼 뒤 0.3초 안의 출력은 세지 않습니다. 훅이 쉰다고 했어도 출력이 5초 넘게 이어지면 놓친 훅으로 보고 **작업 중**을 보입니다. **입력 대기**는 Claude Code가 알린 상태, [cozzle 훅이 붙는 에이전트](#에이전트별-지원-수준)의 훅, [다른 에이전트](#다른-터미널-에이전트)가 직접 보낸 알림·벨로만 보입니다.
 
 ## 사용량·컨텍스트 표시
 
@@ -217,6 +217,8 @@ Claude는 상태 줄에 있는 한도를 모두 보입니다: 5시간, 주간, �
 
 cozzle 터미널에서 `claude`를 실행하면, cozzle이 상태 줄 명령을 `cozzle-cli statusline`으로 정하는 `--settings`를 붙입니다. 이 명령은 세션마다 상태 줄 JSON을 `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`에 저장한 뒤, 사용자가 정해 둔 상태 줄 명령이 있으면 그것을 돌려 출력을 보여 줍니다. 로그인 토큰은 읽지 않고, 사용량을 묻는 요청도 보내지 않습니다.[^cli]
 
+Gemini CLI, Qwen Code, OpenCode는 [cozzle 훅](#에이전트별-지원-수준)이 답을 마칠 때마다 알려 주는 모델과 남은 컨텍스트를 Claude·Codex 옆에 보입니다. 요금제 한도는 없습니다.
+
 여러 터미널에서 같은 도구가 돌면 지금 보는 탭을 먼저 씁니다. 상태 줄 파일에 무엇이 남고 어떤 상태 줄 명령이 도는지는 [보안과 개인정보](Security-and-Privacy-ko.md#claude-사용량을-얻는-방식)에 있습니다.
 
 ## 세션 이어 하기
@@ -229,6 +231,32 @@ cozzle 터미널에서 `claude`를 실행하면, cozzle이 상태 줄 명령을 
 
 문제의 **에이전트로 고치기**와 고른 코드의 **에이전트에게 묻기**는 이 워크스페이스에서 도는 세션으로, 없으면 읽기만 하는 한 번 실행으로 코드를 보냅니다. [파일 편집기](File-Editor-ko.md#에이전트로-고치기와-에이전트에게-묻기)를 봅니다.
 
+## 에이전트별 지원 수준
+
+에이전트마다 cozzle이 보여 줄 수 있는 것은 그 에이전트가 문서로 열어 둔 것에 달려 있습니다. cozzle은 에이전트의 훅이나 플러그인을 cozzle이 만든 파일로만, 문서에 있는 실행 옵션이나 환경 변수로 넘겨서 씁니다. 사용자 설정이나 저장소 설정은 고치지 않습니다.[^agent-cli]
+
+| 에이전트 | 작업 중 / 입력 대기 / 완료 | 상태 줄의 모델·컨텍스트 | 권한 요청 | 사이드바 서브에이전트 | 다시 켤 때 이어 열기 |
+|---|---|---|---|---|---|
+| Claude Code | 정확함(OSC 7501, 훅) | 모델, 컨텍스트, 요금제 한도 | **허용**·**거부**·선택지가 있는 카드 | 있음 | 그 세션 ID |
+| Codex | 출력과 Codex 알림 | 모델, 컨텍스트, 한도 | 알림, **터미널로 이동** | 있음 | 그 세션 ID |
+| Gemini CLI | 정확함(훅) | 모델, 컨텍스트 | 알림, **터미널로 이동** | 없음 | 최근 세션 |
+| Qwen Code | 정확함(훅) | 컨텍스트 | 알림, **터미널로 이동** | 없음 | 최근 세션 |
+| GitHub Copilot CLI | 정확함(훅, 플러그인) | 없음 | 알림, **터미널로 이동** | 없음 | 최근 세션 |
+| OpenCode | 정확함(플러그인) | 모델, 컨텍스트 | 알림, **터미널로 이동** | 없음 | 최근 세션 |
+| Goose, Amp, Aider | 출력과 벨 | 없음 | 벨만 | 없음 | Goose, Aider: 최근 세션 |
+| Cursor CLI, Kiro CLI, Crush | 출력, 그리고 켜 두면 그 알림 | 없음 | 알림만 | 없음 | Cursor CLI, Kiro CLI: 최근 세션 |
+
+cozzle이 훅을 넘기는 방법과, 나머지가 어림으로 남는 까닭:
+
+- **Gemini CLI**: `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`로 cozzle 설정 파일을 넘깁니다. `BeforeAgent`, `BeforeTool`, `AfterTool`, `Notification`(`ToolPermission`), `AfterAgent`, `SessionStart`, `SessionEnd` 훅이 들어 있습니다. Gemini CLI는 설정 층마다의 훅 목록을 합치므로 사용자 훅도 그대로 돕니다. 모델과 토큰 수는 `AfterAgent`가 알려 주는 대화 기록의 마지막 답에서 읽고, 컨텍스트 창은 모델 이름으로 정합니다(Gemini 2.x·3은 1M). `Notification` 훅은 답할 수 없어서 요청은 터미널에 남습니다. 컴퓨터에 시스템 기본 설정 파일(`/Library/Application Support/GeminiCli/system-defaults.json`, `/etc/gemini-cli/system-defaults.json`)이 따로 있으면 그것을 그대로 두고, 그 탭은 예전처럼 알림을 씁니다.
+- **Qwen Code**: 같은 방식으로 `QWEN_CODE_SYSTEM_DEFAULTS_PATH`에 `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `StopFailure`, `SessionStart`, `SessionEnd` 훅을 넘깁니다. 남은 컨텍스트는 `Stop`의 `context_usage`로 압니다. Qwen Code는 거기에 모델을 넣지 않습니다. `PermissionRequest` 훅은 확인 창을 띄우기 전에 돌고 훅이 끝날 때까지 창을 붙잡아서 카드에 쓰지 않습니다.
+- **GitHub Copilot CLI**: `--plugin-dir`로 cozzle 플러그인을 넘깁니다. 그 `hooks.json`은 `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`(`permission_prompt`, `elicitation_dialog`), `Stop`, `SessionStart`, `SessionEnd`를 받습니다. 대화형으로 시작할 때만, macOS와 Linux에서만 붙습니다(훅이 셸 명령이라서). 모델과 컨텍스트는 사용자 설정의 상태 줄 명령에만 주어져서 보이지 않습니다. `permissionRequest`도 확인 창보다 먼저 돌며 창을 붙잡습니다.
+- **OpenCode**: `OPENCODE_CONFIG_DIR`로 cozzle 폴더를 넘기고, 그 안의 `plugins/cozzle.js`가 최상위 세션의 `session.status`, `session.idle`, `permission.asked`·`replied`, `question.asked`·`replied`·`rejected`와 끝난 답을 보냅니다(서브에이전트 세션은 뺍니다). 컨텍스트 창은 OpenCode가 알려 주는 제공자 목록에서 읽습니다. 권한에 답하려면 OpenCode 서버 API가 필요한데 판마다 달라서 터미널에 맡깁니다.
+- **Aider**: 훅이 없습니다. cozzle이 `AIDER_NOTIFICATIONS=true`와 터미널 벨을 울리는 `AIDER_NOTIFICATIONS_COMMAND`를 넣고, Aider는 사용자를 기다릴 때마다(답을 마쳤거나 예/아니요를 물을 때) 그 명령을 돌립니다.
+- **Cursor CLI, Kiro CLI, Amp, Goose, Crush**: 훅이나 플러그인을 사용자 폴더나 저장소(`~/.cursor/hooks.json`, `~/.kiro/hooks/`, `~/.config/amp/plugins/`, `~/.config/goose/hooks.json`, `crush.json`)에서만 읽고 실행할 때 파일을 더할 옵션이나 변수가 없습니다. 쓰려면 사용자 설정에 파일을 써야 해서 출력·알림 어림으로 남습니다.
+- `Esc`로 멈춘 차례는 끝 이벤트가 없을 수 있습니다. Claude Code가 아닌 훅 에이전트가 **작업 중**인데 터미널이 20초 조용하면 쉬는 것으로 봅니다. 이 에이전트들은 일하는 동안 화면이 움직입니다.
+- 아직 없는 것: 이 에이전트들의 서브에이전트 기록(형식이 다릅니다)과 특정 세션 ID로 이어 열기.
+
 ## 다른 터미널 에이전트
 
 cozzle 터미널에서 아래 에이전트를 돌려도 cozzle이 알아봅니다. 설치와 로그인은 직접 합니다.[^agent-cli]
@@ -236,27 +264,27 @@ cozzle 터미널에서 아래 에이전트를 돌려도 cozzle이 알아봅니�
 아래 에이전트는 모두 이렇게 됩니다.
 
 - **탭**: 탭에 이름과 아이콘이 붙고, 출력이 이어지는 동안 **작업 중**이 보입니다([사이드바에서 에이전트 상태 보기](#사이드바에서-에이전트-상태-보기)).
-- 에이전트가 직접 사용자를 부를 때 **입력 대기**와 노란 테두리: 터미널 알림(OSC 9·OSC 777)이나 터미널 벨. 그 탭에 입력할 때까지 남습니다. 알림은 목록에, 보고 있지 않은 탭이면 시스템 알림으로도 갑니다. 이런 신호가 없으면 짐작하지 않고 아무것도 표시하지 않으며, 출력이 멎었다고 **완료**로 표시하지 않습니다.
+- 에이전트가 직접 사용자를 부를 때 **입력 대기**와 노란 테두리: cozzle 훅([에이전트별 지원 수준](#에이전트별-지원-수준)), 터미널 알림(OSC 9·OSC 777)이나 터미널 벨. 그 탭에 입력할 때까지 남습니다. 알림은 목록에, 보고 있지 않은 탭이면 시스템 알림으로도 갑니다. 이런 신호가 없으면 짐작하지 않고 아무것도 표시하지 않으며, 출력이 멎었다고 **완료**로 표시하지 않습니다.
 - **작업 중**일 동안 **작업 중 잠자기 막기**가 적용됩니다.
 
 | 에이전트 | 명령 | 부르는 신호 | cozzle 안내 | 권한 확인 생략 | 다시 켤 때 |
 |---|---|---|---|---|---|
-| Gemini CLI | `gemini` | 설정에서 `general.enableNotifications`를 켜면 알림 | **설정 → 에이전트 → Gemini CLI 확장** | `--approval-mode=yolo` | `gemini --resume latest` |
-| GitHub Copilot CLI | `copilot` | `terminalNotifications`를 켜면 알림 | — | `--allow-all` | `copilot --continue` |
-| Qwen Code | `qwen` | 벨(`general.terminalBell`, 기본 켜짐) | `--append-system-prompt <짧은 안내>` | `--approval-mode=yolo` | `qwen --continue` |
+| Gemini CLI | `gemini` | cozzle 훅([지원 수준](#에이전트별-지원-수준)) | **설정 → 에이전트 → Gemini CLI 확장** | `--approval-mode=yolo` | `gemini --resume latest` |
+| GitHub Copilot CLI | `copilot` | cozzle 훅 | — | `--allow-all` | `copilot --continue` |
+| Qwen Code | `qwen` | cozzle 훅 | `--append-system-prompt <짧은 안내>` | `--approval-mode=yolo` | `qwen --continue` |
 | Goose | `goose` | 벨(cozzle이 `GOOSE_CLI_BELL=true`를 줌) | `GOOSE_MOIM_MESSAGE_FILE=<짧은 안내 파일>` | —(기본이 자율) | `goose session -r` |
 | Amp | `amp` | 벨(cozzle이 `AMP_FORCE_BEL=1`을 줌) | — | —(기본이 확인 없음) | — |
 | Cursor CLI | `cursor-agent` | `~/.cursor/cli-config.json`의 `notifications`를 켜면 알림 | — | `--force` | `cursor-agent resume` |
 | Kiro CLI | `kiro-cli` | `chat.enableNotifications`(`bel`·`osc9`)를 켜면 알림 | — | — | `kiro-cli chat --resume` |
-| Aider | `aider` | 출력만 | — | `--yes-always` | `aider --restore-chat-history` |
+| Aider | `aider` | 벨(cozzle이 `AIDER_NOTIFICATIONS`와 벨 명령을 넣음) | — | `--yes-always` | `aider --restore-chat-history` |
 | Crush | `crush` | 출력만(`option notifications osc`·`bell`을 주면 알림·벨) | — | `--yolo` | — |
-| OpenCode | `opencode` | 출력만 | — | — | `opencode --continue` |
+| OpenCode | `opencode` | cozzle 플러그인 | — | — | `opencode --continue` |
 
 - **명령**: 이 이름의 프로그램, 또는 인터프리터(`node`, `python`, 셸)가 돌리는 스크립트 이름으로 알아보므로 npm으로 깐 것도 됩니다. 다른 명령의 인자에 같은 낱말이 있는 것은 치지 않습니다. Cursor의 짧은 `agent` 명령은 너무 흔한 이름이라 알아보지 않습니다.
 - **cozzle 안내**·**권한 확인 생략**: 이 표에서 붙일 것이 있을 때만 `claude`처럼 셸 함수로 감싸고, 옵션은 하위 명령이나 프롬프트 없이 대화로 켜면서 권한 방식을 직접 정하지 않은 실행에만 붙입니다. 이미 정해 둔 환경 변수가 이깁니다. 원래 명령은 `command <이름>`.
 - **Gemini CLI 확장**: Gemini CLI는 자기 프롬프트를 통째로 바꾸는 시스템 프롬프트나 사용자 폴더의 파일만 읽어서, 켤 때는 아무것도 넘기지 않습니다. **설치**는 `~/.gemini/extensions/cozzle/`에 `gemini-extension.json`, `COZZLE_ADDR`가 있을 때만 따르라는 짧은 안내 `GEMINI.md`, 표시 파일 `.cozzle-managed`를 씁니다. **제거**는 그 파일만 지우고, cozzle이 만들지 않은 폴더는 건드리지 않습니다.
 - **다시 켤 때**: 터미널 호스트 없이 다시 켜면 같은 탭에 이 문서화된 명령을 입력합니다. 세션 번호가 아니라 그 폴더·저장소의 마지막 세션을 이어 열므로, 같은 폴더에 같은 에이전트 탭이 둘이면 둘 다 마지막 세션을 엽니다.
-- 쓰지 않는 것: 에이전트 자체의 훅, 플러그인 폴더, 사용자 안내 파일(`AGENTS.md` 등). 쓰려면 전역 설정이나 저장소에 파일을 써야 해서입니다.
+- 쓰지 않는 것: 사용자나 저장소 설정 폴더의 훅과 플러그인, 사용자 안내 파일(`AGENTS.md` 등). cozzle의 훅 파일은 `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<에이전트>/<판>/`에 두고 그 실행에만 넘깁니다.
 
 
 ## 에이전트에게 시켜 볼 것

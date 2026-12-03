@@ -1,0 +1,44 @@
+{
+  "UserPromptSubmit": {
+    "hook_event_name": "UserPromptSubmit",
+    "session_id": "0c9a4e7e-5d55-4d3f-a7d1-6f3c8c0b2e19",
+    "timestamp": "2026-12-01T12:00:00.000Z",
+    "cwd": "/home/dev/example-app",
+    "prompt": "Add a health check route"
+  },
+  "PreToolUse": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "0c9a4e7e-5d55-4d3f-a7d1-6f3c8c0b2e19",
+    "timestamp": "2026-12-01T12:00:03.000Z",
+    "cwd": "/home/dev/example-app",
+    "tool_name": "Bash",
+    "tool_input": { "command": "npm test" }
+  },
+  "Notification": {
+    "sessionId": "0c9a4e7e-5d55-4d3f-a7d1-6f3c8c0b2e19",
+    "timestamp": 1764590404000,
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "Notification",
+    "message": "Copilot wants to run npm test",
+    "title": "Permission needed",
+    "notification_type": "permission_prompt"
+  },
+  "ShellCompleted": {
+    "sessionId": "0c9a4e7e-5d55-4d3f-a7d1-6f3c8c0b2e19",
+    "timestamp": 1764590410000,
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "Notification",
+    "message": "Shell completed: npm run dev",
+    "title": "Shell completed",
+    "notification_type": "shell_completed"
+  },
+  "Stop": {
+    "hook_event_name": "Stop",
+    "session_id": "0c9a4e7e-5d55-4d3f-a7d1-6f3c8c0b2e19",
+    "timestamp": "2026-12-01T12:01:00.000Z",
+    "cwd": "/home/dev/example-app",
+    "transcript_path": "/home/dev/.copilot/session-state/0c9a4e7e-5d55-4d3f-a7d1-6f3c8c0b2e19/events.jsonl",
+    "stop_reason": "end_turn",
+    "stop_hook_active": false
+  }
+}

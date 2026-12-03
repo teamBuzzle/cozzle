@@ -279,6 +279,7 @@
   "app.settings.agents": "代理",
   "app.settings.agents_missing": "未安装",
   "app.settings.agent_feature.status": "状态",
+  "app.settings.agent_feature.hooks": "精确状态",
   "app.settings.agent_feature.notify": "通知",
   "app.settings.agent_feature.resume": "恢复会话",
   "app.settings.agent_feature.guide": "cozzle 指南",

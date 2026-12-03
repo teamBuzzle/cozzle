@@ -91,7 +91,7 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 - 再起動後、実行中だったエージェントは同じタブでセッションを再開します。
 - スリープ防止: エージェントの作業中はコンピュータがスリープしません（macOS と Linux）。
 - 権限確認のスキップ: 必要なときだけ使うスイッチで、デフォルトはオフです。
-- ほかのターミナルエージェント（Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode）も、タブ名、作業中、エージェント自身の通知・ベルによる入力待ち、文書化されていればセッション復元に対応します（[詳細](docs/wiki/AI-Agents.md#other-terminal-agents)）。
+- ほかのターミナルエージェント: Gemini CLI、Qwen Code、GitHub Copilot CLI、OpenCode は cozzle が起動時に渡すフックで作業中・入力待ち・完了を知らせ、Gemini CLI、Qwen Code、OpenCode はモデルとコンテキストもステータスバーに表示します。Goose、Amp、Aider、Cursor CLI、Kiro CLI、Crush はタブ名、出力による作業中、エージェント自身の通知・ベルによる入力待ちに対応します。文書化されていればどれもセッション復元に対応し、権限カードは Claude Code のみです（[詳細](docs/wiki/AI-Agents.md#agent-support-levels)）。
 
 **ターミナル** （[詳細](docs/wiki/Terminal.md)）
 - ターミナルタブは Ghostty ターミナルエンジンで動き、お使いの Ghostty のフォントと配色を使えます。

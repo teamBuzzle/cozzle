@@ -433,7 +433,20 @@ pub fn apply_hook(dir: &Path, input: &Value, pids: &[u32]) {
         }
         return;
     }
+    let old = std::fs::read(dir.join(&name))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    // Another agent's model and context (`agent_hooks`) come with some events only; keep the last.
+    let usage = Some(&input["usage"])
+        .filter(|u| u.is_object())
+        .or(old.as_ref().map(|o| &o["usage"]))
+        .cloned()
+        .unwrap_or(Value::Null);
     let Some((state, message)) = hook_event(input) else {
+        if let Some(mut old) = old.filter(|_| input["usage"].is_object()) {
+            old["usage"] = usage;
+            write_private(dir, &name, old.to_string().as_bytes());
+        }
         return;
     };
     if state == "end" {
@@ -461,6 +474,7 @@ pub fn apply_hook(dir: &Path, input: &Value, pids: &[u32]) {
         "at": at,
         "prompt": prompt,
         "done": turn_end(input, at),
+        "usage": usage,
     });
     write_private(dir, &name, record.to_string().as_bytes());
     record_edit(dir, &format!("{id}.{EDITS_EXT}"), input, at);
@@ -677,6 +691,12 @@ fn hook_event(input: &Value) -> Option<(&'static str, Option<String>)> {
     }
 }
 
+/// Model and context left that another agent's hooks reported for the session that pid runs.
+pub fn hook_usage(pid: u32) -> Option<Value> {
+    let record = hook_record(&sessions::statusline_dir()?, pid)?;
+    Some(record["usage"].clone()).filter(Value::is_object)
+}
+
 /// 그 pid가 남긴 훅 기록 중 가장 새것.
 fn hook_record(dir: &Path, pid: u32) -> Option<Value> {
     hook_records(dir)
@@ -760,6 +780,24 @@ pub fn decide(reported: Option<Option<State>>, stream: &Streaming, now: Instant)
                 .is_some_and(|t| now.duration_since(t) >= HOOK_OVERRIDE))
         .then_some(State::Busy),
         None => streaming.then_some(State::Busy),
+    }
+}
+
+/// Another agent's hooks said "working" but its terminal has been quiet this long.
+pub const STALE_BUSY: Duration = Duration::from_secs(20);
+
+/// A hooked agent other than Claude Code may stop without a turn-end event (interrupted with Esc).
+/// Its interface animates while it works, so a quiet terminal means the turn is over.
+// ponytail: a silence timeout; a documented interrupt event, where one exists, would be exact.
+pub fn settle_stale(
+    reported: Option<Option<State>>,
+    output: Option<Instant>,
+    now: Instant,
+) -> Option<Option<State>> {
+    let quiet = output.is_none_or(|o| now.duration_since(o) >= STALE_BUSY);
+    match reported {
+        Some(Some(State::Busy)) if quiet => Some(None),
+        other => other,
     }
 }
 
@@ -1339,6 +1377,40 @@ mod tests {
         );
         assert_eq!(hook_record(&dir, 61).as_ref().and_then(finished), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn hook_records_keep_the_last_usage() {
+        let dir = std::env::temp_dir().join(format!("cozzle-hook-usage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let usage = || hook_record(&dir, 71).map(|r| r["usage"].clone());
+        let event = |input: Value| apply_hook(&dir, &input, &[71]);
+        event(serde_json::json!({"session_id": "o-1", "hook_event_name": "UserPromptSubmit"}));
+        assert_eq!(usage(), Some(Value::Null));
+        // A usage-only event updates the record and keeps its state.
+        let report = serde_json::json!({"model": "m-1", "context_left": 75.0});
+        event(serde_json::json!({"session_id": "o-1", "hook_event_name": "Usage", "usage": report}));
+        assert_eq!(usage(), Some(report.clone()));
+        assert_eq!(hook_state(&dir, 71), Some(Some(State::Busy)));
+        // Later events without usage keep the last one.
+        event(serde_json::json!({"session_id": "o-1", "hook_event_name": "Stop"}));
+        assert_eq!(usage(), Some(report));
+        assert_eq!(hook_state(&dir, 71), Some(None));
+        // A usage-only event for a session with no record writes nothing.
+        event(serde_json::json!({"session_id": "o-2", "hook_event_name": "Usage", "usage": {}}));
+        assert!(!dir.join("o-2.state").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn stale_busy_settles_only_without_output() {
+        let now = Instant::now();
+        let busy = Some(Some(State::Busy));
+        assert_eq!(settle_stale(busy.clone(), Some(now - Duration::from_secs(1)), now), busy);
+        assert_eq!(settle_stale(busy.clone(), Some(now - STALE_BUSY), now), Some(None));
+        assert_eq!(settle_stale(busy, None, now), Some(None));
+        let asks = Some(Some(State::Waiting { what: None, asks: true }));
+        assert_eq!(settle_stale(asks.clone(), None, now), asks);
     }
 
     #[test]

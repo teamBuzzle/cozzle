@@ -58,6 +58,9 @@ mod agent_state;
 #[allow(dead_code)]
 mod agent_ask;
 
+#[path = "../agent_hooks.rs"]
+mod agent_hooks;
+
 #[path = "../rebase_todo.rs"]
 mod rebase_todo;
 
@@ -176,9 +179,12 @@ fn main() -> ExitCode {
         statusline();
         return ExitCode::SUCCESS;
     }
-    // Claude Code 훅. 작업을 막지 않게 아무것도 찍지 않고 늘 성공으로 끝낸다.
+    // Agent hooks. They never block the agent: nothing is printed for state events, and they always succeed.
     if args.first().map(String::as_str) == Some("agent-hook") {
-        agent_hook(args.get(1).map(String::as_str));
+        match (args.get(1).map(String::as_str), args.get(2)) {
+            (Some("--agent"), Some(agent)) => other_agent_hook(agent, args.get(3).map(String::as_str)),
+            (ppid, _) => agent_hook(ppid),
+        }
         return ExitCode::SUCCESS;
     }
     // 앱이 띄우는 터미널 호스트. 앱을 다시 켜도 셸이 살아 있게 한다.
@@ -795,6 +801,14 @@ fn inject(agent: &str, user: &[String], bypass: bool, plugin: Option<&std::path:
         }
         _ => {
             if let Some(cli) = agent_cli::by_id(agent).filter(|c| c.deep.is_none()) {
+                // Like a skip flag, only for an interactive start, and only on Unix (the hooks are shell commands).
+                if cli.hooks == agent_cli::Hooks::PluginDir
+                    && cfg!(unix)
+                    && user.first().is_none_or(|a| a.starts_with('-'))
+                    && let Some(dir) = copilot_plugin()
+                {
+                    out.extend(["--plugin-dir".to_owned(), dir.to_string_lossy().into_owned()]);
+                }
                 out.extend(cli.launch_args(user, bypass));
                 if let agent_cli::Guide::Flag(flag) = cli.guide
                     && user.first().is_none_or(|a| a.starts_with('-'))
@@ -825,8 +839,100 @@ fn launch_env(agent: &str) -> Vec<(String, String)> {
     {
         env.push((var.to_owned(), path.to_string_lossy().into_owned()));
     }
+    if let Some(pair) = hook_env(cli) {
+        env.push(pair);
+    }
     env.retain(|(k, _)| std::env::var_os(k).is_none());
     env
+}
+
+/// The quoted `cozzle-cli` path hooks run.
+fn hook_exe() -> Option<String> {
+    Some(quote(&std::env::current_exe().ok()?.to_string_lossy()))
+}
+
+/// A folder of cozzle's own for one agent's hook files, by cozzle version (like the Claude Code plugin).
+fn hook_dir(agent: &str) -> Option<std::path::PathBuf> {
+    // Tests must not rewrite the files a running agent was handed.
+    if cfg!(test) {
+        let dir = std::env::temp_dir().join(format!("cozzle-hooks-{}", std::process::id()));
+        return Some(dir.join(agent));
+    }
+    agent_skill::claude_plugin_dir()?
+        .parent()?
+        .parent()
+        .map(|d| d.join("agent-hooks").join(agent).join(env!("CARGO_PKG_VERSION")))
+}
+
+/// Writes `text` to `dir/name` (0600) unless it is already there.
+fn write_hook_file(dir: &std::path::Path, name: &str, text: &str) -> Option<std::path::PathBuf> {
+    let path = dir.join(name);
+    if std::fs::read(&path).is_ok_and(|old| old == text.as_bytes()) {
+        return Some(path);
+    }
+    agent_state::write_private(dir, name, text.as_bytes());
+    std::fs::read(&path).is_ok_and(|b| b == text.as_bytes()).then_some(path)
+}
+
+/// The variable that hands a table agent cozzle's state hooks (`agent_cli::Hooks`), after writing
+/// the file it names. Only cozzle's own files are written; the user's and the repository's stay as
+/// they are. None when the agent's own system defaults file exists (cozzle would replace it).
+fn hook_env(cli: &agent_cli::Cli) -> Option<(String, String)> {
+    let exe = hook_exe()?;
+    let dir = hook_dir(cli.id)?;
+    match cli.hooks {
+        agent_cli::Hooks::SystemDefaults { var, own } => {
+            let own = if cfg!(target_os = "macos") { own.0 } else { own.1 };
+            if std::path::Path::new(own).exists() {
+                return None;
+            }
+            let settings = agent_hooks::settings_file(cli.id, &agent_hooks::command(&exe, cli.id));
+            let path = write_hook_file(&dir, "settings.json", &format!("{settings:#}\n"))?;
+            Some((var.to_owned(), path.to_string_lossy().into_owned()))
+        }
+        agent_cli::Hooks::ConfigDir(var) => {
+            let exe = std::env::current_exe().ok()?;
+            let plugin = agent_hooks::opencode_plugin(&exe.to_string_lossy());
+            write_hook_file(&dir.join("plugins"), "cozzle.js", &plugin)?;
+            Some((var.to_owned(), dir.to_string_lossy().into_owned()))
+        }
+        agent_cli::Hooks::PluginDir | agent_cli::Hooks::None => None,
+    }
+}
+
+/// cozzle's GitHub Copilot CLI plugin folder (`--plugin-dir`): a manifest and `hooks.json`.
+fn copilot_plugin() -> Option<std::path::PathBuf> {
+    let exe = hook_exe()?;
+    let dir = hook_dir("copilot")?;
+    let manifest = json!({
+        "name": "cozzle",
+        "version": env!("CARGO_PKG_VERSION"),
+        "description": "Reports the session state to the cozzle app",
+    });
+    let hooks = agent_hooks::copilot_hooks(&agent_hooks::command(&exe, "copilot"));
+    write_hook_file(&dir, "plugin.json", &format!("{manifest:#}\n"))?;
+    write_hook_file(&dir, "hooks.json", &format!("{hooks:#}\n"))?;
+    Some(dir)
+}
+
+/// `agent-hook --agent <id> [<agent pid>]`: another agent's hook or plugin event (`agent_hooks`).
+/// Reads the event on stdin and updates the tab state record. Errors are ignored.
+fn other_agent_hook(agent: &str, ppid: Option<&str>) {
+    let mut input = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut input);
+    let Ok(value) = serde_json::from_slice::<Value>(&input) else {
+        return;
+    };
+    let Some(event) = agent_hooks::normalize(agent, &value, agent_hooks::tail) else {
+        return;
+    };
+    let mut pids: Vec<u32> = ppid.and_then(|p| p.parse().ok()).into_iter().collect();
+    #[cfg(unix)]
+    pids.push(std::os::unix::process::parent_id());
+    if let Some(dir) = sessions::statusline_dir() {
+        agent_state::apply_hook(&dir, &event, &pids);
+        prune_old(&dir);
+    }
 }
 
 /// 탭 상태를 알리는 훅을 거는 Claude Code 이벤트. 오래된 판도 아는 것만 쓴다.
@@ -1080,6 +1186,11 @@ fn save_status(dir: &std::path::Path, value: &Value, input: &[u8]) {
         return;
     };
     agent_state::write_private(dir, &format!("{id}.json"), input);
+    prune_old(dir);
+}
+
+/// Removes state and status files older than `STATUSLINE_KEEP`.
+fn prune_old(dir: &std::path::Path) {
     let now = std::time::SystemTime::now();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let old = entry
@@ -1308,7 +1419,37 @@ mod tests {
         let goose = launch_env("goose");
         assert!(goose.iter().any(|(k, v)| k == "GOOSE_CLI_BELL" && v == "true")
             || std::env::var_os("GOOSE_CLI_BELL").is_some());
-        assert!(launch_env("claude").is_empty() && launch_env("gemini").is_empty());
+        assert!(launch_env("claude").is_empty());
+        // Gemini CLI gets cozzle's hooks through its system defaults variable, unless the machine has
+        // its own system defaults file or the variable is already set.
+        let gemini = launch_env("gemini");
+        let own = std::path::Path::new(if cfg!(target_os = "macos") {
+            "/Library/Application Support/GeminiCli/system-defaults.json"
+        } else {
+            "/etc/gemini-cli/system-defaults.json"
+        });
+        if !own.exists() && std::env::var_os("GEMINI_CLI_SYSTEM_DEFAULTS_PATH").is_none() {
+            let (k, path) = &gemini[0];
+            assert_eq!(k, "GEMINI_CLI_SYSTEM_DEFAULTS_PATH");
+            let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let cmd = file["hooks"]["AfterAgent"][0]["hooks"][0]["command"].as_str().unwrap();
+            assert!(cmd.ends_with(" agent-hook --agent gemini \"$PPID\""));
+        }
+        // OpenCode gets a plugin folder; Copilot gets one as an argument, only for an interactive start.
+        let opencode = launch_env("opencode");
+        if std::env::var_os("OPENCODE_CONFIG_DIR").is_none() {
+            let dir = std::path::Path::new(&opencode[0].1);
+            assert!(std::fs::read_to_string(dir.join("plugins/cozzle.js")).unwrap().contains("agent-hook"));
+        }
+        #[cfg(unix)]
+        {
+            let copilot = inject("copilot", &[], false, None);
+            assert_eq!(copilot[0], "--plugin-dir");
+            let hooks = std::fs::read_to_string(std::path::Path::new(&copilot[1]).join("hooks.json")).unwrap();
+            assert!(hooks.contains("--agent copilot"));
+            assert_eq!(inject("copilot", &args(&["mcp", "list"]), false, None), args(&["mcp", "list"]));
+        }
+        let _ = std::fs::remove_dir_all(hook_dir("x").unwrap().parent().unwrap());
         #[cfg(unix)]
         assert!(agent_args(&args(&["amp", "x"])).contains(" 'AMP_FORCE_BEL=1' ")
             || std::env::var_os("AMP_FORCE_BEL").is_some());

@@ -91,7 +91,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Nach einem Neustart setzen Agenten, die liefen, ihre Sitzung im selben Tab fort.
 - Wach bleiben: Der Rechner geht nicht in den Ruhezustand, solange ein Agent arbeitet (macOS und Linux).
 - Berechtigungsabfragen überspringen: ein optionaler Schalter, standardmäßig aus.
-- Andere Terminal-Agenten (Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode) bekommen Tab-Namen, „Arbeitet“ und „Wartet“ aus ihren eigenen Benachrichtigungen oder der Glocke sowie Sitzungswiederherstellung, wo sie eine dokumentieren ([Details](docs/wiki/AI-Agents.md#other-terminal-agents)).
+- Andere Terminal-Agenten: Gemini CLI, Qwen Code, GitHub Copilot CLI und OpenCode melden „Arbeitet“, „Wartet“ und „Fertig“ über Hooks, die cozzle ihnen beim Start übergibt, und Gemini CLI, Qwen Code und OpenCode zeigen zusätzlich Modell und Kontext in der Statusleiste. Goose, Amp, Aider, Cursor CLI, Kiro CLI und Crush bekommen Tab-Namen, „Arbeitet“ aus der Ausgabe und „Wartet“ aus ihren eigenen Benachrichtigungen oder der Glocke. Alle bekommen Sitzungswiederherstellung, wo sie eine dokumentieren; Berechtigungskarten gibt es nur für Claude Code ([Details](docs/wiki/AI-Agents.md#agent-support-levels)).
 
 **Terminal** ([Details](docs/wiki/Terminal.md))
 - Terminal-Tabs laufen auf der Ghostty-Terminal-Engine und können deine Ghostty-Schrift und -Farben verwenden.

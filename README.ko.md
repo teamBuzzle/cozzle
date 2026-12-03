@@ -91,7 +91,7 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - cozzle을 다시 켜면 돌고 있던 에이전트가 같은 탭에서 세션을 이어 갑니다.
 - 잠자기 막기: 에이전트가 일하는 동안 컴퓨터가 잠들지 않습니다(macOS, Linux).
 - 권한 확인 없이 실행: 원할 때만 켜는 스위치이고 기본은 꺼짐입니다.
-- 다른 터미널 에이전트(Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode)도 탭 이름, 작업 중, 에이전트가 직접 보낸 알림·벨에 따른 입력 대기, 문서화된 경우 세션 복원을 받습니다([자세히](docs/wiki/AI-Agents-ko.md#다른-터미널-에이전트)).
+- 다른 터미널 에이전트: Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode는 cozzle이 실행할 때 넘기는 훅으로 작업 중·입력 대기·완료를 알리고, Gemini CLI, Qwen Code, OpenCode는 모델과 컨텍스트도 상태 줄에 보입니다. Goose, Amp, Aider, Cursor CLI, Kiro CLI, Crush는 탭 이름, 출력에 따른 작업 중, 에이전트가 직접 보낸 알림·벨에 따른 입력 대기를 받습니다. 문서화된 경우 모두 세션 복원을 받고, 권한 카드는 Claude Code만 씁니다([자세히](docs/wiki/AI-Agents-ko.md#에이전트별-지원-수준)).
 
 **터미널** ([자세히](docs/wiki/Terminal-ko.md))
 - 터미널 탭은 Ghostty 터미널 엔진으로 돌고, 쓰던 Ghostty 글꼴과 색을 그대로 쓸 수 있습니다.

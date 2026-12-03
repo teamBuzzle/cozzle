@@ -91,7 +91,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - After a restart, agents that were running continue their sessions in the same tabs.
 - Keep awake: the computer does not sleep while an agent works (macOS and Linux).
 - Skip permission prompts: an optional switch, off by default.
-- Other terminal agents (Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode) get their tab name, Working and Needs Input from their own notifications or bell, and session restore where they document one ([details](docs/wiki/AI-Agents.md#other-terminal-agents)).
+- Other terminal agents: Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode report Working, Needs Input and Done through hooks cozzle hands them at launch, and Gemini CLI, Qwen Code and OpenCode also show their model and context in the status bar. Goose, Amp, Aider, Cursor CLI, Kiro CLI and Crush get their tab name, Working from output and Needs Input from their own notifications or bell. All of them get session restore where they document one; permission cards stay Claude Code only ([details](docs/wiki/AI-Agents.md#agent-support-levels)).
 
 **Terminal** ([details](docs/wiki/Terminal.md))
 - Terminal tabs run on the Ghostty terminal engine and can use your Ghostty font and colors.

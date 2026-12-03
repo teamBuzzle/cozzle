@@ -1,0 +1,6 @@
+{"sessionId":"4b1f0c52-9a1e-4c55-8f53-2a6b1e0c7d11","projectHash":"3f2a","startTime":"2026-12-01T10:02:00.000Z","lastUpdated":"2026-12-01T10:02:00.000Z","kind":"main"}
+{"id":"u1","timestamp":"2026-12-01T10:02:11.120Z","type":"user","content":[{"text":"Run the tests and fix what fails"}]}
+{"id":"g1","timestamp":"2026-12-01T10:02:14.400Z","type":"gemini","content":"","model":"gemini-2.5-pro","tokens":{"input":98120,"output":40,"cached":61000,"thoughts":120,"tool":0,"total":98280},"toolCalls":[{"id":"c1","name":"run_shell_command","args":{"command":"npm test"},"status":"success","timestamp":"2026-12-01T10:02:21.004Z"}]}
+{"$patch":{"updates":[{"id":"g1","toolCalls":[{"id":"c1","result":[{"text":"12 passing"}]}]}]}}
+{"id":"g2","timestamp":"2026-12-01T10:02:25.800Z","type":"gemini","content":"All tests pass.","model":"gemini-2.5-pro","tokens":{"input":104857,"output":12,"cached":98000,"thoughts":30,"tool":0,"total":104899}}
+{"$set":{"lastUpdated":"2026-12-01T10:02:25.880Z"}}

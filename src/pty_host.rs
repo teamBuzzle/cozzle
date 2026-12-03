@@ -508,8 +508,16 @@ fn working(s: &Session, now: Instant) -> bool {
     };
     let reported = fg["pid"]
         .as_u64()
-        .filter(|_| agent.deep == Some(crate::sessions::Agent::Claude))
+        .filter(|_| {
+            agent.deep == Some(crate::sessions::Agent::Claude)
+                || agent.hooks != crate::agent_cli::Hooks::None
+        })
         .and_then(|pid| agent_state::read(u32::try_from(pid).ok()?).state);
+    let reported = if agent.deep.is_none() {
+        agent_state::settle_stale(reported, seen.output, now)
+    } else {
+        reported
+    };
     seen.stream = agent_state::stream_step(seen.stream, seen.output, seen.input, now);
     agent_state::keeps_awake(agent_state::decide(reported, &seen.stream, now).as_ref())
 }

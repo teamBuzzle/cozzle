@@ -279,6 +279,7 @@
   "app.settings.agents": "Agenten",
   "app.settings.agents_missing": "Nicht installiert",
   "app.settings.agent_feature.status": "Status",
+  "app.settings.agent_feature.hooks": "Genauer Status",
   "app.settings.agent_feature.notify": "Benachrichtigungen",
   "app.settings.agent_feature.resume": "Fortsetzen",
   "app.settings.agent_feature.guide": "cozzle-Anleitung",

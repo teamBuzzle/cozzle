@@ -1682,8 +1682,9 @@ impl CozzleApp {
     fn watch_usage(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok((claude, codex)) = this.update(cx, |this, cx| this.running_agents(cx))
-                else {
+                let Ok(((claude, codex), other)) = this.update(cx, |this, cx| {
+                    (this.running_agents(cx), this.running_other_agent(cx))
+                }) else {
                     break;
                 };
                 let loaded = cx
@@ -1691,6 +1692,7 @@ impl CozzleApp {
                         usage::load(
                             claude.as_ref().map(|(pid, cwd)| (*pid, cwd.as_path())),
                             codex.as_ref().map(|(_, cwd)| cwd.as_path()),
+                            other,
                         )
                     })
                     .await;
@@ -1725,14 +1727,17 @@ impl CozzleApp {
                     .background_spawn(async move {
                         targets
                             .into_iter()
-                            .map(|(tab, claude, cwd, teammate, deep)| {
+                            .map(|(tab, pid, cwd, teammate, deep)| {
+                                // Claude Code is the deep agent with a pid; another agent's pid is
+                                // there for its own hooks (`agent_hooks`).
+                                let claude = pid.filter(|_| deep);
                                 let disowned = claude.is_some_and(crate::subagents::disowned);
-                                let claude = claude.filter(|_| !disowned);
+                                let pid = pid.filter(|_| !disowned);
                                 let mut report =
-                                    claude.map(crate::agent_state::read).unwrap_or_default();
+                                    pid.map(crate::agent_state::read).unwrap_or_default();
                                 // Claude Code가 OSC 7501로 알린 상태가 훅·세션 파일보다 앞선다.
                                 #[cfg(unix)]
-                                if claude.is_some()
+                                if claude.is_some() && !disowned
                                     && let Some(state) = crate::pty_client::program_status(tab)
                                         .and_then(|(s, k)| {
                                             crate::agent_state::from_program_status(&s, k.as_deref())
@@ -1770,20 +1775,22 @@ impl CozzleApp {
         .detach();
     }
 
-    /// Terminal tabs with an agent in front: (tab, Claude Code's pid, working folder, agent team
-    /// teammate, Claude Code or Codex rather than another agent from the table).
+    /// Terminal tabs with an agent in front: (tab, pid of Claude Code or of another agent with cozzle
+    /// hooks, working folder, agent team teammate, Claude Code or Codex rather than another agent from
+    /// the table).
     fn agent_tabs(&self, cx: &App) -> Vec<(usize, Option<u32>, Option<PathBuf>, bool, bool)> {
         self.workspaces
             .iter()
             .flat_map(|ws| &ws.tabs)
             .filter_map(|tab| {
                 let terminal = tab.terminal.as_ref()?;
-                let agent = Self::terminal_cli(terminal, cx)?.deep;
+                let cli = Self::terminal_cli(terminal, cx)?;
+                let agent = cli.deep;
                 let state = terminal.read(cx);
                 let fg = state.foreground();
-                let pid = (agent == Some(sessions::Agent::Claude))
-                    .then(|| fg.map(|p| p.pid()))
-                    .flatten();
+                let hooked = agent == Some(sessions::Agent::Claude)
+                    || cli.hooks != crate::agent_cli::Hooks::None;
+                let pid = hooked.then(|| fg.map(|p| p.pid())).flatten();
                 let teammate = fg.is_some_and(|p| crate::agent_state::is_teammate(p.argv()));
                 Some((
                     tab.id,
@@ -1851,6 +1858,8 @@ impl CozzleApp {
             }
             let reported = if deep {
                 report.state
+            } else if report.hooked {
+                crate::agent_state::settle_stale(report.state, times.output, now)
             } else {
                 self.attention.get(&tab).map(|(_, what)| {
                     Some(crate::agent_state::State::Waiting {
@@ -1887,7 +1896,7 @@ impl CozzleApp {
             // Busy that only the output heuristic saw (a redraw, a status line tick) is not work done.
             if state.is_some() {
                 self.agent_done.remove(&tab);
-            } else if deep
+            } else if (deep || report.hooked)
                 && self.agent_states.contains_key(&tab)
                 && (self.busy_reported.contains(&tab) || unreported)
                 && !self.tab_shown(tab)
@@ -8591,12 +8600,96 @@ impl CozzleApp {
         found
     }
 
+    /// The first agent other than Claude Code and Codex whose cozzle hooks report usage, in the
+    /// active tab first: (its table id, its pid).
+    fn running_other_agent(&self, cx: &App) -> Option<(&'static str, u32)> {
+        let active = self
+            .workspaces
+            .get(self.active_workspace)
+            .and_then(|ws| ws.tabs.get(self.active_tab));
+        active
+            .into_iter()
+            .chain(self.workspaces.iter().flat_map(|ws| &ws.tabs))
+            .find_map(|tab| {
+                let terminal = tab.terminal.as_ref()?;
+                let cli = Self::terminal_cli(terminal, cx)
+                    .filter(|c| c.deep.is_none() && c.hooks != crate::agent_cli::Hooks::None)?;
+                Some((cli.id, terminal.read(cx).foreground()?.pid()))
+            })
+    }
+
     fn render_status_bar(&self, cx: &App) -> impl IntoElement {
         let (claude, codex) = self.running_agents(cx);
         let (claude_on, codex_on) = (claude.is_some(), codex.is_some());
+        let other = self
+            .usage
+            .other
+            .as_ref()
+            .and_then(|(id, usage)| Some((crate::agent_cli::by_id(id)?, usage)));
         let now = unix_now();
         let used = self.settings.usage_display == "used";
         let agent = |name: &'static str, color: Rgba, usage: &AgentUsage| {
+            let icon_name = crate::icons::program(&name.to_ascii_lowercase()).map_or("terminal", |i| i.0);
+            Self::status_agent(name, icon_name, color, usage, now, used, true)
+        };
+        div()
+            .h(px(STATUS_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(24.))
+            .px(px(14.))
+            .bg(theme::sidebar())
+            .border_t_1()
+            .border_color(theme::border())
+            .text_size(px(11.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(24.))
+                    // 에이전트가 cozzle 터미널에서 돌 때만 보인다.
+                    .when(claude_on, |d| {
+                        d.child(agent("Claude", theme::claude(), &self.usage.claude))
+                    })
+                    .when(codex_on, |d| {
+                        d.child(agent("Codex", theme::codex(), &self.usage.codex))
+                    })
+                    // Another agent's own hooks report only model and context, not plan limits.
+                    .children(other.map(|(cli, usage)| {
+                        Self::status_agent(cli.label, cli.icon.0, rgb(cli.icon.1), usage, now, used, false)
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .min_w(px(0.))
+                    .child(icon("folder", 13., theme::accent()))
+                    .child(
+                        div()
+                            .font_family(theme::mono_font())
+                            .text_color(theme::text_secondary())
+                            .truncate()
+                            .child(self.active_cwd().map(display_path).unwrap_or_default()),
+                    ),
+            )
+    }
+
+    /// One agent in the status bar: icon, name, model and gauges. `limits` shows that plan limits
+    /// are unknown when there are none.
+    fn status_agent(
+        name: &'static str,
+        icon_name: &'static str,
+        color: Rgba,
+        usage: &AgentUsage,
+        now: u64,
+        used: bool,
+        limits: bool,
+    ) -> AnyElement {
+        {
             let model = model_label(usage);
             let hint = usage::missing_model_window(usage).map(|family| {
                 let mut family = family.to_owned();
@@ -8608,11 +8701,7 @@ impl CozzleApp {
                 .items_center()
                 .gap(px(6.))
                 // 점 대신 탭에서 쓰는 그 프로그램 아이콘을 쓴다.
-                .child(icon(
-                    crate::icons::program(&name.to_ascii_lowercase()).map_or("terminal", |i| i.0),
-                    12.,
-                    color,
-                ))
+                .child(icon(icon_name, 12., color))
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -8630,7 +8719,7 @@ impl CozzleApp {
                         })
                 }))
                 // 한도를 못 읽은 것과 0%를 구별한다(API 키, 옛 Claude Code, 상태 줄을 직접 준 실행 등).
-                .when(usage.limits.is_empty(), |d| {
+                .when(limits && usage.limits.is_empty(), |d| {
                     d.child(
                         div()
                             .id(SharedString::from(format!("usage-no-limits-{name}")))
@@ -8657,47 +8746,8 @@ impl CozzleApp {
                         ))
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
                 }))
-        };
-        div()
-            .h(px(STATUS_HEIGHT))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(24.))
-            .px(px(14.))
-            .bg(theme::sidebar())
-            .border_t_1()
-            .border_color(theme::border())
-            .text_size(px(11.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(24.))
-                    // 에이전트가 cozzle 터미널에서 돌 때만 보인다.
-                    .when(claude_on, |d| {
-                        d.child(agent("Claude", theme::claude(), &self.usage.claude))
-                    })
-                    .when(codex_on, |d| {
-                        d.child(agent("Codex", theme::codex(), &self.usage.codex))
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .min_w(px(0.))
-                    .child(icon("folder", 13., theme::accent()))
-                    .child(
-                        div()
-                            .font_family(theme::mono_font())
-                            .text_color(theme::text_secondary())
-                            .truncate()
-                            .child(self.active_cwd().map(display_path).unwrap_or_default()),
-                    ),
-            )
+                .into_any_element()
+        }
     }
 }
 
@@ -8852,10 +8902,14 @@ impl CozzleApp {
                 })).collect::<Vec<_>>(),
             })
         };
-        serde_json::json!([
+        let mut out = vec![
             agent("Claude", claude.is_some(), &self.usage.claude),
             agent("Codex", codex.is_some(), &self.usage.codex),
-        ])
+        ];
+        if let Some((id, usage)) = &self.usage.other {
+            out.push(agent(id, true, usage));
+        }
+        serde_json::Value::Array(out)
     }
 }
 

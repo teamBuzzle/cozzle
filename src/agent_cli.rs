@@ -3,8 +3,10 @@
 //! Claude Code and Codex have deep integration elsewhere (`sessions::Agent`). Every row here gets the
 //! common support: detection as the terminal's foreground program, attention from the agent's own
 //! terminal notifications or bell, and, where documented, a resume command, a launch wrapper that maps
-//! "Skip permission prompts" to a documented flag, and launch environment. Facts in each row come from
-//! the agent's official docs; leave a field empty rather than guess.
+//! "Skip permission prompts" to a documented flag, and launch environment. An agent with a documented
+//! hook or plugin interface cozzle can hand over at launch (`Hooks`) reports its state precisely
+//! instead (`agent_hooks`). Facts in each row come from the agent's official docs; leave a field empty
+//! rather than guess.
 
 use std::path::Path;
 
@@ -13,7 +15,7 @@ use crate::sessions::{self, Agent};
 /// How cozzle learns that an agent wants the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Attention {
-    /// cozzle's own hooks or state reports (Claude Code).
+    /// cozzle's own hooks or state reports (Claude Code, and the rows with `Hooks`).
     Hooks,
     /// Terminal notifications (OSC 9/777) the agent sends itself, by default or when the user enables them.
     Notify,
@@ -42,6 +44,28 @@ pub struct Cli {
     pub env: &'static [(&'static str, &'static str)],
     /// Whether the cozzle CLI guide reaches the agent, and how.
     pub guide: Guide,
+    /// How cozzle hands the agent its state hooks at launch.
+    pub hooks: Hooks,
+}
+
+/// How cozzle hands an agent its state hooks for one launch, without editing the user's or the
+/// repository's files. The hooks run `cozzle-cli agent-hook --agent <id>` (`agent_hooks`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hooks {
+    None,
+    /// A settings file of cozzle's own named by the agent's documented "system defaults" variable,
+    /// the lowest settings layer. The agent adds hook lists from every layer together, so the user's
+    /// hooks still run. `own` is the agent's own system defaults file on macOS and Linux: when the
+    /// machine has one, cozzle leaves it in effect and adds nothing.
+    SystemDefaults {
+        var: &'static str,
+        own: (&'static str, &'static str),
+    },
+    /// A plugin folder of cozzle's own passed with the documented `--plugin-dir` option.
+    PluginDir,
+    /// A config folder of cozzle's own, named by a documented variable, that the agent searches for
+    /// plugins in addition to the user's folders.
+    ConfigDir(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +98,7 @@ pub static ALL: &[Cli] = &[
         skip: None,
         env: &[],
         guide: Guide::Launch,
+        hooks: Hooks::None,
     },
     Cli {
         id: CODEX,
@@ -87,8 +112,10 @@ pub static ALL: &[Cli] = &[
         skip: None,
         env: &[],
         guide: Guide::Launch,
+        hooks: Hooks::None,
     },
-    // https://geminicli.com/docs/cli/cli-reference, /docs/cli/session-management, /docs/reference/configuration
+    // https://geminicli.com/docs/cli/cli-reference, /docs/cli/session-management, /docs/reference/configuration,
+    // /docs/hooks, /docs/hooks/reference
     Cli {
         id: GEMINI,
         label: "Gemini CLI",
@@ -96,8 +123,7 @@ pub static ALL: &[Cli] = &[
         path_marks: &["/@google/gemini-cli/"],
         icon: ("bot", 0x4285F4),
         deep: None,
-        // Off by default: `general.enableNotifications` in the user's settings turns on OSC 9/777.
-        attention: Attention::Notify,
+        attention: Attention::Hooks,
         resume: &["--resume", "latest"],
         skip: Some((
             &["--approval-mode=yolo"],
@@ -105,9 +131,17 @@ pub static ALL: &[Cli] = &[
         )),
         env: &[],
         guide: Guide::Install,
+        hooks: Hooks::SystemDefaults {
+            var: "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
+            own: (
+                "/Library/Application Support/GeminiCli/system-defaults.json",
+                "/etc/gemini-cli/system-defaults.json",
+            ),
+        },
     },
     // https://opencode.ai/docs/cli/ (the permission flag is documented only for `run`).
     // `--continue` ("continue the last session") is in `opencode --help`.
+    // Plugins: https://opencode.ai/v1/docs/plugins, OPENCODE_CONFIG_DIR: https://opencode.ai/v1/docs/config
     Cli {
         id: "opencode",
         label: "OpenCode",
@@ -115,11 +149,12 @@ pub static ALL: &[Cli] = &[
         path_marks: &[],
         icon: ("bot", 0x8E8E93),
         deep: None,
-        attention: Attention::Activity,
+        attention: Attention::Hooks,
         resume: &["--continue"],
         skip: None,
         env: &[],
         guide: Guide::None,
+        hooks: Hooks::ConfigDir("OPENCODE_CONFIG_DIR"),
     },
     // https://cursor.com/docs/cli/reference/parameters, /docs/cli/reference/configuration
     // The docs name the command `agent`; only `cursor-agent` and its install folder are specific enough to detect.
@@ -137,6 +172,7 @@ pub static ALL: &[Cli] = &[
         skip: Some((&["--force"], &["--force", "-f", "--yolo"])),
         env: &[],
         guide: Guide::None,
+        hooks: Hooks::None,
     },
     // https://ampcode.com/docs/cli/settings, https://ampcode.com/docs/threads
     Cli {
@@ -152,6 +188,7 @@ pub static ALL: &[Cli] = &[
         skip: None,
         env: &[("AMP_FORCE_BEL", "1")],
         guide: Guide::None,
+        hooks: Hooks::None,
     },
     // https://aider.chat/docs/config/options.html
     Cli {
@@ -166,9 +203,11 @@ pub static ALL: &[Cli] = &[
         skip: Some((&["--yes-always"], &["--yes-always"])),
         env: &[],
         guide: Guide::None,
+        hooks: Hooks::None,
     },
     // https://docs.github.com/en/copilot/reference/cli-command-reference,
-    // /copilot/reference/copilot-cli-reference/cli-config-dir-reference
+    // /copilot/reference/copilot-cli-reference/cli-config-dir-reference,
+    // /copilot/reference/hooks-configuration, /copilot/reference/copilot-cli-reference/cli-plugin-reference
     Cli {
         id: "copilot",
         label: "GitHub Copilot CLI",
@@ -176,8 +215,7 @@ pub static ALL: &[Cli] = &[
         path_marks: &["/@github/copilot/"],
         icon: ("bot", 0x8957E5),
         deep: None,
-        // `terminalNotifications` in the user's settings turns on OSC 777.
-        attention: Attention::Notify,
+        attention: Attention::Hooks,
         resume: &["--continue"],
         skip: Some((
             &["--allow-all"],
@@ -185,8 +223,10 @@ pub static ALL: &[Cli] = &[
         )),
         env: &[],
         guide: Guide::None,
+        hooks: Hooks::PluginDir,
     },
-    // https://github.com/QwenLM/qwen-code/blob/main/docs/users/configuration/settings.md, .../features/headless.md
+    // https://github.com/QwenLM/qwen-code/blob/main/docs/users/configuration/settings.md, .../features/headless.md,
+    // .../features/hooks.md
     Cli {
         id: "qwen",
         label: "Qwen Code",
@@ -194,8 +234,7 @@ pub static ALL: &[Cli] = &[
         path_marks: &["/@qwen-code/qwen-code/"],
         icon: ("bot", 0x615CED),
         deep: None,
-        // `general.terminalBell` is on by default.
-        attention: Attention::Bell,
+        attention: Attention::Hooks,
         resume: &["--continue"],
         skip: Some((
             &["--approval-mode=yolo"],
@@ -203,6 +242,13 @@ pub static ALL: &[Cli] = &[
         )),
         env: &[],
         guide: Guide::Flag("--append-system-prompt"),
+        hooks: Hooks::SystemDefaults {
+            var: "QWEN_CODE_SYSTEM_DEFAULTS_PATH",
+            own: (
+                "/Library/Application Support/QwenCode/system-defaults.json",
+                "/etc/qwen-code/system-defaults.json",
+            ),
+        },
     },
     // https://goose-docs.ai/docs/guides/environment-variables, .../sessions/session-management
     Cli {
@@ -218,6 +264,7 @@ pub static ALL: &[Cli] = &[
         skip: None,
         env: &[("GOOSE_CLI_BELL", "true")],
         guide: Guide::EnvFile("GOOSE_MOIM_MESSAGE_FILE"),
+        hooks: Hooks::None,
     },
     // https://github.com/charmbracelet/crush (README; its resume flags are only in the source, not documented)
     Cli {
@@ -233,6 +280,7 @@ pub static ALL: &[Cli] = &[
         skip: Some((&["--yolo"], &["--yolo", "-y", "-yy"])),
         env: &[],
         guide: Guide::None,
+        hooks: Hooks::None,
     },
     // https://kiro.dev/docs/reference/cli-commands/, https://kiro.dev/docs/reference/settings/
     Cli {
@@ -249,6 +297,7 @@ pub static ALL: &[Cli] = &[
         skip: None,
         env: &[],
         guide: Guide::None,
+        hooks: Hooks::None,
     },
 ];
 
@@ -342,6 +391,7 @@ impl Cli {
         self.deep.is_none()
             && (self.skip.is_some()
                 || !self.env.is_empty()
+                || self.hooks != Hooks::None
                 || matches!(self.guide, Guide::Flag(_) | Guide::EnvFile(_)))
     }
 }
@@ -382,7 +432,8 @@ mod tests {
             );
             assert!(ALL[..i].iter().all(|o| o.id != c.id), "{}", c.id);
             assert!(c.names.contains(&c.id) || c.deep.is_some(), "{}", c.id);
-            for word in c.resume.iter().chain(c.env.iter().map(|e| &e.1)) {
+            // Resume words are typed into a shell; environment values are quoted by `agent-args`.
+            for word in c.resume.iter().chain(c.env.iter().map(|e| &e.0)) {
                 assert!(
                     word.chars()
                         .all(|ch| ch.is_ascii_alphanumeric() || "-=_.".contains(ch)),
@@ -495,6 +546,7 @@ mod tests {
         assert!(functions.contains(" claude() {"));
         assert!(functions.contains(" gemini() {"));
         assert!(functions.contains(" amp() {"));
-        assert!(!functions.contains(" opencode() {"));
+        assert!(functions.contains(" opencode() {"));
+        assert!(!functions.contains(" kiro-cli() {"));
     }
 }

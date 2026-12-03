@@ -2,11 +2,12 @@
 # Checks the common support for agents other than Claude Code and Codex in a debug app (no screen capture).
 #
 #   scripts/check-other-agents.sh
-#     Starts a debug app with the check-lib.sh sandbox and replaces three stubs with fake agents that print
-#     output, then ask for the user: `gemini` sends an OSC 9 notification, `amp` rings the bell and `qwen`
-#     prints the arguments and environment cozzle launched it with. The state dump must show the agent on the
-#     tab, Working while output runs, Needs Input after the notification or bell, a notification in the list,
-#     and the wait gone after a key. No real agent runs.
+#     Starts a debug app with the check-lib.sh sandbox and replaces stubs with fake agents. `gemini` and
+#     `qwen` run the hooks cozzle hands them (the settings file their system-defaults variable names) with
+#     events in each agent's real format: the dump must show Working, Needs Input with the agent's text, the
+#     wait gone after the answer, a finished-turn notification with the reply, and the model and context in
+#     the status bar. `amp` rings the bell (the heuristic path), `copilot` must get cozzle's plugin folder.
+#     No real agent runs.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,9 +32,44 @@ sleep 60
 SH
   chmod +x "$tmp/stub/$1"
 }
-fake gemini '\033]9;Gemini needs your approval\007'
 fake amp '\007'
-fake qwen ''
+
+# hooked <name> <variable> <events...>: runs the hook command from cozzle's settings file with each event
+# (`fixture key` in the agent's fixture file), printing between them. `ask` waits for a line on stdin.
+jq=$(command -v jq)
+hooked() {
+  name=$1 var=$2
+  shift 2
+  {
+    printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/out/%s.args"\nenv > "%s/out/%s.env"\n' "$tmp" "$name" "$tmp" "$name"
+    printf 'cmd=$("%s" -r ".hooks | to_entries[0].value[0].hooks[0].command" "$%s")\n' "$jq" "$var"
+    printf 'ev() { "%s" -c ".$1" "%s" | sh -c "$cmd"; }\n' "$jq" "$tmp/fixtures/$name.json"
+    printf 'work() { i=0; while [ $i -lt 20 ]; do i=$((i + 1)); printf "working %%s\\n" $i; sleep 0.2; done; }\n'
+    for step in "$@"; do
+      case $step in
+        ask) printf 'echo "fake %s asks"; read -r answer\n' "$name" ;;
+        work) printf 'work\n' ;;
+        *) printf 'ev %s\n' "$step" ;;
+      esac
+    done
+    printf 'echo "fake %s done"; sleep 60\n' "$name"
+  } > "$tmp/stub/$name"
+  chmod +x "$tmp/stub/$name"
+}
+# The real formats (tests/fixtures/agent-hooks), with the chat record moved into this test.
+mkdir -p "$tmp/fixtures"
+cp "$root/tests/fixtures/agent-hooks/gemini-chat.jsonl" "$tmp/fixtures/"
+"$jq" --arg t "$tmp/fixtures/gemini-chat.jsonl" 'map_values(.transcript_path = $t)' \
+  "$root/tests/fixtures/agent-hooks/gemini.json" > "$tmp/fixtures/gemini.json"
+cp "$root/tests/fixtures/agent-hooks/qwen.json" "$tmp/fixtures/"
+hooked gemini GEMINI_CLI_SYSTEM_DEFAULTS_PATH BeforeAgent work BeforeTool Notification ask AfterTool work AfterAgent
+hooked qwen QWEN_CODE_SYSTEM_DEFAULTS_PATH UserPromptSubmit work Notification ask PostToolUseFailure work Stop
+cat > "$tmp/stub/copilot" <<SH
+#!/bin/sh
+printf '%s\n' "\$@" > "$tmp/out/copilot.args"
+sleep 60
+SH
+chmod +x "$tmp/stub/copilot"
 
 : > "$tmp/input"
 HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_TEST_INPUT=$tmp/input \
@@ -73,13 +109,25 @@ until_true() { # name jq-expression dump
 }
 active='(.tabs[] | select(.active))'
 
+# hooked_checks <name> <label> <waiting text> <reply> <model> <context %>
+hooked_checks() {
+  until_true "$1: tab shows the agent" "$active | .agent == \"$1\" and .label == \"$2\"" "$1-0"
+  if grep -q "agent-hook --agent $1" "$(sed -n 's/^[A-Z_]*SYSTEM_DEFAULTS_PATH=//p' "$tmp/out/$1.env")"; then
+    echo "ok   $1: launched with cozzle's hooks in its system defaults file"
+  else echo "FAIL $1: no hooks file in its environment" >&2; fail=1; fi
+  until_true "$1: Working from its hooks" "$active | .agent_state == \"busy\"" "$1-1"
+  until_true "$1: Needs Input with its own text" "$active | .agent_state == {\"waiting\": \"$3\"}" "$1-2"
+  send 'type y' 'key enter'
+  until_true "$1: the answer ends the wait" "$active | .agent_state == \"busy\"" "$1-3"
+  until_true "$1: the finished turn is announced with the reply" "[.alerts[] | select(.body == \"$4\")] | length == 1" "$1-4"
+  # Output that ran up to the end event keeps Working for a few seconds (`stream_step`).
+  until_true "$1: idle after the turn" "$active | .agent_state == null" "$1-6"
+  until_true "$1: model and context in the status bar" \
+    "[.status_bar[] | select(.agent == \"$1\")][0] | .model == $5 and (.gauges[0].percent == \"$6\")" "$1-5"
+}
+
 send 'wait 3000' 'type gemini' 'key enter'
-until_true "gemini: tab shows the agent" "$active | .agent == \"gemini\" and .label == \"Gemini CLI\"" g0
-until_true "gemini: Working while output runs" "$active | .agent_state == \"busy\"" g1
-until_true "gemini: Needs Input after its OSC 9" "$active | .agent_state == {\"waiting\": \"Gemini needs your approval\"}" g2
-check "gemini: the notification is in the list" '[.alerts[] | select(.body == "Gemini needs your approval")] | length == 1' g2
-send 'type y'
-until_true "gemini: a key answers the wait" "$active | .agent_state == null" g3
+hooked_checks gemini "Gemini CLI" 'Action required: Run `npm test`?' "All tests pass." '"gemini-2.5-pro"' 90
 
 send 'key cmd-t' 'wait 2000' 'type amp' 'key enter'
 until_true "amp: tab shows the agent" "$active | .agent == \"amp\"" a0
@@ -88,9 +136,16 @@ until_true "amp: Needs Input after its bell" "$active | .agent_state == {\"waiti
 until_true "amp: a waiting notification follows the bell" "($active | .id) as \$t | [.alerts[] | select(.tab == \$t)] | length >= 1" a2
 
 send 'key cmd-t' 'wait 2000' 'type qwen' 'key enter'
-until_true "qwen: launched with the cozzle note" "$active | .agent == \"qwen\"" q0
+hooked_checks qwen "Qwen Code" "Qwen Code needs your permission to use run_shell_command" "Done: the build is green." null 58
 if [ "$(head -2 "$tmp/out/qwen.args")" = "$(printf -- '--append-system-prompt\n<cozzle_environment>')" ]; then
   echo "ok   qwen: the note is appended to its system prompt"
 else echo "FAIL qwen: arguments were $(head -2 "$tmp/out/qwen.args")" >&2; fail=1; fi
+
+send 'key cmd-t' 'wait 2000' 'type copilot' 'key enter'
+until_true "copilot: tab shows the agent" "$active | .agent == \"copilot\"" c0
+plugin=$(sed -n '2p' "$tmp/out/copilot.args")
+if [ "$(head -1 "$tmp/out/copilot.args")" = "--plugin-dir" ] && grep -q 'agent-hook --agent copilot' "$plugin/hooks.json"; then
+  echo "ok   copilot: launched with cozzle's plugin folder"
+else echo "FAIL copilot: arguments were $(cat "$tmp/out/copilot.args")" >&2; fail=1; fi
 
 exit $fail

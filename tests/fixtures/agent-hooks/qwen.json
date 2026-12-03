@@ -1,0 +1,73 @@
+{
+  "UserPromptSubmit": {
+    "session_id": "a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4",
+    "transcript_path": "/home/dev/.qwen/projects/-home-dev-example-app/chats/a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "UserPromptSubmit",
+    "timestamp": "2026-12-01T11:00:00.000Z",
+    "permission_mode": "default",
+    "prompt_id": "p-1",
+    "prompt": "Make the build green"
+  },
+  "PostToolUseFailure": {
+    "session_id": "a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4",
+    "transcript_path": "/home/dev/.qwen/projects/-home-dev-example-app/chats/a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "PostToolUseFailure",
+    "timestamp": "2026-12-01T11:00:09.000Z",
+    "permission_mode": "default",
+    "tool_name": "run_shell_command",
+    "tool_input": { "command": "npm run build" },
+    "tool_use_id": "toolu_1764586809000_k2j3h4g5f",
+    "error": "exit code 1"
+  },
+  "SubagentPreToolUse": {
+    "session_id": "a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4",
+    "transcript_path": "/home/dev/.qwen/projects/-home-dev-example-app/chats/a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "PreToolUse",
+    "timestamp": "2026-12-01T11:00:10.000Z",
+    "permission_mode": "default",
+    "agent_id": "agent-7",
+    "tool_name": "read_file",
+    "tool_input": { "absolute_path": "/home/dev/example-app/package.json" },
+    "tool_use_id": "toolu_1764586810000_a1b2c3d4e"
+  },
+  "Notification": {
+    "session_id": "a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4",
+    "transcript_path": "/home/dev/.qwen/projects/-home-dev-example-app/chats/a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "Notification",
+    "timestamp": "2026-12-01T11:00:12.000Z",
+    "permission_mode": "default",
+    "message": "Qwen Code needs your permission to use run_shell_command",
+    "title": "Permission needed",
+    "notification_type": "permission_prompt"
+  },
+  "PermissionRequest": {
+    "session_id": "a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4",
+    "transcript_path": "/home/dev/.qwen/projects/-home-dev-example-app/chats/a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "PermissionRequest",
+    "timestamp": "2026-12-01T11:00:12.000Z",
+    "permission_mode": "default",
+    "tool_name": "run_shell_command",
+    "tool_input": { "command": "npm run build" }
+  },
+  "Stop": {
+    "session_id": "a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4",
+    "transcript_path": "/home/dev/.qwen/projects/-home-dev-example-app/chats/a83c2e10-6d4b-4f0e-9b2e-51c0f7e9d3a4.jsonl",
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "Stop",
+    "timestamp": "2026-12-01T11:01:00.000Z",
+    "permission_mode": "default",
+    "prompt_id": "p-1",
+    "stop_hook_active": false,
+    "last_assistant_message": "Done: the build is green.",
+    "context_usage": 0.4213,
+    "context_limit": 131072,
+    "input_tokens": 55222,
+    "background_tasks": [],
+    "crons": []
+  }
+}

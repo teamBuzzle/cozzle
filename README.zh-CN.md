@@ -91,7 +91,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - 重启后，之前在运行的智能体会在原来的标签页中继续会话。
 - 防止睡眠：智能体工作时电脑不会进入睡眠（macOS 和 Linux）。
 - 跳过权限确认：一个可选的开关，默认关闭。
-- 其他终端智能体（Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush, OpenCode）也有标签页名称、工作中状态、根据其自身通知或响铃显示的等待输入，以及在其文档支持时的会话恢复（[详情](docs/wiki/AI-Agents.md#other-terminal-agents)）。
+- 其他终端智能体：Gemini CLI、Qwen Code、GitHub Copilot CLI 和 OpenCode 通过 cozzle 在启动时交给它们的钩子报告工作中、等待输入和完成，Gemini CLI、Qwen Code 和 OpenCode 还会在状态栏显示模型和上下文。Goose、Amp、Aider、Cursor CLI、Kiro CLI 和 Crush 有标签页名称、根据输出显示的工作中，以及根据其自身通知或响铃显示的等待输入。在其文档支持时都有会话恢复；权限卡片仅用于 Claude Code（[详情](docs/wiki/AI-Agents.md#agent-support-levels)）。
 
 **终端**（[详情](docs/wiki/Terminal.md)）
 - 终端标签页基于 Ghostty 终端引擎运行，可以沿用你的 Ghostty 字体和配色。
