@@ -177,8 +177,12 @@ pub fn start() {
 
 /// 새 브라우저 탭이 확장을 쓰게 한다. 확장을 못 쓰는 운영체제에서는 그대로 돌려준다.
 pub fn with_extensions(builder: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
+    // Checked per web view, not only at start: an organization policy that turns extensions off
+    // while the app runs must keep new tabs from loading them.
     #[cfg(target_os = "macos")]
-    if let Some(config) = webkit::webview_configuration() {
+    if crate::policy::current().extensions()
+        && let Some(config) = webkit::webview_configuration()
+    {
         use wry::WebViewBuilderExtMacos as _;
         return builder.with_webview_configuration(config);
     }

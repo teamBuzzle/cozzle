@@ -127,61 +127,63 @@ fn rotate(path: &Path) {
     let _ = fs::rename(path, numbered(1));
 }
 
-/// Arguments of a `cozzle` command as they go into the log. Text that may hold secrets
-/// (typed or filled text, scripts, prompts, flag values named like secrets) becomes "redacted".
+/// Arguments of a `cozzle` command as they go into the log. An allowlist: the command and
+/// subcommand, flag names, values of flags known to be harmless, and positional words that are
+/// element refs, numbers, `self`, a cleaned address for `browser open`, or a known keyword.
+/// Everything else becomes "redacted", so new commands or free text never leak by default.
 pub fn redact_args(args: &[String]) -> Vec<String> {
-    let word = |i: usize| args.get(i).map(String::as_str);
-    // Index of the first free-text word, by command.
-    let text_from = match (word(0), word(1)) {
-        (Some("browser"), Some("fill" | "call")) => Some(3),
-        (Some("browser"), Some("type" | "eval")) => Some(2),
-        (Some("tab"), Some("send" | "run")) => Some(3),
-        (Some("ask"), _) => Some(1),
-        _ => None,
-    };
-    let secret_flag = |a: &str| {
-        let name = a.trim_start_matches('-').split('=').next().unwrap_or("").to_ascii_lowercase();
-        a.starts_with("--")
-            && (["password", "secret", "token", "key", "otp"]
-                .iter()
-                .any(|s| name.contains(s))
-                || ["text", "prompt", "run"].contains(&name.as_str()))
-    };
+    const SAFE_FLAGS: &[&str] = &[
+        "tab", "agent", "direction", "timeout", "max", "lines", "limit", "scope", "count",
+    ];
+    const KEYWORDS: &[&str] = &[
+        "top", "bottom", "up", "down", "left", "right", "fit", "mobile", "tablet", "pc", "tv",
+        "accept", "dismiss", "list", "box", "highlight", "rect", "ellipse", "arrow", "line",
+        "clear", "terminal", "browser", "graph", "self",
+    ];
+    let plain = |a: &str| !a.is_empty() && a.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
+    // Commands whose second word is a subcommand; for the others it is already user text.
+    const WITH_SUB: &[&str] = &["browser", "tab", "worktree", "settings", "git", "workspace", "panel", "agent"];
+    let with_sub = args.first().is_some_and(|c| WITH_SUB.contains(&c.as_str()));
+    let opens = args.first().map(String::as_str) == Some("browser")
+        && args.get(1).map(String::as_str) == Some("open");
     let mut out = Vec::with_capacity(args.len());
-    let mut hide_next = false;
-    let mut positional = 0;
-    for a in args {
-        if hide_next {
-            out.push(REDACTED.to_owned());
-            hide_next = false;
-            continue;
-        }
-        if a.starts_with("--") {
-            if secret_flag(a) {
-                match a.split_once('=') {
-                    Some((flag, _)) => out.push(format!("{flag}={REDACTED}")),
-                    None => {
-                        out.push(a.clone());
-                        // Boolean flags such as `--password-stdin` carry no value.
-                        hide_next = !a.ends_with("-stdin");
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if let Some(flag) = a.strip_prefix("--") {
+            let (name, value) = match flag.split_once('=') {
+                Some((n, v)) => (n, Some(v)),
+                None => (flag, None),
+            };
+            let safe = SAFE_FLAGS.contains(&name);
+            match value {
+                Some(v) => out.push(format!("--{name}={}", if safe { v } else { REDACTED })),
+                None => {
+                    out.push(a.clone());
+                    // A following non-flag word is this flag's value (or, for a switch, a
+                    // positional word): keep it only for a harmless flag.
+                    if let Some(next) = args.get(i + 1).filter(|n| !n.starts_with("--")) {
+                        out.push(if safe { next.clone() } else { REDACTED.to_owned() });
+                        i += 1;
                     }
                 }
-            } else {
-                out.push(clip(a));
             }
-            continue;
-        }
-        let hidden = text_from.is_some_and(|from| positional >= from);
-        positional += 1;
-        out.push(if hidden {
-            REDACTED.to_owned()
-        } else if a.contains("://") {
-            clean_url(a)
+        } else if (i == 0 || (i == 1 && with_sub)) && plain(a) {
+            out.push(a.clone());
+        } else if opens && i == 2 {
+            out.push(clean_url(a));
+        } else if is_ref(a) || a.parse::<u64>().is_ok() || KEYWORDS.contains(&a.as_str()) {
+            out.push(a.clone());
         } else {
-            clip(a)
-        });
+            out.push(REDACTED.to_owned());
+        }
+        i += 1;
     }
     out
+}
+
+fn is_ref(a: &str) -> bool {
+    a.len() > 1 && a.starts_with('e') && a[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
 fn clip(a: &str) -> String {
@@ -265,6 +267,20 @@ mod tests {
         assert_eq!(
             redact_args(&argv(&["tab", "send", "self", "export", "A=1"])),
             ["tab", "send", "self", "redacted", "redacted"]
+        );
+        // Free text of commands the old per-command list missed is redacted too.
+        assert_eq!(
+            redact_args(&argv(&["notify", "deploy key is abc123"])),
+            ["notify", "redacted"]
+        );
+        assert_eq!(
+            redact_args(&argv(&["tab", "rename", "4", "prod db"])),
+            ["tab", "rename", "4", "redacted"]
+        );
+        assert_eq!(redact_args(&argv(&["search", "sk-live"])), ["search", "redacted"]);
+        assert_eq!(
+            redact_args(&argv(&["browser", "scroll", "bottom", "--tab", "2"])),
+            ["browser", "scroll", "bottom", "--tab", "2"]
         );
     }
 

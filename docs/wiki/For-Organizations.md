@@ -44,7 +44,7 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 - Precedence: **policy > user settings > project settings**.
 - In Settings, a row the policy fixes shows the enforced value, cannot be changed and says **Managed by your organization**. The Extensions and Saved logins panels say the same when the policy turns them off.
 - `cozzle settings` (no scope) shows the effective values and ends with `managed`: the keys the policy fixed. `cozzle settings --scope policy` shows only the policy.
-- cozzle reads the policy at startup and each time the window becomes active again. A changed policy needs no restart, except for browser extensions (loaded at startup).
+- cozzle reads the policy at startup and each time the window becomes active again. A changed policy needs no restart. Turning `extensions` off applies to browser tabs opened afterwards; tabs already open keep their extensions until cozzle restarts.
 - Every key is optional. Unknown keys and invalid values are ignored and logged.
 
 ### Keys

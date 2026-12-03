@@ -53,7 +53,7 @@ cozzle settings --scope policy
 |---|---|---|
 | `bypassPermissions` | `false` | **권한 확인 없이 실행**을 끈 채로 고정합니다. |
 | `allowedAgents` | 에이전트 id 목록 | 이 에이전트만 연동합니다. cozzle 안내, 권한 확인 생략 옵션, 실행 환경 변수를 이들에게만 붙입니다. 나머지는 입력한 그대로 돕니다. id: `claude`, `codex`, `gemini`, `copilot`, `qwen`, `goose`, `amp`, `cursor-agent`, `kiro-cli`, `aider`, `crush`, `opencode`([src/agent_cli.rs](../../src/agent_cli.rs)의 `id`). |
-| `extensions` | `false` | 브라우저 확장을 올리지 않고 설치도 막습니다. |
+| `extensions` | `false` | 브라우저 확장을 올리지 않고 설치도 막습니다. 실행 중에 끄면 그 뒤에 여는 브라우저 탭부터 적용되고, 이미 열린 탭은 cozzle을 다시 켜야 확장이 내려갑니다. |
 | `userScripts` | `false` | 사용자 스크립트를 돌리지 않고 설치도 막습니다. |
 | `savedLogins` | `false` | 저장된 로그인을 숨기고, 더할 수 없게 하며, 사용자든 에이전트든 채우지 않습니다. 목록 파일과 키체인 항목은 디스크에 그대로 둡니다. |
 | `updateCheck` | `false` | 자동·수동 업데이트 확인을 모두 막습니다. **업데이트 확인…**은 조직에서 껐다고 알립니다. |
