@@ -152,7 +152,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Substitua uma ocorrência, um arquivo ou tudo.
 
 **Configurações e atualizações** ([detalhes](docs/wiki/Settings.md))
-- Cada configuração pode valer para **Todos os projetos** ou só para **Este projeto**, em um arquivo que sua equipe pode compartilhar.
+- As configurações são suas em todos os projetos. Um projeto pode substituir algumas em um arquivo que sua equipe pode compartilhar.
 - Busque as configurações pelo nome.
 - A interface está em 8 idiomas e segue o idioma do sistema por padrão.
 - **Atualizar Agora** baixa e verifica a nova versão e reinicia de onde você estava, com os terminais ainda rodando (macOS; no Linux, **Baixar**).

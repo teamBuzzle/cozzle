@@ -152,7 +152,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Remplacez une occurrence, un fichier ou tout.
 
 **Réglages et mises à jour** ([détails](docs/wiki/Settings.md))
-- Chaque réglage peut s'appliquer à **Tous les projets** ou seulement à **Ce projet**, dans un fichier que votre équipe peut partager.
+- Les réglages sont les vôtres dans tous les projets. Un projet peut en remplacer certains dans un fichier que votre équipe peut partager.
 - Cherchez un réglage par son nom.
 - L'interface existe en 8 langues et suit la langue du système par défaut.
 - **Mettre à jour** télécharge et vérifie la nouvelle version, puis redémarre là où vous étiez, terminaux toujours actifs (macOS ; sous Linux, **Télécharger**).

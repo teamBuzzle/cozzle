@@ -138,7 +138,7 @@ The cozzle Claude Code plugin (`${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-p
 
 ## Workspace settings file
 
-A `.cozzle/settings.json` in a repository can be written by someone else. cozzle accepts only appearance and convenience settings from it. Skip permission prompts can only be turned off, and the paste and close confirmations can only be turned on. The shell, start page, link handling, sleep prevention, system notifications and the automatic update check change only under **All Projects** (`~/.config/cozzle/settings.json`). cozzle neither reads nor writes the `.cozzle` folder or the file if it is a symbolic link, and it writes the file through a temporary file that replaces it.[^settings] The full list is in [Settings](Settings.md#this-project-and-all-projects).
+A `.cozzle/settings.json` in a repository can be written by someone else. cozzle accepts only appearance and convenience settings from it. Skip permission prompts can only be turned off, and the paste and close confirmations can only be turned on. The shell, start page, link handling, sleep prevention, system notifications and the automatic update check change only in your own settings (`~/.config/cozzle/settings.json`). cozzle neither reads nor writes the `.cozzle` folder or the file if it is a symbolic link, and it writes the file through a temporary file that replaces it.[^settings] The full list is in [Settings](Settings.md#your-settings-and-project-overrides).
 
 ## Agent configuration list
 

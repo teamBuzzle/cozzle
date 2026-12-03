@@ -257,17 +257,11 @@ fn matching(query: &str) -> Vec<(SettingsTab, &'static str, &'static str)> {
 pub(super) mod scope_words {
     use crate::i18n::tr;
 
-    pub fn project() -> &'static str {
-        tr("app.scope_words.project")
-    }
-    pub fn all() -> &'static str {
-        tr("app.scope_words.all")
-    }
     pub fn reset() -> &'static str {
         tr("app.scope_words.reset")
     }
-    pub fn locked() -> &'static str {
-        tr("app.scope_words.locked")
+    pub fn revert() -> &'static str {
+        tr("app.scope_words.revert")
     }
     pub fn created() -> &'static str {
         tr("app.scope_words.created")
@@ -278,17 +272,11 @@ pub(super) mod scope_words {
     pub fn saved_all() -> &'static str {
         tr("app.scope_words.saved_all")
     }
-    pub fn project_wins() -> &'static str {
-        tr("app.scope_words.project_wins")
-    }
     pub fn save_failed() -> &'static str {
         tr("app.scope_words.save_failed")
     }
     pub fn read_failed() -> &'static str {
         tr("app.scope_words.read_failed")
-    }
-    pub fn save_to_all() -> &'static str {
-        tr("app.scope_words.save_to_all")
     }
 }
 
@@ -568,7 +556,9 @@ impl CozzleApp {
                                         .child(tab.label()),
                                 )
                             })
-                            .when(show_scope, |d| d.child(self.render_scope_switch(cx)))
+                            .when(!searching && tab.has_scope(), |d| {
+                                d.children(self.render_project_bar(tab, cx))
+                            })
                             .child(crate::motion::appear(
                                 body,
                                 SharedString::from(if searching {
@@ -756,13 +746,6 @@ impl CozzleApp {
                     .flex_shrink_0()
                     .tooltip(tip(text))
                     .child(icon("info", 12., theme::text_muted()))
-            }))
-            .children(self.locked_here(key).then(|| {
-                div()
-                    .id(SharedString::from(format!("settings-lock-{key}")))
-                    .flex_shrink_0()
-                    .tooltip(tip(scope_words::locked()))
-                    .child(icon("lock", 11., theme::text_muted()))
             }));
         div()
             .flex()
@@ -771,14 +754,6 @@ impl CozzleApp {
             .child(head)
             .children(hint)
             .children(self.scope_tag(key, cx))
-    }
-
-    /// 이 프로젝트에 저장하는 중인데 이 줄은 모든 프로젝트에만 저장되는지.
-    fn locked_here(&self, key: &str) -> bool {
-        !ACTIONS.contains(&key)
-            && self.workspaces.get(self.active_workspace).is_some()
-            && self.settings_scope() == settings::Scope::Workspace
-            && settings::user_only(key)
     }
 
     fn toggle(
@@ -1607,9 +1582,6 @@ impl CozzleApp {
     /// 프로젝트 파일을 읽거나 쓰지 못한 까닭. 있으면 범위 컨트롤 밑에 보이고 저장을 막는다.
     fn settings_problem(&self) -> Option<String> {
         let ws = self.workspaces.get(self.active_workspace)?;
-        if self.settings_scope() != settings::Scope::Workspace {
-            return None;
-        }
         ws.settings
             .error
             .clone()
@@ -1617,65 +1589,30 @@ impl CozzleApp {
             .or_else(|| self.settings_error.clone())
     }
 
-    /// 저장 범위: "모든 프로젝트 | 이 프로젝트" 분절 컨트롤과 무엇을 하는지 한 줄.
-    /// 프로젝트가 없으면 "이 프로젝트"는 고를 수 없다.
-    fn render_scope_switch(&self, cx: &Context<Self>) -> Div {
+    /// The open project's line above a settings page: its name, what its overrides do, and
+    /// **Override…**, a menu of this page's settings the project file may hold. Edits otherwise go to
+    /// your own settings, so there is no per-page switch. None without an open project.
+    fn render_project_bar(&self, tab: SettingsTab, cx: &Context<Self>) -> Option<Div> {
         use scope_words as w;
-        let ws = self.workspaces.get(self.active_workspace);
-        let scope = match ws {
-            Some(_) => self.settings_scope(),
-            None => settings::Scope::User,
-        };
-        let segment = |to: settings::Scope, label: &'static str, enabled: bool| {
-            let on = scope == to;
-            let id = format!("settings-scope-{to:?}");
-            let seg = div()
-                .id(SharedString::from(id.clone()))
-                .flex_1()
-                .h(px(20.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .text_size(px(theme::TEXT_CAPTION))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if on {
-                    rgb(0xFFFFFF)
-                } else {
-                    theme::text_secondary()
-                })
-                .when(on, |s| s.bg(theme::segment_on()))
-                .child(label);
-            if enabled {
-                focusable(seg, &self.settings_focus(&id, cx))
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose_settings_scope(to, cx)))
-            } else {
-                seg.opacity(0.4)
-            }
-        };
-        let track = div()
-            .flex()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(theme::RADIUS_CONTROL))
-            .bg(theme::segment_track())
-            .child(segment(settings::Scope::User, w::all(), true))
-            .child(segment(
-                settings::Scope::Workspace,
-                w::project(),
-                ws.is_some(),
-            ));
-        let hint: SharedString = match (ws, scope) {
-            (None, _) => tr("app.scope_words.hint_none").into(),
-            (Some(ws), settings::Scope::Workspace) => {
-                tr_args("app.scope_words.hint_project", &[("name", &ws.name)]).into()
-            }
-            (Some(_), settings::Scope::User) => tr("app.scope_words.hint_all").into(),
-        };
-        // 프로젝트 파일을 만들면 몇 초 동안 설명 자리에 알린다. 아래 줄이 밀리지 않는다.
-        let created = ws
-            .zip(self.settings_notice.as_ref().filter(|n| n.key.is_none()))
-            .map(|(ws, n)| {
+        let ws = self.workspaces.get(self.active_workspace)?;
+        let policy = crate::policy::current();
+        let open: Vec<(&'static str, &'static str)> = SECTIONS
+            .iter()
+            .filter(|s| s.tab == tab)
+            .flat_map(|s| s.rows.iter().copied())
+            .filter(|(key, _)| {
+                !ACTIONS.contains(key)
+                    && !settings::user_only(key)
+                    && !policy.locks(key)
+                    && !ws.settings.has(key)
+            })
+            .collect();
+        // Creating the project file shows here for a few seconds, with Show.
+        let created = self
+            .settings_notice
+            .as_ref()
+            .filter(|n| n.key.is_none())
+            .map(|n| {
                 let root = ws.root.clone();
                 crate::motion::appear(
                     div()
@@ -1704,37 +1641,62 @@ impl CozzleApp {
                 )
                 .into_any_element()
             });
-        div()
-            .mb(px(6.))
+        let name = div()
             .flex()
             .flex_col()
-            .gap(px(4.))
-            .child(track)
+            .gap(px(1.))
+            .min_w(px(0.))
             .child(
                 div()
-                    .px(px(2.))
-                    .min_h(px(16.))
-                    .child(created.unwrap_or_else(|| caption(hint).into_any_element())),
-            )
-            .children(self.settings_problem().map(|e| {
-                div()
-                    .px(px(2.))
                     .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(status_line(e, true))
-                    .child(
-                        div()
-                            .id("save-to-user")
-                            .text_size(px(theme::TEXT_CAPTION))
-                            .text_color(theme::accent())
-                            .hover(|d| d.underline())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.choose_settings_scope(settings::Scope::User, cx)
-                            }))
-                            .child(w::save_to_all()),
-                    )
-            }))
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(theme::TEXT_SMALL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(icon("folder", 12., theme::text_muted()))
+                    .child(ws.name.clone()),
+            )
+            .child(created.unwrap_or_else(|| {
+                caption(tr("app.scope_words.bar_caption")).into_any_element()
+            }));
+        let button = (!open.is_empty() && ws.settings.error.is_none()).then(|| {
+            let hint = tr_args("app.scope_words.override_tip", &[("name", &ws.name)]);
+            self.settings_button("settings-override", tr("app.scope_words.override"), cx)
+                .flex_shrink_0()
+                .tooltip(move |_, cx| cx.new(|_| Tip(hint.clone().into())).into())
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    let list = open
+                        .iter()
+                        .map(|&(key, title)| {
+                            menu::item(tr(title), move |this: &mut CozzleApp, _, cx| {
+                                this.override_setting(key, cx)
+                            })
+                        })
+                        .collect();
+                    this.open_menu(event.position(), list, cx);
+                }))
+        });
+        Some(
+            div()
+                .mb(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .px(px(10.))
+                        .py(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.))
+                        .rounded(px(theme::RADIUS_CONTROL))
+                        .bg(theme::segment_track())
+                        .child(name)
+                        .children(button),
+                )
+                .children(self.settings_problem().map(|e| status_line(e, true).px(px(2.)))),
+        )
     }
 
     /// 이름 밑에 붙는 값의 출처 한 줄. `key`는 settings.json의 키(브라우저는 `browser.zoom`처럼).
@@ -1794,26 +1756,28 @@ impl CozzleApp {
                     .into_any_element()
             });
         }
-        // 프로젝트 값이 있는 줄의 한마디("이 프로젝트 값이 우선")는 "이 프로젝트" 자리에 바꿔 넣는다.
+        // An overridden row names the project it applies to, with Revert back to your setting.
         let id = format!("settings-reset-{key}");
         let reset = div()
             .id(SharedString::from(id.clone()))
             .flex_shrink_0()
-            .size(px(16.))
-            .flex()
-            .items_center()
-            .justify_center()
+            .px(px(4.))
             .rounded(px(4.))
-            .hover(|d| d.bg(theme::control_hover()))
+            .text_color(theme::text_secondary())
+            .hover(|d| d.bg(theme::control_hover()).text_color(theme::text()))
             .tooltip(tip(w::reset()));
+        let name: SharedString = ws.name.clone().into();
         Some(
             line()
                 .text_color(theme::accent())
                 .child(dot())
-                .child(text(notice.map_or(w::project(), |n| n.text)))
+                .child(match notice {
+                    Some(n) => text(n.text),
+                    None => div().child(name).into_any_element(),
+                })
                 .child(
                     focusable(reset, &self.settings_focus(&id, cx))
-                        .child(icon("rotate-ccw", 11., theme::text_muted()))
+                        .child(w::revert())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.reset_workspace_setting(key, cx)

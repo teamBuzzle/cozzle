@@ -152,7 +152,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Ersetze einen Treffer, eine Datei oder alles.
 
 **Einstellungen und Updates** ([Details](docs/wiki/Settings.md))
-- Jede Einstellung kann für **Alle Projekte** oder nur für **Dieses Projekt** gelten, in einer Datei, die dein Team teilen kann.
+- Einstellungen sind deine, in jedem Projekt. Ein Projekt kann einige davon in einer Datei überschreiben, die dein Team teilen kann.
 - Durchsuche die Einstellungen nach Namen.
 - Die Oberfläche gibt es in 8 Sprachen; standardmäßig folgt sie der Systemsprache.
 - **Jetzt aktualisieren** lädt die neue Version, prüft sie und startet dort neu, wo du warst, während die Terminals weiterlaufen (macOS; unter Linux **Herunterladen**).

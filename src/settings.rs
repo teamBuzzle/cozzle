@@ -461,13 +461,6 @@ fn strip_jsonc(text: &str) -> String {
     kept
 }
 
-/// 설정을 어느 파일에 쓸지.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Scope {
-    User,
-    Workspace,
-}
-
 // 보안 원칙: 워크스페이스 파일(`.cozzle/settings.json`)은 받아 온 저장소에 들어 있을 수 있어 믿을 수 없는 입력이다.
 // 그래서 허용 목록으로만 받는다. 겉모습·편의 항목은 어떤 값이든, 보호 항목은 더 안전한 값으로만 받고,
 // 나머지(셸·셸 인자처럼 명령을 돌리게 하는 것, 시작 페이지·링크 처리처럼 이동을 정하는 것, 앱 전체에 하나뿐인 것)는
@@ -522,27 +515,39 @@ pub fn user_only(key: &str) -> bool {
     !WORKSPACE_KEYS.contains(&key) && safer_value(key).is_none()
 }
 
-/// 바뀐 값 하나가 실제로 저장되는 곳.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Target {
-    /// 이 프로젝트 파일.
-    Project,
-    /// 모든 프로젝트 파일. 사용자가 고른 대로.
-    Global,
-    /// 프로젝트 파일에 둘 수 없는 키라 고른 곳과 상관없이 모든 프로젝트 파일.
-    Locked,
-    /// 보호 항목을 느슨하게 바꾼 값이라 모든 프로젝트 파일(프로젝트 값은 지운다).
-    Looser,
+/// Splits changed keys between the project file and the user file. Your own setting is the default;
+/// a key this project already overrides keeps editing the override. A weaker safeguard value cannot stay
+/// in a project file, so it becomes your setting and the override goes (`moved`).
+/// Returns (project changes, user changes, moved keys). Pass the project changes to `Overlay::update`,
+/// which drops the keys it cannot hold.
+#[allow(dead_code)] // app only
+pub fn split_changes(
+    overlay: &Overlay,
+    changes: BTreeMap<String, Value>,
+) -> (BTreeMap<String, Value>, BTreeMap<String, Value>, Vec<String>) {
+    let (project, mut user): (BTreeMap<_, _>, BTreeMap<_, _>) =
+        changes.into_iter().partition(|(key, _)| overlay.has(key));
+    let moved: Vec<String> = project
+        .iter()
+        .filter(|(key, value)| !allowed(key, value))
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in &moved {
+        user.insert(key.clone(), project[key].clone());
+    }
+    (project, user, moved)
 }
 
-/// 설정 화면이 `scope`를 고른 채 `key`를 `value`로 바꿀 때 어디에 쓰는지.
-pub fn target(scope: Scope, key: &str, value: &Value) -> Target {
-    match scope {
-        _ if user_only(key) => Target::Locked,
-        Scope::User => Target::Global,
-        Scope::Workspace if allowed(key, value) => Target::Project,
-        Scope::Workspace => Target::Looser,
+/// The value a new project override of `key` starts with: the value in use, or for a safeguard its
+/// safer value. `None` for a key a project file cannot hold.
+#[allow(dead_code)] // app only
+pub fn override_value(key: &str, shown: &Settings) -> Option<Value> {
+    if user_only(key) {
+        return None;
     }
+    safer_value(key)
+        .map(Value::Bool)
+        .or_else(|| flat(&shown.to_json()).remove(key))
 }
 
 /// 설정 JSON을 점으로 이은 키(`browser.zoom`) 한 줄씩으로 편다.
@@ -1343,10 +1348,6 @@ mod tests {
         assert!(shown.changes(&pick).contains_key("terminalTheme"));
         // 터미널 따르기는 사용자 설정에만 둔다.
         assert!(user_only(FOLLOW_KEY) && !super::allowed(FOLLOW_KEY, &json!(true)));
-        assert_eq!(
-            target(Scope::Workspace, FOLLOW_KEY, &json!(false)),
-            Target::Locked
-        );
     }
 
     #[test]
@@ -1513,41 +1514,26 @@ mod tests {
     }
 
     #[test]
-    fn save_target_follows_scope_and_allowlist() {
-        use Scope::{User, Workspace};
-        // 겉모습 항목은 고른 곳에.
-        assert_eq!(
-            target(Workspace, "terminalFontSize", &json!(18)),
-            Target::Project
-        );
-        assert_eq!(target(User, "terminalFontSize", &json!(18)), Target::Global);
-        // 프로젝트 파일에 둘 수 없는 항목은 어느 쪽을 골라도 모든 프로젝트에.
-        for key in [
-            "terminalShell",
-            "keepAwake",
-            "browser.startPage",
-            "updateCheck",
-        ] {
-            assert_eq!(target(Workspace, key, &json!(true)), Target::Locked);
-            assert_eq!(target(User, key, &json!(true)), Target::Locked);
-        }
-        // 보호 항목은 조이는 값만 이 프로젝트에, 느슨한 값은 모든 프로젝트로 돌린다.
-        assert_eq!(
-            target(Workspace, "bypassPermissions", &json!(false)),
-            Target::Project
-        );
-        assert_eq!(
-            target(Workspace, "bypassPermissions", &json!(true)),
-            Target::Looser
-        );
-        assert_eq!(
-            target(Workspace, "terminalPasteWarning", &json!(false)),
-            Target::Looser
-        );
-        assert_eq!(
-            target(User, "terminalPasteWarning", &json!(false)),
-            Target::Global
-        );
+    fn changes_go_to_your_setting_unless_the_project_overrides_the_key() {
+        let mut overlay = Overlay::default();
+        overlay.values.insert("terminalFontSize".into(), json!(15));
+        overlay.values.insert("terminalPasteWarning".into(), json!(true));
+        let changes = BTreeMap::from([
+            ("terminalFontSize".to_owned(), json!(18)),
+            ("terminalTheme".to_owned(), json!("light")),
+            ("terminalPasteWarning".to_owned(), json!(false)),
+        ]);
+        let (project, user, moved) = split_changes(&overlay, changes);
+        assert_eq!(project.keys().collect::<Vec<_>>(), ["terminalFontSize", "terminalPasteWarning"]);
+        // A weaker safeguard leaves the project and becomes your setting.
+        assert_eq!(user.keys().collect::<Vec<_>>(), ["terminalPasteWarning", "terminalTheme"]);
+        assert_eq!(moved, ["terminalPasteWarning"]);
+        // Overrides start from the value in use; safeguards from their safer value; user-only keys never.
+        let shown = Settings::from_json(&json!({"terminalFontSize": 16, "bypassPermissions": true}));
+        assert_eq!(override_value("terminalFontSize", &shown), Some(json!(16.0)));
+        assert_eq!(override_value("bypassPermissions", &shown), Some(json!(false)));
+        assert_eq!(override_value("terminalShell", &shown), None);
+        assert_eq!(override_value("language", &shown), None);
     }
 
     #[test]

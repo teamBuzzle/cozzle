@@ -170,7 +170,7 @@ cozzle reads, in Ghostty's order, `config.ghostty` and `config` in `$XDG_CONFIG_
 | `copy-on-select` | Copy on select |
 | `window-padding-x` (or `-y`), `window-padding-balance` | No row; used as the terminal padding |
 
-- A value you set in cozzle, for all projects or for this project, wins over Ghostty. Rows filled from Ghostty show a blue dot and **Ghostty**.
+- A value you set in cozzle, your own or a project override, wins over Ghostty. Rows filled from Ghostty show a blue dot and **Ghostty**.
 - Themes are found in `~/.config/ghostty/themes/` and in the installed Ghostty app. `light:` and `dark:` follow the macOS appearance.
 - The row under the switch shows the file that was read. cozzle reads it again when the file changes, or when you click **Reload**.
 - If the Ghostty font is not installed, cozzle uses the next installed Ghostty font or the default font, and shows the missing font name.

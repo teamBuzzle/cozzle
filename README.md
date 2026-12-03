@@ -152,7 +152,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Replace one match, one file or everything.
 
 **Settings and updates** ([details](docs/wiki/Settings.md))
-- Every setting can apply to **All Projects** or only to **This Project**, in a file your team can share.
+- Settings are yours in every project. A project can override some of them in a file your team can share.
 - Search the settings by name.
 - The interface comes in 8 languages and follows the system language by default.
 - **Update Now** downloads and checks the new version and restarts where you were, with terminals still running (macOS; Linux offers **Download**).

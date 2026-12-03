@@ -272,7 +272,7 @@ cozzle settings get browser.zoom
 cozzle settings --scope workspace
 ```
 
-에이전트 안내에는 설정 파일을 직접 고치지 말고 사용자에게 부탁하라고 적혀 있습니다. 범위 규칙은 [설정](Settings-ko.md#이-프로젝트와-모든-프로젝트)에 있습니다.
+에이전트 안내에는 설정 파일을 직접 고치지 말고 사용자에게 부탁하라고 적혀 있습니다. 범위 규칙은 [설정](Settings-ko.md#내-설정과-프로젝트-값)에 있습니다.
 
 ## 그 밖
 

@@ -537,7 +537,7 @@ impl CozzleApp {
                 let args = input.read(cx).value().trim().to_owned();
                 // Leaving the field without a change must not push settings to every terminal again.
                 if args != this.user_settings.shell_args {
-                    this.write_settings(settings::Scope::User, cx, |s| s.shell_args = args);
+                    this.write_settings(cx, |s| s.shell_args = args);
                 }
             }
         })
@@ -572,7 +572,7 @@ impl CozzleApp {
                 }
                 crate::update::UpdateEvent::Later(tag) => {
                     let tag = tag.clone();
-                    this.write_settings(settings::Scope::User, cx, |s| s.update_later = Some(tag));
+                    this.write_settings(cx, |s| s.update_later = Some(tag));
                 }
                 // 멈출 프로그램을 모아 카드에서 확인받는다. 저장하지 않은 글은 묻지 않고 복원 파일에 남긴다.
                 crate::update::UpdateEvent::Restart => {
@@ -1025,77 +1025,57 @@ impl CozzleApp {
         self.change_settings(cx, |s| s.terminal_font_size = size);
     }
 
-    /// 설정 화면이 고르고 있는 파일(사용자·워크스페이스)에 설정을 바꿔 쓴다.
+    /// Changes a setting from the Settings screen. See `write_settings` for where it is saved.
     fn change_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
-        self.write_settings(self.settings_scope(), cx, change);
+        self.write_settings(cx, change);
     }
 
-    /// 화면에 보이는 실제 값에 `change`를 해 보고, 바뀐 키마다 `settings::target`이 정한 파일에 쓴다.
-    /// 프로젝트 파일에는 바뀐 키만 남기고, 파일은 프로젝트 값이 처음 생길 때 만든다.
-    fn write_settings(
-        &mut self,
-        scope: settings::Scope,
-        cx: &mut Context<Self>,
-        change: impl FnOnce(&mut Settings),
-    ) {
+    /// Applies `change` to the values in use and saves each changed key: your own setting, unless this
+    /// project overrides that key (`settings::split_changes`).
+    fn write_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         let w = self.active_workspace;
         let before = self.settings_for(w);
         let mut after = before.clone();
         change(&mut after);
         let changes = before.changes(&after);
-        let scope = if w < self.workspaces.len() {
-            scope
-        } else {
-            settings::Scope::User
+        let (project, user, moved) = match self.workspaces.get(w) {
+            Some(ws) => settings::split_changes(&ws.settings, changes),
+            None => (Default::default(), changes, Vec::new()),
         };
-        let targets: Vec<_> = changes
-            .iter()
-            .map(|(key, value)| (key.clone(), settings::target(scope, key, value)))
-            .collect();
-        let global: std::collections::BTreeMap<_, _> = changes
-            .iter()
-            .zip(&targets)
-            .filter(|(_, (_, to))| *to != settings::Target::Project)
-            .map(|((key, value), _)| (key.clone(), value.clone()))
-            .collect();
         let mut error = None;
-        if !global.is_empty() {
-            self.user_settings = self.user_settings.with_values(&global);
+        if !user.is_empty() {
+            self.user_settings = self.user_settings.with_values(&user);
             error = self.user_settings.save().err();
             self.user_stamp = settings::user_stamp();
         }
-        let (mut notice, mut project_error) = (None, None);
-        if let Some(ws) = self.workspaces.get_mut(w) {
-            let existed = ws.settings.exists();
-            if scope == settings::Scope::Workspace {
-                project_error = ws.settings.update(&ws.root, &changes).err();
-                if !existed && ws.settings.exists() {
-                    notice = Some((None, scope_words::created()));
-                }
-            }
-            // 고른 곳과 다른 곳에 썼거나, 써도 이 프로젝트 값에 가려 보이지 않을 때 그 줄에 알린다.
-            notice = notice.or_else(|| {
-                targets.iter().rev().find_map(|(key, to)| match to {
-                    settings::Target::Looser => Some((Some(key.clone()), scope_words::saved_all())),
-                    settings::Target::Global if ws.settings.has(key) => {
-                        Some((Some(key.clone()), scope_words::project_wins()))
-                    }
-                    _ => None,
-                })
-            });
-        }
-        // 저장을 막고 알린다. 모든 프로젝트에 저장할지는 사용자가 설정 화면 위에서 고른다.
-        if let Some(e) = project_error {
-            let target = self
-                .workspaces
-                .get(w)
-                .map(|ws| crate::notify::Target::Settings(ws.root.clone()));
+        if !project.is_empty()
+            && let Some(ws) = self.workspaces.get_mut(w)
+            && let Err(e) = ws.settings.update(&ws.root, &project)
+        {
+            let target = Some(crate::notify::Target::Settings(ws.root.clone()));
             self.alert_at(target, scope_words::save_failed(), e.clone(), true);
             error = Some(e);
         }
         self.settings_error = error;
-        if let Some((key, text)) = notice {
-            self.show_settings_notice(key, text, cx);
+        if let Some(key) = moved.last() {
+            self.show_settings_notice(Some(key.clone()), scope_words::saved_all(), cx);
+        }
+        self.apply_settings(cx);
+    }
+
+    /// Starts a project override of `key` with the value in use (or a safeguard's safer value).
+    fn override_setting(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(value) = settings::override_value(key, &self.settings) else {
+            return;
+        };
+        let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
+            return;
+        };
+        let existed = ws.settings.exists();
+        let changes = std::collections::BTreeMap::from([(key.to_owned(), value)]);
+        self.settings_error = ws.settings.update(&ws.root, &changes).err();
+        if !existed && ws.settings.exists() {
+            self.show_settings_notice(None, scope_words::created(), cx);
         }
         self.apply_settings(cx);
     }
@@ -1398,11 +1378,7 @@ impl CozzleApp {
         let mut problems = Vec::new();
         for ws in &mut self.workspaces {
             if ws.settings.stale(&ws.root) {
-                let existed = ws.settings.exists();
                 ws.settings = settings::Overlay::load(&ws.root);
-                if ws.settings.exists() != existed {
-                    ws.settings_scope = None;
-                }
                 changed = true;
             }
             if ws.settings.reported {
@@ -4907,7 +4883,7 @@ impl CozzleApp {
 
     fn dismiss_permissions_intro(&mut self, cx: &mut Context<Self>) {
         // 사용자 전용 항목이라 워크스페이스 화면이어도 사용자 설정에 쓴다.
-        self.write_settings(settings::Scope::User, cx, |s| {
+        self.write_settings(cx, |s| {
             s.permissions_intro_seen = true
         });
         cx.notify();
@@ -8888,24 +8864,6 @@ struct SettingsNotice {
 
 /// 설정의 사용자·워크스페이스 범위.
 impl CozzleApp {
-    /// 바꾼 값을 저장할 곳. 워크스페이스가 열려 있으면 기본은 이 프로젝트(`.cozzle/settings.json`)다.
-    fn settings_scope(&self) -> settings::Scope {
-        let Some(ws) = self.workspaces.get(self.active_workspace) else {
-            return settings::Scope::User;
-        };
-        ws.settings_scope.unwrap_or(settings::Scope::Workspace)
-    }
-
-    /// 저장할 곳만 바꾼다. 파일은 만들지 않는다(프로젝트 값이 처음 생길 때 만든다).
-    fn choose_settings_scope(&mut self, scope: settings::Scope, cx: &mut Context<Self>) {
-        self.reload_settings(cx);
-        self.settings_error = None;
-        if let Some(ws) = self.workspaces.get_mut(self.active_workspace) {
-            ws.settings_scope = Some(scope);
-        }
-        cx.notify();
-    }
-
     /// 설정 화면에 보일 값. 저장할 곳과 상관없이 늘 실제로 쓰이는 값(프로젝트 값이 앞선다).
     fn shown(&self) -> &Settings {
         &self.settings

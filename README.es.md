@@ -152,7 +152,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - Reemplaza una coincidencia, un archivo o todo.
 
 **Ajustes y actualizaciones** ([detalles](docs/wiki/Settings.md))
-- Cada ajuste puede aplicarse a **Todos los proyectos** o solo a **Este proyecto**, en un archivo que tu equipo puede compartir.
+- Los ajustes son tuyos en todos los proyectos. Un proyecto puede sobrescribir algunos en un archivo que tu equipo puede compartir.
 - Busca los ajustes por su nombre.
 - La interfaz está en 8 idiomas y sigue el idioma del sistema por defecto.
 - **Actualizar ahora** descarga y verifica la versión nueva y reinicia donde estabas, con las terminales aún en marcha (macOS; en Linux ofrece **Descargar**).

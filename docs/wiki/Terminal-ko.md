@@ -157,7 +157,7 @@ Windows·Linux에서는 `Ctrl+←`·`Ctrl+→`가 낱말 이동입니다. 그 �
 
 ## Ghostty 설정 따르기
 
-Mac에서 Ghostty를 이미 꾸며 두었다면 cozzle 터미널도 그 글꼴과 색을 그대로 쓸 수 있습니다. 설정 → 터미널 → **Ghostty 설정 따르기**를 켭니다. Ghostty 설정 파일이 있으면 처음부터 켜져 있고, 모든 프로젝트에만 두는 설정입니다.[^ghostty]
+Mac에서 Ghostty를 이미 꾸며 두었다면 cozzle 터미널도 그 글꼴과 색을 그대로 쓸 수 있습니다. 설정 → 터미널 → **Ghostty 설정 따르기**를 켭니다. Ghostty 설정 파일이 있으면 처음부터 켜져 있고, 내 설정에만 두는 설정입니다.[^ghostty]
 
 cozzle은 Ghostty와 같은 순서로 `$XDG_CONFIG_HOME/ghostty/`(기본 `~/.config/ghostty/`), 그다음 `~/Library/Application Support/com.mitchellh.ghostty/`의 `config.ghostty`·`config`를 읽고, `config-file`로 붙인 파일도 읽습니다. 읽기만 합니다. 파일 안의 어떤 것도 실행하지 않고, `command`·`keybind`처럼 쓰지 않는 키는 버립니다. 홈 폴더와 Ghostty 앱 밖의 파일은 읽지 않습니다.
 
@@ -170,7 +170,7 @@ cozzle은 Ghostty와 같은 순서로 `$XDG_CONFIG_HOME/ghostty/`(기본 `~/.con
 | `copy-on-select` | 선택하면 복사 |
 | `window-padding-x`(없으면 `-y`), `window-padding-balance` | 줄 없음. 터미널 여백으로 씀 |
 
-- cozzle에서 정한 값(모든 프로젝트든 이 프로젝트든)이 Ghostty 값보다 앞섭니다. Ghostty 값으로 채운 줄에는 파란 점과 **Ghostty**가 붙습니다.
+- cozzle에서 정한 값(내 설정이든 프로젝트 값이든)이 Ghostty 값보다 앞섭니다. Ghostty 값으로 채운 줄에는 파란 점과 **Ghostty**가 붙습니다.
 - 테마는 `~/.config/ghostty/themes/`와 설치된 Ghostty 앱에서 찾습니다. `light:`·`dark:`는 macOS 화면 모드를 따릅니다.
 - 스위치 밑 줄에 읽은 파일이 보입니다. 파일이 바뀌면 다시 읽고, **다시 읽기**를 눌러도 됩니다.
 - Ghostty 글꼴이 설치되어 있지 않으면 설치된 다음 Ghostty 글꼴이나 기본 글꼴을 쓰고, 없는 글꼴 이름을 보입니다.
