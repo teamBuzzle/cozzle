@@ -72,6 +72,9 @@ block2 = "0.6"
 dispatch2 = "0.3"
 # 로그인 정보의 비밀번호를 키체인에 둔다. 이미 다른 의존성이 쓰는 판이다.
 security-framework = "3.7"
+# Managed policy from configuration profiles (CFPreferences). Already in the tree through security-framework.
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAlert", "NSApplication", "NSButton", "NSCell", "NSControl", "NSGraphics", "NSResponder", "NSTextField", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSArray", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSLocale", "NSObject", "NSSet", "NSString", "NSURL", "NSURLRequest", "NSUserNotification"] }

@@ -475,6 +475,7 @@ impl CozzleApp {
         #[cfg(not(unix))]
         let known = None;
         let caller = known.or(request.tab).and_then(|id| self.find_tab(id));
+        self.audit_command(&request.args, caller, cx);
         let answer = match args.word(0) {
             Some("status") => Answer::Now(Ok(self.status_json(cx))),
             Some("browser") if args.word(1) == Some("login") && args.word(2) == Some("save") => {
@@ -583,7 +584,36 @@ impl CozzleApp {
         if let Some(mut secret) = secret {
             secret.wipe();
         }
+        crate::audit::set_caller(None);
         cx.notify();
+    }
+
+    /// Logs the command (secrets redacted) and remembers its actor for the events it causes.
+    /// Permission hooks (`ask`) are logged when the user answers them instead.
+    fn audit_command(&self, args: &[String], caller: Option<(usize, usize)>, cx: &App) {
+        let agent = caller
+            .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.as_ref())
+            .and_then(|term| Self::terminal_cli(term, cx))
+            .map(|c| c.id);
+        let actor = crate::audit::actor(agent);
+        let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
+        let root = caller.map(|(w, _)| self.workspaces[w].root.as_path());
+        crate::audit::set_caller(Some((actor.clone(), tab)));
+        let word = |i: usize| args.get(i).map(String::as_str);
+        if word(0) == Some("ask") {
+            return;
+        }
+        let detail = json!({ "args": crate::audit::redact_args(args) });
+        crate::audit::record(root, tab, actor.clone(), "cli", detail);
+        let url = match (word(0), word(1)) {
+            (Some("browser"), Some("open")) => word(2),
+            (Some("open-url"), url) => url,
+            _ => None,
+        };
+        if let (Some(_), Some(url)) = (agent, url) {
+            let detail = json!({ "url": crate::audit::clean_url(url) });
+            crate::audit::record(root, tab, actor, "browser.navigate", detail);
+        }
     }
 
     fn caller_workspace(&self, caller: Option<(usize, usize)>) -> usize {
@@ -1826,6 +1856,9 @@ impl CozzleApp {
         let refusal = reply.clone();
         let ask = self.settings_for(w).browser.agent_login_confirm
             && !crate::logins::agent_allowed(&login.origin, &login.username);
+        // The fill may run after the user confirms, when the command's caller is gone.
+        let (audit_actor, audit_tab) = crate::audit::caller();
+        let audit_root = self.workspaces[w].root.clone();
         let run = move |this: &mut Self, cx: &mut Context<Self>| {
             // 허락을 기다리는 사이 탭이 옮겨 갔을 수 있어, 비밀값을 꺼내기 전에 탭 주소를 다시 본다.
             // 아직 열리는 중이면 채우기 전에 기다리므로 여기서는 사이트만 본다.
@@ -1842,6 +1875,13 @@ impl CozzleApp {
                     return;
                 }
             };
+            crate::audit::record(
+                Some(&audit_root),
+                audit_tab,
+                audit_actor,
+                "login.fill",
+                json!({ "site": login.origin, "account": login.username }),
+            );
             // 채운 브라우저 탭. 알림을 누르면 그 탭으로 간다.
             let tab = this
                 .workspaces

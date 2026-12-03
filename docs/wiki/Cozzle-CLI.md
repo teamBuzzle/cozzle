@@ -259,10 +259,11 @@ Columns of `agent config`: `tool` (claude, codex), `kind` (instructions, setting
 ## Read settings
 
 ```
-cozzle settings [list|get <key>] [--scope user|workspace]
+cozzle settings [list|get <key>] [--scope user|workspace|policy]
 ```
 
-- Without a scope, it shows the values in effect (default ← user ← workspace).
+- Without a scope, it shows the values in effect (default ← user ← workspace ← organization policy). When a policy is set, the list ends with `managed`: the keys and values your organization fixed.
+- `--scope policy` shows only the organization policy. See [For organizations](For-Organizations.md).
 - `--scope user` shows the user file values. `--scope workspace` shows only the keys that `.cozzle/settings.json` overrides.
 - Keys are the names in `settings.json`, such as `terminalFontSize` and `browser.zoom`.
 - It only reads. It reads the settings files directly instead of asking the app, and finds the workspace from the terminal's `COZZLE_WORKSPACE` (or the current folder).[^cli]

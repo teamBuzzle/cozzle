@@ -96,6 +96,9 @@ impl CozzleApp {
 
     /// "Fix with Agent" on the problem starting at `offset` of the active editor.
     pub(super) fn fix_with_agent(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::policy::current().editor_agent_actions() {
+            return self.alert(tr("policy.off"), String::new(), false);
+        }
         let Some(editor) = self.active_editor() else { return };
         let Some((problem, line)) = crate::lsp::problem_text(editor.entity_id(), offset, cx) else {
             return;
@@ -111,6 +114,9 @@ impl CozzleApp {
 
     /// "Ask Agent" on the selection (or the cursor line) of the active editor.
     pub(super) fn ask_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::policy::current().editor_agent_actions() {
+            return self.alert(tr("policy.off"), String::new(), false);
+        }
         let Some(editor) = self.active_editor() else { return };
         let state = editor.read(cx);
         let range = state.selected_range();
@@ -140,6 +146,22 @@ impl CozzleApp {
         let Some(card) = self.agent_card.as_mut() else { return };
         let one_shot = matches!(route, Route::OneShot(_));
         let prompt = ea::prompt(&request, &card.file, &card.region, one_shot);
+        // Code and questions stay out of the log; only what was asked of which agent, where.
+        let (agent, kind) = match &route {
+            Route::Session { agent, .. } => (*agent, "session"),
+            Route::OneShot(agent) => (*agent, "one-shot"),
+        };
+        crate::audit::event(
+            self.workspaces.get(self.active_workspace).map(|ws| ws.root.as_path()),
+            "editor.agent",
+            serde_json::json!({
+                "action": if matches!(request, Request::Fix { .. }) { "fix" } else { "ask" },
+                "agent": format!("{agent:?}").to_lowercase(),
+                "route": kind,
+                "file": card.file.display().to_string(),
+                "lines": [card.region.first, card.region.last],
+            }),
+        );
         match route {
             Route::Session { tab, agent } => {
                 card.state = CardState::Sent { agent, tab };

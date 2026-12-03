@@ -173,6 +173,22 @@ impl CozzleApp {
             return;
         }
         let pending = &self.asks[at];
+        let answer = match &choice {
+            Choice::Allow => "allow",
+            Choice::AllowSession => "allow_session",
+            Choice::Deny => "deny",
+            Choice::Pick(_) => "pick",
+        };
+        let root = pending
+            .tab
+            .and_then(|id| self.find_tab(id))
+            .map(|(w, _)| self.workspaces[w].root.clone());
+        // Tool name only: the request line may hold a command with secrets.
+        let audit = (
+            root,
+            pending.tab,
+            json!({ "tool": pending.ask.tool, "answer": answer, "agent": pending.ask.agent }),
+        );
         if pending.ask.background {
             let allow = matches!(choice, Choice::Allow | Choice::AllowSession);
             let Some(reply) = &pending.reply else {
@@ -217,6 +233,8 @@ impl CozzleApp {
             .detach();
         }
         self.asks.remove(at);
+        let (root, tab, detail) = audit;
+        crate::audit::record(root.as_deref(), tab, crate::audit::actor(None), "permission.answer", detail);
         // 이 요청을 알린 알림은 읽음으로.
         for alert in &mut self.alerts {
             if alert.ask == Some(seq) {

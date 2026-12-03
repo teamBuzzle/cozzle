@@ -181,6 +181,7 @@ impl CozzleApp {
         let origin = worktree::origin_of(root).ok_or_else(|| tr("worktree.error.not_worktree"))?;
         match worktree::merge(root)? {
             Merged::Done { branch, deleted } => {
+                crate::audit::event(Some(&origin), "worktree.merge", json!({ "branch": branch }));
                 self.close_worktree_workspace(root, &origin, cx);
                 self.alert_at(
                     Some(Target::Git(origin.clone())),
@@ -408,7 +409,10 @@ impl CozzleApp {
                     None => 1,
                 };
                 // Check before anything sizes a list by `count`, so a huge value cannot exhaust memory.
-                worktree::fanout_room(0, count)?;
+                // A plain worktree is not a fan-out, so a policy that turns fan-out off leaves it alone.
+                if agent.is_some() || args.has("--count") {
+                    worktree::fanout_room(0, count)?;
+                }
                 if agent.is_some_and(|a| !matches!(a, "claude" | "codex")) {
                     return Err("worktree new --agent claude|codex".into());
                 }
@@ -608,6 +612,12 @@ impl CozzleApp {
                 false,
             );
         }
+        // The prompt is free text and stays out of the audit log.
+        crate::audit::event(
+            Some(origin),
+            "fanout.start",
+            json!({ "agents": agents, "started": started.len() }),
+        );
         Ok(Value::Array(started))
     }
 
@@ -653,7 +663,7 @@ impl CozzleApp {
                         .text_color(theme::text_secondary())
                         .child(format!("{n}")),
                 )
-                .child(button(("fanout-more", i), "plus", total < worktree::MAX_AGENTS, 1))
+                .child(button(("fanout-more", i), "plus", total < worktree::max_agents(), 1))
         };
         Some(
             div()
@@ -816,6 +826,11 @@ impl CozzleApp {
                 return Err(tr("worktree.conflict").into());
             }
         };
+        crate::audit::event(
+            Some(&origin),
+            "worktree.merge",
+            json!({ "branch": branch, "closedOthers": others.closed.len() }),
+        );
         self.close_worktree_workspace(root, &origin, cx);
         for closed in &others.closed {
             self.close_worktree_workspace(closed, &origin, cx);

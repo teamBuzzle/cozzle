@@ -75,7 +75,9 @@ cozzle makes only two kinds of requests on its own: avatar images and the update
 
 Avatar images are kept in `~/.cache/cozzle/avatars-v2/`. A "no image" answer is remembered for a day; network errors are not remembered.
 
-To turn off the automatic update check, turn off Settings → General → **Check for updates automatically**, or set `"updateCheck": false` in `~/.config/cozzle/settings.json`. A workspace `.cozzle/settings.json` cannot turn it off or on. **Check for Updates…** in the menu still works when the setting is off.[^update][^settings]
+To turn off the automatic update check, turn off Settings → General → **Check for updates automatically**, or set `"updateCheck": false` in `~/.config/cozzle/settings.json`. A workspace `.cozzle/settings.json` cannot turn it off or on. **Check for Updates…** in the menu still works when the setting is off. An organization policy `updateCheck` blocks both.[^update][^settings]
+
+Both requests follow `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. On macOS, when the app was opened without them (from the Dock), cozzle passes the system proxy to `curl`. Terminals get proxy and certificate variables unchanged. See [For organizations](For-Organizations.md#proxy-and-company-root-certificates).
 
 cozzle sends no request to get Claude usage. See [How cozzle gets Claude usage](#how-cozzle-gets-claude-usage).
 

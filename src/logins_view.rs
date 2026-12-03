@@ -175,6 +175,9 @@ impl Render for LoginsPanel {
         if !logins::SUPPORTED {
             return root.child(header).child(muted(tr("logins.unsupported")));
         }
+        if !crate::policy::current().saved_logins() {
+            return root.child(div().child(tr("logins.title"))).child(muted(tr("policy.managed")));
+        }
 
         let rows = list.iter().enumerate().map(|(i, login)| {
             let key = (login.origin.clone(), login.username.clone());

@@ -17,6 +17,10 @@ mod i18n;
 #[allow(dead_code)]
 mod settings;
 
+#[path = "../policy.rs"]
+#[allow(dead_code)]
+mod policy;
+
 #[path = "../ghostty.rs"]
 #[allow(dead_code)]
 mod ghostty;
@@ -588,8 +592,10 @@ fn settings_command(args: &[String]) -> Result<Value, String> {
     }
     let user = settings::Settings::load();
     let overlay = settings::Overlay::load(&workspace_root());
-    let all = match scope {
-        None => user.with_overlay(&overlay).to_json(),
+    let managed = policy::current();
+    let mut all = match scope {
+        None => user.with_overlay(&overlay).managed().to_json(),
+        Some("policy") => managed.to_json(),
         Some("user") => user.to_json(),
         Some("workspace") => {
             if let Some(error) = &overlay.error {
@@ -604,6 +610,10 @@ fn settings_command(args: &[String]) -> Result<Value, String> {
             return Err(i18n::tr_args("cli.unknown_scope", &[("scope", &other)]));
         }
     };
+    // Mark what the organization fixed, so an agent does not try to change it.
+    if scope.is_none() && !managed.is_empty() {
+        all["managed"] = managed.to_json();
+    }
     match rest.as_slice() {
         [] | ["list"] => Ok(all),
         ["get", key] => key
@@ -680,7 +690,14 @@ fn agent_args(args: &[String]) -> String {
     let bypass = std::env::var("COZZLE_AGENT_TTY").is_ok_and(|v| v == "1")
         && settings::Settings::load()
             .with_overlay(&settings::Overlay::load(&workspace_root()))
+            .managed()
             .bypass_permissions;
+    // An agent the organization did not allow runs as typed: no guide, no flags, no environment.
+    if !policy::current().agent_allowed(agent) {
+        let mut out = vec![format!("command {path}")];
+        out.extend(user.iter().map(|a| quote(a)));
+        return out.join(" ");
+    }
     // 플러그인을 못 쓰면 예전처럼 긴 안내와 `--settings` 훅을 붙인다.
     let plugin = (agent == "claude" && !CLAUDE_SUBCOMMANDS.contains(&user.first().map(String::as_str).unwrap_or_default()))
         .then(agent_skill::claude_plugin_dir)

@@ -1,5 +1,10 @@
 # Bundle history
 
+## 2026-12-03
+
+* **Create**: For organizations (EN and KO): managed policy read from a macOS configuration profile, `HKLM\Software\Policies\Buzzle\cozzle` or a root-owned `/etc/cozzle/policy.json`, with the keys `bypassPermissions`, `allowedAgents`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `fanOut`, `editorAgentActions`, `auditLog` and `auditLogPath`; the local audit log (JSONL, 0600, 10 MB × 5 rotation) with its event schema and redaction rules; proxy and company root certificates for the app's own requests and for terminals.
+* **Update**: Settings, Cozzle CLI and Security and Privacy (EN and KO): **Audit log** setting, rows locked with **Managed by your organization**, `cozzle settings --scope policy` and the `managed` list, proxy handling of the update check and avatars.
+
 ## 2026-12-01
 
 * **Update**: AI Agents and Settings (EN and KO): new **Other terminal agents** with a support table for Gemini CLI, GitHub Copilot CLI, Qwen Code, Goose, Amp, Cursor CLI, Kiro CLI, Aider, Crush and OpenCode: tab name and icon, **Working** from output, **Needs Input** and the yellow border only from the agent's own notification or bell until you type in the tab, no **Done** guessed from quiet output, keep-awake, documented skip-permission flags and launch variables (`AMP_FORCE_BEL`, `GOOSE_CLI_BELL`), the short note for Qwen Code (`--append-system-prompt`) and Goose (`GOOSE_MOIM_MESSAGE_FILE`), **Settings → Agent → Gemini CLI extension** (install, update, remove), an **Agents** list with what each one supports, and restore with each agent's documented continue command.

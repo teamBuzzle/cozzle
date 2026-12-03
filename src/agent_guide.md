@@ -201,7 +201,7 @@ Other:
 cozzle open <file> [--line N]             # editor tab beside the user's view (like --split); listed: true when there was no room
 cozzle agents [id|self]                   # subagents of that tab's Claude Code or Codex (name, type, state, elapsed, parent)
 cozzle agent config
-cozzle settings [list|get <key>] [--scope user|workspace]  # no scope: effective (default < user < workspace); workspace: only overridden keys; keys as in settings.json (terminalFontSize, browser.zoom)
+cozzle settings [list|get <key>] [--scope user|workspace|policy]  # no scope: effective (default < user < workspace < policy; `managed` lists what the organization fixed, do not ask to change it); workspace: only overridden keys; keys as in settings.json (terminalFontSize, browser.zoom)
 cozzle search <query>                     # git grep in this workspace
 cozzle git status | log [--limit 20] [--repo <rel-path>]  # multi-repo folders: status groups by repo (repo, branch, ahead, behind, changes); log errors with the repo list, pass one via --repo
 cozzle panel <files|scm|search|agent|notifications|settings>  # sessions = agent panel's sessions tab

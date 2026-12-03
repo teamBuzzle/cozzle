@@ -31,6 +31,7 @@ English pages are the default. Each page has a Korean version with the suffix `-
 ## Policies
 
 * [Security and privacy](Security-and-Privacy.md) - What cozzle sends over the network, what it keeps on disk, how the CLI channel is protected, and the license terms.
+* [For organizations](For-Organizations.md) - Managed policy (macOS profile, Windows registry, Linux file), the local audit log and its schema, proxy and company root certificates.
 * [Feedback and issues](Feedback-and-Issues.md) - How to report bugs, request features, ask questions and report security problems, and what the issue labels mean.
 * [Releases and versioning](Releases-and-Versioning.md) - For team members: when releases are made, how versions are chosen, and the commit message format.
 
@@ -50,5 +51,6 @@ English pages are the default. Each page has a Korean version with the suffix `-
 * [단축키](Keyboard-Shortcuts-ko.md) - macOS·Windows·Linux의 cozzle 단축키 전체와 macOS 메뉴 막대를 정리합니다.
 * [설정](Settings-ko.md) - cozzle 설정 항목과 기본값, 설정 파일, cozzle이 쓰는 그 밖의 파일을 정리합니다.
 * [보안과 개인정보](Security-and-Privacy-ko.md) - cozzle이 네트워크로 보내는 것, 디스크에 남기는 것, CLI 통로를 지키는 방식, 라이선스 조건을 정리합니다.
+* [조직에서 쓰기](For-Organizations-ko.md) - 관리 정책(macOS 프로필, Windows 레지스트리, Linux 파일), 로컬 감사 기록과 형식, 프록시와 회사 루트 인증서.
 * [제보와 이슈](Feedback-and-Issues-ko.md) - 버그 제보, 기능 요청, 문의, 보안 문제 제보 방법과 이슈 라벨의 뜻을 정리합니다.
 * [릴리스와 버전](Releases-and-Versioning-ko.md) - 팀원용: 릴리스가 나오는 때, 버전이 정해지는 규칙, 커밋 메시지 형식을 다룹니다.

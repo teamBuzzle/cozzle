@@ -1,0 +1,219 @@
+---
+type: Policy
+title: "For organizations"
+description: "Managed policy (macOS profile, Windows registry, Linux file), the local audit log and its schema, proxy and company root certificates."
+tags: [enterprise, policy, audit, proxy, security]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-03T09:00:00Z" }
+sources:
+  - id: policy
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/policy.rs
+    title: "src/policy.rs"
+  - id: audit
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/audit.rs
+    title: "src/audit.rs"
+  - id: proxy
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/proxy.rs
+    title: "src/proxy.rs"
+  - id: settings
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/settings.rs
+    title: "src/settings.rs"
+  - id: pty-client
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/pty_client.rs
+    title: "src/pty_client.rs"
+  - id: info-plist
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/assets/macos/Info.plist
+    title: "assets/macos/Info.plist"
+---
+
+English | [한국어](For-Organizations-ko.md)
+
+# For organizations
+
+This page is for IT and security teams that deploy cozzle to many computers. It shows how to fix settings with a managed policy, how to collect a local audit log, and how cozzle works behind a proxy with company root certificates.
+
+Example: turn off automatic updates and saved logins for everyone on macOS with a configuration profile ([below](#macos-configuration-profile)), then check on one computer:
+
+```sh
+cozzle settings --scope policy
+```
+
+## Managed policy
+
+A policy is set by IT. cozzle only reads it and never writes it. The user cannot override it.[^policy]
+
+- Precedence: **policy > user settings > project settings**.
+- In Settings, a row the policy fixes shows the enforced value, cannot be changed and says **Managed by your organization**. The Extensions and Saved logins panels say the same when the policy turns them off.
+- `cozzle settings` (no scope) shows the effective values and ends with `managed`: the keys the policy fixed. `cozzle settings --scope policy` shows only the policy.
+- cozzle reads the policy at startup and each time the window becomes active again. A changed policy needs no restart, except for browser extensions (loaded at startup).
+- Every key is optional. Unknown keys and invalid values are ignored and logged.
+
+### Keys
+
+| Key | Type | Effect |
+|---|---|---|
+| `bypassPermissions` | `false` | **Run without permission prompts** is forced off. |
+| `allowedAgents` | list of agent ids | Only these agents are integrated: cozzle adds its guide, the skip-prompts flag and launch variables only for them. Others still run as typed. Ids: `claude`, `codex`, `gemini`, `copilot`, `qwen`, `goose`, `amp`, `cursor-agent`, `kiro-cli`, `aider`, `crush`, `opencode` (the `id` column of [src/agent_cli.rs](../../src/agent_cli.rs)). |
+| `extensions` | `false` | Browser extensions are not loaded and cannot be installed. |
+| `userScripts` | `false` | User scripts do not run and cannot be installed. |
+| `savedLogins` | `false` | Saved logins are hidden, cannot be added and are never filled (by you or an agent). The list and Keychain items stay on disk. |
+| `updateCheck` | `false` | No automatic or manual update check; **Check for Updates…** says it is turned off by your organization. |
+| `fanOut` | number | Most agents one **Try with Several Agents…** run may start (at most 4). `0` turns it off. A plain worktree is still allowed. |
+| `editorAgentActions` | `false` | **Fix with Agent** and **Ask Agent** in the file editor are turned off. |
+| `auditLog` | `true` or `false` | Forces the [audit log](#audit-log) on or off. |
+| `auditLogPath` | absolute path | Where the audit log is written. |
+
+Only the stricter value of a switch is accepted: `"updateCheck": true` in a policy is ignored.
+
+An update channel or a pinned version is not a policy key. To control versions, set `updateCheck` to `false` and deploy the version you want with your software distribution tool.
+
+### macOS configuration profile
+
+cozzle reads managed preferences for its bundle id `tools.buzzle.cozzle` through CFPreferences. Only keys that macOS reports as forced count, so a value someone writes with `defaults write` is ignored. Deliver them with a configuration profile from your device management service (custom settings for the domain `tools.buzzle.cozzle`), or install the profile below by hand to test.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadDisplayName</key><string>cozzle policy</string>
+  <key>PayloadIdentifier</key><string>com.example.cozzle.policy</string>
+  <key>PayloadType</key><string>Configuration</string>
+  <key>PayloadScope</key><string>System</string>
+  <key>PayloadUUID</key><string>6F1E8C52-3D0B-4B1C-9C2A-1A2B3C4D5E01</string>
+  <key>PayloadVersion</key><integer>1</integer>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key><string>tools.buzzle.cozzle</string>
+      <key>PayloadIdentifier</key><string>com.example.cozzle.policy.settings</string>
+      <key>PayloadUUID</key><string>6F1E8C52-3D0B-4B1C-9C2A-1A2B3C4D5E02</string>
+      <key>PayloadVersion</key><integer>1</integer>
+      <key>bypassPermissions</key><false/>
+      <key>allowedAgents</key>
+      <array><string>claude</string><string>codex</string></array>
+      <key>extensions</key><false/>
+      <key>userScripts</key><false/>
+      <key>savedLogins</key><false/>
+      <key>updateCheck</key><false/>
+      <key>fanOut</key><integer>2</integer>
+      <key>editorAgentActions</key><false/>
+      <key>auditLog</key><true/>
+      <key>auditLogPath</key><string>/Users/Shared/cozzle-audit/audit.jsonl</string>
+    </dict>
+  </array>
+</dict>
+</plist>
+```
+
+Replace the identifiers and UUIDs with your own. The values land in `/Library/Managed Preferences/`; you can see them with `defaults read "/Library/Managed Preferences/tools.buzzle.cozzle"`.
+
+### Windows registry
+
+cozzle reads `HKLM\Software\Policies\Buzzle\cozzle` (with `reg query`). Set it with Group Policy preferences or your device management service.
+
+| Value | Type |
+|---|---|
+| `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `auditLog` | `REG_DWORD` (`0` off, `1` on) |
+| `fanOut` | `REG_DWORD` |
+| `allowedAgents` | `REG_MULTI_SZ`, or `REG_SZ` with ids separated by commas |
+| `auditLogPath` | `REG_SZ` |
+
+```reg
+Windows Registry Editor Version 5.00
+
+[HKEY_LOCAL_MACHINE\Software\Policies\Buzzle\cozzle]
+"bypassPermissions"=dword:00000000
+"updateCheck"=dword:00000000
+"savedLogins"=dword:00000000
+"fanOut"=dword:00000002
+"allowedAgents"="claude,codex"
+"auditLog"=dword:00000001
+"auditLogPath"="C:\\ProgramData\\cozzle\\audit.jsonl"
+```
+
+### Linux policy file
+
+cozzle reads `/etc/cozzle/policy.json`. It uses the file only when both the file and `/etc/cozzle` are owned by root and not writable by group or others; otherwise it ignores the file and logs why.
+
+```sh
+sudo mkdir -p /etc/cozzle
+sudo tee /etc/cozzle/policy.json >/dev/null <<'EOF'
+{
+  "bypassPermissions": false,
+  "allowedAgents": ["claude", "codex"],
+  "updateCheck": false,
+  "fanOut": 2,
+  "auditLog": true,
+  "auditLogPath": "/var/log/cozzle/audit.jsonl"
+}
+EOF
+sudo chown -R root:root /etc/cozzle
+sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
+```
+
+The audit log folder must be writable by the user who runs cozzle.
+
+## Audit log
+
+The audit log records what agents do in cozzle, on this computer only. It is off by default. Turn it on in Settings → Agent → **Audit log** (`"auditLog": true`), or force it with the `auditLog` policy.[^audit]
+
+- File: `~/.config/cozzle/audit.jsonl`, or `auditLogPath` (policy first, then user settings). The folder is created with mode 0700 and the file with mode 0600. cozzle does not follow a link at the file's place.
+- Rotation: when the file would pass 10 MB it becomes `audit.jsonl.1`, older files move up to `.5`, and the oldest is deleted.
+- Nothing is sent anywhere. Ship the file with your log collector.
+
+### Event schema
+
+One JSON object per line:
+
+```json
+{"ts":"2026-12-03T09:15:02.123Z","workspace":"/Users/me/src/app","tab":12,"actor":{"kind":"agent","agent":"claude"},"event":"cli","detail":{"args":["browser","fill","e12","redacted"]}}
+```
+
+| Field | Meaning |
+|---|---|
+| `ts` | UTC time, RFC 3339 with milliseconds |
+| `workspace` | Workspace root folder, or `null` |
+| `tab` | cozzle tab id, or `null` |
+| `actor` | `{"kind":"user"}` or `{"kind":"agent","agent":"<id>"}` (the agent running in front of the calling terminal) |
+| `event` | One of the events below |
+| `detail` | Event fields |
+
+| `event` | `detail` | When |
+|---|---|---|
+| `cli` | `args`: the command's words, redacted | Every `cozzle` command sent to the app (permission hooks are logged as `permission.answer` instead) |
+| `browser.navigate` | `url` | An agent opens an address (`cozzle browser open`, or a link a terminal program opens) |
+| `permission.answer` | `tool`, `answer` (`allow`, `allow_session`, `deny`, `pick`), `agent` (subagent type or `null`) | You answer a permission or question card |
+| `login.fill` | `site` (origin), `account` | A saved login is filled, by you or by an agent |
+| `fanout.start` | `agents`, `started` | **Try with Several Agents…** or `cozzle worktree new --agent` |
+| `editor.agent` | `action` (`fix`, `ask`), `agent`, `route` (`session`, `one-shot`), `file`, `lines` | **Fix with Agent** or **Ask Agent** sends code |
+| `worktree.merge` | `branch`, `closedOthers` (when others were closed) | A worktree is merged |
+
+### What is never logged
+
+- Passwords, one-time codes and 2FA secrets. Saved-login events name only the site and account.
+- Text that is typed or filled: `browser fill` and `browser type` text, `browser eval` scripts, `browser call` arguments, `tab send` and `tab run` text, values of `--text`, `--prompt`, `--run` and of any flag named like a password, secret, token or key. Each becomes `"redacted"`.
+- The user info, query and fragment of addresses (`https://host/path` only).
+- Code, questions, prompts and the command line of a permission request.
+
+## Proxy and company root certificates
+
+### Terminals
+
+Terminals get the app's environment unchanged, including `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY` (and lowercase forms) and `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`. Login shells also read your shell startup files, so values set there work as in any terminal.[^pty-client]
+
+### The app's own requests
+
+cozzle itself sends only the update check and avatar requests, both with `curl` (see [Security and privacy](Security-and-Privacy.md#outbound-network-requests)).[^proxy]
+
+- When `HTTPS_PROXY` or `ALL_PROXY` is set, `curl` uses it (and `NO_PROXY`).
+- When the app was opened from the Dock without them, cozzle reads the macOS system proxy (`scutil --proxy`) once per run and passes the HTTPS proxy, or else the SOCKS proxy, with `--proxy`, and the bypass list with `--noproxy`. A proxy auto-configuration (PAC) file is not evaluated; set an explicit HTTPS proxy too.
+- On macOS, `/usr/bin/curl` checks certificates with the system trust store, so a company root certificate installed in the System keychain (for example by a configuration profile) is trusted. On Windows, `curl.exe` uses the Windows certificate store. On Linux, `curl` uses the distribution's CA bundle, or `CURL_CA_BUNDLE` / `SSL_CERT_FILE` when set.
+
+### Browser tabs
+
+Browser tabs use the system web view, so they follow the operating system's proxy settings (including PAC) and certificate store, not the environment variables.
+
+[^policy]: [src/policy.rs](../../src/policy.rs), [src/settings.rs](../../src/settings.rs)
+[^audit]: [src/audit.rs](../../src/audit.rs)
+[^proxy]: [src/proxy.rs](../../src/proxy.rs)
+[^pty-client]: [src/pty_client.rs](../../src/pty_client.rs)

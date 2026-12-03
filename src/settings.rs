@@ -138,6 +138,10 @@ pub struct Settings {
     pub editor_inline_problems: bool,
     /// `EDITOR_AGENTS`의 저장 값. Runs a program, so only the user file sets it.
     pub editor_agent: &'static str,
+    /// Writes a local audit log (JSONL) of agent actions.
+    pub audit_log: bool,
+    /// Audit log file. `None`: `~/.config/cozzle/audit.jsonl`.
+    pub audit_log_path: Option<String>,
     /// 화면 언어(`LANGUAGES`의 저장 값).
     pub language: &'static str,
     /// 상태 줄 사용량 막대가 보여 주는 양(`USAGE_DISPLAYS`의 저장 값).
@@ -757,6 +761,24 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    /// These settings with the organization's policy applied on top (policy > user > project).
+    pub fn managed(self) -> Self {
+        self.with_policy(&crate::policy::current())
+    }
+
+    fn with_policy(mut self, policy: &crate::policy::Policy) -> Self {
+        for (key, value) in policy.setting_values() {
+            match key.as_str() {
+                "bypassPermissions" => self.bypass_permissions = value == &Value::Bool(true),
+                "updateCheck" => self.update_check = value == &Value::Bool(true),
+                "auditLog" => self.audit_log = value == &Value::Bool(true),
+                "auditLogPath" => self.audit_log_path = text(value),
+                _ => {}
+            }
+        }
+        self
+    }
+
     /// 이 설정 위에 워크스페이스 값을 덮어쓴 실제 값.
     pub fn with_overlay(&self, overlay: &Overlay) -> Self {
         self.with_values(&overlay.values)
@@ -828,6 +850,8 @@ impl Settings {
             editor_inline_blame: flag("editorInlineBlame", true),
             editor_inline_problems: flag("editorInlineProblems", true),
             editor_agent: pick(&value["editorAgent"], EDITOR_AGENTS),
+            audit_log: flag("auditLog", false),
+            audit_log_path: text(&value["auditLogPath"]),
             language: pick(&value["language"], LANGUAGES),
             usage_display: pick(&value["usageDisplay"], USAGE_DISPLAYS),
             browser: BrowserSettings::from_json(&value["browser"]),
@@ -940,6 +964,8 @@ impl Settings {
             "editorInlineBlame": self.editor_inline_blame,
             "editorInlineProblems": self.editor_inline_problems,
             "editorAgent": self.editor_agent,
+            "auditLog": self.audit_log,
+            "auditLogPath": self.audit_log_path,
             "language": self.language,
             "usageDisplay": self.usage_display,
             "browser": self.browser.to_json(),
@@ -998,6 +1024,23 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn policy_beats_user_and_project() {
+        let user = Settings::from_json(&json!({ "updateCheck": true, "bypassPermissions": true }));
+        let mut overlay = Overlay::default();
+        overlay.values.insert("bypassPermissions".into(), json!(false));
+        let (policy, _) = crate::policy::Policy::from_json(&json!({
+            "updateCheck": false,
+            "auditLog": true,
+            "auditLogPath": "/var/log/cozzle.jsonl",
+        }));
+        let s = user.with_overlay(&overlay).with_policy(&policy);
+        assert!(!s.update_check && s.audit_log && !s.bypass_permissions);
+        assert_eq!(s.audit_log_path.as_deref(), Some("/var/log/cozzle.jsonl"));
+        // Without a policy the user value stays.
+        assert!(user.clone().with_policy(&Default::default()).update_check);
+    }
 
     #[test]
     fn reads_and_clamps() {

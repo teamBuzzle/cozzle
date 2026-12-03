@@ -82,7 +82,15 @@ pub fn origin_of(url: &str) -> Option<String> {
     Some(format!("{scheme}://{host}"))
 }
 
+/// Saved logins, or none when the organization turned them off.
 pub fn load() -> Vec<Login> {
+    if !crate::policy::current().saved_logins() {
+        return Vec::new();
+    }
+    load_file()
+}
+
+fn load_file() -> Vec<Login> {
     path()
         .and_then(|p| fs::read_to_string(p).ok())
         .map_or_else(Vec::new, |text| parse(&text))
@@ -142,7 +150,10 @@ pub fn upsert(
     login: Login,
     secret: Option<Secret>,
 ) -> Result<(), String> {
-    let mut list = load();
+    if !crate::policy::current().saved_logins() {
+        return Err(crate::i18n::tr("policy.off").into());
+    }
+    let mut list = load_file();
     if clashes(&list, &login, old) {
         return Err(crate::i18n::tr("logins.error.duplicate").into());
     }
@@ -220,7 +231,7 @@ pub fn add_new(login: Login, secret: Secret) -> Result<(), String> {
 }
 
 pub fn remove(origin: &str, username: &str) -> Result<(), String> {
-    let mut list = load();
+    let mut list = load_file();
     list.retain(|l| !(l.origin == origin && l.username == username));
     keychain::delete(&service(), &account(origin, username)).ok();
     save(&list)
@@ -248,6 +259,9 @@ pub fn agent_allowed(origin: &str, username: &str) -> bool {
 
 /// 키체인에서 비밀값을 읽는다. 처음 읽을 때 macOS가 허락을 물을 수 있다.
 pub fn secret(origin: &str, username: &str) -> Result<Secret, String> {
+    if !crate::policy::current().saved_logins() {
+        return Err(crate::i18n::tr("policy.off").into());
+    }
     keychain::get(&service(), &account(origin, username))
 }
 

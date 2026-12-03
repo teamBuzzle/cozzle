@@ -494,6 +494,7 @@ impl CozzleApp {
         })
         .detach();
         let settings = Settings::load();
+        crate::audit::configure(&settings.clone().managed());
         let shell_args_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(tr("app.terminal_settings.shell_args_placeholder"))
@@ -769,6 +770,11 @@ impl CozzleApp {
             crate::motion::sync_reduce_motion(cx);
             // 창이 다시 앞에 오면 보이는 그래프를 가져온다(너무 잦으면 그래프 쪽에서 건너뛴다).
             if window.is_window_active() {
+                // IT may have pushed a new policy while the app was in the background.
+                let before = crate::policy::current();
+                if crate::policy::reload() != before {
+                    this.apply_settings(cx);
+                }
                 for view in this.visible_graphs() {
                     view.update(cx, |v, cx| v.auto_fetch(cx));
                 }
@@ -1100,7 +1106,7 @@ impl CozzleApp {
             Some(ws) => self.user_settings.with_overlay(&ws.settings),
             None => self.user_settings.clone(),
         };
-        s.with_ghostty(self.ghostty.as_ref())
+        s.managed().with_ghostty(self.ghostty.as_ref())
     }
 
     /// 앱이 지금 어두운 모양인지. Ghostty `light:X,dark:Y` 테마를 고를 때 쓴다.
@@ -1290,6 +1296,7 @@ impl CozzleApp {
 
     /// 워크스페이스마다 실제 설정을 셈해 그 워크스페이스의 열린 터미널·브라우저에 넣는다.
     fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        crate::audit::configure(&self.user_settings.clone().managed());
         // 화면 언어가 바뀌면 메뉴 막대를 다시 세우고 모든 창을 다시 그린다.
         if crate::i18n::set(self.user_settings.language) {
             crate::menubar::rebuild(cx);

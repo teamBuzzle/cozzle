@@ -584,7 +584,14 @@ impl Updater {
     /// 최신 릴리스를 확인한다. `manual`(메뉴)이면 설정·"나중에" 누른 버전과 상관없이 확인하고 결과를 늘 보인다.
     /// 자동 확인은 실패를 기록만 한다.
     pub fn check(&mut self, manual: bool, cx: &mut Context<Self>) {
-        let settings = crate::settings::Settings::load();
+        let settings = crate::settings::Settings::load().managed();
+        // The organization turned updates off: no automatic or manual check.
+        if crate::policy::current().locks("updateCheck") {
+            if manual {
+                self.set_stage(Stage::CheckFailed(tr("policy.off").into()), cx);
+            }
+            return;
+        }
         if manual && self.flow.staged && self.flow.stage == Stage::Hidden {
             return self.set_stage(Stage::Ready, cx);
         }

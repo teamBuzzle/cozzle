@@ -218,6 +218,14 @@ All shortcuts, and the keys for Linux and Windows, are in [Keyboard shortcuts](d
 
 **Permissive license, no strings for business use.** cozzle is released under the [MIT License](LICENSE). Companies can use it internally or commercially, modify it and redistribute it without fees, sign-ups or seat counts, and never have to publish their own code. The only condition is keeping the copyright and license notice in copies of cozzle; it is provided as is, without warranty. No dependency is GPL-only. ([details](docs/wiki/Security-and-Privacy.md#license))
 
+## For organizations
+
+- **Settings your IT team fixes.** A macOS configuration profile, a Windows registry key or a Linux file can turn off skipping permission prompts, extensions, user scripts, saved logins, update checks and Fix with Agent / Ask Agent, limit which agents cozzle works with and how many start at once. Those rows show **Managed by your organization**, and users cannot change them.
+- **A local audit log.** One line per agent action (commands, pages opened, permission answers, login fills, worktree merges) in a file only on this computer. Passwords and typed text are never written.
+- **Works behind a company proxy.** Terminals keep your proxy and certificate settings, and cozzle's own update check follows the system proxy.
+
+How to set it up, with example files: [For organizations](docs/wiki/For-Organizations.md).
+
 ## Build from source
 
 Requires a recent stable Rust toolchain (edition 2024).

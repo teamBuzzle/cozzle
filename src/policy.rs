@@ -1,0 +1,387 @@
+//! Managed policy set by an organization's IT. The app only reads it; the user cannot override it.
+//!
+//! - macOS: managed preferences for the bundle id (delivered by a configuration profile). Only keys
+//!   that CFPreferences reports as forced count, so a value the user wrote with `defaults` is ignored.
+//! - Windows: values under `HKLM\Software\Policies\Buzzle\cozzle`.
+//! - Linux: `/etc/cozzle/policy.json`, only when it and its folder are owned by root and not writable
+//!   by group or others.
+//!
+//! Precedence is policy > user > project. Every key is optional and only ever makes the app stricter
+//! (except `auditLog`, which may also force the log on).
+
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+
+use serde_json::{Map, Value};
+
+/// Bundle id from `assets/macos/Info.plist`; managed preferences are stored under it.
+#[cfg(target_os = "macos")]
+const BUNDLE_ID: &str = "tools.buzzle.cozzle";
+#[cfg(target_os = "linux")]
+const LINUX_FILE: &str = "/etc/cozzle/policy.json";
+#[cfg(windows)]
+const WINDOWS_KEY: &str = r"HKLM\Software\Policies\Buzzle\cozzle";
+
+/// Keys that may only turn a feature off (`false`).
+const OFF_ONLY: &[&str] = &[
+    "bypassPermissions",
+    "extensions",
+    "userScripts",
+    "savedLogins",
+    "updateCheck",
+    "editorAgentActions",
+];
+/// All keys read from the platform store.
+pub const KEYS: &[&str] = &[
+    "bypassPermissions",
+    "allowedAgents",
+    "extensions",
+    "userScripts",
+    "savedLogins",
+    "updateCheck",
+    "fanOut",
+    "editorAgentActions",
+    "auditLog",
+    "auditLogPath",
+];
+/// Settings rows that a policy key locks (settings key = policy key).
+const SETTING_KEYS: &[&str] = &["bypassPermissions", "updateCheck", "auditLog", "auditLogPath"];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Policy {
+    /// Accepted keys only, already validated.
+    values: Map<String, Value>,
+}
+
+impl Policy {
+    /// Keeps only known keys with a valid value. Returns the policy and the keys it dropped.
+    pub fn from_json(value: &Value) -> (Self, Vec<String>) {
+        let mut values = Map::new();
+        let mut dropped = Vec::new();
+        for (key, v) in value.as_object().into_iter().flatten() {
+            let ok = match key.as_str() {
+                k if OFF_ONLY.contains(&k) => *v == Value::Bool(false),
+                "auditLog" => v.is_boolean(),
+                "auditLogPath" => v.as_str().is_some_and(|p| PathBuf::from(p).is_absolute()),
+                "fanOut" => v.as_u64().is_some(),
+                "allowedAgents" => v
+                    .as_array()
+                    .is_some_and(|a| a.iter().all(|id| id.as_str().is_some_and(|s| !s.is_empty()))),
+                _ => false,
+            };
+            if ok {
+                values.insert(key.clone(), v.clone());
+            } else {
+                dropped.push(key.clone());
+            }
+        }
+        (Self { values }, dropped)
+    }
+
+    #[allow(dead_code)] // cozzle-cli only
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    #[allow(dead_code)] // cozzle-cli only
+    pub fn to_json(&self) -> Value {
+        Value::Object(self.values.clone())
+    }
+
+    /// Whether the policy turned this feature off.
+    fn off(&self, key: &str) -> bool {
+        self.values.get(key) == Some(&Value::Bool(false))
+    }
+
+    pub fn extensions(&self) -> bool {
+        !self.off("extensions")
+    }
+    pub fn user_scripts(&self) -> bool {
+        !self.off("userScripts")
+    }
+    pub fn saved_logins(&self) -> bool {
+        !self.off("savedLogins")
+    }
+    pub fn editor_agent_actions(&self) -> bool {
+        !self.off("editorAgentActions")
+    }
+
+    /// Whether cozzle integrates this agent (guide injection, skip-prompts flag, launch environment).
+    #[allow(dead_code)] // cozzle-cli only
+    pub fn agent_allowed(&self, id: &str) -> bool {
+        self.values
+            .get("allowedAgents")
+            .and_then(Value::as_array)
+            .is_none_or(|list| list.iter().any(|a| a.as_str() == Some(id)))
+    }
+
+    /// Lowers `max` to the policy's fan-out limit (0 turns fan-out off).
+    pub fn fan_out_max(&self, max: usize) -> usize {
+        self.values
+            .get("fanOut")
+            .and_then(Value::as_u64)
+            .map_or(max, |n| max.min(n as usize))
+    }
+
+    /// The settings row `key` is fixed by the policy.
+    pub fn locks(&self, key: &str) -> bool {
+        SETTING_KEYS.contains(&key) && self.values.contains_key(key)
+    }
+
+    /// Policy values that replace user and project settings, as settings keys.
+    pub fn setting_values(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.values
+            .iter()
+            .filter(|(k, _)| SETTING_KEYS.contains(&k.as_str()))
+    }
+}
+
+static CURRENT: RwLock<Option<Arc<Policy>>> = RwLock::new(None);
+
+/// The policy read at startup or at the last `reload`.
+pub fn current() -> Arc<Policy> {
+    if let Some(p) = CURRENT.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return p.clone();
+    }
+    reload()
+}
+
+/// Reads the policy again (at startup and when the app becomes active). Cheap: a few lookups.
+pub fn reload() -> Arc<Policy> {
+    let (policy, dropped) = Policy::from_json(&read());
+    if !dropped.is_empty() {
+        eprintln!("cozzle: ignored policy keys: {}", dropped.join(", "));
+    }
+    let policy = Arc::new(policy);
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(policy.clone());
+    policy
+}
+
+#[cfg(target_os = "macos")]
+fn read() -> Value {
+    mac::read()
+}
+
+#[cfg(target_os = "linux")]
+fn read() -> Value {
+    linux_read(std::path::Path::new(LINUX_FILE))
+}
+
+#[cfg(windows)]
+fn read() -> Value {
+    let reg = std::env::var_os("SystemRoot")
+        .map_or_else(|| PathBuf::from("reg.exe"), |r| PathBuf::from(r).join(r"System32\reg.exe"));
+    let mut command = std::process::Command::new(reg);
+    command.args(["query", WINDOWS_KEY]);
+    {
+        use std::os::windows::process::CommandExt as _;
+        // CREATE_NO_WINDOW: no console flashes when the app becomes active.
+        command.creation_flags(0x0800_0000);
+    }
+    match command.output() {
+        Ok(out) if out.status.success() => parse_reg(&String::from_utf8_lossy(&out.stdout)),
+        _ => Value::Null,
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+fn read() -> Value {
+    Value::Null
+}
+
+/// Output of `reg query <key>`: `    name    REG_TYPE    data` lines. Multi-strings show `\0` between items.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_reg(text: &str) -> Value {
+    let mut out = Map::new();
+    for line in text.lines() {
+        let mut parts = line.trim().splitn(3, "    ");
+        let (Some(name), Some(kind)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if !KEYS.contains(&name) {
+            continue;
+        }
+        let data = parts.next().unwrap_or("").trim();
+        let value = match kind {
+            "REG_DWORD" | "REG_QWORD" => {
+                let n = u64::from_str_radix(data.trim_start_matches("0x"), 16).ok();
+                match (name, n) {
+                    ("fanOut", Some(n)) => Value::from(n),
+                    (_, Some(n)) => Value::Bool(n != 0),
+                    _ => continue,
+                }
+            }
+            "REG_SZ" | "REG_EXPAND_SZ" if name == "allowedAgents" => {
+                Value::Array(data.split([',', ' ']).filter(|s| !s.is_empty()).map(Value::from).collect())
+            }
+            "REG_SZ" | "REG_EXPAND_SZ" => Value::from(data),
+            "REG_MULTI_SZ" => {
+                Value::Array(data.split("\\0").filter(|s| !s.is_empty()).map(Value::from).collect())
+            }
+            _ => continue,
+        };
+        out.insert(name.to_owned(), value);
+    }
+    Value::Object(out)
+}
+
+/// The Linux file counts only when nobody but root can have written it.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn trusted(uid: u32, mode: u32) -> bool {
+    uid == 0 && mode & 0o022 == 0
+}
+
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn linux_read(path: &std::path::Path) -> Value {
+    use std::os::unix::fs::MetadataExt as _;
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Value::Null;
+    };
+    let checks = [Some(path), path.parent()];
+    for p in checks.into_iter().flatten() {
+        match std::fs::metadata(p) {
+            Ok(m) if trusted(m.uid(), m.mode()) => {}
+            _ => {
+                eprintln!(
+                    "cozzle: ignored {}: must be owned by root and not writable by group or others",
+                    p.display()
+                );
+                return Value::Null;
+            }
+        }
+    }
+    match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(e) => {
+            eprintln!("cozzle: ignored {}: {e}", path.display());
+            Value::Null
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use core_foundation::array::CFArray;
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::CFString;
+    use core_foundation_sys::preferences::{
+        CFPreferencesAppValueIsForced, CFPreferencesCopyAppValue,
+    };
+    use serde_json::{Map, Value};
+
+    fn to_json(v: &CFType) -> Option<Value> {
+        if let Some(b) = v.downcast::<CFBoolean>() {
+            return Some(Value::Bool(b.into()));
+        }
+        if let Some(n) = v.downcast::<CFNumber>() {
+            return n.to_i64().map(Value::from);
+        }
+        if let Some(s) = v.downcast::<CFString>() {
+            return Some(Value::from(s.to_string()));
+        }
+        let a = v.downcast::<CFArray>()?;
+        Some(Value::Array(
+            a.iter()
+                // SAFETY: array items are CF objects the array keeps alive; get rule retains them.
+                .filter_map(|item| to_json(&unsafe { CFType::wrap_under_get_rule(*item) }))
+                .collect(),
+        ))
+    }
+
+    pub fn read() -> Value {
+        let app = CFString::new(super::BUNDLE_ID);
+        let mut out = Map::new();
+        for key in super::KEYS {
+            let k = CFString::new(key);
+            // SAFETY: both strings live for the call; a non-null result is a +1 reference we own.
+            unsafe {
+                if CFPreferencesAppValueIsForced(k.as_concrete_TypeRef(), app.as_concrete_TypeRef()) == 0 {
+                    continue;
+                }
+                let raw = CFPreferencesCopyAppValue(k.as_concrete_TypeRef(), app.as_concrete_TypeRef());
+                if raw.is_null() {
+                    continue;
+                }
+                if let Some(v) = to_json(&CFType::wrap_under_create_rule(raw)) {
+                    out.insert((*key).to_owned(), v);
+                }
+            }
+        }
+        Value::Object(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn keeps_only_stricter_valid_values() {
+        let (p, dropped) = Policy::from_json(&json!({
+            "bypassPermissions": true,
+            "updateCheck": false,
+            "extensions": false,
+            "fanOut": 2,
+            "allowedAgents": ["claude"],
+            "auditLog": true,
+            "auditLogPath": "relative/log.jsonl",
+            "unknown": 1,
+        }));
+        let mut dropped = dropped;
+        dropped.sort();
+        assert_eq!(dropped, ["auditLogPath", "bypassPermissions", "unknown"]);
+        assert!(!p.extensions() && p.user_scripts() && p.saved_logins());
+        assert_eq!(p.fan_out_max(4), 2);
+        assert_eq!(p.fan_out_max(1), 1);
+        assert!(p.agent_allowed("claude") && !p.agent_allowed("gemini"));
+        assert!(p.locks("updateCheck") && p.locks("auditLog") && !p.locks("bypassPermissions"));
+        assert!(Policy::default().agent_allowed("gemini"));
+        assert_eq!(Policy::default().fan_out_max(4), 4);
+    }
+
+    #[test]
+    fn zero_fan_out_turns_it_off() {
+        let (p, _) = Policy::from_json(&json!({ "fanOut": 0 }));
+        assert_eq!(p.fan_out_max(4), 0);
+    }
+
+    #[test]
+    fn reads_reg_query_output() {
+        let text = "\r\nHKEY_LOCAL_MACHINE\\Software\\Policies\\Buzzle\\cozzle\r\n    updateCheck    REG_DWORD    0x0\r\n    fanOut    REG_DWORD    0x2\r\n    allowedAgents    REG_MULTI_SZ    claude\\0codex\r\n    auditLogPath    REG_SZ    C:\\Logs\\cozzle.jsonl\r\n    other    REG_SZ    x\r\n";
+        assert_eq!(
+            parse_reg(text),
+            json!({
+                "updateCheck": false,
+                "fanOut": 2,
+                "allowedAgents": ["claude", "codex"],
+                "auditLogPath": "C:\\Logs\\cozzle.jsonl",
+            })
+        );
+    }
+
+    #[test]
+    fn linux_file_must_be_root_owned_and_not_shared_writable() {
+        assert!(trusted(0, 0o100644));
+        assert!(!trusted(0, 0o100664));
+        assert!(!trusted(0, 0o100646));
+        assert!(!trusted(501, 0o100644));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ignores_a_file_the_user_owns() {
+        let dir = std::env::temp_dir().join(format!("cozzle-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("policy.json");
+        std::fs::write(&file, r#"{"updateCheck": false}"#).unwrap();
+        // Tests never run as root here, so the user-owned file must be refused.
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(linux_read(&file), Value::Null);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

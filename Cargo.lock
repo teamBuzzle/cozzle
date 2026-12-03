@@ -1244,6 +1244,8 @@ version = "0.14.0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
+ "core-foundation 0.10.1",
+ "core-foundation-sys",
  "dispatch2",
  "ghostty-vt",
  "gpui-cn",

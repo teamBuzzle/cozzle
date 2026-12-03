@@ -157,7 +157,7 @@ impl Store {
 /// 앱 시작 때 켜 둔 확장을 웹킷에 올린다. 브라우저 탭보다 먼저 부른다.
 pub fn start() {
     #[cfg(target_os = "macos")]
-    if supported() {
+    if supported() && crate::policy::current().extensions() {
         let Ok(dir) = extensions_dir() else {
             return;
         };
@@ -187,6 +187,9 @@ pub fn with_extensions(builder: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<
 
 /// 이 주소에 넣을 켜 둔 사용자 스크립트를 한 덩어리 JS로. 맞는 것이 없으면 None.
 pub fn user_script_code(url: &str) -> Option<String> {
+    if !crate::policy::current().user_scripts() {
+        return None;
+    }
     STORE.with_borrow(|store| {
         let code: Vec<String> = store
             .scripts
@@ -727,6 +730,7 @@ fn row(
 
 /// 설정의 "확장" 탭.
 pub fn settings_panel() -> Div {
+    let policy = crate::policy::current();
     let supported = supported();
     STORE.with_borrow(|store| {
         let confirm = store.confirm_remove.clone();
@@ -734,10 +738,12 @@ pub fn settings_panel() -> Div {
         panel = panel.child(section(
             tr("ext.title"),
             button("install-extension", tr("ext.install_extension"))
-                .when(!supported, |b| b.opacity(0.4))
-                .when(supported, |b| b.on_click(|_, _, cx| pick(true, cx))),
+                .when(!supported || !policy.extensions(), |b| b.opacity(0.4))
+                .when(supported && policy.extensions(), |b| b.on_click(|_, _, cx| pick(true, cx))),
         ));
-        if !supported {
+        if !policy.extensions() {
+            panel = panel.child(muted(tr("policy.managed")).px(px(10.)));
+        } else if !supported {
             panel = panel.child(
                 div()
                     .px(px(10.))
@@ -751,7 +757,7 @@ pub fn settings_panel() -> Div {
         } else if store.extensions.is_empty() {
             panel = panel.child(muted(tr("ext.empty")).px(px(10.)));
         }
-        for e in &store.extensions {
+        for e in store.extensions.iter().filter(|_| policy.extensions()) {
             let id = e.id.clone();
             let action = (supported && e.enabled && e.has_action).then(|| {
                 button(SharedString::from(format!("act-{}", e.id)), tr("ext.open")).on_click(
@@ -780,12 +786,15 @@ pub fn settings_panel() -> Div {
         panel = panel.child(section(
             tr("ext.scripts_title"),
             button("install-userscript", tr("ext.install_script"))
-                .on_click(|_, _, cx| pick(false, cx)),
+                .when(!policy.user_scripts(), |b| b.opacity(0.4))
+                .when(policy.user_scripts(), |b| b.on_click(|_, _, cx| pick(false, cx))),
         ));
-        if store.scripts.is_empty() {
+        if !policy.user_scripts() {
+            panel = panel.child(muted(tr("policy.managed")).px(px(10.)));
+        } else if store.scripts.is_empty() {
             panel = panel.child(muted(tr("ext.scripts_empty")).px(px(10.)));
         }
-        for s in &store.scripts {
+        for s in store.scripts.iter().filter(|_| policy.user_scripts()) {
             panel = panel.child(row(
                 s.file.clone(),
                 None,

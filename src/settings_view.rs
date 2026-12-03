@@ -124,6 +124,7 @@ const SECTIONS: &[Section] = &[
         rows: &[
             ("bypassPermissions", "app.settings.bypass"),
             ("keepAwake", "app.settings.keep_awake"),
+            ("auditLog", "app.settings.audit_log"),
             (CODEX_SKILL, "app.settings.codex_skill"),
             (GEMINI_EXTENSION, "app.settings.gemini_extension"),
         ],
@@ -782,6 +783,17 @@ impl CozzleApp {
         click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         cx: &Context<Self>,
     ) -> AnyElement {
+        // A policy-fixed row shows the enforced value and takes no clicks.
+        if crate::policy::current().locks(key) {
+            let hint = caption(tr("policy.managed")).into_any_element();
+            return row_frame(
+                key,
+                None,
+                self.row_label(key, title, Some(hint), info, cx),
+                div().opacity(0.5).child(crate::motion::switch(on)),
+            )
+            .into_any_element();
+        }
         row_frame(
             key,
             Some(&self.settings_focus(key, cx)),
@@ -1006,6 +1018,14 @@ impl CozzleApp {
                 Some(tr("app.settings.bypass_detail")),
                 s.bypass_permissions,
                 |s| s.bypass_permissions = !s.bypass_permissions,
+                cx,
+            ),
+            "auditLog" => self.flip(
+                key,
+                title,
+                Some(tr("app.settings.audit_log_detail")),
+                s.audit_log,
+                |s| s.audit_log = !s.audit_log,
                 cx,
             ),
             "keepAwake" => self.flip(

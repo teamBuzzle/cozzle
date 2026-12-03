@@ -143,8 +143,12 @@ pub fn prompt_line(agent: &str, shell: &str) -> Option<String> {
 
 /// How many more fan-out worktrees fit: per-request and per-repository caps.
 pub fn fanout_room(existing: usize, wanted: usize) -> Result<(), String> {
-    if wanted == 0 || wanted > MAX_AGENTS {
-        return Err(tr_args("worktree.error.count", &[("max", &MAX_AGENTS)]));
+    let max = max_agents();
+    if max == 0 {
+        return Err(tr("policy.off").into());
+    }
+    if wanted == 0 || wanted > max {
+        return Err(tr_args("worktree.error.count", &[("max", &max)]));
     }
     if existing + wanted > MAX_FANOUT {
         return Err(tr_args(
@@ -153,6 +157,11 @@ pub fn fanout_room(existing: usize, wanted: usize) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Agents one fan-out may start, lowered by the organization's policy (0: fan-out is off).
+pub fn max_agents() -> usize {
+    crate::policy::current().fan_out_max(MAX_AGENTS)
 }
 
 /// A fan-out id: the time in milliseconds, which is unique enough within one repository.

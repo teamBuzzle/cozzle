@@ -75,7 +75,7 @@ cozzle이 스스로 보내는 요청은 프로필 이미지와 업데이트 확�
 
 프로필 이미지는 `~/.cache/cozzle/avatars-v2/`에 둡니다. "이미지 없음" 응답은 하루 동안 기억하고, 네트워크 오류는 기억하지 않습니다.
 
-자동 확인을 끄려면 설정 → 일반 → **업데이트 자동 확인**을 끄거나, `~/.config/cozzle/settings.json`에 `"updateCheck": false`를 적습니다. 워크스페이스의 `.cozzle/settings.json`으로는 켜고 끌 수 없습니다. 설정을 꺼도 메뉴의 **업데이트 확인…**은 그대로 됩니다.[^update][^settings]
+자동 확인을 끄려면 설정 → 일반 → **업데이트 자동 확인**을 끄거나, `~/.config/cozzle/settings.json`에 `"updateCheck": false`를 적습니다. 워크스페이스의 `.cozzle/settings.json`으로는 켜고 끌 수 없습니다. 설정을 꺼도 메뉴의 **업데이트 확인…**은 그대로 됩니다. 조직 정책의 `updateCheck`는 둘 다 막습니다.[^update][^settings]
 
 Claude 사용량을 얻으려고 보내는 요청은 없습니다. [Claude 사용량을 얻는 방식](#claude-사용량을-얻는-방식)을 보세요.
 
@@ -84,6 +84,8 @@ Claude 사용량을 얻으려고 보내는 요청은 없습니다. [Claude 사�
 - 브라우저 탭이 여는 페이지. 주소 칸에 주소가 아닌 글을 적으면 설정에서 고른 검색 엔진(기본 Google)으로 그 글을 검색합니다.
 - 사용자가 설치한 브라우저 확장과 사용자 스크립트가 보내는 요청.
 - 소스 제어의 **올리기**(`git push`), 터미널에서 실행한 명령, Claude Code·Codex 자신의 통신.
+
+두 요청은 `HTTPS_PROXY`·`ALL_PROXY`·`NO_PROXY`를 따릅니다. macOS에서 이 값 없이(Dock에서) 앱을 열면 시스템 프록시를 `curl`에 넘깁니다. 터미널은 프록시와 인증서 변수를 그대로 받습니다. [조직에서 쓰기](For-Organizations-ko.md#프록시와-회사-루트-인증서)를 보세요.
 
 ## Claude 사용량을 얻는 방식
 

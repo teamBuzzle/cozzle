@@ -73,6 +73,7 @@ Releases가 비어 있으면 아직 첫 릴리스 전이니 직접 빌드하세�
 - [단축키](Keyboard-Shortcuts-ko.md)
 - [설정](Settings-ko.md)
 - [보안과 개인정보](Security-and-Privacy-ko.md)
+- [조직에서 쓰기](For-Organizations-ko.md): 관리 정책, 감사 기록, 프록시
 - [FAQ·문제 해결](FAQ-ko.md)
 - [제보와 이슈](Feedback-and-Issues-ko.md)
 - [릴리스와 버전](Releases-and-Versioning-ko.md): 팀원용

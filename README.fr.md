@@ -218,6 +218,14 @@ Tous les raccourcis, ainsi que les touches pour Linux et Windows, sont dans [Key
 
 **Licence permissive, sans contrainte pour un usage professionnel.** cozzle est publié sous [licence MIT](LICENSE). Les entreprises peuvent l'utiliser en interne ou commercialement, le modifier et le redistribuer sans frais, sans inscription et sans décompte de postes, et n'ont jamais à publier leur propre code. La seule condition est de conserver la mention de copyright et de licence dans les copies de cozzle ; il est fourni tel quel, sans garantie. Aucune dépendance n'est exclusivement sous GPL. ([détails](docs/wiki/Security-and-Privacy.md#license))
 
+## Pour les organisations
+
+- **Des réglages fixés par votre service informatique.** Un profil de configuration macOS, une clé de registre Windows ou un fichier sous Linux peuvent désactiver l'exécution sans demande d'autorisation, les extensions, les scripts utilisateur, les identifiants enregistrés, la recherche de mises à jour et Corriger avec un agent / Demander à un agent, et limiter les agents pris en charge et combien démarrent à la fois. Ces lignes affichent **Géré par votre organisation** et ne peuvent pas être modifiées.
+- **Un journal d'audit local.** Une ligne par action d'agent (commandes, pages ouvertes, réponses aux autorisations, identifiants remplis, fusions de worktree) dans un fichier sur cet ordinateur uniquement. Les mots de passe et le texte saisi ne sont jamais écrits.
+- **Fonctionne derrière un proxy d'entreprise.** Les terminaux gardent vos réglages de proxy et de certificats, et la recherche de mises à jour de cozzle suit le proxy du système.
+
+Mise en place, avec des fichiers d'exemple : [For organizations](docs/wiki/For-Organizations.md).
+
 ## Compiler depuis les sources
 
 Il faut une toolchain Rust stable récente (edition 2024).

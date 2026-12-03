@@ -1205,6 +1205,13 @@ impl Browser {
             };
             self.fill_saved(&login.origin, &fill, false, cx)
         });
+        if answer.is_ok() {
+            crate::audit::event(
+                None,
+                "login.fill",
+                serde_json::json!({ "site": login.origin, "account": login.username }),
+            );
+        }
         let origin = login.origin.clone();
         // 채웠거나 못 채웠으면 앱 알림 목록에 남긴다(누가 언제 채웠는지 사용자가 볼 수 있게).
         match answer {
