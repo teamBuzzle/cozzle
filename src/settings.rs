@@ -1079,6 +1079,7 @@ impl Settings {
         // Two maps: one `json!` with every key exceeds the macro recursion limit.
         let mut more = json!({
             "browserSafeRendering": self.browser_safe_rendering,
+            "editorVimMode": self.editor_vim_mode,
         });
         let mut all = json!({
             "terminalFontSize": self.terminal_font_size,
@@ -1114,7 +1115,6 @@ impl Settings {
             "editorInlineBlame": self.editor_inline_blame,
             "editorInlineProblems": self.editor_inline_problems,
             "editorFormatOnSave": self.editor_format_on_save,
-            "editorVimMode": self.editor_vim_mode,
             "editorAgent": self.editor_agent,
             "editorAgentTimeout": self.editor_agent_timeout,
             "checkpointLimit": self.checkpoint_limit,
