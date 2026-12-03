@@ -238,7 +238,9 @@ cozzle issue list [--mine] [--search <text>]  # open issues of this repository: 
 cozzle issue start <number>               # new worktree and branch issue-<n>-<title>, tab "#<n>", the default agent with the issue; queued past the agent limit
 cozzle issue queue                        # running (issue, tab), waiting and done issue numbers
 cozzle git status | log [--limit 20] [--repo <rel-path>]  # multi-repo folders: status groups by repo (repo, branch, ahead, behind, changes); log errors with the repo list, pass one via --repo
-cozzle panel <files|scm|search|agent|notifications|settings>  # sessions = agent panel's sessions tab
+cozzle panel <files|scm|search|debug|agent|notifications|settings>  # sessions = agent panel's sessions tab
+cozzle debug status|stack|vars           # the user's debug session: state (starting|running|stopped|ended), reason, at {path,line}; stack frames; the selected frame's scopes and variables
+cozzle debug eval <expression>           # evaluates in the selected frame; asks the user first, shown in their debug console
 cozzle notify <title> [body]
 cozzle guide                              # this guide
 </command_reference>

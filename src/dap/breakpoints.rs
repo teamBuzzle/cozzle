@@ -40,6 +40,7 @@ impl Breakpoints {
         lines.entry(line).or_default().condition = condition.trim().to_owned();
     }
 
+    #[cfg(test)]
     pub fn get(&self, file: &Path, line: u32) -> Option<&Breakpoint> {
         self.files.get(file)?.get(&line)
     }
@@ -56,10 +57,6 @@ impl Breakpoints {
         self.files
             .iter()
             .flat_map(|(f, lines)| lines.iter().map(move |(l, b)| (f.as_path(), *l, b)))
-    }
-
-    pub fn clear(&mut self) {
-        self.files.clear();
     }
 
     /// `setBreakpoints` arguments for `file`, lines 1-based. An empty list clears the file.
@@ -118,7 +115,5 @@ mod tests {
         // A condition set on an empty line adds a breakpoint there.
         bps.set_condition(b, 3, "y");
         assert_eq!(bps.all().count(), 3);
-        bps.clear();
-        assert_eq!(bps.all().count(), 0);
     }
 }

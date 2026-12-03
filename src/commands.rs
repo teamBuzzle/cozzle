@@ -219,6 +219,7 @@ fn rest_start(words: &[String]) -> Option<usize> {
         }
         Some("notify") => Some(2),
         Some("search") => Some(1),
+        Some("debug") if words.get(1).map(String::as_str) == Some("eval") => Some(2),
         _ => None,
     }
 }
@@ -347,6 +348,7 @@ fn parse_panel(name: &str) -> Option<Panel> {
         "agent" | "에이전트" | "sessions" | "세션" => Panel::Agent,
         "notifications" | "알림" => Panel::Notifications,
         "settings" | "설정" => Panel::Settings,
+        "debug" => Panel::Debug,
         _ => return None,
     })
 }
@@ -507,6 +509,7 @@ impl CozzleApp {
                 Answer::Now(self.team_command(&args, me, window, cx))
             }
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
+            Some("debug") => self.debug_command(&args, caller, &reply, cx),
             Some("browser") => {
                 self.browser_command(&args, caller, reply.clone(), None, window, cx)
             }
@@ -577,7 +580,7 @@ impl CozzleApp {
                     self.jump_panel(panel, cx);
                     Ok(json!({ "panel": args.word(1) }))
                 }
-                None => Err("panel <files|scm|search|agent|notifications|settings>".into()),
+                None => Err("panel <files|scm|search|debug|agent|notifications|settings>".into()),
             }),
             Some("agent") => Answer::Now(match args.word(1) {
                 Some("config") => {

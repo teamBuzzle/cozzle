@@ -125,6 +125,11 @@ These work while an editor tab has focus. In an editor, `F2` renames the symbol 
 | Go back, go forward | `⌃-`, `⌃⇧-` | `Alt+←`, `Alt+→` |
 | Open completions | `⌃Space` | `Ctrl+Space` |
 | Next or previous problem | `F8`, `⇧F8` | `F8`, `Shift+F8` |
+| Toggle breakpoint | `F9` | `F9` |
+| Start or continue debugging | `F5` | `F5` |
+| Stop, restart debugging | `⇧F5`, `⇧⌘F5` | `Shift+F5`, `Ctrl+Shift+F5` |
+| Pause | `F6` | `F6` |
+| Step over, into, out | `F10`, `F11`, `⇧F11` | `F10`, `F11`, `Shift+F11` |
 | Quick fixes at the cursor | `⌘.` | `Ctrl+.` |
 | Ask Agent | `⇧⌘I` | `Ctrl+Shift+I` |
 

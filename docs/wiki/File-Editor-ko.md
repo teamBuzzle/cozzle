@@ -14,6 +14,9 @@ sources:
   - id: agent-guide
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md
     title: "src/agent_guide.md"
+  - id: debug
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/debug_view.rs
+    title: "src/debug_view.rs"
 ---
 
 [English](File-Editor.md) | 한국어
@@ -188,6 +191,41 @@ Git 저장소 안 파일이면 커서가 있는 줄 끝에 흐린 글로 작성�
 - 저장소 밖 파일과 Git이 추적하지 않는 파일에는 아무것도 보이지 않습니다.
 - **설정 → 일반 → 편집기 → 커서 줄의 커밋 정보 보기**로 끕니다.
 
+## 디버거
+
+**디버그** 패널(오른쪽 벌레 아이콘)에서 Python은 debugpy로, C·C++·Rust·Swift는 lldb-dap으로 디버그합니다.
+
+1. 줄에 커서를 두고 `F9`를 누릅니다(오른쪽 클릭 메뉴나 명령 팔레트의 **중단점 켜기·끄기**도 같습니다). 빨간 점이 줄을 표시하고, 회색 점은 디버거가 그 줄에 걸지 못했다는 뜻입니다.
+2. `F5`를 누릅니다. 실행 파일 설정이 없으면 열려 있는 Python 파일을 그대로 실행합니다. 있으면 `.cozzle/launch.json`을 읽습니다.
+
+   ```json
+   {"configurations": [
+     {"name": "app", "type": "lldb", "program": "${workspaceFolder}/target/debug/app", "args": ["--port", "8080"]},
+     {"name": "script", "type": "python", "program": "${workspaceFolder}/main.py", "cwd": "${workspaceFolder}", "env": {"DEBUG": "1"}},
+     {"name": "server", "type": "python", "request": "attach", "connect": {"port": 5678}}
+   ]}
+   ```
+
+   `type`은 `python`이나 `lldb`입니다. 실행은 `program`, `args`, `cwd`, `env`, `stopOnEntry`를, 붙기(attach)는 `pid`나 이 컴퓨터의 포트를 담은 `connect`를 받습니다. 다른 항목은 무시합니다. 구성이 여럿이면 패널에서 먼저 고릅니다.
+3. 구성을 처음 실행할 때 패널이 실행할 프로그램·인자·폴더·환경 변수를 그대로 보여 주고 **이 프로그램을 실행할까요?** 하고 묻습니다. 답은 그 폴더의 그 구성에 기억되고, 파일이 실행할 내용을 바꾸면 다시 묻습니다.
+4. 프로그램이 멈추면 멈춘 줄이 열리고 강조됩니다. 패널에 호출 스택(프레임을 누르면 그 변수), 변수(눌러서 펼침), 조사식, 중단점, 디버그 콘솔이 보입니다. 콘솔에 식을 쓰면 고른 프레임에서 실행합니다.
+5. 목록에서 중단점을 고르면 조건을 줄 수 있습니다(`Enter`). 조건이 참일 때만 멈춥니다.
+
+| 키 | 동작 |
+|---|---|
+| `F5` | 시작, 멈춰 있으면 계속 |
+| `⇧F5` | 중지 |
+| `⇧⌘F5` | 다시 시작 |
+| `F6` | 일시 정지 |
+| `F10` | 한 줄 실행 |
+| `F11` / `⇧F11` | 함수 안으로 / 밖으로 |
+| `F9` | 중단점 켜기·끄기 |
+
+- 터미널에 포커스가 있으면 기능 키는 그 프로그램이 받으니 편집기나 패널에서 누릅니다.
+- debugpy(`python3 -m pip install debugpy`)와 lldb-dap(macOS는 명령줄 도구, 그 밖은 LLVM)을 PATH에서 찾고, 없으면 설치 방법을 보여 줍니다. 다른 빌드를 쓰려면 `~/.config/cozzle/debug.json`에 명령을 적습니다: `{"adapters": {"python": ["/abs/python3", "-I", "-m", "debugpy.adapter"], "lldb": ["/abs/lldb-dap"]}}`. 어댑터 명령은 이 파일에서만 읽고 저장소에서는 읽지 않습니다.
+- 디버깅은 로컬 폴더에서만 되고 SSH 워크스페이스에서는 안 됩니다.
+- 에이전트는 `cozzle debug status`, `stack`, `vars`로 세션을 읽을 수 있습니다. `cozzle debug eval <식>`은 먼저 사용자에게 묻고, 실행한 식은 디버그 콘솔에 보입니다.[^debug]
+
 ## 알아 둘 것
 
 - 편집 탭은 복제되지 않습니다.
@@ -195,6 +233,7 @@ Git 저장소 안 파일이면 커서가 있는 줄 끝에 흐린 글로 작성�
 - 다시 켜면 편집 탭이 열던 파일이 복원됩니다. 그새 지워진 파일의 탭은 되살리지 않습니다.
 
 [^app]: [src/app.rs](../../src/app.rs)
+[^debug]: [src/dap/](../../src/dap/mod.rs), [src/debug_view.rs](../../src/debug_view.rs)
 [^readme]: [README.md](../../README.md)
 [^lsp]: [src/lsp/mod.rs](../../src/lsp/mod.rs)
 [^blame]: [src/blame.rs](../../src/blame.rs)

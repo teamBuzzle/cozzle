@@ -369,7 +369,7 @@ impl CozzleApp {
         self.go_to_place(&place, window, cx);
     }
 
-    fn go_to_place(&mut self, place: &Place, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn go_to_place(&mut self, place: &Place, window: &mut Window, cx: &mut Context<Self>) {
         let preview = true;
         match self.open_file(&place.path, None, preview, window, cx) {
             Ok(_) => {
@@ -501,6 +501,8 @@ pub(super) fn context_menu(editor: &Entity<EditorState>, menu: NativeMenu, cx: &
         .separator()
         .menu_with_disabled(tr("editor.key.code_actions"), ready, Box::new(ToggleCodeActions))
         .menu_with_disabled(tr("editor.key.format_document"), ready, Box::new(code_editor::FormatDocument))
+        .separator()
+        .menu(tr("editor.key.toggle_breakpoint"), Box::new(code_editor::ToggleBreakpoint))
         .separator()
         .menu_with_disabled(tr("editor.menu.cut"), !selected, Box::new(Cut))
         .menu_with_disabled(tr("editor.menu.copy"), !selected, Box::new(Copy))

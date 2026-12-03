@@ -74,6 +74,8 @@ mod term_link;
 mod term_scroll;
 #[path = "lsp_view.rs"]
 mod lsp_view;
+#[path = "debug_view.rs"]
+mod debug_view;
 use lsp_view::PaletteList;
 #[path = "remote_view.rs"]
 mod remote_view;
@@ -114,22 +116,25 @@ enum Panel {
     Notifications,
     /// 상단 톱니 버튼. 구역 버튼 줄에는 없다.
     Settings,
+    Debug,
 }
 
 impl Panel {
     /// 세션에 적는 순서.
-    const SAVED: [Panel; 6] = [
+    const SAVED: [Panel; 7] = [
         Panel::Files,
         Panel::SourceControl,
         Panel::Search,
         Panel::Agent,
         Panel::Notifications,
         Panel::Settings,
+        Panel::Debug,
     ];
-    const ALL: [Panel; 4] = [
+    const ALL: [Panel; 5] = [
         Panel::Files,
         Panel::SourceControl,
         Panel::Search,
+        Panel::Debug,
         Panel::Agent,
     ];
 
@@ -140,6 +145,7 @@ impl Panel {
             Panel::Search => tr("shortcuts.show_search"),
             Panel::Agent => tr("shortcuts.show_agent"),
             Panel::Notifications => tr("shortcuts.show_notifications"),
+            Panel::Debug => tr("shortcuts.show_debug"),
             Panel::Settings => tr("shortcuts.settings"),
         }
     }
@@ -152,6 +158,7 @@ impl Panel {
             Panel::Search => "search",
             Panel::Agent => "bot",
             Panel::Notifications => "bell",
+            Panel::Debug => "bug",
             Panel::Settings => "settings",
         }
     }
@@ -219,6 +226,8 @@ pub struct CozzleApp {
     corner_probes: std::rc::Rc<std::cell::RefCell<Vec<(String, Bounds<Pixels>)>>>,
     /// 우측 검색 패널.
     search: search_view::SearchUi,
+    /// Debugger sessions, breakpoints and the Debug panel.
+    debug: debug_view::DebugUi,
     /// 저장소마다 따로 적는 커밋 메시지 칸. 소스 제어 패널을 그릴 때 만든다.
     commit_inputs:
         std::collections::HashMap<PathBuf, Entity<gpui_kit::component::input::TextareaState>>,
@@ -487,6 +496,7 @@ const MAX_ALERTS: usize = 100;
 impl CozzleApp {
     pub fn new(roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = search_view::SearchUi::new(window, cx);
+        let debug = debug_view::DebugUi::new(window, cx);
         let rename_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("app.tab.rename_placeholder")));
         cx.subscribe_in(
@@ -679,6 +689,7 @@ impl CozzleApp {
             ask_focus: cx.focus_handle(),
             corner_probes: Default::default(),
             search,
+            debug,
             commit_inputs: Default::default(),
             scm: Default::default(),
             github: Default::default(),
@@ -4073,6 +4084,10 @@ impl CozzleApp {
             self.anim.panel_from = Some(self.panel);
         }
         self.panel = panel;
+        if panel == Panel::Debug && self.debug.session.is_none() {
+            self.debug.notice = None;
+            self.reload_debug_configs();
+        }
         if panel == Panel::SourceControl {
             self.workspaces[self.active_workspace].repos_stale = true;
         }
@@ -5203,6 +5218,7 @@ impl Render for CozzleApp {
             .flex_col()
             .map(|root| with_actions(root, cx))
             .map(|root| lsp_view::with_actions(root, cx))
+            .map(|root| debug_view::with_actions(root, cx))
             .bg(theme::background())
             .text_color(theme::text())
             .font_family(theme::UI_FONT)
@@ -7337,6 +7353,9 @@ impl CozzleApp {
                             d.children(crate::blame::overlay(editor))
                         })
                         .when(!markdown_shown, |d| d.children(crate::git_gutter::overlay(editor)))
+                        .when(!markdown_shown, |d| {
+                            d.children(tab.file.as_deref().and_then(|f| self.debug_marks(f, editor)))
+                        })
                         .children(self.render_agent_card(tab.id, cx))
                         .when(!markdown_shown, |d| {
                             crate::lsp::INLINE_PROBLEMS
@@ -7717,6 +7736,7 @@ impl CozzleApp {
             Panel::Search => self.render_search(cx).into_any_element(),
             Panel::Agent => self.render_agent(cx).into_any_element(),
             Panel::Notifications => self.render_alerts(cx).into_any_element(),
+            Panel::Debug => self.render_debug(cx).into_any_element(),
             Panel::Settings => self.render_settings(cx).into_any_element(),
         };
 

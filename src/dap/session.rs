@@ -503,19 +503,27 @@ impl Session {
 
     /// Runs a console line and prints it with its answer.
     pub fn console(self: &Arc<Self>, expression: String) {
-        self.state().print(Output::Input, &format!("> {expression}\n"));
-        self.changed();
         let this = self.clone();
         std::thread::spawn(move || {
-            let answer = this.evaluate(&expression, "repl");
-            let mut state = this.state();
-            match answer {
+            let _ = this.run_console(&expression);
+        });
+    }
+
+    /// Evaluates like the console and prints both lines there, so the user sees what an agent ran.
+    /// Blocks; call it off the UI thread.
+    pub fn run_console(&self, expression: &str) -> Reply {
+        self.state().print(Output::Input, &format!("> {expression}\n"));
+        self.changed();
+        let answer = self.evaluate(expression, "repl");
+        {
+            let mut state = self.state();
+            match &answer {
                 Ok(value) => state.print(Output::Info, &format!("{}\n", value.as_str().unwrap_or_default())),
                 Err(error) => state.print(Output::Error, &format!("{error}\n")),
             }
-            drop(state);
-            this.changed();
-        });
+        }
+        self.changed();
+        answer
     }
 
     pub fn set_watches(self: &Arc<Self>, watches: Vec<String>) {

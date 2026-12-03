@@ -14,6 +14,9 @@ sources:
   - id: agent-guide
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md
     title: "src/agent_guide.md"
+  - id: debug
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/debug_view.rs
+    title: "src/debug_view.rs"
 ---
 
 English | [한국어](File-Editor-ko.md)
@@ -188,6 +191,41 @@ In a Git repository, the line with the cursor shows a dim note after its end: th
 - Files outside a repository and files Git does not track show nothing.
 - Turn it off with **Settings → General → Editor → Show commit info for the cursor line**.
 
+## Debugger
+
+Debug Python with debugpy and C, C++, Rust and Swift with lldb-dap, in the **Debug** panel (the bug icon on the right).
+
+1. Put the cursor on a line and press `F9` (or **Toggle Breakpoint** in the right-click menu or command palette). A red dot marks the line; a grey dot means the debugger could not place it there.
+2. Press `F5`. With no launch file, an open Python file runs as is. Otherwise cozzle reads `.cozzle/launch.json`:
+
+   ```json
+   {"configurations": [
+     {"name": "app", "type": "lldb", "program": "${workspaceFolder}/target/debug/app", "args": ["--port", "8080"]},
+     {"name": "script", "type": "python", "program": "${workspaceFolder}/main.py", "cwd": "${workspaceFolder}", "env": {"DEBUG": "1"}},
+     {"name": "server", "type": "python", "request": "attach", "connect": {"port": 5678}}
+   ]}
+   ```
+
+   `type` is `python` or `lldb`. A launch takes `program`, `args`, `cwd`, `env` and `stopOnEntry`; an attach takes `pid`, or `connect` with a port on this computer. Other fields are ignored. With several configurations, pick one in the panel first.
+3. The first time a configuration runs, the panel shows the exact program, arguments, folder and environment and asks **Run this program?**. Your answer is remembered for that configuration in that folder; if the file changes what runs, it asks again.
+4. When the program stops, the file opens at the paused line, which is highlighted. The panel shows the call stack (click a frame to see its variables), the variables (click to expand), watch expressions, breakpoints and the debug console. Type an expression in the console to evaluate it in the selected frame.
+5. Pick a breakpoint in the list to give it a condition (press `Enter`); it stops only when the condition is true.
+
+| Key | Action |
+|---|---|
+| `F5` | Start, or continue when paused |
+| `⇧F5` | Stop |
+| `⇧⌘F5` | Restart |
+| `F6` | Pause |
+| `F10` | Step over |
+| `F11` / `⇧F11` | Step into / out |
+| `F9` | Toggle breakpoint |
+
+- Function keys go to the program in a focused terminal, so press them in the editor or the panel.
+- cozzle finds debugpy (`python3 -m pip install debugpy`) and lldb-dap (the command line tools on macOS, LLVM elsewhere) on your PATH and shows how to install a missing one. To use another build, put its command in `~/.config/cozzle/debug.json`: `{"adapters": {"python": ["/abs/python3", "-I", "-m", "debugpy.adapter"], "lldb": ["/abs/lldb-dap"]}}`. Adapter commands come only from that file, never from the repository.
+- Debugging works in local folders, not in SSH workspaces.
+- Agents can read the session with `cozzle debug status`, `stack` and `vars`. `cozzle debug eval <expression>` asks you first, and what it runs shows in the debug console.[^debug]
+
 ## Good to know
 
 - Editor tabs cannot be duplicated.
@@ -195,6 +233,7 @@ In a Git repository, the line with the cursor shows a dim note after its end: th
 - After a restart, editor tabs reopen their files. Tabs whose file was deleted are not restored.
 
 [^app]: [src/app.rs](../../src/app.rs)
+[^debug]: [src/dap/](../../src/dap/mod.rs), [src/debug_view.rs](../../src/debug_view.rs)
 [^readme]: [README.md](../../README.md)
 [^lsp]: [src/lsp/mod.rs](../../src/lsp/mod.rs)
 [^blame]: [src/blame.rs](../../src/blame.rs)

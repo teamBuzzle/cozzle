@@ -53,8 +53,12 @@ use std::time::Duration;
 /// Tab", answered as `allow_tab`, and its `tool` is the whole title.
 pub(super) const TAB_INPUT_KEY: &str = "cozzle-tab-input:";
 
+/// Key prefix of an agent's request to evaluate in the debugger (`cozzle debug eval`). Answered like
+/// `TAB_INPUT_KEY`: "Allow for This Tab" lets that agent tab evaluate for the rest of the run.
+pub(super) const DEBUG_EVAL_KEY: &str = "cozzle-debug-eval:";
+
 fn per_tab(ask: &Ask) -> bool {
-    ask.key.starts_with(TAB_INPUT_KEY)
+    ask.key.starts_with(TAB_INPUT_KEY) || ask.key.starts_with(DEBUG_EVAL_KEY)
 }
 
 /// How long a resolved key is remembered: a hook still running may ask again after its hold ends.

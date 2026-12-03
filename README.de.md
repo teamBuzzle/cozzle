@@ -149,7 +149,8 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - **Checkpoints** unter dem Baum: Die Dateien jedes Agent-Durchlaufs werden getrennt vom Git-Verlauf gesichert; sieh, was sich seitdem geändert hat, oder setze die Dateien darauf zurück.
 - Bearbeiten: mehrere Cursor und Spaltenauswahl, Auswahl nach Syntax erweitern, Gehe zu Datei, Gehe zu Symbol, Zurück und Vorwärts sowie Änderungsbalken gegenüber dem letzten Commit mit **Änderung zurücksetzen**.
 - Sprachserver: Vervollständigung, Typ- und Signaturkarten, Gehe zu Definition, Referenzen und Implementierungen finden, Umbenennen über mehrere Dateien mit Vorschau, Formatieren (auch beim Speichern) und Arbeitsbereichssymbole, alles im Kontextmenü und in der Befehlspalette.
-- Die schwerste Arbeit gibst du an den Agenten neben dem Editor: **Agent fragen**, **Mit Agent beheben** oder Claude Code und Codex in einem Terminal. Einen Schritt-für-Schritt-Debugger gibt es noch nicht.
+- Die schwerste Arbeit gibst du an den Agenten neben dem Editor: **Agent fragen**, **Mit Agent beheben** oder Claude Code und Codex in einem Terminal.
+- Debugger für Python (debugpy) sowie C, C++, Rust und Swift (lldb-dap): Haltepunkte mit Bedingungen, Einzelschritte, Aufrufliste, Variablen, Überwachungsausdrücke und eine Debugkonsole ([Details](docs/wiki/File-Editor.md#debugger)).
 - Probleme stehen direkt in der Zeile, farbig nach Schweregrad, mit der Meldung am Zeilenende.
 - Ein Problemzähler in der Ecke; `F8` und `⇧F8` springen zum nächsten und vorherigen Problem.
 - Schnellkorrekturen für ein Problem, über seine Karte oder per Tastatur.

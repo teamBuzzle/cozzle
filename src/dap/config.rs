@@ -379,7 +379,7 @@ pub fn adapter_command(adapter: Adapter, workspace: Option<&Path>) -> Option<Vec
             None
         }
         Adapter::Lldb => {
-            if let Some(path) = found(&["lldb-dap", "lldb-vscode"]).into_iter().next() {
+            if let Some(path) = found(&["lldb-dap"]).into_iter().next() {
                 return Some(vec![text(&path)]);
             }
             if !cfg!(target_os = "macos") {

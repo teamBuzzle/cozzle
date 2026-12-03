@@ -67,6 +67,14 @@ actions!(
         FindNext,
         FindPrevious,
         ToggleFindCase,
+        ShowDebug,
+        DebugStart,
+        DebugStop,
+        DebugRestart,
+        DebugPause,
+        DebugStepOver,
+        DebugStepInto,
+        DebugStepOut,
     ]
 );
 
@@ -280,7 +288,26 @@ pub fn table() -> Vec<Shortcut> {
             FocusRightPane,
         ),
         row(tr("shortcuts.find_in_terminal"), "cmd-f", FindInTerminal),
+        command(tr("shortcuts.show_debug"), ShowDebug),
     ];
+    // Function keys belong to programs in a focused terminal, so these work everywhere else.
+    for (label, mac, action) in [
+        (tr("shortcuts.debug_start"), "f5", Box::new(DebugStart) as Box<dyn Action>),
+        (tr("shortcuts.debug_stop"), "shift-f5", Box::new(DebugStop)),
+        (tr("shortcuts.debug_restart"), "cmd-shift-f5", Box::new(DebugRestart)),
+        (tr("shortcuts.debug_pause"), "f6", Box::new(DebugPause)),
+        (tr("shortcuts.debug_step_over"), "f10", Box::new(DebugStepOver)),
+        (tr("shortcuts.debug_step_into"), "f11", Box::new(DebugStepInto)),
+        (tr("shortcuts.debug_step_out"), "shift-f11", Box::new(DebugStepOut)),
+    ] {
+        rows.push(Shortcut {
+            label: label.to_owned(),
+            mac: mac.to_owned(),
+            action,
+            listed: true,
+            outside_terminal: true,
+        });
+    }
     // 앱·창 다루기는 macOS 관례 키. 다른 운영체제는 창 관리자가 맡는다.
     if cfg!(target_os = "macos") {
         rows.extend([

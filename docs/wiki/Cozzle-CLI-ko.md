@@ -325,12 +325,15 @@ cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M,
 cozzle checkpoint restore <id>         # 먼저 요청 카드에서 묻습니다. files, committed_since, undo를 돌려줌
 cozzle git status                      # 바뀐 파일 (path, change)
 cozzle git log [--limit 20]            # hash, subject, author, when, refs
-cozzle panel <files|scm|search|agent|notifications|settings>
+cozzle panel <files|scm|search|debug|agent|notifications|settings>
+cozzle debug status|stack|vars          # your debug session, read only
+cozzle debug eval <expression>         # asks you first
 cozzle notify <제목> [내용]            # cozzle 알림 + 운영체제 알림
 cozzle guide                           # help, --help, -h도 같음
 ```
 
 - `panel`은 `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림`, `설정`도 받습니다. `sessions`·`세션`은 에이전트 구역의 세션 탭을 엽니다.
+- `debug status`, `debug stack`, `debug vars`는 사용자의 디버그 세션(상태, 멈춘 자리, 프레임, 고른 프레임의 변수)을 읽습니다. `debug eval <식>`은 먼저 요청 카드로 묻고, **이 탭에서 허용**하면 그 에이전트는 이번 실행 동안 묻지 않고 실행합니다. 실행한 식은 디버그 콘솔에 보입니다.
 - `notify`는 설정에서 시스템 알림을 끄지 않았다면 운영체제 알림으로도 뜹니다.
 
 ## 예시: 화면 확인하기

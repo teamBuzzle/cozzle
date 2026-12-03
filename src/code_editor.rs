@@ -55,6 +55,7 @@ actions!(
         NavigateForward,
         ShowProblems,
         RevertChange,
+        ToggleBreakpoint,
     ]
 );
 
@@ -240,6 +241,7 @@ fn key_table() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
             tr("editor.key.previous_problem"),
             Box::new(PreviousProblem),
         ),
+        ("f9", "f9", tr("editor.key.toggle_breakpoint"), Box::new(ToggleBreakpoint)),
     ]
 }
 

@@ -551,6 +551,7 @@ impl CozzleApp {
                     })
                 }),
             "tabs": tabs,
+            "debug": self.debug_dump(),
             "alerts": self.alerts.iter().map(|a| serde_json::json!({
                 "title": a.title,
                 "body": a.body,

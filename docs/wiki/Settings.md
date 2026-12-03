@@ -181,7 +181,7 @@ cozzle has no plug-in system for its own code. You can add these three kinds of 
 
 - Syntax highlighting (35 languages) and the language server table are built into the app. A language server for another language, or a new highlighting grammar, needs a change in cozzle: open an issue (see [Feedback and issues](Feedback-and-Issues.md)).
 - Workspace files can add snippets (text only) but not servers, commands or extensions, so opening a repository never runs its code.
-- There is no debugger yet. Debug in a terminal tab (`lldb`, `dlv`, `python -m pdb`, `node inspect`) or ask the agent to.
+- Debug adapter commands (debugpy, lldb-dap) come from `~/.config/cozzle/debug.json` or your PATH, never from the repository; a repository's `.cozzle/launch.json` runs only after you approve it. See [File Editor](File-Editor.md#debugger).
 
 ## Extensions
 

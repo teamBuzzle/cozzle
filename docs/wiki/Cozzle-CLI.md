@@ -327,12 +327,15 @@ cozzle checkpoint diff <id>            # files changed since (status A|D|M, path
 cozzle checkpoint restore <id>         # asks you on the request card first; returns files, committed_since, undo
 cozzle git status                      # changed files (path, change)
 cozzle git log [--limit 20]            # hash, subject, author, when, refs
-cozzle panel <files|scm|search|agent|notifications|settings>
+cozzle panel <files|scm|search|debug|agent|notifications|settings>
+cozzle debug status|stack|vars          # your debug session, read only
+cozzle debug eval <expression>         # asks you first
 cozzle notify <title> [body]           # cozzle notification + operating system notification
 cozzle guide                           # same as help, --help, -h
 ```
 
 - `panel` also accepts `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림` and `설정`. `sessions` and `세션` open the Sessions tab of the Agent section.
+- `debug status`, `debug stack` and `debug vars` read your debug session (state, stopped place, frames, the selected frame's variables). `debug eval <expression>` asks you on the request card first; **Allow for This Tab** lets that agent evaluate for the rest of the run, and each evaluation shows in the debug console.
 - `notify` also shows an operating system notification unless the user turned off system notifications in Settings.
 
 ## Example: check a screen
