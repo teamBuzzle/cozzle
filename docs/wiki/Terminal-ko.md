@@ -94,7 +94,7 @@ macOS·Linux의 cozzle 터미널은 `BROWSER`를 cozzle 도우미로 둡니다. 
 
 트랙패드는 손가락을 움직인 만큼, 글자 칸 높이마다 한 줄씩 스크롤합니다. 마우스 바퀴는 한 칸에 세 줄입니다. 마우스를 쓰는 프로그램에는 한 줄마다 바퀴 한 칸을 보내서 Claude Code와 Vim도 셸과 같은 빠르기로 스크롤합니다.[^term-scroll]
 
-더 빠르거나 느리게 하려면 설정 파일에 `terminalScrollMultiplier`를 적습니다. 예: `"terminalScrollMultiplier": 1.5`. 기본값은 `1`, 범위는 `0.1`~`10`입니다. 프로젝트의 `.cozzle/settings.json`에도 적을 수 있습니다. 설정 화면에는 이 줄이 없습니다.
+더 빠르거나 느리게 하려면 설정 › 터미널의 **스크롤 속도**를 바꾸거나 설정 파일에 `terminalScrollMultiplier`를 적습니다. 예: `"terminalScrollMultiplier": 1.5`. 기본값은 `1`, 범위는 `0.1`~`10`입니다. 프로젝트의 `.cozzle/settings.json`에도 적을 수 있습니다.
 
 ## 터미널에서 찾기
 

@@ -94,7 +94,7 @@ On macOS and Linux, cozzle terminals set `BROWSER` to a cozzle helper, so a prog
 
 A trackpad scrolls by how far your fingers move, one line per character cell height. A mouse wheel scrolls three lines per notch. A program that uses the mouse gets one wheel step per line, so Claude Code and Vim scroll at the same speed as the shell.[^term-scroll]
 
-To scroll faster or slower, set `terminalScrollMultiplier` in a settings file, for example `"terminalScrollMultiplier": 1.5`. The default is `1`, and the range is `0.1` to `10`. A project's `.cozzle/settings.json` can set it too. There is no row for it in Settings.
+To scroll faster or slower, change **Scroll speed** in Settings › Terminal, or set `terminalScrollMultiplier` in a settings file, for example `"terminalScrollMultiplier": 1.5`. The default is `1`, and the range is `0.1` to `10`. A project's `.cozzle/settings.json` can set it too.
 
 ## Find in the terminal
 
