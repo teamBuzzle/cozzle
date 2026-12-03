@@ -169,6 +169,7 @@ impl Vault {
         let mut salt = [0u8; 16];
         SystemRandom::new().fill(&mut salt).map_err(|_| tr("logins.vault.damaged").to_owned())?;
         let header = Header { cost, salt };
+        harden_process();
         let key = derive(password, &header)?;
         self.write(&key, &header, &Map::new())?;
         *self.open.lock().unwrap_or_else(|e| e.into_inner()) = Some(Open {
@@ -182,9 +183,9 @@ impl Vault {
     /// Opens the vault with the master password. Wrong password or a changed file: error, still locked.
     pub fn unlock(&self, password: &str) -> Result<(), String> {
         let (header, nonce, data) = read_file(&self.path)?;
+        harden_process();
         let key = derive(password, &header)?;
         wipe(&mut decrypt(&key, &header, nonce, data)?);
-        harden_process();
         *self.open.lock().unwrap_or_else(|e| e.into_inner()) = Some(Open {
             key,
             header,
@@ -335,10 +336,18 @@ fn wipe(entries: &mut Map<String, Value>) {
     }
 }
 
-/// Keeps other programs of the same user from reading this process's memory where the system allows
-/// it. On Linux a non-dumpable process cannot be traced or have `/proc/<pid>/mem` read by them.
-/// Windows has no such switch for a normal process; see Security and privacy in the wiki.
-fn harden_process() {
+/// Keeps other programs of the same user from reading this process's memory where the system allows.
+///
+/// Linux: `prctl(PR_SET_DUMPABLE, 0)`. A non-dumpable process cannot be attached with ptrace or have
+/// `/proc/<pid>/mem` read by other processes of the same user, whatever the Yama `ptrace_scope`
+/// setting; Yama (1 or higher) separately stops non-descendants from attaching. Neither stops root
+/// or a process with `CAP_SYS_PTRACE`. It also turns off core dumps of cozzle. `main` calls this at
+/// startup, before any secret is in memory; create and unlock call it again in case that was skipped.
+///
+/// Windows has no matching switch: a normal process cannot stop another process of the same user
+/// from opening it for reading, because the owner may always rewrite its access list. The wiki says
+/// so (Security and privacy).
+pub fn harden_process() {
     #[cfg(target_os = "linux")]
     // SAFETY: plain prctl call with constant arguments.
     unsafe {
@@ -445,6 +454,16 @@ mod tests {
         assert!(v.open.lock().unwrap().is_none());
         assert_eq!(v.get("https://a.test me").unwrap_err(), tr("logins.vault.locked"));
         assert!(v.set("https://a.test me", &secret("x")).is_err());
+        let _ = std::fs::remove_dir_all(v.path.parent().unwrap());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn creating_hardens_the_process() {
+        let v = vault("harden");
+        v.create_with("correct horse", TEST_COST).unwrap();
+        // SAFETY: reads this process's dumpable flag.
+        assert_eq!(unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) }, 0);
         let _ = std::fs::remove_dir_all(v.path.parent().unwrap());
     }
 

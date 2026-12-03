@@ -182,6 +182,9 @@ fn main() {
     }
     #[cfg(target_os = "linux")]
     webkit_env::apply(settings::Settings::load().browser_safe_rendering);
+    // Before any saved-login secret can be in memory.
+    #[cfg(target_os = "linux")]
+    login_vault::harden_process();
     // After the environment is final: this starts a thread.
     #[cfg(not(target_os = "macos"))]
     login_vault::watch();

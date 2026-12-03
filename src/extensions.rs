@@ -218,6 +218,12 @@ pub fn injects_into(url: &str) -> bool {
     user_script_code(url).is_some() || webkit::injects_into(url)
 }
 
+/// Elsewhere there are no extensions, only user scripts.
+#[cfg(not(target_os = "macos"))]
+pub fn injects_into(url: &str) -> bool {
+    user_script_code(url).is_some()
+}
+
 /// `cozzle browser extensions`가 보이는 목록.
 pub fn list_json() -> Value {
     STORE.with_borrow(|store| {

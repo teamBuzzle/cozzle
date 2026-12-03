@@ -262,14 +262,23 @@ pub fn passkeys_available() -> bool {
 
 /// Per-document marks where there is no separate script world (Linux, Windows). `document` counts
 /// main-frame commits; a mark holds the count it was made in, so a new document clears it.
-/// A fill counts for the document current when its answer arrives.
-// ponytail: an answer racing a commit could mark the wrong document; marking both would block
-// eval on the next page too. Revisit if script worlds become available here.
+///
+/// Both fail closed:
+/// - A fill marks the document before its script runs, and only an answer that clearly says
+///   nothing was filled (`ok: false`, which the fill script returns before touching any field)
+///   takes the mark back. No answer, or one that does not parse, keeps it.
+/// - A page restored from the back/forward cache fires no commit, so after any navigation in a tab
+///   that ever had a fill, the document counts as filled until the next commit. Marking a flag in
+///   the page instead would be readable and forgeable by page scripts in the shared world, and
+///   switching off the cache is engine-specific; this costs at most a blocked `eval` on a page
+///   reached by a same-document or history move, until it reloads.
 #[derive(Default)]
 pub struct DocMarks {
     document: std::sync::atomic::AtomicU64,
     filled: std::sync::atomic::AtomicU64,
     scripted: std::sync::atomic::AtomicU64,
+    ever_filled: AtomicBool,
+    uncertain: AtomicBool,
 }
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -278,14 +287,39 @@ impl DocMarks {
     fn now(&self) -> u64 {
         self.document.load(Ordering::SeqCst) + 1
     }
-    fn mark_filled(&self) {
-        self.filled.store(self.now(), Ordering::SeqCst);
+    /// A main-frame commit: a new document.
+    fn committed(&self) {
+        self.uncertain.store(false, Ordering::SeqCst);
+        self.document.fetch_add(1, Ordering::SeqCst);
+    }
+    /// Any navigation request, including back and forward. See the type comment.
+    fn navigating(&self) {
+        if self.ever_filled.load(Ordering::SeqCst) {
+            self.uncertain.store(true, Ordering::SeqCst);
+        }
+    }
+    /// Right before the fill script runs. The returned token goes to `fill_answered`.
+    fn fill_started(&self) -> u64 {
+        let token = self.now();
+        self.ever_filled.store(true, Ordering::SeqCst);
+        self.filled.store(token, Ordering::SeqCst);
+        token
+    }
+    /// The fill script's answer. Only a clear `ok: false` takes back this fill's mark.
+    fn fill_answered(&self, token: u64, answer: &str) {
+        let failed = serde_json::from_str::<serde_json::Value>(answer)
+            .is_ok_and(|v| v["ok"] == serde_json::Value::Bool(false));
+        if failed {
+            let _ = self
+                .filled
+                .compare_exchange(token, 0, Ordering::SeqCst, Ordering::SeqCst);
+        }
     }
     fn mark_scripted(&self) {
         self.scripted.store(self.now(), Ordering::SeqCst);
     }
     fn filled(&self) -> bool {
-        self.filled.load(Ordering::SeqCst) == self.now()
+        self.uncertain.load(Ordering::SeqCst) || self.filled.load(Ordering::SeqCst) == self.now()
     }
     fn scripted(&self) -> bool {
         self.scripted.load(Ordering::SeqCst) == self.now()
@@ -647,7 +681,7 @@ impl Browser {
         #[cfg(not(target_os = "macos"))]
         let marks = Arc::new(DocMarks::default());
         #[cfg(not(target_os = "macos"))]
-        let load_marks = marks.clone();
+        let (load_marks, nav_marks) = (marks.clone(), marks.clone());
         let view = build_view(
             move |builder| {
                 let builder = crate::extensions::with_extensions(builder)
@@ -698,6 +732,8 @@ impl Browser {
                         if !may_navigate(&url, root.as_deref(), &frame) {
                             return false;
                         }
+                        #[cfg(not(target_os = "macos"))]
+                        nav_marks.navigating();
                         notices.try_send(Notice::Moved).ok();
                         true
                     })
@@ -706,7 +742,7 @@ impl Browser {
                         if matches!(event, wry::PageLoadEvent::Started) {
                             // A new document: counted here, synchronously, so no fill can slip between.
                             #[cfg(not(target_os = "macos"))]
-                            load_marks.document.fetch_add(1, Ordering::SeqCst);
+                            load_marks.committed();
                             loads.try_send(Notice::Committed).ok();
                         }
                         // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
@@ -1202,6 +1238,7 @@ impl Browser {
             // The script runs in the page world here. The page can always read its own fields;
             // what matters is that agents cannot, which the marks enforce after the fill.
             let marks = self.marks.clone();
+            let token = marks.fill_started();
             let (sender, receiver) = smol::channel::bounded(1);
             self.view
                 .read(cx)
@@ -1209,11 +1246,7 @@ impl Browser {
                 .evaluate_script_with_callback(&fill_script(origin, fill, submit), move |answer| {
                     // wry hands back the JSON of the returned string.
                     let text = serde_json::from_str::<String>(&answer).unwrap_or(answer);
-                    if serde_json::from_str::<serde_json::Value>(&text)
-                        .is_ok_and(|v| v["ok"] == true)
-                    {
-                        marks.mark_filled();
-                    }
+                    marks.fill_answered(token, &text);
                     sender.try_send(text).ok();
                 })
                 .map_err(|e| e.to_string())?;
@@ -1510,6 +1543,7 @@ impl Browser {
         }
         #[cfg(not(target_os = "macos"))]
         {
+            self.marks.navigating();
             self.view.update(cx, |view, _| view.back().ok());
             Navigation {
                 started: true,
@@ -1527,6 +1561,7 @@ impl Browser {
         }
         #[cfg(not(target_os = "macos"))]
         {
+            self.marks.navigating();
             self.view.update(cx, |view, _| view.forward().ok());
             Navigation {
                 started: true,
@@ -3079,6 +3114,48 @@ mod tests {
         ] {
             assert!(super::allowed_after_fill(op, &[]).is_err(), "{op}");
         }
+    }
+
+    #[test]
+    fn document_marks_fail_closed() {
+        use super::DocMarks;
+        let m = DocMarks::default();
+        assert!(!m.filled());
+        // Filled from the moment the script is sent, before any answer.
+        let t = m.fill_started();
+        assert!(m.filled());
+        // A missing, unreadable or successful answer keeps the mark.
+        m.fill_answered(t, "");
+        m.fill_answered(t, "not json");
+        m.fill_answered(t, r#"{"ok":true}"#);
+        assert!(m.filled());
+        // Only a clear failure (the script wrote nothing) takes it back.
+        m.fill_answered(t, r#"{"ok":false,"error":"no fields"}"#);
+        assert!(!m.filled());
+        // A late failure answer for an older fill does not clear a newer one.
+        let old = m.fill_started();
+        m.committed();
+        let new = m.fill_started();
+        m.fill_answered(old, r#"{"ok":false}"#);
+        assert!(m.filled());
+        // A new document clears it.
+        m.committed();
+        assert!(!m.filled());
+        let _ = new;
+        // Back/forward after a fill: no commit may come (cached page), so it stays filled.
+        m.navigating();
+        assert!(m.filled());
+        m.committed();
+        assert!(!m.filled());
+        // Without any fill in the tab, navigating blocks nothing.
+        let fresh = DocMarks::default();
+        fresh.navigating();
+        assert!(!fresh.filled());
+        // The eval mark is per document too.
+        fresh.mark_scripted();
+        assert!(fresh.scripted());
+        fresh.committed();
+        assert!(!fresh.scripted());
     }
 
     #[test]

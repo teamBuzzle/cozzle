@@ -199,11 +199,11 @@ The Keychain lets only the app that created an item read it without asking. The 
 - The file is encrypted with ChaCha20-Poly1305 under a key derived from your master password with Argon2id (64 MiB, 3 passes). The cost and salt are bound into the ciphertext, so a changed file fails like a wrong password.
 - The master password is never stored. The key exists only in cozzle's memory while the vault is unlocked, and is wiped on **Lock**, after 15 minutes without use and when the computer wakes from sleep.
 - An agent reading the file gets only ciphertext; guessing the master password offline costs 64 MiB of memory per try.
-- Fills follow the same rules as on macOS: exact site, nothing for the agent to read, and `eval`, `html`, `storage` and the like refused on the filled page. Without a separate script world, cozzle keeps the filled and `eval` marks for each page itself, and refuses to fill a page where an agent already ran `eval`.
+- Fills follow the same rules as on macOS: exact site, nothing for the agent to read, and `eval`, `html`, `storage` and the like refused on the filled page. Without a separate script world, cozzle keeps the filled and `eval` marks for each page itself, and refuses to fill a page where an agent already ran `eval`. A page counts as filled from the moment the fill starts, unless the fill clearly reports that it wrote nothing, and after a back or forward move in a tab that had a fill it stays filled until a new page loads, because a page restored from the back/forward cache sends no load event.
 
 What the vault cannot stop, because a program running as you can do it on these systems:
 
-- While unlocked, the key is in cozzle's memory. On Linux cozzle marks itself non-dumpable, so other programs of yours cannot trace it or read `/proc/<pid>/mem`. On Windows a program running as you can open cozzle and read its memory; lock the vault when you leave agents running unattended.
+- While unlocked, the key is in cozzle's memory. On Linux cozzle marks itself non-dumpable at startup (`PR_SET_DUMPABLE`), so other programs of yours cannot attach with ptrace or read `/proc/<pid>/mem`, whatever the Yama `ptrace_scope` setting; root and programs with `CAP_SYS_PTRACE` still can. On Windows a program running as you can open cozzle and read its memory; lock the vault when you leave agents running unattended.
 - A program that can watch your keyboard (any program on an X11 session, or a hook on Windows) can see the master password as you type it, and a program that can replace the cozzle binary can change what it does next time.
 
 On macOS the Keychain and the code signature cover these cases, which is why macOS keeps using the Keychain.
