@@ -498,8 +498,14 @@ impl CozzleApp {
                 });
                 self.tab_command(&args, caller, me, &reply, window, cx)
             }
-            // `tmux` 흉내가 보내는 에이전트 팀 칸 명령. 안내에는 적지 않는다.
-            Some("team") => Answer::Now(self.team_command(&args, caller, window, cx)),
+            // Agent team pane commands from the `tmux` shim. Not in the guide. Like `tab`, the caller
+            // must prove its tab with the input key, or it could type into another leader's teammates.
+            Some("team") => {
+                let me = caller.filter(|&(w, t)| {
+                    crate::ipc::key_matches(request.tab_key.as_deref(), &self.workspaces[w].tabs[t].input_key)
+                });
+                Answer::Now(self.team_command(&args, me, window, cx))
+            }
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
             Some("browser") => {
                 self.browser_command(&args, caller, reply.clone(), None, window, cx)
@@ -855,6 +861,14 @@ impl CozzleApp {
         let tab = &self.workspaces[w].tabs[t];
         let leader = tab.leader.unwrap_or(tab.id);
         let teammate = tab.leader.is_some();
+        // Only the leader and its teammates may act on this team.
+        let caller_team = caller.map(|(cw, ct)| {
+            let me = &self.workspaces[cw].tabs[ct];
+            me.leader.unwrap_or(me.id)
+        });
+        if !same_team(caller_team, leader) {
+            return Err("not this tab's agent team".into());
+        }
         let only_teammate = || {
             if teammate {
                 Ok(())
@@ -2889,8 +2903,23 @@ async fn stitch_page(
     Ok((path, height > MAX_SHOT_HEIGHT))
 }
 
+/// A team command acts only when the proven caller belongs to the target's team. An unproven
+/// caller (`None`) names a tab with `COZZLE_TAB` alone, which any shell can set.
+fn same_team(caller_team: Option<usize>, leader: usize) -> bool {
+    caller_team == Some(leader)
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn team_commands_need_a_proven_caller_of_that_team() {
+        use super::same_team;
+        assert!(same_team(Some(4), 4));
+        assert!(!same_team(Some(5), 4));
+        assert!(!same_team(None, 4));
+    }
+
     use super::{
         Args, LOGIN_SETTLED, LoginPage, LoginPhase, LoginStep, interpret, next_login_step,
         pick_browser, same_url,
