@@ -186,7 +186,7 @@ The row also shows what the agent is doing:
 
 | Badge | Meaning |
 |---|---|
-| Blue **Working** with a pulsing dot | The agent is working. With reduce motion on, the dot stays still |
+| Blue **Working** that pulses | The agent is working. With reduce motion on, the text stays still |
 | Yellow **Needs Input** | The agent waits for you, for example for a permission. The tooltip shows what it asks, in the cozzle UI language when cozzle knows the text. When it asks for a permission or an answer, cozzle also sends a notification after 1.5 seconds, unless a card already announced it. An idle prompt after a finished turn is not a wait. The notification is removed when the wait ends, and a notification for a closed tab no longer counts as unread. Until you look at the tab, its sidebar row, its tab and the pane that shows it get a yellow border. Claude Code, and [other agents](#other-terminal-agents) that send a notification or ring the bell |
 | Green **Done** with a check | The agent finished while you looked at another tab. It goes away when you open the tab |
 

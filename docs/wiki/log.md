@@ -2,6 +2,7 @@
 
 ## 2026-12-03
 
+* **Update**: AI Agents (EN and KO): the **Working** label pulses instead of a separate dot.
 * **Update**: AI Agents (EN and KO): when several running Claude Code processes report one session, only the newest one's tab gets that session's state, **Done**, notifications, AI edits and context usage; older processes' hooks and status lines no longer overwrite the shared records, and a turn ending in one tab no longer clears another tab's request card.
 * **Update**: Settings › Permissions: Camera and Microphone ask for access first (macOS lists an app only after it asks); Automation has no button because cozzle never controls other apps itself.
 

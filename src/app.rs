@@ -5040,18 +5040,16 @@ fn agent_state_badge(
                 .child(state.label())
         }
         Some(State::Busy) => {
-            // 일하는 동안 점이 숨 쉰다. "동작 줄이기"면 멈춘 채 그린다.
-            let dot = div()
-                .size(px(6.))
-                .rounded_full()
-                .bg(theme::accent())
-                .with_animation(("agent-busy", tab), crate::motion::breathe(), |d, t| {
-                    d.opacity(1. - 0.6 * (t * std::f32::consts::PI).sin())
-                });
+            // The label itself breathes while the agent works; no separate dot. Reduced motion
+            // draws it still.
+            let label = div().child(State::Busy.label()).with_animation(
+                ("agent-busy", tab),
+                crate::motion::breathe(),
+                |d, t| d.opacity(1. - 0.6 * (t * std::f32::consts::PI).sin()),
+            );
             base.text_color(theme::accent())
                 .tooltip(tip(tr("agent.state.busy_tip")))
-                .child(dot)
-                .child(State::Busy.label())
+                .child(label)
         }
         None if done => base
             .text_color(theme::added())
