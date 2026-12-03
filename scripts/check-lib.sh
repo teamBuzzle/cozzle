@@ -36,6 +36,8 @@ for tool in jq python3 lsof; do
   esac
 done
 export PATH="$tmp/stub:/usr/bin:/bin:/usr/sbin:/sbin:$tmp/tools"
+# Stub `cozzle-cli agent-hook` calls run with the real HOME: keep their state files in the test's.
+export XDG_STATE_HOME="$tmp/home/.local/state"
 export ZDOTDIR="$tmp/zdot" HISTFILE="$tmp/zsh_history" SHELL=/bin/zsh
 
 # check_settings '<json object>': writes the isolated user settings, always with the explicit shell.
