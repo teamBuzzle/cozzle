@@ -1167,14 +1167,16 @@ mod tests {
         let user = Settings::from_json(&json!({ "updateCheck": true, "bypassPermissions": true }));
         let mut overlay = Overlay::default();
         overlay.values.insert("bypassPermissions".into(), json!(false));
+        // The policy accepts only an absolute path, which needs a drive on Windows.
+        let log = std::env::temp_dir().join("cozzle.jsonl").display().to_string();
         let (policy, _) = crate::policy::Policy::from_json(&json!({
             "updateCheck": false,
             "auditLog": true,
-            "auditLogPath": "/var/log/cozzle.jsonl",
+            "auditLogPath": log,
         }));
         let s = user.with_overlay(&overlay).with_policy(&policy);
         assert!(!s.update_check && s.audit_log && !s.bypass_permissions);
-        assert_eq!(s.audit_log_path.as_deref(), Some("/var/log/cozzle.jsonl"));
+        assert_eq!(s.audit_log_path.as_deref(), Some(log.as_str()));
         // Without a policy the user value stays.
         assert!(user.clone().with_policy(&Default::default()).update_check);
         // agentLoginConfirm forces the saved-login prompt on over a user who turned it off.

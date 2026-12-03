@@ -625,6 +625,8 @@ mod tests {
         assert!(split(path_env(Some(&dir), &store)).contains(&dir));
     }
 
+    // The login shell PATH is a Unix idea: `:`-separated, with `/`-rooted folders.
+    #[cfg(unix)]
     #[test]
     fn login_path_ignores_startup_noise() {
         let out = "welcome!\n__cozzle_path=/opt/x/bin:relative:/usr/bin\nbye\n";
