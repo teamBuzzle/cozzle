@@ -18,6 +18,7 @@ mod avatar;
 mod blame;
 mod browser;
 mod browser_data;
+mod browser_design;
 #[cfg(target_os = "macos")]
 mod browser_nav;
 #[cfg(target_os = "macos")]

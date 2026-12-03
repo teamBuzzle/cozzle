@@ -69,6 +69,85 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watchLoginForm, { once: true });
   else watchLoginForm();
 
+  // Design Mode: hovering outlines an element, a click picks it without reaching the page. Runs here
+  // so page scripts cannot fake a pick; the app turns it on with `__cozzleDesign(true)` in this world.
+  // The outline sits just outside the element box so the cropped element screenshot leaves it out.
+  let design = false;
+  let outline = null;
+  const SOURCE_ATTR = /^data-(source(-file|-loc|-location|-line)?|sourcefile|loc|file|inspector-.+)$/i;
+  const box = (el) => {
+    if (!outline) {
+      outline = document.createElement("div");
+      outline.style.cssText = "all:initial;position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #4c8dff;border-radius:2px";
+    }
+    if (!outline.isConnected) document.documentElement.appendChild(outline);
+    const r = el.getBoundingClientRect();
+    Object.assign(outline.style, { left: r.left - 4 + "px", top: r.top - 4 + "px", width: r.width + 4 + "px", height: r.height + 4 + "px" });
+  };
+  const target = (e) => {
+    const el = e.composedPath ? e.composedPath()[0] : e.target;
+    return el && el.nodeType === 1 && el !== outline ? el : null;
+  };
+  const pick = (el) => {
+    const path = [];
+    for (let n = el; n && n.nodeType === 1 && n.localName !== "html" && path.length < 12; n = n.parentElement) {
+      const same = n.parentElement ? [...n.parentElement.children].filter((c) => c.localName === n.localName) : [n];
+      const id = n.id || "";
+      let unique = false;
+      try { unique = !!id && document.querySelectorAll("#" + CSS.escape(id)).length === 1; } catch (_) {}
+      path.push({ tag: n.localName, id, unique, nth: same.indexOf(n) + 1, count: same.length });
+    }
+    let source = "";
+    for (let n = el, i = 0; n && n.nodeType === 1 && i < 6 && !source; n = n.parentElement, i++)
+      source = [...n.attributes].filter((a) => SOURCE_ATTR.test(a.name)).map((a) => a.name + "=" + a.value).join(" ");
+    const s = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const x = Math.max(r.left, 0), y = Math.max(r.top, 0);
+    const w = Math.min(r.right, innerWidth) - x, h = Math.min(r.bottom, innerHeight) - y;
+    return {
+      url: location.href,
+      path,
+      classes: [...el.classList].slice(0, 20),
+      text: (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 1000),
+      styles: {
+        box: `${Math.round(r.width)}x${Math.round(r.height)}`,
+        margin: s.margin,
+        padding: s.padding,
+        font: `${s.fontWeight} ${s.fontSize}/${s.lineHeight} ${s.fontFamily}`,
+        color: s.color,
+        background: s.backgroundColor,
+        display: s.display,
+        position: s.position,
+      },
+      source,
+      rect: w > 0 && h > 0 ? [x, y, w, h] : null,
+    };
+  };
+  const stop = (e) => {
+    if (!design || !e.isTrusted) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    // The focus report below never sees this press.
+    if (e.type === "mousedown") post({ kind: "focus" });
+  };
+  for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "dblclick", "auxclick", "contextmenu", "submit"])
+    window.addEventListener(type, stop, true);
+  window.addEventListener("mousemove", (e) => {
+    const el = design && e.isTrusted && target(e);
+    if (el) box(el);
+  }, true);
+  window.addEventListener("click", (e) => {
+    if (!design || !e.isTrusted) return;
+    stop(e);
+    const el = target(e);
+    if (el) post({ kind: "design", pick: pick(el) });
+  }, true);
+  window.__cozzleDesign = (on) => {
+    design = !!on;
+    if (!design && outline) outline.remove();
+    return "ok";
+  };
+
   // A real click in the page moves the app focus to this tab.
   document.addEventListener("mousedown", (e) => { if (e.isTrusted) post({ kind: "focus" }); }, true);
 

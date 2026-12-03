@@ -28,20 +28,56 @@ pub(super) struct AgentCard {
 }
 
 impl CozzleApp {
-    /// Claude Code and Codex sessions in terminal tabs of the active workspace, the active tab
-    /// first and then the most recent tabs.
-    pub(super) fn agent_sessions(&self, cx: &App) -> Vec<(usize, Agent)> {
-        let Some(ws) = self.workspaces.get(self.active_workspace) else {
+    /// Claude Code and Codex sessions in terminal tabs of workspace `w`: the active tab first, then
+    /// tabs shown in a pane, then the most recent tabs.
+    pub(super) fn agent_sessions(&self, w: usize, cx: &App) -> Vec<(usize, Agent)> {
+        let Some(ws) = self.workspaces.get(w) else {
             return Vec::new();
         };
-        let mut found: Vec<(usize, Agent)> = ws
+        let mut found: Vec<(usize, usize, Agent)> = ws
             .tabs
             .iter()
+            .enumerate()
             .rev()
-            .filter_map(|tab| Some((tab.id, Self::terminal_agent(tab.terminal.as_ref()?, cx)?)))
+            .filter_map(|(t, tab)| {
+                Some((t, tab.id, Self::terminal_agent(tab.terminal.as_ref()?, cx)?))
+            })
             .collect();
-        found.sort_by_key(|(id, _)| self.active_tab_id() != Some(*id));
-        found
+        found.sort_by_key(|(t, id, _)| (self.active_tab_id() != Some(*id), !self.is_shown(w, *t)));
+        found.into_iter().map(|(_, id, agent)| (id, agent)).collect()
+    }
+
+    /// Design Mode in the browser tab `opener`: types the note into the workspace's first agent
+    /// session, like "Ask Agent" does.
+    pub(super) fn design_note(
+        &mut self,
+        opener: usize,
+        design: &crate::browser::Design,
+        cx: &mut Context<Self>,
+    ) {
+        let target = Some(crate::notify::Target::Tab(opener));
+        let note = match design {
+            crate::browser::Design::Blocked => {
+                return self.alert_at(target, tr("browser.design.filled"), String::new(), false);
+            }
+            crate::browser::Design::Send(note) => note.clone(),
+        };
+        let Some((w, _)) = self.find_tab(opener) else { return };
+        let Some((tab, agent)) = self.agent_sessions(w, cx).into_iter().next() else {
+            return self.alert_at(target, tr("browser.design.no_agent"), String::new(), false);
+        };
+        // Page data stays out of the log.
+        crate::audit::event(
+            self.workspaces.get(w).map(|ws| ws.root.as_path()),
+            "browser.design",
+            serde_json::json!({ "agent": format!("{agent:?}").to_lowercase(), "tab": tab }),
+        );
+        if let Some(terminal) = self.tab_ref(tab).and_then(|t| t.terminal.clone()) {
+            terminal.update(cx, |state, cx| {
+                state.paste_text(note, cx);
+                state.send_text("\r", cx);
+            });
+        }
     }
 
     fn open_agent_card(&mut self, request: Option<Request>, region: Region, window: &mut Window, cx: &mut Context<Self>) {
@@ -51,7 +87,7 @@ impl CozzleApp {
         else {
             return;
         };
-        let routes = ea::routes(&self.agent_sessions(cx), self.settings.editor_agent, |a| {
+        let routes = ea::routes(&self.agent_sessions(self.active_workspace, cx), self.settings.editor_agent, |a| {
             crate::agent_bin::find(match a {
                 Agent::Claude => "claude",
                 Agent::Codex => "codex",
@@ -113,7 +149,7 @@ impl CozzleApp {
             .iter()
             .find_map(|p| self.ai.owners.get(*p).copied())
             .filter(|tab| has_agent(self, *tab));
-        let Some(tab) = owner.or_else(|| self.agent_sessions(cx).first().map(|(tab, _)| *tab))
+        let Some(tab) = owner.or_else(|| self.agent_sessions(self.active_workspace, cx).first().map(|(tab, _)| *tab))
         else {
             self.alert(tr("app.git.no_agent"), String::new(), false);
             return false;

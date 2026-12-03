@@ -111,6 +111,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - Los agentes hacen clic, escriben y leen la página, la consola y la red en la pestaña que tú ves.
 - Los agentes dibujan recuadros, resaltados, flechas y etiquetas sobre la página para mostrarte a qué se refieren.
 - Herramientas de página (WebMCP): cuando un sitio ofrece herramientas para agentes de IA, los agentes las usan en lugar de ir haciendo clic por la página.
+- Modo diseño: haz clic en un elemento de la página y escribe qué debe cambiar; tu agente recibe su selector, sus estilos y una captura (macOS).
 - Los diálogos de la página (alert, confirm, prompt) aparecen como una tarjeta en su pestaña, así las demás pestañas siguen utilizables (macOS).
 - Las descargas van a tu carpeta Descargas.
 - Inicios de sesión guardados (macOS): las contraseñas se quedan en el Llavero y los agentes las rellenan en el sitio exacto sin verlas nunca; cozzle te pregunta antes.

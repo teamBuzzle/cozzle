@@ -73,6 +73,8 @@ fn route(value: &serde_json::Value, frame_url: &str, main: bool, from: Source) -
             value["present"].as_bool().unwrap_or(false),
         )),
         "userscripts" => Some(Notice::UserScripts(frame_url.to_owned())),
+        // Only from the separate world: a page must not be able to stage a pick.
+        "design" if trusted => Some(Notice::Design(crate::browser_design::parse(&value["pick"])?)),
         "key" | "mods" => {
             let mut key = page_key(value)?;
             key.trusted = trusted;
@@ -105,6 +107,8 @@ enum Notice {
     Passkey(PasskeyBlock),
     /// 페이지의 alert·confirm·prompt가 뜨거나 닫혔다(`js_dialogs`).
     Dialog,
+    /// The user clicked an element in Design Mode.
+    Design(crate::browser_design::Pick),
 }
 
 /// 브라우저가 시작한 이동 하나. 에이전트 명령이 그 이동이 끝났는지·실패했는지 기다릴 때 쓴다.
@@ -131,6 +135,22 @@ pub struct LoginFilled {
 }
 
 impl EventEmitter<LoginFilled> for Browser {}
+
+/// Design Mode: a note the user sent to the workspace's agent, or a pick refused because a saved
+/// login was filled in the document.
+pub enum Design {
+    Send(String),
+    Blocked,
+}
+
+impl EventEmitter<Design> for Browser {}
+
+/// The picked element and the user's instruction field, shown under the address bar.
+struct DesignCard {
+    pick: crate::browser_design::Pick,
+    input: Entity<InputState>,
+    _enter: Subscription,
+}
 
 /// 내려받은 파일 한 건. 모든 탭이 같은 목록을 쓴다.
 struct Download {
@@ -555,6 +575,9 @@ pub struct Browser {
     /// 지금 보이는 페이지 대화상자 카드.
     #[cfg(target_os = "macos")]
     dialog: Option<DialogCard>,
+    /// Design Mode is on: hovering outlines, a click picks instead of reaching the page.
+    design: bool,
+    design_card: Option<DesignCard>,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -833,6 +856,10 @@ impl Browser {
                         }
                         Notice::Key(key) => cx.emit(key),
                         Notice::UserScripts(url) => {
+                            // A new document starts with Design Mode off in its script.
+                            if this.design {
+                                this.set_design(true, cx);
+                            }
                             let now = this.url(cx);
                             if let Some(guard) = user_script_guard(&url, &now)
                                 && let Some(js) = crate::extensions::user_script_code(&now)
@@ -856,6 +883,10 @@ impl Browser {
                         Notice::Dialog => this.sync_dialog(window, cx),
                         #[cfg(not(target_os = "macos"))]
                         Notice::Dialog => {}
+                        #[cfg(target_os = "macos")]
+                        Notice::Design(pick) => this.design_picked(pick, window, cx),
+                        #[cfg(not(target_os = "macos"))]
+                        Notice::Design(_) => {}
                         Notice::PageFocused => {
                             this.device_menu = false;
                             this.focus.focus(window, cx);
@@ -895,6 +926,8 @@ impl Browser {
             dialog_focus: cx.focus_handle(),
             #[cfg(target_os = "macos")]
             dialog: None,
+            design: false,
+            design_card: None,
             _pump: pump,
             _address: address_sub,
         }
@@ -1136,6 +1169,17 @@ impl Browser {
     /// 그 세계의 전역·함수는 페이지나 `browser eval`이 보거나 바꿀 수 없다. 스크립트는 글을 돌려줘야 한다.
     #[cfg(target_os = "macos")]
     fn eval_isolated(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
+        self.eval_in_world(js, "cozzle-login", cx)
+    }
+
+    /// Runs `js` in the top-level document of the named script world.
+    #[cfg(target_os = "macos")]
+    fn eval_in_world(
+        &self,
+        js: &str,
+        name: &'static str,
+        cx: &App,
+    ) -> smol::channel::Receiver<String> {
         use objc2::rc::Retained;
         use objc2::runtime::{AnyClass, AnyObject};
         use objc2_foundation::NSString;
@@ -1155,13 +1199,18 @@ impl Browser {
         unsafe {
             // 세계를 놓으면 WebKit이 그 세계의 전역(채움·eval 표시)을 버리므로 앱이 끝날 때까지 붙잡아 둔다.
             thread_local! {
-                static WORLD: std::cell::OnceCell<Retained<AnyObject>> = const { std::cell::OnceCell::new() };
+                static WORLDS: std::cell::RefCell<Vec<(&'static str, Retained<AnyObject>)>> =
+                    const { std::cell::RefCell::new(Vec::new()) };
             }
-            let world: Retained<AnyObject> = WORLD.with(|w| {
-                w.get_or_init(
-                    || objc2::msg_send![class, worldWithName: &*NSString::from_str("cozzle-login")],
-                )
-                .clone()
+            let world: Retained<AnyObject> = WORLDS.with(|w| {
+                let mut worlds = w.borrow_mut();
+                if let Some((_, world)) = worlds.iter().find(|(n, _)| *n == name) {
+                    return world.clone();
+                }
+                let world: Retained<AnyObject> =
+                    objc2::msg_send![class, worldWithName: &*NSString::from_str(name)];
+                worlds.push((name, world.clone()));
+                world
             });
             let block =
                 block2::RcBlock::new(move |result: *mut AnyObject, error: *mut AnyObject| {
@@ -1688,6 +1737,174 @@ impl Browser {
     }
 }
 
+impl Browser {
+    pub fn design(&self) -> bool {
+        self.design
+    }
+
+    /// Turns Design Mode on or off in cozzle's own page script (separate world, macOS only).
+    pub fn set_design(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.design = on;
+        if !on {
+            self.design_card = None;
+        }
+        #[cfg(target_os = "macos")]
+        drop(self.eval_in_world(
+            &format!("window.__cozzleDesign ? window.__cozzleDesign({on}) : 'none'"),
+            crate::browser_world::WORLD,
+            cx,
+        ));
+        cx.notify();
+    }
+
+    /// A pick from the page: refused on a document with a filled saved login (like the commands
+    /// outside `ALLOWED_AFTER_FILL`), otherwise cropped to a screenshot and shown with a field for
+    /// the user's instruction.
+    #[cfg(target_os = "macos")]
+    fn design_picked(
+        &mut self,
+        pick: crate::browser_design::Pick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.design {
+            return;
+        }
+        let filled = self.filled_check(false, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            // No answer counts as filled, the locking side.
+            if filled.recv().await.ok().as_deref() != Some("false") {
+                this.update(cx, |_, cx| cx.emit(Design::Blocked)).ok();
+                return;
+            }
+            let (sender, shot) = smol::channel::bounded(1);
+            let rect = pick.rect;
+            let taken = this.update(cx, |this, cx| match rect {
+                Some(rect) => this.screenshot(Some(rect), move |r| drop(sender.try_send(r.ok())), cx),
+                None => drop(sender.try_send(None)),
+            });
+            if taken.is_err() {
+                return;
+            }
+            let mut pick = pick;
+            pick.shot = shot.recv().await.ok().flatten();
+            this.update_in(cx, |this, window, cx| this.show_design_card(pick, window, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn show_design_card(
+        &mut self,
+        pick: crate::browser_design::Pick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr("browser.design.placeholder"))
+        });
+        let enter = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut Self, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.send_design(window, cx);
+                }
+            },
+        );
+        // Take the keyboard from the page so the instruction goes into the field.
+        self.view.read(cx).raw().focus_parent().ok();
+        input.update(cx, |i, cx| i.focus(window, cx));
+        self.design_card = Some(DesignCard {
+            pick,
+            input,
+            _enter: enter,
+        });
+        cx.notify();
+    }
+
+    fn send_design(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.design_card.take() else {
+            return;
+        };
+        let instruction = card.input.read(cx).value().to_string();
+        cx.emit(Design::Send(crate::browser_design::note(
+            &card.pick,
+            &instruction,
+        )));
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn cancel_design(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.design_card = None;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The card under the address bar; over the page the system web view would cover it.
+    fn design_view(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let card = self.design_card.as_ref()?;
+        Some(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(6.))
+                .border_b_1()
+                .border_color(theme::border())
+                .bg(theme::selection())
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.cancel_design(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(px(220.))
+                        .truncate()
+                        .text_size(px(12.))
+                        .font_family(theme::mono_font())
+                        .text_color(theme::text_secondary())
+                        .child(card.pick.label()),
+                )
+                .child(div().flex_1().min_w(px(0.)).child(Input::new(&card.input)))
+                .child(
+                    div()
+                        .id("design-send")
+                        .flex_shrink_0()
+                        .px(px(10.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .bg(theme::accent())
+                        .text_color(theme::text())
+                        .hover(|s| s.opacity(0.9))
+                        .child(tr("browser.design.send"))
+                        .on_click(cx.listener(|this, _, window, cx| this.send_design(window, cx))),
+                )
+                .child(
+                    div()
+                        .id("design-cancel")
+                        .flex_shrink_0()
+                        .px(px(10.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .text_size(px(12.))
+                        .hover(|s| s.bg(theme::tab_strip()))
+                        .child(tr("common.cancel"))
+                        .on_click(cx.listener(|this, _, window, cx| this.cancel_design(window, cx))),
+                ),
+        )
+    }
+}
+
 impl Render for Browser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hints = self.hints;
@@ -1781,6 +1998,7 @@ impl Render for Browser {
         let dialog = self.dialog_view(cx);
         #[cfg(not(target_os = "macos"))]
         let dialog: Option<Stateful<Div>> = None;
+        let design_card = self.design_view(cx);
 
         div()
             .track_focus(&self.focus)
@@ -1895,6 +2113,20 @@ impl Render for Browser {
                                 .children(device_choices),
                         )
                     })
+                    .when(cfg!(target_os = "macos"), |bar| {
+                        bar.child(
+                            button(
+                                "browser-design",
+                                "square-dashed-mouse-pointer",
+                                tr("browser.tip.design"),
+                            )
+                            .when(self.design, |b| b.bg(theme::selection()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let on = !this.design;
+                                this.set_design(on, cx)
+                            })),
+                        )
+                    })
                     .child(
                         button(
                             "browser-device",
@@ -1966,6 +2198,7 @@ impl Render for Browser {
                     )
             }))
             .children(dialog)
+            .children(design_card)
             .child(
                 div()
                     .flex_1()

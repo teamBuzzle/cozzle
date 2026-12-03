@@ -52,7 +52,7 @@ pub fn region(text: &str, first: usize, last: usize) -> Region {
 }
 
 /// A marker that does not occur in the data, so the data cannot close its own block.
-fn fence(data: &str) -> String {
+pub(crate) fn fence(data: &str) -> String {
     let mut n = 0u32;
     loop {
         let mark = format!("COZZLE_DATA_{n:04}");

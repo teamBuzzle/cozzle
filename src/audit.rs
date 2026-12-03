@@ -138,7 +138,7 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
     const KEYWORDS: &[&str] = &[
         "top", "bottom", "up", "down", "left", "right", "fit", "mobile", "tablet", "pc", "tv",
         "accept", "dismiss", "list", "box", "highlight", "rect", "ellipse", "arrow", "line",
-        "clear", "terminal", "browser", "graph", "self",
+        "clear", "terminal", "browser", "graph", "self", "on", "off",
     ];
     let plain = |a: &str| !a.is_empty() && a.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
     // Commands whose second word is a subcommand; for the others it is already user text.

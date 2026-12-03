@@ -111,6 +111,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Agents click, type, read the page, the console and the network in the tab you see.
 - Agents draw boxes, highlights, arrows and labels on the page to show you what they mean.
 - Page tools (WebMCP): when a site offers tools for AI agents, agents use them instead of clicking through the page.
+- Design Mode: click an element on the page and type what should change; your agent gets its selector, styles and a screenshot (macOS).
 - Page dialogs (alert, confirm, prompt) show as a card in their tab, so other tabs stay usable (macOS).
 - Downloads go to your Downloads folder.
 - Saved logins (macOS): passwords stay in the Keychain, and agents fill them on the exact site without ever seeing them; cozzle asks you first.

@@ -111,6 +111,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Les agents cliquent, saisissent du texte et lisent la page, la console et le réseau dans l'onglet que vous voyez.
 - Les agents dessinent des cadres, des surlignages, des flèches et des étiquettes sur la page pour vous montrer de quoi ils parlent.
 - Outils de page (WebMCP) : quand un site propose des outils pour les agents IA, les agents s'en servent au lieu de cliquer dans la page.
+- Mode design : cliquez sur un élément de la page et écrivez ce qui doit changer ; votre agent reçoit son sélecteur, ses styles et une capture (macOS).
 - Les boîtes de dialogue de la page (alert, confirm, prompt) s'affichent dans une carte de leur onglet, et les autres onglets restent utilisables (macOS).
 - Les téléchargements vont dans votre dossier Téléchargements.
 - Identifiants enregistrés (macOS) : les mots de passe restent dans le Trousseau, et les agents les saisissent sur le site exact sans jamais les voir ; cozzle vous demande d'abord.

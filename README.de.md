@@ -111,6 +111,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Agenten klicken, tippen und lesen Seite, Konsole und Netzwerk in dem Tab, den du siehst.
 - Agenten zeichnen Rahmen, Hervorhebungen, Pfeile und Beschriftungen auf die Seite, um dir zu zeigen, was sie meinen.
 - Seitenwerkzeuge (WebMCP): Bietet eine Website Werkzeuge für KI-Agenten an, nutzen Agenten diese, statt sich durch die Seite zu klicken.
+- Designmodus: Klicken Sie auf ein Element der Seite und schreiben Sie, was sich ändern soll; Ihr Agent erhält Selektor, Stile und einen Screenshot (macOS).
 - Dialoge der Seite (alert, confirm, prompt) erscheinen als Karte in ihrem Tab, sodass andere Tabs nutzbar bleiben (macOS).
 - Downloads landen in deinem Downloads-Ordner.
 - Gespeicherte Logins (macOS): Passwörter bleiben im Schlüsselbund, und Agenten füllen sie nur auf genau der passenden Website aus, ohne sie je zu sehen; cozzle fragt dich vorher.

@@ -111,6 +111,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Os agentes clicam, digitam e leem a página, o console e a rede na aba que você vê.
 - Os agentes desenham caixas, destaques, setas e rótulos na página para mostrar do que estão falando.
 - Ferramentas de página (WebMCP): quando um site oferece ferramentas para agentes de IA, os agentes as usam em vez de sair clicando pela página.
+- Modo Design: clique em um elemento da página e escreva o que deve mudar; seu agente recebe o seletor, os estilos e uma captura (macOS).
 - Os diálogos da página (alert, confirm, prompt) aparecem como um cartão na própria aba, e as outras abas continuam utilizáveis (macOS).
 - Os downloads vão para a pasta Downloads.
 - Logins salvos (macOS): as senhas ficam nas Chaves, e os agentes preenchem no site exato sem nunca vê-las; o cozzle pergunta a você antes.

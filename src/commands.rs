@@ -1396,6 +1396,17 @@ impl CozzleApp {
                 }
                 None => Answer::Now(Err("device <fit|mobile|tablet|pc|tv>".into())),
             },
+            "design" if !cfg!(target_os = "macos") => {
+                Answer::Now(Err("design: Design Mode needs macOS".into()))
+            }
+            "design" => match args.word(2) {
+                Some(word @ ("on" | "off")) => {
+                    browser.update(cx, |b, cx| b.set_design(word == "on", cx));
+                    Answer::Now(Ok(json!({ "design": word == "on" })))
+                }
+                None => Answer::Now(Ok(json!({ "design": browser.read(cx).design() }))),
+                Some(_) => Answer::Now(Err("design [on|off]".into())),
+            },
             "devtools" => {
                 browser.read(cx).open_devtools(cx);
                 Answer::Now(Ok(Value::Null))

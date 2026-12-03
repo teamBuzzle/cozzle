@@ -26,6 +26,9 @@ sources:
   - id: logins
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/logins.rs
     title: "src/logins.rs"
+  - id: browser-design
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_design.rs
+    title: "src/browser_design.rs"
 ---
 
 [English](Browser.md) | 한국어
@@ -162,6 +165,27 @@ cozzle browser draw clear
 
 모양: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text`, `clear`. 좌표는 문서 기준 CSS 픽셀입니다. 형식은 [cozzle 명령](Cozzle-CLI-ko.md#페이지-위에-그리기)에 있습니다.
 
+## 디자인 모드
+
+디자인 모드는 페이지의 요소를 말로 설명하지 않고 에이전트에게 직접 짚어 보이는 기능입니다(macOS).
+
+1. 브라우저 도구 막대에서 **디자인 모드**를 누르거나, 에이전트가 `cozzle browser design on`을 실행합니다.
+2. 포인터를 페이지 위로 옮깁니다. 아래에 있는 요소에 테두리가 그려집니다.
+3. 요소를 누릅니다. 누름은 페이지에 닿지 않아 링크·버튼이 움직이지 않습니다.
+4. 주소 줄 아래 막대에 바꿀 내용을 적고 **보내기**를 누르거나 `Enter`를 칩니다. `Esc`나 **취소**를 누르면 고른 것을 버립니다.
+
+메모는 같은 워크스페이스의 Claude Code·Codex 세션으로 갑니다. 보고 있는 탭, 칸에 보이는 탭, 가장 최근 탭 순으로 고릅니다. 세션이 없으면 알림으로 알려 줍니다. **디자인 모드**를 다시 누르면 꺼집니다.
+
+메모에 담기는 것:
+
+- 페이지 주소, 가장 가까운 고유한 `id`와 태그 위치로 만든 CSS 선택자, 태그·`id`·클래스
+- 요소의 글(잘라서)
+- 상자 크기, 바깥 여백, 안쪽 여백, 글꼴, 색, `display`·`position`
+- 요소만 잘라 찍은 스크린샷 경로(`~/Library/Caches/cozzle/screenshots`, 하루 뒤 지움)
+- 요소나 가까운 조상에 `data-source`, `data-source-file`, `data-loc`, `data-inspector-*` 같은 속성이 있으면 소스 위치
+
+페이지에서 온 값은 모두 정해진 길이로 자르고, 지시가 아니라 페이지 데이터라고 알리는 표시 줄 사이에 넣습니다. 사용자가 적은 글은 그 뒤에 붙습니다. 저장한 로그인을 채운 페이지에서는 새로 고칠 때까지 고르기가 막히고, `cozzle browser design`도 다른 페이지 명령처럼 막힙니다.[^browser-design]
+
 ## 알아 둘 것
 
 - 다른 탭을 보는 동안에도 페이지는 닫히지 않습니다. macOS에서는 숨기지 않고 창 밖으로 옮겨 두어, 에이전트가 뒤에서 다루는 동안에도 타이머·애니메이션이 느려지지 않습니다.
@@ -178,3 +202,4 @@ cozzle browser draw clear
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
 [^webmcp]: [src/browser_webmcp.js](../../src/browser_webmcp.js), [src/webmcp.rs](../../src/webmcp.rs)
 [^logins]: [src/logins.rs](../../src/logins.rs)
+[^browser-design]: [src/browser_design.rs](../../src/browser_design.rs)

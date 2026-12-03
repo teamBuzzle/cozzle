@@ -17,7 +17,7 @@ pub const PRIVATE: &str = "cozzle";
 /// Handler name in the page world, for the passkey gate only.
 pub const PAGE: &str = "cozzlePasskey";
 /// The separate world. Not the login fill world, so fill globals and this script never meet.
-const WORLD: &str = "cozzle-ui";
+pub const WORLD: &str = "cozzle-ui";
 
 /// One message: from cozzle's world or the page world, its JSON body, the address of the frame that
 /// sent it and whether that frame is the top-level document.

@@ -4005,6 +4005,10 @@ impl CozzleApp {
                     },
                 )
                 .detach();
+                cx.subscribe(&browser, move |this, _, design: &crate::browser::Design, cx| {
+                    this.design_note(opener, design, cx)
+                })
+                .detach();
                 tab.browser = Some(browser.clone());
                 let start = settings.start_page.clone();
                 if let Some(url) = tab.url.take().or(start) {

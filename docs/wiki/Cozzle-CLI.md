@@ -237,6 +237,7 @@ cozzle browser storage             # localStorage and sessionStorage
 cozzle browser cookies             # cookies for the current address (including HttpOnly)
 cozzle browser perf                # load time and resource count
 cozzle browser devtools            # opens the web inspector for the user
+cozzle browser design [on|off]     # Design Mode: the user clicks an element to send the agent a note (macOS)
 ```
 
 ## Open a file

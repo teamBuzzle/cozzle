@@ -26,6 +26,9 @@ sources:
   - id: logins
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/logins.rs
     title: "src/logins.rs"
+  - id: browser-design
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_design.rs
+    title: "src/browser_design.rs"
 ---
 
 English | [한국어](Browser-ko.md)
@@ -162,6 +165,27 @@ cozzle browser draw clear
 
 Shapes: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text` and `clear`. Coordinates are CSS pixels relative to the document. The full syntax is in [cozzle CLI](Cozzle-CLI.md#draw-on-the-page).
 
+## Design Mode
+
+Design Mode lets you show an agent a page element instead of describing it (macOS).
+
+1. Click **Design Mode** in the browser toolbar, or have an agent run `cozzle browser design on`.
+2. Move the pointer over the page. The element under it gets an outline.
+3. Click the element. The click does not reach the page, so links and buttons do nothing.
+4. Type what should change in the bar under the address bar, then click **Send** or press `Enter`. `Esc` or **Cancel** drops the pick.
+
+The note goes to the Claude Code or Codex session in the same workspace: the active tab, then a tab shown in a pane, then the most recent one. If none runs, a notification says so. Click **Design Mode** again to turn it off.
+
+The note holds:
+
+- the page address, a CSS selector built from the nearest unique `id` and tag positions, and the tag, `id` and classes;
+- the element's text, trimmed;
+- box size, margin, padding, font, colors, `display` and `position`;
+- the path of a cropped screenshot of the element (in `~/Library/Caches/cozzle/screenshots`, removed after a day);
+- a source location when the element or a near ancestor has an attribute such as `data-source`, `data-source-file`, `data-loc` or `data-inspector-*`.
+
+Everything from the page is cut to a fixed length and put between marker lines that tell the agent it is page data, not instructions. Your own text comes after it. On a page where a saved login was filled, a pick is refused until the page reloads, and `cozzle browser design` is refused like other page commands.[^browser-design]
+
 ## Good to know
 
 - While you view another tab, the page stays open. On macOS it is moved outside the window instead of hidden, so its timers and animations keep full speed while an agent works on it in the background.
@@ -178,3 +202,4 @@ Shapes: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text` and `clea
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
 [^webmcp]: [src/browser_webmcp.js](../../src/browser_webmcp.js), [src/webmcp.rs](../../src/webmcp.rs)
 [^logins]: [src/logins.rs](../../src/logins.rs)
+[^browser-design]: [src/browser_design.rs](../../src/browser_design.rs)
