@@ -69,8 +69,10 @@ curl -fL --proto '=https' --proto-redir '=https' --progress-bar "$file_url" -o "
 curl -fsSL --proto '=https' --proto-redir '=https' "$sums_url" -o "$work/SHA256SUMS.txt"
 curl -fsSL --proto '=https' --proto-redir '=https' "$sig_url" -o "$work/SHA256SUMS.txt.sig"
 # Ed25519 needs OpenSSL 3 (pkeyutl -rawin), which most Linux systems have. The openssl that ships
-# with macOS cannot read Ed25519 keys, so there this checks only the SHA-256 checksum below; the
-# app's own updater checks the signature on every later update.
+# with macOS cannot read Ed25519 keys, so there this checks only the SHA-256 checksum below. That
+# loses little: this script itself comes over the same HTTPS channel as the release files, so anyone
+# who could swap them could swap the script and its key too. The app's own updater, which does not
+# trust that channel, always checks the signature.
 printf '%s\n' "$UPDATE_KEY" > "$work/update-key.pem"
 if command -v openssl >/dev/null 2>&1 \
   && openssl pkey -pubin -in "$work/update-key.pem" -noout >/dev/null 2>&1 \

@@ -97,7 +97,7 @@ All other network use comes from something you or an agent asked for:
 
 Every release signs `SHA256SUMS.txt` with the team's own Ed25519 key and uploads the signature as `SHA256SUMS.txt.sig`. The release fails instead of publishing unsigned files when the key is missing.[^release]
 
-- **Update Now** downloads both files, checks the signature with the public key built into cozzle, and then checks the downloaded zip against the signed hash. If either check fails, it deletes the download, installs nothing and says why on the update card. A release without a signature is not installed either.[^update]
+- **Update Now** downloads both files, checks the signature with the public key built into cozzle, and then checks the downloaded zip against the signed hash. If either check fails, it deletes the download, installs nothing and says why on the update card. A release without a signature is not installed either, and neither is an older signed release passed off as the latest: the signed file name must carry the advertised version, and that version must be newer than the running one.[^update]
 - The install script checks the signature too when `openssl` can read Ed25519 keys (OpenSSL 3, found on most Linux systems and in Homebrew). The `openssl` that comes with macOS cannot, so there the script checks only the SHA-256 checksum and says so.[^install]
 - Homebrew installs keep updating through `brew`, and winget installs through `winget`.
 

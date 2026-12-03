@@ -409,9 +409,21 @@ fn expected_sum(sums: &str, name: &str) -> Option<String> {
 }
 
 /// The hash of `name` from SHA256SUMS.txt, only when `sig` is `key`'s signature over the whole file.
-fn signed_sum(sums: &[u8], sig: &[u8], key: &[u8], name: &str) -> Result<String, String> {
+/// Release files are named `cozzle-v<version>-…`, so requiring that prefix ties the signed hash to
+/// `version`; with `version > current` an older, validly signed release served as latest is refused.
+fn signed_sum(
+    sums: &[u8],
+    sig: &[u8],
+    key: &[u8],
+    name: &str,
+    version: Version,
+    current: Version,
+) -> Result<String, String> {
     use ring::signature::{ED25519, UnparsedPublicKey};
     let bad = || tr("update.error.bad_signature").to_owned();
+    if version <= current || !name.starts_with(&format!("cozzle-v{}-", show(version))) {
+        return Err(bad());
+    }
     UnparsedPublicKey::new(&ED25519, key)
         .verify(sums, sig)
         .map_err(|_| bad())?;
@@ -1415,20 +1427,38 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.zip");
         std::fs::write(&file, b"cozzle app bytes").unwrap();
-        let sums = format!("{}  a.zip\n", sha256(&file).unwrap());
+        let hash = sha256(&file).unwrap();
+        let (cur, new, old) = ((1, 4, 0), (1, 5, 0), (1, 3, 0));
+        let name = "cozzle-v1.5.0-macos-arm64.zip";
+        let old_name = "cozzle-v1.3.0-macos-arm64.zip";
+        let sums = format!("{hash}  {name}\n");
         let sig = pair.sign(sums.as_bytes());
         let sig = sig.as_ref();
+        let check = |sums: &str, sig: &[u8], key: &[u8], name: &str, version| {
+            signed_sum(sums.as_bytes(), sig, key, name, version, cur)
+        };
 
-        let good = signed_sum(sums.as_bytes(), sig, key, "a.zip").unwrap();
-        assert_eq!(good, sha256(&file).unwrap());
+        let good = check(&sums, sig, key, name, new).unwrap();
+        assert_eq!(good, hash);
         // A tampered asset no longer matches the signed hash.
         std::fs::write(&file, b"cozzle app bytes!").unwrap();
         assert_ne!(good, sha256(&file).unwrap());
         // A tampered sums file, a wrong key or a cut signature fails.
-        let tampered = format!("{}  a.zip\n", "0".repeat(64));
-        assert!(signed_sum(tampered.as_bytes(), sig, key, "a.zip").is_err());
-        assert!(signed_sum(sums.as_bytes(), sig, &UPDATE_KEY, "a.zip").is_err());
-        assert!(signed_sum(sums.as_bytes(), &sig[..63], key, "a.zip").is_err());
+        let tampered = format!("{}  {name}\n", "0".repeat(64));
+        assert!(check(&tampered, sig, key, name, new).is_err());
+        assert!(check(&sums, sig, &UPDATE_KEY, name, new).is_err());
+        assert!(check(&sums, &sig[..63], key, name, new).is_err());
+        // Rollback: an older release's validly signed sums, served as latest, is refused,
+        // whether it is advertised under its own version or under a newer one.
+        let old_sums = format!("{hash}  {old_name}\n");
+        let old_sig = pair.sign(old_sums.as_bytes());
+        assert!(check(&old_sums, old_sig.as_ref(), key, old_name, old).is_err());
+        assert!(check(&old_sums, old_sig.as_ref(), key, old_name, new).is_err());
+        assert!(check(&old_sums, old_sig.as_ref(), key, name, new).is_err());
+        // Version mismatch: the signed file name says 1.5.0 but the release says 1.6.0.
+        assert!(check(&sums, sig, key, name, (1, 6, 0)).is_err());
+        // The same version as the running app is not an update.
+        assert!(signed_sum(sums.as_bytes(), sig, key, name, new, new).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
