@@ -248,7 +248,7 @@ cozzle open <파일> [--line N]
 ## 에이전트
 
 ```
-cozzle agents [id|self]     # 그 탭 Claude Code·Codex가 띄운 서브에이전트: id, name, kind, state, elapsed, parent
+cozzle agents [id|self]     # 그 탭 Claude Code·Codex가 띄운 서브에이전트: id, name, kind, state(running, waiting, done, failed, cancelled, unknown), elapsed, parent
 cozzle agent config         # 이 워크스페이스의 Claude Code·Codex 구성
 ```
 

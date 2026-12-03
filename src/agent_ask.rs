@@ -140,6 +140,12 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
 }
 
 impl Ask {
+    /// The subagent that asked (the second part of `key`), when one did.
+    #[allow(dead_code)] // Only the app uses it.
+    pub fn agent_id(&self) -> Option<&str> {
+        self.key.split(':').nth(1).filter(|id| !id.is_empty())
+    }
+
     pub fn to_json(&self) -> Value {
         json!({
             "key": self.key,

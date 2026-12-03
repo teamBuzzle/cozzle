@@ -250,7 +250,7 @@ Relative paths start from the working folder of the shell that ran the command. 
 ## Agents
 
 ```
-cozzle agents [id|self]     # subagents started by that tab's Claude Code or Codex: id, name, kind, state, elapsed, parent
+cozzle agents [id|self]     # subagents started by that tab's Claude Code or Codex: id, name, kind, state (running, waiting, done, failed, cancelled, unknown), elapsed, parent
 cozzle agent config         # Claude Code and Codex configuration of this workspace
 ```
 

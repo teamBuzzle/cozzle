@@ -108,11 +108,17 @@ impl CozzleApp {
                     let (lists, reads) = cx
                         .background_spawn(async move {
                             let lists: Option<Lists> = targets.map(|targets| {
+                                // One process snapshot for every tab, not one `ps` per tab.
+                                let pids: Vec<u32> = targets
+                                    .iter()
+                                    .filter_map(|(_, process, _)| Some(process.as_ref()?.1))
+                                    .collect();
+                                let starts = subagents::process_starts(&pids);
                                 targets
                                     .into_iter()
                                     .map(|(tab, process, known)| {
                                         let leader = process.as_ref().and_then(|(_, pid, _)| {
-                                            subagents::process_started(*pid)
+                                            subagents::leader_start(&starts, *pid)
                                         });
                                         let session = process
                                             .and_then(|(agent, pid, cwd)| {
@@ -184,7 +190,7 @@ impl CozzleApp {
     }
 
     /// 그 진행 탭의 서브에이전트가 끝났는지. 목록(몇 초마다 다시 읽음)을 먼저 보고, 없으면 마지막으로 읽은 상태를 본다.
-    /// 목록이 다시 돈다고 하면 다시 읽기 시작한다.
+    /// 목록이 다시 돈다고 하면 다시 읽기 시작한다. An unknown state keeps reading: it may still be written.
     fn view_finished(&self, tab: usize, path: &Path) -> bool {
         let listed = self
             .sub
@@ -199,7 +205,7 @@ impl CozzleApp {
             .get(&tab)
             .and_then(|l| l.agent.as_ref())
             .map(|a| a.state);
-        listed.or(read).is_some_and(|s| s != State::Running)
+        listed.or(read).is_some_and(State::ended)
     }
 
     /// 보이는 진행 탭과 지난번에 읽은 기록 표시, 그 서브에이전트를 띄운 프로세스가 시작한 시각.
@@ -378,17 +384,28 @@ impl CozzleApp {
             .as_ref()
             .and_then(|terminal| Self::tab_agent_process(tab, terminal, cx));
         let known = self.sub.lists.get(&tab.id).map(|(s, _)| s.clone());
-        move || subagents_value(process, known)
+        let waiting = self.waiting_subagents();
+        move || subagents_value(process, known, &waiting)
+    }
+
+    /// Ids of subagents whose permission request or question waits for the user.
+    fn waiting_subagents(&self) -> HashSet<String> {
+        self.asks
+            .iter()
+            .filter_map(|a| a.ask.agent_id())
+            .map(str::to_owned)
+            .collect()
     }
 }
 
 fn subagents_value(
     process: Option<(Agent, u32, PathBuf)>,
     known: Option<PathBuf>,
+    waiting: &HashSet<String>,
 ) -> serde_json::Value {
-        let leader = process
-            .as_ref()
-            .and_then(|(_, pid, _)| subagents::process_started(*pid));
+        let leader = process.as_ref().and_then(|(_, pid, _)| {
+            subagents::leader_start(&subagents::process_starts(&[*pid]), *pid)
+        });
         let process =
             process.and_then(|(agent, pid, cwd)| subagents::tab_session(agent, pid, &cwd));
         let agents = process
@@ -403,7 +420,7 @@ fn subagents_value(
                         "id": a.id,
                         "name": a.name,
                         "kind": a.kind,
-                        "state": a.state.label(),
+                        "state": a.state.shown(&a.id, waiting).label(),
                         "elapsed": subagents::elapsed_label(a.elapsed),
                         "parent": a.parent,
                     })
@@ -552,6 +569,8 @@ impl CozzleApp {
             return Vec::new();
         }
         let folded = self.sub.folded.contains(&tab_id);
+        let waiting = self.waiting_subagents();
+        let now = SystemTime::now();
         let header = div()
             .id(("subagents", tab_id))
             .h(px(SUB_ROW_HEIGHT))
@@ -580,35 +599,32 @@ impl CozzleApp {
                 10.,
                 theme::text_muted(),
             ))
-            .child(
-                div()
-                    .flex_1()
-                    .child(tr_args("agent.subagent.header", &[("n", &agents.len())])),
-            );
+            .child(div().flex_1().child(header_text(&agents)));
         let mut rows = vec![header.into_any_element()];
         if folded {
             return rows;
         }
         for (agent, indent) in agents {
             let current = viewing.as_ref() == Some(&view_key(agent));
-            let mark = match (agent.state, &agent.pane) {
+            let state = agent.state.shown(&agent.id, &waiting);
+            let color = state_color(state);
+            let dot = || div().size(px(7.)).mx(px(2.)).flex_shrink_0().rounded_full();
+            let mark = match (state, &agent.pane) {
                 (_, Some(_)) => icon("terminal", 11., theme::accent()).into_any_element(),
-                (State::Done, _) => icon("check", 11., theme::added()).into_any_element(),
-                (State::Running, _) => div()
-                    .size(px(7.))
-                    .mx(px(2.))
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .bg(theme::accent())
+                // Breathes while it works, like the tab's own state badge.
+                (State::Running, _) => dot()
+                    .bg(color)
+                    .with_animation(
+                        SharedString::from(format!("subagent-busy-{tab_id}-{}", agent.id)),
+                        crate::motion::breathe(),
+                        |d, t| d.opacity(1. - 0.6 * (t * std::f32::consts::PI).sin()),
+                    )
                     .into_any_element(),
-                (State::Stopped, _) => div()
-                    .size(px(7.))
-                    .mx(px(2.))
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(theme::text_muted())
-                    .into_any_element(),
+                (State::Waiting, _) => dot().bg(color).into_any_element(),
+                (State::Done, _) => icon("check", 11., color).into_any_element(),
+                (State::Failed, _) => icon("circle-x", 11., color).into_any_element(),
+                (State::Cancelled, _) => icon("ban", 11., color).into_any_element(),
+                (State::Unknown, _) => icon("circle-question-mark", 11., color).into_any_element(),
             };
             let clicked = agent.clone();
             // 새로 생긴 줄은 살짝 내려오며 떠오른다.
@@ -634,12 +650,7 @@ impl CozzleApp {
                             row.child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
                         })
                         .tooltip({
-                            let tip = format!(
-                                "{} · {} · {}",
-                                agent.kind,
-                                agent.state.title(),
-                                subagents::elapsed_text(agent.elapsed)
-                            );
+                            let tip = row_tip(agent, state, now);
                             move |_, cx| cx.new(|_| Tip(tip.clone().into())).into()
                         })
                         .on_mouse_down(
@@ -662,7 +673,7 @@ impl CozzleApp {
                                 .flex_1()
                                 .min_w(px(0.))
                                 .truncate()
-                                .text_color(if agent.state == State::Running {
+                                .text_color(if state.active() {
                                     theme::text()
                                 } else {
                                     theme::text_secondary()
@@ -673,8 +684,8 @@ impl CozzleApp {
                             div()
                                 .flex_shrink_0()
                                 .text_size(px(11.))
-                                .text_color(theme::text_muted())
-                                .child(subagents::elapsed_text(agent.elapsed)),
+                                .text_color(color)
+                                .child(row_label(agent, state)),
                         ),
                     appear,
                 )
@@ -982,17 +993,21 @@ impl CozzleApp {
                     .sidebar_agents(tab.id)
                     .into_iter()
                     .map(|(a, indent)| {
+                        let state = a.state.shown(&a.id, &self.waiting_subagents());
                         json!({
                             "name": a.name,
                             "indent": indent,
                             "kind": a.kind,
-                            "state": a.state.label(),
+                            "state": state.label(),
+                            "label": row_label(a, state),
+                            "tip": row_tip(a, state, SystemTime::now()),
                             "pane": a.pane.as_ref().map(|p| p.attach_command()),
                             "current": viewing.as_ref() == Some(&view_key(a)),
                         })
                     })
                     .collect();
-                json!({ "tab": tab.id, "rows": rows })
+                let header = header_text(&self.sidebar_agents(tab.id));
+                json!({ "tab": tab.id, "header": header, "rows": rows })
             })
             .collect();
         let views: Vec<_> = ws
@@ -1076,7 +1091,7 @@ fn sidebar_rows<'a>(
     };
     let shown: Vec<&Subagent> = all
         .iter()
-        .filter(|a| a.state == State::Running || recent(a) || open.contains(&view_key(a)))
+        .filter(|a| a.state.active() || recent(a) || open.contains(&view_key(a)))
         .collect();
     let ids: HashSet<&str> = shown.iter().map(|a| a.id.as_str()).collect();
     shown
@@ -1094,6 +1109,50 @@ fn sidebar_rows<'a>(
             (*a, indent)
         })
         .collect()
+}
+
+/// The list header: the count, and how many still run.
+fn header_text(agents: &[(&Subagent, usize)]) -> String {
+    let n = agents.len();
+    match agents.iter().filter(|(a, _)| a.state.active()).count() {
+        0 => tr_args("agent.subagent.header", &[("n", &n)]),
+        running => tr_args(
+            "agent.subagent.header_running",
+            &[("n", &n), ("r", &running)],
+        ),
+    }
+}
+
+/// Mark and label color of a state, the same colors as the tab's state badge:
+/// working blue, needs input yellow, done green, failed red, the rest muted.
+fn state_color(state: State) -> Rgba {
+    match state {
+        State::Running => theme::accent(),
+        State::Waiting => theme::modified(),
+        State::Done => theme::added(),
+        State::Failed => theme::deleted(),
+        State::Cancelled | State::Unknown => theme::text_muted(),
+    }
+}
+
+/// The right end of a row: the state, and the elapsed time while it runs.
+fn row_label(agent: &Subagent, state: State) -> String {
+    match state {
+        State::Running => format!(
+            "{} {}",
+            state.title(),
+            subagents::elapsed_text(agent.elapsed)
+        ),
+        _ => state.title().to_owned(),
+    }
+}
+
+fn row_tip(agent: &Subagent, state: State, now: SystemTime) -> String {
+    format!(
+        "{} · {}",
+        agent.kind,
+        subagents::state_tip(agent, state, now)
+    )
 }
 
 /// 열린 탭이 보이는 서브에이전트. `view_key`와 맞춰 본다.
@@ -1197,7 +1256,10 @@ fn entry_lines(entry: &Entry, tone: &Tone, out: &mut Vec<Line>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{RECENT, State, Subagent, empty_note, follow_after_scroll, sidebar_rows};
+    use super::{
+        RECENT, State, Subagent, empty_note, follow_after_scroll, header_text, row_label,
+        sidebar_rows,
+    };
     use gpui_kit::px;
     use std::collections::HashSet;
     use std::time::{Duration, SystemTime};
@@ -1301,6 +1363,56 @@ mod tests {
         let after = crate::subagents::list(&session, Some(leader));
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(names(&after), [("사이드바 고치기".to_owned(), 0)]);
+    }
+
+    #[test]
+    fn rows_say_their_state() {
+        let mut running = agent("a", None, State::Running);
+        running.elapsed = Duration::from_secs(65);
+        let label = row_label(&running, State::Running);
+        // Only a running row counts time.
+        assert!(
+            label.starts_with(State::Running.title()) && label.len() > State::Running.title().len()
+        );
+        for state in [
+            State::Waiting,
+            State::Done,
+            State::Failed,
+            State::Cancelled,
+            State::Unknown,
+        ] {
+            assert_eq!(row_label(&running, state), state.title());
+        }
+        // Every state reads differently.
+        let titles: HashSet<&str> = [
+            State::Running,
+            State::Waiting,
+            State::Done,
+            State::Failed,
+            State::Cancelled,
+            State::Unknown,
+        ]
+        .map(State::title)
+        .into();
+        assert_eq!(titles.len(), 6);
+        // The header counts the running ones only when there are any.
+        let done = agent("b", None, State::Done);
+        assert_ne!(
+            header_text(&[(&running, 0), (&done, 0)]),
+            header_text(&[(&done, 0), (&done, 0)])
+        );
+        // An unknown row leaves the list like a finished one, 5 minutes after its last record.
+        let mut unknown = agent("u", None, State::Unknown);
+        let now = SystemTime::now();
+        unknown.started = now - Duration::from_secs(1000);
+        unknown.elapsed = Duration::from_secs(900);
+        let none = HashSet::new();
+        assert_eq!(
+            sidebar_rows(std::slice::from_ref(&unknown), &none, now).len(),
+            1
+        );
+        unknown.elapsed = Duration::from_secs(60);
+        assert!(sidebar_rows(std::slice::from_ref(&unknown), &none, now).is_empty());
     }
 
     #[test]

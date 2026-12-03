@@ -14,11 +14,20 @@
 //!
 //! Codex: 하위 에이전트(`spawn_agent`)는 따로 된 세션 기록(`rollout-*.jsonl`)에 남는다.
 //! 첫 줄 `session_meta`의 `source.subagent.thread_spawn.parent_thread_id`가 띄운 쪽 세션 번호다.
-//! 끝났는지는 그 기록의 마지막 차례 표시(`task_started`·`task_complete`·`turn_aborted`)로 본다.
+//!
+//! State comes from explicit signals only, in this order (`resolve`):
+//! 1. the transcript's last turn: an interruption is Cancelled, an API error is Failed;
+//! 2. the `SubagentStop` hook mark, the description file's `finished` (`stoppedByUser` is Cancelled),
+//!    or the transcript's own end record (a `SubagentStop` hook line or an `end_turn` reply) is Done,
+//!    unless turns were written after the mark (the subagent was sent more work);
+//! 3. otherwise it is Running only while the agent process that owns it is alive, else Unknown.
+//!
+//! A quiet transcript is never taken as finished. Codex uses the turn events of the rollout
+//! (`task_started`, `task_complete`, `turn_aborted`, `error`) the same way.
 //!
 //! 기록 파일만 읽는다. 서브에이전트 프로세스를 만들거나 끄지 않는다.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -29,8 +38,6 @@ use serde_json::Value;
 use crate::i18n::{tr, tr_args};
 use crate::sessions;
 
-/// 끝났다는 표시 없이 이만큼 기록이 멈추면 멈춘 것으로 본다. 긴 빌드 하나를 기다리는 동안은 넘지 않게 넉넉히 잡는다.
-const STALE: Duration = Duration::from_secs(10 * 60);
 /// 진행 보기가 기록 끝에서 읽는 크기.
 const LOG_TAIL: u64 = 512 << 10;
 /// 진행 보기에 남기는 항목 수. 긴 실행은 끝 쪽만 보인다.
@@ -46,28 +53,79 @@ const CODEX_SCAN_SLACK: Duration = Duration::from_secs(60);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
     Running,
+    /// A permission request or question of this subagent waits for the user. Set by the app
+    /// (`shown`) from its pending requests; the records do not say it.
+    Waiting,
     Done,
-    /// 끝났다는 표시 없이 오래 멈췄다. 중간에 꺼졌을 수 있다.
-    Stopped,
+    /// Ended on an error.
+    Failed,
+    /// Interrupted or stopped by the user.
+    Cancelled,
+    /// No finish record, and the agent process that owned it is gone or cannot be found.
+    Unknown,
 }
 
 impl State {
+    /// The value in `cozzle agents` output.
     pub fn label(self) -> &'static str {
         match self {
-            State::Running => "실행 중",
-            State::Done => "완료",
-            State::Stopped => "멈춤",
+            State::Running => "running",
+            State::Waiting => "waiting",
+            State::Done => "done",
+            State::Failed => "failed",
+            State::Cancelled => "cancelled",
+            State::Unknown => "unknown",
         }
     }
 
-    /// 화면에 적는 이름. `label`은 `cozzle` CLI로 나가는 값이라 한국어로 둔다.
+    /// The name on screen.
     pub fn title(self) -> &'static str {
         match self {
             State::Running => tr("agent.subagent.running"),
+            State::Waiting => tr("agent.state.waiting"),
             State::Done => tr("agent.subagent.done"),
-            State::Stopped => tr("agent.subagent.stopped"),
+            State::Failed => tr("agent.subagent.failed"),
+            State::Cancelled => tr("agent.subagent.cancelled"),
+            State::Unknown => tr("agent.subagent.unknown"),
         }
     }
+
+    /// Still working (or waiting on the user), so its row stays and its time keeps counting.
+    pub fn active(self) -> bool {
+        matches!(self, State::Running | State::Waiting)
+    }
+
+    /// Ended with a record that says so. `Unknown` is neither active nor ended.
+    pub fn ended(self) -> bool {
+        matches!(self, State::Done | State::Failed | State::Cancelled)
+    }
+
+    /// What the user sees: a running subagent with a pending request (`waiting` holds ids) is waiting.
+    pub fn shown(self, id: &str, waiting: &HashSet<String>) -> State {
+        if self == State::Running && waiting.contains(id) {
+            State::Waiting
+        } else {
+            self
+        }
+    }
+}
+
+/// One tooltip line for a row: what the state means and when it ended.
+pub fn state_tip(agent: &Subagent, state: State, now: SystemTime) -> String {
+    let took = elapsed_text(agent.elapsed);
+    let ago = elapsed_text(
+        now.duration_since(agent.started + agent.elapsed)
+            .unwrap_or_default(),
+    );
+    let key = match state {
+        State::Running => "agent.subagent.tip.running",
+        State::Waiting => "agent.subagent.tip.waiting",
+        State::Done => "agent.subagent.tip.done",
+        State::Failed => "agent.subagent.tip.failed",
+        State::Cancelled => "agent.subagent.tip.cancelled",
+        State::Unknown => "agent.subagent.tip.unknown",
+    };
+    tr_args(key, &[("t", &took), ("ago", &ago)])
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -368,12 +426,43 @@ fn parse_lsof_cwds(text: &str) -> Vec<(u32, PathBuf)> {
 
 /// 그 pid 프로세스가 시작한 시각. 프로세스가 없으면 `None`.
 pub fn process_started(pid: u32) -> Option<SystemTime> {
-    let out = std::process::Command::new("ps")
-        .args(["-o", "etime=", "-p", &pid.to_string()])
+    process_starts(&[pid]).remove(&pid)
+}
+
+/// The start time of a tab's agent process in a `process_starts` snapshot; `None` when it is gone.
+/// Windows has no `ps`: the process the terminal reports counts as alive from the beginning.
+pub fn leader_start(starts: &HashMap<u32, SystemTime>, pid: u32) -> Option<SystemTime> {
+    starts
+        .get(&pid)
+        .copied()
+        .or(cfg!(windows).then_some(SystemTime::UNIX_EPOCH))
+}
+
+/// Start times of the live processes among `pids`, from one `ps` call.
+pub fn process_starts(pids: &[u32]) -> HashMap<u32, SystemTime> {
+    if pids.is_empty() {
+        return HashMap::new();
+    }
+    let list = pids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-o", "pid=,etime=", "-p", &list])
         .output()
-        .ok()?;
-    let secs = parse_etime(&String::from_utf8_lossy(&out.stdout))?;
-    SystemTime::now().checked_sub(Duration::from_secs(secs))
+    else {
+        return HashMap::new();
+    };
+    let now = SystemTime::now();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (pid, etime) = line.trim().split_once(char::is_whitespace)?;
+            let start = now.checked_sub(Duration::from_secs(parse_etime(etime)?))?;
+            Some((pid.parse().ok()?, start))
+        })
+        .collect()
 }
 
 /// `ps`의 경과 시간 `[[일-]시:]분:초`를 초로.
@@ -668,16 +757,14 @@ fn read(path: PathBuf, now: SystemTime, leader: Option<SystemTime>) -> Option<Su
         .unwrap_or(modified)
         .min(modified);
     let id = stem.trim_start_matches("agent-");
-    // 끝났는지: 설명 파일의 `finished`가 있으면 그것, `SubagentStop` 훅을 받았으면 끝, 없으면 기록 끝을 본다.
-    let finished = match meta["finished"].as_bool() {
-        Some(finished) => finished,
-        None => {
-            hook_stopped(id)
-                || now.duration_since(modified).unwrap_or_default() > QUIET_DONE
-                || transcript_done(&path)
-        }
-    };
-    let state = live_state(finished, started, modified, now, leader);
+    let state = resolve(&Signals {
+        finished: meta["finished"] == true,
+        stopped_by_user: meta["stoppedByUser"] == true,
+        meta_at: meta_file.as_ref().and_then(|m| m.modified().ok()),
+        hook_stop: hook_stopped(id),
+        tail: transcript_tail(&path),
+        owned: owned(leader, started, modified),
+    });
     let end = if state == State::Running {
         now
     } else {
@@ -710,36 +797,104 @@ fn read(path: PathBuf, now: SystemTime, leader: Option<SystemTime>) -> Option<Su
     })
 }
 
-/// 끝났다는 표시 없이 이만큼 조용하면 끝난 것으로 본다.
-const QUIET_DONE: Duration = Duration::from_secs(60 * 60);
 /// 끝을 찾으려고 기록 끝에서 읽기 시작하는 양. 대화 줄이 없으면(큰 API 요청 원문 줄) 두 배씩 넓힌다.
 const DONE_TAIL: u64 = 256 << 10;
 const DONE_TAIL_MAX: u64 = 64 << 20;
 
-/// `SubagentStop` 훅(Claude Code 2.1.311+)이 그 서브 에이전트가 끝났다고 남겼는지.
-fn hook_stopped(id: &str) -> bool {
-    sessions::safe_id(id)
-        && sessions::statusline_dir()
-            .is_some_and(|dir| dir.join(format!("sub-{id}.{}", crate::agent_state::SUB_DONE_EXT)).is_file())
+/// What the end of a transcript says about its last turn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum End {
+    /// No end record: still in a turn, or cut off without a trace.
+    #[default]
+    Open,
+    Finished,
+    Failed,
+    Cancelled,
 }
 
-/// 기록 끝으로 끝났는지 가늠한다. 대화 줄이 나올 때까지 꼬리를 두 배씩 넓혀 읽는다.
-fn transcript_done(path: &Path) -> bool {
-    // Polled for every listed subagent; an unchanged record gives the same answer.
-    static DONE: sessions::VersionCache<bool> = sessions::VersionCache::new();
-    let Ok(meta) = fs::metadata(path) else {
-        return false;
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+struct Tail {
+    end: End,
+    /// Background work (shell, agent, monitor) it started has not reported back.
+    pending: bool,
+    /// When the last turn line was written. A finish mark older than this is stale.
+    last_turn: Option<SystemTime>,
+}
+
+/// Everything that decides a Claude Code subagent's state.
+struct Signals {
+    /// The description file's `finished` and `stoppedByUser`, and when that file was written.
+    finished: bool,
+    stopped_by_user: bool,
+    meta_at: Option<SystemTime>,
+    /// When the `SubagentStop` hook reported this subagent.
+    hook_stop: Option<SystemTime>,
+    tail: Tail,
+    /// The live agent process of the tab started it or wrote to it.
+    owned: bool,
+}
+
+/// The state, from explicit signals only. Without one, a subagent runs while its owner lives and
+/// is unknown otherwise; a quiet transcript never counts as finished.
+fn resolve(s: &Signals) -> State {
+    // A mark written before the last turn is from an earlier run of the same subagent.
+    let fresh = |at: Option<SystemTime>| {
+        at.is_some_and(|at| s.tail.last_turn.is_none_or(|turn| turn <= at + START_SLACK))
     };
-    DONE.get(path, &meta, || transcript_ended(path))
+    match s.tail.end {
+        End::Failed => return State::Failed,
+        End::Cancelled => return State::Cancelled,
+        End::Finished | End::Open => {}
+    }
+    let meta = fresh(s.meta_at);
+    if s.stopped_by_user && meta {
+        return State::Cancelled;
+    }
+    // The hook also fires when a subagent pauses for its own background work.
+    let hook = fresh(s.hook_stop) && !s.tail.pending;
+    if hook || (s.finished && meta) || s.tail.end == End::Finished {
+        State::Done
+    } else if s.owned {
+        State::Running
+    } else {
+        State::Unknown
+    }
 }
 
-fn transcript_ended(path: &Path) -> bool {
+/// Whether the tab's live agent process (started at `leader`) owns this subagent: it started
+/// after the process did, or the process wrote to it (a subagent of a resumed session that got more work).
+/// `ps` start times are whole seconds, hence the slack.
+fn owned(leader: Option<SystemTime>, started: SystemTime, modified: SystemTime) -> bool {
+    leader.is_some_and(|leader| started + START_SLACK >= leader || modified > leader + START_SLACK)
+}
+
+/// When the `SubagentStop` hook (Claude Code 2.1.311+) reported this subagent.
+fn hook_stopped(id: &str) -> Option<SystemTime> {
+    if !sessions::safe_id(id) {
+        return None;
+    }
+    let mark =
+        sessions::statusline_dir()?.join(format!("sub-{id}.{}", crate::agent_state::SUB_DONE_EXT));
+    fs::metadata(mark).ok()?.modified().ok()
+}
+
+/// The end of the transcript, read once per file version: every listed subagent is polled.
+fn transcript_tail(path: &Path) -> Tail {
+    static TAILS: sessions::VersionCache<Tail> = sessions::VersionCache::new();
+    let Ok(meta) = fs::metadata(path) else {
+        return Tail::default();
+    };
+    TAILS.get(path, &meta, || read_tail(path))
+}
+
+/// Widens the tail until it holds a turn line; one API request line can be larger than the first read.
+fn read_tail(path: &Path) -> Tail {
     let mut max = DONE_TAIL;
     loop {
         let lines = tail_lines(path, max);
         let len = fs::metadata(path).map_or(0, |m| m.len());
         if lines.iter().any(is_turn) || max >= DONE_TAIL_MAX || max >= len {
-            return ended(&lines);
+            return tail_of(&lines);
         }
         max *= 2;
     }
@@ -749,21 +904,51 @@ fn is_turn(v: &Value) -> bool {
     matches!(v["type"].as_str(), Some("user" | "assistant"))
 }
 
-/// 마지막 대화 줄이 `end_turn`으로 끝난 응답이고, 띄운 백그라운드 일(셸·에이전트·모니터)이 모두 알림을 보냈는지.
-/// 첫 차례가 끝나도 백그라운드 일을 기다리는 서브 에이전트는 아직 끝나지 않았다.
-fn ended(lines: &[Value]) -> bool {
-    let Some(last) = lines.iter().rev().find(|v| is_turn(v)) else {
-        return false;
+/// Reads the end records. The last turn line decides:
+/// - `[Request interrupted by user…]` is Cancelled, an API error reply is Failed;
+/// - a `SubagentStop` hook line after it, or an `end_turn` reply, is Finished once every
+///   background job it started has reported back (it is woken again for those);
+/// - anything else is Open. A reply written in pieces has no `stop_reason`, and a subagent can
+///   end on a tool result, so neither says "finished" by itself.
+fn tail_of(lines: &[Value]) -> Tail {
+    let Some(at) = lines.iter().rposition(is_turn) else {
+        return Tail::default();
     };
-    if last["type"] != "assistant" || last["message"]["stop_reason"] != "end_turn" {
-        return false;
+    let last = &lines[at];
+    let pending = background_pending(lines);
+    let stop_record = lines[at + 1..]
+        .iter()
+        .any(|v| v["attachment"]["hookEvent"] == "SubagentStop");
+    let end_turn = last["type"] == "assistant" && last["message"]["stop_reason"] == "end_turn";
+    let end = if last["type"] == "user"
+        && content_text(&last["message"]["content"])
+            .trim_start()
+            .starts_with("[Request interrupted by user")
+    {
+        End::Cancelled
+    } else if last["isApiErrorMessage"] == true {
+        End::Failed
+    } else if (stop_record || end_turn) && !pending {
+        End::Finished
+    } else {
+        End::Open
+    };
+    Tail {
+        end,
+        pending,
+        last_turn: last["timestamp"].as_str().and_then(sessions::parse_time),
     }
+}
+
+/// Whether a background job (shell, agent, monitor) started in these lines has not sent its notification.
+fn background_pending(lines: &[Value]) -> bool {
     let mut pending: Vec<String> = Vec::new();
     for line in lines {
         let text = line.to_string();
         if text.contains("<task-notification>") {
             // 아직 돈다는 알림은 끝이 아니다.
-            if text.contains("still running") || text.contains("waiting on its own background work") {
+            if text.contains("still running") || text.contains("waiting on its own background work")
+            {
                 continue;
             }
             pending.retain(|id| !text.contains(&format!("<task-id>{id}</task-id>")));
@@ -771,7 +956,7 @@ fn ended(lines: &[Value]) -> bool {
             pending.extend(launched(&text));
         }
     }
-    pending.is_empty()
+    !pending.is_empty()
 }
 
 /// 도구 결과에서 띄운 백그라운드 일의 id.
@@ -804,28 +989,6 @@ fn launched(text: &str) -> Vec<String> {
     out
 }
 
-/// 도는지·끝났는지. 끝났다는 표시가 없으면 이 프로세스가 띄운 것은 돌고, 이어 연 세션의 옛것은 기록이 멈추면 멈춘 것이다.
-fn live_state(
-    finished: bool,
-    started: SystemTime,
-    modified: SystemTime,
-    now: SystemTime,
-    leader: Option<SystemTime>,
-) -> State {
-    // 띄운 시각이 지금 프로세스보다 늦으면 이 프로세스가 띄운 것이다. 기록이 조용해도 아직 돈다.
-    // 초 단위 경과 시간이라 조금 너그럽게 본다.
-    let ours = leader.is_some_and(|leader| started + START_SLACK >= leader);
-    if finished {
-        State::Done
-    } else if ours {
-        State::Running
-    } else if now.duration_since(modified).unwrap_or_default() > STALE {
-        State::Stopped
-    } else {
-        State::Running
-    }
-}
-
 /// Codex 세션이 띄운 하위 에이전트 전부(하위 에이전트가 띄운 것까지).
 /// 세션 기록은 `<sessions>/YYYY/MM/DD/` 아래에 있어 기록에서 네 단계 위가 `sessions` 폴더다.
 fn codex_list(session: &Path, leader: Option<SystemTime>) -> Vec<Subagent> {
@@ -848,10 +1011,8 @@ fn codex_list(session: &Path, leader: Option<SystemTime>) -> Vec<Subagent> {
         .into_iter()
         .filter(|p| p != session)
         .filter_map(|p| {
-            let meta = first_json(&p)?;
-            let (parent, ..) = codex_spawn(&meta)?;
-            let id = meta.pointer("/payload/id")?.as_str()?.to_owned();
-            Some((p, id, parent))
+            let record = codex_record(&p)?;
+            Some((p, record.id, record.parent))
         })
         .collect();
     // 이 세션에서 시작해 띄운 쪽을 따라 내려간다. 고리가 있어도 한 번씩만 넣는다.
@@ -931,36 +1092,27 @@ fn codex_started(meta: &Value, path: &Path) -> Option<SystemTime> {
         .or_else(|| fs::metadata(path).ok()?.created().ok())
 }
 
-fn read_codex(path: &Path, now: SystemTime, leader: Option<SystemTime>) -> Option<Subagent> {
-    let meta = first_json(path)?;
-    let (parent, depth, nickname, role) = codex_spawn(&meta)?;
-    let id = meta.pointer("/payload/id")?.as_str()?.to_owned();
-    let modified = fs::metadata(path).ok()?.modified().ok()?;
-    let started = codex_started(&meta, path).unwrap_or(modified).min(modified);
-    // 마지막 차례 표시: 시작이면 도는 중, 끝이면 완료, 끊겼으면 멈춤. 일을 더 받으면 다시 시작이 붙는다.
-    let last = tail_lines(path, LOG_TAIL)
-        .into_iter()
-        .rev()
-        .filter(|v| v["type"] == "event_msg")
-        .find_map(|v| match v["payload"]["type"].as_str()? {
-            t @ ("task_started" | "turn_started" | "task_complete" | "turn_complete"
-            | "turn_aborted") => Some(t.to_owned()),
-            _ => None,
-        });
-    let state = match last.as_deref() {
-        Some("task_complete" | "turn_complete") => State::Done,
-        Some("turn_aborted") => State::Stopped,
-        _ => live_state(false, started, modified, now, leader),
-    };
-    let end = if state == State::Running {
-        now
-    } else {
-        modified
-    };
-    let kind = role.unwrap_or_else(|| "agent".to_owned());
-    // 별명이 없으면 맡긴 일의 첫 줄을 이름으로 쓴다.
-    let name = nickname
-        .or_else(|| {
+/// What a Codex sub-agent's rollout says, apart from file times.
+#[derive(Clone)]
+struct CodexRecord {
+    id: String,
+    parent: String,
+    depth: u32,
+    name: Option<String>,
+    role: Option<String>,
+    started: Option<SystemTime>,
+    end: End,
+}
+
+/// The rollout read once per file version. `None` when it is not a sub-agent's.
+fn codex_record(path: &Path) -> Option<CodexRecord> {
+    static RECORDS: sessions::VersionCache<Option<CodexRecord>> = sessions::VersionCache::new();
+    let file = fs::metadata(path).ok()?;
+    RECORDS.get(path, &file, || {
+        let meta = first_json(path)?;
+        let (parent, depth, nickname, role) = codex_spawn(&meta)?;
+        // 별명이 없으면 맡긴 일의 첫 줄을 이름으로 쓴다.
+        let name = nickname.or_else(|| {
             sessions::json_lines(path)
                 .take(64)
                 .flat_map(|v| codex_entries(&v))
@@ -968,19 +1120,63 @@ fn read_codex(path: &Path, now: SystemTime, leader: Option<SystemTime>) -> Optio
                     Entry::Prompt(text) => Some(first_line(&text)),
                     _ => None,
                 })
+        });
+        Some(CodexRecord {
+            id: meta.pointer("/payload/id")?.as_str()?.to_owned(),
+            parent,
+            depth,
+            name,
+            role,
+            started: codex_started(&meta, path),
+            end: codex_end(&tail_lines(path, LOG_TAIL)),
         })
-        .unwrap_or_else(|| kind.clone());
+    })
+}
+
+/// The last turn of a rollout: started is Open, complete is Finished, aborted is Cancelled, and
+/// an `error` event in the turn is Failed even when the turn then completes. More work starts a new turn.
+fn codex_end(lines: &[Value]) -> End {
+    let mut end = End::Open;
+    for line in lines.iter().filter(|v| v["type"] == "event_msg") {
+        end = match line["payload"]["type"].as_str() {
+            Some("task_started" | "turn_started") => End::Open,
+            Some("task_complete" | "turn_complete") if end != End::Failed => End::Finished,
+            Some("turn_aborted") => End::Cancelled,
+            Some("error") => End::Failed,
+            _ => end,
+        };
+    }
+    end
+}
+
+fn read_codex(path: &Path, now: SystemTime, leader: Option<SystemTime>) -> Option<Subagent> {
+    let record = codex_record(path)?;
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let started = record.started.unwrap_or(modified).min(modified);
+    let state = match record.end {
+        End::Finished => State::Done,
+        End::Failed => State::Failed,
+        End::Cancelled => State::Cancelled,
+        End::Open if owned(leader, started, modified) => State::Running,
+        End::Open => State::Unknown,
+    };
+    let end = if state == State::Running {
+        now
+    } else {
+        modified
+    };
+    let kind = record.role.unwrap_or_else(|| "agent".to_owned());
     Some(Subagent {
-        id,
-        name,
+        id: record.id,
+        name: record.name.unwrap_or_else(|| kind.clone()),
         kind,
         state,
         started,
         elapsed: end.duration_since(started).unwrap_or_default(),
         path: path.to_path_buf(),
         pane: None,
-        parent: Some(parent),
-        depth,
+        parent: Some(record.parent),
+        depth: record.depth,
     })
 }
 
@@ -1303,6 +1499,7 @@ mod tests {
         let user = |text: &str| serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": text}]}});
         let end = serde_json::json!({"type": "assistant", "message": {"stop_reason": "end_turn", "content": []}});
         let tool = serde_json::json!({"type": "assistant", "message": {"stop_reason": "tool_use", "content": []}});
+        let ended = |lines: &[Value]| tail_of(lines).end == End::Finished;
         assert!(ended(&[end.clone()]));
         assert!(!ended(&[tool.clone()]));
         assert!(!ended(&[]));
@@ -1393,7 +1590,8 @@ mod tests {
         assert_eq!(agents[0].name, "로그인 버그 찾기");
         assert_eq!(agents[0].state, State::Done);
         assert_eq!(agents[1].name, "Explore");
-        assert_eq!(agents[1].state, State::Running);
+        // No finish record and no live process to own it: not running, and not guessed done.
+        assert_eq!(agents[1].state, State::Unknown);
     }
 
     #[test]
@@ -1429,25 +1627,409 @@ mod tests {
         assert_eq!(again.len(), 2);
     }
 
-    #[test]
-    fn quiet_agents_run_while_leader_lives() {
-        let dir = temp_dir("quiet");
+    // ── State fixtures: the shape of real records, with made-up content. ──
+
+    const T0: &str = "2020-01-01T00:00:00.000Z";
+    const T1: &str = "2020-01-01T00:10:00.000Z";
+
+    fn at(text: &str) -> SystemTime {
+        sessions::parse_time(text).unwrap()
+    }
+
+    fn reply(stop: Option<&str>, at: &str) -> Value {
+        serde_json::json!({"isSidechain": true, "agentId": "a1", "type": "assistant", "timestamp": at,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "report"}], "stop_reason": stop}})
+    }
+
+    fn tool_use(at: &str) -> Value {
+        serde_json::json!({"isSidechain": true, "agentId": "a1", "type": "assistant", "timestamp": at,
+            "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Bash", "input": {}}], "stop_reason": "tool_use"}})
+    }
+
+    fn tool_result(text: &str, at: &str) -> Value {
+        serde_json::json!({"isSidechain": true, "agentId": "a1", "type": "user", "timestamp": at,
+            "message": {"role": "user", "content": [{"type": "tool_result", "content": text}]}})
+    }
+
+    fn user_text(text: &str, at: &str) -> Value {
+        serde_json::json!({"isSidechain": true, "agentId": "a1", "type": "user", "timestamp": at,
+            "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+    }
+
+    /// The line Claude Code writes after a hook ran.
+    fn hook_line(event: &str) -> Value {
+        serde_json::json!({"isSidechain": true, "agentId": "a1", "type": "attachment", "timestamp": T0,
+            "attachment": {"type": "hook_success", "hookName": event, "hookEvent": event, "exitCode": 0}})
+    }
+
+    fn api_error(at: &str) -> Value {
+        serde_json::json!({"isSidechain": true, "agentId": "a1", "type": "assistant", "timestamp": at,
+            "isApiErrorMessage": true, "error": "server_error",
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "API Error"}], "stop_reason": "stop_sequence"}})
+    }
+
+    fn signals(lines: &[Value], owned: bool) -> Signals {
+        Signals {
+            finished: false,
+            stopped_by_user: false,
+            meta_at: None,
+            hook_stop: None,
+            tail: tail_of(lines),
+            owned,
+        }
+    }
+
+    fn jsonl(lines: &[Value]) -> String {
+        lines.iter().map(|l| l.to_string() + "\n").collect()
+    }
+
+    /// A session folder with one subagent `a1`: its description file and transcript.
+    fn one_agent(name: &str, meta: &str, lines: &[Value]) -> (PathBuf, PathBuf) {
+        let dir = temp_dir(name);
         let path = dir.join("agent-a1.jsonl");
-        fs::write(&path, "{}\n").unwrap();
-        fs::write(dir.join("agent-a1.meta.json"), r#"{"agentType":"Explore"}"#).unwrap();
-        let later = SystemTime::now() + STALE + Duration::from_secs(60);
-        let live = read(
-            path.clone(),
-            later,
-            Some(SystemTime::now() - Duration::from_secs(60)),
+        fs::write(&path, jsonl(lines)).unwrap();
+        fs::write(dir.join("agent-a1.meta.json"), meta).unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn finished_subagent_is_not_shown_running() {
+        // A reply written in pieces has no stop_reason; the stop hook line is the end record.
+        let pieces = [
+            tool_use(T0),
+            tool_result("ok", T0),
+            reply(None, T0),
+            hook_line("SubagentStop"),
+        ];
+        assert_eq!(tail_of(&pieces).end, End::Finished);
+        assert_eq!(resolve(&signals(&pieces, true)), State::Done);
+        // A subagent that hands its result back through a tool ends on the tool result.
+        let handback = [
+            tool_use(T0),
+            tool_result("ok", T0),
+            hook_line("PostToolUse"),
+            hook_line("SubagentStop"),
+        ];
+        assert_eq!(resolve(&signals(&handback, true)), State::Done);
+        // Other hook lines after the last turn are not an end.
+        let working = [
+            tool_use(T0),
+            tool_result("ok", T0),
+            hook_line("PostToolUse"),
+        ];
+        assert_eq!(resolve(&signals(&working, true)), State::Running);
+        // Without any hook, the hook mark or the description file still ends it.
+        let silent = [tool_use(T0), tool_result("ok", T0)];
+        let mut by_hook = signals(&silent, true);
+        by_hook.hook_stop = Some(at(T0));
+        assert_eq!(resolve(&by_hook), State::Done);
+        let mut by_meta = signals(&silent, true);
+        (by_meta.finished, by_meta.meta_at) = (true, Some(at(T0)));
+        assert_eq!(resolve(&by_meta), State::Done);
+        // The end record sits behind one line larger than the first tail read.
+        let big = "x".repeat(DONE_TAIL as usize + 1024);
+        let (dir, path) = one_agent(
+            "big-tail",
+            r#"{"agentType":"workflow-subagent","workflowPhase":"Build"}"#,
+            &[
+                reply(None, T0),
+                serde_json::json!({"type": "api-request-blob", "message": big}),
+                hook_line("SubagentStop"),
+            ],
         );
-        // 이어 연 세션: 지금 프로세스보다 먼저 띄운 것은 기록이 멈추면 멈춘 것이다.
-        let resumed = read(path.clone(), later, Some(later));
-        let gone = read(path, later, None);
+        let done = read(path, SystemTime::now(), Some(SystemTime::UNIX_EPOCH));
         fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(live.unwrap().state, State::Running);
-        assert_eq!(resumed.unwrap().state, State::Stopped);
-        assert_eq!(gone.unwrap().state, State::Stopped);
+        assert_eq!(done.unwrap().state, State::Done);
+    }
+
+    #[test]
+    fn running_subagent_is_not_shown_done() {
+        // Quiet for hours (waiting on a long build) while its owner lives: still running.
+        let (dir, path) = one_agent(
+            "quiet",
+            r#"{"agentType":"Explore","requestShape":"background"}"#,
+            &[tool_use(T0)],
+        );
+        let leader = SystemTime::now() - Duration::from_secs(60);
+        let later = SystemTime::now() + Duration::from_secs(5 * 3600);
+        let quiet = read(path, later, Some(leader));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(quiet.unwrap().state, State::Running);
+        // The stop hook also fires while it waits for its own background shell.
+        let shell = tool_result(
+            "Command running in background with ID: b7x. Output is being written to: /t",
+            T0,
+        );
+        let waiting = [
+            shell.clone(),
+            reply(Some("end_turn"), T0),
+            hook_line("SubagentStop"),
+        ];
+        let mut paused = signals(&waiting, true);
+        paused.hook_stop = Some(at(T0));
+        assert_eq!(resolve(&paused), State::Running);
+        let note = user_text(
+            "<task-notification><task-id>b7x</task-id><status>completed</status></task-notification>",
+            T0,
+        );
+        let woken = [
+            shell,
+            reply(Some("end_turn"), T0),
+            note,
+            reply(Some("end_turn"), T0),
+        ];
+        assert_eq!(resolve(&signals(&woken, true)), State::Done);
+        // Sent more work after it finished: the old finish marks are stale.
+        let again = [
+            reply(Some("end_turn"), T0),
+            hook_line("SubagentStop"),
+            user_text("one more thing", T1),
+            tool_use(T1),
+        ];
+        let mut resumed = signals(&again, true);
+        (resumed.finished, resumed.meta_at, resumed.hook_stop) = (true, Some(at(T0)), Some(at(T0)));
+        assert_eq!(resolve(&resumed), State::Running);
+        // And finished again.
+        resumed.hook_stop = Some(at(T1));
+        assert_eq!(resolve(&resumed), State::Done);
+    }
+
+    #[test]
+    fn background_subagent_runs_after_the_parent_turn_ended() {
+        // The parent's turn plays no part: a background subagent runs until its own end record,
+        // with a transcript or (in its own worktree) with only the description file.
+        let meta = r#"{"agentType":"general-purpose","description":"long job","requestShape":"background","toolUseId":"t1"}"#;
+        let (dir, path) = one_agent("background", meta, &[tool_use(T0), tool_result("ok", T0)]);
+        let leader = SystemTime::now() - Duration::from_secs(60);
+        let now = SystemTime::now() + Duration::from_secs(1800);
+        let with_log = read(path.clone(), now, Some(leader)).unwrap();
+        fs::remove_file(&path).unwrap();
+        let meta_only = read(path.clone(), now, Some(leader)).unwrap();
+        fs::write(
+            dir.join("agent-a1.meta.json"),
+            meta.replace('}', r#","finished":true}"#),
+        )
+        .unwrap();
+        let finished = read(path, now, Some(leader)).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(with_log.state, State::Running);
+        assert!(with_log.elapsed >= Duration::from_secs(1800));
+        assert_eq!(meta_only.state, State::Running);
+        assert_eq!(finished.state, State::Done);
+    }
+
+    #[test]
+    fn nested_subagents_keep_their_own_state() {
+        let dir = temp_dir("nested-state");
+        let session = dir.join("s1.jsonl");
+        fs::write(&session, "").unwrap();
+        let subs = dir.join("s1").join("subagents");
+        fs::create_dir_all(&subs).unwrap();
+        let write = |id: &str, meta: &str, lines: &[Value]| {
+            fs::write(subs.join(format!("agent-{id}.meta.json")), meta).unwrap();
+            fs::write(subs.join(format!("agent-{id}.jsonl")), jsonl(lines)).unwrap();
+        };
+        // The parent finished while a child it started still runs, and another child failed.
+        write(
+            "p",
+            r#"{"agentType":"general-purpose","finished":true}"#,
+            &[reply(Some("end_turn"), T0)],
+        );
+        write(
+            "c1",
+            r#"{"agentType":"Explore","parentAgentId":"p","spawnDepth":2}"#,
+            &[tool_use(T0)],
+        );
+        write(
+            "c2",
+            r#"{"agentType":"Explore","parentAgentId":"p","spawnDepth":2}"#,
+            &[api_error(T0)],
+        );
+        write(
+            "g",
+            r#"{"agentType":"Explore","parentAgentId":"c1","spawnDepth":3}"#,
+            &[user_text("[Request interrupted by user]", T0)],
+        );
+        let agents = list(&session, Some(SystemTime::now() - Duration::from_secs(60)));
+        fs::remove_dir_all(&dir).unwrap();
+        let mut states: Vec<(&str, Option<&str>, State)> = agents
+            .iter()
+            .map(|a| (a.id.as_str(), a.parent.as_deref(), a.state))
+            .collect();
+        states.sort_by_key(|s| s.0);
+        assert_eq!(
+            states,
+            [
+                ("c1", Some("p"), State::Running),
+                ("c2", Some("p"), State::Failed),
+                ("g", Some("c1"), State::Cancelled),
+                ("p", None, State::Done),
+            ]
+        );
+        // Children still follow their parent.
+        let order: Vec<&str> = agents.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(order[0], "p");
+        let pos = |id: &str| order.iter().position(|o| *o == id).unwrap();
+        assert_eq!(pos("g"), pos("c1") + 1);
+    }
+
+    #[test]
+    fn cancelled_subagent_is_not_running_or_done() {
+        // Esc while it worked: the transcript ends with the interruption.
+        let cut = [
+            tool_use(T0),
+            user_text("[Request interrupted by user for tool use]", T0),
+        ];
+        assert_eq!(resolve(&signals(&cut, true)), State::Cancelled);
+        // Stopped from the task list: the description file says who stopped it.
+        let mut stopped = signals(
+            &[reply(Some("end_turn"), T0), hook_line("SubagentStop")],
+            true,
+        );
+        (stopped.finished, stopped.stopped_by_user, stopped.meta_at) = (true, true, Some(at(T0)));
+        assert_eq!(resolve(&stopped), State::Cancelled);
+        let mut no_finish = signals(&[tool_use(T0)], true);
+        (no_finish.stopped_by_user, no_finish.meta_at) = (true, Some(at(T0)));
+        assert_eq!(resolve(&no_finish), State::Cancelled);
+        // An interruption the subagent recovered from is not the end.
+        let on = [
+            user_text("[Request interrupted by user]", T0),
+            user_text("go on", T1),
+            tool_use(T1),
+        ];
+        assert_eq!(resolve(&signals(&on, true)), State::Running);
+    }
+
+    #[test]
+    fn errored_subagent_is_failed() {
+        let failed = [
+            tool_use(T0),
+            tool_result("ok", T0),
+            api_error(T0),
+            hook_line("SubagentStop"),
+        ];
+        assert_eq!(tail_of(&failed).end, End::Failed);
+        assert_eq!(resolve(&signals(&failed, true)), State::Failed);
+        // "finished" in the description file does not turn an error into a success.
+        let mut marked = signals(&failed, false);
+        (marked.finished, marked.meta_at, marked.hook_stop) = (true, Some(at(T0)), Some(at(T0)));
+        assert_eq!(resolve(&marked), State::Failed);
+        // An error it retried past is not the end.
+        let retried = [api_error(T0), reply(Some("end_turn"), T1)];
+        assert_eq!(resolve(&signals(&retried, true)), State::Done);
+    }
+
+    #[test]
+    fn children_of_a_gone_or_interrupted_parent() {
+        let (dir, path) = one_agent("gone", r#"{"agentType":"Explore"}"#, &[tool_use(T0)]);
+        let now = SystemTime::now();
+        // The parent process ended (or cannot be found): its child cannot be running.
+        let gone = read(path.clone(), now, None).unwrap();
+        // Esc in the parent leaves a background child running under the same process.
+        let esc = read(path.clone(), now, Some(now - Duration::from_secs(60))).unwrap();
+        // A foreground child is interrupted with the parent.
+        fs::write(
+            &path,
+            jsonl(&[tool_use(T0), user_text("[Request interrupted by user]", T0)]),
+        )
+        .unwrap();
+        let cut = read(path.clone(), now, Some(now - Duration::from_secs(60))).unwrap();
+        // A child that had finished stays done after the parent is gone.
+        fs::write(&path, jsonl(&[reply(Some("end_turn"), T0)])).unwrap();
+        let done = read(path, now, None).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(gone.state, State::Unknown);
+        assert_eq!(esc.state, State::Running);
+        assert_eq!(cut.state, State::Cancelled);
+        assert_eq!(done.state, State::Done);
+    }
+
+    #[test]
+    fn resumed_session_subagents() {
+        let (dir, path) = one_agent("resumed", r#"{"agentType":"Explore"}"#, &[tool_use(T0)]);
+        let now = SystemTime::now();
+        // The process that resumed the session started after this subagent was last written:
+        // the process that ran it is gone.
+        let new_leader = now + Duration::from_secs(60);
+        let old = read(
+            path.clone(),
+            now + Duration::from_secs(120),
+            Some(new_leader),
+        )
+        .unwrap();
+        // The resumed process sent it more work: it writes to the transcript again.
+        let file = fs::File::options().append(true).open(&path).unwrap();
+        file.set_modified(new_leader + Duration::from_secs(30))
+            .unwrap();
+        let continued = read(
+            path.clone(),
+            now + Duration::from_secs(120),
+            Some(new_leader),
+        )
+        .unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(old.state, State::Unknown);
+        assert_eq!(continued.state, State::Running);
+        // The pure rule, with the one-second grain of process start times.
+        let t = at(T0);
+        assert!(owned(
+            Some(t),
+            t - Duration::from_secs(1),
+            t - Duration::from_secs(1)
+        ));
+        assert!(!owned(
+            Some(t),
+            t - Duration::from_secs(60),
+            t - Duration::from_secs(30)
+        ));
+        assert!(owned(
+            Some(t),
+            t - Duration::from_secs(60),
+            t + Duration::from_secs(30)
+        ));
+        assert!(!owned(None, t, t));
+    }
+
+    #[test]
+    fn many_subagents_at_once() {
+        let dir = temp_dir("many");
+        let session = dir.join("s1.jsonl");
+        fs::write(&session, "").unwrap();
+        let subs = dir.join("s1").join("subagents");
+        fs::create_dir_all(&subs).unwrap();
+        for i in 0..120 {
+            let (meta, lines) = match i % 4 {
+                0 => (r#"{"agentType":"Explore"}"#, vec![tool_use(T0)]),
+                1 => (
+                    r#"{"agentType":"Explore","finished":true}"#,
+                    vec![reply(Some("end_turn"), T0)],
+                ),
+                2 => (r#"{"agentType":"Explore"}"#, vec![api_error(T0)]),
+                _ => (
+                    r#"{"agentType":"Explore"}"#,
+                    vec![user_text("[Request interrupted by user]", T0)],
+                ),
+            };
+            fs::write(subs.join(format!("agent-m{i}.meta.json")), meta).unwrap();
+            fs::write(subs.join(format!("agent-m{i}.jsonl")), jsonl(&lines)).unwrap();
+        }
+        let leader = Some(SystemTime::now() - Duration::from_secs(60));
+        let agents = list(&session, leader);
+        // A second poll gives the same answer (unchanged transcripts are not read again).
+        let again = list(&session, leader);
+        fs::remove_dir_all(&dir).unwrap();
+        let count = |state| agents.iter().filter(|a| a.state == state).count();
+        assert_eq!(agents.len(), 120);
+        assert_eq!(
+            [State::Running, State::Done, State::Failed, State::Cancelled].map(count),
+            [30, 30, 30, 30]
+        );
+        let states = |list: &[Subagent]| {
+            list.iter()
+                .map(|a| (a.id.clone(), a.state))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(states(&agents), states(&again));
     }
 
     #[test]
@@ -1474,6 +2056,55 @@ mod tests {
         assert!(newest_claim(21, "u", &tie) && !newest_claim(20, "u", &tie));
         // A pid the snapshot does not have keeps its session.
         assert!(newest_claim(99, "s", &claims));
+    }
+
+    #[test]
+    fn waiting_and_labels() {
+        let waiting = HashSet::from(["a1".to_owned()]);
+        assert_eq!(State::Running.shown("a1", &waiting), State::Waiting);
+        assert_eq!(State::Running.shown("a2", &waiting), State::Running);
+        // A request left over from a subagent that ended does not make it wait.
+        assert_eq!(State::Done.shown("a1", &waiting), State::Done);
+        let all = [
+            State::Running,
+            State::Waiting,
+            State::Done,
+            State::Failed,
+            State::Cancelled,
+            State::Unknown,
+        ];
+        assert_eq!(
+            all.map(State::label),
+            [
+                "running",
+                "waiting",
+                "done",
+                "failed",
+                "cancelled",
+                "unknown"
+            ]
+        );
+        assert_eq!(
+            all.map(State::active),
+            [true, true, false, false, false, false]
+        );
+        assert_eq!(
+            all.map(State::ended),
+            [false, false, true, true, true, false]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_process_starts_in_one_call() {
+        let me = std::process::id();
+        // A process that already exited is left out.
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        child.wait().unwrap();
+        let starts = process_starts(&[me, child.id()]);
+        assert_eq!(starts.keys().copied().collect::<Vec<_>>(), [me]);
+        assert!(starts[&me] <= SystemTime::now());
+        assert!(process_starts(&[]).is_empty());
     }
 
     #[test]
@@ -1715,7 +2346,7 @@ mod tests {
             rows,
             [
                 ("c1", "Euler", None, 1, State::Running),
-                ("c3", "explorer", Some("c1"), 2, State::Stopped),
+                ("c3", "explorer", Some("c1"), 2, State::Cancelled),
                 ("c2", "로그인 버그 찾아", None, 1, State::Done),
             ]
         );
@@ -1723,10 +2354,25 @@ mod tests {
         // 일을 다 하면 완료로 바뀐다.
         let mut text = fs::read_to_string(&worker).unwrap();
         text.push_str(&(turn("task_complete") + "\n"));
-        fs::write(&worker, text).unwrap();
+        fs::write(&worker, &text).unwrap();
         let done = agent(&worker, Some(SystemTime::UNIX_EPOCH));
-        fs::remove_dir_all(&dir).unwrap();
         assert_eq!(done.unwrap().state, State::Done);
+        // More work starts a new turn; an error in it fails the turn even when it then completes.
+        text.push_str(&(turn("task_started") + "\n"));
+        fs::write(&worker, &text).unwrap();
+        assert_eq!(
+            agent(&worker, Some(SystemTime::UNIX_EPOCH)).unwrap().state,
+            State::Running
+        );
+        // The Codex process is gone (or another one resumed the session later): not running.
+        assert_eq!(agent(&worker, None).unwrap().state, State::Unknown);
+        let later = Some(SystemTime::now() + Duration::from_secs(60));
+        assert_eq!(agent(&worker, later).unwrap().state, State::Unknown);
+        text.push_str(&(turn("error") + "\n" + &turn("task_complete") + "\n"));
+        fs::write(&worker, &text).unwrap();
+        let failed = agent(&worker, Some(SystemTime::UNIX_EPOCH));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(failed.unwrap().state, State::Failed);
     }
 
     #[test]

@@ -199,7 +199,7 @@ cozzle worktree merge [branch] [--close-others [--yes]]  # no branch: this workt
 cozzle worktree remove [branch] [--yes]   # keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
 Other:
 cozzle open <file> [--line N]             # editor tab beside the user's view (like --split); listed: true when there was no room
-cozzle agents [id|self]                   # subagents of that tab's Claude Code or Codex (name, type, state, elapsed, parent)
+cozzle agents [id|self]                   # subagents of that tab's Claude Code or Codex (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent)
 cozzle agent config
 cozzle settings [list|get <key>] [--scope user|workspace|policy]  # no scope: effective (default < user < workspace < policy; `managed` lists what the organization fixed, do not ask to change it); workspace: only overridden keys; keys as in settings.json (terminalFontSize, browser.zoom)
 cozzle search <query>                     # git grep in this workspace
