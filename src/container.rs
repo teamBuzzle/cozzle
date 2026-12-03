@@ -705,6 +705,8 @@ mod tests {
         }
     }
 
+    // Fixtures use Unix host paths, which Windows does not read as absolute.
+    #[cfg(unix)]
     #[test]
     fn run_args_are_exactly_the_isolated_set() {
         let env = vec![("COZZLE_TAB".to_owned(), "7".to_owned())];
@@ -743,6 +745,8 @@ mod tests {
         assert_eq!(mounts.len(), 2);
     }
 
+    // Fixtures use Unix host paths, which Windows does not read as absolute.
+    #[cfg(unix)]
     #[test]
     fn podman_network_and_bridge_options() {
         let mut s = spec(Path::new("/srv/app"), &[]);
@@ -761,6 +765,8 @@ mod tests {
         assert_eq!(args[end + 1], s.image);
     }
 
+    // Fixtures use Unix host paths, which Windows does not read as absolute.
+    #[cfg(unix)]
     #[test]
     fn rejects_hostile_paths_images_and_env() {
         for path in [
@@ -829,6 +835,8 @@ mod tests {
         assert!(pick(None, None, false).is_none());
     }
 
+    // Fixtures use Unix host paths, which Windows does not read as absolute.
+    #[cfg(unix)]
     #[test]
     fn devcontainer_reads_only_safe_fields() {
         let root = Path::new("/r");
@@ -954,6 +962,8 @@ mod tests {
         std::fs::canonicalize(dir).unwrap()
     }
 
+    // Fixtures use Unix host paths, which Windows does not read as absolute.
+    #[cfg(unix)]
     #[test]
     fn normal_repository_git_dir_is_read_only() {
         let root = temp("normal");
@@ -973,6 +983,8 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    // Fixtures use Unix host paths, which Windows does not read as absolute.
+    #[cfg(unix)]
     #[test]
     fn linked_worktree_mounts_the_repository_with_read_only_overlays() {
         let base = temp("wt");

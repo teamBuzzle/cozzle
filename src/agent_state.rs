@@ -1440,6 +1440,8 @@ mod tests {
         assert_eq!(settle_stale(asks.clone(), None, now), asks);
     }
 
+    // Hook payload paths are Unix paths.
+    #[cfg(unix)]
     #[test]
     fn hook_records_edits_and_shell_windows() {
         let dir = std::env::temp_dir().join(format!("cozzle-hook-edits-{}", std::process::id()));

@@ -327,6 +327,8 @@ mod tests {
         dir
     }
 
+    // The remote side is a POSIX host; these names cannot exist on a Windows disk.
+    #[cfg(unix)]
     #[test]
     fn lists_hostile_names_without_running_them() {
         let dir = hostile_dir("list");
@@ -361,6 +363,8 @@ mod tests {
         );
     }
 
+    // The remote side is a POSIX host; these names cannot exist on a Windows disk.
+    #[cfg(unix)]
     #[test]
     fn reads_and_writes_atomically() {
         let dir = hostile_dir("rw");
@@ -457,6 +461,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(outside);
     }
 
+    // The remote side is a POSIX host; these names cannot exist on a Windows disk.
+    #[cfg(unix)]
     #[test]
     fn read_errors_are_plain() {
         let dir = hostile_dir("err");
@@ -473,6 +479,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // The remote side is a POSIX host; these names cannot exist on a Windows disk.
+    #[cfg(unix)]
     #[test]
     fn reads_modification_times_in_order() {
         let dir = hostile_dir("mt");
