@@ -2,6 +2,7 @@
 
 ## 2026-12-04
 
+* **Update**: AI Agents (EN and KO): the Relay form shows the whole connection as two agent cards (Codex analyzes and reviews, Claude Code implements) with session menus and their prompt paths, a **Return the result to agent 1 and repeat** switch, the `SHARED.md` resource list and **Max rework**; a running job shows its hand-off and round against the limit.
 * **Fix**: AI Agents (EN and KO): a Relay request queued behind a paused or blocked job no longer waits silently: it names the job it waits for, **Stop** now works on paused and blocked jobs, and a starting request picks live sessions (or starts new ones) instead of the previous job's ended ones; a session picked under **Sessions** is saved in `SHARED.md`.
 * **Update**: AI Agents (EN and KO): Relay's pre-analysis, design and flow fields are merged into one **Shared resources** list saved in `SHARED.md`; an older `SHARED.md` is read as that list.
 * **Update**: AI Agents (EN and KO): Relay now saves one connection per worktree in `SHARED.md`, reuses shared resource and fixed prompt paths, numbers new jobs `TASK001` onward, queues new requests behind an active job, and keeps existing `SR` jobs unchanged.

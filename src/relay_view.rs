@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use serde_json::{Value, json};
 
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -26,14 +27,14 @@ pub(super) struct RelayUi {
     jobs: Vec<Job>,
     /// The job shown; None shows the new-job form.
     picked: Option<(PathBuf, String)>,
-    /// The folded per-worktree connection settings.
-    advanced: bool,
+    /// "Return the result to agent 1 and repeat"; off saves a rework limit of 0 (one review, no rework).
+    loop_on: bool,
     /// SHARED.md's shared material, one `path | purpose` per line.
     resources: Entity<TextareaState>,
     prompts: [Entity<InputState>; 4],
     max: Entity<InputState>,
     request: Entity<TextareaState>,
-    /// Sessions picked under Advanced; None picks one automatically.
+    /// Sessions picked in the agent cards; None picks one automatically.
     codex_tab: Option<usize>,
     claude_tab: Option<usize>,
     shared_root: Option<PathBuf>,
@@ -76,7 +77,7 @@ impl RelayUi {
         RelayUi {
             jobs: Vec::new(),
             picked: None,
-            advanced: false,
+            loop_on: true,
             resources: area("relay.resources", window, cx),
             prompts,
             max,
@@ -181,6 +182,14 @@ fn value(e: &Entity<InputState>, cx: &App) -> String {
     e.read(cx).value().trim().to_owned()
 }
 
+/// The saved rework limit: 0 when the loop is off, else the field (default when unreadable), at most 20.
+fn rework_limit(loop_on: bool, field: &str) -> u32 {
+    if !loop_on {
+        return 0;
+    }
+    field.trim().parse::<u32>().unwrap_or(relay::MAX_REWORK).min(20)
+}
+
 fn caption(text: impl Into<SharedString>) -> Div {
     div().text_size(px(11.)).text_color(theme::text_muted()).child(text.into())
 }
@@ -220,7 +229,9 @@ impl CozzleApp {
         for (name, input) in ["analyze", "implement", "review", "rework"].into_iter().zip(&self.relay.prompts) {
             set(input, config["prompts"][name].as_str().unwrap_or_default().to_owned(), window, cx);
         }
-        set(&self.relay.max, config["max_rework"].as_u64().unwrap_or(relay::MAX_REWORK as u64).to_string(), window, cx);
+        let max = config["max_rework"].as_u64().unwrap_or(relay::MAX_REWORK as u64);
+        self.relay.loop_on = max > 0;
+        set(&self.relay.max, if max > 0 { max } else { relay::MAX_REWORK as u64 }.to_string(), window, cx);
         let saved = |name: &str| config["sessions"][name].as_u64().map(|p| p as u32);
         self.relay.codex_tab = self.relay_agent_tabs(CODEX, cx).into_iter()
             .find(|(_, pid, _)| Some(*pid) == saved("codex_pid")).map(|(tab, _, _)| tab);
@@ -251,8 +262,7 @@ impl CozzleApp {
         for (name, input) in ["analyze", "implement", "review", "rework"].into_iter().zip(&self.relay.prompts) {
             config["prompts"][name] = json!(value(input, cx));
         }
-        let max = value(&self.relay.max, cx).parse::<u32>().unwrap_or(relay::MAX_REWORK).clamp(0, 20);
-        config["max_rework"] = json!(max);
+        config["max_rework"] = json!(self.relay_max(cx));
         for (name, tab, cli) in [("codex_pid", self.relay.codex_tab, CODEX), ("claude_pid", self.relay.claude_tab, CLAUDE)] {
             if let Some(tab) = tab {
                 let pid = self.relay_pid(tab, cli, cx).ok_or_else(|| format!("saved {cli} session is unavailable"))?;
@@ -513,7 +523,7 @@ impl CozzleApp {
         self.type_into_session(tab, send.text, cx);
     }
 
-    /// Checks a session the user picked under Advanced.
+    /// Checks a session the user picked in an agent card.
     fn relay_check(&self, tab: usize, role: Role, root: &Path, cx: &App) -> Result<Session, relay::Note> {
         let pid = self.relay_pid(tab, cli_of(role), cx).ok_or_else(|| note("relay.err.sessions", ""))?;
         let label = self
@@ -592,10 +602,7 @@ impl CozzleApp {
                 None => match relay::auto_pick(&self.relay_candidates(role, root, cx), &relay_pids) {
                     Pick::One(tab, _) => self.relay_check(tab, role, root, cx).map(Some),
                     Pick::Launch => Ok(None),
-                    Pick::Choose => {
-                        self.relay.advanced = true;
-                        Err(note("relay.err.choose", cli_label(role)))
-                    }
+                    Pick::Choose => Err(note("relay.err.choose", cli_label(role))),
                 },
             };
             match pick? {
@@ -685,7 +692,7 @@ impl CozzleApp {
         if let Some(previous) = self.relay.jobs.iter().rev().find(|j| same_dir(&j.root, &root)
             && matches!(j.status, Status::Running | Status::Paused | Status::Blocked | Status::Queued)) {
             let mut job = Job::new(&id, &name, &request, "", root, previous.codex.clone(), previous.claude.clone(), ["", "", ""],
-                value(&self.relay.max, cx).parse().unwrap_or(relay::MAX_REWORK));
+                self.relay_max(cx));
             job.shared = true;
             if let Err(error) = job.queue_request().and_then(|()| relay::update_shared_job(&job).map_err(|e| note("relay.err.write", e))) {
                 self.relay.notice = Some(error);
@@ -706,8 +713,7 @@ impl CozzleApp {
                     return cx.notify();
                 }
             };
-        let ui = &self.relay;
-        let max = value(&ui.max, cx).parse::<u32>().unwrap_or(relay::MAX_REWORK).clamp(0, 20);
+        let max = self.relay_max(cx);
         let mut job = Job::new(
             &id,
             &name,
@@ -748,7 +754,7 @@ impl CozzleApp {
         cx.notify();
     }
 
-    /// Debug builds' `COZZLE_TEST_INPUT` `relay-start`: picks those tabs under Advanced (none: automatic),
+    /// Debug builds' `COZZLE_TEST_INPUT` `relay-start`: picks those tabs in the agent cards (none: automatic),
     /// fills the request and presses Start.
     #[cfg(debug_assertions)]
     pub(crate) fn debug_relay_start(
@@ -790,6 +796,10 @@ impl CozzleApp {
             eprintln!("cozzle: relay: {error}");
         }
         cx.notify();
+    }
+
+    fn relay_max(&self, cx: &App) -> u32 {
+        rework_limit(self.relay.loop_on, &value(&self.relay.max, cx))
     }
 
     fn relay_picked(&self) -> Option<usize> {
@@ -947,76 +957,182 @@ impl CozzleApp {
             .child(body)
     }
 
+    /// One agent card: its session menu and the fixed prompts of its steps. Agent 1 is the Codex session
+    /// (analyze, review), agent 2 the Claude Code session (implement, rework).
+    fn relay_agent_card(&self, n: u8, role: Role, steps: [usize; 2], cx: &Context<Self>) -> Div {
+        let ui = &self.relay;
+        let cli = cli_of(role);
+        let picked = match role {
+            Role::Codex => ui.codex_tab,
+            Role::Claude => ui.claude_tab,
+        };
+        let tabs = self.relay_agent_tabs(cli, cx);
+        let current = picked
+            .and_then(|p| tabs.iter().find(|(tab, _, _)| *tab == p))
+            .map_or_else(|| tr("relay.auto").to_owned(), |(tab, _, label)| format!("{label} · {tab}"));
+        let session = div()
+            .id(SharedString::from(format!("relay-session-pick-{cli}")))
+            .flex_1()
+            .min_w(px(0.))
+            .h(px(theme::CONTROL_H))
+            .pl(px(8.))
+            .pr(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .rounded(px(theme::RADIUS_CONTROL))
+            .bg(theme::control())
+            .hover(|b| b.bg(theme::control_hover()))
+            .cursor_pointer()
+            .text_size(px(theme::TEXT_SMALL))
+            .child(div().flex_1().min_w(px(0.)).truncate().child(format!("{} · {current}", cli_label(role))))
+            .child(super::icon("chevrons-up-down", 12., theme::text_secondary()))
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                // Picking automatic, or a tab, saves with the connection on Save or Start.
+                let set = move |this: &mut Self, tab: Option<usize>| match role {
+                    Role::Codex => this.relay.codex_tab = tab,
+                    Role::Claude => this.relay.claude_tab = tab,
+                };
+                let mark = |on: bool| if on { "✓" } else { "  " };
+                let mut entries = vec![crate::menu::item(
+                    format!("{}  {}", mark(picked.is_none()), tr("relay.auto")),
+                    move |this: &mut Self, _, cx| { set(this, None); cx.notify(); },
+                )];
+                entries.extend(this.relay_agent_tabs(cli, cx).into_iter().map(|(tab, _, label)| {
+                    crate::menu::item(
+                        format!("{}  {label} · {tab}", mark(picked == Some(tab))),
+                        move |this: &mut Self, _, cx| { set(this, Some(tab)); cx.notify(); },
+                    )
+                }));
+                this.open_menu(event.position(), entries, cx);
+            }));
+        let names = ["analyze", "implement", "review", "rework"];
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .p(px(10.))
+            .rounded(px(theme::RADIUS_CONTROL))
+            .border_1()
+            .border_color(theme::border())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().flex_shrink_0().child(caption(tr_args("relay.agent", &[("n", &n)]))))
+                    .child(session),
+            )
+            .child(caption(tr("relay.prompts")))
+            .children(steps.map(|s| {
+                div().flex().flex_col().gap(px(2.)).child(caption(names[s])).child(Input::new(&ui.prompts[s]))
+            }))
+    }
+
     fn render_relay_form(&self, cx: &Context<Self>) -> Div {
         let ui = &self.relay;
-        let field = |label: &'static str, input: &Entity<InputState>| {
-            div().flex().flex_col().gap(px(2.)).child(caption(tr(label))).child(Input::new(input))
-        };
-        // Picking the picked chip again goes back to automatic.
-        let advanced = div()
+        // Side by side when the panel has room, as in a wide layout; stacked otherwise.
+        let wide = self.inspector_width >= 490.;
+        let agents = div()
+            .flex()
+            .gap(px(6.))
+            .items_center()
+            .when(!wide, |d| d.flex_col().items_stretch())
+            .child(self.relay_agent_card(1, Role::Codex, [0, 2], cx))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_center()
+                    .text_color(theme::accent())
+                    .child(if wide { "→" } else { "↓" }),
+            )
+            .child(self.relay_agent_card(2, Role::Claude, [1, 3], cx));
+        let app = cx.entity().downgrade();
+        let repeat = div().flex().justify_center().child(
+            Checkbox::new("relay-loop")
+                .checked(ui.loop_on)
+                .label(format!("↶ {}", tr("relay.loop")))
+                .text_size(px(theme::TEXT_SMALL))
+                .on_click(move |on, _, cx| {
+                    _ = app.update(cx, |this, cx| {
+                        this.relay.loop_on = *on;
+                        cx.notify();
+                    });
+                }),
+        );
+        let shared = div()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(caption(Agent::Codex.label()))
-            .child(self.relay_session_chips(CODEX, ui.codex_tab, |this, tab, cx| {
-                this.relay.codex_tab = (this.relay.codex_tab != Some(tab)).then_some(tab);
-                cx.notify();
-            }, cx))
-            .child(caption(Agent::Claude.label()))
-            .child(self.relay_session_chips(CLAUDE, ui.claude_tab, |this, tab, cx| {
-                this.relay.claude_tab = (this.relay.claude_tab != Some(tab)).then_some(tab);
-                cx.notify();
-            }, cx))
-            .child(caption(tr("relay.resources")))
-            .child(Textarea::new(&ui.resources))
-            .child(caption(tr("relay.prompts")))
-            .children(["analyze", "implement", "review", "rework"].into_iter().zip(&ui.prompts).map(|(name, input)| {
-                div().flex().flex_col().gap(px(2.)).child(caption(format!("{}: {name}", tr("relay.prompt")))).child(Input::new(input))
-            }))
-            .child(field("relay.max", &ui.max))
-            .child(div().flex().gap(px(4.))
-                .child(chip("relay-save-shared", tr("relay.save_shared"), false)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(root) = this.workspaces.get(this.active_workspace).map(|ws| ws.root.clone()) {
-                            this.relay.notice = this.relay_save_shared(&root, cx).err().map(|error| note("relay.err.write", error));
-                        }
-                        cx.notify();
-                    })))
-                .child(chip("relay-refresh-shared", tr("relay.refresh_shared"), false)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(root) = this.workspaces.get(this.active_workspace).map(|ws| ws.root.clone()) {
-                            this.relay_load_shared(&root, window, cx);
-                        }
-                        cx.notify();
-                    }))));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(caption(tr("relay.request")))
-            .child(Textarea::new(&ui.request))
+            .gap(px(4.))
             .child(
                 div()
                     .flex()
                     .justify_between()
-                    .gap(px(4.))
+                    .gap(px(8.))
+                    .child(div().text_size(px(theme::TEXT_SMALL)).child(relay::SHARED))
                     .child(
-                        chip(
-                            "relay-advanced",
-                            format!("{} {}", if ui.advanced { "▾" } else { "▸" }, tr("relay.connection")),
-                            ui.advanced,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.relay.advanced = !this.relay.advanced;
+                        chip("relay-refresh-shared", tr("relay.refresh_shared"), false)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if let Some(root) = this.workspaces.get(this.active_workspace).map(|ws| ws.root.clone()) {
+                                    this.relay_load_shared(&root, window, cx);
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(caption(tr("relay.resources")))
+            .child(Textarea::new(&ui.resources));
+        let controls = div()
+            .flex()
+            .flex_wrap()
+            .justify_between()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .when(!ui.loop_on, |d| d.opacity(0.5))
+                    .child(caption(tr("relay.max")))
+                    .child(div().w(px(52.)).child(Input::new(&ui.max).disabled(!ui.loop_on))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(chip("relay-save-shared", tr("relay.save_shared"), false).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            if let Some(root) = this.workspaces.get(this.active_workspace).map(|ws| ws.root.clone()) {
+                                this.relay.notice =
+                                    this.relay_save_shared(&root, cx).err().map(|error| note("relay.err.write", error));
+                            }
                             cx.notify();
-                        })),
-                    )
+                        },
+                    )))
                     .child(
                         chip("relay-start", tr("relay.start"), true)
                             .on_click(cx.listener(|this, _, window, cx| this.relay_start(window, cx))),
                     ),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(caption(tr("relay.request")))
+                    .child(Textarea::new(&ui.request)),
             )
-            .when(ui.advanced, |d| d.child(advanced))
+            .child(agents)
+            .child(repeat)
+            .child(shared)
+            .child(controls)
     }
 
     fn render_relay_job(&self, i: usize, cx: &Context<Self>) -> Div {
@@ -1067,11 +1183,27 @@ impl CozzleApp {
                 None => line.into_any_element(),
             }
         };
+        // Who hands to whom now, and the round against the limit.
+        let route = job.run.as_ref().map(|run| {
+            let (from, to) = match run.step.role() {
+                Role::Codex => (Role::Codex, Role::Claude),
+                Role::Claude => (Role::Claude, Role::Codex),
+            };
+            div()
+                .flex()
+                .justify_between()
+                .gap(px(8.))
+                .text_size(px(theme::TEXT_SMALL))
+                .text_color(theme::accent())
+                .child(format!("{} → {}", cli_label(from), cli_label(to)))
+                .child(format!("{} / {}", run.round, job.max_rework))
+        });
         div()
             .flex()
             .flex_col()
             .gap(px(6.))
             .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(format!("{} {}", job.id, job.name)))
+            .children(route)
             .child(div().text_size(px(12.)).text_color(color).child(state))
             .children(job.run.as_ref().map(|r| caption(r.id.clone())))
             .children(job.note.as_ref().map(|n| {
@@ -1122,14 +1254,33 @@ impl CozzleApp {
                 )
             })
             .when(!job.history.is_empty(), |d| {
-                d.child(caption(tr("relay.history"))).children(job.history.iter().map(|h| {
-                    caption(format!(
-                        "{} · r{} · {}",
-                        h["step"].as_str().unwrap_or_default(),
-                        h["round"],
-                        h["outcome"].as_str().unwrap_or_default()
-                    ))
-                }))
+                d.child(caption(tr("relay.history"))).child(div().flex().flex_wrap().gap(px(4.)).children(
+                    job.history.iter().map(|h| {
+                        caption(format!(
+                            "{} · r{} · {}",
+                            h["step"].as_str().unwrap_or_default(),
+                            h["round"],
+                            h["outcome"].as_str().unwrap_or_default()
+                        ))
+                        .px(px(6.))
+                        .py(px(1.))
+                        .rounded(px(3.))
+                        .bg(theme::control())
+                    }),
+                ))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rework_limit;
+
+    #[test]
+    fn loop_off_saves_no_rework() {
+        assert_eq!(rework_limit(false, "5"), 0);
+        assert_eq!(rework_limit(true, " 5 "), 5);
+        assert_eq!(rework_limit(true, "x"), crate::relay::MAX_REWORK);
+        assert_eq!(rework_limit(true, "99"), 20);
     }
 }
