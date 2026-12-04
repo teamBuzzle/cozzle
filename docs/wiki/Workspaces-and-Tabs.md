@@ -116,7 +116,7 @@ A repository can hold at most 8 worktrees from these runs at once; close finishe
 | Editor | Click a file in the Files panel, or `cozzle open` | Edits one file. See [File editor](File-Editor.md) |
 | Subagent view | Click a row in a tab's subagent list in the sidebar | Live, read-only transcript of a subagent in terminal style. A teammate in a tmux pane opens as a terminal tab attached to that pane. See [AI agents](AI-Agents.md#subagents) |
 
-To open a new tab, click **New tab** in the sidebar or **+** on the right of the tab bar, and choose a type. Editor and subagent view tabs are not in this menu.
+To open a new tab, click **New tab** in the sidebar or **+** on the right of the tab bar, and choose a type. Editor and subagent view tabs are not in this menu. The sidebar menu also lists **Claude Code** and **Codex**: each opens a terminal tab at the workspace folder that starts that agent.
 
 Tab icons follow the content. A browser tab shows the page favicon. A terminal tab shows an icon for the program in the foreground, such as `claude`, `codex`, `vim`, `node`, `git`, `ssh` or `docker`.
 

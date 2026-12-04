@@ -5519,6 +5519,14 @@ fn tab_branch_badge(tab: usize, branch: &(String, bool)) -> impl IntoElement {
         .child(div().min_w(px(0.)).truncate().child(name.clone()))
 }
 
+/// Agents offered in the sidebar's new tab menu, minus those the policy turns off.
+fn new_tab_agents() -> impl Iterator<Item = &'static crate::agent_cli::Cli> {
+    [crate::agent_cli::CLAUDE, crate::agent_cli::CODEX]
+        .into_iter()
+        .filter(|id| crate::policy::current().agent_allowed(id))
+        .filter_map(crate::agent_cli::by_id)
+}
+
 fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
     match kind {
         TabKind::Shell => ("square-terminal", theme::text_secondary()),
@@ -6811,7 +6819,42 @@ impl CozzleApp {
                         SharedString::from(format!("new-tab-in-{workspace}-{}", kind.label())),
                     )
                 }))
+                .children(new_tab_agents().map(|cli| {
+                    let row = div()
+                        .id(SharedString::from(format!("new-tab-{workspace}-{}", cli.id)))
+                        .h(px(ROW_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .pl(px(40.))
+                        .rounded(px(6.))
+                        .relative()
+                        .child(crate::motion::hover_fill(theme::selection(), 6.))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_agent_tab(workspace, cli);
+                            cx.notify();
+                        }))
+                        .child(icon(cli.icon.0, 14., rgb(cli.icon.1).into()))
+                        .child(cli.label);
+                    crate::motion::drop_in(
+                        row,
+                        SharedString::from(format!("new-tab-in-{workspace}-{}", cli.id)),
+                    )
+                }))
             })
+    }
+
+    /// A terminal tab at the workspace root that starts the agent, like typing its command.
+    fn open_agent_tab(&mut self, workspace: usize, cli: &'static crate::agent_cli::Cli) {
+        let ws = &mut self.workspaces[workspace];
+        let mut tab = crate::workspace::Tab::new(TabKind::Shell, ws.root.clone());
+        tab.title = Some(cli.label.to_owned());
+        tab.startup = Some(format!("{}\n", cli.id));
+        tab.run = Some(cli.id.to_owned());
+        ws.tabs.push(tab);
+        ws.open = true;
+        let index = ws.tabs.len() - 1;
+        self.select_tab(workspace, index);
     }
 }
 
