@@ -376,6 +376,7 @@
   "app.settings_tab.terminal": "ターミナル",
   "app.settings_tab.general": "一般",
   "app.sidebar.new_tab": "新規タブ",
+  "app.sidebar.new_tab_agent": "エージェント",
   "app.site_data.clear": "消去…",
   "app.site_data.clear_failed": "サイトデータを消去できませんでした",
   "app.site_data.cleared": "サイトデータを消去しました",

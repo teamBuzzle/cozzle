@@ -376,6 +376,7 @@
   "app.settings_tab.terminal": "터미널",
   "app.settings_tab.general": "일반",
   "app.sidebar.new_tab": "새 탭",
+  "app.sidebar.new_tab_agent": "에이전트",
   "app.site_data.clear": "지우기…",
   "app.site_data.clear_failed": "사이트 데이터를 지우지 못했습니다",
   "app.site_data.cleared": "사이트 데이터를 지웠습니다",

@@ -376,6 +376,7 @@
   "app.settings_tab.terminal": "Terminal",
   "app.settings_tab.general": "General",
   "app.sidebar.new_tab": "New Tab",
+  "app.sidebar.new_tab_agent": "Agent",
   "app.site_data.clear": "Clear…",
   "app.site_data.clear_failed": "Couldn't clear site data",
   "app.site_data.cleared": "Site data cleared",

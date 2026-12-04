@@ -173,6 +173,8 @@ pub struct CozzleApp {
     panel: Panel,
     /// 새 탭 메뉴를 펼친 워크스페이스.
     new_tab_menu: Option<usize>,
+    /// The new tab menu's Agent row is expanded to show the agents.
+    new_tab_agents_open: bool,
     sessions: Vec<Session>,
     /// Goes up with each `reload_sessions`, so a read that finishes late does not replace a newer one.
     sessions_seq: usize,
@@ -705,6 +707,7 @@ impl CozzleApp {
             active_tab: 0,
             panel: Panel::Files,
             new_tab_menu: None,
+            new_tab_agents_open: false,
             sessions: Vec::new(),
             sessions_seq: 0,
             agent_tab: AgentTab::Config,
@@ -2291,6 +2294,7 @@ impl CozzleApp {
         self.active_workspace = workspace;
         self.active_tab = tab;
         self.new_tab_menu = None;
+        self.new_tab_agents_open = false;
     }
 
     fn open_tab(&mut self, workspace: usize, kind: TabKind) {
@@ -6787,6 +6791,7 @@ impl CozzleApp {
                     .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.new_tab_menu = if open { None } else { Some(workspace) };
+                        this.new_tab_agents_open = false;
                         cx.notify();
                     }))
                     .child(icon("plus", 14., theme::text_muted()))
@@ -6819,14 +6824,40 @@ impl CozzleApp {
                         SharedString::from(format!("new-tab-in-{workspace}-{}", kind.label())),
                     )
                 }))
-                .children(new_tab_agents().map(|cli| {
+                // Hidden when the policy turns off every agent.
+                .children(new_tab_agents().next().map(|_| {
+                    let agents_open = self.new_tab_agents_open;
+                    let row = div()
+                        .id(("new-tab-agent", workspace))
+                        .h(px(ROW_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .pl(px(40.))
+                        .rounded(px(6.))
+                        .relative()
+                        .child(crate::motion::hover_fill(theme::selection(), 6.))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.new_tab_agents_open = !agents_open;
+                            cx.notify();
+                        }))
+                        .child(icon("bot", 14., theme::claude()))
+                        .child(div().flex_1().child(tr("app.sidebar.new_tab_agent")))
+                        .child(icon(
+                            if agents_open { "chevron-down" } else { "chevron-right" },
+                            12.,
+                            theme::text_muted(),
+                        ));
+                    crate::motion::drop_in(row, SharedString::from(format!("new-tab-in-{workspace}-agent")))
+                }))
+                .children(new_tab_agents().filter(|_| self.new_tab_agents_open).map(|cli| {
                     let row = div()
                         .id(SharedString::from(format!("new-tab-{workspace}-{}", cli.id)))
                         .h(px(ROW_HEIGHT))
                         .flex()
                         .items_center()
                         .gap(px(7.))
-                        .pl(px(40.))
+                        .pl(px(60.))
                         .rounded(px(6.))
                         .relative()
                         .child(crate::motion::hover_fill(theme::selection(), 6.))

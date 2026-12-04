@@ -376,6 +376,7 @@
   "app.settings_tab.terminal": "终端",
   "app.settings_tab.general": "通用",
   "app.sidebar.new_tab": "新建标签页",
+  "app.sidebar.new_tab_agent": "代理",
   "app.site_data.clear": "清除…",
   "app.site_data.clear_failed": "无法清除网站数据",
   "app.site_data.cleared": "网站数据已清除",

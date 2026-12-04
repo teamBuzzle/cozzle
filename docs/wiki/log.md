@@ -2,7 +2,7 @@
 
 ## 2026-12-04
 
-* **New**: Workspaces and Tabs (EN and KO): the sidebar **New tab** menu lists **Claude Code** and **Codex**, each opening a terminal tab at the workspace folder that starts that agent.
+* **New**: Workspaces and Tabs (EN and KO): the sidebar **New tab** menu has an **Agent** item that expands to **Claude Code** and **Codex**, each opening a terminal tab at the workspace folder that starts that agent.
 * **Fix**: AI Agents (EN and KO): a Relay implementation that reports its checks as `passed` (instead of `pass`) no longer pauses the job as an invalid result; the Claude Code brief now names the exact `verification` format.
 * **Update**: AI Agents (EN and KO): right-click a Relay job chip to **Delete** a job that is not running; its `SHARED.md` entry is removed and its `.ade/<job>/` folder goes to the Trash.
 * **New**: Terminal (EN and KO): dropping a file or folder from the file tree or the system file manager on a terminal types its path, relative to the terminal's folder when inside it, quoted only when needed.
