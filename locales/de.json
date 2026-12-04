@@ -895,6 +895,7 @@
   "relay.note.result_json": "Ungültiges JSON: {detail}",
   "relay.note.result_run": "Lauf-ID passt nicht: {detail}",
   "relay.note.result_invalid": "Ungültiges Ergebnis: {detail}",
+  "relay.note.fixing": "Ergebnis abgelehnt; Agent soll es korrigieren: {detail}",
   "relay.note.blocked": "Blockiert: {detail}",
   "relay.note.stopped": "Gestoppt. Ein laufender Durchgang wird nicht abgebrochen.",
   "relay.note.limit": "Nacharbeitsgrenze ({detail}) erreicht",

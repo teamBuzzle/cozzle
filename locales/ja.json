@@ -895,6 +895,7 @@
   "relay.note.result_json": "JSON エラー: {detail}",
   "relay.note.result_run": "実行 ID 不一致: {detail}",
   "relay.note.result_invalid": "結果の形式エラー: {detail}",
+  "relay.note.fixing": "結果が不正なため、エージェントに修正を依頼しました: {detail}",
   "relay.note.blocked": "ブロック: {detail}",
   "relay.note.stopped": "停止しました。実行中のターンは取り消しません。",
   "relay.note.limit": "最大修正回数 ({detail}) に到達",

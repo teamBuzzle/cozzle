@@ -26,6 +26,8 @@ use serde_json::{Value, json};
 pub const DIR: &str = ".ade";
 pub const SHARED: &str = "SHARED.md";
 pub const MAX_REWORK: u32 = 3;
+/// Correction messages a run gets for a refused result before the job pauses.
+pub const MAX_FIXES: u32 = 1;
 /// After a send, how long a session may stay idle without starting a turn (the paste was not taken).
 const NO_START_MS: u64 = 90_000;
 /// A session cozzle started takes its first message as the launch prompt; the user may first have to
@@ -136,6 +138,10 @@ pub struct Run {
     pub ended: bool,
     /// Sent as the launch prompt of a session cozzle started (`Job::launch`).
     pub launched: bool,
+    /// Correction messages sent for this run.
+    pub fixes: u32,
+    /// A correction waiting to be sent in place of the step message.
+    pub fix: Option<String>,
 }
 
 /// What the app saw of one session this tick.
@@ -214,6 +220,8 @@ pub struct Job {
     /// Runs whose completion was consumed.
     handled: Vec<String>,
     pub history: Vec<Value>,
+    /// Correction budget per run (`MAX_FIXES`); not saved.
+    pub max_fixes: u32,
 }
 
 /// What the job tells the user: a `locales` key (`relay.note.*`) and the detail it shows (`{detail}`).
@@ -237,6 +245,7 @@ pub const NOTES: &[&str] = &[
     "relay.note.result_json",
     "relay.note.result_run",
     "relay.note.result_invalid",
+    "relay.note.fixing",
     "relay.note.blocked",
     "relay.note.stopped",
     "relay.note.limit",
@@ -468,6 +477,7 @@ impl Job {
             open_items: Vec::new(),
             briefed: Vec::new(),
             handled: Vec::new(),
+            max_fixes: MAX_FIXES,
             history: Vec::new(),
         }
     }
@@ -657,6 +667,8 @@ impl Job {
             quiet_since: None,
             ended: false,
             launched: false,
+            fixes: 0,
+            fix: None,
         });
     }
 
@@ -806,7 +818,10 @@ impl Job {
         if brief {
             self.briefed.push(pid);
         }
-        let text = self.message(brief);
+        let text = match self.run.as_mut().and_then(|r| r.fix.take()) {
+            Some(fix) => fix,
+            None => self.message(brief),
+        };
         if let Some(run) = &mut self.run {
             run.sent_at = Some(now);
             run.log = seen
@@ -881,6 +896,22 @@ impl Job {
         }
         let result = match self.read_result(&run) {
             Ok(result) => result,
+            // The checker, not the prompt, enforces the format: the agent gets the refusal back once.
+            Err(why) if run.fixes < self.max_fixes => {
+                let path = self.abs(&self.result_path(&run.id)).to_string_lossy().into_owned();
+                let kind = why.key.trim_start_matches("relay.note.");
+                let r = self.run.as_mut().expect("run checked above");
+                r.fixes += 1;
+                r.fix = Some(format!(
+                    "[cozzle relay] job {} · run {} · step {}: your result was refused ({kind}): {}\n\
+                     Rewrite {path} for this run (run_id \"{}\", step \"{}\") in the format your brief gives, \
+                     change nothing else, then end your turn.\n",
+                    self.id, run.id, run.step.name(), why.detail, run.id, run.step.name(),
+                ));
+                (r.sent_at, r.log, r.saw_busy, r.quiet_since, r.ended, r.launched) = (None, None, false, None, false, false);
+                self.note = Some(note("relay.note.fixing", why.detail));
+                return;
+            }
             Err(why) => {
                 self.status = Status::Paused;
                 self.note = Some(why);
@@ -1157,6 +1188,7 @@ impl Job {
                 "id": r.id, "step": r.step.name(), "round": r.round, "sent_at": r.sent_at,
                 "log": r.log.as_ref().map(|(p, len)| json!({ "path": p, "len": len })),
                 "saw_busy": r.saw_busy, "ended": r.ended, "launched": r.launched,
+                "fixes": r.fixes, "fix": r.fix,
             })
         });
         json!({
@@ -1194,6 +1226,8 @@ impl Job {
                 quiet_since: None,
                 ended: r.get("ended").and_then(Value::as_bool).unwrap_or(false),
                 launched: r.get("launched").and_then(Value::as_bool).unwrap_or(false),
+                fixes: r.get("fixes").and_then(Value::as_u64).unwrap_or(0) as u32,
+                fix: r.get("fix").and_then(Value::as_str).map(str::to_owned),
             })
         });
         let id = text(&v["id"]);
@@ -1232,6 +1266,7 @@ impl Job {
                 .unwrap_or_default(),
             handled: strings(&v["handled"]),
             history: v["history"].as_array().cloned().unwrap_or_default(),
+            max_fixes: MAX_FIXES,
         })
     }
 
@@ -1661,6 +1696,8 @@ mod tests {
             max,
         );
         job.start().unwrap();
+        // The pause paths below are what a run reaches once its corrections are used up.
+        job.max_fixes = 0;
         Fixture { job, rollout }
     }
 
@@ -2191,6 +2228,21 @@ mod tests {
         assert!(job.requeue(), "a job that never sent goes back to the queue on Resume");
         assert_eq!((job.status, job.note.clone()), (Status::Queued, None));
         assert!(!held.requeue(), "only a paused job that never sent is queued again");
+    }
+
+    #[test]
+    fn a_refused_result_goes_back_to_the_agent_once_then_pauses() {
+        let mut f = fixture("fix", 3);
+        f.job.max_fixes = 1;
+        f.send_codex(1_000);
+        f.finish_codex(2_000, |_| {});
+        assert_eq!((f.job.status, f.key()), (Status::Running, "relay.note.fixing"));
+        let run = f.run();
+        let text = f.send_codex(3_000);
+        assert!(text.contains("refused (result_missing)") && text.contains(&run.id), "{text}");
+        assert_eq!(f.run().id, run.id);
+        f.finish_codex(4_000, |_| {});
+        assert_eq!((f.job.status, f.key()), (Status::Paused, "relay.note.result_missing"));
     }
 
     #[test]

@@ -895,6 +895,7 @@
   "relay.note.result_json": "JSON no válido: {detail}",
   "relay.note.result_run": "ID de ejecución distinto: {detail}",
   "relay.note.result_invalid": "Resultado no válido: {detail}",
+  "relay.note.fixing": "Resultado rechazado; se pidió al agente que lo corrija: {detail}",
   "relay.note.blocked": "Bloqueado: {detail}",
   "relay.note.stopped": "Detenido. Un turno en curso no se cancela.",
   "relay.note.limit": "Límite de correcciones ({detail}) alcanzado",

@@ -895,6 +895,7 @@
   "relay.note.result_json": "JSON 无效: {detail}",
   "relay.note.result_run": "运行 ID 不一致: {detail}",
   "relay.note.result_invalid": "结果格式错误: {detail}",
+  "relay.note.fixing": "结果不合格，已请智能体修正：{detail}",
   "relay.note.blocked": "已阻塞: {detail}",
   "relay.note.stopped": "已停止。正在进行的回合不会取消。",
   "relay.note.limit": "已达到最多返工次数 ({detail})",

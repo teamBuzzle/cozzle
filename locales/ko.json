@@ -895,6 +895,7 @@
   "relay.note.result_json": "JSON 오류: {detail}",
   "relay.note.result_run": "실행 ID 불일치: {detail}",
   "relay.note.result_invalid": "결과 형식 오류: {detail}",
+  "relay.note.fixing": "결과 형식 오류로 에이전트에게 수정을 요청했습니다: {detail}",
   "relay.note.blocked": "차단: {detail}",
   "relay.note.stopped": "중지됨. 진행 중인 차례는 취소하지 않습니다.",
   "relay.note.limit": "최대 보완 횟수({detail}) 도달",

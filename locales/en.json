@@ -895,6 +895,7 @@
   "relay.note.result_json": "Invalid JSON: {detail}",
   "relay.note.result_run": "Run ID mismatch: {detail}",
   "relay.note.result_invalid": "Invalid result: {detail}",
+  "relay.note.fixing": "Result refused; asked the agent to fix it: {detail}",
   "relay.note.blocked": "Blocked: {detail}",
   "relay.note.stopped": "Stopped. A running turn is not cancelled.",
   "relay.note.limit": "Rework limit ({detail}) reached",
