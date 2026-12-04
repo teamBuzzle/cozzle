@@ -2,6 +2,7 @@
 
 ## 2026-12-04
 
+* **Fix**: AI Agents (EN and KO): a Relay request queued behind a paused or blocked job no longer waits silently: it names the job it waits for, **Stop** now works on paused and blocked jobs, and a starting request picks live sessions (or starts new ones) instead of the previous job's ended ones; a session picked under **Sessions** is saved in `SHARED.md`.
 * **Update**: AI Agents (EN and KO): Relay's pre-analysis, design and flow fields are merged into one **Shared resources** list saved in `SHARED.md`; an older `SHARED.md` is read as that list.
 * **Update**: AI Agents (EN and KO): Relay now saves one connection per worktree in `SHARED.md`, reuses shared resource and fixed prompt paths, numbers new jobs `TASK001` onward, queues new requests behind an active job, and keeps existing `SR` jobs unchanged.
 * **Update**: AI Agents (EN and KO): **Relay** starts from the request alone (job ID, name, folder and sessions are filled in, missing sessions are started; the rest moved under **Advanced**), sends step prompts from fixed templates (`.cozzle/relay/<step>.md` or built-in) with absolute paths, hands over Codex's artifact list `.ade/<job>/artifacts.json` (documents must exist, files still to write stay `planned` and keep the work open), lets one agent work at a time, and pauses when an agent works outside the job's folder.

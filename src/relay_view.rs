@@ -771,6 +771,27 @@ impl CozzleApp {
         eprintln!("relay-start: {:?} {:?}", self.relay.picked, self.relay.notice);
     }
 
+    /// Debug builds' `COZZLE_TEST_INPUT` `relay-stop`: presses Stop on job `id` of the active workspace.
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_relay_stop(&mut self, id: &str, cx: &mut Context<Self>) {
+        let root = self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone());
+        let i = self.relay.jobs.iter().position(|j| j.id == id && root.as_ref().is_some_and(|r| same_dir(r, &j.root)));
+        if let Some(i) = i {
+            self.relay_stop(i, cx);
+        }
+        eprintln!("relay-stop: {id} {:?}", i.map(|i| self.relay.jobs[i].status));
+    }
+
+    /// Stops a running, paused or blocked job, which lets a request queued behind it start.
+    fn relay_stop(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.relay.jobs[i].stop();
+        let job = &self.relay.jobs[i];
+        if let Err(error) = job.save().and_then(|()| relay::update_shared_job(job)) {
+            eprintln!("cozzle: relay: {error}");
+        }
+        cx.notify();
+    }
+
     fn relay_picked(&self) -> Option<usize> {
         let (root, id) = self.relay.picked.as_ref()?;
         self.relay.jobs.iter().position(|j| &j.root == root && &j.id == id)
@@ -1076,14 +1097,8 @@ impl CozzleApp {
                     .flex()
                     .gap(px(4.))
                     .when(stoppable, |d| {
-                        d.child(chip("relay-stop", tr("relay.stop"), false).on_click(cx.listener(move |this, _, _, cx| {
-                            this.relay.jobs[i].stop();
-                            let job = &this.relay.jobs[i];
-                            if let Err(error) = job.save().and_then(|()| relay::update_shared_job(job)) {
-                                eprintln!("cozzle: relay: {error}");
-                            }
-                            cx.notify();
-                        })))
+                        d.child(chip("relay-stop", tr("relay.stop"), false)
+                            .on_click(cx.listener(move |this, _, _, cx| this.relay_stop(i, cx))))
                     })
                     .when(resumable, |d| {
                         d.child(

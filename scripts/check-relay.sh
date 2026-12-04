@@ -12,6 +12,8 @@
 #     (d) `.ade/` ignores itself for Git, and the audit log has relay.send events without the text
 #     (e) job 3 has no free session to take: it starts both, Codex with the first step as its launch prompt,
 #         and runs to PASS
+#     (f) a request queued behind the blocked job 2, whose sessions are gone, says what it waits for; after
+#         Stop on job 2 it starts new sessions, sends its first step once and runs to PASS
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -203,6 +205,29 @@ if wait_status TASK001 passed; then
     && ok "e: started both sessions and passed" || no "e: state $(jq -c '{codex, claude, history}' "$ws/.ade/TASK001/state.json")"
 else
   no "e: job 3 did not pass"
+fi
+
+# (f) Back in the first worktree: job 2 is still blocked there and its sessions are closed.
+ws=$tmp/demo-app
+as workspace open "$ws" > /dev/null
+sleep 2
+printf 'PASS\n' > "$tmp/home/verdicts"
+send "relay-start - - A fourth fake change"
+if wait_status TASK003 queued && sleep 3 && jq -e '.note.key == "relay.note.queued" and (.note.detail | startswith("TASK002"))' "$ws/.ade/TASK003/state.json" > /dev/null; then
+  ok "f: queued job names the job it waits for"
+else
+  no "f: queued note $(jq -c .note "$ws/.ade/TASK003/state.json" 2>/dev/null)"
+fi
+send "relay-stop TASK002"
+if wait_status TASK003 passed; then
+  jq -e '.codex.pid != null and .claude.pid != null and (.history | length) == 3' "$ws/.ade/TASK003/state.json" > /dev/null \
+    && ok "f: started new sessions after Stop and passed" || no "f: state $(jq -c '{codex, claude, history}' "$ws/.ade/TASK003/state.json")"
+  [ "$(grep -c 'TASK003/brief-codex.md' "$tmp/home/codex-input")" = 1 ] && ok "f: first step sent once" || no "f: first step sent $(grep -c 'TASK003/brief-codex.md' "$tmp/home/codex-input") times"
+  sed -n '/^```json$/,/^```$/p' "$ws/SHARED.md" | sed '1d;$d' > "$tmp/shared.json"
+  jq -e --argjson pid "$(jq .codex.pid "$ws/.ade/TASK003/state.json")" '.sessions.codex_pid == $pid and .jobs.TASK003.status == "passed" and .jobs.TASK002.status == "stopped"' "$tmp/shared.json" > /dev/null \
+    && ok "f: SHARED.md keeps the new connection and statuses" || no "f: SHARED.md $(cat "$tmp/shared.json")"
+else
+  no "f: queued job did not pass"
 fi
 
 exit $fail
