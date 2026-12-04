@@ -90,6 +90,10 @@ Click a web address, including a link a program marks with OSC 8, to get those t
 
 On macOS and Linux, cozzle terminals set `BROWSER` to a cozzle helper, so a program that opens a link through `$BROWSER` (Claude Code does, for example) shows the same menu instead of opening the default browser directly. The same address opened again within 1.5 seconds shows the menu only once.
 
+## Drop a file on a terminal
+
+Drag a file or folder from the file tree, or from the system file manager, onto a terminal to type its path at the cursor. A path inside the terminal's current folder is written relative to it (the folder itself is `.`); any other path stays absolute. Paths with spaces or quotes are quoted for the shell, and a space follows so you can keep typing. The terminal gets focus.
+
 ## Scrolling
 
 A trackpad scrolls by how far your fingers move, one line per character cell height. A mouse wheel scrolls three lines per notch. A program that uses the mouse gets one wheel step per line, so Claude Code and Vim scroll at the same speed as the shell.[^term-scroll]

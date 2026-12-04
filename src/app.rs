@@ -465,6 +465,49 @@ struct SideResize {
 /// 가장자리를 끄는 동안에는 포인터를 따라다니는 것이 없다.
 struct NoPreview;
 
+/// A file-tree row being dragged; dropped on a terminal it types the path.
+#[derive(Clone)]
+struct DraggedFile {
+    path: PathBuf,
+    name: SharedString,
+}
+
+impl Render for DraggedFile {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.))
+            .py(px(2.))
+            .rounded(px(theme::RADIUS_CONTROL))
+            .bg(theme::popover())
+            .text_size(px(theme::TEXT_SMALL))
+            .child(self.name.clone())
+    }
+}
+
+/// What a drop on a terminal types: each path quoted for the shell, relative to the terminal's folder when
+/// inside it (that folder itself is `.`), and a trailing space so the next word can follow.
+fn drop_text(paths: &[PathBuf], cwd: Option<&Path>) -> String {
+    let relative = |path: &Path| {
+        let cwd = cwd?;
+        let inside = |p: &Path, c: &Path| p.strip_prefix(c).ok().map(Path::to_path_buf);
+        // The shell may report a resolved folder (/private/var for /var); compare resolved paths too.
+        let rel = inside(path, cwd).or_else(|| inside(&dunce::canonicalize(path).ok()?, &dunce::canonicalize(cwd).ok()?))?;
+        Some(if rel.as_os_str().is_empty() { PathBuf::from(".") } else { rel })
+    };
+    let mut text = paths
+        .iter()
+        .map(|p| {
+            let p = relative(p).unwrap_or_else(|| p.clone()).to_string_lossy().into_owned();
+            // Plain paths stay readable; anything the shell could read differently is quoted.
+            let plain = !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || "/._-+,@%=:".contains(c));
+            if plain { p } else { shell_quote(&p) }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    text.push(' ');
+    text
+}
+
 impl Render for NoPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -4768,6 +4811,19 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// Types dropped files into the terminal shown in `pane` and focuses it. Other tabs ignore drops.
+    fn drop_paths_on_pane(&mut self, pane: usize, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        let Some((w, t)) = self.layout().pane(pane).and_then(|p| p.active).and_then(|id| self.find_tab(id)) else {
+            return;
+        };
+        let tab = &self.workspaces[w].tabs[t];
+        let Some(terminal) = tab.terminal.clone() else { return };
+        let cwd = terminal.read(cx).cwd().map(Path::to_path_buf).unwrap_or_else(|| tab.cwd.clone());
+        let text = drop_text(paths, Some(&cwd));
+        terminal.update(cx, |state, cx| state.paste_text(text, cx));
+        self.focus_pane(pane, window, cx);
+    }
+
     /// ⌘V를 먼저 받는다. 터미널 기본 붙여넣기에 맡길 때만 false.
     /// 줄마다 바로 실행될 수 있는 여러 줄 붙여넣기면 먼저 묻는다.
     /// 프로그램이 붙여넣기를 따로 받으면(bracketed paste) 실행되지 않으니 묻지 않는다.
@@ -7833,9 +7889,11 @@ impl CozzleApp {
                 } else {
                     icons::file(&row.name)
                 };
+                let drag = DraggedFile { path: row.path.clone(), name: row.name.clone().into() };
                 let element = div()
                     .id(("file", index))
                     .when(dim, |r| r.opacity(0.5))
+                    .on_drag(drag, |file, _, _, cx| cx.new(|_| file.clone()))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -9629,6 +9687,18 @@ mod tests {
 
     // `gpui_kit::*`의 `test`와 겹치지 않게 필요한 것만 가져온다.
     use super::{INSPECTOR_MIN, SIDE_MAX, SIDE_MIN, SIDE_SNAP, side_width};
+
+    #[test]
+    fn dropped_paths_are_relative_inside_the_terminal_folder() {
+        use std::path::{Path, PathBuf};
+        let cwd = Path::new("/w/proj");
+        let p = |s: &str| PathBuf::from(s);
+        assert_eq!(super::drop_text(&[p("/w/proj/src/a b.rs")], Some(cwd)), "'src/a b.rs' ");
+        assert_eq!(super::drop_text(&[p("/w/proj/it's")], Some(cwd)), r"'it'\''s' ");
+        assert_eq!(super::drop_text(&[p("/w/proj")], Some(cwd)), ". ");
+        assert_eq!(super::drop_text(&[p("/w/other/x"), p("/w/proj/y")], Some(cwd)), "/w/other/x y ");
+        assert_eq!(super::drop_text(&[p("/w/proj/y")], None), "/w/proj/y ");
+    }
 
     #[test]
     fn side_width_clamps_and_snaps() {

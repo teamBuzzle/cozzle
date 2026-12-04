@@ -589,6 +589,13 @@ impl CozzleApp {
                             this.drag_over_pane(pane, event, cx)
                         },
                     ))
+                    // A file from the tree or the system file manager types its path into a terminal here.
+                    .on_drop(cx.listener(move |this, file: &super::DraggedFile, window, cx| {
+                        this.drop_paths_on_pane(pane, std::slice::from_ref(&file.path), window, cx)
+                    }))
+                    .on_drop(cx.listener(move |this, files: &ExternalPaths, window, cx| {
+                        this.drop_paths_on_pane(pane, files.paths(), window, cx)
+                    }))
                     .child(self.render_tab_body(t, cx))
                     // 놓을 자리 미리보기는 웹뷰 위에 그린다(deferred). 본문에 그리면 웹뷰에 가려졌다.
                     .children(self.motion.pane_overlay(pane).map(deferred)),
