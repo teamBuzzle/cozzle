@@ -29,6 +29,9 @@ sources:
   - id: agent-cli
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_cli.rs
     title: "src/agent_cli.rs"
+  - id: relay
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/relay.rs
+    title: "src/relay.rs, src/relay_view.rs"
 ---
 
 [English](AI-Agents.md) | 한국어
@@ -233,6 +236,27 @@ Gemini CLI, Qwen Code, OpenCode는 [cozzle 훅](#에이전트별-지원-수준)�
 
 문제의 **에이전트로 고치기**와 고른 코드의 **에이전트에게 묻기**는 이 워크스페이스에서 도는 세션으로, 없으면 읽기만 하는 한 번 실행으로 코드를 보냅니다. [파일 편집기](File-Editor-ko.md#에이전트로-고치기와-에이전트에게-묻기)를 봅니다.
 
+## Codex와 Claude Code 사이 작업 연결
+
+같은 폴더에서 Codex 세션 하나가 분석·설계·검토를 맡고 Claude Code 세션 하나가 구현을 맡는데, 둘 사이의 프롬프트와 결과를 손으로 옮기고 있다면 **작업 연결**을 씁니다. cozzle이 정해진 순서로 작업을 넘깁니다. Codex 분석 → Claude Code 구현 → Codex 검토이고, 검토가 **REWORK**일 때만 Claude Code가 다시 구현합니다. 횟수는 **최대 보완 횟수**(기본 3회)까지입니다.[^relay]
+
+1. 작업 폴더에서 터미널 탭 하나에 Codex를, 다른 탭에 Claude Code를 켭니다.
+2. 에이전트 구역에서 **작업 연결**을 열고 **새 작업**을 고릅니다.
+3. **작업 ID (SR/CSR)**, **작업명**, **요청**, **완료 기준**을 적습니다. **작업 폴더**는 비워 두면 워크스페이스 폴더입니다.
+4. Codex 탭과 Claude Code 탭을 고릅니다.
+5. 필요하면 **경로 제안**을 누릅니다. 이름에 작업 ID가 든 첫 폴더의 파일로 **사전분석**, **설계서**, **흐름도**를 채웁니다. 확인하고 고칩니다. 비워 두면 경로는 프로젝트 규칙을 따릅니다.
+6. **시작**을 누릅니다.
+
+작업이 도는 방식:
+- 순서와 상태는 cozzle이 정합니다. 에이전트는 분석·구현·검토만 합니다. 메시지에는 작업, 실행 ID, 단계, 회차, 읽고 쓸 경로만 담습니다. 세션에 보내는 첫 메시지만 역할과 결과 형식이 적힌 안내(`.ade/<작업>/brief-codex.md`, `brief-claude.md`)를 가리키고, 그 뒤로는 되풀이하지 않습니다. 상태를 묻거나 깨우는 메시지는 보내지 않습니다.
+- 한 단계는 두 가지가 모두 맞을 때만 끝납니다. 메시지를 보낸 뒤 에이전트의 차례 완료 신호가 왔고(Claude Code: 보낸 뒤의 프롬프트에 대한 `Stop` 훅, Codex: 보낸 지점 뒤 세션 기록의 `task_complete`), 실행 결과 파일 `.ade/<작업>/runs/<실행>.json`이 JSON으로 읽히고 이 실행과 단계를 적었으며 단계에 필요한 항목을 갖춘 경우입니다. 터미널이 조용해진 것만으로는 끝나지 않습니다.
+- Codex의 검토 판정은 **PASS**(작업 끝), **REWORK**(근거·수정 대상·수정 내용·검증 기준을 갖춘 지적과 Claude Code용 보완 지시), **BLOCKED**(사유와 함께 멈춤, **재개**하면 그 단계를 다시 보냄)입니다.
+- 결과가 없거나 JSON이 아니거나 다른 실행을 적었거나 항목이 빠졌을 때, 차례가 중단되거나 실패했을 때, 세션의 에이전트가 사라졌을 때, 차례가 시작되지 않을 때, 완료 신호 없이 차례가 끝났을 때는 멈추고 이유를 보입니다. 권한 요청은 **답을 기다리는 중**으로 보이고, 답하면 이어 갑니다. 마지막 구현이 적용 상태를 `unknown`으로 적었으면 REWORK도 사용자를 기다립니다.
+- **중지**하면 다음 메시지를 보내지 않습니다. 이미 도는 차례는 취소하지 않습니다. **재개**는 두 세션이 작업 폴더의 같은 에이전트 프로세스인지 확인한 뒤 지금 실행의 결과를 확인하거나 계속 지켜봅니다. 같은 완료로 단계를 두 번 보내지 않습니다.
+- 입력은 고른 두 탭에만, 세션이 비어 있을 때만(작업 중·질문 중이 아니고 다른 실행 중인 작업이 쓰지 않을 때) 합니다. 조직 정책 `agentTabInput: false`이면 막힙니다. 메시지마다 내용을 뺀 `relay.send` 감사 이벤트가 남습니다.
+- 상태와 인계 파일은 `<작업 폴더>/.ade/<작업>/`의 `state.json`, `request.md`, 안내 파일, `runs/`입니다. `.ade/.gitignore`가 Git에서 뺍니다. 프로젝트 문서는 옮기지 않고 경로로만 가리킵니다.
+- cozzle을 다시 켜면 실행 중이던 작업은 일시 중지로 돌아옵니다. 탭 번호는 바뀌어도 에이전트 프로세스는 계속 돌기 때문에 **재개**가 다시 찾습니다. 세션이 끝났으면 **세션**에서 새 탭을 고릅니다.
+
 ## 에이전트별 지원 수준
 
 에이전트마다 cozzle이 보여 줄 수 있는 것은 그 에이전트가 문서로 열어 둔 것에 달려 있습니다. cozzle은 에이전트의 훅이나 플러그인을 cozzle이 만든 파일로만, 문서에 있는 실행 옵션이나 환경 변수로 넘겨서 씁니다. 사용자 설정이나 저장소 설정은 고치지 않습니다.[^agent-cli]
@@ -312,3 +336,4 @@ dev 서버를 새 터미널 탭에서 띄우고, 오류가 나면 로그를 읽�
 [^usage]: [src/usage.rs](../../src/usage.rs)
 [^agent-cli]: [src/agent_cli.rs](../../src/agent_cli.rs), [src/agent_skill.rs](../../src/agent_skill.rs)
 [^agent-state]: [src/agent_state.rs](../../src/agent_state.rs), [src/workspace.rs](../../src/workspace.rs), [src/app.rs](../../src/app.rs)
+[^relay]: [src/relay.rs](../../src/relay.rs), [src/relay_view.rs](../../src/relay_view.rs)

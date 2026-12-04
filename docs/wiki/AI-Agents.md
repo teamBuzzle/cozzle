@@ -29,6 +29,9 @@ sources:
   - id: agent-cli
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_cli.rs
     title: "src/agent_cli.rs"
+  - id: relay
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/relay.rs
+    title: "src/relay.rs, src/relay_view.rs"
 ---
 
 English | [한국어](AI-Agents-ko.md)
@@ -233,6 +236,27 @@ When the same tool runs in several terminals, the tab you are viewing comes firs
 
 **Fix with Agent** on a problem and **Ask Agent** on a selection send code to the session running in this workspace, or to a one-off read-only run when none runs. See [File editor](File-Editor.md#fix-with-agent-and-ask-agent).
 
+## Relay a job between Codex and Claude Code
+
+Use **Relay** when one Codex session writes the analysis, design and review and one Claude Code session implements, in the same folder, and you copy prompts and results between them by hand. cozzle passes the job for you in a fixed order: Codex analyzes, Claude Code implements, Codex reviews. Only a **REWORK** review sends Claude Code back, up to **Max rework** times (3 by default).[^relay]
+
+1. Start Codex in one terminal tab and Claude Code in another, both in the work folder.
+2. In the Agent section, open **Relay** and choose **New**.
+3. Fill in **Job ID (SR/CSR)**, **Job name**, **Request** and **Done when**. **Work folder** defaults to the workspace folder.
+4. Pick the Codex tab and the Claude Code tab.
+5. Optional: **Suggest paths** fills **Pre-analysis**, **Design** and **Flow** with the files of the first folder whose name holds the job ID. Check and edit them; empty fields leave the paths to the project's own rules.
+6. Choose **Start**.
+
+How a job runs:
+- cozzle owns the order and the state; the agents only analyze, implement and review. Each message holds only the job, run ID, step, round and the paths to read and write. The first message to a session points to its brief (`.ade/<job>/brief-codex.md` or `brief-claude.md`) with the role and the result format; later messages do not repeat it, and no status or heartbeat prompts are sent.
+- A step ends only when both hold: the agent's own turn-complete signal arrived after the message (Claude Code: the `Stop` hook for a prompt sent after it; Codex: `task_complete` in its session record after the point where the message was sent), and the run's result file `.ade/<job>/runs/<run>.json` parses, names this run and step, and has the fields of the step. A quiet terminal never counts.
+- Codex reviews with **PASS** (the job ends), **REWORK** (findings with evidence, target, change and check, plus a rework instruction for Claude Code) or **BLOCKED** (the job stops with the reason; **Resume** sends the step again).
+- The job pauses and shows why when the result is missing, is not JSON, names another run or lacks fields; when the turn was interrupted or failed; when the session's agent is gone; when no turn starts; or when a turn ends with no completion signal. A permission request shows as **Waiting for your answer**, and the job goes on after you answer. When the last implementation reported its apply state as `unknown`, a REWORK waits for you.
+- **Stop** blocks the next message; a turn already running is not cancelled. **Resume** checks that both sessions are the same agent processes in the work folder, then checks the current run's result or keeps watching it. It never sends a step twice for one completion.
+- cozzle types only into the two tabs you picked, and only while the session is free (not working, not asking, not used by another running job). The organization policy `agentTabInput: false` blocks it. Each message is a `relay.send` audit event without the text.
+- State and handoff files live in `<work folder>/.ade/<job>/`: `state.json`, `request.md`, the briefs and `runs/`. `.ade/.gitignore` keeps them out of Git. Your project documents stay where they are; the job only refers to their paths.
+- After cozzle restarts, a running job comes back paused. Tab IDs change but the agent processes keep running, so **Resume** finds them again. If a session ended, pick its new tab under **Sessions**.
+
 ## Agent support levels
 
 What cozzle can show for an agent depends on what the agent documents. cozzle uses an agent's hooks or plugins only through files of its own that it hands over at launch, with a documented flag or environment variable; it never edits your configuration or the repository's.[^agent-cli]
@@ -312,3 +336,4 @@ Open the place you just changed in an editor tab.
 [^usage]: [src/usage.rs](../../src/usage.rs)
 [^agent-cli]: [src/agent_cli.rs](../../src/agent_cli.rs), [src/agent_skill.rs](../../src/agent_skill.rs)
 [^agent-state]: [src/agent_state.rs](../../src/agent_state.rs), [src/workspace.rs](../../src/workspace.rs), [src/app.rs](../../src/app.rs)
+[^relay]: [src/relay.rs](../../src/relay.rs), [src/relay_view.rs](../../src/relay_view.rs)

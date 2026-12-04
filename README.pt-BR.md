@@ -94,6 +94,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Agentes controlam qualquer aba pelo ID: digitam em terminais, enviam teclas como Ctrl+C, esperam uma saída, leem o texto não salvo de um editor, salvam, recarregam e movem abas. Antes de digitar em uma aba de terminal que não criou, um cartão pergunta a você: **Permitir**, **Permitir nesta aba** ou **Negar** ([detalhes](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - A barra de status mostra o modelo, o contexto restante e os limites do plano de cada agente em execução (5 horas, semanal, semanal por modelo e uso extra).
 - O painel Agente mostra o que Claude Code e Codex carregam no workspace: regras, skills, subagentes, comandos, servidores MCP e hooks.
+- **Revezamento** passa uma tarefa entre uma sessão do Codex e uma do Claude Code: o Codex analisa, o Claude Code implementa e o Codex revisa; só REWORK devolve. Cada etapa avança só quando o turno do agente termina e o arquivo de resultado confere ([detalhes](docs/wiki/AI-Agents.md#relay-a-job-between-codex-and-claude-code)).
 - A lista de sessões mostra as sessões recentes; **Retomar Esta Sessão** continua uma delas.
 - Depois de reiniciar, os agentes que estavam rodando continuam a sessão na mesma aba.
 - Manter acordado: o computador não entra em repouso enquanto um agente trabalha.

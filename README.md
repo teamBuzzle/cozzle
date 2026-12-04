@@ -94,6 +94,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Agents control any tab by its ID: type into terminals, send keys such as Ctrl+C, wait for output, read an editor's unsaved text, save, reload and move tabs. Before an agent types into a terminal tab it did not create, a card asks you: **Allow**, **Allow for This Tab** or **Deny** ([details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - The status bar shows each running agent's model, remaining context and plan limits (5-hour, weekly, per-model weekly and extra usage).
 - The Agent panel shows what Claude Code and Codex load in the workspace: rules, skills, subagents, commands, MCP servers and hooks.
+- **Relay** passes one job between a Codex session and a Claude Code session: Codex analyzes, Claude Code implements, Codex reviews, and only REWORK sends it back. Each step moves on only after the agent's turn ends and its result file checks out ([details](docs/wiki/AI-Agents.md#relay-a-job-between-codex-and-claude-code)).
 - The Sessions list shows recent sessions; **Resume This Session** continues one.
 - After a restart, agents that were running continue their sessions in the same tabs.
 - Keep awake: the computer does not sleep while an agent works.

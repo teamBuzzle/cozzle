@@ -1,0 +1,172 @@
+#!/bin/sh
+# Checks Relay with a debug app and fake agents (no real Claude Code, Codex or MCP server runs).
+#
+#   scripts/check-relay.sh
+#     Starts a debug app in the background with a temp HOME and XDG_RUNTIME_DIR. Two terminal tabs run
+#     a fake `codex` (keeps a session record open and writes its turn events, like Codex) and a fake
+#     `claude` (reports UserPromptSubmit and Stop through `cozzle-cli agent-hook`, like Claude Code's
+#     hooks). Each fake answers a `[cozzle relay]` message by writing the step's files. Then:
+#     (a) job 1 runs analyze → implement → review REWORK → implement (round 1) → review PASS
+#     (b) each session got its brief once, and later messages stayed short
+#     (c) job 2 stops on a BLOCKED review with the reason
+#     (d) `.ade/` ignores itself for Git, and the audit log has relay.send events without the text
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+command -v jq >/dev/null || { echo "check-relay: jq is needed" >&2; exit 1; }
+cargo build --manifest-path "$root/Cargo.toml" --bins
+tmp=$(mktemp -d)
+. "$root/scripts/check-lib.sh"
+ws=$tmp/demo-app
+mkdir -p "$ws" "$tmp/run" "$tmp/out"
+check_settings '{"systemNotifications": false, "language": "en", "updateCheck": false, "auditLog": true}'
+cat > "$tmp/zdot/.zshrc" <<RC
+PROMPT='$ '
+if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
+  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI COZZLE_PID; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
+  mv "$tmp/env.tmp" "$tmp/env"
+fi
+RC
+
+# The fakes read the pasted message line by line; a bracketed paste may wrap it in ESC[200~ … ESC[201~.
+cat > "$tmp/stub/codex" <<'SH'
+#!/bin/sh
+log="$HOME/.codex/sessions/2026/12/04/rollout-2026-12-04T00-00-00-00000000-0000-4000-8000-000000000001.jsonl"
+mkdir -p "${log%/*}"
+printf '{"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000001","cwd":"%s"}}\n' "$PWD" >> "$log"
+exec 3>>"$log"
+ev() { printf '{"type":"event_msg","payload":{"type":"%s"}}\n' "$1" >&3; }
+echo "fake codex ready"
+while IFS= read -r line; do
+  line=$(printf '%s' "$line" | tr -d '\033' | sed 's/\[20[01]~//g')
+  case $line in
+    *"[cozzle relay]"*)
+      run=$(printf '%s' "$line" | sed -n 's/.* run \([^ ]*\) .*/\1/p')
+      step=$(printf '%s' "$line" | sed -n 's/.* step \([a-z]*\) .*/\1/p') ;;
+    "write instruction for Claude: "*) out=${line#write instruction for Claude: } ;;
+    "write rework instruction if REWORK: "*) out=${line#write rework instruction if REWORK: } ;;
+    "write result: "*)
+      result=${line#write result: }
+      ev task_started
+      sleep 1
+      if [ "$step" = analyze ]; then
+        printf 'Add the fake button.\n' > "$out"
+        printf '{"run_id":"%s","step":"analyze","status":"done","instruction":"%s"}\n' "$run" "$out" > "$result"
+      else
+        verdict=$(head -1 "$HOME/verdicts")
+        tail -n +2 "$HOME/verdicts" > "$HOME/verdicts.next" && mv "$HOME/verdicts.next" "$HOME/verdicts"
+        case $verdict in
+          REWORK)
+            printf 'Fix the fake label.\n' > "$out"
+            printf '{"run_id":"%s","step":"review","verdict":"REWORK","instruction":"%s","findings":[{"evidence":"label differs","target":"button","change":"rename","check":"label reads OK"}]}\n' "$run" "$out" > "$result" ;;
+          BLOCKED) printf '{"run_id":"%s","step":"review","verdict":"BLOCKED","reason":"fake system down"}\n' "$run" > "$result" ;;
+          *) printf '{"run_id":"%s","step":"review","verdict":"PASS"}\n' "$run" > "$result" ;;
+        esac
+      fi
+      echo "codex wrote $result"
+      ev task_complete ;;
+  esac
+done
+SH
+cat > "$tmp/stub/claude" <<'SH'
+#!/bin/sh
+me=$$
+hook() { printf '%s' "$1" | "$COZZLE_CLI" agent-hook "$me" > /dev/null 2>&1; }
+hook '{"hook_event_name":"SessionStart","session_id":"fake-claude-1"}'
+echo "fake claude ready"
+while IFS= read -r line; do
+  line=$(printf '%s' "$line" | tr -d '\033' | sed 's/\[20[01]~//g')
+  case $line in
+    *"[cozzle relay]"*) run=$(printf '%s' "$line" | sed -n 's/.* run \([^ ]*\) .*/\1/p') ;;
+    "write result: "*)
+      result=${line#write result: }
+      hook '{"hook_event_name":"UserPromptSubmit","session_id":"fake-claude-1","prompt":"relay"}'
+      sleep 1
+      printf '{"run_id":"%s","step":"implement","status":"done","changes":["fake button"],"apply":{"status":"none","evidence":"no external system"},"verification":[{"check":"fake","result":"pass"}],"commits":[],"open_items":[]}\n' "$run" > "$result"
+      echo "claude wrote $result"
+      hook '{"hook_event_name":"Stop","session_id":"fake-claude-1","last_assistant_message":"done"}' ;;
+  esac
+done
+SH
+chmod +x "$tmp/stub/codex" "$tmp/stub/claude"
+
+: > "$tmp/input"
+HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_TEST_INPUT=$tmp/input "$bin/cozzle" "$ws" > "$tmp/app.log" 2>&1 &
+pid=$!
+
+send() { printf '%s\n' "$@" >> "$tmp/input"; }
+wait_file() {
+  n=0
+  until [ -s "$1" ]; do
+    n=$((n + 1))
+    [ $n -le 90 ] || { echo "check-relay: no $1" >&2; tail -20 "$tmp/app.log" >&2; exit 1; }
+    sleep 1
+  done
+}
+fail=0
+ok() { echo "ok   $1"; }
+no() { echo "FAIL $1" >&2; fail=1; }
+id_of() { sed -n 's/^id: //p' | head -1; }
+
+send 'wait 2500'
+wait_file "$tmp/env"
+. "$tmp/env"
+unset COZZLE_TERM
+export XDG_RUNTIME_DIR=$tmp/run
+as() { COZZLE_TAB=$COZZLE_TAB COZZLE_TAB_KEY=$COZZLE_TAB_KEY "$COZZLE_CLI" "$@" 2>&1; }
+# Waits until the job's state.json says `status`; prints the last state on timeout.
+wait_status() {
+  state=$ws/.ade/$1/state.json
+  n=0
+  until [ -s "$state" ] && [ "$(jq -r .status "$state")" = "$2" ]; do
+    n=$((n + 1))
+    [ $n -le 120 ] || { echo "check-relay: $1 not $2" >&2; cat "$state" >&2 2>/dev/null; tail -20 "$tmp/app.log" >&2; return 1; }
+    sleep 1
+  done
+}
+
+cx=$(as tab new terminal --cwd "$ws" --name fake-codex --run codex | id_of)
+cl=$(as tab new terminal --cwd "$ws" --name fake-claude --run claude | id_of)
+as tab read "$cx" --until 'fake codex ready' --timeout 30000 > /dev/null && ok "fake codex runs in tab $cx" || no "fake codex"
+as tab read "$cl" --until 'fake claude ready' --timeout 30000 > /dev/null && ok "fake claude runs in tab $cl" || no "fake claude"
+as tab status "$cx" | grep -q 'agent: codex' && ok "tab $cx is seen as Codex" || no "tab $cx agent ($(as tab status "$cx"))"
+as tab status "$cl" | grep -q 'agent: claude' && ok "tab $cl is seen as Claude Code" || no "tab $cl agent ($(as tab status "$cl"))"
+sleep 3
+
+# (a) A full job with one rework round.
+printf 'REWORK\nPASS\n' > "$tmp/home/verdicts"
+send "relay-start $cx $cl SR_FAKE_001 Add a fake button"
+if wait_status SR_FAKE_001 passed; then
+  state=$ws/.ade/SR_FAKE_001/state.json
+  steps=$(jq -r '[.history[] | "\(.step):\(.round):\(.outcome)"] | join(" ")' "$state")
+  [ "$steps" = "analyze:0:done implement:0:done review:0:REWORK implement:1:done review:1:PASS" ] \
+    && ok "a: analyze → implement → REWORK → implement r1 → PASS" || no "a: history $steps"
+  [ "$(jq -r .round "$state")" = 1 ] && ok "a: one rework round" || no "a: round $(jq -r .round "$state")"
+else
+  no "a: job 1 did not pass"
+fi
+
+# (b) Briefs once per session, short messages after.
+codex_screen=$(as tab read "$cx" --scrollback --lines 400)
+claude_screen=$(as tab read "$cl" --scrollback --lines 400)
+[ "$(printf '%s\n' "$codex_screen" | grep -c 'brief-codex.md')" = 1 ] && ok "b: Codex got its brief once" || no "b: Codex briefs $(printf '%s\n' "$codex_screen" | grep -c 'brief-codex.md')"
+[ "$(printf '%s\n' "$claude_screen" | grep -c 'brief-claude.md')" = 1 ] && ok "b: Claude got its brief once" || no "b: Claude briefs"
+[ "$(printf '%s\n' "$claude_screen" | grep -c 'claude wrote')" = 2 ] && ok "b: Claude ran twice, not more" || no "b: Claude runs $(printf '%s\n' "$claude_screen" | grep -c 'claude wrote')"
+
+# (c) A BLOCKED review stops the job with the reason.
+printf 'BLOCKED\n' > "$tmp/home/verdicts"
+send "relay-start $cx $cl SR_FAKE_002 Another fake change"
+if wait_status SR_FAKE_002 blocked; then
+  jq -e '.note.key == "relay.note.blocked" and .note.detail == "fake system down"' "$ws/.ade/SR_FAKE_002/state.json" > /dev/null \
+    && ok "c: blocked with the reason" || no "c: note $(jq -c .note "$ws/.ade/SR_FAKE_002/state.json")"
+else
+  no "c: job 2 did not block"
+fi
+
+# (d) Git ignore and audit.
+[ "$(cat "$ws/.ade/.gitignore")" = '*' ] && ok "d: .ade ignores itself" || no "d: .ade/.gitignore"
+log=$tmp/home/.config/cozzle/audit.jsonl
+[ "$(jq -s '[.[] | select(.event == "relay.send")] | length' "$log")" -ge 7 ] && ok "d: relay.send audited" || no "d: relay.send events"
+grep -q 'write result' "$log" && no "d: message text in the audit log" || ok "d: message text left out"
+
+exit $fail

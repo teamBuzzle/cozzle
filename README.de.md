@@ -94,6 +94,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Agenten steuern jeden Tab über seine ID: in Terminals tippen, Tasten wie Strg+C senden, auf Ausgaben warten, ungespeicherten Text eines Editors lesen, speichern, neu laden und Tabs verschieben. Bevor ein Agent in einen Terminal-Tab tippt, den er nicht erstellt hat, fragt dich eine Karte: **Erlauben**, **Für diesen Tab erlauben** oder **Ablehnen** ([Details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - Die Statusleiste zeigt Modell, verbleibenden Kontext und Plan-Limits jedes laufenden Agenten (5 Stunden, Woche, Woche pro Modell und Zusatznutzung).
 - Das Agent-Panel zeigt, was Claude Code und Codex im Workspace laden: Regeln, Skills, Subagenten, Befehle, MCP-Server und Hooks.
+- **Staffel** reicht einen Auftrag zwischen einer Codex- und einer Claude-Code-Sitzung weiter: Codex analysiert, Claude Code setzt um, Codex prüft; nur REWORK schickt ihn zurück. Jeder Schritt geht erst weiter, wenn der Durchgang des Agenten endet und seine Ergebnisdatei stimmt ([Details](docs/wiki/AI-Agents.md#relay-a-job-between-codex-and-claude-code)).
 - Die Sitzungsliste zeigt die letzten Sitzungen; **Diese Sitzung fortsetzen** macht mit einer weiter.
 - Nach einem Neustart setzen Agenten, die liefen, ihre Sitzung im selben Tab fort.
 - Wach bleiben: Der Rechner geht nicht in den Ruhezustand, solange ein Agent arbeitet.

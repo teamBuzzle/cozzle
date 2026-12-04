@@ -2,6 +2,7 @@
 
 ## 2026-12-04
 
+* **New**: AI Agents (EN and KO): **Relay** in the Agent section passes one job between a Codex session and a Claude Code session in a fixed order (analyze → implement → review, REWORK up to **Max rework**), moving on only after the agent's turn-complete signal and a valid result file for that run; state and handoff files live in `.ade/<job>/`, ignored by Git.
 * **Update**: AI Agents (EN and KO), README (8 languages): a tab whose agent waits for you no longer gets a yellow border on its sidebar row, tab and pane; the yellow **Needs Input** dot, the notification and the unread count remain.
 
 ## 2026-12-03

@@ -45,6 +45,8 @@ mod asks;
 mod checkpoints_view;
 #[path = "commands.rs"]
 mod commands;
+#[path = "relay_view.rs"]
+mod relay_view;
 #[path = "editor_agent_view.rs"]
 mod editor_agent_view;
 #[path = "github_view.rs"]
@@ -227,6 +229,8 @@ pub struct CozzleApp {
     search: search_view::SearchUi,
     /// Debugger sessions, breakpoints and the Debug panel.
     debug: debug_view::DebugUi,
+    /// Relay jobs between a Codex and a Claude Code session (Agent panel).
+    relay: relay_view::RelayUi,
     /// 저장소마다 따로 적는 커밋 메시지 칸. 소스 제어 패널을 그릴 때 만든다.
     commit_inputs:
         std::collections::HashMap<PathBuf, Entity<gpui_kit::component::input::TextareaState>>,
@@ -496,6 +500,7 @@ impl CozzleApp {
     pub fn new(roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = search_view::SearchUi::new(window, cx);
         let debug = debug_view::DebugUi::new(window, cx);
+        let relay = relay_view::RelayUi::new(window, cx);
         let rename_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("app.tab.rename_placeholder")));
         cx.subscribe_in(
@@ -688,6 +693,7 @@ impl CozzleApp {
             corner_probes: Default::default(),
             search,
             debug,
+            relay,
             commit_inputs: Default::default(),
             scm: Default::default(),
             github: Default::default(),
@@ -5787,15 +5793,17 @@ fn key_badge(keys: String) -> Div {
 enum AgentTab {
     Config,
     Sessions,
+    Relay,
 }
 
 impl AgentTab {
-    const ALL: [AgentTab; 2] = [AgentTab::Config, AgentTab::Sessions];
+    const ALL: [AgentTab; 3] = [AgentTab::Config, AgentTab::Sessions, AgentTab::Relay];
 
     fn label(self) -> &'static str {
         match self {
             AgentTab::Config => tr("app.agent_tab.config"),
             AgentTab::Sessions => tr("app.agent_tab.sessions"),
+            AgentTab::Relay => tr("app.agent_tab.relay"),
         }
     }
 }
@@ -8103,6 +8111,7 @@ impl CozzleApp {
                         match tab {
                             AgentTab::Config => this.reload_agent_config(cx),
                             AgentTab::Sessions => this.reload_sessions(cx),
+                            AgentTab::Relay => this.reload_relay(),
                         }
                         cx.notify();
                     },
@@ -8111,6 +8120,7 @@ impl CozzleApp {
         let body = match self.agent_tab {
             AgentTab::Config => self.render_agent_config(cx).into_any_element(),
             AgentTab::Sessions => self.render_sessions(cx).into_any_element(),
+            AgentTab::Relay => self.render_relay(cx).into_any_element(),
         };
         div().flex().flex_col().child(tabs).child(body)
     }

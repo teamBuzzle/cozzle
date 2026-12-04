@@ -94,6 +94,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - 智能体可按 ID 控制任意标签页：向终端输入、发送 Ctrl+C 等按键、等待输出、读取编辑器中未保存的文字、保存、重新载入和移动标签页。向不是自己创建的终端标签页输入前，会用卡片询问你：**允许**、**在此标签页允许** 或 **拒绝**（[详情](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)）。
 - 状态栏显示每个运行中智能体的模型、剩余上下文和套餐额度（5 小时、每周、按模型的每周额度和额外用量）。
 - 智能体面板显示 Claude Code 和 Codex 在该工作区加载的内容：规则、技能、子智能体、命令、MCP 服务器和钩子。
+- **接力**在 Codex 会话和 Claude Code 会话之间传递任务：Codex 分析、Claude Code 实现、Codex 审查，只有 REWORK 才会退回。只有在代理的回合结束且结果文件有效时才进入下一步（[详情](docs/wiki/AI-Agents.md#relay-a-job-between-codex-and-claude-code)）。
 - 会话列表显示最近的会话，用 **恢复此会话** 继续其中一个。
 - 重启后，之前在运行的智能体会在原来的标签页中继续会话。
 - 防止睡眠：智能体工作时电脑不会进入睡眠。

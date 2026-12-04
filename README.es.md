@@ -94,6 +94,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - Los agentes controlan cualquier pestaña por su ID: escriben en terminales, envían teclas como Ctrl+C, esperan una salida, leen el texto sin guardar de un editor, guardan, recargan y mueven pestañas. Antes de escribir en una pestaña de terminal que no creó, una tarjeta te pregunta: **Permitir**, **Permitir en esta pestaña** o **Denegar** ([detalles](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - La barra de estado muestra el modelo, el contexto restante y los límites del plan de cada agente en marcha (5 horas, semanal, semanal por modelo y uso adicional).
 - El panel Agente muestra lo que Claude Code y Codex cargan en el espacio de trabajo: reglas, skills, subagentes, comandos, servidores MCP y hooks.
+- **Relevo** pasa una tarea entre una sesión de Codex y una de Claude Code: Codex analiza, Claude Code implementa y Codex revisa; solo REWORK la devuelve. Cada paso avanza solo cuando termina el turno del agente y su archivo de resultado es válido ([detalles](docs/wiki/AI-Agents.md#relay-a-job-between-codex-and-claude-code)).
 - La lista de sesiones muestra las sesiones recientes; **Reanudar esta sesión** continúa una.
 - Tras un reinicio, los agentes que estaban en marcha continúan su sesión en la misma pestaña.
 - Mantener despierto: el equipo no entra en reposo mientras un agente trabaja.
