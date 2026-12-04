@@ -2,6 +2,9 @@
 
 ## 2026-12-04
 
+* **Update**: AI Agents (EN and KO): Relay's pre-analysis, design and flow fields are merged into one **Shared resources** list saved in `SHARED.md`; an older `SHARED.md` is read as that list.
+* **Update**: AI Agents (EN and KO): Relay now saves one connection per worktree in `SHARED.md`, reuses shared resource and fixed prompt paths, numbers new jobs `TASK001` onward, queues new requests behind an active job, and keeps existing `SR` jobs unchanged.
+* **Update**: AI Agents (EN and KO): **Relay** starts from the request alone (job ID, name, folder and sessions are filled in, missing sessions are started; the rest moved under **Advanced**), sends step prompts from fixed templates (`.cozzle/relay/<step>.md` or built-in) with absolute paths, hands over Codex's artifact list `.ade/<job>/artifacts.json` (documents must exist, files still to write stay `planned` and keep the work open), lets one agent work at a time, and pauses when an agent works outside the job's folder.
 * **New**: AI Agents (EN and KO): **Relay** in the Agent section passes one job between a Codex session and a Claude Code session in a fixed order (analyze → implement → review, REWORK up to **Max rework**), moving on only after the agent's turn-complete signal and a valid result file for that run; state and handoff files live in `.ade/<job>/`, ignored by Git.
 * **Update**: AI Agents (EN and KO), README (8 languages): a tab whose agent waits for you no longer gets a yellow border on its sidebar row, tab and pane; the yellow **Needs Input** dot, the notification and the unread count remain.
 

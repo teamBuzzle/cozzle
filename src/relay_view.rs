@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use serde_json::{Value, json};
 
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,7 +16,8 @@ use crate::agent_cli::{CLAUDE, CODEX};
 use crate::agent_state::State;
 use crate::i18n::{tr, tr_args};
 use crate::sessions::Agent;
-use crate::relay::{self, Done, Job, Role, Seen, Session, Status, note};
+use crate::relay::{self, Candidate, Done, Job, Pick, Role, Seen, Session, Status, note};
+use crate::workspace::{Tab, TabKind};
 use crate::theme;
 
 const TICK: Duration = Duration::from_secs(2);
@@ -24,17 +26,19 @@ pub(super) struct RelayUi {
     jobs: Vec<Job>,
     /// The job shown; None shows the new-job form.
     picked: Option<(PathBuf, String)>,
-    name: Entity<InputState>,
-    id: Entity<InputState>,
-    folder: Entity<InputState>,
-    analysis: Entity<InputState>,
-    design: Entity<InputState>,
-    flow: Entity<InputState>,
+    /// The folded per-worktree connection settings.
+    advanced: bool,
+    /// SHARED.md's shared material, one `path | purpose` per line.
+    resources: Entity<TextareaState>,
+    prompts: [Entity<InputState>; 4],
     max: Entity<InputState>,
     request: Entity<TextareaState>,
-    criteria: Entity<TextareaState>,
+    /// Sessions picked under Advanced; None picks one automatically.
     codex_tab: Option<usize>,
     claude_tab: Option<usize>,
+    shared_root: Option<PathBuf>,
+    shared_text: String,
+    shared_setup: Value,
     notice: Option<relay::Note>,
 }
 
@@ -48,20 +52,22 @@ impl RelayUi {
         };
         let max = input("relay.max", window, cx);
         max.update(cx, |s, cx| s.set_value(relay::MAX_REWORK.to_string(), window, cx));
+        let prompts = ["analyze", "implement", "review", "rework"].map(|name| {
+            let field = input("relay.prompt", window, cx);
+            field.update(cx, |s, cx| s.set_value(format!(".ade/prompts/{name}.md"), window, cx));
+            field
+        });
         // Reads the sessions only while a job runs; a stopped job costs nothing.
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
                 let Ok(probes) = this.update(cx, |this, cx| this.relay_probes(cx)) else {
                     break;
                 };
-                if probes.is_empty() {
-                    continue;
-                }
                 let read = cx
                     .background_spawn(async move { probes.into_iter().map(read_probe).collect::<Vec<_>>() })
                     .await;
-                if this.update(cx, |this, cx| this.relay_apply(read, cx)).is_err() {
+                if this.update_in(cx, |this, window, cx| this.relay_apply(read, window, cx)).is_err() {
                     break;
                 }
             }
@@ -70,17 +76,16 @@ impl RelayUi {
         RelayUi {
             jobs: Vec::new(),
             picked: None,
-            name: input("relay.name", window, cx),
-            id: input("relay.id", window, cx),
-            folder: input("relay.folder", window, cx),
-            analysis: input("relay.analysis", window, cx),
-            design: input("relay.design", window, cx),
-            flow: input("relay.flow", window, cx),
+            advanced: false,
+            resources: area("relay.resources", window, cx),
+            prompts,
             max,
             request: area("relay.request", window, cx),
-            criteria: area("relay.criteria", window, cx),
             codex_tab: None,
             claude_tab: None,
+            shared_root: None,
+            shared_text: String::new(),
+            shared_setup: relay::default_shared(),
             notice: None,
         }
     }
@@ -95,9 +100,12 @@ struct Probe {
 
 fn read_probe(mut probe: Probe) -> Probe {
     if let Some(pid) = probe.seen.pid {
+        probe.seen.cwd = crate::subagents::process_cwds(&[pid]).pop().map(|(_, cwd)| cwd);
         match probe.role {
             Role::Claude => {
-                probe.seen.done = crate::agent_state::read(pid).finished.map(|f| Done {
+                let report = crate::agent_state::read(pid);
+                probe.seen.starting = !report.hooked;
+                probe.seen.done = report.finished.map(|f| Done {
                     at: f.at,
                     prompt: f.prompt,
                     waits: f.waits,
@@ -109,6 +117,13 @@ fn read_probe(mut probe: Probe) -> Probe {
     probe
 }
 
+fn cli_label(role: Role) -> &'static str {
+    match role {
+        Role::Codex => Agent::Codex.label(),
+        Role::Claude => Agent::Claude.label(),
+    }
+}
+
 fn cli_of(role: Role) -> &'static str {
     match role {
         Role::Codex => CODEX,
@@ -118,6 +133,7 @@ fn cli_of(role: Role) -> &'static str {
 
 fn status_key(status: Status) -> &'static str {
     match status {
+        Status::Queued => "relay.status.queued",
         Status::Running => "relay.status.running",
         Status::Paused => "relay.status.paused",
         Status::Stopped => "relay.status.stopped",
@@ -171,7 +187,7 @@ fn caption(text: impl Into<SharedString>) -> Div {
 
 impl CozzleApp {
     /// Loads the jobs saved under the active workspace. A job already in memory keeps its live state.
-    pub(super) fn reload_relay(&mut self) {
+    pub(super) fn reload_relay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone()) else {
             return;
         };
@@ -180,6 +196,88 @@ impl CozzleApp {
                 self.relay.jobs.push(job);
             }
         }
+        if self.relay.shared_root.as_ref() != Some(&root) {
+            self.relay_load_shared(&root, window, cx);
+        }
+    }
+
+    fn relay_load_shared(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let (raw, config) = match relay::read_shared(root) {
+            Ok(config) => config,
+            Err(error) => {
+                self.relay.notice = Some(note("relay.err.write", error));
+                return;
+            }
+        };
+        let set = |input: &Entity<InputState>, value: String, window: &mut Window, cx: &mut Context<Self>| {
+            input.update(cx, |state, cx| state.set_value(value, window, cx));
+        };
+        let resources = config["resources"].as_array().map(|items| {
+            items.iter().map(|item| format!("{} | {}", item["path"].as_str().unwrap_or_default(), item["purpose"].as_str().unwrap_or_default()))
+                .collect::<Vec<_>>().join("\n")
+        }).unwrap_or_default();
+        self.relay.resources.update(cx, |state, cx| state.set_value(resources, window, cx));
+        for (name, input) in ["analyze", "implement", "review", "rework"].into_iter().zip(&self.relay.prompts) {
+            set(input, config["prompts"][name].as_str().unwrap_or_default().to_owned(), window, cx);
+        }
+        set(&self.relay.max, config["max_rework"].as_u64().unwrap_or(relay::MAX_REWORK as u64).to_string(), window, cx);
+        let saved = |name: &str| config["sessions"][name].as_u64().map(|p| p as u32);
+        self.relay.codex_tab = self.relay_agent_tabs(CODEX, cx).into_iter()
+            .find(|(_, pid, _)| Some(*pid) == saved("codex_pid")).map(|(tab, _, _)| tab);
+        self.relay.claude_tab = self.relay_agent_tabs(CLAUDE, cx).into_iter()
+            .find(|(_, pid, _)| Some(*pid) == saved("claude_pid")).map(|(tab, _, _)| tab);
+        self.relay.shared_root = Some(root.to_path_buf());
+        self.relay.shared_text = raw;
+        self.relay.shared_setup = config;
+        self.relay.notice = None;
+    }
+
+    fn relay_save_shared(&mut self, root: &Path, cx: &mut Context<Self>) -> Result<(), String> {
+        let (raw, mut config) = relay::read_shared(root)?;
+        if self.relay.shared_root.as_deref() != Some(root) || (raw != self.relay.shared_text &&
+            ["resources", "prompts", "sessions", "max_rework"].into_iter()
+                .any(|key| config[key] != self.relay.shared_setup[key])) {
+            return Err(format!("{} changed outside cozzle; refresh the connection settings", root.join(relay::SHARED).display()));
+        }
+        let mut resources = Vec::new();
+        for line in self.relay.resources.read(cx).value().lines().map(str::trim).filter(|line| !line.is_empty()) {
+            let (path, purpose) = line.split_once('|').ok_or_else(|| format!("shared resource needs path | purpose: {line}"))?;
+            let (path, purpose) = (path.trim(), purpose.trim());
+            if path.is_empty() || purpose.is_empty() { return Err(format!("shared resource needs path | purpose: {line}")); }
+            relay::resource_path(root, path)?;
+            resources.push(json!({"path": path, "purpose": purpose}));
+        }
+        config["resources"] = json!(resources);
+        for (name, input) in ["analyze", "implement", "review", "rework"].into_iter().zip(&self.relay.prompts) {
+            config["prompts"][name] = json!(value(input, cx));
+        }
+        let max = value(&self.relay.max, cx).parse::<u32>().unwrap_or(relay::MAX_REWORK).clamp(0, 20);
+        config["max_rework"] = json!(max);
+        for (name, tab, cli) in [("codex_pid", self.relay.codex_tab, CODEX), ("claude_pid", self.relay.claude_tab, CLAUDE)] {
+            if let Some(tab) = tab {
+                let pid = self.relay_pid(tab, cli, cx).ok_or_else(|| format!("saved {cli} session is unavailable"))?;
+                config["sessions"][name] = json!(pid);
+            }
+        }
+        relay::ensure_prompt_files(root, &config)?;
+        self.relay.shared_text = relay::write_shared(root, &raw, &config)?;
+        self.relay.shared_setup = config;
+        Ok(())
+    }
+
+    fn relay_refresh_shared_cache(&mut self, job: &Job) {
+        if self.relay.shared_root.as_deref() != Some(&job.root) { return; }
+        let Ok((raw, config)) = relay::read_shared(&job.root) else { return; };
+        if ["resources", "prompts", "max_rework"].into_iter()
+            .any(|key| config[key] != self.relay.shared_setup[key]) {
+            return;
+        }
+        let sessions = &config["sessions"];
+        let old = &self.relay.shared_setup["sessions"];
+        let expected = json!({"codex_pid": job.codex.pid, "claude_pid": job.claude.pid});
+        if sessions != old && sessions != &expected { return; }
+        self.relay.shared_text = raw;
+        self.relay.shared_setup = config;
     }
 
     /// Terminal tabs with `cli` in front: (tab id, agent pid, label).
@@ -243,20 +341,30 @@ impl CozzleApp {
             }
             for role in [Role::Codex, Role::Claude] {
                 let session = self.relay.jobs[i].session(role).clone();
-                // After a restart the process lives on in a tab with a new id.
-                let tab = session
-                    .tab
-                    .filter(|t| self.relay_pid(*t, cli_of(role), cx) == session.pid)
-                    .or_else(|| {
-                        self.relay_agent_tabs(cli_of(role), cx)
-                            .into_iter()
-                            .find(|(_, pid, _)| Some(*pid) == session.pid)
-                            .map(|(tab, _, _)| tab)
-                    });
+                let (tab, pid) = match session.pid {
+                    // A session cozzle started: its tab, and the agent once it runs there.
+                    None => {
+                        let tab = session.tab.filter(|t| self.find_tab(*t).is_some());
+                        (tab, tab.and_then(|t| self.relay_pid(t, cli_of(role), cx)))
+                    }
+                    // After a restart the process lives on in a tab with a new id.
+                    Some(_) => {
+                        let tab = session
+                            .tab
+                            .filter(|t| self.relay_pid(*t, cli_of(role), cx) == session.pid)
+                            .or_else(|| {
+                                self.relay_agent_tabs(cli_of(role), cx)
+                                    .into_iter()
+                                    .find(|(_, pid, _)| Some(*pid) == session.pid)
+                                    .map(|(tab, _, _)| tab)
+                            });
+                        (tab, tab.and(session.pid))
+                    }
+                };
                 self.relay.jobs[i].session_mut(role).tab = tab;
                 let (busy, asking) = tab.map(|t| self.relay_activity(t)).unwrap_or_default();
                 let seen = Seen {
-                    pid: tab.and(session.pid),
+                    pid,
                     busy,
                     asking,
                     ..Seen::default()
@@ -267,7 +375,7 @@ impl CozzleApp {
         probes
     }
 
-    fn relay_apply(&mut self, read: Vec<Probe>, cx: &mut Context<Self>) {
+    fn relay_apply(&mut self, read: Vec<Probe>, window: &mut Window, cx: &mut Context<Self>) {
         let now = relay::now_ms();
         for i in 0..self.relay.jobs.len() {
             let seen = |role: Role| {
@@ -287,6 +395,13 @@ impl CozzleApp {
             }
             let job = &self.relay.jobs[i];
             if job.to_json() != before {
+                if let Err(error) = relay::update_shared_job(job) {
+                    self.relay.jobs[i].pause(Status::Paused, "relay.note.shared_conflict", error);
+                } else {
+                    let snapshot = self.relay.jobs[i].clone();
+                    self.relay_refresh_shared_cache(&snapshot);
+                }
+                let job = &self.relay.jobs[i];
                 if let Err(error) = job.save() {
                     eprintln!("cozzle: relay: {error}");
                 }
@@ -299,6 +414,84 @@ impl CozzleApp {
                 cx.notify();
             }
         }
+        for i in 0..self.relay.jobs.len() {
+            if self.relay.jobs[i].status != Status::Queued { continue; }
+            let root = self.relay.jobs[i].root.clone();
+            if let Some(n) = (0..self.relay.jobs.len())
+                .find(|&n| n != i && same_dir(&self.relay.jobs[n].root, &root) && self.relay.jobs[n].holds_worktree())
+            {
+                let other = self.relay.jobs[n].clone();
+                if self.relay.jobs[i].wait_behind(&other, &tr(status_key(other.status))) {
+                    if let Err(error) = self.relay.jobs[i].save() {
+                        eprintln!("cozzle: relay: {error}");
+                    }
+                    cx.notify();
+                }
+                continue;
+            }
+            self.relay_activate(i, window, cx);
+        }
+    }
+
+    /// Starts a queued job: sessions picked on it, else the last job's here, else the worktree's saved ones,
+    /// else an automatic pick or new tabs, as Start does. A choice the user must make pauses it with the reason.
+    fn relay_activate(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::policy::current().agent_tab_input() {
+            return self.relay_hold(i, "relay.note.policy", String::new(), cx);
+        }
+        let job = &self.relay.jobs[i];
+        let root = job.root.clone();
+        let source = self.relay.jobs.iter().take(i).rev().find(|j| same_dir(&j.root, &root));
+        let shared = self.relay.shared_root.as_ref().is_some_and(|r| same_dir(r, &root));
+        let saved = |name: &str| shared.then(|| self.relay.shared_setup["sessions"][name].as_u64().map(|p| p as u32)).flatten();
+        let manual = [(Role::Codex, "codex_pid"), (Role::Claude, "claude_pid")].map(|(role, name)| {
+            let tabs = self.relay_agent_tabs(cli_of(role), cx);
+            [job.session(role).pid, source.and_then(|j| j.session(role).pid), saved(name)]
+                .into_iter()
+                .flatten()
+                .find_map(|pid| tabs.iter().find(|(_, p, _)| *p == pid).map(|(tab, _, _)| *tab))
+        });
+        let id = job.id.clone();
+        let Some(w) = self.workspaces.iter().position(|ws| same_dir(&ws.root, &root)) else {
+            return self.relay_hold(i, "relay.note.gone", String::new(), cx);
+        };
+        match self.relay_pick(&id, &root, w, manual, cx) {
+            Ok((codex, claude, launch, shell)) => {
+                let mut job = self.relay.jobs[i].clone();
+                if let Err(error) = job.activate(codex, claude) {
+                    return self.relay_hold(i, "relay.err.write", error, cx);
+                }
+                self.relay_launch(w, &mut job, launch, &shell, window, cx);
+                if let Err(error) = job.save().and_then(|()| relay::update_shared_job(&job)) {
+                    eprintln!("cozzle: relay: {error}");
+                }
+                self.relay_refresh_shared_cache(&job);
+                if shared {
+                    (self.relay.codex_tab, self.relay.claude_tab) = (job.codex.tab, job.claude.tab);
+                }
+                self.relay.jobs[i] = job;
+                cx.notify();
+            }
+            // The picked session is working: wait for it, as a running job does.
+            Err(n) if n.key == "relay.err.busy" => {
+                if self.relay.jobs[i].note.as_ref() != Some(&n) {
+                    self.relay.jobs[i].note = Some(n);
+                    cx.notify();
+                }
+            }
+            Err(n) if n.key == "relay.err.choose" => self.relay_hold(i, "relay.note.pick", n.detail, cx),
+            Err(n) => self.relay_hold(i, n.key, n.detail, cx),
+        }
+    }
+
+    /// Pauses a queued job that cannot start until the user acts; Resume starts it then.
+    fn relay_hold(&mut self, i: usize, key: &'static str, detail: String, cx: &mut Context<Self>) {
+        let job = &mut self.relay.jobs[i];
+        job.pause(Status::Paused, key, detail);
+        if let Err(error) = job.save().and_then(|()| relay::update_shared_job(job)) {
+            eprintln!("cozzle: relay: {error}");
+        }
+        cx.notify();
     }
 
     /// Types one message into the session of `role`. The user started the job, which is the approval
@@ -320,102 +513,262 @@ impl CozzleApp {
         self.type_into_session(tab, send.text, cx);
     }
 
-    fn relay_start(&mut self, cx: &mut Context<Self>) {
-        let ui = &self.relay;
-        let workspace = self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone());
-        let folder = Some(value(&ui.folder, cx))
-            .filter(|f| !f.is_empty())
-            .map(PathBuf::from)
-            .or(workspace)
-            .and_then(|f| dunce::canonicalize(f).ok());
-        let Some(root) = folder.filter(|f| f.is_dir()) else {
+    /// Checks a session the user picked under Advanced.
+    fn relay_check(&self, tab: usize, role: Role, root: &Path, cx: &App) -> Result<Session, relay::Note> {
+        let pid = self.relay_pid(tab, cli_of(role), cx).ok_or_else(|| note("relay.err.sessions", ""))?;
+        let label = self
+            .find_tab(tab)
+            .map(|(w, t)| tab_label(&self.workspaces[w].tabs[t], cx).to_string())
+            .unwrap_or_default();
+        let key = if !self.relay_cwd(tab, cx).is_some_and(|c| same_dir(&c, root)) {
+            Some("relay.err.cwd")
+        } else if self.relay_activity(tab) != (false, None) {
+            Some("relay.err.busy")
+        } else if self.relay_in_use(pid, None) {
+            Some("relay.err.in_use")
+        } else {
+            None
+        };
+        match key {
+            Some(key) => Err(note(key, label)),
+            None => Ok(Session { tab: Some(tab), pid: Some(pid), title: label }),
+        }
+    }
+
+    /// The agent sessions of `role` in `root`, for `relay::auto_pick`. Reads hook records and, for Codex,
+    /// the processes' open files: a few dozen ms, once per Start.
+    fn relay_candidates(&self, role: Role, root: &Path, cx: &App) -> Vec<Candidate> {
+        self.relay_agent_tabs(cli_of(role), cx)
+            .into_iter()
+            .filter(|(tab, _, _)| self.relay_cwd(*tab, cx).is_some_and(|c| same_dir(&c, root)))
+            .map(|(tab, pid, _)| {
+                let argv: Vec<String> = self
+                    .find_tab(tab)
+                    .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.as_ref())
+                    .and_then(|term| term.read(cx).foreground().map(|p| p.argv().to_vec()))
+                    .unwrap_or_default();
+                let (ready, took_turns, resumed) = match role {
+                    Role::Claude => {
+                        let report = crate::agent_state::read(pid);
+                        let resumed = argv.iter().any(|a| {
+                            matches!(a.as_str(), "--resume" | "-r" | "--continue" | "-c") || a.starts_with("--resume=")
+                        });
+                        (report.hooked, report.finished.is_some(), resumed)
+                    }
+                    Role::Codex => (
+                        true,
+                        crate::sessions::codex_pid_session(pid).is_some(),
+                        argv.iter().any(|a| a == "resume" || a == "fork"),
+                    ),
+                };
+                Candidate {
+                    tab,
+                    pid,
+                    free: ready && self.relay_activity(tab) == (false, None) && !self.relay_in_use(pid, None),
+                    fresh: !took_turns && !resumed,
+                }
+            })
+            .collect()
+    }
+
+    /// Sessions for job `id` in `root`: `manual` tabs (checked), else an automatic pick; a role with no
+    /// free session gets a new tab in workspace `w`, returned to `relay_launch` with the shell to use.
+    #[allow(clippy::type_complexity)]
+    fn relay_pick(
+        &mut self,
+        id: &str,
+        root: &Path,
+        w: usize,
+        manual: [Option<usize>; 2],
+        cx: &App,
+    ) -> Result<(Session, Session, Vec<(Role, Tab, String)>, String), relay::Note> {
+        let relay_pids: Vec<u32> =
+            self.relay.jobs.iter().flat_map(|j| [j.codex.pid, j.claude.pid]).flatten().collect();
+        let mut sessions = Vec::new();
+        let mut launch = Vec::new();
+        for (role, manual) in [Role::Codex, Role::Claude].into_iter().zip(manual) {
+            let pick = match manual {
+                Some(tab) => self.relay_check(tab, role, root, cx).map(Some),
+                None => match relay::auto_pick(&self.relay_candidates(role, root, cx), &relay_pids) {
+                    Pick::One(tab, _) => self.relay_check(tab, role, root, cx).map(Some),
+                    Pick::Launch => Ok(None),
+                    Pick::Choose => {
+                        self.relay.advanced = true;
+                        Err(note("relay.err.choose", cli_label(role)))
+                    }
+                },
+            };
+            match pick? {
+                Some(session) => sessions.push(session),
+                None => {
+                    // The tab exists before the job starts so the job is bound to it from the first save.
+                    let tab = Tab::new(TabKind::Shell, root.to_path_buf());
+                    let title = format!("{id} {}", cli_label(role));
+                    sessions.push(Session { tab: Some(tab.id), pid: None, title: title.clone() });
+                    launch.push((role, tab, title));
+                }
+            }
+        }
+        let shell = self.settings_for(w).shell.or_else(|| std::env::var("SHELL").ok()).unwrap_or_default();
+        if !launch.is_empty() && crate::worktree::prompt_line(CODEX, &shell).is_none() {
+            return Err(note("relay.err.launch", tr("worktree.error.shell")));
+        }
+        let claude = sessions.pop().unwrap_or_default();
+        let codex = sessions.pop().unwrap_or_default();
+        Ok((codex, claude, launch, shell))
+    }
+
+    /// Opens the new session tabs `relay_pick` made; a new Codex session gets the current run as its prompt.
+    fn relay_launch(
+        &mut self,
+        w: usize,
+        job: &mut Job,
+        launch: Vec<(Role, Tab, String)>,
+        shell: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for (role, mut tab, title) in launch {
+            let cli = cli_of(role);
+            tab.title = Some(title);
+            let line = match role {
+                Role::Codex => {
+                    let text = job.launch(relay::now_ms());
+                    // The prompt reaches the agent through the environment, never typed as shell text.
+                    tab.env = vec![("COZZLE_PROMPT".to_owned(), text)];
+                    crate::worktree::prompt_line(cli, shell).unwrap_or_else(|| cli.to_owned())
+                }
+                Role::Claude => cli.to_owned(),
+            };
+            tab.startup = Some(format!("{line}\n"));
+            tab.run = Some(line);
+            let tab_id = tab.id;
+            self.workspaces[w].tabs.push(tab);
+            let t = self.workspaces[w].tabs.len() - 1;
+            self.make_terminal(w, t, window, cx);
+            if role == Role::Codex {
+                crate::audit::event(
+                    Some(&job.root),
+                    "relay.send",
+                    serde_json::json!({ "job": job.id, "run": job.run.as_ref().map(|r| r.id.clone()), "target": tab_id }),
+                );
+            }
+        }
+        self.sync_split();
+    }
+
+    /// Starts or queues a request with the worktree's saved connection.
+    fn relay_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let request = self.relay.request.read(cx).value().trim().to_owned();
+        if request.is_empty() {
+            self.relay.notice = Some(note("relay.err.request", ""));
+            return cx.notify();
+        }
+        let root = self.workspaces.get(self.active_workspace).and_then(|ws| dunce::canonicalize(&ws.root).ok());
+        let Some(root) = root.filter(|f| f.is_dir()) else {
             self.relay.notice = Some(note("relay.err.folder", ""));
             return cx.notify();
         };
-        let mut sessions = Vec::new();
-        for (role, tab) in [(Role::Codex, ui.codex_tab), (Role::Claude, ui.claude_tab)] {
-            let Some(tab) = tab else {
-                self.relay.notice = Some(note("relay.err.sessions", ""));
-                return cx.notify();
-            };
-            let Some(pid) = self.relay_pid(tab, cli_of(role), cx) else {
-                self.relay.notice = Some(note("relay.err.sessions", ""));
-                return cx.notify();
-            };
-            let check = if !self.relay_cwd(tab, cx).is_some_and(|c| same_dir(&c, &root)) {
-                Some("relay.err.cwd")
-            } else if self.relay_activity(tab) != (false, None) {
-                Some("relay.err.busy")
-            } else if self.relay_in_use(pid, None) {
-                Some("relay.err.in_use")
-            } else {
-                None
-            };
-            if let Some(key) = check {
-                let label = self.find_tab(tab).map(|(w, t)| tab_label(&self.workspaces[w].tabs[t], cx));
-                self.relay.notice = Some(note(key, label.unwrap_or_default().to_string()));
-                return cx.notify();
-            }
-            let title = self
-                .find_tab(tab)
-                .map(|(w, t)| tab_label(&self.workspaces[w].tabs[t], cx).to_string())
-                .unwrap_or_default();
-            sessions.push(Session { tab: Some(tab), pid: Some(pid), title });
+        if self.relay.shared_root.as_ref() != Some(&root) {
+            self.relay_load_shared(&root, window, cx);
+        }
+        if let Err(error) = self.relay_save_shared(&root, cx) {
+            self.relay.notice = Some(note("relay.err.write", error));
+            return cx.notify();
         }
         if !crate::policy::current().agent_tab_input() {
             self.relay.notice = Some(note("relay.note.policy", ""));
             return cx.notify();
         }
+        let id = relay::next_id(&root);
+        let name = relay::task_name(&id);
+        if let Some(previous) = self.relay.jobs.iter().rev().find(|j| same_dir(&j.root, &root)
+            && matches!(j.status, Status::Running | Status::Paused | Status::Blocked | Status::Queued)) {
+            let mut job = Job::new(&id, &name, &request, "", root, previous.codex.clone(), previous.claude.clone(), ["", "", ""],
+                value(&self.relay.max, cx).parse().unwrap_or(relay::MAX_REWORK));
+            job.shared = true;
+            if let Err(error) = job.queue_request().and_then(|()| relay::update_shared_job(&job).map_err(|e| note("relay.err.write", e))) {
+                self.relay.notice = Some(error);
+                return cx.notify();
+            }
+            self.relay_refresh_shared_cache(&job);
+            self.relay.picked = Some((job.root.clone(), job.id.clone()));
+            self.relay.jobs.push(job);
+            self.relay.request.update(cx, |f, cx| f.set_value(String::new(), window, cx));
+            return cx.notify();
+        }
+        let w = self.active_workspace;
+        let (codex, claude, launch, shell) =
+            match self.relay_pick(&id, &root, w, [self.relay.codex_tab, self.relay.claude_tab], cx) {
+                Ok(picked) => picked,
+                Err(n) => {
+                    self.relay.notice = Some(n);
+                    return cx.notify();
+                }
+            };
         let ui = &self.relay;
-        let area = |e: &Entity<TextareaState>| e.read(cx).value().to_string();
         let max = value(&ui.max, cx).parse::<u32>().unwrap_or(relay::MAX_REWORK).clamp(0, 20);
-        let claude = sessions.pop().unwrap_or_default();
-        let codex = sessions.pop().unwrap_or_default();
         let mut job = Job::new(
-            &value(&ui.id, cx),
-            &value(&ui.name, cx),
-            &area(&ui.request),
-            &area(&ui.criteria),
+            &id,
+            &name,
+            &request,
+            "",
             root,
             codex,
             claude,
-            [&value(&ui.analysis, cx), &value(&ui.design, cx), &value(&ui.flow, cx)],
+            ["", "", ""],
             max,
         );
-        match job.start() {
-            Ok(()) => {
-                crate::audit::event(
-                    Some(&job.root),
-                    "relay.start",
-                    serde_json::json!({ "job": job.id, "codex": job.codex.tab, "claude": job.claude.tab }),
-                );
-                self.relay.picked = Some((job.root.clone(), job.id.clone()));
-                self.relay.jobs.push(job);
-                self.relay.notice = None;
-            }
-            Err(n) => self.relay.notice = Some(n),
+        job.shared = true;
+        if let Err(n) = job.start() {
+            self.relay.notice = Some(n);
+            return cx.notify();
         }
+        if let Err(error) = relay::update_shared_job(&job) {
+            self.relay.notice = Some(note("relay.err.write", error));
+            return cx.notify();
+        }
+        self.relay_refresh_shared_cache(&job);
+        self.relay_launch(w, &mut job, launch, &shell, window, cx);
+        if let Err(error) = job.save() {
+            eprintln!("cozzle: relay: {error}");
+        }
+        crate::audit::event(
+            Some(&job.root),
+            "relay.start",
+            serde_json::json!({ "job": job.id, "codex": job.codex.tab, "claude": job.claude.tab }),
+        );
+        self.relay.picked = Some((job.root.clone(), job.id.clone()));
+        let (codex_tab, claude_tab) = (job.codex.tab, job.claude.tab);
+        self.relay.jobs.push(job);
+        self.relay.notice = None;
+        self.relay.codex_tab = codex_tab;
+        self.relay.claude_tab = claude_tab;
+        self.relay.request.update(cx, |f, cx| f.set_value(String::new(), window, cx));
         cx.notify();
     }
 
-    /// Debug builds' `COZZLE_TEST_INPUT` `relay-start`: fills the form and presses Start.
+    /// Debug builds' `COZZLE_TEST_INPUT` `relay-start`: picks those tabs under Advanced (none: automatic),
+    /// fills the request and presses Start.
     #[cfg(debug_assertions)]
     pub(crate) fn debug_relay_start(
         &mut self,
         codex: Option<usize>,
         claude: Option<usize>,
-        id: &str,
         request: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(root) = self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone())
+            && self.relay.shared_root.as_ref() != Some(&root) {
+            self.relay_load_shared(&root, window, cx);
+        }
         self.relay.codex_tab = codex;
         self.relay.claude_tab = claude;
-        let (id_field, request_field) = (self.relay.id.clone(), self.relay.request.clone());
-        id_field.update(cx, |f, cx| f.set_value(id.to_owned(), window, cx));
-        request_field.update(cx, |f, cx| f.set_value(request.to_owned(), window, cx));
-        self.relay_start(cx);
-        eprintln!("relay-start {id}: {:?}", self.relay.notice);
+        let field = self.relay.request.clone();
+        field.update(cx, |f, cx| f.set_value(request.to_owned(), window, cx));
+        self.relay_start(window, cx);
+        eprintln!("relay-start: {:?} {:?}", self.relay.picked, self.relay.notice);
     }
 
     fn relay_picked(&self) -> Option<usize> {
@@ -425,6 +778,13 @@ impl CozzleApp {
 
     /// Resume checks that both sessions are still the same agent processes in the job's folder.
     fn relay_resume(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.relay.jobs[i].requeue() {
+            let job = &self.relay.jobs[i];
+            if let Err(error) = job.save().and_then(|()| relay::update_shared_job(job)) {
+                eprintln!("cozzle: relay: {error}");
+            }
+            return cx.notify();
+        }
         let tabs: Vec<(usize, Option<u32>)> = [CODEX, CLAUDE]
             .into_iter()
             .flat_map(|cli| self.relay_agent_tabs(cli, cx))
@@ -467,8 +827,16 @@ impl CozzleApp {
             .unwrap_or_default();
         let job = &mut self.relay.jobs[i];
         *job.session_mut(role) = Session { tab: Some(tab), pid: Some(pid), title };
-        if let Err(error) = job.save() {
+        let job = job.clone();
+        if let Err(error) = job.save().and_then(|()| relay::update_shared_job(&job)) {
             eprintln!("cozzle: relay: {error}");
+        }
+        self.relay_refresh_shared_cache(&job);
+        if job.shared && self.relay.shared_root.as_ref().is_some_and(|r| same_dir(r, &job.root)) {
+            match role {
+                Role::Codex => self.relay.codex_tab = Some(tab),
+                Role::Claude => self.relay.claude_tab = Some(tab),
+            }
         }
         cx.notify();
     }
@@ -480,22 +848,11 @@ impl CozzleApp {
         cx.notify();
     }
 
-    fn relay_suggest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ui = &self.relay;
-        let id = ui.id.read(cx).value().trim().to_owned();
-        let folder = ui.folder.read(cx).value().trim().to_owned();
-        let root = if folder.is_empty() {
-            self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone())
-        } else {
-            Some(PathBuf::from(folder))
-        };
-        let Some(root) = root else { return };
-        let found = relay::suggest(&root, &id);
-        let fields = [ui.analysis.clone(), ui.design.clone(), ui.flow.clone()];
-        for (field, value) in fields.iter().zip(found) {
-            if let Some(value) = value {
-                field.update(cx, |f, cx| f.set_value(value, window, cx));
-            }
+    /// Shows a session's tab, for example to trust the folder in a session cozzle started.
+    fn relay_show(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((w, t)) = self.find_tab(tab) {
+            self.select_tab(w, t);
+            self.focus_active(window, cx);
         }
         cx.notify();
     }
@@ -574,44 +931,71 @@ impl CozzleApp {
         let field = |label: &'static str, input: &Entity<InputState>| {
             div().flex().flex_col().gap(px(2.)).child(caption(tr(label))).child(Input::new(input))
         };
-        div()
+        // Picking the picked chip again goes back to automatic.
+        let advanced = div()
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(field("relay.id", &ui.id))
-            .child(field("relay.name", &ui.name))
-            .child(caption(tr("relay.request")))
-            .child(Textarea::new(&ui.request))
-            .child(caption(tr("relay.criteria")))
-            .child(Textarea::new(&ui.criteria))
-            .child(field("relay.folder", &ui.folder))
             .child(caption(Agent::Codex.label()))
             .child(self.relay_session_chips(CODEX, ui.codex_tab, |this, tab, cx| {
-                this.relay.codex_tab = Some(tab);
+                this.relay.codex_tab = (this.relay.codex_tab != Some(tab)).then_some(tab);
                 cx.notify();
             }, cx))
             .child(caption(Agent::Claude.label()))
             .child(self.relay_session_chips(CLAUDE, ui.claude_tab, |this, tab, cx| {
-                this.relay.claude_tab = Some(tab);
+                this.relay.claude_tab = (this.relay.claude_tab != Some(tab)).then_some(tab);
                 cx.notify();
             }, cx))
-            .child(field("relay.analysis", &ui.analysis))
-            .child(field("relay.design", &ui.design))
-            .child(field("relay.flow", &ui.flow))
+            .child(caption(tr("relay.resources")))
+            .child(Textarea::new(&ui.resources))
+            .child(caption(tr("relay.prompts")))
+            .children(["analyze", "implement", "review", "rework"].into_iter().zip(&ui.prompts).map(|(name, input)| {
+                div().flex().flex_col().gap(px(2.)).child(caption(format!("{}: {name}", tr("relay.prompt")))).child(Input::new(input))
+            }))
             .child(field("relay.max", &ui.max))
+            .child(div().flex().gap(px(4.))
+                .child(chip("relay-save-shared", tr("relay.save_shared"), false)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(root) = this.workspaces.get(this.active_workspace).map(|ws| ws.root.clone()) {
+                            this.relay.notice = this.relay_save_shared(&root, cx).err().map(|error| note("relay.err.write", error));
+                        }
+                        cx.notify();
+                    })))
+                .child(chip("relay-refresh-shared", tr("relay.refresh_shared"), false)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(root) = this.workspaces.get(this.active_workspace).map(|ws| ws.root.clone()) {
+                            this.relay_load_shared(&root, window, cx);
+                        }
+                        cx.notify();
+                    }))));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(caption(tr("relay.request")))
+            .child(Textarea::new(&ui.request))
             .child(
                 div()
                     .flex()
-                    .justify_end()
+                    .justify_between()
                     .gap(px(4.))
-                    .child(chip("relay-suggest", tr("relay.suggest"), false).on_click(
-                        cx.listener(|this, _, window, cx| this.relay_suggest(window, cx)),
-                    ))
+                    .child(
+                        chip(
+                            "relay-advanced",
+                            format!("{} {}", if ui.advanced { "▾" } else { "▸" }, tr("relay.connection")),
+                            ui.advanced,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.relay.advanced = !this.relay.advanced;
+                            cx.notify();
+                        })),
+                    )
                     .child(
                         chip("relay-start", tr("relay.start"), true)
-                            .on_click(cx.listener(|this, _, _, cx| this.relay_start(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.relay_start(window, cx))),
                     ),
             )
+            .when(ui.advanced, |d| d.child(advanced))
     }
 
     fn render_relay_job(&self, i: usize, cx: &Context<Self>) -> Div {
@@ -631,6 +1015,7 @@ impl CozzleApp {
             _ => theme::deleted(),
         };
         let running = job.status == Status::Running;
+        let stoppable = job.holds_worktree();
         let resumable = matches!(job.status, Status::Paused | Status::Stopped | Status::Blocked) && !(job.status == Status::Stopped && job.run.is_none());
         let paths: Vec<(&'static str, String)> = [
             ("relay.analysis", job.analysis.clone()),
@@ -645,7 +1030,21 @@ impl CozzleApp {
         .collect();
         let session = |role: Role| {
             let s = job.session(role);
-            format!("{} · {}", s.title, s.tab.map_or("—".to_owned(), |t| t.to_string()))
+            let line = caption(format!(
+                "{}: {} · {}",
+                cli_label(role),
+                s.title,
+                s.tab.map_or("—".to_owned(), |t| t.to_string())
+            ));
+            match s.tab {
+                Some(tab) => div()
+                    .id(SharedString::from(format!("relay-session-{}", cli_of(role))))
+                    .cursor_pointer()
+                    .child(line)
+                    .on_click(cx.listener(move |this, _, window, cx| this.relay_show(tab, window, cx)))
+                    .into_any_element(),
+                None => line.into_any_element(),
+            }
         };
         div()
             .flex()
@@ -657,8 +1056,12 @@ impl CozzleApp {
             .children(job.note.as_ref().map(|n| {
                 div().text_size(px(12.)).text_color(theme::text_secondary()).child(note_text(n))
             }))
-            .child(caption(format!("{}: {}", Agent::Codex.label(), session(Role::Codex))))
-            .child(caption(format!("{}: {}", Agent::Claude.label(), session(Role::Claude))))
+            .child(session(Role::Codex))
+            .child(session(Role::Claude))
+            .when(!job.criteria.is_empty(), |d| {
+                d.child(caption(tr("relay.criteria")))
+                    .children(job.criteria.lines().map(|c| div().text_size(px(12.)).child(format!("• {c}"))))
+            })
             .when(!running && job.status != Status::Passed, |d| {
                 d.child(caption(tr("relay.repick")))
                     .child(self.relay_session_chips(CODEX, job.codex.tab, move |this, tab, cx| {
@@ -672,10 +1075,11 @@ impl CozzleApp {
                 div()
                     .flex()
                     .gap(px(4.))
-                    .when(running, |d| {
+                    .when(stoppable, |d| {
                         d.child(chip("relay-stop", tr("relay.stop"), false).on_click(cx.listener(move |this, _, _, cx| {
                             this.relay.jobs[i].stop();
-                            if let Err(error) = this.relay.jobs[i].save() {
+                            let job = &this.relay.jobs[i];
+                            if let Err(error) = job.save().and_then(|()| relay::update_shared_job(job)) {
                                 eprintln!("cozzle: relay: {error}");
                             }
                             cx.notify();

@@ -55,6 +55,7 @@ Limits, because an agent can be steered by text it read: at most 4 agents per ca
 <relay>
 A message that starts with `[cozzle relay]` comes from a Relay job the user started in the Agent panel: cozzle passes one job between a Codex session (analysis, review) and a Claude Code session (implementation) in a fixed order.
 - Read the brief it points to once; it has your role and the result format. Do the step the message names, then write the result JSON last, at the "write result" path, with the run id copied exactly, because cozzle moves on only when your turn ends and that file names this run.
+- For new jobs, read the worktree-root `SHARED.md` on every step. Resolve relative paths from that root; when a listed resource is a folder, find only files relevant to the current request. Keep the job's artifact list current as outputs appear.
 - Do not type into the other session or ask it for status, because cozzle sends the next step itself. If you cannot go on, write the result with status "blocked" (or verdict "BLOCKED") and the reason.
 </relay>
 

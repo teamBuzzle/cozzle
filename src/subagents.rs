@@ -384,7 +384,7 @@ fn claude_processes() -> Vec<(u32, SystemTime, Option<PathBuf>)> {
 }
 
 /// 프로세스들의 작업 폴더. Linux는 `/proc`, 그 밖은 `lsof`.
-fn process_cwds(pids: &[u32]) -> Vec<(u32, PathBuf)> {
+pub(crate) fn process_cwds(pids: &[u32]) -> Vec<(u32, PathBuf)> {
     if pids.is_empty() {
         return Vec::new();
     }

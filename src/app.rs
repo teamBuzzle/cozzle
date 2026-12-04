@@ -8106,12 +8106,12 @@ impl CozzleApp {
             .mt(px(4.))
             .children(AgentTab::ALL.into_iter().map(|tab| {
                 underline_tab(tab.label(), tab == self.agent_tab).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                    move |this, _, window, cx| {
                         this.agent_tab = tab;
                         match tab {
                             AgentTab::Config => this.reload_agent_config(cx),
                             AgentTab::Sessions => this.reload_sessions(cx),
-                            AgentTab::Relay => this.reload_relay(),
+                            AgentTab::Relay => this.reload_relay(window, cx),
                         }
                         cx.notify();
                     },

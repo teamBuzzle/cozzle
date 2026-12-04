@@ -7,9 +7,11 @@
 #     `claude` (reports UserPromptSubmit and Stop through `cozzle-cli agent-hook`, like Claude Code's
 #     hooks). Each fake answers a `[cozzle relay]` message by writing the step's files. Then:
 #     (a) job 1 runs analyze → implement → review REWORK → implement (round 1) → review PASS
-#     (b) each session got its brief once, and later messages stayed short
+#     (b) each session got its brief once, later messages stayed short, and they name files by absolute path
 #     (c) job 2 stops on a BLOCKED review with the reason
 #     (d) `.ade/` ignores itself for Git, and the audit log has relay.send events without the text
+#     (e) job 3 has no free session to take: it starts both, Codex with the first step as its launch prompt,
+#         and runs to PASS
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -37,12 +39,15 @@ printf '{"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-00000000
 exec 3>>"$log"
 ev() { printf '{"type":"event_msg","payload":{"type":"%s"}}\n' "$1" >&3; }
 echo "fake codex ready"
-while IFS= read -r line; do
-  line=$(printf '%s' "$line" | tr -d '\033' | sed 's/\[20[01]~//g')
+handle() {
+  line=$(printf '%s' "$1" | tr -d '\033' | sed 's/\[20[01]~//g')
+  printf '%s\n' "$line" >> "$HOME/codex-input"
   case $line in
     *"[cozzle relay]"*)
       run=$(printf '%s' "$line" | sed -n 's/.* run \([^ ]*\) .*/\1/p')
       step=$(printf '%s' "$line" | sed -n 's/.* step \([a-z]*\) .*/\1/p') ;;
+    "write the artifact list"*) list=${line##*: } ;;
+    "artifact list: "*) list=${line#artifact list: } ;;
     "write instruction for Claude: "*) out=${line#write instruction for Claude: } ;;
     "write rework instruction if REWORK: "*) out=${line#write rework instruction if REWORK: } ;;
     "write result: "*)
@@ -50,6 +55,8 @@ while IFS= read -r line; do
       ev task_started
       sleep 1
       if [ "$step" = analyze ]; then
+        printf '# fake design\n' > "$PWD/design-$run.md"
+        printf '[{"path":"%s","kind":"design","note":"fake"}]\n' "$PWD/design-$run.md" > "$list"
         printf 'Add the fake button.\n' > "$out"
         printf '{"run_id":"%s","step":"analyze","status":"done","instruction":"%s"}\n' "$run" "$out" > "$result"
       else
@@ -66,7 +73,17 @@ while IFS= read -r line; do
       echo "codex wrote $result"
       ev task_complete ;;
   esac
+}
+# A session cozzle started gets its first step after the launch flags (`codex ... -- "<prompt>"`).
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = -- ]; then
+    shift
+    [ "$#" -gt 0 ] && printf '%s\n' "$1" | while IFS= read -r l; do handle "$l"; done
+    break
+  fi
+  shift
 done
+while IFS= read -r l; do handle "$l"; done
 SH
 cat > "$tmp/stub/claude" <<'SH'
 #!/bin/sh
@@ -76,6 +93,7 @@ hook '{"hook_event_name":"SessionStart","session_id":"fake-claude-1"}'
 echo "fake claude ready"
 while IFS= read -r line; do
   line=$(printf '%s' "$line" | tr -d '\033' | sed 's/\[20[01]~//g')
+  printf '%s\n' "$line" >> "$HOME/claude-input"
   case $line in
     *"[cozzle relay]"*) run=$(printf '%s' "$line" | sed -n 's/.* run \([^ ]*\) .*/\1/p') ;;
     "write result: "*)
@@ -134,31 +152,34 @@ as tab status "$cl" | grep -q 'agent: claude' && ok "tab $cl is seen as Claude C
 sleep 3
 
 # (a) A full job with one rework round.
-printf 'REWORK\nPASS\n' > "$tmp/home/verdicts"
-send "relay-start $cx $cl SR_FAKE_001 Add a fake button"
-if wait_status SR_FAKE_001 passed; then
-  state=$ws/.ade/SR_FAKE_001/state.json
+printf 'REWORK\nPASS\nBLOCKED\n' > "$tmp/home/verdicts"
+send "relay-start $cx $cl Add a fake button"
+wait_file "$ws/.ade/TASK001/state.json"
+send "relay-start $cx $cl Another fake change"
+wait_status TASK002 queued && ok "a: next request waits in the same worktree" || no "a: request was not queued"
+if wait_status TASK001 passed; then
+  state=$ws/.ade/TASK001/state.json
   steps=$(jq -r '[.history[] | "\(.step):\(.round):\(.outcome)"] | join(" ")' "$state")
   [ "$steps" = "analyze:0:done implement:0:done review:0:REWORK implement:1:done review:1:PASS" ] \
     && ok "a: analyze → implement → REWORK → implement r1 → PASS" || no "a: history $steps"
   [ "$(jq -r .round "$state")" = 1 ] && ok "a: one rework round" || no "a: round $(jq -r .round "$state")"
+  [ "$(jq -r .name "$state")" = "작업 001" ] && ok "a: numbered job name" || no "a: name $(jq -r .name "$state")"
+  grep -q 'TASK001' "$ws/SHARED.md" && ok "a: SHARED.md lists the job" || no "a: no job in SHARED.md"
 else
   no "a: job 1 did not pass"
 fi
 
 # (b) Briefs once per session, short messages after.
-codex_screen=$(as tab read "$cx" --scrollback --lines 400)
-claude_screen=$(as tab read "$cl" --scrollback --lines 400)
-[ "$(printf '%s\n' "$codex_screen" | grep -c 'brief-codex.md')" = 1 ] && ok "b: Codex got its brief once" || no "b: Codex briefs $(printf '%s\n' "$codex_screen" | grep -c 'brief-codex.md')"
-[ "$(printf '%s\n' "$claude_screen" | grep -c 'brief-claude.md')" = 1 ] && ok "b: Claude got its brief once" || no "b: Claude briefs"
-[ "$(printf '%s\n' "$claude_screen" | grep -c 'claude wrote')" = 2 ] && ok "b: Claude ran twice, not more" || no "b: Claude runs $(printf '%s\n' "$claude_screen" | grep -c 'claude wrote')"
+[ "$(grep -c 'TASK001/brief-codex.md' "$tmp/home/codex-input")" = 1 ] && ok "b: Codex got its brief once for TASK001" || no "b: Codex briefs for TASK001"
+[ "$(grep -c 'TASK001/brief-claude.md' "$tmp/home/claude-input")" = 1 ] && ok "b: Claude got its brief once for TASK001" || no "b: Claude briefs for TASK001"
+[ "$(jq '[.history[] | select(.step == "implement")] | length' "$ws/.ade/TASK001/state.json")" = 2 ] && ok "b: Claude ran twice for TASK001" || no "b: Claude runs for TASK001"
+grep -q "read instruction: /" "$tmp/home/claude-input" && ok "b: paths are absolute" || no "b: relative paths"
+[ -s "$ws/.ade/TASK001/prompts/rework.md" ] && ok "b: prompts fixed in the job" || no "b: no prompts/rework.md"
 
 # (c) A BLOCKED review stops the job with the reason.
-printf 'BLOCKED\n' > "$tmp/home/verdicts"
-send "relay-start $cx $cl SR_FAKE_002 Another fake change"
-if wait_status SR_FAKE_002 blocked; then
-  jq -e '.note.key == "relay.note.blocked" and .note.detail == "fake system down"' "$ws/.ade/SR_FAKE_002/state.json" > /dev/null \
-    && ok "c: blocked with the reason" || no "c: note $(jq -c .note "$ws/.ade/SR_FAKE_002/state.json")"
+if wait_status TASK002 blocked; then
+  jq -e '.note.key == "relay.note.blocked" and .note.detail == "fake system down"' "$ws/.ade/TASK002/state.json" > /dev/null \
+    && ok "c: blocked with the reason" || no "c: note $(jq -c .note "$ws/.ade/TASK002/state.json")"
 else
   no "c: job 2 did not block"
 fi
@@ -168,5 +189,20 @@ fi
 log=$tmp/home/.config/cozzle/audit.jsonl
 [ "$(jq -s '[.[] | select(.event == "relay.send")] | length' "$log")" -ge 7 ] && ok "d: relay.send audited" || no "d: relay.send events"
 grep -q 'write result' "$log" && no "d: message text in the audit log" || ok "d: message text left out"
+
+# (e) With no agent tab left, a job started from the request alone starts both sessions itself.
+as tab close "$cx" > /dev/null; as tab close "$cl" > /dev/null
+sleep 2
+ws=$tmp/second-app
+mkdir -p "$ws"
+as workspace open "$ws" > /dev/null
+printf 'PASS\n' > "$tmp/home/verdicts"
+send "relay-start - - A third fake change"
+if wait_status TASK001 passed; then
+  jq -e '.codex.pid != null and .claude.pid != null and (.history | length) == 3' "$ws/.ade/TASK001/state.json" > /dev/null \
+    && ok "e: started both sessions and passed" || no "e: state $(jq -c '{codex, claude, history}' "$ws/.ade/TASK001/state.json")"
+else
+  no "e: job 3 did not pass"
+fi
 
 exit $fail

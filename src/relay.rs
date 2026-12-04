@@ -14,7 +14,8 @@
 //! run: a run's completion is consumed once (`handled`) and every send makes a new run id.
 //!
 //! State and handoff files live in `<work folder>/.ade/<job id>/` (`state.json`, `request.md`, the role
-//! briefs and `runs/<run id>.*`). The folder ignores itself for Git (`.ade/.gitignore` is `*`). The
+//! briefs, `prompts/<step>.md`, the artifact list `artifacts.json` and `runs/<run id>.*`). Messages are
+//! the step's prompt template with only its `{{variables}}` filled in, and name files by absolute path. The folder ignores itself for Git (`.ade/.gitignore` is `*`). The
 //! project's own analysis, design and flow documents stay where they are and are only referenced.
 
 use std::fs;
@@ -23,9 +24,13 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 pub const DIR: &str = ".ade";
+pub const SHARED: &str = "SHARED.md";
 pub const MAX_REWORK: u32 = 3;
 /// After a send, how long a session may stay idle without starting a turn (the paste was not taken).
 const NO_START_MS: u64 = 90_000;
+/// A session cozzle started takes its first message as the launch prompt; the user may first have to
+/// trust the folder there, so its turn may start much later.
+const LAUNCH_START_MS: u64 = 600_000;
 /// After work, how long a session may stay idle without a completion signal (Esc, a crash in the turn).
 const QUIET_END_MS: u64 = 30_000;
 /// File times can trail the send by the clock's rounding.
@@ -69,6 +74,8 @@ impl Step {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
+    /// A request saved while another job in the worktree is running.
+    Queued,
     /// Running: the code sends and watches.
     Running,
     /// Something needs the user (see `note`); nothing is sent until Resume.
@@ -83,6 +90,7 @@ pub enum Status {
 impl Status {
     pub fn name(self) -> &'static str {
         match self {
+            Status::Queued => "queued",
             Status::Running => "running",
             Status::Paused => "paused",
             Status::Stopped => "stopped",
@@ -93,6 +101,7 @@ impl Status {
 
     fn parse(text: &str) -> Status {
         match text {
+            "queued" => Status::Queued,
             "running" => Status::Running,
             "stopped" => Status::Stopped,
             "blocked" => Status::Blocked,
@@ -125,6 +134,8 @@ pub struct Run {
     pub quiet_since: Option<u64>,
     /// The completion signal arrived; the result file is what remains to check.
     pub ended: bool,
+    /// Sent as the launch prompt of a session cozzle started (`Job::launch`).
+    pub launched: bool,
 }
 
 /// What the app saw of one session this tick.
@@ -139,6 +150,11 @@ pub struct Seen {
     pub done: Option<Done>,
     /// Codex: the session record (`rollout-*.jsonl`) the process has open.
     pub log: Option<PathBuf>,
+    /// Claude Code: no cozzle hook record yet, so it may still show a dialog (folder trust) that a typed
+    /// message would answer.
+    pub starting: bool,
+    /// The agent process's own working folder, when it could be read.
+    pub cwd: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -176,6 +192,8 @@ pub struct Job {
     pub analysis: String,
     pub design: String,
     pub flow: String,
+    /// New jobs use the worktree's SHARED.md; older saved jobs keep their original prompts.
+    pub shared: bool,
     /// The instruction Claude implements next (from the analysis or a REWORK review).
     pub instruction: String,
     pub max_rework: u32,
@@ -225,6 +243,10 @@ pub const NOTES: &[&str] = &[
     "relay.note.apply_unknown",
     "relay.note.restarted",
     "relay.note.policy",
+    "relay.note.launching",
+    "relay.note.shared_conflict",
+    "relay.note.queued",
+    "relay.note.pick",
     "relay.err.id",
     "relay.err.request",
     "relay.err.sessions",
@@ -236,6 +258,8 @@ pub const NOTES: &[&str] = &[
     "relay.err.busy",
     "relay.err.in_use",
     "relay.err.open",
+    "relay.err.choose",
+    "relay.err.launch",
 ];
 
 pub fn note(key: &'static str, detail: impl Into<String>) -> Note {
@@ -254,6 +278,133 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
+}
+
+pub fn default_shared() -> Value {
+    json!({
+        "version": 1,
+        "resources": [],
+        "prompts": {
+            "analyze": ".ade/prompts/analyze.md",
+            "implement": ".ade/prompts/implement.md",
+            "review": ".ade/prompts/review.md",
+            "rework": ".ade/prompts/rework.md"
+        },
+        "sessions": {"codex_pid": null, "claude_pid": null},
+        "max_rework": MAX_REWORK,
+        "jobs": {}
+    })
+}
+
+/// SHARED.md keeps a machine-readable block so external edits can be loaded without losing notes.
+pub fn read_shared(root: &Path) -> Result<(String, Value), String> {
+    let path = root.join(SHARED);
+    if path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{} is a symlink", path.display()));
+    }
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((String::new(), default_shared())),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let start = text.find("```json\n").ok_or_else(|| format!("{} has no Relay JSON block", path.display()))? + 8;
+    let end = text[start..].find("\n```").ok_or_else(|| format!("{} has no closing JSON fence", path.display()))? + start;
+    let mut value: Value = serde_json::from_str(&text[start..end]).map_err(|e| format!("{}: {e}", path.display()))?;
+    // Older files kept pre-analysis, design and flow apart from the rest; they are one list now.
+    if let Some(old) = value["resources"].as_object() {
+        let mut list: Vec<Value> = ["analysis", "design", "flow"].iter().map(|k| &old[*k])
+            .filter(|item| item["path"].as_str().is_some_and(|p| !p.trim().is_empty()))
+            .cloned().collect();
+        list.extend(old.get("other").and_then(Value::as_array).cloned().unwrap_or_default());
+        value["resources"] = json!(list);
+    }
+    if value["version"] != 1 || !value["resources"].is_array() || !value["prompts"].is_object() {
+        return Err(format!("{} has an unsupported Relay configuration", path.display()));
+    }
+    Ok((text, value))
+}
+
+pub fn write_shared(root: &Path, expected: &str, value: &Value) -> Result<String, String> {
+    let (current, _) = read_shared(root)?;
+    if current != expected {
+        return Err(format!("{} changed outside cozzle; reload the connection settings", root.join(SHARED).display()));
+    }
+    let json = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    let text = if current.is_empty() {
+        format!("# Relay shared resources\n\nPaths are relative to this worktree root. Edit the JSON block to change the saved connection.\n\n```json\n{json}\n```\n")
+    } else {
+        let start = current.find("```json\n").unwrap() + 8;
+        let end = current[start..].find("\n```").unwrap() + start;
+        format!("{}{}{}", &current[..start], json, &current[end..])
+    };
+    if text != current {
+        let part = root.join(format!("{SHARED}.{}.part", std::process::id()));
+        fs::write(&part, &text)
+            .and_then(|()| fs::rename(&part, root.join(SHARED)))
+            .map_err(|e| format!("{}: {e}", root.join(SHARED).display()))?;
+    }
+    Ok(text)
+}
+
+/// Existing shared material and prompt files must resolve inside the worktree.
+pub fn resource_path(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let candidate = if Path::new(path).is_absolute() { PathBuf::from(path) } else { root.join(path) };
+    let resolved = dunce::canonicalize(&candidate).map_err(|e| format!("{}: {e}", candidate.display()))?;
+    let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
+    if !resolved.starts_with(&root) {
+        return Err(format!("{} is outside the worktree", candidate.display()));
+    }
+    Ok(resolved)
+}
+
+pub fn ensure_prompt_files(root: &Path, config: &Value) -> Result<(), String> {
+    let defaults = root.join(DIR).join("prompts");
+    fs::create_dir_all(&defaults).map_err(|e| e.to_string())?;
+    if !dunce::canonicalize(&defaults).map_err(|e| e.to_string())?.starts_with(dunce::canonicalize(root).map_err(|e| e.to_string())?) {
+        return Err(format!("{} is outside the worktree", defaults.display()));
+    }
+    for (name, builtin) in SHARED_TEMPLATES {
+        let configured = config["prompts"][*name].as_str().unwrap_or_default();
+        if configured.is_empty() { return Err(format!("prompt path missing: {name}")); }
+        let path = root.join(configured);
+        if configured == format!(".ade/prompts/{name}.md") && !path.exists() {
+            fs::write(&path, builtin).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        let resolved = resource_path(root, configured)?;
+        if !resolved.is_file() {
+            return Err(format!("prompt is not a file: {configured}"));
+        }
+        if !fs::read_to_string(&resolved).map_err(|e| e.to_string())?.contains("{{shared}}") {
+            return Err(format!("prompt must include {{{{shared}}}}: {configured}"));
+        }
+    }
+    Ok(())
+}
+
+pub fn update_shared_job(job: &Job) -> Result<(), String> {
+    if !job.shared { return Ok(()); }
+    let (raw, mut shared) = read_shared(&job.root)?;
+    let artifacts = job.read_manifest(false).unwrap_or_default().into_iter().map(|item| item["path"].clone()).collect::<Vec<_>>();
+    let results = job.history.iter().filter_map(|h| h["run"].as_str().map(|run| format!(".ade/{}/runs/{run}.json", job.id))).collect::<Vec<_>>();
+    let rework = job.history.iter().filter(|h| h["outcome"] == "REWORK")
+        .filter_map(|h| h["run"].as_str().map(|run| format!(".ade/{}/runs/{run}.rework.md", job.id))).collect::<Vec<_>>();
+    let current_result = job.run.as_ref().map(|run| format!(".ade/{}/runs/{}.json", job.id, run.id));
+    let current_rework = job.run.as_ref().filter(|run| run.step == Step::Review)
+        .map(|run| format!(".ade/{}/runs/{}.rework.md", job.id, run.id));
+    shared["jobs"][&job.id] = json!({
+        "request": format!(".ade/{}/request.md", job.id),
+        "artifacts_list": format!(".ade/{}/artifacts.json", job.id),
+        "artifacts": artifacts,
+        "results": results,
+        "rework_instructions": rework,
+        "current_result": current_result,
+        "current_rework_instruction": current_rework,
+        "status": job.status.name()
+    });
+    if job.codex.pid.is_some() { shared["sessions"]["codex_pid"] = json!(job.codex.pid); }
+    if job.claude.pid.is_some() { shared["sessions"]["claude_pid"] = json!(job.claude.pid); }
+    write_shared(&job.root, &raw, &shared)?;
+    Ok(())
 }
 
 fn mtime_ms(path: &Path) -> Option<u64> {
@@ -288,6 +439,7 @@ impl Job {
             analysis: paths[0].trim().to_owned(),
             design: paths[1].trim().to_owned(),
             flow: paths[2].trim().to_owned(),
+            shared: false,
             instruction: String::new(),
             max_rework,
             round: 0,
@@ -305,9 +457,15 @@ impl Job {
         }
     }
 
-    /// `.ade/<id>` relative to the work folder: how paths appear in messages.
+    /// `<work folder>/.ade/<id>` as an absolute path: how paths appear in messages, so both sessions
+    /// read the same files whatever folder they are in.
     pub fn rel(&self) -> String {
-        format!("{DIR}/{}", self.id)
+        self.dir().to_string_lossy().into_owned()
+    }
+
+    /// The artifact list Codex writes and both agents keep current (absolute path).
+    pub fn manifest_path(&self) -> String {
+        format!("{}/artifacts.json", self.rel())
     }
 
     pub fn dir(&self) -> PathBuf {
@@ -355,10 +513,12 @@ impl Job {
         if self.request.is_empty() {
             return Err(note("relay.err.request", ""));
         }
-        if self.codex.pid.is_none() || self.claude.pid.is_none() {
+        // A session cozzle starts for the job has a tab but no agent process yet.
+        let bound = |s: &Session| s.pid.is_some() || s.tab.is_some();
+        if !bound(&self.codex) || !bound(&self.claude) {
             return Err(note("relay.err.sessions", ""));
         }
-        if self.codex.pid == self.claude.pid {
+        if self.codex.pid.is_some() && self.codex.pid == self.claude.pid {
             return Err(note("relay.err.same", ""));
         }
         if self.dir().join("state.json").exists() {
@@ -371,9 +531,50 @@ impl Job {
         self.save().map_err(|e| note("relay.err.write", e))
     }
 
+    pub fn queue_request(&mut self) -> Result<(), Note> {
+        self.start()?;
+        self.status = Status::Queued;
+        self.save().map_err(|e| note("relay.err.write", e))
+    }
+
+    /// A running, paused or blocked job keeps its worktree: a request queued there waits for it.
+    pub fn holds_worktree(&self) -> bool {
+        matches!(self.status, Status::Running | Status::Paused | Status::Blocked)
+    }
+
+    /// Notes the job a queued request waits for. True when the note changed (and needs saving).
+    pub fn wait_behind(&mut self, other: &Job, status: &str) -> bool {
+        let waiting = Some(note("relay.note.queued", format!("{} · {status}", other.id)));
+        let changed = self.note != waiting;
+        self.note = waiting;
+        changed
+    }
+
+    /// Resume of a queued job that paused before its first message: it queues again so its sessions are
+    /// picked again (the ones the user picked on it first). False once anything was sent.
+    pub fn requeue(&mut self) -> bool {
+        let unsent = self.run.as_ref().is_some_and(|r| r.sent_at.is_none() && !r.launched);
+        if self.status != Status::Paused || !self.history.is_empty() || !unsent {
+            return false;
+        }
+        self.status = Status::Queued;
+        self.note = None;
+        true
+    }
+
+    pub fn activate(&mut self, codex: Session, claude: Session) -> Result<(), String> {
+        self.codex = codex;
+        self.claude = claude;
+        self.status = Status::Running;
+        self.note = None;
+        self.save()
+    }
+
     fn write_files(&self) -> Result<(), String> {
         let dir = self.dir();
-        fs::create_dir_all(dir.join("runs")).map_err(|e| format!("{}: {e}", dir.display()))?;
+        fs::create_dir_all(self.root.join(DIR)).map_err(|e| e.to_string())?;
+        fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        fs::create_dir(dir.join("runs")).map_err(|e| format!("{}: {e}", dir.display()))?;
         // The run files hold a real job's data: keep them out of every commit.
         let ignore = self.root.join(DIR).join(".gitignore");
         if !ignore.exists() {
@@ -386,20 +587,45 @@ impl Job {
                 format!("- {label}: {value}\n")
             }
         };
-        let request = format!(
-            "# {} {}\n\n## Request\n\n{}\n\n## Done when\n\n{}\n\n## Documents\n\n{}{}{}- max rework rounds: {}\n",
-            self.id,
-            self.name,
-            self.request,
-            if self.criteria.is_empty() { "(not given)" } else { &self.criteria },
-            line("pre-analysis", &self.analysis),
-            line("design", &self.design),
-            line("flow", &self.flow),
-            self.max_rework,
-        );
+        let request = if self.shared {
+            format!("# {} {}\n\n## Request\n\n{}\n", self.id, self.name, self.request)
+        } else {
+            format!(
+                "# {} {}\n\n## Request\n\n{}\n\n## Done when\n\n{}\n\n## Documents\n\n{}{}{}- max rework rounds: {}\n",
+                self.id, self.name, self.request,
+                if self.criteria.is_empty() { "(not given: derive them from the request in the analysis)" } else { &self.criteria },
+                line("pre-analysis", &self.analysis), line("design", &self.design), line("flow", &self.flow), self.max_rework,
+            )
+        };
         fs::write(dir.join("request.md"), request).map_err(|e| e.to_string())?;
-        fs::write(dir.join("brief-codex.md"), CODEX_BRIEF).map_err(|e| e.to_string())?;
-        fs::write(dir.join("brief-claude.md"), CLAUDE_BRIEF).map_err(|e| e.to_string())?;
+        if self.shared { fs::write(dir.join("artifacts.json"), "[]\n").map_err(|e| e.to_string())?; }
+        let codex_brief = if self.shared { SHARED_CODEX_BRIEF } else { CODEX_BRIEF };
+        let claude_brief = if self.shared { SHARED_CLAUDE_BRIEF } else { CLAUDE_BRIEF };
+        fs::write(dir.join("brief-codex.md"), codex_brief)
+            .map_err(|e| e.to_string())?;
+        fs::write(dir.join("brief-claude.md"), claude_brief)
+            .map_err(|e| e.to_string())?;
+        // The prompts are fixed for the job when it starts: the project's own, else the built-in ones.
+        fs::create_dir_all(dir.join("prompts")).map_err(|e| e.to_string())?;
+        for (name, builtin) in TEMPLATES {
+            let own = if self.shared {
+                let (_, config) = read_shared(&self.root)?;
+                let configured = config["prompts"][*name].as_str().unwrap_or_default();
+                if configured.is_empty() { return Err(format!("prompt path missing: {name}")); }
+                resource_path(&self.root, configured)?
+            } else {
+                self.root.join(PROMPTS).join(format!("{name}.md"))
+            };
+            let text = if self.shared {
+                fs::read_to_string(&own).map_err(|e| format!("{}: {e}", own.display()))?
+            } else {
+                fs::read_to_string(&own)
+                    .ok()
+                    .filter(|t| !t.trim().is_empty() && t.len() <= 64 * 1024)
+                    .unwrap_or_else(|| (*builtin).to_owned())
+            };
+            fs::write(dir.join("prompts").join(format!("{name}.md")), text).map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 
@@ -415,7 +641,19 @@ impl Job {
             saw_busy: false,
             quiet_since: None,
             ended: false,
+            launched: false,
         });
+    }
+
+    /// The current run goes in as the launch prompt of a session cozzle starts in a new tab; its agent
+    /// process is bound when it shows up there (`tick`).
+    pub fn launch(&mut self, now: u64) -> String {
+        let text = self.message(true);
+        if let Some(run) = &mut self.run {
+            run.sent_at = Some(now);
+            run.launched = true;
+        }
+        text
     }
 
     /// Stops sending. A turn already running is not cancelled; its result is checked on Resume.
@@ -431,6 +669,7 @@ impl Job {
     /// False when there is nothing to resume (passed, or stopped at the rework limit).
     pub fn resume(&mut self) -> bool {
         match self.status {
+            Status::Queued => return false,
             Status::Passed => return false,
             Status::Running => return true,
             Status::Stopped if self.run.is_none() => return false,
@@ -461,16 +700,47 @@ impl Job {
             Role::Codex => codex,
             Role::Claude => claude,
         };
+        // A session cozzle started is bound to its agent process once that shows up in its tab.
+        for (r, s) in [(Role::Codex, codex), (Role::Claude, claude)] {
+            if self.session(r).pid.is_none()
+                && let Some(pid) = s.pid
+            {
+                self.session_mut(r).pid = Some(pid);
+                if r == role && run.launched {
+                    self.briefed.push(pid);
+                }
+            }
+        }
         if run.ended {
             self.finish(now);
+            return None;
+        }
+        let launching = run.launched && !run.saw_busy;
+        let waited = now.saturating_sub(run.sent_at.unwrap_or(now));
+        if launching && seen.pid.is_none() && self.session(role).pid.is_none() && waited < LAUNCH_START_MS {
+            self.note = Some(note("relay.note.launching", self.session(role).title.clone()));
             return None;
         }
         if seen.pid.is_none() || seen.pid != self.session(role).pid {
             self.pause(Status::Paused, "relay.note.gone", "");
             return None;
         }
+        // Both sessions must work in the job's folder, so they read and write the same files.
+        for s in [codex, claude] {
+            if let Some(cwd) = &s.cwd
+                && dunce::canonicalize(cwd).ok().as_deref() != Some(self.root.as_path())
+            {
+                self.pause(Status::Paused, "relay.err.cwd", cwd.to_string_lossy());
+                return None;
+            }
+        }
+        let other = match role {
+            Role::Codex => claude,
+            Role::Claude => codex,
+        };
         let Some(sent_at) = run.sent_at else {
-            if seen.busy || seen.asking.is_some() {
+            // One agent works at a time: the other session must be idle too.
+            if seen.busy || seen.asking.is_some() || seen.starting || other.busy || other.asking.is_some() {
                 self.note = Some(note("relay.note.wait_free", ""));
                 return None;
             }
@@ -480,8 +750,10 @@ impl Job {
             Role::Claude => (false, claude_end(seen.done, sent_at)),
             Role::Codex => codex_turn(&run, seen.log.as_deref()),
         };
-        // Codex writes its own end or abort event, so a turn it started is working until then.
-        let active = seen.busy || seen.asking.is_some() || started;
+        // Codex writes its own end or abort event, so a turn it started is working until then. A session
+        // cozzle launched first shows its own dialogs (folder trust, hook review): until its turn starts,
+        // only the start event counts as work there.
+        let active = started || (!launching && (seen.busy || seen.asking.is_some()));
         let run = self.run.as_mut()?;
         if active {
             run.saw_busy = true;
@@ -501,8 +773,11 @@ impl Job {
             None if quiet.is_some_and(|q| q >= QUIET_END_MS) => {
                 self.pause(Status::Paused, "relay.note.no_end", "");
             }
-            None if quiet.is_none() && now.saturating_sub(sent_at) >= NO_START_MS => {
+            None if quiet.is_none() && waited >= if launching { LAUNCH_START_MS } else { NO_START_MS } => {
                 self.pause(Status::Paused, "relay.note.no_start", "");
+            }
+            None if launching && quiet.is_none() => {
+                self.note = Some(note("relay.note.launching", self.session(role).title.clone()));
             }
             None => self.note = None,
         }
@@ -528,46 +803,59 @@ impl Job {
         Send { role, text }
     }
 
-    /// The short message for the current run. Only the first message to a session points at its brief.
+    /// The message for the current run: the job's prompt template for the step with only its variables
+    /// filled in. Only the first message to a session points at its brief.
     pub fn message(&self, brief: bool) -> String {
         let Some(run) = &self.run else { return String::new() };
         let rel = self.rel();
-        let mut lines = vec![format!(
-            "[cozzle relay] job {} · run {} · step {} · round {}{}",
-            self.id,
-            run.id,
-            run.step.name(),
-            run.round,
-            if run.round == 0 { "" } else { " (rework)" },
-        )];
-        if brief {
-            let who = match run.step.role() {
-                Role::Codex => "codex",
-                Role::Claude => "claude",
-            };
-            lines.push(format!("brief (read once, it has your role and the result format): {rel}/brief-{who}.md"));
-        }
-        match run.step {
-            Step::Analyze => {
-                lines.push(format!("request: {rel}/request.md"));
-                lines.push(format!("write instruction for Claude: {}", self.run_path(&run.id, ".instruction.md")));
-            }
-            Step::Implement => {
-                lines.push(format!("read instruction: {}", self.instruction));
-            }
-            Step::Review => {
-                lines.push(format!("request: {rel}/request.md"));
-                if let Some(done) = &self.last_implement {
-                    lines.push(format!("implementation result: {done}"));
-                }
-                if let Some(last) = &self.last_review {
-                    lines.push(format!("your previous review (do not repeat resolved items): {last}"));
-                }
-                lines.push(format!("write rework instruction if REWORK: {}", self.run_path(&run.id, ".rework.md")));
-            }
-        }
-        lines.push(format!("write result: {}", self.result_path(&run.id)));
-        lines.join("\n")
+        let name = match run.step {
+            Step::Implement if run.round > 0 => "rework",
+            step => step.name(),
+        };
+        let template = fs::read_to_string(self.dir().join("prompts").join(format!("{name}.md")))
+            .ok()
+            .or_else(|| TEMPLATES.iter().find(|(n, _)| *n == name).map(|(_, t)| (*t).to_owned()))
+            .unwrap_or_default();
+        let who = match run.step.role() {
+            Role::Codex => "codex",
+            Role::Claude => "claude",
+        };
+        let path = |p: &str| self.abs(p).to_string_lossy().into_owned();
+        let instruction = match run.step {
+            Step::Analyze => self.run_path(&run.id, ".instruction.md"),
+            _ => path(&self.instruction),
+        };
+        let vars = [
+            ("job", self.id.clone()),
+            ("run", run.id.clone()),
+            ("round", run.round.to_string()),
+            ("workdir", self.root.to_string_lossy().into_owned()),
+            ("request", format!("{rel}/request.md")),
+            (
+                "brief",
+                if brief {
+                    format!("brief (read once, it has your role and the result format): {rel}/brief-{who}.md")
+                } else {
+                    String::new()
+                },
+            ),
+            ("artifacts", self.manifest_path()),
+            ("shared", if self.shared {
+                format!("read SHARED.md and only the relevant current files under its paths: {}", self.root.join(SHARED).display())
+            } else { String::new() }),
+            ("instruction", instruction),
+            ("implementation", self.last_implement.as_deref().map(path).unwrap_or_default()),
+            (
+                "previous_review",
+                self.last_review
+                    .as_deref()
+                    .map(|p| format!("your previous review (do not repeat resolved items): {}", path(p)))
+                    .unwrap_or_default(),
+            ),
+            ("rework", self.run_path(&run.id, ".rework.md")),
+            ("result", self.result_path(&run.id)),
+        ];
+        render(&template, &vars)
     }
 
     /// The run's turn ended: check its result once and move on, or pause with the reason.
@@ -600,13 +888,26 @@ impl Job {
                     return self.pause(Status::Blocked, "relay.note.blocked", reason());
                 }
                 self.take_artifacts(&result);
+                self.take_manifest();
+                if !self.shared && self.criteria.is_empty() {
+                    self.criteria = criteria_of(&result);
+                }
                 self.instruction = instruction_of(&result, &self.run_path(&run.id, ".instruction.md"));
                 self.queue(Step::Implement);
             }
             Step::Implement => {
                 self.last_implement = Some(path);
                 self.take_artifacts(&result);
+                self.take_manifest();
                 self.open_items = strings(&result["open_items"]);
+                if let Ok(items) = self.read_manifest(false) {
+                    for path in planned_of(&items) {
+                        let item = format!("planned: {path}");
+                        if !self.open_items.contains(&item) {
+                            self.open_items.push(item);
+                        }
+                    }
+                }
                 self.apply_unknown = result["apply"]["status"] == "unknown";
                 if outcome == "blocked" {
                     return self.pause(Status::Blocked, "relay.note.blocked", reason());
@@ -655,6 +956,56 @@ impl Job {
         }
     }
 
+    /// The analysis, design and flow entries of the artifact list, for the job view.
+    fn take_manifest(&mut self) {
+        let Ok(items) = self.read_manifest(false) else { return };
+        for item in items {
+            let slot = match item["kind"].as_str() {
+                Some("analysis") => &mut self.analysis,
+                Some("design") => &mut self.design,
+                Some("flow") => &mut self.flow,
+                _ => continue,
+            };
+            if slot.is_empty() {
+                *slot = item["path"].as_str().unwrap_or_default().to_owned();
+            }
+        }
+    }
+
+    /// The artifact list: a JSON array of `{"path", "kind", "note", "planned"}`. Documents (kind
+    /// analysis, design or flow) and every entry not `planned` must exist. A file the implementation is
+    /// still to write is `"planned": true`; it stays planned until it is written, and while one is,
+    /// the work is not finished (`finished`: an implementation reported done, or a review PASS).
+    fn read_manifest(&self, finished: bool) -> Result<Vec<Value>, String> {
+        let rel = self.manifest_path();
+        let text = fs::read_to_string(&rel).map_err(|_| format!("artifact list missing: {rel}"))?;
+        let items = serde_json::from_str::<Value>(&text)
+            .map_err(|e| format!("{rel}: {e}"))?
+            .as_array()
+            .cloned()
+            .filter(|a| self.shared || !a.is_empty())
+            .ok_or_else(|| format!("{rel}: must be a {}list", if self.shared { "" } else { "non-empty " }))?;
+        for item in &items {
+            let p = item["path"].as_str().unwrap_or_default();
+            if p.trim().is_empty() {
+                return Err(format!("{rel}: an entry has no path"));
+            }
+            let document = matches!(item["kind"].as_str(), Some("analysis" | "design" | "flow"));
+            let planned = item["planned"] == true;
+            if document && planned {
+                return Err(format!("{rel}: a document cannot be planned: {p:?}"));
+            }
+            if !planned && !self.abs(p).exists() {
+                return Err(format!("{rel}: file not found: {p:?}"));
+            }
+        }
+        let open = planned_of(&items);
+        if finished && !open.is_empty() {
+            return Err(format!("{rel}: planned files not written yet: {}", open.join(", ")));
+        }
+        Ok(items)
+    }
+
     /// The run's result file, checked for this run and step. Every failure says what to fix.
     fn read_result(&self, run: &Run) -> Result<Value, Note> {
         let rel = self.result_path(&run.id);
@@ -690,6 +1041,12 @@ impl Job {
                     if !fresh_file(&instruction) {
                         return missing(&format!("instruction file missing or not written in this run: {instruction}"));
                     }
+                    if !self.shared && !fresh_file(&self.manifest_path()) {
+                        return missing(&format!("artifact list not written in this run: {}", self.manifest_path()));
+                    }
+                    if let Err(why) = self.read_manifest(false) {
+                        return missing(&why);
+                    }
                     for key in ["analysis", "design", "flow"] {
                         if let Some(p) = value["artifacts"][key].as_str().filter(|p| !p.is_empty())
                             && !self.abs(p).exists()
@@ -709,10 +1066,21 @@ impl Job {
                 if status == Some("blocked") && !has_reason {
                     return missing("blocked needs a reason");
                 }
+                if status != Some("blocked")
+                    && let Err(why) = self.read_manifest(status == Some("done"))
+                {
+                    return missing(&why);
+                }
                 for key in ["changes", "verification", "open_items"] {
                     if !value[key].is_array() {
                         return missing(&format!("{key} must be a list"));
                     }
+                }
+                // Done means checked: at least one check passed and none failed.
+                let results: Vec<&str> =
+                    value["verification"].as_array().into_iter().flatten().filter_map(|v| v["result"].as_str()).collect();
+                if status == Some("done") && (!results.contains(&"pass") || results.contains(&"fail")) {
+                    return missing("done needs a verification that passed and none that failed");
                 }
                 if !matches!(
                     value["apply"]["status"].as_str(),
@@ -723,7 +1091,10 @@ impl Job {
                 Ok(value)
             }
             Step::Review => match value["verdict"].as_str() {
-                Some("PASS") => Ok(value),
+                Some("PASS") => match self.read_manifest(true) {
+                    Ok(_) => Ok(value),
+                    Err(why) => missing(&why),
+                },
                 Some("BLOCKED") if has_reason => Ok(value),
                 Some("BLOCKED") => missing("BLOCKED needs a reason"),
                 Some("REWORK") => {
@@ -770,7 +1141,7 @@ impl Job {
             json!({
                 "id": r.id, "step": r.step.name(), "round": r.round, "sent_at": r.sent_at,
                 "log": r.log.as_ref().map(|(p, len)| json!({ "path": p, "len": len })),
-                "saw_busy": r.saw_busy, "ended": r.ended,
+                "saw_busy": r.saw_busy, "ended": r.ended, "launched": r.launched,
             })
         });
         json!({
@@ -778,6 +1149,7 @@ impl Job {
             "id": self.id, "name": self.name, "request": self.request, "criteria": self.criteria,
             "root": self.root, "codex": session(&self.codex), "claude": session(&self.claude),
             "artifacts": { "analysis": self.analysis, "design": self.design, "flow": self.flow },
+            "shared": self.shared,
             "instruction": self.instruction, "max_rework": self.max_rework, "round": self.round,
             "seq": self.seq, "status": self.status.name(), "run": run,
             "note": self.note.as_ref().map(|n| json!({ "key": n.key, "detail": n.detail })),
@@ -806,6 +1178,7 @@ impl Job {
                 saw_busy: r.get("saw_busy").and_then(Value::as_bool).unwrap_or(false),
                 quiet_since: None,
                 ended: r.get("ended").and_then(Value::as_bool).unwrap_or(false),
+                launched: r.get("launched").and_then(Value::as_bool).unwrap_or(false),
             })
         });
         let id = text(&v["id"]);
@@ -823,6 +1196,7 @@ impl Job {
             analysis: text(&v["artifacts"]["analysis"]),
             design: text(&v["artifacts"]["design"]),
             flow: text(&v["artifacts"]["flow"]),
+            shared: v["shared"].as_bool().unwrap_or(false),
             instruction: text(&v["instruction"]),
             max_rework: v["max_rework"].as_u64().unwrap_or(MAX_REWORK as u64) as u32,
             round: v["round"].as_u64().unwrap_or(0) as u32,
@@ -955,68 +1329,200 @@ fn findings(result: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Proposes the analysis, design and flow paths for a job: files in the first folder under `root` whose
-/// name holds the job id (a common way to file work by request id). The user checks them in the form.
-pub fn suggest(root: &Path, id: &str) -> [Option<String>; 3] {
-    let mut found = [None, None, None];
-    if id.trim().is_empty() {
-        return found;
+/// Fills `{{name}}` for the names in `vars` only; other text, unknown names included, stays as written.
+/// A line that is a single variable with no value is left out (an optional line such as the brief).
+fn render(template: &str, vars: &[(&str, String)]) -> String {
+    let mut out = Vec::new();
+    for line in template.lines() {
+        let lone = vars.iter().find(|(name, _)| line.trim() == format!("{{{{{name}}}}}"));
+        if lone.is_some_and(|(_, value)| value.is_empty()) {
+            continue;
+        }
+        let mut text = line.to_owned();
+        for (name, value) in vars {
+            text = text.replace(&format!("{{{{{name}}}}}"), value);
+        }
+        out.push(text);
     }
-    let Some(dir) = find_dir(root, id.trim(), 6) else { return found };
-    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
-        .map(|e| e.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect())
-        .unwrap_or_default();
-    files.sort();
-    let rel = |p: &Path| p.strip_prefix(root).unwrap_or(p).to_string_lossy().into_owned();
-    let ext = |p: &Path| p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let named = |p: &Path, words: &[&str]| {
-        let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-        words.iter().any(|w| name.contains(w))
-    };
-    found[0] = files.iter().find(|p| ext(p) == "html" || ext(p) == "htm").map(|p| rel(p));
-    let docs: Vec<&PathBuf> = files.iter().filter(|p| ext(p) == "md").collect();
-    found[1] = docs
-        .iter()
-        .find(|p| named(p, &["design", "설계", "spec"]))
-        .or_else(|| (docs.len() == 1).then(|| &docs[0]))
-        .map(|p| rel(p));
-    found[2] = files
-        .iter()
-        .find(|p| ext(p) == "json" && named(p, &["flow", "흐름"]))
-        .or_else(|| files.iter().find(|p| ext(p) == "json"))
-        .map(|p| rel(p));
-    found
+    out.join("\n").trim_end().to_owned()
 }
 
-/// Breadth-first, so the shallowest match wins; skips hidden, dependency and build folders.
-fn find_dir(root: &Path, id: &str, depth: usize) -> Option<PathBuf> {
-    let mut level = vec![root.to_path_buf()];
-    for _ in 0..depth {
-        let mut next = Vec::new();
-        for dir in level {
-            let Ok(entries) = fs::read_dir(&dir) else { continue };
-            let mut subs: Vec<PathBuf> = entries
-                .flatten()
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                .map(|e| e.path())
-                .filter(|p| {
-                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    !name.starts_with('.') && !matches!(name.as_str(), "node_modules" | "target" | "dist" | "build")
-                })
-                .collect();
-            subs.sort();
-            if let Some(hit) = subs.iter().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().contains(id))) {
-                return Some(hit.clone());
-            }
-            next.extend(subs);
-        }
-        if next.is_empty() {
-            break;
-        }
-        level = next;
-    }
-    None
+/// Paths of the artifact list entries still planned (not written yet).
+fn planned_of(items: &[Value]) -> Vec<String> {
+    items
+        .iter()
+        .filter(|i| i["planned"] == true)
+        .filter_map(|i| i["path"].as_str().map(str::to_owned))
+        .collect()
 }
+
+/// The done-when criteria an analysis stated (`criteria`: text or a list).
+fn criteria_of(result: &Value) -> String {
+    match &result["criteria"] {
+        Value::String(text) => text.trim().to_owned(),
+        list => strings(list).join("\n"),
+    }
+}
+
+/// New IDs include queued jobs because each request claims its directory before it runs.
+pub fn next_id(root: &Path) -> String {
+    let highest = fs::read_dir(root.join(DIR))
+        .map(|dir| {
+            dir.flatten()
+                .filter_map(|e| e.file_name().to_str()?.strip_prefix("TASK")?.parse::<u64>().ok())
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+    format!("TASK{:03}", highest + 1)
+}
+
+pub fn task_name(id: &str) -> String {
+    format!("작업 {:03}", id.strip_prefix("TASK").and_then(|n| n.parse::<u64>().ok()).unwrap_or(0))
+}
+
+/// An agent session of one kind in the work folder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    pub tab: usize,
+    pub pid: u32,
+    /// Idle, not asking, ready, and not in a running job.
+    pub free: bool,
+    /// Never took a turn and was not resumed: nobody's work is in it.
+    pub fresh: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pick {
+    One(usize, u32),
+    /// None fits: start a new session.
+    Launch,
+    /// Several fit: the user picks.
+    Choose,
+}
+
+/// Which session a job takes without asking: a free one that holds nobody's work (fresh, or used only by
+/// Relay jobs, `relay_pids`). A session someone works in, such as the user's main one, is never taken.
+pub fn auto_pick(candidates: &[Candidate], relay_pids: &[u32]) -> Pick {
+    let usable: Vec<&Candidate> = candidates
+        .iter()
+        .filter(|c| c.free && (c.fresh || relay_pids.contains(&c.pid)))
+        .collect();
+    match usable.as_slice() {
+        [] => Pick::Launch,
+        [one] => Pick::One(one.tab, one.pid),
+        _ => Pick::Choose,
+    }
+}
+
+/// Where a project keeps its own step prompts (`<name>.md` for each of `TEMPLATES`).
+pub const PROMPTS: &str = ".cozzle/relay";
+
+/// The built-in step prompts. Variables: job, run, round, workdir, request, brief, artifacts,
+/// instruction, implementation, previous_review, rework, result.
+const TEMPLATES: &[(&str, &str)] = &[
+    (
+        "analyze",
+        "[cozzle relay] job {{job}} · run {{run}} · step analyze · round {{round}}
+{{brief}}
+{{shared}}
+work folder: {{workdir}}
+request: {{request}}
+write the artifact list (every file you wrote or that the work needs): {{artifacts}}
+write instruction for Claude: {{instruction}}
+write result: {{result}}
+",
+    ),
+    (
+        "implement",
+        "[cozzle relay] job {{job}} · run {{run}} · step implement · round {{round}}
+{{brief}}
+{{shared}}
+work folder: {{workdir}}
+read again now (they may have changed): the artifact list {{artifacts}} and every file in it
+read instruction: {{instruction}}
+write result: {{result}}
+",
+    ),
+    (
+        "review",
+        "[cozzle relay] job {{job}} · run {{run}} · step review · round {{round}}
+{{brief}}
+{{shared}}
+work folder: {{workdir}}
+request: {{request}}
+read again now (they may have changed): the artifact list {{artifacts}} and every file in it
+implementation result: {{implementation}}
+{{previous_review}}
+write rework instruction if REWORK: {{rework}}
+write result: {{result}}
+",
+    ),
+    (
+        "rework",
+        "[cozzle relay] job {{job}} · run {{run}} · step implement · round {{round}} (rework)
+{{brief}}
+{{shared}}
+work folder: {{workdir}}
+read again now (they may have changed): the artifact list {{artifacts}} and every file in it
+read rework instruction: {{instruction}}
+your last implementation result: {{implementation}}
+write result: {{result}}
+",
+    ),
+];
+
+const SHARED_TEMPLATES: &[(&str, &str)] = &[
+    ("analyze", "[cozzle relay] job {{job}} · run {{run}} · step analyze · round {{round}}
+{{brief}}
+{{shared}}
+request: {{request}}
+artifact list: {{artifacts}}
+write instruction for Claude: {{instruction}}
+write result: {{result}}
+"),
+    ("implement", "[cozzle relay] job {{job}} · run {{run}} · step implement · round {{round}}
+{{brief}}
+{{shared}}
+read instruction: {{instruction}}
+artifact list: {{artifacts}}
+write result: {{result}}
+"),
+    ("review", "[cozzle relay] job {{job}} · run {{run}} · step review · round {{round}}
+{{brief}}
+{{shared}}
+request: {{request}}
+implementation result: {{implementation}}
+artifact list: {{artifacts}}
+{{previous_review}}
+write rework instruction if REWORK: {{rework}}
+write result: {{result}}
+"),
+    ("rework", "[cozzle relay] job {{job}} · run {{run}} · step implement · round {{round}} (rework)
+{{brief}}
+{{shared}}
+read rework instruction: {{instruction}}
+your last implementation result: {{implementation}}
+artifact list: {{artifacts}}
+write result: {{result}}
+"),
+];
+
+const SHARED_CODEX_BRIEF: &str = r#"# Relay brief: Codex
+
+The worktree's fixed prompt defines this job's analysis and review. At every step, read SHARED.md and only the current files relevant to the request under its resource paths. Do not move shared files. Keep artifacts.json current when outputs appear. Relay sends the next step; do not message Claude directly. Write the result JSON last.
+
+Analysis: write an instruction file for Claude and a result with the run id, step `analyze`, status `done` or `blocked`, and a reason if blocked. The artifact list may be empty. No separate completion-criteria field or mandatory document creation is required.
+
+Review: write a result with the run id, step `review`, and verdict `PASS`, `REWORK`, or `BLOCKED`. BLOCKED needs a reason. REWORK needs a rework instruction file and at least one finding with nonempty `evidence`, `target`, `change`, and `check`. Follow the configured review prompt when deciding the verdict.
+"#;
+
+const SHARED_CLAUDE_BRIEF: &str = r#"# Relay brief: Claude Code
+
+Follow the worktree's fixed implementation or rework prompt. At every step, read SHARED.md, the instruction, and only the current files relevant to the request under its resource paths. Do not move shared files. Keep artifacts.json current when outputs appear. Relay sends the next step; do not message Codex directly. Write the result JSON last.
+
+Report the run id, step `implement`, status `done`, `partial`, or `blocked`, `changes`, `verification`, `open_items`, and `apply.status` (`applied`, `not_applied`, `failed`, `unknown`, or `none`). BLOCKED needs a reason. `done` needs a check that passed and none that failed. Record only checks and external applies that really occurred.
+"#;
 
 const CODEX_BRIEF: &str = r#"# Relay brief: Codex
 
@@ -1029,12 +1535,20 @@ whole project each run.
 ## Step analyze
 - Read the request file. Write or update the pre-analysis, design and flow documents where the project's
   rules put them. If they already exist, check they are current and update only what changed.
+- When the request gives no done-when criteria, derive checkable ones from the request; put them in
+  the instruction and list them in the result's "criteria".
+- Write the artifact list at the path the message gives: a JSON array of
+  {"path": "<absolute path>", "kind": "analysis" | "design" | "flow" | "other", "note": "<what it is>"}
+  with every file you wrote or that the implementation must use, so nothing is handed over by copy.
+  The documents (analysis, design, flow) must exist when you finish. List the files the implementation
+  is to create too, with "planned": true.
 - Write the instruction for Claude at the path the message gives: what to change, which documents to
   follow, how to verify, what to record. Claude does the development, applying and committing.
 - Then write the result JSON.
 
 ## Step review
-- Review the latest documents and the implementation result against the request's done-when criteria.
+- Read the artifact list and every file in it again, then review them and the implementation result
+  against the done-when criteria (the request's, or the ones your analysis stated).
   Check the evidence (external apply responses, read-back, commits, checks) the result points to.
 - Verdict: PASS (criteria met), REWORK (concrete fixes needed), or BLOCKED (cannot go on; say why).
 - For REWORK, write the rework instruction at the path the message gives. Each finding has the
@@ -1046,7 +1560,7 @@ whole project each run.
 analyze:
 {"run_id": "<run id>", "step": "analyze", "status": "done" | "blocked", "reason": "<if blocked>",
  "artifacts": {"analysis": "<path>", "design": "<path>", "flow": "<path>"},
- "instruction": "<instruction path>", "summary": "<one paragraph>"}
+ "criteria": ["<done-when criterion>"], "instruction": "<instruction path>", "summary": "<one paragraph>"}
 review:
 {"run_id": "<run id>", "step": "review", "verdict": "PASS" | "REWORK" | "BLOCKED", "reason": "<if BLOCKED>",
  "findings": [{"evidence": "...", "target": "...", "change": "...", "check": "..."}],
@@ -1065,6 +1579,8 @@ rules they point to) for permissions, commits and records. Use the MCP servers a
 session already has. Read only what the instruction needs.
 
 ## Step implement
+0. Read the artifact list the message names and every file in it again: the other session may have
+   changed them since you last read them.
 1. Read the current implementation the instruction concerns (for example through the project's MCP
    servers) and check the responses.
 2. Look up connected systems the instruction names, when needed, and check the responses.
@@ -1072,9 +1588,12 @@ session already has. Read only what the instruction needs.
    call's response and check the real state afterwards.
 4. Run the checks the instruction and the project require. Commit within the job's scope when the
    project's rules allow it.
-5. Update the pre-analysis, design and flow documents to match what was really built.
+5. Update the pre-analysis, design and flow documents to match what was really built, and add any new
+   file to the artifact list. Set "planned" to false on each planned file you wrote; leave it true on
+   any you did not, and then report "partial", not "done", with those files in open_items.
 6. Write the result JSON.
 
+Report "done" only when a check you ran passed and none failed.
 Record a repository commit and an external apply separately. Never record a check you did not run, or
 an apply that failed or that you could not confirm, as a success. If you cannot go on, say so with
 status "blocked" and a reason.
@@ -1153,6 +1672,12 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         }
+        /// Codex's artifact list naming one document it wrote.
+        fn manifest(&self) {
+            self.write("docs/design.md", "# design");
+            let doc = self.job.abs("docs/design.md");
+            self.write(&self.job.manifest_path(), &json!([{"path": doc, "kind": "design", "note": "d"}]).to_string());
+        }
         fn result(&self, value: Value) {
             let run = self.run();
             self.write(&self.job.result_path(&run.id), &value.to_string());
@@ -1177,6 +1702,7 @@ mod tests {
             self.finish_codex(now + 1000, |f| {
                 let run = f.run();
                 f.write(&f.job.run_path(&run.id, ".instruction.md"), "do it");
+                f.manifest();
                 f.result(json!({"run_id": run.id, "step": "analyze", "status": "done"}));
             });
         }
@@ -1185,7 +1711,7 @@ mod tests {
             assert_eq!(send.role, Role::Claude);
             let run = self.run();
             self.result(json!({"run_id": run.id, "step": "implement", "status": "done", "changes": ["a"],
-                "apply": {"status": apply}, "verification": [], "open_items": []}));
+                "apply": {"status": apply}, "verification": [{"check": "k", "result": "pass"}], "open_items": []}));
             let done = Done { at: now + 500, prompt: now + 10, waits: false };
             assert_eq!(self.job.tick(&self.codex(false), &self.claude_seen(false, Some(done)), now + 600), None);
         }
@@ -1215,6 +1741,7 @@ mod tests {
         f.finish_codex(2_000, |f| {
             let run = f.run();
             f.write(&f.job.run_path(&run.id, ".instruction.md"), "do it");
+                f.manifest();
             f.write("docs/analysis.html", "<html>");
             f.result(json!({"run_id": run.id, "step": "analyze", "status": "done",
                 "artifacts": {"analysis": "docs/analysis.html"}}));
@@ -1305,7 +1832,7 @@ mod tests {
         assert_eq!(send.role, Role::Claude);
         let run = f.run();
         f.result(json!({"run_id": run.id, "step": "implement", "status": "done", "changes": [],
-            "apply": {"status": "none"}, "verification": [], "open_items": []}));
+            "apply": {"status": "none"}, "verification": [{"check": "k", "result": "pass"}], "open_items": []}));
         let done = Some(Done { at: 3_500, prompt: 3_010, waits: false });
         f.job.tick(&f.codex(false), &f.claude_seen(false, done), 3_600);
         let review = f.run().id;
@@ -1372,10 +1899,75 @@ mod tests {
         assert_eq!(f.key(), "relay.note.result_json");
         // The user had the agent fix the result: Resume moves on without sending the step again.
         f.write(&f.job.run_path(&run.id, ".instruction.md"), "do it");
+                f.manifest();
         f.result(json!({"run_id": run.id, "step": "analyze", "status": "done"}));
         assert!(f.job.resume());
         assert_eq!(f.job.tick(&f.codex(false), &f.claude_seen(false, None), 4_000), None);
         assert_eq!(f.run().step, Step::Implement);
+    }
+
+    #[test]
+    fn the_artifact_list_keeps_documents_planned_and_built_files_apart() {
+        let mut f = fixture("manifest", 3);
+        let list = |f: &Fixture, sum_planned: bool| {
+            f.write("docs/design.md", "# design");
+            let (doc, sum) = (f.job.abs("docs/design.md"), f.job.abs("sum.js"));
+            f.write(&f.job.manifest_path(), &json!([
+                {"path": doc, "kind": "design"},
+                {"path": sum, "kind": "other", "planned": sum_planned},
+            ]).to_string());
+        };
+        // A document cannot be planned: it must exist when the analysis finishes.
+        f.send_codex(1_000);
+        f.finish_codex(2_000, |f| {
+            let run = f.run();
+            f.write(&f.job.run_path(&run.id, ".instruction.md"), "do it");
+            let doc = f.job.abs("docs/flow.md");
+            f.write(&f.job.manifest_path(), &json!([{"path": doc, "kind": "flow", "planned": true}]).to_string());
+            f.result(json!({"run_id": run.id, "step": "analyze", "status": "done"}));
+        });
+        assert!(f.job.note.as_ref().unwrap().detail.contains("document cannot be planned"));
+        // A file the implementation is to write may be planned.
+        list(&f, true);
+        assert!(f.job.resume());
+        f.job.tick(&f.codex(false), &f.claude_seen(false, None), 2_100);
+        assert_eq!(f.run().step, Step::Implement);
+        f.job.tick(&f.codex(false), &f.claude_seen(false, None), 3_000).unwrap();
+        let run = f.run();
+        let implement = |f: &Fixture, status: &str, verification: Value| {
+            f.result(json!({"run_id": run.id, "step": "implement", "status": status, "changes": ["sum.js"],
+                "apply": {"status": "none"}, "verification": verification, "open_items": []}));
+        };
+        let done = Done { at: 3_500, prompt: 3_010, waits: false };
+        let mut try_tick = |f: &mut Fixture, now| {
+            f.job.resume();
+            f.job.tick(&f.codex(false), &f.claude_seen(false, Some(done)), now);
+        };
+        // Done while the file is still planned (not written): refused.
+        implement(&f, "done", json!([{"check": "node", "result": "pass"}]));
+        try_tick(&mut f, 3_600);
+        assert!(f.job.note.as_ref().unwrap().detail.contains("planned files not written yet"));
+        // Written and no longer planned, but nothing checked: refused.
+        f.write("sum.js", "module.exports = a => a.reduce((s, x) => s + x, 0);");
+        list(&f, false);
+        implement(&f, "done", json!([]));
+        try_tick(&mut f, 3_700);
+        assert!(f.job.note.as_ref().unwrap().detail.contains("verification"));
+        // A partial implementation keeps the unwritten file planned and open.
+        fs::remove_file(f.job.abs("sum.js")).unwrap();
+        list(&f, true);
+        implement(&f, "partial", json!([]));
+        try_tick(&mut f, 3_800);
+        assert_eq!(f.run().step, Step::Review);
+        assert!(f.job.open_items.iter().any(|i| i.starts_with("planned: ") && i.ends_with("sum.js")));
+        // A review cannot pass while a planned file is not written.
+        f.send_codex(4_000);
+        f.finish_codex(5_000, |f| {
+            let run = f.run();
+            f.result(json!({"run_id": run.id, "step": "review", "verdict": "PASS"}));
+        });
+        assert_eq!((f.job.status, f.key()), (Status::Paused, "relay.note.result_invalid"));
+        assert!(f.job.note.as_ref().unwrap().detail.contains("planned files not written yet"));
     }
 
     #[test]
@@ -1448,6 +2040,7 @@ mod tests {
         f.finish_codex(4_000, |f| {
             let run = f.run();
             f.write(&f.job.run_path(&run.id, ".instruction.md"), "do it");
+                f.manifest();
             f.result(json!({"run_id": run.id, "step": "analyze", "status": "done"}));
         });
         assert_eq!(f.run().step, Step::Analyze);
@@ -1495,18 +2088,178 @@ mod tests {
     }
 
     #[test]
-    fn suggests_documents_from_the_folder_named_by_the_job() {
-        let root = temp_dir("suggest");
-        let dir = root.join("analysis/area/20990101_SR_001_some_work");
-        fs::create_dir_all(&dir).unwrap();
-        for name in ["20990101_pre.html", "20990101_design.md", "20990101_reply.md", "20990101_flow.json"] {
-            fs::write(dir.join(name), "x").unwrap();
+    fn ids_and_names_need_no_input() {
+        let root = temp_dir("ids");
+        assert_eq!(next_id(&root), "TASK001");
+        for dir in ["R-001", "SR001", "TASK001", "TASK007", "TASKx"] {
+            fs::create_dir_all(root.join(DIR).join(dir)).unwrap();
         }
-        fs::create_dir_all(root.join(".ade/20990101_SR_001")).unwrap();
-        let [a, d, fl] = suggest(&root, "20990101_SR_001");
-        assert_eq!(a.as_deref(), Some("analysis/area/20990101_SR_001_some_work/20990101_pre.html"));
-        assert_eq!(d.as_deref(), Some("analysis/area/20990101_SR_001_some_work/20990101_design.md"));
-        assert_eq!(fl.as_deref(), Some("analysis/area/20990101_SR_001_some_work/20990101_flow.json"));
-        assert_eq!(suggest(&root, "nothing"), [None, None, None]);
+        assert_eq!(next_id(&root), "TASK008");
+        assert_eq!(task_name(&next_id(&root)), "작업 008");
+        fs::create_dir_all(root.join(DIR).join("TASK999")).unwrap();
+        assert_eq!(next_id(&root), "TASK1000");
+        assert_eq!(task_name(&next_id(&root)), "작업 1000");
+        assert!(valid_id(&next_id(&root)));
+    }
+
+    #[test]
+    fn shared_settings_preserve_external_notes_and_refuse_stale_writes() {
+        let root = temp_dir("shared");
+        let (raw, mut config) = read_shared(&root).unwrap();
+        assert!(raw.is_empty());
+        ensure_prompt_files(&root, &config).unwrap();
+        config["resources"] = json!([{"path": ".ade/prompts", "purpose": "Pre-analysis context"}]);
+        let saved = write_shared(&root, &raw, &config).unwrap();
+        assert!(saved.contains(".ade/prompts"));
+        let path = root.join(SHARED);
+        fs::write(&path, format!("{saved}\nExternal note\n")).unwrap();
+        assert!(write_shared(&root, &saved, &config).is_err());
+        let (current, mut updated) = read_shared(&root).unwrap();
+        updated["resources"][0]["path"] = json!(".ade/prompts/review.md");
+        assert!(write_shared(&root, &current, &updated).unwrap().contains("External note"));
+        assert!(resource_path(&root, ".ade/prompts").unwrap().is_dir());
+        assert!(resource_path(&root, "/").is_err());
+    }
+
+    #[test]
+    fn older_shared_resources_become_one_list() {
+        let root = temp_dir("shared-old");
+        let old = json!({
+            "version": 1,
+            "resources": {
+                "analysis": {"path": "docs/a.md", "purpose": "Pre-analysis context"},
+                "design": {"path": "", "purpose": "Design context"},
+                "flow": {"path": "docs/f.md", "purpose": "Flow context"},
+                "other": [{"path": "spec", "purpose": "API spec"}]
+            },
+            "prompts": {}
+        });
+        fs::write(root.join(SHARED), format!("# notes\n\n```json\n{old}\n```\n")).unwrap();
+        let (_, config) = read_shared(&root).unwrap();
+        let paths: Vec<_> = config["resources"].as_array().unwrap().iter().map(|r| r["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, ["docs/a.md", "docs/f.md", "spec"]);
+    }
+
+    #[test]
+    fn a_queued_request_survives_reload_without_starting() {
+        let root = temp_dir("queued");
+        let s = |tab, pid| Session { tab: Some(tab), pid: Some(pid), title: String::new() };
+        let mut job = Job::new("TASK001", "작업 001", "next request", "", root.clone(), s(1, 41), s(2, 42), ["", "", ""], 3);
+        job.queue_request().unwrap();
+        assert_eq!(job.status, Status::Queued);
+        assert!(job.run.as_ref().unwrap().sent_at.is_none());
+        let mut loaded = load_all(&root).pop().unwrap();
+        assert_eq!(loaded.status, Status::Queued);
+        assert_eq!(next_id(&root), "TASK002");
+        loaded.activate(s(3, 41), s(4, 42)).unwrap();
+        assert_eq!(loaded.status, Status::Running);
+        assert_eq!(loaded.codex.tab, Some(3));
+    }
+
+    #[test]
+    fn a_queued_request_says_which_job_holds_the_worktree_until_it_stops() {
+        let root = temp_dir("queued-behind");
+        let s = |pid| Session { tab: None, pid: Some(pid), title: String::new() };
+        let mut held = Job::new("SR002", "old", "old request", "", root.clone(), s(41), s(42), ["", "", ""], 3);
+        held.start().unwrap();
+        held.pause(Status::Paused, "relay.note.no_start", "");
+        let mut job = Job::new("TASK001", "작업 001", "next", "", root, s(41), s(42), ["", "", ""], 3);
+        job.queue_request().unwrap();
+        assert!(held.holds_worktree());
+        assert!(job.wait_behind(&held, "paused"));
+        assert!(!job.wait_behind(&held, "paused"), "the same reason is not saved again");
+        assert_eq!(job.note, Some(note("relay.note.queued", "SR002 · paused")));
+        assert_eq!(job.status, Status::Queued);
+        held.stop();
+        assert!(!held.holds_worktree(), "a stopped job lets the queue go on");
+        job.pause(Status::Paused, "relay.note.pick", "Claude Code");
+        assert!(job.requeue(), "a job that never sent goes back to the queue on Resume");
+        assert_eq!((job.status, job.note.clone()), (Status::Queued, None));
+        assert!(!held.requeue(), "only a paused job that never sent is queued again");
+    }
+
+    #[test]
+    fn shared_job_needs_no_separate_criteria_or_documents() {
+        let root = temp_dir("shared-no-criteria");
+        let (_, config) = read_shared(&root).unwrap();
+        ensure_prompt_files(&root, &config).unwrap();
+        write_shared(&root, "", &config).unwrap();
+        let rollout = root.join("rollout.jsonl");
+        fs::write(&rollout, "").unwrap();
+        let session = |tab, pid| Session { tab: Some(tab), pid: Some(pid), title: String::new() };
+        let mut job = Job::new("TASK001", "작업 001", "pass a greeting", "", root, session(1, 41), session(2, 42), ["", "", ""], 3);
+        job.shared = true;
+        job.start().unwrap();
+        assert_eq!(fs::read_to_string(job.manifest_path()).unwrap().trim(), "[]");
+        let codex = Seen { pid: Some(41), log: Some(rollout.clone()), ..Seen::default() };
+        let claude = Seen { pid: Some(42), ..Seen::default() };
+        assert!(job.tick(&codex, &claude, 1_000).unwrap().text.contains("SHARED.md"));
+        let run = job.run.as_ref().unwrap().id.clone();
+        fs::write(job.run_path(&run, ".instruction.md"), "append a greeting").unwrap();
+        fs::write(job.result_path(&run), json!({"run_id":run,"step":"analyze","status":"done"}).to_string()).unwrap();
+        fs::write(&rollout, "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n").unwrap();
+        job.tick(&codex, &claude, 2_000);
+        assert_eq!(job.run.as_ref().unwrap().step, Step::Implement);
+        assert!(job.criteria.is_empty());
+    }
+
+    #[test]
+    fn auto_pick_takes_only_free_sessions_nobody_works_in() {
+        let c = |tab, free, fresh| Candidate { tab, pid: tab as u32 * 10, free, fresh };
+        assert_eq!(auto_pick(&[], &[]), Pick::Launch);
+        assert_eq!(auto_pick(&[c(1, true, true)], &[]), Pick::One(1, 10));
+        // The user's own session (took turns) or a busy one is not taken: a new session starts instead.
+        assert_eq!(auto_pick(&[c(1, true, false), c(2, false, true)], &[]), Pick::Launch);
+        // A session an earlier Relay job used is fine to reuse.
+        assert_eq!(auto_pick(&[c(1, true, false)], &[10]), Pick::One(1, 10));
+        assert_eq!(auto_pick(&[c(1, true, true), c(2, true, true)], &[]), Pick::Choose);
+    }
+
+    #[test]
+    fn a_launched_session_gets_its_message_once_and_binds_its_process() {
+        let root = temp_dir("launch");
+        let rollout = root.join("rollout-launch.jsonl");
+        fs::write(&rollout, "").unwrap();
+        let codex = Session { tab: Some(5), pid: None, title: "R-001 Codex".into() };
+        let claude = Session { tab: Some(6), pid: None, title: "R-001 Claude".into() };
+        let mut job = Job::new("R-001", "", "sum", "", root, codex, claude, ["", "", ""], 3);
+        job.start().unwrap();
+        let text = job.launch(1_000);
+        assert!(text.contains("brief-codex.md") && text.contains("step analyze"));
+        let none = Seen::default();
+        // No agent process in the tab yet: wait, do not send again or pause.
+        assert_eq!(job.tick(&none, &none, 5_000), None);
+        assert_eq!((job.status, job.note.as_ref().map(|n| n.key)), (Status::Running, Some("relay.note.launching")));
+        // The process shows up (the user trusted the folder): bound, and its brief counts as given.
+        let seen = Seen { pid: Some(41), log: Some(rollout.clone()), ..Seen::default() };
+        let claude_starting = Seen { pid: Some(42), starting: true, ..Seen::default() };
+        assert_eq!(job.tick(&seen, &claude_starting, 200_000), None);
+        assert_eq!((job.codex.pid, job.claude.pid), (Some(41), Some(42)));
+        assert_eq!(job.status, Status::Running, "a launch may wait longer than a typed message");
+        // A dialog before the turn (asking, then quiet) is not a turn that ended without a signal.
+        let dialog = Seen { asking: Some("Hooks need review".into()), ..seen.clone() };
+        assert_eq!(job.tick(&dialog, &claude_starting, 201_000), None);
+        assert_eq!(job.tick(&seen, &claude_starting, 202_000 + QUIET_END_MS), None);
+        assert_eq!((job.status, job.note.as_ref().map(|n| n.key)), (Status::Running, Some("relay.note.launching")));
+        let event = |kind: &str| format!("{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"{kind}\"}}}}\n");
+        let run = job.run.clone().unwrap();
+        fs::write(job.abs(&job.run_path(&run.id, ".instruction.md")), "add sum()").unwrap();
+        fs::write(job.abs("sum.md"), "# design").unwrap();
+        fs::write(job.manifest_path(), json!([{"path": job.abs("sum.md"), "kind": "design"}]).to_string()).unwrap();
+        fs::write(job.abs(&job.result_path(&run.id)), json!({"run_id": run.id, "step": "analyze", "status": "done",
+            "criteria": ["sum([]) is 0", "the example runs"]}).to_string()).unwrap();
+        fs::write(&rollout, event("task_started") + &event("task_complete")).unwrap();
+        assert_eq!(job.tick(&seen, &claude_starting, 210_000), None);
+        assert_eq!(job.criteria, "sum([]) is 0\nthe example runs");
+        assert_eq!(job.run.as_ref().unwrap().step, Step::Implement);
+        // Claude still starting (no hook record): nothing is typed into it yet.
+        assert_eq!(job.tick(&seen, &claude_starting, 211_000), None);
+        assert_eq!(job.note.as_ref().map(|n| n.key), Some("relay.note.wait_free"));
+        let ready = Seen { starting: false, ..claude_starting };
+        let send = job.tick(&seen, &ready, 212_000).unwrap();
+        assert_eq!(send.role, Role::Claude);
+        assert!(send.text.contains("brief-claude.md"));
+        // Codex got its brief in the launch prompt, so later messages to it leave it out.
+        assert!(job.briefed.contains(&41));
     }
 }
