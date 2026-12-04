@@ -407,6 +407,16 @@ pub fn update_shared_job(job: &Job) -> Result<(), String> {
     Ok(())
 }
 
+/// Drops job `id` from SHARED.md's job list. A file without that job is left untouched.
+pub fn remove_shared_job(root: &Path, id: &str) -> Result<(), String> {
+    let (raw, mut shared) = read_shared(root)?;
+    let removed = shared["jobs"].as_object_mut().and_then(|jobs| jobs.remove(id)).is_some();
+    if removed {
+        write_shared(root, &raw, &shared)?;
+    }
+    Ok(())
+}
+
 fn mtime_ms(path: &Path) -> Option<u64> {
     let modified = fs::metadata(path).ok()?.modified().ok()?;
     modified
@@ -2176,6 +2186,22 @@ mod tests {
         assert!(job.requeue(), "a job that never sent goes back to the queue on Resume");
         assert_eq!((job.status, job.note.clone()), (Status::Queued, None));
         assert!(!held.requeue(), "only a paused job that never sent is queued again");
+    }
+
+    #[test]
+    fn removing_a_shared_job_keeps_the_others() {
+        let root = temp_dir("remove-shared");
+        let mut config = default_shared();
+        config["jobs"] = json!({"TASK001": {"status": "stopped"}, "TASK002": {"status": "queued"}});
+        write_shared(&root, "", &config).unwrap();
+        remove_shared_job(&root, "TASK001").unwrap();
+        let (_, after) = read_shared(&root).unwrap();
+        assert!(after["jobs"].get("TASK001").is_none());
+        assert_eq!(after["jobs"]["TASK002"]["status"], "queued");
+        // Unknown job: no write, no error.
+        let (before, _) = read_shared(&root).unwrap();
+        remove_shared_job(&root, "TASK009").unwrap();
+        assert_eq!(read_shared(&root).unwrap().0, before);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 ## 2026-12-04
 
+* **Update**: AI Agents (EN and KO): right-click a Relay job chip to **Delete** a job that is not running; its `SHARED.md` entry is removed and its `.ade/<job>/` folder goes to the Trash.
 * **New**: Terminal (EN and KO): dropping a file or folder from the file tree or the system file manager on a terminal types its path, relative to the terminal's folder when inside it, quoted only when needed.
 * **Update**: AI Agents (EN and KO): the Relay form shows the whole connection as two agent cards (Codex analyzes and reviews, Claude Code implements) with session menus and their prompt paths, a **Return the result to agent 1 and repeat** switch, the `SHARED.md` resource list and **Max rework**; a running job shows its hand-off and round against the limit.
 * **Fix**: AI Agents (EN and KO): a Relay request queued behind a paused or blocked job no longer waits silently: it names the job it waits for, **Stop** now works on paused and blocked jobs, and a starting request picks live sessions (or starts new ones) instead of the previous job's ended ones; a session picked under **Sessions** is saved in `SHARED.md`.

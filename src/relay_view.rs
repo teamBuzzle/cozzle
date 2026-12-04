@@ -807,6 +807,37 @@ impl CozzleApp {
         self.relay.jobs.iter().position(|j| &j.root == root && &j.id == id)
     }
 
+    /// Deletes a job that is not running: its SHARED.md entry, then its `.ade/<job>` folder to the Trash.
+    fn relay_delete(&mut self, i: usize, cx: &mut Context<Self>) {
+        let job = self.relay.jobs[i].clone();
+        if job.status == Status::Running {
+            return;
+        }
+        let dir = job.dir();
+        let result = relay::remove_shared_job(&job.root, &job.id)
+            .and_then(|()| if dir.exists() { crate::file_ops::trash(&job.root, &dir) } else { Ok(()) });
+        if let Err(error) = result {
+            self.relay.notice = Some(note("relay.err.write", error));
+            return cx.notify();
+        }
+        // Keep the cached SHARED.md text current so the next Save is not refused as an outside change.
+        if self.relay.shared_root.as_ref().is_some_and(|r| same_dir(r, &job.root))
+            && let Ok((raw, config)) = relay::read_shared(&job.root)
+            && ["resources", "prompts", "sessions", "max_rework"].into_iter()
+                .all(|key| config[key] == self.relay.shared_setup[key])
+        {
+            self.relay.shared_text = raw;
+            self.relay.shared_setup = config;
+        }
+        crate::audit::event(Some(&job.root), "relay.delete", serde_json::json!({ "job": job.id }));
+        self.relay.jobs.remove(i);
+        if self.relay.picked.as_ref() == Some(&(job.root.clone(), job.id.clone())) {
+            self.relay.picked = None;
+        }
+        self.relay.notice = None;
+        cx.notify();
+    }
+
     /// Resume checks that both sessions are still the same agent processes in the job's folder.
     fn relay_resume(&mut self, i: usize, cx: &mut Context<Self>) {
         if self.relay.jobs[i].requeue() {
@@ -932,13 +963,24 @@ impl CozzleApp {
                     .map(|j| {
                         let key = (j.root.clone(), j.id.clone());
                         let on = self.relay.picked.as_ref() == Some(&key);
-                        chip(SharedString::from(format!("relay-job-{}", j.id)), j.id.clone(), on).on_click(
-                            cx.listener(move |this, _, _, cx| {
+                        let menu_key = key.clone();
+                        let running = j.status == Status::Running;
+                        chip(SharedString::from(format!("relay-job-{}", j.id)), j.id.clone(), on)
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 this.relay.picked = Some(key.clone());
                                 this.relay.notice = None;
                                 cx.notify();
-                            }),
-                        )
+                            }))
+                            // A running job is stopped first; deleting it mid-turn would orphan the sessions' work.
+                            .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                let key = menu_key.clone();
+                                let delete = crate::menu::danger(tr("app.files.delete"), move |this: &mut Self, _, cx| {
+                                    if let Some(i) = this.relay.jobs.iter().position(|j| (&j.root, &j.id) == (&key.0, &key.1)) {
+                                        this.relay_delete(i, cx);
+                                    }
+                                });
+                                this.open_menu(event.position, vec![crate::menu::disabled_if(delete, running)], cx);
+                            }))
                     }),
             );
         let body = match picked {
