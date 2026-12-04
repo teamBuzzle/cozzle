@@ -417,6 +417,11 @@ pub fn remove_shared_job(root: &Path, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// At least one check passed and none failed. Agents write the past tense too ("passed").
+fn verified(results: &[&str]) -> bool {
+    results.iter().any(|r| matches!(*r, "pass" | "passed")) && !results.iter().any(|r| matches!(*r, "fail" | "failed"))
+}
+
 fn mtime_ms(path: &Path) -> Option<u64> {
     let modified = fs::metadata(path).ok()?.modified().ok()?;
     modified
@@ -1089,7 +1094,7 @@ impl Job {
                 // Done means checked: at least one check passed and none failed.
                 let results: Vec<&str> =
                     value["verification"].as_array().into_iter().flatten().filter_map(|v| v["result"].as_str()).collect();
-                if status == Some("done") && (!results.contains(&"pass") || results.contains(&"fail")) {
+                if status == Some("done") && !verified(&results) {
                     return missing("done needs a verification that passed and none that failed");
                 }
                 if !matches!(
@@ -1531,7 +1536,7 @@ const SHARED_CLAUDE_BRIEF: &str = r#"# Relay brief: Claude Code
 
 Follow the worktree's fixed implementation or rework prompt. At every step, read SHARED.md, the instruction, and only the current files relevant to the request under its resource paths. Do not move shared files. Keep artifacts.json current when outputs appear. Relay sends the next step; do not message Codex directly. Write the result JSON last.
 
-Report the run id, step `implement`, status `done`, `partial`, or `blocked`, `changes`, `verification`, `open_items`, and `apply.status` (`applied`, `not_applied`, `failed`, `unknown`, or `none`). BLOCKED needs a reason. `done` needs a check that passed and none that failed. Record only checks and external applies that really occurred.
+Report the run id, step `implement`, status `done`, `partial`, or `blocked`, `changes`, `verification` (a list of `{"check": "...", "result": "pass" | "fail" | "not_run"}`), `open_items`, and `apply.status` (`applied`, `not_applied`, `failed`, `unknown`, or `none`). BLOCKED needs a reason. `done` needs a check that passed and none that failed. Record only checks and external applies that really occurred.
 "#;
 
 const CODEX_BRIEF: &str = r#"# Relay brief: Codex
@@ -2186,6 +2191,15 @@ mod tests {
         assert!(job.requeue(), "a job that never sent goes back to the queue on Resume");
         assert_eq!((job.status, job.note.clone()), (Status::Queued, None));
         assert!(!held.requeue(), "only a paused job that never sent is queued again");
+    }
+
+    #[test]
+    fn verification_accepts_pass_or_passed_and_refuses_any_failure() {
+        assert!(verified(&["pass"]));
+        assert!(verified(&["passed", "not_run"]));
+        assert!(!verified(&["not_run"]));
+        assert!(!verified(&["passed", "failed"]));
+        assert!(!verified(&[]));
     }
 
     #[test]
