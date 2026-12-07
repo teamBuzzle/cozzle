@@ -1,0 +1,65 @@
+# cargo-deny: RustSec advisories, licenses, banned crates and allowed sources.
+# Runs in CI on every push and weekly (`cargo deny check`).
+
+[graph]
+# Check the dependencies of every platform cozzle ships for, not only the host's.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
+all-features = true
+
+[advisories]
+# RustSec advisory database. Vulnerabilities always fail; unmaintained and unsound crates fail only
+# when cozzle's dependency tree reaches them. To ignore one, add it below with a reason and a
+# review date, e.g. { id = "RUSTSEC-0000-0000", reason = "... (review by 2027-03-01)" }.
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+# Licenses that can ship inside an MIT-licensed binary. A crate with an OR expression (for example
+# "MIT OR Apache-2.0 OR LGPL-2.1-or-later") passes when one of its choices is listed here.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "0BSD",
+    "Zlib",
+    "Unlicense",
+    "CC0-1.0",
+    "Unicode-3.0",
+    # File-level copyleft: unmodified MPL crates (cssparser, selectors, nucleo-matcher, ...) can be
+    # linked into an MIT app; changes to their own files would have to be published.
+    "MPL-2.0",
+    # webpki-roots and webpki-root-certs: the Mozilla CA certificate list as data.
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[[licenses.exceptions]]
+# The JetBrains Mono font files that gpui-cn embeds for the terminal. OFL allows bundling a font
+# with any software as long as the font itself is not sold on its own.
+crate = "damascene-fonts-jetbrains-mono"
+allow = ["OFL-1.1"]
+
+[bans]
+# Two versions of one crate are common in a tree this size; report them without failing.
+multiple-versions = "warn"
+wildcards = "deny"
+# The vendored gpui-component patch is a path dependency without a version.
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io. A git dependency must be added here on purpose.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
