@@ -46,6 +46,7 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 | 빌드와 테스트 | macOS, Linux(Ubuntu 24.04), Windows에서 `cargo build`와 `cargo test`(릴리스 프로필, 고정된 의존성). |
 | Clippy | 세 시스템 모두에서 `cargo clippy --all-targets -- -D warnings`. 린트 경고가 하나라도 있으면 실패합니다. 일부러 끈 스타일 린트 두 개는 이유와 함께 `Cargo.toml`에 있습니다. |
 | cargo-deny | 모든 의존성을 RustSec 보안 권고 데이터베이스와 `deny.toml`의 라이선스·금지·출처 규칙에 비춰 검사합니다([아래](#의존성-규칙)).[^deny] |
+| REUSE | 모든 파일에 저작권과 라이선스가 적혀 있는지 확인합니다(`REUSE.toml`, 라이선스 원문은 `LICENSES/`). cozzle은 MIT이고, 함께 들어 있는 `gpui-component`와 에이전트 스킬 하나는 Apache-2.0입니다. |
 | CodeQL | Rust 코드 정적 분석. 찾은 문제는 저장소의 코드 스캐닝 알림에 올라갑니다.[^codeql] |
 | 속성 테스트 | `cargo test`에 포함됩니다. 바깥 데이터를 읽는 파서(Git 출력, 언어 서버 응답, 원격 URL, 스니펫, 설정)에 무작위 입력을 넣어 패닉하지 않는지, 읽었다가 다시 쓰면 같은 글이 되는지 확인합니다. 가장 노출된 파서의 퍼징 대상은 `fuzz/`에 있고 관리자가 돌립니다(`docs/MAINTAINING.md`). |
 
