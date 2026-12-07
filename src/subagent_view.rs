@@ -1570,4 +1570,79 @@ mod ui_tests {
         app.act(cx, |a, _, cx| a.apply_subagents(None, Vec::new(), cx));
         assert!(app.read(cx, move |a, _| !a.sub.lists.contains_key(&tab)));
     }
+
+    /// Opens the log of the fixture's subagent and returns the log tab's id.
+    fn view_log(app: &AppWindow, cx: &mut TestAppContext, tab: usize) -> usize {
+        run_menu(app, cx, tab);
+        app.read(cx, |a, _| a.workspaces[0].tabs[a.active_tab].id)
+    }
+
+    fn entries(app: &AppWindow, cx: &mut TestAppContext, id: usize) -> Vec<Entry> {
+        app.read(cx, move |a, _| a.sub.logs.get(&id).map(|l| l.entries.clone()).unwrap_or_default())
+    }
+
+    #[gpui_kit::test]
+    fn the_watcher_rereads_a_growing_log_and_drops_a_list_that_empties(cx: &mut TestAppContext) {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::the_watcher_rereads_a_growing_log_and_drops_a_list_that_empties"
+        )) else {
+            return;
+        };
+        let (app, tab, record) = open(cx, &home);
+        // Still running: no `finished` in the description file, so the shown log keeps being read.
+        let meta = record.with_file_name("agent-a1.meta.json");
+        std::fs::write(&meta, r#"{"agentType":"Explore","description":"Login bug"}"#).expect("writable");
+        let session = home.join(".claude/projects/-work/s1.jsonl");
+        let agents = subagents::list(&session, None);
+        app.act(cx, move |a, _, cx| {
+            a.apply_subagents(Some(vec![(tab, Some((session, agents)), None)]), Vec::new(), cx)
+        });
+        let id = view_log(&app, cx, tab);
+        assert_eq!(entries(&app, cx, id).len(), 3);
+        let mut text = std::fs::read_to_string(&record).expect("fixture exists");
+        text.push_str("\n{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"second pass\"}]}}");
+        std::fs::write(&record, text).expect("writable");
+        app.act(cx, |_, _, cx| super::CozzleApp::watch_subagents(cx));
+        assert_eq!(entries(&app, cx, id).last(), Some(&Entry::Text("second pass".into())));
+        // The list is read again every few ticks; once the session has no subagents it goes.
+        std::fs::remove_dir_all(record.parent().expect("subagents folder")).expect("removable");
+        for _ in 0..super::LIST_EVERY {
+            cx.executor().advance_clock(super::LIVE);
+            test_ui::settle(cx, app.window);
+        }
+        assert!(app.read(cx, move |a, _| !a.sub.lists.contains_key(&tab)));
+    }
+
+    #[gpui_kit::test]
+    fn scrolling_the_log_up_stops_following_until_jump_to_bottom(cx: &mut TestAppContext) {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::scrolling_the_log_up_stops_following_until_jump_to_bottom"
+        )) else {
+            return;
+        };
+        use gpui_kit::AppContext as _;
+        let (app, tab, _) = open(cx, &home);
+        let id = view_log(&app, cx, tab);
+        let following = |app: &AppWindow, cx: &mut TestAppContext| {
+            app.read(cx, move |a, _| a.sub.logs.get(&id).map(|l| l.follow))
+        };
+        assert_eq!(following(&app, cx), Some(true));
+        // A wheel turn up over the log, which fills the middle of the window.
+        cx.update_window(app.window, |_, window, cx| {
+            use gpui_kit::InputEvent as _;
+            let event = gpui_kit::ScrollEvent {
+                position: gpui_kit::point(gpui_kit::px(700.), gpui_kit::px(400.)),
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(40.))),
+                ..Default::default()
+            };
+            window.dispatch_event(event.to_platform_input(), cx);
+        })
+        .expect("window is open");
+        test_ui::settle(cx, app.window);
+        assert_eq!(following(&app, cx), Some(false));
+        app.act(cx, move |a, _, _| a.jump_to_bottom(id));
+        assert_eq!(following(&app, cx), Some(true));
+    }
 }
