@@ -1258,6 +1258,97 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use super::{Doc, with_open};
+
+    /// A fresh folder under the system temp dir, removed when dropped.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("cozzle-lsp-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("the temp dir is writable");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn server_root_above_the_workspace_is_cut_to_the_workspace() {
+        let tmp = TempDir::new("root");
+        let project = tmp.0.join("project");
+        std::fs::create_dir_all(project.join("src")).expect("the temp dir is writable");
+        // The crate marker sits above the workspace folder, which is not trusted.
+        std::fs::write(tmp.0.join("Cargo.toml"), "").expect("the temp dir is writable");
+        let file = project.join("src/main.rs");
+        let doc = Doc::new(&file, Some(&project), "fn main() {}");
+        let (server, root) = doc.server.as_ref().expect("rust has a server");
+        assert_eq!(server.id, "rust");
+        assert_eq!(root, &project);
+        assert_eq!(doc.folder, project);
+        // Without a workspace the trust unit is the file's folder.
+        let alone = Doc::new(&tmp.0.join("x.rs"), None, "");
+        assert_eq!(alone.folder, tmp.0);
+    }
+
+    #[test]
+    fn plain_text_has_no_server() {
+        let tmp = TempDir::new("plain");
+        let doc = Doc::new(&tmp.0.join("notes.txt"), Some(&tmp.0), "hello");
+        assert_eq!(doc.language, "plaintext");
+        assert!(doc.server.is_none());
+        assert!(doc.client().is_none());
+        assert!(!doc.has_code_actions());
+    }
+
+    #[test]
+    fn word_sources_are_open_documents_of_the_same_language() {
+        let tmp = TempDir::new("words");
+        let path = |name: &str| tmp.0.join(name);
+        let a = Doc::new(&path("a.py"), Some(&tmp.0), "alpha");
+        let b = Doc::new(&path("b.py"), Some(&tmp.0), "beta");
+        let _go = Doc::new(&path("c.go"), Some(&tmp.0), "gamma");
+        let texts: Vec<String> = a.open_texts().iter().map(|t| t.to_string()).collect();
+        assert_eq!(texts[0], "alpha");
+        assert!(texts.contains(&"beta".to_owned()));
+        assert!(!texts.contains(&"gamma".to_owned()));
+        // An edit without a server still feeds word completion of the other documents.
+        a.sync("alpha2");
+        assert!(b.open_texts().iter().any(|t| &**t == "alpha2"));
+        // Closing a document takes its words out.
+        let uri = a.uri.clone();
+        drop(a);
+        assert!(with_open(|open| !open.contains_key(&uri)));
+        assert!(!b.open_texts().iter().any(|t| &**t == "alpha2"));
+    }
+
+    #[test]
+    fn install_counts_as_started_only_once_its_program_runs() {
+        use super::{INSTALLS, Install, install_progress, install_started};
+        let started = || {
+            INSTALLS.with_borrow(|m| match m.get("test-server") {
+                Some(Install::Running { started, .. }) => Some(*started),
+                _ => None,
+            })
+        };
+        install_started("test-server", 5);
+        // The shell before the installer starts is not the end.
+        install_progress(5, false);
+        assert_eq!(started(), Some(false));
+        install_progress(6, true);
+        assert_eq!(started(), Some(false));
+        install_progress(5, true);
+        assert_eq!(started(), Some(true));
+        INSTALLS.with_borrow_mut(|m| m.remove("test-server"));
+    }
+
     #[test]
     fn byte_before_never_splits_a_character() {
         let text = gpui_kit::component::input::Rope::from("f(한");
