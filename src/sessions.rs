@@ -1525,4 +1525,132 @@ mod record_tests {
         assert!(!is_uuid("0d6c1f2e_aa11-4b22-8c33-0123456789ab"));
         assert!(!is_uuid("0d6c1f2e-aa11-4b22-8c33-0123456789a"));
     }
+
+    const CLAUDE_ID: &str = "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5";
+    const CODEX_ID: &str = "019a0b1c-2d3e-7f40-8152-6374a5b6c7d8";
+
+    /// A home with one Claude Code and one Codex session in `/work/example-app`, as the CLIs leave them.
+    fn agent_home(home: &Path) {
+        let copy = |rel: &str, to: PathBuf| {
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(fixtures::path(rel), to).unwrap();
+        };
+        let claude = home.join(".claude");
+        copy(
+            "claude-code/session.jsonl",
+            claude.join(format!("projects/-work-example-app/{CLAUDE_ID}.jsonl")),
+        );
+        copy("claude-code/session-pid.json", claude.join("sessions/41001.json"));
+        copy(
+            "codex/rollout-2026-11-30T09-00-00-019a0b1c-2d3e-7f40-8152-6374a5b6c7d8.jsonl",
+            home.join(".codex/sessions/2026/11/30/rollout-2026-11-30T09-00-00-019a0b1c-2d3e-7f40-8152-6374a5b6c7d8.jsonl"),
+        );
+        copy("codex/session_index.jsonl", home.join(".codex/session_index.jsonl"));
+    }
+
+    #[test]
+    fn lists_both_agents_sessions_of_a_folder_from_home() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::lists_both_agents_sessions_of_a_folder_from_home"
+        )) else {
+            return;
+        };
+        let root = PathBuf::from("/work/example-app");
+        assert!(load(std::slice::from_ref(&root)).is_empty());
+        agent_home(&home);
+        // A `claude -p` record in the same folder is not a session to list or resume.
+        let sdk = home.join(".claude/projects/-work-example-app/0d6c1f2e-aa11-4b22-8c33-0123456789ab.jsonl");
+        fs::write(&sdk, r#"{"type":"user","entrypoint":"sdk-cli","message":{"content":"batch job"}}"#).unwrap();
+        let sessions = load(std::slice::from_ref(&root));
+        let mut found: Vec<(Agent, &str, &str)> = sessions
+            .iter()
+            .map(|s| (s.agent, s.id.as_str(), s.workspace.as_str()))
+            .collect();
+        found.sort_by_key(|f| f.1.to_owned());
+        assert_eq!(
+            found,
+            [
+                (Agent::Codex, CODEX_ID, "example-app"),
+                (Agent::Claude, CLAUDE_ID, "example-app"),
+            ]
+        );
+        let codex = sessions.iter().find(|s| s.agent == Agent::Codex).unwrap();
+        assert_eq!(codex.title, "Leap year fix");
+        let claude = sessions.iter().find(|s| s.agent == Agent::Claude).unwrap();
+        assert_eq!(claude.branch.as_deref(), Some("feature/date-fix"));
+        assert_eq!(claude_session_starts(&root).len(), 1);
+        // Another folder has none.
+        assert!(load(&[PathBuf::from("/work/other")]).is_empty());
+    }
+
+    #[test]
+    fn latest_session_of_a_folder_is_resumed() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::latest_session_of_a_folder_is_resumed"
+        )) else {
+            return;
+        };
+        let root = Path::new("/work/example-app");
+        assert_eq!(latest_id(Agent::Claude, root), None);
+        agent_home(&home);
+        assert_eq!(latest_id(Agent::Claude, root).as_deref(), Some(CLAUDE_ID));
+        assert_eq!(latest_id(Agent::Codex, root).as_deref(), Some(CODEX_ID));
+        assert_eq!(latest_id(Agent::Codex, Path::new("/work/other")), None);
+        assert_eq!(resume_id(Agent::Codex, None, root).as_deref(), Some(CODEX_ID));
+    }
+
+    #[test]
+    fn tab_process_session_comes_first_and_is_given_out_once() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::tab_process_session_comes_first_and_is_given_out_once"
+        )) else {
+            return;
+        };
+        agent_home(&home);
+        let root = Path::new("/work/example-app");
+        let info = claude_pid_info(41001).expect("the pid file was written");
+        assert_eq!(
+            claude_pid_session(&info, root),
+            Some(home.join(format!(".claude/projects/-work-example-app/{CLAUDE_ID}.jsonl")))
+        );
+        assert_eq!(claude_pid_info(41002), None);
+        let yes = |_: u32, _: &str| true;
+        let tabs = [
+            (Agent::Claude, None, root),
+            (Agent::Claude, Some(41001), root),
+            (Agent::Codex, None, root),
+        ];
+        // The tab whose process reports the session gets it, the folder guess does not repeat it.
+        assert_eq!(
+            resume_ids(&tabs, &yes),
+            [None, Some(CLAUDE_ID.to_owned()), Some(CODEX_ID.to_owned())]
+        );
+        // A process that does not own its reported session resumes nothing.
+        let no = |_: u32, _: &str| false;
+        assert_eq!(resume_ids(&tabs[1..2], &no), [None]);
+    }
+
+    #[test]
+    fn newer_process_on_the_same_session_supersedes_the_older() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::newer_process_on_the_same_session_supersedes_the_older"
+        )) else {
+            return;
+        };
+        agent_home(&home);
+        let sessions = home.join(".claude/sessions");
+        let mut newer: Value = serde_json::from_str(&fs::read_to_string(sessions.join("41001.json")).unwrap()).unwrap();
+        newer["pid"] = 41002.into();
+        newer["startedAt"] = 1_796_000_100_000u64.into();
+        fs::write(sessions.join("41002.json"), newer.to_string()).unwrap();
+        let alive = |_| true;
+        assert!(superseded(CLAUDE_ID, &[41001], alive));
+        assert!(!superseded(CLAUDE_ID, &[41002], alive));
+        // The newer one has ended: the older owns its session again.
+        assert!(!superseded(CLAUDE_ID, &[41001], |pid| pid != 41002));
+    }
 }
