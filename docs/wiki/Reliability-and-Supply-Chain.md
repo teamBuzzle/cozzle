@@ -46,6 +46,7 @@ Every push to `main` and every pull request runs these checks.[^ci]
 | Build and test | `cargo build` and `cargo test` (release profile, locked dependencies) on macOS, Linux (Ubuntu 24.04) and Windows. |
 | Clippy | `cargo clippy --all-targets -- -D warnings` on all three systems: any lint warning fails the run. Two style lints are off on purpose, with the reason, in `Cargo.toml`. |
 | cargo-deny | Checks every dependency against the RustSec advisory database and the license, ban and source rules in `deny.toml` ([below](#dependency-rules)).[^deny] |
+| Coverage | Measures which lines and branches the tests run (cargo-llvm-cov on macOS) and publishes the result to [Codecov](https://codecov.io/gh/teamBuzzle/cozzle). It is a report, not a required check. |
 | REUSE | Checks that every file states its copyright and license (`REUSE.toml`, license texts in `LICENSES/`): cozzle is MIT, the vendored `gpui-component` and one vendored agent skill are Apache-2.0. |
 | CodeQL | Static analysis of the Rust code. Findings go to the repository's code scanning alerts.[^codeql] |
 | Property tests | Part of `cargo test`: random input for the parsers that read outside data (Git output, language server responses, remote URLs, snippets, settings) checks that they never panic and that reading and writing back gives the same text. Fuzz targets for the most exposed parsers live in `fuzz/` and are run by maintainers (see `docs/MAINTAINING.md`). |
