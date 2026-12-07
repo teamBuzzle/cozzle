@@ -95,6 +95,11 @@ gpui-cn = { version = "0.9", features = ["test-support"] }
 name = "fake_lsp"
 harness = false
 
+# Stand-ins for gh, glab, tea and ssh in the app's tests (app::test_ui::FakeCli).
+[[test]]
+name = "fake_cli"
+harness = false
+
 [features]
 # README 화면 사진용. 창이 그린 한 프레임을 화면 녹화 없이 PNG로 쓴다(`COZZLE_TEST_INPUT`의 `shot`).
 # 릴리스 빌드에는 넣지 않는다.

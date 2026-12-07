@@ -1439,3 +1439,7 @@ fn pr_json(pr: &gh::Pr) -> Value {
         },
     })
 }
+
+#[cfg(test)]
+#[path = "github_view_tests.rs"]
+mod tests;

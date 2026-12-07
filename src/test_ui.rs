@@ -407,5 +407,105 @@ pub(crate) fn wait_until(
         }
         assert!(start.elapsed() < LIMIT, "timed out waiting for the window");
         std::thread::sleep(std::time::Duration::from_millis(5));
+
+/// A program `cargo test` builds next to this test binary from `tests/<name>.rs`.
+pub(crate) fn test_program(name: &str) -> PathBuf {
+    let exe = std::env::current_exe().expect("the test binary has a path");
+    let deps = exe.parent().expect("test binaries live in a folder");
+    let prefix = format!("{name}-");
+    let is_it = |p: &Path| {
+        let file = p.file_name().unwrap_or_default().to_string_lossy();
+        let is_program = match std::env::consts::EXE_EXTENSION {
+            "" => p.extension().is_none(),
+            ext => p.extension().is_some_and(|e| e == ext),
+        };
+        file.starts_with(&prefix) && is_program
+    };
+    std::fs::read_dir(deps)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| is_it(p))
+        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+        .unwrap_or_else(|| panic!("run `cargo test` so it builds tests/{name}.rs ({})", deps.display()))
+}
+
+thread_local! {
+    static FAKE_CLI: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The fake standing in for `name` (`gh`, `glab`, `tea`, `ssh`) on this test thread, if one is set.
+/// Background work of a gpui test runs on the test thread, so it sees the fake too.
+pub(crate) fn fake_program(name: &str) -> Option<PathBuf> {
+    FAKE_CLI.with(|dir| {
+        let path = dir.borrow().as_ref()?.join(name).with_extension(std::env::consts::EXE_EXTENSION);
+        path.is_file().then_some(path)
+    })
+}
+
+/// `tests/fake_cli.rs` as `gh`, `glab`, `tea` and `ssh` for this test thread, scripted by `config`
+/// (see that file). Removed on drop.
+pub(crate) struct FakeCli {
+    pub dir: PathBuf,
+}
+
+impl FakeCli {
+    pub fn new(name: &str, config: serde_json::Value) -> Self {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "cozzle-fake-cli-{name}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir is writable");
+        let program = test_program("fake_cli");
+        for cli in ["gh", "glab", "tea", "ssh"] {
+            let copy = dir.join(cli).with_extension(std::env::consts::EXE_EXTENSION);
+            std::fs::copy(&program, copy).expect("temp dir is writable");
+        }
+        let fake = Self { dir };
+        fake.script(config);
+        FAKE_CLI.with(|d| *d.borrow_mut() = Some(fake.dir.clone()));
+        fake
+    }
+
+    /// Replaces the answers.
+    pub fn script(&self, config: serde_json::Value) {
+        std::fs::write(self.dir.join("fake-cli.json"), config.to_string()).expect("temp dir is writable");
+    }
+
+    /// Every call so far: `{"cli", "args", "stdin"}`.
+    pub fn calls(&self) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(self.dir.join("calls.log"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect()
+    }
+
+    /// Calls to `cli` whose arguments include every word of `has`.
+    pub fn calls_with(&self, cli: &str, has: &[&str]) -> Vec<Vec<String>> {
+        self.calls()
+            .into_iter()
+            .filter(|c| c["cli"] == cli)
+            .map(|c| {
+                c["args"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|a| a.as_str().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|args| has.iter().all(|h| args.iter().any(|a| a == h)))
+            .collect()
+    }
+}
+
+impl Drop for FakeCli {
+    fn drop(&mut self) {
+        FAKE_CLI.with(|d| *d.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

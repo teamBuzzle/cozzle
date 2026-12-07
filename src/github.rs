@@ -50,11 +50,20 @@ fn gh(args: &[&str], input: Option<&str>) -> Result<String, String> {
     run("gh", args, input)
 }
 
+/// The installed CLI, or in tests the fake one the test set (`app::test_ui::FakeCli`).
+fn find_cli(cli: &str) -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(fake) = crate::app::test_ui::fake_program(cli) {
+        return Some(fake);
+    }
+    crate::agent_bin::find(cli)
+}
+
 /// Runs a host CLI (`gh`, `glab`, `tea`) from a neutral folder with prompts, pagers and update
 /// notes off. Errors are the CLI's own first line, or a note that it is missing.
 pub(crate) fn run(cli: &str, args: &[&str], input: Option<&str>) -> Result<String, String> {
     let missing = || tr_args("github.no_cli", &[("cli", &cli)]);
-    let program = crate::agent_bin::find(cli).ok_or_else(missing)?;
+    let program = find_cli(cli).ok_or_else(missing)?;
     let mut child = Command::new(program)
         .args(args)
         .current_dir(std::env::temp_dir())
