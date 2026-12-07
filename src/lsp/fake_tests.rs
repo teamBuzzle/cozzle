@@ -25,31 +25,9 @@ use crate::app::test_ui;
 
 const WAIT: Duration = Duration::from_secs(15);
 
-/// The fake server (`tests/fake_lsp.rs`), which `cargo test` builds next to this test binary.
+/// The fake server (`tests/fake_lsp.rs`), which `cargo test` builds with this test binary.
 fn fake_server() -> PathBuf {
-    let exe = std::env::current_exe().expect("the test binary has a path");
-    let deps = exe.parent().expect("test binaries live in a folder");
-    let is_fake = |p: &Path| {
-        let name = p.file_name().unwrap_or_default().to_string_lossy();
-        let is_program = match std::env::consts::EXE_EXTENSION {
-            "" => p.extension().is_none(),
-            ext => p.extension().is_some_and(|e| e == ext),
-        };
-        name.starts_with("fake_lsp-") && is_program
-    };
-    std::fs::read_dir(deps)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| is_fake(p))
-        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
-        .unwrap_or_else(|| {
-            panic!(
-                "run `cargo test` so it builds tests/fake_lsp.rs ({})",
-                deps.display()
-            )
-        })
+    crate::app::test_ui::test_program("fake_lsp")
 }
 
 /// A trusted temporary crate whose language server is the fake one, scripted by `config`.

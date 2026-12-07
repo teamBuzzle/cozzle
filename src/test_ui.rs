@@ -423,8 +423,18 @@ pub(crate) fn test_program(name: &str) -> PathBuf {
         };
         file.starts_with(&prefix) && is_program
     };
-    std::fs::read_dir(deps)
+    // Cargo's newer build-dir layout gives each test binary its own `build/<package>/<hash>/out`.
+    let siblings = deps
+        .parent()
+        .and_then(Path::parent)
+        .and_then(|package| std::fs::read_dir(package).ok())
         .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path().join("out"));
+    std::iter::once(deps.to_path_buf())
+        .chain(siblings)
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
         .flatten()
         .flatten()
         .map(|e| e.path())
