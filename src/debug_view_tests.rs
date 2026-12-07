@@ -76,7 +76,9 @@ fn start_at_breakpoint(cx: &mut TestAppContext, project: &Project) -> AppWindow 
     });
     app.act(cx, |a, _, cx| a.debug_start(cx));
     let summary = app.read(cx, |a, _| a.debug.pending.as_ref().map(|p| p.launch.summary()));
-    assert!(summary.is_some_and(|s| s.contains("main.c 7")), "the user sees what runs first");
+    // A Windows path is quoted, so look for the program and its argument apart.
+    let first = summary.as_deref().and_then(|s| s.lines().next()).unwrap_or_default().to_owned();
+    assert!(first.contains("main.c") && first.ends_with(" 7"), "the user sees what runs first: {summary:?}");
     assert_eq!(app.read(cx, |a, _| a.panel), Panel::Debug);
     app.act(cx, |a, _, cx| a.debug_approve(cx));
     until(&app, cx, "breakpoint", stopped_with_locals);

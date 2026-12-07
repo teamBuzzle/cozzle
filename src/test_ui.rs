@@ -362,7 +362,15 @@ impl gpui_cn::terminal::ByteHandle for FakeHandle {
 
 /// Output of the fake shell in tab `tab`, as a program would print it.
 pub(crate) fn shell_says(tab: usize, text: &str) {
-    let sink = fake(tab, |io| io.sink.clone()).expect("the tab's terminal started");
+    // The engine starts the source on its own thread, so the sink can come a moment after the tab.
+    let start = std::time::Instant::now();
+    let sink = loop {
+        if let Some(sink) = fake(tab, |io| io.sink.clone()) {
+            break sink;
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "the tab's terminal started");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
     sink.write(text.as_bytes());
 }
 

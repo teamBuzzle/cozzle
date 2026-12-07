@@ -1087,10 +1087,19 @@ mod ui_tests {
         assert_eq!(app.read(cx, |a, _| a.alerts[0].title.clone()), crate::i18n::tr("worktree.failed"));
     }
 
+    /// Fan-out types its line for a POSIX shell, so name one even where the machine has none (Windows).
+    fn fanout_app(cx: &mut TestAppContext, repo: &test_ui::Repo) -> test_ui::AppWindow {
+        test_ui::open_app_with(
+            cx,
+            &[&repo.work],
+            r#"{ "systemNotifications": false, "keepAwake": false, "terminalShell": "/bin/zsh" }"#,
+        )
+    }
+
     #[gpui_kit::test]
     fn fan_out_starts_one_worktree_per_agent(cx: &mut TestAppContext) {
         let repo = repo("wt-fanout");
-        let app = test_ui::open_app(cx, &[&repo.work]);
+        let app = fanout_app(cx, &repo);
         pick(&app, cx, 0, crate::i18n::tr("worktree.menu.fanout"));
         assert_eq!(app.read(cx, |a, _| a.fanout_ask.as_ref().map(|f| f.counts)), Some([2, 0]));
         app.act(cx, |a, window, cx| {
@@ -1138,7 +1147,7 @@ mod ui_tests {
     #[gpui_kit::test]
     fn merge_closing_others_merges_one_and_closes_the_rest(cx: &mut TestAppContext) {
         let repo = repo("wt-merge-others");
-        let app = test_ui::open_app(cx, &[&repo.work]);
+        let app = fanout_app(cx, &repo);
         // Siblings are the worktrees of one fan-out.
         pick(&app, cx, 0, crate::i18n::tr("worktree.menu.fanout"));
         app.act(cx, |a, window, cx| {

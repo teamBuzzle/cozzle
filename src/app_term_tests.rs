@@ -50,7 +50,9 @@ fn the_shell_folder_becomes_the_tab_folder(cx: &mut TestAppContext) {
     std::fs::create_dir_all(dir.0.join("sub")).unwrap();
     let (app, id) = open(cx, &dir);
     let sub = dir.0.join("sub");
-    shell_says(id, &format!("\x1b]7;file://localhost{}\x07", sub.display()));
+    // A file URI path uses `/`, and a drive path follows one (`/C:/...`).
+    let uri_path = sub.display().to_string().replace('\\', "/");
+    shell_says(id, &format!("\x1b]7;file://localhost/{}\x07", uri_path.trim_start_matches('/')));
     wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].tabs[0].cwd == sub));
 }
 
