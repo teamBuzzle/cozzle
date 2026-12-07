@@ -8,6 +8,7 @@
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://api.scorecard.dev/projects/github.com/teamBuzzle/cozzle/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
@@ -257,7 +258,7 @@ Todos os atalhos, e as teclas para Linux e Windows, estão em [Keyboard shortcut
 - **As dependências** são verificadas com cargo-deny contra o banco de alertas do RustSec e uma lista de licenças compatíveis com MIT, e vêm apenas do crates.io. O Dependabot propõe atualizações toda semana.
 - **Análise estática** com CodeQL, e toda semana o OpenSSF Scorecard pontua as práticas de segurança do repositório (selo acima).
 - **Testes de propriedades e fuzzing** enviam entradas aleatórias aos analisadores que leem dados externos (saída do Git, respostas de servidores, URLs remotas, snippets), para que uma entrada malformada não derrube o app.
-- **As versões** são compiladas pelo workflow de release, com checksums assinados e proveniência de build do GitHub.
+- **As versões** são compiladas pelo workflow de release, com checksums assinados, proveniência SLSA Build Level 3 e um SBOM CycloneDX.
 
 Detalhes: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
 

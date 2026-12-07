@@ -381,6 +381,9 @@ jobs:
       # Build provenance: a signed statement that each file came from this workflow run.
       id-token: write
       attestations: write
+    outputs:
+      # sha256sum of every release file, base64 encoded: the subjects of the SLSA provenance job below.
+      hashes: ${{ steps.hashes.outputs.hashes }}
     env:
       TAG: ${{ needs.version.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
@@ -391,12 +394,17 @@ jobs:
           fetch-depth: 0
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
         with:
-          tool: git-cliff
+          tool: git-cliff,cargo-cyclonedx@0.5.10
       # 올라온 모든 작업의 파일을 한 폴더에 받는다(실패한 작업의 파일은 없다).
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
+      # CycloneDX SBOM of the Rust dependency tree. It goes in dist before the checksums, so SHA256SUMS.txt and its signature cover it.
+      - name: SBOM
+        run: |
+          cargo cyclonedx --format json --spec-version 1.5 --override-filename "cozzle-$TAG.cdx"
+          mv "cozzle-$TAG.cdx.json" dist/
       - name: Checksums
         run: (cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
       # The app and install.sh refuse a release whose SHA256SUMS.txt is not signed by this key,
@@ -420,6 +428,9 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
+      - name: Hash the release files
+        id: hashes
+        run: echo "hashes=$(cd dist && sha256sum -- * | base64 -w0)" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub release
         env:
           LINUX: ${{ needs.build-linux.result }}
@@ -435,3 +446,21 @@ jobs:
           ls dist | grep -q -- '-linux-aarch64\.tar\.gz$' || echo "Linux aarch64 build failed ($LINUX); its file is missing from this release." >> notes.md
           [ "$WINDOWS" = success ] || echo "Windows build failed ($WINDOWS); its file is missing from this release." >> notes.md
           gh release create "$TAG" dist/* --title "cozzle $TAG" --notes-file notes.md --verify-tag
+
+  # SLSA Build Level 3 provenance: the generic generator is a reusable workflow, so the signing identity and the
+  # provenance are out of reach of this workflow's own steps. It uploads cozzle-<tag>.intoto.jsonl to the release
+  # that the publish job made. The generator must be referenced by a version tag, not a commit SHA: its
+  # verification refuses SHA refs (documented exception to the SHA pinning used for every other action).
+  provenance:
+    needs: [version, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    permissions:
+      actions: read # Reads the workflow path.
+      id-token: write # Signs the provenance.
+      contents: write # Adds the provenance file to the release.
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
+    with:
+      base64-subjects: ${{ needs.publish.outputs.hashes }}
+      provenance-name: cozzle-${{ needs.version.outputs.tag }}.intoto.jsonl
+      upload-assets: true
+      upload-tag-name: ${{ needs.version.outputs.tag }}
