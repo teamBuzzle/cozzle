@@ -55,6 +55,7 @@ The workflows use a read-only token unless a job needs more, and every third-par
 
 - The CI checks run again every Monday, so a new RustSec advisory or a toolchain change shows up even when nothing was pushed.[^ci]
 - [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle) scores the repository's security practices (pinned actions, token permissions, signed releases, dependency updates and more) and publishes the score shown by the README badge.[^scorecard]
+- The project holds the [OpenSSF Best Practices](https://www.bestpractices.dev/projects/17648) passing badge, a self-assessment against the Linux Foundation's open source security checklist.
 - Dependabot opens grouped update pull requests for Rust crates and GitHub Actions. Each one must pass the 3-system CI before a team member merges it.[^dependabot]
 - A watch job compares the agent CLIs and the UI and terminal crates with the versions cozzle was tested with, and keeps one issue listing what is newer.
 

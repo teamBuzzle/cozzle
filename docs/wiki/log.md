@@ -2,6 +2,7 @@
 
 ## 2026-12-07
 
+* **Update**: Reliability and Supply Chain (EN and KO), README (8 languages): OpenSSF Best Practices passing badge.
 * **Update**: Reliability and Supply Chain (EN and KO), README (8 languages), SECURITY.md: property tests and fuzz targets for the parsers of outside data; `osv-scanner.toml` lists transitive unmaintained or unsound crates with no fix yet; the security policy states response times.
 * **New**: Reliability and Supply Chain (EN and KO), README (8 languages, badges and "How cozzle is checked"), SECURITY.md: CI runs Clippy with warnings as errors on macOS, Linux and Windows and cargo-deny (RustSec advisories, license allowlist, crates.io only, `deny.toml`); CodeQL analyzes the Rust code; OpenSSF Scorecard publishes a weekly score; supported versions are the latest release.
 * **Fix**: Browser: when a page swallowed a mouse release (for example a right-click menu on the page closed by choosing an item or Esc), every later click in the app (tabs, the save-password and passkey bars) went to the page; the next press now ends the lost one.

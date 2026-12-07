@@ -55,6 +55,7 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 
 - CI 검사가 매주 월요일에 다시 돕니다. 푸시가 없는 주에도 새 RustSec 권고나 툴체인 변화가 드러납니다.[^ci]
 - [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle)가 저장소의 보안 관행(고정된 액션, 토큰 권한, 서명된 릴리스, 의존성 업데이트 등)을 점수로 매기고, README 배지에 나오는 점수를 공개합니다.[^scorecard]
+- 리눅스 재단의 오픈소스 보안 점검표에 스스로 답해 받는 [OpenSSF Best Practices](https://www.bestpractices.dev/projects/17648) 통과(passing) 배지를 받았습니다.
 - Dependabot이 Rust 크레이트와 GitHub Actions 업데이트를 묶어 풀 리퀘스트로 엽니다. 각 풀 리퀘스트는 3개 시스템 CI를 통과해야 팀원이 합칩니다.[^dependabot]
 - 감시 작업이 에이전트 CLI와 UI·터미널 크레이트의 최신 버전을 cozzle이 시험한 버전과 비교하고, 더 새로운 것을 이슈 하나에 모아 둡니다.
 
