@@ -30,6 +30,12 @@ pub fn workspace_keys() -> smol::channel::Receiver<char> {
     workspace_channel().1.clone()
 }
 
+/// Tests stand in for the key monitor: an ⌥+digit taken before the input method.
+#[cfg(test)]
+pub(crate) fn simulate_workspace_key(digit: char) {
+    workspace_channel().0.try_send(digit).ok();
+}
+
 /// NSEventModifierFlags: Shift·Control·Option·Command.
 const SHIFT: usize = 1 << 17;
 const CONTROL: usize = 1 << 18;

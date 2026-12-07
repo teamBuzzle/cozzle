@@ -60,6 +60,15 @@ mod app_tests;
 #[cfg(test)]
 #[path = "app_term_tests.rs"]
 mod app_term_tests;
+#[cfg(test)]
+#[path = "app_start_tests.rs"]
+mod app_start_tests;
+#[cfg(test)]
+#[path = "app_action_tests.rs"]
+mod app_action_tests;
+#[cfg(test)]
+#[path = "app_panel_tests.rs"]
+mod app_panel_tests;
 #[path = "scm_view.rs"]
 mod scm_view;
 #[path = "search_view.rs"]
@@ -3946,6 +3955,9 @@ impl CozzleApp {
                     true,
                 );
                 self.close_tabs(self.active_workspace, |_, tab| tab == id);
+                // This runs while the window draws, after the panes were matched to the tabs; match
+                // them again so the tab strip does not read the closed tab's place.
+                self.sync_split();
             }
         }
     }
