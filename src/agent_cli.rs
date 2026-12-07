@@ -283,7 +283,8 @@ pub static ALL: &[Cli] = &[
         // Native notifications by default; `option notifications osc|bell` reaches cozzle.
         attention: Attention::Activity,
         resume: &[],
-        skip: Some((&["--yolo"], &["--yolo", "-y", "-yy"])),
+        // `--normal` (0.105) chooses a mode too, and the CLI refuses it together with `--yolo`.
+        skip: Some((&["--yolo"], &["--yolo", "-y", "-yy", "--normal"])),
         env: &[],
         guide: Guide::None,
         hooks: Hooks::None,
@@ -532,6 +533,9 @@ mod tests {
             gemini.launch_args(&argv(&["-m", "x", "--", "--yolo"]), true),
             argv(&["--approval-mode=yolo"])
         );
+        let crush = by_id("crush").unwrap();
+        assert_eq!(crush.launch_args(&[], true), argv(&["--yolo"]));
+        assert!(crush.launch_args(&argv(&["--normal"]), true).is_empty());
         // No documented flag, nothing added.
         assert!(by_id("opencode").unwrap().launch_args(&[], true).is_empty());
     }
