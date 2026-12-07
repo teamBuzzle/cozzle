@@ -51,6 +51,9 @@ mod editor_agent_view;
 mod github_view;
 #[path = "graph_view.rs"]
 pub(crate) mod graph_view;
+#[cfg(test)]
+#[path = "test_ui.rs"]
+pub(crate) mod test_ui;
 #[path = "scm_view.rs"]
 mod scm_view;
 #[path = "search_view.rs"]

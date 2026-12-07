@@ -3282,3 +3282,485 @@ mod tests {
         assert_eq!(kinds, [false, true, false]);
     }
 }
+
+/// The graph tab in a headless window over a temporary repository: toolbar actions, prompts,
+/// rewrites and conflicts change the repository and the view as the user would see.
+#[cfg(test)]
+mod ui_tests {
+    use std::rc::Rc;
+
+    use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, WeakEntity};
+    use serde_json::Value;
+
+    use super::{GraphView, Prompt};
+    use crate::app::test_ui::{self, Repo};
+    use crate::git_ops::{ResetMode, Rewrite};
+    use crate::graph::{self, Commit, Graph};
+    use crate::i18n::tr;
+    use crate::menu;
+
+    pub(super) type Win = (AnyWindowHandle, Entity<GraphView>);
+
+    pub(super) fn open_graph(cx: &mut TestAppContext, repo: &Repo) -> Win {
+        let commits = graph::load(&repo.work).expect("temp repo has a history");
+        open_with(cx, Graph::new(commits), repo.work.clone(), Vec::new())
+    }
+
+    fn open_with(
+        cx: &mut TestAppContext,
+        graph: Graph,
+        root: std::path::PathBuf,
+        repos: Vec<crate::workspace::Repo>,
+    ) -> Win {
+        let (window, view) = test_ui::open(cx, move |_, cx| {
+            GraphView::new(
+                graph,
+                root,
+                0,
+                repos,
+                WeakEntity::new_invalid(),
+                Rc::default(),
+                cx,
+            )
+        });
+        test_ui::settle(cx, window);
+        (window, view)
+    }
+
+    pub(super) fn state(cx: &mut TestAppContext, (_, view): &Win) -> Value {
+        cx.update(|cx| view.read(cx).debug_state(cx))
+    }
+
+    fn subjects(s: &Value) -> Vec<String> {
+        s["rows"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .map(|r| r["subject"].as_str().expect("subject").to_owned())
+            .collect()
+    }
+
+    fn click(cx: &mut TestAppContext, (window, view): &Win, id: &str) -> bool {
+        test_ui::act(cx, *window, view, |v, window, cx| {
+            v.debug_click(id, window, cx)
+        })
+    }
+
+    fn hash(cx: &mut TestAppContext, (_, view): &Win, row: usize) -> String {
+        cx.update(|cx| view.read(cx).graph.commits[row].hash.clone())
+    }
+
+    /// Types into the open name or message prompt.
+    fn type_prompt(cx: &mut TestAppContext, (window, view): &Win, text: &str) {
+        test_ui::act(cx, *window, view, |v, window, cx| match &v.prompt {
+            Some(Prompt::Name { input, .. }) => {
+                input.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx))
+            }
+            Some(Prompt::Message { input, .. }) => {
+                input.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx))
+            }
+            _ => panic!("no text prompt is open"),
+        });
+    }
+
+    pub(super) fn two_commits(name: &str) -> Repo {
+        let repo = Repo::new(name);
+        repo.commit("a.txt", "1\n", "first");
+        repo.commit("a.txt", "2\n", "second");
+        repo
+    }
+
+    fn action<'a>(s: &'a Value, id: &str) -> &'a Value {
+        s["toolbar"]
+            .as_array()
+            .expect("toolbar")
+            .iter()
+            .find(|a| a["id"] == id)
+            .expect("toolbar action")
+    }
+
+    #[gpui_kit::test]
+    fn shows_every_commit_newest_first_with_the_branch(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-rows");
+        let w = open_graph(cx, &repo);
+        let s = state(cx, &w);
+        assert_eq!(subjects(&s), ["second", "first"]);
+        assert_eq!(s["status"]["branch"], "main");
+        assert_eq!(s["rows"][0]["head"], true);
+    }
+
+    #[gpui_kit::test]
+    fn push_counts_commits_the_upstream_lacks(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-ahead");
+        repo.git(&["push", "-q", "-u", "origin", "main"]);
+        repo.commit("a.txt", "3\n", "third");
+        let w = open_graph(cx, &repo);
+        let s = state(cx, &w);
+        let push = action(&s, "push");
+        assert_eq!(push["enabled"], true);
+        assert!(push["label"].as_str().unwrap().ends_with("↑1"), "{push}");
+        assert_eq!(action(&s, "stash")["enabled"], false);
+        assert_eq!(action(&s, "pop")["enabled"], false);
+    }
+
+    #[gpui_kit::test]
+    fn push_offers_publish_and_shows_a_refused_push_under_the_toolbar(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-publish");
+        let w = open_graph(cx, &repo);
+        let s = state(cx, &w);
+        assert_eq!(action(&s, "push")["label"], tr("graph.action.publish"));
+        assert_eq!(action(&s, "push")["enabled"], true);
+        // Hardened git refuses the file transport, so this publish fails like an offline one.
+        assert!(click(cx, &w, "push"));
+        let s = state(cx, &w);
+        assert!(s["notice"]["error"].is_string(), "{}", s["notice"]);
+        assert_eq!(s["busy"], Value::Null);
+        assert_eq!(s["status"]["upstream"], Value::Null);
+    }
+
+    #[gpui_kit::test]
+    fn disabled_toolbar_action_does_nothing(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-disabled");
+        let w = open_graph(cx, &repo);
+        assert!(!click(cx, &w, "pop"));
+        assert!(!click(cx, &w, "no-such-button"));
+        assert_eq!(state(cx, &w)["prompt"], Value::Null);
+    }
+
+    #[gpui_kit::test]
+    fn new_branch_prompt_creates_and_switches(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-branch");
+        let w = open_graph(cx, &repo);
+        assert!(click(cx, &w, "branch"));
+        assert_eq!(state(cx, &w)["prompt"]["name"], "");
+        type_prompt(cx, &w, "feature");
+        assert!(click(cx, &w, "name-go"));
+        let s = state(cx, &w);
+        assert_eq!(s["status"]["branch"], "feature");
+        assert_eq!(s["prompt"], Value::Null);
+        assert!(s["notice"]["ok"].is_string(), "{}", s["notice"]);
+    }
+
+    #[gpui_kit::test]
+    fn invalid_branch_name_keeps_the_prompt_with_an_error(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-badname");
+        let w = open_graph(cx, &repo);
+        click(cx, &w, "branch");
+        type_prompt(cx, &w, "bad..name");
+        click(cx, &w, "name-go");
+        let s = state(cx, &w);
+        assert!(s["prompt"]["error"].is_string(), "{}", s["prompt"]);
+        assert_eq!(s["status"]["branch"], "main");
+    }
+
+    #[gpui_kit::test]
+    fn stash_then_pop_round_trips_local_changes(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-stash");
+        std::fs::write(repo.work.join("a.txt"), "dirty\n").unwrap();
+        let w = open_graph(cx, &repo);
+        assert_eq!(state(cx, &w)["status"]["dirty"], true);
+        assert!(click(cx, &w, "stash"));
+        let s = state(cx, &w);
+        assert_eq!(
+            (s["status"]["dirty"].clone(), s["status"]["stashes"].clone()),
+            (false.into(), 1.into())
+        );
+        assert!(click(cx, &w, "pop"));
+        let s = state(cx, &w);
+        assert_eq!(
+            (s["status"]["dirty"].clone(), s["status"]["stashes"].clone()),
+            (true.into(), 0.into())
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.work.join("a.txt")).unwrap(),
+            "dirty\n"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn clicking_a_row_again_closes_its_detail(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-toggle");
+        let w = open_graph(cx, &repo);
+        let (window, view) = (w.0, w.1.clone());
+        test_ui::act(cx, window, &view, |v, _, cx| v.toggle(1, cx));
+        assert_eq!(state(cx, &w)["selected"], 1);
+        cx.update(|cx| assert!(matches!(view.read(cx).detail, Some(Ok(_)))));
+        test_ui::act(cx, window, &view, |v, _, cx| v.toggle(1, cx));
+        assert_eq!(state(cx, &w)["selected"], Value::Null);
+    }
+
+    #[gpui_kit::test]
+    fn search_selects_the_next_matching_commit(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-search");
+        let w = open_graph(cx, &repo);
+        let (window, view) = (w.0, w.1.clone());
+        test_ui::act(cx, window, &view, |v, window, cx| {
+            let search = v.search.clone().expect("made on first draw");
+            search.update(cx, |s, cx| s.set_value("FIRST".to_owned(), window, cx));
+            v.refresh_hits(cx);
+            v.next_hit(cx);
+        });
+        assert_eq!(state(cx, &w)["selected"], 1);
+        cx.update(|cx| {
+            assert_eq!(view.read(cx).hits.as_deref(), Some(&vec![false, true]));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn hard_reset_waits_for_confirmation(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-reset");
+        let w = open_graph(cx, &repo);
+        let first = hash(cx, &w, 1);
+        let (window, view) = (w.0, w.1.clone());
+        test_ui::act(cx, window, &view, |v, _, cx| {
+            v.reset(ResetMode::Hard, first.clone(), cx)
+        });
+        let s = state(cx, &w);
+        assert_eq!(
+            (&s["prompt"]["args"][0], &s["prompt"]["args"][1]),
+            (&"reset".into(), &"--hard".into())
+        );
+        assert_eq!(
+            subjects(&s).len(),
+            2,
+            "nothing runs before the confirmation"
+        );
+        assert!(click(cx, &w, "confirm"));
+        assert_eq!(subjects(&state(cx, &w)), ["first"]);
+    }
+
+    #[gpui_kit::test]
+    fn cancel_drops_the_confirmation(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-cancel");
+        let w = open_graph(cx, &repo);
+        let first = hash(cx, &w, 1);
+        let (window, view) = (w.0, w.1.clone());
+        test_ui::act(cx, window, &view, |v, _, cx| {
+            v.checkout_commit(first.clone(), cx)
+        });
+        assert!(state(cx, &w)["prompt"]["confirm"].is_string());
+        click(cx, &w, "cancel");
+        let s = state(cx, &w);
+        assert_eq!(s["prompt"], Value::Null);
+        assert_eq!(s["status"]["branch"], "main");
+    }
+
+    #[gpui_kit::test]
+    fn checking_out_a_commit_detaches_head(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-detach");
+        let w = open_graph(cx, &repo);
+        let first = hash(cx, &w, 1);
+        let (window, view) = (w.0, w.1.clone());
+        test_ui::act(cx, window, &view, |v, _, cx| {
+            v.checkout_commit(first.clone(), cx)
+        });
+        click(cx, &w, "confirm");
+        assert_eq!(state(cx, &w)["status"]["branch"], Value::Null);
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), first);
+    }
+
+    #[gpui_kit::test]
+    fn deleting_an_unmerged_branch_asks_to_force(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-delete");
+        repo.git(&["switch", "-q", "-c", "side"]);
+        repo.commit("b.txt", "b\n", "side work");
+        repo.git(&["switch", "-q", "main"]);
+        repo.git(&["branch", "merged"]);
+        let w = open_graph(cx, &repo);
+        let (window, view) = (w.0, w.1.clone());
+        test_ui::act(cx, window, &view, |v, _, cx| {
+            v.delete_branch("side".into(), cx)
+        });
+        assert_eq!(state(cx, &w)["prompt"]["args"][1], "-D");
+        click(cx, &w, "cancel");
+        test_ui::act(cx, window, &view, |v, _, cx| {
+            v.delete_branch("merged".into(), cx)
+        });
+        assert_eq!(state(cx, &w)["prompt"]["args"][1], "-d");
+        click(cx, &w, "confirm");
+        assert_eq!(repo.git(&["branch", "--list", "merged"]), "");
+    }
+
+    #[gpui_kit::test]
+    fn reword_opens_the_message_and_refuses_an_empty_one(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-reword");
+        let w = open_graph(cx, &repo);
+        let head = hash(cx, &w, 0);
+        let (window, view) = (w.0, w.1.clone());
+        test_ui::act(cx, window, &view, |v, window, cx| {
+            v.rewrite(Rewrite::Reword, head.clone(), window, cx)
+        });
+        let s = state(cx, &w);
+        assert_eq!(s["prompt"]["message"], "second");
+        assert_eq!(s["prompt"]["pushed"], false);
+        type_prompt(cx, &w, "  ");
+        click(cx, &w, "message-go");
+        let s = state(cx, &w);
+        assert_eq!(s["prompt"]["error"], tr("graph.error.message_empty"));
+        assert_eq!(subjects(&s), ["second", "first"]);
+    }
+
+    #[gpui_kit::test]
+    fn dropping_a_commit_asks_first(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-drop");
+        let w = open_graph(cx, &repo);
+        let head = hash(cx, &w, 0);
+        let (window, view) = (w.0, w.1.clone());
+        test_ui::act(cx, window, &view, |v, window, cx| {
+            v.rewrite(Rewrite::Drop, head.clone(), window, cx)
+        });
+        let s = state(cx, &w);
+        assert_eq!(s["prompt"]["button"], tr("graph.button.drop"));
+        assert_eq!(subjects(&s), ["second", "first"]);
+    }
+
+    #[gpui_kit::test]
+    fn squashing_the_root_commit_reports_why_it_cannot(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-squash-root");
+        let w = open_graph(cx, &repo);
+        let root = hash(cx, &w, 1);
+        let (window, view) = (w.0, w.1.clone());
+        test_ui::act(cx, window, &view, |v, window, cx| {
+            v.rewrite(Rewrite::Squash, root.clone(), window, cx)
+        });
+        let s = state(cx, &w);
+        assert_eq!(s["notice"]["error"], tr("graph.reason.no_parent"));
+        assert_eq!(s["prompt"], Value::Null);
+    }
+
+    #[gpui_kit::test]
+    fn compare_lists_files_changed_since_a_commit(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-compare");
+        repo.commit("b.txt", "b\n", "third");
+        let w = open_graph(cx, &repo);
+        let first = hash(cx, &w, 2);
+        let (window, view) = (w.0, w.1.clone());
+        test_ui::act(cx, window, &view, |v, _, cx| v.compare_hash(&first, cx));
+        let s = state(cx, &w);
+        assert_eq!(s["selected"], 2);
+        assert_eq!(s["compare"], serde_json::json!(["a.txt", "b.txt"]));
+    }
+
+    #[gpui_kit::test]
+    fn hovering_refs_opens_that_row_only(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-hover");
+        let w = open_graph(cx, &repo);
+        let (window, view) = (w.0, w.1.clone());
+        test_ui::act(cx, window, &view, |v, _, cx| v.hover_refs(0, true, cx));
+        assert_eq!(state(cx, &w)["refs_open"], 0);
+        test_ui::act(cx, window, &view, |v, _, cx| v.hover_refs(0, false, cx));
+        let s = state(cx, &w);
+        assert_eq!(s["refs_open"], Value::Null);
+        cx.update(|cx| assert_eq!(view.read(cx).refs_closing, Some(0)));
+    }
+
+    fn fake(i: usize, parents: Vec<String>) -> Commit {
+        Commit {
+            hash: format!("{i:040x}"),
+            parents,
+            refs: Vec::new(),
+            badges: Vec::new(),
+            author: format!("author {}", i % 7),
+            email: String::new(),
+            when: "2026-01-01".into(),
+            subject: format!("commit {i}"),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn draws_an_empty_graph_outside_any_repository(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("cozzle-ui-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let w = open_with(cx, Graph::new(Vec::new()), dir.clone(), Vec::new());
+        let s = state(cx, &w);
+        assert_eq!(s["rows"], serde_json::json!([]));
+        assert_eq!(s["status"]["branch"], Value::Null);
+        assert_eq!(action(&s, "fetch")["enabled"], false);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[gpui_kit::test]
+    fn draws_a_long_history_with_many_lanes(cx: &mut TestAppContext) {
+        // Every tenth commit merges one a few rows down, so a second line runs beside the main one.
+        let commits: Vec<Commit> = (0..600)
+            .map(|i| {
+                let mut parents = vec![format!("{:040x}", i + 1)];
+                if i % 10 == 0 {
+                    parents.push(format!("{:040x}", i + 5));
+                }
+                if i == 599 {
+                    parents.clear();
+                }
+                fake(i, parents)
+            })
+            .collect();
+        let dir = std::env::temp_dir();
+        let w = open_with(cx, Graph::new(commits), dir, Vec::new());
+        let s = state(cx, &w);
+        assert_eq!(subjects(&s).len(), 600);
+        assert_eq!(s["rows"][0]["merge"], true);
+        let view = w.1.clone();
+        assert!(
+            cx.update(|cx| view.read(cx).graph.lanes) >= 2,
+            "merge lines run beside the main line"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn names_the_repository_only_when_the_tab_holds_several(cx: &mut TestAppContext) {
+        let (one, two) = (two_commits("graph-repo-a"), two_commits("graph-repo-b"));
+        let w = open_graph(cx, &one);
+        let view = w.1.clone();
+        assert_eq!(cx.update(|cx| view.read(cx).repo_name()), None);
+        let mut repos = crate::workspace::repos(&one.work);
+        repos.extend(crate::workspace::repos(&two.work));
+        assert_eq!(repos.len(), 2);
+        let commits = graph::load(&one.work).expect("history");
+        let w = open_with(cx, Graph::new(commits), one.work.clone(), repos);
+        let view = w.1.clone();
+        assert_eq!(
+            cx.update(|cx| view.read(cx).repo_name()).as_deref(),
+            Some("work")
+        );
+    }
+
+    fn reasons(entries: &[menu::Entry<crate::app::CozzleApp>]) -> Vec<(String, Option<String>)> {
+        entries
+            .iter()
+            .filter_map(|e| match e {
+                menu::Entry::Item { label, reason, .. } => {
+                    Some((label.to_string(), reason.as_ref().map(|r| r.to_string())))
+                }
+                menu::Entry::Separator => None,
+            })
+            .collect()
+    }
+
+    #[gpui_kit::test]
+    fn commit_menu_explains_why_rewrites_are_unavailable(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-menu");
+        let w = open_graph(cx, &repo);
+        let view = w.1.clone();
+        let entries = cx.update(|cx| {
+            let v = view.read(cx);
+            let weak = view.downgrade();
+            (
+                reasons(&v.commit_menu(&v.graph.commits[0], 0, &weak)),
+                reasons(&v.commit_menu(&v.graph.commits[1], 1, &weak)),
+            )
+        });
+        let reason = |list: &[(String, Option<String>)], key: &'static str| {
+            list.iter()
+                .find(|(l, _)| l == tr(key))
+                .expect(key)
+                .1
+                .clone()
+        };
+        assert_eq!(reason(&entries.0, "graph.menu.reword"), None);
+        // The root commit has no parent to squash into.
+        assert_eq!(
+            reason(&entries.1, "graph.menu.squash").as_deref(),
+            Some(tr("graph.reason.no_parent"))
+        );
+    }
+}

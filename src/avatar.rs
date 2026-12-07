@@ -263,6 +263,11 @@ fn parse_authors(body: &[u8]) -> HashMap<String, String> {
 }
 
 fn cache_dir() -> Option<PathBuf> {
+    // UI tests load graphs of temporary repositories: with no cache every author counts as
+    // missing, so they never write to the user's cache or ask the network.
+    if cfg!(test) {
+        return None;
+    }
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;

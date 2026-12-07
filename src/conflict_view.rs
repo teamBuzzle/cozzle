@@ -935,3 +935,68 @@ fn choice_label(choice: Choice) -> &'static str {
         Choice::TheirsThenOurs => tr("conflicts.take.both_theirs"),
     }
 }
+
+/// Conflicts in a graph tab over a temporary repository stopped in a merge.
+#[cfg(test)]
+mod ui_tests {
+    use gpui_kit::TestAppContext;
+    use serde_json::Value;
+
+    use super::super::ui_tests::{open_graph, state, two_commits};
+    use crate::app::test_ui;
+    use crate::conflicts::{self, Choice, Step};
+    use crate::i18n::tr;
+
+    #[gpui_kit::test]
+    fn merge_conflict_is_resolved_by_taking_a_side_then_marking_it(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-conflict");
+        repo.git(&["switch", "-q", "-c", "side"]);
+        repo.commit("a.txt", "side\n", "side change");
+        repo.git(&["switch", "-q", "main"]);
+        repo.commit("a.txt", "main\n", "main change");
+        repo.git_may_fail(&["merge", "-q", "--no-edit", "side"]);
+        let w = open_graph(cx, &repo);
+        let c = state(cx, &w)["conflicts"].clone();
+        assert_eq!(c["op"], "Merge");
+        assert_eq!(c["files"][0]["path"], "a.txt");
+        let (window, view) = (w.0, w.1.clone());
+        let file = repo.work.join("a.txt");
+        assert!(test_ui::act(cx, window, &view, |v, _, cx| v.open_conflict(&file, cx)));
+        assert_eq!(state(cx, &w)["conflicts"]["open"]["hunks"], 1);
+        test_ui::act(cx, window, &view, |v, _, cx| {
+            v.take("a.txt", Choice::Theirs, cx)
+        });
+        // Taking a side removes the markers; the file stays listed until it is marked resolved.
+        let s = state(cx, &w);
+        assert_eq!(s["conflicts"]["files"][0]["hunks"], 0, "{}", s["notice"]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "side\n");
+        test_ui::act(cx, window, &view, |v, _, cx| {
+            v.file_task(
+                tr("conflicts.file.mark"),
+                "a.txt",
+                conflicts::mark_resolved,
+                cx,
+            )
+        });
+        let s = state(cx, &w);
+        assert_eq!(
+            s["conflicts"]["files"],
+            serde_json::json!([]),
+            "{}",
+            s["notice"]
+        );
+        test_ui::act(cx, window, &view, |v, _, cx| v.step(Step::Abort, cx));
+        assert_eq!(state(cx, &w)["conflicts"]["op"], Value::Null);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "main\n");
+    }
+
+    #[gpui_kit::test]
+    fn a_file_outside_the_repository_is_not_opened_as_a_conflict(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-outside");
+        let w = open_graph(cx, &repo);
+        let (window, view) = (w.0, w.1.clone());
+        let outside = std::env::temp_dir().join("elsewhere.txt");
+        assert!(!test_ui::act(cx, window, &view, |v, _, cx| v.open_conflict(&outside, cx)));
+        assert_eq!(state(cx, &w)["conflicts"]["open"], Value::Null);
+    }
+}
