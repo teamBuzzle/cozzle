@@ -374,10 +374,28 @@ jobs:
           name: windows
           path: dist/*.zip
 
+  # Dependency check on the exact tagged source: a release never ships with a known vulnerability
+  # (RustSec advisory) or a dependency outside the deny.toml rules.
+  deny:
+    needs: [version, bump]
+    if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.bump.result == 'success' || needs.bump.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+          persist-credentials: false
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: cargo-deny
+      - name: cargo deny
+        run: cargo deny --locked check
+
   # macOS가 되면 낸다. Linux·Windows가 실패하면 그 파일만 빠지고 노트에 적는다.
   publish:
-    needs: [version, build-macos, build-linux, build-windows]
-    if: ${{ !cancelled() && needs.build-macos.result == 'success' }}
+    needs: [version, deny, build-macos, build-linux, build-windows]
+    if: ${{ !cancelled() && needs.deny.result == 'success' && needs.build-macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

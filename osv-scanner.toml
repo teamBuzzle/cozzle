@@ -2,6 +2,7 @@
 # but that cozzle cannot fix by updating: each is an unmaintained or unsound crate reached only
 # through gpui, wry or the Linux GTK/D-Bus stack, with no fixed version upstream. cargo-deny in CI
 # (deny.toml) still fails on any real vulnerability. Review these when the upstream crates move.
+# Keep docs/vex.openvex.json (the same list as an OpenVEX document) in step with this file.
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"
