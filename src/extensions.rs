@@ -1331,4 +1331,113 @@ mod tests {
         assert_eq!(crx_zip(b"Cr24\x03\0\0\0\xff\xff\xff\xff"), None);
         assert_eq!(slug("My Ext! 2"), "my-ext--2");
     }
+
+    /// The Extensions settings page alone in a test window.
+    struct Panel;
+
+    impl gpui_kit::Render for Panel {
+        fn render(&mut self, _: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
+            super::settings_panel()
+        }
+    }
+
+    fn draw(cx: &mut gpui_kit::TestAppContext, window: gpui_kit::AnyWindowHandle) {
+        crate::app::test_ui::settle(cx, window);
+    }
+
+    #[gpui_kit::test]
+    fn the_panel_installs_a_picked_folder_and_script(cx: &mut gpui_kit::TestAppContext) {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::the_panel_installs_a_picked_folder_and_script"
+        )) else {
+            return;
+        };
+        let (window, _) = crate::app::test_ui::open(cx, |_, _| Panel);
+        // An empty store draws its empty notes.
+        STORE.with_borrow_mut(|s| *s = Store::load());
+        draw(cx, window);
+        // The picker for an extension takes folders; the chosen one is copied in under its slug.
+        write(&home.join("picked/manifest.json"), r#"{"name": "Dark Mode", "version": "2", "action": {}}"#);
+        cx.update(|cx| super::pick(true, cx));
+        let folder = home.join("picked");
+        cx.simulate_path_prompt_response(move |options| {
+            assert!(options.directories && options.files);
+            Some(vec![folder])
+        });
+        draw(cx, window);
+        assert!(home.join(".config/cozzle/extensions/dark-mode/manifest.json").is_file());
+        assert!(!home.join(".config/cozzle/extensions/.installing").exists());
+        assert_eq!(list_json()["extensions"][0]["name"], "Dark Mode");
+        // Installing the same name again replaces it.
+        write(&home.join("again/manifest.json"), r#"{"name": "Dark Mode", "version": "3"}"#);
+        assert_eq!(super::install_extension(&home.join("again")).unwrap(), "Dark Mode");
+        assert_eq!(super::read_manifest(&home.join(".config/cozzle/extensions/dark-mode")).unwrap().version, "3");
+        // A script picked from a file; a refused file shows its error on the page.
+        std::fs::write(home.join("wide.user.js"), SCRIPT).unwrap();
+        cx.update(|cx| super::pick(false, cx));
+        let script = home.join("wide.user.js");
+        cx.simulate_path_prompt_response(move |options| {
+            assert!(!options.directories);
+            Some(vec![script])
+        });
+        draw(cx, window);
+        assert_eq!(list_json()["userScripts"][0]["name"], "Wide Pages");
+        std::fs::write(home.join("bare.user.js"), "alert(1)").unwrap();
+        cx.update(|cx| super::pick(false, cx));
+        let bare = home.join("bare.user.js");
+        cx.simulate_path_prompt_response(move |_| Some(vec![bare]));
+        draw(cx, window);
+        assert_eq!(STORE.with_borrow(|s| s.error.clone()).as_deref(), Some(tr("ext.error.no_header")));
+        // A cancelled picker changes nothing.
+        cx.update(|cx| super::pick(false, cx));
+        cx.simulate_path_prompt_response(|_| None);
+        draw(cx, window);
+        assert_eq!(list_json()["userScripts"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[gpui_kit::test]
+    fn switching_off_and_removing_take_effect_and_removal_asks_twice(cx: &mut gpui_kit::TestAppContext) {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::switching_off_and_removing_take_effect_and_removal_asks_twice"
+        )) else {
+            return;
+        };
+        let source = home.join("wide.user.js");
+        std::fs::write(&source, SCRIPT).unwrap();
+        install_user_script(&source).unwrap();
+        write(&home.join(".config/cozzle/extensions/dark/manifest.json"), r#"{"name": "Dark", "action": {}}"#);
+        STORE.with_borrow_mut(|s| *s = Store::load());
+        let (window, _) = crate::app::test_ui::open(cx, |_, _| Panel);
+        let file = "wide-pages.user.js".to_owned();
+        cx.update(|cx| super::set_enabled(file.clone(), false, cx));
+        cx.update(|cx| super::set_enabled("dark".into(), false, cx));
+        draw(cx, window);
+        let list = list_json();
+        assert_eq!((list["userScripts"][0]["enabled"].clone(), list["extensions"][0]["enabled"].clone()), (false.into(), false.into()));
+        let saved = std::fs::read_to_string(home.join(".config/cozzle/extensions.json")).unwrap();
+        assert!(saved.contains("dark") && saved.contains(&file), "{saved}");
+        cx.update(|cx| super::set_enabled("dark".into(), true, cx));
+        assert_eq!(list_json()["extensions"][0]["enabled"], true);
+        // The first press only asks; the second deletes the file.
+        cx.update(|cx| super::remove(file.clone(), cx));
+        draw(cx, window);
+        assert_eq!(STORE.with_borrow(|s| s.confirm_remove.clone()), Some(file.clone()));
+        assert!(home.join(".config/cozzle/userscripts").join(&file).exists());
+        cx.update(|cx| super::remove(file.clone(), cx));
+        assert!(!home.join(".config/cozzle/userscripts").join(&file).exists());
+        assert_eq!(list_json()["userScripts"], serde_json::json!([]));
+        // An extension is removed as a folder.
+        cx.update(|cx| super::remove("dark".into(), cx));
+        cx.update(|cx| super::remove("dark".into(), cx));
+        draw(cx, window);
+        assert!(!home.join(".config/cozzle/extensions/dark").exists());
+        assert_eq!(STORE.with_borrow(|s| s.error.clone()), None);
+        // Removing what is already gone reports why.
+        cx.update(|cx| super::remove("ghost.user.js".into(), cx));
+        cx.update(|cx| super::remove("ghost.user.js".into(), cx));
+        draw(cx, window);
+        assert!(STORE.with_borrow(|s| s.error.is_some()));
+    }
 }

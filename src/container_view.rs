@@ -253,3 +253,140 @@ fn tab_socket(tab: usize, tcp: &str) -> Option<(PathBuf, std::sync::Arc<std::syn
 fn tab_socket(_: usize, _: &str) -> Option<(PathBuf, std::sync::Arc<std::sync::atomic::AtomicBool>)> {
     None
 }
+
+/// The container menu and launch with a pretend runtime (`container::TEST_RUNTIME`): nothing is
+/// started, the test reads the script the tab's terminal would run. Each test has its own home,
+/// because a launch writes the tab's hook record folder there.
+#[cfg(all(test, unix))]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui::{self, AppWindow};
+    use crate::container::{self, Found, Runtime};
+    use crate::i18n::tr;
+    use crate::menu::Entry;
+
+    fn pretend(runtime: Option<Runtime>) {
+        let found = runtime.map(|runtime| Found { runtime, program: PathBuf::from("/opt/fake/bin/podman") });
+        container::TEST_RUNTIME.with_borrow_mut(|r| *r = Some(found));
+    }
+
+    fn open(cx: &mut TestAppContext, root: &Path, image: Option<&str>) -> AppWindow {
+        let settings = match image {
+            Some(image) => format!(r#"{{ "systemNotifications": false, "keepAwake": false, "containerImage": "{image}" }}"#),
+            None => test_ui::QUIET_SETTINGS.to_owned(),
+        };
+        test_ui::open_app_with(cx, &[root], &settings)
+    }
+
+    /// The container script of the active tab, if it is a container tab.
+    fn script(app: &AppWindow, cx: &mut TestAppContext) -> Option<String> {
+        app.read(cx, |a, _| {
+            a.workspaces[0].tabs[a.active_tab].container.as_ref().map(|c| c.script.clone())
+        })
+    }
+
+    fn newest_alert(app: &AppWindow, cx: &mut TestAppContext) -> Option<String> {
+        app.read(cx, |a, _| a.alerts.first().map(|al| al.body.clone()))
+    }
+
+    fn reasons(app: &AppWindow, cx: &mut TestAppContext) -> Vec<Option<String>> {
+        app.read(cx, |a, _| {
+            a.container_entries(0)
+                .into_iter()
+                .filter_map(|e| match e {
+                    Entry::Item { disabled, reason, .. } => Some(disabled.then(|| reason.map(|r| r.to_string()).unwrap_or_default())),
+                    Entry::Separator => None,
+                })
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_says_why_containers_cannot_start(cx: &mut TestAppContext) {
+        let Some(home) = crate::test_home::isolated(concat!(module_path!(), "::the_menu_says_why_containers_cannot_start")) else {
+            return;
+        };
+        let app = open(cx, &home, None);
+        pretend(None);
+        let no_runtime = Some(tr("container.error.no_runtime").to_owned());
+        assert_eq!(reasons(&app, cx), [no_runtime.clone(), no_runtime]);
+        app.act(cx, |a, window, cx| a.open_container_agent(0, crate::agent_cli::CLAUDE, window, cx));
+        assert_eq!(newest_alert(&app, cx).as_deref(), Some(tr("container.error.no_runtime")));
+        // With a runtime both agents are offered; without an image in Settings the launch says so.
+        pretend(Some(Runtime::Podman));
+        assert_eq!(reasons(&app, cx), [None, None]);
+        app.act(cx, |a, window, cx| a.open_container_agent(0, crate::agent_cli::CODEX, window, cx));
+        assert_eq!(newest_alert(&app, cx).as_deref(), Some(tr("container.error.no_image")));
+        assert_eq!(script(&app, cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_settings_image_runs_the_agent_in_a_new_tab(cx: &mut TestAppContext) {
+        let Some(home) = crate::test_home::isolated(concat!(module_path!(), "::the_settings_image_runs_the_agent_in_a_new_tab")) else {
+            return;
+        };
+        let repo = home.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).expect("temp home is writable");
+        let app = open(cx, &repo, Some("ghcr.io/acme/dev:1"));
+        pretend(Some(Runtime::Docker));
+        let before = app.read(cx, |a, _| a.workspaces[0].tabs.len());
+        app.act(cx, |a, window, cx| a.open_container_agent(0, crate::agent_cli::CLAUDE, window, cx));
+        assert_eq!(app.read(cx, |a, _| a.workspaces[0].tabs.len()), before + 1);
+        let script = script(&app, cx).expect("a container tab is in front");
+        assert!(script.contains("ghcr.io/acme/dev:1") && script.contains("/opt/fake/bin/podman"), "{script}");
+        // Docker gets the volume handed to the user first.
+        assert!(script.matches("/opt/fake/bin/podman").count() >= 2, "{script}");
+        let title = app.read(cx, |a, _| a.workspaces[0].tabs[a.active_tab].title.clone());
+        assert_eq!(title.as_deref(), crate::agent_cli::by_id(crate::agent_cli::CLAUDE).map(|c| c.label));
+    }
+
+    #[gpui_kit::test]
+    fn a_devcontainer_image_or_build_runs_only_after_the_user_agrees(cx: &mut TestAppContext) {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::a_devcontainer_image_or_build_runs_only_after_the_user_agrees"
+        )) else {
+            return;
+        };
+        let repo = home.join("repo");
+        std::fs::create_dir_all(repo.join(".devcontainer")).expect("temp home is writable");
+        std::fs::write(repo.join(".devcontainer/devcontainer.json"), r#"{ "image": "repo/image:2" }"#).expect("writable");
+        let app = open(cx, &repo, Some("mine:1"));
+        pretend(Some(Runtime::Podman));
+        let launch = |app: &AppWindow, cx: &mut TestAppContext| {
+            app.act(cx, |a, window, cx| a.open_container_agent(0, crate::agent_cli::CODEX, window, cx));
+        };
+        launch(&app, cx);
+        assert!(cx.has_pending_prompt(), "the repository's image is shown first");
+        assert_eq!(script(&app, cx), None);
+        cx.simulate_prompt_answer(tr("container.use_settings_image"));
+        test_ui::settle(cx, app.window);
+        let mine = script(&app, cx).expect("started with the Settings image");
+        assert!(mine.contains("mine:1") && !mine.contains("repo/image:2"), "{mine}");
+        // The answer is kept: the next launch asks nothing.
+        launch(&app, cx);
+        assert!(!cx.has_pending_prompt());
+        // A build is shown as its command, and Cancel starts nothing.
+        std::fs::write(
+            repo.join(".devcontainer/devcontainer.json"),
+            r#"{ "build": { "dockerfile": "Dockerfile", "context": ".." } }"#,
+        )
+        .expect("writable");
+        std::fs::write(repo.join(".devcontainer/Dockerfile"), "FROM scratch\n").expect("writable");
+        let tabs = app.read(cx, |a, _| a.workspaces[0].tabs.len());
+        launch(&app, cx);
+        let (_, shown) = cx.pending_prompt().expect("the build is asked about");
+        assert!(shown.contains("build"), "{shown}");
+        cx.simulate_prompt_answer(tr("common.cancel"));
+        test_ui::settle(cx, app.window);
+        assert_eq!(app.read(cx, |a, _| a.workspaces[0].tabs.len()), tabs);
+        launch(&app, cx);
+        cx.simulate_prompt_answer(tr("container.build"));
+        test_ui::settle(cx, app.window);
+        let built = script(&app, cx).expect("started with the built image");
+        assert!(built.contains("build") && built.contains("cozzle-dev-"), "{built}");
+    }
+}

@@ -840,3 +840,30 @@ fn an_install_ends_when_its_program_returns_or_its_tab_closes() {
     let _ = super::settings_panel(&[1, 2], Rc::new(|_, _, _| {}));
     assert!(!installing());
 }
+
+#[test]
+fn untrusting_a_folder_ends_its_server_and_trusting_it_again_is_saved() {
+    // Trust changes write the store file, so they run under a temporary home.
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::untrusting_a_folder_ends_its_server_and_trusting_it_again_is_saved"
+    )) else {
+        return;
+    };
+    let root = Root::new("untrust", json!({}));
+    let doc = Doc::new(&root.file(), Some(&root.dir), "fn main() {}\n");
+    ready(&doc.client().expect("trusted folder with a server"));
+    super::untrust(&root.dir);
+    root.wait_for("shutdown");
+    assert!(with_registry(|reg| !reg.running.contains_key(&key(&root))));
+    assert!(!trust::get().is_trusted(&root.dir));
+    super::trust(&root.dir);
+    super::trust(&root.dir);
+    assert_eq!(trust::get().trusted, std::slice::from_ref(&root.dir), "trusted once");
+    let saved = std::fs::read_to_string(home.join(".config/cozzle/language.json")).expect("written");
+    assert!(saved.contains("untrust"), "{saved}");
+    // The home folder itself is never trusted.
+    super::trust(&home);
+    assert_eq!(trust::get().trusted.len(), 1);
+    drop(doc);
+}

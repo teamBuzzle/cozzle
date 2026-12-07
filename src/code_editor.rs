@@ -2505,3 +2505,29 @@ mod ui_tests {
         assert_eq!(indent(key), "    ");
     }
 }
+
+#[cfg(test)]
+mod key_tests {
+    use super::{ShowProblems, ShiftTabKey, TabKey, ToggleBreakpoint, key_bindings, key_list, key_table, palette_commands};
+
+    #[gpui_kit::test]
+    fn editor_keys_bind_in_the_editor_and_show_in_the_palette_and_settings(cx: &mut gpui_kit::TestAppContext) {
+        let bindings = cx.update(|cx| key_bindings(cx));
+        let keyed = key_table()
+            .into_iter()
+            .filter(|(mac, other, ..)| !if cfg!(target_os = "macos") { mac } else { other }.is_empty())
+            .count();
+        // One binding per key, plus the workspace search on ⇧⌘F on macOS.
+        assert_eq!(bindings.len(), keyed + usize::from(cfg!(target_os = "macos")));
+        assert!(bindings.iter().all(|b| b.predicate().is_some()), "only inside the editor");
+        assert!(bindings.iter().any(|b| b.action().partial_eq(&ToggleBreakpoint)));
+        // The palette has every command but the snippet placeholder keys, including keyless ones.
+        let palette = palette_commands();
+        assert!(!palette.iter().any(|s| s.action.partial_eq(&TabKey) || s.action.partial_eq(&ShiftTabKey)));
+        assert!(palette.iter().any(|s| s.action.partial_eq(&ShowProblems)));
+        // The settings list shows only commands that have a key.
+        let listed = key_list();
+        assert!(!listed.is_empty() && listed.iter().all(|(_, keys)| !keys.is_empty()));
+        assert!(listed.len() < palette.len());
+    }
+}

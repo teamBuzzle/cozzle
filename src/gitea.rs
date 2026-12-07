@@ -313,4 +313,74 @@ mod tests {
         assert_eq!((issues[0].number, issues[0].url.as_str()), (7, "https://gitea.example.com/acme/demo/issues/7"));
         assert!(json(r#"{"message":"repository does not exist","url":"https://gitea.example.com/api/swagger"}"#).unwrap_err().contains("does not exist"));
     }
+
+    fn slug() -> Slug {
+        Slug {
+            kind: crate::forge::Kind::Gitea,
+            host: "gitea.example.com".into(),
+            web: "https://gitea.example.com".into(),
+            owner: "acme".into(),
+            name: "demo".into(),
+        }
+    }
+
+    fn rule(has: &[&str], out: &str) -> Value {
+        serde_json::json!({"cli": "tea", "has": has, "out": out})
+    }
+
+    fn fixture_text(name: &str) -> String {
+        fixture(name).to_string()
+    }
+
+    #[test]
+    fn every_call_goes_through_tea_with_the_host_login() {
+        const REPO: &str = "/api/v1/repos/acme/demo";
+        let fake = crate::app::test_ui::FakeCli::new(
+            "gitea",
+            serde_json::json!({"rules": [
+                rule(&["logins", "list"], &fixture_text("logins.json")),
+                rule(&[&format!("{REPO}/pulls?state=all&sort=recentupdate&limit=50")], &fixture_text("pulls.json")),
+                rule(&[&format!("{REPO}/commits/8888888888888888888888888888888888888888/status")], &fixture_text("status.json")),
+                rule(&[&format!("{REPO}/issues?state=open&type=issues&limit=50&assigned_by=kim&q=login")], &fixture_text("issues.json")),
+                rule(&[&format!("{REPO}/issues/7")], r#"{"number": 7, "title": "Login fails"}"#),
+                rule(&["POST", &format!("{REPO}/pulls")], r#"{"number": 14, "html_url": "https://gitea.example.com/acme/demo/pulls/14"}"#),
+                rule(&["POST", &format!("{REPO}/pulls/12/merge")], ""),
+                rule(&[REPO], &fixture_text("repo.json")),
+            ]}),
+        );
+        let slug = slug();
+        let status = fetch_status(&slug, "fix-login").unwrap();
+        assert_eq!((status.default_branch.as_deref(), status.merge), (Some("main"), Merge::Squash));
+        let pr = status.pr.unwrap();
+        assert_eq!((pr.number, pr.checks.len()), (12, 3));
+        assert_eq!(checks(&slug, "8888888888888888888888888888888888888888").unwrap().len(), 3);
+        assert_eq!(checks(&slug, "HEAD").unwrap_err(), tr("github.failed"));
+        assert_eq!(list_issues(&slug, true, "login").unwrap().len(), 2);
+        assert_eq!(view_issue(&slug, 7).unwrap().title, "Login fails");
+        let url = create_pr(&slug, "fix-login", "main", "Fix", "body", true).unwrap();
+        assert!(url.ends_with("/pulls/14"));
+        assert_eq!(merge_pr(&slug, 12, Merge::Squash, "abc").unwrap(), "#12");
+        // Every call names the login picked for the host.
+        let api = fake.calls_with("tea", &["api"]);
+        assert!(api.iter().all(|a| a.windows(2).any(|w| w == ["-l", "work"])), "{api:?}");
+        assert_eq!(fake.calls_with("tea", &["title=WIP: Fix"]).len(), 1);
+        assert_eq!(fake.calls_with("tea", &["Do=squash", "head_commit_id=abc"]).len(), 1);
+        // An error answer from the server is the call's error.
+        fake.script(serde_json::json!({"rules": [
+            rule(&["logins", "list"], &fixture_text("logins.json")),
+            rule(&[REPO], r#"{"message": "repository does not exist"}"#),
+        ]}));
+        assert_eq!(fetch_status(&slug, "x").err().as_deref(), Some("repository does not exist"));
+    }
+
+    #[test]
+    fn a_host_without_a_tea_login_asks_for_one() {
+        let _fake = crate::app::test_ui::FakeCli::new(
+            "gitea-nologin",
+            serde_json::json!({"rules": [rule(&["logins", "list"], r#"[{"name": "-x", "url": "https://gitea.example.com", "user": ""}]"#)]}),
+        );
+        let missing = tr_args("github.no_cli", &[("cli", &"tea")]);
+        assert_eq!(fetch_status(&slug(), "x").err(), Some(missing.clone()));
+        assert_eq!(list_issues(&slug(), false, "").err(), Some(missing));
+    }
 }

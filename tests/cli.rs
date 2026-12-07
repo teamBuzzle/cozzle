@@ -494,3 +494,76 @@ fn remote_git_needs_a_valid_destination() {
     let out = run(&root.0, &["remote-git", "-oProxyCommand=x", "status"], None);
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// The CLI linked as `tmux`, run from a cozzle terminal (`TMUX=cozzle,…` and its pane).
+fn tmux_in_cozzle(root: &Path, args: &[&str], app: Option<&str>, path: &str) -> Output {
+    let link = root.join("tmux");
+    if !link.exists() {
+        std::os::unix::fs::symlink(cli(), &link).unwrap();
+    }
+    let env = [("TMUX", "cozzle,1,0"), ("TMUX_PANE", "%3"), ("PATH", path)];
+    run_as(&link, root, args, app, &env, "")
+}
+
+#[test]
+fn tmux_in_a_cozzle_terminal_answers_team_commands_itself() {
+    let root = Root::new("tmux-shim");
+    let addr = dead_addr();
+    // The version and layout commands never reach the app.
+    let out = tmux_in_cozzle(&root.0, &["-V"], Some(&addr), "/nonexistent");
+    assert_eq!((out.status.success(), stdout(&out)), (true, "tmux 3.4\n".to_owned()));
+    let out = tmux_in_cozzle(&root.0, &["select-layout", "tiled"], Some(&addr), "/nonexistent");
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    let out = tmux_in_cozzle(&root.0, &["display-message", "-p", "#{pane_id}"], Some(&addr), "/nonexistent");
+    assert_eq!(stdout(&out), "%3\n");
+    // A format it cannot answer fails, so the agent falls back to its default.
+    let out = tmux_in_cozzle(&root.0, &["display-message", "-p", "#{client_tty}"], Some(&addr), "/nonexistent");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("unsupported tmux format"), "{}", stderr(&out));
+}
+
+#[test]
+fn tmux_split_in_a_cozzle_terminal_asks_the_app_and_prints_the_new_pane() {
+    let root = Root::new("tmux-split");
+    let (addr, app) = fake_app(vec![
+        json!({"ok": true, "data": ["%7"]}),
+        json!({"ok": true, "data": "ignored"}),
+        json!({"ok": false, "error": "no such pane"}),
+    ]);
+    let out = tmux_in_cozzle(
+        &root.0,
+        &["split-window", "-t", "%3", "-P", "-F", "#{pane_id}", "-c", "/w", "claude"],
+        Some(&addr),
+        "/nonexistent",
+    );
+    assert_eq!((out.status.success(), stdout(&out)), (true, "%7\n".to_owned()), "{out:?}");
+    // Without -P the answer is not printed.
+    let out = tmux_in_cozzle(&root.0, &["send-keys", "-t", "%3", "ls", "Enter"], Some(&addr), "/nonexistent");
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    let out = tmux_in_cozzle(&root.0, &["kill-pane", "-t", "%9"], Some(&addr), "/nonexistent");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stderr(&out), "cozzle: no such pane\n");
+    let requests = app.join().unwrap();
+    assert_eq!((&requests[0]["args"][0], &requests[0]["args"][1]), (&json!("team"), &json!("split")));
+    assert!(requests[0]["args"].as_array().unwrap().contains(&json!("/w")), "{}", requests[0]);
+    assert_eq!(requests[1]["args"][1], "keys");
+    assert_eq!(requests[2]["args"][1], "kill");
+}
+
+#[test]
+fn tmux_outside_a_cozzle_pane_runs_the_real_tmux_without_the_mark() {
+    let root = Root::new("tmux-real");
+    // A stand-in for the real tmux further on PATH that shows what it was given.
+    let bin = root.0.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let real = bin.join("tmux");
+    std::fs::write(&real, "#!/bin/sh\necho \"real $* TMUX=${TMUX:-unset}\"\n").unwrap();
+    std::fs::set_permissions(&real, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    // Not a team command: passed on, with cozzle's mark removed.
+    let out = tmux_in_cozzle(&root.0, &["attach", "-t", "work"], Some(&dead_addr()), &path);
+    assert_eq!(stdout(&out), "real attach -t work TMUX=unset\n", "{out:?}");
+    // Without the app, even a team command goes to the real tmux.
+    let out = tmux_in_cozzle(&root.0, &["kill-pane", "-t", "%3"], None, &path);
+    assert_eq!(stdout(&out), "real kill-pane -t %3 TMUX=unset\n", "{out:?}");
+}

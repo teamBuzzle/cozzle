@@ -1650,3 +1650,72 @@ mod prop_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod editor_tests {
+    use gpui_kit::component::input::EditorState;
+    use gpui_kit::{AppContext as _, Entity, Keystroke, TestAppContext};
+
+    use super::{Effect, Mode, handle, status, takes};
+    use crate::app::test_ui;
+
+    struct Host(Entity<EditorState>);
+
+    impl gpui_kit::Render for Host {
+        fn render(&mut self, _: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
+            gpui_kit::div()
+        }
+    }
+
+    fn key(text: &'static str) -> Keystroke {
+        Keystroke::parse(text).unwrap_or_else(|_| panic!("not a key name: {text}"))
+    }
+
+    /// Types `keys` (space-separated) into the editor through vim and returns the effects left to the app.
+    fn typed(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle, host: &Entity<Host>, keys: &'static str) -> Vec<Effect> {
+        let keys: Vec<Keystroke> = keys.split(' ').map(key).collect();
+        test_ui::act(cx, window, host, move |h, window, cx| {
+            let editor = h.0.clone();
+            keys.iter().flat_map(|k| handle(&editor, "    ", k, window, cx)).collect()
+        })
+    }
+
+    fn text(cx: &mut TestAppContext, host: &Entity<Host>) -> String {
+        cx.read(|cx| host.read(cx).0.read(cx).text().to_string())
+    }
+
+    #[gpui_kit::test]
+    fn keys_edit_the_editor_and_leave_saving_to_the_app(cx: &mut TestAppContext) {
+        let (window, host) = test_ui::open(cx, |window, cx| {
+            Host(cx.new(|cx| EditorState::new(window, cx).default_value("one\ntwo\nthree")))
+        });
+        let editor = cx.read(|cx| host.read(cx).0.clone());
+        // Before any key the editor is in normal mode: vim takes plain keys, not shortcuts.
+        assert!(takes(&editor, &key("d")));
+        assert!(!takes(&editor, &key("cmd-s")));
+        assert!(typed(cx, window, &host, "cmd-s").is_empty());
+        assert!(typed(cx, window, &host, "d d").is_empty());
+        assert_eq!(text(cx, &host), "two\nthree");
+        assert_eq!(status(&editor), Some((Mode::Normal, String::new())));
+        // Insert mode leaves typing to the editor, except Esc.
+        typed(cx, window, &host, "i");
+        assert_eq!(status(&editor).map(|s| s.0), Some(Mode::Insert));
+        assert!(!takes(&editor, &key("x")));
+        assert!(takes(&editor, &key("escape")));
+        typed(cx, window, &host, "escape");
+        // `"+yy` copies the line to the system clipboard; `:w` asks the app to save.
+        typed(cx, window, &host, "shift-\" + y y");
+        assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("two\n"));
+        assert_eq!(typed(cx, window, &host, ": w enter"), [Effect::Save]);
+        // Undo and redo go to the editor itself.
+        assert!(typed(cx, window, &host, "u ctrl-r").is_empty());
+        // Visual mode selects in the editor; a click that clears the selection ends it.
+        typed(cx, window, &host, "v l");
+        assert_eq!(status(&editor).map(|s| s.0), Some(Mode::Visual));
+        let selected = cx.read(|cx| editor.read(cx).selected_range());
+        assert!(!selected.is_empty(), "{selected:?}");
+        test_ui::act(cx, window, &host, |h, _, cx| h.0.update(cx, |e, cx| e.set_selected_range(1..1, cx)));
+        typed(cx, window, &host, "l");
+        assert_eq!(status(&editor).map(|s| s.0), Some(Mode::Normal));
+    }
+}

@@ -2187,4 +2187,59 @@ mod ui_tests {
         let app = settings_on(cx, &repo, SettingsTab::Agent);
         assert!(app.read(cx, |a, _| a.settings_focus.borrow().contains_key("keepAwake")));
     }
+
+    /// The value of `key` in the user file (`browser.zoom` is nested).
+    fn saved(key: &str) -> Value {
+        let file = user_file();
+        match key.split_once('.') {
+            Some((outer, inner)) => file[outer][inner].clone(),
+            None => file[key].clone(),
+        }
+    }
+
+    /// Rows whose control is a text field or a font list, which Space and Enter do not change.
+    const TYPED_ROWS: &[&str] = &["containerImage", "terminalFont", "terminalShellArgs", "browser.startPage"];
+
+    #[gpui_kit::test]
+    fn every_switch_choice_and_stepper_saves_from_the_keyboard(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-every-row");
+        let app = settings_on(cx, &repo, SettingsTab::General);
+        let mut unchanged = Vec::new();
+        for (key, _) in super::SECTIONS.iter().flat_map(|s| s.rows) {
+            // The language changes every test's text; system-only rows are not drawn elsewhere.
+            let shown_here = !matches!(*key, "notificationSound" if !cfg!(target_os = "macos"))
+                && !matches!(*key, "browserSafeRendering" if !cfg!(target_os = "linux"));
+            if super::ACTIONS.contains(key) || *key == "language" || !shown_here {
+                continue;
+            }
+            // Found by its key, so pages that read saved logins are never drawn.
+            app.act(cx, |a, window, cx| {
+                a.settings_search.update(cx, |s, cx| s.set_value(*key, window, cx));
+            });
+            let before = saved(key);
+            let up = format!("{key}-up");
+            if app.read(cx, |a, _| a.settings_focus.borrow().contains_key(&up)) {
+                press(&app, cx, &up, "space");
+            } else {
+                press(&app, cx, key, "enter");
+                if app.read(cx, |a, _| a.menu.is_some()) {
+                    // The first choice, or the second when the first is the current value.
+                    app.keys(cx, "down enter");
+                    if saved(key) == before {
+                        press(&app, cx, key, "enter");
+                        app.keys(cx, "down down enter");
+                    }
+                }
+            }
+            if saved(key) == before {
+                unchanged.push(*key);
+            }
+        }
+        // With no /etc/shells (Windows) the shell menu offers only the login shell, so it stays put.
+        let mut expected = TYPED_ROWS.to_vec();
+        if crate::app::system_shells().is_empty() {
+            expected.insert(2, "terminalShell");
+        }
+        assert_eq!(unchanged, expected);
+    }
 }

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::i18n::{tr, tr_args};
 
 use super::{
-    Asset, MAX_DOWNLOAD, MAX_SMALL, Release, UPDATE_KEY, current, fetch_to, sha256, signed_sum,
+    Asset, MAX_DOWNLOAD, MAX_SMALL, Release, current, fetch_to, sha256, signed_sum, update_key,
     work_dir,
 };
 
@@ -333,7 +333,7 @@ fn download_verified(release: &Release, tx: &Tx) -> Result<PathBuf, String> {
     let expected = signed_sum(
         &sums_bytes,
         &sig_bytes,
-        &UPDATE_KEY,
+        &update_key(),
         &asset.name,
         release.version,
         current(),
