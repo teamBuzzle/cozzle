@@ -1699,6 +1699,123 @@ mod tests {
     }
 
     #[test]
+    fn background_subagent_is_read_from_its_meta_file() {
+        let root = std::env::temp_dir().join(format!("cozzle-subagent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let transcript = root.join("session.jsonl");
+        // Claude Code keeps the meta file below `<transcript without .jsonl>/subagents/`, maybe nested.
+        let nested = root.join("session/subagents/run-1");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("agent-a1.meta.json"), r#"{"requestNonInteractive": true}"#).unwrap();
+        std::fs::write(nested.join("agent-b2.meta.json"), r#"{"requestNonInteractive": false}"#).unwrap();
+        let ask = |agent: &str| {
+            background_subagent(&json!({"agent_id": agent, "transcript_path": transcript}))
+        };
+        assert!(ask("a1"));
+        assert!(!ask("b2"));
+        assert!(!ask("c3"));
+        // An id that could leave the folder is not looked up.
+        assert!(!ask("../a1"));
+        assert!(!background_subagent(&json!({"agent_id": "a1"})));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prunes_only_week_old_status_files() {
+        let dir = std::env::temp_dir().join(format!("cozzle-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("old.json"), "{}").unwrap();
+        std::fs::write(dir.join("new.json"), "{}").unwrap();
+        let week_ago = std::time::SystemTime::now()
+            - STATUSLINE_KEEP
+            - std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join("old.json"))
+            .unwrap()
+            .set_modified(week_ago)
+            .unwrap();
+        prune_old(&dir);
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["new.json"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hook_files_are_written_once_and_private() {
+        let dir = std::env::temp_dir().join(format!("cozzle-hookfile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = write_hook_file(&dir, "settings.json", "{\"a\":1}\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":1}\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // Changed text replaces the file.
+        assert_eq!(write_hook_file(&dir, "settings.json", "{}\n"), Some(path.clone()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}\n");
+        // Tests never write into the folder a running agent was handed.
+        assert!(hook_dir("qwen").unwrap().starts_with(std::env::temp_dir()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_command_rejects_bad_arguments() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            settings_command(&args(&["list", "--scope"])).unwrap_err(),
+            i18n::tr("cli.scope_missing")
+        );
+        assert_eq!(
+            settings_command(&args(&["--scope", "team"])).unwrap_err(),
+            i18n::tr_args("cli.unknown_scope", &[("scope", &"team")])
+        );
+        assert_eq!(
+            settings_command(&args(&["set", "x", "y"])).unwrap_err(),
+            i18n::tr("cli.settings_usage")
+        );
+        assert_eq!(
+            settings_command(&args(&["get", "no.such.key"])).unwrap_err(),
+            i18n::tr_args("cli.no_such_setting", &[("key", &"no.such.key")])
+        );
+        assert!(settings_command(&args(&["list", "--scope", "user"])).unwrap().is_object());
+    }
+
+    /// One request line out, one answer line back, over a local socket that stands in for the app.
+    #[test]
+    fn sends_one_line_and_reads_one_answer() {
+        use std::io::{BufRead as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let app = std::thread::spawn(move || {
+            let mut got = Vec::new();
+            for answer in ["{\"ok\":true,\"data\":5}\n", "not json\n"] {
+                let (stream, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                std::io::BufReader::new(&stream).read_line(&mut line).unwrap();
+                got.push(line);
+                (&stream).write_all(answer.as_bytes()).unwrap();
+            }
+            got
+        });
+        let body = json!({"args": ["tabs"], "token": "t0k"});
+        assert_eq!(send(&addr, &body).unwrap(), json!({"ok": true, "data": 5}));
+        let error = send(&addr, &body).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        let got = app.join().unwrap();
+        assert!(got[0].starts_with("{\"token\":\"t0k\","), "{}", got[0]);
+        assert!(got[0].ends_with('\n'));
+        let parsed: Value = serde_json::from_str(&got[0]).unwrap();
+        assert_eq!(parsed["args"], json!(["tabs"]));
+    }
+
+    #[test]
     fn statusline_saves_and_runs_user_command() {
         let dir = std::env::temp_dir().join(format!("cozzle-statusline-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
