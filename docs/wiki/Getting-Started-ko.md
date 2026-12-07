@@ -42,6 +42,8 @@ sources:
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
 ```
 
+다른 자리에 넣으려면 `PREFIX`를 정합니다. 스크립트가 `$PREFIX/Applications`에 설치합니다. 예를 들어 `PREFIX=$HOME`이면 `~/Applications`입니다. `DESTDIR`은 설치를 다른 루트 아래에 펼칩니다(아래 Linux 절 참고).[^install]
+
 Homebrew로 설치할 수도 있습니다:
 ```sh
 brew install --cask teambuzzle/cozzle/cozzle
@@ -74,6 +76,13 @@ shasum -a 256 cozzle-*-macos-universal.dmg
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+다른 자리에 설치하려면 `PREFIX`를 정합니다. 실행 파일은 `$PREFIX/bin`에, 메뉴 항목과 아이콘은 `$PREFIX/share`에 들어갑니다. `PREFIX`가 없으면 지금처럼 `XDG_DATA_HOME`이 메뉴 항목 폴더를 정합니다. 패키지를 만들 때처럼 설치를 다른 루트 아래에 펼치려면 `DESTDIR`도 정합니다. 모든 파일이 그 아래에 쓰이고, 메뉴 항목은 그대로 `$PREFIX/bin/cozzle`을 가리킵니다. macOS에서 `DESTDIR`로 펼친 설치는 `~/.config/cozzle/install.json`을 쓰지 않습니다.[^install]
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | PREFIX=/opt/cozzle sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | PREFIX=/usr DESTDIR="$PWD/pkg" sh
 ```
 
 업데이트는 같은 명령을 다시 돌리거나 업데이트 카드의 **지금 업데이트**를 누르면 됩니다. cozzle이 새 `.tar.gz`를 받아 `SHA256SUMS.txt`와 서명으로 확인하고, 새 `cozzle`과 `cozzle-cli`를 원래 폴더의 옛 파일 자리에 이름 바꾸기로 넣은 뒤 다시 켭니다. 그 폴더에 쓸 수 없으면 단추가 `.tar.gz`를 엽니다.[^update]

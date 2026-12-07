@@ -42,6 +42,8 @@ The recommended way is the install script. It puts `cozzle.app` in `/Application
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
 ```
 
+To put the app somewhere else, set `PREFIX`: the script installs into `$PREFIX/Applications`, for example `PREFIX=$HOME` for `~/Applications`. `DESTDIR` stages the install under another root (see the Linux section below).[^install]
+
 Or with Homebrew:
 ```sh
 brew install --cask teambuzzle/cozzle/cozzle
@@ -74,6 +76,13 @@ The install script picks the file for your CPU, checks it against `SHA256SUMS.tx
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+To install somewhere else, set `PREFIX`: the executables go to `$PREFIX/bin` and the menu entry and icon to `$PREFIX/share`. Without `PREFIX`, `XDG_DATA_HOME` still picks the folder for the menu entry. For a staged install, for example when building a package, set `DESTDIR` as well: every file is written under it, while the menu entry still points to `$PREFIX/bin/cozzle`. A staged install on macOS does not write `~/.config/cozzle/install.json`.[^install]
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | PREFIX=/opt/cozzle sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | PREFIX=/usr DESTDIR="$PWD/pkg" sh
 ```
 
 To update, run the command again or click **Update Now** on the update card. cozzle downloads the new `.tar.gz`, checks it against `SHA256SUMS.txt` and its signature, renames the new `cozzle` and `cozzle-cli` over the old ones in their folder and restarts. If it cannot write to that folder, the button opens the `.tar.gz` instead.[^update]
