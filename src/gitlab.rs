@@ -362,4 +362,56 @@ mod tests {
         let slug = crate::forge::parse_remote_with("git@gitlab.com:group/sub/app.git", &Default::default()).unwrap();
         assert_eq!(project(&slug), "projects/group%2Fsub%2Fapp");
     }
+
+    fn slug() -> Slug {
+        Slug {
+            kind: crate::forge::Kind::GitLab,
+            host: "gitlab.example.com".into(),
+            web: "https://gitlab.example.com".into(),
+            owner: "group/sub".into(),
+            name: "app".into(),
+        }
+    }
+
+    fn rule(has: &[&str], out: &str) -> Value {
+        serde_json::json!({"cli": "glab", "has": has, "out": out})
+    }
+
+    #[test]
+    fn every_call_goes_through_glab_on_the_remote_host() {
+        const P: &str = "projects/group%2Fsub%2Fapp";
+        let sha = "8888888888888888888888888888888888888888";
+        let fake = crate::app::test_ui::FakeCli::new(
+            "gitlab",
+            serde_json::json!({"rules": [
+                rule(&[&format!("{P}/merge_requests?source_branch=fix-login&order_by=created_at&sort=desc&per_page=5")], MRS),
+                rule(&[&format!("{P}/repository/commits/{sha}/statuses?per_page=100")], STATUSES),
+                rule(&[&format!("{P}/merge_requests/12/discussions?per_page=100")], DISCUSSIONS),
+                rule(&[&format!("{P}/jobs/8002/trace")], "section_start:1:x\r\u{1b}[31mboom\u{1b}[0m\n\n"),
+                rule(&[&format!("{P}/issues?state=opened&per_page=50&scope=assigned_to_me&search=login")], ISSUES),
+                rule(&[&format!("{P}/issues/7")], r#"{"iid": 7, "title": "Login fails"}"#),
+                rule(&["POST", &format!("{P}/merge_requests")], r#"{"id": 1, "web_url": "https://gitlab.example.com/group/sub/app/-/merge_requests/13"}"#),
+                rule(&["PUT", &format!("{P}/merge_requests/12/merge")], r#"{"id": 1, "state": "merged"}"#),
+                rule(&[P], PROJECT),
+            ]}),
+        );
+        let slug = slug();
+        let status = fetch_status(&slug, "fix-login").unwrap();
+        let pr = status.pr.unwrap();
+        assert_eq!((pr.number, pr.checks.len(), pr.threads.len()), (12, 5, 2));
+        assert_eq!(checks(&slug, "nope!").unwrap_err(), tr("github.failed"));
+        assert_eq!(job_log(&slug, 8002).unwrap(), "boom");
+        assert_eq!(list_issues(&slug, true, "login").unwrap()[0].number, 7);
+        assert_eq!(view_issue(&slug, 7).unwrap().title, "Login fails");
+        let url = create_mr(&slug, "fix-login", "main", "Fix", "body", true).unwrap();
+        assert!(url.ends_with("/merge_requests/13"));
+        assert_eq!(merge_mr(&slug, 12, Merge::Squash, sha).unwrap(), "!12 merged");
+        let calls = fake.calls_with("glab", &["api"]);
+        assert!(calls.iter().all(|a| a.windows(2).any(|w| w == ["--hostname", "gitlab.example.com"])));
+        assert_eq!(fake.calls_with("glab", &["title=Draft: Fix"]).len(), 1);
+        assert_eq!(fake.calls_with("glab", &["squash=true", &format!("sha={sha}")]).len(), 1);
+        // A failed call is the CLI's own error.
+        fake.script(serde_json::json!({"rules": [{"cli": "glab", "has": [], "err": "401 Unauthorized", "code": 1}]}));
+        assert!(fetch_status(&slug, "fix-login").unwrap_err().contains("401"));
+    }
 }
