@@ -45,7 +45,7 @@ repository:
   url: https://github.com/teamBuzzle/cozzle
   status: active
   # Pull requests from outside the team are closed automatically (CONTRIBUTING.md); issues are welcome.
-  accepts-change-request: false
+  accepts-change-request: true
   accepts-automated-change-request: true
   bug-fixes-only: false
   core-team:
