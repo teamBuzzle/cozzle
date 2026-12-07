@@ -524,3 +524,16 @@ mod tests {
         assert!(Ghostty::load(&env).is_some());
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn config_parse_never_panics(text in "[a가 =#\"'\\\\\n\t-]{0,60}") {
+            parse(&text);
+        }
+    }
+}

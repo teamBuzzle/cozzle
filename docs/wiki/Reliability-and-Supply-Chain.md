@@ -47,13 +47,17 @@ Every push to `main` and every pull request runs these checks.[^ci]
 | Clippy | `cargo clippy --all-targets -- -D warnings` on all three systems: any lint warning fails the run. Two style lints are off on purpose, with the reason, in `Cargo.toml`. |
 | cargo-deny | Checks every dependency against the RustSec advisory database and the license, ban and source rules in `deny.toml` ([below](#dependency-rules)).[^deny] |
 | CodeQL | Static analysis of the Rust code. Findings go to the repository's code scanning alerts.[^codeql] |
+| Property tests | Part of `cargo test`: random input for the parsers that read outside data (Git output, language server responses, remote URLs, snippets, settings) checks that they never panic and that reading and writing back gives the same text. Fuzz targets for the most exposed parsers live in `fuzz/` and are run by maintainers (see `docs/MAINTAINING.md`). |
 
 The workflows use a read-only token unless a job needs more, and every third-party action is pinned to a full commit hash.
+
+main is protected: every change arrives through a pull request that a team member other than its author approves, after these checks pass. New commits need a new approval, and nobody, administrators included, can push to main directly or rewrite it. Only the release workflow may add its version commit.
 
 ## Every week
 
 - The CI checks run again every Monday, so a new RustSec advisory or a toolchain change shows up even when nothing was pushed.[^ci]
 - [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle) scores the repository's security practices (pinned actions, token permissions, signed releases, dependency updates and more) and publishes the score shown by the README badge.[^scorecard]
+- The project holds the [OpenSSF Best Practices](https://www.bestpractices.dev/projects/17648) passing badge, a self-assessment against the Linux Foundation's open source security checklist.
 - Dependabot opens grouped update pull requests for Rust crates and GitHub Actions. Each one must pass the 3-system CI before a team member merges it.[^dependabot]
 - A watch job compares the agent CLIs and the UI and terminal crates with the versions cozzle was tested with, and keeps one issue listing what is newer.
 
@@ -62,6 +66,8 @@ The workflows use a read-only token unless a job needs more, and every third-par
 `deny.toml` sets what a dependency may be.[^deny]
 
 - **Advisories.** A crate with a RustSec vulnerability fails the check. Unmaintained or unsound crates fail when cozzle's tree reaches them, and yanked versions are reported. An advisory can only be ignored in `deny.toml` with a written reason and a review date; there are none today.
+- **OSV and Scorecard.** `osv-scanner.toml` lists the unmaintained or unsound crates that only gpui, the web view or the Linux GTK and D-Bus stack pull in and that have no fixed version yet, each with a reason, so they do not hide a new finding. cargo-deny still fails on any real vulnerability.
+- **VEX.** The same list is published as an OpenVEX document, [`docs/vex.openvex.json`](https://github.com/teamBuzzle/cozzle/blob/main/docs/vex.openvex.json), stating for each advisory why cozzle is not affected.
 - **Licenses.** Only licenses that can ship inside an MIT program are allowed: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0 (file-level, unmodified crates) and CDLA-Permissive-2.0 (the CA certificate list). The one exception is the JetBrains Mono font crate under OFL-1.1, which allows bundling a font with software.
 - **Sources.** Crates come only from crates.io. A git dependency must be allowed in `deny.toml` on purpose.
 
@@ -69,8 +75,17 @@ The workflows use a read-only token unless a job needs more, and every third-par
 
 Each release is built by the release workflow from a tagged commit on macOS, Linux and Windows.[^release]
 
+- cargo-deny runs again on the tagged source before publishing; a release with a known vulnerability or a dependency outside `deny.toml` is not published.
 - `SHA256SUMS.txt` is signed with the team's Ed25519 key, and **Update Now** and the install script refuse files that do not match it. See [Update signatures](Security-and-Privacy.md#update-signatures).
 - Every release file has GitHub build provenance, checked with `gh attestation verify` as shown above.
+- Every release also has SLSA Build Level 3 provenance, `cozzle-<tag>.intoto.jsonl`. It is made by the [SLSA generic generator](https://github.com/slsa-framework/slsa-github-generator), a reusable workflow that signs the provenance outside this repository's own steps, and it names every other release file by its SHA-256. Check a file with [slsa-verifier](https://github.com/slsa-framework/slsa-verifier):
+
+  ```sh
+  slsa-verifier verify-artifact cozzle-v0.20.0-macos-universal.zip \
+    --provenance-path cozzle-v0.20.0.intoto.jsonl \
+    --source-uri github.com/teamBuzzle/cozzle --source-branch main
+  ```
+- `cozzle-<tag>.cdx.json` is a [CycloneDX](https://cyclonedx.org) 1.5 SBOM (software bill of materials) of the cozzle crate: every Rust dependency in its tree with version, license and package URL. It is listed in the signed `SHA256SUMS.txt`, so it cannot be swapped without the signature failing.
 
 ## Report a vulnerability
 

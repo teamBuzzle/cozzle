@@ -587,3 +587,26 @@ mod tests {
         assert!(one_shot_args(Agent::Codex).windows(2).any(|w| w == ["--sandbox", "read-only"]));
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// The agent's reply is free text; a replacement only lands on the region it names.
+        #[test]
+        fn replies_never_panic(
+            text in "[a가\n]{0,20}",
+            first in 0usize..6,
+            last in 0usize..6,
+            reply in "[a가\n <>REPLAC0-9-]{0,40}",
+        ) {
+            let region = region(&text, first, last);
+            let reply = parse_reply(&format!("{reply}<<<REPLACE {}-{}\nx\nREPLACE>>>", region.first, region.last), &region);
+            prop_assert_eq!(reply.replace.as_deref(), Some("x"));
+            prop_assert!(apply(&text, &region, "x").is_some());
+            parse_reply(&reply.text, &region);
+        }
+    }
+}

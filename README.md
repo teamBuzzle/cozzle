@@ -7,6 +7,8 @@
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://api.scorecard.dev/projects/github.com/teamBuzzle/cozzle/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
@@ -255,7 +257,8 @@ All shortcuts, and the keys for Linux and Windows, are in [Keyboard shortcuts](d
 - **Every push and pull request** builds and tests cozzle on macOS, Linux and Windows, and runs Clippy with warnings as errors.
 - **Dependencies** are checked with cargo-deny against the RustSec advisory database and a license allowlist that fits MIT, and come only from crates.io. Dependabot proposes updates weekly.
 - **Static analysis** with CodeQL, and a weekly OpenSSF Scorecard of the repository's security practices (badge above).
-- **Releases** are built by the release workflow, with signed checksums and GitHub build provenance.
+- **Property tests and fuzzing** throw random input at the parsers that read outside data (Git output, server responses, remote URLs, snippets), so a malformed input cannot crash the app.
+- **Releases** are built by the release workflow, with signed checksums, SLSA Build Level 3 provenance and a CycloneDX SBOM.
 
 Details: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
 

@@ -420,3 +420,36 @@ mod tests {
         assert_eq!(u.feed(b"\x1b[31mx\x1bPq\x1b\\\x1b\x1b[0m"), b"\x1b[31mx\x1bPq\x1b\\\x1b\x1b[0m");
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Agents call the shim with any arguments.
+        #[test]
+        fn any_arguments_never_panic(
+            args in proptest::collection::vec("-?[a-zA-Z%@0-9가 ;-]{0,6}", 0..8),
+            own in proptest::option::of("%[0-9]"),
+        ) {
+            parse(&args, own.as_deref());
+            keys_text(&args, false);
+        }
+
+        /// Terminal output arrives in pieces: where it splits does not change what comes out.
+        #[test]
+        fn unwrap_is_the_same_in_pieces(
+            data in proptest::collection::vec(prop_oneof![Just(0x1bu8), Just(b'\\'), Just(b'P'), any::<u8>()], 0..40),
+            cut in any::<usize>(),
+        ) {
+            let data = [b"\x1bPtmux;".as_slice(), &data].concat();
+            let cut = cut % (data.len() + 1);
+            let whole = Unwrap::default().feed(&data);
+            let mut u = Unwrap::default();
+            let mut pieces = u.feed(&data[..cut]);
+            pieces.extend(u.feed(&data[cut..]));
+            prop_assert_eq!(pieces, whole);
+        }
+    }
+}

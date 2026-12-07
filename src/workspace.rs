@@ -1081,7 +1081,8 @@ fn parse_marks(top: &Path, out: &str) -> FileMarks {
     let mut marks = FileMarks::default();
     let mut entries = out.split('\0');
     while let Some(entry) = entries.next() {
-        if entry.len() < 4 {
+        // Like parse_status: a name right after a short code would split a character.
+        if entry.len() < 4 || !entry.is_char_boundary(3) {
             continue;
         }
         let (xy, rel) = entry.split_at(3);
@@ -1612,6 +1613,8 @@ mod tests {
     #[test]
     fn parses_file_marks() {
         let top = Path::new("/r");
+        // A code glued to a multi-byte name (not git's shape) is skipped, not split.
+        assert!(parse_marks(top, "M가\0").dirs.is_empty());
         let out = " M src/a.rs\0?? new/\0!! target/\0!! src/x.log\0R  b.rs\0old.rs\0UU c.rs\0";
         let marks = parse_marks(top, out);
         assert_eq!(marks.status(Path::new("/r/src/a.rs")), Some('M'));
@@ -1887,5 +1890,27 @@ mod tests {
         let _ = file_marks(&dir);
         assert!(!marker.exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// git output carries file and branch names from the repository, in any characters.
+        #[test]
+        fn git_output_parsers_never_panic(out in "[ MADRCU?!#a가é\0\t\n:.\\[\\],0-9/ref:hd-]{0,60}") {
+            parse_status(&out);
+            parse_hits(&out);
+            parse_drivers(out.as_bytes());
+            parse_marks(Path::new("/w"), &out);
+            for line in out.lines() {
+                parse_branch(line);
+            }
+            parse_head(&out);
+            let _ = decode_text(out.into_bytes());
+        }
     }
 }

@@ -174,3 +174,41 @@ mod tests {
         assert!(s.carry.is_empty());
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn output() -> impl Strategy<Value = Vec<u8>> {
+        let piece = prop_oneof![
+            Just(b"\x1b]7501;".to_vec()),
+            Just(b"state=working:kind=x".to_vec()),
+            Just(b"?".to_vec()),
+            Just(b"\x07".to_vec()),
+            Just(b"\x1b\\".to_vec()),
+            Just(b"\x1b".to_vec()),
+            Just("가".as_bytes().to_vec()),
+            proptest::collection::vec(any::<u8>(), 0..4),
+        ];
+        proptest::collection::vec(piece, 0..12).prop_map(|p| p.concat())
+    }
+
+    proptest! {
+        /// Terminal output arrives in pieces of any size: splitting it does not change the events.
+        #[test]
+        fn pieces_give_the_same_events(data in output(), cuts in proptest::collection::vec(any::<usize>(), 0..4)) {
+            let whole = Scanner::default().feed(&data);
+            let mut cuts: Vec<usize> = cuts.into_iter().map(|c| c % (data.len() + 1)).collect();
+            cuts.sort();
+            let mut scanner = Scanner::default();
+            let mut events = Vec::new();
+            let mut from = 0;
+            for cut in cuts.into_iter().chain([data.len()]) {
+                events.extend(scanner.feed(&data[from..cut]));
+                from = cut;
+            }
+            prop_assert_eq!(events, whole);
+        }
+    }
+}

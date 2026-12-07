@@ -461,3 +461,25 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Project snippets come from the repository: any body expands into stops inside the text.
+        #[test]
+        fn expansion_stops_stay_in_the_text(body in "[a가$:{}|,\\\\\n\t0-9A-Z_/]{0,40}") {
+            let e = expand(&body, "  ", "\t", Path::new("/w/x.rs"));
+            for range in e.stops.iter().flatten() {
+                prop_assert!(e.text.get(range.clone()).is_some(), "{range:?} in {:?}", e.text);
+            }
+        }
+
+        #[test]
+        fn parse_never_panics(source in "[{}\\[\\]\":,a가/\n ]{0,60}") {
+            parse(&source);
+        }
+    }
+}

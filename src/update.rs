@@ -1238,7 +1238,7 @@ mod tests {
     // `super::*`는 gpui의 `test` 속성까지 가져와 표준 `#[test]`를 가린다.
     use super::{
         ASSET_SUFFIX, Flow, Interrupted, RELEASES, Stage, Value, allowed_url, arch_suffix, current,
-        UPDATE_KEY, expected_sum, fetch_latest, fresh_file, parse_release, parse_version,
+        UPDATE_KEY, expected_sum, fetch_latest, parse_release, parse_version,
         plain_line, primary_last, sha256, signed_sum,
     };
     use serde_json::json;
@@ -1489,7 +1489,7 @@ mod tests {
         std::fs::write(&victim, "keep").unwrap();
         let dest = root.join("x.part");
         std::os::unix::fs::symlink(&victim, &dest).unwrap();
-        fresh_file(&dest).unwrap();
+        super::fresh_file(&dest).unwrap();
         assert!(!std::fs::symlink_metadata(&dest).unwrap().is_symlink());
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
         // A shared folder (not 0700) is refused.
@@ -1513,5 +1513,25 @@ mod tests {
         let latest = fetch_latest().expect("확인 실패");
         eprintln!("최신 릴리스: {:?}", latest.as_ref().map(|r| &r.tag));
         assert!(latest.is_none_or(|r| r.tag.starts_with('v')));
+    }
+}
+
+#[cfg(test)]
+mod prop_tests {
+    use super::{parse_version, plain_line};
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Release notes and tags come from the network.
+        #[test]
+        fn release_text_never_panics(line in "[a가#*`\\-\\[\\]() ]{0,40}", tag in "v?[0-9.가]{0,12}") {
+            plain_line(&line);
+            parse_version(&tag);
+        }
+
+        #[test]
+        fn versions_round_trip(a in 0u64..1000, b in 0u64..1000, c in 0u64..1000) {
+            prop_assert_eq!(parse_version(&format!("v{a}.{b}.{c}")), Some((a, b, c)));
+        }
     }
 }

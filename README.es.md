@@ -7,6 +7,8 @@
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://api.scorecard.dev/projects/github.com/teamBuzzle/cozzle/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
@@ -255,7 +257,8 @@ Todos los atajos, y las teclas para Linux y Windows, están en [Keyboard shortcu
 - **Cada push y pull request** compila y prueba cozzle en macOS, Linux y Windows, y ejecuta Clippy tratando las advertencias como errores.
 - **Las dependencias** se comprueban con cargo-deny contra la base de avisos de RustSec y una lista de licencias compatibles con MIT, y solo vienen de crates.io. Dependabot propone actualizaciones cada semana.
 - **Análisis estático** con CodeQL, y cada semana OpenSSF Scorecard puntúa las prácticas de seguridad del repositorio (insignia de arriba).
-- **Las versiones** las compila el flujo de publicación, con sumas de verificación firmadas y procedencia de compilación de GitHub.
+- **Pruebas de propiedades y fuzzing** envían entradas aleatorias a los analizadores que leen datos externos (salida de Git, respuestas de servidores, URL remotas, fragmentos), para que una entrada malformada no pueda bloquear la app.
+- **Las versiones** las compila el flujo de publicación, con sumas de verificación firmadas, procedencia SLSA Build Level 3 y un SBOM CycloneDX.
 
 Detalles: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
 

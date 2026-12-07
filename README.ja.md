@@ -7,6 +7,8 @@
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://api.scorecard.dev/projects/github.com/teamBuzzle/cozzle/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
@@ -255,7 +257,8 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 - **プッシュとプルリクエストのたびに** macOS、Linux、Windows でビルドとテストを行い、警告をエラーとして扱う Clippy を実行します。
 - **依存関係**は cargo-deny で RustSec のアドバイザリデータベースと MIT に合うライセンス許可リストに照らして検査し、crates.io からのみ取得します。Dependabot が毎週更新を提案します。
 - **静的解析**は CodeQL で行い、OpenSSF Scorecard がリポジトリのセキュリティ慣行を毎週採点します（上のバッジ）。
-- **リリース**はリリースワークフローがビルドし、署名付きチェックサムと GitHub のビルド証明が付きます。
+- **プロパティテストとファジング**で、外部データを読むパーサー（Git の出力、サーバーの応答、リモート URL、スニペット）にランダムな入力を与え、不正な入力でアプリが落ちないようにしています。
+- **リリース**はリリースワークフローがビルドし、署名付きチェックサム、SLSA ビルドレベル 3 の来歴、CycloneDX 形式の SBOM が付きます。
 
 詳細：[Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md)。
 

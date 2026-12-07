@@ -4,9 +4,17 @@ Please report vulnerabilities privately with GitHub's private vulnerability repo
 
 Include what you found, how to reproduce it, and the version or commit you tested. Any language is fine.
 
+## What happens next
+
+- We reply within 7 days to confirm the report.
+- We aim to release a fix within 30 days, sooner for an actively exploited issue, and keep you posted on the advisory.
+- Once the fixed release is out, we publish a GitHub security advisory and credit you unless you ask us not to.
+
 ## Supported versions
 
 Only the [latest release](https://github.com/teamBuzzle/cozzle/releases/latest) (and `main`) gets security fixes. Fixes ship as a new release, and cozzle offers it with **Update Now**.
+
+Advisories in dependencies that do not affect cozzle are listed with the reason in [docs/vex.openvex.json](docs/vex.openvex.json) (OpenVEX).
 
 How the code and its dependencies are checked: [Reliability and Supply Chain](https://github.com/teamBuzzle/cozzle/wiki/Reliability-and-Supply-Chain).
 

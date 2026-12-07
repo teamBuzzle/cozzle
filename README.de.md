@@ -7,6 +7,8 @@
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://api.scorecard.dev/projects/github.com/teamBuzzle/cozzle/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
@@ -255,7 +257,8 @@ Alle Tastenkürzel und die Tasten für Linux und Windows stehen im Wiki unter [K
 - **Bei jedem Push und Pull Request** wird cozzle auf macOS, Linux und Windows gebaut und getestet, und Clippy läuft mit Warnungen als Fehler.
 - **Abhängigkeiten** prüft cargo-deny gegen die RustSec-Advisory-Datenbank und eine zu MIT passende Lizenz-Positivliste; sie kommen nur von crates.io. Dependabot schlägt wöchentlich Updates vor.
 - **Statische Analyse** mit CodeQL, und OpenSSF Scorecard bewertet wöchentlich die Sicherheitspraktiken des Repositorys (Badge oben).
-- **Releases** baut der Release-Workflow, mit signierten Prüfsummen und GitHub-Build-Provenienz.
+- **Property-Tests und Fuzzing** schicken zufällige Eingaben an die Parser, die externe Daten lesen (Git-Ausgabe, Serverantworten, Remote-URLs, Snippets), damit fehlerhafte Eingaben die App nicht abstürzen lassen.
+- **Releases** baut der Release-Workflow, mit signierten Prüfsummen, SLSA-Build-Level-3-Provenienz und einer CycloneDX-SBOM.
 
 Details: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
 

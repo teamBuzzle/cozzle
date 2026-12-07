@@ -1382,3 +1382,41 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Session record times are agent-written text.
+        #[test]
+        fn record_times_never_panic(text in "[0-9\\-T:.Z가+ ]{0,30}") {
+            parse_time(&text);
+        }
+
+        #[test]
+        fn record_times_order_like_the_text(a in 0u64..4_000_000_000, b in 0u64..4_000_000_000) {
+            let iso = |s: u64| {
+                let t = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(s);
+                let days = s / 86_400;
+                // Civil date from days (the inverse of parse_time's formula).
+                let z = days as i64 + 719_468;
+                let era = z.div_euclid(146_097);
+                let doe = z - era * 146_097;
+                let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+                let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+                let mp = (5 * doy + 2) / 153;
+                let d = doy - (153 * mp + 2) / 5 + 1;
+                let m = if mp < 10 { mp + 3 } else { mp - 9 };
+                let y = yoe + era * 400 + i64::from(m <= 2);
+                let r = s % 86_400;
+                (t, format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.5Z", r / 3600, r / 60 % 60, r % 60))
+            };
+            for s in [a, b] {
+                let (t, text) = iso(s);
+                prop_assert_eq!(parse_time(&text), Some(t + std::time::Duration::from_millis(500)), "{}", text);
+            }
+        }
+    }
+}

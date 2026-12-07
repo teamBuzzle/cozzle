@@ -78,7 +78,9 @@ fn edited_line(text: &str, all: &[TextEdit], edit: &TextEdit, encoding: Encoding
         .map(|e| {
             let a = convert::to_offset(text, &e.range.start, encoding);
             let b = convert::to_offset(text, &e.range.end, encoding);
-            e.new_text.matches('\n').count() as isize - text[a..b].matches('\n').count() as isize
+            // A server can send a range that ends before it starts.
+            let old = text.get(a..b).unwrap_or_default();
+            e.new_text.matches('\n').count() as isize - old.matches('\n').count() as isize
         })
         .sum();
     (start.line as isize + shift).max(0) as usize
@@ -463,6 +465,12 @@ mod tests {
     }
 
     #[test]
+    fn backwards_server_range_does_not_panic() {
+        let (back, later) = (edit(0, 2, 0, 0, "x"), edit(1, 0, 1, 0, "y"));
+        assert_eq!(edited_line("ab\ncd", &[back, later.clone()], &later, Encoding::Utf16), 1);
+    }
+
+    #[test]
     fn file_uris_become_paths() {
         assert_eq!(
             uri_path("file:///a/b%20c/%ED%95%9C.rs"),
@@ -555,5 +563,38 @@ mod tests {
         assert_eq!(signature_markdown(&json!({"signatures": [{"label": "g()"}]})).unwrap(), "```\ng()\n```");
         assert!(signature_markdown(&json!({"signatures": []})).is_none());
         assert!(signature_markdown(&Value::Null).is_none());
+    }
+}
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn edit() -> impl Strategy<Value = TextEdit> {
+        (0u32..4, 0u32..8, 0u32..4, 0u32..8, "[x\n가]{0,3}").prop_map(|(l1, c1, l2, c2, new)| {
+            TextEdit::new(lsp_types::Range::new(Position::new(l1, c1), Position::new(l2, c2)), new)
+        })
+    }
+
+    proptest! {
+        /// Server edits may overlap, run backwards or fall outside the text.
+        #[test]
+        fn server_edits_never_panic(
+            text in "[a가😀\n]{0,20}",
+            edits in proptest::collection::vec(edit(), 0..4),
+            utf16 in any::<bool>(),
+        ) {
+            let encoding = if utf16 { Encoding::Utf16 } else { Encoding::Utf32 };
+            apply_edits(&text, &edits, encoding);
+            for e in &edits {
+                edited_line(&text, &edits, e, encoding);
+            }
+        }
+
+        #[test]
+        fn uri_path_never_panics(uri in "file://[/%0-9a-fA-F:가 ]{0,20}") {
+            uri_path(&uri);
+        }
     }
 }

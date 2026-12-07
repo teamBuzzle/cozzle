@@ -1709,3 +1709,24 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// A project `.cozzle/settings.json` comes from the repository.
+        #[test]
+        fn jsonc_never_panics(text in "[{}\\[\\]\":,/*\\\\\na가 0-9]{0,60}") {
+            let _ = parse_jsonc(&text);
+        }
+
+        /// Comments and trailing commas go; strings with comment marks stay.
+        #[test]
+        fn jsonc_keeps_strings(s in "[a가/*,]{0,10}") {
+            let text = format!("{{ // c\n \"k\": {:?}, /* x */ }}", s);
+            prop_assert_eq!(parse_jsonc(&text).ok(), Some(serde_json::json!({"k": s})));
+        }
+    }
+}

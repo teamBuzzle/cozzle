@@ -1,0 +1,50 @@
+---
+name: commit-push
+description: Run the pre-commit checks, commit with a Conventional Commit message, and push the branch. Blocks commits to main by creating a branch first with the new skill. Use when the user says "commit", "push", "commit and push", "커밋", "푸시", "커밋푸시", "올려줘".
+---
+
+# Commit and push
+
+Commit the current changes with a Conventional Commit message and push the branch. The pull request is opened afterwards with the `pr` skill.
+
+## Steps
+
+1. **Check the branch.**
+   ```sh
+   git rev-parse --abbrev-ref HEAD
+   gh pr view --json state,url --jq '.state' 2>/dev/null
+   ```
+   - On `main`, or the branch's PR is `MERGED`: run the `new` skill first, then continue. If the PR is still `OPEN`, extra commits and pushes to the same branch are fine.
+   - Inside a subagent worktree: commit only. Do not push and do not open a PR; the main session cherry-picks the commits onto a branch, pushes and opens the PR (`.claude/rules/git-release.md`).
+2. **Look at the state.** Run `git status`, `git diff`, `git diff --cached` and `git log --oneline -10`. With no changes, say so and stop.
+3. **Run the checks** (details in `.claude/rules/testing.md`). Run them in parallel where possible. Any error blocks the commit, including errors that were there before your change.
+   ```sh
+   cargo build --release
+   cargo test --release
+   cargo clippy --release --locked --all-targets -- -D warnings
+   scripts/clean-dev.sh      # list only; it must show no leftover process of yours
+   ```
+   - Docs-only changes can skip the cargo checks; say that you skipped them.
+   - Fix failures and run only the failed check again. After 3 failed attempts, stop and tell the user.
+4. **Check the content rules** on what will be committed.
+   - Stage specific files with `git add <file>...`. Never use `git add -A` or `git add .`. Never stage `.env`, keys or tokens; warn instead.
+   - Read `git diff --cached` for newly added brand names of other products (`.claude/rules/naming.md`) and for text that is not English (`.claude/rules/language.md`).
+   - When user-visible behavior changed, the same commit updates the wiki (`docs/wiki` EN and `*-ko.md`) and `docs/wiki/log.md`, the 8 `locales/*.json` files, the 8 `README*.md` files, and `src/agent_guide.md` for agent-facing features (`.claude/rules/i18n-docs.md`). Add what is missing before committing.
+5. **Write the message.**
+   ```
+   <type>(<scope>): <description>
+
+   <optional body: why, not what>
+   ```
+   - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`. The release workflow bumps the version from these types, so pick the one that matches the effect on users (`feat` for a new capability, `fix` for a bug, `chore`/`docs`/`refactor` for no release-worthy change).
+   - English, imperative, lowercase after the prefix, subject under 100 characters. Scope is the area (`browser`, `terminal`, `files`, `agents`).
+   - No `Co-Authored-By` line. No issue numbers.
+6. **Commit.** Use a HEREDOC for the message. If a hook fails, fix the cause and make a new commit. Never use `--no-verify`, `core.hooksPath` overrides or environment switches to skip hooks, and do not `--amend` a pushed commit.
+7. **Push** with `git pull --rebase origin main` first if the branch is behind, then `git push -u origin <branch>`.
+8. **Report** the branch, short hash, message and push result.
+
+## Rules
+
+- Never commit or push to `main`.
+- Never push extra commits to a branch whose PR is merged.
+- Commit and push do not merge anything. Merging happens through the pull request.

@@ -1,0 +1,53 @@
+{
+  "코드 블록 (code)": {
+    "prefix": "code",
+    "body": [
+      "```${1:lang}",
+      "$0",
+      "```"
+    ],
+    "description": "코드 블록"
+  },
+  "링크 (link)": {
+    "prefix": "link",
+    "body": [
+      "[${1:글}](${2:https://})"
+    ],
+    "description": "링크"
+  },
+  "이미지 (img)": {
+    "prefix": "img",
+    "body": [
+      "![${1:설명}](${2:path})"
+    ],
+    "description": "이미지"
+  },
+  "표 (table)": {
+    "prefix": "table",
+    "body": [
+      "| ${1:제목} | ${2:제목} |",
+      "| --- | --- |",
+      "| $3 | $0 |"
+    ],
+    "description": "표"
+  },
+  "할 일 (task)": {
+    "prefix": "task",
+    "body": [
+      "- [ ] ${0}"
+    ],
+    "description": "할 일"
+  },
+  "접기 (details)": {
+    "prefix": "details",
+    "body": [
+      "<details>",
+      "<summary>${1:요약}</summary>",
+      "",
+      "$0",
+      "",
+      "</details>"
+    ],
+    "description": "접기"
+  }
+}

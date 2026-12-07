@@ -1156,9 +1156,10 @@ fn comment_lines(block: &str, (open, close): (&str, &str)) -> (String, isize) {
     let filled: Vec<&&str> = lines.iter().filter(|l| !l.trim().is_empty()).collect();
     let all_commented =
         !filled.is_empty() && filled.iter().all(|l| l.trim_start().starts_with(open));
+    // Only spaces and tabs: a shared byte count of wider blanks (U+3000) could split a character.
     let indent = filled
         .iter()
-        .map(|l| l.len() - l.trim_start().len())
+        .map(|l| l.len() - l.trim_start_matches([' ', '\t']).len())
         .min()
         .unwrap_or(0);
     let out: Vec<String> = lines
@@ -1284,7 +1285,8 @@ fn select_next_occurrence(state: &mut EditorState, _: &mut Window, cx: &mut Cont
     let needle = &text[selection.clone()];
     let from = NEXT_FROM
         .with(|m| m.borrow().get(&key).copied())
-        .filter(|from| *from <= text.len())
+        // Saved before an edit, it may now fall inside a character.
+        .filter(|from| text.is_char_boundary(*from))
         .unwrap_or(selection.end);
     let found = text[from..]
         .find(needle)
@@ -1659,6 +1661,13 @@ impl CompletionProvider for SnippetCompletions {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn comments_lines_indented_with_a_wide_blank() {
+        // A full-width space (3 bytes) next to a line with two spaces split the character.
+        let (out, _) = super::comment_lines("  a\n\u{3000}b", ("//", ""));
+        assert_eq!(out, "//   a\n// \u{3000}b");
+    }
+
     /// Editor keys are unique, and take over an app key only where that is meant.
     #[test]
     fn editor_keys_do_not_clash() {
@@ -1923,5 +1932,51 @@ mod tests {
         assert_eq!(prefix_before("  fn", 4, &list).map(|(s, _)| s), Some(2));
         assert!(prefix_before("dofn", 4, &list).is_none());
         assert_eq!(prefix_before("!", 1, &list).map(|(s, _)| s), Some(0));
+    }
+}
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    const TEXT: &str = "[a-c 가é😀\u{3000}\u{a0}\n\r\t/#*\"'`{}\\\\-]{0,40}";
+
+    fn boundary(text: &str, at: usize) -> usize {
+        text.floor_char_boundary(at.min(text.len()))
+    }
+
+    proptest! {
+        #[test]
+        fn comment_lines_never_panics(block in TEXT, html in any::<bool>()) {
+            let tokens = if html { ("<!--", "-->") } else { ("//", "") };
+            let (once, _) = comment_lines(&block, tokens);
+            comment_lines(&once, tokens);
+        }
+
+        #[test]
+        fn line_block_stays_on_boundaries(text in TEXT, a in 0usize..64, b in 0usize..64) {
+            let (a, b) = (boundary(&text, a), boundary(&text, b));
+            let block = line_block(&text, &(a.min(b)..a.max(b)));
+            prop_assert!(text.get(block).is_some());
+        }
+
+        #[test]
+        fn cursor_helpers_never_panic(text in TEXT, at in 0usize..64, expansion in TEXT) {
+            let at = boundary(&text, at);
+            in_comment_or_string(&text, at, "rust");
+            in_comment_or_string(&text, at, "html");
+            prop_assert!(overlap(&text, at, &expansion) <= at);
+            let list = snippets::parse(r#"{"a": {"prefix": "가é.", "body": "x"}, "b": {"prefix": "co", "body": "y"}}"#);
+            completion_matches(&text, at, &list);
+            prefix_before(&text, at, &list);
+        }
+
+        #[test]
+        fn text_parsers_never_panic(text in TEXT, name in TEXT) {
+            frontmatter_table(&text);
+            glob_matches(&text, &name);
+            classify_link(&text, Path::new("/w"));
+        }
     }
 }

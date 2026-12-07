@@ -1211,3 +1211,33 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn line() -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just("<<<<<<< HEAD".to_owned()),
+            Just("||||||| base".to_owned()),
+            Just("=======".to_owned()),
+            Just(">>>>>>> side".to_owned()),
+            Just("<<<<<<<".to_owned()),
+            "[a가 <=>|]{0,6}",
+        ]
+    }
+
+    proptest! {
+        /// A conflicted file is repository content. Parsing it and writing it back unchanged
+        /// gives the same text.
+        #[test]
+        fn parse_round_trips(lines in proptest::collection::vec(line(), 0..12), crlf in any::<bool>()) {
+            let end = if crlf { "\r\n" } else { "\n" };
+            let text: String = lines.iter().map(|l| format!("{l}{end}")).collect();
+            if let Some(doc) = parse(&text) {
+                prop_assert_eq!(doc.render(|_, _| None), text);
+            }
+        }
+    }
+}

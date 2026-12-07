@@ -318,3 +318,34 @@ mod tests {
         assert_eq!(encode("a#b?c d%/x", b"/"), "a%23b%3Fc%20d%25/x");
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// A remote URL comes from the repository config; whatever it holds, a parsed slug only
+        /// has plain owner and name parts.
+        #[test]
+        fn any_remote_parses_to_plain_parts(url in "[a-z가@:/.~_\\-0-9 ]{0,40}") {
+            let hosts = BTreeMap::from([("git.example.com".to_owned(), "gitlab".to_owned())]);
+            if let Some(slug) = parse_remote_with(&url, &hosts) {
+                prop_assert!(!slug.name.is_empty() && !slug.owner.is_empty());
+                prop_assert!(slug.owner.split('/').all(|g| plain(g.trim_start_matches('~'), &['-', '_', '.'])));
+            }
+        }
+
+        #[test]
+        fn remotes_round_trip(owner in "[a-z0-9][a-z0-9_.\\-]{0,10}", name in "[a-z0-9][a-z0-9_\\-]{0,10}") {
+            for url in [
+                format!("https://github.com/{owner}/{name}.git"),
+                format!("git@github.com:{owner}/{name}"),
+                format!("ssh://git@ssh.github.com:443/{owner}/{name}/"),
+            ] {
+                let slug = parse_remote_with(&url, &BTreeMap::new());
+                prop_assert_eq!(slug.map(|s| (s.owner, s.name)), Some((owner.clone(), name.clone())), "{}", url);
+            }
+        }
+    }
+}

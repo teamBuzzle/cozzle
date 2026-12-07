@@ -808,3 +808,20 @@ mod tests {
         assert_eq!(first_line("abcdefghij", 5), "abcd…");
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::{split_code_spans, split_markdown};
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn markdown_splits_never_panic(text in "[a가`*_#\\-\\[\\]()\n ]{0,40}") {
+            split_markdown(&text);
+            let (out, spans) = split_code_spans(&text);
+            for span in spans {
+                prop_assert!(out.get(span).is_some());
+            }
+        }
+    }
+}

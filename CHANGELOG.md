@@ -2,6 +2,23 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.21.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.21.0) - 2026-12-07
+
+### Features
+
+- **app:** Keep local crash and hang reports and tell the user at the next launch ([d8ef3f5](https://github.com/teamBuzzle/cozzle/commit/d8ef3f5d3bf5903110f5d7b9dfef4d345309bc54))
+
+### Bug fixes
+
+- **lint:** Fix Clippy warnings across the code ([3d87a66](https://github.com/teamBuzzle/cozzle/commit/3d87a665c2c04d3f7426d9b21b8d3c06993393f6))
+- **browser:** End a page press whose release never came so app clicks keep working ([4dd0463](https://github.com/teamBuzzle/cozzle/commit/4dd04630ee4ec64dc7e999a7b520fc36d4b4feb4))
+- **editor:** Stop panics on multi-byte text and backwards server ranges ([01d67a0](https://github.com/teamBuzzle/cozzle/commit/01d67a0cb92c3fe11bca41438e11b23fd0748aaa))
+
+### Documentation
+
+- **readme:** Replace the demo GIF with one that also shows agents side by side and the permission card ([ef2a942](https://github.com/teamBuzzle/cozzle/commit/ef2a94274efcfcf96f1beb77a416b50011299434))
+- Show CI, Scorecard and license badges and how cozzle is checked ([e9ffe8e](https://github.com/teamBuzzle/cozzle/commit/e9ffe8ef98ef1f219048bf79f5c58b2fe9b7815d))
+
 ## [0.20.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.20.0) - 2026-12-07
 
 ### Features

@@ -1,0 +1,48 @@
+# Fuzz targets for parsers of outside input. Not part of the app build: run with
+# `cargo +nightly fuzz run <target>` from the repository root (see docs/MAINTAINING.md).
+[package]
+name = "cozzle-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace, so the app's build never includes it.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+lsp-types = { version = "0.97", features = ["proposed"] }
+serde_json = "1"
+
+# The targets compile the app's own source files (`#[path]`), since the app has no library crate.
+[[bin]]
+name = "program_status"
+path = "fuzz_targets/program_status.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "remote_url"
+path = "fuzz_targets/remote_url.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lsp_positions"
+path = "fuzz_targets/lsp_positions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snippets"
+path = "fuzz_targets/snippets.rs"
+test = false
+doc = false
+bench = false

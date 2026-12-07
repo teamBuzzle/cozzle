@@ -767,3 +767,18 @@ mod tests {
         assert!(avatar_nodes(&tagged, &rows)[5]);
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn log_parsers_never_panic(text in "[a-f0-9 가\u{1f}\0\t\n,:>HEADrefs/tag-]{0,80}") {
+            parse(&text);
+            parse_detail(&text);
+            parse_stashes(&text);
+        }
+    }
+}
