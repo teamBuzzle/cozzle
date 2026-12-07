@@ -57,6 +57,9 @@ pub(crate) mod test_ui;
 #[cfg(test)]
 #[path = "app_tests.rs"]
 mod app_tests;
+#[cfg(test)]
+#[path = "app_term_tests.rs"]
+mod app_term_tests;
 #[path = "scm_view.rs"]
 mod scm_view;
 #[path = "search_view.rs"]
@@ -4149,10 +4152,6 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // Tests never start a shell or connect to the user's terminal host.
-        if cfg!(test) {
-            return false;
-        }
         // 그 탭의 워크스페이스 값을 쓴다. 셸·셸 인자는 사용자 설정에만 있다.
         let s = self.settings_for(w);
         let font = px(s.terminal_font_size);
@@ -4248,6 +4247,19 @@ impl CozzleApp {
         }
         // 출력이 오고 간 때를 적는 원천으로 감싼다(`term_activity`).
         let id = tab.id;
+        // Tests never start a shell or connect to the user's terminal host.
+        #[cfg(test)]
+        let terminal = {
+            let _ = (replay_file, persistent);
+            let source = crate::term_activity::Tap {
+                tab: id,
+                inner: test_ui::FakePty(id),
+            };
+            let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
+                .with_input(options.input().to_vec());
+            cx.new(|cx| TerminalState::new(engine, config, window, cx))
+        };
+        #[cfg(not(test))]
         let terminal = match Self::host_source(tab, &options, replay_file, persistent) {
             #[cfg(unix)]
             Some(inner) => {
@@ -4286,6 +4298,7 @@ impl CozzleApp {
     /// 터미널 호스트에 띄울 터미널. 꺼져 있거나 셸 환경을 만들지 못하면 None(앱 안에서 띄운다).
     /// 지난번 터미널 번호가 있으면 다시 붙고, 그새 끝났으면 복원 입력으로 새로 띄운다.
     #[cfg(unix)]
+    #[cfg_attr(test, allow(dead_code))]
     fn host_source(
         tab: &mut crate::workspace::Tab,
         options: &LocalTerminalOptions,
@@ -4307,6 +4320,7 @@ impl CozzleApp {
     }
 
     #[cfg(not(unix))]
+    #[cfg_attr(test, allow(dead_code))]
     fn host_source(
         _: &mut crate::workspace::Tab,
         _: &LocalTerminalOptions,

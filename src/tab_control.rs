@@ -694,7 +694,6 @@ mod ui_tests {
         let id = ids(&app, cx)[0].to_string();
         assert!(app.command(cx, None, &["tab", "save", &id]).is_err());
         assert!(app.command(cx, None, &["tab", "reload", &id]).is_err());
-        assert!(app.command(cx, None, &["tab", "read", &id]).is_err());
         assert!(app.command(cx, None, &["tab", "fly", &id]).is_err());
     }
 

@@ -517,3 +517,16 @@ fn workspace_menu_opens_a_tab_of_each_kind(cx: &mut TestAppContext) {
     let kind = app.read(cx, |a, _| a.workspaces[0].tabs[a.active_tab].kind);
     assert!(kind == TabKind::Graph);
 }
+
+#[gpui_kit::test]
+fn dismissing_the_permissions_intro_saves_it_to_the_user_file(cx: &mut TestAppContext) {
+    let dir = Folder::new("app-perm-intro");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let shown = app.act(cx, |a, _, cx| a.render_permissions_intro(cx).is_some());
+    assert_eq!(shown, cfg!(target_os = "macos"), "shown once on macOS");
+    app.act(cx, |a, _, cx| a.dismiss_permissions_intro(cx));
+    assert!(app.act(cx, |a, _, cx| a.render_permissions_intro(cx).is_none()));
+    let saved = std::fs::read_to_string(test_ui::config_dir().join("settings.json")).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved["permissionsIntroSeen"], true);
+}

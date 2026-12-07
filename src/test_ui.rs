@@ -17,6 +17,7 @@ use gpui_kit::{
 pub(crate) fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
+        gpui_cn::init(cx);
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
 }
@@ -193,8 +194,17 @@ pub(crate) fn open_app_with(cx: &mut TestAppContext, roots: &[&Path], settings: 
         .iter()
         .map(|p| dunce::canonicalize(p).expect("test roots exist"))
         .collect();
+    // Terminal engines publish frames from their own thread, which wakes the window's tasks.
+    cx.executor().allow_parking();
     let (window, app) = open(cx, move |window, cx| CozzleApp::build(roots, window, cx));
+    // The keymap `main` binds, in its order.
     cx.update(|cx| {
+        let terminal_keys = gpui_cn::terminal::default_key_bindings()
+            .into_iter()
+            .filter(|binding| !binding.action().name().contains("ResetFontSize"));
+        cx.bind_keys(terminal_keys);
+        cx.bind_keys(crate::shortcuts::terminal_key_bindings());
+        cx.bind_keys(crate::shortcuts::find_key_bindings());
         let keys = crate::shortcuts::bindings(cx);
         cx.bind_keys(keys);
     });
@@ -244,6 +254,16 @@ impl AppWindow {
         settle(cx, self.window);
     }
 
+    /// Waits until terminal tab `id` has started its fake shell (a tab starts one once it is shown).
+    pub fn started(&self, cx: &mut TestAppContext, id: usize) {
+        wait_until(cx, self.window, |cx| {
+            self.read(cx, move |a, _| {
+                a.find_tab(id)
+                    .is_some_and(|(w, t)| a.workspaces[w].tabs[t].terminal.is_some())
+            })
+        });
+    }
+
     /// Sends a `cozzle` CLI request from tab `tab` (with its input key, as its shell would) and
     /// returns the answer. Panics when the request is left unanswered.
     pub fn command(
@@ -279,5 +299,113 @@ impl AppWindow {
         };
         self.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
         rx
+    }
+}
+
+/// What a fake shell of one terminal tab has: the engine's output side, what the app typed into it
+/// and how it ended.
+#[derive(Default)]
+struct FakeIo {
+    sink: Option<gpui_cn::terminal::ByteSink>,
+    typed: Vec<u8>,
+    exit: Option<i32>,
+    foreground: Option<gpui_cn::terminal::ForegroundProcess>,
+}
+
+/// Fake shells by tab id (ids are unique across the test binary, so parallel tests never share one).
+static FAKES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<usize, FakeIo>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn fake<R>(tab: usize, f: impl FnOnce(&mut FakeIo) -> R) -> R {
+    let mut fakes = FAKES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(fakes.entry(tab).or_default())
+}
+
+/// The terminal of tab `tab` in tests: no program runs; a test writes its output with `shell_says`
+/// and reads its input with `typed`.
+pub(crate) struct FakePty(pub usize);
+
+struct FakeHandle(usize);
+
+impl gpui_cn::terminal::ByteSource for FakePty {
+    fn start(
+        self: Box<Self>,
+        sink: gpui_cn::terminal::ByteSink,
+        _: gpui_cn::terminal::frame::Viewport,
+    ) -> std::io::Result<Box<dyn gpui_cn::terminal::ByteHandle>> {
+        fake(self.0, |io| io.sink = Some(sink));
+        Ok(Box::new(FakeHandle(self.0)))
+    }
+}
+
+impl gpui_cn::terminal::ByteHandle for FakeHandle {
+    fn write(&self, bytes: &[u8]) -> std::io::Result<usize> {
+        fake(self.0, |io| io.typed.extend_from_slice(bytes));
+        Ok(bytes.len())
+    }
+
+    fn resize(&self, _: gpui_cn::terminal::frame::Viewport) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn try_wait(&self) -> std::io::Result<Option<gpui_cn::terminal::ExitStatus>> {
+        let code = fake(self.0, |io| io.exit);
+        Ok(code.map(|c| gpui_cn::terminal::ExitStatus::new(Some(c), None::<String>)))
+    }
+
+    fn close(&self) {}
+
+    fn foreground(&self) -> Option<gpui_cn::terminal::ForegroundProcess> {
+        fake(self.0, |io| io.foreground.clone())
+    }
+}
+
+/// Output of the fake shell in tab `tab`, as a program would print it.
+pub(crate) fn shell_says(tab: usize, text: &str) {
+    let sink = fake(tab, |io| io.sink.clone()).expect("the tab's terminal started");
+    sink.write(text.as_bytes());
+}
+
+/// Puts `name` (`claude`, `vim`) in front of the fake shell of tab `tab` as process `pid`, as if
+/// the user started it; None goes back to the shell. The engine reads it after the next output.
+pub(crate) fn shell_runs(tab: usize, program: Option<(u32, &str)>) {
+    let foreground = program.map(|(pid, name)| {
+        gpui_cn::terminal::ForegroundProcess::new(pid, name).with_argv([name])
+    });
+    fake(tab, |io| io.foreground = foreground);
+    shell_says(tab, " ");
+}
+
+/// Everything the app typed into the fake shell of tab `tab`.
+pub(crate) fn typed(tab: usize) -> String {
+    fake(tab, |io| String::from_utf8_lossy(&io.typed).into_owned())
+}
+
+/// Ends the fake shell of tab `tab` with `code`.
+pub(crate) fn shell_exits(tab: usize, code: i32) {
+    let sink = fake(tab, |io| {
+        io.exit = Some(code);
+        io.sink.clone()
+    });
+    if let Some(sink) = sink {
+        sink.finished();
+    }
+}
+
+/// Runs the window until `done` holds; terminal output arrives from the engine's own thread.
+pub(crate) fn wait_until(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    mut done: impl FnMut(&mut TestAppContext) -> bool,
+) {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+    let start = std::time::Instant::now();
+    loop {
+        settle(cx, window);
+        if done(cx) {
+            return;
+        }
+        assert!(start.elapsed() < LIMIT, "timed out waiting for the window");
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
