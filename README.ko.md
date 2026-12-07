@@ -6,7 +6,7 @@
 
 cozzle은 에이전트 개발 환경(ADE, Agentic Development Environment)입니다. 사용자와 코딩 에이전트(Claude Code, Codex)가 네이티브 창 하나에서 터미널·브라우저·Git 기록·파일을 함께 씁니다. 버즐 팀이 Rust와 [gpui](https://www.gpui.rs/)로 만들었습니다.
 
-<p align="center"><img src="assets/screenshots/agent-demo.gif" alt="에이전트가 페이지에서 넘친 버튼을 표시하고, 고치고, 다시 확인하는 장면"></p>
+<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="에이전트가 페이지에서 넘친 버튼을 표시하고 고친 뒤 다시 확인하는 장면, 여러 에이전트의 상태가 나란히 보이는 장면, 권한 요청을 카드에서 허용하는 장면"></p>
 
 ## 한눈에 보기
 

@@ -6,7 +6,7 @@
 
 cozzle 是一个智能体开发环境（ADE，Agentic Development Environment）：在同一个原生窗口里，你和编码智能体（Claude Code、Codex）共享终端、浏览器、Git 历史和文件。由 Buzzle 团队使用 Rust 和 [gpui](https://www.gpui.rs/) 开发。
 
-<p align="center"><img src="assets/screenshots/agent-demo.gif" alt="智能体在页面上标出溢出的按钮，修复后再次确认"></p>
+<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="智能体在页面上标出溢出的按钮，修复后再次确认；多个智能体的状态并排显示；在卡片上批准权限请求"></p>
 
 ## 亮点
 
