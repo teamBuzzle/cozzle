@@ -984,3 +984,46 @@ fn a_graph_that_could_not_be_read_says_so(cx: &mut TestAppContext) {
     let failed = app.act(cx, move |a, _, _| matches!(a.tab_mut(id).and_then(|t| t.graph.as_ref()), Some(crate::graph::GraphState::Failed(_))));
     assert!(failed, "a failed read is not retried by drawing");
 }
+
+#[gpui_kit::test]
+fn file_menu_copies_the_full_and_the_relative_path(cx: &mut TestAppContext) {
+    let dir = Folder::new("panel-copy-path");
+    std::fs::create_dir_all(dir.0.join("src")).unwrap();
+    std::fs::write(dir.0.join("src").join("main.rs"), "fn main() {}\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+    let file = root.join("src").join("main.rs");
+    let clipboard = |cx: &mut TestAppContext| cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+    pick_file_menu(&app, cx, &file, false, tr("common.copy_path"));
+    assert_eq!(clipboard(cx), file.display().to_string());
+    pick_file_menu(&app, cx, &file, false, tr("app.menu.copy_relative_path"));
+    assert_eq!(clipboard(cx), std::path::Path::new("src").join("main.rs").display().to_string());
+}
+
+#[gpui_kit::test]
+fn asking_the_agent_about_code_opens_the_question_card(cx: &mut TestAppContext) {
+    let dir = Folder::new("panel-ask-agent");
+    std::fs::write(dir.0.join("a.rs"), "fn main() {}\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    // Without an editor in view there is nothing to ask about.
+    app.dispatch(cx, crate::code_editor::AskAgent);
+    assert!(app.read(cx, |a, _| a.agent_card.is_none()));
+    let file = dir.0.join("a.rs");
+    app.act(cx, move |a, window, cx| {
+        a.open_file(&file, None, false, window, cx).expect("opens");
+        a.focus_active(window, cx);
+    });
+    // A fix at a place with no problem asks nothing.
+    app.dispatch(cx, crate::code_editor::FixWithAgent(0));
+    assert!(app.read(cx, |a, _| a.agent_card.is_none()));
+    app.dispatch(cx, crate::code_editor::AskAgent);
+    assert!(app.read(cx, |a, _| a.agent_card.is_some()));
+}
+
+#[gpui_kit::test]
+fn font_and_shell_lists_hold_only_usable_entries(cx: &mut TestAppContext) {
+    let fonts = cx.update(|cx| super::mono_fonts(cx).to_vec());
+    assert!(fonts.iter().all(|f| !f.starts_with('.')), "hidden system fonts are left out: {fonts:?}");
+    let shells = super::system_shells();
+    assert!(shells.iter().all(|s| s.starts_with('/')), "only paths, no comments: {shells:?}");
+}
