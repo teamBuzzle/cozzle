@@ -1874,7 +1874,7 @@ impl CozzleApp {
     }
 
     /// 에이전트가 도는 터미널의 사용량을 지금 한 번, 그 뒤로 15초마다 다시 읽는다.
-    /// 기록 끝부분만 읽어 가볍다. Claude 요금제 한도는 usage 쪽에서 5분 동안 기억한다.
+    /// 기록 끝부분만 읽어 가볍다. Plan limits a new read lacks keep their last known value.
     fn watch_usage(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -1883,7 +1883,7 @@ impl CozzleApp {
                 }) else {
                     break;
                 };
-                let loaded = cx
+                let mut loaded = cx
                     .background_spawn(async move {
                         usage::load(
                             claude.as_ref().map(|(pid, cwd)| (*pid, cwd.as_path())),
@@ -1894,6 +1894,7 @@ impl CozzleApp {
                     .await;
                 let alive = this
                     .update(cx, |this, cx| {
+                        usage::keep_known_limits(&this.usage, &mut loaded, unix_now());
                         if this.usage != loaded {
                             this.usage = loaded;
                             cx.notify();
@@ -8180,26 +8181,22 @@ impl CozzleApp {
             .p(px(2.))
             .mx(px(10.))
             .mb(px(6.))
-            .rounded(px(theme::RADIUS_CONTROL))
+            .rounded(px(theme::RADIUS_CONTROL + 1.))
             .bg(theme::segment_track())
             .children([Tool::Claude, Tool::Codex].into_iter().map(|tool| {
                 let on = tool == self.agent_tool;
                 div()
                     .id(SharedString::from(format!("agent-tool-{tool:?}")))
                     .flex_1()
-                    .h(px(20.))
+                    .h(px(theme::CONTROL_H))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(4.))
-                    .text_size(px(theme::TEXT_CAPTION))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if on {
-                        rgb(0xFFFFFF)
-                    } else {
-                        theme::text_secondary()
-                    })
-                    .when(on, |s| s.bg(theme::segment_on()))
+                    .rounded(px(theme::RADIUS_CONTROL - 1.))
+                    .text_size(px(theme::TEXT_SMALL))
+                    .text_color(if on { theme::text() } else { theme::text_secondary() })
+                    .cursor_pointer()
+                    .when(on, |s| s.bg(theme::segment_on()).font_weight(FontWeight::MEDIUM))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.agent_tool = tool;
                         cx.notify();
@@ -8215,50 +8212,48 @@ impl CozzleApp {
         if groups.is_empty() {
             return root.child(note(text::empty()));
         }
-        let mut list = div().flex().flex_col().gap(px(1.)).px(px(4.));
+        let mut list = div().flex().flex_col().gap(px(1.)).px(px(8.));
         for group in groups {
             let label = group.label;
             let open = self.agent_open.contains(&(tool, label));
-            list = list.child(
-                div()
-                    .id(SharedString::from(format!("agent-group-{tool:?}-{label}")))
-                    .h(px(28.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(6.))
-                    .rounded(px(theme::RADIUS_CONTROL))
-                    .relative()
-                    .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.agent_open.remove(&(tool, label)) {
-                            this.agent_open.insert((tool, label));
-                        }
-                        cx.notify();
-                    }))
-                    .child(icon(
-                        if open {
-                            "chevron-down"
-                        } else {
-                            "chevron-right"
-                        },
-                        10.,
-                        theme::text_muted(),
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(theme::TEXT))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(theme::TEXT_CAPTION))
-                            .text_color(theme::text_muted())
-                            .child(group.rows.len().to_string()),
-                    ),
-            );
+            let id = format!("agent-group-{tool:?}-{label}");
+            let header = div()
+                .id(SharedString::from(id.clone()))
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(6.))
+                .rounded(px(theme::RADIUS_CONTROL))
+                .relative()
+                .cursor_pointer()
+                .child(crate::motion::hover_fill(theme::row_hover(), theme::RADIUS_CONTROL))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.agent_open.remove(&(tool, label)) {
+                        this.agent_open.insert((tool, label));
+                    }
+                    cx.notify();
+                }))
+                .child(icon(
+                    if open { "chevron-down" } else { "chevron-right" },
+                    10.,
+                    theme::text_muted(),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(theme::TEXT_CAPTION))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text_muted())
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_size(px(theme::TEXT_CAPTION))
+                        .text_color(theme::text_muted())
+                        .child(group.rows.len().to_string()),
+                );
+            list = list.child(settings_view::focusable(header, &self.settings_focus(&id, cx)));
             if !open {
                 continue;
             }
@@ -8287,7 +8282,7 @@ impl CozzleApp {
         root.child(list)
     }
 
-    /// 이름과 범위 태그, 짧으면 설명 한 줄. 누르면 파일을 연다.
+    /// 이름과 범위 태그, 짧으면 설명 한 줄. 누르면(또는 Enter) 파일을 연다.
     /// `overrides`가 있으면 같은 이름을 가린 줄이라 "덮어씀"을 누르면 가려진 것을 펼친다.
     fn agent_config_row(
         &self,
@@ -8305,23 +8300,19 @@ impl CozzleApp {
             config.kind,
             config.path.display()
         );
-        let tag = |label: &'static str| {
-            div()
-                .flex_shrink_0()
-                .text_size(px(theme::TEXT_CAPTION))
-                .text_color(theme::text_muted())
-                .child(label)
-        };
-        div()
-            .id(SharedString::from(format!("{id}-{}", config.name)))
+        let row_id = config_row_id(config);
+        let row = div()
+            .id(SharedString::from(row_id.clone()))
             .flex()
             .flex_col()
+            .gap(px(2.))
             .pl(px(22.))
             .pr(px(6.))
             .py(px(4.))
             .rounded(px(theme::RADIUS_CONTROL))
             .relative()
-            .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
+            .cursor_pointer()
+            .child(crate::motion::hover_fill(theme::row_hover(), theme::RADIUS_CONTROL))
             .on_click(
                 cx.listener(move |this, _, window, cx| this.open_config_file(&path, window, cx)),
             )
@@ -8352,6 +8343,7 @@ impl CozzleApp {
                             .min_w(px(0.))
                             .truncate()
                             .text_size(px(theme::TEXT_SMALL))
+                            .text_color(theme::text())
                             .child(config.short_name()),
                     )
                     .when_some(overrides, |d, key| {
@@ -8373,17 +8365,19 @@ impl CozzleApp {
                                 }))
                                 .child(text::overrides())
                                 .child(icon(
-                                    if shadow_open {
-                                        "chevron-down"
-                                    } else {
-                                        "chevron-right"
-                                    },
-                                    9.,
+                                    if shadow_open { "chevron-down" } else { "chevron-right" },
+                                    10.,
                                     theme::text_muted(),
                                 )),
                         )
                     })
-                    .child(tag(text::scope(config.scope))),
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(theme::TEXT_CAPTION))
+                            .text_color(theme::text_muted())
+                            .child(text::scope(config.scope)),
+                    ),
             )
             .when_some(config.short_detail(), |d, detail| {
                 d.child(
@@ -8393,7 +8387,8 @@ impl CozzleApp {
                         .truncate()
                         .child(detail.to_owned()),
                 )
-            })
+            });
+        settings_view::focusable(row, &self.settings_focus(&row_id, cx))
     }
 
     fn open_config_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
@@ -8408,99 +8403,132 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// Resumes `session` in a new terminal tab in its own folder: the primary action of a session
+    /// row (click, Enter) and the first entry of its menu. Does nothing for an id the shell could
+    /// misread.
+    fn resume_session(&mut self, session: &Session, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(command) = session.resume_command() {
+            self.open_tab_at(TabKind::Shell, session.cwd.clone(), Some(command), window, cx);
+        }
+    }
+
     fn render_sessions(&self, cx: &Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
             .gap(px(1.))
+            .px(px(8.))
             .when(self.sessions.is_empty(), |d| {
                 d.child(note(tr("app.sessions.empty")))
             })
-            .children(self.sessions.iter().map(|session| {
-                let color = match session.agent {
-                    Agent::Claude => theme::claude(),
-                    Agent::Codex => theme::codex(),
-                };
-                let mut meta = format!("{} · {}", session.agent.label(), session.workspace);
-                if let Some(branch) = &session.branch {
-                    meta.push_str(" · ");
-                    meta.push_str(branch);
-                }
-                if let Some(count) = session.messages {
-                    meta.push_str(" · ");
-                    meta.push_str(&tr_args("app.sessions.messages", &[("count", &count)]));
-                }
-                let menu_session = session.clone();
+            .children(self.sessions.iter().map(|session| self.session_row(session, cx)))
+    }
+
+    /// Agent icon, title and the resume mark; below, when, where and how long. Click or Enter
+    /// resumes; the right-click menu keeps resume and the copy actions.
+    fn session_row(&self, session: &Session, cx: &Context<Self>) -> AnyElement {
+        let program = match session.agent {
+            Agent::Claude => "claude",
+            Agent::Codex => "codex",
+        };
+        let (icon_name, color) = crate::icons::program(program).unwrap_or(("terminal", 0x8E8E93));
+        let mut meta = format!("{} · {}", sessions::time_ago(session.modified), session.workspace);
+        if let Some(branch) = &session.branch {
+            meta.push_str(" · ");
+            meta.push_str(branch);
+        }
+        if let Some(count) = session.messages {
+            meta.push_str(" · ");
+            meta.push_str(&tr_args("app.sessions.messages", &[("count", &count)]));
+        }
+        let resumable = session.resume_command().is_some();
+        let (menu_session, click_session) = (session.clone(), session.clone());
+        let row_id = session_row_id(session);
+        let row = div()
+            .id(SharedString::from(row_id.clone()))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .px(px(6.))
+            .py(px(5.))
+            .rounded(px(theme::RADIUS_CONTROL))
+            .relative()
+            .when(resumable, |d| {
+                d.cursor_pointer()
+                    .child(crate::motion::hover_fill(theme::row_hover(), theme::RADIUS_CONTROL))
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let session = menu_session.clone();
+                    let mut entries = Vec::new();
+                    if session.resume_command().is_some() {
+                        let resume = session.clone();
+                        entries.push(item(
+                            tr("app.sessions.resume"),
+                            move |this: &mut Self, window, cx| this.resume_session(&resume, window, cx),
+                        ));
+                        entries.push(separator());
+                    }
+                    entries.push(copy_entry(
+                        tr("app.sessions.copy_title"),
+                        session.title.clone(),
+                    ));
+                    entries.push(copy_entry(tr("app.sessions.copy_id"), session.id.clone()));
+                    this.open_menu(event.position, entries, cx);
+                }),
+            )
+            .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .px(px(8.))
-                    .py(px(7.))
-                    .rounded(px(6.))
-                    .hover(|s| s.bg(rgba(0xFFFFFF0F)))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            let session = menu_session.clone();
-                            let mut entries = Vec::new();
-                            if let Some(command) = session.resume_command() {
-                                let cwd = session.cwd.clone();
-                                entries.push(item(
-                                    tr("app.sessions.resume"),
-                                    move |this: &mut Self, window, cx| {
-                                        this.open_tab_at(
-                                            TabKind::Shell,
-                                            cwd.clone(),
-                                            Some(command.clone()),
-                                            window,
-                                            cx,
-                                        )
-                                    },
-                                ));
-                                entries.push(separator());
-                            }
-                            entries.push(copy_entry(
-                                tr("app.sessions.copy_title"),
-                                session.title.clone(),
-                            ));
-                            entries
-                                .push(copy_entry(tr("app.sessions.copy_id"), session.id.clone()));
-                            this.open_menu(event.position, entries, cx);
-                        }),
-                    )
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon(icon_name, 12., rgb(color)))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(color))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(session.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(px(11.))
-                                    .text_color(theme::text_muted())
-                                    .child(sessions::time_ago(session.modified)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .pl(px(13.))
-                            .text_size(px(11.))
-                            .text_color(theme::text_muted())
+                            .flex_1()
+                            .min_w(px(0.))
                             .truncate()
-                            .child(meta),
+                            .text_size(px(theme::TEXT_SMALL))
+                            .text_color(theme::text())
+                            .child(session.title.clone()),
                     )
-            }))
+                    .when(resumable, |d| d.child(icon("play", 12., theme::text_muted()))),
+            )
+            .child(
+                div()
+                    .pl(px(18.))
+                    .text_size(px(theme::TEXT_CAPTION))
+                    .text_color(theme::text_muted())
+                    .truncate()
+                    .child(meta),
+            );
+        if !resumable {
+            return row.into_any_element();
+        }
+        let row = row
+            .tooltip(tip(tr("app.sessions.resume")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.resume_session(&click_session, window, cx)
+            }));
+        settings_view::focusable(row, &self.settings_focus(&row_id, cx)).into_any_element()
     }
+}
+
+/// The element and focus id of an Agent panel config row.
+fn config_row_id(config: &agent_config::Item) -> String {
+    format!(
+        "agent-config-{:?}-{:?}-{}-{}",
+        config.scope,
+        config.kind,
+        config.path.display(),
+        config.name
+    )
+}
+
+/// The element and focus id of an Agent panel session row.
+fn session_row_id(session: &Session) -> String {
+    format!("agent-session-{}", session.id)
 }
 
 // ── 하단 상태 줄 ─────────────────────────────────────────────
@@ -9166,8 +9194,8 @@ impl CozzleApp {
             )
     }
 
-    /// One agent in the status bar: icon, name, model and gauges. `limits` shows that plan limits
-    /// are unknown when there are none.
+    /// One agent in the status bar: icon, name, model and gauges. `limits`: the agent reports plan
+    /// limits, so the name explains in a tooltip when none are known.
     fn status_agent(
         name: &'static str,
         icon_name: &'static str,
@@ -9190,11 +9218,19 @@ impl CozzleApp {
                 .gap(px(6.))
                 // 점 대신 탭에서 쓰는 그 프로그램 아이콘을 쓴다.
                 .child(icon(icon_name, 12., color))
+                // No limits known: nothing in their place (a permanent label is noise for API key
+                // sign-ins); the name's tooltip says why.
                 .child(
                     div()
+                        .id(SharedString::from(format!("usage-name-{name}")))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
-                        .child(name),
+                        .child(name)
+                        .when(limits && usage.limits.is_empty(), |d| {
+                            d.tooltip(|_, cx| {
+                                cx.new(|_| Tip(tr("app.usage.no_limits_tip").into())).into()
+                            })
+                        }),
                 )
                 .children(model.map(|model| {
                     // 자기 한도를 상태 줄에서 못 읽는 모델(Fable 등)은 확인할 곳만 도움말로 알린다.
@@ -9206,18 +9242,6 @@ impl CozzleApp {
                             d.tooltip(move |_, cx| cx.new(|_| Tip(hint.clone().into())).into())
                         })
                 }))
-                // 한도를 못 읽은 것과 0%를 구별한다(API 키, 옛 Claude Code, 상태 줄을 직접 준 실행 등).
-                .when(limits && usage.limits.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .id(SharedString::from(format!("usage-no-limits-{name}")))
-                            .text_color(theme::text_muted())
-                            .child(tr("app.usage.no_limits"))
-                            .tooltip(|_, cx| {
-                                cx.new(|_| Tip(tr("app.usage.no_limits_tip").into())).into()
-                            }),
-                    )
-                })
                 .children(gauges(usage, now, used).into_iter().map(|g| {
                     let tip = g.tip.clone();
                     div()
@@ -9256,6 +9280,14 @@ fn gauges(usage: &AgentUsage, now: u64, used: bool) -> Vec<Gauge> {
         ("app.usage.window_left", "app.usage.context_left", "left")
     };
     let percent = |value: f64| format!("{value:.0}");
+    // Limits kept from an earlier report say how old they are.
+    let as_of = usage
+        .limits_at
+        .filter(|at| now.saturating_sub(*at) >= usage::LIMITS_FRESH.as_secs())
+        .map(|at| {
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
+            tr_args("app.usage.as_of", &[("ago", &sessions::time_ago(at))])
+        });
     let mut out: Vec<Gauge> = usage
         .limits
         .iter()
@@ -9265,6 +9297,9 @@ fn gauges(usage: &AgentUsage, now: u64, used: bool) -> Vec<Gauge> {
             let mut tip = tr_args(window_key, &[("window", &label), (arg, &percent(value))]);
             if let Some(at) = limit.resets_at {
                 tip = format!("{tip} · {}", usage::resets_in(at, now));
+            }
+            if let Some(as_of) = &as_of {
+                tip = format!("{tip} · {as_of}");
             }
             Gauge {
                 label,
@@ -9597,6 +9632,24 @@ mod tests {
             Some("Opus 5.5 medium \u{26a1}")
         );
         assert_eq!(super::model_label(&super::AgentUsage::default()), None);
+    }
+
+    #[test]
+    fn kept_limits_say_how_old_they_are() {
+        let now = super::unix_now();
+        let mut usage = super::AgentUsage {
+            limits: vec![crate::usage::Limit {
+                kind: crate::usage::LimitKind::Window(300),
+                left: 70.0,
+                resets_at: None,
+            }],
+            limits_at: Some(now - 60),
+            ..Default::default()
+        };
+        let tip = |usage: &super::AgentUsage| super::gauges(usage, now, false)[0].tip.clone();
+        assert!(!tip(&usage).contains("기준"), "{}", tip(&usage));
+        usage.limits_at = Some(now - 20 * 60);
+        assert!(tip(&usage).ends_with("20분 전 기준"), "{}", tip(&usage));
     }
 
     #[test]

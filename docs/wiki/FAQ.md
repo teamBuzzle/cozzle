@@ -57,10 +57,9 @@ You are in a terminal outside cozzle, or in a shell that lost the `COZZLE_ADDR` 
 
 ### Claude limits are missing in the status bar
 
-cozzle reads the limits from the Claude Code status line that `cozzle-cli statusline` saves.[^usage] The bar shows **Limits n/a** when:
+cozzle reads the limits from the Claude Code status line that `cozzle-cli statusline` saves, and keeps the last reported value.[^usage] No limit batteries show (hold the pointer on **Claude** to see why) when no status line with limits was ever saved in the last 7 days:
 
 - You started Claude Code with `command claude` or with your own `--settings`, so cozzle did not set its status line command.
-- No Claude Code status line with limits was saved in the last 5 minutes (no Claude Code session has redrawn its status line).
 - Claude Code has no plan limits to report: an API key or a cloud provider account, `claude -p`, or a version that does not send `rate_limits`.
 
 The model and context can also come from the session log, so they still appear. See [AI agents](AI-Agents.md#usage-and-context-display).
