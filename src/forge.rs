@@ -1,7 +1,9 @@
 //! Which code host a remote points to, and web links on it. github.com, gitlab.com, bitbucket.org,
 //! gitea.com and codeberg.org are known by name; a self-hosted server by the user setting `gitHosts`
-//! (`{"git.example.com": "gitlab"}`) or by a host name that starts with `gitlab.`, `gitea.`,
-//! `forgejo.`, `bitbucket.` or `github.`. Anything else is plain git: no links, no hosting panel.
+//! (`{"git.example.com": "gitlab"}`). Only a self-hosted Bitbucket is also guessed from a host name
+//! starting with `bitbucket.`, because it only gets links. A host that runs `gh`, `glab` or `tea` is
+//! never guessed: the remote comes from the (untrusted) repository, and those tools may send the
+//! user's token to whatever host they are pointed at. Anything else is plain git.
 
 use std::collections::BTreeMap;
 
@@ -70,14 +72,8 @@ pub fn kind_of(host: &str, hosts: &BTreeMap<String, String>) -> Option<Kind> {
         "codeberg.org" => return Some(Kind::Forgejo),
         _ => {}
     }
-    match host.split('.').next()? {
-        "github" => Some(Kind::GitHub),
-        "gitlab" => Some(Kind::GitLab),
-        "gitea" => Some(Kind::Gitea),
-        "forgejo" => Some(Kind::Forgejo),
-        "bitbucket" => Some(Kind::BitbucketServer),
-        _ => None,
-    }
+    // Links only, no CLI, so a guess cannot leak a token.
+    (host.split('.').next()? == "bitbucket").then_some(Kind::BitbucketServer)
 }
 
 /// A repository on a code host, from a remote URL.
@@ -243,7 +239,12 @@ mod tests {
         assert_eq!(p("git@github.com:acme/demo.git"), Some(gh.clone()));
         assert_eq!(p("ssh://git@ssh.github.com:443/acme/demo.git"), Some(gh.clone()));
         assert_eq!(gh.repo_arg(), "acme/demo");
-        assert_eq!(p("https://github.example.com/team/app").unwrap().repo_arg(), "github.example.com/team/app");
+        // Hosts that run a CLI are never guessed from the name: the remote comes from the repository.
+        for guessed in ["https://github.example.com/team/app", "https://gitlab.evil.example/a/b", "https://gitea.x.example/a/b", "https://forgejo.x.example/a/b"] {
+            assert_eq!(p(guessed), None, "{guessed}");
+        }
+        let gl_hosts = BTreeMap::from([("gitlab.example.com".to_owned(), "gitlab".to_owned()), ("gitea.lan.example".to_owned(), "gitea".to_owned())]);
+        let p = |url: &str| parse_remote_with(url, &gl_hosts);
 
         // GitLab nested groups, SSH with a custom port, HTTPS with a port.
         let gl = p("git@gitlab.com:group/sub/repo.git").unwrap();
@@ -267,6 +268,7 @@ mod tests {
         assert_eq!(p("http://gitea.lan.example:3000/a/b.git").unwrap().web, "http://gitea.lan.example:3000");
 
         // Only GitLab has nested groups.
+        let p = |url: &str| parse_remote_with(url, &BTreeMap::new());
         assert_eq!(p("https://github.com/a/b/c"), None);
         // Plain git: unknown hosts, local paths, odd characters.
         for bad in ["https://git.example.com/a/b.git", "ssh://me@server.example:22/srv/repo.git", "/tmp/remote.git", "../remote", "file:///tmp/x.git", "https://github.com/acme/de mo", "https://github.com/-R/x", "git@github.com:acme/{owner}", "https://gitlab.com/a/../b", "https://github.com:x/a/b"] {
@@ -289,7 +291,8 @@ mod tests {
         assert_eq!(slug.repo_arg(), "ghe.example.com/team/app");
         // A value cozzle does not know falls back to the name.
         let odd = BTreeMap::from([("gitlab.x.org".to_owned(), "svn".to_owned())]);
-        assert_eq!(kind_of("gitlab.x.org", &odd), Some(Kind::GitLab));
+        assert_eq!(kind_of("gitlab.x.org", &odd), None);
+        assert_eq!(kind_of("gitlab.com", &odd), Some(Kind::GitLab));
     }
 
     #[test]

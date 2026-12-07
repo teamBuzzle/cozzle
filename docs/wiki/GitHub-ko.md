@@ -36,9 +36,9 @@ cozzle은 브랜치 원격(없으면 `origin`)의 주소를 보고 이름으로 
 
 | 호스트 | 알아보는 법 | 풀 리퀘스트·검사·이슈 | 리뷰 댓글 | 실패한 작업 로그 | Git 그래프 링크 |
 |---|---|---|---|---|---|
-| GitHub, GitHub Enterprise | `github.com`, `github.`으로 시작하는 호스트 | `gh` | ✓ | ✓ (Actions) | ✓ |
-| GitLab (gitlab.com과 자체 설치) | `gitlab.com`, `gitlab.`으로 시작하는 호스트 | `glab` | ✓ (해결하지 않은 토론) | ✓ (작업 로그) | ✓ |
-| Gitea, Forgejo | `gitea.com`, `codeberg.org`, `gitea.`나 `forgejo.`로 시작하는 호스트 | `tea` (`tea api`가 있는 버전) | – | – | ✓ |
+| GitHub, GitHub Enterprise | `github.com`, `gitHosts`에 적은 호스트 | `gh` | ✓ | ✓ (Actions) | ✓ |
+| GitLab (gitlab.com과 자체 설치) | `gitlab.com`, `gitHosts`에 적은 호스트 | `glab` | ✓ (해결하지 않은 토론) | ✓ (작업 로그) | ✓ |
+| Gitea, Forgejo | `gitea.com`, `codeberg.org`, `gitHosts`에 적은 호스트 | `tea` (`tea api`가 있는 버전) | – | – | ✓ |
 | Bitbucket Cloud, Bitbucket Data Center | `bitbucket.org`, `bitbucket.`으로 시작하는 호스트 | – | – | – | ✓ |
 | 그 밖의 서버(SSH나 HTTPS로 쓰는 일반 git) | – | – | – | – | – |
 
@@ -115,7 +115,7 @@ cozzle issue queue
 ## 한계
 
 - 브랜치의 원격(없으면 `origin`)만 보고, [되는 호스트](#되는-호스트)에 있는 호스트만 알아봅니다. 포크에서 다른 저장소로 보낸 풀 리퀘스트는 보이지 않습니다.
-- 이름이 `github.`으로 시작하지 않는 GitHub Enterprise 서버는 `gitHosts`에 적어야 합니다. 예전에는 모르는 호스트를 모두 GitHub Enterprise로 봤습니다.
+- 자체 설치한 GitHub Enterprise, GitLab, Gitea, Forgejo 서버는 `gitHosts`에 적어야 합니다. 원격 주소는 저장소가 정하고 `gh`·`glab`·`tea`는 받은 호스트로 토큰을 보낼 수 있어서, cozzle은 호스트 이름으로 짐작하지 않습니다. 예전에는 모르는 호스트를 모두 GitHub Enterprise로 봤습니다.
 - GitLab 검사는 머지 리퀘스트 끝 커밋의 커밋 상태입니다. 다른 커밋에서 도는 병합 결과 파이프라인은 여기 보이지 않습니다.
 - Gitea와 Forgejo에서는 최근에 바뀐 풀 리퀘스트 50개 안에서 찾고, 리뷰 댓글과 리뷰 결정은 읽지 않습니다.
 - 풀 리퀘스트 비교는 마지막으로 가져온 기준 브랜치(`<원격>/<기준>`)와 견줍니다. 오래돼 보이면 먼저 가져오기를 하세요.

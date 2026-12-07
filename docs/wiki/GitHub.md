@@ -36,9 +36,9 @@ cozzle looks at the URL of the branch's remote (or `origin`) and decides the hos
 
 | Host | Found by | Pull requests, checks, issues | Review comments | Failed job logs | Links in the Git graph |
 |---|---|---|---|---|---|
-| GitHub, GitHub Enterprise | `github.com`, a host starting with `github.` | `gh` | ✓ | ✓ (Actions) | ✓ |
-| GitLab (gitlab.com and self-hosted) | `gitlab.com`, a host starting with `gitlab.` | `glab` | ✓ (unresolved discussions) | ✓ (job log) | ✓ |
-| Gitea, Forgejo | `gitea.com`, `codeberg.org`, a host starting with `gitea.` or `forgejo.` | `tea` (a version with `tea api`) | – | – | ✓ |
+| GitHub, GitHub Enterprise | `github.com`, a host in `gitHosts` | `gh` | ✓ | ✓ (Actions) | ✓ |
+| GitLab (gitlab.com and self-hosted) | `gitlab.com`, a host in `gitHosts` | `glab` | ✓ (unresolved discussions) | ✓ (job log) | ✓ |
+| Gitea, Forgejo | `gitea.com`, `codeberg.org`, a host in `gitHosts` | `tea` (a version with `tea api`) | – | – | ✓ |
 | Bitbucket Cloud, Bitbucket Data Center | `bitbucket.org`, a host starting with `bitbucket.` | – | – | – | ✓ |
 | Any other server (plain git over SSH or HTTPS) | – | – | – | – | – |
 
@@ -115,7 +115,7 @@ cozzle issue queue
 ## Limits
 
 - Only the branch's remote (or `origin`) is used, and only the hosts in [Which hosts work](#which-hosts-work). A pull request from a fork into another repository is not shown.
-- A GitHub Enterprise server whose name does not start with `github.` needs a `gitHosts` entry; before, every unknown host was treated as GitHub Enterprise.
+- A self-hosted GitHub Enterprise, GitLab, Gitea or Forgejo server needs a `gitHosts` entry; cozzle does not guess it from the host name, because the remote comes from the repository and `gh`, `glab` and `tea` may send your token to the host they are given. Before, every unknown host was treated as GitHub Enterprise.
 - GitLab checks are the commit statuses of the merge request's head commit. A merged-results pipeline that runs on a different commit does not show there.
 - On Gitea and Forgejo, the pull request is found among the 50 most recently updated ones; review comments and the review decision are not read.
 - The pull request diff compares with the base branch as last fetched (`<remote>/<base>`); fetch first if it looks out of date.

@@ -3,7 +3,7 @@
 # stub `glab` and `tea` (no screen capture, no network, no real repository).
 #
 #   scripts/check-hosts.sh gitlab|forgejo
-#     gitlab:  `origin` is https://gitlab.example.com/group/sub/app.git (nested groups, known by name).
+#     gitlab:  `origin` is https://gitlab.example.com/group/sub/app.git (nested groups, listed in `gitHosts`).
 #     forgejo: `origin` is ssh://git@forge.example.com:2222/acme/demo.git, known through the user
 #              setting `gitHosts`; the stub `tea` has a login for that host.
 #     Both push to a local bare remote. The stub CLI replays tests/fixtures/<host> and logs its
@@ -21,7 +21,7 @@ tmp=$(mktemp -d)
 . "$root/scripts/check-lib.sh"
 mkdir -p "$tmp/run" "$tmp/ws" "$tmp/out"
 if [ "$host" = gitlab ]; then
-  check_settings '{"systemNotifications": false}'
+  check_settings '{"systemNotifications": false, "gitHosts": {"gitlab.example.com": "gitlab"}}'
   origin=https://gitlab.example.com/group/sub/app.git
 else
   check_settings '{"systemNotifications": false, "gitHosts": {"forge.example.com": "forgejo"}}'
