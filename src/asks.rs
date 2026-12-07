@@ -153,6 +153,47 @@ fn may_send_keys(live: bool, older_on_tab: bool, status: Option<&str>) -> bool {
     live && !older_on_tab && status.is_none_or(|s| s == "blocked")
 }
 
+/// Whether a request is of a kind the app answers. Not while an older prompt waits in the same
+/// terminal, since keys would land there. Whether the hook is still held is checked apart (`live`).
+fn answerable_kind(asks: &[PendingAsk], pending: &PendingAsk) -> bool {
+    if pending.ask.background {
+        return !pending.ask.is_question();
+    }
+    pending.ask.answerable() && pending.tab.is_some() && !older_on_tab(asks, pending)
+}
+
+/// Whether an older request waits in the same terminal (background requests have no prompt there).
+fn older_on_tab(asks: &[PendingAsk], pending: &PendingAsk) -> bool {
+    asks.iter()
+        .any(|a| a.seq < pending.seq && !a.ask.background && a.tab == pending.tab)
+}
+
+/// The hook output answering a background request.
+fn hook_answer(choice: &Choice, per_tab: bool) -> &'static str {
+    match choice {
+        Choice::AllowSession if per_tab => "allow_tab",
+        Choice::Allow | Choice::AllowSession => "allow",
+        _ => "deny",
+    }
+}
+
+/// Inbox rows (tab, kind) in waiting order, one per tab: its oldest request.
+fn inbox_rows(asks: &[PendingAsk]) -> Vec<(usize, &'static str)> {
+    let mut rows: Vec<(usize, &'static str)> = Vec::new();
+    for a in asks {
+        let Some(tab) = a.tab.filter(|t| !rows.iter().any(|(r, _)| r == t)) else {
+            continue;
+        };
+        let label = if a.ask.is_question() {
+            tr("app.ask.question")
+        } else {
+            tr("app.ask.permission")
+        };
+        rows.push((tab, label));
+    }
+    rows
+}
+
 /// 붙잡은 훅 연결이 열려 있는지. 놓아준 뒤·끊긴 뒤에는 답할 수 없다.
 fn live(pending: &PendingAsk) -> bool {
     pending.reply.as_ref().is_some_and(|r| !r.is_closed())
@@ -321,10 +362,7 @@ impl CozzleApp {
     /// 앱에서 답할 수 있는 종류인지. 같은 터미널에 더 오래된 프롬프트가 떠 있으면 키가 그쪽에 들어가니 답하지 않는다.
     /// 훅 연결이 열려 있는지는 따로 본다(`live`). 놓아준 동안은 단추를 끄고, 다시 물으면 켠다.
     fn answerable_kind(&self, pending: &PendingAsk) -> bool {
-        if pending.ask.background {
-            return !pending.ask.is_question();
-        }
-        pending.ask.answerable() && pending.tab.is_some() && !self.older_on_tab(pending)
+        answerable_kind(&self.asks, pending)
     }
 
     fn answerable(&self, pending: &PendingAsk) -> bool {
@@ -332,9 +370,7 @@ impl CozzleApp {
     }
 
     fn older_on_tab(&self, pending: &PendingAsk) -> bool {
-        self.asks
-            .iter()
-            .any(|a| a.seq < pending.seq && !a.ask.background && a.tab == pending.tab)
+        older_on_tab(&self.asks, pending)
     }
 
     /// 답한다. 백그라운드 서브 에이전트는 훅 출력으로, 그 밖에는 그 터미널에 키를 친다.
@@ -363,11 +399,7 @@ impl CozzleApp {
             json!({ "tool": pending.ask.tool, "answer": answer, "agent": pending.ask.agent }),
         );
         if pending.ask.background {
-            let answer = match choice {
-                Choice::AllowSession if per_tab(&pending.ask) => "allow_tab",
-                Choice::Allow | Choice::AllowSession => "allow",
-                _ => "deny",
-            };
+            let answer = hook_answer(&choice, per_tab(&pending.ask));
             let Some(reply) = &pending.reply else {
                 // 다시 묻기를 기다리는 사이에는 답할 통로가 없다. 다음 물음에서 답한다.
                 return;
@@ -416,19 +448,7 @@ impl CozzleApp {
     /// 인박스에 넣을 앱이 답할 수 있는 요청(오래 기다린 순): (탭, 이름).
     /// One row per tab (the oldest request there), so several requests of one terminal are not listed twice.
     pub(super) fn inbox_asks(&self) -> Vec<(usize, &'static str)> {
-        let mut rows: Vec<(usize, &'static str)> = Vec::new();
-        for a in &self.asks {
-            let Some(tab) = a.tab.filter(|t| !rows.iter().any(|(r, _)| r == t)) else {
-                continue;
-            };
-            let label = if a.ask.is_question() {
-                tr("app.ask.question")
-            } else {
-                tr("app.ask.permission")
-            };
-            rows.push((tab, label));
-        }
-        rows
+        inbox_rows(&self.asks)
     }
 
     /// 오른쪽 아래 카드. 그 터미널을 보고 있으면(창이 앞에 있고 그 탭이 보임) 터미널 프롬프트로 답하면 되니 띄우지 않는다.
@@ -1103,10 +1123,11 @@ fn question_text(ask: &Ask) -> String {
 mod tests {
     // `super::*`는 앱 모듈의 이름(테스트 매크로 포함)을 끌고 와 `#[test]`를 가린다. 쓰는 것만 가져온다.
     use super::{
-        PendingAsk, Tick, detail_overflows, may_send_keys, question_parts, question_text,
-        same_process, step_cursor, sweep, tick,
+        DEBUG_EVAL_KEY, PendingAsk, TAB_INPUT_KEY, Tick, answerable_kind, detail_overflows,
+        hook_answer, inbox_rows, may_send_keys, older_on_tab, option_rows, per_tab,
+        question_parts, question_text, same_process, step_cursor, sweep, tick,
     };
-    use crate::agent_ask::Ask;
+    use crate::agent_ask::{Ask, Choice, Question};
     use serde_json::Value;
     use std::time::{Duration, Instant};
 
@@ -1264,5 +1285,127 @@ mod tests {
         );
         assert!(sweep(&mut asks, now, alive, |_| Some("working".into())).is_empty());
         assert_eq!(asks[0].seq, 6);
+    }
+
+    fn question(options: usize) -> Question {
+        Question {
+            text: "Which?".into(),
+            options: (0..options).map(|i| (i.to_string(), String::new())).collect(),
+            multi: false,
+        }
+    }
+
+    #[test]
+    fn a_long_held_hook_is_released_then_dropped_unless_asked_again() {
+        let (a, hook) = pending(1, 7);
+        let start = a.held;
+        let mut asks = vec![a];
+        let later = start + crate::agent_ask::HOLD;
+        assert!(sweep(&mut asks, later, |_| true, |_| None).is_empty());
+        // The hook is told to wait and ask again.
+        assert_eq!(hook.try_recv().unwrap().unwrap()["answer"], "wait");
+        assert!(asks[0].reply.is_none());
+        assert!(sweep(&mut asks, later + Duration::from_secs(1), |_| true, |_| None).is_empty());
+        let expired = later + crate::agent_ask::REASK;
+        assert_eq!(sweep(&mut asks, expired, |_| true, |_| None), [(1, "k1".to_owned())]);
+    }
+
+    #[test]
+    fn background_requests_ignore_the_terminal_state() {
+        let now = Instant::now();
+        let (mut a, _hook) = pending(1, 7);
+        a.ask.background = true;
+        let mut asks = vec![a];
+        sweep(&mut asks, now, |_| true, |_| Some("blocked".into()));
+        assert!(sweep(&mut asks, now, |_| true, |_| Some("working".into())).is_empty());
+        assert!(!asks[0].seen_blocked);
+    }
+
+    #[test]
+    fn only_requests_to_type_or_evaluate_are_per_tab() {
+        let (mut p, _hook) = pending(1, 7);
+        assert!(!per_tab(&p.ask));
+        p.ask.key = format!("{TAB_INPUT_KEY}3");
+        assert!(per_tab(&p.ask));
+        p.ask.key = format!("{DEBUG_EVAL_KEY}3");
+        assert!(per_tab(&p.ask));
+    }
+
+    #[test]
+    fn background_answers_go_through_the_hook() {
+        assert_eq!(hook_answer(&Choice::Allow, false), "allow");
+        assert_eq!(hook_answer(&Choice::AllowSession, false), "allow");
+        assert_eq!(hook_answer(&Choice::AllowSession, true), "allow_tab");
+        assert_eq!(hook_answer(&Choice::Allow, true), "allow");
+        assert_eq!(hook_answer(&Choice::Deny, true), "deny");
+        assert_eq!(hook_answer(&Choice::Pick(vec![vec![0]]), false), "deny");
+    }
+
+    #[test]
+    fn an_older_prompt_on_the_same_tab_blocks_answering() {
+        let (old, _h1) = pending(1, 7);
+        let (new, _h2) = pending(2, 7);
+        let (other, _h3) = pending(3, 8);
+        let asks = vec![old, new, other];
+        assert!(!older_on_tab(&asks, &asks[0]));
+        assert!(older_on_tab(&asks, &asks[1]));
+        assert!(!older_on_tab(&asks, &asks[2]));
+        assert!(answerable_kind(&asks, &asks[0]));
+        assert!(!answerable_kind(&asks, &asks[1]));
+        assert!(answerable_kind(&asks, &asks[2]));
+    }
+
+    #[test]
+    fn a_background_request_neither_blocks_nor_needs_a_tab() {
+        let (mut bg, _h1) = pending(1, 7);
+        bg.ask.background = true;
+        bg.tab = None;
+        let (later, _h2) = pending(2, 7);
+        let asks = vec![bg, later];
+        assert!(!older_on_tab(&asks, &asks[1]));
+        assert!(answerable_kind(&asks, &asks[0]));
+        // A background question is answered in its own agent, not here.
+        let mut q = asks;
+        q[0].ask.questions = vec![question(2)];
+        assert!(!answerable_kind(&q, &q[0]));
+    }
+
+    #[test]
+    fn requests_without_a_tab_or_numbers_are_not_answerable_here() {
+        let (mut no_tab, _h) = pending(1, 7);
+        no_tab.tab = None;
+        assert!(!answerable_kind(&[], &no_tab));
+        let (mut many, _h) = pending(2, 7);
+        many.ask.questions = vec![question(10)];
+        assert!(!answerable_kind(&[], &many));
+        many.ask.questions = vec![question(9)];
+        assert!(answerable_kind(&[], &many));
+    }
+
+    #[test]
+    fn options_are_rows_only_for_one_answerable_question() {
+        let (mut p, _h) = pending(1, 7);
+        assert!(!option_rows(&p.ask, true));
+        p.ask.questions = vec![question(3)];
+        assert!(option_rows(&p.ask, true));
+        assert!(!option_rows(&p.ask, false));
+        p.ask.questions.push(question(2));
+        assert!(!option_rows(&p.ask, true));
+    }
+
+    #[test]
+    fn inbox_lists_one_row_per_tab_oldest_first() {
+        use crate::i18n::tr;
+        let (a, _h1) = pending(1, 7);
+        let (mut b, _h2) = pending(2, 8);
+        b.ask.questions = vec![question(2)];
+        let (c, _h3) = pending(3, 7);
+        let (mut d, _h4) = pending(4, 9);
+        d.tab = None;
+        let rows = inbox_rows(&[a, b, c, d]);
+        assert_eq!(
+            rows,
+            [(7, tr("app.ask.permission")), (8, tr("app.ask.question"))]
+        );
     }
 }
