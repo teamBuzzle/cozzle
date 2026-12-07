@@ -258,7 +258,7 @@ Alle Tastenkürzel und die Tasten für Linux und Windows stehen im Wiki unter [K
 - **Abhängigkeiten** prüft cargo-deny gegen die RustSec-Advisory-Datenbank und eine zu MIT passende Lizenz-Positivliste; sie kommen nur von crates.io. Dependabot schlägt wöchentlich Updates vor.
 - **Statische Analyse** mit CodeQL, und OpenSSF Scorecard bewertet wöchentlich die Sicherheitspraktiken des Repositorys (Badge oben).
 - **Property-Tests und Fuzzing** schicken zufällige Eingaben an die Parser, die externe Daten lesen (Git-Ausgabe, Serverantworten, Remote-URLs, Snippets), damit fehlerhafte Eingaben die App nicht abstürzen lassen.
-- **Releases** baut der Release-Workflow, mit signierten Prüfsummen, SLSA-Build-Level-3-Provenienz und einer CycloneDX-SBOM.
+- **Releases** baut der Release-Workflow, mit signierten Prüfsummen, einer Sigstore-Signatur, SLSA-Build-Level-3-Provenienz und einer CycloneDX-SBOM.
 
 Details: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
 

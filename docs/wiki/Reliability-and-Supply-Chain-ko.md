@@ -77,6 +77,14 @@ main은 보호됩니다. 모든 변경은 풀 리퀘스트로 들어오고, 위 
 
 - 게시 전에 태그된 소스에서 cargo-deny를 다시 돌립니다. 알려진 취약점이 있거나 `deny.toml` 규칙을 벗어난 의존성이 있으면 릴리스를 내지 않습니다.
 - `SHA256SUMS.txt`는 팀의 Ed25519 키로 서명되고, **지금 업데이트**와 설치 스크립트는 이와 맞지 않는 파일을 거부합니다. [업데이트 서명](Security-and-Privacy-ko.md#업데이트-서명)을 보세요.
+- `SHA256SUMS.txt`에는 키 없는 [Sigstore](https://docs.sigstore.dev) 서명 `SHA256SUMS.txt.sigstore.json`도 있고, 공개 Rekor 투명성 로그에 기록됩니다. [cosign](https://github.com/sigstore/cosign)으로 확인한 뒤 파일을 체크섬과 대조하세요.
+
+  ```sh
+  cosign verify-blob SHA256SUMS.txt --bundle SHA256SUMS.txt.sigstore.json \
+    --certificate-identity-regexp '^https://github.com/teamBuzzle/cozzle/.github/workflows/release.yml@refs/heads/main$' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  sha256sum -c SHA256SUMS.txt --ignore-missing
+  ```
 - 모든 릴리스 파일에는 GitHub 빌드 증명이 붙고, 위처럼 `gh attestation verify`로 확인합니다.
 - 모든 릴리스에는 SLSA 빌드 레벨 3 출처 증명 `cozzle-<태그>.intoto.jsonl`도 붙습니다. [SLSA 범용 생성기](https://github.com/slsa-framework/slsa-github-generator)가 만듭니다. 이 저장소의 단계 밖에서 서명하는 재사용 워크플로이며, 다른 릴리스 파일을 각각 SHA-256으로 가리킵니다. [slsa-verifier](https://github.com/slsa-framework/slsa-verifier)로 확인합니다.
 

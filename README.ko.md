@@ -258,7 +258,7 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - **의존성**은 cargo-deny로 RustSec 보안 권고 데이터베이스와 MIT에 맞는 라이선스 허용 목록에 비춰 검사하고, crates.io에서만 받습니다. Dependabot이 매주 업데이트를 제안합니다.
 - **정적 분석**은 CodeQL로 하고, OpenSSF Scorecard가 저장소의 보안 관행을 매주 점수로 매깁니다(위 배지).
 - **속성 테스트와 퍼징**으로 바깥 데이터를 읽는 파서(Git 출력, 서버 응답, 원격 URL, 스니펫)에 무작위 입력을 넣어, 잘못된 입력이 앱을 멈추지 못하게 합니다.
-- **릴리스**는 릴리스 워크플로가 빌드하고, 서명된 체크섬, SLSA 빌드 레벨 3 출처 증명, CycloneDX SBOM이 붙습니다.
+- **릴리스**는 릴리스 워크플로가 빌드하고, 서명된 체크섬, Sigstore 서명, SLSA 빌드 레벨 3 출처 증명, CycloneDX SBOM이 붙습니다.
 
 자세히: [신뢰성과 공급망](docs/wiki/Reliability-and-Supply-Chain-ko.md).
 

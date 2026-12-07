@@ -2,6 +2,7 @@
 
 ## 2026-12-07
 
+* **Update**: Reliability and Supply Chain (EN and KO), README (8 languages, "How cozzle is checked"): releases carry a keyless Sigstore signature of `SHA256SUMS.txt` (`SHA256SUMS.txt.sigstore.json`, recorded in Rekor, checked with `cosign verify-blob`).
 * **Update**: Reliability and Supply Chain (EN and KO), SECURITY.md: dependency advisories that do not affect cozzle are published as an OpenVEX document; the release workflow runs cargo-deny on the tagged source and does not publish if it fails.
 * **Update**: Reliability and Supply Chain (EN and KO), README (8 languages, badge and "How cozzle is checked"): releases carry SLSA Build Level 3 provenance (`.intoto.jsonl`, checked with `slsa-verifier`) and a CycloneDX SBOM (`.cdx.json`) listed in the signed `SHA256SUMS.txt`.
 * **Update**: Reliability and Supply Chain (EN and KO): main is protected; every change needs a pull request approved by another team member after CI passes.

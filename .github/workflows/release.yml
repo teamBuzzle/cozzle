@@ -444,6 +444,14 @@ jobs:
           sed -n '/BEGIN PUBLIC KEY/,/END PUBLIC KEY/p' scripts/install.sh > "$RUNNER_TEMP/update-key.pub.pem"
           openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/update-key.pub.pem" -rawin \
             -in dist/SHA256SUMS.txt -sigfile dist/SHA256SUMS.txt.sig
+      # Keyless Sigstore signature of SHA256SUMS.txt (which lists every other file): the workflow's GitHub OIDC
+      # identity is recorded in the public Rekor transparency log. The bundle is made after the checksums, so it is
+      # not listed in them; it is a release file and so a subject of the attestation and the SLSA provenance below.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Sign checksums with Sigstore
+        run: cosign sign-blob dist/SHA256SUMS.txt --bundle dist/SHA256SUMS.txt.sigstore.json --yes
       # Anyone can check a download with `gh attestation verify <file> -R teamBuzzle/cozzle`.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

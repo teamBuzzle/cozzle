@@ -258,7 +258,7 @@ Todos os atalhos, e as teclas para Linux e Windows, estão em [Keyboard shortcut
 - **As dependências** são verificadas com cargo-deny contra o banco de alertas do RustSec e uma lista de licenças compatíveis com MIT, e vêm apenas do crates.io. O Dependabot propõe atualizações toda semana.
 - **Análise estática** com CodeQL, e toda semana o OpenSSF Scorecard pontua as práticas de segurança do repositório (selo acima).
 - **Testes de propriedades e fuzzing** enviam entradas aleatórias aos analisadores que leem dados externos (saída do Git, respostas de servidores, URLs remotas, snippets), para que uma entrada malformada não derrube o app.
-- **As versões** são compiladas pelo workflow de release, com checksums assinados, proveniência SLSA Build Level 3 e um SBOM CycloneDX.
+- **As versões** são compiladas pelo workflow de release, com checksums assinados, uma assinatura Sigstore, proveniência SLSA Build Level 3 e um SBOM CycloneDX.
 
 Detalhes: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
 
