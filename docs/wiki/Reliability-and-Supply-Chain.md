@@ -51,6 +51,8 @@ Every push to `main` and every pull request runs these checks.[^ci]
 
 The workflows use a read-only token unless a job needs more, and every third-party action is pinned to a full commit hash.
 
+main is protected: every change arrives through a pull request that a team member other than its author approves, after these checks pass. New commits need a new approval, and nobody, administrators included, can push to main directly or rewrite it. Only the release workflow may add its version commit.
+
 ## Every week
 
 - The CI checks run again every Monday, so a new RustSec advisory or a toolchain change shows up even when nothing was pushed.[^ci]
