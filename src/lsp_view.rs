@@ -328,7 +328,8 @@ impl CozzleApp {
         let Some(edit) = self.pending_rename.take() else { return };
         let mut failed: Vec<String> = Vec::new();
         for file in &edit.files {
-            let Some(path) = nav::uri_path(&file.uri).and_then(|p| p.canonicalize().ok()) else {
+            // Tab paths are canonical without Windows' `\\?\` prefix, so match them the same way.
+            let Some(path) = nav::uri_path(&file.uri).and_then(|p| dunce::canonicalize(p).ok()) else {
                 failed.push(file.uri.clone());
                 continue;
             };
