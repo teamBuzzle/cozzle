@@ -594,6 +594,54 @@ mod tests {
     }
 
     #[test]
+    fn places_outside_the_root_keep_the_full_path() {
+        let at = Location { path: "/x/b.rs".into(), line: 0, column: 0, text: String::new() };
+        assert_eq!(super::place(&at, Some(Path::new("/w"))), "/x/b.rs:1");
+        assert_eq!(super::place(&at, None), "/x/b.rs:1");
+    }
+
+    #[test]
+    fn file_rows_split_name_and_folder() {
+        use crate::code_editor::OpenPath;
+        let files = vec!["src/app.rs".to_owned(), "README.md".to_owned()];
+        let rows = super::file_rows(Path::new("/w"), &files, "app");
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].label.as_str(), rows[0].detail.as_str()), ("app.rs", "src"));
+        assert!(rows[0].action.partial_eq(&OpenPath("/w/src/app.rs".into())));
+        // A file at the root has no folder.
+        let all = super::file_rows(Path::new("/w"), &files, "");
+        assert!(all.iter().any(|r| r.label == "README.md" && r.detail.is_empty()));
+    }
+
+    // Builds a `file://` URI by hand, which is only right for Unix paths.
+    #[cfg(unix)]
+    #[test]
+    fn rename_preview_applies_first_then_lists_changed_lines() {
+        use crate::code_editor::{ApplyRename, OpenLocation};
+        use crate::lsp::nav::{Encoding, FileEdits, WorkspaceEdit};
+        use lsp_types::{Position, Range, TextEdit};
+        let dir = std::env::temp_dir().join(format!("cozzle-rename-rows-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).expect("the temp dir is writable");
+        let file = dir.join("src/a.rs");
+        std::fs::write(&file, "fn old() {}\nfn b() { old() }\n").expect("the temp dir is writable");
+        let rename = |line, a, b| TextEdit::new(Range::new(Position::new(line, a), Position::new(line, b)), "new".into());
+        let edit = WorkspaceEdit {
+            files: vec![FileEdits {
+                uri: format!("file://{}", file.display()),
+                edits: vec![rename(0, 3, 6), rename(1, 9, 12)],
+            }],
+            encoding: Encoding::Utf16,
+        };
+        let rows = super::rename_rows(&edit, Some(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].action.partial_eq(&ApplyRename));
+        let lines: Vec<_> = rows[1..].iter().map(|r| (r.label.as_str(), r.detail.as_str())).collect();
+        assert_eq!(lines, [("fn new() {}", "src/a.rs:1"), ("fn b() { new() }", "src/a.rs:2")]);
+        assert!(rows[2].action.partial_eq(&OpenLocation { path: file, line: 1, column: 9 }));
+    }
+
+    #[test]
     fn outline_rows_point_at_names() {
         let text = "fn a() {}\nstruct B {\n    c: u8,\n}\nimpl B {\n    fn d() {}\n}\n";
         let rows = outline_rows(Path::new("/w/x.rs"), "rust", text);

@@ -1734,6 +1734,121 @@ mod tests {
     }
 
     #[test]
+    fn names_and_extensions_pick_languages() {
+        for (file, id) in [
+            (".zshrc", "shellscript"),
+            ("Containerfile", "dockerfile"),
+            ("GNUmakefile", "makefile"),
+            ("CMakeLists.txt", "cmake"),
+            ("a.mjs", "javascript"),
+            ("a.jsx", "javascriptreact"),
+            ("a.cts", "typescript"),
+            ("a.pyw", "python"),
+            ("a.go", "go"),
+            ("a.h", "c"),
+            ("a.ino", "cpp"),
+            ("a.cs", "csharp"),
+            ("A.java", "java"),
+            ("a.phtml", "php"),
+            ("Rakefile.rake", "ruby"),
+            ("a.swift", "swift"),
+            ("a.sql", "sql"),
+            ("a.xhtml", "html"),
+            ("a.vue", "vue"),
+            ("a.svelte", "svelte"),
+            ("a.css", "css"),
+            ("a.sass", "scss"),
+            ("a.json5", "json"),
+            ("a.yml", "yaml"),
+            ("Cargo.toml", "toml"),
+            ("README.MD", "markdown"),
+            ("run.bash", "shellscript"),
+            ("rules.mk", "makefile"),
+            ("x.cmake", "cmake"),
+            ("init.lua", "lua"),
+            ("a.dart", "dart"),
+            ("build.sbt", "scala"),
+            ("a.exs", "elixir"),
+            ("build.zon", "zig"),
+            ("q.gql", "graphql"),
+            ("a.proto", "proto"),
+            ("fix.patch", "diff"),
+            ("LICENSE", "text"),
+        ] {
+            assert_eq!(language_id(Path::new(file)), id, "{file}");
+        }
+        assert!(is_markdown(Path::new("/w/notes.mdx")));
+        assert!(!is_markdown(Path::new("/w/notes.txt")));
+    }
+
+    #[test]
+    fn languages_borrow_grammars_and_snippets() {
+        assert_eq!(grammar("javascriptreact"), "javascript");
+        assert_eq!(grammar("typescriptreact"), "tsx");
+        assert_eq!(grammar("shellscript"), "bash");
+        assert_eq!(grammar("makefile"), "make");
+        assert_eq!(grammar("rust"), "rust");
+        assert_eq!(snippet_names("typescriptreact"), ["javascript", "typescript", "react", "typescriptreact"]);
+        assert_eq!(snippet_names("javascriptreact"), ["javascript", "react", "javascriptreact"]);
+        assert_eq!(snippet_names("typescript"), ["javascript", "typescript"]);
+        assert_eq!(snippet_names("cpp"), ["c", "cpp"]);
+        assert_eq!(snippet_names("less"), ["css", "scss", "less"]);
+        assert_eq!(snippet_names("svelte"), ["html", "svelte"]);
+        assert_eq!(snippet_names("go"), ["go"]);
+    }
+
+    #[test]
+    fn comment_tokens_follow_the_language() {
+        assert_eq!(comment_tokens("python"), ("#", ""));
+        assert_eq!(comment_tokens("makefile"), ("#", ""));
+        assert_eq!(comment_tokens("lua"), ("--", ""));
+        assert_eq!(comment_tokens("scss"), ("//", ""));
+        assert_eq!(comment_tokens("markdown"), ("<!--", "-->"));
+        assert_eq!(comment_tokens("css"), ("/*", "*/"));
+        assert_eq!(comment_tokens("rust"), ("//", ""));
+    }
+
+    #[test]
+    fn drive_letters_are_paths_not_schemes() {
+        assert_eq!(scheme("C:/x/a.md"), None);
+        assert_eq!(scheme("svn+ssh://h"), Some("svn+ssh"));
+        assert_eq!(scheme("1http://x"), None);
+        assert_eq!(scheme("a b:c"), None);
+        assert_eq!(strip_query("a.md?x=1#y"), "a.md");
+        assert_eq!(classify_link("?only", Path::new("/w")), Link::Ignore);
+        assert_eq!(classify_link("HTTPS://A.COM", Path::new("/w")), Link::Web("HTTPS://A.COM".into()));
+    }
+
+    #[test]
+    fn nearer_editorconfig_wins_and_root_stops_the_search() {
+        let base = std::env::temp_dir().join(format!("cozzle-ec-{}", std::process::id()));
+        let sub = base.join("outer/inner");
+        std::fs::create_dir_all(&sub).expect("the temp dir is writable");
+        std::fs::write(base.join(".editorconfig"), "root = true\n[*]\nindent_size = 8\n")
+            .expect("the temp dir is writable");
+        std::fs::write(base.join("outer/.editorconfig"), "[*.rs]\nindent_style = tab\n")
+            .expect("the temp dir is writable");
+        std::fs::write(sub.join(".editorconfig"), "[*.rs]\nindent_size = 3\n")
+            .expect("the temp dir is writable");
+        let tab = editorconfig_tab(&sub.join("a.rs"), default_tab("rust"));
+        let other = editorconfig_tab(&sub.join("a.py"), default_tab("python"));
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!((tab.tab_size, tab.hard_tabs), (3, true));
+        // Only the outer `[*]` matches a Python file.
+        assert_eq!((other.tab_size, other.hard_tabs), (8, false));
+    }
+
+    #[test]
+    fn indent_size_tab_uses_tab_width() {
+        let mut tab = default_tab("rust");
+        apply_editorconfig("; c\n# c\n[*]\nnot a pair\nindent_size = tab\ntab_width = 6\n", "a.rs", &mut tab);
+        assert_eq!(tab.tab_size, 6);
+        let mut tab = default_tab("rust");
+        apply_editorconfig("[*]\nindent_size = tab\n", "a.rs", &mut tab);
+        assert_eq!(tab.tab_size, 4);
+    }
+
+    #[test]
     fn reads_editorconfig_sections() {
         let mut tab = default_tab("typescript");
         apply_editorconfig(
