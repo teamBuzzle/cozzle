@@ -2,6 +2,8 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+Releases after v0.21.2 are listed with their notes on [GitHub Releases](https://github.com/teamBuzzle/cozzle/releases); the release workflow no longer commits this file. Regenerate it with `git cliff -o CHANGELOG.md` in a pull request.
+
 ## [0.21.2](https://github.com/teamBuzzle/cozzle/releases/tag/v0.21.2) - 2026-12-07
 
 ### Bug fixes

@@ -59,7 +59,7 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 
 워크플로는 작업에 더 필요하지 않으면 읽기 전용 토큰을 쓰고, 외부 액션은 모두 전체 커밋 해시로 고정합니다.
 
-main은 보호됩니다. 모든 변경은 풀 리퀘스트로 들어오고, 위 검사를 통과한 뒤 작성자가 아닌 팀원이 승인해야 합니다. 새 커밋이 오면 다시 승인을 받아야 하고, 관리자를 포함해 누구도 main에 직접 푸시하거나 기록을 고쳐 쓸 수 없습니다. 릴리스 워크플로의 버전 커밋만 예외입니다.
+main은 보호됩니다. 모든 변경은 풀 리퀘스트로 들어오고, 위 검사를 통과한 뒤 작성자가 아닌 팀원이 승인해야 합니다. 새 커밋이 오면 다시 승인을 받아야 하고, 관리자를 포함해 누구도 main에 직접 푸시하거나 기록을 고쳐 쓸 수 없습니다. 릴리스 워크플로도 main에 푸시하지 않습니다. 릴리스는 main 커밋에 붙인 태그입니다.
 
 ## 매주
 
@@ -107,7 +107,7 @@ main은 보호됩니다. 모든 변경은 풀 리퀘스트로 들어오고, 위 
 
 ### 재현 가능한 빌드
 
-릴리스는 태그된 소스에서 같은 바이트로 다시 빌드할 수 있습니다. 릴리스 워크플로는 [`scripts/build-release.sh`](../../scripts/build-release.sh)로 빌드합니다. 이 스크립트는 실행 파일에 들어갈 수 있는 절대 경로(체크아웃, cargo 홈, target 폴더)를 Rust 코드와 빌드 스크립트가 컴파일하는 C 코드 모두에서 `/cozzle`, `/cargo`, `/target`으로 바꾸고, `SOURCE_DATE_EPOCH`를 커밋 시각으로 정하며, macOS에서는 디버그 노트 없이 링크해 실행 파일 UUID가 라이브러리를 빌드한 위치에 따라 달라지지 않게 합니다. 또 Linux에서 ahash가 컴파일할 때 뽑는 해시 키의 씨앗(`const-random`의 `CONST_RANDOM_SEED`)을 고정하고, Linux에서 Ghostty 터미널 라이브러리를 빌드하는 Zig를 CPU 하나로만 돌립니다([`scripts/zig-one-cpu.sh`](../../scripts/zig-one-cpu.sh)). Zig는 이름 없는 상수에 스레드가 만든 순서대로 번호를 붙여서, CPU가 여러 개면 빌드마다 심볼 이름이 달라졌습니다. 릴리스 프로필에는 디버그 정보가 없고, 묶음 파일도 매번 같게 만듭니다. Linux `.tar.gz`는 항목을 정렬하고 소유자 0, 커밋 시각, gzip 이름·시각 없이 묶고, macOS `.zip`은 항목을 정렬하고 추가 필드 없이 모든 파일 시각을 커밋 시각으로 맞춰 묶습니다.[^release]
+릴리스는 태그된 소스에서 같은 바이트로 다시 빌드할 수 있습니다. 릴리스 워크플로는 [`scripts/build-release.sh`](../../scripts/build-release.sh)로 빌드합니다. 이 스크립트는 실행 파일에 들어갈 수 있는 절대 경로(체크아웃, cargo 홈, target 폴더)를 Rust 코드와 빌드 스크립트가 컴파일하는 C 코드 모두에서 `/cozzle`, `/cargo`, `/target`으로 바꾸고, 체크아웃한 커밋에 붙은 릴리스 태그의 버전을 `Cargo.toml`·`Cargo.lock`에 적고([`scripts/set-version.sh`](../../scripts/set-version.sh), main에는 예전 버전이 자리만 지킵니다), `SOURCE_DATE_EPOCH`를 커밋 시각으로 정하며, macOS에서는 디버그 노트 없이 링크해 실행 파일 UUID가 라이브러리를 빌드한 위치에 따라 달라지지 않게 합니다. 또 Linux에서 ahash가 컴파일할 때 뽑는 해시 키의 씨앗(`const-random`의 `CONST_RANDOM_SEED`)을 고정하고, Linux에서 Ghostty 터미널 라이브러리를 빌드하는 Zig를 CPU 하나로만 돌립니다([`scripts/zig-one-cpu.sh`](../../scripts/zig-one-cpu.sh)). Zig는 이름 없는 상수에 스레드가 만든 순서대로 번호를 붙여서, CPU가 여러 개면 빌드마다 심볼 이름이 달라졌습니다. 릴리스 프로필에는 디버그 정보가 없고, 묶음 파일도 매번 같게 만듭니다. Linux `.tar.gz`는 항목을 정렬하고 소유자 0, 커밋 시각, gzip 이름·시각 없이 묶고, macOS `.zip`은 항목을 정렬하고 추가 필드 없이 모든 파일 시각을 커밋 시각으로 맞춰 묶습니다.[^release]
 
 CI가 이를 확인합니다. 재현성 작업이 `cozzle`, `cozzle-cli`, 컨테이너 훅을 깨끗한 target 폴더에서 두 번 빌드하고, SHA-256이 하나라도 다르면 실패합니다. macOS는 체크아웃을 서로 다른 두 폴더에 복사하고 cargo 홈도 따로 써서 빌드합니다. Linux는 릴리스처럼 같은 체크아웃 경로와 cargo 홈에서 두 번 빌드합니다. 다른 체크아웃 경로에서 빌드해 본 로컬 확인에서도 같은 바이트가 나왔습니다. 캐시 없는 릴리스 빌드 두 번은 오래 걸려서 풀 리퀘스트마다가 아니라 `main` 푸시, 매주, 수동 실행 때 돕니다.[^ci]
 

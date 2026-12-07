@@ -14,7 +14,7 @@ cozzle is an open source project (MIT) built by the Buzzle team. This page says 
 2. A change is made on a branch (a fork, for contributors) and opened as a pull request. Since 2026-12-07 the repository ruleset requires, for every change to `main`:
    - one approval from a team member other than the author, and a new approval after new commits;
    - green CI (build, test and Clippy on macOS, Linux and Windows, and cargo-deny);
-   - squash merge, done by a team member. Nobody pushes to `main` directly; only the release workflow's version commit is exempt.
+   - squash merge, done by a team member. Nobody pushes to `main` directly; a release is a tag on a `main` commit, not a commit.
 3. The reviewer checks the change against the rules in `.claude/rules/` (security, naming, language, testing, i18n and docs, git and release).
 4. A team member reviews every outside pull request against the same rules. CI on a first-time contributor's pull request runs only after a team member approves it, and pull requests from forks get no repository secrets. If the team declines an outside pull request, the reviewer says why in the pull request. Disagreement between author and reviewer is settled in the pull request. If they do not agree, the maintainer decides.
 5. Security reports follow [SECURITY.md](SECURITY.md); they are handled privately, not in public issues.

@@ -1,4 +1,5 @@
-# Builds CHANGELOG.md and the next version from commit messages (Conventional Commits). Used by the release workflow.
+# Builds the release notes and the next version from commit messages (Conventional Commits). Used by the release workflow.
+# CHANGELOG.md is not updated by the release; `git cliff -o CHANGELOG.md` regenerates it.
 
 [changelog]
 header = """
