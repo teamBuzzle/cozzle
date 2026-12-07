@@ -2237,6 +2237,11 @@ mod ui_tests {
                 unchanged.push(*key);
             }
         }
-        assert_eq!(unchanged, TYPED_ROWS);
+        // With no /etc/shells (Windows) the shell menu offers only the login shell, so it stays put.
+        let mut expected = TYPED_ROWS.to_vec();
+        if crate::app::system_shells().is_empty() {
+            expected.insert(2, "terminalShell");
+        }
+        assert_eq!(unchanged, expected);
     }
 }
