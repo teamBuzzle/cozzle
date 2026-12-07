@@ -98,6 +98,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn only_executable_files_count() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("cozzle-agent-exec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        let file = dir.join("tool");
+        std::fs::write(&file, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!executable(&file));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(executable(&file));
+        assert!(!executable(&dir.join("folder")));
+        assert!(!executable(&dir.join("missing")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn other_tools_are_looked_for_in_common_folders_only() {
+        let list = candidates("glab", Path::new("/h"));
+        assert!(list.contains(&PathBuf::from("/opt/homebrew/bin/glab")));
+        assert!(list.contains(&PathBuf::from("/h/.bun/bin/glab")));
+        // The agent-specific places are only for those agents.
+        let codex = candidates("codex", Path::new("/h"));
+        assert!(!list.contains(&codex[0]));
+    }
+
     #[test]
     fn knows_desktop_app_codex() {
         let list = candidates("codex", Path::new("/h"));

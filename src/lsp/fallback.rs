@@ -547,6 +547,50 @@ mod tests {
     }
 
     #[test]
+    fn every_language_id_gets_its_own_keywords() {
+        let has = |language: &str, label: &str, kind: Kind| {
+            candidates(language, &label[..2], [])
+                .iter()
+                .any(|c| c.label == label && c.kind == kind)
+        };
+        for (language, keyword, builtin) in [
+            ("typescript", "function", "console"),
+            ("typescriptreact", "interface", "Promise"),
+            ("javascript", "const", "setTimeout"),
+            ("javascriptreact", "yield", "forEach"),
+            ("go", "func", "append"),
+            ("c", "typedef", "malloc"),
+            ("cpp", "nullptr", "unique_ptr"),
+            ("java", "implements", "ArrayList"),
+            ("kotlin", "fun", "listOf"),
+            ("php", "foreach", "isset"),
+            ("shellscript", "esac", "echo"),
+            ("css", "@media", "display"),
+            ("scss", "@import", "padding"),
+            ("less", "@keyframes", "justify-content"),
+        ] {
+            assert!(has(language, keyword, Kind::KEYWORD), "{language}: {keyword}");
+            assert!(has(language, builtin, Kind::FUNCTION), "{language}: {builtin}");
+        }
+        assert!(has("html", "button", Kind::FUNCTION));
+        for language in ["json", "jsonc", "yaml", "toml"] {
+            assert!(has(language, "true", Kind::KEYWORD), "{language}");
+        }
+        assert!(!has("toml", "null", Kind::KEYWORD));
+        // A language with no table offers only words from open documents.
+        let plain = candidates("plaintext", "ret", ["return retry"]);
+        assert!(plain.iter().all(|c| c.kind == Kind::TEXT));
+        assert_eq!(plain.len(), 2);
+    }
+
+    #[test]
+    fn skips_short_words_numbers_and_duplicates() {
+        let got = candidates("plaintext", "", ["ab abc 123abc abc abcd"]);
+        let labels: Vec<&str> = got.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["abc", "abcd"]);
+    }
+
+    #[test]
     fn mixes_keywords_builtins_and_words() {
         let doc = "let counter = 1; fn compute_total() {} con";
         let got = candidates("rust", "con", [doc, "const_value other"]);

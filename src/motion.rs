@@ -667,3 +667,125 @@ mod tests {
         }
     }
 }
+
+/// Motion helpers against a test app (reduce motion on and off) and drawn in a headless window.
+#[cfg(test)]
+mod ui_tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    use gpui_kit::{
+        Bounds, Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _,
+        TestAppContext, Window, div, px, rgb,
+    };
+
+    use super::{BATTERY_H, BATTERY_W, BatteryState, Fold, Leaving, MOVE, SWITCH_H, SWITCH_W};
+    use crate::app::test_ui;
+
+    #[gpui_kit::test]
+    fn fold_starts_closed_and_runs_while_motion_is_allowed(cx: &mut TestAppContext) {
+        let fold = cx.update(|cx| {
+            cx.set_reduce_motion(false);
+            let mut fold = Fold::default();
+            fold.start(cx);
+            fold
+        });
+        assert!(fold.running());
+        assert!(fold.amount(true) < 0.5, "opening starts near closed");
+        assert!(fold.amount(false) > 0.5, "closing starts near open");
+        assert_eq!(Fold::default().amount(true), 1.);
+        assert_eq!(Fold::default().amount(false), 0.);
+    }
+
+    #[gpui_kit::test]
+    fn reduce_motion_jumps_to_the_end(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_reduce_motion(true);
+            let mut fold = Fold::default();
+            fold.start(cx);
+            assert!(!fold.running());
+            assert_eq!(fold.amount(true), 1.);
+            assert!(Leaving::new((), cx).is_none(), "nothing fades out");
+            cx.set_reduce_motion(false);
+            let leaving = Leaving::new(7, cx).expect("fades out");
+            assert_eq!(leaving.item, 7);
+            assert!(!leaving.done());
+        });
+    }
+
+    #[test]
+    fn battery_moves_from_old_to_new_value() {
+        let start = Instant::now();
+        let state = BatteryState {
+            from: 0.2,
+            to: 0.8,
+            since: Some(start),
+        };
+        let (at_start, moving) = state.at(start, false);
+        assert!((at_start - 0.2).abs() < 1e-6);
+        assert!(moving);
+        assert_eq!(state.at(start + MOVE, false), (0.8, false));
+        assert_eq!(
+            state.at(start, true),
+            (0.8, false),
+            "reduce motion shows the new value"
+        );
+        let half = state.at(start + MOVE / 2, false).0;
+        assert!(0.2 < half && half < 0.8);
+    }
+
+    /// Records where each drawn control ended up.
+    struct Controls {
+        on: bool,
+        laid: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    }
+
+    impl Render for Controls {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let laid = self.laid.clone();
+            div()
+                .flex()
+                .items_start()
+                .on_children_prepainted(move |bounds, _, _| *laid.borrow_mut() = bounds)
+                .child(super::switch(self.on))
+                .child(super::battery(
+                    if self.on { 1. } else { 0.25 },
+                    rgb(0x00ff00),
+                    "25",
+                ))
+                .child(super::hover_fill(rgb(0x334455), 4.))
+                .child(super::drop_in(div().w(px(10.)).h(px(10.)), "drop"))
+                .child(super::rise_in(div().w(px(10.)).h(px(10.)), "rise"))
+                .child(super::fade_out(div().w(px(10.)).h(px(10.)), "fade"))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn switch_and_battery_take_their_fixed_size_while_animating(cx: &mut TestAppContext) {
+        let laid = Rc::new(RefCell::new(Vec::new()));
+        let probe = laid.clone();
+        let (window, view) = test_ui::open(cx, move |_, _| Controls {
+            on: false,
+            laid: probe,
+        });
+        test_ui::settle(cx, window);
+        // Flip both so the next frames draw them mid-animation.
+        test_ui::act(cx, window, &view, |v, _, cx| {
+            v.on = true;
+            cx.notify();
+        });
+        cx.executor().advance_clock(Duration::from_millis(50));
+        test_ui::settle(cx, window);
+        let laid = laid.borrow();
+        assert_eq!(laid.len(), 6);
+        assert_eq!(
+            (laid[0].size.width, laid[0].size.height),
+            (px(SWITCH_W), px(SWITCH_H))
+        );
+        assert_eq!(
+            (laid[1].size.width, laid[1].size.height),
+            (px(BATTERY_W), px(BATTERY_H))
+        );
+    }
+}

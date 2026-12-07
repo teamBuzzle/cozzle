@@ -711,3 +711,159 @@ fn describe(pid: i32) -> Option<(String, Vec<String>, Option<String>)> {
 fn describe(_pid: i32) -> Option<(String, Vec<String>, Option<String>)> {
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Frames the attached app reads, until `done` says enough or a few seconds pass.
+    fn read_until(
+        app: &std::sync::mpsc::Receiver<Frame>,
+        done: impl Fn(&str, &[Value]) -> bool,
+    ) -> (String, Vec<Value>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let (mut text, mut messages) = (String::new(), Vec::new());
+        while !done(&text, &messages) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match app.recv_timeout(left) {
+                Ok(Frame::Data(bytes)) => text.push_str(&String::from_utf8_lossy(&bytes)),
+                Ok(Frame::Json(v)) => messages.push(v),
+                Err(_) => break,
+            }
+        }
+        (text, messages)
+    }
+
+    /// A shell on a pty of this test process: no socket, no running host is touched.
+    /// The returned channel carries what the attached app would read.
+    fn start(
+        host: &Arc<Host>,
+        script: &str,
+    ) -> (u64, Arc<Session>, std::sync::mpsc::Receiver<Frame>) {
+        let m = json!({
+            "program": "/bin/sh",
+            "argv": ["/bin/sh", "-c", script],
+            "env": [["LC_ALL", "C"]],
+            "cwd": "/",
+            "rows": 10, "cols": 60,
+        });
+        let (id, s) = spawning(host, || spawn(host, &m)).unwrap();
+        let (ours, mut app) = UnixStream::pair().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(Some(frame)) = read_frame(&mut app) {
+                if tx.send(frame).is_err() {
+                    break;
+                }
+            }
+        });
+        attach(&s, &Arc::new(Mutex::new(ours)), &m, true);
+        (id, s, rx)
+    }
+
+    #[test]
+    fn terminal_runs_until_its_shell_exits() {
+        let host = Arc::new(Host::default());
+        let (id, s, app) = start(&host, "printf 'ready:%s;' \"$COZZLE_TERM\"; read x; echo got:$x; exit 3");
+        assert!(lock(&host.sessions).contains_key(&id));
+        assert!(host.ever.load(Ordering::Relaxed));
+        assert_eq!(host.spawning.load(Ordering::Relaxed), 0);
+        let (text, _) = read_until(&app, |t, _| t.contains("ready:"));
+        // The shell knows its own terminal number.
+        assert!(text.contains(&format!("ready:{id};")), "{text:?}");
+        lock(&s.writer).write_all(b"abc\n").unwrap();
+        let (text, messages) = read_until(&app, |_, m| m.iter().any(|v| v["t"] == "exit"));
+        assert!(text.contains("got:abc"), "{text:?}");
+        let exit = messages.iter().find(|v| v["t"] == "exit").unwrap();
+        assert_eq!(exit["code"], 3);
+        assert!(!lock(&host.sessions).contains_key(&id));
+        // Output stays in the ring for an app that attaches again.
+        let ring: Vec<u8> = lock(&s.out).ring.iter().copied().collect();
+        assert!(String::from_utf8_lossy(&ring).contains("got:abc"));
+    }
+
+    #[test]
+    fn hang_up_ends_the_shell_and_reports_it() {
+        let host = Arc::new(Host::default());
+        let (id, s, app) = start(&host, "echo up; exec sleep 100");
+        read_until(&app, |t, _| t.contains("up"));
+        // The foreground program is reported once, and not again while it stays the same.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while lock(&s.fg).as_ref().is_none_or(|m| m["name"] != "sleep") && Instant::now() < deadline {
+            watch_foreground(&s);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let fg = lock(&s.fg).clone().unwrap();
+        assert_eq!((fg["t"].as_str(), fg["name"].as_str()), (Some("fg"), Some("sleep")));
+        assert_eq!(fg["argv"], json!(["sleep", "100"]));
+        hang_up(&s);
+        let (_, messages) = read_until(&app, |_, m| m.iter().any(|v| v["t"] == "exit"));
+        assert!(messages.contains(&fg), "{messages:?}");
+        let exit = messages.iter().find(|v| v["t"] == "exit").unwrap();
+        assert!(exit["code"] != 0 || exit["signal"].is_string(), "{exit}");
+        assert!(!lock(&host.sessions).contains_key(&id));
+    }
+
+    #[test]
+    fn status_from_a_program_that_is_not_claude_code_only_clears() {
+        let host = Arc::new(Host::default());
+        let (_, s, app) = start(&host, "exec sleep 100");
+        let status = |state: &str| program_status::Event::Status { state: state.into(), kind: None };
+        program_status_events(&s, vec![program_status::Event::Query, status("working")]);
+        assert!(lock(&s.status).is_none());
+        program_status_events(&s, vec![status("clear")]);
+        let (_, messages) = read_until(&app, |_, m| m.iter().any(|v| v["t"] == "status"));
+        let want = json!({"t": "status", "state": "clear", "kind": null});
+        assert_eq!(lock(&s.status).as_ref(), Some(&want));
+        assert!(messages.contains(&want));
+        assert!(!working(&s, Instant::now()), "a shell is no agent at work");
+        hang_up(&s);
+    }
+
+    #[test]
+    fn spawn_needs_a_program() {
+        let host = Arc::new(Host::default());
+        let error = spawn(&host, &json!({"argv": ["/bin/sh"]})).err().unwrap();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(lock(&host.sessions).is_empty());
+    }
+
+    #[test]
+    fn terminal_size_is_clamped() {
+        let s = size(&json!({"rows": 0, "cols": 5000}));
+        assert_eq!((s.rows, s.cols), (1, 1000));
+        let s = size(&json!({}));
+        assert_eq!((s.rows, s.cols), (24, 80));
+    }
+
+    #[test]
+    fn tokens_are_random_hex() {
+        let (a, b) = (random_token().unwrap(), random_token().unwrap());
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn describes_a_running_process() {
+        let me = i32::try_from(std::process::id()).unwrap();
+        let (name, argv, cwd) = describe(me).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let file = exe.file_name().unwrap().to_string_lossy();
+        // Linux keeps 15 bytes of the name.
+        assert!(file.starts_with(&name), "{name} / {file}");
+        assert!(!argv.is_empty());
+        let cwd = std::fs::canonicalize(cwd.unwrap()).unwrap();
+        assert_eq!(cwd, std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap());
+        assert_eq!(describe(-1), None);
+    }
+
+    #[test]
+    fn agents_are_named_by_program_or_arguments() {
+        let claude = agent_of(&json!({"name": "claude", "argv": ["claude"]})).unwrap();
+        assert_eq!(claude.deep, Some(crate::sessions::Agent::Claude));
+        assert!(agent_of(&json!({"name": "vim", "argv": ["vim", "a.rs"]})).is_none());
+        assert!(agent_of(&json!({})).is_none());
+    }
+}

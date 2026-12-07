@@ -752,6 +752,40 @@ mod tests {
     }
 
     #[test]
+    fn reveal_target_round_trips() {
+        let target = Target::Reveal(PathBuf::from("/ws/out dir"));
+        assert_eq!(decode(&encode("L", 1, Some(&target)), "L").target, Some(target));
+        // A path target without a path goes nowhere.
+        assert_eq!(decode("L\n1\nreveal\n", "L").target, None);
+    }
+
+    #[test]
+    fn tab_alerts_group_per_tab() {
+        assert_eq!(super::thread(Some(&Target::Tab(4))), "tab-4");
+        assert_eq!(super::thread(Some(&Target::Update)), "cozzle");
+        assert_eq!(super::thread(None), "cozzle");
+    }
+
+    #[test]
+    fn launch_mark_is_stable_within_a_run() {
+        let mark = launch();
+        assert_eq!(mark, launch());
+        assert!(mark.starts_with(&format!("{}-", std::process::id())), "{mark}");
+    }
+
+    /// A test binary is not an app bundle, so macOS reports in-app only and other systems use
+    /// their notification command.
+    #[test]
+    fn plain_executable_has_no_system_notifications() {
+        let want = if cfg!(target_os = "macos") {
+            super::Status::Unbundled
+        } else {
+            super::Status::Fallback
+        };
+        assert_eq!(super::status(), want);
+    }
+
+    #[test]
     fn foreign_text_goes_nowhere() {
         for text in [
             "",

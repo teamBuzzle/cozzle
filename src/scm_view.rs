@@ -1447,6 +1447,23 @@ mod tests {
     }
 
     #[test]
+    fn a_change_sits_in_every_group_it_belongs_to() {
+        let groups = |c: &Change| {
+            [Group::Merge, Group::Staged, Group::Changes, Group::Pr]
+                .into_iter()
+                .filter(|g| g.holds(c))
+                .map(Group::key)
+                .collect::<Vec<_>>()
+        };
+        // Staged and edited again: both lists, so each half can be committed or reverted.
+        assert_eq!(groups(&change('M', 'M', "a")), ["staged", "changes"]);
+        assert_eq!(groups(&change('?', '?', "new")), ["changes"]);
+        // A conflict only shows under merge, whatever its letters.
+        assert_eq!(groups(&change('A', 'A', "both")), ["merge"]);
+        assert_eq!(groups(&change('U', 'D', "gone")), ["merge"]);
+    }
+
+    #[test]
     fn splits_name_and_folder() {
         assert_eq!(split_path("src/app.rs"), ("app.rs".into(), "src".into()));
         assert_eq!(split_path("a.rs"), ("a.rs".into(), String::new()));

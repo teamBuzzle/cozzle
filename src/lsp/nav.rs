@@ -503,6 +503,31 @@ mod tests {
     }
 
     #[test]
+    fn workspace_symbols_keep_name_container_and_place() {
+        let dir = std::env::temp_dir().join(format!("cozzle-nav-s-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("the temp dir is writable");
+        let file = dir.join("a.rs");
+        std::fs::write(&file, "mod m {\n    fn run() {}\n}\n").expect("the temp dir is writable");
+        let uri = convert::file_uri(&file);
+        let value = json!([
+            {"name": "run", "containerName": "m", "location": {"uri": uri,
+                "range": {"start": {"line": 1, "character": 7}, "end": {"line": 1, "character": 10}}}},
+            // A `WorkspaceSymbol` without a range points at the file start.
+            {"name": "m", "location": {"uri": uri}},
+            {"name": "lost", "location": {}},
+            {"location": {"uri": uri}},
+        ]);
+        let found = symbols(&value, Encoding::Utf16);
+        std::fs::remove_dir_all(&dir).expect("the temp dir is removable");
+        let got: Vec<_> = found
+            .iter()
+            .map(|(name, container, at)| (name.as_str(), container.as_str(), at.line, at.column))
+            .collect();
+        assert_eq!(got, [("run", "m", 1, 7), ("m", "", 0, 0)]);
+        assert!(symbols(&json!({"not": "a list"}), Encoding::Utf16).is_empty());
+    }
+
+    #[test]
     fn workspace_edits_merge_both_forms() {
         let e = json!({"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "newText": "b"});
         let value = json!({

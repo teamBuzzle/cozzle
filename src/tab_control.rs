@@ -582,6 +582,15 @@ mod tests {
     }
 
     #[test]
+    fn gate_names_are_stable_audit_words() {
+        let names: Vec<&str> = [Gate::Own, Gate::Spawned, Gate::Granted, Gate::Ask, Gate::Policy]
+            .into_iter()
+            .map(Gate::name)
+            .collect();
+        assert_eq!(names, ["own", "spawned", "granted", "ask", "policy"]);
+    }
+
+    #[test]
     fn rerun_needs_input_permission() {
         assert_eq!(run_reuse(false, false), Some("running"));
         assert_eq!(run_reuse(true, true), Some("rerun"));

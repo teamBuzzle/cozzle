@@ -446,4 +446,30 @@ mod tests {
         assert_eq!(read_frame(&mut reader).unwrap()["params"]["t"], "한글");
         assert!(read_frame(&mut reader).is_none());
     }
+
+    #[test]
+    fn broken_frames_end_reading() {
+        let read = |raw: &str| read_frame(&mut BufReader::new(raw.as_bytes()));
+        // No length header, a bad length, a short body, a body that is not JSON.
+        assert!(read("Content-Type: x\r\n\r\n{}").is_none());
+        assert!(read("Content-Length: ten\r\n\r\n{}").is_none());
+        assert!(read("Content-Length: 10\r\n\r\n{}").is_none());
+        assert!(read("Content-Length: 3\r\n\r\nnot").is_none());
+        assert!(read("Content-Length: 2").is_none());
+        // The header name is not case-sensitive.
+        assert_eq!(read("content-length: 2\r\n\r\n{}"), Some(json!({})));
+    }
+
+    #[test]
+    fn asks_for_utf32_first_and_only_text_edits() {
+        let caps = client_capabilities();
+        assert_eq!(caps["general"]["positionEncodings"][0], "utf-32");
+        assert_eq!(caps["workspace"]["workspaceEdit"]["resourceOperations"], json!([]));
+        assert_eq!(
+            caps["textDocument"]["completion"]["completionItemKind"]["valueSet"]
+                .as_array()
+                .map(Vec::len),
+            Some(25)
+        );
+    }
 }

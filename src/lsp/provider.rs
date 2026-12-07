@@ -865,6 +865,191 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_has_its_own_mark() {
+        for (kinds, mark) in [
+            (&[Kind::FUNCTION, Kind::METHOD, Kind::CONSTRUCTOR][..], "ƒ"),
+            (&[Kind::VARIABLE, Kind::VALUE, Kind::UNIT], "◇"),
+            (&[Kind::FIELD, Kind::PROPERTY], "▫"),
+            (
+                &[Kind::CLASS, Kind::STRUCT, Kind::INTERFACE, Kind::ENUM, Kind::TYPE_PARAMETER],
+                "◆",
+            ),
+            (&[Kind::MODULE, Kind::FILE, Kind::FOLDER], "▣"),
+            (&[Kind::KEYWORD], "≡"),
+            (&[Kind::SNIPPET], "✂"),
+            (&[Kind::CONSTANT, Kind::ENUM_MEMBER], "●"),
+            (&[Kind::TEXT], "·"),
+            (&[Kind::COLOR, Kind::EVENT, Kind::OPERATOR, Kind::REFERENCE], "•"),
+        ] {
+            for &kind in kinds {
+                assert_eq!(kind_icon(Some(kind)), mark, "{kind:?}");
+            }
+        }
+        assert_eq!(kind_icon(None), "•");
+    }
+
+    #[test]
+    fn kinds_share_a_label_by_group() {
+        let label = |k| kind_label(Some(k));
+        for (key, kinds) in [
+            ("lsp.kind.function", &[Kind::FUNCTION][..]),
+            ("lsp.kind.method", &[Kind::METHOD]),
+            ("lsp.kind.constructor", &[Kind::CONSTRUCTOR]),
+            ("lsp.kind.variable", &[Kind::VARIABLE]),
+            ("lsp.kind.field", &[Kind::FIELD]),
+            ("lsp.kind.property", &[Kind::PROPERTY]),
+            (
+                "lsp.kind.type",
+                &[Kind::CLASS, Kind::STRUCT, Kind::INTERFACE, Kind::ENUM, Kind::TYPE_PARAMETER],
+            ),
+            ("lsp.kind.module", &[Kind::MODULE]),
+            ("lsp.kind.keyword", &[Kind::KEYWORD]),
+            ("lsp.kind.snippet", &[Kind::SNIPPET]),
+            ("lsp.kind.constant", &[Kind::CONSTANT, Kind::ENUM_MEMBER]),
+            ("lsp.kind.value", &[Kind::VALUE, Kind::UNIT]),
+            ("lsp.kind.file", &[Kind::FILE, Kind::FOLDER]),
+            ("lsp.kind.word", &[Kind::TEXT]),
+            ("lsp.kind.other", &[Kind::COLOR, Kind::OPERATOR]),
+        ] {
+            for &kind in kinds {
+                assert_eq!(label(kind), tr(key), "{kind:?}");
+            }
+        }
+        assert_eq!(kind_label(None), tr("lsp.kind.other"));
+    }
+
+    #[test]
+    fn detail_shows_a_short_one_line_signature() {
+        let kind = tr("lsp.kind.function");
+        let described = |f: fn(&mut CompletionItem)| {
+            let mut i = item("add");
+            i.kind = Some(Kind::FUNCTION);
+            f(&mut i);
+            describe(&mut i);
+            i.detail.expect("describe always sets a detail")
+        };
+        assert_eq!(described(|i| i.detail = Some("fn add(\n  a: i32)".into())), format!("{kind} · fn add( a: i32)"));
+        // A signature that only repeats the name says nothing.
+        assert_eq!(described(|i| i.detail = Some("add".into())), kind);
+        assert_eq!(
+            described(|i| {
+                i.label_details = Some(lsp_types::CompletionItemLabelDetails {
+                    detail: None,
+                    description: Some("module".into()),
+                })
+            }),
+            format!("{kind} · module")
+        );
+        let long = described(|i| i.detail = Some("x".repeat(60)));
+        assert_eq!(long, format!("{kind} · {}…", "x".repeat(47)));
+    }
+
+    #[test]
+    fn completion_answers_parse_as_array_or_list() {
+        assert_eq!(parse_items(json!([{"label": "a"}])).map(|v| v.len()), Some(1));
+        let list = json!({"isIncomplete": false, "items": [{"label": "a"}, {"label": "b"}]});
+        assert_eq!(parse_items(list).map(|v| v.len()), Some(2));
+        assert!(parse_items(json!("nonsense")).is_none());
+    }
+
+    #[test]
+    fn insert_and_replace_edits_use_the_replace_range() {
+        let text = "pri";
+        let mut print = item("print");
+        print.text_edit = Some(CompletionTextEdit::InsertAndReplace(lsp_types::InsertReplaceEdit {
+            new_text: "print".into(),
+            insert: lsp_types::Range::new(Position::new(0, 0), Position::new(0, 2)),
+            replace: lsp_types::Range::new(Position::new(0, 0), Position::new(0, 3)),
+        }));
+        let got = merge(text, 3, Encoding::Utf16, Some(vec![print]), vec![], vec![]);
+        assert_eq!(apply(text, &got[0]), "print");
+    }
+
+    #[test]
+    fn word_fallback_only_without_server_items() {
+        let fallback = || vec![Candidate { label: "format".into(), kind: Kind::TEXT }];
+        let got = merge("fo", 2, Encoding::Utf16, Some(vec![item("foo")]), vec![], fallback());
+        assert_eq!(got.len(), 1);
+        // An empty server answer counts as none; a snippet of the same name wins over the word.
+        let got = merge("fo", 2, Encoding::Utf16, Some(vec![]), vec![item("format")], fallback());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, Some(Kind::SNIPPET));
+    }
+
+    #[test]
+    fn diagnostic_severities_and_numeric_codes() {
+        use super::super::overlay::Severity;
+        let at = json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}});
+        let value = json!([
+            {"range": at, "severity": 3, "code": 7, "message": "i"},
+            {"range": at, "severity": 4, "message": "h"},
+            {"range": at, "severity": 1, "source": "tsc", "message": "e"},
+        ]);
+        let got = diags("ab\n", &value, Encoding::Utf16);
+        let found: Vec<_> = got.iter().map(|d| (d.severity, d.origin.as_str())).collect();
+        assert_eq!(
+            found,
+            [(Severity::Info, "7"), (Severity::Hint, ""), (Severity::Error, "tsc")]
+        );
+        // An empty range at a line end stays empty instead of covering the newline.
+        let eol = json!([{"range": {"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": 2}}, "message": "x"}]);
+        assert_eq!(diags("ab\n", &eol, Encoding::Utf16)[0].range, 2..2);
+        assert!(diags("ab", &json!("bad"), Encoding::Utf16).is_empty());
+    }
+
+    #[test]
+    fn hover_scalar_and_markup() {
+        use lsp_types::{HoverContents, MarkedString, MarkupContent, MarkupKind};
+        assert_eq!(hover_markdown(&HoverContents::Scalar(MarkedString::String("s".into()))), "s");
+        let markup = HoverContents::Markup(MarkupContent { kind: MarkupKind::Markdown, value: "**m**".into() });
+        assert_eq!(hover_markdown(&markup), "**m**");
+    }
+
+    #[test]
+    fn document_changes_edits_are_found_by_uri() {
+        let action: lsp_types::CodeAction = serde_json::from_value(json!({
+            "title": "fix",
+            "edit": {"documentChanges": [
+                {"textDocument": {"uri": "file:///a.rs", "version": 1}, "edits": [
+                    {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "newText": "z"}
+                ]},
+                {"textDocument": {"uri": "file:///b.rs", "version": 1}, "edits": [
+                    {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "newText": "q"}
+                ]}
+            ]}
+        }))
+        .expect("a valid code action literal");
+        let edits = edits_for(&action, "file:///a.rs");
+        assert_eq!(edits.iter().map(|e| e.new_text.as_str()).collect::<Vec<_>>(), ["z"]);
+        let bare = lsp_types::CodeAction { title: "x".into(), ..Default::default() };
+        assert!(edits_for(&bare, "file:///a.rs").is_empty());
+    }
+
+    #[test]
+    fn merge_edits_refuses_empty_and_out_of_range() {
+        assert!(merge_edits("abc", vec![]).is_none());
+        assert!(merge_edits("abc", vec![(2..9, "x".into())]).is_none());
+        assert_eq!(merge_edits("abc", vec![(1..1, "x".into())]), Some((1..1, "x".into())));
+    }
+
+    #[test]
+    fn a_single_location_link_keeps_its_selection() {
+        let uri = "file:///a.rs";
+        let at = |a: u32, b: u32| json!({"start": {"line": 1, "character": a}, "end": {"line": 1, "character": b}});
+        let value = json!({
+            "targetUri": uri,
+            "targetRange": at(0, 9),
+            "targetSelectionRange": at(3, 4),
+        });
+        let links = same_file_links(&value, uri, "x\nfn abc() {}\n", Encoding::Utf16);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].target_range.end, Position::new(1, 9));
+        assert_eq!(links[0].target_selection_range.start, Position::new(1, 3));
+        // No uri or no range: dropped.
+        assert!(same_file_links(&json!([{"range": at(0, 1)}, {"uri": uri}]), uri, "", Encoding::Utf16).is_empty());
+    }
+
+    #[test]
     fn highlight_uses_last_word() {
         assert_eq!(highlight("console.lg", &item("log")), vec![0..1, 2..3]);
     }

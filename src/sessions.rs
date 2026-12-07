@@ -1420,3 +1420,109 @@ mod prop_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod record_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ages_read_like_a_clock() {
+        let ago = |secs| time_ago(SystemTime::now() - Duration::from_secs(secs));
+        assert_eq!(ago(5), tr("sessions.ago.now"));
+        assert_eq!(ago(125), tr_args("sessions.ago.mins", &[("n", &2)]));
+        assert_eq!(ago(3 * 3_600 + 10), tr_args("sessions.ago.hours", &[("n", &3)]));
+        assert_eq!(ago(86_400 + 10), tr("sessions.ago.yesterday"));
+        assert_eq!(ago(5 * 86_400 + 10), tr_args("sessions.ago.days", &[("n", &5)]));
+        // A time in the future (a clock moved back) reads as now.
+        assert_eq!(time_ago(SystemTime::now() + Duration::from_secs(600)), tr("sessions.ago.now"));
+    }
+
+    #[test]
+    fn the_last_started_process_owns_a_shared_session() {
+        let at = |s| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        let claims = vec![(10, at(100), "s".to_owned()), (11, at(200), "s".to_owned()), (12, at(300), "t".to_owned())];
+        assert!(!newest_claim(10, "s", &claims));
+        assert!(newest_claim(11, "s", &claims));
+        // A newer process on another session does not count.
+        assert!(newest_claim(11, "s", &claims[..2]));
+        // A pid without a claim cannot be judged and keeps its session.
+        assert!(newest_claim(99, "s", &claims));
+        // Same start time: the higher pid wins, so exactly one owns it.
+        let tie = vec![(20, at(5), "s".to_owned()), (21, at(5), "s".to_owned())];
+        assert!(!newest_claim(20, "s", &tie) && newest_claim(21, "s", &tie));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quoted_text_is_one_shell_word() {
+        for text in ["plain", "it's", "a b; rm -rf ~ $(x) `y` \"z\"", ""] {
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-c", &format!("printf %s {}", shell_quote(text))])
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), text);
+        }
+    }
+
+    #[test]
+    fn codex_counts_conversation_messages_only() {
+        let message = |role: &str, text: &str| {
+            json!({"type": "response_item", "payload": {"type": "message", "role": role, "content": [{"text": text}]}})
+        };
+        let lines = vec![
+            message("user", "<environment_context>cwd</environment_context>"),
+            message("developer", "rules"),
+            message("user", "Fix the leap year bug\nin date.rs"),
+            json!({"type": "response_item", "payload": {"type": "function_call"}}),
+            message("assistant", "Done."),
+            message("user", "Thanks"),
+            json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": []}}),
+        ];
+        let (title, count) = codex_messages(lines.into_iter());
+        assert_eq!(title.as_deref(), Some("Fix the leap year bug"));
+        assert_eq!(count, 3);
+        assert_eq!(codex_messages(std::iter::empty()), (None, 0));
+    }
+
+    #[test]
+    fn user_title_beats_the_automatic_one_at_the_end_of_a_record() {
+        let lines = [
+            json!({"type": "user", "message": {"content": "first prompt"}}),
+            json!({"type": "ai-title", "aiTitle": "Old automatic"}),
+            json!({"type": "custom-title", "customTitle": "Named by me"}),
+            json!({"type": "ai-title", "aiTitle": "New automatic"}),
+        ];
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        let path = fixtures::write_temp("tail-title", "s.jsonl", &text);
+        assert_eq!(claude_tail_title(&path).as_deref(), Some("Named by me"));
+        // Without a custom title the newest automatic one wins.
+        let text: String = [&lines[0], &lines[1], &lines[3]].iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(claude_tail_title(&path).as_deref(), Some("New automatic"));
+        assert_eq!(claude_tail_title(&path.with_extension("gone")), None);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn head_reads_a_bounded_number_of_lines() {
+        let text: String = (0..HEAD_LINES + 10).map(|i| format!("{{\"n\":{i}}}\nnot json\n")).collect();
+        let path = fixtures::write_temp("head", "s.jsonl", &text);
+        let head = claude_head(&path);
+        // Every other line is not JSON and is skipped, but still counts toward the cap.
+        assert_eq!(head.len(), HEAD_LINES / 2);
+        assert_eq!(head[0]["n"], 0);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn names_and_ids() {
+        assert_eq!(Agent::Claude.label(), "Claude Code");
+        assert_eq!(Agent::Codex.label(), "Codex");
+        assert_eq!(workspace_name(Path::new("/w/example-app")), "example-app");
+        assert_eq!(workspace_name(Path::new("/")), "");
+        assert!(is_uuid("0d6c1f2e-aa11-4b22-8c33-0123456789ab"));
+        assert!(!is_uuid("0d6c1f2e_aa11-4b22-8c33-0123456789ab"));
+        assert!(!is_uuid("0d6c1f2e-aa11-4b22-8c33-0123456789a"));
+    }
+}

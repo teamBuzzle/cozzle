@@ -85,6 +85,9 @@ image = { version = "0.25", default-features = false, features = ["png"], option
 [dev-dependencies]
 # Property tests for parsers of outside input: they must never panic. Already in the tree.
 proptest = { version = "1.12", default-features = false, features = ["std"] }
+# Headless gpui windows for UI tests (no display server; the test platform draws nothing).
+# Same crate as the app dependency, so only the feature is added.
+gpui-cn = { version = "0.9", features = ["test-support"] }
 
 [features]
 # README 화면 사진용. 창이 그린 한 프레임을 화면 녹화 없이 PNG로 쓴다(`COZZLE_TEST_INPUT`의 `shot`).

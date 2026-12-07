@@ -243,12 +243,7 @@ impl Overlay {
         };
         let state = editor.read(cx);
         let word = state.text().word_range(offset);
-        let diags: Vec<Diag> = self
-            .diags
-            .iter()
-            .filter(|d| d.range.start <= offset && offset <= d.range.end.max(d.range.start + 1))
-            .cloned()
-            .collect();
+        let diags = diags_at(&self.diags, offset);
         let word_text = word
             .as_ref()
             .map(|w| state.text().slice(w.clone()).to_string())
@@ -324,12 +319,26 @@ impl Overlay {
     }
 
     pub fn counts(&self) -> (usize, usize) {
-        self.diags.iter().fold((0, 0), |(e, w), d| match d.severity {
-            Severity::Error => (e + 1, w),
-            Severity::Warning => (e, w + 1),
-            _ => (e, w),
-        })
+        severity_counts(&self.diags)
     }
+}
+
+/// Problems touching `offset`. An empty range still counts its one character.
+fn diags_at(diags: &[Diag], offset: usize) -> Vec<Diag> {
+    diags
+        .iter()
+        .filter(|d| d.range.start <= offset && offset <= d.range.end.max(d.range.start + 1))
+        .cloned()
+        .collect()
+}
+
+/// (errors, warnings).
+fn severity_counts(diags: &[Diag]) -> (usize, usize) {
+    diags.iter().fold((0, 0), |(e, w), d| match d.severity {
+        Severity::Error => (e + 1, w),
+        Severity::Warning => (e, w + 1),
+        _ => (e, w),
+    })
 }
 
 fn underline(severity: Severity) -> HighlightStyle {
@@ -766,7 +775,45 @@ fn highlight(lang: &str, code: &str, cx: &App) -> Vec<(Range<usize>, HighlightSt
 
 #[cfg(test)]
 mod tests {
-    use super::{Part, first_line, split_markdown, useful_hover};
+    use super::{Diag, Part, Severity, diags_at, first_line, severity_counts, split_markdown, useful_hover};
+
+    fn diag(range: std::ops::Range<usize>, severity: Severity) -> Diag {
+        Diag { range, severity, message: String::new(), origin: String::new() }
+    }
+
+    #[test]
+    fn hover_finds_problems_touching_the_pointer() {
+        let diags = [diag(4..8, Severity::Error), diag(10..10, Severity::Hint)];
+        let at = |offset| diags_at(&diags, offset).len();
+        assert_eq!((at(3), at(4), at(8), at(9)), (0, 1, 1, 0));
+        // An empty range is hovered on its one character.
+        assert_eq!((at(10), at(11), at(12)), (1, 1, 0));
+    }
+
+    #[test]
+    fn counts_only_errors_and_warnings() {
+        let diags = [
+            diag(0..1, Severity::Error),
+            diag(0..1, Severity::Warning),
+            diag(0..1, Severity::Warning),
+            diag(0..1, Severity::Info),
+            diag(0..1, Severity::Hint),
+        ];
+        assert_eq!(severity_counts(&diags), (1, 2));
+        assert_eq!(severity_counts(&[]), (0, 0));
+    }
+
+    #[test]
+    fn hints_get_a_straight_underline_and_labels_differ() {
+        let wavy = |s| super::underline(s).underline.is_some_and(|u| u.wavy);
+        assert!(wavy(Severity::Error) && wavy(Severity::Warning) && wavy(Severity::Info));
+        assert!(!wavy(Severity::Hint));
+        let labels = [Severity::Error, Severity::Warning, Severity::Info, Severity::Hint].map(Severity::label);
+        let mut unique = labels.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), 4);
+    }
 
     #[test]
     fn splits_signature_from_docs() {

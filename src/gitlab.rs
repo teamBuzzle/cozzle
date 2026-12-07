@@ -284,6 +284,73 @@ mod tests {
     }
 
     #[test]
+    fn picks_the_project_merge_method() {
+        let merge = |v: Value| parse_project(&v.to_string()).unwrap().2;
+        assert_eq!(merge(serde_json::json!({"id": 1, "squash_option": "default_on"})), Merge::Squash);
+        assert_eq!(merge(serde_json::json!({"id": 1, "merge_method": "ff"})), Merge::Rebase);
+        assert_eq!(merge(serde_json::json!({"id": 1, "merge_method": "rebase_merge"})), Merge::Rebase);
+        assert_eq!(merge(serde_json::json!({"id": 1, "merge_method": "merge"})), Merge::Merge);
+        // An answer without a project id is no project.
+        assert_eq!(parse_project("{}").unwrap_err(), tr("github.no_repo"));
+        assert!(parse_project(r#"{"error":"insufficient_scope"}"#).unwrap_err().contains("insufficient_scope"));
+        assert!(parse_project("<html>").is_err());
+    }
+
+    #[test]
+    fn reads_merge_request_states_and_reviews() {
+        let mr = |fields: Value| {
+            let mut n = serde_json::json!({"iid": 4, "source_project_id": 3});
+            n.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            parse_merge_requests(&Value::Array(vec![n]).to_string(), 3).unwrap().unwrap()
+        };
+        assert_eq!(mr(serde_json::json!({"state": "merged", "draft": true})).state, PrState::Merged);
+        assert_eq!(mr(serde_json::json!({"state": "locked"})).state, PrState::Closed);
+        assert_eq!(mr(serde_json::json!({"state": "opened", "draft": true})).state, PrState::Draft);
+        let changes = mr(serde_json::json!({"state": "opened", "detailed_merge_status": "requested_changes"}));
+        assert_eq!((changes.state, changes.review.as_deref()), (PrState::Open, Some("CHANGES_REQUESTED")));
+        assert_eq!(mr(serde_json::json!({"detailed_merge_status": "mergeable"})).review, None);
+    }
+
+    #[test]
+    fn allowed_failures_do_not_fail_the_checks() {
+        let text = r#"[
+            {"name": "lint", "status": "failed", "allow_failure": true},
+            {"name": "test", "status": "canceled", "target_url": "https://gitlab.example.com/g/a/-/jobs/91?x=1"},
+            {"name": "deploy", "status": "manual"},
+            {"name": "build", "status": "running"}
+        ]"#;
+        let checks = parse_statuses(text).unwrap();
+        let states: Vec<_> = checks.iter().map(|c| (c.state, c.run)).collect();
+        assert_eq!(
+            states,
+            [(CheckState::Pass, None), (CheckState::Fail, Some(91)), (CheckState::Pass, None), (CheckState::Pending, None)]
+        );
+    }
+
+    #[test]
+    fn skips_resolved_and_general_discussions() {
+        let text = r#"[
+            {"notes": [{"resolvable": true, "resolved": true, "position": {"new_path": "a.rs", "new_line": 1}}]},
+            {"notes": [{"resolvable": false, "body": "Looks good"}]},
+            {"notes": []},
+            {"notes": [
+                {"resolvable": true, "resolved": false, "author": {"username": "kim"}, "body": "Rename this",
+                 "position": {"old_path": "old.rs", "new_path": null}},
+                {"system": true, "body": "changed the description"},
+                {"author": {"username": "lee"}, "body": "Agreed"}
+            ]}
+        ]"#;
+        let threads = parse_discussions(text).unwrap();
+        assert_eq!(threads.len(), 1);
+        // A comment on the file without a line.
+        assert_eq!((threads[0].path.as_str(), threads[0].line, threads[0].left), ("old.rs", None, false));
+        assert_eq!(
+            threads[0].comments,
+            [("kim".to_owned(), "Rename this".to_owned()), ("lee".to_owned(), "Agreed".to_owned())]
+        );
+    }
+
+    #[test]
     fn cleans_job_traces() {
         let raw = "\u{1b}[0Ksection_start:1700000000:step_script\r\u{1b}[0K\u{1b}[0K\u{1b}[36;1mExecuting step\u{1b}[0;m\nerror: test failed\r\n\nsection_end:1700000001:step_script\r\u{1b}[0K\n";
         let t = crate::github::trim_log(&clean_trace(raw), 10);

@@ -1022,6 +1022,61 @@ fn megabytes(bytes: u64) -> String {
     format!("{:.1}MB", bytes as f64 / 1_048_576.)
 }
 
+/// The card title for `stage`. `now` and `new` are the running and the found version.
+fn stage_title(stage: &Stage, now: &str, new: &str) -> String {
+    match stage {
+        Stage::UpToDate => tr_args("update.title.up_to_date", &[("version", &now)]),
+        Stage::CheckFailed(_) => tr("update.title.check_failed").to_owned(),
+        Stage::Working(..) => tr_args("update.title.installing", &[("version", &new)]),
+        Stage::Ready => tr("update.title.ready").to_owned(),
+        Stage::Confirm(_) => tr("update.title.confirm").to_owned(),
+        Stage::Failed(_) => tr_args("update.title.install_failed", &[("version", &new)]),
+        _ => tr_args(
+            "update.title.available",
+            &[("version", &new), ("current", &now)],
+        ),
+    }
+}
+
+/// The line under the title and whether it reports a failure.
+fn stage_detail(stage: &Stage, new: &str, installed_copy: bool) -> Option<(String, bool)> {
+    match stage {
+        Stage::CheckFailed(e) | Stage::Failed(e) => Some((e.clone(), true)),
+        Stage::Working(step, Some((got, total))) if *total > 0 => Some((
+            format!(
+                "{step} {} / {} ({:.0}%)",
+                megabytes(*got),
+                megabytes(*total),
+                (*got as f64 / *total as f64 * 100.).min(100.)
+            ),
+            false,
+        )),
+        Stage::Working(step, _) => Some((step.clone(), false)),
+        Stage::Ready => Some((tr_args("update.detail.ready", &[("version", &new)]), false)),
+        Stage::Confirm(_) => Some((tr("update.detail.confirm").into(), false)),
+        Stage::Source => Some((
+            tr(if installed_copy {
+                "update.detail.source_installed"
+            } else {
+                "update.detail.source"
+            })
+            .into(),
+            false,
+        )),
+        _ => None,
+    }
+}
+
+/// How much of the download has arrived, from 0 to 1, once its size is known.
+fn download_share(stage: &Stage) -> Option<f32> {
+    match stage {
+        Stage::Working(_, Some((got, total))) if *total > 0 => {
+            Some((*got as f32 / *total as f32).clamp(0., 1.))
+        }
+        _ => None,
+    }
+}
+
 impl Render for Updater {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.flow.stage == Stage::Hidden {
@@ -1033,49 +1088,9 @@ impl Render for Updater {
             .as_ref()
             .map(|r| show(r.version))
             .unwrap_or_default();
-        let title = match &self.flow.stage {
-            Stage::UpToDate => tr_args("update.title.up_to_date", &[("version", &now)]),
-            Stage::CheckFailed(_) => tr("update.title.check_failed").to_owned(),
-            Stage::Working(..) => tr_args("update.title.installing", &[("version", &new)]),
-            Stage::Ready => tr("update.title.ready").to_owned(),
-            Stage::Confirm(_) => tr("update.title.confirm").to_owned(),
-            Stage::Failed(_) => tr_args("update.title.install_failed", &[("version", &new)]),
-            _ => tr_args(
-                "update.title.available",
-                &[("version", &new), ("current", &now)],
-            ),
-        };
-        let detail: Option<(String, bool)> = match &self.flow.stage {
-            Stage::CheckFailed(e) | Stage::Failed(e) => Some((e.clone(), true)),
-            Stage::Working(step, Some((got, total))) if *total > 0 => Some((
-                format!(
-                    "{step} {} / {} ({:.0}%)",
-                    megabytes(*got),
-                    megabytes(*total),
-                    (*got as f64 / *total as f64 * 100.).min(100.)
-                ),
-                false,
-            )),
-            Stage::Working(step, _) => Some((step.clone(), false)),
-            Stage::Ready => Some((tr_args("update.detail.ready", &[("version", &new)]), false)),
-            Stage::Confirm(_) => Some((tr("update.detail.confirm").into(), false)),
-            Stage::Source => Some((
-                tr(if self.installed_copy.is_some() {
-                    "update.detail.source_installed"
-                } else {
-                    "update.detail.source"
-                })
-                .into(),
-                false,
-            )),
-            _ => None,
-        };
-        let progress = match &self.flow.stage {
-            Stage::Working(_, Some((got, total))) if *total > 0 => {
-                Some((*got as f32 / *total as f32).clamp(0., 1.))
-            }
-            _ => None,
-        };
+        let title = stage_title(&self.flow.stage, &now, &new);
+        let detail = stage_detail(&self.flow.stage, &new, self.installed_copy.is_some());
+        let progress = download_share(&self.flow.stage);
         let notes = match (&self.flow.stage, &release) {
             (Stage::Available, Some(r)) => Self::render_notes(&r.notes),
             _ => None,
@@ -1238,8 +1253,8 @@ mod tests {
     // `super::*`는 gpui의 `test` 속성까지 가져와 표준 `#[test]`를 가린다.
     use super::{
         ASSET_SUFFIX, Flow, Interrupted, RELEASES, Stage, Value, allowed_url, arch_suffix, current,
-        UPDATE_KEY, expected_sum, fetch_latest, parse_release, parse_version,
-        plain_line, primary_last, sha256, signed_sum,
+        MAX_NOTES, UPDATE_KEY, clean_notes, expected_sum, fetch_latest, fetch_to, parse_release,
+        parse_version, plain_line, primary_last, safe_name, sha256, signed_sum,
     };
     use serde_json::json;
 
@@ -1477,6 +1492,115 @@ mod tests {
             plain_line("- 고침 [링크](javascript:alert(1)) 끝"),
             ("• 고침 링크 끝".into(), false)
         );
+    }
+
+    #[test]
+    fn notes_lose_control_characters_and_stop_at_the_cap() {
+        assert_eq!(clean_notes("a\u{7}b\tc\nd\u{1b}[0m"), "abc\nd[0m");
+        assert_eq!(clean_notes(&"가".repeat(MAX_NOTES + 5)).chars().count(), MAX_NOTES);
+    }
+
+    #[test]
+    fn download_names_stay_inside_the_folder() {
+        for good in ["cozzle-v1.2.3-macos-arm64.zip", "SHA256SUMS.txt", "a_b"] {
+            assert!(safe_name(good), "{good}");
+        }
+        for bad in ["", ".hidden", "../x.zip", "a/b.zip", "a\\b", "x y.zip", "가.zip"] {
+            assert!(!safe_name(bad), "{bad}");
+        }
+        assert!(safe_name(&"a".repeat(128)) && !safe_name(&"a".repeat(129)));
+    }
+
+    #[test]
+    fn release_without_optional_fields_falls_back() {
+        let r = parse_release(&json!({
+            "draft": false, "tag_name": "v2.0.0",
+            "assets": [
+                // No size: unknown size, not a failure.
+                {"name": "SHA256SUMS.txt",
+                 "browser_download_url": "https://github.com/teamBuzzle/cozzle/releases/download/v2.0.0/SHA256SUMS.txt"},
+                // A signature served from another host is dropped.
+                {"name": "SHA256SUMS.txt.sig", "size": 64,
+                 "browser_download_url": "https://evil.example/SHA256SUMS.txt.sig"},
+            ],
+        }))
+        .unwrap();
+        assert_eq!(r.tag, "v2.0.0");
+        assert_eq!(r.notes, "");
+        assert_eq!(r.page, RELEASES);
+        assert_eq!(r.sums.unwrap().size, 0);
+        assert!(r.sig.is_none() && r.zip.is_none());
+        // `draft` must be present and false.
+        assert!(parse_release(&json!({"tag_name": "v2.0.0"})).is_none());
+    }
+
+    #[test]
+    fn blocked_address_fails_before_any_download() {
+        let root = std::env::temp_dir().join(format!("cozzle-fetch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let dest = root.join("x.part");
+        std::fs::write(&dest, "old bytes").unwrap();
+        let progressed = std::cell::Cell::new(false);
+        let error = fetch_to("https://evil.example/x", &dest, 10, false, &|_| {
+            progressed.set(true)
+        })
+        .unwrap_err();
+        assert!(error.contains("https://evil.example/x"), "{error}");
+        assert!(!progressed.get());
+        // The target was still replaced by an empty file of ours.
+        assert_eq!(std::fs::read(&dest).unwrap(), b"");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn card_text_follows_the_stage() {
+        use super::{stage_detail, stage_title, tr};
+        assert_eq!(
+            stage_title(&Stage::Available, "1.0.0", "1.1.0"),
+            super::tr_args(
+                "update.title.available",
+                &[("version", &"1.1.0"), ("current", &"1.0.0")]
+            )
+        );
+        assert_eq!(stage_title(&Stage::Ready, "1.0.0", "1.1.0"), tr("update.title.ready"));
+        assert_eq!(
+            stage_detail(&Stage::Failed("disk full".into()), "1.1.0", false),
+            Some(("disk full".into(), true))
+        );
+        assert_eq!(stage_detail(&Stage::Hidden, "1.1.0", false), None);
+        assert_eq!(
+            stage_detail(&Stage::Source, "1.1.0", true).unwrap().0,
+            tr("update.detail.source_installed")
+        );
+        assert_eq!(
+            stage_detail(&Stage::Source, "1.1.0", false).unwrap().0,
+            tr("update.detail.source")
+        );
+    }
+
+    #[test]
+    fn download_progress_is_shown_once_the_size_is_known() {
+        use super::{download_share, stage_detail};
+        let mb = 1_048_576;
+        let half = Stage::Working("get".into(), Some((mb / 2, mb)));
+        assert_eq!(
+            stage_detail(&half, "", false),
+            Some(("get 0.5MB / 1.0MB (50%)".into(), false))
+        );
+        assert_eq!(download_share(&half), Some(0.5));
+        // A server sending more than it announced never shows more than 100%.
+        let over = Stage::Working("get".into(), Some((3 * mb, mb)));
+        assert!(stage_detail(&over, "", false).unwrap().0.ends_with("(100%)"));
+        assert_eq!(download_share(&over), Some(1.0));
+        // Unknown size: only the step.
+        for unknown in [
+            Stage::Working("get".into(), Some((5, 0))),
+            Stage::Working("get".into(), None),
+        ] {
+            assert_eq!(stage_detail(&unknown, "", false), Some(("get".into(), false)));
+            assert_eq!(download_share(&unknown), None);
+        }
     }
 
     #[cfg(unix)]
