@@ -285,22 +285,27 @@ enum Cached {
 }
 
 fn cached(email: &str) -> Cached {
-    let Some((file, none)) = cache_paths(email) else {
-        return Cached::Missing;
-    };
+    match cache_paths(email) {
+        Some((file, none)) => cached_at(&file, &none),
+        None => Cached::Missing,
+    }
+}
+
+/// What the cache holds in the image file `file` and the "none" marker `none`.
+fn cached_at(file: &Path, none: &Path) -> Cached {
     // 오래된 이미지는 다시 묻는다. 사용자가 프로필 사진을 바꿨거나, 예전에 GitHub을 묻지 못해 Gravatar를 받아 둔 경우.
-    let young = fs::metadata(&file)
+    let young = fs::metadata(file)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
         .is_some_and(|age| age < REFRESH);
     if young
-        && let Ok(bytes) = fs::read(&file)
+        && let Ok(bytes) = fs::read(file)
         && let Some(f) = format(&bytes)
     {
         return Cached::Hit((f, bytes));
     }
-    let fresh = fs::metadata(&none)
+    let fresh = fs::metadata(none)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
@@ -574,6 +579,66 @@ mod tests {
             "https://avatars.githubusercontent.com/u/1?v=4&s=64"
         );
         assert!(parse_authors(b"{\"message\":\"rate limit\"}").is_empty());
+    }
+
+    #[test]
+    fn cache_keeps_young_images_and_recent_misses() {
+        let dir = std::env::temp_dir().join(format!("cozzle-avatar-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (file, none) = (dir.join("key"), dir.join("key.none"));
+        let age = |path: &Path, ago: Duration| {
+            let at = std::time::SystemTime::now() - ago;
+            fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+        };
+        assert!(matches!(cached_at(&file, &none), Cached::Unknown));
+        fs::write(&file, b"\x89PNG image").unwrap();
+        let Cached::Hit((ImageFormat::Png, bytes)) = cached_at(&file, &none) else {
+            panic!("young image is a hit");
+        };
+        assert_eq!(bytes, b"\x89PNG image");
+        // A week-old image is asked for again (the profile picture may have changed).
+        age(&file, REFRESH + Duration::from_secs(60));
+        assert!(matches!(cached_at(&file, &none), Cached::Unknown));
+        // A file that is not an image is never shown.
+        fs::write(&file, b"<html>").unwrap();
+        assert!(matches!(cached_at(&file, &none), Cached::Unknown));
+        // "Nowhere" is remembered for a day.
+        fs::write(&none, b"").unwrap();
+        assert!(matches!(cached_at(&file, &none), Cached::Missing));
+        age(&none, RETRY_MISSING + Duration::from_secs(60));
+        assert!(matches!(cached_at(&file, &none), Cached::Unknown));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn origin_is_read_from_the_repository() {
+        let dir = std::env::temp_dir().join(format!("cozzle-avatar-origin-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            assert!(Command::new("git").arg("-C").arg(&dir).args(args).status().unwrap().success());
+        };
+        git(&["init", "-q"]);
+        assert_eq!(origin_repo(&dir), None);
+        git(&["remote", "add", "origin", "git@github.com:acme/demo.git"]);
+        assert_eq!(origin_repo(&dir).as_deref(), Some("acme/demo"));
+        git(&["remote", "set-url", "origin", "https://gitlab.com/acme/demo.git"]);
+        assert_eq!(origin_repo(&dir), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn commit_lookup_refuses_odd_hashes_without_asking() {
+        for sha in ["", "HEAD", "abc&per_page=1"] {
+            assert_eq!(github_authors("acme/demo", Some(sha)), Ok(HashMap::new()), "{sha}");
+        }
+    }
+
+    #[test]
+    fn avatar_urls_without_a_query_get_the_size_parameter() {
+        let body = br#"[{"commit":{"author":{"email":"a@b.c"}},"author":{"avatar_url":"https://avatars.githubusercontent.com/u/9"}}]"#;
+        assert_eq!(parse_authors(body)["a@b.c"], "https://avatars.githubusercontent.com/u/9?s=64");
     }
 
     #[test]
