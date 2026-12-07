@@ -3528,6 +3528,9 @@ mod tests {
         huge[16..20].copy_from_slice(&100_000u32.to_be_bytes());
         assert!(page_favicon(&message(&huge)).is_none());
         assert!(page_favicon(&message(b"not a png at all, no header here")).is_none());
+        // A body too long to be a small icon is not even decoded.
+        let long = serde_json::json!({"kind": "favicon", "png": "A".repeat(64 * 1024 + 4)});
+        assert!(page_favicon(&long).is_none());
         assert!(page_favicon(&serde_json::json!({"kind": "key", "key": "a"})).is_none());
         assert!(page_message(r#"{"secret":"x","kind":"key"}"#, "y").is_none());
         assert!(
@@ -3790,6 +3793,15 @@ mod tests {
         );
         assert_eq!(address_to_url("file:///tmp/x.gif"), "file:///tmp/x.gif");
         assert_eq!(address_to_url("/tmp/a b.html"), "file:///tmp/a%20b.html");
+        // A path under the home folder opens as a local file there.
+        let home = address_to_url("~/site/a b.html");
+        assert!(home.starts_with("file://") && home.ends_with("a%20b.html"), "{home}");
+        #[cfg(unix)]
+        {
+            let dir = crate::sessions::home_dir().expect("HOME is set in tests");
+            let dir = super::percent_encode(&dir.to_string_lossy(), b"/");
+            assert_eq!(home, format!("file://{dir}/site/a%20b.html"));
+        }
     }
 
     #[test]
@@ -3965,5 +3977,220 @@ mod tests {
         assert_eq!(user_script_guard("http://a.test/", "https://a.test/"), None);
         assert!(user_script_guard("file:///t/a.html", "file:///t/a.html#x").is_some());
         assert_eq!(user_script_guard("file:///t/a.html", "file:///t/b.html"), None);
+    }
+
+    #[test]
+    fn page_favicons_and_design_picks_come_only_from_cozzles_top_frame() {
+        use super::{Notice, Source, route};
+        let png = [
+            &b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..],
+            &16u32.to_be_bytes(),
+            &16u32.to_be_bytes(),
+        ]
+        .concat();
+        // Standard base64 of the 24 header bytes above.
+        let favicon = serde_json::json!({"kind": "favicon", "png": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQ"});
+        let trusted = Source::Private { trusted: true };
+        match route(&favicon, "https://a.test/x?y", true, trusted) {
+            Some(Notice::Favicon(origin, bytes)) => {
+                assert_eq!(origin, "https://a.test");
+                assert_eq!(bytes, png);
+            }
+            _ => panic!("favicon"),
+        }
+        // A page without an origin, or a body that is not a PNG, gives no icon.
+        assert!(route(&favicon, "about:blank", true, trusted).is_none());
+        let broken = serde_json::json!({"kind": "favicon", "png": "!!"});
+        assert!(route(&broken, "https://a.test/", true, trusted).is_none());
+
+        let pick = serde_json::json!({"kind": "design", "pick": {"path": [{"tag": "button", "id": "buy"}]}});
+        // The pick's locality follows the frame that sent it.
+        match route(&pick, "http://localhost:3000/", true, trusted) {
+            Some(Notice::Design(pick)) => assert!(pick.tag == "button" && pick.local),
+            _ => panic!("design"),
+        }
+        match route(&pick, "https://shop.test/", true, trusted) {
+            Some(Notice::Design(pick)) => assert!(!pick.local),
+            _ => panic!("design"),
+        }
+        // The shared world (no script worlds) and the page world cannot stage a pick.
+        assert!(route(&pick, "http://localhost/", true, Source::Private { trusted: false }).is_none());
+        assert!(route(&pick, "http://localhost/", true, Source::Page).is_none());
+        // A message without a kind is nothing.
+        assert!(route(&serde_json::json!({}), "https://a.test/", true, trusted).is_none());
+        // Modifier changes carry no key; an unsigned passkey report names the build.
+        match route(&serde_json::json!({"kind": "mods", "shift": true}), "https://a.test/", true, trusted) {
+            Some(Notice::Key(k)) => assert!(k.key.is_none() && k.shift && !k.cmd),
+            _ => panic!("mods"),
+        }
+        assert!(matches!(
+            route(&serde_json::json!({"kind": "passkey", "reason": "unsigned"}), "https://a.test/", true, Source::Page),
+            Some(Notice::Passkey(super::PasskeyBlock::Unsigned))
+        ));
+    }
+
+    #[test]
+    fn devices_round_trip_and_cycle_through_every_size() {
+        use super::Device;
+        for device in Device::ALL {
+            assert_eq!(Device::parse(device.name()), Some(device));
+            assert!(!device.label().is_empty() && !device.icon().is_empty());
+        }
+        assert_eq!(Device::parse("모바일"), Some(Device::Mobile));
+        assert_eq!(Device::parse("desktop"), Some(Device::Pc));
+        assert_eq!(Device::parse("watch"), None);
+        assert_eq!(Device::Fit.size(), None);
+        assert_eq!(Device::Mobile.size(), Some((390., 844.)));
+        assert_eq!(Device::Tablet.size(), Some((820., 1180.)));
+        assert_eq!(Device::Pc.size(), Some((1440., 900.)));
+        assert_eq!(Device::Tv.size(), Some((1920., 1080.)));
+        // The size button walks every device and wraps around.
+        let mut device = Device::Fit;
+        let seen: Vec<Device> = (0..Device::ALL.len())
+            .map(|_| {
+                device = device.next();
+                device
+            })
+            .collect();
+        assert_eq!(seen, [Device::Mobile, Device::Tablet, Device::Pc, Device::Tv, Device::Fit]);
+    }
+
+    #[test]
+    fn downloads_list_the_latest_thirty_with_short_addresses() {
+        let saved = std::mem::take(&mut *super::DOWNLOADS.lock().unwrap());
+        {
+            let mut list = super::DOWNLOADS.lock().unwrap();
+            for i in 0..32 {
+                list.push(super::Download {
+                    url: format!("https://a.test/{i}"),
+                    path: format!("/dl/{i}").into(),
+                    ok: None,
+                });
+            }
+            list[30].ok = Some(true);
+            list[31].ok = Some(false);
+            list[31].url = format!("https://a.test/{}", "x".repeat(300));
+        }
+        let json = super::downloads_json();
+        let list = json.as_array().unwrap();
+        *super::DOWNLOADS.lock().unwrap() = saved;
+        assert_eq!(list.len(), 30);
+        // Oldest first, the two oldest dropped.
+        assert_eq!(list[0]["url"], "https://a.test/2");
+        assert_eq!(list[0]["state"], "downloading");
+        assert_eq!(list[28]["state"], "done");
+        assert_eq!(list[29]["state"], "failed");
+        assert_eq!(list[29]["url"].as_str().unwrap().chars().count(), 200);
+        assert_eq!(list[0]["path"], std::path::Path::new("/dl/2").display().to_string());
+    }
+
+    #[test]
+    fn passkey_notices_and_page_scripts_name_their_case() {
+        use super::PasskeyBlock;
+        assert_ne!(PasskeyBlock::Unsigned.message(), PasskeyBlock::Agent.message());
+        assert!(!PasskeyBlock::Agent.message().is_empty());
+        // A test binary is not signed with the web browser entitlement; other systems leave
+        // passkeys to the web view.
+        assert_eq!(super::passkeys_available(), !cfg!(target_os = "macos"));
+        assert_eq!(
+            super::agent_mark_script(true),
+            "window.__cozzleAgent && window.__cozzleAgent(true);"
+        );
+        let js = super::private_script("POSTER");
+        assert!(js.contains("POSTER") && !js.contains("__COZZLE_POST__"));
+    }
+
+    #[test]
+    fn shortcut_badges_show_only_for_the_held_key() {
+        let label = crate::i18n::tr("shortcuts.focus_address");
+        let (command, option) = crate::shortcuts::modifier_names();
+        assert!(super::key_badge(label, Some(command)).is_some());
+        assert!(super::key_badge(label, Some(option)).is_none());
+        assert!(super::key_badge(label, None).is_none());
+        assert!(super::key_badge("no such action", Some(command)).is_none());
+    }
+
+    /// WebKit hands script results back as Foundation objects; every kind becomes JSON text.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn script_results_of_any_kind_become_json() {
+        use objc2::msg_send;
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyObject, Bool};
+        use objc2_foundation::NSString;
+        let json = |value: &AnyObject| unsafe { super::js_value_json(value) };
+        // SAFETY: plain Foundation class constructors; each returns an owned object.
+        unsafe {
+            let null: Retained<AnyObject> = msg_send![objc2::class!(NSNull), null];
+            assert_eq!(json(&null), "null");
+            let text = NSString::from_str("a \"b\"");
+            assert_eq!(json(&text), r#""a \"b\"""#);
+            let yes: Retained<AnyObject> = msg_send![objc2::class!(NSNumber), numberWithBool: Bool::YES];
+            assert_eq!(json(&yes), "true");
+            let n: Retained<AnyObject> = msg_send![objc2::class!(NSNumber), numberWithDouble: 2.5f64];
+            assert_eq!(json(&n), "2.5");
+            let nan: Retained<AnyObject> =
+                msg_send![objc2::class!(NSNumber), numberWithDouble: f64::NAN];
+            assert_eq!(json(&nan), "null");
+            let list: Retained<AnyObject> =
+                msg_send![objc2::class!(NSArray), arrayWithObjects: [&*n, &*yes].as_ptr(), count: 2usize];
+            assert_eq!(json(&list), "[2.5,true]");
+            // An array JSON cannot hold is not described either (a self-holding one would hang).
+            let bad: Retained<AnyObject> = msg_send![objc2::class!(NSArray), arrayWithObject: &*nan];
+            assert_eq!(json(&bad), r#""[unserializable]""#);
+            let dict: Retained<AnyObject> =
+                msg_send![objc2::class!(NSDictionary), dictionaryWithObject: &*n, forKey: &*text];
+            assert_eq!(json(&dict), r#"{"a \"b\"":2.5}"#);
+            // Anything else is its description as a string.
+            let date: Retained<AnyObject> =
+                msg_send![objc2::class!(NSDate), dateWithTimeIntervalSince1970: 0f64];
+            let text: serde_json::Value = serde_json::from_str(&json(&date)).unwrap();
+            assert!(text.as_str().unwrap().starts_with("1970-01-01"), "{text}");
+        }
+    }
+
+    /// Elements outside the page ask whether the press being handled landed on the page.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_press_on_the_page_is_seen_while_it_is_handled() {
+        assert!(!super::pressing_page());
+        super::PAGE_PRESS.set(true);
+        assert!(super::pressing_page());
+        super::PAGE_PRESS.set(false);
+    }
+
+    /// Lost releases are sent for the button that lost them.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn synthetic_releases_carry_their_button_number() {
+        use objc2::msg_send;
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        let up = |kind: usize| -> Retained<AnyObject> {
+            let none: Option<&AnyObject> = None;
+            // SAFETY: builds a window-less mouse event, as `release_page_buttons` does.
+            unsafe {
+                msg_send![
+                    objc2::class!(NSEvent),
+                    mouseEventWithType: kind,
+                    location: objc2_foundation::NSPoint::new(0., 0.),
+                    modifierFlags: 0usize,
+                    timestamp: 0f64,
+                    windowNumber: 0isize,
+                    context: none,
+                    eventNumber: 0isize,
+                    clickCount: 1isize,
+                    pressure: 0f32
+                ]
+            }
+        };
+        let button = |event: &AnyObject| -> isize { unsafe { msg_send![event, buttonNumber] } };
+        let left = up(2);
+        let same = super::with_button(left.clone(), 0).unwrap();
+        assert!(std::ptr::eq(Retained::as_ptr(&left), Retained::as_ptr(&same)));
+        let middle = super::with_button(up(26), 2).unwrap();
+        assert_eq!(button(&middle), 2);
+        let right = super::with_button(up(4), 1).unwrap();
+        assert_eq!(button(&right), 1);
     }
 }

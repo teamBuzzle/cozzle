@@ -3298,6 +3298,77 @@ mod tests {
         assert_eq!(super::git_status_json(&[], None).unwrap(), json!([]));
         assert!(super::not_a_repo("x", ["a", "b"].into_iter()).ends_with("a, b"));
     }
+
+    type Answer = Result<serde_json::Value, String>;
+
+    /// Runs one wait on a page script answer to its end, stepping the test clock in 250 ms ticks.
+    fn wait_for(
+        cx: &mut gpui_kit::TestAppContext,
+        wait: impl AsyncFnOnce(&mut gpui_kit::AsyncApp) -> Answer + 'static,
+    ) -> Answer {
+        let (tx, rx) = smol::channel::bounded(1);
+        cx.spawn(move |mut cx| async move { tx.try_send(wait(&mut cx).await).ok() })
+            .detach();
+        for _ in 0..20 {
+            cx.run_until_parked();
+            if let Ok(answer) = rx.try_recv() {
+                return answer;
+            }
+            cx.executor().advance_clock(std::time::Duration::from_millis(250));
+        }
+        panic!("the wait never ended");
+    }
+
+    /// A page that has answered `text`.
+    fn page(text: &str) -> smol::channel::Receiver<String> {
+        let (tx, rx) = smol::channel::bounded(1);
+        tx.try_send(text.to_owned()).expect("room for one answer");
+        rx
+    }
+
+    #[gpui_kit::test]
+    fn page_answers_are_read_and_silence_times_out(cx: &mut gpui_kit::TestAppContext) {
+        use super::{SCRIPT_TIMEOUT, answer_or_dialog, wait_answer};
+        let rx = page(r#"{"ok":true,"n":1}"#);
+        let answer = wait_for(cx, async move |cx| answer_or_dialog(rx, 5_000, 0, cx).await);
+        assert_eq!(answer.unwrap()["n"], 1);
+        // A page error in the answer is an error.
+        let rx = page(r#"{"ok":false,"error":"no such element"}"#);
+        let answer = wait_for(cx, async move |cx| answer_or_dialog(rx, 5_000, 0, cx).await);
+        assert_eq!(answer.unwrap_err(), "no such element");
+        // The web view went away without answering.
+        let (tx, rx) = smol::channel::bounded::<String>(1);
+        drop(tx);
+        let answer = wait_for(cx, async move |cx| answer_or_dialog(rx, 5_000, 0, cx).await);
+        assert!(answer.unwrap_err().contains("답하지 않았습니다"));
+        // A page that stays silent past the timeout.
+        let (_silent, rx) = smol::channel::bounded::<String>(1);
+        let answer = wait_for(cx, async move |cx| answer_or_dialog(rx, 0, 0, cx).await);
+        assert_eq!(answer.unwrap_err(), SCRIPT_TIMEOUT);
+
+        let rx = page("[1,2]");
+        let answer = wait_for(cx, async move |cx| wait_answer(rx, 1_000, cx).await);
+        assert_eq!(answer.unwrap(), json!([1, 2]));
+        let (_silent, rx) = smol::channel::bounded::<String>(1);
+        let answer = wait_for(cx, async move |cx| wait_answer(rx, 500, cx).await);
+        assert_eq!(answer.unwrap_err(), SCRIPT_TIMEOUT);
+    }
+
+    /// A dialog stops every page script until someone answers it, so the wait reports the dialog.
+    #[cfg(target_os = "macos")]
+    #[gpui_kit::test]
+    fn a_dialog_on_the_page_ends_the_wait_with_the_dialog(cx: &mut gpui_kit::TestAppContext) {
+        const WEBVIEW: usize = 0xd1a1;
+        crate::js_dialogs::open_for_test(WEBVIEW, "confirm", "Leave this page?");
+        let (_silent, rx) = smol::channel::bounded::<String>(1);
+        let answer = wait_for(cx, async move |cx| {
+            super::answer_or_dialog(rx, 60_000, WEBVIEW, cx).await
+        });
+        crate::js_dialogs::forget(WEBVIEW);
+        let answer = answer.unwrap();
+        assert_eq!(answer["dialog"], json!({"kind": "confirm", "message": "Leave this page?"}));
+        assert!(answer["note"].as_str().unwrap().contains("browser dialog"));
+    }
 }
 
 #[cfg(test)]
