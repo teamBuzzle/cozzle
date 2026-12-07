@@ -108,8 +108,26 @@ pub struct Release {
     sig: Option<Asset>,
 }
 
+/// A local server standing in for the release API and downloads, with the key its sums are
+/// signed with. Set only by tests, each in its own process (`test_home::isolated`).
+#[cfg(test)]
+static TEST_SERVER: std::sync::Mutex<Option<(String, [u8; 32])>> = std::sync::Mutex::new(None);
+
+/// The key release sums must be signed with.
+fn update_key() -> [u8; 32] {
+    #[cfg(test)]
+    if let Some((_, key)) = TEST_SERVER.lock().expect("never poisoned").clone() {
+        return key;
+    }
+    UPDATE_KEY
+}
+
 /// 테스트용 API 주소. 디버그 빌드에서만 읽는다(릴리스 빌드는 늘 GitHub API).
 fn override_url() -> Option<String> {
+    #[cfg(test)]
+    if let Some((url, _)) = TEST_SERVER.lock().expect("never poisoned").clone() {
+        return Some(url);
+    }
     #[cfg(debug_assertions)]
     {
         std::env::var("COZZLE_UPDATE_URL")
@@ -1638,6 +1656,354 @@ mod tests {
         let latest = fetch_latest().expect("확인 실패");
         eprintln!("최신 릴리스: {:?}", latest.as_ref().map(|r| &r.tag));
         assert!(latest.is_none_or(|r| r.tag.starts_with('v')));
+    }
+}
+
+/// The update check and download against a local HTTP server (`TEST_SERVER`): redirects, sizes,
+/// statuses, the signed sums and the swap of the downloaded app. Each test runs in its own process
+/// with a temporary home, because the server and the download folder are per process.
+#[cfg(test)]
+mod server_tests {
+    use std::collections::HashMap;
+    use std::io::{Read as _, Write as _};
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+
+    use ring::signature::{Ed25519KeyPair, KeyPair as _};
+    use serde_json::json;
+
+    use super::install::{self, Method, Progress};
+    use super::{Release, current, fetch_latest, fetch_to, sha256, show, tr};
+
+    /// Path → (status, extra header lines, body).
+    type Routes = Arc<Mutex<HashMap<String, (u16, String, Vec<u8>)>>>;
+
+    struct Server {
+        base: String,
+        routes: Routes,
+        pair: Ed25519KeyPair,
+    }
+
+    impl Server {
+        /// Starts the server and points the updater at its `/latest`.
+        fn start() -> Self {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free local port");
+            let base = format!("http://{}", listener.local_addr().expect("bound"));
+            let routes = Routes::default();
+            let served = routes.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    answer(stream, &served);
+                }
+            });
+            let pair = Ed25519KeyPair::from_seed_unchecked(&[9; 32]).expect("a valid seed");
+            let key: [u8; 32] = pair.public_key().as_ref().try_into().expect("32 bytes");
+            *super::TEST_SERVER.lock().expect("never poisoned") = Some((format!("{base}/latest"), key));
+            Self { base, routes, pair }
+        }
+
+        fn route(&self, path: &str, status: u16, header: &str, body: impl Into<Vec<u8>>) {
+            self.routes
+                .lock()
+                .expect("never poisoned")
+                .insert(path.to_owned(), (status, header.to_owned(), body.into()));
+        }
+
+        fn url(&self, path: &str) -> String {
+            format!("{}{path}", self.base)
+        }
+
+        /// Serves `file` as the next release's archive `name` with a sums file signed by `signer`.
+        fn release(&self, name: &str, file: &[u8], signer: &Ed25519KeyPair) -> Release {
+            let dir = std::env::temp_dir().join(format!("cozzle-srv-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("temp dir is writable");
+            let local = dir.join("asset");
+            std::fs::write(&local, file).expect("temp dir is writable");
+            let sums = format!("{}  {name}\n", sha256(&local).expect("readable"));
+            let sig = signer.sign(sums.as_bytes());
+            self.route("/sums", 200, "", sums);
+            self.route("/sig", 200, "", sig.as_ref());
+            self.route("/asset", 200, "", file);
+            let value = json!({
+                "draft": false,
+                "tag_name": format!("v{}", show(next())),
+                "html_url": "https://github.com/teamBuzzle/cozzle/releases/tag/next",
+                "body": "notes",
+                "assets": [
+                    {"name": name, "browser_download_url": self.url("/asset"), "size": file.len()},
+                    {"name": "SHA256SUMS.txt", "browser_download_url": self.url("/sums"), "size": 1},
+                    {"name": "SHA256SUMS.txt.sig", "browser_download_url": self.url("/sig"), "size": 1},
+                ],
+            });
+            self.route("/latest", 200, "", value.to_string());
+            fetch_latest().expect("the server answers").expect("a newer release")
+        }
+    }
+
+    fn answer(mut stream: std::net::TcpStream, routes: &Routes) {
+        let mut request = Vec::new();
+        let mut buf = [0; 1024];
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => request.extend_from_slice(&buf[..n]),
+            }
+        }
+        let text = String::from_utf8_lossy(&request);
+        let path = text.split_whitespace().nth(1).unwrap_or("/").to_owned();
+        let (status, header, body) = routes
+            .lock()
+            .expect("never poisoned")
+            .get(&path)
+            .cloned()
+            .unwrap_or((404, String::new(), b"missing".to_vec()));
+        let head = format!(
+            "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n{header}Connection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&body);
+    }
+
+    fn next() -> super::Version {
+        (current().0 + 1, 0, 0)
+    }
+
+    fn archive_name(suffix: &str) -> String {
+        format!("cozzle-v{}{suffix}", show(next()))
+    }
+
+    fn steps(rx: &smol::channel::Receiver<Progress>) -> (Vec<String>, bool) {
+        let (mut steps, mut bytes) = (Vec::new(), false);
+        while let Ok(message) = rx.try_recv() {
+            match message {
+                Progress::Step(step) => steps.push(step),
+                Progress::Bytes(..) => bytes = true,
+                Progress::Done(_) => {}
+            }
+        }
+        (steps, bytes)
+    }
+
+    #[test]
+    fn the_latest_release_follows_redirects_and_statuses() {
+        if crate::test_home::isolated(concat!(
+            module_path!(),
+            "::the_latest_release_follows_redirects_and_statuses"
+        ))
+        .is_none()
+        {
+            return;
+        }
+        let server = Server::start();
+        // No release yet.
+        assert_eq!(fetch_latest(), Ok(None));
+        let release = server.release(&archive_name(super::ASSET_SUFFIX), b"app", &Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap());
+        assert_eq!(release.version, next());
+        assert!(release.zip.is_some() && release.sums.is_some() && release.sig.is_some());
+        let dir = std::env::temp_dir().join(format!("cozzle-fetch-srv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("out");
+        // A redirect is followed one step at a time, each address checked.
+        server.route("/moved", 302, &format!("Location: {}\r\n", server.url("/sums")), "");
+        assert_eq!(fetch_to(&server.url("/moved"), &dest, 1024, false, &|_| {}), Ok(200));
+        server.route("/away", 302, "Location: https://evil.example/x\r\n", "");
+        let blocked = fetch_to(&server.url("/away"), &dest, 1024, false, &|_| {}).unwrap_err();
+        assert!(blocked.contains("evil.example"), "{blocked}");
+        server.route("/loop", 302, &format!("Location: {}\r\n", server.url("/loop")), "");
+        assert_eq!(
+            fetch_to(&server.url("/loop"), &dest, 1024, true, &|_| {}),
+            Err(tr("update.error.too_many_redirects").into())
+        );
+        // A body over the cap fails instead of filling the disk.
+        server.route("/big", 200, "", vec![b'x'; 4096]);
+        assert!(fetch_to(&server.url("/big"), &dest, 100, false, &|_| {}).is_err());
+        // Any other status is an error of the check.
+        server.route("/latest", 500, "", "down");
+        let error = fetch_latest().unwrap_err();
+        assert!(error.contains("500"), "{error}");
+        server.route("/latest", 200, "", "not json");
+        assert!(fetch_latest().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn downloaded_binaries_are_checked_and_swapped_in() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::downloaded_binaries_are_checked_and_swapped_in"
+        )) else {
+            return;
+        };
+        let server = Server::start();
+        let pack = home.join("pack/cozzle-next");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(pack.join("cozzle"), "new app").unwrap();
+        std::fs::write(pack.join("cozzle-cli"), "new cli").unwrap();
+        let archive = home.join("next.tar.gz");
+        let packed = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(home.join("pack"))
+            .arg("cozzle-next")
+            .status()
+            .unwrap();
+        assert!(packed.success());
+        let bytes = std::fs::read(&archive).unwrap();
+        let install_dir = home.join("bin");
+        std::fs::create_dir_all(&install_dir).unwrap();
+        std::fs::write(install_dir.join("cozzle"), "old app").unwrap();
+        std::fs::write(install_dir.join("cozzle-cli"), "old cli").unwrap();
+        let method = Method::Binaries { dir: install_dir.clone() };
+        let (tx, rx) = smol::channel::unbounded();
+
+        // A sums file signed by another key is refused before the archive is fetched.
+        let stranger = Ed25519KeyPair::from_seed_unchecked(&[3; 32]).unwrap();
+        let release = server.release(&archive_name(super::ASSET_SUFFIX), &bytes, &stranger);
+        let refused = install::run(&method, &release, &tx).err();
+        assert_eq!(refused.as_deref(), Some(tr("update.error.bad_signature")));
+        assert_eq!(std::fs::read_to_string(install_dir.join("cozzle")).unwrap(), "old app");
+
+        // The right key, but the archive changed after signing.
+        let release = server.release(&archive_name(super::ASSET_SUFFIX), &bytes, &server.pair);
+        server.route("/asset", 200, "", "tampered");
+        let mismatch = install::run(&method, &release, &tx).err();
+        assert_eq!(mismatch.as_deref(), Some(tr("update.error.checksum_mismatch")));
+        server.route("/asset", 404, "", "");
+        assert!(install::run(&method, &release, &tx).err().unwrap_or_default().contains("404"));
+        server.route("/sums", 404, "", "");
+        assert_eq!(install::run(&method, &release, &tx).err().as_deref(), Some(tr("update.error.sums_failed")));
+
+        // Signed and intact: both binaries are replaced.
+        let release = server.release(&archive_name(super::ASSET_SUFFIX), &bytes, &server.pair);
+        let _ = steps(&rx);
+        let installed = install::run(&method, &release, &tx).expect("the install succeeds");
+        assert_eq!(installed.app, install_dir.join("cozzle"));
+        assert_eq!(std::fs::read_to_string(install_dir.join("cozzle")).unwrap(), "new app");
+        assert_eq!(std::fs::read_to_string(install_dir.join("cozzle-cli")).unwrap(), "new cli");
+        let (said, counted) = steps(&rx);
+        assert!(said.iter().any(|s| s == tr("update.step.replacing")), "{said:?}");
+        assert!(counted, "the download reports its bytes");
+
+        // An archive without the binaries changes nothing.
+        let empty_dir = home.join("empty");
+        std::fs::create_dir_all(empty_dir.join("x")).unwrap();
+        let empty = home.join("empty.tar.gz");
+        std::process::Command::new("tar").arg("-czf").arg(&empty).arg("-C").arg(&empty_dir).arg("x").status().unwrap();
+        let release = server.release(&archive_name(super::ASSET_SUFFIX), &std::fs::read(&empty).unwrap(), &server.pair);
+        assert_eq!(install::run(&method, &release, &tx).err().as_deref(), Some(tr("update.error.no_app_in_zip")));
+        // Not an archive at all.
+        let release = server.release(&archive_name(super::ASSET_SUFFIX), b"plain text", &server.pair);
+        assert_eq!(install::run(&method, &release, &tx).err().as_deref(), Some(tr("update.error.unzip_failed")));
+        assert_eq!(std::fs::read_to_string(install_dir.join("cozzle")).unwrap(), "new app");
+        // Too big to download.
+        let mut huge = release.clone();
+        huge.zip.as_mut().unwrap().size = super::MAX_DOWNLOAD + 1;
+        assert_eq!(install::run(&method, &huge, &tx).err().as_deref(), Some(tr("update.error.too_large")));
+    }
+
+    /// An app bundle with `id` as its identifier (unsigned, as a local build is).
+    #[cfg(target_os = "macos")]
+    fn bundle(dir: &Path, id: &str, text: &str) -> PathBuf {
+        let app = dir.join("cozzle.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        let plist = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>\n"
+        );
+        std::fs::write(app.join("Contents/Info.plist"), plist).unwrap();
+        std::fs::write(app.join("Contents/MacOS/cozzle"), text).unwrap();
+        app
+    }
+
+    #[cfg(target_os = "macos")]
+    fn zip_of(app: &Path, zip: &Path) -> Vec<u8> {
+        let ok = std::process::Command::new("/usr/bin/ditto")
+            .args(["-c", "-k", "--keepParent"])
+            .arg(app)
+            .arg(zip)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        std::fs::read(zip).unwrap()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_downloaded_app_of_the_same_origin_replaces_the_installed_one() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::a_downloaded_app_of_the_same_origin_replaces_the_installed_one"
+        )) else {
+            return;
+        };
+        let server = Server::start();
+        let installed = bundle(&home.join("Applications"), "tools.buzzle.cozzle", "old");
+        let name = archive_name(super::ASSET_SUFFIX);
+        // Another app's bundle is refused.
+        let other = bundle(&home.join("other"), "com.example.other", "evil");
+        let release = server.release(&name, &zip_of(&other, &home.join("other.zip")), &server.pair);
+        let (tx, _rx) = smol::channel::unbounded();
+        let refused = install::run(&Method::App { app: installed.clone() }, &release, &tx).err().unwrap_or_default();
+        assert!(refused.contains("com.example.other"), "{refused}");
+        assert_eq!(std::fs::read_to_string(installed.join("Contents/MacOS/cozzle")).unwrap(), "old");
+        // A zip without an app inside.
+        std::fs::create_dir_all(home.join("noapp/stuff")).unwrap();
+        let release = server.release(&name, &zip_of(&home.join("noapp/stuff"), &home.join("noapp.zip")), &server.pair);
+        assert_eq!(
+            install::run(&Method::App { app: installed.clone() }, &release, &tx).err().as_deref(),
+            Some(tr("update.error.no_app_in_zip"))
+        );
+        // A broken zip.
+        let release = server.release(&name, b"PK\x03\x04broken", &server.pair);
+        assert_eq!(
+            install::run(&Method::App { app: installed.clone() }, &release, &tx).err().as_deref(),
+            Some(tr("update.error.unzip_failed"))
+        );
+        // The same identifier: swapped in, and the install script's marker follows it.
+        let new = bundle(&home.join("new"), "tools.buzzle.cozzle", "new");
+        let release = server.release(&name, &zip_of(&new, &home.join("new.zip")), &server.pair);
+        std::fs::create_dir_all(home.join(".config/cozzle")).unwrap();
+        let done = install::run(&Method::Script { app: installed.clone() }, &release, &tx).expect("installed");
+        assert_eq!(done.app, installed);
+        assert!(!done.moved);
+        assert_eq!(std::fs::read_to_string(installed.join("Contents/MacOS/cozzle")).unwrap(), "new");
+        let marker = std::fs::read_to_string(install::install_json()).unwrap();
+        assert!(marker.contains("script"), "{marker}");
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_check_finds_the_release_on_the_server(cx: &mut gpui_kit::TestAppContext) {
+        if crate::test_home::isolated(concat!(
+            module_path!(),
+            "::the_menu_check_finds_the_release_on_the_server"
+        ))
+        .is_none()
+        {
+            return;
+        }
+        let server = Server::start();
+        let (window, view) = crate::app::test_ui::open(cx, |_, cx| super::Updater::new(cx));
+        crate::app::test_ui::act(cx, window, &view, |u, _, cx| u.check(true, cx));
+        let stage = cx.update(|cx| view.read(cx).flow.stage.clone());
+        assert_eq!(stage, super::Stage::UpToDate);
+        server.release(&archive_name(super::ASSET_SUFFIX), b"app", &server.pair);
+        crate::app::test_ui::act(cx, window, &view, |u, _, cx| u.check(true, cx));
+        let (stage, tag) = cx.update(|cx| {
+            let u = view.read(cx);
+            (u.flow.stage.clone(), u.release.as_ref().map(|r| r.tag.clone()))
+        });
+        assert_eq!(stage, super::Stage::Available);
+        assert_eq!(tag, Some(format!("v{}", show(next()))));
+        // An automatic check never reaches the server in tests; the card stays as it was.
+        server.route("/latest", 500, "", "");
+        crate::app::test_ui::act(cx, window, &view, |u, _, cx| u.check(false, cx));
+        assert_eq!(cx.update(|cx| view.read(cx).flow.stage.clone()), super::Stage::Available);
+        crate::app::test_ui::act(cx, window, &view, |u, _, cx| u.check(true, cx));
+        let stage = cx.update(|cx| view.read(cx).flow.stage.clone());
+        assert!(matches!(stage, super::Stage::CheckFailed(ref e) if e.contains("500")), "{stage:?}");
     }
 }
 
