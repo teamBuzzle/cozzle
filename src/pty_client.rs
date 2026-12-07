@@ -566,6 +566,166 @@ mod tests {
     }
 
     #[test]
+    fn picks_shell_integration_by_program_name() {
+        for (path, want) in [
+            ("/bin/bash", ShellIntegration::Bash),
+            ("/bin/zsh", ShellIntegration::Zsh),
+            ("/opt/homebrew/bin/fish", ShellIntegration::Fish),
+            ("/usr/bin/elvish", ShellIntegration::Elvish),
+            ("/usr/local/bin/nu", ShellIntegration::Nushell),
+            ("/bin/sh", ShellIntegration::None),
+            ("/usr/bin/zsh5", ShellIntegration::None),
+        ] {
+            assert_eq!(detect(Path::new(path)), want, "{path}");
+        }
+    }
+
+    fn env_of(s: &Spawn) -> HashMap<String, String> {
+        s.env.iter().cloned().collect()
+    }
+
+    #[test]
+    fn bash_gets_posix_mode_and_its_own_history_file() {
+        let options = LocalTerminalOptions::default()
+            .with_program("/bin/bash", ["-i"])
+            .with_login(false);
+        let base = [
+            ("HOME".to_owned(), "/Users/a".to_owned()),
+            ("ENV".to_owned(), "/Users/a/.env.sh".to_owned()),
+        ];
+        let s = build(&options, base, Path::new("/res"), Path::new("/ti"));
+        let env = env_of(&s);
+        assert_eq!(s.argv, ["/bin/bash", "--posix", "-i"]);
+        assert_eq!(env["ENV"], "/res/shell-integration/bash/ghostty.bash");
+        assert_eq!(env["GHOSTTY_BASH_ENV"], "/Users/a/.env.sh");
+        assert_eq!(env["GHOSTTY_BASH_INJECT"], "1");
+        assert_eq!(env["HISTFILE"], "/Users/a/.bash_history");
+        assert_eq!(env["GHOSTTY_BASH_UNEXPORT_HISTFILE"], "1");
+        assert_eq!(env["GHOSTTY_SHELL_FEATURES"], "cursor,sudo,title");
+        // An explicit program keeps the user's SHELL.
+        assert!(!env.contains_key("SHELL"));
+        // A history file the user set is kept.
+        let base = [
+            ("HOME".to_owned(), "/Users/a".to_owned()),
+            ("HISTFILE".to_owned(), "/tmp/h".to_owned()),
+        ];
+        let env = env_of(&build(&options.with_login(true), base, Path::new("/r"), Path::new("/t")));
+        assert_eq!(env["HISTFILE"], "/tmp/h");
+        assert_eq!(env["GHOSTTY_BASH_INJECT"], "1 --login");
+        assert!(!env.contains_key("GHOSTTY_BASH_UNEXPORT_HISTFILE"));
+    }
+
+    #[test]
+    fn fish_and_nushell_find_integration_through_xdg_data_dirs() {
+        let fish = build(
+            &LocalTerminalOptions::default().with_program("/usr/bin/fish", Vec::<String>::new()),
+            [("XDG_DATA_DIRS".to_owned(), "/data".to_owned())],
+            Path::new("/res"),
+            Path::new("/ti"),
+        );
+        let env = env_of(&fish);
+        assert_eq!(env["XDG_DATA_DIRS"], "/res/shell-integration:/data");
+        assert_eq!(env["GHOSTTY_SHELL_INTEGRATION_XDG_DIR"], "/res/shell-integration");
+        assert_eq!(fish.argv, ["/usr/bin/fish"]);
+        let nu = build(
+            &LocalTerminalOptions::default().with_program("/usr/bin/nu", Vec::<String>::new()),
+            [],
+            Path::new("/res"),
+            Path::new("/ti"),
+        );
+        // An empty or unset list falls back to the standard one.
+        assert_eq!(
+            env_of(&nu)["XDG_DATA_DIRS"],
+            "/res/shell-integration:/usr/local/share:/usr/share"
+        );
+        assert_eq!(nu.argv, ["/usr/bin/nu", "--execute", "use ghostty *"]);
+    }
+
+    #[test]
+    fn no_integration_means_no_injected_variables() {
+        let s = build(
+            &LocalTerminalOptions::default()
+                .with_program("/bin/zsh", Vec::<String>::new())
+                .with_shell_integration(ShellIntegration::None)
+                .without_env("SECRET_TO_DROP")
+                .with_cwd(WorkingDirectory::Home),
+            [
+                ("HOME".to_owned(), "/Users/a".to_owned()),
+                ("ZDOTDIR".to_owned(), "/z".to_owned()),
+                ("SECRET_TO_DROP".to_owned(), "x".to_owned()),
+                ("LANG".to_owned(), String::new()),
+            ],
+            Path::new("/res"),
+            Path::new("/ti"),
+        );
+        let env = env_of(&s);
+        assert_eq!(env["ZDOTDIR"], "/z");
+        assert!(!env.contains_key("GHOSTTY_SHELL_FEATURES"));
+        assert!(!env.contains_key("SECRET_TO_DROP"));
+        // An empty LANG gets a UTF-8 default so the shell does not fall back to ASCII.
+        assert_eq!(env["LANG"], "en_US.UTF-8");
+        assert_eq!(env["TERMINFO"], "/ti");
+        assert_eq!(s.cwd.as_deref(), Some(Path::new("/Users/a")));
+    }
+
+    #[test]
+    fn missing_folder_starts_at_home_then_root() {
+        let options = |cwd| {
+            LocalTerminalOptions::default()
+                .with_program("/bin/sh", Vec::<String>::new())
+                .with_cwd(cwd)
+        };
+        let gone = WorkingDirectory::Path("/nonexistent/cozzle-test".into());
+        let home = [("HOME".to_owned(), "/Users/a".to_owned())];
+        let s = build(&options(gone.clone()), home, Path::new("/r"), Path::new("/t"));
+        assert_eq!(s.cwd.as_deref(), Some(Path::new("/Users/a")));
+        let s = build(&options(gone), [], Path::new("/r"), Path::new("/t"));
+        assert_eq!(s.cwd.as_deref(), Some(Path::new("/")));
+        let s = build(&options(WorkingDirectory::Inherit), [], Path::new("/r"), Path::new("/t"));
+        assert_eq!(s.cwd, None);
+    }
+
+    #[test]
+    fn program_status_is_kept_until_cleared() {
+        let tab = 88_001;
+        set_status(tab, Some(&json!({"state": "busy", "kind": "tool"})));
+        assert_eq!(program_status(tab), Some(("busy".into(), Some("tool".into()))));
+        set_status(tab, Some(&json!({"state": "idle"})));
+        assert_eq!(program_status(tab), Some(("idle".into(), None)));
+        set_status(tab, Some(&json!({"state": "clear"})));
+        assert_eq!(program_status(tab), None);
+        set_status(tab, Some(&json!({"state": "busy"})));
+        // A message without a state, or the terminal ending, clears it too.
+        set_status(tab, Some(&json!({})));
+        assert_eq!(program_status(tab), None);
+        set_status(tab, Some(&json!({"state": "busy"})));
+        set_status(tab, None);
+        assert_eq!(program_status(tab), None);
+    }
+
+    #[test]
+    fn reads_exit_and_foreground_messages() {
+        let exit = exit_of(&json!({"t": "exit", "code": 2}));
+        assert_eq!(exit, ExitStatus::new(Some(2), None::<String>));
+        let killed = exit_of(&json!({"t": "exit", "signal": "SIGKILL"}));
+        assert_eq!(killed, ExitStatus::new(None, Some("SIGKILL".to_owned())));
+        let fg = foreground(
+            &json!({"pid": 7, "name": "vim", "argv": ["vim", 3, "a.rs"], "cwd": "/w"}),
+            "zsh",
+        )
+        .unwrap();
+        assert_eq!(fg, ForegroundProcess::new(7, "vim").with_shell(false).with_argv(vec!["vim".to_owned(), "a.rs".to_owned()]).with_cwd("/w"));
+        // Malformed messages from an old or broken host are ignored.
+        for bad in [
+            json!({"pid": -1, "name": "vim", "argv": []}),
+            json!({"pid": 7, "argv": []}),
+            json!({"pid": 7, "name": "vim"}),
+        ] {
+            assert!(foreground(&bad, "zsh").is_none(), "{bad}");
+        }
+    }
+
+    #[test]
     fn finds_the_tab_of_a_host_terminal() {
         // 다시 켠 앱이 지난번 터미널 번호 900_001에 다시 붙은 탭이 77_001이다.
         set_session(77_001, Some(900_001));

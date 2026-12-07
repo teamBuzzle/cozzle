@@ -106,3 +106,71 @@ impl ByteHandle for TapHandle {
         self.inner.foreground()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// What the wrapped handle saw.
+    #[derive(Default)]
+    struct Seen {
+        written: Mutex<Vec<u8>>,
+        resized: Mutex<u32>,
+        closed: Mutex<bool>,
+    }
+
+    struct Fake(Arc<Seen>);
+
+    impl ByteHandle for Fake {
+        fn write(&self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.written.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn resize(&self, _: Viewport) -> io::Result<()> {
+            *self.0.resized.lock().unwrap() += 1;
+            Ok(())
+        }
+        fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
+            Ok(Some(ExitStatus::new(Some(0), None::<String>)))
+        }
+        fn close(&self) {
+            *self.0.closed.lock().unwrap() = true;
+        }
+        fn foreground(&self) -> Option<ForegroundProcess> {
+            Some(ForegroundProcess::new(9, "vim"))
+        }
+    }
+
+    #[test]
+    fn tap_records_typing_resizes_and_output_and_passes_everything_on() {
+        let tab = 66_001;
+        let seen = Arc::new(Seen::default());
+        let handle = TapHandle { tab, inner: Box::new(Fake(seen.clone())) };
+        // A query reply or arrow key (ESC first) is not typing.
+        assert_eq!(handle.write(b"\x1b[A").unwrap(), 3);
+        assert!(times(tab).typed.is_none());
+        assert_eq!(handle.write(b"ls\r").unwrap(), 3);
+        assert!(times(tab).typed.is_some() && times(tab).input.is_none());
+        handle.resize(Viewport::new(80, 24, 8, 16).unwrap()).unwrap();
+        assert!(times(tab).input.is_some());
+        assert!(times(tab).output.is_none());
+        assert_eq!(handle.foreground(), Some(ForegroundProcess::new(9, "vim")));
+        assert!(times(tab).output.is_some());
+        assert_eq!(handle.try_wait().unwrap(), Some(ExitStatus::new(Some(0), None::<String>)));
+        handle.close();
+        assert_eq!(*seen.written.lock().unwrap(), b"\x1b[Als\r");
+        assert_eq!(*seen.resized.lock().unwrap(), 1);
+        assert!(*seen.closed.lock().unwrap());
+    }
+
+    #[test]
+    fn closed_tabs_are_forgotten() {
+        let (kept, closed) = (66_101, 66_102);
+        note_input(kept);
+        note_input(closed);
+        retain(|tab| tab != closed);
+        assert!(times(kept).input.is_some());
+        assert!(times(closed).input.is_none());
+    }
+}
