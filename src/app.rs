@@ -497,6 +497,15 @@ const MAX_ALERTS: usize = 100;
 
 impl CozzleApp {
     pub fn new(roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let restored = roots.is_empty();
+        let mut app = Self::build(roots, window, cx);
+        app.start(restored, window, cx);
+        app
+    }
+
+    /// The window's state from `roots` and the user settings file, with nothing started: no session
+    /// restore, quit hooks, CLI server, timers, watchers or terminals. Tests open the app with this alone.
+    fn build(roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = search_view::SearchUi::new(window, cx);
         let debug = debug_view::DebugUi::new(window, cx);
         let rename_input =
@@ -777,14 +786,21 @@ impl CozzleApp {
             updater,
         };
         let mut app = app;
-        app.load_ghostty(cx);
         app.settings = app.settings_for(usize::MAX);
+        app
+    }
+
+    /// Connects the built window to the user's environment: Ghostty config, the last session (when
+    /// `restored`), quit hooks, session saves, the CLI server, crash reports, watchers and terminals.
+    fn start(&mut self, restored: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_ghostty(cx);
+        self.settings = self.settings_for(usize::MAX);
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
-        if roots.is_empty() {
+        if restored {
             if let Some(saved) = crate::session::load() {
-                app.restore_session(&saved);
+                self.restore_session(&saved);
             }
-            app.ensure_workspace();
+            self.ensure_workspace();
         }
         // 창 닫기 단추와 종료(⌘Q·메뉴)는 저장하지 않은 탭이 있으면 먼저 묻는다.
         window.on_window_should_close(cx, {
@@ -832,7 +848,7 @@ impl CozzleApp {
         .detach();
         match crate::ipc::start() {
             Ok(server) => {
-                app.ipc_env = server.env;
+                self.ipc_env = server.env;
                 let requests = server.requests;
                 cx.spawn_in(window, async move |this, cx| {
                     while let Ok((request, reply)) = requests.recv().await {
@@ -846,11 +862,11 @@ impl CozzleApp {
                 })
                 .detach();
             }
-            Err(error) => app.alert(tr("app.alert.cli_server_failed"), error.to_string(), true),
+            Err(error) => self.alert(tr("app.alert.cli_server_failed"), error.to_string(), true),
         }
         // Reports a crash or hang of an earlier run left. Nothing is uploaded.
         if let Some((count, newest)) = crate::crash::take_new() {
-            app.push_alert(
+            self.push_alert(
                 Some(crate::notify::Target::Reveal(newest)),
                 tr("app.alert.crash_report").into(),
                 tr_args(
@@ -860,7 +876,7 @@ impl CozzleApp {
                 true,
             );
         }
-        app.reload_sessions(cx);
+        self.reload_sessions(cx);
         Self::watch_usage(cx);
         #[cfg(debug_assertions)]
         crate::test_input::start(window, cx);
@@ -1026,7 +1042,6 @@ impl CozzleApp {
         Self::watch_ai_edits(cx);
         Self::watch_agent_config(cx);
         // 업데이트로 다시 켰으면 다시 돌릴 명령·이어 열 세션이 있는 터미널을 보지 않아도 바로 띄운다.
-        let restored = roots.is_empty();
         cx.defer_in(window, move |this: &mut Self, window, cx| {
             let start: Vec<(usize, usize)> = this
                 .workspaces
@@ -1050,7 +1065,6 @@ impl CozzleApp {
                 crate::session::clear_restore();
             }
         });
-        app
     }
 
     /// 에이전트 구성을 보고 있는 동안 몇 초마다 다시 읽는다. 워크스페이스를 바꿔도 따라간다.
@@ -4128,6 +4142,10 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // Tests never start a shell or connect to the user's terminal host.
+        if cfg!(test) {
+            return false;
+        }
         // 그 탭의 워크스페이스 값을 쓴다. 셸·셸 인자는 사용자 설정에만 있다.
         let s = self.settings_for(w);
         let font = px(s.terminal_font_size);

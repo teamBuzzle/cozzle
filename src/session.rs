@@ -136,9 +136,16 @@ impl Restore {
 /// 다시 켤 때 터미널마다 남기는 스크롤백 줄 수.
 pub const SCROLLBACK_LINES: usize = 1000;
 
+#[cfg(not(test))]
 fn dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     Some(PathBuf::from(home).join(".config/cozzle"))
+}
+
+/// Tests never read or write the user's session and restore files.
+#[cfg(test)]
+fn dir() -> Option<PathBuf> {
+    Some(crate::settings::test_dir())
 }
 
 fn path() -> Option<PathBuf> {

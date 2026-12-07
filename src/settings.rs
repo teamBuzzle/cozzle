@@ -388,9 +388,38 @@ impl Default for Settings {
     }
 }
 
+#[cfg(not(test))]
 fn path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     Some(PathBuf::from(home).join(".config/cozzle/settings.json"))
+}
+
+/// Tests never read or write the user's settings file.
+#[cfg(test)]
+fn path() -> Option<PathBuf> {
+    Some(test_dir().join("settings.json"))
+}
+
+/// Stands in for `~/.config/cozzle` in test builds (`settings::path`, `session::dir`), so no test reads
+/// or writes the user's files. One folder per test thread keeps parallel tests apart; it is removed
+/// when the thread ends.
+#[cfg(test)]
+pub(crate) fn test_dir() -> PathBuf {
+    struct Dir(PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    thread_local! {
+        static DIR: Dir = Dir(std::env::temp_dir().join(format!(
+            "cozzle-test-config-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        )));
+    }
+    DIR.with(|d| d.0.clone())
 }
 
 /// 목록에 있는 값만 받는다. 없거나 모르는 값이면 기본값.

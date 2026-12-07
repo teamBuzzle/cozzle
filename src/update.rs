@@ -133,7 +133,8 @@ fn test_input() -> Option<String> {
 
 /// 자동 확인을 할지. 개발 빌드(디버그)는 테스트 주소를 줄 때만 한다.
 fn auto_allowed() -> bool {
-    !cfg!(debug_assertions) || override_url().is_some()
+    // Tests never reach the network.
+    !cfg!(test) && (!cfg!(debug_assertions) || override_url().is_some())
 }
 
 /// 받아도 되는 주소인지. 정해 둔 호스트의 HTTPS만. 디버그 빌드에서 테스트 주소를 주면 이 컴퓨터(127.0.0.1)의 HTTP도 받는다.

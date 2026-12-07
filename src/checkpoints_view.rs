@@ -699,3 +699,135 @@ mod tests {
         assert_eq!(at, std::time::Duration::from_millis(1_500));
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui::{self, AppWindow};
+    use super::Listing;
+    use crate::agent_ask::Choice;
+
+    /// A repository with one commit, open in the app; returns the window and its first tab's id.
+    fn open(cx: &mut TestAppContext, repo: &test_ui::Repo) -> (AppWindow, usize) {
+        repo.commit("a.txt", "one\n", "first");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        (app, tab)
+    }
+
+    /// Runs `checkpoint <args>` from `tab` and waits for the answer.
+    fn checkpoint(app: &AppWindow, cx: &mut TestAppContext, tab: usize, args: &[&str]) -> Result<serde_json::Value, String> {
+        let mut all = vec!["checkpoint"];
+        all.extend_from_slice(args);
+        let rx = app.command_later(cx, Some(tab), &all);
+        test_ui::settle(cx, app.window);
+        rx.try_recv().expect("answered")
+    }
+
+    fn take(app: &AppWindow, cx: &mut TestAppContext, tab: usize, prompt: &str) -> String {
+        let taken = checkpoint(app, cx, tab, &["take", "--prompt", prompt]).expect("taken");
+        taken["id"].as_str().expect("an id").to_owned()
+    }
+
+    #[gpui_kit::test]
+    fn take_lists_the_checkpoint_under_its_tab(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-take");
+        let (app, tab) = open(cx, &repo);
+        let id = take(&app, cx, tab, "fix the bug");
+        let listed = app.read(cx, |a, _| match a.checkpoints.lists.get(&a.workspaces[0].root) {
+            Some(Listing::List(list, _)) => list.iter().map(|c| c.id.clone()).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        });
+        assert_eq!(listed, std::slice::from_ref(&id));
+        let list = checkpoint(&app, cx, tab, &["list"]).unwrap();
+        assert_eq!(list[0]["id"], id.as_str());
+        assert_eq!(list[0]["this_tab"], true);
+        assert_eq!(list[0]["files_changed_since"], 0);
+    }
+
+    #[gpui_kit::test]
+    fn diff_lists_files_changed_since_the_checkpoint(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-diff");
+        let (app, tab) = open(cx, &repo);
+        let id = take(&app, cx, tab, "edit");
+        std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+        let diff = checkpoint(&app, cx, tab, &["diff", &id]).unwrap();
+        assert_eq!(diff[0]["path"], "a.txt");
+        assert!(checkpoint(&app, cx, tab, &["diff", "no-such-id"]).is_err());
+    }
+
+    #[gpui_kit::test]
+    fn restore_waits_for_the_user_and_puts_the_file_back(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-restore");
+        let (app, tab) = open(cx, &repo);
+        let id = take(&app, cx, tab, "edit");
+        std::fs::write(repo.work.join("a.txt"), "agent broke it\n").unwrap();
+        let rx = app.command_later(cx, Some(tab), &["checkpoint", "restore", &id]);
+        assert!(rx.try_recv().is_err(), "nothing changes before the user answers");
+        let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("an ask card");
+        app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+        let done = rx.try_recv().expect("answered").expect("restored");
+        assert_eq!(done["files"], 1);
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "one\n");
+        assert!(app.read(cx, |a, _| !a.alerts[0].failed));
+    }
+
+    #[gpui_kit::test]
+    fn declined_restore_leaves_files_alone(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-deny");
+        let (app, tab) = open(cx, &repo);
+        let id = take(&app, cx, tab, "edit");
+        std::fs::write(repo.work.join("a.txt"), "keep me\n").unwrap();
+        let rx = app.command_later(cx, Some(tab), &["checkpoint", "restore", &id]);
+        let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("an ask card");
+        app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Deny, cx));
+        assert!(rx.try_recv().expect("answered").is_err());
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "keep me\n");
+    }
+
+    #[gpui_kit::test]
+    fn restore_of_an_unknown_checkpoint_fails_at_once(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-unknown");
+        let (app, tab) = open(cx, &repo);
+        assert!(app.command(cx, Some(tab), &["checkpoint", "restore", "nope"]).is_err());
+        assert!(app.command(cx, Some(tab), &["checkpoint", "bogus"]).is_err());
+        assert!(app.read(cx, |a, _| a.asks.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn without_a_calling_tab_checkpoints_are_refused(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-nocaller");
+        let (app, _) = open(cx, &repo);
+        assert!(app.command(cx, None, &["checkpoint", "list"]).is_err());
+    }
+
+    #[gpui_kit::test]
+    fn take_outside_git_is_skipped(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("cozzle-ui-cp-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = test_ui::open_app(cx, &[&dir]);
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        let taken = checkpoint(&app, cx, tab, &["take", "--prompt", "x"]).unwrap();
+        assert!(taken["skipped"].is_string());
+        assert!(app.read(cx, |a, _| matches!(a.checkpoints.lists.get(&a.workspaces[0].root), Some(Listing::NotRepo))));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn changes_open_and_close_under_a_checkpoint(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-changes");
+        let (app, tab) = open(cx, &repo);
+        let id = take(&app, cx, tab, "edit");
+        std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+        let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+        app.act(cx, |a, _, cx| a.toggle_checkpoint_changes(root.clone(), id.clone(), cx));
+        let files = app.read(cx, |a, _| match &a.checkpoints.open {
+            Some((_, Some(Ok(files)))) => files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        });
+        assert_eq!(files, ["a.txt"]);
+        app.act(cx, |a, _, cx| a.toggle_checkpoint_changes(root, id, cx));
+        assert!(app.read(cx, |a, _| a.checkpoints.open.is_none()));
+    }
+}
