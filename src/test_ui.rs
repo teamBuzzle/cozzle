@@ -360,18 +360,22 @@ impl gpui_cn::terminal::ByteHandle for FakeHandle {
     }
 }
 
-/// Output of the fake shell in tab `tab`, as a program would print it.
-pub(crate) fn shell_says(tab: usize, text: &str) {
-    // The engine starts the source on its own thread, so the sink can come a moment after the tab.
+/// The sink of tab `tab`'s fake terminal. The engine starts the source on its own thread, so the
+/// sink can come a moment after the tab.
+fn sink(tab: usize) -> gpui_cn::terminal::ByteSink {
     let start = std::time::Instant::now();
-    let sink = loop {
+    loop {
         if let Some(sink) = fake(tab, |io| io.sink.clone()) {
-            break sink;
+            return sink;
         }
         assert!(start.elapsed() < std::time::Duration::from_secs(5), "the tab's terminal started");
         std::thread::sleep(std::time::Duration::from_millis(5));
-    };
-    sink.write(text.as_bytes());
+    }
+}
+
+/// Output of the fake shell in tab `tab`, as a program would print it.
+pub(crate) fn shell_says(tab: usize, text: &str) {
+    sink(tab).write(text.as_bytes());
 }
 
 /// Puts `name` (`claude`, `vim`) in front of the fake shell of tab `tab` as process `pid`, as if
@@ -391,13 +395,9 @@ pub(crate) fn typed(tab: usize) -> String {
 
 /// Ends the fake shell of tab `tab` with `code`.
 pub(crate) fn shell_exits(tab: usize, code: i32) {
-    let sink = fake(tab, |io| {
-        io.exit = Some(code);
-        io.sink.clone()
-    });
-    if let Some(sink) = sink {
-        sink.finished();
-    }
+    let sink = sink(tab);
+    fake(tab, |io| io.exit = Some(code));
+    sink.finished();
 }
 
 /// Runs the window until `done` holds; terminal output arrives from the engine's own thread.
