@@ -39,7 +39,6 @@
   "agent.subagent.more_lines": "… +{n} lignes",
   "agent.subagent.read_only": "Lecture seule",
   "agent.subagent.read_only_badge": "Lecture seule · les sous-agents n'acceptent pas de saisie",
-  "agent.subagent.running": "En cours",
   "agent.subagent.failed": "Échec",
   "agent.subagent.cancelled": "Annulé",
   "agent.subagent.unknown": "Inconnu",
