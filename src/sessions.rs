@@ -1383,6 +1383,67 @@ mod tests {
     }
 }
 
+/// Finding session records from a live process and from a session info file, under a temporary home.
+#[cfg(test)]
+mod pid_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_session_is_the_rollout_its_process_holds_open() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::codex_session_is_the_rollout_its_process_holds_open"
+        )) else {
+            return;
+        };
+        let day = home.join(".codex/sessions/2026/12/08");
+        fs::create_dir_all(&day).expect("temp home is writable");
+        let rollout = day.join("rollout-2026-12-08-a.jsonl");
+        fs::write(&rollout, "{}\n").expect("temp home is writable");
+        fs::write(day.join("notes.txt"), "").expect("temp home is writable");
+        // A process of ours standing in for Codex, with the record open as its input.
+        let mut codex = std::process::Command::new("sleep")
+            .arg("30")
+            .stdin(fs::File::open(&rollout).expect("just written"))
+            .spawn()
+            .expect("sleep runs");
+        let pid = codex.id();
+        let found = codex_pid_session(pid);
+        let _ = codex.kill();
+        let _ = codex.wait();
+        assert_eq!(found, Some(dunce::canonicalize(&rollout).expect("exists")));
+        // Asked again within a moment, the answer comes from the short cache.
+        assert_eq!(codex_pid_session(pid), found);
+        // A process without a record has none.
+        assert_eq!(codex_pid_session(std::process::id()), None);
+    }
+
+    #[test]
+    fn claude_session_file_is_found_even_under_a_renamed_project_folder() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::claude_session_file_is_found_even_under_a_renamed_project_folder"
+        )) else {
+            return;
+        };
+        let id = "0b5c3a7e-1111-4222-8333-944455556666";
+        let info = serde_json::json!({"sessionId": id, "cwd": "/work/app"});
+        let expected = claude_project_dir(&home.join(".claude"), Path::new("/work/app")).join(format!("{id}.jsonl"));
+        // Nowhere yet: the computed place.
+        assert_eq!(claude_pid_session(&info, Path::new("/elsewhere")), Some(expected.clone()));
+        let moved = home.join(".claude/projects/renamed");
+        fs::create_dir_all(&moved).expect("temp home is writable");
+        fs::write(moved.join(format!("{id}.jsonl")), "").expect("temp home is writable");
+        assert_eq!(claude_pid_session(&info, Path::new("/elsewhere")), Some(moved.join(format!("{id}.jsonl"))));
+        fs::create_dir_all(expected.parent().expect("a folder")).expect("writable");
+        fs::write(&expected, "").expect("writable");
+        assert_eq!(claude_pid_session(&info, Path::new("/elsewhere")), Some(expected));
+        // An id that could leave the folder is refused.
+        assert_eq!(claude_pid_session(&serde_json::json!({"sessionId": "../x"}), Path::new("/")), None);
+    }
+}
+
 #[cfg(test)]
 mod prop_tests {
     use super::*;
