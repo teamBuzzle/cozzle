@@ -78,6 +78,14 @@ Each release is built by the release workflow from a tagged commit on macOS, Lin
 
 - cargo-deny runs again on the tagged source before publishing; a release with a known vulnerability or a dependency outside `deny.toml` is not published.
 - `SHA256SUMS.txt` is signed with the team's Ed25519 key, and **Update Now** and the install script refuse files that do not match it. See [Update signatures](Security-and-Privacy.md#update-signatures).
+- `SHA256SUMS.txt` also has a keyless [Sigstore](https://docs.sigstore.dev) signature, `SHA256SUMS.txt.sigstore.json`, recorded in the public Rekor transparency log. Check it with [cosign](https://github.com/sigstore/cosign), then check the files against the checksums:
+
+  ```sh
+  cosign verify-blob SHA256SUMS.txt --bundle SHA256SUMS.txt.sigstore.json \
+    --certificate-identity-regexp '^https://github.com/teamBuzzle/cozzle/.github/workflows/release.yml@refs/heads/main$' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  sha256sum -c SHA256SUMS.txt --ignore-missing
+  ```
 - Every release file has GitHub build provenance, checked with `gh attestation verify` as shown above.
 - Every release also has SLSA Build Level 3 provenance, `cozzle-<tag>.intoto.jsonl`. It is made by the [SLSA generic generator](https://github.com/slsa-framework/slsa-github-generator), a reusable workflow that signs the provenance outside this repository's own steps, and it names every other release file by its SHA-256. Check a file with [slsa-verifier](https://github.com/slsa-framework/slsa-verifier):
 

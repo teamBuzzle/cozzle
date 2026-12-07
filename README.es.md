@@ -258,7 +258,7 @@ Todos los atajos, y las teclas para Linux y Windows, están en [Keyboard shortcu
 - **Las dependencias** se comprueban con cargo-deny contra la base de avisos de RustSec y una lista de licencias compatibles con MIT, y solo vienen de crates.io. Dependabot propone actualizaciones cada semana.
 - **Análisis estático** con CodeQL, y cada semana OpenSSF Scorecard puntúa las prácticas de seguridad del repositorio (insignia de arriba).
 - **Pruebas de propiedades y fuzzing** envían entradas aleatorias a los analizadores que leen datos externos (salida de Git, respuestas de servidores, URL remotas, fragmentos), para que una entrada malformada no pueda bloquear la app.
-- **Las versiones** las compila el flujo de publicación, con sumas de verificación firmadas, procedencia SLSA Build Level 3 y un SBOM CycloneDX.
+- **Las versiones** las compila el flujo de publicación, con sumas de verificación firmadas, una firma Sigstore, procedencia SLSA Build Level 3 y un SBOM CycloneDX.
 
 Detalles: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
 
