@@ -76,6 +76,7 @@ Drag the edge of a sidebar to resize it. Press `⌘B` or `⌥⌘B` to hide it.
 - [Settings](Settings.md)
 - [Security and privacy](Security-and-Privacy.md)
 - [Reliability and supply chain](Reliability-and-Supply-Chain.md): CI, dependency and release checks
+- [Enterprise and security review](Enterprise-and-Security-Review.md): one page for a company security questionnaire
 - [For organizations](For-Organizations.md): managed policy, audit log, proxy
 - [Platform support](Platform-Support.md)
 - [FAQ and troubleshooting](FAQ.md)

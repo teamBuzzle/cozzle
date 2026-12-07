@@ -11,6 +11,8 @@
   <a href="https://codecov.io/gh/teamBuzzle/cozzle"><img src="https://codecov.io/gh/teamBuzzle/cozzle/graph/badge.svg" alt="Test coverage"></a>
   <a href="https://api.reuse.software/info/github.com/teamBuzzle/cozzle"><img src="https://api.reuse.software/badge/github.com/teamBuzzle/cozzle" alt="REUSE compliant"></a>
   <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
+  <a href="https://github.com/teamBuzzle/cozzle/releases"><img src="https://img.shields.io/github/downloads/teamBuzzle/cozzle/total?label=downloads" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
@@ -272,6 +274,8 @@ Detalles: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.
 - **Funciona detrás de un proxy de empresa.** Los terminales conservan tu proxy y tus certificados, y la búsqueda de actualizaciones de cozzle sigue el proxy del sistema.
 
 Cómo configurarlo, con archivos de ejemplo: [For organizations](docs/wiki/For-Organizations.md).
+
+Cuestionario de seguridad: [Enterprise and security review](docs/wiki/Enterprise-and-Security-Review.md).
 
 ## Compilar desde el código fuente
 

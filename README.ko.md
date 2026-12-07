@@ -11,6 +11,8 @@
   <a href="https://codecov.io/gh/teamBuzzle/cozzle"><img src="https://codecov.io/gh/teamBuzzle/cozzle/graph/badge.svg" alt="Test coverage"></a>
   <a href="https://api.reuse.software/info/github.com/teamBuzzle/cozzle"><img src="https://api.reuse.software/badge/github.com/teamBuzzle/cozzle" alt="REUSE compliant"></a>
   <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
+  <a href="https://github.com/teamBuzzle/cozzle/releases"><img src="https://img.shields.io/github/downloads/teamBuzzle/cozzle/total?label=downloads" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
@@ -272,6 +274,8 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - **회사 프록시 뒤에서도 동작.** 터미널은 프록시와 인증서 설정을 그대로 받고, cozzle의 업데이트 확인은 시스템 프록시를 따릅니다.
 
 설정 방법과 예시 파일: [조직에서 쓰기](docs/wiki/For-Organizations-ko.md).
+
+보안 설문: [기업 보안 검토](docs/wiki/Enterprise-and-Security-Review-ko.md).
 
 ## 소스에서 빌드
 
