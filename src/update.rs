@@ -1238,7 +1238,7 @@ mod tests {
     // `super::*`는 gpui의 `test` 속성까지 가져와 표준 `#[test]`를 가린다.
     use super::{
         ASSET_SUFFIX, Flow, Interrupted, RELEASES, Stage, Value, allowed_url, arch_suffix, current,
-        UPDATE_KEY, expected_sum, fetch_latest, fresh_file, parse_release, parse_version,
+        UPDATE_KEY, expected_sum, fetch_latest, parse_release, parse_version,
         plain_line, primary_last, sha256, signed_sum,
     };
     use serde_json::json;
@@ -1489,7 +1489,7 @@ mod tests {
         std::fs::write(&victim, "keep").unwrap();
         let dest = root.join("x.part");
         std::os::unix::fs::symlink(&victim, &dest).unwrap();
-        fresh_file(&dest).unwrap();
+        super::fresh_file(&dest).unwrap();
         assert!(!std::fs::symlink_metadata(&dest).unwrap().is_symlink());
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
         // A shared folder (not 0700) is refused.

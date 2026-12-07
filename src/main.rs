@@ -1,5 +1,8 @@
 // Windows 릴리스 빌드는 창 앱으로 띄워 뒤에 콘솔 창이 같이 뜨지 않게 한다.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// Code behind macOS-only features (browser dialogs, containers, remote control paths) is unused on
+// Linux and Windows; CI runs Clippy with -D warnings on all three.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 // 앱은 답하기만 쓰고, 훅 입력 줄이기는 cozzle-cli가 쓴다.
 #[allow(dead_code)]

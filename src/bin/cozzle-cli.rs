@@ -3,6 +3,10 @@
 //! 앱이 터미널에 넣어 준 `COZZLE_ADDR`·`COZZLE_TOKEN`이 있어야 동작한다.
 //! 요청은 JSON 한 줄로 보내고, 받은 JSON 값은 TOON으로 바꿔 찍는다.
 
+// Code behind macOS-only features (the tmux shim and unix terminal host) is unused on
+// Linux and Windows; CI runs Clippy with -D warnings on all three.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::process::ExitCode;
@@ -959,6 +963,7 @@ fn other_agent_hook(agent: &str, ppid: Option<&str>) {
     let Ok(value) = serde_json::from_slice::<Value>(&input) else {
         return;
     };
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut pids: Vec<u32> = ppid.and_then(|p| p.parse().ok()).into_iter().collect();
     #[cfg(unix)]
     pids.push(std::os::unix::process::parent_id());
@@ -1093,6 +1098,7 @@ fn agent_hook(ppid: Option<&str>) {
     let Ok(value) = serde_json::from_slice::<Value>(&input) else {
         return;
     };
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut pids: Vec<u32> = ppid.and_then(|p| p.parse().ok()).into_iter().collect();
     // 셸이 이 명령으로 바로 바뀌었으면 우리 부모가 Claude Code다.
     #[cfg(unix)]
