@@ -407,6 +407,8 @@ pub(crate) fn wait_until(
         }
         assert!(start.elapsed() < LIMIT, "timed out waiting for the window");
         std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
 
 /// A program `cargo test` builds next to this test binary from `tests/<name>.rs`.
 pub(crate) fn test_program(name: &str) -> PathBuf {
