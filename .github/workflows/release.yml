@@ -315,13 +315,8 @@ jobs:
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.0
-      - name: Install Rust
-        # arm64 러너 이미지에 Rust가 없을 수 있다.
-        run: |
-          if ! command -v cargo >/dev/null; then
-            curl -fsSL --proto '=https' https://sh.rustup.rs | sh -s -- -y --profile minimal
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          fi
+      # The arm64 runner image may have no Rust. A pinned action instead of `curl | sh`.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build
         run: cargo build --release --locked

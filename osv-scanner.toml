@@ -1,0 +1,64 @@
+# Advisories that OSV-Scanner (and the OpenSSF Scorecard Vulnerabilities check) reports in Cargo.lock
+# but that cozzle cannot fix by updating: each is an unmaintained or unsound crate reached only
+# through gpui, wry or the Linux GTK/D-Bus stack, with no fixed version upstream. cargo-deny in CI
+# (deny.toml) still fails on any real vulnerability. Review these when the upstream crates move.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono unmaintained notice; transitive, no replacement available upstream"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0057"
+reason = "fxhash unmaintained; transitive through gpui"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0429"
+reason = "glib 0.18 iterator unsoundness; Linux GTK stack of wry, cozzle does not use the affected iterators"
+
+[[IgnoredVulns]]
+id = "GHSA-wrw7-89jp-8q8g"
+reason = "Same advisory as RUSTSEC-2024-0429"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0384"
+reason = "instant unmaintained; transitive"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "paste unmaintained; build-time proc macro, transitive"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0370"
+reason = "proc-macro-error unmaintained; build-time proc macro, transitive"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0097"
+reason = "rand 0.7 unsound only with a custom logger calling rand::rng(); cozzle installs no such logger"
+
+[[IgnoredVulns]]
+id = "GHSA-cq8v-f236-94qc"
+reason = "Same advisory as RUSTSEC-2026-0097"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0134"
+reason = "rustls-pemfile unmaintained; transitive"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0206"
+reason = "rustybuzz unmaintained; text shaping inside gpui"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+reason = "ttf-parser unmaintained; font parsing inside gpui"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+reason = "zbus_names unmaintained; Linux D-Bus stack (keyring, portals)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+reason = "zvariant unmaintained; Linux D-Bus stack"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+reason = "zvariant_derive unmaintained; Linux D-Bus stack"

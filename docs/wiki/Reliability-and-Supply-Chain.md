@@ -47,6 +47,7 @@ Every push to `main` and every pull request runs these checks.[^ci]
 | Clippy | `cargo clippy --all-targets -- -D warnings` on all three systems: any lint warning fails the run. Two style lints are off on purpose, with the reason, in `Cargo.toml`. |
 | cargo-deny | Checks every dependency against the RustSec advisory database and the license, ban and source rules in `deny.toml` ([below](#dependency-rules)).[^deny] |
 | CodeQL | Static analysis of the Rust code. Findings go to the repository's code scanning alerts.[^codeql] |
+| Property tests | Part of `cargo test`: random input for the parsers that read outside data (Git output, language server responses, remote URLs, snippets, settings) checks that they never panic and that reading and writing back gives the same text. Fuzz targets for the most exposed parsers live in `fuzz/` and are run by maintainers (see `docs/MAINTAINING.md`). |
 
 The workflows use a read-only token unless a job needs more, and every third-party action is pinned to a full commit hash.
 
@@ -62,6 +63,7 @@ The workflows use a read-only token unless a job needs more, and every third-par
 `deny.toml` sets what a dependency may be.[^deny]
 
 - **Advisories.** A crate with a RustSec vulnerability fails the check. Unmaintained or unsound crates fail when cozzle's tree reaches them, and yanked versions are reported. An advisory can only be ignored in `deny.toml` with a written reason and a review date; there are none today.
+- **OSV and Scorecard.** `osv-scanner.toml` lists the unmaintained or unsound crates that only gpui, the web view or the Linux GTK and D-Bus stack pull in and that have no fixed version yet, each with a reason, so they do not hide a new finding. cargo-deny still fails on any real vulnerability.
 - **Licenses.** Only licenses that can ship inside an MIT program are allowed: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0 (file-level, unmodified crates) and CDLA-Permissive-2.0 (the CA certificate list). The one exception is the JetBrains Mono font crate under OFL-1.1, which allows bundling a font with software.
 - **Sources.** Crates come only from crates.io. A git dependency must be allowed in `deny.toml` on purpose.
 

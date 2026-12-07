@@ -255,6 +255,7 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 - **プッシュとプルリクエストのたびに** macOS、Linux、Windows でビルドとテストを行い、警告をエラーとして扱う Clippy を実行します。
 - **依存関係**は cargo-deny で RustSec のアドバイザリデータベースと MIT に合うライセンス許可リストに照らして検査し、crates.io からのみ取得します。Dependabot が毎週更新を提案します。
 - **静的解析**は CodeQL で行い、OpenSSF Scorecard がリポジトリのセキュリティ慣行を毎週採点します（上のバッジ）。
+- **プロパティテストとファジング**で、外部データを読むパーサー（Git の出力、サーバーの応答、リモート URL、スニペット）にランダムな入力を与え、不正な入力でアプリが落ちないようにしています。
 - **リリース**はリリースワークフローがビルドし、署名付きチェックサムと GitHub のビルド証明が付きます。
 
 詳細：[Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md)。

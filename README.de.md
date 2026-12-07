@@ -255,6 +255,7 @@ Alle Tastenkürzel und die Tasten für Linux und Windows stehen im Wiki unter [K
 - **Bei jedem Push und Pull Request** wird cozzle auf macOS, Linux und Windows gebaut und getestet, und Clippy läuft mit Warnungen als Fehler.
 - **Abhängigkeiten** prüft cargo-deny gegen die RustSec-Advisory-Datenbank und eine zu MIT passende Lizenz-Positivliste; sie kommen nur von crates.io. Dependabot schlägt wöchentlich Updates vor.
 - **Statische Analyse** mit CodeQL, und OpenSSF Scorecard bewertet wöchentlich die Sicherheitspraktiken des Repositorys (Badge oben).
+- **Property-Tests und Fuzzing** schicken zufällige Eingaben an die Parser, die externe Daten lesen (Git-Ausgabe, Serverantworten, Remote-URLs, Snippets), damit fehlerhafte Eingaben die App nicht abstürzen lassen.
 - **Releases** baut der Release-Workflow, mit signierten Prüfsummen und GitHub-Build-Provenienz.
 
 Details: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).

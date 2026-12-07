@@ -255,6 +255,7 @@ All shortcuts, and the keys for Linux and Windows, are in [Keyboard shortcuts](d
 - **Every push and pull request** builds and tests cozzle on macOS, Linux and Windows, and runs Clippy with warnings as errors.
 - **Dependencies** are checked with cargo-deny against the RustSec advisory database and a license allowlist that fits MIT, and come only from crates.io. Dependabot proposes updates weekly.
 - **Static analysis** with CodeQL, and a weekly OpenSSF Scorecard of the repository's security practices (badge above).
+- **Property tests and fuzzing** throw random input at the parsers that read outside data (Git output, server responses, remote URLs, snippets), so a malformed input cannot crash the app.
 - **Releases** are built by the release workflow, with signed checksums and GitHub build provenance.
 
 Details: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).

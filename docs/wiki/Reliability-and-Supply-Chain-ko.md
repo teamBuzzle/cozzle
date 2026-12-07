@@ -47,6 +47,7 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 | Clippy | 세 시스템 모두에서 `cargo clippy --all-targets -- -D warnings`. 린트 경고가 하나라도 있으면 실패합니다. 일부러 끈 스타일 린트 두 개는 이유와 함께 `Cargo.toml`에 있습니다. |
 | cargo-deny | 모든 의존성을 RustSec 보안 권고 데이터베이스와 `deny.toml`의 라이선스·금지·출처 규칙에 비춰 검사합니다([아래](#의존성-규칙)).[^deny] |
 | CodeQL | Rust 코드 정적 분석. 찾은 문제는 저장소의 코드 스캐닝 알림에 올라갑니다.[^codeql] |
+| 속성 테스트 | `cargo test`에 포함됩니다. 바깥 데이터를 읽는 파서(Git 출력, 언어 서버 응답, 원격 URL, 스니펫, 설정)에 무작위 입력을 넣어 패닉하지 않는지, 읽었다가 다시 쓰면 같은 글이 되는지 확인합니다. 가장 노출된 파서의 퍼징 대상은 `fuzz/`에 있고 관리자가 돌립니다(`docs/MAINTAINING.md`). |
 
 워크플로는 작업에 더 필요하지 않으면 읽기 전용 토큰을 쓰고, 외부 액션은 모두 전체 커밋 해시로 고정합니다.
 
@@ -62,6 +63,7 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 `deny.toml`이 의존성이 갖춰야 할 조건을 정합니다.[^deny]
 
 - **보안 권고.** RustSec 취약점이 있는 크레이트는 검사에서 실패합니다. 관리되지 않거나 건전하지 않은(unsound) 크레이트는 cozzle의 의존성 트리가 닿을 때 실패하고, 회수(yank)된 버전은 경고로 알립니다. 권고를 무시하려면 `deny.toml`에 이유와 재검토 날짜를 적어야 하며, 지금은 하나도 없습니다.
+- **OSV와 Scorecard.** gpui, 웹 뷰, Linux GTK·D-Bus 스택만 끌어오고 아직 고친 버전이 없는 관리 중단·건전하지 않은 크레이트는 `osv-scanner.toml`에 이유와 함께 적어, 새로 생긴 문제가 묻히지 않게 합니다. 실제 취약점은 여전히 cargo-deny가 실패로 막습니다.
 - **라이선스.** MIT 프로그램에 함께 담을 수 있는 라이선스만 허용합니다: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0(파일 단위, 수정하지 않은 크레이트), CDLA-Permissive-2.0(CA 인증서 목록). 예외는 OFL-1.1을 쓰는 JetBrains Mono 글꼴 크레이트 하나이며, OFL은 글꼴을 소프트웨어에 함께 담는 것을 허용합니다.
 - **출처.** 크레이트는 crates.io에서만 받습니다. git 의존성은 `deny.toml`에서 일부러 허용해야 합니다.
 
