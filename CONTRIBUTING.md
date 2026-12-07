@@ -1,6 +1,6 @@
 # Contributing
 
-cozzle is built by the Buzzle team. **Pull requests from outside the team are closed automatically.** Issues are how you shape cozzle: a clear issue usually turns into a fix faster than a pull request would.
+cozzle is built by the Buzzle team. **Only team members can open pull requests; the repository does not accept them from outside the team.** Issues are how you shape cozzle: a clear issue usually turns into a fix faster than a pull request would.
 
 - **Bug report** — something doesn't work as expected.
 - **Feature request** — an idea or a change you'd like.
