@@ -1673,7 +1673,9 @@ mod server_tests {
     use ring::signature::{Ed25519KeyPair, KeyPair as _};
     use serde_json::json;
 
-    use super::install::{self, Method, Progress};
+    use super::install::Progress;
+    #[cfg(unix)]
+    use super::install::{self, Method};
     use super::{Release, current, fetch_latest, fetch_to, sha256, show, tr};
 
     /// Path → (status, extra header lines, body).
