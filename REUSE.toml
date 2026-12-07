@@ -1,0 +1,19 @@
+version = 1
+
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 teamBuzzle"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "vendor/gpui-component/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2024 - 2026 Longbridge <https://longbridge.com>"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ".claude/skills/okf-generate/**"
+precedence = "override"
+SPDX-FileCopyrightText = "Open Knowledge Format contributors"
+SPDX-License-Identifier = "Apache-2.0"
