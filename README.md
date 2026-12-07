@@ -272,6 +272,8 @@ Details: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.m
 
 How to set it up, with example files: [For organizations](docs/wiki/For-Organizations.md).
 
+Security questionnaire: [Enterprise and security review](docs/wiki/Enterprise-and-Security-Review.md).
+
 ## Build from source
 
 Requires a recent stable Rust toolchain (edition 2024).

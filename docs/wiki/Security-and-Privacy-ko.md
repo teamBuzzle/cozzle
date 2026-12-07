@@ -77,7 +77,7 @@ cozzle이 스스로 보내는 요청은 프로필 이미지와 업데이트 확�
 |---|---|---|
 | Git 그래프 탭에서 커밋 작성자 이미지를 처음 받을 때 | `www.gravatar.com` | 작성자 이메일의 MD5 해시 |
 | 〃 (작성자가 GitHub noreply 주소일 때) | `avatars.githubusercontent.com`, `github.com` | 주소에 이미 들어 있는 GitHub 사용자 번호나 로그인 |
-| 〃 (저장소 `origin`이 github.com일 때) | `GET https://api.github.com/repos/<소유자>/<저장소>/commits?per_page=100`, 찾지 못한 작성자는 10명까지 `&sha=<해시>`로 한 번 더. 받은 주소의 이미지는 `avatars.githubusercontent.com` | 저장소 이름과 커밋 해시. 이메일과 로그인 토큰은 보내지 않습니다 |
+| 〃 (저장소 `origin`이 github.com일 때) | `GET https://api.github.com/repos/<소유자>/<저장소>/commits?per_page=100`, 찾지 못한 작성자는 10명까지 `&sha=<해시>`로 한 번 더. 받은 주소의 이미지는 `avatars.githubusercontent.com` | 저장소 이름과 커밋 해시. 이메일은 보내지 않습니다. cozzle이 직접 로그인 토큰을 붙이지는 않지만, `gh`가 설치되어 있으면 `gh api`를 먼저 쓰므로 `gh`에 로그인되어 있으면 그 로그인이 요청에 쓰입니다. 없으면 `curl`이 로그인 없이 보냅니다 |
 | 켜고 10초 뒤, 그 뒤 6시간마다, 메뉴에서 **업데이트 확인…**을 누를 때 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | 없음. 로그인 정보 없이 `User-Agent: cozzle/<버전>` 헤더만 붙습니다 |
 | 업데이트 카드에서 **지금 업데이트**를 누를 때 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | 없음. 릴리스 zip(Linux는 `.tar.gz`), `SHA256SUMS.txt`, `SHA256SUMS.txt.sig`를 받습니다 |
 | 소스에서 빌드한 앱의 업데이트 카드에서 **설치**를 누를 때 | `raw.githubusercontent.com`, 이어서 위 릴리스 호스트 | 없음. 눈에 보이는 터미널 탭에서 `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh \| sh`를 실행합니다 |

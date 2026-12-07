@@ -272,6 +272,8 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 
 설정 방법과 예시 파일: [조직에서 쓰기](docs/wiki/For-Organizations-ko.md).
 
+보안 설문: [기업 보안 검토](docs/wiki/Enterprise-and-Security-Review-ko.md).
+
 ## 소스에서 빌드
 
 최신 안정 Rust 툴체인(edition 2024)이 필요합니다.

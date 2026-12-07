@@ -35,6 +35,7 @@ English pages are the default. Each page has a Korean version with the suffix `-
 
 * [Security and privacy](Security-and-Privacy.md) - What cozzle sends over the network, what it keeps on disk, how the CLI channel is protected, and the license terms.
 * [Reliability and supply chain](Reliability-and-Supply-Chain.md) - Which automated checks run on cozzle's code, dependencies and releases (3-OS build and test, Clippy, cargo-deny with RustSec, CodeQL, OpenSSF Scorecard, Dependabot, signed releases), and how to verify a download.
+* [Enterprise and security review](Enterprise-and-Security-Review.md) - One page for a company security questionnaire: what cozzle sends and where, what it stores, admin controls, supply chain evidence and how to verify a download, vulnerability handling, licenses, and the known limitations.
 * [For organizations](For-Organizations.md) - Managed policy (macOS profile, Windows registry, Linux file), the local audit log and its schema, proxy and company root certificates.
 * [Feedback and issues](Feedback-and-Issues.md) - How to report bugs, request features, ask questions and report security problems, and what the issue labels mean.
 * [Releases and versioning](Releases-and-Versioning.md) - For team members: when releases are made, how versions are chosen, and the commit message format.
@@ -59,6 +60,7 @@ English pages are the default. Each page has a Korean version with the suffix `-
 * [지원 플랫폼](Platform-Support-ko.md) - macOS, Linux, Windows에서 되는 것과 macOS에서만 되는 기능의 까닭.
 * [보안과 개인정보](Security-and-Privacy-ko.md) - cozzle이 네트워크로 보내는 것, 디스크에 남기는 것, CLI 통로를 지키는 방식, 라이선스 조건을 정리합니다.
 * [신뢰성과 공급망](Reliability-and-Supply-Chain-ko.md) - cozzle의 코드, 의존성, 릴리스에 도는 자동 검사(3개 OS 빌드·테스트, Clippy, cargo-deny와 RustSec, CodeQL, OpenSSF Scorecard, Dependabot, 서명된 릴리스)와 받은 파일 확인 방법.
+* [기업 보안 검토](Enterprise-and-Security-Review-ko.md) - 회사 보안 설문에 한 페이지로 답하는 문서: cozzle이 무엇을 어디로 보내는지, 무엇을 저장하는지, 관리자 제어, 공급망 증거와 다운로드 확인, 취약점 대응, 라이선스, 알려진 한계.
 * [조직에서 쓰기](For-Organizations-ko.md) - 관리 정책(macOS 프로필, Windows 레지스트리, Linux 파일), 로컬 감사 기록과 형식, 프록시와 회사 루트 인증서.
 * [제보와 이슈](Feedback-and-Issues-ko.md) - 버그 제보, 기능 요청, 문의, 보안 문제 제보 방법과 이슈 라벨의 뜻을 정리합니다.
 * [릴리스와 버전](Releases-and-Versioning-ko.md) - 팀원용: 릴리스가 나오는 때, 버전이 정해지는 규칙, 커밋 메시지 형식을 다룹니다.

@@ -272,6 +272,8 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 
 設定方法とサンプルファイル: [For organizations](docs/wiki/For-Organizations.md)。
 
+セキュリティ質問票向け：[Enterprise and security review](docs/wiki/Enterprise-and-Security-Review.md)。
+
 ## ソースからビルド
 
 最新の安定版 Rust ツールチェーン（edition 2024）が必要です。

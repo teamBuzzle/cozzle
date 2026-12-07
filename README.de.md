@@ -272,6 +272,8 @@ Details: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.m
 
 Einrichtung mit Beispieldateien: [For organizations](docs/wiki/For-Organizations.md).
 
+Sicherheitsfragebogen: [Enterprise and security review](docs/wiki/Enterprise-and-Security-Review.md).
+
 ## Aus dem Quellcode bauen
 
 Benötigt wird eine aktuelle stabile Rust-Toolchain (Edition 2024).

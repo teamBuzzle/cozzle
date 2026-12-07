@@ -272,6 +272,8 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 
 设置方法和示例文件：[For organizations](docs/wiki/For-Organizations.md)。
 
+安全问卷：[Enterprise and security review](docs/wiki/Enterprise-and-Security-Review.md)。
+
 ## 从源码构建
 
 需要较新的稳定版 Rust 工具链（edition 2024）。
