@@ -771,3 +771,133 @@ mod tests {
         assert_eq!(target(&rows, 0, 50.), 1);
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui::{self, AppWindow};
+    use super::{DraggedTab, ListDrag, RenamePlace};
+    use crate::pane_tree::Edge;
+    use crate::shortcuts::NewTerminal;
+
+    fn three_tabs(cx: &mut TestAppContext, repo: &test_ui::Repo) -> (AppWindow, Vec<usize>) {
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, NewTerminal);
+        app.dispatch(cx, NewTerminal);
+        let ids = app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|t| t.id).collect());
+        (app, ids)
+    }
+
+    fn dragged(app: &AppWindow, cx: &mut TestAppContext, id: usize, place: RenamePlace) -> DraggedTab {
+        let (index, pane) = app.read(cx, move |a, _| {
+            let (w, t) = a.find_tab(id).expect("open");
+            (t, a.pane_of(w, t).unwrap_or(0))
+        });
+        DraggedTab { id, workspace: 0, index, pane, place, label: Default::default() }
+    }
+
+    fn order(app: &AppWindow, cx: &mut TestAppContext) -> Vec<usize> {
+        app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|t| t.id).collect())
+    }
+
+    #[gpui_kit::test]
+    fn dropping_on_a_pane_edge_splits_it(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("motion-edge");
+        let (app, ids) = three_tabs(cx, &repo);
+        let tab = dragged(&app, cx, ids[0], RenamePlace::Strip);
+        let pane = tab.pane;
+        app.act(cx, move |a, window, cx| {
+            a.drop_on_pane(&tab, pane, Some(Edge { down: false, first: false }), window, cx)
+        });
+        assert!(app.read(cx, |a, _| a.is_split()));
+        let panes = app.read(cx, move |a, _| a.layout().pane_of(ids[0]) != a.layout().pane_of(ids[1]));
+        assert!(panes, "the dropped tab has its own pane");
+    }
+
+    #[gpui_kit::test]
+    fn dropping_in_another_pane_moves_the_tab_there(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("motion-center");
+        let (app, ids) = three_tabs(cx, &repo);
+        app.dispatch(cx, crate::shortcuts::SplitRight);
+        let (moved, target) = app.read(cx, move |a, _| {
+            let l = a.layout();
+            let other = l.panes().iter().map(|p| p.id).find(|&p| Some(p) != l.pane_of(ids[0]));
+            (ids[0], other.expect("two panes"))
+        });
+        let tab = dragged(&app, cx, moved, RenamePlace::Strip);
+        app.act(cx, move |a, window, cx| a.drop_on_pane(&tab, target, None, window, cx));
+        assert_eq!(app.read(cx, move |a, _| a.layout().pane_of(moved)), Some(target));
+    }
+
+    #[gpui_kit::test]
+    fn dropping_in_the_sidebar_list_reorders_where_it_was_shown(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("motion-list");
+        let (app, ids) = three_tabs(cx, &repo);
+        let tab = dragged(&app, cx, ids[0], RenamePlace::Sidebar);
+        let first = ids[0];
+        app.act(cx, move |a, _, cx| {
+            a.motion.drag = Some(ListDrag {
+                id: first,
+                workspace: 0,
+                place: RenamePlace::Sidebar,
+                start: 0,
+                from: 0,
+                target: 2,
+                pos: 0.,
+                grab: 0.,
+                inside: true,
+            });
+            a.drop_on_list(RenamePlace::Sidebar, 0, &tab, cx)
+        });
+        assert_eq!(order(&app, cx), [ids[1], ids[2], ids[0]]);
+        assert!(app.read(cx, |a, _| a.motion.drag.is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn a_drop_outside_the_list_keeps_the_order(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("motion-outside");
+        let (app, ids) = three_tabs(cx, &repo);
+        let tab = dragged(&app, cx, ids[0], RenamePlace::Sidebar);
+        let first = ids[0];
+        app.act(cx, move |a, _, cx| {
+            a.motion.drag = Some(ListDrag {
+                id: first,
+                workspace: 0,
+                place: RenamePlace::Sidebar,
+                start: 0,
+                from: 0,
+                target: 2,
+                pos: 0.,
+                grab: 0.,
+                inside: false,
+            });
+            a.drop_on_list(RenamePlace::Sidebar, 0, &tab, cx)
+        });
+        assert_eq!(order(&app, cx), ids);
+    }
+
+    #[gpui_kit::test]
+    fn the_remembered_target_takes_an_unclaimed_drop(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("motion-target");
+        let (app, ids) = three_tabs(cx, &repo);
+        let tab = dragged(&app, cx, ids[2], RenamePlace::Strip);
+        let pane = tab.pane;
+        app.act(cx, move |a, window, cx| {
+            a.motion.over = Some(tab);
+            a.motion.target = Some((pane, Some(Edge { down: true, first: true })));
+            a.drop_on_target(window, cx);
+        });
+        assert!(app.read(cx, |a, _| a.is_split()));
+        assert!(app.read(cx, |a, _| a.motion.over.is_none() && a.motion.target.is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn sidebar_rows_grow_with_subagent_rows(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("motion-sizes");
+        let (app, _) = three_tabs(cx, &repo);
+        let sizes = app.read(cx, |a, _| a.sidebar_sizes(0));
+        assert_eq!(sizes.len(), 3);
+        assert!(sizes.iter().all(|s| *s == sizes[0]), "no subagents: equal rows {sizes:?}");
+    }
+}

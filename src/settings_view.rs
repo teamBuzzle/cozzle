@@ -2165,4 +2165,25 @@ mod ui_tests {
         press(&app, cx, "settings-advanced-Terminal", "space");
         assert!(!app.read(cx, |a, _| a.settings_advanced.contains(&SettingsTab::Terminal)));
     }
+
+    #[gpui_kit::test]
+    fn each_category_button_shows_its_page(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-pages");
+        let app = settings_on(cx, &repo, SettingsTab::General);
+        // The Browser page reads saved logins, so it is left out.
+        for (i, tab) in SettingsTab::ALL.into_iter().enumerate() {
+            if tab == SettingsTab::Browser {
+                continue;
+            }
+            press(&app, cx, &format!("settings-nav-{i}"), "space");
+            assert_eq!(app.read(cx, |a, _| a.settings_tab), tab);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_agent_page_draws_its_rows(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-agent-page");
+        let app = settings_on(cx, &repo, SettingsTab::Agent);
+        assert!(app.read(cx, |a, _| a.settings_focus.borrow().contains_key("keepAwake")));
+    }
 }
