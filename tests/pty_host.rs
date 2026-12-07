@@ -55,7 +55,7 @@ fn host_keeps_terminals_across_reconnects() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let dir: PathBuf = root.join("cozzle");
-    let mut host = Command::new(env!("CARGO_BIN_EXE_cozzle-cli"))
+    let mut host = Command::new(cli_path())
         .arg("pty-host")
         .env("XDG_RUNTIME_DIR", &root)
         .spawn()
@@ -151,7 +151,7 @@ fn start_host(root: &Path) -> (Host, PathBuf, String) {
     let _ = std::fs::remove_dir_all(root);
     std::fs::create_dir_all(root).unwrap();
     let dir = root.join("cozzle");
-    let host = Command::new(env!("CARGO_BIN_EXE_cozzle-cli"))
+    let host = Command::new(cli_path())
         .arg("pty-host")
         .env("XDG_RUNTIME_DIR", root)
         .spawn()
@@ -256,7 +256,7 @@ fn hosts_started_together_agree_on_one() {
     let mut hosts: Vec<Host> = (0..4)
         .map(|_| {
             Host(
-                Command::new(env!("CARGO_BIN_EXE_cozzle-cli"))
+                Command::new(cli_path())
                     .arg("pty-host")
                     .env("XDG_RUNTIME_DIR", &root)
                     .spawn()
@@ -282,4 +282,13 @@ fn hosts_started_together_agree_on_one() {
     json_reply(&mut a, "welcome");
     drop(hosts);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The CLI under test. nextest sets the variable at run time to where it unpacked an archive built
+/// on another machine; plain `cargo test` sets it only at build time.
+fn cli_path() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_cozzle-cli").map_or_else(
+        || PathBuf::from(env!("CARGO_BIN_EXE_cozzle-cli")),
+        PathBuf::from,
+    )
 }

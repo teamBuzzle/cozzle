@@ -49,7 +49,7 @@ Every push to `main` and every pull request runs these checks.[^ci]
 
 | Check | What it does |
 |---|---|
-| Build and test | `cargo build` and `cargo test` (release profile, locked dependencies) on macOS, Linux (Ubuntu 24.04) and Windows. |
+| Build and test | `cargo check` of the shipped programs and every test with `cargo nextest` (release profile, locked dependencies) on macOS, Linux (Ubuntu 24.04) and Windows. The tests are built once per system and run split over parallel jobs. A pull request that changes only top-level Markdown files or `docs/` passes these checks without running them. |
 | Clippy | `cargo clippy --all-targets -- -D warnings` on all three systems: any lint warning fails the run. Two style lints are off on purpose, with the reason, in `Cargo.toml`. |
 | cargo-deny | Checks every dependency against the RustSec advisory database and the license, ban and source rules in `deny.toml` ([below](#dependency-rules)).[^deny] |
 | Coverage | Measures which lines and branches the tests run (cargo-llvm-cov on macOS) and publishes the result to [Codecov](https://codecov.io/gh/teamBuzzle/cozzle). It is a report, not a required check. |
