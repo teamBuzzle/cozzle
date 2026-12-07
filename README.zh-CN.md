@@ -77,9 +77,10 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - 不做任何强制操作：遇到冲突会停下并打开 Git 图，未提交的工作不会不经询问就被丢弃。
 - 智能体也可以用 cozzle CLI 自己创建和合并 worktree。
 
-**GitHub**（[详情](docs/wiki/GitHub.md)）
+**GitHub, GitLab, Gitea, Forgejo, Bitbucket**（[详情](docs/wiki/GitHub.md)）
 - Git 面板通过你已登录的 `gh` 显示当前分支的拉取请求、检查、审查结论和未解决的评论。可以 **创建 PR**、经就地确认后 **合并**，并一键把失败检查的日志或审查评论发给智能体。
 - **议题** 列出仓库中未关闭的议题；点 **开始** 会创建 worktree、打开 `#123` 标签页并让智能体处理该议题。超过智能体上限的议题会排队等待。
+- GitLab（gitlab.com 和自托管）通过你已登录的 `glab`，Gitea 和 Forgejo 通过 `tea`（不含审查评论和日志），功能相同。Bitbucket 只有链接。自托管服务器按名称或 `gitHosts` 设置识别，其他服务器按普通 git 使用。
 
 **智能体与提醒**（[详情](docs/wiki/AI-Agents.md)）
 - 在 cozzle 终端里照常运行 `claude` 或 `codex`，cozzle 会告诉智能体如何使用浏览器、终端和编辑器，无需任何设置。
@@ -132,7 +133,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - Git 图标签页：提交轨道、分支和标签的标记、作者头像、搜索、带改动文件的提交详情，以及可拖动调整宽度的列（标签页较窄时表格和工具栏可横向滚动）。
 - 图会在后台 fetch，始终保持最新。
 - 工具栏：fetch、pull、push、发布分支、创建分支和 stash。
-- 右键菜单中的图操作：检出、创建分支和标签、cherry-pick、revert、合并、rebase、reset、squash、丢弃提交、编辑提交信息、比较提交，以及在 GitHub 上打开。
+- 右键菜单中的图操作：检出、创建分支和标签、cherry-pick、revert、合并、rebase、reset、squash、丢弃提交、编辑提交信息、比较提交，以及在代码托管平台（GitHub、GitLab、Bitbucket、Gitea、Forgejo）上打开。
 - stash 显示在图上，可以应用、弹出、查看、从中创建分支或丢弃。
 - 冲突栏：显示正在进行的操作和冲突文件，可以按文件或按冲突选择 **采用当前**、**采用传入** 或 **两者都采用**。
 - 答案确定的冲突会自动解决，你做过一次的解决方式下次会被复用。

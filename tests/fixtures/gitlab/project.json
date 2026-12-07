@@ -1,0 +1,12 @@
+{
+  "id": 3,
+  "description": "Demo project",
+  "default_branch": "main",
+  "visibility": "private",
+  "path": "app",
+  "path_with_namespace": "group/sub/app",
+  "web_url": "https://gitlab.example.com/group/sub/app",
+  "merge_method": "merge",
+  "squash_option": "default_on",
+  "only_allow_merge_if_pipeline_succeeds": false
+}

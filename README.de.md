@@ -77,9 +77,10 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Nichts wird erzwungen: Bei einem Konflikt hält cozzle an und öffnet den Git-Graph, und nicht committete Arbeit wird nie ohne Nachfrage verworfen.
 - Agenten können Worktrees mit der cozzle-CLI auch selbst anlegen und mergen.
 
-**GitHub** ([Details](docs/wiki/GitHub.md))
+**GitHub, GitLab, Gitea, Forgejo, Bitbucket** ([Details](docs/wiki/GitHub.md))
 - Das Git-Panel zeigt den Pull Request des Branches mit Checks, Review-Entscheidung und offenen Kommentaren, über dein angemeldetes `gh`. **PR erstellen**, **Zusammenführen** (direkt bestätigt) und fehlgeschlagene Check-Logs oder Review-Kommentare mit einem Klick an den Agenten senden.
 - **Issues** listet die offenen Issues des Repositorys; **Starten** legt einen Worktree an, öffnet einen Tab `#123` und startet deinen Agenten mit dem Issue. Mehr Issues als das Agentenlimit warten in einer Warteschlange.
+- Dasselbe geht mit GitLab (gitlab.com und selbst gehostet) über dein angemeldetes `glab` und mit Gitea und Forgejo über `tea` (ohne Review-Kommentare und Logs). Bitbucket bekommt nur Links. Selbst gehostete Server werden am Namen oder an der Einstellung `gitHosts` erkannt; jeder andere Server ist einfaches git.
 
 **Agenten und Hinweise** ([Details](docs/wiki/AI-Agents.md))
 - Starte `claude` oder `codex` wie gewohnt in einem cozzle-Terminal; cozzle erklärt dem Agenten, wie er Browser, Terminals und Editor nutzt, ganz ohne Einrichtung.
@@ -132,7 +133,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Git-Graph-Tab: Commit-Bahnen, Branch- und Tag-Labels, Avatare der Autoren, Suche, Commit-Details mit den geänderten Dateien und Spalten, deren Breite sich per Ziehen ändern lässt (in einem schmalen Tab scrollen Tabelle und Werkzeugleiste seitlich).
 - Der Graph bleibt durch Fetch im Hintergrund aktuell.
 - Symbolleiste: Fetch, Pull, Push, Branch veröffentlichen, Branch anlegen und Stash.
-- Graph-Aktionen im Rechtsklick-Menü: auschecken, Branches und Tags anlegen, Cherry-Pick, Revert, Merge, Rebase, Reset, Squash, Commit entfernen, Nachricht bearbeiten, Commits vergleichen und auf GitHub öffnen.
+- Graph-Aktionen im Rechtsklick-Menü: auschecken, Branches und Tags anlegen, Cherry-Pick, Revert, Merge, Rebase, Reset, Squash, Commit entfernen, Nachricht bearbeiten, Commits vergleichen und beim Code-Host öffnen (GitHub, GitLab, Bitbucket, Gitea, Forgejo).
 - Stashes erscheinen im Graph: anwenden, poppen, anzeigen, einen Branch daraus erstellen oder verwerfen.
 - Konfliktleiste: zeigt den Vorgang und die Dateien mit Konflikten, mit **Aktuell übernehmen**, **Eingehend übernehmen** und **Beide übernehmen** pro Datei oder pro Konflikt.
 - Konflikte mit eindeutiger Antwort werden für dich gelöst, und eine einmal getroffene Lösung wird wiederverwendet.

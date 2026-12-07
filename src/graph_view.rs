@@ -992,7 +992,7 @@ impl GraphView {
             "status": self.status.as_ref().map(|s| serde_json::json!({
                 "branch": s.branch, "upstream": s.upstream, "ahead": s.ahead,
                 "behind": s.behind, "stashes": s.stashes, "dirty": s.dirty,
-                "remote": s.remote, "github": s.github, "rebasing": s.rebasing,
+                "remote": s.remote, "web": s.hosting.as_ref().map(crate::forge::Slug::home), "rebasing": s.rebasing,
             })),
             "compare": self.compare.as_ref().map(|c| match c {
                 Some(Ok(files)) => serde_json::json!(files.iter().map(|f| f.path.clone()).collect::<Vec<_>>()),
@@ -2238,23 +2238,12 @@ fn split_remote(name: &str) -> Option<(String, String)> {
         .map(|(r, n)| (r.to_owned(), n.to_owned()))
 }
 
-/// GitHub 쪽 주소를 cozzle 브라우저 탭으로 연다.
-fn github_entry(label: &'static str, url: String) -> menu::Entry<CozzleApp> {
-    item(label, move |this: &mut CozzleApp, window, cx| {
+/// Opens a page on the code host in a cozzle browser tab.
+fn host_entry(host: &crate::forge::Slug, link: crate::forge::Link) -> menu::Entry<CozzleApp> {
+    let url = host.link(link);
+    item(tr_args("graph.menu.open_on", &[("host", &host.kind.name())]), move |this: &mut CozzleApp, window, cx| {
         this.open_in_browser_tab(url.clone(), window, cx)
     })
-}
-
-/// 주소 경로에 넣을 참조 이름. 영문·숫자와 `/._-~` 밖의 글자는 `%XX`로 바꾼다.
-fn web_path(name: &str) -> String {
-    name.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'.' | b'_' | b'-' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }
 
 /// 이어진 구분선과 앞뒤 구분선을 뺀다. 조건에 따라 무리가 비어도 메뉴가 깔끔하게.
@@ -2449,7 +2438,7 @@ impl GraphView {
         }
         entries.push(separator());
 
-        // 복사·GitHub.
+        // Copy, open on the code host.
         entries.push(copy_entry(
             if tag {
                 tr("graph.menu.copy_tag")
@@ -2458,20 +2447,16 @@ impl GraphView {
             },
             name.clone(),
         ));
-        if let Some(repo) = s.github.clone() {
-            let path = match badge.kind {
-                RefKind::Tag => Some(format!("releases/tag/{}", web_path(&name))),
-                RefKind::Local if badge.synced => Some(format!("tree/{}", web_path(&name))),
-                RefKind::Remote => name
-                    .strip_prefix("origin/")
-                    .map(|n| format!("tree/{}", web_path(n))),
+        if let Some(host) = &s.hosting {
+            use crate::forge::Link;
+            let link = match badge.kind {
+                RefKind::Tag => Some(Link::Tag(&name)),
+                RefKind::Local if badge.synced => Some(Link::Branch(&name)),
+                RefKind::Remote => name.strip_prefix("origin/").map(Link::Branch),
                 _ => None,
             };
-            if let Some(path) = path {
-                entries.push(github_entry(
-                    tr("graph.menu.open_github"),
-                    format!("https://github.com/{repo}/{path}"),
-                ));
+            if let Some(link) = link {
+                entries.push(host_entry(host, link));
             }
         }
         entries.push(separator());
@@ -2774,7 +2759,7 @@ impl GraphView {
         }));
         entries.push(separator());
 
-        // 복사·GitHub.
+        // Copy, open on the code host.
         entries.push(copy_entry(tr("graph.menu.copy_hash"), hash.clone()));
         entries.push(copy_entry(tr("graph.menu.copy_short_hash"), short(&hash)));
         let h = hash.clone();
@@ -2785,11 +2770,8 @@ impl GraphView {
             tr("graph.menu.copy_author"),
             format!("{} <{}>", commit.author, commit.email),
         ));
-        if let Some(repo) = self.status.as_ref().and_then(|s| s.github.clone()) {
-            entries.push(github_entry(
-                tr("graph.menu.open_github"),
-                format!("https://github.com/{repo}/commit/{hash}"),
-            ));
+        if let Some(host) = self.status.as_ref().and_then(|s| s.hosting.as_ref()) {
+            entries.push(host_entry(host, crate::forge::Link::Commit(&hash)));
         }
         let refs: Vec<_> = commit
             .badges
@@ -3240,7 +3222,7 @@ fn file_row(file: &graph::FileChange) -> Div {
 mod tests {
     // `gpui_kit::*`의 `test` 매크로가 `#[test]`를 가리지 않게 하나씩 가져온다.
     use super::{
-        AUTHOR_WIDTH, COL_MAX, Col, Columns, SUBJECT_MIN, item, menu, tidy, web_path,
+        AUTHOR_WIDTH, COL_MAX, Col, Columns, SUBJECT_MIN, item, menu, tidy,
     };
 
     #[test]
@@ -3281,12 +3263,6 @@ mod tests {
         // Bad or missing values fall back to defaults.
         let bad = Columns::from_json(&serde_json::json!({ "refs": "x", "hash": null }));
         assert_eq!(bad, Columns::default());
-    }
-
-    #[test]
-    fn web_path_escapes_url_characters() {
-        assert_eq!(web_path("feat/x-1.2_~"), "feat/x-1.2_~");
-        assert_eq!(web_path("a#b?c d%"), "a%23b%3Fc%20d%25");
     }
 
     #[test]

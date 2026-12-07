@@ -63,7 +63,7 @@ Releases가 비어 있으면 아직 첫 릴리스 전이니 직접 빌드하세�
 - [터미널](Terminal-ko.md): 키, 찾기, 터미널 설정
 - [브라우저](Browser-ko.md): 주소 칸, 로그인 유지, 확장, 개발자 도구
 - [Git 그래프](Git-Graph-ko.md)
-- [GitHub 풀 리퀘스트와 이슈](GitHub-ko.md)
+- [풀 리퀘스트와 이슈 (GitHub, GitLab, Gitea)](GitHub-ko.md)
 - [파일 편집기](File-Editor-ko.md)
 
 **에이전트**

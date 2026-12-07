@@ -77,9 +77,10 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Nada é forçado: um conflito interrompe a operação e abre o grafo do Git, e trabalho não commitado nunca é descartado sem perguntar.
 - Os agentes podem criar e mesclar worktrees por conta própria com a CLI do cozzle.
 
-**GitHub** ([detalhes](docs/wiki/GitHub.md))
+**GitHub, GitLab, Gitea, Forgejo, Bitbucket** ([detalhes](docs/wiki/GitHub.md))
 - O painel Git mostra o pull request do branch com os checks, a decisão de revisão e os comentários não resolvidos, usando o seu `gh` já autenticado. **Criar PR**, **Mesclar** (confirmado ali mesmo) e enviar ao agente, com um clique, os logs dos checks com falha ou os comentários de revisão.
 - **Issues** lista as issues abertas do repositório; **Iniciar** cria um worktree, abre uma aba `#123` e coloca o seu agente na issue. As que passam do limite de agentes esperam numa fila.
+- O mesmo funciona no GitLab (gitlab.com e auto-hospedado) com o seu `glab` autenticado, e no Gitea e Forgejo com `tea` (sem comentários de revisão e logs). O Bitbucket tem só links. Servidores auto-hospedados são reconhecidos pelo nome ou pela configuração `gitHosts`; qualquer outro servidor é git comum.
 
 **Agentes e avisos** ([detalhes](docs/wiki/AI-Agents.md))
 - Execute `claude` ou `codex` em um terminal do cozzle como sempre; o cozzle explica ao agente como usar o navegador, os terminais e o editor, sem nada para configurar.
@@ -132,7 +133,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Aba de grafo do Git: trilhas de commits, rótulos de branches e tags, avatares dos autores, busca, detalhes do commit com os arquivos alterados e colunas que se redimensionam arrastando (numa aba estreita, a tabela e a barra de ferramentas rolam na horizontal).
 - O grafo se mantém atualizado com fetch em segundo plano.
 - Barra de ferramentas: fetch, pull, push, publicar um branch, criar um branch e stash.
-- Ações do grafo pelo menu de contexto: checkout, criar branches e tags, cherry-pick, revert, merge, rebase, reset, squash, remover um commit, editar uma mensagem, comparar commits e abrir no GitHub.
+- Ações do grafo pelo menu de contexto: checkout, criar branches e tags, cherry-pick, revert, merge, rebase, reset, squash, remover um commit, editar uma mensagem, comparar commits e abrir no host de código (GitHub, GitLab, Bitbucket, Gitea, Forgejo).
 - Os stashes aparecem no grafo: aplique, retire, veja, crie um branch a partir deles ou descarte.
 - Barra de conflitos: mostra a operação e os arquivos em conflito, com **Aceitar atual**, **Aceitar recebido** e **Aceitar ambos** por arquivo ou por conflito.
 - Conflitos com resposta certa são resolvidos para você, e uma resolução feita uma vez é reaproveitada.

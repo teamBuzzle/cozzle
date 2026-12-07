@@ -1,0 +1,35 @@
+[
+  {
+    "id": 91,
+    "number": 13,
+    "title": "Fix login (fork)",
+    "state": "open",
+    "merged": false,
+    "draft": false,
+    "html_url": "https://gitea.example.com/acme/demo/pulls/13",
+    "base": {"ref": "main", "sha": "1111111111111111111111111111111111111111", "repo": {"owner": {"login": "acme"}}},
+    "head": {"ref": "fix-login", "sha": "ffffffffffffffffffffffffffffffffffffffff", "repo": {"owner": {"login": "someone"}}}
+  },
+  {
+    "id": 90,
+    "number": 12,
+    "title": "Fix login redirect",
+    "body": "Handles the redirect.",
+    "state": "open",
+    "merged": false,
+    "draft": false,
+    "html_url": "https://gitea.example.com/acme/demo/pulls/12",
+    "base": {"ref": "main", "sha": "1111111111111111111111111111111111111111", "repo": {"owner": {"login": "acme"}}},
+    "head": {"ref": "fix-login", "sha": "8888888888888888888888888888888888888888", "repo": {"owner": {"login": "acme"}}}
+  },
+  {
+    "id": 89,
+    "number": 11,
+    "title": "WIP: new parser",
+    "state": "open",
+    "merged": false,
+    "html_url": "https://gitea.example.com/acme/demo/pulls/11",
+    "base": {"ref": "main"},
+    "head": {"ref": "wip", "sha": "2222222222222222222222222222222222222222", "repo": {"owner": {"login": "acme"}}}
+  }
+]

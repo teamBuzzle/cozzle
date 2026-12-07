@@ -1,0 +1,7 @@
+[
+  {"id": 8001, "sha": "8888888888888888888888888888888888888888", "ref": "fix-login", "status": "success", "name": "build", "target_url": "https://gitlab.example.com/group/sub/app/-/jobs/8001", "allow_failure": false},
+  {"id": 8002, "sha": "8888888888888888888888888888888888888888", "ref": "fix-login", "status": "failed", "name": "test", "target_url": "https://gitlab.example.com/group/sub/app/-/jobs/8002", "allow_failure": false},
+  {"id": 8003, "sha": "8888888888888888888888888888888888888888", "ref": "fix-login", "status": "running", "name": "lint", "target_url": "https://gitlab.example.com/group/sub/app/-/jobs/8003", "allow_failure": false},
+  {"id": 8004, "sha": "8888888888888888888888888888888888888888", "ref": "fix-login", "status": "failed", "name": "flaky", "target_url": "https://gitlab.example.com/group/sub/app/-/jobs/8004", "allow_failure": true},
+  {"id": 8005, "sha": "8888888888888888888888888888888888888888", "ref": "fix-login", "status": "failed", "name": "external/scan", "target_url": "https://scan.example.com/r/1", "allow_failure": false}
+]

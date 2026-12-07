@@ -1,0 +1,15 @@
+{
+  "id": 5,
+  "owner": {"id": 1, "login": "acme"},
+  "name": "demo",
+  "full_name": "acme/demo",
+  "html_url": "https://gitea.example.com/acme/demo",
+  "default_branch": "main",
+  "has_pull_requests": true,
+  "allow_merge_commits": true,
+  "allow_rebase": true,
+  "allow_rebase_explicit": true,
+  "allow_squash_merge": true,
+  "allow_fast_forward_only_merge": false,
+  "default_merge_style": "squash"
+}

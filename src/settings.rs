@@ -153,6 +153,9 @@ pub struct Settings {
     pub container_image: Option<String>,
     /// Network for agent containers: "on" or "off". User file only.
     pub container_network: &'static str,
+    /// `gitHosts`: self-hosted code hosts, host name -> `github`, `gitlab`, `bitbucket`, `gitea`,
+    /// `forgejo` or `none`. User file only, because it decides which CLI gets called.
+    pub git_hosts: BTreeMap<String, String>,
     /// 앱 안 알림을 운영체제 알림으로도 띄운다.
     pub system_notifications: bool,
     /// Per-kind system notifications, under the master switch above.
@@ -931,6 +934,12 @@ impl Settings {
             keep_awake: flag("keepAwake", true),
             persistent_terminals: flag("persistentTerminals", true),
             container_image: text(&value["containerImage"]),
+            git_hosts: value["gitHosts"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| Some((k.trim().to_ascii_lowercase(), v.as_str()?.to_owned())))
+                .collect(),
             container_network: pick(&value["containerNetwork"], CONTAINER_NETWORKS),
             system_notifications: flag("systemNotifications", true),
             notify_needs_input: flag("notifyNeedsInput", true),
@@ -1080,6 +1089,7 @@ impl Settings {
         let mut more = json!({
             "browserSafeRendering": self.browser_safe_rendering,
             "editorVimMode": self.editor_vim_mode,
+            "gitHosts": self.git_hosts,
         });
         let mut all = json!({
             "terminalFontSize": self.terminal_font_size,
@@ -1474,6 +1484,15 @@ mod tests {
         assert_eq!((secs(json!(-1)), secs(json!("x"))), (30, 180));
         let overlay = Overlay::parse(r#"{"editorAgentTimeout": 1800}"#);
         assert!(overlay.values.is_empty() && user_only("editorAgentTimeout"));
+    }
+
+    #[test]
+    fn git_hosts_are_user_only_and_survive_a_save() {
+        let s = Settings::from_json(&json!({"gitHosts": {"Git.Example.com": "gitlab", "bad": 1}}));
+        assert_eq!(s.git_hosts, BTreeMap::from([("git.example.com".to_owned(), "gitlab".to_owned())]));
+        assert_eq!(Settings::from_json(&s.to_json()).git_hosts, s.git_hosts);
+        let overlay = Overlay::parse(r#"{"gitHosts": {"git.example.com": "gitea"}}"#);
+        assert!(overlay.values.is_empty() && user_only("gitHosts"));
     }
 
     #[test]

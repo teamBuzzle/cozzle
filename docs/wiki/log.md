@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-07
+
+* **Update**: GitHub (now "Pull requests and issues", EN and KO), Git Graph, Cozzle CLI (EN and KO), README (8 languages): the pull request card, **Create PR**/**Merge**, failing checks, review comments, issues and `cozzle pr`/`cozzle issue` work on GitLab (gitlab.com and self-hosted, through `glab api`, nested groups, `!n` merge requests, job logs) and Gitea/Forgejo (through `tea api` with the login for the host; no review comments or logs). The Git graph's **Open on …** links work for GitHub, GitLab, Bitbucket Cloud and Data Center, Gitea and Forgejo. Bitbucket has links only (no official CLI, no tokens). Hosts are known by name, or by the new user-only setting `gitHosts` (host → `github`, `gitlab`, `bitbucket`, `gitea`, `forgejo`, `none`); any other remote is plain git. A GitHub Enterprise host whose name does not start with `github.` now needs a `gitHosts` entry.
+
 ## 2026-12-04
 
 * **Update**: AI Agents (EN and KO), README (8 languages): a tab whose agent waits for you no longer gets a yellow border on its sidebar row, tab and pane; the yellow **Needs Input** dot, the notification and the unread count remain.

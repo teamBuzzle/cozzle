@@ -77,9 +77,10 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Nothing is forced: a conflict stops and opens the Git graph, and uncommitted work is never thrown away without asking.
 - Agents can start and merge worktrees themselves with the cozzle CLI.
 
-**GitHub** ([details](docs/wiki/GitHub.md))
+**GitHub, GitLab, Gitea, Forgejo, Bitbucket** ([details](docs/wiki/GitHub.md))
 - The Git panel shows the branch's pull request with its checks, review decision and unresolved comments, through your signed-in `gh`. **Create PR**, **Merge** (confirmed inline), and send failing check logs or review comments to the agent in one click.
 - **Issues** lists the repository's open issues; **Start** creates a worktree, opens a `#123` tab and starts your agent on the issue. More issues than the agent limit wait in a queue.
+- The same works on GitLab (gitlab.com and self-hosted) through your signed-in `glab`, and on Gitea and Forgejo through `tea` (without review comments and logs). Bitbucket gets links only. Self-hosted servers are known by name or by the `gitHosts` setting; any other server is plain git.
 
 **Agents and attention** ([details](docs/wiki/AI-Agents.md))
 - Run `claude` or `codex` in a cozzle terminal as usual; cozzle tells the agent how to use the browser, terminals and editor, with nothing to set up.
@@ -132,7 +133,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Git graph tab: commit lanes, branch and tag labels, author avatars, search, commit details with the changed files, and columns you can resize by dragging (the table and toolbar scroll sideways in a narrow tab).
 - The graph stays current by fetching in the background.
 - Toolbar: fetch, pull, push, publish a branch, create a branch and stash.
-- Graph actions from the right-click menu: check out, create branches and tags, cherry-pick, revert, merge, rebase, reset, squash, drop, edit a message, compare commits and open on GitHub.
+- Graph actions from the right-click menu: check out, create branches and tags, cherry-pick, revert, merge, rebase, reset, squash, drop, edit a message, compare commits and open on the code host (GitHub, GitLab, Bitbucket, Gitea, Forgejo).
 - Stashes appear on the graph: apply, pop, show, branch from or drop them.
 - Conflicts bar: shows the operation and the conflicted files, with **Accept Current**, **Accept Incoming** and **Accept Both** per file or per conflict.
 - Conflicts with a certain answer are resolved for you, and a resolution you made once is reused.

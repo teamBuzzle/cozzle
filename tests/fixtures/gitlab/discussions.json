@@ -1,0 +1,18 @@
+[
+  {"id": "a1", "individual_note": false, "notes": [
+    {"id": 1, "type": "DiffNote", "body": "Handle the None case.", "author": {"username": "reviewer"}, "system": false, "resolvable": true, "resolved": false,
+     "position": {"base_sha": "b", "start_sha": "s", "head_sha": "h", "old_path": "src/lib.rs", "new_path": "src/lib.rs", "position_type": "text", "old_line": null, "new_line": 12}}
+  ]},
+  {"id": "a2", "individual_note": false, "notes": [
+    {"id": 2, "type": "DiffNote", "body": "Why was this removed?", "author": {"username": "reviewer"}, "system": false, "resolvable": true, "resolved": false,
+     "position": {"old_path": "src/old.rs", "new_path": "src/old.rs", "position_type": "text", "old_line": 4, "new_line": null}},
+    {"id": 3, "type": null, "body": "changed this line", "author": {"username": "bot"}, "system": true, "resolvable": false}
+  ]},
+  {"id": "a3", "individual_note": false, "notes": [
+    {"id": 4, "type": "DiffNote", "body": "Done.", "author": {"username": "reviewer"}, "system": false, "resolvable": true, "resolved": true,
+     "position": {"old_path": "a.txt", "new_path": "a.txt", "old_line": null, "new_line": 1}}
+  ]},
+  {"id": "a4", "individual_note": true, "notes": [
+    {"id": 5, "type": null, "body": "Looks good overall.", "author": {"username": "kim"}, "system": false, "resolvable": false}
+  ]}
+]

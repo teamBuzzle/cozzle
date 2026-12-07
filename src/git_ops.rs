@@ -742,8 +742,8 @@ pub struct Status {
     pub pull: Option<PullMode>,
     /// 새 브랜치를 올릴 원격(origin, 없으면 첫 원격).
     pub remote: Option<String>,
-    /// origin이 github.com이면 `소유자/이름`.
-    pub github: Option<String>,
+    /// The code host repository `origin` points to, for web links. None for plain git.
+    pub hosting: Option<crate::forge::Slug>,
     /// 리베이스가 충돌로 멈춰 있다.
     pub rebasing: bool,
 }
@@ -778,12 +778,12 @@ pub fn status(root: &Path) -> Status {
         .find(|r| *r == "origin")
         .or(remotes.first())
         .cloned();
-    let github = remotes
+    let hosting = remotes
         .iter()
         .any(|r| r == "origin")
         .then(|| read(&["remote", "get-url", "origin"]))
         .flatten()
-        .and_then(|u| crate::avatar::github_repo(&u));
+        .and_then(|u| crate::forge::parse_remote(&u));
     Status {
         upstream,
         ahead,
@@ -796,7 +796,7 @@ pub fn status(root: &Path) -> Status {
             &read(&["config", "--get", "pull.ff"]).unwrap_or_default(),
         )),
         remote,
-        github,
+        hosting,
         branch,
         rebasing: rebasing(root),
     }

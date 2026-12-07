@@ -176,7 +176,7 @@ cozzle worktree remove [브랜치] [--yes] # worktree를 떼고 브랜치는 남
 
 ## GitHub
 
-부른 터미널 브랜치의 풀 리퀘스트와 저장소 이슈를 사용자의 `gh`로 읽습니다([GitHub 풀 리퀘스트와 이슈](GitHub-ko.md) 참고). `gh` 오류는 그대로 돌려줍니다.
+부른 터미널 브랜치의 풀 리퀘스트(GitLab은 머지 리퀘스트)와 저장소 이슈를 사용자의 `gh`, `glab`, `tea`로 읽습니다([풀 리퀘스트와 이슈](GitHub-ko.md) 참고). 도구의 오류는 그대로 돌려줍니다.
 
 ```
 cozzle pr status                    # number, title, url, state(open|draft|merged|closed), base, review, unresolved, checks(passed, failed, pending, failed_names). 없으면 pr: null
@@ -187,7 +187,7 @@ cozzle issue start <number>         # worktree와 브랜치 issue-<n>-<제목>, 
 cozzle issue queue                  # 실행 중(issue, tab), 대기, 마친 이슈 번호
 ```
 
-`pr status`는 Git 패널이 1분 안에 읽은 것이 있으면 그것으로 답해, 늘 GitHub에 묻지는 않습니다.
+`pr status`는 Git 패널이 1분 안에 읽은 것이 있으면 그것으로 답해, 늘 호스트에 묻지는 않습니다. `pr checks`의 로그는 GitHub와 GitLab에서만 나옵니다.
 
 ## 브라우저
 

@@ -1,0 +1,10 @@
+{
+  "state": "failure",
+  "sha": "8888888888888888888888888888888888888888",
+  "total_count": 3,
+  "statuses": [
+    {"id": 1, "status": "success", "context": "ci / build (push)", "target_url": "https://gitea.example.com/acme/demo/actions/runs/4/jobs/0", "description": "Successful"},
+    {"id": 2, "status": "failure", "context": "ci / test (push)", "target_url": "https://gitea.example.com/acme/demo/actions/runs/4/jobs/1", "description": "Failing after 1m"},
+    {"id": 3, "status": "pending", "context": "ci / lint (push)", "target_url": "https://gitea.example.com/acme/demo/actions/runs/4/jobs/2", "description": "Waiting to run"}
+  ]
+}

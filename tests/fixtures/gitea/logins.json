@@ -1,0 +1,23 @@
+[
+  {
+    "name": "codeberg",
+    "url": "https://codeberg.org",
+    "ssh_host": "codeberg.org",
+    "user": "kim-lee",
+    "default": "false"
+  },
+  {
+    "name": "work",
+    "url": "https://gitea.example.com",
+    "ssh_host": "gitea.example.com",
+    "user": "kim",
+    "default": "true"
+  },
+  {
+    "name": "forge",
+    "url": "https://forge.example.com:3000/",
+    "ssh_host": "ssh.forge.example.com",
+    "user": "kim",
+    "default": "false"
+  }
+]

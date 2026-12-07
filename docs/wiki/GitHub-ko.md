@@ -1,8 +1,8 @@
 ---
 type: Guide
-title: "GitHub 풀 리퀘스트와 이슈"
-description: "Git 패널에서 브랜치의 GitHub 풀 리퀘스트와 검사·리뷰 댓글을 보고, 풀 리퀘스트를 만들고 병합하고 에이전트에 넘기는 법, 이슈에서 에이전트를 대기열로 시작하는 법입니다."
-tags: [git, github, agents]
+title: "풀 리퀘스트와 이슈 (GitHub, GitLab, Gitea, Forgejo)"
+description: "Git 패널에서 GitHub·GitLab·Gitea·Forgejo에 있는 브랜치의 풀 리퀘스트(머지 리퀘스트)와 검사·리뷰 댓글을 보고, 풀 리퀘스트를 만들고 병합하고 에이전트에 넘기는 법, 이슈에서 에이전트를 대기열로 시작하는 법입니다."
+tags: [git, github, gitlab, gitea, agents]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-03T09:00:00Z" }
 sources:
   - id: github
@@ -11,45 +11,78 @@ sources:
   - id: view
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/github_view.rs
     title: "src/github_view.rs"
+  - id: forge
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/forge.rs
+    title: "src/forge.rs"
+  - id: gitlab
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/gitlab.rs
+    title: "src/gitlab.rs"
+  - id: gitea
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/gitea.rs
+    title: "src/gitea.rs"
 ---
 
 [English](GitHub.md) | 한국어
 
-# GitHub 풀 리퀘스트와 이슈
+# 풀 리퀘스트와 이슈
 
-저장소를 GitHub에 두고 쓰는 분을 위한 페이지입니다. Git 패널에서 브랜치의 풀 리퀘스트를 보고, 실패한 검사와 리뷰 댓글을 에이전트에 넘기고, 이슈에서 에이전트를 시작하는 법을 설명합니다.
+저장소를 GitHub, GitLab, Gitea, Forgejo에 두고 쓰는 분을 위한 페이지입니다. Git 패널에서 브랜치의 풀 리퀘스트(GitLab에서는 머지 리퀘스트)를 보고, 실패한 검사와 리뷰 댓글을 에이전트에 넘기고, 이슈에서 에이전트를 시작하는 법을 설명합니다.
 
-cozzle은 이미 설치하고 로그인해 둔 `gh` 명령을 씁니다. 따로 GitHub에 로그인하지 않고 토큰도 읽지 않습니다.[^github] `gh`가 없으면 패널에 **gh를 설치하고 로그인해 주세요**가 보입니다.
+cozzle은 이미 설치하고 로그인해 둔 명령줄 도구를 씁니다. GitHub는 `gh`, GitLab은 `glab`, Gitea와 Forgejo는 `tea`입니다. 따로 로그인하지 않고 토큰도 읽지 않습니다.[^github] 도구가 없거나 그 서버에 로그인돼 있지 않으면 패널에 **gh 설치 후 로그인해 주세요**(또는 `glab`, `tea`)가 보입니다.
+
+## 되는 호스트
+
+cozzle은 브랜치 원격(없으면 `origin`)의 주소를 보고 이름으로 호스트를 정합니다.[^forge]
+
+| 호스트 | 알아보는 법 | 풀 리퀘스트·검사·이슈 | 리뷰 댓글 | 실패한 작업 로그 | Git 그래프 링크 |
+|---|---|---|---|---|---|
+| GitHub, GitHub Enterprise | `github.com`, `github.`으로 시작하는 호스트 | `gh` | ✓ | ✓ (Actions) | ✓ |
+| GitLab (gitlab.com과 자체 설치) | `gitlab.com`, `gitlab.`으로 시작하는 호스트 | `glab` | ✓ (해결하지 않은 토론) | ✓ (작업 로그) | ✓ |
+| Gitea, Forgejo | `gitea.com`, `codeberg.org`, `gitea.`나 `forgejo.`로 시작하는 호스트 | `tea` (`tea api`가 있는 버전) | – | – | ✓ |
+| Bitbucket Cloud, Bitbucket Data Center | `bitbucket.org`, `bitbucket.`으로 시작하는 호스트 | – | – | – | ✓ |
+| 그 밖의 서버(SSH나 HTTPS로 쓰는 일반 git) | – | – | – | – | – |
+
+클론, 가져오기, 올리기, 그래프와 다른 모든 Git 기능은 어느 원격에서나 됩니다. 다른 포트의 SSH(`ssh://git@host:2222/group/repo.git`)와 포트를 붙인 HTTPS도 됩니다.
+
+이름만으로 무엇을 돌리는지 알 수 없는 자체 설치 서버는 내 설정 파일(`~/.config/cozzle/settings.json`)의 `gitHosts`에 적습니다. 값은 `github`, `gitlab`, `bitbucket`(Data Center), `gitea`, `forgejo`, 또는 일반 git으로 다루려면 `none`입니다. cozzle이 어떤 도구를 부를지 정하는 값이라 프로젝트의 `.cozzle/settings.json`으로는 정할 수 없습니다.
+
+```json
+{ "gitHosts": { "git.example.com": "gitlab", "code.example.org": "forgejo" } }
+```
+
+- **GitLab**: `glab`이 그 호스트에 로그인돼 있어야 합니다(`glab auth login --hostname git.example.com`). cozzle은 `glab api --hostname <호스트>`로 GitLab REST API를 부릅니다. 하위 그룹(`group/subgroup/repo`)도 됩니다.
+- **Gitea와 Forgejo**: `tea`에 URL이나 SSH 호스트가 원격 호스트와 같은 로그인이 있어야 합니다(`tea login add`). cozzle은 `tea logins list`에서 로그인 이름만 읽고(토큰은 나오지 않습니다) `tea api -l <로그인>`을 부릅니다. **내게 할당**은 그 로그인의 사용자 이름을 씁니다.
+- **Bitbucket**은 공식 명령줄 도구가 없고 cozzle은 토큰을 보관하지 않으므로 풀 리퀘스트 카드와 이슈 목록이 없습니다. Git 그래프에서 커밋·브랜치·태그를 Bitbucket에서 여는 것은 됩니다.
 
 ## 풀 리퀘스트 카드
 
-Git 패널(소스 제어)을 엽니다. 브랜치의 원격이 GitHub이면 저장소 도구 줄 아래 카드에 지금 브랜치의 풀 리퀘스트가 보입니다.[^view]
+Git 패널(소스 제어)을 엽니다. 브랜치의 원격이 위 표에서 도구가 있는 호스트면 저장소 도구 줄 아래 카드에 지금 브랜치의 풀 리퀘스트가 보입니다.[^view]
 
-- 번호, 제목, 상태(**열림**, **초안**, **병합됨**, **닫힘**). 제목을 누르면 브라우저 탭에서 풀 리퀘스트를 엽니다.
+- 번호(GitLab은 `!12`), 제목, 상태(**열림**, **초안**, **병합됨**, **닫힘**). 제목을 누르면 브라우저 탭에서 풀 리퀘스트를 엽니다.
 - 검사: 통과·실패·진행 중 개수.
 - 리뷰 결정(**승인됨**, **변경 요청**, **리뷰 필요**)과 해결하지 않은 리뷰 댓글 수.
 
-풀 리퀘스트가 없으면 **풀 리퀘스트 없음**과 **PR 만들기**가 보입니다.
+풀 리퀘스트가 없으면 **풀 리퀘스트 없음**과 **PR 만들기**가 보입니다(GitLab은 **머지 리퀘스트 없음**과 **MR 만들기**).
 
 ### 동작
 
 | 동작 | 하는 일 |
 |---|---|
-| **PR 만들기** | 브랜치 커밋으로 제목과 설명을 채운 양식을 엽니다. **기준** 브랜치를 고르고 **초안**을 켤 수 있습니다. **PR 만들기**를 누르면 브랜치를 올리고 `gh pr create`를 돌립니다. |
+| **PR 만들기** | 브랜치 커밋으로 제목과 설명을 채운 양식을 엽니다. **기준** 브랜치를 고르고 **초안**을 켤 수 있습니다. **PR 만들기**를 누르면 브랜치를 올리고 `gh pr create`로, GitLab과 Gitea에서는 `glab api`나 `tea api`로 API를 불러 풀 리퀘스트를 엽니다. **초안**은 GitLab에서 `Draft:`, Gitea와 Forgejo에서 `WIP:` 제목이 됩니다. |
 | **파일** | 풀 리퀘스트가 바꾼 파일 목록입니다. 파일을 누르면 패널의 비교 보기로 열리고, 해결하지 않은 리뷰 댓글이 그 줄 아래 보입니다. 다른 비교 보기처럼 내 줄 댓글을 달아 보낼 수도 있습니다. |
-| **실패한 검사를 에이전트에** | 실패한 작업마다 로그 끝부분(`gh run view --log-failed`, 잘라 냄)을 읽어 짧은 지시와 함께 그 worktree에서 일하는 에이전트에, 없으면 워크스페이스에서 보고 있는 에이전트에 입력합니다. |
+| **실패한 검사를 에이전트에** | 실패한 작업마다 로그 끝부분(GitHub는 `gh run view --log-failed`, GitLab은 작업 로그, 잘라 냄. Gitea와 Forgejo는 실패한 검사 이름만)을 읽어 짧은 지시와 함께 그 worktree에서 일하는 에이전트에, 없으면 워크스페이스에서 보고 있는 에이전트에 입력합니다. |
 | **리뷰 댓글을 에이전트에** | 해결하지 않은 리뷰 댓글을 파일·줄과 함께 같은 방법으로 보냅니다. |
 | **병합** | 그 자리에서 한 번 더 묻습니다: **#n을 기준 브랜치에 병합할까요?** 저장소의 병합 방식(스쿼시, 병합 커밋, 리베이스)으로 병합하고, 브랜치 끝이 본 커밋 그대로일 때만 병합합니다. |
 
-로그와 댓글은 데이터로 표시해 보내고, 에이전트에게 고쳐서 커밋하되 올리기·GitHub 답글·병합은 하지 말라고 함께 적습니다.
+로그와 댓글은 데이터로 표시해 보내고, 에이전트에게 고쳐서 커밋하되 올리기·풀 리퀘스트 답글·병합은 하지 말라고 함께 적습니다.
 
 ### 언제 새로 읽나
 
-GitHub API 한도는 내 모든 세션이 나눠 쓰므로 카드는 GitHub에 되도록 적게 묻습니다.
+API 한도는 내 모든 세션이 나눠 쓰므로 카드는 호스트에 되도록 적게 묻습니다.
 
-- 요청 한 번에 풀 리퀘스트, 검사, 리뷰 스레드, 병합 설정을 함께 읽습니다.
+- GitHub는 요청 한 번에 풀 리퀘스트, 검사, 리뷰 스레드, 병합 설정을 함께 읽습니다. GitLab은 작은 요청 네 번(프로젝트, 브랜치의 머지 리퀘스트, 커밋 상태, 토론), Gitea와 Forgejo는 세 번(저장소, 풀 리퀘스트, 커밋 상태)입니다.
 - 창이 앞으로 올 때(15초에 한 번까지), 올리기나 다른 Git 동작, 카드 동작 뒤(5초에 한 번까지)에 새로 읽습니다.
-- 검사가 진행 중이면 창이 앞에 있고 Git 패널이 열린 동안에만 1분에 한 번까지 검사를 확인합니다. 이 요청은 조건부(`If-None-Match`)라 바뀐 게 없으면 한도를 쓰지 않습니다.
+- 검사가 진행 중이면 창이 앞에 있고 Git 패널이 열린 동안에만 1분에 한 번까지 검사를 확인합니다. GitHub에서는 이 요청이 조건부(`If-None-Match`)라 바뀐 게 없으면 한도를 쓰지 않고, 다른 호스트에서는 커밋 상태를 다시 읽습니다.
 - 그 밖에는 주기적으로 묻지 않습니다.
 
 ## 이슈
@@ -68,7 +101,7 @@ Git 패널 끝의 **이슈**에 저장소의 열린 이슈가 보입니다. **�
 
 ## 에이전트용 명령
 
-cozzle 터미널의 에이전트는 `gh`를 반복해 부르지 않고 같은 정보를 읽을 수 있습니다. [cozzle 명령](Cozzle-CLI-ko.md#github)을 보세요.
+cozzle 터미널의 에이전트는 `gh`, `glab`, `tea`를 반복해 부르지 않고 같은 정보를 읽을 수 있습니다. [cozzle 명령](Cozzle-CLI-ko.md#github)을 보세요.
 
 ```
 cozzle pr status
@@ -81,9 +114,13 @@ cozzle issue queue
 
 ## 한계
 
-- 브랜치의 원격(없으면 `origin`)만 보고, GitHub와 GitHub Enterprise 주소만 알아봅니다. 포크에서 다른 저장소로 보낸 풀 리퀘스트는 보이지 않습니다.
+- 브랜치의 원격(없으면 `origin`)만 보고, [되는 호스트](#되는-호스트)에 있는 호스트만 알아봅니다. 포크에서 다른 저장소로 보낸 풀 리퀘스트는 보이지 않습니다.
+- 이름이 `github.`으로 시작하지 않는 GitHub Enterprise 서버는 `gitHosts`에 적어야 합니다. 예전에는 모르는 호스트를 모두 GitHub Enterprise로 봤습니다.
+- GitLab 검사는 머지 리퀘스트 끝 커밋의 커밋 상태입니다. 다른 커밋에서 도는 병합 결과 파이프라인은 여기 보이지 않습니다.
+- Gitea와 Forgejo에서는 최근에 바뀐 풀 리퀘스트 50개 안에서 찾고, 리뷰 댓글과 리뷰 결정은 읽지 않습니다.
 - 풀 리퀘스트 비교는 마지막으로 가져온 기준 브랜치(`<원격>/<기준>`)와 견줍니다. 오래돼 보이면 먼저 가져오기를 하세요.
 - 리뷰 댓글은 지금 비교에서 가리키는 줄에 보입니다. 사라진 줄의 댓글도 **리뷰 댓글을 에이전트에**로는 보냅니다.
 
 [^github]: [src/github.rs](../../src/github.rs)
 [^view]: [src/github_view.rs](../../src/github_view.rs)
+[^forge]: [src/forge.rs](../../src/forge.rs), [src/gitlab.rs](../../src/gitlab.rs), [src/gitea.rs](../../src/gitea.rs)

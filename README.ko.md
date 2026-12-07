@@ -77,9 +77,10 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - 강제로 하는 일은 없습니다. 충돌이 나면 멈추고 Git 그래프를 열며, 커밋하지 않은 작업은 묻지 않고 버리지 않습니다.
 - 에이전트도 cozzle CLI로 worktree를 만들고 병합할 수 있습니다.
 
-**GitHub** ([자세히](docs/wiki/GitHub-ko.md))
+**GitHub, GitLab, Gitea, Forgejo, Bitbucket** ([자세히](docs/wiki/GitHub-ko.md))
 - Git 패널이 로그인해 둔 `gh`로 브랜치의 풀 리퀘스트와 검사, 리뷰 결정, 해결하지 않은 댓글을 보여 줍니다. **PR 만들기**, 그 자리에서 한 번 더 묻는 **병합**, 실패한 검사 로그나 리뷰 댓글을 에이전트에 한 번에 보내기를 할 수 있습니다.
 - **이슈**에 저장소의 열린 이슈가 보이고, **시작**을 누르면 worktree를 만들고 `#123` 탭을 열어 그 이슈로 에이전트를 시작합니다. 에이전트 한도를 넘는 이슈는 대기열에서 기다립니다.
+- GitLab(gitlab.com과 자체 설치)은 로그인해 둔 `glab`으로, Gitea와 Forgejo는 `tea`로(리뷰 댓글과 로그 없이) 똑같이 됩니다. Bitbucket은 링크만 됩니다. 자체 설치 서버는 이름이나 `gitHosts` 설정으로 알아보고, 그 밖의 서버는 일반 git으로 씁니다.
 
 **에이전트와 알림** ([자세히](docs/wiki/AI-Agents-ko.md))
 - cozzle 터미널에서 평소처럼 `claude`나 `codex`를 실행하면, 브라우저·터미널·편집기 쓰는 법을 cozzle이 에이전트에게 알려 줍니다. 따로 설정할 것이 없습니다.
@@ -132,7 +133,7 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - Git 그래프 탭: 커밋 줄기, 브랜치·태그 이름표, 작성자 사진, 검색, 바뀐 파일이 보이는 커밋 상세, 끌어서 넓이를 바꾸는 열(좁은 탭에서는 표와 툴바가 옆으로 스크롤).
 - 그래프는 백그라운드에서 fetch해 늘 최신 상태를 보여 줍니다.
 - 도구 줄: fetch, pull, push, 브랜치 게시, 브랜치 만들기, stash.
-- 우클릭 메뉴의 그래프 동작: 체크아웃, 브랜치·태그 만들기, cherry-pick, revert, 병합, rebase, reset, squash, 커밋 삭제, 메시지 고치기, 커밋 비교, GitHub에서 열기.
+- 우클릭 메뉴의 그래프 동작: 체크아웃, 브랜치·태그 만들기, cherry-pick, revert, 병합, rebase, reset, squash, 커밋 삭제, 메시지 고치기, 커밋 비교, 코드 호스트(GitHub, GitLab, Bitbucket, Gitea, Forgejo)에서 열기.
 - stash가 그래프에 보이고, 적용·꺼내기·내용 보기·브랜치 만들기·삭제를 할 수 있습니다.
 - 충돌 막대: 진행 중인 작업과 충돌한 파일을 보여 주고, 파일이나 충돌마다 **현재 쪽 받기**, **들어오는 쪽 받기**, **둘 다 받기**로 풉니다.
 - 답이 분명한 충돌은 알아서 풀고, 한 번 푼 방식은 다음에 다시 씁니다.

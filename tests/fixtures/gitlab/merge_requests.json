@@ -1,0 +1,35 @@
+[
+  {
+    "id": 501,
+    "iid": 3,
+    "project_id": 3,
+    "title": "Fix login (fork)",
+    "state": "opened",
+    "target_branch": "main",
+    "source_branch": "fix-login",
+    "source_project_id": 77,
+    "target_project_id": 3,
+    "draft": false,
+    "sha": "ffffffffffffffffffffffffffffffffffffffff",
+    "detailed_merge_status": "mergeable",
+    "web_url": "https://gitlab.example.com/group/sub/app/-/merge_requests/3"
+  },
+  {
+    "id": 500,
+    "iid": 12,
+    "project_id": 3,
+    "title": "Fix login redirect",
+    "description": "Handles the redirect.",
+    "state": "opened",
+    "target_branch": "main",
+    "source_branch": "fix-login",
+    "source_project_id": 3,
+    "target_project_id": 3,
+    "draft": false,
+    "work_in_progress": false,
+    "merge_status": "can_be_merged",
+    "detailed_merge_status": "not_approved",
+    "sha": "8888888888888888888888888888888888888888",
+    "web_url": "https://gitlab.example.com/group/sub/app/-/merge_requests/12"
+  }
+]

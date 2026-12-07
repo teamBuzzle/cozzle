@@ -92,7 +92,7 @@ Commit row:
 | Change the current branch | **Cherry-Pick**, **Revert** (merge commits use the first parent), **Merge `<branch>` into** the current branch (when the row is the tip of a branch that is not checked out), **Rebase** the current branch onto this commit, **Reset Current Branch to Here ▸** → **Soft**, **Mixed** or **Hard** (Hard asks first) |
 | Rewrite the current branch | **Edit Message…**, **Squash into Parent…**, **Drop Commit…** (see [Squash, drop and edit message](#squash-drop-and-edit-message)) |
 | Compare | **Compare with Working Tree**, **Select for Compare**, then on another row **Compare with `<hash>`**. The details panel lists the files that differ |
-| Copy and open | **Copy Commit Hash**, **Copy Short Hash**, **Copy Message**, **Copy Author** (`Name <email>`), **Open on GitHub** (`origin` on github.com only; opens `…/commit/<hash>` in a cozzle browser tab) |
+| Copy and open | **Copy Commit Hash**, **Copy Short Hash**, **Copy Message**, **Copy Author** (`Name <email>`), **Open on GitHub** (or GitLab, Bitbucket, Gitea, Forgejo: when `origin` is on one of the [known hosts](GitHub.md#which-hosts-work); opens the commit page in a cozzle browser tab) |
 | Labels on the row | Check out or copy the name of each branch and tag on that row |
 
 Label (only the items that fit the label kind are shown):
@@ -110,7 +110,7 @@ Label (only the items that fit the label kind are shown):
 | **Create Branch Here…** | ✓ | ✓ | ✓ | `git branch <name> <label>` |
 | **Rename…** | ✓ | | | `git branch -m` |
 | **Compare with HEAD** | ✓ | ✓ | ✓ | `git diff <label> HEAD` |
-| **Copy** name, **Open on GitHub** | ✓ (`tree/<branch>`, when on the remote) | ✓ (`origin` only) | ✓ (`releases/tag/<tag>`) | |
+| **Copy** name, **Open on** the code host | ✓ (the branch page, when on the remote) | ✓ (`origin` only) | ✓ (the tag page) | |
 | **Delete…** | ✓ (dimmed for the current branch) | | ✓ | `git branch -d`/`-D`, `git tag -d` |
 | **Delete on** the remote… | when on the remote | ✓ | ✓ | `git push <remote> --delete` |
 

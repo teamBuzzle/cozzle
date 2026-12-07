@@ -118,6 +118,15 @@ fn state_look(state: PrState) -> (&'static str, Rgba, &'static str) {
     }
 }
 
+/// GitLab says merge request and writes `!12`.
+fn merge_requests(target: Option<&(String, gh::Slug)>) -> bool {
+    target.is_some_and(|(_, s)| s.kind.merge_requests())
+}
+
+fn create_label(mr: bool) -> &'static str {
+    tr(if mr { "github.create_mr" } else { "github.create" })
+}
+
 fn review_label(review: Option<&str>) -> Option<&'static str> {
     match review? {
         "APPROVED" => Some(tr("github.review.approved")),
@@ -302,10 +311,10 @@ impl CozzleApp {
                                 div()
                                     .flex_1()
                                     .text_color(theme::text_muted())
-                                    .child(tr("github.no_pr")),
+                                    .child(tr(if merge_requests(e.target.as_ref()) { "github.no_mr" } else { "github.no_pr" })),
                             )
                             .when(!default && self.github.form.is_none(), |d| {
-                                d.child(chip(("pr-create", ix), tr("github.create"), true).on_click(cx.listener(
+                                d.child(chip(("pr-create", ix), create_label(merge_requests(e.target.as_ref())), true).on_click(cx.listener(
                                     move |this, _, window, cx| this.open_pr_form(open.clone(), None, window, cx),
                                 )))
                             }),
@@ -352,7 +361,7 @@ impl CozzleApp {
                     .flex_1()
                     .min_w(px(0.))
                     .truncate()
-                    .child(format!("#{} {}", pr.number, pr.title)),
+                    .child(format!("{}{} {}", if merge_requests(e.target.as_ref()) { "!" } else { "#" }, pr.number, pr.title)),
             )
             .child(div().flex_shrink_0().text_color(theme::text_muted()).child(tr(state_key)));
         let count = |name: &'static str, n: usize, c: Rgba| {
@@ -694,14 +703,15 @@ impl CozzleApp {
         let key = path.to_path_buf();
         cx.spawn_in(window, async move |this, cx| {
             let runs = pr.failed_runs(3);
+            let s = slug.clone();
             let logs = cx
-                .background_spawn(async move { gh::failed_logs(&slug, &runs) })
+                .background_spawn(async move { gh::failed_logs(&s, &runs) })
                 .await;
             this.update_in(cx, |this, window, cx| {
                 if let Some(e) = this.github.prs.get_mut(&key) {
                     e.working = false;
                 }
-                let prompt = gh::checks_prompt(&pr, &logs);
+                let prompt = gh::checks_prompt(&slug, &pr, &logs);
                 this.send_to_repo_agent(&key, "checks", prompt, window, cx);
             })
             .ok();
@@ -839,7 +849,7 @@ impl CozzleApp {
                             },
                         )))
                         .child(
-                            chip("pr-form-create", tr("github.create"), true)
+                            chip("pr-form-create", create_label(merge_requests(self.github.prs.get(path).and_then(|e| e.target.as_ref()))), true)
                                 .when(form.busy, |d| d.opacity(0.5))
                                 .on_click(cx.listener(|this, _, _, cx| this.submit_pr_form(cx))),
                         ),
@@ -1102,6 +1112,7 @@ impl CozzleApp {
         if waiting.is_empty() && done.is_empty() {
             return None;
         }
+        let mr = self.issues_repo().is_some_and(|(_, s)| s.kind.merge_requests());
         let row = |n: u64, title: &str| {
             div()
                 .flex()
@@ -1134,7 +1145,7 @@ impl CozzleApp {
                 .children(done.into_iter().map(|(i, dir)| {
                     let (n, title, dir) = (i.number, i.title.clone(), dir.clone());
                     row(n, &i.title).child(
-                        chip(SharedString::from(format!("queue-pr-{n}")), tr("github.create"), true).on_click(
+                        chip(SharedString::from(format!("queue-pr-{n}")), create_label(mr), true).on_click(
                             cx.listener(move |this, _, window, cx| {
                                 this.create_pr_for_issue(dir.clone(), n, title.clone(), window, cx)
                             }),
