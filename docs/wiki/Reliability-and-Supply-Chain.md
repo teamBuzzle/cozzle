@@ -109,12 +109,13 @@ Each release is built by the release workflow from a tagged commit on macOS, Lin
 
 A release can be rebuilt from its tagged source to the same bytes. The release workflow builds with [`scripts/build-release.sh`](../../scripts/build-release.sh), which rewrites the absolute paths that would otherwise end up in the binaries (the checkout, the cargo home and the target directory become `/cozzle`, `/cargo` and `/target`, both for Rust and for the C code that build scripts compile), sets `SOURCE_DATE_EPOCH` to the commit time and, on macOS, links without debug notes so the binary's UUID does not depend on where the libraries were built. The release profile has no debug information, and the archives are packed the same way every time: the Linux `.tar.gz` with sorted entries, owner 0, the commit time and no gzip name or time; the macOS `.zip` files with sorted entries, no extra fields and every file dated at the commit time.[^release]
 
-CI checks it: the reproducible job builds `cozzle`, `cozzle-cli` and the container hook twice on Linux and macOS, from copies of the checkout in two different directories, with separate cargo homes, target directories and Zig caches, and fails if any SHA-256 differs. Two cold release builds take long, so it runs on every push to `main`, weekly and by hand, not on every pull request.[^ci]
+CI checks it: the reproducible job builds `cozzle`, `cozzle-cli` and the container hook twice from a clean target directory and fails if any SHA-256 differs. On macOS the two builds run from copies of the checkout in two different directories with separate cargo homes. On Linux the build repeats bit-for-bit in the same checkout path and cargo home, which is how the release builds; a Linux build from a different path still differs. The paths found so far (Rust sources, cargo home, and the C code of tree-sitter) are mapped, and the remaining difference is not an embedded path string and is not identified yet. Two cold release builds take long, so the job runs on every push to `main`, weekly and by hand, not on every pull request.[^ci]
 
-To rebuild a Linux release and compare it, use Ubuntu 24.04 with the packages and Zig version from `release.yml`, and the Rust version the release was built with (`readelf -p .comment cozzle` prints it):
+To rebuild a Linux release and compare it, use Ubuntu 24.04 with the packages and Zig version from `release.yml`, check out into the release's path (`/home/runner/work/cozzle/cozzle`, cargo home `/home/runner/.cargo`), and the Rust version the release was built with (`readelf -p .comment cozzle` prints it):
 
 ```sh
-git clone https://github.com/teamBuzzle/cozzle && cd cozzle
+git clone https://github.com/teamBuzzle/cozzle /home/runner/work/cozzle/cozzle
+cd /home/runner/work/cozzle/cozzle
 git checkout v0.22.0
 rustup default 1.98.0
 scripts/build-release.sh

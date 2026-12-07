@@ -109,12 +109,13 @@ main은 보호됩니다. 모든 변경은 풀 리퀘스트로 들어오고, 위 
 
 릴리스는 태그된 소스에서 같은 바이트로 다시 빌드할 수 있습니다. 릴리스 워크플로는 [`scripts/build-release.sh`](../../scripts/build-release.sh)로 빌드합니다. 이 스크립트는 실행 파일에 들어갈 수 있는 절대 경로(체크아웃, cargo 홈, target 폴더)를 Rust 코드와 빌드 스크립트가 컴파일하는 C 코드 모두에서 `/cozzle`, `/cargo`, `/target`으로 바꾸고, `SOURCE_DATE_EPOCH`를 커밋 시각으로 정하며, macOS에서는 디버그 노트 없이 링크해 실행 파일 UUID가 라이브러리를 빌드한 위치에 따라 달라지지 않게 합니다. 릴리스 프로필에는 디버그 정보가 없고, 묶음 파일도 매번 같게 만듭니다. Linux `.tar.gz`는 항목을 정렬하고 소유자 0, 커밋 시각, gzip 이름·시각 없이 묶고, macOS `.zip`은 항목을 정렬하고 추가 필드 없이 모든 파일 시각을 커밋 시각으로 맞춰 묶습니다.[^release]
 
-CI가 이를 확인합니다. 재현성 작업이 Linux와 macOS에서 `cozzle`, `cozzle-cli`, 컨테이너 훅을 두 번 빌드합니다. 체크아웃을 서로 다른 두 폴더에 복사하고 cargo 홈, target 폴더, Zig 캐시도 따로 쓴 뒤, SHA-256이 하나라도 다르면 실패합니다. 캐시 없는 릴리스 빌드 두 번은 오래 걸려서 풀 리퀘스트마다가 아니라 `main` 푸시, 매주, 수동 실행 때 돕니다.[^ci]
+CI가 이를 확인합니다. 재현성 작업이 `cozzle`, `cozzle-cli`, 컨테이너 훅을 깨끗한 target 폴더에서 두 번 빌드하고, SHA-256이 하나라도 다르면 실패합니다. macOS는 체크아웃을 서로 다른 두 폴더에 복사하고 cargo 홈도 따로 써서 빌드합니다. Linux는 릴리스처럼 같은 체크아웃 경로와 cargo 홈에서 다시 빌드하면 비트 단위로 같습니다. 다른 경로에서 빌드한 Linux 결과는 아직 다릅니다. 지금까지 찾은 경로(Rust 소스, cargo 홈, tree-sitter C 코드)는 바꿔 넣었고, 남은 차이는 실행 파일에 든 경로 문자열이 아니며 아직 원인을 찾지 못했습니다. 캐시 없는 릴리스 빌드 두 번은 오래 걸려서 풀 리퀘스트마다가 아니라 `main` 푸시, 매주, 수동 실행 때 돕니다.[^ci]
 
-Linux 릴리스를 다시 빌드해 비교하려면 `release.yml`의 패키지와 Zig 버전을 갖춘 Ubuntu 24.04에서, 릴리스를 빌드한 Rust 버전(`readelf -p .comment cozzle`로 보입니다)을 씁니다.
+Linux 릴리스를 다시 빌드해 비교하려면 `release.yml`의 패키지와 Zig 버전을 갖춘 Ubuntu 24.04에서, 릴리스와 같은 경로(`/home/runner/work/cozzle/cozzle`, cargo 홈 `/home/runner/.cargo`)에 체크아웃하고, 릴리스를 빌드한 Rust 버전(`readelf -p .comment cozzle`로 보입니다)을 씁니다.
 
 ```sh
-git clone https://github.com/teamBuzzle/cozzle && cd cozzle
+git clone https://github.com/teamBuzzle/cozzle /home/runner/work/cozzle/cozzle
+cd /home/runner/work/cozzle/cozzle
 git checkout v0.22.0
 rustup default 1.98.0
 scripts/build-release.sh

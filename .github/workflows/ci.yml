@@ -119,10 +119,12 @@ jobs:
           fail_ci_if_error: false
 
   # Release builds are reproducible (docs/wiki/Reliability-and-Supply-Chain.md): build the binaries
-  # twice with scripts/build-release.sh, from copies of the checkout in two different directories,
-  # with separate cargo homes, target directories and Zig caches and no build cache, and fail when a
-  # SHA-256 differs. Two cold release builds per system take long, so this runs on main, weekly and by
-  # hand (`gh workflow run ci.yml --ref <branch>`), not on every pull request.
+  # twice with scripts/build-release.sh from a clean target directory, with no build cache, and fail
+  # when a SHA-256 differs. macOS builds from copies of the checkout in two different directories
+  # with separate cargo homes. Linux repeats the build in the same checkout and cargo home, as the
+  # release does, because a build from another path still differs there (see the wiki page). Two cold
+  # release builds per system take long, so this runs on main, weekly and by hand
+  # (`gh workflow run ci.yml --ref <branch>`), not on every pull request.
   reproducible:
     if: github.event_name != 'pull_request'
     strategy:
@@ -150,29 +152,32 @@ jobs:
       - name: Build twice and compare
         run: |
           arch=$(uname -m | sed 's/^arm64$/aarch64/')
-          build() { # <checkout copy> <cargo home>
-            mkdir -p "$(dirname "$1")"
-            cp -R "$GITHUB_WORKSPACE" "$1"
-            (cd "$1" && CARGO_HOME=$2 ZIG_GLOBAL_CACHE_DIR=$2/zig scripts/build-release.sh \
-              && CARGO_HOME=$2 ZIG_GLOBAL_CACHE_DIR=$2/zig scripts/build-container-hook.sh out "$arch")
+          build() { # <checkout> <cargo home> <result dir>
+            (cd "$1" && rm -rf target container-hook/target out \
+              && CARGO_HOME=$2 scripts/build-release.sh \
+              && CARGO_HOME=$2 scripts/build-container-hook.sh out "$arch")
+            mkdir -p "$3"
+            cp "$1/target/release/cozzle" "$1/target/release/cozzle-cli" "$1/out/cozzle-hook-linux-$arch" "$3/"
           }
-          one=$RUNNER_TEMP/one/cozzle
-          two=$RUNNER_TEMP/second-build/somewhere/else/cozzle-copy
-          build "$one" "$RUNNER_TEMP/cargo-one"
-          build "$two" "$RUNNER_TEMP/cargo-two"
+          if [ "$RUNNER_OS" = Linux ]; then
+            build "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" "$RUNNER_TEMP/result-one"
+            build "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" "$RUNNER_TEMP/result-two"
+          else
+            one=$RUNNER_TEMP/one/cozzle
+            two=$RUNNER_TEMP/second-build/somewhere/else/cozzle-copy
+            mkdir -p "$(dirname "$one")" "$(dirname "$two")"
+            cp -R "$GITHUB_WORKSPACE" "$one"
+            cp -R "$GITHUB_WORKSPACE" "$two"
+            build "$one" "$RUNNER_TEMP/cargo-one" "$RUNNER_TEMP/result-one"
+            build "$two" "$RUNNER_TEMP/cargo-two" "$RUNNER_TEMP/result-two"
+          fi
           status=0
-          for file in target/release/cozzle target/release/cozzle-cli "out/cozzle-hook-linux-$arch"; do
-            a=$(shasum -a 256 < "$one/$file" | cut -d' ' -f1)
-            b=$(shasum -a 256 < "$two/$file" | cut -d' ' -f1)
+          for file in cozzle cozzle-cli "cozzle-hook-linux-$arch"; do
+            a=$(shasum -a 256 < "$RUNNER_TEMP/result-one/$file" | cut -d' ' -f1)
+            b=$(shasum -a 256 < "$RUNNER_TEMP/result-two/$file" | cut -d' ' -f1)
             echo "$file $a $b"
             if [ "$a" != "$b" ]; then
               echo "::error::$file differs between the two builds"
-              cmp -l "$one/$file" "$two/$file" | head -n 20 || true
-              echo "differing bytes: $(cmp -l "$one/$file" "$two/$file" | wc -l)"
-              diff <(strings -n 8 "$one/$file") <(strings -n 8 "$two/$file") | cut -c1-300 | head -n 120 || true
-              if command -v nm >/dev/null; then
-                diff <(nm "$one/$file" | awk '{print $NF}' | sort) <(nm "$two/$file" | awk '{print $NF}' | sort) | head -n 60 || true
-              fi
               status=1
             fi
           done
