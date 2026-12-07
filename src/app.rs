@@ -54,6 +54,9 @@ pub(crate) mod graph_view;
 #[cfg(test)]
 #[path = "test_ui.rs"]
 pub(crate) mod test_ui;
+#[cfg(test)]
+#[path = "app_tests.rs"]
+mod app_tests;
 #[path = "scm_view.rs"]
 mod scm_view;
 #[path = "search_view.rs"]
