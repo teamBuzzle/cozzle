@@ -40,5 +40,14 @@ maps="-ffile-prefix-map=$root=/cozzle -ffile-prefix-map=$cargo_home=/cargo -ffil
 CFLAGS="${CFLAGS:+$CFLAGS }$maps"
 CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$maps"
 export CFLAGS CXXFLAGS
+# ahash, through zed-xim on Linux, draws its hash keys at compile time from const-random. A fixed seed
+# gives the same keys every build; they are readable in the released binary anyway.
+CONST_RANDOM_SEED=cozzle-release
+export CONST_RANDOM_SEED
+# Zig builds libghostty-vt on Linux (other systems link a prebuilt library); see zig-one-cpu.sh.
+if [ "$(uname -s)" = Linux ] && COZZLE_ZIG=${ZIG:-$(command -v zig)}; then
+  ZIG=$root/scripts/zig-one-cpu.sh
+  export COZZLE_ZIG ZIG
+fi
 cd "$root"
 exec cargo build --release --locked "$@"
