@@ -76,9 +76,6 @@ jobs:
   coverage:
     runs-on: macos-latest
     timeout-minutes: 90
-    permissions:
-      contents: read
-      id-token: write # Codecov upload with OIDC instead of a stored token
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,6 +89,29 @@ jobs:
           git config --global user.email "ci@example.invalid"
       - name: Coverage
         run: cargo llvm-cov --release --locked --lcov --output-path lcov.info
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lcov
+          path: lcov.info
+          retention-days: 3
+
+  # The upload runs no project or dependency code, so the OIDC token never reaches the tests.
+  # Pull requests from forks get no OIDC token, so this runs only for branches in this repository.
+  coverage-upload:
+    needs: coverage
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # Codecov upload with OIDC instead of a stored token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lcov
       - uses: codecov/codecov-action@2320916714171c258d01dbd81040d64d798c6f8e # v7.1.1
         with:
           files: lcov.info
