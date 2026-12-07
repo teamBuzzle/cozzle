@@ -2,6 +2,7 @@
 
 ## 2026-12-07
 
+* **Fix**: AI Agents (EN and KO): a subagent row shows **Working** (the tab's own word and mark) only while it really works: during the tab's turn, or after it for a background subagent that wrote its log in the last 10 minutes or waits on its own background job. Otherwise it is **Unknown**, and the header counts only working ones.
 * **Fix**: Right panel: after a panel shortcut switched away from a panel whose field had the keyboard (for example Search, then **Show Agent**), every later shortcut did nothing until a click; the keys now go back to the tab.
 * **Update**: README (8 languages): rewritten for readability, with a hero line, outcome-based highlights, a feature table (Agents side by side, Built-in browser, Git graph, File editor, Terminals, tabs and panes, Review what agents changed) with a GIF per group, grouped lists for the remaining features, and a Supported agents table built from `src/agent_cli.rs`. Fixed two errors: remote folders do run the Files, Search and Source Control panels, the editor and the Git graph on the server, and saved logins work on Linux and Windows through cozzle's encrypted vault.
 * **Update**: Reliability and Supply Chain (EN and KO), README (8 languages, badge): CI measures test coverage on macOS with cargo-llvm-cov and publishes it to Codecov.

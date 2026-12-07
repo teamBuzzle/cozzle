@@ -86,20 +86,20 @@ The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBu
 Subagents that Claude Code starts with its Agent (Task) tool, and sub-agents that Codex starts with `spawn_agent`, appear in the left sidebar, below the terminal tab that started them. Agent team teammates that run in tmux panes appear in the same list.[^subagents]
 
 - Each row shows the name (the Agent tool's `description`, the teammate name, or for Codex the agent's nickname, else the first line of its task) and, on the right, its state in the state's color. The tooltip shows the type (the Agent tool's agent type or the Codex role), what the state means, how long it took and how long ago it ended.
-- A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows running and waiting subagents, the others for 5 minutes after their last activity, and those with an open log tab.
+- A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows working and waiting subagents, the others for 5 minutes after their last activity, and those with an open log tab.
 - The state comes only from records that say so, never from a quiet log:
 
 | State | Mark | When |
 |---|---|---|
-| **Running** | breathing blue dot | No finish record yet, and the Claude Code or Codex process of the tab that owns it is alive. A background subagent keeps running after the parent's turn ends, however long its log is quiet. |
-| **Needs Input** | yellow dot | Running, and one of its permission requests or questions waits for you. |
+| **Working** | breathing blue dot, like the tab's own **Working** | No finish record yet, the Claude Code or Codex process of the tab that owns it is alive, and it is really working: the tab's turn is active, or, after the turn ends, it is a background subagent (or one another subagent started, or a Codex sub-agent) whose log was written in the last 10 minutes or that waits on a background job of its own. A foreground subagent cannot work once the tab's turn is over. |
+| **Needs Input** | yellow dot | Working, and one of its permission requests or questions waits for you. |
 | **Done** | green check | The description file's finish mark, the `SubagentStop` hook, a `SubagentStop` hook line or a finished reply at the end of its log, once every background shell, agent or monitor it started has reported back. For Codex, the end of its turn. |
 | **Failed** | red circled cross | Its log ends on an API error (a rate limit, for example). For Codex, an error in its turn. |
 | **Cancelled** | gray slashed circle | Its log ends with an interruption (`Esc`), or it was stopped from the task list. For Codex, an interrupted turn. |
-| **Unknown** | gray question mark | No finish record, and the process that ran it is gone (it was killed, or the session was resumed by a new process). It is not shown as running or done. |
+| **Unknown** | gray question mark | No finish record, and it is not working by the rule above: the process that ran it is gone (it was killed, or the session was resumed by a new process), or the tab's turn is over and it is a foreground subagent or has been quiet for 10 minutes with nothing of its own pending. It is not shown as working or done. |
 
-- A finish mark written before the log's last turn belongs to an earlier run of the same subagent; when it gets more work, it is running again. A Codex sub-agent likewise runs again when a new turn starts.
-- Click the list header to collapse or expand the list. The header shows the count and how many are running.
+- A finish mark written before the log's last turn belongs to an earlier run of the same subagent; when it gets more work, it is working again. A Codex sub-agent likewise works again when a new turn starts.
+- Click the list header to collapse or expand the list. The header shows the count and how many are working.
 - Click a row to show it in a pane beside its lead's pane. The first one opens to the right of the lead; when another subagent or teammate of the same lead is already in a pane, the next one stacks below it. Clicking a row whose tab is already shown goes to that pane.
 - Right-click a row for **View Log**, or **Close Log Tab** when its tab is open.
 

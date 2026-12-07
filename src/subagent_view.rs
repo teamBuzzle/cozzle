@@ -111,14 +111,15 @@ impl CozzleApp {
                                 // One process snapshot for every tab, not one `ps` per tab.
                                 let pids: Vec<u32> = targets
                                     .iter()
-                                    .filter_map(|(_, process, _)| Some(process.as_ref()?.1))
+                                    .filter_map(|(_, process, ..)| Some(process.as_ref()?.1))
                                     .collect();
                                 let starts = subagents::process_starts(&pids);
                                 targets
                                     .into_iter()
-                                    .map(|(tab, process, known)| {
+                                    .map(|(tab, process, known, turn)| {
                                         let leader = process.as_ref().and_then(|(_, pid, _)| {
-                                            subagents::leader_start(&starts, *pid)
+                                            let start = subagents::leader_start(&starts, *pid)?;
+                                            Some(subagents::Leader { start, turn })
                                         });
                                         let session = process
                                             .and_then(|(agent, pid, cwd)| {
@@ -129,7 +130,7 @@ impl CozzleApp {
                                             let agents = subagents::list(&s, leader);
                                             (s, agents)
                                         });
-                                        (tab, list, leader)
+                                        (tab, list, leader.map(|l| l.start))
                                     })
                                     .collect()
                             });
@@ -157,12 +158,13 @@ impl CozzleApp {
         .detach();
     }
 
-    /// 목록을 읽을 대상: 각 터미널 탭의 (탭 id, 에이전트 종류·프로세스·작업 폴더, 지난번 세션 기록).
+    /// What to list: each terminal tab's (id, agent kind, process and folder, last session record,
+    /// whether its turn is active).
     #[allow(clippy::type_complexity)]
     fn subagent_targets(
         &self,
         cx: &App,
-    ) -> Vec<(usize, Option<(Agent, u32, PathBuf)>, Option<PathBuf>)> {
+    ) -> Vec<(usize, Option<(Agent, u32, PathBuf)>, Option<PathBuf>, bool)> {
         let mut targets = Vec::new();
         for tab in self.workspaces.iter().flat_map(|ws| &ws.tabs) {
             let Some(terminal) = &tab.terminal else {
@@ -171,7 +173,7 @@ impl CozzleApp {
             let process = Self::tab_agent_process(tab, terminal, cx);
             let known = self.sub.lists.get(&tab.id).map(|(s, _)| s.clone());
             if process.is_some() || known.is_some() {
-                targets.push((tab.id, process, known));
+                targets.push((tab.id, process, known, self.turn_active(tab.id)));
             }
         }
         targets
@@ -210,7 +212,7 @@ impl CozzleApp {
 
     /// 보이는 진행 탭과 지난번에 읽은 기록 표시, 그 서브에이전트를 띄운 프로세스가 시작한 시각.
     /// 끝난 것은 처음 보일 때(`ensure_subagent_log`) 한 번 읽었으니 다시 읽지 않는다.
-    fn viewer_targets(&self) -> Vec<(usize, PathBuf, Stamp, Option<SystemTime>)> {
+    fn viewer_targets(&self) -> Vec<(usize, PathBuf, Stamp, Option<subagents::Leader>)> {
         self.shown_viewers()
             .into_iter()
             .filter(|(tab, path)| !self.view_finished(*tab, path))
@@ -237,13 +239,23 @@ impl CozzleApp {
         Some((agent, pid, cwd))
     }
 
-    /// 그 기록 파일의 서브에이전트를 띄운 탭의 에이전트 프로세스가 시작한 시각.
-    fn leader_of(&self, path: &Path) -> Option<SystemTime> {
-        self.sub
+    /// The agent process of the tab that started the subagent with this record.
+    fn leader_of(&self, path: &Path) -> Option<subagents::Leader> {
+        let (tab, _) = self
+            .sub
             .lists
             .iter()
-            .find(|(_, (_, agents))| agents.iter().any(|a| a.path == path))
-            .and_then(|(tab, _)| self.sub.leaders.get(tab).copied())
+            .find(|(_, (_, agents))| agents.iter().any(|a| a.path == path))?;
+        let start = *self.sub.leaders.get(tab)?;
+        Some(subagents::Leader {
+            start,
+            turn: self.turn_active(*tab),
+        })
+    }
+
+    /// The tab's agent is in a turn: working or waiting on the user.
+    fn turn_active(&self, tab: usize) -> bool {
+        self.agent_states.contains_key(&tab)
     }
 
     fn apply_subagents(&mut self, lists: Option<Lists>, reads: Reads, cx: &mut Context<Self>) {
@@ -385,7 +397,8 @@ impl CozzleApp {
             .and_then(|terminal| Self::tab_agent_process(tab, terminal, cx));
         let known = self.sub.lists.get(&tab.id).map(|(s, _)| s.clone());
         let waiting = self.waiting_subagents();
-        move || subagents_value(process, known, &waiting)
+        let turn = self.turn_active(tab.id);
+        move || subagents_value(process, known, turn, &waiting)
     }
 
     /// Ids of subagents whose permission request or question waits for the user.
@@ -401,10 +414,12 @@ impl CozzleApp {
 fn subagents_value(
     process: Option<(Agent, u32, PathBuf)>,
     known: Option<PathBuf>,
+    turn: bool,
     waiting: &HashSet<String>,
 ) -> serde_json::Value {
         let leader = process.as_ref().and_then(|(_, pid, _)| {
-            subagents::leader_start(&subagents::process_starts(&[*pid]), *pid)
+            let start = subagents::leader_start(&subagents::process_starts(&[*pid]), *pid)?;
+            Some(subagents::Leader { start, turn })
         });
         let process =
             process.and_then(|(agent, pid, cwd)| subagents::tab_session(agent, pid, &cwd));
@@ -1311,7 +1326,11 @@ mod tests {
         let subs = dir.join("s1").join("subagents");
         fs::create_dir_all(&subs).unwrap();
         fs::write(&session, "").unwrap();
-        let leader = SystemTime::now() - Duration::from_secs(60);
+        // The parent's turn is active, so the foreground one counts as working too.
+        let leader = Some(crate::subagents::Leader {
+            start: SystemTime::now() - Duration::from_secs(60),
+            turn: true,
+        });
         let fg = r#"{"agentType":"Explore","description":"버그 찾기","toolUseId":"t1","spawnDepth":1,"requestShape":"foreground"}"#;
         fs::write(subs.join("agent-a1.meta.json"), fg).unwrap();
         fs::write(subs.join("agent-a1.jsonl"), "{\"type\":\"user\"}\n").unwrap();
@@ -1327,7 +1346,7 @@ mod tests {
                 .map(|(a, i)| (a.name.clone(), i))
                 .collect()
         };
-        let running = crate::subagents::list(&session, Some(leader));
+        let running = crate::subagents::list(&session, leader);
         assert!(running.iter().all(|a| a.state == State::Running));
         assert_eq!(
             names(&running),
@@ -1340,7 +1359,7 @@ mod tests {
         // 기록이 자라도 같은 줄이다.
         let log = subs.join("agent-a1.jsonl");
         fs::write(&log, "{\"type\":\"user\"}\n{\"type\":\"assistant\"}\n").unwrap();
-        assert_eq!(crate::subagents::list(&session, Some(leader)).len(), 3);
+        assert_eq!(crate::subagents::list(&session, leader).len(), 3);
         // 끝나면 Claude Code가 설명 파일에 `finished`를 붙인다.
         let done = |path: &str, text: &str| {
             let text = text.trim_end_matches('}').to_owned() + r#","finished":true}"#;
@@ -1348,7 +1367,7 @@ mod tests {
         };
         done("agent-a1.meta.json", fg);
         done("agent-a3.meta.json", child);
-        let after = crate::subagents::list(&session, Some(leader));
+        let after = crate::subagents::list(&session, leader);
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(names(&after), [("사이드바 고치기".to_owned(), 0)]);
     }

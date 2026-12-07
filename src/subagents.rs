@@ -20,7 +20,10 @@
 //! 2. the `SubagentStop` hook mark, the description file's `finished` (`stoppedByUser` is Cancelled),
 //!    or the transcript's own end record (a `SubagentStop` hook line or an `end_turn` reply) is Done,
 //!    unless turns were written after the mark (the subagent was sent more work);
-//! 3. otherwise it is Running only while the agent process that owns it is alive, else Unknown.
+//! 3. otherwise it is Running only while the agent process that owns it is alive and it is really
+//!    working: the tab's turn is active, or it can outlive that turn (background, or started by
+//!    another subagent) and wrote its transcript within `QUIET_LIMIT` or waits on its own background
+//!    job. Else it is Unknown.
 //!
 //! A quiet transcript is never taken as finished. Codex uses the turn events of the rollout
 //! (`task_started`, `task_complete`, `turn_aborted`, `error`) the same way.
@@ -49,6 +52,18 @@ const RESULT_LINES: usize = 3;
 const START_SLACK: Duration = Duration::from_secs(2);
 /// Codex 하위 에이전트 기록은 띄운 쪽 세션보다 늦게 생긴다. 그보다 이만큼 앞서 고친 기록은 열어 보지 않는다.
 const CODEX_SCAN_SLACK: Duration = Duration::from_secs(60);
+/// How long a subagent that outlives its tab's turn may stay quiet and still count as working.
+/// One shell command times out at 10 minutes at most, so a working subagent writes at least that
+/// often; longer waits go through a background job, which `Tail::pending` covers.
+const QUIET_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+/// The live agent process of a tab, which owns the subagents of its session.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Leader {
+    pub start: SystemTime,
+    /// Its turn is active (working or waiting on the user). A foreground subagent works only then.
+    pub turn: bool,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
@@ -81,7 +96,7 @@ impl State {
     /// The name on screen.
     pub fn title(self) -> &'static str {
         match self {
-            State::Running => tr("agent.subagent.running"),
+            State::Running => tr("agent.state.busy"),
             State::Waiting => tr("agent.state.waiting"),
             State::Done => tr("agent.subagent.done"),
             State::Failed => tr("agent.subagent.failed"),
@@ -476,9 +491,9 @@ fn parse_etime(text: &str) -> Option<u64> {
 }
 
 /// 세션이 띄운 서브에이전트 전부. 먼저 띄운 것이 앞이고, 서브에이전트가 띄운 것은 부모 바로 뒤에 온다.
-/// `leader`는 이 세션을 돌리는 살아 있는 Claude Code·Codex 프로세스가 시작한 시각이다.
+/// `leader` is the live Claude Code or Codex process running this session.
 /// `session`이 Codex 세션 기록(`rollout-*.jsonl`)이면 Codex 하위 에이전트를 찾는다.
-pub fn list(session: &Path, leader: Option<SystemTime>) -> Vec<Subagent> {
+pub fn list(session: &Path, leader: Option<Leader>) -> Vec<Subagent> {
     let mut agents = if sessions::is_rollout(session) {
         codex_list(session, leader)
     } else {
@@ -489,7 +504,7 @@ pub fn list(session: &Path, leader: Option<SystemTime>) -> Vec<Subagent> {
 }
 
 /// Claude Code 세션의 서브에이전트. 설명 파일만 읽어 가볍다.
-fn claude_list(session: &Path, leader: Option<SystemTime>) -> Vec<Subagent> {
+fn claude_list(session: &Path, leader: Option<Leader>) -> Vec<Subagent> {
     let dir = session.with_extension("").join("subagents");
     let mut files = Vec::new();
     collect(&dir, &mut files);
@@ -590,7 +605,7 @@ fn readable_in(path: &Path, projects: &Path, codex: &Path) -> bool {
 }
 
 /// 한 서브에이전트만 다시 읽는다. 진행 보기가 자주 읽는다.
-pub fn agent(path: &Path, leader: Option<SystemTime>) -> Option<Subagent> {
+pub fn agent(path: &Path, leader: Option<Leader>) -> Option<Subagent> {
     if sessions::is_rollout(path) {
         return read_codex(path, SystemTime::now(), leader);
     }
@@ -734,7 +749,7 @@ fn walk(dir: &Path, suffix: &str, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn read(path: PathBuf, now: SystemTime, leader: Option<SystemTime>) -> Option<Subagent> {
+fn read(path: PathBuf, now: SystemTime, leader: Option<Leader>) -> Option<Subagent> {
     let stem = path.file_stem()?.to_string_lossy().into_owned();
     let meta_path = path.with_extension("meta.json");
     let meta: Value = fs::read_to_string(&meta_path)
@@ -752,13 +767,18 @@ fn read(path: PathBuf, now: SystemTime, leader: Option<SystemTime>) -> Option<Su
         .unwrap_or(modified)
         .min(modified);
     let id = stem.trim_start_matches("agent-");
+    let background = meta["requestShape"] == "background";
+    let nested = meta["spawnDepth"].as_u64() > Some(1);
     let state = resolve(&Signals {
         finished: meta["finished"] == true,
         stopped_by_user: meta["stoppedByUser"] == true,
         meta_at: meta_file.as_ref().and_then(|m| m.modified().ok()),
         hook_stop: hook_stopped(id),
         tail: transcript_tail(&path),
-        owned: owned(leader, started, modified),
+        owned: owned(leader.map(|l| l.start), started, modified),
+        turn: leader.is_some_and(|l| l.turn),
+        outlives_turn: background || nested,
+        quiet: now.duration_since(modified).unwrap_or_default() > QUIET_LIMIT,
     });
     let end = if state == State::Running {
         now
@@ -827,10 +847,17 @@ struct Signals {
     tail: Tail,
     /// The live agent process of the tab started it or wrote to it.
     owned: bool,
+    /// The tab's turn is active.
+    turn: bool,
+    /// It can keep working after the tab's turn ended: a background subagent, or one started by
+    /// another subagent. A foreground one ends with the turn.
+    outlives_turn: bool,
+    /// Its transcript was not written for `QUIET_LIMIT`.
+    quiet: bool,
 }
 
 /// The state, from explicit signals only. Without one, a subagent runs while its owner lives and
-/// is unknown otherwise; a quiet transcript never counts as finished.
+/// it is really working (`working`), and is unknown otherwise; a quiet transcript never counts as finished.
 fn resolve(s: &Signals) -> State {
     // A mark written before the last turn is from an earlier run of the same subagent.
     let fresh = |at: Option<SystemTime>| {
@@ -849,11 +876,17 @@ fn resolve(s: &Signals) -> State {
     let hook = fresh(s.hook_stop) && !s.tail.pending;
     if hook || (s.finished && meta) || s.tail.end == End::Finished {
         State::Done
-    } else if s.owned {
+    } else if s.owned && working(s.turn, s.outlives_turn, s.quiet, s.tail.pending) {
         State::Running
     } else {
         State::Unknown
     }
+}
+
+/// Whether an unfinished subagent is working now: during the tab's turn, or after it when it can
+/// outlive the turn and either wrote lately or waits on a background job of its own.
+fn working(turn: bool, outlives_turn: bool, quiet: bool, pending: bool) -> bool {
+    turn || (outlives_turn && (!quiet || pending))
 }
 
 /// Whether the tab's live agent process (started at `leader`) owns this subagent: it started
@@ -986,7 +1019,7 @@ fn launched(text: &str) -> Vec<String> {
 
 /// Codex 세션이 띄운 하위 에이전트 전부(하위 에이전트가 띄운 것까지).
 /// 세션 기록은 `<sessions>/YYYY/MM/DD/` 아래에 있어 기록에서 네 단계 위가 `sessions` 폴더다.
-fn codex_list(session: &Path, leader: Option<SystemTime>) -> Vec<Subagent> {
+fn codex_list(session: &Path, leader: Option<Leader>) -> Vec<Subagent> {
     let Some(root) = first_json(session) else {
         return Vec::new();
     };
@@ -1144,15 +1177,18 @@ fn codex_end(lines: &[Value]) -> End {
     end
 }
 
-fn read_codex(path: &Path, now: SystemTime, leader: Option<SystemTime>) -> Option<Subagent> {
+fn read_codex(path: &Path, now: SystemTime, leader: Option<Leader>) -> Option<Subagent> {
     let record = codex_record(path)?;
     let modified = fs::metadata(path).ok()?.modified().ok()?;
     let started = record.started.unwrap_or(modified).min(modified);
+    let owner = leader.filter(|l| owned(Some(l.start), started, modified));
+    // Codex sub-agents run alongside the parent thread, so they can outlive its turn.
+    let quiet = now.duration_since(modified).unwrap_or_default() > QUIET_LIMIT;
     let state = match record.end {
         End::Finished => State::Done,
         End::Failed => State::Failed,
         End::Cancelled => State::Cancelled,
-        End::Open if owned(leader, started, modified) => State::Running,
+        End::Open if owner.is_some_and(|l| working(l.turn, true, quiet, false)) => State::Running,
         End::Open => State::Unknown,
     };
     let end = if state == State::Running {
@@ -1839,7 +1875,7 @@ mod tests {
             r#"{"agentType":"general-purpose","description":"끝난 것","finished":true}"#,
         )
         .unwrap();
-        let mut agents = list(&session, Some(before));
+        let mut agents = list(&session, idle(before));
         agents.sort_by(|a, b| a.id.cmp(&b.id));
         assert_eq!(agents.len(), 2);
         assert_eq!(agents[0].name, "사이드바 고치기");
@@ -1848,7 +1884,7 @@ mod tests {
         assert_eq!(agents[1].state, State::Done);
         // 기록이 생겨도 한 줄로 센다.
         fs::write(subs.join("agent-a1.jsonl"), "{}\n").unwrap();
-        let again = list(&session, Some(before));
+        let again = list(&session, idle(before));
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(again.len(), 2);
     }
@@ -1894,6 +1930,16 @@ mod tests {
             "message": {"role": "assistant", "content": [{"type": "text", "text": "API Error"}], "stop_reason": "stop_sequence"}})
     }
 
+    /// A live leader whose turn is over.
+    fn idle(start: SystemTime) -> Option<Leader> {
+        Some(Leader { start, turn: false })
+    }
+
+    /// A live leader in a turn.
+    fn busy(start: SystemTime) -> Option<Leader> {
+        Some(Leader { start, turn: true })
+    }
+
     fn signals(lines: &[Value], owned: bool) -> Signals {
         Signals {
             finished: false,
@@ -1902,6 +1948,9 @@ mod tests {
             hook_stop: None,
             tail: tail_of(lines),
             owned,
+            turn: true,
+            outlives_turn: false,
+            quiet: false,
         }
     }
 
@@ -1963,14 +2012,14 @@ mod tests {
                 hook_line("SubagentStop"),
             ],
         );
-        let done = read(path, SystemTime::now(), Some(SystemTime::UNIX_EPOCH));
+        let done = read(path, SystemTime::now(), busy(SystemTime::UNIX_EPOCH));
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(done.unwrap().state, State::Done);
     }
 
     #[test]
     fn running_subagent_is_not_shown_done() {
-        // Quiet for hours (waiting on a long build) while its owner lives: still running.
+        // Quiet for hours (waiting on a long build) during its parent's turn: still running.
         let (dir, path) = one_agent(
             "quiet",
             r#"{"agentType":"Explore","requestShape":"background"}"#,
@@ -1978,7 +2027,7 @@ mod tests {
         );
         let leader = SystemTime::now() - Duration::from_secs(60);
         let later = SystemTime::now() + Duration::from_secs(5 * 3600);
-        let quiet = read(path, later, Some(leader));
+        let quiet = read(path, later, busy(leader));
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(quiet.unwrap().state, State::Running);
         // The stop hook also fires while it waits for its own background shell.
@@ -2022,26 +2071,69 @@ mod tests {
 
     #[test]
     fn background_subagent_runs_after_the_parent_turn_ended() {
-        // The parent's turn plays no part: a background subagent runs until its own end record,
-        // with a transcript or (in its own worktree) with only the description file.
+        // A background subagent keeps working after the parent's turn, with a transcript or
+        // (in its own worktree) with only the description file, until its own end record.
         let meta = r#"{"agentType":"general-purpose","description":"long job","requestShape":"background","toolUseId":"t1"}"#;
         let (dir, path) = one_agent("background", meta, &[tool_use(T0), tool_result("ok", T0)]);
-        let leader = SystemTime::now() - Duration::from_secs(60);
-        let now = SystemTime::now() + Duration::from_secs(1800);
-        let with_log = read(path.clone(), now, Some(leader)).unwrap();
+        let leader = idle(SystemTime::now() - Duration::from_secs(60));
+        let now = SystemTime::now() + Duration::from_secs(60);
+        let with_log = read(path.clone(), now, leader).unwrap();
         fs::remove_file(&path).unwrap();
-        let meta_only = read(path.clone(), now, Some(leader)).unwrap();
+        let meta_only = read(path.clone(), now, leader).unwrap();
         fs::write(
             dir.join("agent-a1.meta.json"),
             meta.replace('}', r#","finished":true}"#),
         )
         .unwrap();
-        let finished = read(path, now, Some(leader)).unwrap();
+        let finished = read(path, now, leader).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(with_log.state, State::Running);
-        assert!(with_log.elapsed >= Duration::from_secs(1800));
+        assert!(with_log.elapsed >= Duration::from_secs(60));
         assert_eq!(meta_only.state, State::Running);
         assert_eq!(finished.state, State::Done);
+    }
+
+    /// Running means working now. The user report: an idle tab whose subagent row still said
+    /// running, because the live process alone was taken as "running".
+    #[test]
+    fn running_means_really_working() {
+        let fg = r#"{"agentType":"Explore","requestShape":"foreground"}"#;
+        let bg = r#"{"agentType":"Explore","requestShape":"background"}"#;
+        let start = SystemTime::now() - Duration::from_secs(60);
+        let soon = SystemTime::now() + Duration::from_secs(5);
+        let quiet = SystemTime::now() + QUIET_LIMIT + Duration::from_secs(60);
+        let state = |name: &str, meta: &str, lines: &[Value], now, leader| {
+            let (dir, path) = one_agent(&format!("work-{name}"), meta, lines);
+            let state = read(path, now, leader).unwrap().state;
+            fs::remove_dir_all(&dir).unwrap();
+            state
+        };
+        let open = [tool_use(T0), tool_result("ok", T0)];
+        let job = [
+            tool_use(T0),
+            tool_result(
+                "Command running in background with ID: b7x. Output is being written to: /t",
+                T0,
+            ),
+        ];
+        let nested = r#"{"agentType":"Explore","parentAgentId":"p","spawnDepth":2}"#;
+        let cases = [
+            // A foreground subagent cannot outlive its parent's turn, however fresh its transcript.
+            ("fg-idle", fg, &open, soon, idle(start), State::Unknown),
+            ("fg-busy", fg, &open, quiet, busy(start), State::Running),
+            // A background one works on after the turn while it writes its transcript,
+            ("bg-fresh", bg, &open, soon, idle(start), State::Running),
+            // but not once it has been quiet past the limit with nothing of its own pending,
+            ("bg-quiet", bg, &open, quiet, idle(start), State::Unknown),
+            // unless it waits on its own background job.
+            ("bg-job", bg, &job, quiet, idle(start), State::Running),
+            // Started by another subagent: not tied to the tab's turn either.
+            ("nested", nested, &open, soon, idle(start), State::Running),
+            ("nest-old", nested, &open, quiet, idle(start), State::Unknown),
+        ];
+        for (name, meta, lines, now, leader, want) in cases {
+            assert_eq!(state(name, meta, lines, now, leader), want, "{name}");
+        }
     }
 
     #[test]
@@ -2076,7 +2168,7 @@ mod tests {
             r#"{"agentType":"Explore","parentAgentId":"c1","spawnDepth":3}"#,
             &[user_text("[Request interrupted by user]", T0)],
         );
-        let agents = list(&session, Some(SystemTime::now() - Duration::from_secs(60)));
+        let agents = list(&session, idle(SystemTime::now() - Duration::from_secs(60)));
         fs::remove_dir_all(&dir).unwrap();
         let mut states: Vec<(&str, Option<&str>, State)> = agents
             .iter()
@@ -2147,19 +2239,23 @@ mod tests {
 
     #[test]
     fn children_of_a_gone_or_interrupted_parent() {
-        let (dir, path) = one_agent("gone", r#"{"agentType":"Explore"}"#, &[tool_use(T0)]);
+        let (dir, path) = one_agent(
+            "gone",
+            r#"{"agentType":"Explore","requestShape":"background"}"#,
+            &[tool_use(T0)],
+        );
         let now = SystemTime::now();
         // The parent process ended (or cannot be found): its child cannot be running.
         let gone = read(path.clone(), now, None).unwrap();
         // Esc in the parent leaves a background child running under the same process.
-        let esc = read(path.clone(), now, Some(now - Duration::from_secs(60))).unwrap();
+        let esc = read(path.clone(), now, idle(now - Duration::from_secs(60))).unwrap();
         // A foreground child is interrupted with the parent.
         fs::write(
             &path,
             jsonl(&[tool_use(T0), user_text("[Request interrupted by user]", T0)]),
         )
         .unwrap();
-        let cut = read(path.clone(), now, Some(now - Duration::from_secs(60))).unwrap();
+        let cut = read(path.clone(), now, idle(now - Duration::from_secs(60))).unwrap();
         // A child that had finished stays done after the parent is gone.
         fs::write(&path, jsonl(&[reply(Some("end_turn"), T0)])).unwrap();
         let done = read(path, now, None).unwrap();
@@ -2180,7 +2276,7 @@ mod tests {
         let old = read(
             path.clone(),
             now + Duration::from_secs(120),
-            Some(new_leader),
+            busy(new_leader),
         )
         .unwrap();
         // The resumed process sent it more work: it writes to the transcript again.
@@ -2190,7 +2286,7 @@ mod tests {
         let continued = read(
             path.clone(),
             now + Duration::from_secs(120),
-            Some(new_leader),
+            busy(new_leader),
         )
         .unwrap();
         fs::remove_dir_all(&dir).unwrap();
@@ -2239,7 +2335,7 @@ mod tests {
             fs::write(subs.join(format!("agent-m{i}.meta.json")), meta).unwrap();
             fs::write(subs.join(format!("agent-m{i}.jsonl")), jsonl(&lines)).unwrap();
         }
-        let leader = Some(SystemTime::now() - Duration::from_secs(60));
+        let leader = busy(SystemTime::now() - Duration::from_secs(60));
         let agents = list(&session, leader);
         // A second poll gives the same answer (unchanged transcripts are not read again).
         let again = list(&session, leader);
@@ -2555,7 +2651,7 @@ mod tests {
                 Some(("other", 1, None)),
             )],
         );
-        let agents = list(&root, Some(SystemTime::UNIX_EPOCH));
+        let agents = list(&root, idle(SystemTime::UNIX_EPOCH));
         let rows: Vec<(&str, &str, Option<&str>, u32, State)> = agents
             .iter()
             .map(|a| {
@@ -2581,22 +2677,22 @@ mod tests {
         let mut text = fs::read_to_string(&worker).unwrap();
         text.push_str(&(turn("task_complete") + "\n"));
         fs::write(&worker, &text).unwrap();
-        let done = agent(&worker, Some(SystemTime::UNIX_EPOCH));
+        let done = agent(&worker, idle(SystemTime::UNIX_EPOCH));
         assert_eq!(done.unwrap().state, State::Done);
         // More work starts a new turn; an error in it fails the turn even when it then completes.
         text.push_str(&(turn("task_started") + "\n"));
         fs::write(&worker, &text).unwrap();
         assert_eq!(
-            agent(&worker, Some(SystemTime::UNIX_EPOCH)).unwrap().state,
+            agent(&worker, idle(SystemTime::UNIX_EPOCH)).unwrap().state,
             State::Running
         );
         // The Codex process is gone (or another one resumed the session later): not running.
         assert_eq!(agent(&worker, None).unwrap().state, State::Unknown);
-        let later = Some(SystemTime::now() + Duration::from_secs(60));
+        let later = busy(SystemTime::now() + Duration::from_secs(60));
         assert_eq!(agent(&worker, later).unwrap().state, State::Unknown);
         text.push_str(&(turn("error") + "\n" + &turn("task_complete") + "\n"));
         fs::write(&worker, &text).unwrap();
-        let failed = agent(&worker, Some(SystemTime::UNIX_EPOCH));
+        let failed = agent(&worker, idle(SystemTime::UNIX_EPOCH));
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(failed.unwrap().state, State::Failed);
     }

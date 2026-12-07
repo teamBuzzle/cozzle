@@ -10,19 +10,19 @@
 [claude-code]
 registry = "npm"
 package = "@anthropic-ai/claude-code"
-version = "2.1.334"
+version = "2.1.337"
 changelog = "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md"
 
 [codex]
 registry = "npm"
 package = "@openai/codex"
-version = "0.143.0"
+version = "0.174.0"
 changelog = "https://github.com/openai/codex/releases"
 
 [gemini]
 registry = "npm"
 package = "@google/gemini-cli"
-version = "0.72.0"
+version = "0.72.1"
 changelog = "https://github.com/google-gemini/gemini-cli/releases"
 
 [opencode]
@@ -34,7 +34,7 @@ changelog = "https://github.com/sst/opencode/releases"
 [amp]
 registry = "npm"
 package = "@sourcegraph/amp"
-version = "0.0.1796270436-ge5665e"
+version = "0.0.1796630438-g6600a0"
 changelog = "https://ampcode.com/news"
 
 [aider]
@@ -46,25 +46,25 @@ changelog = "https://aider.chat/HISTORY.html"
 [copilot]
 registry = "npm"
 package = "@github/copilot"
-version = "1.0.119"
+version = "1.0.121"
 changelog = "https://github.com/github/copilot-cli/releases"
 
 [qwen]
 registry = "npm"
 package = "@qwen-code/qwen-code"
-version = "0.29.3"
+version = "0.29.5"
 changelog = "https://github.com/QwenLM/qwen-code/releases"
 
 [goose]
 registry = "github"
 package = "aaif-goose/goose"
-version = "1.61.1"
+version = "1.62.0"
 changelog = "https://github.com/aaif-goose/goose/releases"
 
 [crush]
 registry = "npm"
 package = "@charmland/crush"
-version = "0.104.0"
+version = "0.105.0"
 changelog = "https://github.com/charmbracelet/crush/releases"
 
 [gpui-cn]
