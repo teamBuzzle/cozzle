@@ -97,7 +97,8 @@ jobs:
             git add Cargo.toml Cargo.lock CHANGELOG.md
             git commit -m "chore(release): $TAG"
             git tag -a "$TAG" -m "$TAG"
-            if git push origin HEAD:main "$TAG"; then exit 0; fi
+            # --atomic: a rejected main push must not leave the tag behind on the remote.
+            if git push --atomic origin HEAD:main "$TAG"; then exit 0; fi
             git tag -d "$TAG"
             sleep 5
           done
