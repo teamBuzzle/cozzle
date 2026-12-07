@@ -98,7 +98,7 @@ portable-pty = "0.9"
 
 # Windows file identity for the agent edit log (`ai_edits::file_id`). Already in the dependency tree.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
