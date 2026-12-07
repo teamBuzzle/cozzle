@@ -208,14 +208,14 @@ The status bar shows this only while an agent runs in a cozzle terminal. It refr
 
 Each limit and the context get a short name and a small battery with the percent inside it. The **Usage gauge** setting chooses what the battery shows: **Remaining** (the default) fills by the part left, and **Used** fills by the part used. The fill color always follows the part left: green, orange at 20% or less left, red at 10% or less left. Hold the pointer on one to see its full name, the percent with the shown mode (`5h 40% left` or `5h 60% used`) and when it resets, such as `Resets in 3h 12m`. The fill moves to a new value in 200 ms, or at once when the system reduce motion setting is on.
 
-Claude shows every limit the status line has: 5-hour, weekly, a weekly limit per model (`seven_day_opus` becomes **Opus weekly**), and extra usage (`spend_limit`, shown as **Extra usage $used/$limit**). Model keys cozzle does not know are left out. When no limits could be read, for example with an API key, an older Claude Code, `claude -p` or your own `--settings`, the bar shows **Limits n/a** instead of a 0% battery. Some models, such as Fable, have a weekly limit that the status line does not include yet. cozzle then shows only the model name, and its tooltip says to check the limit with `/usage` in Claude Code.
+Claude shows every limit the status line has: 5-hour, weekly, a weekly limit per model (`seven_day_opus` becomes **Opus weekly**), and extra usage (`spend_limit`, shown as **Extra usage $used/$limit**). Model keys cozzle does not know are left out. Limits stay at their last reported value between reports, and a value older than 5 minutes adds when it was reported to its tooltip (`as of 12m ago`), because other sessions may have used more since. When no limits were ever reported, for example with an API key, an older Claude Code, `claude -p` or your own `--settings`, no battery shows instead of a 0% one; hold the pointer on the agent name to see why. Some models, such as Fable, have a weekly limit that the status line does not include yet. cozzle then shows only the model name, and its tooltip says to check the limit with `/usage` in Claude Code.
 
 | Item | Source |
 |---|---|
 | Model | The Claude Code status line (see below): its model name, effort level and ⚡ for fast mode. If it is missing or older than the log, the model ID from the latest session log in that terminal's working folder |
 | Remaining context | The Claude Code status line. Otherwise, the token count of the last response in the same log. For Claude, the window is taken as 200K, or 1M when the model name contains `[1m]` or the count is over 200K (an estimate) |
-| Claude limits | The newest Claude Code status line saved in the last 5 minutes, from any session (`rate_limits`). An idle session's file is older, because it does not know what other sessions used. Without one, **Limits n/a** |
-| Codex limits | The `rate_limits` values (`primary`, `secondary`) in the Codex session log, with their reset times |
+| Claude limits | The newest Claude Code status line that has `rate_limits`, from any session, however old (status files are kept 7 days). A limit whose reset time has passed is dropped |
+| Codex limits | The `rate_limits` values (`primary`, `secondary`) in the Codex session log, with their reset times. A new session keeps the last values until its first report |
 
 For Claude Code, cozzle starts `claude` with `--settings` that sets its status line command to `cozzle-cli statusline`. That command saves the status line JSON of each session to `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`, then runs your own status line command, if you set one, and shows its output. cozzle reads no sign-in token and sends no request for usage.[^cli]
 
@@ -227,7 +227,7 @@ When the same tool runs in several terminals, the tab you are viewing comes firs
 
 - **When cozzle restarts**: cozzle saves the session IDs that were running in terminals and continues them in the same tab with `claude --resume <id>` or `codex resume <id>`. See [Session restore](Getting-Started.md#session-restore).
 - **Other agents**: see [Other terminal agents](#other-terminal-agents).
-- **To pick an earlier session**: in the [Sessions tab](Side-Panels.md#sessions) of the Agent section, right-click → **Resume this session**.
+- **To pick an earlier session**: in the [Sessions tab](Side-Panels.md#sessions) of the Agent section, click its row.
 
 ## From the file editor
 

@@ -217,7 +217,7 @@ This tab shows what Claude Code or Codex loads in the workspace.[^agent-config]
 
 1. Pick **Claude Code** or **Codex** at the top.
 2. Click a group to expand it. Groups start collapsed, and empty groups are hidden.
-3. Click an item to open its file in an editor tab. Markdown files open in the view mode, with the frontmatter as a table.
+3. Click an item, or move to it with Tab and press Enter, to open its file in an editor tab. Markdown files open in the view mode, with the frontmatter as a table.
 
 | Group | What it lists |
 |---|---|
@@ -239,9 +239,9 @@ Agents read the full list, including settings summaries and plugins, with `cozzl
 
 ### Sessions
 
-This tab lists up to 50 recent Claude Code and Codex sessions that ran in the open workspace folders, newest first.[^sessions] Each row shows the title, tool, workspace, branch and message count.
+This tab lists up to 50 recent Claude Code and Codex sessions that ran in the open workspace folders, newest first.[^sessions] Each row shows the tool's icon, the title and a ▷ mark, and below them the time, workspace, branch and message count.
 
-To continue an earlier session, right-click its row and click **Resume this session**. cozzle opens a terminal tab in the session's folder and runs `claude --resume <id>` or `codex resume <id>`. The same menu has **Copy title** and **Copy session ID**.
+To continue an earlier session, click its row (or move to it with Tab and press Enter). cozzle opens a terminal tab in the session's folder and runs `claude --resume <id>` or `codex resume <id>`. Right-click a row for **Resume this session**, **Copy title** and **Copy session ID**.
 
 cozzle reads:
 - Claude Code: `~/.claude/projects/<folder path>/<session>.jsonl`

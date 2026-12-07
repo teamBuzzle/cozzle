@@ -1,5 +1,10 @@
 # Bundle history
 
+## 2026-12-08
+
+* **Fix**: AI Agents and FAQ (EN and KO): plan limits in the status bar keep their last reported value instead of falling back to **Limits n/a** when the newest Claude Code status line has no `rate_limits` or no session redrew its status line for 5 minutes; a Codex session before its first turn keeps the last values too. A value older than 5 minutes says when it was reported in its tooltip. With no limits ever reported, nothing shows in their place and the agent name's tooltip says why.
+* **Update**: Side Panels and AI Agents (EN and KO): clicking a row in the Agent section's Sessions tab (or Enter on it) resumes that session in a new terminal tab; rows show the tool icon and a ▷ mark. Config and Sessions rows are reachable with Tab, and their look matches the other right panel lists.
+
 ## 2026-12-07
 
 * **Fix**: AI Agents (EN and KO): a subagent row shows **Working** (the tab's own word and mark) only while it really works: during the tab's turn, or after it for a background subagent that wrote its log in the last 10 minutes or waits on its own background job. Otherwise it is **Unknown**, and the header counts only working ones.

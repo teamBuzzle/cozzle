@@ -21,9 +21,9 @@ use crate::sessions::{self, Agent};
 const TAIL_STEPS: [u64; 3] = [256 << 10, 4 << 20, 32 << 20];
 /// 상태 파일이 기록 파일보다 이만큼 넘게 오래되면 기록 쪽 계산을 쓴다.
 const STATUS_LAG: Duration = Duration::from_secs(2 * 60);
-/// 요금제 한도는 어느 세션의 상태 파일이든 이 안에 쓴 것만 쓴다.
-/// 쉬는 세션의 파일은 그동안 다른 세션이 쓴 양을 모르므로 짧게 둔다.
-const STATUS_LIMITS_TTL: Duration = Duration::from_secs(5 * 60);
+/// Plan limits reported longer ago than this say when in their tooltip: an idle session does not
+/// see what other sessions spent since.
+pub const LIMITS_FRESH: Duration = Duration::from_secs(5 * 60);
 const CLAUDE_WINDOW: u64 = 200_000;
 const CLAUDE_WINDOW_1M: u64 = 1_000_000;
 /// Claude 모델별 컨텍스트 창. 모델 ID에 앞 글자가 들어 있으면 그 창이다. 위에서부터 본다.
@@ -54,6 +54,8 @@ pub struct AgentUsage {
     pub context_left: Option<f64>,
     /// 요금제 한도. 상태 줄 순서대로.
     pub limits: Vec<Limit>,
+    /// When the agent last reported `limits` (unix seconds).
+    pub limits_at: Option<u64>,
 }
 
 /// 요금제 한도 하나.
@@ -137,14 +139,42 @@ pub fn load(
                     usage.model = usage.model.or(log.model);
                 }
             }
-            usage.limits = dir.as_deref().map(status_limits).unwrap_or_default();
+            (usage.limits, usage.limits_at) = dir.as_deref().map(status_limits).unwrap_or_default();
             usage
         }),
         codex: codex_cwd
             .and_then(|cwd| sessions::latest_file(Agent::Codex, cwd))
-            .and_then(|path| from_tail(&path, codex_usage))
+            .and_then(|path| {
+                let mut usage = from_tail(&path, codex_usage)?;
+                if !usage.limits.is_empty() {
+                    usage.limits_at = modified_secs(&path);
+                }
+                Some(usage)
+            })
             .unwrap_or_default(),
     }
+}
+
+/// Keeps the plan limits `prev` knew for an agent whose new read has none (a new Codex session
+/// before its first turn), minus those whose window has reset since. Plan limits are per account,
+/// so the last known value is still the best one.
+pub fn keep_known_limits(prev: &Usage, next: &mut Usage, now: u64) {
+    for (prev, next) in [(&prev.claude, &mut next.claude), (&prev.codex, &mut next.codex)] {
+        if next.limits.is_empty() {
+            next.limits = prev
+                .limits
+                .iter()
+                .filter(|l| l.resets_at.is_none_or(|at| at > now))
+                .cloned()
+                .collect();
+            next.limits_at = prev.limits_at.filter(|_| !next.limits.is_empty());
+        }
+    }
+}
+
+fn modified_secs(path: &Path) -> Option<u64> {
+    let at = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    at.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs())
 }
 
 /// The `usage` another agent's hooks left in its state record (`agent_hooks`). None when it has
@@ -325,25 +355,32 @@ fn status_usage(status: &Value) -> AgentUsage {
         effort: text("/effort/level"),
         fast: status["fast_mode"] == true,
         context_left: left.map(|left| left.clamp(0.0, 100.0)),
-        limits: Vec::new(),
+        ..AgentUsage::default()
     }
 }
 
-/// 가장 최근 상태 파일의 남은 한도. 요금제 한도는 계정 전체라 어느 세션 것이든 같다.
-fn status_limits(dir: &Path) -> Vec<Limit> {
+/// The plan limits in the newest status file that has any, with when it was written. Plan limits
+/// are per account, so any session's file will do. Claude Code leaves `rate_limits` out of some
+/// payloads (before a session's first answer, API key sign-in), and a busy or idle session can go
+/// minutes without a new one, so neither the newest file nor a recent one is enough.
+fn status_limits(dir: &Path) -> (Vec<Limit>, Option<u64>) {
     let now = SystemTime::now();
-    let newest = std::fs::read_dir(dir)
+    let mut files: Vec<(SystemTime, std::path::PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-        .filter(|(at, _)| now.duration_since(*at).unwrap_or_default() < STATUS_LIMITS_TTL)
-        .max_by_key(|(at, _)| *at);
-    newest
-        .and_then(|(_, path)| std::fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .map(|status| parse_status_limits(&status, now))
+        .collect();
+    files.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    files
+        .into_iter()
+        .find_map(|(at, path)| {
+            let status = serde_json::from_slice::<Value>(&std::fs::read(path).ok()?).ok()?;
+            let limits = parse_status_limits(&status, now);
+            let at = at.duration_since(UNIX_EPOCH).ok()?.as_secs();
+            (!limits.is_empty()).then_some((limits, Some(at)))
+        })
         .unwrap_or_default()
 }
 
@@ -720,7 +757,7 @@ mod tests {
         .unwrap();
         let status = session_status(&session, &dir).unwrap();
         assert_eq!(status_usage(&status).context_left, Some(40.0));
-        assert_eq!(short(&status_limits(&dir)), ["5시간 50"]);
+        assert_eq!(short(&status_limits(&dir).0), ["5시간 50"]);
         // 기록이 상태 파일보다 한참 뒤에 바뀌었으면(상태 줄이 멈춤) 기록 쪽을 쓴다.
         let later = SystemTime::now() + Duration::from_secs(10 * 60);
         File::options()
@@ -731,6 +768,59 @@ mod tests {
             .unwrap();
         assert_eq!(session_status(&session, &dir), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Limits stay known when the newest status file has none (Claude Code leaves `rate_limits`
+    /// out before a session's first answer) and when every file is older than a few minutes.
+    #[test]
+    fn status_limits_keep_the_last_reported_value() {
+        let dir = std::env::temp_dir().join(format!("cozzle-limits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(40 * 60);
+        let write = |name: &str, text: &str, at: SystemTime| {
+            let path = dir.join(name);
+            std::fs::write(&path, text).unwrap();
+            File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
+        };
+        assert_eq!(status_limits(&dir), (Vec::new(), None));
+        write("a.json", r#"{"rate_limits":{"five_hour":{"used_percentage":30}}}"#, old);
+        write("b.json", r#"{"context_window":{"remaining_percentage":90}}"#, SystemTime::now());
+        let (limits, at) = status_limits(&dir);
+        assert_eq!(short(&limits), ["5시간 70"]);
+        assert_eq!(at, old.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs()));
+        // A newer report wins.
+        write("c.json", r#"{"rate_limits":{"five_hour":{"used_percentage":40}}}"#, SystemTime::now());
+        assert_eq!(short(&status_limits(&dir).0), ["5시간 60"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_known_limits_until_they_reset() {
+        let limit = |left, resets_at| Limit { kind: LimitKind::Window(300), left, resets_at };
+        let prev = Usage {
+            codex: AgentUsage {
+                limits: vec![limit(70.0, Some(2_000)), limit(90.0, Some(500))],
+                limits_at: Some(100),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // A new Codex session before its first turn: the old values stay, minus the one that reset.
+        let mut next = Usage::default();
+        keep_known_limits(&prev, &mut next, 1_000);
+        assert_eq!(next.codex.limits, vec![limit(70.0, Some(2_000))]);
+        assert_eq!(next.codex.limits_at, Some(100));
+        assert!(next.claude.limits.is_empty() && next.claude.limits_at.is_none());
+        // A new report replaces them.
+        let mut next = Usage::default();
+        next.codex.limits = vec![limit(50.0, None)];
+        next.codex.limits_at = Some(900);
+        keep_known_limits(&prev, &mut next, 1_000);
+        assert_eq!(next.codex.limits, vec![limit(50.0, None)]);
+        // All reset: nothing is known, and no age is left behind.
+        let mut next = Usage::default();
+        keep_known_limits(&prev, &mut next, 5_000);
+        assert!(next.codex.limits.is_empty() && next.codex.limits_at.is_none());
     }
 
     fn short(limits: &[Limit]) -> Vec<String> {

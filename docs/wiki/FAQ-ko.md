@@ -57,10 +57,9 @@ cozzle 밖 터미널이거나, 환경 변수 `COZZLE_ADDR`·`COZZLE_TOKEN`이 �
 
 ### 하단에 Claude 한도(5시간·주간)가 안 나온다
 
-한도는 `cozzle-cli statusline`이 저장한 Claude Code 상태 줄에서 읽습니다.[^usage] 다음일 때 **한도 정보 없음**이 보입니다.
+한도는 `cozzle-cli statusline`이 저장한 Claude Code 상태 줄에서 읽고, 마지막 값을 그대로 둡니다.[^usage] 최근 7일 동안 한도가 담긴 상태 줄이 한 번도 저장되지 않았으면 한도 배터리가 보이지 않습니다(**Claude**에 마우스를 올리면 까닭이 나옵니다). 이럴 때입니다.
 
 - `command claude`로 실행했거나 `--settings`를 직접 줘서, cozzle이 상태 줄 명령을 정하지 않았습니다.
-- 최근 5분 안에 한도가 담긴 Claude Code 상태 줄이 저장되지 않았습니다(상태 줄을 다시 그린 Claude Code 세션이 없음).
 - Claude Code가 알릴 요금제 한도가 없습니다: API 키나 클라우드 제공자 계정, `claude -p`, `rate_limits`를 보내지 않는 판.
 
 모델과 컨텍스트는 세션 기록에서도 읽으므로 따로 나옵니다. [AI 에이전트](AI-Agents-ko.md#사용량컨텍스트-표시)를 보세요.

@@ -591,3 +591,86 @@ fn a_failed_save_keeps_the_text_and_shows_why(cx: &mut TestAppContext) {
     assert_eq!((dirty, notice), (false, None), "a later save clears the notice");
     assert!(std::fs::read_to_string(&file).unwrap().starts_with("new "));
 }
+
+/// Shows the Agent panel on `tab`.
+fn agent_panel(app: &AppWindow, cx: &mut TestAppContext, tab: super::AgentTab) {
+    app.dispatch(cx, ShowAgent);
+    app.act(cx, move |a, _, cx| {
+        a.agent_tab = tab;
+        cx.notify();
+    });
+}
+
+/// Focuses the Agent panel row `id` and presses Enter on it, as a keyboard user would. A click runs
+/// the same `on_click`.
+fn enter_on(app: &AppWindow, cx: &mut TestAppContext, id: &str) {
+    let id = id.to_owned();
+    app.act(cx, move |a, window, cx| a.settings_focus(&id, cx).focus(window, cx));
+    app.press(cx, "enter");
+}
+
+#[gpui_kit::test]
+fn a_session_row_resumes_its_session_in_a_new_tab(cx: &mut TestAppContext) {
+    let dir = Folder::new("app-session-row");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    agent_panel(&app, cx, super::AgentTab::Sessions);
+    let cwd = dir.0.clone();
+    let session = crate::sessions::Session {
+        agent: crate::sessions::Agent::Claude,
+        title: "Fix the date test".into(),
+        workspace: "app-session-row".into(),
+        branch: None,
+        modified: std::time::SystemTime::now(),
+        messages: None,
+        id: "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5".into(),
+        cwd: cwd.clone(),
+    };
+    let row = super::session_row_id(&session);
+    app.act(cx, move |a, _, cx| {
+        a.sessions = vec![session];
+        cx.notify();
+    });
+    let before = ids(&app, cx, 0).len();
+    enter_on(&app, cx, &row);
+    assert_eq!(ids(&app, cx, 0).len(), before + 1);
+    let (id, tab_cwd) = app.read(cx, |a, _| {
+        let tab = &a.workspaces[a.active_workspace].tabs[a.active_tab];
+        (tab.id, tab.cwd.clone())
+    });
+    assert_eq!(tab_cwd, cwd);
+    // The new tab's shell gets the resume command.
+    let command = "claude --resume 5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5";
+    test_ui::wait_until(cx, app.window, |_| test_ui::typed(id).contains(command));
+}
+
+#[gpui_kit::test]
+fn a_config_row_opens_its_file(cx: &mut TestAppContext) {
+    let dir = Folder::new("app-config-row");
+    std::fs::write(dir.0.join("CLAUDE.md"), "# Rules\n").expect("temp dir is writable");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    agent_panel(&app, cx, super::AgentTab::Config);
+    app.act(cx, |a, _, cx| a.reload_agent_config(cx));
+    test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.agent_config.is_some()));
+    let (row, file, group) = app.read(cx, |a, _| {
+        let (_, items) = a.agent_config.as_ref().expect("loaded");
+        let item = items
+            .iter()
+            .find(|i| i.path.file_name().is_some_and(|n| n == "CLAUDE.md") && i.path.starts_with(&a.workspaces[0].root))
+            .expect("the project CLAUDE.md");
+        let group = crate::agent_config::panel_groups(items, a.agent_tool)
+            .into_iter()
+            .find(|g| g.rows.iter().any(|r| r.item.path == item.path))
+            .expect("its group")
+            .label;
+        (super::config_row_id(item), item.path.clone(), group)
+    });
+    app.act(cx, move |a, _, cx| {
+        a.agent_open.insert((a.agent_tool, group));
+        cx.notify();
+    });
+    enter_on(&app, cx, &row);
+    let opened = app.read(cx, |a, _| {
+        a.workspaces[a.active_workspace].tabs[a.active_tab].file.clone()
+    });
+    assert_eq!(opened.as_deref(), Some(file.as_path()));
+}

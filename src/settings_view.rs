@@ -322,7 +322,7 @@ fn caption(text: impl Into<SharedString>) -> Div {
 
 /// 키보드로 옮겨 다닐 수 있게 하고, 키보드 포커스일 때만 강조색 테두리를 보인다.
 /// Enter·Space는 gpui가 누름(`on_click`)으로 바꿔 준다.
-fn focusable(element: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
+pub(super) fn focusable(element: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
     element
         .track_focus(focus)
         .tab_index(0)
@@ -408,8 +408,9 @@ fn check_item(
 }
 
 impl CozzleApp {
-    /// 설정 화면 컨트롤의 포커스 손잡이. 프레임마다 같은 손잡이를 써야 포커스가 남는다.
-    fn settings_focus(&self, id: &str, cx: &App) -> FocusHandle {
+    /// Focus handle of a keyboard control (settings, agent panel rows). Every frame must use the
+    /// same handle for focus to stay.
+    pub(super) fn settings_focus(&self, id: &str, cx: &App) -> FocusHandle {
         self.settings_focus
             .borrow_mut()
             .entry(id.to_owned())
