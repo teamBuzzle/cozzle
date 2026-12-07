@@ -1,0 +1,2 @@
+${1:name} ${2|a,b|} $1 ${TM_FILENAME/x/y/} ${TM_DIRECTORY:${3:d}}
+	$0

@@ -72,6 +72,21 @@ When a new version is out:
 4. For a doc-only agent, recheck the flags and paths in its `src/agent_cli.rs` row against the linked docs.
 5. Raise the version in `tests/fixtures/agents/tested-versions.toml` in the same commit. Close the issue when every row is handled; the next run opens a new one if needed.
 
+## Property tests and fuzzing
+
+Parsers of outside input (terminal output, git output, language server messages, repository files, agent text) must never panic.
+
+- Property tests (`mod prop_tests` next to the code, `proptest`) run with `cargo test --release`. Dig deeper once with `PROPTEST_CASES=30000 cargo test --release prop_tests`. A failure is saved under `proptest-regressions/`; commit that file with the fix so the case runs again.
+- Fuzz targets live in `fuzz/` (its own workspace, outside the app build): `program_status` (OSC 7501 in terminal output), `remote_url` (git remotes), `lsp_positions` (server positions on the editor text) and `snippets` (project snippet files). They compile the app's source files with `#[path]`, so a target can only include modules that do not need gpui.
+- Run one (needs a nightly toolchain and `cargo install cargo-fuzz`):
+
+  ```sh
+  cargo +nightly fuzz run snippets fuzz/corpus/snippets fuzz/seeds/snippets -- -max_total_time=300
+  ```
+
+  `fuzz/seeds/` holds the committed starting inputs; `fuzz/corpus/` and `fuzz/artifacts/` stay local. A crash writes `fuzz/artifacts/<target>/crash-*`; replay it with `cargo +nightly fuzz run <target> <file>`, fix the code and add a unit test with that input.
+- Run the targets before a release that touches these parsers. They are not part of CI.
+
 ## Releases
 
 - Releases are automatic: `.github/workflows/release.yml` runs daily and on `gh workflow run release.yml -R teamBuzzle/cozzle`. Commit types decide the version (`docs/wiki/Releases-and-Versioning.md`).
