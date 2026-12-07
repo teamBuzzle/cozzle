@@ -1297,15 +1297,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dunce::canonicalize(&dir).unwrap();
-        std::fs::write(dir.join("nul.bin"), b"a\0b").unwrap();
+        std::fs::write(dir.join("zero-byte.bin"), b"a\0b").unwrap();
         std::fs::write(dir.join("latin.txt"), [0xff, 0xfe, b'a']).unwrap();
         std::fs::write(dir.join("big.txt"), vec![b'a'; MAX_FILE as usize + 1]).unwrap();
-        for name in ["nul.bin", "latin.txt", "big.txt"] {
+        for name in ["zero-byte.bin", "latin.txt", "big.txt"] {
             assert_eq!(read(&dir, name), Err(tr("conflicts.error.unreadable").into()), "{name}");
         }
         assert!(read(&dir, "missing.txt").is_err());
         // Both sides only make sense inside conflict markers.
-        assert!(take_file(&dir, "nul.bin", Choice::OursThenTheirs).is_err());
+        assert!(take_file(&dir, "zero-byte.bin", Choice::OursThenTheirs).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
