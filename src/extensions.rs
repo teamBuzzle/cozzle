@@ -1044,7 +1044,220 @@ mod webkit {
 
 #[cfg(test)]
 mod tests {
-    use super::{applies, crx_zip, match_pattern, parse_header, slug};
+    use std::path::{Path, PathBuf};
+
+    use super::{
+        STORE, Store, applies, crx_zip, install_user_script, list_json, match_pattern,
+        parse_header, read_manifest, slug, tr, unpack, user_script_code,
+    };
+
+    /// A fresh temp folder for one test, removed on drop.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("cozzle-ext-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn manifest_gives_name_version_largest_icon_and_action() {
+        let t = Temp::new("manifest");
+        write(
+            &t.0.join("manifest.json"),
+            &format!(
+                "\u{feff}{}",
+                r#"{"name": "Dark Reader", "version": "4.9", "action": {},
+                    "icons": {"16": "/i16.png", "128": "i128.png", "x": "bad.png"}}"#
+            ),
+        );
+        let ext = read_manifest(&t.0).unwrap();
+        assert_eq!((ext.name.as_str(), ext.version.as_str()), ("Dark Reader", "4.9"));
+        assert_eq!(ext.icon, Some(t.0.join("i128.png")));
+        assert!(ext.has_action && ext.enabled);
+    }
+
+    #[test]
+    fn manifest_name_comes_from_the_default_locale() {
+        let t = Temp::new("locale");
+        write(
+            &t.0.join("manifest.json"),
+            r#"{"name": "__MSG_appName__", "default_locale": "ko"}"#,
+        );
+        write(
+            &t.0.join("_locales/ko/messages.json"),
+            r#"{"APPNAME": {"message": "다크 모드"}}"#,
+        );
+        let ext = read_manifest(&t.0).unwrap();
+        assert_eq!(ext.name, "다크 모드");
+        assert!(!ext.has_action && ext.icon.is_none());
+        // A missing message falls back to the key itself.
+        std::fs::remove_file(t.0.join("_locales/ko/messages.json")).unwrap();
+        assert_eq!(read_manifest(&t.0).unwrap().name, "appName");
+    }
+
+    #[test]
+    fn manifest_without_a_file_or_name_is_refused() {
+        let t = Temp::new("noname");
+        assert_eq!(read_manifest(&t.0).err().as_deref(), Some(tr("ext.error.no_manifest")));
+        write(&t.0.join("manifest.json"), r#"{"version": "1"}"#);
+        assert_eq!(read_manifest(&t.0).err().as_deref(), Some(tr("ext.error.no_name")));
+        write(&t.0.join("manifest.json"), "{");
+        assert!(read_manifest(&t.0).is_err());
+    }
+
+    #[test]
+    fn folder_is_copied_and_a_single_inner_folder_is_found() {
+        let t = Temp::new("unpackdir");
+        let source = t.0.join("src");
+        write(&source.join("ext/manifest.json"), r#"{"name": "A"}"#);
+        write(&source.join("ext/js/a.js"), "1");
+        let found = unpack(&source, &t.0.join("staging")).unwrap();
+        assert_eq!(found, t.0.join("staging/ext"));
+        assert_eq!(std::fs::read_to_string(found.join("js/a.js")).unwrap(), "1");
+        // The manifest at the top is used directly.
+        let flat = unpack(&source.join("ext"), &t.0.join("flat")).unwrap();
+        assert_eq!(flat, t.0.join("flat"));
+    }
+
+    #[test]
+    fn folder_without_one_manifest_is_refused() {
+        let t = Temp::new("unpacknone");
+        let source = t.0.join("src");
+        write(&source.join("a/manifest.json"), "{}");
+        write(&source.join("b/manifest.json"), "{}");
+        let error = unpack(&source, &t.0.join("staging")).unwrap_err();
+        assert_eq!(error, tr("ext.error.no_manifest"));
+    }
+
+    #[test]
+    fn only_zip_and_crx_files_are_unpacked() {
+        let t = Temp::new("unpackfile");
+        let text = t.0.join("readme.txt");
+        write(&text, "hi");
+        assert_eq!(unpack(&text, &t.0.join("s1")).unwrap_err(), tr("ext.error.pick"));
+        let fake = t.0.join("fake.crx");
+        write(&fake, "not a zip");
+        assert_eq!(unpack(&fake, &t.0.join("s2")).unwrap_err(), tr("ext.error.not_zip"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn zip_is_unpacked_to_its_manifest_folder() {
+        let t = Temp::new("unpackzip");
+        write(&t.0.join("pack/ext/manifest.json"), r#"{"name": "Zipped"}"#);
+        let zip = t.0.join("ext.zip");
+        let ok = std::process::Command::new("/usr/bin/ditto")
+            .args(["-c", "-k", "--keepParent"])
+            .arg(t.0.join("pack/ext"))
+            .arg(&zip)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let staging = t.0.join("staging");
+        let found = unpack(&zip, &staging).unwrap();
+        assert_eq!(read_manifest(&found).unwrap().name, "Zipped");
+        // The temporary archive next to the staging folder is gone.
+        assert!(!staging.with_extension("zip").exists());
+        // A broken zip after a valid header fails to unpack.
+        let broken = t.0.join("broken.zip");
+        write(&broken, "PK\u{3}\u{4}garbage");
+        assert_eq!(unpack(&broken, &t.0.join("s3")).unwrap_err(), tr("ext.error.unzip"));
+    }
+
+    const SCRIPT: &str = "// ==UserScript==\n// @name Wide Pages\n// @match https://*.example.test/*\n// ==/UserScript==\ndocument.body.style.maxWidth = 'none';\n";
+
+    #[test]
+    fn installed_user_script_runs_only_on_its_pages() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::installed_user_script_runs_only_on_its_pages"
+        )) else {
+            return;
+        };
+        let source = home.join("wide.user.js");
+        std::fs::write(&source, SCRIPT).unwrap();
+        assert_eq!(install_user_script(&source).unwrap(), "Wide Pages");
+        let file = home.join(".config/cozzle/userscripts/wide-pages.user.js");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), SCRIPT);
+        // The store is read on first use, after the install.
+        let code = user_script_code("https://docs.example.test/a").unwrap();
+        assert!(code.contains("maxWidth") && code.contains("\"Wide Pages\""), "{code}");
+        assert!(user_script_code("https://other.test/").is_none());
+        assert!(super::injects_into("https://docs.example.test/a"));
+        let list = list_json();
+        assert_eq!(list["userScripts"][0]["file"], "wide-pages.user.js");
+        assert_eq!(list["userScripts"][0]["enabled"], true);
+        assert_eq!(list["extensions"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn user_scripts_without_header_or_match_are_refused() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::user_scripts_without_header_or_match_are_refused"
+        )) else {
+            return;
+        };
+        let plain = home.join("plain.user.js");
+        std::fs::write(&plain, "alert(1)").unwrap();
+        assert_eq!(install_user_script(&plain).unwrap_err(), tr("ext.error.no_header"));
+        let nowhere = home.join("nowhere.user.js");
+        std::fs::write(&nowhere, "// ==UserScript==\n// @name X\n// ==/UserScript==\n").unwrap();
+        assert_eq!(install_user_script(&nowhere).unwrap_err(), tr("ext.error.no_match"));
+        assert!(install_user_script(&home.join("missing.user.js")).is_err());
+        assert!(!home.join(".config/cozzle/userscripts").exists());
+    }
+
+    #[test]
+    fn turned_off_items_stay_off_after_a_reload() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::turned_off_items_stay_off_after_a_reload"
+        )) else {
+            return;
+        };
+        let source = home.join("wide.user.js");
+        std::fs::write(&source, SCRIPT).unwrap();
+        install_user_script(&source).unwrap();
+        write(&home.join(".config/cozzle/extensions/dark/manifest.json"), r#"{"name": "Dark", "version": "1"}"#);
+        // Hidden folders (an install in progress) are not extensions.
+        write(&home.join(".config/cozzle/extensions/.installing/manifest.json"), r#"{"name": "Half"}"#);
+        let mut store = Store::load();
+        assert_eq!(store.extensions.len(), 1);
+        assert_eq!((store.extensions[0].id.as_str(), store.extensions[0].enabled), ("dark", true));
+        store.extensions[0].enabled = false;
+        store.scripts[0].enabled = false;
+        store.save().unwrap();
+        let back = Store::load();
+        assert!(!back.extensions[0].enabled && !back.scripts[0].enabled);
+        let saved = std::fs::read_to_string(home.join(".config/cozzle/extensions.json")).unwrap();
+        assert!(saved.contains("dark") && saved.contains("wide-pages.user.js"), "{saved}");
+        // A turned-off script is not injected.
+        STORE.with_borrow_mut(|s| *s = Store::load());
+        assert!(user_script_code("https://docs.example.test/a").is_none());
+    }
+
+    #[test]
+    fn slug_of_symbols_only_falls_back() {
+        assert_eq!(slug("!!!"), "extension");
+        assert_eq!(slug("Ünï Côde"), "ünï-côde");
+    }
 
     #[test]
     fn matches_patterns() {
