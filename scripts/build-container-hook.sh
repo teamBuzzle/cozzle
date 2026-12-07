@@ -19,7 +19,7 @@ for arch in "$@"; do
   esac
   target="$arch-unknown-linux-musl"
   rustup target add "$target" >/dev/null
-  cargo build --release --locked --manifest-path "$root/container-hook/Cargo.toml" \
+  "$root/scripts/build-release.sh" --manifest-path "$root/container-hook/Cargo.toml" \
     --target "$target" --config "target.$target.linker='rust-lld'"
   dir=$(cd "$root/container-hook" && cargo metadata --format-version 1 --no-deps \
     | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')

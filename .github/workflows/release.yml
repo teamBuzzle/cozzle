@@ -120,10 +120,11 @@ jobs:
       - name: Install Rust targets
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # Reproducible build settings (path remapping, SOURCE_DATE_EPOCH): scripts/build-release.sh.
       - name: Build (Apple silicon and Intel)
         run: |
-          cargo build --release --locked --target aarch64-apple-darwin
-          cargo build --release --locked --target x86_64-apple-darwin
+          scripts/build-release.sh --target aarch64-apple-darwin
+          scripts/build-release.sh --target x86_64-apple-darwin
       - name: Make cozzle.app (universal)
         # 개발용 번들(scripts/bundle-dev.sh)과 같은 단계로 만든다. 두 아키텍처를 lipo로 합친다.
         run: |
@@ -165,6 +166,18 @@ jobs:
           dmg="dist/cozzle-$TAG-macos-universal.dmg"
           bundle_id=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")
           notarized=false
+          # Zips that are the same bytes for the same app: sorted entries, no extra fields (owner, extra
+          # timestamps), and every file dated at the commit time in UTC, so a rebuild can be compared.
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          zip_app() { # <app> <absolute zip path>
+            (
+              cd "$(dirname "$1")"
+              name=$(basename "$1")
+              find "$name" -exec touch -h -t "$(date -u -r "$SOURCE_DATE_EPOCH" +%Y%m%d%H%M.%S)" {} +
+              find "$name" | LC_ALL=C sort | zip -X -y -q "$2" -@
+            )
+          }
+          export TZ=UTC
           # Developer ID가 아니면 묶음마다(유니버설·아키텍처별) 다시 서명한다. 공증이 없으니 풀릴 것도 없다.
           resign=false
           keychain="$RUNNER_TEMP/cozzle-sign.keychain-db"
@@ -264,7 +277,7 @@ jobs:
             fi
           fi
           # 스테이플한 뒤에 묶어야 zip 안의 앱에도 공증 표가 들어간다.
-          ditto -c -k --keepParent "$app" "dist/cozzle-$TAG-macos-universal.zip"
+          zip_app "$app" "$PWD/dist/cozzle-$TAG-macos-universal.zip"
           # 앱 안 업데이트·설치 스크립트용으로 아키텍처 하나만 남긴 앱을 따로 묶는다(유니버설의 절반 크기).
           # 유니버설 zip·dmg는 처음 설치와 아키텍처용 zip을 모르는 옛 판을 위해 그대로 낸다.
           # 서명한 실행 파일은 아키텍처마다 서명을 따로 갖고 있어, 한쪽을 떼어내도 남은 쪽의 서명과 공증 표가 그대로다.
@@ -280,7 +293,7 @@ jobs:
             done
             if [ "$resign" = true ]; then sign_plain "$thin"; fi
             codesign --verify --deep --strict --verbose=2 "$thin"
-            ditto -c -k --keepParent "$thin" "dist/cozzle-$TAG-macos-$arch.zip"
+            zip_app "$thin" "$PWD/dist/cozzle-$TAG-macos-$arch.zip"
           done
           ls -l dist
           echo "notarized=$notarized" >> "$GITHUB_OUTPUT"
@@ -324,8 +337,9 @@ jobs:
       # The arm64 runner image may have no Rust. A pinned action instead of `curl | sh`.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # Reproducible build settings (path remapping, SOURCE_DATE_EPOCH): scripts/build-release.sh.
       - name: Build
-        run: cargo build --release --locked
+        run: scripts/build-release.sh
       - name: Package
         run: |
           name="cozzle-$TAG-linux-$ARCH"
@@ -334,7 +348,9 @@ jobs:
           # The static hook forwarder agent containers mount (any image, glibc or musl).
           scripts/build-container-hook.sh "dist/$name" "$ARCH"
           cp assets/icon/cozzle-512.png "dist/$name/cozzle.png"
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          # Same bytes for the same files: sorted entries, fixed owner, commit time, no gzip name or time.
+          tar -C dist --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner \
+            --format=gnu -cf - "$name" | gzip -n -9 > "dist/$name.tar.gz"
           rm -rf "dist/$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

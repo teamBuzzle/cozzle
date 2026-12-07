@@ -1,11 +1,16 @@
 #!/bin/sh
 # cozzle 설치 스크립트(macOS·Linux).
 #   curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+#   curl -fsSL .../install.sh | PREFIX=/opt/cozzle DESTDIR=/tmp/stage sh
 # Downloads the latest release, checks the signature of SHA256SUMS.txt and the file's hash, and installs it.
 # - macOS: 이 아키텍처용 zip(없으면 유니버설 zip)의 앱을 /Applications(쓸 수 없으면 ~/Applications)에 넣는다.
 #   앱이 "지금 업데이트"로 같은 방식의 업데이트를 하도록 ~/.config/cozzle/install.json에 설치 방식과 위치를 적는다.
 # - Linux(x86_64·aarch64): tar.gz의 cozzle·cozzle-cli를 ~/.local/bin에, 메뉴 항목(.desktop)과 아이콘을 ~/.local/share에 넣는다.
 #   새 버전은 이 스크립트를 다시 돌려 받는다.
+# PREFIX moves the install: the app goes to $PREFIX/Applications on macOS, and the executables to
+# $PREFIX/bin and the menu entry and icon to $PREFIX/share on Linux. DESTDIR is prepended to every
+# path for a staged install (packaging); the installed files still refer to the paths without it, and
+# no user config is written.
 set -eu
 
 REPO=teamBuzzle/cozzle
@@ -19,6 +24,10 @@ MCowBQYDK2VwAyEA3jfGUNA6bCoVIRmM3BzSx+a7Z6Ttzxm1cyEg3mdEmzk=
 '
 
 fail() { echo "cozzle install: $*" >&2; exit 1; }
+
+case "${PREFIX:-/}" in /*) ;; *) fail "PREFIX must be an absolute path" ;; esac
+case "${DESTDIR:-/}" in /*) ;; *) fail "DESTDIR must be an absolute path" ;; esac
+stage=${DESTDIR:-}
 
 os=$(uname -s)
 case "$os" in
@@ -103,25 +112,30 @@ if [ "$os" = Linux ]; then
   tar -xzf "$work/$asset" -C "$work/unpacked"
   src="$work/unpacked/${asset%.tar.gz}"
   [ -x "$src/cozzle" ] && [ -x "$src/cozzle-cli" ] || fail "no cozzle executables in the tar.gz"
-  bin="$HOME/.local/bin"
-  share="${XDG_DATA_HOME:-$HOME/.local/share}"
-  mkdir -p "$bin" "$share/applications" "$share/icons/hicolor/512x512/apps"
-  # 옆에 복사한 뒤 이름 바꾸기로 바꿔, 실행 중인 cozzle도 그대로 둔 채 새 파일로 바꾼다.
+  if [ -n "${PREFIX:-}" ]; then
+    bin="$PREFIX/bin"
+    share="$PREFIX/share"
+  else
+    bin="$HOME/.local/bin"
+    share="${XDG_DATA_HOME:-$HOME/.local/share}"
+  fi
+  mkdir -p "$stage$bin" "$stage$share/applications" "$stage$share/icons/hicolor/512x512/apps"
+  # Copy next to the old file and rename over it, so a running cozzle keeps its file.
   for exe in cozzle cozzle-cli; do
-    cp "$src/$exe" "$bin/.$exe.new"
-    mv -f "$bin/.$exe.new" "$bin/$exe"
+    cp "$src/$exe" "$stage$bin/.$exe.new"
+    mv -f "$stage$bin/.$exe.new" "$stage$bin/$exe"
   done
   # The hook forwarder for agent containers, next to the app.
   for hook in "$src"/cozzle-hook-linux-*; do
     [ -f "$hook" ] || continue
     name=$(basename "$hook")
-    cp "$hook" "$bin/.$name.new"
-    mv -f "$bin/.$name.new" "$bin/$name"
+    cp "$hook" "$stage$bin/.$name.new"
+    mv -f "$stage$bin/.$name.new" "$stage$bin/$name"
   done
-  cp "$src/cozzle.png" "$share/icons/hicolor/512x512/apps/cozzle.png"
-  # 데스크톱 세션의 PATH에 ~/.local/bin이 없을 수 있어 실행 파일을 절대 경로로 적는다.
-  sed "s|^Exec=cozzle|Exec=$bin/cozzle|" "$src/cozzle.desktop" > "$share/applications/cozzle.desktop"
-  echo "Installed: $bin/cozzle"
+  cp "$src/cozzle.png" "$stage$share/icons/hicolor/512x512/apps/cozzle.png"
+  # The desktop session's PATH may lack the bin folder, so the entry names the installed path.
+  sed "s|^Exec=cozzle|Exec=$bin/cozzle|" "$src/cozzle.desktop" > "$stage$share/applications/cozzle.desktop"
+  echo "Installed: $stage$bin/cozzle"
   case ":$PATH:" in
     *":$bin:"*) ;;
     *) echo "Add $bin to your PATH to run cozzle from a terminal" ;;
@@ -137,11 +151,17 @@ for name in cozzle.app Cozzle.app; do
 done
 [ -n "$new" ] || fail "no cozzle.app in the zip"
 
-dir=/Applications
-if ! [ -w "$dir" ]; then
-  dir="$HOME/Applications"
-  mkdir -p "$dir"
+if [ -n "${PREFIX:-}" ]; then
+  dir="$PREFIX/Applications"
+else
+  dir=/Applications
+  if [ -z "$stage" ] && ! [ -w "$dir" ]; then
+    dir="$HOME/Applications"
+  fi
 fi
+installed="$dir/cozzle.app"
+dir="$stage$dir"
+mkdir -p "$dir" || fail "could not create $dir"
 target="$dir/cozzle.app"
 # 옛 이름 Cozzle.app도 바꾼다. 대소문자를 가리지 않는 APFS에서는 두 이름이 같은 자리라
 # 옛 앱을 임시 이름으로 옮긴 뒤 새 앱을 놓아야 이름이 소문자가 된다.
@@ -163,6 +183,9 @@ fi
 rm -rf "$old"
 xattr -dr com.apple.quarantine "$target" 2>/dev/null || true
 
-mkdir -p "$HOME/.config/cozzle"
-printf '{"method":"script","path":"%s"}\n' "$target" > "$HOME/.config/cozzle/install.json"
+# The app updates itself in place at this path. A staged install is not this user's install.
+if [ -z "$stage" ]; then
+  mkdir -p "$HOME/.config/cozzle"
+  printf '{"method":"script","path":"%s"}\n' "$installed" > "$HOME/.config/cozzle/install.json"
+fi
 echo "Installed: $target"

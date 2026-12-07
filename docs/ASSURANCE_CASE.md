@@ -71,7 +71,7 @@ This document argues that cozzle meets its security requirements: what is protec
 ## Verification
 
 - `cargo test --release` includes unit tests for the countermeasures above (for example `quiet_git`, symbolic-link refusal in settings, update rollback, token and permission checks in `ipc.rs`) and property tests of the parsers.
-- Fuzz targets in `fuzz/` are run by maintainers before releases that touch the parsers (`docs/MAINTAINING.md`); they are not part of CI.
+- ClusterFuzzLite runs the fuzz targets in `fuzz/` on every pull request (`.github/workflows/cflite_pr.yml`) and weekly on `main` (`cflite_batch.yml`); a crash fails the run. Maintainers can also run them locally (`docs/MAINTAINING.md`).
 - CI, CodeQL, cargo-deny and Scorecard run on every change and weekly.
 - Security reports are handled privately ([SECURITY.md](../SECURITY.md)); a fixed weakness gets a regression test.
 
