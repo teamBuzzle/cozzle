@@ -410,6 +410,20 @@ pub fn open_json(webview: usize) -> Option<serde_json::Value> {
     })
 }
 
+/// Shows a dialog for `webview` without a page, for tests of code that waits on page scripts.
+#[cfg(test)]
+pub(crate) fn open_for_test(webview: usize, kind: &'static str, message: &str) {
+    let card = Card {
+        kind,
+        origin: "https://a.test".into(),
+        message: message.into(),
+        default_text: None,
+        suppressible: false,
+    };
+    let done = Box::new(|_, _| {});
+    OPEN.with_borrow_mut(|o| o.insert(webview, Pending { card, done }));
+}
+
 /// 에이전트가 떠 있는 대화상자에 답한다. 떠 있는 것이 없으면 false.
 pub fn answer_open(webview: usize, accept: bool, text: Option<&str>) -> bool {
     close(webview, accept, text.map(str::to_owned), false, "에이전트")
