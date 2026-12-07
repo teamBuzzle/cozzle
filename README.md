@@ -292,9 +292,9 @@ On macOS, `scripts/bundle-dev.sh release` builds and opens a development `cozzle
 
 ## Contributing / Feedback
 
-cozzle is built by the Buzzle team, and pull requests from outside the team are not accepted (they are closed automatically). Issues are the way to help: [open one](https://github.com/teamBuzzle/cozzle/issues/new/choose) as a bug report, a feature request or a question. Questions can be written in any language. How-to guides live in the [wiki](https://github.com/teamBuzzle/cozzle/wiki).
+cozzle is built by the Buzzle team, and pull requests from anyone are welcome. For a bigger change, open an issue first to agree on the approach, then follow the [pull request steps](CONTRIBUTING.md#pull-requests). You can also [open an issue](https://github.com/teamBuzzle/cozzle/issues/new/choose) as a bug report, a feature request or a question. Questions can be written in any language. How-to guides live in the [wiki](https://github.com/teamBuzzle/cozzle/wiki).
 
-Why: cozzle runs next to your terminals, browser sessions and credentials, so every line is written and reviewed by the team that answers for it. That closes a supply-chain path, keeps the privacy promises checkable, and issues usually become fixes faster than pull requests would. The MIT license still lets you audit, fork and change everything. [Read more](CONTRIBUTING.md#why-cozzle-works-this-way).
+Why: cozzle runs next to your terminals, browser sessions and credentials, so a team member reviews every line of an outside pull request, and only team members merge. That keeps the supply-chain path closed and the privacy promises checkable. The MIT license still lets you audit, fork and change everything. [Read more](CONTRIBUTING.md#why-cozzle-works-this-way).
 
 Who maintains it: the Buzzle team, which has built and run Buzzle continuously since February 2022. cozzle is the tool the team uses every day to build Buzzle, so it is maintained because the team depends on it: frequent signed releases, weekly dependency and upstream checks, and an MIT license that lets your organization build and sign its own copy at any time. [Details](SECURITY.md#who-maintains-cozzle-and-for-how-long).
 

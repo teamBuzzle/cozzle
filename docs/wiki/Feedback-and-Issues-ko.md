@@ -23,7 +23,7 @@ sources:
 
 # 제보와 이슈
 
-버그, 기능 요청, 문의를 팀에 알리는 방법입니다. cozzle은 버즐 팀이 만듭니다. **팀 밖의 Pull Request는 받지 않으며, 팀원만 열 수 있습니다.**[^close-prs] 대신 이슈로 알려 주시면 팀이 살펴봅니다.
+버그, 기능 요청, 문의를 팀에 알리는 방법입니다. cozzle은 버즐 팀이 만듭니다. 누구나 Pull Request도 열 수 있고, 큰 변경은 먼저 이슈로 방향을 맞춰 주세요.[^close-prs] 팀원이 외부 PR을 모두 검토하고, 합치는 것은 팀원만 할 수 있습니다.
 
 **이슈 쓰기: https://github.com/teamBuzzle/cozzle/issues/new/choose**
 
@@ -110,7 +110,7 @@ cozzle(앱, `cozzle` 명령, 터미널 호스트)이 패닉으로 끝나거나 �
 | `wontfix` | 이번에는 하지 않기로 함 |
 | `platform: macOS` · `platform: Linux` · `platform: Windows` | 그 운영체제에서만 생기는 일 |
 
-[^close-prs]: [CONTRIBUTING.md](https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md): pull requests are limited to collaborators in the repository settings.
+[^close-prs]: [CONTRIBUTING.md](https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md): the Pull requests section lists the requirements and the review steps.
 [^templates]: [.github/ISSUE_TEMPLATE/](../../.github/ISSUE_TEMPLATE/)
 [^security]: [SECURITY.md](../../SECURITY.md)
 [^menubar]: [src/menubar.rs](../../src/menubar.rs)

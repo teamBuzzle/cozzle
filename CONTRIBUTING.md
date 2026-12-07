@@ -1,6 +1,6 @@
 # Contributing
 
-cozzle is built by the Buzzle team. **Only team members can open pull requests; the repository does not accept them from outside the team.** Issues are how you shape cozzle: a clear issue usually turns into a fix faster than a pull request would.
+cozzle is built by the Buzzle team, and anyone can contribute. Open an issue to report a bug, ask for a feature or ask a question, or open a pull request with a change.
 
 - **Bug report** — something doesn't work as expected.
 - **Feature request** — an idea or a change you'd like.
@@ -8,17 +8,37 @@ cozzle is built by the Buzzle team. **Only team members can open pull requests; 
 
 Open one here: https://github.com/teamBuzzle/cozzle/issues/new/choose
 
+For anything bigger than a small fix, open an issue first so we can agree on the approach before you write the code.
+
+## Pull requests
+
+Anyone can open a pull request. To make one:
+
+1. Fork the repository and make a branch.
+2. Make the change. Follow the rules in `.claude/rules/`: no other product names, English for code, comments and docs, UI text in all 8 locales (`locales/*.json`), the wiki in English and Korean and the README in 8 languages when behavior changes, and one unit test for a change with logic.
+3. Make sure `cargo build --release`, `cargo test --release` and `cargo clippy --all-targets -- -D warnings` pass.
+4. Open the pull request and fill in the template. The title uses the Conventional Commits format with an English description (`fix(terminal): ...`), because it becomes the squash commit message.
+5. Never commit secrets: tokens, keys, passwords or personal data.
+
+What happens next:
+
+- A team member reviews every outside pull request and may ask for changes.
+- CI on a first-time contributor's pull request runs only after a team member approves it. Pull requests from forks get no repository secrets.
+- Only team members can merge, with a squash merge, after the same checks as for the team's own changes (see [GOVERNANCE.md](GOVERNANCE.md)).
+- By opening a pull request you agree that your contribution is licensed under the [MIT license](LICENSE), the same as the rest of cozzle. There is no contributor license agreement to sign.
+
+Security vulnerabilities do not go through pull requests or public issues. Report them privately (see the end of this page).
+
 ## Why cozzle works this way
 
 cozzle is not an ordinary app. It runs your coding agents next to your terminals, your logged-in browser, your Git credentials and your files. That shapes how we take changes.
 
-- **Every line has an owner who answers for it.** Code in cozzle can reach your shell, your repositories and your browser sessions. A small team that writes and reviews every change itself can stand behind all of it. A change written elsewhere would need the same scrutiny as foreign code, line by line, every time.
-- **A smaller attack surface for a tool that holds your keys.** Developer tools are a known target for supply-chain attacks that arrive as helpful-looking contributions. Not merging outside code removes that path entirely, instead of hoping review catches it.
-- **The privacy promises stay true.** cozzle has no account, no server and no telemetry, and the README lists every outbound request the app makes. Those promises hold only if every change is checked against them by the people who made them.
-- **Issues ship faster than pull requests.** You describe the problem; the team fixes it the way it fits the rest of the app, with tests, all 8 UI languages and the wiki updated in the same change. There is no rebase, review round or waiting for a merge on your side. cozzle often ships several releases a week.
-- **One design, not a patchwork.** cozzle follows one set of rules for security, wording, UI and docs (they live in `.claude/rules/`). A single team keeps them consistent.
-- **Clean provenance for companies.** All code has one copyright holder and one license, MIT. There are no contributor agreements to track, which keeps adoption simple for organizations that review licenses.
-- **Open source stays open.** The MIT license lets you read, audit, build, fork, change and redistribute cozzle. If you need something we won't build, you are free to build it in your fork.
+- **Outside code gets careful review.** Code in cozzle can reach your shell, your repositories and your browser sessions. Developer tools are a known target for supply-chain attacks that arrive as helpful-looking contributions, so a team member reads every line of an outside pull request, and nobody outside the team can merge or run CI with secrets.
+- **The privacy promises stay true.** cozzle has no account, no server and no telemetry, and the README lists every outbound request the app makes. Every change is checked against those promises, whoever wrote it.
+- **One design, not a patchwork.** cozzle follows one set of rules for security, wording, UI and docs (they live in `.claude/rules/`). A pull request is held to the same rules as the team's own changes, and the reviewer will tell you what is missing.
+- **Issues first for bigger changes.** A clear issue often turns into a fix quickly, and agreeing on the approach first saves you a rewrite. cozzle often ships several releases a week.
+- **Clean provenance for companies.** All contributions are accepted under one license, MIT (inbound equals outbound), with no contributor agreements to track, which keeps adoption simple for organizations that review licenses.
+- **Open source stays open.** The MIT license lets you read, audit, build, fork, change and redistribute cozzle. If you need something we won't merge, you are free to keep it in your fork.
 
 ## Running a development build (team)
 

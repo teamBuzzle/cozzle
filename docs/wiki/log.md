@@ -2,6 +2,10 @@
 
 ## 2026-12-07
 
+* **Update**: Reliability and Supply Chain (EN and KO): CI checks REUSE compliance; every file states its copyright and license in `REUSE.toml`.
+* **Fix**: FAQ, Feedback and Issues (EN and KO), CONTRIBUTING.md: outside pull requests are blocked by the repository setting (collaborators only) instead of a workflow that closed them; the winget manifest had leftover merge conflict markers.
+* **Update**: Reliability and Supply Chain (EN and KO), README (8 languages, "How cozzle is checked"): releases carry a keyless Sigstore signature of `SHA256SUMS.txt` (`SHA256SUMS.txt.sigstore.json`, recorded in Rekor, checked with `cosign verify-blob`).
+* **Update**: FAQ, Feedback and Issues (EN and KO), README (8 languages), CONTRIBUTING.md, GOVERNANCE.md, ROADMAP.md, docs/ASSURANCE_CASE.md: cozzle now accepts pull requests from anyone; CONTRIBUTING.md has a Pull requests section (requirements, review by a team member, CI approval for first-time contributors, MIT license), and GOVERNANCE.md has a Contributor role.
 * **New**: GOVERNANCE.md, CODE_OF_CONDUCT.md, ROADMAP.md, docs/ARCHITECTURE.md and docs/ASSURANCE_CASE.md (English), a Coding standards section in CONTRIBUTING.md, and a README link line (8 languages). No user-visible behavior changed.
 * **Update**: Reliability and Supply Chain (EN and KO), SECURITY.md: dependency advisories that do not affect cozzle are published as an OpenVEX document; the release workflow runs cargo-deny on the tagged source and does not publish if it fails.
 * **Update**: Reliability and Supply Chain (EN and KO), README (8 languages, badge and "How cozzle is checked"): releases carry SLSA Build Level 3 provenance (`.intoto.jsonl`, checked with `slsa-verifier`) and a CycloneDX SBOM (`.cdx.json`) listed in the signed `SHA256SUMS.txt`.

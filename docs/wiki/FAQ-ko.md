@@ -137,10 +137,10 @@ macOS는 개인정보 권한(파일·폴더, 카메라, 마이크 등)과 키체
 
 계정·서버·텔레메트리가 없습니다. 밖으로 나가는 요청은 [보안과 개인정보](Security-and-Privacy-ko.md#밖으로-나가는-네트워크-요청)에 모두 적었습니다.
 
-### 외부 PR은 받지 않음
+### PR을 보내도 되나요?
 
-PR은 팀원만 열 수 있습니다.[^close-prs] 버그·아이디어·문의는 [이슈](Feedback-and-Issues-ko.md)로 알려 주세요.
+네, 누구나 PR을 열 수 있습니다.[^close-prs] 큰 변경은 먼저 [이슈](Feedback-and-Issues-ko.md)로 방향을 맞춰 주세요. 팀원이 외부 PR을 모두 검토하고, 합치는 것은 팀원만 할 수 있습니다.
 
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
-[^close-prs]: [CONTRIBUTING.md](https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md): pull requests are limited to collaborators in the repository settings.
+[^close-prs]: [CONTRIBUTING.md](https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md): the Pull requests section lists the requirements and the review steps.
 [^usage]: [src/usage.rs](../../src/usage.rs)
