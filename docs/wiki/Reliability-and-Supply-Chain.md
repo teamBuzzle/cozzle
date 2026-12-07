@@ -23,6 +23,12 @@ sources:
   - id: release
     resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/release.yml
     title: ".github/workflows/release.yml"
+  - id: cflite
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/cflite_pr.yml
+    title: ".github/workflows/cflite_pr.yml"
+  - id: insights
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/security-insights.yml
+    title: ".github/security-insights.yml"
 ---
 
 English | [한국어](Reliability-and-Supply-Chain-ko.md)
@@ -48,7 +54,7 @@ Every push to `main` and every pull request runs these checks.[^ci]
 | cargo-deny | Checks every dependency against the RustSec advisory database and the license, ban and source rules in `deny.toml` ([below](#dependency-rules)).[^deny] |
 | REUSE | Checks that every file states its copyright and license (`REUSE.toml`, license texts in `LICENSES/`): cozzle is MIT, the vendored `gpui-component` and one vendored agent skill are Apache-2.0. |
 | CodeQL | Static analysis of the Rust code. Findings go to the repository's code scanning alerts.[^codeql] |
-| Property tests | Part of `cargo test`: random input for the parsers that read outside data (Git output, language server responses, remote URLs, snippets, settings) checks that they never panic and that reading and writing back gives the same text. Fuzz targets for the most exposed parsers live in `fuzz/` and are run by maintainers (see `docs/MAINTAINING.md`). |
+| Property tests | Part of `cargo test`: random input for the parsers that read outside data (Git output, language server responses, remote URLs, snippets, settings) checks that they never panic and that reading and writing back gives the same text. Fuzz targets for the most exposed parsers live in `fuzz/` and run continuously (see [Every week](#every-week)). |
 
 The workflows use a read-only token unless a job needs more, and every third-party action is pinned to a full commit hash.
 
@@ -60,6 +66,8 @@ main is protected: every change arrives through a pull request that a team membe
 - [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle) scores the repository's security practices (pinned actions, token permissions, signed releases, dependency updates and more) and publishes the score shown by the README badge.[^scorecard]
 - The project holds the [OpenSSF Best Practices](https://www.bestpractices.dev/projects/17648) passing badge, a self-assessment against the Linux Foundation's open source security checklist.
 - Dependabot opens grouped update pull requests for Rust crates and GitHub Actions. Each one must pass the 3-system CI before a team member merges it.[^dependabot]
+- Continuous fuzzing: [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/) runs the `fuzz/` targets (parsers of terminal output, git remotes, language server positions and snippet files) for a few minutes on every pull request, and for an hour every Sunday on `main`. A crash fails the run.[^cflite]
+- [OpenSSF Security Insights](https://github.com/ossf/security-insights): `.github/security-insights.yml` states the project's administrators, security policy, reporting channel, release attestations and security tools in a machine-readable form.[^insights]
 - A watch job compares the agent CLIs and the UI and terminal crates with the versions cozzle was tested with, and keeps one issue listing what is newer.
 
 ## Dependency rules
@@ -106,3 +114,5 @@ Report privately through GitHub's private vulnerability reporting, as described 
 [^scorecard]: [.github/workflows/scorecard.yml](../../.github/workflows/scorecard.yml)
 [^dependabot]: [.github/dependabot.yml](../../.github/dependabot.yml)
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
+[^cflite]: [.github/workflows/cflite_pr.yml](../../.github/workflows/cflite_pr.yml), [.github/workflows/cflite_batch.yml](../../.github/workflows/cflite_batch.yml)
+[^insights]: [.github/security-insights.yml](../../.github/security-insights.yml)

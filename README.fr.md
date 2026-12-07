@@ -257,7 +257,7 @@ Tous les raccourcis, ainsi que les touches pour Linux et Windows, sont dans [Key
 - **À chaque push et pull request**, cozzle est compilé et testé sur macOS, Linux et Windows, et Clippy s'exécute avec les avertissements traités comme des erreurs.
 - **Les dépendances** sont vérifiées avec cargo-deny contre la base d'avis RustSec et une liste de licences compatibles avec MIT, et proviennent uniquement de crates.io. Dependabot propose des mises à jour chaque semaine.
 - **Analyse statique** avec CodeQL, et chaque semaine OpenSSF Scorecard note les pratiques de sécurité du dépôt (badge ci-dessus).
-- **Tests de propriétés et fuzzing** envoient des entrées aléatoires aux analyseurs qui lisent des données externes (sortie de Git, réponses de serveurs, URL distantes, extraits), pour qu'une entrée malformée ne puisse pas faire planter l'app.
+- **Tests de propriétés et fuzzing** envoient des entrées aléatoires aux analyseurs qui lisent des données externes (sortie de Git, réponses de serveurs, URL distantes, extraits), pour qu'une entrée malformée ne puisse pas faire planter l'app. Le fuzzing s'exécute à chaque pull request et chaque semaine.
 - **Les versions** sont compilées par le workflow de publication, avec des sommes de contrôle signées, une signature Sigstore, une provenance SLSA Build Level 3 et un SBOM CycloneDX.
 
 Détails : [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).

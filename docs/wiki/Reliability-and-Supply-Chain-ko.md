@@ -23,6 +23,12 @@ sources:
   - id: release
     resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/release.yml
     title: ".github/workflows/release.yml"
+  - id: cflite
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/cflite_pr.yml
+    title: ".github/workflows/cflite_pr.yml"
+  - id: insights
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/security-insights.yml
+    title: ".github/security-insights.yml"
 ---
 
 [English](Reliability-and-Supply-Chain.md) | 한국어
@@ -48,7 +54,7 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 | cargo-deny | 모든 의존성을 RustSec 보안 권고 데이터베이스와 `deny.toml`의 라이선스·금지·출처 규칙에 비춰 검사합니다([아래](#의존성-규칙)).[^deny] |
 | REUSE | 모든 파일에 저작권과 라이선스가 적혀 있는지 확인합니다(`REUSE.toml`, 라이선스 원문은 `LICENSES/`). cozzle은 MIT이고, 함께 들어 있는 `gpui-component`와 에이전트 스킬 하나는 Apache-2.0입니다. |
 | CodeQL | Rust 코드 정적 분석. 찾은 문제는 저장소의 코드 스캐닝 알림에 올라갑니다.[^codeql] |
-| 속성 테스트 | `cargo test`에 포함됩니다. 바깥 데이터를 읽는 파서(Git 출력, 언어 서버 응답, 원격 URL, 스니펫, 설정)에 무작위 입력을 넣어 패닉하지 않는지, 읽었다가 다시 쓰면 같은 글이 되는지 확인합니다. 가장 노출된 파서의 퍼징 대상은 `fuzz/`에 있고 관리자가 돌립니다(`docs/MAINTAINING.md`). |
+| 속성 테스트 | `cargo test`에 포함됩니다. 바깥 데이터를 읽는 파서(Git 출력, 언어 서버 응답, 원격 URL, 스니펫, 설정)에 무작위 입력을 넣어 패닉하지 않는지, 읽었다가 다시 쓰면 같은 글이 되는지 확인합니다. 가장 노출된 파서의 퍼징 대상은 `fuzz/`에 있고 계속 돌아갑니다([매주](#매주) 참고). |
 
 워크플로는 작업에 더 필요하지 않으면 읽기 전용 토큰을 쓰고, 외부 액션은 모두 전체 커밋 해시로 고정합니다.
 
@@ -59,6 +65,8 @@ main은 보호됩니다. 모든 변경은 풀 리퀘스트로 들어오고, 위 
 - CI 검사가 매주 월요일에 다시 돕니다. 푸시가 없는 주에도 새 RustSec 권고나 툴체인 변화가 드러납니다.[^ci]
 - [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle)가 저장소의 보안 관행(고정된 액션, 토큰 권한, 서명된 릴리스, 의존성 업데이트 등)을 점수로 매기고, README 배지에 나오는 점수를 공개합니다.[^scorecard]
 - 리눅스 재단의 오픈소스 보안 점검표에 스스로 답해 받는 [OpenSSF Best Practices](https://www.bestpractices.dev/projects/17648) 통과(passing) 배지를 받았습니다.
+- 지속적 퍼징: [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/)가 `fuzz/`의 대상(터미널 출력, git 원격, 언어 서버 위치, 스니펫 파일 파서)을 모든 풀 리퀘스트에서 몇 분간, 매주 일요일에는 `main`에서 한 시간 돌립니다. 크래시가 나면 실행이 실패합니다.[^cflite]
+- [OpenSSF Security Insights](https://github.com/ossf/security-insights): `.github/security-insights.yml`에 프로젝트 관리자, 보안 정책, 제보 경로, 릴리스 증명, 보안 도구를 기계가 읽을 수 있게 적어 둡니다.[^insights]
 - Dependabot이 Rust 크레이트와 GitHub Actions 업데이트를 묶어 풀 리퀘스트로 엽니다. 각 풀 리퀘스트는 3개 시스템 CI를 통과해야 팀원이 합칩니다.[^dependabot]
 - 감시 작업이 에이전트 CLI와 UI·터미널 크레이트의 최신 버전을 cozzle이 시험한 버전과 비교하고, 더 새로운 것을 이슈 하나에 모아 둡니다.
 
@@ -106,3 +114,5 @@ main은 보호됩니다. 모든 변경은 풀 리퀘스트로 들어오고, 위 
 [^scorecard]: [.github/workflows/scorecard.yml](../../.github/workflows/scorecard.yml)
 [^dependabot]: [.github/dependabot.yml](../../.github/dependabot.yml)
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
+[^cflite]: [.github/workflows/cflite_pr.yml](../../.github/workflows/cflite_pr.yml), [.github/workflows/cflite_batch.yml](../../.github/workflows/cflite_batch.yml)
+[^insights]: [.github/security-insights.yml](../../.github/security-insights.yml)
