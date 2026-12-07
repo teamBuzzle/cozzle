@@ -4,6 +4,12 @@
 
 # cozzle
 
+<p align="center">
+  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://api.scorecard.dev/projects/github.com/teamBuzzle/cozzle/badge" alt="OpenSSF Scorecard"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
 cozzle はエージェント開発環境（ADE: Agentic Development Environment）です。ひとつのネイティブウィンドウの中で、あなたとコーディングエージェント（Claude Code、Codex）がターミナル・ブラウザ・Git 履歴・ファイルを共有します。チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で開発しています。
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="エージェントがページ上のはみ出したボタンを示し、直して確かめる様子、複数のエージェントの状態が並んで見える様子、権限リクエストをカードで許可する様子"></p>
@@ -242,6 +248,15 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 **監査可能なオープンソース。** cozzle は MIT ライセンスです。アプリ全体がひとつの Rust コードベースなので、自分で読み、ビルドし、監査できます。
 
 **業務で使いやすいライセンス。** cozzle は [MIT ライセンス](LICENSE) で公開しています。企業は社内利用・商用利用・改変・再配布を、費用も登録もシート数の制限もなく行え、自社のコードを公開する義務も生じません。条件は、cozzle の複製に著作権表示とライセンス表示を残すことだけで、無保証で現状のまま提供されます。GPL のみの依存関係はありません。（[詳細](docs/wiki/Security-and-Privacy.md#license)）
+
+## cozzle の検査
+
+- **プッシュとプルリクエストのたびに** macOS、Linux、Windows でビルドとテストを行い、警告をエラーとして扱う Clippy を実行します。
+- **依存関係**は cargo-deny で RustSec のアドバイザリデータベースと MIT に合うライセンス許可リストに照らして検査し、crates.io からのみ取得します。Dependabot が毎週更新を提案します。
+- **静的解析**は CodeQL で行い、OpenSSF Scorecard がリポジトリのセキュリティ慣行を毎週採点します（上のバッジ）。
+- **リリース**はリリースワークフローがビルドし、署名付きチェックサムと GitHub のビルド証明が付きます。
+
+詳細：[Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md)。
 
 ## 組織での利用
 

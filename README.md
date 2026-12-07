@@ -4,6 +4,12 @@
 
 # cozzle
 
+<p align="center">
+  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://api.scorecard.dev/projects/github.com/teamBuzzle/cozzle/badge" alt="OpenSSF Scorecard"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
 cozzle is an Agentic Development Environment (ADE): one native window where you and your coding agents (Claude Code and Codex) share terminals, a browser, Git history and files. It is built by team Buzzle in Rust with [gpui](https://www.gpui.rs/).
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="An agent marks an overflowing button on the page, fixes it and checks it; several agents show their state side by side; a permission request is answered from a card"></p>
@@ -242,6 +248,15 @@ All shortcuts, and the keys for Linux and Windows, are in [Keyboard shortcuts](d
 **Open source, auditable.** cozzle is MIT licensed. The whole app is a single Rust codebase you can read, build and audit yourself.
 
 **Permissive license, no strings for business use.** cozzle is released under the [MIT License](LICENSE). Companies can use it internally or commercially, modify it and redistribute it without fees, sign-ups or seat counts, and never have to publish their own code. The only condition is keeping the copyright and license notice in copies of cozzle; it is provided as is, without warranty. No dependency is GPL-only. ([details](docs/wiki/Security-and-Privacy.md#license))
+
+## How cozzle is checked
+
+- **Every push and pull request** builds and tests cozzle on macOS, Linux and Windows, and runs Clippy with warnings as errors.
+- **Dependencies** are checked with cargo-deny against the RustSec advisory database and a license allowlist that fits MIT, and come only from crates.io. Dependabot proposes updates weekly.
+- **Static analysis** with CodeQL, and a weekly OpenSSF Scorecard of the repository's security practices (badge above).
+- **Releases** are built by the release workflow, with signed checksums and GitHub build provenance.
+
+Details: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
 
 ## For organizations
 

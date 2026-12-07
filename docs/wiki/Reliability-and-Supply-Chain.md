@@ -1,0 +1,84 @@
+---
+type: Policy
+title: "Reliability and supply chain"
+description: "Which automated checks run on cozzle's code, dependencies and releases (3-OS build and test, Clippy, cargo-deny with RustSec, CodeQL, OpenSSF Scorecard, Dependabot, signed releases), and how to verify a download."
+tags: [security, ci, dependencies, releases]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-07T09:00:00Z" }
+sources:
+  - id: ci
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/ci.yml
+    title: ".github/workflows/ci.yml"
+  - id: deny
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/deny.toml
+    title: "deny.toml"
+  - id: codeql
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/codeql.yml
+    title: ".github/workflows/codeql.yml"
+  - id: scorecard
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/scorecard.yml
+    title: ".github/workflows/scorecard.yml"
+  - id: dependabot
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/dependabot.yml
+    title: ".github/dependabot.yml"
+  - id: release
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/release.yml
+    title: ".github/workflows/release.yml"
+---
+
+English | [한국어](Reliability-and-Supply-Chain-ko.md)
+
+# Reliability and supply chain
+
+This page is for people who decide whether cozzle can run on their computers, such as a security team. It lists the automated checks that run on cozzle's code, its dependencies and its releases, and how you can check a download yourself.
+
+Check a downloaded release file:
+
+```sh
+gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
+```
+
+## On every change
+
+Every push to `main` and every pull request runs these checks.[^ci]
+
+| Check | What it does |
+|---|---|
+| Build and test | `cargo build` and `cargo test` (release profile, locked dependencies) on macOS, Linux (Ubuntu 24.04) and Windows. |
+| Clippy | `cargo clippy --all-targets -- -D warnings` on all three systems: any lint warning fails the run. Two style lints are off on purpose, with the reason, in `Cargo.toml`. |
+| cargo-deny | Checks every dependency against the RustSec advisory database and the license, ban and source rules in `deny.toml` ([below](#dependency-rules)).[^deny] |
+| CodeQL | Static analysis of the Rust code. Findings go to the repository's code scanning alerts.[^codeql] |
+
+The workflows use a read-only token unless a job needs more, and every third-party action is pinned to a full commit hash.
+
+## Every week
+
+- The CI checks run again every Monday, so a new RustSec advisory or a toolchain change shows up even when nothing was pushed.[^ci]
+- [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle) scores the repository's security practices (pinned actions, token permissions, signed releases, dependency updates and more) and publishes the score shown by the README badge.[^scorecard]
+- Dependabot opens grouped update pull requests for Rust crates and GitHub Actions. Each one must pass the 3-system CI before a team member merges it.[^dependabot]
+- A watch job compares the agent CLIs and the UI and terminal crates with the versions cozzle was tested with, and keeps one issue listing what is newer.
+
+## Dependency rules
+
+`deny.toml` sets what a dependency may be.[^deny]
+
+- **Advisories.** A crate with a RustSec vulnerability fails the check. Unmaintained or unsound crates fail when cozzle's tree reaches them, and yanked versions are reported. An advisory can only be ignored in `deny.toml` with a written reason and a review date; there are none today.
+- **Licenses.** Only licenses that can ship inside an MIT program are allowed: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0 (file-level, unmodified crates) and CDLA-Permissive-2.0 (the CA certificate list). The one exception is the JetBrains Mono font crate under OFL-1.1, which allows bundling a font with software.
+- **Sources.** Crates come only from crates.io. A git dependency must be allowed in `deny.toml` on purpose.
+
+## Releases
+
+Each release is built by the release workflow from a tagged commit on macOS, Linux and Windows.[^release]
+
+- `SHA256SUMS.txt` is signed with the team's Ed25519 key, and **Update Now** and the install script refuse files that do not match it. See [Update signatures](Security-and-Privacy.md#update-signatures).
+- Every release file has GitHub build provenance, checked with `gh attestation verify` as shown above.
+
+## Report a vulnerability
+
+Report privately through GitHub's private vulnerability reporting, as described in [SECURITY.md](../../SECURITY.md). Only the latest release gets security fixes.
+
+[^ci]: [.github/workflows/ci.yml](../../.github/workflows/ci.yml)
+[^deny]: [deny.toml](../../deny.toml)
+[^codeql]: [.github/workflows/codeql.yml](../../.github/workflows/codeql.yml)
+[^scorecard]: [.github/workflows/scorecard.yml](../../.github/workflows/scorecard.yml)
+[^dependabot]: [.github/dependabot.yml](../../.github/dependabot.yml)
+[^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)

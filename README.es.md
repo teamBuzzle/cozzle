@@ -4,6 +4,12 @@
 
 # cozzle
 
+<p align="center">
+  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://api.scorecard.dev/projects/github.com/teamBuzzle/cozzle/badge" alt="OpenSSF Scorecard"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
 cozzle es un entorno de desarrollo agéntico (ADE, Agentic Development Environment): una sola ventana nativa en la que tú y tus agentes de programación (Claude Code y Codex) compartís terminales, un navegador, el historial de Git y los archivos. Lo desarrolla el equipo de Buzzle en Rust con [gpui](https://www.gpui.rs/).
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="Un agente marca un botón desbordado en la página, lo corrige y lo comprueba; varios agentes muestran su estado lado a lado; una solicitud de permiso se responde desde una tarjeta"></p>
@@ -242,6 +248,15 @@ Todos los atajos, y las teclas para Linux y Windows, están en [Keyboard shortcu
 **Código abierto y auditable.** cozzle tiene licencia MIT. Toda la aplicación es un único código Rust que puedes leer, compilar y auditar tú mismo.
 
 **Licencia permisiva, sin ataduras para uso empresarial.** cozzle se publica bajo la [licencia MIT](LICENSE). Las empresas pueden usarlo de forma interna o comercial, modificarlo y redistribuirlo sin tarifas, registros ni recuento de puestos, y nunca tienen que publicar su propio código. La única condición es conservar el aviso de copyright y de licencia en las copias de cozzle; se ofrece tal cual, sin garantía. Ninguna dependencia es solo GPL. ([detalles](docs/wiki/Security-and-Privacy.md#license))
+
+## Cómo se comprueba cozzle
+
+- **Cada push y pull request** compila y prueba cozzle en macOS, Linux y Windows, y ejecuta Clippy tratando las advertencias como errores.
+- **Las dependencias** se comprueban con cargo-deny contra la base de avisos de RustSec y una lista de licencias compatibles con MIT, y solo vienen de crates.io. Dependabot propone actualizaciones cada semana.
+- **Análisis estático** con CodeQL, y cada semana OpenSSF Scorecard puntúa las prácticas de seguridad del repositorio (insignia de arriba).
+- **Las versiones** las compila el flujo de publicación, con sumas de verificación firmadas y procedencia de compilación de GitHub.
+
+Detalles: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
 
 ## Para organizaciones
 

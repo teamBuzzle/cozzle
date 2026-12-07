@@ -1,0 +1,84 @@
+---
+type: Policy
+title: "신뢰성과 공급망"
+description: "cozzle의 코드, 의존성, 릴리스에 어떤 자동 검사가 도는지(3개 OS 빌드·테스트, Clippy, RustSec을 쓰는 cargo-deny, CodeQL, OpenSSF Scorecard, Dependabot, 서명된 릴리스)와 받은 파일을 직접 확인하는 방법을 다룹니다."
+tags: [security, ci, dependencies, releases]
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-07T09:00:00Z" }
+sources:
+  - id: ci
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/ci.yml
+    title: ".github/workflows/ci.yml"
+  - id: deny
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/deny.toml
+    title: "deny.toml"
+  - id: codeql
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/codeql.yml
+    title: ".github/workflows/codeql.yml"
+  - id: scorecard
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/scorecard.yml
+    title: ".github/workflows/scorecard.yml"
+  - id: dependabot
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/dependabot.yml
+    title: ".github/dependabot.yml"
+  - id: release
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/release.yml
+    title: ".github/workflows/release.yml"
+---
+
+[English](Reliability-and-Supply-Chain.md) | 한국어
+
+# 신뢰성과 공급망
+
+보안팀처럼 cozzle을 회사 컴퓨터에 들여도 되는지 판단하는 사람을 위한 페이지입니다. cozzle의 코드, 의존성, 릴리스에 어떤 자동 검사가 도는지, 받은 파일을 직접 확인하는 방법은 무엇인지 정리합니다.
+
+받은 릴리스 파일 확인하기:
+
+```sh
+gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
+```
+
+## 변경마다
+
+`main`에 올라오는 모든 푸시와 모든 풀 리퀘스트에서 아래 검사가 돕니다.[^ci]
+
+| 검사 | 하는 일 |
+|---|---|
+| 빌드와 테스트 | macOS, Linux(Ubuntu 24.04), Windows에서 `cargo build`와 `cargo test`(릴리스 프로필, 고정된 의존성). |
+| Clippy | 세 시스템 모두에서 `cargo clippy --all-targets -- -D warnings`. 린트 경고가 하나라도 있으면 실패합니다. 일부러 끈 스타일 린트 두 개는 이유와 함께 `Cargo.toml`에 있습니다. |
+| cargo-deny | 모든 의존성을 RustSec 보안 권고 데이터베이스와 `deny.toml`의 라이선스·금지·출처 규칙에 비춰 검사합니다([아래](#의존성-규칙)).[^deny] |
+| CodeQL | Rust 코드 정적 분석. 찾은 문제는 저장소의 코드 스캐닝 알림에 올라갑니다.[^codeql] |
+
+워크플로는 작업에 더 필요하지 않으면 읽기 전용 토큰을 쓰고, 외부 액션은 모두 전체 커밋 해시로 고정합니다.
+
+## 매주
+
+- CI 검사가 매주 월요일에 다시 돕니다. 푸시가 없는 주에도 새 RustSec 권고나 툴체인 변화가 드러납니다.[^ci]
+- [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle)가 저장소의 보안 관행(고정된 액션, 토큰 권한, 서명된 릴리스, 의존성 업데이트 등)을 점수로 매기고, README 배지에 나오는 점수를 공개합니다.[^scorecard]
+- Dependabot이 Rust 크레이트와 GitHub Actions 업데이트를 묶어 풀 리퀘스트로 엽니다. 각 풀 리퀘스트는 3개 시스템 CI를 통과해야 팀원이 합칩니다.[^dependabot]
+- 감시 작업이 에이전트 CLI와 UI·터미널 크레이트의 최신 버전을 cozzle이 시험한 버전과 비교하고, 더 새로운 것을 이슈 하나에 모아 둡니다.
+
+## 의존성 규칙
+
+`deny.toml`이 의존성이 갖춰야 할 조건을 정합니다.[^deny]
+
+- **보안 권고.** RustSec 취약점이 있는 크레이트는 검사에서 실패합니다. 관리되지 않거나 건전하지 않은(unsound) 크레이트는 cozzle의 의존성 트리가 닿을 때 실패하고, 회수(yank)된 버전은 경고로 알립니다. 권고를 무시하려면 `deny.toml`에 이유와 재검토 날짜를 적어야 하며, 지금은 하나도 없습니다.
+- **라이선스.** MIT 프로그램에 함께 담을 수 있는 라이선스만 허용합니다: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0(파일 단위, 수정하지 않은 크레이트), CDLA-Permissive-2.0(CA 인증서 목록). 예외는 OFL-1.1을 쓰는 JetBrains Mono 글꼴 크레이트 하나이며, OFL은 글꼴을 소프트웨어에 함께 담는 것을 허용합니다.
+- **출처.** 크레이트는 crates.io에서만 받습니다. git 의존성은 `deny.toml`에서 일부러 허용해야 합니다.
+
+## 릴리스
+
+릴리스는 릴리스 워크플로가 태그된 커밋에서 macOS, Linux, Windows용으로 빌드합니다.[^release]
+
+- `SHA256SUMS.txt`는 팀의 Ed25519 키로 서명되고, **지금 업데이트**와 설치 스크립트는 이와 맞지 않는 파일을 거부합니다. [업데이트 서명](Security-and-Privacy-ko.md#업데이트-서명)을 보세요.
+- 모든 릴리스 파일에는 GitHub 빌드 증명이 붙고, 위처럼 `gh attestation verify`로 확인합니다.
+
+## 취약점 제보
+
+[SECURITY.md](../../SECURITY.md)에 적힌 대로 GitHub의 비공개 취약점 제보로 알려 주세요. 보안 수정은 최신 릴리스에만 나옵니다.
+
+[^ci]: [.github/workflows/ci.yml](../../.github/workflows/ci.yml)
+[^deny]: [deny.toml](../../deny.toml)
+[^codeql]: [.github/workflows/codeql.yml](../../.github/workflows/codeql.yml)
+[^scorecard]: [.github/workflows/scorecard.yml](../../.github/workflows/scorecard.yml)
+[^dependabot]: [.github/dependabot.yml](../../.github/dependabot.yml)
+[^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)

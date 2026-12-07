@@ -75,6 +75,7 @@ Releases가 비어 있으면 아직 첫 릴리스 전이니 직접 빌드하세�
 - [단축키](Keyboard-Shortcuts-ko.md)
 - [설정](Settings-ko.md)
 - [보안과 개인정보](Security-and-Privacy-ko.md)
+- [신뢰성과 공급망](Reliability-and-Supply-Chain-ko.md): CI, 의존성, 릴리스 검사
 - [조직에서 쓰기](For-Organizations-ko.md): 관리 정책, 감사 기록, 프록시
 - [지원 플랫폼](Platform-Support-ko.md)
 - [FAQ·문제 해결](FAQ-ko.md)

@@ -4,6 +4,12 @@
 
 # cozzle
 
+<p align="center">
+  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://api.scorecard.dev/projects/github.com/teamBuzzle/cozzle/badge" alt="OpenSSF Scorecard"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
 cozzle은 에이전트 개발 환경(ADE, Agentic Development Environment)입니다. 사용자와 코딩 에이전트(Claude Code, Codex)가 네이티브 창 하나에서 터미널·브라우저·Git 기록·파일을 함께 씁니다. 버즐 팀이 Rust와 [gpui](https://www.gpui.rs/)로 만들었습니다.
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="에이전트가 페이지에서 넘친 버튼을 표시하고 고친 뒤 다시 확인하는 장면, 여러 에이전트의 상태가 나란히 보이는 장면, 권한 요청을 카드에서 허용하는 장면"></p>
@@ -242,6 +248,15 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 **감사할 수 있는 오픈 소스.** cozzle은 MIT 라이선스입니다. 앱 전체가 Rust 코드베이스 하나라 직접 읽고 빌드하고 감사할 수 있습니다.
 
 **업무용으로 쓰기 쉬운 라이선스.** cozzle은 [MIT 라이선스](LICENSE)로 공개합니다. 회사가 사내용이나 상업용으로 쓰고, 고치고, 다시 배포하는 데 비용·가입·사용자 수 제한이 없고, 회사 코드를 공개할 의무도 생기지 않습니다. 지킬 조건은 cozzle 사본에 저작권·라이선스 고지를 남기는 것뿐이며, 보증 없이 있는 그대로 제공됩니다. GPL 전용 의존성은 없습니다. ([자세히](docs/wiki/Security-and-Privacy-ko.md#라이선스))
+
+## cozzle을 검사하는 방법
+
+- **푸시와 풀 리퀘스트마다** macOS, Linux, Windows에서 빌드와 테스트를 돌리고, 경고를 오류로 다루는 Clippy를 돌립니다.
+- **의존성**은 cargo-deny로 RustSec 보안 권고 데이터베이스와 MIT에 맞는 라이선스 허용 목록에 비춰 검사하고, crates.io에서만 받습니다. Dependabot이 매주 업데이트를 제안합니다.
+- **정적 분석**은 CodeQL로 하고, OpenSSF Scorecard가 저장소의 보안 관행을 매주 점수로 매깁니다(위 배지).
+- **릴리스**는 릴리스 워크플로가 빌드하고, 서명된 체크섬과 GitHub 빌드 증명이 붙습니다.
+
+자세히: [신뢰성과 공급망](docs/wiki/Reliability-and-Supply-Chain-ko.md).
 
 ## 조직에서 쓰기
 

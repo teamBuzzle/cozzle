@@ -4,6 +4,12 @@
 
 # cozzle
 
+<p align="center">
+  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://api.scorecard.dev/projects/github.com/teamBuzzle/cozzle/badge" alt="OpenSSF Scorecard"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
 cozzle ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environment): ein einziges natives Fenster, in dem du und deine Coding-Agenten (Claude Code und Codex) Terminals, einen Browser, die Git-Historie und Dateien gemeinsam nutzen. Entwickelt wird es vom Team Buzzle in Rust mit [gpui](https://www.gpui.rs/).
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="Ein Agent markiert einen überlaufenden Button auf der Seite, behebt ihn und prüft ihn; mehrere Agenten zeigen ihren Status nebeneinander; eine Berechtigungsanfrage wird über eine Karte beantwortet"></p>
@@ -242,6 +248,15 @@ Alle Tastenkürzel und die Tasten für Linux und Windows stehen im Wiki unter [K
 **Open Source, prüfbar.** cozzle steht unter der MIT-Lizenz. Die gesamte App ist eine einzige Rust-Codebasis, die du selbst lesen, bauen und prüfen kannst.
 
 **Freizügige Lizenz, ohne Haken für den Firmeneinsatz.** cozzle steht unter der [MIT-Lizenz](LICENSE). Unternehmen dürfen es intern oder kommerziell nutzen, verändern und weitergeben, ohne Gebühren, Anmeldung oder Platzzählung, und müssen nie ihren eigenen Code veröffentlichen. Die einzige Bedingung ist, den Copyright- und Lizenzhinweis in Kopien von cozzle zu behalten; es wird ohne Gewährleistung bereitgestellt, wie es ist. Keine Abhängigkeit steht ausschließlich unter der GPL. ([Details](docs/wiki/Security-and-Privacy.md#license))
+
+## Wie cozzle geprüft wird
+
+- **Bei jedem Push und Pull Request** wird cozzle auf macOS, Linux und Windows gebaut und getestet, und Clippy läuft mit Warnungen als Fehler.
+- **Abhängigkeiten** prüft cargo-deny gegen die RustSec-Advisory-Datenbank und eine zu MIT passende Lizenz-Positivliste; sie kommen nur von crates.io. Dependabot schlägt wöchentlich Updates vor.
+- **Statische Analyse** mit CodeQL, und OpenSSF Scorecard bewertet wöchentlich die Sicherheitspraktiken des Repositorys (Badge oben).
+- **Releases** baut der Release-Workflow, mit signierten Prüfsummen und GitHub-Build-Provenienz.
+
+Details: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
 
 ## Für Organisationen
 
