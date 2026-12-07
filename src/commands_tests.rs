@@ -129,15 +129,21 @@ fn tab_new_with_a_command_still_running_reuses_that_tab(cx: &mut TestAppContext)
     let app = test_ui::open_app(cx, &[&repo.work]);
     let first = app.command(cx, None, &["tab", "new", "--run", "make watch"]).unwrap();
     let id = first["id"].as_u64().unwrap() as usize;
-    let startup = app.read(cx, |a, _| {
-        let (w, t) = a.find_tab(id).unwrap();
-        a.workspaces[w].tabs[t].startup.clone()
+    app.started(cx, id);
+    test_ui::wait_until(cx, app.window, |_| test_ui::typed(id).contains("make watch"));
+    // The command is still in front of the shell.
+    test_ui::shell_runs(id, Some((42, "make")));
+    test_ui::wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| {
+            let (w, t) = a.find_tab(id).expect("tab exists");
+            let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+            terminal.read(cx).foreground().is_some_and(|p| !p.is_shell())
+        })
     });
-    assert_eq!(startup.as_deref(), Some("make watch\n"));
-    // No shell answers in tests, so the command counts as still running.
     let again = app.command(cx, None, &["tab", "new", "--run", "make watch"]).unwrap();
     assert_eq!(again["id"], first["id"]);
     assert_eq!(again["reused"], "running");
+    assert_eq!(ids(&app, cx, 0).len(), 2, "no second tab");
 }
 
 #[gpui_kit::test]
@@ -519,7 +525,9 @@ fn team_commands_act_only_for_a_proven_leader(cx: &mut TestAppContext) {
         assert!(team(&app, cx, &["team", op, &me], key.clone()).is_err(), "{op}");
     }
     assert!(team(&app, cx, &["team", "respawn", &target], key.clone()).is_err(), "needs --run");
-    assert!(team(&app, cx, &["team", "keys", &target], key.clone()).is_err(), "no terminal in tests");
+    app.started(cx, mate_id);
+    team(&app, cx, &["team", "keys", &target, "--text", "y"], key.clone()).unwrap();
+    test_ui::wait_until(cx, app.window, |_| test_ui::typed(mate_id).contains('y'));
     assert!(team(&app, cx, &["team", "dance"], key.clone()).is_err());
     team(&app, cx, &["team", "kill", &target], key).unwrap();
     assert_eq!(app.read(cx, |a, _| a.find_tab(mate_id)), None);
