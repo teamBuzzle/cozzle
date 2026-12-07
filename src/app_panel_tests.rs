@@ -734,3 +734,177 @@ fn file_notices_reload_from_disk_or_say_why_not(cx: &mut TestAppContext) {
     assert_eq!(text.as_deref(), Some("second\n"));
     assert!(app.act(cx, move |a, _, _| a.tab_mut(id).is_some_and(|t| t.file_notice.is_none() && !t.dirty)));
 }
+
+fn terminal_of(app: &AppWindow, cx: &mut TestAppContext, id: usize) -> gpui_kit::Entity<gpui_cn::terminal::TerminalState> {
+    app.read(cx, |a, _| {
+        let (w, t) = a.find_tab(id).expect("the tab");
+        a.workspaces[w].tabs[t].terminal.clone().expect("a terminal")
+    })
+}
+
+fn send_event(app: &AppWindow, cx: &mut TestAppContext, id: usize, event: gpui_cn::terminal::TerminalEvent) {
+    let terminal = terminal_of(app, cx, id);
+    app.act(cx, move |a, _, cx| a.on_terminal_event(terminal, &event, cx));
+}
+
+#[gpui_kit::test]
+fn terminal_notifications_alert_only_when_they_ask_something(cx: &mut TestAppContext) {
+    use gpui_cn::terminal::TerminalEvent;
+    let dir = Folder::new("panel-term-notify");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.started(cx, id);
+    app.act(cx, |a, _, _| a.window_active = false);
+    let notify = |title: &str, body: &str| TerminalEvent::Notification { title: title.into(), body: body.into() };
+    // A login notice and the idle reminder ask nothing.
+    send_event(&app, cx, id, notify("", "Claude Code login successful"));
+    send_event(&app, cx, id, notify("", "Claude is waiting for your input"));
+    assert!(app.read(cx, |a, _| a.alerts.is_empty()));
+    // A permission request is shown in this language, from this tab.
+    send_event(&app, cx, id, notify("Claude needs your permission", "rm -rf build"));
+    let alert = app.read(cx, |a, _| a.alerts.first().map(|al| (al.title.clone(), al.body.clone(), al.target.clone())));
+    let (title, body, target) = alert.expect("an alert");
+    assert!(title.starts_with(tr("agent.notice.permission")), "{title}");
+    assert_eq!((body.as_str(), target), ("rm -rf build", Some(crate::notify::Target::Tab(id))));
+    // A terminal that cannot start says so on its tab.
+    send_event(&app, cx, id, TerminalEvent::Failed("no shell".into()));
+    let alert = app.read(cx, |a, _| a.alerts.first().map(|al| (al.title.clone(), al.body.clone(), al.failed)));
+    assert_eq!(alert, Some((tr("app.terminal.start_failed").to_owned(), "no shell".to_owned(), true)));
+}
+
+#[gpui_kit::test]
+fn a_shell_ending_in_another_workspace_keeps_the_view_where_it_is(cx: &mut TestAppContext) {
+    use gpui_cn::terminal::{ExitStatus, TerminalEvent};
+    let (one, two) = (Folder::new("panel-exit-one"), Folder::new("panel-exit-two"));
+    let app = test_ui::open_app(cx, &[&one.0, &two.0]);
+    let first = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.started(cx, first);
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let kept = app.read(cx, |a, _| a.workspaces[0].tabs[1].id);
+    app.started(cx, kept);
+    app.dispatch(cx, crate::shortcuts::SelectWorkspace(1));
+    let other = app.read(cx, |a, _| a.workspaces[1].tabs[0].id);
+    app.started(cx, other);
+    // While quitting an ending shell keeps its tab, so the session still has it.
+    app.act(cx, |a, _, _| a.quitting = true);
+    send_event(&app, cx, first, TerminalEvent::Exited(ExitStatus::new(Some(0), None::<String>)));
+    assert!(app.read(cx, |a, _| a.find_tab(first).is_some()));
+    app.act(cx, |a, _, _| a.quitting = false);
+    // A shell ending in the first workspace closes there and leaves this one in view.
+    send_event(&app, cx, first, TerminalEvent::Exited(ExitStatus::new(Some(3), None::<String>)));
+    assert!(app.read(cx, |a, _| a.find_tab(first).is_none()));
+    assert_eq!(app.read(cx, |a, _| (a.active_workspace, a.workspaces[a.active_workspace].tabs[a.active_tab].id)), (1, other));
+}
+
+#[gpui_kit::test]
+fn broken_or_user_only_project_settings_are_reported_once(cx: &mut TestAppContext) {
+    let (broken, partly) = (Folder::new("panel-proj-broken"), Folder::new("panel-proj-partly"));
+    for (dir, text) in [(&broken, "{ not json"), (&partly, r#"{ "terminalShell": "/bin/zsh" }"#)] {
+        std::fs::create_dir_all(dir.0.join(".cozzle")).unwrap();
+        std::fs::write(dir.0.join(".cozzle").join("settings.json"), text).unwrap();
+    }
+    let app = test_ui::open_app(cx, &[&broken.0, &partly.0]);
+    let titles = |app: &AppWindow, cx: &mut TestAppContext| {
+        app.read(cx, |a, _| a.alerts.iter().map(|al| al.title.clone()).collect::<Vec<_>>())
+    };
+    app.act(cx, |a, _, cx| a.reload_settings(cx));
+    let names = app.read(cx, |a, _| (a.workspaces[0].name.clone(), a.workspaces[1].name.clone()));
+    let mut seen = titles(&app, cx);
+    seen.sort();
+    let mut expected = vec![
+        crate::i18n::tr_args("app.alert.project_settings_ignored", &[("name", &names.0)]),
+        crate::i18n::tr_args("app.alert.project_settings_partly_ignored", &[("name", &names.1)]),
+    ];
+    expected.sort();
+    assert_eq!(seen, expected);
+    app.act(cx, |a, _, cx| a.reload_settings(cx));
+    assert_eq!(titles(&app, cx).len(), 2, "said once");
+}
+
+#[gpui_kit::test]
+fn the_palette_resets_its_selection_on_typing_and_runs_on_enter(cx: &mut TestAppContext) {
+    use super::InputEvent;
+    let dir = Folder::new("panel-palette-run");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    app.dispatch(cx, crate::shortcuts::CommandPalette);
+    app.keys(cx, "down");
+    assert_eq!(app.read(cx, |a, _| a.palette.as_ref().map(|p| p.selected)), Some(1));
+    app.act(cx, |a, window, cx| {
+        let input = a.palette.as_ref().expect("open").input.clone();
+        input.update(cx, |i, cx| {
+            i.set_value("zzzz no such command", window, cx);
+            cx.emit(InputEvent::Change);
+        });
+    });
+    assert_eq!(app.read(cx, |a, _| a.palette.as_ref().map(|p| p.selected)), Some(0));
+    assert_eq!(app.read(cx, |a, cx| a.palette_matches(cx).len()), 0);
+    // A key the list does not use goes to the field.
+    app.keys(cx, "z");
+    assert!(app.read(cx, |a, _| a.palette.is_some()));
+    app.act(cx, |a, _, cx| {
+        let input = a.palette.as_ref().expect("open").input.clone();
+        input.update(cx, |_, cx| cx.emit(InputEvent::PressEnter { secondary: false, shift: false }));
+    });
+    assert!(app.read(cx, |a, _| a.palette.is_none()), "enter with nothing matched just closes");
+    assert_eq!(tab_count(&app, cx), 1);
+}
+
+#[gpui_kit::test]
+fn a_settings_notice_goes_away_after_a_few_seconds(cx: &mut TestAppContext) {
+    let dir = Folder::new("panel-settings-notice");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    app.act(cx, |a, _, cx| a.show_settings_notice(Some("terminalFontSize".into()), "saved", cx));
+    assert!(app.read(cx, |a, _| a.settings_notice.is_some()));
+    cx.executor().advance_clock(std::time::Duration::from_secs(5));
+    test_ui::settle(cx, app.window);
+    assert!(app.read(cx, |a, _| a.settings_notice.is_none()));
+    // An unknown language server installs nothing.
+    app.act(cx, |a, window, cx| a.install_language_server("no-such-server", window, cx));
+    assert_eq!(tab_count(&app, cx), 1);
+}
+
+#[gpui_kit::test]
+fn an_older_session_file_brings_back_its_two_panes(cx: &mut TestAppContext) {
+    use crate::session::{Saved, SavedSplit, SavedTab, SavedWorkspace};
+    let dir = Folder::new("panel-old-split");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+    let tab = |id: usize| SavedTab {
+        id: Some(id),
+        key: None,
+        kind: crate::workspace::TabKind::Shell,
+        cwd: root.clone(),
+        title: Some(format!("t{id}")),
+        url: None,
+        file: None,
+        repo: None,
+        resume: None,
+        cont: None,
+        preview: false,
+        cursor: None,
+        restore: Default::default(),
+        pty: None,
+    };
+    let base = crate::workspace::Tab::next_id() + 1000;
+    let saved = Saved {
+        workspaces: vec![SavedWorkspace { root: root.clone(), remote: None, open: true, layout: None, tabs: vec![tab(base), tab(base + 1), tab(base + 2)] }],
+        active_workspace: 0,
+        active_tab: 0,
+        split: Some(SavedSplit { workspace: 0, panes: [0, 2], second: vec![2], active: 1, down: false, ratio: 0.4 }),
+        sidebar: None,
+        inspector: None,
+        panel: None,
+        settings_tab: None,
+        ai_edits_height: None,
+        graph_columns: None,
+        window: None,
+    };
+    app.act(cx, move |a, _, _| {
+        a.workspaces.clear();
+        a.restore_session(&saved);
+    });
+    test_ui::settle(cx, app.window);
+    assert!(app.read(cx, |a, _| a.is_split()), "the old split comes back");
+    let panes = app.read(cx, |a, _| a.layout().pane_of(base + 2) != a.layout().pane_of(base));
+    assert!(panes, "the third tab is in the second pane");
+}
