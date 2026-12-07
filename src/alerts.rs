@@ -57,6 +57,8 @@ pub(super) fn resolve(target: &Target, workspaces: &[Workspace]) -> Option<Jump>
             workspace_of(root, workspaces).map(|w| Jump::Workspace(w, Some(Panel::Settings)))
         }
         Target::Update => Some(Jump::Update),
+        // Opens outside the window (`go_to`).
+        Target::Reveal(_) => None,
     }
 }
 
@@ -173,6 +175,10 @@ impl CozzleApp {
 
     /// 알림이 가리키는 곳으로 간다. 갈 곳이 없어졌으면 아무것도 바꾸지 않는다.
     pub(super) fn go_to(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
+        if let Target::Reveal(path) = target {
+            cx.reveal_path(path);
+            return;
+        }
         match resolve(target, &self.workspaces) {
             Some(Jump::Tab(w, t)) => {
                 self.workspaces[w].open = true;

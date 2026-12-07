@@ -61,6 +61,8 @@
   "app.agent_tab.config": "Configuration",
   "app.agent_tab.sessions": "Sessions",
   "app.alert.browser_failed": "Impossible d’ouvrir le navigateur",
+  "app.alert.crash_report": "cozzle a planté ou s'est figé",
+  "app.alert.crash_report_body": "Rapports enregistrés sur cet ordinateur : {count}. Cliquez pour l'afficher ; pour le signaler, joignez-le à un nouveau ticket sur {url}",
   "app.alert.cli_server_failed": "Impossible de démarrer le serveur CLI de cozzle",
   "app.alert.file_changed": "Le fichier a été modifié sur le disque",
   "app.alert.file_changed_detail": "{path} · L’enregistrement écrasera les modifications sur le disque",

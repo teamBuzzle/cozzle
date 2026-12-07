@@ -75,6 +75,18 @@ Use it when you want to know how to do something. **You can write in any languag
 
 Blank issues are turned off. Choose one of the three forms.
 
+## Crash and hang reports
+
+If cozzle crashes (a panic in the app, the `cozzle` command or the terminal host) or its window stops responding for 5 seconds or more, it writes a text report on your computer. Nothing is sent anywhere. At the next launch, Notifications shows **cozzle crashed or froze**; click it to show the newest report in your file manager, then attach the file to a [bug report](https://github.com/teamBuzzle/cozzle/issues/new/choose).
+
+| System | Folder |
+|---|---|
+| macOS | `~/Library/Logs/cozzle` |
+| Linux | `$XDG_STATE_HOME/cozzle/logs` (default `~/.local/state/cozzle/logs`) |
+| Windows | `%LOCALAPPDATA%\Cozzle\Logs` |
+
+A report holds the time, cozzle version, operating system, which part failed, and for a crash the thread name, panic message, source location and backtrace; for a hang, how long the window did not respond. It does not collect terminal or page contents, but a panic message can quote a value, so read the file before you attach it. The newest 20 reports are kept. Crashes outside cozzle's own code (for example inside a system library) are not caught; use the operating system's crash report for those.
+
 ## Security problems
 
 **Do not report a vulnerability in a public issue.**[^security] Report it through a [private security advisory](https://github.com/teamBuzzle/cozzle/security/advisories/new).

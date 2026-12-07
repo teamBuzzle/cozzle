@@ -61,6 +61,8 @@
   "app.agent_tab.config": "配置",
   "app.agent_tab.sessions": "会话",
   "app.alert.browser_failed": "无法打开浏览器",
+  "app.alert.crash_report": "cozzle 崩溃或卡住了",
+  "app.alert.crash_report_body": "已在本机保存 {count} 份报告。点击显示文件；如需反馈，请在 {url} 新建 issue 并附上该文件",
   "app.alert.cli_server_failed": "无法启动 cozzle CLI 服务器",
   "app.alert.file_changed": "文件已在磁盘上更改",
   "app.alert.file_changed_detail": "{path} · 存储将覆盖磁盘上的更改",

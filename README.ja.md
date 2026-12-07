@@ -181,6 +181,7 @@ Windows（x86_64）: [Releases](https://github.com/teamBuzzle/cozzle/releases) �
 - **権限** で、macOS で cozzle が使えるものを確認できます。**カメラ** と **マイク** は、必要とするウェブサイトのために先に macOS へアクセスを求めます（[詳細](docs/wiki/Settings.md)）。
 - **今すぐアップデート** は、新しいバージョンをダウンロードして署名とチェックサムを検証し、ターミナルを動かしたまま元の場所で再起動します（[詳細](docs/wiki/Security-and-Privacy.md#update-signatures)）。
 - すべてのショートカットの一覧と、macOS ではフルのメニューバーがあります。
+- cozzle が異常終了したりウィンドウが応答しなくなったりすると、レポートをこのコンピュータにだけ保存し（送信はしません）、次の起動時に知らせます。クリックでファイルを表示し、Issue に添付できます（[詳細](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)）。
 
 **プライバシー**: すべてがあなたのマシン上で動き、テレメトリはありません。cozzle が行うネットワークリクエストはすべて[企業が cozzle を安心して使える理由](#enterprise)に記載しています。
 

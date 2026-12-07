@@ -181,6 +181,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - **权限** 显示 cozzle 在 macOS 上可以使用的项目；**摄像头** 和 **麦克风** 会先为需要它们的网站向 macOS 申请访问（[详情](docs/wiki/Settings.md)）。
 - **立即更新** 会下载新版本并校验其签名和校验和，然后在原处重启，终端继续运行（[详情](docs/wiki/Security-and-Privacy.md#update-signatures)）。
 - 提供全部快捷键的列表，在 macOS 上还有完整的菜单栏。
+- cozzle 崩溃或窗口无响应时，会只在本机保存一份报告（不会发送），并在下次启动时提示；点击即可显示文件，把它附到 issue 上即可（[详情](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)）。
 
 **隐私**：一切都在你的电脑上运行，没有遥测。cozzle 发出的每个网络请求都列在[企业为什么可以放心使用 cozzle](#enterprise)中。
 

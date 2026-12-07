@@ -181,6 +181,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - **Autorisations** montre ce que cozzle peut utiliser sur macOS ; **Caméra** et **Micro** demandent d'abord l'accès à macOS, pour les sites web qui en ont besoin ([détails](docs/wiki/Settings.md)).
 - **Mettre à jour** télécharge la nouvelle version, vérifie sa signature et sa somme de contrôle, puis redémarre là où vous étiez, terminaux toujours actifs ([détails](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - La liste de tous les raccourcis et, sur macOS, une barre des menus complète.
+- Si cozzle plante ou que sa fenêtre ne répond plus, il enregistre un rapport sur votre ordinateur (rien n'est envoyé) et vous le signale au lancement suivant ; cliquez pour afficher le fichier et joignez-le à un ticket ([détails](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)).
 
 **Confidentialité** : tout tourne sur votre machine, sans télémétrie. Chaque requête réseau émise par cozzle est listée dans [Pourquoi les entreprises peuvent faire confiance à cozzle](#enterprise).
 

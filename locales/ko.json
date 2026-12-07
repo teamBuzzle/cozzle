@@ -61,6 +61,8 @@
   "app.agent_tab.config": "구성",
   "app.agent_tab.sessions": "세션",
   "app.alert.browser_failed": "브라우저를 열지 못했습니다",
+  "app.alert.crash_report": "cozzle이 비정상 종료되었거나 멈췄습니다",
+  "app.alert.crash_report_body": "이 컴퓨터에 남긴 보고서: {count}개. 누르면 최근 파일을 보여 줍니다. 알리려면 {url} 에서 새 이슈에 첨부해 주세요",
   "app.alert.cli_server_failed": "cozzle CLI 서버를 열지 못했습니다",
   "app.alert.file_changed": "파일이 디스크에서 바뀌었습니다",
   "app.alert.file_changed_detail": "{path} · 저장하면 디스크의 변경을 덮어씁니다",

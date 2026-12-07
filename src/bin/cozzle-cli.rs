@@ -9,6 +9,10 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
+#[path = "../crash.rs"]
+#[allow(dead_code)]
+mod crash;
+
 #[path = "../i18n.rs"]
 #[allow(dead_code)]
 mod i18n;
@@ -164,6 +168,8 @@ const CODEX_SUBCOMMANDS: &[&str] = &[
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // The terminal host holds the user's shells, so its panics matter most.
+    crash::install(if args.first().map(String::as_str) == Some("pty-host") { "pty-host" } else { "cli" });
     // 앱 bin 폴더의 `tmux`는 이 실행 파일이다. 에이전트 팀 칸만 앱으로 보내고 나머지는 진짜 tmux로.
     #[cfg(unix)]
     if std::env::args_os()

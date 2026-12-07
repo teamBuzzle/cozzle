@@ -61,6 +61,8 @@
   "app.agent_tab.config": "Konfiguration",
   "app.agent_tab.sessions": "Sitzungen",
   "app.alert.browser_failed": "Browser konnte nicht geöffnet werden",
+  "app.alert.crash_report": "cozzle ist abgestürzt oder hing",
+  "app.alert.crash_report_body": "Auf diesem Computer gespeicherte Berichte: {count}. Klicken, um ihn anzuzeigen; zum Melden an ein neues Issue auf {url} anhängen",
   "app.alert.cli_server_failed": "cozzle-CLI-Server konnte nicht gestartet werden",
   "app.alert.file_changed": "Die Datei wurde auf der Festplatte geändert",
   "app.alert.file_changed_detail": "{path} · Sichern überschreibt die Änderungen auf der Festplatte",

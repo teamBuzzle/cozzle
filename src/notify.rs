@@ -28,6 +28,8 @@ pub enum Target {
     Logins(PathBuf),
     /// 업데이트 카드.
     Update,
+    /// Shows this file or folder in the file manager.
+    Reveal(PathBuf),
 }
 
 /// 누른 운영체제 알림. `alert`는 이번 실행에서 낸 알림일 때만 그 번호가 온다.
@@ -82,6 +84,7 @@ fn encode(launch: &str, alert: u64, target: Option<&Target>) -> String {
         Some(Target::Settings(path)) => ("settings", path.to_string_lossy().into_owned()),
         Some(Target::Logins(path)) => ("logins", path.to_string_lossy().into_owned()),
         Some(Target::Update) => ("update", String::new()),
+        Some(Target::Reveal(path)) => ("reveal", path.to_string_lossy().into_owned()),
     };
     format!("{launch}\n{alert}\n{kind}\n{value}")
 }
@@ -106,6 +109,7 @@ fn decode(text: &str, launch: &str) -> Click {
         "settings" => path().map(Target::Settings),
         "logins" => path().map(Target::Logins),
         "update" => Some(Target::Update),
+        "reveal" => path().map(Target::Reveal),
         _ => None,
     };
     Click {

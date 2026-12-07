@@ -61,6 +61,8 @@
   "app.agent_tab.config": "構成",
   "app.agent_tab.sessions": "セッション",
   "app.alert.browser_failed": "ブラウザを開けませんでした",
+  "app.alert.crash_report": "cozzle が異常終了したか、応答しなくなりました",
+  "app.alert.crash_report_body": "このコンピュータにレポートを {count} 件保存しました。クリックでファイルを表示します。報告するには {url} で新しい Issue に添付してください",
   "app.alert.cli_server_failed": "cozzle CLI サーバを起動できませんでした",
   "app.alert.file_changed": "ディスク上のファイルが変更されました",
   "app.alert.file_changed_detail": "{path} · 保存するとディスク上の変更が上書きされます",

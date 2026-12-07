@@ -10,7 +10,7 @@ use crate::i18n::{tr, tr_args};
 use crate::shortcuts::*;
 
 const WIKI: &str = "https://github.com/teamBuzzle/cozzle/wiki";
-const NEW_ISSUE: &str = "https://github.com/teamBuzzle/cozzle/issues/new/choose";
+pub(crate) const NEW_ISSUE: &str = "https://github.com/teamBuzzle/cozzle/issues/new/choose";
 
 /// 창이 없어도 듣는 동작을 걸고 메뉴를 세운다. 단축키를 모두 건 뒤에 부른다.
 pub fn init(cx: &mut App) {

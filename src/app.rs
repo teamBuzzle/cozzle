@@ -845,6 +845,18 @@ impl CozzleApp {
             }
             Err(error) => app.alert(tr("app.alert.cli_server_failed"), error.to_string(), true),
         }
+        // Reports a crash or hang of an earlier run left. Nothing is uploaded.
+        if let Some((count, newest)) = crate::crash::take_new() {
+            app.push_alert(
+                Some(crate::notify::Target::Reveal(newest)),
+                tr("app.alert.crash_report").into(),
+                tr_args(
+                    "app.alert.crash_report_body",
+                    &[("count", &count), ("url", &crate::menubar::NEW_ISSUE)],
+                ),
+                true,
+            );
+        }
         app.reload_sessions(cx);
         Self::watch_usage(cx);
         #[cfg(debug_assertions)]
@@ -858,6 +870,8 @@ impl CozzleApp {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(250))
                     .await;
+                // Also the UI thread's heartbeat for the hang watchdog.
+                crate::crash::tick();
                 if this.update(cx, |this, cx| this.tick_asks(cx)).is_err() {
                     break;
                 }

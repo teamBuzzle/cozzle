@@ -181,6 +181,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - **Permissions** shows what cozzle may use on macOS; **Camera** and **Microphone** ask macOS for access first, for websites that need them ([details](docs/wiki/Settings.md)).
 - **Update Now** downloads the new version, checks its signature and checksum, and restarts where you were, with terminals still running ([details](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - A list of every shortcut, and a full menu bar on macOS.
+- If cozzle crashes or its window stops responding, it saves a report on your computer (nothing is sent) and says so at the next launch; click to show the file and attach it to an issue ([details](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)).
 
 **Privacy**: everything runs on your machine, with no telemetry. Every network request cozzle makes is listed in [Why enterprises can trust cozzle](#enterprise).
 

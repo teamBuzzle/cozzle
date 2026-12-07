@@ -61,6 +61,8 @@
   "app.agent_tab.config": "Configuración",
   "app.agent_tab.sessions": "Sesiones",
   "app.alert.browser_failed": "No se pudo abrir el navegador",
+  "app.alert.crash_report": "cozzle se cerró inesperadamente o se bloqueó",
+  "app.alert.crash_report_body": "Informes guardados en este equipo: {count}. Haz clic para verlo; para avisarnos, adjúntalo a un nuevo issue en {url}",
   "app.alert.cli_server_failed": "No se pudo iniciar el servidor de la CLI de cozzle",
   "app.alert.file_changed": "El archivo cambió en el disco",
   "app.alert.file_changed_detail": "{path} · Al guardar se sobrescriben los cambios del disco",

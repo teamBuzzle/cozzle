@@ -181,6 +181,7 @@ Windows(x86_64): [Releases](https://github.com/teamBuzzle/cozzle/releases)에서
 - **권한**에서 macOS가 cozzle에 허락한 것을 봅니다. **카메라**와 **마이크**는 그것이 필요한 웹사이트를 위해 macOS에 먼저 허락을 구합니다([자세히](docs/wiki/Settings-ko.md)).
 - **지금 업데이트**는 새 버전을 받아 서명과 체크섬을 확인하고, 터미널을 살려 둔 채 하던 자리에서 다시 켭니다([자세히](docs/wiki/Security-and-Privacy-ko.md#업데이트-서명)).
 - 모든 단축키 목록이 있고, macOS에서는 메뉴 막대도 다 갖췄습니다.
+- cozzle이 비정상 종료되거나 창이 멈추면 보고서를 이 컴퓨터에만 남기고(보내지 않습니다) 다음 실행 때 알려 줍니다. 누르면 파일을 보여 주니 이슈에 첨부하면 됩니다 ([자세히](docs/wiki/Feedback-and-Issues-ko.md#충돌과-멈춤-보고서)).
 
 **개인정보**: 모든 것이 내 컴퓨터에서 돌고 텔레메트리가 없습니다. cozzle이 보내는 네트워크 요청은 [기업이 cozzle을 믿고 쓸 수 있는 이유](#enterprise)에 전부 적었습니다.
 

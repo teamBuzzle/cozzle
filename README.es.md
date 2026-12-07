@@ -181,6 +181,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - **Permisos** muestra lo que cozzle puede usar en macOS; **Cámara** y **Micrófono** piden acceso a macOS primero, para los sitios web que los necesitan ([detalles](docs/wiki/Settings.md)).
 - **Actualizar ahora** descarga la versión nueva, comprueba su firma y su suma de verificación, y reinicia donde estabas, con las terminales aún en marcha ([detalles](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - Una lista con todos los atajos y, en macOS, una barra de menús completa.
+- Si cozzle se cierra inesperadamente o su ventana deja de responder, guarda un informe en tu equipo (no se envía nada) y te avisa en el siguiente inicio; haz clic para ver el archivo y adjúntalo a un issue ([detalles](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)).
 
 **Privacidad**: todo se ejecuta en tu equipo, sin telemetría. Cada petición de red que hace cozzle está listada en [Por qué las empresas pueden confiar en cozzle](#enterprise).
 

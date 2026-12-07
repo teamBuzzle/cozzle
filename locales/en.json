@@ -61,6 +61,8 @@
   "app.agent_tab.config": "Config",
   "app.agent_tab.sessions": "Sessions",
   "app.alert.browser_failed": "Couldn't open the browser",
+  "app.alert.crash_report": "cozzle crashed or froze",
+  "app.alert.crash_report_body": "Reports saved on this computer: {count}. Click to show the newest; to report it, attach it to a new issue at {url}",
   "app.alert.cli_server_failed": "Couldn't start the cozzle CLI server",
   "app.alert.file_changed": "The file changed on disk",
   "app.alert.file_changed_detail": "{path} · Saving overwrites the changes on disk",

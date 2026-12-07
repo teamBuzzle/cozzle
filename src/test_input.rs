@@ -13,6 +13,7 @@
 //! - `open path [line]` open a file in an editor tab
 //! - `sh 명령` 셸 명령 실행
 //! - `dump 파일` 화면 상태를 JSON으로 파일에 쓰기(화면을 찍지 않고 확인하려고). 서브에이전트 탭·목록은 `subagents`에
+//! - `crash-test panic` / `crash-test hang ms` panic on a new thread / block the UI thread for ms (crash and hang reports)
 //! - `draw` 한 프레임 그리기. 창이 가려져 있으면 운영체제가 그리기를 미뤄 배치·스크롤 값이 묵는다.
 //! - `scroll x y n` 그 자리에서 휠을 n줄 굴리기(양수면 위로)
 //! - `scroll-log dy` / `jump-bottom` 보는 서브에이전트 진행 탭을 dy 포인트 굴리기(양수면 위로) / "맨 아래로" 누르기
@@ -128,6 +129,20 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                             Err(err) => eprintln!("shot {target}: {err}"),
                         }
                     }
+                    // Debug only: checks the crash and hang reports (crash.rs).
+                    Some("crash-test") => match words.get(1).copied() {
+                        // On its own thread: the app keeps running, and no system crash dialog opens.
+                        Some("panic") => {
+                            let _ = std::thread::Builder::new()
+                                .name("crash-test".into())
+                                .spawn(|| panic!("crash-test panic"));
+                        }
+                        Some("hang") => {
+                            let ms = num(2) as u64;
+                            let _ = cx.update(|_, _| std::thread::sleep(Duration::from_millis(ms)));
+                        }
+                        other => eprintln!("crash-test: unknown {other:?}"),
+                    },
                     Some("draw") => {
                         let _ = cx.update(|window, cx| window.draw(cx).clear(cx));
                     }

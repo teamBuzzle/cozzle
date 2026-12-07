@@ -75,6 +75,18 @@ git rev-parse --short HEAD
 
 빈 이슈는 열 수 없습니다. 세 양식 중 하나를 고르세요.
 
+## 충돌과 멈춤 보고서
+
+cozzle(앱, `cozzle` 명령, 터미널 호스트)이 패닉으로 끝나거나 창이 5초 넘게 응답하지 않으면 이 컴퓨터에 글 파일로 보고서를 남깁니다. 어디로도 보내지 않습니다. 다음 실행 때 알림에 **cozzle이 비정상 종료되었거나 멈췄습니다**가 뜨고, 누르면 파일 관리자에서 최근 보고서를 보여 줍니다. 그 파일을 [버그 리포트](https://github.com/teamBuzzle/cozzle/issues/new/choose)에 첨부해 주세요.
+
+| 시스템 | 폴더 |
+|---|---|
+| macOS | `~/Library/Logs/cozzle` |
+| Linux | `$XDG_STATE_HOME/cozzle/logs` (기본 `~/.local/state/cozzle/logs`) |
+| Windows | `%LOCALAPPDATA%\Cozzle\Logs` |
+
+보고서에는 시각, cozzle 버전, 운영체제, 어느 부분이 멈췄는지가 들어가고, 충돌이면 스레드 이름·패닉 메시지·소스 위치·백트레이스, 멈춤이면 응답하지 않은 시간이 들어갑니다. 터미널이나 페이지 내용은 모으지 않지만 패닉 메시지에 값이 들어갈 수 있으니 첨부하기 전에 파일을 읽어 봐 주세요. 최근 20개만 남깁니다. cozzle 코드 밖(시스템 라이브러리 안 등)에서 난 충돌은 잡지 못하니 운영체제의 충돌 보고서를 봐 주세요.
+
 ## 보안 문제
 
 취약점은 **공개 이슈로 올리지 마세요.**[^security] [비공개 보안 권고](https://github.com/teamBuzzle/cozzle/security/advisories/new)로 알려 주세요.

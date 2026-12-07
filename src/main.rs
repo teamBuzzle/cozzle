@@ -28,6 +28,7 @@ mod code_editor;
 mod dap;
 mod editor_agent;
 mod conflicts;
+mod crash;
 mod container;
 mod extensions;
 mod file_ops;
@@ -178,6 +179,8 @@ fn restored_bounds(cx: &gpui_kit::App) -> Option<WindowBounds> {
 }
 
 fn main() {
+    // First, so a panic anywhere after this leaves a local report.
+    crash::install("app");
     // 스레드가 생기기 전에 지운다. 터미널·다시 켜기·자식 프로세스 모두 여기서 환경을 물려받는다.
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_some_and(inherited_agent_var) {

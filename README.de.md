@@ -181,6 +181,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - **Rechte** zeigt, was cozzle unter macOS nutzen darf; **Kamera** und **Mikrofon** fragen macOS zuerst um Zugriff, für Websites, die sie brauchen ([Details](docs/wiki/Settings.md)).
 - **Jetzt aktualisieren** lädt die neue Version, prüft ihre Signatur und Prüfsumme und startet dort neu, wo du warst, während die Terminals weiterlaufen ([Details](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - Eine Liste aller Tastenkürzel und unter macOS eine vollständige Menüleiste.
+- Stürzt cozzle ab oder reagiert das Fenster nicht mehr, speichert es einen Bericht auf deinem Computer (nichts wird gesendet) und meldet das beim nächsten Start; ein Klick zeigt die Datei, die du an ein Issue anhängen kannst ([Details](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)).
 
 **Datenschutz**: Alles läuft auf deinem Rechner, ohne Telemetrie. Jede Netzwerkanfrage von cozzle steht unter [Warum Unternehmen cozzle vertrauen können](#enterprise).
 
