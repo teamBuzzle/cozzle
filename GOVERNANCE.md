@@ -36,8 +36,8 @@ Roles are held by people, not fixed to names in code. Changing them is a decisio
 The project must not depend on one person. What is needed, and where it stands:
 
 - **Repository admins**: at least two. As of 2026-12-07 the admins are @devxian96 and @DingX2; @youngmi14 and @Hayoung0708 have write access. Either admin can manage the ruleset, secrets, advisories and team membership.
-- **Organization owners** (teamBuzzle): at least two people must be owners. TODO(maintainer): list the current organization owners here; this is not visible from the repository.
-- **Release signing key**: the private Ed25519 key exists in the repository secret `COZZLE_UPDATE_SIGNING_KEY`, and the public key is in `src/update.rs` and `scripts/install.sh`. A GitHub secret cannot be read back, so if the secret is lost or exposed, the key is rotated by the steps in [docs/MAINTAINING.md](docs/MAINTAINING.md#rotating-the-update-signing-key); installed apps then need a reinstall. TODO(maintainer): state whether an offline backup of the private key exists, who holds it and where, so that rotation is not the only recovery.
+- **Organization owner** (teamBuzzle): devxian96. If the owner is unavailable, the two repository admins can still run the repository, its settings and its releases.
+- **Release signing key**: the private Ed25519 key exists in the repository secret `COZZLE_UPDATE_SIGNING_KEY`, and the public key is in `src/update.rs` and `scripts/install.sh`. A GitHub secret cannot be read back, so if the secret is lost or exposed, the key is rotated by the steps in [docs/MAINTAINING.md](docs/MAINTAINING.md#rotating-the-update-signing-key); installed apps then need a reinstall. There is no offline backup, so rotation is the recovery path.
 - **Accounts and services**: the release and CI run on GitHub Actions in this repository. Nothing else is required to build or release. Anyone can build and sign their own copy from the MIT-licensed source.
 - **If the maintainer is unavailable**: the other admin acts on the maintainer's behalf for repository settings, releases and security reports, and the team members continue review and merging under the same ruleset.
 
