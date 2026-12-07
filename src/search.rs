@@ -460,7 +460,7 @@ pub fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
         ".{name}.{}-{nonce}.cozzle-replace",
         std::process::id()
     ));
-    let written = std::fs::metadata(&file).and_then(|meta| {
+    let written = std::fs::metadata(file).and_then(|meta| {
         let mut out = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -468,7 +468,7 @@ pub fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
         std::io::Write::write_all(&mut out, text.as_bytes())?;
         out.set_permissions(meta.permissions())?;
         out.sync_all()?;
-        std::fs::rename(&temp, &file)
+        std::fs::rename(&temp, file)
     });
     if let Err(error) = written {
         let _ = std::fs::remove_file(&temp);
@@ -480,8 +480,8 @@ pub fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
 /// 루트 안의 실제 파일 경로. 밖으로 나가면 오류.
 pub fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let outside = || crate::i18n::tr("app.files.outside").to_owned();
-    let root = dunce::canonicalize(&root).map_err(|e| e.to_string())?;
-    let file = dunce::canonicalize(&root.join(rel)).map_err(|e| e.to_string())?;
+    let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
+    let file = dunce::canonicalize(root.join(rel)).map_err(|e| e.to_string())?;
     if file.starts_with(&root) && file != root && file.is_file() {
         Ok(file)
     } else {

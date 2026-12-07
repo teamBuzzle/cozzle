@@ -40,7 +40,7 @@ pub fn best<'a>(paths: &'a [String], query: &str, limit: usize) -> Vec<&'a Strin
         .iter()
         .filter_map(|p| fuzzy_score(query, p).map(|s| (s, p)))
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by_key(|&(s, _)| std::cmp::Reverse(s));
     scored.into_iter().take(limit).map(|(_, p)| p).collect()
 }
 

@@ -43,8 +43,7 @@ fn options(rest: &[String], values: &str) -> (Vec<(char, String)>, String, Vec<S
             break;
         };
         // `-dP`처럼 붙여 쓴 옵션. 값 옵션이 나오면 뒤 글자나 다음 인자가 값이다.
-        let mut chars = letters.char_indices();
-        while let Some((at, c)) = chars.next() {
+        for (at, c) in letters.char_indices() {
             if values.contains(c) {
                 let tail = &letters[at + c.len_utf8()..];
                 let value = if tail.is_empty() {

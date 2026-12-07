@@ -132,6 +132,8 @@ pub struct Thread {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// Variants mirror the pull request merge flags (--squash, --merge, --rebase).
+#[allow(clippy::enum_variant_names)]
 pub enum Merge {
     Squash,
     Merge,

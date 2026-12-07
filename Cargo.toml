@@ -134,6 +134,12 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
 ] }
 
 # `cargo bundle --release`(cargo-bundle)로 .app을 만들 때 쓴다. 개발·릴리스 번들은 scripts/bundle-dev.sh로 만든다.
+# CI runs `cargo clippy -- -D warnings`. These two style lints fire on UI code where a nested tuple
+# or a long parameter list reads clearer than a one-off type alias or argument struct.
+[lints.clippy]
+type_complexity = "allow"
+too_many_arguments = "allow"
+
 [package.metadata.bundle]
 name = "cozzle"
 identifier = "tools.buzzle.cozzle"

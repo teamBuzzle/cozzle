@@ -300,7 +300,7 @@ mod tests {
         let rope = gpui_kit::component::input::Rope::from(file.as_str());
         time("rope to text (10 MB)", &mut || assert_eq!(rope.to_string().len(), file.len()));
         let mut edited = file.clone();
-        edited.insert_str(file.len() / 2, "x");
+        edited.insert(file.len() / 2, 'x');
         time("change bars diff (10 MB, one edit)", &mut || {
             assert_eq!(crate::git_gutter::hunks(&file, &edited).len(), 1)
         });

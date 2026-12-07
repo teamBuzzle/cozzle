@@ -3321,7 +3321,7 @@ impl CozzleApp {
     /// 편집 탭은 실제 경로를 쓰므로 `from_real`은 옮기기 전에 구해 둔다.
     fn follow_move(&mut self, from: &Path, from_real: Option<PathBuf>, to: &Path) {
         use crate::file_ops::repath;
-        let to_real = dunce::canonicalize(&to).ok();
+        let to_real = dunce::canonicalize(to).ok();
         for ws in &mut self.workspaces {
             ws.expanded = ws.expanded.drain().map(|p| repath(&p, from, to)).collect();
             let (Some(a), Some(b)) = (&from_real, &to_real) else {
@@ -3386,7 +3386,7 @@ impl CozzleApp {
     /// 저장하지 않은 탭은 글을 잃지 않게 남긴다(저장하면 파일이 다시 생긴다).
     fn trash_file(&mut self, path: &Path, cx: &mut Context<Self>) {
         let root = self.workspaces[self.active_workspace].root.clone();
-        let real = dunce::canonicalize(&path).ok();
+        let real = dunce::canonicalize(path).ok();
         let done = crate::file_ops::trash(&root, path).map(|()| {
             for w in 0..self.workspaces.len() {
                 let ws = &mut self.workspaces[w];
@@ -4676,7 +4676,7 @@ impl CozzleApp {
                         .into_iter()
                         .find(|t| !t.trim().is_empty());
                     self.attention
-                        .insert(id, (now, what.map(|t| crate::agent_state::clip(t))));
+                        .insert(id, (now, what.map(crate::agent_state::clip)));
                 }
                 self.alert_full(
                     Some(crate::notify::Target::Tab(id)),

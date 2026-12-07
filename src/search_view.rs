@@ -378,7 +378,7 @@ impl CozzleApp {
             .filter_map(|tab| tab.file.clone())
             .collect();
         let (skipped, targets): (Vec<_>, Vec<_>) = targets.into_iter().partition(|(rel, _)| {
-            dunce::canonicalize(&root.join(rel))
+            dunce::canonicalize(root.join(rel))
                 .is_ok_and(|real| dirty.contains(&real))
         });
         if !skipped.is_empty() {

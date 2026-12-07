@@ -356,10 +356,10 @@ pub fn detect(name: &str, argv: &[String]) -> Option<&'static Cli> {
     let mut program = vec![name];
     if let Some(first) = words.first() {
         program.push(first);
-        if interpreter(&base(first)) || interpreter(&base(name)) {
-            if let Some(script) = words[1..].iter().find(|w| !w.starts_with('-')) {
-                program.push(script);
-            }
+        if (interpreter(&base(first)) || interpreter(&base(name)))
+            && let Some(script) = words[1..].iter().find(|w| !w.starts_with('-'))
+        {
+            program.push(script);
         }
     }
     ALL.iter()

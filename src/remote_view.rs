@@ -243,7 +243,7 @@ impl CozzleApp {
                 this.refresh_repos(cx);
             }));
         }
-        (!ws.remote_files.dirs.contains_key(&ws.root)).then(|| loading_row())
+        (!ws.remote_files.dirs.contains_key(&ws.root)).then(loading_row)
     }
 
     /// Source Control of a remote workspace that cannot reach the server: the reason and Retry

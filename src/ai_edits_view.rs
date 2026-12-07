@@ -399,7 +399,7 @@ fn row_text(edit: &Edit, root: &Path) -> RowText {
         dir: edit
             .path
             .parent()
-            .and_then(|p| p.strip_prefix(dunce::canonicalize(&root).ok()?).ok())
+            .and_then(|p| p.strip_prefix(dunce::canonicalize(root).ok()?).ok())
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
         deleted: !edit.path.exists(),

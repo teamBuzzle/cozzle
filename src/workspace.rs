@@ -211,7 +211,7 @@ pub fn rerun_command(argv: &[String], on_path: impl Fn(&str) -> Option<PathBuf>)
         return None;
     }
     let same = |a: &Path, b: &Path| {
-        dunce::canonicalize(&a).unwrap_or(a.into()) == dunce::canonicalize(&b).unwrap_or(b.into())
+        dunce::canonicalize(a).unwrap_or(a.into()) == dunce::canonicalize(b).unwrap_or(b.into())
     };
     let on_path_as = |word: &str| {
         let name = base(word);
@@ -789,10 +789,10 @@ fn config_drivers(dir: &Path) -> Vec<(String, String)> {
     let stamp = config_stamp(dir);
     if let Some(stamp) = &stamp {
         let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((seen, names)) = cache.get(dir) {
-            if seen == stamp {
-                return names.clone();
-            }
+        if let Some((seen, names)) = cache.get(dir)
+            && seen == stamp
+        {
+            return names.clone();
         }
     }
     let names = read_drivers(dir);
@@ -1218,7 +1218,7 @@ fn git_dir_inside(dot_git: &Path, root: &Path) -> bool {
     }) else {
         return false;
     };
-    match (dunce::canonicalize(&target), dunce::canonicalize(&root)) {
+    match (dunce::canonicalize(&target), dunce::canonicalize(root)) {
         (Ok(target), Ok(root)) => target.starts_with(root),
         _ => false,
     }
@@ -1573,7 +1573,7 @@ mod tests {
 
     #[test]
     fn parses_grep_hits() {
-        let hits = parse_hits("src/a.rs\012\0    let x = 1;\nweird:7:name 한.md\03\0a:b\n");
+        let hits = parse_hits("src/a.rs\x0012\x00    let x = 1;\nweird:7:name 한.md\x003\x00a:b\n");
         assert_eq!(hits[0].path, "src/a.rs");
         assert_eq!(hits[0].line, 12);
         assert_eq!(hits[0].text, "let x = 1;");

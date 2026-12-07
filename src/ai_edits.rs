@@ -506,7 +506,7 @@ fn resolve(path: &Path) -> PathBuf {
     let mut rest = Vec::new();
     let mut base = clean.as_path();
     loop {
-        if let Ok(real) = dunce::canonicalize(&base) {
+        if let Ok(real) = dunce::canonicalize(base) {
             return rest.iter().rev().fold(real, |p, name| p.join(name));
         }
         match (base.parent(), base.file_name()) {

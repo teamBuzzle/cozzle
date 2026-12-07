@@ -1910,6 +1910,51 @@ fn shortcut_card(rows: Vec<(String, String)>) -> Div {
 /// 포커스 손잡이 묶음. 설정 화면의 컨트롤 이름으로 찾는다.
 pub(super) type SettingsFocus = std::cell::RefCell<HashMap<String, FocusHandle>>;
 
+/// One row per agent in the `agent_cli` table: what cozzle supports for it, and whether it is installed.
+fn agents_rows() -> Div {
+    use crate::agent_cli::{ALL, Attention, Guide};
+    // ponytail: looked up once per run; an agent installed while cozzle runs shows after a restart.
+    static FOUND: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    let found = FOUND.get_or_init(|| {
+        ALL.iter()
+            .map(|c| crate::agent_bin::find(c.id).is_some())
+            .collect()
+    });
+    div().flex().flex_col().children(ALL.iter().zip(found).map(|(c, found)| {
+        // cozzle's own hooks report working, waiting and finished exactly; the rest is estimated.
+        let status = if c.hooks == crate::agent_cli::Hooks::None && c.deep.is_none() {
+            "app.settings.agent_feature.status"
+        } else {
+            "app.settings.agent_feature.hooks"
+        };
+        let mut features = vec![tr(status)];
+        if c.attention != Attention::Activity {
+            features.push(tr("app.settings.agent_feature.notify"));
+        }
+        if c.deep.is_some() || !c.resume.is_empty() {
+            features.push(tr("app.settings.agent_feature.resume"));
+        }
+        if c.guide != Guide::None {
+            features.push(tr("app.settings.agent_feature.guide"));
+        }
+        if c.deep.is_some() || c.skip.is_some() {
+            features.push(tr("app.settings.agent_feature.skip"));
+        }
+        let label = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(c.label)
+            .child(caption(features.join(" · ")));
+        let state = caption(if *found {
+            tr("app.settings.codex_skill_current")
+        } else {
+            tr("app.settings.agents_missing")
+        });
+        row_frame(SharedString::from(format!("agent-{}", c.id)), None, label, state)
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     // `super::*`는 gpui의 `test` 속성까지 들여와 `#[test]`가 끝없이 펼쳐진다.
@@ -1967,49 +2012,4 @@ mod tests {
             ]
         );
     }
-}
-
-/// One row per agent in the `agent_cli` table: what cozzle supports for it, and whether it is installed.
-fn agents_rows() -> Div {
-    use crate::agent_cli::{ALL, Attention, Guide};
-    // ponytail: looked up once per run; an agent installed while cozzle runs shows after a restart.
-    static FOUND: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
-    let found = FOUND.get_or_init(|| {
-        ALL.iter()
-            .map(|c| crate::agent_bin::find(c.id).is_some())
-            .collect()
-    });
-    div().flex().flex_col().children(ALL.iter().zip(found).map(|(c, found)| {
-        // cozzle's own hooks report working, waiting and finished exactly; the rest is estimated.
-        let status = if c.hooks == crate::agent_cli::Hooks::None && c.deep.is_none() {
-            "app.settings.agent_feature.status"
-        } else {
-            "app.settings.agent_feature.hooks"
-        };
-        let mut features = vec![tr(status)];
-        if c.attention != Attention::Activity {
-            features.push(tr("app.settings.agent_feature.notify"));
-        }
-        if c.deep.is_some() || !c.resume.is_empty() {
-            features.push(tr("app.settings.agent_feature.resume"));
-        }
-        if c.guide != Guide::None {
-            features.push(tr("app.settings.agent_feature.guide"));
-        }
-        if c.deep.is_some() || c.skip.is_some() {
-            features.push(tr("app.settings.agent_feature.skip"));
-        }
-        let label = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(c.label)
-            .child(caption(features.join(" · ")));
-        let state = caption(if *found {
-            tr("app.settings.codex_skill_current")
-        } else {
-            tr("app.settings.agents_missing")
-        });
-        row_frame(SharedString::from(format!("agent-{}", c.id)), None, label, state)
-    }))
 }

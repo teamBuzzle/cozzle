@@ -7,8 +7,9 @@
 
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
+    #[default]
     Normal,
     Insert,
     Visual,
@@ -134,12 +135,6 @@ pub struct Vim {
     replaying: bool,
     /// One indent level for `>` and `<`.
     pub indent: String,
-}
-
-impl Default for Mode {
-    fn default() -> Self {
-        Mode::Normal
-    }
 }
 
 // ---- Text helpers (byte offsets on char boundaries) ----

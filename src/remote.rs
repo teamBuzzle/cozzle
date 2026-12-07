@@ -515,7 +515,7 @@ mod tests {
         // Another host's placeholder is just text here, and escapes are refused.
         let other = Target::parse("h2:/srv").unwrap().root_in(base);
         let other = other.to_str().unwrap().to_owned();
-        assert!(git_script(base, "me@h", &[other.clone()], &[])
+        assert!(git_script(base, "me@h", std::slice::from_ref(&other), &[])
             .unwrap()
             .ends_with(&shell_quote(&other)));
         assert!(git_script(base, "me@h", &[format!("{root}/../../etc")], &[]).is_err());

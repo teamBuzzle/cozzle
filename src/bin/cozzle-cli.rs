@@ -1633,7 +1633,7 @@ mod tests {
             let script = format!("printf '%s\\0' {} > \"$OUT\"", line.join(" "));
             let file = dir.join("out");
             let ok = std::process::Command::new("sh")
-                .args(["-c", &format!("eval \"$S\"")])
+                .args(["-c", "eval \"$S\""])
                 .env("S", &script)
                 .env("OUT", &file)
                 .status()

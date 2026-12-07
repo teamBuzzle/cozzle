@@ -27,12 +27,12 @@ fn failed_start_tries_next_command_then_backs_off() {
     let key = ("typescript", PathBuf::from("/w"));
     reg.on_death(&key, "typescript", Some("no tsserver".into()), false, 2);
     assert_eq!(reg.candidate.get(&key), Some(&1));
-    assert!(reg.retry_at.get(&key).is_none());
+    assert!(!reg.retry_at.contains_key(&key));
     assert_eq!(reg.failures.get("typescript").map(String::as_str), Some("no tsserver"));
     // The last command failing too, or a crash, waits.
     reg.on_death(&key, "typescript", None, false, 2);
     assert_eq!(reg.restarts.get(&key), Some(&1));
-    assert!(reg.retry_at.get(&key).is_some());
+    assert!(reg.retry_at.contains_key(&key));
     reg.on_death(&key, "typescript", None, true, 2);
     assert_eq!(reg.restarts.get(&key), Some(&2));
     assert_eq!(backoff_wait(1).as_secs(), 2);

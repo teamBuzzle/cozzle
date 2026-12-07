@@ -372,9 +372,10 @@ impl CozzleApp {
 
     fn start_new_branch(&mut self, repo: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("app.git.branch_name")));
-        cx.subscribe(&input, |this, _, event, cx| match event {
-            InputEvent::PressEnter { .. } => this.submit_new_branch(cx),
-            _ => {}
+        cx.subscribe(&input, |this, _, event, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.submit_new_branch(cx)
+            }
         })
         .detach();
         input.read(cx).focus_handle(cx).focus(window, cx);

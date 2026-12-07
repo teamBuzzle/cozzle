@@ -419,7 +419,7 @@ pub fn format(editor: &Entity<EditorState>, window: &mut Window, cx: &mut App) -
         let _ = cx.update(|window, cx| {
             let Some(editor) = editor.upgrade() else { return };
             // Edits answer the text they were asked about; typing since then moves them.
-            if editor.read(cx).text().to_string() == before {
+            if *editor.read(cx).text() == before {
                 edit_editor(&editor, &edits, encoding, window, cx);
             }
         });

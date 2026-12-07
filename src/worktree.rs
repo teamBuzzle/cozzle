@@ -35,7 +35,7 @@ fn parse_origin(root: &Path, text: &str) -> Option<PathBuf> {
         return None;
     }
     let origin = dot_git.parent()?;
-    Some(dunce::canonicalize(&origin).unwrap_or_else(|_| origin.to_path_buf()))
+    Some(dunce::canonicalize(origin).unwrap_or_else(|_| origin.to_path_buf()))
 }
 
 /// 새 worktree가 들어갈 폴더: 저장소 옆 `<저장소 이름>.worktrees/<브랜치의 / 를 - 로>`.

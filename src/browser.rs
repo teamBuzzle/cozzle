@@ -454,13 +454,11 @@ unsafe fn js_value_json(value: &objc2::runtime::AnyObject) -> String {
     }
     if is("NSNumber") {
         let kind: *const std::ffi::c_char = unsafe { msg_send![value, objCType] };
-        let kind = (!kind.is_null())
-            .then(|| {
-                unsafe { std::ffi::CStr::from_ptr(kind) }
-                    .to_bytes()
-                    .to_vec()
-            })
-            .unwrap_or_default();
+        let kind = if kind.is_null() {
+            Vec::new()
+        } else {
+            unsafe { std::ffi::CStr::from_ptr(kind) }.to_bytes().to_vec()
+        };
         if kind == b"c" || kind == b"B" {
             let b: Bool = unsafe { msg_send![value, boolValue] };
             return b.as_bool().to_string();
@@ -1788,7 +1786,7 @@ impl Browser {
         return nav
             .handle
             .as_ref()
-            .and_then(|h| crate::browser_nav::failure(h));
+            .and_then(crate::browser_nav::failure);
         #[cfg(not(target_os = "macos"))]
         {
             let _ = nav;
@@ -1850,7 +1848,7 @@ impl Browser {
         {
             let nav = crate::browser_nav::go(&self.webview(cx), true);
             self.allow_files(nav.expect.as_deref().and_then(file_root));
-            return nav;
+            nav
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -1868,7 +1866,7 @@ impl Browser {
         {
             let nav = crate::browser_nav::go(&self.webview(cx), false);
             self.allow_files(nav.expect.as_deref().and_then(file_root));
-            return nav;
+            nav
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -2139,7 +2137,7 @@ impl Browser {
                         .text_size(px(13.))
                         .child(card.message.clone()),
                 )
-                .children(dialog.input.as_ref().map(|input| Input::new(input)))
+                .children(dialog.input.as_ref().map(Input::new))
                 .child(
                     div()
                         .flex()
@@ -3037,8 +3035,8 @@ fn keep_focus<T>(page: Option<&objc2_app_kit::NSView>, make: impl FnOnce() -> T)
             continue;
         }
         let now = window.firstResponder();
-        let same = now.as_ref().map(|r| objc2::rc::Retained::as_ptr(r))
-            == responder.as_ref().map(|r| objc2::rc::Retained::as_ptr(r));
+        let same = now.as_ref().map(objc2::rc::Retained::as_ptr)
+            == responder.as_ref().map(objc2::rc::Retained::as_ptr);
         if !same {
             window.makeFirstResponder(responder.as_deref());
         }

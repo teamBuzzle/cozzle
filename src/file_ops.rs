@@ -99,7 +99,7 @@ pub fn paste(root: &Path, from: &Path, dir: &Path, cut: bool) -> Result<PathBuf,
         .map_err(|e| e.to_string())?
         .is_dir();
     if is_dir
-        && let (Ok(a), Ok(b)) = (dunce::canonicalize(&dir), dunce::canonicalize(&from))
+        && let (Ok(a), Ok(b)) = (dunce::canonicalize(dir), dunce::canonicalize(from))
         && a.starts_with(&b)
     {
         return Err(tr("app.files.into_itself").into());

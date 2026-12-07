@@ -31,7 +31,7 @@ pub(super) fn resolve(target: &Target, workspaces: &[Workspace]) -> Option<Jump>
         workspaces
             .iter()
             .enumerate()
-            .find_map(|(w, ws)| ws.tabs.iter().position(|t| hit(t)).map(|t| Jump::Tab(w, t)))
+            .find_map(|(w, ws)| ws.tabs.iter().position(hit).map(|t| Jump::Tab(w, t)))
     };
     match target {
         Target::Tab(id) => tab_where(&|t| t.id == *id),

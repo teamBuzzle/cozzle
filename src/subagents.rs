@@ -568,16 +568,16 @@ fn readable_in(path: &Path, projects: &Path, codex: &Path) -> bool {
         return false;
     }
     // 도는 동안에는 기록 없이 설명 파일만 있을 수 있어, 없으면 폴더를 풀어 이름을 붙인다.
-    let real = dunce::canonicalize(&path)
+    let real = dunce::canonicalize(path)
         .ok()
-        .or_else(|| Some(dunce::canonicalize(&path.parent()?).ok()?.join(path.file_name()?)));
+        .or_else(|| Some(dunce::canonicalize(path.parent()?).ok()?.join(path.file_name()?)));
     let Some(real) = real else { return false };
     let name = real
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let under = |root: &Path| {
-        dunce::canonicalize(&root)
+        dunce::canonicalize(root)
             .ok()
             .and_then(|root| real.strip_prefix(root).ok().map(Path::to_path_buf))
     };
@@ -1587,8 +1587,8 @@ mod tests {
         let end = serde_json::json!({"type": "assistant", "message": {"stop_reason": "end_turn", "content": []}});
         let tool = serde_json::json!({"type": "assistant", "message": {"stop_reason": "tool_use", "content": []}});
         let ended = |lines: &[Value]| tail_of(lines).end == End::Finished;
-        assert!(ended(&[end.clone()]));
-        assert!(!ended(&[tool.clone()]));
+        assert!(ended(std::slice::from_ref(&end)));
+        assert!(!ended(std::slice::from_ref(&tool)));
         assert!(!ended(&[]));
         // 백그라운드 셸을 띄우고 첫 차례가 끝났다: 아직 끝이 아니다.
         let shell = user("Command running in background with ID: b7x. Output is being written to: /t");
