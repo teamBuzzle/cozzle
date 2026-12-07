@@ -824,6 +824,196 @@ mod tests {
         );
     }
 
+    fn release(zip: Option<u64>) -> super::Release {
+        let asset = |name: &str, size| super::Asset {
+            name: name.to_owned(),
+            url: format!("https://github.com/teamBuzzle/cozzle/releases/download/v99.0.0/{name}"),
+            size,
+        };
+        super::Release {
+            tag: "v99.0.0".into(),
+            version: (99, 0, 0),
+            notes: String::new(),
+            page: String::new(),
+            zip: zip.map(|size| asset("cozzle-v99.0.0-macos-arm64.zip", size)),
+            sums: Some(asset("SHA256SUMS.txt", 1)),
+            sig: Some(asset("SHA256SUMS.txt.sig", 64)),
+        }
+    }
+
+    #[cfg(unix)]
+    fn steps(rx: &smol::channel::Receiver<super::Progress>) -> Vec<String> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|p| match p {
+                super::Progress::Step(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn source_and_unknown_installs_are_never_replaced() {
+        let (tx, _rx) = smol::channel::unbounded();
+        for method in [Method::Source, Method::Unknown] {
+            let error = super::run(&method, &release(Some(1)), &tx).err().unwrap();
+            assert_eq!(error, super::tr("update.error.manual_install"));
+        }
+    }
+
+    #[test]
+    fn download_needs_every_release_file_and_a_sane_size() {
+        let (tx, _rx) = smol::channel::unbounded();
+        let error = super::download_verified(&release(None), &tx).unwrap_err();
+        assert_eq!(error, super::tr("update.error.missing_assets"));
+        let mut no_sig = release(Some(1));
+        no_sig.sig = None;
+        assert_eq!(
+            super::download_verified(&no_sig, &tx).unwrap_err(),
+            super::tr("update.error.missing_assets")
+        );
+        let huge = release(Some(super::MAX_DOWNLOAD + 1));
+        assert_eq!(
+            super::download_verified(&huge, &tx).unwrap_err(),
+            super::tr("update.error.too_large")
+        );
+    }
+
+    #[test]
+    fn relaunch_expires_after_two_minutes() {
+        let now = std::time::Instant::now();
+        let relaunch = |at| super::Relaunch { at, app: PathBuf::from("/x") };
+        assert!(relaunch(now).fresh());
+        let old = now.checked_sub(std::time::Duration::from_secs(121));
+        if let Some(old) = old {
+            assert!(!relaunch(old).fresh());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn logged_command_reports_its_output_as_steps() {
+        let (tx, rx) = smol::channel::unbounded();
+        let sh = Path::new("/bin/sh");
+        super::run_logged(sh, &["-c", "echo one; echo; echo '  two  '"], &tx).unwrap();
+        assert_eq!(steps(&rx), ["/bin/sh -c echo one; echo; echo '  two  '", "one", "two"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_command_returns_its_last_error_lines() {
+        let (tx, _rx) = smol::channel::unbounded();
+        let script = "for n in 1 2 3 4 5; do echo e$n >&2; done; exit 3";
+        let error = super::run_logged(Path::new("/bin/sh"), &["-c", script], &tx).unwrap_err();
+        assert_eq!(error, "e3 · e4 · e5");
+        let missing = Path::new("/nonexistent/cozzle-test-brew");
+        let error = super::run_logged(missing, &[], &tx).unwrap_err();
+        assert!(error.contains("cozzle-test-brew"), "{error}");
+    }
+
+    /// The Homebrew path runs `brew upgrade --cask cozzle` and keeps the app where it is.
+    #[cfg(unix)]
+    #[test]
+    fn brew_install_upgrades_the_cask() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = std::env::temp_dir().join(format!("cozzle-brew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        let brew = root.join("bin/brew");
+        let log = root.join("args");
+        std::fs::write(&brew, format!("#!/bin/sh\necho \"$@\" > '{}'\n", log.display())).unwrap();
+        std::fs::set_permissions(&brew, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let app = PathBuf::from("/Applications/cozzle.app");
+        let (tx, _rx) = smol::channel::unbounded();
+        let method = Method::Brew { brew: brew.clone(), app: app.clone() };
+        let installed = super::run(&method, &release(Some(1)), &tx).unwrap();
+        assert_eq!((installed.app, installed.moved), (app, false));
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "upgrade --cask cozzle\n");
+        // A failing brew is a failed update.
+        std::fs::write(&brew, "#!/bin/sh\necho 'Error: no cask' >&2\nexit 1\n").unwrap();
+        let error = super::run(&method, &release(Some(1)), &tx).err().unwrap();
+        assert_eq!(error, "Error: no cask");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An archive whose binaries are links is not accepted: renaming them would place a link.
+    #[cfg(unix)]
+    #[test]
+    fn unpacked_binaries_must_be_real_files() {
+        use super::{EXES, unpacked_dir};
+        let root = std::env::temp_dir().join(format!("cozzle-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("target"), "x").unwrap();
+        std::fs::write(root.join(EXES[0]), "app").unwrap();
+        std::os::unix::fs::symlink(root.join("target"), root.join(EXES[1])).unwrap();
+        assert_eq!(unpacked_dir(&root), None);
+        std::fs::remove_file(root.join(EXES[1])).unwrap();
+        std::fs::write(root.join(EXES[1]), "cli").unwrap();
+        // Both at the top (the Windows zip layout).
+        assert_eq!(unpacked_dir(&root), Some(root.clone()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A fake bundle with only an Info.plist, enough for `plutil` and an unsigned `codesign` check.
+    #[cfg(target_os = "macos")]
+    fn bundle(dir: &Path, id: Option<&str>) -> PathBuf {
+        let app = dir.join("cozzle.app");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        let key = id.map_or(String::new(), |id| {
+            format!("<key>CFBundleIdentifier</key><string>{id}</string>")
+        });
+        std::fs::write(
+            app.join("Contents/Info.plist"),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>{key}</dict></plist>\n"
+            ),
+        )
+        .unwrap();
+        app
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn new_app_must_have_the_same_bundle_id() {
+        let root = std::env::temp_dir().join(format!("cozzle-origin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let current = bundle(&root.join("cur"), Some("tools.buzzle.cozzle"));
+        let same = bundle(&root.join("same"), Some("tools.buzzle.cozzle"));
+        let other = bundle(&root.join("other"), Some("com.example.evil"));
+        let none = bundle(&root.join("none"), None);
+        assert_eq!(super::bundle_id(&same).as_deref(), Some("tools.buzzle.cozzle"));
+        assert_eq!(super::bundle_id(&none), None);
+        // Unsigned (ad-hoc) bundles: the bundle id decides.
+        assert_eq!(super::signature(&current).0, None);
+        assert!(super::same_origin(&current, &same).is_ok());
+        let error = super::same_origin(&current, &other).unwrap_err();
+        assert!(error.contains("com.example.evil"), "{error}");
+        assert_eq!(
+            super::same_origin(&current, &none).unwrap_err(),
+            super::tr("update.error.no_bundle_id")
+        );
+        // A current app without a readable id is compared with cozzle's own id.
+        assert!(super::same_origin(&none, &same).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A new app that cannot be copied leaves the installed one in place.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn failed_copy_keeps_the_installed_app() {
+        let root = std::env::temp_dir().join(format!("cozzle-swapfail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let installed = bundle(&root, Some("tools.buzzle.cozzle"));
+        let error = super::swap(&root.join("missing/cozzle.app"), &installed)
+            .err()
+            .unwrap();
+        assert_eq!(error, super::tr("update.error.copy_failed"));
+        assert!(installed.join("Contents/Info.plist").is_file());
+        let names: Vec<_> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["cozzle.app"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn package_manager_commands() {
         let (program, args) = brew_command(Path::new("/opt/homebrew/bin/brew"));
