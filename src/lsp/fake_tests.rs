@@ -61,6 +61,8 @@ struct Root {
 impl Root {
     fn new(name: &str, config: Value) -> Self {
         let lock = TRUST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Before the folder exists, so a missing server leaves nothing behind.
+        let server = fake_server().display().to_string();
         let dir =
             std::env::temp_dir().join(format!("cozzle-fake-lsp-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -71,7 +73,7 @@ impl Root {
         trust::set_for_test(trust::Store {
             trusted: vec![dir.clone()],
             local_servers: false,
-            servers: BTreeMap::from([("rust".into(), fake_server().display().to_string())]),
+            servers: BTreeMap::from([("rust".into(), server)]),
         });
         Self { dir, _lock: lock }
     }
