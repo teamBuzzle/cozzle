@@ -1666,6 +1666,7 @@ mod tests {
 mod server_tests {
     use std::collections::HashMap;
     use std::io::{Read as _, Write as _};
+    #[cfg(target_os = "macos")]
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
 
