@@ -2,6 +2,22 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.21.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.21.1) - 2026-12-07
+
+### Bug fixes
+
+- **ci:** Pass Clippy on Linux and Windows, where macOS-only code is unused ([f217e2a](https://github.com/teamBuzzle/cozzle/commit/f217e2af642b3039c4fa547c18ff9ba8f03ebb5e))
+- **repo:** Drop the broken external pull request workflow and fix the winget manifest (#13) ([00b4eab](https://github.com/teamBuzzle/cozzle/commit/00b4eab19045324add3f07d859f1e2cd21bfd263))
+
+### Documentation
+
+- Show the OpenSSF Best Practices passing badge ([8276e1e](https://github.com/teamBuzzle/cozzle/commit/8276e1e4db6611ccaed942ec9db20ad1f29de45b))
+- **agents:** Add branch, commit, pull request and review skills and a code quality rule (#7) ([10b90c9](https://github.com/teamBuzzle/cozzle/commit/10b90c9a47d9f955b8e75298021bb5a557434e05))
+- Add governance, code of conduct, roadmap, architecture and assurance case (#8) ([3a30c11](https://github.com/teamBuzzle/cozzle/commit/3a30c115da5da01f852b29d0eaf5701ed7dd4f25))
+- Accept pull requests from outside the team (#15) ([a619606](https://github.com/teamBuzzle/cozzle/commit/a619606a2e1267b82cd506d00940183291ab7baa))
+- Add the REUSE compliance badge (#18) ([4d7aed9](https://github.com/teamBuzzle/cozzle/commit/4d7aed9cd478b63caf472766ee075f5dcae732d4))
+- Add an enterprise security review page and OpenChain and Secure by Design self-assessments (#20) ([6f61e94](https://github.com/teamBuzzle/cozzle/commit/6f61e949fe245b2943913644e7bc02d2c94ee08c))
+
 ## [0.21.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.21.0) - 2026-12-07
 
 ### Features
