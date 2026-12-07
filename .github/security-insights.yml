@@ -1,0 +1,139 @@
+# OpenSSF Security Insights (https://github.com/ossf/security-insights), schema 2.2.0.
+# Self-reported facts about this project; each link points at the file that backs it.
+header:
+  schema-version: 2.2.0
+  last-updated: '2026-12-07'
+  last-reviewed: '2026-12-07'
+  url: https://github.com/teamBuzzle/cozzle/raw/main/.github/security-insights.yml
+
+project:
+  name: cozzle
+  homepage: https://github.com/teamBuzzle/cozzle
+  roadmap: https://github.com/teamBuzzle/cozzle/blob/main/ROADMAP.md
+  administrators:
+    - name: devxian96
+      affiliation: teamBuzzle
+      social: https://github.com/devxian96
+      primary: true
+    - name: DingX2
+      affiliation: teamBuzzle
+      social: https://github.com/DingX2
+      primary: false
+  repositories:
+    - name: cozzle
+      url: https://github.com/teamBuzzle/cozzle
+      comment: The application, its CLI, the release workflow and the documentation.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    policy: https://github.com/teamBuzzle/cozzle/blob/main/SECURITY.md
+    contact:
+      name: Repository administrators, through GitHub private vulnerability reporting
+      primary: true
+    comment: |
+      Report privately at https://github.com/teamBuzzle/cozzle/security/advisories/new.
+      Reports are answered within 7 days; a fix is aimed for within 30 days.
+  documentation:
+    design: https://github.com/teamBuzzle/cozzle/blob/main/docs/ARCHITECTURE.md
+    code-of-conduct: https://github.com/teamBuzzle/cozzle/blob/main/CODE_OF_CONDUCT.md
+    quickstart-guide: https://github.com/teamBuzzle/cozzle/wiki/Getting-Started
+    release-process: https://github.com/teamBuzzle/cozzle/blob/main/docs/MAINTAINING.md
+    support-policy: https://github.com/teamBuzzle/cozzle/blob/main/SECURITY.md#supported-versions
+    signature-verification: https://github.com/teamBuzzle/cozzle/wiki/Reliability-and-Supply-Chain
+
+repository:
+  url: https://github.com/teamBuzzle/cozzle
+  status: active
+  # Pull requests from outside the team are closed automatically (CONTRIBUTING.md); issues are welcome.
+  accepts-change-request: true
+  accepts-automated-change-request: true
+  bug-fixes-only: false
+  core-team:
+    - name: devxian96
+      affiliation: teamBuzzle
+      social: https://github.com/devxian96
+      primary: true
+    - name: youngmi14
+      affiliation: teamBuzzle
+      social: https://github.com/youngmi14
+      primary: false
+    - name: Hayoung0708
+      affiliation: teamBuzzle
+      social: https://github.com/Hayoung0708
+      primary: false
+    - name: DingX2
+      affiliation: teamBuzzle
+      social: https://github.com/DingX2
+      primary: false
+  license:
+    url: https://github.com/teamBuzzle/cozzle/blob/main/LICENSE
+    expression: MIT
+  documentation:
+    contributing-guide: https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md
+    governance: https://github.com/teamBuzzle/cozzle/blob/main/GOVERNANCE.md
+    security-policy: https://github.com/teamBuzzle/cozzle/blob/main/SECURITY.md
+    dependency-management-policy: https://github.com/teamBuzzle/cozzle/blob/main/deny.toml
+    review-policy: https://github.com/teamBuzzle/cozzle/blob/main/GOVERNANCE.md#how-decisions-are-made
+  release:
+    automated-pipeline: true
+    changelog: https://github.com/teamBuzzle/cozzle/blob/main/CHANGELOG.md
+    distribution-points:
+      - uri: https://github.com/teamBuzzle/cozzle/releases
+        comment: GitHub Releases, the only place release files are published.
+    attestations:
+      - name: Build provenance (GitHub attestation)
+        location: https://github.com/teamBuzzle/cozzle/attestations
+        predicate-uri: https://slsa.dev/provenance/v1
+        comment: Check a release file with `gh attestation verify <file> -R teamBuzzle/cozzle`.
+      - name: SLSA Build Level 3 provenance
+        location: https://github.com/teamBuzzle/cozzle/releases
+        predicate-uri: https://slsa.dev/provenance/v0.2
+        comment: Release asset `cozzle-<tag>.intoto.jsonl`; check with slsa-verifier.
+      - name: CycloneDX SBOM
+        location: https://github.com/teamBuzzle/cozzle/releases
+        predicate-uri: https://cyclonedx.org/bom
+        comment: Release asset `cozzle-<tag>.cdx.json`, listed in the signed SHA256SUMS.txt.
+      - name: OpenVEX
+        location: https://github.com/teamBuzzle/cozzle/blob/main/docs/vex.openvex.json
+        predicate-uri: https://openvex.dev/ns/v0.2.0
+        comment: Why advisories in dependencies do not affect cozzle.
+  security:
+    assessments:
+      self:
+        name: Assurance case
+        evidence: https://github.com/teamBuzzle/cozzle/blob/main/docs/ASSURANCE_CASE.md
+        comment: Threat model, trust boundaries and secure design principles, written by the team.
+    champions:
+      - name: devxian96
+        primary: true
+    tools:
+      - name: Dependabot
+        type: SCA
+        rulesets: [default]
+        integration: {adhoc: true, ci: false, release: false}
+        results: {}
+        comment: Weekly grouped update pull requests for Rust crates and GitHub Actions (.github/dependabot.yml).
+      - name: cargo-deny
+        type: SCA
+        rulesets: [custom]
+        integration: {adhoc: true, ci: true, release: true}
+        results: {}
+        comment: RustSec advisories, licenses, bans and sources, as set in deny.toml.
+      - name: CodeQL
+        type: SAST
+        rulesets: [default]
+        integration: {adhoc: true, ci: true, release: false}
+        results: {}
+        comment: Static analysis of the Rust code (.github/workflows/codeql.yml); findings go to code scanning alerts.
+      - name: Clippy
+        type: SAST
+        rulesets: [custom]
+        integration: {adhoc: true, ci: true, release: false}
+        results: {}
+        comment: Warnings are errors on macOS, Linux and Windows; the lints turned off are explained in Cargo.toml.
+      - name: ClusterFuzzLite
+        type: fuzzing
+        rulesets: [default]
+        integration: {adhoc: true, ci: true, release: false}
+        results: {}
+        comment: cargo-fuzz targets in fuzz/ for the parsers of outside input; short run on pull requests, weekly batch run on main (.github/workflows/cflite_*.yml).

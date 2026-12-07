@@ -258,7 +258,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - **每次推送和拉取请求**都会在 macOS、Linux 和 Windows 上构建并测试 cozzle，并运行把警告视为错误的 Clippy。
 - **依赖**用 cargo-deny 对照 RustSec 安全公告数据库和适配 MIT 的许可证白名单检查，并且只来自 crates.io。Dependabot 每周提出更新。
 - **静态分析**使用 CodeQL，OpenSSF Scorecard 每周为仓库的安全实践打分（见上方徽章）。
-- **属性测试和模糊测试**向读取外部数据的解析器（Git 输出、服务器响应、远程 URL、代码片段）输入随机数据，确保畸形输入不会让应用崩溃。
+- **属性测试和模糊测试**向读取外部数据的解析器（Git 输出、服务器响应、远程 URL、代码片段）输入随机数据，确保畸形输入不会让应用崩溃。模糊测试在每个拉取请求和每周运行。
 - **发布**由发布工作流构建，附带签名校验和、Sigstore 签名、SLSA 构建级别 3 的来源证明和 CycloneDX SBOM。
 
 详情：[Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md)。

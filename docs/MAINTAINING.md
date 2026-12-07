@@ -85,7 +85,7 @@ Parsers of outside input (terminal output, git output, language server messages,
   ```
 
   `fuzz/seeds/` holds the committed starting inputs; `fuzz/corpus/` and `fuzz/artifacts/` stay local. A crash writes `fuzz/artifacts/<target>/crash-*`; replay it with `cargo +nightly fuzz run <target> <file>`, fix the code and add a unit test with that input.
-- Run the targets before a release that touches these parsers. They are not part of CI.
+- ClusterFuzzLite runs the targets on every pull request (400 s in total) and weekly on `main` (1 h): `.github/workflows/cflite_pr.yml`, `cflite_batch.yml`, setup in `.clusterfuzzlite/`. A new `fuzz/fuzz_targets/<name>.rs` is picked up automatically; its seeds in `fuzz/seeds/<name>/` must exist (`build.sh` zips them). The corpus is not stored between runs.
 
 ## Releases
 
