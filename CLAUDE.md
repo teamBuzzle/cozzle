@@ -10,7 +10,7 @@ Follow the rules in `.claude/rules/` every time. A change that breaks them is no
 |---|---|
 | `.claude/rules/naming.md` | Every time you write comments, commit messages, docs or UI text |
 | `.claude/rules/language.md` | Every time you write comments, commit messages, docs, release notes or issue/PR text |
-| `.claude/rules/security.md` | When you handle files, processes, network, repository settings or secrets |
+| `.claude/rules/secure-coding.md` | When you handle files, processes, network, repository settings or secrets |
 | `.claude/rules/testing.md` | When you check, test or run the app |
 | `.claude/rules/i18n-docs.md` | When UI text or feature behavior changes |
 | `.claude/rules/git-release.md` | When you commit, push or release |
