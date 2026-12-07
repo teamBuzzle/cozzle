@@ -124,7 +124,7 @@ It is an Agentic Development Environment (ADE), built by team Buzzle in Rust wit
       </ul>
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">More →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Checkpoints list the files an agent turn changed, and a line comment on the diff is sent to the agent"></td>
+    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Checkpoints list the files an agent turn changed, and Restore Files to Here brings them back"></td>
   </tr>
 </table>
 

@@ -124,7 +124,7 @@
       </ul>
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">更多 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="检查点列出某个代理回合改动的文件，差异上的行评论被发给代理"></td>
+    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="检查点列出某个代理回合改动的文件，并把文件恢复到该处"></td>
   </tr>
 </table>
 

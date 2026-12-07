@@ -124,7 +124,7 @@ C'est un environnement de développement agentique (ADE, Agentic Development Env
       </ul>
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">En savoir plus →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Les points de contrôle listent les fichiers modifiés par un tour d'agent, et un commentaire de ligne sur le diff est envoyé à l'agent"></td>
+    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Les points de contrôle listent les fichiers modifiés par un tour d'agent et les restaurent à ce point"></td>
   </tr>
 </table>
 

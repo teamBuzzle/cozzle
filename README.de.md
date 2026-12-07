@@ -124,7 +124,7 @@ Es ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environmen
       </ul>
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">Mehr →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Checkpoints listen die Dateien, die ein Agent-Durchlauf geändert hat, und ein Zeilenkommentar im Diff wird an den Agenten geschickt"></td>
+    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Checkpoints listen die Dateien, die ein Agent-Durchlauf geändert hat, und stellen sie auf diesen Stand zurück"></td>
   </tr>
 </table>
 

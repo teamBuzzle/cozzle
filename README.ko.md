@@ -124,7 +124,7 @@
       </ul>
       <p><a href="docs/wiki/Side-Panels-ko.md#체크포인트">더 보기 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="체크포인트가 에이전트 차례에 바뀐 파일을 보여 주고, 변경 줄의 댓글을 에이전트에게 보내는 장면"></td>
+    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="체크포인트에 에이전트 차례가 바꾼 파일이 나오고, 여기로 파일 되돌리기로 원래대로 돌려놓는 장면"></td>
   </tr>
 </table>
 

@@ -124,7 +124,7 @@
       </ul>
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">Mais →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Os pontos de restauração listam os arquivos que um turno do agente alterou, e um comentário de linha no diff é enviado ao agente"></td>
+    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Os pontos de restauração listam os arquivos que um turno do agente alterou e os restauram até ali"></td>
   </tr>
 </table>
 

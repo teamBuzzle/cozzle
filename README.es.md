@@ -124,7 +124,7 @@ Es un entorno de desarrollo agéntico (ADE, Agentic Development Environment) que
       </ul>
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">Más →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Los puntos de control listan los archivos que cambió un turno del agente, y un comentario de línea en el diff se envía al agente"></td>
+    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Los puntos de control listan los archivos que cambió un turno del agente y los restauran a ese punto"></td>
   </tr>
 </table>
 

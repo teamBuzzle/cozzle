@@ -124,7 +124,7 @@
       </ul>
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">詳しく →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="チェックポイントにエージェントのターンで変わったファイルが並び、差分に付けた行コメントをエージェントに送る"></td>
+    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="チェックポイントにエージェントのターンで変わったファイルが並び、そこまでファイルを戻す"></td>
   </tr>
 </table>
 
