@@ -3144,5 +3144,162 @@ mod tests {
             interpret(r#"{"ok":true,"clicked":"e1"}"#).unwrap()["clicked"],
             "e1"
         );
+        assert_eq!(interpret(r#"{"error":"gone"}"#).unwrap_err(), "gone", "a lone error field");
+        assert!(interpret(r#"{"error":"x","more":1}"#).is_ok());
+        assert_eq!(interpret("not json").unwrap(), json!("not json"));
+    }
+
+    #[test]
+    fn base64_matches_the_standard_vectors() {
+        use super::base64;
+        for (raw, coded) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(base64(raw.as_bytes()), coded, "{raw}");
+        }
+        assert_eq!(base64(&[0xff, 0xfe]), "//4=");
+    }
+
+    #[test]
+    fn mime_follows_the_extension_case_insensitively() {
+        use super::mime_of;
+        assert_eq!(mime_of("Photo.JPG"), "image/jpeg");
+        assert_eq!(mime_of("notes.md"), "text/plain");
+        assert_eq!(mime_of("archive.tar.gz"), "application/octet-stream");
+        assert_eq!(mime_of("Makefile"), "application/octet-stream");
+    }
+
+    /// A temp folder for upload files, removed on drop.
+    struct Dir(std::path::PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("cozzle-cmd-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("temp dir is writable");
+            Self(dir)
+        }
+
+        fn path(&self, name: &str) -> String {
+            self.0.join(name).to_string_lossy().into_owned()
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn uploads_carry_name_type_and_base64_data() {
+        let dir = Dir::new("upload");
+        std::fs::write(dir.0.join("a.txt"), "foo").unwrap();
+        let files = super::read_uploads(&[dir.path("a.txt")]).unwrap();
+        assert_eq!(files, json!([{ "name": "a.txt", "type": "text/plain", "data": "Zm9v" }]));
+    }
+
+    #[test]
+    fn uploads_refuse_missing_files_folders_and_too_much_data() {
+        let dir = Dir::new("upload-bad");
+        assert!(super::read_uploads(&[dir.path("missing")]).is_err());
+        assert!(super::read_uploads(&[dir.path("")]).unwrap_err().contains("파일이 아닙니다"));
+        // Sparse: the size check comes before any read.
+        let big = std::fs::File::create(dir.0.join("big.bin")).unwrap();
+        big.set_len(super::MAX_UPLOAD + 1).unwrap();
+        assert!(super::read_uploads(&[dir.path("big.bin")]).unwrap_err().contains("MB"));
+    }
+
+    #[test]
+    fn login_fill_results_keep_only_known_words() {
+        use super::scrub;
+        let page = json!({
+            "ok": true,
+            "filled": ["username", "hunter2", "password"],
+            "submitted": "enter",
+            "next": "secret page text",
+        });
+        let out = scrub(Ok(page), &["hunter2"]).unwrap();
+        assert_eq!(out["filled"], json!(["username", "password"]));
+        assert_eq!(out["submitted"], "enter");
+        assert!(!out["next"].to_string().contains("secret"), "the page's words never pass");
+        assert_eq!(scrub(Ok(json!({ "ok": true, "submitted": "click" })), &[]).unwrap()["submitted"], json!(null));
+        assert!(scrub(Ok(json!({ "ok": false })), &[]).is_err());
+    }
+
+    #[test]
+    fn login_fill_errors_that_echo_a_secret_are_replaced() {
+        use super::scrub;
+        let err = scrub(Err("bad password hunter2".into()), &["hunter2"]).unwrap_err();
+        assert!(!err.contains("hunter2"));
+        assert_eq!(scrub(Err("no field".into()), &["hunter2", ""]).unwrap_err(), "no field");
+    }
+
+    #[test]
+    fn draw_spec_reads_shapes_by_position_or_target() {
+        use super::draw_spec;
+        let rect = draw_spec(&args(&["browser", "draw", "rect", "1", "2", "3", "4", "--color", "#f00"])).unwrap();
+        assert_eq!(rect, json!({ "shape": "rect", "x": 1.0, "y": 2.0, "w": 3.0, "h": 4.0, "color": "#f00" }));
+        let boxed = draw_spec(&args(&["browser", "draw", "box", "e12", "--label", "here"])).unwrap();
+        assert_eq!(boxed, json!({ "shape": "box", "target": "e12", "label": "here" }));
+        let arrow = draw_spec(&args(&["browser", "draw", "arrow", "0", "0", "10", "5"])).unwrap();
+        assert_eq!(arrow["x2"], 10.0);
+        let text = draw_spec(&args(&["browser", "draw", "text", "5", "6", "look", "here"])).unwrap();
+        assert_eq!(text["text"], "look here");
+        assert_eq!(draw_spec(&args(&["browser", "draw", "clear"])).unwrap(), json!({ "shape": "clear" }));
+    }
+
+    #[test]
+    fn draw_spec_rejects_unknown_shapes_and_missing_numbers() {
+        use super::draw_spec;
+        assert!(draw_spec(&args(&["browser", "draw"])).is_err());
+        assert!(draw_spec(&args(&["browser", "draw", "star", "1"])).is_err());
+        assert!(draw_spec(&args(&["browser", "draw", "rect", "1", "2"])).is_err());
+        assert!(draw_spec(&args(&["browser", "draw", "line", "1", "2", "3", "x"])).is_err());
+    }
+
+    #[test]
+    fn page_targets_name_the_elements_a_command_touches() {
+        use super::page_targets;
+        let t = |raw: &[&str]| page_targets(raw[1], &args(raw));
+        assert_eq!(t(&["browser", "click", "e3"]), ["e3"]);
+        assert_eq!(t(&["browser", "drag", "e1", "e2"]), ["e1", "e2"]);
+        assert!(t(&["browser", "scroll", "down"]).is_empty(), "a direction is not an element");
+        assert_eq!(t(&["browser", "scroll", "#list"]), ["#list"]);
+        assert_eq!(t(&["browser", "wait", "text:Sign", "in", "--gone", ".spinner"]), ["text:Sign in", ".spinner"]);
+        assert_eq!(t(&["browser", "draw", "highlight", "#pw"]), ["#pw"]);
+        assert!(t(&["browser", "draw", "rect", "1", "2", "3", "4"]).is_empty());
+        assert!(t(&["browser", "text"]).is_empty());
+    }
+
+    #[test]
+    fn tool_calls_need_a_name_and_a_json_object() {
+        use super::parse_tool_call;
+        let call = parse_tool_call(&args(&["browser", "call", "search"])).unwrap();
+        assert_eq!(call, ("search".to_owned(), json!({})));
+        let call = parse_tool_call(&args(&["browser", "call", "search", r#"{"q":"cats"}"#])).unwrap();
+        assert_eq!(call.1["q"], "cats");
+        assert!(parse_tool_call(&args(&["browser", "call"])).is_err());
+        assert!(parse_tool_call(&args(&["browser", "call", "search", "[1]"])).is_err());
+        assert!(parse_tool_call(&args(&["browser", "call", "search", "{nope"])).is_err());
+        let long = format!(r#"{{"q":"{}"}}"#, "x".repeat(crate::webmcp::MAX_INPUT));
+        assert!(parse_tool_call(&args(&["browser", "call", "search", &long])).unwrap_err().contains("바이트"));
+    }
+
+    #[test]
+    fn runtime_calls_pass_json_arguments_and_guard_pages_without_the_runtime() {
+        let js = super::runtime_call("click", &[json!("a\"b"), json!(3)]);
+        assert!(js.contains(r#"window.__cozzle.click("a\"b",3)"#), "{js}");
+        assert!(js.contains("ok:false"));
+    }
+
+    #[test]
+    fn git_status_of_an_unknown_repo_lists_the_known_ones() {
+        let err = super::git_status_json(&[], Some("sub")).unwrap_err();
+        assert!(err.starts_with("sub:"), "{err}");
+        assert_eq!(super::git_status_json(&[], None).unwrap(), json!([]));
+        assert!(super::not_a_repo("x", ["a", "b"].into_iter()).ends_with("a, b"));
     }
 }
+
+#[cfg(test)]
+#[path = "commands_tests.rs"]
+mod ui_tests;
