@@ -168,6 +168,14 @@ jobs:
             if [ "$a" != "$b" ]; then
               echo "::error::$file differs between the two builds"
               cmp -l "$one/$file" "$two/$file" | head -n 20 || true
+              for d in "$one" "$two"; do
+                echo "== build paths in $d/$file"
+                strings -n 6 "$d/$file" | grep -F "$RUNNER_TEMP" | sort -u | head -n 60 || true
+              done
+              if command -v readelf >/dev/null; then
+                diff <(readelf -SW "$one/$file" | sed 's/^ *\[ *[0-9]*\] *//' | awk '{print $1, $5}') \
+                  <(readelf -SW "$two/$file" | sed 's/^ *\[ *[0-9]*\] *//' | awk '{print $1, $5}') || true
+              fi
               status=1
             fi
           done
