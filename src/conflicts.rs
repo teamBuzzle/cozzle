@@ -780,9 +780,19 @@ pub fn take_lockfile(root: &Path, rel: &str) -> Result<String, String> {
 
 /// PATH의 `mergiraf`. 함께 넣지 않는다.
 pub fn mergiraf() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(fake) = FAKE_MERGIRAF.with(|f| f.borrow().clone()) {
+        return Some(fake);
+    }
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|d| d.join("mergiraf"))
         .find(|p| p.is_file())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A stand-in for `mergiraf` on this test thread (tests never run a real one).
+    pub(crate) static FAKE_MERGIRAF: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 /// git이 든 세 판(공통 조상·우리·받은 쪽)을 임시 폴더에 꺼내 `mergiraf merge`로 합친다.
@@ -1209,6 +1219,103 @@ mod tests {
         if mergiraf().is_none() {
             assert!(syntax_merge(Path::new("."), "x.rs").is_err());
         }
+    }
+
+    #[test]
+    fn operations_and_kinds_have_their_own_labels() {
+        use std::collections::HashSet;
+        let ops = [Operation::Merge, Operation::Rebase, Operation::CherryPick, Operation::Revert, Operation::Stash];
+        assert_eq!(ops.map(Operation::label).into_iter().collect::<HashSet<_>>().len(), 5);
+        let kinds: Vec<Kind> = ["UU", "AA", "DD", "DU", "UD", "AU", "UA"].iter().filter_map(|xy| Kind::parse(xy)).collect();
+        assert_eq!(kinds.len(), 7);
+        assert_eq!(kinds.iter().map(|k| k.label()).collect::<HashSet<_>>().len(), 7);
+        assert_eq!(Kind::parse("M."), None);
+        // A rename record's second field is its old path, not a new entry.
+        let status = "2 R. N... 100644 100644 100644 h1 h2 R100 new.txt\0old.txt\0u UU N... 100644 100644 100644 100644 h1 h2 h3 f.txt\0";
+        assert_eq!(unmerged(status), [("f.txt".to_owned(), Kind::BothModified)]);
+    }
+
+    /// The stopped operation is read from the files git leaves in its folder.
+    #[test]
+    fn reads_the_stopped_operation_from_the_git_folder() {
+        let dir = std::env::temp_dir().join(format!("cozzle-conflicts-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        let dot = dir.join(".git");
+        let state = || { let s = load(&dir); (s.op, s.step) };
+        assert_eq!(state(), (None, None));
+        std::fs::write(dot.join("REVERT_HEAD"), "x\n").unwrap();
+        assert_eq!(state(), (Some(Operation::Revert), None));
+        std::fs::write(dot.join("CHERRY_PICK_HEAD"), "x\n").unwrap();
+        assert_eq!(state(), (Some(Operation::CherryPick), None));
+        let apply = dot.join("rebase-apply");
+        std::fs::create_dir_all(&apply).unwrap();
+        std::fs::write(apply.join("next"), "2\n").unwrap();
+        std::fs::write(apply.join("last"), "3\n").unwrap();
+        assert_eq!(state(), (Some(Operation::Rebase), Some((2, 3))));
+        // A mailbox apply uses the same folder but is no rebase.
+        std::fs::write(apply.join("applying"), "").unwrap();
+        assert_eq!(state(), (None, None));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Outside any repository there is nothing stopped.
+        let plain = std::env::temp_dir().join(format!("cozzle-conflicts-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&plain).unwrap();
+        if ws_git::repo_top(&plain).is_none() {
+            assert_eq!(load(&plain).op, None);
+        }
+        let _ = std::fs::remove_dir_all(&plain);
+    }
+
+    #[test]
+    fn bad_requests_are_refused_before_git_runs() {
+        let dir = Path::new(".");
+        let (result, after) = run(dir, &Op::Merge("--abort".into()));
+        assert!(result.is_err());
+        assert!(after.auto.is_empty());
+        assert_eq!(step(dir, Operation::Stash, Step::Continue).0, Err(tr("conflicts.error.no_op").into()));
+    }
+
+    #[test]
+    fn edits_touch_when_they_overlap_or_meet() {
+        let e = |start, end| Edit { start, end, lines: Vec::new() };
+        assert!(touches(&e(2, 2), &e(2, 2)), "two inserts at one place");
+        assert!(!touches(&e(1, 1), &e(2, 2)));
+        assert!(touches(&e(3, 3), &e(2, 4)), "an insert inside a change");
+        assert!(touches(&e(2, 4), &e(4, 4)), "an insert at a change's end");
+        assert!(!touches(&e(2, 4), &e(5, 5)));
+        assert!(touches(&e(1, 3), &e(2, 4)));
+        assert!(!touches(&e(1, 2), &e(2, 3)));
+        // Too big to compare line by line: left alone.
+        let lines: Vec<&str> = (0..600).map(|_| "x\n").collect();
+        assert!(edits(&lines, &lines).is_none());
+    }
+
+    #[test]
+    fn files_that_are_not_text_are_unreadable() {
+        let dir = std::env::temp_dir().join(format!("cozzle-conflicts-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
+        std::fs::write(dir.join("zero-byte.bin"), b"a\0b").unwrap();
+        std::fs::write(dir.join("latin.txt"), [0xff, 0xfe, b'a']).unwrap();
+        std::fs::write(dir.join("big.txt"), vec![b'a'; MAX_FILE as usize + 1]).unwrap();
+        for name in ["zero-byte.bin", "latin.txt", "big.txt"] {
+            assert_eq!(read(&dir, name), Err(tr("conflicts.error.unreadable").into()), "{name}");
+        }
+        assert!(read(&dir, "missing.txt").is_err());
+        // Both sides only make sense inside conflict markers.
+        assert!(take_file(&dir, "zero-byte.bin", Choice::OursThenTheirs).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_resolved_file_that_is_gone_is_staged_as_deleted() {
+        let (base, work) = repo("resolved-gone");
+        std::fs::remove_file(work.join("g.txt")).unwrap();
+        mark_resolved(&work, "g.txt").unwrap();
+        assert_eq!(git(&work, &["status", "--porcelain", "g.txt"]), "D  g.txt");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 

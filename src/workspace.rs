@@ -1891,6 +1891,167 @@ mod tests {
         assert!(!marker.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
+    #[test]
+    fn every_tab_kind_has_its_own_label() {
+        let labels: HashSet<&str> = [
+            TabKind::Shell,
+            TabKind::Browser,
+            TabKind::Graph,
+            TabKind::Editor,
+            TabKind::Subagent,
+        ]
+        .into_iter()
+        .map(TabKind::label)
+        .collect();
+        assert_eq!(labels.len(), 5);
+        assert!(labels.iter().all(|l| !l.is_empty()));
+    }
+
+    #[test]
+    fn more_file_errors_read_as_plain_reasons() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(io_reason(&Error::from(ErrorKind::IsADirectory)), tr("ws.io.is_dir"));
+        assert_eq!(io_reason(&Error::from(ErrorKind::FileTooLarge)), tr("ws.io.too_large"));
+    }
+
+    #[test]
+    fn ssh_title_skips_option_values() {
+        let argv: Vec<String> = ["ssh", "-p", "2222", "-v", "box"].iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(program_title("ssh", &argv), Some(("ssh box".to_owned(), true)));
+        // No host at all: just the program.
+        let argv: Vec<String> = ["ssh", "-p", "2222"].iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(program_title("ssh", &argv), Some(("ssh".to_owned(), true)));
+    }
+
+    /// The CLI reports changes with these words (`cozzle git status`).
+    #[test]
+    fn change_words_follow_the_status_letter() {
+        let change = |code| Change {
+            path: "a".into(),
+            code,
+            staged: code,
+            unstaged: ' ',
+            orig: None,
+        };
+        let words: Vec<&str> = ['A', 'D', 'R', '?', 'M'].into_iter().map(|c| change(c).label()).collect();
+        assert_eq!(words, ["추가", "삭제", "이름 변경", "새 파일", "수정"]);
+    }
+
+    #[test]
+    fn folders_open_and_close_and_git_is_read_on_demand() {
+        let dir = std::env::temp_dir().join(format!("cozzle-ws-toggle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub/inner.txt"), "x").unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
+        git_result(&dir, &["init", "-q"]).unwrap();
+        fs::write(dir.join("new.txt"), "x").unwrap();
+        let mut ws = Workspace::open(dir.clone());
+        let names = |ws: &Workspace| ws.file_rows().iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+        assert!(!names(&ws).contains(&"inner.txt".to_owned()));
+        ws.toggle_dir(&dir.join("sub"));
+        assert!(names(&ws).contains(&"inner.txt".to_owned()));
+        ws.toggle_dir(&dir.join("sub"));
+        assert!(!names(&ws).contains(&"inner.txt".to_owned()));
+        assert!(ws.repos_stale && ws.repos.is_empty());
+        ws.refresh_git();
+        assert!(!ws.repos_stale);
+        assert_eq!(ws.repos.len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_huge_folder_lists_only_the_first_rows() {
+        let dir = std::env::temp_dir().join(format!("cozzle-ws-many-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for i in 0..MAX_FILE_ROWS + 5 {
+            fs::write(dir.join(format!("f{i:05}")), "").unwrap();
+        }
+        let ws = Workspace::open(dir.clone());
+        assert_eq!(ws.file_rows().len(), MAX_FILE_ROWS);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A config with an include can change at a path the stamp does not watch, so it is never cached.
+    #[test]
+    fn included_config_is_read_every_time() {
+        let dir = std::env::temp_dir().join(format!("cozzle-ws-include-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        git_result(&dir, &["init", "-q"]).unwrap();
+        let extra = dir.join("extra.config");
+        fs::write(&extra, "").unwrap();
+        git_result(&dir, &["config", "include.path", extra.to_str().unwrap()]).unwrap();
+        assert!(config_stamp(&dir).is_none());
+        let has = |name: &str| config_drivers(&dir).iter().any(|(_, n)| n == name);
+        assert!(!has("inc"));
+        fs::write(&extra, "[filter \"inc\"]\n\tclean = cat\n").unwrap();
+        assert!(has("inc"), "the included file is read again");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn search_outside_a_repository_reports_gits_error() {
+        let dir = std::env::temp_dir().join(format!("cozzle-ws-nogrep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        if repo_top(&dir).is_none() {
+            assert!(search(&dir, "x").is_err_and(|e| !e.is_empty()));
+            fs::write(dir.join("x.txt"), "x").unwrap();
+            assert_eq!(file_marks(&dir).status(&dir.join("x.txt")), None);
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn repo_scan_stops_at_its_depth_and_count() {
+        let dir = std::env::temp_dir().join(format!("cozzle-ws-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
+        if repo_top(&dir).is_some() {
+            return;
+        }
+        // Deeper than REPO_DEPTH folders: not looked at.
+        let deep = dir.join("a/b/c/d");
+        fs::create_dir_all(&deep).unwrap();
+        git_result(&deep, &["init", "-q"]).unwrap();
+        assert!(find_repos(&dir).is_empty());
+        fs::remove_dir_all(dir.join("a")).unwrap();
+        // More than MAX_REPOS: the first ones by path.
+        for i in 0..MAX_REPOS + 3 {
+            fs::create_dir_all(dir.join(format!("r{i:03}/.git"))).unwrap();
+        }
+        let found = find_repos(&dir);
+        assert_eq!(found.len(), MAX_REPOS);
+        assert_eq!(found[0], dir.join("r000"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn odd_dot_git_entries_are_not_repositories() {
+        let dir = std::env::temp_dir().join(format!("cozzle-ws-dotgit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
+        // Missing, unreadable as a gitdir line, or pointing nowhere.
+        assert!(!git_dir_inside(&dir.join("none/.git"), &dir));
+        fs::create_dir_all(dir.join("text")).unwrap();
+        fs::write(dir.join("text/.git"), "not a gitdir line\n").unwrap();
+        assert!(!git_dir_inside(&dir.join("text/.git"), &dir));
+        fs::create_dir_all(dir.join("gone")).unwrap();
+        fs::write(dir.join("gone/.git"), "gitdir: ../missing\n").unwrap();
+        assert!(!git_dir_inside(&dir.join("gone/.git"), &dir));
+        #[cfg(unix)]
+        {
+            fs::create_dir_all(dir.join("real/.git")).unwrap();
+            fs::create_dir_all(dir.join("link")).unwrap();
+            std::os::unix::fs::symlink(dir.join("real/.git"), dir.join("link/.git")).unwrap();
+            assert!(!git_dir_inside(&dir.join("link/.git"), &dir), "a link is not followed");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[cfg(test)]

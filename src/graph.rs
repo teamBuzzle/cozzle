@@ -766,6 +766,76 @@ mod tests {
         });
         assert!(avatar_nodes(&tagged, &rows)[5]);
     }
+    #[test]
+    fn a_second_parent_already_on_a_lane_joins_it() {
+        let commits = [
+            commit("m1", &["a", "x"]),
+            commit("m2", &["b", "x"]),
+            commit("a", &[]),
+            commit("b", &[]),
+            commit("x", &[]),
+        ];
+        let rows = layout(&commits);
+        // m1 put x on lane 1; m2 (lane 2) joins that lane instead of opening a fourth.
+        assert_eq!(rows[1].lane, 2);
+        assert!(rows[1].bottom.contains(&(2, 1)), "{:?}", rows[1].bottom);
+        assert_eq!(rows[4].lane, 1);
+    }
+
+    #[test]
+    fn a_rename_record_cut_short_ends_the_list() {
+        let files = parse_numstat("1\t1\ta.txt\0");
+        assert_eq!(files.len(), 1);
+        // A rename's old path came, its new path did not.
+        let files = parse_numstat("1\t1\ta.txt\x003\t0\t\0old.txt");
+        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
+    }
+
+    /// Picks the repository to graph: the one the folder is in, the only one below it, or none.
+    #[test]
+    fn opens_the_repository_the_folder_holds() {
+        let dir = std::env::temp_dir().join(format!("cozzle-graph-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("only")).unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
+        if ws_git::repo_top(&dir).is_some() {
+            return;
+        }
+        assert!(matches!(open(&dir, None), Opened::NoRepo));
+        assert!(matches!(open(&dir, Some(dir.join("only"))), Opened::Failed(_)), "a chosen folder that is no repository");
+        assert!(load(&dir).is_err());
+        let repo = dir.join("only");
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        // A ref to a missing object: git cannot read the history.
+        let broken = repo.join(".git/refs/heads/broken");
+        std::fs::write(&broken, "1111111111111111111111111111111111111111\n").unwrap();
+        assert!(matches!(open(&dir, None), Opened::Failed(_)));
+        std::fs::remove_file(&broken).unwrap();
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        match open(&dir, None) {
+            Opened::Graph { repo: r, commits, repos } => {
+                assert_eq!(r, repo);
+                assert_eq!(commits.len(), 1);
+                assert_eq!(repos.len(), 1);
+            }
+            _ => panic!("the only repository is graphed"),
+        }
+        assert!(matches!(open(&dir, Some(repo.clone())), Opened::Graph { .. }));
+        assert!(detail(&repo, "0000000000000000000000000000000000000000").is_err());
+        assert!(compare(&repo, "0000000000000000000000000000000000000000", None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]

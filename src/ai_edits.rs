@@ -996,4 +996,79 @@ mod tests {
         assert!(edits.expire(t0 + Duration::from_secs(9), false));
         assert!(edits.list.is_empty());
     }
+
+    /// A Codex tab's record is found under the (temporary) home and read for edits and shell runs.
+    #[test]
+    fn poll_follows_a_codex_record_and_its_shell_runs() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::poll_follows_a_codex_record_and_its_shell_runs"
+        )) else {
+            return;
+        };
+        let root = home.join("ws");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.rs"), "a").unwrap();
+        std::fs::write(root.join("b.txt"), "b").unwrap();
+        let sessions = home.join(".codex/sessions/2026");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let line = |v: serde_json::Value| v.to_string() + "\n";
+        let record = line(serde_json::json!({"type": "session_meta", "payload": {"cwd": root}}))
+            + &line(serde_json::json!({"type": "event_msg", "payload": {"type": "patch_apply_end", "changes": {"a.rs": {}}}}))
+            + &line(serde_json::json!({"timestamp": "1970-01-01T00:00:01Z", "type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "call_id": "c1"}}))
+            + &line(serde_json::json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1"}}));
+        std::fs::write(sessions.join("r.jsonl"), record).unwrap();
+        let mut tails = Tails {
+            started: Some(SystemTime::now() - Duration::from_secs(60)),
+            ..Default::default()
+        };
+        let target = |agent| Target {
+            agent,
+            root: root.clone(),
+            cwd: root.clone(),
+            pid: None,
+            tab: 3,
+        };
+        let mut found: Vec<PathBuf> = tails
+            .poll(&[target(Agent::Codex), target(Agent::Claude)])
+            .into_iter()
+            .map(|f| {
+                assert_eq!((f.agent, f.tab), (Agent::Codex, 3));
+                f.path
+            })
+            .collect();
+        found.sort();
+        assert_eq!(found, [root.join("a.rs"), root.join("b.txt")]);
+        assert_eq!(tails.watched.len(), 1, "a Claude tab without a process has no record");
+        // Nothing new: the cached record is read from where it stopped.
+        assert!(tails.poll(&[target(Agent::Codex)]).is_empty());
+    }
+
+    #[test]
+    fn odd_lines_and_files_give_nothing() {
+        assert!(codex_paths("{\"changes\" broken", Path::new("/w")).is_empty());
+        let not_map = r#"{"type":"event_msg","payload":{"type":"patch_apply_end","changes":[]}}"#;
+        assert!(codex_paths(not_map, Path::new("/w")).is_empty());
+        assert!(shell_events("{\"call\" broken", Agent::Codex).is_empty());
+        let other = r#"{"type":"event_msg","payload":{"type":"function_call","call_id":"c"}}"#;
+        assert!(shell_events(other, Agent::Codex).is_empty());
+        let local = r#"{"timestamp":"1970-01-01T00:00:01Z","type":"response_item","payload":{"type":"local_shell_call","call_id":"l1"}}"#;
+        assert_eq!(
+            shell_events(local, Agent::Codex),
+            vec![Shell::Start("l1".into(), SystemTime::UNIX_EPOCH + Duration::from_secs(1))]
+        );
+        let dir = temp("odd");
+        // Missing files and a line with no end yet.
+        let mut tails = Tails::default();
+        assert!(tails.read_hook(&dir.join("none.edits"), &dir, 0).is_empty());
+        assert!(tails.read_new(&dir.join("none.jsonl"), SystemTime::now(), Instant::now()).is_empty());
+        assert_eq!(read_lines(&dir.join("none"), 0, 10), (Vec::new(), 0));
+        std::fs::write(dir.join("part"), "no newline").unwrap();
+        assert_eq!(read_lines(&dir.join("part"), 0, 10), (Vec::new(), 0));
+        // A folder that cannot be read is skipped.
+        assert!(changed_since(&dir.join("none"), SystemTime::UNIX_EPOCH).is_empty());
+        // Relative paths resolve against nothing.
+        assert_eq!(resolve(Path::new("a/../b")), PathBuf::from("b"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

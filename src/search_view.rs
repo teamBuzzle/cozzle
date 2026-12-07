@@ -1027,7 +1027,7 @@ mod tests {
 
 #[cfg(test)]
 mod ui_tests {
-    use gpui_kit::TestAppContext;
+    use gpui_kit::{Focusable as _, TestAppContext};
 
     use super::super::test_ui::{self, AppWindow};
     use crate::i18n::tr;
@@ -1154,5 +1154,137 @@ mod ui_tests {
         });
         assert_eq!(hits(&app, cx), [("sub/three.txt".to_owned(), 1)]);
         assert!(app.read(cx, |a, _| a.search.show_filters));
+    }
+    #[gpui_kit::test]
+    fn typing_searches_after_a_pause_and_enter_searches_at_once(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-type");
+        let app = open(cx, &repo);
+        app.act(cx, |a, window, cx| {
+            let focus = a.search.query.read(cx).focus_handle(cx);
+            focus.focus(window, cx);
+        });
+        cx.simulate_input(app.window, "needle");
+        assert!(hits(&app, cx).is_empty(), "waits for the pause");
+        cx.executor().advance_clock(super::DEBOUNCE * 2);
+        test_ui::settle(cx, app.window);
+        assert_eq!(hits(&app, cx).len(), 2);
+        // Enter searches again with the new options.
+        app.act(cx, |a, window, cx| {
+            a.search.case = true;
+            let focus = a.search.query.read(cx).focus_handle(cx);
+            focus.focus(window, cx);
+        });
+        app.keys(cx, "enter");
+        // The input also reports a change on Enter, so the fresh search lands after the pause.
+        cx.executor().advance_clock(super::DEBOUNCE * 2);
+        test_ui::settle(cx, app.window);
+        assert_eq!(hits(&app, cx), [("one.txt".to_owned(), 2)]);
+        // The replace field only redraws the preview.
+        app.act(cx, |a, window, cx| {
+            a.search.show_replace = true;
+            let focus = a.search.replace.read(cx).focus_handle(cx);
+            focus.focus(window, cx);
+        });
+        cx.simulate_input(app.window, "pin");
+        assert_eq!(app.read(cx, |a, cx| a.search.replace.read(cx).value().to_string()), "pin");
+        assert_eq!(hits(&app, cx), [("one.txt".to_owned(), 2)], "replacing text does not search");
+    }
+
+    #[gpui_kit::test]
+    fn arrow_keys_move_through_the_results_and_enter_opens_one(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-keys");
+        let app = open(cx, &repo);
+        search(&app, cx, "needle");
+        app.act(cx, |a, window, cx| {
+            a.search.show_filters = true;
+            a.search.focus.focus(window, cx);
+        });
+        app.keys(cx, "down");
+        assert_eq!(app.read(cx, |a, _| a.search.selected), Some((0, 0)));
+        app.keys(cx, "down");
+        app.keys(cx, "down");
+        assert_eq!(app.read(cx, |a, _| a.search.selected), Some((1, 0)));
+        app.keys(cx, "up");
+        assert_eq!(app.read(cx, |a, _| a.search.selected), Some((0, 1)));
+        // A folded file's hits are skipped.
+        app.act(cx, |a, _, _| {
+            a.search.collapsed.insert(0);
+        });
+        app.keys(cx, "up");
+        assert_eq!(app.read(cx, |a, _| a.search.selected), Some((1, 0)));
+        app.act(cx, |a, _, _| {
+            a.search.collapsed.clear();
+            a.search.selected = Some((0, 1));
+        });
+        app.act(cx, |a, window, cx| a.search.focus.focus(window, cx));
+        app.keys(cx, "enter");
+        let opened = app.read(cx, |a, _| {
+            a.workspaces[a.active_workspace].tabs[a.active_tab].file.clone()
+        });
+        assert!(opened.is_some_and(|f| f.ends_with("one.txt")));
+    }
+
+    #[gpui_kit::test]
+    fn nothing_to_step_or_replace_without_hits(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-none");
+        let app = open(cx, &repo);
+        app.dispatch(cx, NextSearchResult);
+        assert_eq!(app.read(cx, |a, _| a.search.selected), None);
+        search(&app, cx, "absent");
+        assert!(app.read(cx, |a, _| a.search.found().is_some_and(|d| d.found.total == 0)));
+        app.dispatch(cx, NextSearchResult);
+        app.act(cx, |a, window, cx| {
+            a.step_search_selection(1, cx);
+            a.confirm_replace_all(window, cx);
+        });
+        assert_eq!(app.read(cx, |a, _| a.search.selected), None);
+        assert!(!cx.has_pending_prompt(), "no question for zero hits");
+    }
+
+    #[gpui_kit::test]
+    fn a_hit_whose_file_is_gone_reports_it(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-gone");
+        let app = open(cx, &repo);
+        search(&app, cx, "needle");
+        let first = hits(&app, cx)[0].0.clone();
+        std::fs::remove_file(repo.work.join(&first)).unwrap();
+        app.dispatch(cx, NextSearchResult);
+        let titles = app.read(cx, |a, _| a.alerts.iter().map(|al| al.title.clone()).collect::<Vec<_>>());
+        assert!(titles.iter().any(|t| t == tr("common.open_file_failed")), "{titles:?}");
+    }
+
+    #[gpui_kit::test]
+    fn replacing_leaves_unsaved_tabs_alone(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-dirty");
+        let app = open(cx, &repo);
+        search(&app, cx, "needle");
+        app.dispatch(cx, NextSearchResult);
+        app.act(cx, |a, _, _| {
+            let ws = a.active_workspace;
+            let tab = a.active_tab;
+            a.workspaces[ws].tabs[tab].dirty = true;
+        });
+        let open = app.read(cx, |a, _| {
+            a.workspaces[a.active_workspace].tabs[a.active_tab].file.clone().unwrap()
+        });
+        app.act(cx, |a, window, cx| {
+            a.search.replace.update(cx, |s, cx| s.set_value("pin", window, cx));
+            a.confirm_replace_all(window, cx);
+        });
+        cx.simulate_prompt_answer(tr("app.search.replace_all"));
+        test_ui::settle(cx, app.window);
+        assert!(std::fs::read_to_string(&open).unwrap().contains("needle"), "the unsaved file is kept");
+        let others: Vec<String> = hits(&app, cx).into_iter().map(|(f, _)| f).collect();
+        assert_eq!(others.len(), 1, "only the unsaved file still matches");
+        assert!(open.ends_with(&others[0]));
+    }
+
+    #[gpui_kit::test]
+    fn a_huge_result_stops_at_the_cap(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-cap");
+        std::fs::write(repo.work.join("many.txt"), "needle\n".repeat(crate::search::MAX_MATCHES + 10)).unwrap();
+        let app = open(cx, &repo);
+        search(&app, cx, "needle");
+        assert!(app.read(cx, |a, _| a.search.found().is_some_and(|d| d.found.capped)));
     }
 }

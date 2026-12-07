@@ -3805,4 +3805,408 @@ mod ui_tests {
         let stash = menu(graph::RefKind::Stash, false);
         assert!(has(&stash, "graph.menu.stash_apply") && has(&stash, "graph.menu.stash_drop"));
     }
+
+    // ---- Menus run from the whole app window, as a right click would ----
+
+    use crate::app::test_ui::AppWindow;
+    use crate::app::CozzleApp;
+    use crate::graph::{GraphState, RefKind};
+    use crate::workspace::TabKind;
+
+    /// The app on `repo` with a Git graph tab shown, and that tab's graph view.
+    pub(super) fn in_app(cx: &mut TestAppContext, repo: &Repo) -> (AppWindow, Win) {
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.act(cx, |a, window, cx| a.open_tab_here(crate::workspace::TabKind::Graph, window, cx));
+        let mut view = None;
+        test_ui::wait_until(cx, app.window, |cx| {
+            view = app.read(cx, |a, _| match &a.workspaces[0].tabs[a.active_tab].graph {
+                Some(GraphState::Ready(v)) => Some(v.clone()),
+                _ => None,
+            });
+            view.is_some()
+        });
+        let view = view.expect("the graph loaded");
+        let window = app.window;
+        (app, (window, view))
+    }
+
+    /// Runs the entry labelled `label` of `entries` as a click in the menu would.
+    fn run(
+        app: &AppWindow,
+        cx: &mut TestAppContext,
+        entries: impl FnOnce(&mut TestAppContext) -> Vec<menu::Entry<CozzleApp>>,
+        label: &str,
+    ) {
+        let run = entries(cx)
+            .into_iter()
+            .find_map(|e| match e {
+                menu::Entry::Item { label: l, run, disabled: false, .. } if l.as_ref() == label => Some(run),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no enabled menu entry {label}"));
+        app.act(cx, move |a, window, cx| run(a, window, cx));
+    }
+
+    fn commit_menu(cx: &mut TestAppContext, (_, view): &Win, row: usize) -> Vec<menu::Entry<CozzleApp>> {
+        cx.update(|cx| {
+            let v = view.read(cx);
+            v.commit_menu(&v.graph.commits[row], row, &view.downgrade())
+        })
+    }
+
+    fn badge_menu(cx: &mut TestAppContext, (_, view): &Win, kind: RefKind, name: &str) -> Vec<menu::Entry<CozzleApp>> {
+        cx.update(|cx| {
+            let v = view.read(cx);
+            let badge = v
+                .graph
+                .commits
+                .iter()
+                .flat_map(|c| c.badges.iter())
+                .find(|b| b.kind == kind && b.name == name)
+                .unwrap_or_else(|| panic!("a {kind:?} badge {name}"))
+                .clone();
+            v.badge_menu(&badge, &view.downgrade())
+        })
+    }
+
+    fn clipboard(cx: &mut TestAppContext) -> Option<String> {
+        cx.read_from_clipboard().and_then(|c| c.text())
+    }
+
+    #[gpui_kit::test]
+    fn commit_menu_creates_branches_and_tags_at_that_commit(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-menu-names");
+        let (app, w) = in_app(cx, &repo);
+        let first = hash(cx, &w, 1);
+        for (key, name) in [
+            ("graph.menu.branch_here", "at-first"),
+            ("graph.menu.create_tag", "light"),
+            ("graph.menu.create_annotated_tag", "heavy"),
+        ] {
+            run(&app, cx, |cx| commit_menu(cx, &w, 1), tr(key));
+            type_prompt(cx, &w, name);
+            assert!(click(cx, &w, "name-go"));
+            assert_eq!(state(cx, &w)["prompt"], Value::Null, "{key}");
+        }
+        assert_eq!(repo.git(&["rev-parse", "at-first"]), first);
+        assert_eq!(repo.git(&["cat-file", "-t", "light"]), "commit");
+        assert_eq!(repo.git(&["cat-file", "-t", "heavy"]), "tag");
+        // A finished action is also reported to the app.
+        assert!(app.read(cx, |a, _| !a.alerts.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn commit_menu_cherry_picks_and_reverts_onto_the_current_branch(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-menu-pick");
+        repo.git(&["switch", "-q", "-c", "side"]);
+        repo.commit("b.txt", "b\n", "side work");
+        repo.git(&["switch", "-q", "main"]);
+        let (app, w) = in_app(cx, &repo);
+        let side = state(cx, &w)["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|r| r["subject"] == "side work")
+            .expect("the side commit is listed");
+        run(&app, cx, |cx| commit_menu(cx, &w, side), tr("graph.menu.cherry_pick"));
+        assert_eq!(repo.git(&["log", "-1", "--format=%s"]), "side work");
+        assert!(repo.work.join("b.txt").exists());
+        run(&app, cx, |cx| commit_menu(cx, &w, 0), tr("graph.menu.revert"));
+        assert!(repo.git(&["log", "-1", "--format=%s"]).starts_with("Revert"));
+        assert!(!repo.work.join("b.txt").exists());
+    }
+
+    #[gpui_kit::test]
+    fn commit_menu_merges_a_branch_tip_into_the_current_branch(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-menu-merge");
+        repo.git(&["switch", "-q", "-c", "topic"]);
+        repo.commit("t.txt", "t\n", "topic work");
+        repo.git(&["switch", "-q", "main"]);
+        repo.commit("m.txt", "m\n", "main work");
+        let (app, w) = in_app(cx, &repo);
+        let row = state(cx, &w)["rows"].as_array().unwrap().iter().position(|r| r["subject"] == "topic work").unwrap();
+        let label = crate::i18n::tr_args("graph.menu.merge_ref_into", &[("name", &"topic"), ("branch", &"main")]);
+        run(&app, cx, |cx| commit_menu(cx, &w, row), &label);
+        assert!(repo.work.join("t.txt").exists());
+        assert_eq!(repo.git(&["rev-list", "--count", "--merges", "HEAD"]), "1");
+    }
+
+    #[gpui_kit::test]
+    fn reset_opens_its_modes_and_soft_keeps_the_changes_staged(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-menu-reset");
+        let (app, w) = in_app(cx, &repo);
+        let first = hash(cx, &w, 1);
+        run(&app, cx, |cx| commit_menu(cx, &w, 1), tr("graph.menu.reset"));
+        // The modes come up as a second menu in the same place.
+        assert!(app.act(cx, |a, window, cx| a.pick_menu(tr("graph.menu.reset_soft"), window, cx)));
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), first);
+        assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "a.txt");
+    }
+
+    #[gpui_kit::test]
+    fn commit_menu_compares_with_the_working_tree_or_a_picked_commit(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-menu-compare");
+        repo.commit("b.txt", "b\n", "third");
+        let (app, w) = in_app(cx, &repo);
+        run(&app, cx, |cx| commit_menu(cx, &w, 2), tr("graph.menu.compare"));
+        assert_eq!(state(cx, &w)["compare"], serde_json::json!(["a.txt", "b.txt"]));
+        // Pick the newest commit, then compare the oldest with it.
+        run(&app, cx, |cx| commit_menu(cx, &w, 0), tr("graph.menu.compare_pick"));
+        assert!(state(cx, &w)["notice"]["ok"].is_string());
+        let base = hash(cx, &w, 0);
+        let label = crate::i18n::tr_args("graph.menu.compare_with_base", &[("hash", &&base[..7])]);
+        run(&app, cx, |cx| commit_menu(cx, &w, 2), &label);
+        assert_eq!(state(cx, &w)["compare"], serde_json::json!(["a.txt", "b.txt"]));
+        cx.update(|cx| assert_eq!(w.1.read(cx).compare_base, None, "the pick is used once"));
+    }
+
+    #[gpui_kit::test]
+    fn commit_menu_copies_hash_author_message_and_ref_names(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-menu-copy");
+        repo.git(&["tag", "v1"]);
+        let (app, w) = in_app(cx, &repo);
+        let head = hash(cx, &w, 0);
+        run(&app, cx, |cx| commit_menu(cx, &w, 0), tr("graph.menu.copy_hash"));
+        assert_eq!(clipboard(cx), Some(head.clone()));
+        run(&app, cx, |cx| commit_menu(cx, &w, 0), tr("graph.menu.copy_short_hash"));
+        assert_eq!(clipboard(cx), Some(head[..7].to_owned()));
+        run(&app, cx, |cx| commit_menu(cx, &w, 0), tr("graph.menu.copy_author"));
+        assert_eq!(clipboard(cx).as_deref(), Some("Test Author <author@example.invalid>"));
+        run(&app, cx, |cx| commit_menu(cx, &w, 0), tr("graph.menu.copy_message"));
+        assert_eq!(clipboard(cx).as_deref(), Some("second"));
+        let label = crate::i18n::tr_args("graph.menu.copy_ref_name", &[("name", &"v1")]);
+        run(&app, cx, |cx| commit_menu(cx, &w, 0), &label);
+        assert_eq!(clipboard(cx).as_deref(), Some("v1"));
+    }
+
+    #[gpui_kit::test]
+    fn commit_menu_checks_out_a_ref_on_that_commit(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-menu-ref");
+        repo.git(&["branch", "other", "HEAD~1"]);
+        let (app, w) = in_app(cx, &repo);
+        let label = crate::i18n::tr_args("graph.menu.checkout_ref", &[("name", &"other")]);
+        run(&app, cx, |cx| commit_menu(cx, &w, 1), &label);
+        assert_eq!(repo.git(&["branch", "--show-current"]), "other");
+        // The detached checkout asks first.
+        run(&app, cx, |cx| commit_menu(cx, &w, 0), tr("graph.menu.checkout_commit"));
+        assert!(state(cx, &w)["prompt"]["confirm"].is_string());
+    }
+
+    #[gpui_kit::test]
+    fn commit_menu_rewrites_go_through_the_view(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-menu-rewrite");
+        let (app, w) = in_app(cx, &repo);
+        run(&app, cx, |cx| commit_menu(cx, &w, 0), tr("graph.menu.reword"));
+        assert_eq!(state(cx, &w)["prompt"]["rewrite"], "Reword");
+        click(cx, &w, "cancel");
+        run(&app, cx, |cx| commit_menu(cx, &w, 0), tr("graph.menu.drop"));
+        assert_eq!(state(cx, &w)["prompt"]["button"], tr("graph.button.drop"));
+        click(cx, &w, "cancel");
+        run(&app, cx, |cx| commit_menu(cx, &w, 0), tr("graph.menu.squash"));
+        assert_eq!(state(cx, &w)["prompt"]["rewrite"], "Squash");
+        assert_eq!(state(cx, &w)["prompt"]["message"], "first\n\nsecond");
+    }
+
+    #[gpui_kit::test]
+    fn badge_menu_checks_out_merges_and_rebases_other_branches(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-badge-merge");
+        repo.git(&["switch", "-q", "-c", "topic"]);
+        repo.commit("t.txt", "t\n", "topic work");
+        repo.git(&["switch", "-q", "main"]);
+        let (app, w) = in_app(cx, &repo);
+        let merge = crate::i18n::tr_args("graph.menu.merge_into", &[("branch", &"main")]);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "topic"), &merge);
+        assert!(repo.work.join("t.txt").exists(), "{}", state(cx, &w)["notice"]);
+        let checkout = crate::i18n::tr_args("graph.menu.checkout_ref", &[("name", &"topic")]);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "topic"), &checkout);
+        assert_eq!(repo.git(&["branch", "--show-current"]), "topic");
+        // topic is behind main now: rebasing it onto main fast-forwards it.
+        let rebase = crate::i18n::tr_args("graph.menu.rebase_onto", &[("branch", &"topic")]);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "main"), &rebase);
+        assert_eq!(repo.git(&["rev-parse", "topic"]), repo.git(&["rev-parse", "main"]));
+    }
+
+    #[gpui_kit::test]
+    fn dirty_checkout_from_a_badge_asks_first(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-badge-dirty");
+        repo.git(&["branch", "other"]);
+        std::fs::write(repo.work.join("a.txt"), "dirty\n").unwrap();
+        let (app, w) = in_app(cx, &repo);
+        let checkout = crate::i18n::tr_args("graph.menu.checkout_ref", &[("name", &"other")]);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "other"), &checkout);
+        let s = state(cx, &w);
+        assert!(s["prompt"]["confirm"].as_str().unwrap().contains(tr("graph.confirm.dirty")));
+        assert_eq!(s["prompt"]["args"], serde_json::json!(["switch", "other"]));
+        assert!(click(cx, &w, "confirm"));
+        assert_eq!(repo.git(&["branch", "--show-current"]), "other");
+    }
+
+    #[gpui_kit::test]
+    fn tag_badge_checks_out_detached_and_deletes_after_confirming(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-badge-tag");
+        repo.git(&["tag", "v1", "HEAD~1"]);
+        let (app, w) = in_app(cx, &repo);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Tag, "v1"), tr("graph.menu.copy_tag"));
+        assert_eq!(clipboard(cx).as_deref(), Some("v1"));
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Tag, "v1"), tr("graph.menu.delete"));
+        assert_eq!(state(cx, &w)["prompt"]["args"], serde_json::json!(["tag", "-d", "--", "v1"]));
+        assert!(click(cx, &w, "confirm"));
+        assert_eq!(repo.git(&["tag", "--list"]), "");
+        repo.git(&["tag", "v2", "HEAD~1"]);
+        let (app, w) = in_app(cx, &repo);
+        let checkout = crate::i18n::tr_args("graph.menu.checkout_ref", &[("name", &"v2")]);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Tag, "v2"), &checkout);
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), repo.git(&["rev-parse", "v2^{commit}"]));
+        assert!(repo.git_ok(&["symbolic-ref", "-q", "HEAD"]).is_none(), "HEAD is detached");
+    }
+
+    #[gpui_kit::test]
+    fn local_badge_renames_branches_and_compares_with_head(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-badge-rename");
+        repo.git(&["branch", "old", "HEAD~1"]);
+        let (app, w) = in_app(cx, &repo);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "old"), tr("graph.menu.rename"));
+        assert_eq!(state(cx, &w)["prompt"]["name"], "old", "the old name is filled in");
+        type_prompt(cx, &w, "new");
+        click(cx, &w, "name-go");
+        assert_eq!(repo.git(&["branch", "--list", "--format=%(refname:short)", "new"]), "new");
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "new"), tr("graph.menu.compare_current"));
+        assert_eq!(state(cx, &w)["compare"], serde_json::json!(["a.txt"]));
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "new"), tr("graph.menu.branch_here"));
+        type_prompt(cx, &w, "from-new");
+        click(cx, &w, "name-go");
+        assert_eq!(repo.git(&["rev-parse", "from-new"]), repo.git(&["rev-parse", "new"]));
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "new"), tr("graph.menu.delete"));
+        assert!(click(cx, &w, "confirm"));
+        assert_eq!(repo.git(&["branch", "--list", "new"]), "");
+    }
+
+    #[gpui_kit::test]
+    fn remote_actions_on_badges_stop_when_the_remote_cannot_be_reached(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-badge-remote");
+        repo.git(&["push", "-q", "-u", "origin", "main"]);
+        repo.git(&["branch", "local-only"]);
+        let (app, w) = in_app(cx, &repo);
+        // The automatic fetch never follows a local path remote, so actions that fetch first stop there.
+        let push = crate::i18n::tr_args("graph.menu.push", &[("remote", &"origin")]);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "local-only"), &push);
+        assert!(state(cx, &w)["notice"]["error"].is_string());
+        let publish = crate::i18n::tr_args("graph.menu.publish", &[("upstream", &"origin/local-only")]);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "local-only"), &publish);
+        assert!(state(cx, &w)["notice"]["error"].is_string());
+        assert!(repo.git_ok(&["rev-parse", "-q", "--verify", "refs/remotes/origin/local-only"]).is_none());
+        // A fetch the user asks for follows the remote as configured; only the automatic one is limited.
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "main"), tr("graph.action.fetch"));
+        assert!(state(cx, &w)["notice"]["ok"].is_string());
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "main"), tr("graph.action.pull"));
+        assert!(state(cx, &w)["notice"]["error"].is_string());
+    }
+
+    #[gpui_kit::test]
+    fn synced_branch_menu_tracks_force_pushes_and_deletes_on_the_remote_after_asking(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-badge-synced");
+        repo.git(&["push", "-q", "origin", "main"]);
+        let (app, w) = in_app(cx, &repo);
+        let track = crate::i18n::tr_args("graph.menu.set_upstream", &[("upstream", &"origin/main")]);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "main"), &track);
+        assert_eq!(repo.git(&["rev-parse", "--abbrev-ref", "main@{u}"]), "origin/main");
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "main"), tr("graph.menu.force_push"));
+        assert_eq!(state(cx, &w)["prompt"]["args"][1], "--force-with-lease");
+        click(cx, &w, "cancel");
+        let delete = crate::i18n::tr_args("graph.menu.delete_remote", &[("remote", &"origin")]);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Local, "main"), &delete);
+        assert_eq!(state(cx, &w)["prompt"]["args"], serde_json::json!(["push", "origin", "--delete", "refs/heads/main"]));
+        click(cx, &w, "cancel");
+    }
+
+    #[gpui_kit::test]
+    fn remote_branch_badge_tracks_it_locally_and_deletes_it_on_the_remote(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-badge-remote-branch");
+        repo.git(&["push", "-q", "origin", "HEAD~1:refs/heads/rem"]);
+        let (app, w) = in_app(cx, &repo);
+        let delete = crate::i18n::tr_args("graph.menu.delete_remote", &[("remote", &"origin")]);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Remote, "origin/rem"), &delete);
+        assert_eq!(state(cx, &w)["prompt"]["args"], serde_json::json!(["push", "origin", "--delete", "refs/heads/rem"]));
+        click(cx, &w, "cancel");
+        let checkout = crate::i18n::tr_args("graph.menu.checkout_ref", &[("name", &"origin/rem")]);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Remote, "origin/rem"), &checkout);
+        assert_eq!(repo.git(&["branch", "--show-current"]), "rem");
+        assert_eq!(repo.git(&["rev-parse", "--abbrev-ref", "rem@{u}"]), "origin/rem");
+    }
+
+    #[gpui_kit::test]
+    fn stash_menu_applies_shows_branches_and_drops(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-stash-menu");
+        std::fs::write(repo.work.join("a.txt"), "wip\n").unwrap();
+        repo.git(&["stash", "push", "-q", "-m", "wip"]);
+        let (app, w) = in_app(cx, &repo);
+        let stash = "stash@{0}";
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Stash, stash), tr("graph.menu.copy_message"));
+        assert!(clipboard(cx).is_some_and(|m| m.contains("wip")));
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Stash, stash), tr("graph.menu.stash_show"));
+        assert_eq!(state(cx, &w)["compare"], serde_json::json!(["a.txt"]));
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Stash, stash), tr("graph.menu.stash_apply"));
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "wip\n");
+        repo.git(&["checkout", "-q", "--", "a.txt"]);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Stash, stash), tr("graph.menu.stash_drop"));
+        assert_eq!(state(cx, &w)["prompt"]["args"], serde_json::json!(["stash", "drop", stash]));
+        click(cx, &w, "cancel");
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Stash, stash), tr("graph.menu.stash_branch"));
+        type_prompt(cx, &w, "from-stash");
+        click(cx, &w, "name-go");
+        assert_eq!(repo.git(&["branch", "--show-current"]), "from-stash");
+        assert_eq!(repo.git(&["stash", "list"]), "");
+    }
+
+    #[gpui_kit::test]
+    fn stash_pop_from_the_menu_restores_and_removes_it(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-stash-pop");
+        std::fs::write(repo.work.join("a.txt"), "wip\n").unwrap();
+        repo.git(&["stash", "push", "-q"]);
+        let (app, w) = in_app(cx, &repo);
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Stash, "stash@{0}"), tr("graph.menu.stash_pop"));
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "wip\n");
+        assert_eq!(repo.git(&["stash", "list"]), "");
+    }
+
+    #[gpui_kit::test]
+    fn commit_button_opens_the_source_control_commit_box(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-commit-box");
+        let (app, w) = in_app(cx, &repo);
+        assert!(click(cx, &w, "commit"));
+        test_ui::settle(cx, app.window);
+        assert!(app.read(cx, |a, _| a.panel == crate::app::Panel::SourceControl));
+    }
+
+    #[gpui_kit::test]
+    fn repo_picker_chooses_with_the_keyboard(cx: &mut TestAppContext) {
+        let base = std::env::temp_dir().join(format!("cozzle-ui-picker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for name in ["one", "two"] {
+            let dir = base.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let git = |args: &[&str]| {
+                let ok = std::process::Command::new("git").arg("-C").arg(&dir).args(args).status().unwrap();
+                assert!(ok.success());
+            };
+            git(&["init", "-q", "-b", "main"]);
+            git(&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", name]);
+        }
+        let app = test_ui::open_app(cx, &[&base]);
+        app.act(cx, |a, window, cx| a.open_tab_here(TabKind::Graph, window, cx));
+        let picking = |cx: &mut TestAppContext| {
+            app.read(cx, |a, _| matches!(a.workspaces[0].tabs[a.active_tab].graph, Some(GraphState::Pick(_))))
+        };
+        test_ui::wait_until(cx, app.window, |cx| picking(cx));
+        app.keys(cx, "down");
+        app.keys(cx, "up");
+        app.keys(cx, "down");
+        app.keys(cx, "enter");
+        test_ui::wait_until(cx, app.window, |cx| {
+            app.read(cx, |a, _| matches!(a.workspaces[0].tabs[a.active_tab].graph, Some(GraphState::Ready(_))))
+        });
+        let chosen = app.read(cx, |a, _| a.workspaces[0].tabs[a.active_tab].repo.clone());
+        assert!(chosen.is_some_and(|p| p.ends_with("two")), "the second repository");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

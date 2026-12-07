@@ -1160,4 +1160,101 @@ mod ui_tests {
         assert_eq!(roots(&app, cx), std::slice::from_ref(&repo.work));
         assert_eq!(std::fs::read_to_string(repo.work.join("b.txt")).unwrap(), "kept\n");
     }
+    #[gpui_kit::test]
+    fn new_checks_its_options(cx: &mut TestAppContext) {
+        let repo = repo("wt-new-options");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        for args in [
+            &["worktree", "new", "--agent", "vim"][..],
+            &["worktree", "new", "named", "--agent", "claude", "--prompt", "x", "--count", "2"],
+            &["worktree", "new", "--run", "ls", "--agent", "claude", "--prompt", "x"],
+            &["worktree", "compare", "only-one"],
+        ] {
+            assert!(app.command(cx, None, args).is_err(), "{args:?}");
+        }
+        // Merge, remove and diff need a branch outside a worktree.
+        let usage = app.command(cx, None, &["worktree", "diff"]).expect_err("needs a branch");
+        assert!(usage.starts_with("worktree merge|remove|diff"), "{usage}");
+        assert_eq!(roots(&app, cx).len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn take_refuses_the_worktree_it_runs_in(cx: &mut TestAppContext) {
+        let repo = repo("wt-take-self");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let made = app.command(cx, None, &["worktree", "new", "self"]).unwrap();
+        let tab = made["tab"].as_u64().unwrap() as usize;
+        let refused = app.command(cx, Some(tab), &["worktree", "take", "self", "a.txt"]);
+        assert!(refused.is_err_and(|e| e.contains("this worktree")));
+        // Inside a worktree, merge without a branch means this one.
+        let diff = app.command(cx, Some(tab), &["worktree", "diff"]).expect("this worktree");
+        assert_eq!(diff, "");
+    }
+
+    #[gpui_kit::test]
+    fn take_this_file_copies_into_the_repository_or_reports_why_not(cx: &mut TestAppContext) {
+        let repo = repo("wt-take-file");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let made = app.command(cx, None, &["worktree", "new", "giver"]).unwrap();
+        let dir = std::path::PathBuf::from(made["path"].as_str().unwrap());
+        std::fs::write(dir.join("a.txt"), "from the worktree\n").unwrap();
+        app.act(cx, |a, _, cx| a.take_file(&dir, "a.txt", cx));
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "from the worktree\n");
+        assert!(app.read(cx, |a, _| a.workspaces[0].repos_stale));
+        app.act(cx, |a, _, cx| a.take_file(&repo.work, "a.txt", cx));
+        let failed = app.read(cx, |a, _| a.alerts.first().map(|al| (al.failed, al.title.clone())));
+        assert_eq!(failed, Some((true, crate::i18n::tr("worktree.failed").to_owned())));
+    }
+
+    #[gpui_kit::test]
+    fn forms_outside_a_repository_are_refused(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("cozzle-ui-wt-forms-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = test_ui::open_app(cx, &[&dir]);
+        app.act(cx, |a, window, cx| {
+            a.ask_worktree_branch(dir.clone(), None, window, cx);
+            a.ask_fanout(dir.clone(), window, cx);
+            // Enter with no open form does nothing.
+            a.commit_worktree_branch(window, cx);
+            a.commit_fanout(window, cx);
+        });
+        let (asks, alerts) = app.read(cx, |a, _| (a.worktree_ask.is_some() || a.fanout_ask.is_some(), a.alerts.len()));
+        assert!(!asks);
+        assert_eq!(alerts, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn the_badge_shows_branch_and_changes(cx: &mut TestAppContext) {
+        let repo = repo("wt-badge");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.command(cx, None, &["worktree", "new", "badge"]).unwrap();
+        app.act(cx, |a, _, cx| {
+            a.workspaces[1].worktree = Some(("badge".into(), 2));
+            cx.notify();
+        });
+        test_ui::settle(cx, app.window);
+        let drawn = app.act(cx, |a, _, _| {
+            let ws = &a.workspaces[1];
+            a.worktree_badge(1, ws).is_some() && a.worktree_badge(0, &a.workspaces[0]).is_none()
+        });
+        assert!(drawn);
+    }
+
+    /// The conflict view opens in the repository's graph tab, reused when there is one.
+    #[gpui_kit::test]
+    fn merge_conflicts_reuse_the_graph_tab_or_reopen_the_repository(cx: &mut TestAppContext) {
+        let repo = repo("wt-conflict-tab");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.act(cx, |a, window, cx| a.open_tab_here(TabKind::Graph, window, cx));
+        let tabs = app.read(cx, |a, _| a.workspaces[0].tabs.len());
+        app.act(cx, |a, window, cx| a.show_merge_conflicts(&repo.work, window, cx));
+        assert_eq!(app.read(cx, |a, _| a.workspaces[0].tabs.len()), tabs, "the graph tab is reused");
+        let elsewhere = test_ui::Repo::new("wt-conflict-other");
+        elsewhere.commit("b.txt", "b\n", "b");
+        app.act(cx, |a, window, cx| a.show_merge_conflicts(&elsewhere.work, window, cx));
+        let (count, shown) = app.read(cx, |a, _| (a.workspaces.len(), a.workspaces[a.active_workspace].root.clone()));
+        assert_eq!(count, 2);
+        assert_eq!(shown, elsewhere.work);
+    }
 }
