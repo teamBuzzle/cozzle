@@ -1133,6 +1133,15 @@ mod ui_tests {
     }
 
     #[gpui_kit::test]
+    fn shortcuts_still_work_after_leaving_the_search_field(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-leave");
+        let app = open(cx, &repo);
+        app.dispatch(cx, crate::shortcuts::ShowAgent);
+        app.keys(cx, "cmd-shift-n");
+        assert_eq!(app.read(cx, |a, _| a.panel), super::super::Panel::Notifications);
+    }
+
+    #[gpui_kit::test]
     fn find_in_folder_limits_the_search_to_that_folder(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("search-folder");
         std::fs::create_dir_all(repo.work.join("sub")).unwrap();

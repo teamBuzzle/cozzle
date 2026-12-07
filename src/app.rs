@@ -508,6 +508,10 @@ impl CozzleApp {
     fn build(roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = search_view::SearchUi::new(window, cx);
         let debug = debug_view::DebugUi::new(window, cx);
+        // A focused field that is no longer drawn (its panel was switched away) would take every
+        // shortcut with it; the keys go back to the tab instead.
+        cx.on_focus_lost(window, |this, window, cx| this.focus_active(window, cx))
+            .detach();
         let rename_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("app.tab.rename_placeholder")));
         cx.subscribe_in(
