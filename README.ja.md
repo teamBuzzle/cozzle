@@ -300,6 +300,8 @@ cozzle は Buzzle チームが開発しており、チーム外からのプル�
 
 セキュリティ上の問題は、公開 Issue ではなく[非公開のセキュリティアドバイザリ](https://github.com/teamBuzzle/cozzle/security/advisories/new)で報告してください。[SECURITY.md](SECURITY.md) と [CONTRIBUTING.md](CONTRIBUTING.md) も参照してください。
 
+プロジェクト文書: [ガバナンス](GOVERNANCE.md)、[行動規範](CODE_OF_CONDUCT.md)、[ロードマップ](ROADMAP.md)、[アーキテクチャ](docs/ARCHITECTURE.md)、[保証ケース](docs/ASSURANCE_CASE.md)(英語)。
+
 ## ライセンス
 
 MIT。[LICENSE](LICENSE) を参照してください。

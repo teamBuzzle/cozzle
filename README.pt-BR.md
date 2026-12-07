@@ -300,6 +300,8 @@ Quem mantém: a equipe Buzzle, que desenvolve e opera o Buzzle sem interrupção
 
 Relate vulnerabilidades de segurança de forma privada por um [aviso de segurança](https://github.com/teamBuzzle/cozzle/security/advisories/new), e não em uma issue pública. Veja [SECURITY.md](SECURITY.md) e [CONTRIBUTING.md](CONTRIBUTING.md).
 
+Documentos do projeto: [Governança](GOVERNANCE.md), [Código de conduta](CODE_OF_CONDUCT.md), [Roteiro](ROADMAP.md), [Arquitetura](docs/ARCHITECTURE.md), [Caso de garantia](docs/ASSURANCE_CASE.md) (em inglês).
+
 ## Licença
 
 MIT. Veja [LICENSE](LICENSE).

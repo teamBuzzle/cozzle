@@ -26,4 +26,14 @@ On macOS, run cozzle through `scripts/bundle-dev.sh` (debug) or `scripts/bundle-
 
 Upgrading the UI and terminal crates, keeping up with agent CLI format changes, merging dependency pull requests, releases and the signing key: see [docs/MAINTAINING.md](docs/MAINTAINING.md).
 
+## Coding standards
+
+- Rust edition 2024. CI runs `cargo clippy --all-targets -- -D warnings` on macOS, Linux and Windows, so any Clippy warning fails the change. Two style lints are allowed on purpose in `Cargo.toml`.
+- `cargo fmt` is not run in CI, and rustfmt formatting is not enforced. Match the style of the surrounding code.
+- The working rules in `.claude/rules/` apply to every change and are checked in review: security, naming, language (English), testing, UI text and docs (8 languages), and git and release.
+- A change with logic leaves one unit test that fails if the logic breaks. `cargo build --release` and `cargo test --release` must pass.
+- Dependencies are checked by cargo-deny (`deny.toml`); a new dependency must pass it.
+
+Project governance: [GOVERNANCE.md](GOVERNANCE.md). Plans: [ROADMAP.md](ROADMAP.md). Design and security argument: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ASSURANCE_CASE.md](docs/ASSURANCE_CASE.md). Behavior in the community: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
 Security vulnerabilities: please report them privately via [Security advisories](https://github.com/teamBuzzle/cozzle/security/advisories/new), not as public issues. See [SECURITY.md](SECURITY.md).
