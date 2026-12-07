@@ -1,0 +1,37 @@
+#!/bin/sh
+# Release build that is reproducible: the same source, Rust toolchain and system packages give the
+# same bytes, wherever the checkout, the cargo home and the target directory are. The release
+# workflow builds with it, and CI builds twice in different places and compares the hashes.
+#
+#   scripts/build-release.sh [cargo build arguments, e.g. --target aarch64-apple-darwin]
+#
+# Absolute paths reach the binaries through panic messages of dependencies (their source sits in the
+# cargo home), so they are rewritten to fixed names. SOURCE_DATE_EPOCH (the commit time) is the
+# standard clock for tools that would otherwise stamp the build time.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+target_dir=${CARGO_TARGET_DIR:-$root/target}
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+  SOURCE_DATE_EPOCH=$(git -C "$root" log -1 --format=%ct)
+  export SOURCE_DATE_EPOCH
+fi
+# The unit separator keeps paths with spaces in one flag. When several prefixes match, rustc applies
+# the last one, so the more specific target directory comes last.
+sep=$(printf '\037')
+CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$root=/cozzle$sep--remap-path-prefix=$cargo_home=/cargo$sep--remap-path-prefix=$target_dir=/target"
+# The macOS linker derives the binary's UUID from its output before rustc strips the debug notes,
+# and those notes name the static libraries by their absolute paths. -S leaves them out at link time.
+# Only for Apple targets: the flag goes to the C compiler driver there, not to rust-lld.
+case " $* " in
+  *apple-darwin*) apple=true ;;
+  *--target*) apple=false ;;
+  *) if [ "$(uname -s)" = Darwin ]; then apple=true; else apple=false; fi ;;
+esac
+if [ "$apple" = true ]; then
+  CARGO_ENCODED_RUSTFLAGS="$CARGO_ENCODED_RUSTFLAGS$sep-Clink-arg=-Wl,-S"
+fi
+export CARGO_ENCODED_RUSTFLAGS
+cd "$root"
+exec cargo build --release --locked "$@"

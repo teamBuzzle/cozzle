@@ -105,6 +105,39 @@ main은 보호됩니다. 모든 변경은 풀 리퀘스트로 들어오고, 위 
   ```
 - `cozzle-<태그>.cdx.json`은 cozzle 크레이트의 [CycloneDX](https://cyclonedx.org) 1.5 SBOM(소프트웨어 자재 명세서)입니다. 의존성 트리의 모든 Rust 의존성을 버전, 라이선스, 패키지 URL과 함께 담습니다. 서명된 `SHA256SUMS.txt`에 들어 있어, 바꿔치면 서명 검증이 실패합니다.
 
+### 재현 가능한 빌드
+
+릴리스는 태그된 소스에서 같은 바이트로 다시 빌드할 수 있습니다. 릴리스 워크플로는 [`scripts/build-release.sh`](../../scripts/build-release.sh)로 빌드합니다. 이 스크립트는 실행 파일에 들어갈 수 있는 절대 경로(체크아웃, cargo 홈, target 폴더)를 `/cozzle`, `/cargo`, `/target`으로 바꾸고, `SOURCE_DATE_EPOCH`를 커밋 시각으로 정하며, macOS에서는 디버그 노트 없이 링크해 실행 파일 UUID가 라이브러리를 빌드한 위치에 따라 달라지지 않게 합니다. 릴리스 프로필에는 디버그 정보가 없고, 묶음 파일도 매번 같게 만듭니다. Linux `.tar.gz`는 항목을 정렬하고 소유자 0, 커밋 시각, gzip 이름·시각 없이 묶고, macOS `.zip`은 항목을 정렬하고 추가 필드 없이 모든 파일 시각을 커밋 시각으로 맞춰 묶습니다.[^release]
+
+CI가 이를 확인합니다. 재현성 작업이 Linux와 macOS에서 `cozzle`, `cozzle-cli`, 컨테이너 훅을 두 번 빌드합니다. 체크아웃을 서로 다른 두 폴더에 복사하고 cargo 홈, target 폴더, Zig 캐시도 따로 쓴 뒤, SHA-256이 하나라도 다르면 실패합니다. 캐시 없는 릴리스 빌드 두 번은 오래 걸려서 풀 리퀘스트마다가 아니라 `main` 푸시, 매주, 수동 실행 때 돕니다.[^ci]
+
+Linux 릴리스를 다시 빌드해 비교하려면 `release.yml`의 패키지와 Zig 버전을 갖춘 Ubuntu 24.04에서, 릴리스를 빌드한 Rust 버전(`readelf -p .comment cozzle`로 보입니다)을 씁니다.
+
+```sh
+git clone https://github.com/teamBuzzle/cozzle && cd cozzle
+git checkout v0.22.0
+rustup default 1.98.0
+scripts/build-release.sh
+scripts/build-container-hook.sh out x86_64
+tar -xzf cozzle-v0.22.0-linux-x86_64.tar.gz
+sha256sum target/release/cozzle target/release/cozzle-cli out/cozzle-hook-linux-x86_64 \
+  cozzle-v0.22.0-linux-x86_64/cozzle cozzle-v0.22.0-linux-x86_64/cozzle-cli \
+  cozzle-v0.22.0-linux-x86_64/cozzle-hook-linux-x86_64
+```
+
+macOS에서는 `scripts/build-release.sh --target aarch64-apple-darwin`(또는 `x86_64-apple-darwin`)으로 빌드합니다. 릴리스 앱은 빌드 뒤에 서명되고 서명은 키 없이 다시 만들 수 없으므로, 두 파일의 서명을 떼고 똑같은 ad-hoc 서명을 다시 붙여 코드만 비교합니다.
+
+```sh
+cp cozzle.app/Contents/MacOS/cozzle released
+lipo released -thin arm64 -output released 2>/dev/null || true
+cp target/aarch64-apple-darwin/release/cozzle rebuilt
+codesign --remove-signature released rebuilt
+codesign --sign - --identifier check released rebuilt
+shasum -a 256 released rebuilt
+```
+
+`.dmg`는 재현되지 않습니다(디스크 이미지는 만들 때마다 새 식별자를 받습니다). 대신 `.zip` 안의 앱을 확인하세요. Windows 빌드의 재현성은 아직 확인하지 않습니다.
+
 ## 취약점 제보
 
 [SECURITY.md](../../SECURITY.md)에 적힌 대로 GitHub의 비공개 취약점 제보로 알려 주세요. 보안 수정은 최신 릴리스에만 나옵니다.

@@ -105,6 +105,39 @@ Each release is built by the release workflow from a tagged commit on macOS, Lin
   ```
 - `cozzle-<tag>.cdx.json` is a [CycloneDX](https://cyclonedx.org) 1.5 SBOM (software bill of materials) of the cozzle crate: every Rust dependency in its tree with version, license and package URL. It is listed in the signed `SHA256SUMS.txt`, so it cannot be swapped without the signature failing.
 
+### Reproducible builds
+
+A release can be rebuilt from its tagged source to the same bytes. The release workflow builds with [`scripts/build-release.sh`](../../scripts/build-release.sh), which rewrites the absolute paths that would otherwise end up in the binaries (the checkout, the cargo home and the target directory become `/cozzle`, `/cargo` and `/target`) sets `SOURCE_DATE_EPOCH` to the commit time and, on macOS, links without debug notes so the binary's UUID does not depend on where the libraries were built. The release profile has no debug information, and the archives are packed the same way every time: the Linux `.tar.gz` with sorted entries, owner 0, the commit time and no gzip name or time; the macOS `.zip` files with sorted entries, no extra fields and every file dated at the commit time.[^release]
+
+CI checks it: the reproducible job builds `cozzle`, `cozzle-cli` and the container hook twice on Linux and macOS, from copies of the checkout in two different directories, with separate cargo homes, target directories and Zig caches, and fails if any SHA-256 differs. Two cold release builds take long, so it runs on every push to `main`, weekly and by hand, not on every pull request.[^ci]
+
+To rebuild a Linux release and compare it, use Ubuntu 24.04 with the packages and Zig version from `release.yml`, and the Rust version the release was built with (`readelf -p .comment cozzle` prints it):
+
+```sh
+git clone https://github.com/teamBuzzle/cozzle && cd cozzle
+git checkout v0.22.0
+rustup default 1.98.0
+scripts/build-release.sh
+scripts/build-container-hook.sh out x86_64
+tar -xzf cozzle-v0.22.0-linux-x86_64.tar.gz
+sha256sum target/release/cozzle target/release/cozzle-cli out/cozzle-hook-linux-x86_64 \
+  cozzle-v0.22.0-linux-x86_64/cozzle cozzle-v0.22.0-linux-x86_64/cozzle-cli \
+  cozzle-v0.22.0-linux-x86_64/cozzle-hook-linux-x86_64
+```
+
+On macOS, build with `scripts/build-release.sh --target aarch64-apple-darwin` (or `x86_64-apple-darwin`). The release app is signed after the build, and a signature cannot be made again without the key, so remove the signatures and sign both copies again the same ad-hoc way, which leaves only the code to compare:
+
+```sh
+cp cozzle.app/Contents/MacOS/cozzle released
+lipo released -thin arm64 -output released 2>/dev/null || true
+cp target/aarch64-apple-darwin/release/cozzle rebuilt
+codesign --remove-signature released rebuilt
+codesign --sign - --identifier check released rebuilt
+shasum -a 256 released rebuilt
+```
+
+The `.dmg` is not reproducible (disk images get a new identifier each time); check the app in the `.zip` instead. Windows builds are not checked for reproducibility yet.
+
 ## Report a vulnerability
 
 Report privately through GitHub's private vulnerability reporting, as described in [SECURITY.md](../../SECURITY.md). Only the latest release gets security fixes.

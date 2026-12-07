@@ -2,6 +2,7 @@
 
 ## 2026-12-07
 
+* **Update**: Reliability and Supply Chain (EN and KO): release builds are reproducible (`scripts/build-release.sh` remaps absolute paths and sets `SOURCE_DATE_EPOCH`; the Linux `.tar.gz` and macOS `.zip` files are packed with sorted entries and fixed times and owners). A CI job builds twice in different directories on Linux and macOS and compares the SHA-256 hashes; the page shows how to rebuild a release and compare it.
 * **Update**: Getting Started (EN and KO): the install script honors `PREFIX` (macOS `$PREFIX/Applications`, Linux `$PREFIX/bin` and `$PREFIX/share`; defaults unchanged, `XDG_DATA_HOME` still used without `PREFIX`) and `DESTDIR` for staged installs, which write no `install.json`.
 * **Fix**: AI Agents (EN and KO): a subagent row shows **Working** (the tab's own word and mark) only while it really works: during the tab's turn, or after it for a background subagent that wrote its log in the last 10 minutes or waits on its own background job. Otherwise it is **Unknown**, and the header counts only working ones.
 * **Fix**: Right panel: after a panel shortcut switched away from a panel whose field had the keyboard (for example Search, then **Show Agent**), every later shortcut did nothing until a click; the keys now go back to the tab.
