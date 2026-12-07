@@ -1,9 +1,13 @@
-//! The window's own actions and the state it draws from: tabs that open, close and restore.
+//! The window's shortcut actions that no panel owns: markdown view, go to line, the shortcuts list,
+//! commit and push from anywhere, keys sent to a terminal and links in a markdown document.
 
-use gpui_kit::TestAppContext;
+use gpui_kit::{Focusable as _, TestAppContext};
 
-use super::test_ui::{self, AppWindow};
+use super::test_ui::{self, AppWindow, Repo};
+use super::{Panel, SettingsTab};
+use crate::code_editor::{GoToLine, GoToLineNumber, OpenMarkdownLink};
 use crate::i18n::tr;
+use crate::shortcuts::{Commit, Push, ShowShortcuts, TerminalKeys, ToggleMarkdownView};
 
 /// A temp folder (not a repository), removed on drop.
 struct Folder(std::path::PathBuf);
@@ -35,8 +39,551 @@ fn open_editor(app: &AppWindow, cx: &mut TestAppContext, file: &std::path::Path)
     id
 }
 
+fn active_tab<R>(app: &AppWindow, cx: &mut TestAppContext, f: impl FnOnce(&crate::workspace::Tab) -> R) -> R {
+    app.read(cx, |a, _| f(&a.workspaces[a.active_workspace].tabs[a.active_tab]))
+}
+
 fn alert_titles(app: &AppWindow, cx: &mut TestAppContext) -> Vec<String> {
     app.read(cx, |a, _| a.alerts.iter().map(|al| al.title.clone()).collect())
+}
+
+#[gpui_kit::test]
+fn markdown_view_toggles_only_for_a_markdown_file(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-markdown");
+    std::fs::write(dir.0.join("notes.md"), "# Title\n").unwrap();
+    std::fs::write(dir.0.join("code.rs"), "fn main() {}\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    open_editor(&app, cx, &dir.0.join("notes.md"));
+    assert!(active_tab(&app, cx, |t| t.markdown_view), "a document opens as a document");
+    app.dispatch(cx, ToggleMarkdownView);
+    assert!(!active_tab(&app, cx, |t| t.markdown_view));
+    app.dispatch(cx, ToggleMarkdownView);
+    assert!(active_tab(&app, cx, |t| t.markdown_view));
+    open_editor(&app, cx, &dir.0.join("code.rs"));
+    app.dispatch(cx, ToggleMarkdownView);
+    assert!(!active_tab(&app, cx, |t| t.markdown_view), "code has no document view");
+}
+
+#[gpui_kit::test]
+fn go_to_line_opens_the_palette_on_a_line_query_and_moves_the_cursor(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-goto");
+    std::fs::write(dir.0.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    open_editor(&app, cx, &dir.0.join("a.txt"));
+    app.dispatch(cx, GoToLine);
+    let query = app.read(cx, |a, cx| a.palette.as_ref().map(|p| p.input.read(cx).value().to_string()));
+    assert_eq!(query.as_deref(), Some(":"));
+    app.keys(cx, "escape");
+    app.act(cx, |a, window, cx| {
+        let editor = a.active_editor().expect("an editor");
+        editor.read(cx).focus_handle(cx).focus(window, cx);
+    });
+    app.dispatch(cx, GoToLineNumber(3));
+    let line = app.read(cx, |a, cx| a.active_editor().expect("an editor").read(cx).cursor_position().line);
+    assert_eq!(line, 2, "lines count from one");
+}
+
+#[gpui_kit::test]
+fn show_shortcuts_opens_the_settings_on_the_shortcuts_list(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-shortcuts");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    app.dispatch(cx, ShowShortcuts);
+    assert_eq!(app.read(cx, |a, _| (a.panel, a.settings_tab)), (Panel::Settings, SettingsTab::Shortcuts));
+}
+
+#[gpui_kit::test]
+fn commit_and_push_without_a_repository_say_there_is_nothing_to_use(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-norepo");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    app.dispatch(cx, Commit);
+    app.dispatch(cx, Push);
+    let alerts = app.read(cx, |a, _| a.alerts.iter().map(|al| (al.title.clone(), al.body.clone())).collect::<Vec<_>>());
+    let expected = (tr("app.git.no_target").to_owned(), tr("app.git.no_repo_in_workspace").to_owned());
+    assert_eq!(alerts, [expected.clone(), expected]);
+}
+
+fn app_has_input(app: &AppWindow, cx: &mut TestAppContext, repo: &std::path::Path) -> bool {
+    app.read(cx, |a, _| a.commit_inputs.contains_key(repo))
+}
+
+#[gpui_kit::test]
+fn commit_and_push_shortcuts_reach_the_only_repository(cx: &mut TestAppContext) {
+    let repo = Repo::new("act-commit");
+    repo.commit("a.txt", "one\n", "first");
+    std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    app.dispatch(cx, crate::shortcuts::ShowSourceControl);
+    let work = repo.work.clone();
+    test_ui::wait_until(cx, app.window, |cx| app_has_input(&app, cx, &work));
+    let work = repo.work.clone();
+    app.act(cx, move |a, window, cx| {
+        let input = a.commit_inputs[&work].clone();
+        input.update(cx, |s, cx| s.set_value("second", window, cx));
+    });
+    // Away from the panel the shortcut still finds the only repository.
+    app.dispatch(cx, crate::shortcuts::ShowFiles);
+    app.dispatch(cx, Commit);
+    test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.git_busy.is_empty()));
+    assert_eq!(repo.git(&["status", "--porcelain"]), "", "every change was committed");
+    assert_eq!(repo.git(&["log", "-1", "--format=%s"]), "second");
+    let work = repo.work.clone();
+    let left = app.read(cx, move |a, cx| a.commit_inputs[&work].read(cx).value().to_string());
+    assert_eq!(left, "", "a done commit clears its message");
+    app.dispatch(cx, Push);
+    test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.git_busy.is_empty()));
+    assert_eq!(repo.git(&["rev-parse", "origin/main"]), repo.git(&["rev-parse", "HEAD"]));
+    let failed = app.read(cx, |a, _| a.alerts.iter().any(|al| al.failed));
+    assert!(!failed, "{:?}", alert_titles(&app, cx));
+}
+
+#[gpui_kit::test]
+fn terminal_keys_go_to_the_terminal_in_view(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-termkeys");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.started(cx, id);
+    app.dispatch(cx, TerminalKeys("\x1bb"));
+    test_ui::wait_until(cx, app.window, |_| test_ui::typed(id).contains("\x1bb"));
+}
+
+#[gpui_kit::test]
+fn a_markdown_link_opens_a_workspace_file_and_refuses_one_outside(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-mdlink");
+    let outside = Folder::new("act-mdlink-outside");
+    std::fs::write(dir.0.join("other.md"), "x\n").unwrap();
+    std::fs::write(outside.0.join("secret.md"), "x\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let base = dir.0.clone();
+    app.dispatch(cx, OpenMarkdownLink { url: "other.md".into(), base: base.clone() });
+    assert_eq!(active_tab(&app, cx, |t| t.file.clone()), Some(dir.0.join("other.md")));
+    let far = outside.0.join("secret.md").display().to_string();
+    app.dispatch(cx, OpenMarkdownLink { url: far, base: base.clone() });
+    assert_eq!(alert_titles(&app, cx).first().map(String::as_str), Some(tr("app.link.open_failed")));
+    assert_eq!(active_tab(&app, cx, |t| t.file.clone()), Some(dir.0.join("other.md")), "nothing outside opens");
+    // A web address asks where to open it.
+    app.dispatch(cx, OpenMarkdownLink { url: "https://example.invalid/".into(), base });
+    let labels = app.read(cx, |a, _| {
+        a.menu.as_ref().map(|m| {
+            m.entries
+                .iter()
+                .filter_map(|e| match e {
+                    crate::menu::Entry::Item { label, .. } => Some(label.to_string()),
+                    crate::menu::Entry::Separator => None,
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    assert_eq!(labels.map(|l| l.len()), Some(3), "open here, open outside, copy");
+}
+
+#[gpui_kit::test]
+fn the_status_bar_follows_the_agents_running_in_terminals(cx: &mut TestAppContext) {
+    use crate::usage::{AgentUsage, Limit, LimitKind};
+    let dir = Folder::new("act-status");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let first = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.started(cx, first);
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let second = app.read(cx, |a, _| a.workspaces[0].tabs[1].id);
+    app.started(cx, second);
+    assert_eq!(app.read(cx, |a, cx| a.running_agents(cx)), (None, None), "only shells run");
+    test_ui::shell_runs(first, Some((4101, "claude")));
+    test_ui::shell_runs(second, Some((4102, "codex")));
+    test_ui::wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| {
+            let (claude, codex) = a.running_agents(cx);
+            claude.is_some_and(|c| c.0 == Some(4101)) && codex.is_some_and(|c| c.0 == Some(4102))
+        })
+    });
+    // Usage with plan limits and a context window draws one gauge each, in order.
+    let usage = AgentUsage {
+        model: Some("claude-fable-5".into()),
+        context_left: Some(40.),
+        limits: vec![Limit { kind: LimitKind::Window(300), left: 75., resets_at: Some(super::unix_now() + 3600) }],
+        ..Default::default()
+    };
+    let shown = super::gauges(&usage, super::unix_now(), false);
+    assert_eq!(shown.iter().map(|g| g.value).collect::<Vec<_>>(), [75., 40.]);
+    let used = super::gauges(&usage, super::unix_now(), true);
+    assert_eq!(used.iter().map(|g| g.value).collect::<Vec<_>>(), [25., 60.]);
+    app.act(cx, move |a, _, cx| {
+        a.usage.claude = usage.clone();
+        a.usage.codex = AgentUsage { model: Some("gpt-5".into()), ..Default::default() };
+        cx.notify();
+    });
+    // Back to the shell: the agents leave the status bar.
+    test_ui::shell_runs(first, None);
+    test_ui::shell_runs(second, None);
+    test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, cx| a.running_agents(cx) == (None, None)));
+}
+
+/// Types into the focused editor as the user would; only typing marks a tab unsaved.
+fn type_text(app: &AppWindow, cx: &mut TestAppContext, text: &str) {
+    cx.simulate_input(app.window, text);
+    test_ui::settle(cx, app.window);
+}
+
+#[gpui_kit::test]
+fn closing_an_unsaved_editor_with_save_writes_it_first(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-close-save");
+    std::fs::write(dir.0.join("a.txt"), "one\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = open_editor(&app, cx, &dir.0.join("a.txt"));
+    type_text(&app, cx, "new ");
+    app.dispatch(cx, crate::shortcuts::CloseTab);
+    let (message, _) = cx.pending_prompt().expect("a prompt");
+    assert_eq!(message, crate::i18n::tr_args("app.close.save_one", &[("name", &"a.txt")]));
+    cx.simulate_prompt_answer(tr("common.save"));
+    test_ui::settle(cx, app.window);
+    assert_eq!(std::fs::read_to_string(dir.0.join("a.txt")).unwrap(), "new one\n");
+    assert!(app.read(cx, |a, _| a.find_tab(id).is_none()), "saved, then closed");
+}
+
+#[gpui_kit::test]
+fn closing_a_workspace_with_two_unsaved_editors_can_drop_both(cx: &mut TestAppContext) {
+    let one = Folder::new("act-close-many-one");
+    let two = Folder::new("act-close-many-two");
+    for name in ["a.txt", "b.txt"] {
+        std::fs::write(two.0.join(name), "x\n").unwrap();
+    }
+    let app = test_ui::open_app(cx, &[&one.0, &two.0]);
+    for name in ["a.txt", "b.txt"] {
+        open_editor(&app, cx, &two.0.join(name));
+        type_text(&app, cx, "edit ");
+    }
+    app.dispatch(cx, crate::shortcuts::CloseWorkspace);
+    let (message, detail) = cx.pending_prompt().expect("a prompt");
+    assert_eq!(message, crate::i18n::tr_args("app.close.save_many", &[("n", &2)]));
+    assert!(detail.contains("a.txt") && detail.contains("b.txt"), "{detail}");
+    cx.simulate_prompt_answer(tr("app.close.dont_save"));
+    test_ui::settle(cx, app.window);
+    assert_eq!(app.read(cx, |a, _| a.workspaces.len()), 1);
+    assert_eq!(std::fs::read_to_string(two.0.join("a.txt")).unwrap(), "x\n", "nothing was saved");
+}
+
+#[gpui_kit::test]
+fn closing_a_terminal_that_runs_a_program_asks_and_closes_on_ok(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-close-busy");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[1].id);
+    app.act(cx, move |a, _, _| a.tab_mut(id).expect("the tab").busy = true);
+    app.dispatch(cx, crate::shortcuts::CloseTab);
+    let (message, _) = cx.pending_prompt().expect("a prompt");
+    assert_eq!(message, tr("app.close.running"));
+    cx.simulate_prompt_answer(tr("common.cancel"));
+    test_ui::settle(cx, app.window);
+    assert!(app.read(cx, |a, _| a.find_tab(id).is_some()), "cancel keeps it");
+    app.dispatch(cx, crate::shortcuts::CloseTab);
+    cx.simulate_prompt_answer(tr("common.close"));
+    test_ui::settle(cx, app.window);
+    assert!(app.read(cx, |a, _| a.find_tab(id).is_none()));
+}
+
+#[gpui_kit::test]
+fn closing_the_window_with_a_running_program_asks_and_ends_it(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-close-window");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    assert!(app.act(cx, |a, _, cx| a.confirm_exit(super::CloseThen::Window, cx)), "nothing to lose");
+    app.act(cx, |a, _, _| a.quitting = false);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.act(cx, move |a, _, _| a.tab_mut(id).expect("the tab").busy = true);
+    assert!(!app.act(cx, |a, _, cx| a.confirm_exit(super::CloseThen::Window, cx)));
+    let (message, detail) = cx.pending_prompt().expect("the quit prompt");
+    assert_eq!(message, tr("app.quit.title"));
+    assert!(!detail.is_empty(), "names the tabs");
+    cx.simulate_prompt_answer(tr("app.quit.end_all"));
+    cx.run_until_parked();
+    assert!(cx.update(|cx| cx.windows().is_empty()), "the window closed");
+}
+
+/// The key a page reports for the macOS shortcut `mac` on this system.
+fn page_key(mac: &str, trusted: bool) -> crate::browser::PageKey {
+    let keys = crate::shortcuts::host_keys(mac);
+    let mut parts: Vec<&str> = keys.split('-').collect();
+    let key = parts.pop().map(str::to_owned);
+    crate::browser::PageKey {
+        key,
+        cmd: parts.contains(&"cmd"),
+        shift: parts.contains(&"shift"),
+        alt: parts.contains(&"alt"),
+        ctrl: parts.contains(&"ctrl"),
+        trusted,
+    }
+}
+
+#[gpui_kit::test]
+fn a_page_key_runs_only_harmless_shortcuts_unless_cozzle_saw_it(cx: &mut TestAppContext) {
+    let one = Folder::new("act-pagekey-one");
+    let two = Folder::new("act-pagekey-two");
+    let app = test_ui::open_app(cx, &[&one.0, &two.0]);
+    let tabs = |app: &AppWindow, cx: &mut TestAppContext| app.read(cx, |a, _| a.workspaces[0].tabs.len());
+    app.act(cx, |a, window, cx| a.page_key(&page_key("cmd-t", false), window, cx));
+    assert_eq!(tabs(&app, cx), 1, "a page cannot open terminals");
+    app.act(cx, |a, window, cx| a.page_key(&page_key("cmd-t", true), window, cx));
+    assert_eq!(tabs(&app, cx), 2);
+    app.act(cx, |a, window, cx| a.page_key(&page_key("alt-2", false), window, cx));
+    assert_eq!(app.read(cx, |a, _| a.active_workspace), 1, "moving between workspaces is harmless");
+}
+
+#[gpui_kit::test]
+fn holding_one_modifier_shows_shortcut_badges_after_a_while(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-hints");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let command = gpui_kit::Modifiers {
+        platform: cfg!(target_os = "macos"),
+        control: !cfg!(target_os = "macos"),
+        ..Default::default()
+    };
+    app.act(cx, move |a, _, cx| a.on_modifiers(command, cx));
+    assert_eq!(app.read(cx, |a, _| a.show_hints), None, "not at once");
+    cx.executor().advance_clock(super::HINT_DELAY);
+    test_ui::settle(cx, app.window);
+    let (command_name, option_name) = crate::shortcuts::modifier_names();
+    assert_eq!(app.read(cx, |a, _| a.show_hints), Some(command_name));
+    // Letting go hides them; two modifiers together show none.
+    let both = gpui_kit::Modifiers { alt: true, shift: true, ..Default::default() };
+    app.act(cx, move |a, _, cx| a.on_modifiers(both, cx));
+    cx.executor().advance_clock(super::HINT_DELAY);
+    test_ui::settle(cx, app.window);
+    assert_eq!(app.read(cx, |a, _| a.show_hints), None);
+    // A modifier-only page key counts the same.
+    let option = crate::browser::PageKey { key: None, cmd: false, shift: false, alt: true, ctrl: false, trusted: false };
+    app.act(cx, move |a, window, cx| a.page_key(&option, window, cx));
+    cx.executor().advance_clock(super::HINT_DELAY);
+    test_ui::settle(cx, app.window);
+    assert_eq!(app.read(cx, |a, _| a.show_hints), Some(option_name));
+}
+
+#[gpui_kit::test]
+fn a_new_workspace_comes_from_the_folder_picker(cx: &mut TestAppContext) {
+    let one = Folder::new("act-addws-one");
+    let two = Folder::new("act-addws-two");
+    let app = test_ui::open_app(cx, &[&one.0]);
+    app.dispatch(cx, crate::shortcuts::NewWorkspace);
+    assert!(cx.did_prompt_for_paths());
+    let picked = two.0.clone();
+    cx.simulate_path_prompt_response(move |_| Some(vec![picked]));
+    test_ui::settle(cx, app.window);
+    assert_eq!(app.read(cx, |a, _| (a.workspaces.len(), a.active_workspace)), (2, 1));
+    // Cancelling the picker adds nothing.
+    app.dispatch(cx, crate::shortcuts::NewWorkspace);
+    cx.simulate_path_prompt_response(|_| None);
+    test_ui::settle(cx, app.window);
+    assert_eq!(app.read(cx, |a, _| a.workspaces.len()), 2);
+}
+
+fn graph_state(app: &AppWindow, cx: &mut TestAppContext, id: usize) -> &'static str {
+    app.read(cx, move |a, _| {
+        let (w, t) = a.find_tab(id).expect("the graph tab");
+        match &a.workspaces[w].tabs[t].graph {
+            None => "none",
+            Some(crate::graph::GraphState::Loading) => "loading",
+            Some(crate::graph::GraphState::Ready(_)) => "ready",
+            Some(crate::graph::GraphState::Pick(_)) => "pick",
+            Some(crate::graph::GraphState::NoRepo) => "no repo",
+            Some(crate::graph::GraphState::Failed(_)) => "failed",
+        }
+    })
+}
+
+fn wait_graph(app: &AppWindow, cx: &mut TestAppContext, id: usize) -> &'static str {
+    test_ui::wait_until(cx, app.window, |cx| !matches!(graph_state(app, cx, id), "none" | "loading"));
+    graph_state(app, cx, id)
+}
+
+#[gpui_kit::test]
+fn a_graph_tab_without_a_repository_can_pick_a_folder(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-graph-pick");
+    let repo = Repo::new("act-graph-picked");
+    repo.commit("a.txt", "x\n", "first");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    app.dispatch(cx, crate::shortcuts::NewGraph);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[a.active_tab].id);
+    assert_eq!(wait_graph(&app, cx, id), "no repo");
+    app.act(cx, move |a, _, cx| a.pick_graph_folder(id, cx));
+    let picked = repo.work.clone();
+    cx.simulate_path_prompt_response(move |_| Some(vec![picked]));
+    test_ui::settle(cx, app.window);
+    assert_eq!(app.read(cx, move |a, _| a.find_tab(id).map(|(w, t)| a.workspaces[w].tabs[t].repo.clone())), Some(Some(repo.work.clone())));
+    assert_eq!(wait_graph(&app, cx, id), "ready");
+}
+
+#[gpui_kit::test]
+fn a_graph_tab_over_several_repositories_asks_which_one(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-graph-many");
+    for name in ["one", "two"] {
+        let path = dir.0.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        let ok = std::process::Command::new("git").args(["init", "-q"]).current_dir(&path).status().unwrap();
+        assert!(ok.success());
+    }
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    app.dispatch(cx, crate::shortcuts::NewGraph);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[a.active_tab].id);
+    assert_eq!(wait_graph(&app, cx, id), "pick");
+}
+
+#[gpui_kit::test]
+fn conflict_markers_lead_to_the_graph_conflict_view(cx: &mut TestAppContext) {
+    let repo = Repo::new("act-conflict");
+    repo.commit("a.txt", "base\n", "base");
+    repo.git(&["checkout", "-q", "-b", "side"]);
+    repo.commit("a.txt", "side\n", "side");
+    repo.git(&["checkout", "-q", "main"]);
+    repo.commit("a.txt", "main\n", "main");
+    repo.git_may_fail(&["merge", "side"]);
+    let text = std::fs::read_to_string(repo.work.join("a.txt")).unwrap();
+    assert!(text.contains("<<<<<<<"), "the merge stopped on a conflict: {text}");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    open_editor(&app, cx, &repo.work.join("a.txt"));
+    let tabs = app.read(cx, |a, _| a.workspaces[0].tabs.len());
+    let file = repo.work.join("a.txt");
+    app.act(cx, move |a, window, cx| a.show_conflicts(file, window, cx));
+    let (count, id) = app.read(cx, |a, _| (a.workspaces[0].tabs.len(), a.workspaces[0].tabs[a.active_tab].id));
+    assert_eq!(count, tabs + 1, "a graph tab opens for the conflict");
+    assert_eq!(wait_graph(&app, cx, id), "ready");
+    assert!(app.read(cx, |a, _| a.pending_conflict.is_none()), "the new graph took the file");
+    // With that graph open, the next time goes to it instead of a new tab.
+    app.act(cx, |a, _, _| a.select_tab(0, 0));
+    let file = repo.work.join("a.txt");
+    app.act(cx, move |a, window, cx| a.show_conflicts(file, window, cx));
+    let (count, active) = app.read(cx, |a, _| (a.workspaces[0].tabs.len(), a.workspaces[0].tabs[a.active_tab].id));
+    assert_eq!((count, active), (tabs + 1, id));
+}
+
+/// Runs the entry labelled `label` from `entries`, as a click would.
+fn run_entry(app: &AppWindow, cx: &mut TestAppContext, entries: Vec<crate::menu::Entry<super::CozzleApp>>, label: &str) {
+    let run = entries
+        .into_iter()
+        .find_map(|e| match e {
+            crate::menu::Entry::Item { label: l, disabled: false, run, .. } if l == label => Some(run),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no enabled menu entry {label}"));
+    app.act(cx, move |a, window, cx| run(a, window, cx));
+}
+
+fn terminal_menu(app: &AppWindow, cx: &mut TestAppContext, id: usize, link: Option<&str>) -> Vec<crate::menu::Entry<super::CozzleApp>> {
+    let link = link.map(str::to_owned);
+    app.read(cx, move |a, cx| {
+        let (w, t) = a.find_tab(id).expect("the tab");
+        let tab = &a.workspaces[w].tabs[t];
+        a.terminal_menu(id, tab.terminal.clone().expect("a terminal"), tab.cwd.clone(), link, cx)
+    })
+}
+
+#[gpui_kit::test]
+fn the_terminal_menu_splits_opens_here_finds_renames_and_closes(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-termmenu");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.started(cx, id);
+    let entries = terminal_menu(&app, cx, id, Some("https://example.invalid/"));
+    let copy_disabled = entries.iter().any(|e| {
+        matches!(e, crate::menu::Entry::Item { label, disabled: true, .. } if label.as_ref() == tr("common.copy"))
+    });
+    assert!(copy_disabled, "nothing is selected to copy");
+    let first = match &entries[0] {
+        crate::menu::Entry::Item { label, .. } => label.to_string(),
+        crate::menu::Entry::Separator => String::new(),
+    };
+    assert_eq!(first, tr("term.link.open_in_cozzle"), "a link puts its entries first");
+    {
+        let entries = terminal_menu(&app, cx, id, None);
+        run_entry(&app, cx, entries, tr("split.menu.split_right"));
+    }
+    assert!(app.read(cx, |a, _| a.is_split()), "split beside it");
+    {
+        let entries = terminal_menu(&app, cx, id, None);
+        run_entry(&app, cx, entries, tr("term.menu.new_tab_here"));
+    }
+    let (kind, cwd) = app.read(cx, |a, _| {
+        let tab = &a.workspaces[0].tabs[a.active_tab];
+        (tab.kind, tab.cwd.clone())
+    });
+    assert!(kind == crate::workspace::TabKind::Shell);
+    assert_eq!(cwd, dir.0);
+    {
+        let entries = terminal_menu(&app, cx, id, None);
+        run_entry(&app, cx, entries, tr("term.menu.find"));
+    }
+    assert!(app.read(cx, |a, _| a.find.is_some()), "find opens on that terminal");
+    {
+        let entries = terminal_menu(&app, cx, id, None);
+        run_entry(&app, cx, entries, tr("shortcuts.rename_tab"));
+    }
+    assert!(app.read(cx, |a, _| a.renaming.is_some_and(|(t, _)| t == id)));
+    {
+        let entries = terminal_menu(&app, cx, id, None);
+        run_entry(&app, cx, entries, tr("app.terminal.clear"));
+    }
+    {
+        let entries = terminal_menu(&app, cx, id, None);
+        run_entry(&app, cx, entries, tr("common.close_tab"));
+    }
+    assert!(app.read(cx, |a, _| a.find_tab(id).is_none()));
+}
+
+#[gpui_kit::test]
+fn a_restored_editor_tab_gets_its_unsaved_text_back(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-ensure-editor");
+    std::fs::write(dir.0.join("kept.txt"), "on disk\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let kept = dir.0.join("kept.txt");
+    let id = app.act(cx, move |a, _, _| {
+        let mut tab = crate::workspace::Tab::new(crate::workspace::TabKind::Editor, kept.parent().unwrap().to_path_buf());
+        tab.file = Some(kept);
+        tab.recovered = Some("unsaved work\n".into());
+        tab.cursor = Some((0, 3));
+        let id = tab.id;
+        a.workspaces[0].tabs.push(tab);
+        a.select_tab(0, a.workspaces[0].tabs.len() - 1);
+        id
+    });
+    test_ui::settle(cx, app.window);
+    let (text, dirty) = app.read(cx, move |a, cx| {
+        let (w, t) = a.find_tab(id).expect("the tab");
+        let tab = &a.workspaces[w].tabs[t];
+        (tab.editor.as_ref().map(|e| e.read(cx).value().to_string()), tab.dirty)
+    });
+    assert_eq!((text.as_deref(), dirty), (Some("unsaved work\n"), true), "the unsaved text comes back unsaved");
+}
+
+#[gpui_kit::test]
+fn a_browser_tab_that_failed_shows_why_and_is_not_made_again(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-browser-failed");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = app.act(cx, |a, _, _| {
+        a.open_tab(0, crate::workspace::TabKind::Browser);
+        let id = a.workspaces[0].tabs[a.active_tab].id;
+        a.browser_failed.insert(id, "no web engine".into());
+        id
+    });
+    test_ui::settle(cx, app.window);
+    let made = app.act(cx, move |a, window, cx| {
+        let (w, t) = a.find_tab(id).expect("the tab");
+        a.make_browser(w, t, window, cx).is_some()
+    });
+    assert!(!made, "a failed tab waits for Retry");
+    assert!(app.read(cx, move |a, _| a.find_tab(id).is_some_and(|(w, t)| a.workspaces[w].tabs[t].browser.is_none())));
+}
+
+#[gpui_kit::test]
+fn a_file_changed_on_disk_reloads_an_editor_without_unsaved_edits(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-check-files");
+    let file = dir.0.join("a.txt");
+    std::fs::write(&file, "before\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    open_editor(&app, cx, &file);
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::write(&file, "after\n").unwrap();
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(later).unwrap();
+    app.act(cx, |a, window, cx| a.check_files(window, cx));
+    let (text, notice) = active_tab(&app, cx, |t| (t.editor.clone(), t.file_notice.clone()));
+    let text = app.read(cx, move |_, cx| text.expect("an editor").read(cx).value().to_string());
+    assert_eq!((text.as_str(), notice), ("after\n", None));
+    assert!(app.read(cx, |a, _| a.alerts.is_empty()), "nothing to warn about");
 }
 
 /// Regression: a restored editor tab whose file was deleted closed while the window drew, and the

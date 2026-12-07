@@ -1,0 +1,197 @@
+//! The window connected to its environment (`CozzleApp::new`, which runs `start`): the last
+//! session comes back, crash reports and the CLI server are set up, timers reread settings and
+//! save the session, and quitting saves it once more. Each test runs in a child process with a
+//! temporary home (`test_home::isolated`), so nothing reaches the user's files.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gpui_kit::TestAppContext;
+
+use super::CozzleApp;
+use super::test_ui::{self, AppWindow};
+use crate::i18n::tr;
+
+/// Opens the app as `main` does: `new` builds and starts it on `roots` (empty restores the session).
+fn open_started(cx: &mut TestAppContext, roots: &[&Path]) -> AppWindow {
+    let dir = test_ui::config_dir();
+    std::fs::create_dir_all(&dir).expect("temp dir is writable");
+    let settings = dir.join("settings.json");
+    if !settings.exists() {
+        std::fs::write(&settings, test_ui::QUIET_SETTINGS).expect("temp dir is writable");
+    }
+    let roots: Vec<PathBuf> = roots
+        .iter()
+        .map(|p| dunce::canonicalize(p).expect("test roots exist"))
+        .collect();
+    cx.executor().allow_parking();
+    let (window, app) = test_ui::open(cx, move |window, cx| CozzleApp::new(roots, window, cx));
+    test_ui::settle(cx, window);
+    AppWindow { window, app }
+}
+
+fn folder(home: &Path, name: &str) -> PathBuf {
+    let dir = home.join(name);
+    std::fs::create_dir_all(&dir).expect("temp home is writable");
+    dunce::canonicalize(&dir).expect("just made")
+}
+
+/// Writes `text` with a modification time `ahead` seconds from now, so a coarse file clock still
+/// shows the change.
+fn edit(path: &Path, text: &str, ahead: u64) {
+    std::fs::write(path, text).expect("temp home is writable");
+    let later = std::time::SystemTime::now() + Duration::from_secs(ahead);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|f| f.set_modified(later))
+        .expect("temp home is writable");
+}
+
+fn roots(app: &AppWindow, cx: &mut TestAppContext) -> Vec<PathBuf> {
+    app.read(cx, |a, _| a.workspaces.iter().map(|w| w.root.clone()).collect())
+}
+
+// The crash folder on Windows is `%LOCALAPPDATA%`, which the isolated child does not move.
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn starting_without_folders_restores_the_last_session_and_reports_new_crashes(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::starting_without_folders_restores_the_last_session_and_reports_new_crashes"
+    )) else {
+        return;
+    };
+    let (one, two) = (folder(&home, "one"), folder(&home, "two"));
+    // The session an earlier run saved, with a restore file that only a restore clears.
+    let earlier = test_ui::open_app(cx, &[&one, &two]);
+    let saved = earlier.read(cx, |a, cx| a.saved_state(cx));
+    crate::session::save_with_restore(&saved).expect("temp home is writable");
+    let restore = test_ui::config_dir().join("restore.json");
+    assert!(restore.is_file());
+    let crashes = crate::crash::dir().expect("a home");
+    std::fs::create_dir_all(&crashes).expect("temp home is writable");
+    std::fs::write(crashes.join("cozzle-0001-1-app-panic.txt"), "boom").expect("temp home is writable");
+
+    let app = open_started(cx, &[]);
+    assert_eq!(roots(&app, cx), [one, two]);
+    assert!(!restore.exists(), "a finished restore removes its file");
+    let crash = app.read(cx, |a, _| a.alerts.iter().any(|al| al.title == tr("app.alert.crash_report") && al.failed));
+    assert!(crash, "the crash report is shown once");
+    let env = app.read(cx, |a, _| a.ipc_env.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>());
+    assert!(env.iter().any(|k| k == "COZZLE_ADDR"), "the CLI server runs: {env:?}");
+}
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn timers_reread_settings_and_report_a_broken_file(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::timers_reread_settings_and_report_a_broken_file"
+    )) else {
+        return;
+    };
+    let dir = folder(&home, "work");
+    let app = open_started(cx, &[&dir]);
+    // Another program (or the user) edits the settings file; the 3-second timer reads it.
+    let settings = test_ui::config_dir().join("settings.json");
+    edit(&settings, r#"{ "systemNotifications": false, "keepAwake": false, "terminalFontSize": 19 }"#, 5);
+    cx.executor().advance_clock(Duration::from_secs(4));
+    test_ui::settle(cx, app.window);
+    assert_eq!(app.read(cx, |a, _| a.user_settings.terminal_font_size), 19.);
+    // A broken file keeps the last good values and says so once.
+    edit(&settings, "{ not json", 10);
+    cx.executor().advance_clock(Duration::from_secs(4));
+    test_ui::settle(cx, app.window);
+    let ignored = |app: &AppWindow, cx: &mut TestAppContext| {
+        app.read(cx, |a, _| a.alerts.iter().filter(|al| al.title == tr("app.alert.user_settings_ignored")).count())
+    };
+    assert_eq!(ignored(&app, cx), 1);
+    assert_eq!(app.read(cx, |a, _| a.user_settings.terminal_font_size), 19.);
+    // Up to 9.5 s: the 10-second session save (below) must not run here.
+    cx.executor().advance_clock(Duration::from_millis(1500));
+    test_ui::settle(cx, app.window);
+    assert_eq!(ignored(&app, cx), 1, "said once");
+}
+
+// Saving the session also saves the browser's session cookies, which on macOS needs WebKit's data
+// store and ends a test process; elsewhere that step does nothing.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn the_session_is_saved_every_ten_seconds_and_on_quit(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::the_session_is_saved_every_ten_seconds_and_on_quit"
+    )) else {
+        return;
+    };
+    let dir = folder(&home, "work");
+    let app = open_started(cx, &[&dir]);
+    let session = test_ui::config_dir().join("session.json");
+    let _ = std::fs::remove_file(&session);
+    cx.executor().advance_clock(Duration::from_secs(11));
+    test_ui::settle(cx, app.window);
+    assert!(session.is_file(), "the session is saved while the app runs");
+    std::fs::remove_file(&session).expect("just written");
+    cx.quit();
+    assert!(session.is_file(), "quitting saves the session");
+}
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn a_notification_click_and_an_option_digit_go_where_they_point(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::a_notification_click_and_an_option_digit_go_where_they_point"
+    )) else {
+        return;
+    };
+    let (one, two) = (folder(&home, "one"), folder(&home, "two"));
+    let app = open_started(cx, &[&one, &two]);
+    crate::key_route::simulate_workspace_key('2');
+    test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.active_workspace == 1));
+    app.act(cx, |a, _, _| a.alert("hello", String::new(), false));
+    let id = app.read(cx, |a, _| a.alerts[0].id);
+    crate::notify::simulate_click(crate::notify::Click {
+        alert: Some(id),
+        target: Some(crate::notify::Target::Workspace(one.clone())),
+        answer: None,
+    });
+    test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.active_workspace == 0));
+    assert!(app.read(cx, |a, _| a.alerts[0].read), "the clicked alert is read");
+}
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn an_update_restart_lists_running_programs_and_leaves_a_restore_file(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::an_update_restart_lists_running_programs_and_leaves_a_restore_file"
+    )) else {
+        return;
+    };
+    let dir = folder(&home, "work");
+    let app = test_ui::open_app(cx, &[&dir]);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.started(cx, id);
+    test_ui::shell_says(id, "build finished\r\n");
+    test_ui::shell_runs(id, Some((4242, "cozzle-no-such-tool")));
+    test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, cx| !a.interrupted(cx).is_empty()));
+    let items = app.read(cx, |a, cx| a.interrupted(cx));
+    assert_eq!(items.len(), 1);
+    assert_eq!((items[0].tab, items[0].program.as_str()), (id, "cozzle-no-such-tool"));
+    assert_eq!(items[0].checked, items[0].rerun.is_some(), "only what can run again is ticked");
+    app.act(cx, move |a, window, cx| a.restart_for_update(vec![(id, "make watch".into())], window, cx));
+    let restore = test_ui::config_dir().join("restore.json");
+    // Reading the scrollback waits for frames on the app's clock.
+    test_ui::wait_until(cx, app.window, |cx| {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        restore.is_file()
+    });
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&restore).expect("just written")).expect("json");
+    let tab = &saved["tabs"][0];
+    assert_eq!(tab["rerun"], "make watch");
+    let lines = tab["scrollback"].as_array().expect("lines");
+    assert!(lines.iter().any(|l| l.as_str().is_some_and(|l| l.contains("build finished"))), "{lines:?}");
+}

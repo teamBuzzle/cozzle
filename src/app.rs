@@ -61,6 +61,9 @@ mod app_tests;
 #[path = "app_term_tests.rs"]
 mod app_term_tests;
 #[cfg(test)]
+#[path = "app_start_tests.rs"]
+mod app_start_tests;
+#[cfg(test)]
 #[path = "app_action_tests.rs"]
 mod app_action_tests;
 #[path = "scm_view.rs"]

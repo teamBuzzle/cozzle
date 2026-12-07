@@ -53,6 +53,12 @@ pub fn clicks() -> smol::channel::Receiver<Click> {
     clicks_channel().1.clone()
 }
 
+/// Tests stand in for the notification center: a click as the system would deliver it.
+#[cfg(test)]
+pub(crate) fn simulate_click(click: Click) {
+    clicks_channel().0.try_send(click).ok();
+}
+
 /// 이번 실행의 표. 알림 센터에 남은 지난 실행의 알림을 가려낸다(알림 번호는 실행마다 다시 매긴다).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn launch() -> &'static str {
