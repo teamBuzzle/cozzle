@@ -10,6 +10,7 @@ use gpui_kit::TestAppContext;
 
 use super::CozzleApp;
 use super::test_ui::{self, AppWindow};
+#[cfg(not(windows))]
 use crate::i18n::tr;
 
 /// Opens the app as `main` does: `new` builds and starts it on `roots` (empty restores the session).
