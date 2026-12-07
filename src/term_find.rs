@@ -90,6 +90,40 @@ pub fn find_hits(rows: &[Arc<TerminalRow>], needle: &str, case: bool) -> Vec<Hit
     hits
 }
 
+/// The hit nearest above the bottom of the viewed screen, else the last one.
+fn nearest_hit(hits: &[Hit], bottom: usize) -> Option<usize> {
+    hits.iter()
+        .rposition(|h| h.row() < bottom)
+        .or_else(|| hits.len().checked_sub(1))
+}
+
+/// The hit `step` away from `current`, wrapping around. The first one when none is picked.
+fn step_hit(current: Option<usize>, step: isize, count: usize) -> Option<usize> {
+    let count = isize::try_from(count).ok().filter(|&c| c > 0)?;
+    Some(current.map_or(0, |c| (c as isize + step).rem_euclid(count) as usize))
+}
+
+/// Lines to scroll so `row` sits mid-screen, or `None` when it is already on screen.
+fn reveal_lines(row: usize, offset: usize, viewport_rows: usize) -> Option<isize> {
+    if offset <= row && row < offset + viewport_rows {
+        return None;
+    }
+    Some(row as isize - offset as isize - viewport_rows as isize / 2)
+}
+
+/// The count next to the find field: searching, nothing typed, no match, or `current/total`.
+fn count_label(searching: bool, needle_empty: bool, current: Option<usize>, total: usize) -> String {
+    if searching {
+        tr("term.find.searching").to_owned()
+    } else if needle_empty {
+        String::new()
+    } else if total == 0 {
+        tr("term.find.none").to_owned()
+    } else {
+        format!("{}/{}", current.map_or(0, |c| c + 1), total)
+    }
+}
+
 /// 다음 프레임이 조건에 맞을 때까지 기다린다. 오래 걸리면 지금 프레임을 돌려준다.
 async fn wait_frame(
     terminal: &Entity<TerminalState>,
@@ -333,12 +367,7 @@ impl CozzleApp {
             scroll.offset + scroll.viewport_rows
         };
         (find.cell, find.inset) = appearance.measure(window, cx);
-        // 보던 화면 아래 끝에서 위로 가장 가까운 곳. 없으면 맨 끝.
-        find.current = find
-            .hits
-            .iter()
-            .rposition(|h| h.row() < bottom)
-            .or_else(|| find.hits.len().checked_sub(1));
+        find.current = nearest_hit(&find.hits, bottom);
         self.reveal_find(cx);
         cx.notify();
     }
@@ -352,14 +381,10 @@ impl CozzleApp {
         if total != find.rows.len() && find.scan.is_none() {
             return self.scan_find(window, cx);
         }
-        let count = find.hits.len() as isize;
-        if count == 0 {
+        let Some(next) = step_hit(find.current, step, find.hits.len()) else {
             return;
-        }
-        let next = find
-            .current
-            .map_or(0, |c| (c as isize + step).rem_euclid(count));
-        find.current = Some(next as usize);
+        };
+        find.current = Some(next);
         self.reveal_find(cx);
         cx.notify();
     }
@@ -380,11 +405,9 @@ impl CozzleApp {
             return;
         };
         let scroll = find.terminal.read(cx).frame().scroll;
-        let row = hit.row();
-        if row >= scroll.offset && row < scroll.offset + scroll.viewport_rows {
+        let Some(lines) = reveal_lines(hit.row(), scroll.offset, scroll.viewport_rows) else {
             return;
-        }
-        let lines = row as isize - scroll.offset as isize - scroll.viewport_rows as isize / 2;
+        };
         find.terminal
             .update(cx, |s, cx| s.scroll(ScrollRequest::Lines(lines), cx));
     }
@@ -439,15 +462,7 @@ impl CozzleApp {
 
     fn find_bar(&self, find: &TermFind, cx: &Context<Self>) -> impl IntoElement {
         let needle_empty = find.input.read(cx).value().is_empty();
-        let count = if find.scan.is_some() {
-            tr("term.find.searching").to_owned()
-        } else if needle_empty {
-            String::new()
-        } else if find.hits.is_empty() {
-            tr("term.find.none").to_owned()
-        } else {
-            format!("{}/{}", find.current.map_or(0, |c| c + 1), find.hits.len())
-        };
+        let count = count_label(find.scan.is_some(), needle_empty, find.current, find.hits.len());
         let button = |id: &'static str, name: &'static str, on: bool| {
             div()
                 .id(id)
@@ -530,7 +545,7 @@ impl CozzleApp {
 mod tests {
     use std::sync::Arc;
 
-    use super::find_hits;
+    use super::{Hit, count_label, find_hits, nearest_hit, reveal_lines, step_hit};
     use gpui_cn::terminal::frame::{CellSpan, TerminalRow};
 
     /// 글자 하나가 칸 하나인 줄. `wide`의 글자는 두 칸을 쓴다.
@@ -557,6 +572,49 @@ mod tests {
         row.cells = cells.into();
         row.soft_wrapped = wrapped;
         Arc::new(row)
+    }
+
+    fn hits(rows: &[usize]) -> Vec<Hit> {
+        rows.iter().map(|&r| Hit { parts: vec![(r, 0, 1)] }).collect()
+    }
+
+    #[test]
+    fn picks_the_hit_nearest_above_the_screen_bottom() {
+        let hits = hits(&[2, 10, 30]);
+        assert_eq!(nearest_hit(&hits, 20), Some(1));
+        assert_eq!(nearest_hit(&hits, 11), Some(1));
+        assert_eq!(nearest_hit(&hits, 10), Some(0));
+        // Every hit is below the screen: the last one.
+        assert_eq!(nearest_hit(&hits, 1), Some(2));
+        assert_eq!(nearest_hit(&[], 5), None);
+    }
+
+    #[test]
+    fn stepping_wraps_both_ways() {
+        assert_eq!(step_hit(Some(2), 1, 3), Some(0));
+        assert_eq!(step_hit(Some(0), -1, 3), Some(2));
+        assert_eq!(step_hit(Some(1), 1, 3), Some(2));
+        assert_eq!(step_hit(None, -1, 3), Some(0));
+        assert_eq!(step_hit(Some(0), 1, 0), None);
+    }
+
+    #[test]
+    fn reveals_only_rows_off_screen_and_centers_them() {
+        // Screen shows rows 100..124.
+        assert_eq!(reveal_lines(100, 100, 24), None);
+        assert_eq!(reveal_lines(123, 100, 24), None);
+        assert_eq!(reveal_lines(124, 100, 24), Some(12));
+        assert_eq!(reveal_lines(40, 100, 24), Some(-72));
+    }
+
+    #[test]
+    fn count_shows_search_state() {
+        use crate::i18n::tr;
+        assert_eq!(count_label(true, false, Some(0), 3), tr("term.find.searching"));
+        assert_eq!(count_label(false, true, None, 0), "");
+        assert_eq!(count_label(false, false, None, 0), tr("term.find.none"));
+        assert_eq!(count_label(false, false, Some(1), 3), "2/3");
+        assert_eq!(count_label(false, false, None, 3), "0/3");
     }
 
     #[test]
