@@ -950,3 +950,37 @@ fn agent_states_from_hooks_bells_and_polls_update_the_tabs(cx: &mut TestAppConte
         !repo.git(&["for-each-ref", crate::checkpoints::REF_ROOT]).is_empty()
     });
 }
+
+#[gpui_kit::test]
+fn a_document_with_web_images_waits_to_load_them_until_asked(cx: &mut TestAppContext) {
+    let dir = Folder::new("panel-md-remote");
+    std::fs::write(dir.0.join("doc.md"), "# Doc\n\n![logo](https://example.invalid/logo.png)\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let file = dir.0.join("doc.md");
+    let id = app.act(cx, move |a, window, cx| a.open_file(&file, None, false, window, cx).expect("opens"));
+    test_ui::settle(cx, app.window);
+    let shown = app.act(cx, move |a, _, cx| {
+        let tab = a.tab_mut(id).expect("the tab");
+        let text = tab.editor.as_ref().map(|e| e.read(cx).value().to_string()).unwrap_or_default();
+        (tab.markdown_view, tab.remote_images_allowed(), crate::code_editor::has_remote_images(&text))
+    });
+    assert_eq!(shown, (true, false, true), "shown as a document, web images not loaded yet");
+}
+
+#[gpui_kit::test]
+fn a_graph_that_could_not_be_read_says_so(cx: &mut TestAppContext) {
+    let repo = Repo::new("panel-graph-failed");
+    repo.commit("a.txt", "one\n", "first");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    app.dispatch(cx, crate::shortcuts::NewGraph);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[a.active_tab].id);
+    app.act(cx, move |a, _, cx| {
+        a.tab_mut(id).expect("the tab").graph = Some(crate::graph::GraphState::Failed("bad object".into()));
+        cx.notify();
+    });
+    test_ui::settle(cx, app.window);
+    let state = app.read(cx, |a, cx| a.debug_state(cx));
+    assert_eq!((state["tab"].as_str(), state["graph"].is_null()), (Some("graph"), true));
+    let failed = app.act(cx, move |a, _, _| matches!(a.tab_mut(id).and_then(|t| t.graph.as_ref()), Some(crate::graph::GraphState::Failed(_))));
+    assert!(failed, "a failed read is not retried by drawing");
+}
