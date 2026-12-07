@@ -72,8 +72,10 @@ jobs:
         run: cargo clippy --release --locked --all-targets -- -D warnings
 
   # Line and branch coverage of the tests, published to Codecov (README badge). macOS runs the most
-  # code, because much of cozzle is macOS-specific. Not a required check.
+  # code, because much of cozzle is macOS-specific. Not a required check. Runs on main only: on a
+  # pull request it would repeat the macOS test run for a number nobody reads there.
   coverage:
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -96,10 +98,8 @@ jobs:
           retention-days: 3
 
   # The upload runs no project or dependency code, so the OIDC token never reaches the tests.
-  # Pull requests from forks get no OIDC token, so this runs only for branches in this repository.
   coverage-upload:
     needs: coverage
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
