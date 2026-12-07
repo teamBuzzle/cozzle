@@ -1,7 +1,7 @@
-//! Language server features against the scripted server in `examples/fake_lsp.rs`: start,
+//! Language server features against the scripted server in `tests/fake_lsp.rs`: start,
 //! initialize, requests and notifications, crash and restart, and the editor features on top.
 //!
-//! `cargo test` builds the example next to the test binary. The trust store and the server
+//! `cargo test` builds that server next to the test binary. The trust store and the server
 //! registry are process-wide, so these tests take the same lock as the live server tests.
 
 use std::cell::RefCell;
@@ -25,36 +25,29 @@ use crate::app::test_ui;
 
 const WAIT: Duration = Duration::from_secs(15);
 
-/// The fake server built by `cargo test` as an example, found from the test binary's folder.
+/// The fake server (`tests/fake_lsp.rs`), which `cargo test` builds next to this test binary.
 fn fake_server() -> PathBuf {
     let exe = std::env::current_exe().expect("the test binary has a path");
-    let examples = exe
-        .parent()
-        .and_then(Path::parent)
-        .expect("test binaries live in <target>/<profile>/deps")
-        .join("examples");
-    let exact = examples.join(format!("fake_lsp{}", std::env::consts::EXE_SUFFIX));
-    if exact.is_file() {
-        return exact;
-    }
-    // A shared build dir keeps only the hashed copy (`fake_lsp-<hash>`).
-    std::fs::read_dir(&examples)
+    let deps = exe.parent().expect("test binaries live in a folder");
+    let is_fake = |p: &Path| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        let is_program = match std::env::consts::EXE_EXTENSION {
+            "" => p.extension().is_none(),
+            ext => p.extension().is_some_and(|e| e == ext),
+        };
+        name.starts_with("fake_lsp-") && is_program
+    };
+    std::fs::read_dir(deps)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| {
-            let name = p.file_name().unwrap_or_default().to_string_lossy();
-            name.starts_with("fake_lsp-")
-                && name.ends_with(std::env::consts::EXE_SUFFIX)
-                && p.extension()
-                    .is_none_or(|e| e == std::env::consts::EXE_EXTENSION)
-        })
+        .filter(|p| is_fake(p))
         .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
         .unwrap_or_else(|| {
             panic!(
-                "run `cargo test` so it builds examples/fake_lsp.rs ({})",
-                examples.display()
+                "run `cargo test` so it builds tests/fake_lsp.rs ({})",
+                deps.display()
             )
         })
 }

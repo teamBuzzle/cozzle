@@ -20,10 +20,10 @@ use std::io::{BufRead, BufReader, Write};
 use serde_json::{Value, json};
 
 fn main() {
-    let config: Value = std::fs::read_to_string("fake-lsp.json")
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or(Value::Null);
+    let Ok(config) = std::fs::read_to_string("fake-lsp.json") else {
+        return;
+    };
+    let config: Value = serde_json::from_str(&config).unwrap_or(Value::Null);
     let mut log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
