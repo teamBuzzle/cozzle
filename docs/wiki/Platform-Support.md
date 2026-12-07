@@ -40,7 +40,7 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 | Notification sound switch | ✓ | — | — | Not needed: the system's own notification settings decide the sound there |
 | Permissions page (camera, microphone, disk) | ✓ | — | — | Not needed: only macOS asks per app |
 | Terminals survive an app restart | ✓ | ✓ | ✗ | The terminal host needs Unix sockets and passing terminals between processes |
-| Request card before agents use saved logins | ✓ | ✗ | ✗ | The card is drawn by the page dialog code below; until then agents are refused while the setting is on, which is the safe answer |
+| Request card before agents use saved logins | ✓ | ✓ | ✓ | Drawn by cozzle above the page; only a mouse click approves |
 | Page dialog cards (`alert`, `confirm`, `prompt`, `browser dialog`) | ✓ | ✗ | ✗ | They hook WKWebView's UI delegate; the other web views show their own dialogs and the web view library does not let cozzle answer them |
 | Save-password bar | ✓ | ✗ | ✗ | It reads the typed password in the separate script world; elsewhere that would mean the page world, which page scripts and agent `eval` share |
 | Design Mode | ✓ | ✗ | ✗ | It runs in a separate script world, which the other web views do not offer; in the page world a page could forge its edits |

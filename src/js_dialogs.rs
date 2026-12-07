@@ -24,9 +24,7 @@ use block2::{Block, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, Message as _, ffi, msg_send, sel};
-use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSModalResponse, NSWindow,
-};
+use objc2_app_kit::{NSAlert, NSAlertSecondButtonReturn, NSModalResponse, NSWindow};
 use objc2_foundation::{NSRect, NSString};
 
 use crate::i18n::{tr, tr_args};
@@ -490,33 +488,6 @@ fn record(webview: usize, kind: &'static str, origin: &str, message: &str, answe
         if list.len() > MAX_RECORDS {
             list.remove(0);
         }
-    });
-}
-
-/// 앱이 사용자에게 묻는 시트(웹 페이지가 띄운 것이 아님). 그 웹뷰가 있는 창에 붙인다.
-/// `done(첫 단추를 눌렀는지)`. 창이 없으면 `done(false)`.
-pub fn ask(
-    webview: &AnyObject,
-    title: &str,
-    message: &str,
-    buttons: &[&str],
-    done: impl FnOnce(bool) + 'static,
-) {
-    // SAFETY: 메인 스레드에서 부른다. webview는 WKWebView(NSView)다.
-    let mtm = unsafe { MainThreadMarker::new_unchecked() };
-    let window: Option<Retained<NSWindow>> = unsafe { msg_send![webview, window] };
-    let Some(window) = window else {
-        done(false);
-        return;
-    };
-    let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str(title));
-    alert.setInformativeText(&NSString::from_str(message));
-    for title in buttons {
-        alert.addButtonWithTitle(&NSString::from_str(title));
-    }
-    run_alert_sheet(&alert, window, move |response| {
-        done(response == NSAlertFirstButtonReturn)
     });
 }
 

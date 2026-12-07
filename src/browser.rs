@@ -734,6 +734,8 @@ pub struct Browser {
     login_menu: bool,
     /// 막은 패스키 요청 알림. 닫거나 외부 브라우저로 열면 지운다.
     passkey_notice: Option<PasskeyBlock>,
+    /// Agent login requests waiting for the user, oldest first; the card shows the first.
+    login_asks: Vec<LoginAsk>,
     /// 페이지 대화상자 카드에 키 입력을 받는 자리.
     #[cfg(target_os = "macos")]
     dialog_focus: FocusHandle,
@@ -1123,6 +1125,7 @@ impl Browser {
             logins: Vec::new(),
             login_menu: false,
             passkey_notice: None,
+            login_asks: Vec::new(),
             #[cfg(target_os = "macos")]
             dialog_focus: cx.focus_handle(),
             #[cfg(target_os = "macos")]
@@ -1213,21 +1216,6 @@ impl Browser {
     pub fn webview_ptr(&self, cx: &App) -> usize {
         use wry::WebViewExtMacOS as _;
         objc2::rc::Retained::as_ptr(&self.view.read(cx).raw().webview()) as usize
-    }
-
-    /// 앱이 사용자에게 묻는 시트를 이 탭이 있는 창에 띄운다.
-    #[cfg(target_os = "macos")]
-    pub fn ask(
-        &self,
-        title: &str,
-        message: &str,
-        buttons: &[&str],
-        done: impl FnOnce(bool) + 'static,
-        cx: &App,
-    ) {
-        use wry::WebViewExtMacOS as _;
-        let webview = self.view.read(cx).raw().webview();
-        crate::js_dialogs::ask(&webview, title, message, buttons, done);
     }
 
     /// 화면을 PNG로 찍는다. `rect`는 웹뷰 화면 기준 CSS 픽셀(x, y, 너비, 높이)이고 None이면 보이는 화면 전체.
@@ -2173,6 +2161,119 @@ impl Browser {
     }
 }
 
+/// An agent's request to use or save a login. Only a mouse click on its card answers it.
+struct LoginAsk {
+    title: String,
+    message: String,
+    answer: smol::channel::Sender<bool>,
+}
+
+fn push_login_ask(
+    asks: &mut Vec<LoginAsk>,
+    title: String,
+    message: String,
+) -> smol::channel::Receiver<bool> {
+    let (answer, receiver) = smol::channel::bounded(1);
+    asks.push(LoginAsk {
+        title,
+        message,
+        answer,
+    });
+    receiver
+}
+
+fn answer_login_ask(asks: &mut Vec<LoginAsk>, allow: bool) {
+    if !asks.is_empty() {
+        asks.remove(0).answer.try_send(allow).ok();
+    }
+}
+
+/// A real pointer click. A page can forge key events (`PageKey::trusted`) but not a click on the app's
+/// own view, so approval never comes from the keyboard.
+fn pointer_click(event: &ClickEvent) -> bool {
+    matches!(event, ClickEvent::Mouse(_))
+}
+
+impl Browser {
+    /// Asks the user in a card above this tab's page. The receiver gets the answer, or closes
+    /// unanswered when the tab closes.
+    pub fn ask_login(
+        &mut self,
+        title: String,
+        message: String,
+        cx: &mut Context<Self>,
+    ) -> smol::channel::Receiver<bool> {
+        cx.notify();
+        push_login_ask(&mut self.login_asks, title, message)
+    }
+
+    /// Above the page, not over it: an OS web view would cover an overlay. No focus or key handler,
+    /// so neither Allow nor Deny can be pressed from the keyboard.
+    fn login_ask_view(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let ask = self.login_asks.first()?;
+        let text_button = |id: &'static str, label: &'static str, primary: bool| {
+            div()
+                .id(id)
+                .flex_shrink_0()
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .when(primary, |b| b.bg(theme::accent()).text_color(theme::text()))
+                .hover(move |s| {
+                    let s = s.opacity(0.9);
+                    if primary { s } else { s.bg(theme::tab_strip()) }
+                })
+                .child(label)
+        };
+        Some(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(10.))
+                .border_b_1()
+                .border_color(theme::border())
+                .bg(theme::selection())
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(ask.title.clone()),
+                )
+                .child(div().text_size(px(13.)).child(ask.message.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(div().flex_1())
+                        .child(
+                            text_button("login-ask-deny", tr("app.login.deny"), false).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    answer_login_ask(&mut this.login_asks, false);
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                        .child(
+                            text_button("login-ask-allow", tr("app.login.allow"), true).on_click(
+                                cx.listener(|this, event: &ClickEvent, _, cx| {
+                                    if pointer_click(event) {
+                                        answer_login_ask(&mut this.login_asks, true);
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
+                        ),
+                ),
+        )
+    }
+}
+
 impl Browser {
     pub fn design(&self) -> bool {
         self.design
@@ -2644,6 +2745,7 @@ impl Render for Browser {
                     )
             }))
             .children(self.render_save_offer(cx))
+            .children(self.login_ask_view(cx))
             .children(dialog)
             .children(design_card)
             .child(
@@ -3437,6 +3539,30 @@ mod tests {
         SearchEngine, address_to_url, base64_decode, fit, origin_of, page_favicon, page_message,
         same_origin,
     };
+
+    #[test]
+    fn login_asks_answer_in_order_only_by_click_and_deny_when_dropped() {
+        use super::{answer_login_ask, pointer_click, push_login_ask};
+        let mut asks = Vec::new();
+        let first = push_login_ask(&mut asks, "t".into(), "a".into());
+        let second = push_login_ask(&mut asks, "t".into(), "b".into());
+        answer_login_ask(&mut asks, true);
+        assert_eq!(first.try_recv(), Ok(true));
+        assert!(second.try_recv().is_err(), "the second request still waits");
+        answer_login_ask(&mut asks, false);
+        assert_eq!(second.try_recv(), Ok(false));
+        // A closed tab drops its requests; the caller reads that as a denial.
+        let third = push_login_ask(&mut asks, "t".into(), "c".into());
+        drop(asks);
+        assert!(smol::block_on(third.recv()).is_err());
+        // Keyboard activation must never approve.
+        assert!(!pointer_click(&gpui_kit::ClickEvent::default()));
+        // Approval is remembered per site and account, for this run only.
+        crate::logins::allow_agent("https://ask.test", "a");
+        assert!(crate::logins::agent_allowed("https://ask.test", "a"));
+        assert!(!crate::logins::agent_allowed("https://ask.test", "b"));
+        assert!(!crate::logins::agent_allowed("https://other.ask.test", "a"));
+    }
 
     #[test]
     fn reads_submitted_sign_ins_only_from_https_top_documents() {

@@ -689,7 +689,6 @@
   "logins.edit": "编辑",
   "logins.error.bad_site": "网站地址无效。请使用 https://example.com 格式",
   "logins.error.agent_exists": "此站点已有该用户名的登录信息。代理无法修改或删除，请让用户处理",
-  "logins.error.ask_unavailable": "“代理使用已保存的登录前询问”已开启，而此系统暂时无法询问。请让用户用钥匙按钮填写，或关闭该设置",
   "logins.error.duplicate": "此网站已有使用该用户名的登录信息",
   "logins.error.keychain_read": "无法从钥匙串读取：{error}",
   "logins.error.keychain_save": "无法存储到钥匙串：{error}",

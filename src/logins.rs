@@ -244,11 +244,10 @@ pub fn remove(origin: &str, username: &str) -> Result<(), String> {
 
 /// 이번 실행 동안 사용자가 에이전트에게 쓰도록 허락한 (origin, 아이디).
 /// 파일에 두지 않는다. 목록 파일은 에이전트도 고칠 수 있어 허락을 꾸며 넣을 수 있기 때문이다.
-/// 그래서 앱 시트로 받은 허락만 메모리에 두고, 파일에 적힌 값은 읽지 않는다.
+/// So only approvals clicked on the app's card live in memory; nothing written in the file is read.
 static AGENT_ALLOWED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
-/// 사용자가 앱 안 확인 시트에서 허락했을 때만 부른다.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// Called only when the user clicked Allow on the app's request card.
 pub fn allow_agent(origin: &str, username: &str) {
     let mut allowed = AGENT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner());
     allowed.push((origin.to_owned(), username.to_owned()));

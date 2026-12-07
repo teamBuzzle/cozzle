@@ -303,7 +303,7 @@ Unter macOS baut und öffnet `scripts/bundle-dev.sh release` eine Entwicklungs-`
 
 - **macOS** ist die Hauptplattform; das Team entwickelt darauf und nutzt sie jeden Tag.
 - **Linux** (x86_64, aarch64) **und Windows** (x86_64) sind voll unterstützt: Die CI baut und testet sie bei jedem Push auf `main`, bei Pull Requests und jede Woche. Terminals, Agenten, Git, Dateien, der Browser, **Jetzt aktualisieren** (an Ort und Stelle, Signatur geprüft), Wachhalten, Benachrichtigungen und gespeicherte Logins funktionieren wie unter macOS.
-- **Nur unter macOS:** Designmodus, Browser-Erweiterungen, Dialogkarten der Seite, `browser screenshot`, die Leiste zum Speichern von Passwörtern, die Rückfrage-Karte, bevor Agenten gespeicherte Logins nutzen, und die Menüleiste. Unter Windows haben Benachrichtigungen keine Buttons, und Terminals enden, wenn die App beendet wird, weil es keinen Terminal-Host gibt.
+- **Nur unter macOS:** Designmodus, Browser-Erweiterungen, Dialogkarten der Seite, `browser screenshot`, die Leiste zum Speichern von Passwörtern und die Menüleiste. Unter Windows haben Benachrichtigungen keine Buttons, und Terminals enden, wenn die App beendet wird, weil es keinen Terminal-Host gibt.
 - Die Agent-Integration setzt zsh, bash oder sh voraus. Die Oberfläche gibt es auf Englisch, Koreanisch, Japanisch, vereinfachtem Chinesisch, Spanisch, brasilianischem Portugiesisch, Deutsch und Französisch; du wählst sie unter Einstellungen → Allgemein → Sprache.
 
 Vollständige Tabelle: [Platform support](docs/wiki/Platform-Support.md).

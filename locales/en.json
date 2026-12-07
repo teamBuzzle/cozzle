@@ -689,7 +689,6 @@
   "logins.edit": "Edit",
   "logins.error.bad_site": "Invalid site address. Use the form https://example.com",
   "logins.error.agent_exists": "This site already has a login with that username. Agents can't change or delete it; ask the user",
-  "logins.error.ask_unavailable": "\"Ask before agents use saved logins\" is on and this system can't ask yet. Ask the user to fill it with the key button, or to turn the setting off",
   "logins.error.duplicate": "This site already has a login with that username",
   "logins.error.keychain_read": "Couldn't read from the Keychain: {error}",
   "logins.error.keychain_save": "Couldn't save to the Keychain: {error}",

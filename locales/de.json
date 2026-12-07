@@ -689,7 +689,6 @@
   "logins.edit": "Bearbeiten",
   "logins.error.bad_site": "Ungültige Website-Adresse. Format: https://example.com",
   "logins.error.agent_exists": "Für diese Website gibt es schon einen Login mit diesem Benutzernamen. Agenten können ihn nicht ändern oder löschen; frag den Nutzer",
-  "logins.error.ask_unavailable": "„Fragen, bevor Agenten gespeicherte Logins nutzen“ ist an, und dieses System kann noch nicht fragen. Bitte den Nutzer, mit der Schlüsseltaste einzutragen oder die Einstellung auszuschalten",
   "logins.error.duplicate": "Für diese Website gibt es bereits ein Login mit diesem Benutzernamen",
   "logins.error.keychain_read": "Lesen aus dem Schlüsselbund fehlgeschlagen: {error}",
   "logins.error.keychain_save": "Sichern im Schlüsselbund fehlgeschlagen: {error}",

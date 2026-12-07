@@ -103,7 +103,7 @@ macOS ties privacy permissions (files and folders, camera, microphone and so on)
 ## Known limitations
 
 **Operating systems**
-- On Linux and Windows, saved browser logins live in an encrypted vault you unlock with a master password, not in the system password store; see [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows). The request card before agents use them is macOS-only, so there agents are refused while that setting is on.
+- On Linux and Windows, saved browser logins live in an encrypted vault you unlock with a master password, not in the system password store; see [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows).
 - Only on macOS does cozzle show browser JS dialogs (`alert`, `confirm`, `prompt`) itself. Other systems use the web view engine's default behavior.
 - Browser extensions need macOS 15.4 or later.
 - The info panel (About cozzle) and the menu bar exist only on macOS.

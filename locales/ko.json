@@ -689,7 +689,6 @@
   "logins.edit": "고치기",
   "logins.error.bad_site": "사이트 주소가 맞지 않습니다. https://example.com 꼴로 적으세요",
   "logins.error.agent_exists": "이 사이트에 같은 아이디의 로그인이 이미 있습니다. 에이전트는 고치거나 지울 수 없으니 사용자에게 부탁하세요",
-  "logins.error.ask_unavailable": "\"에이전트가 로그인 정보를 쓸 때 묻기\"가 켜져 있고 이 운영체제에서는 아직 물을 수 없습니다. 사용자에게 열쇠 단추로 채우거나 설정을 꺼 달라고 하세요",
   "logins.error.duplicate": "같은 사이트에 같은 아이디가 이미 있습니다",
   "logins.error.keychain_read": "키체인에서 읽지 못했습니다: {error}",
   "logins.error.keychain_save": "키체인에 저장하지 못했습니다: {error}",
