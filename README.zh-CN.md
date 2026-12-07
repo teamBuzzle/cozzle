@@ -16,21 +16,21 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-**cozzle 是为借助编码智能体开发的人准备的桌面工作区：你和 Claude Code、Codex 或其他终端智能体在同一个窗口里共用终端、浏览器、Git 历史和文件。**
+**cozzle 是为借助编码代理开发的人准备的桌面工作区：你和 Claude Code、Codex 或其他终端代理在同一个窗口里共用终端、浏览器、Git 历史和文件。**
 
-它是一个智能体开发环境（ADE，Agentic Development Environment），由 Buzzle 团队用 Rust 和 [gpui](https://www.gpui.rs/) 开发。一切都在你的电脑上运行。
+它是一个代理开发环境（ADE，Agentic Development Environment），由 Buzzle 团队用 Rust 和 [gpui](https://www.gpui.rs/) 开发。一切都在你的电脑上运行。
 
-<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="智能体在页面上标出溢出的按钮，修好后再检查一遍；几个智能体的状态并排显示；在卡片上回答权限请求"></p>
+<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="代理在页面上标出溢出的按钮，修好后再检查一遍；几个代理的状态并排显示；在卡片上回答权限请求"></p>
 
 <p align="center"><b>下载：</b>macOS、Linux 和 Windows 版本都在 <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a>。在 macOS 和 Linux 上，一条命令即可安装（见<a href="#install">安装</a>）。</p>
 
 ## 亮点
 
-- **看着智能体干活。** 智能体测试页面时，用的就是你眼前的浏览器标签页。每一次点击你都看得到，智能体还能把它说的东西用方框圈出来。
-- **一个任务交给几个智能体，留下最好的结果。** 每个智能体有自己的 git worktree，几次尝试互不干扰。并排比较，合并你满意的那个，其余的关掉。
-- **一眼看出哪个智能体在等你。** 等你回应的标签页在侧边栏里会变成黄色；权限请求以卡片形式出现，不用去翻终端就能回答。
-- **先看改了什么，再决定留不留。** 每个智能体回合开始前，cozzle 都会保存文件；它列出智能体此刻正在编辑的文件，你还可以在它的差异上留行评论给智能体。
-- **从上次停下的地方继续。** cozzle 重启或更新时终端照常运行。工作区、标签页和浏览器页面都会回来，智能体接着之前的会话继续。
+- **看着代理干活。** 代理测试页面时，用的就是你眼前的浏览器标签页。每一次点击你都看得到，代理还能把它说的东西用方框圈出来。
+- **一个任务交给几个代理，留下最好的结果。** 每个代理有自己的 git worktree，几次尝试互不干扰。并排比较，合并你满意的那个，其余的关掉。
+- **一眼看出哪个代理在等你。** 等你回应的标签页在侧边栏里会变成黄色；权限请求以卡片形式出现，不用去翻终端就能回答。
+- **先看改了什么，再决定留不留。** 每个代理回合开始前，cozzle 都会保存文件；它列出代理此刻正在编辑的文件，你还可以在它的差异上留行评论给代理。
+- **从上次停下的地方继续。** cozzle 重启或更新时终端照常运行。工作区、标签页和浏览器页面都会回来，代理接着之前的会话继续。
 - **代码留在你手里。** 没有账号，没有 cozzle 服务器，没有遥测。许可证是 MIT。
 
 ## 功能
@@ -38,38 +38,38 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>智能体并排工作</h3>
-      <p>在仓库的右键菜单里，直接让 Claude Code、Codex 或普通终端在自己的 git worktree 和分支中启动。<b>用多个智能体尝试…</b> 把同一个任务同时交给最多四个智能体。它们完成后，<b>并排比较</b> 为每次尝试显示一列，包括改动和页面预览，再用 <b>合并此项并关闭其他</b> 留下胜出的那个。</p>
+      <h3>代理并排工作</h3>
+      <p>在仓库的右键菜单里，直接让 Claude Code、Codex 或普通终端在自己的 git worktree 和分支中启动。<b>用多个智能体尝试…</b> 把同一个任务同时交给最多四个代理。它们完成后，<b>并排比较</b> 为每次尝试显示一列，包括改动和页面预览，再用 <b>合并此项并关闭其他</b> 留下你选中的那个。</p>
       <ul>
         <li><b>采用此文件</b> 从另一次尝试中只复制一个文件。</li>
         <li><b>合并并关闭 worktree</b> 把分支合并回来并清理；<b>关闭 worktree</b> 则保留分支。</li>
         <li>遇到冲突会停下并打开 Git 图。未提交的工作不会不经询问就被丢掉。</li>
-        <li>智能体也能通过 cozzle CLI 自己创建和合并 worktree。</li>
+        <li>代理也能通过 cozzle CLI 自己创建和合并 worktree。</li>
       </ul>
       <p><a href="docs/wiki/Workspaces-and-Tabs.md#worktree-per-agent">更多 →</a></p>
     </td>
-    <td width="50%" valign="top"><img src="assets/screenshots/features/agents.gif" width="480" alt="三个智能体在各自的 worktree 中做同一个任务，结果分列比较"></td>
+    <td width="50%" valign="top"><img src="assets/screenshots/features/agents.gif" width="480" alt="三个代理在各自的 worktree 中做同一个任务，结果分列比较"></td>
   </tr>
   <tr>
     <td valign="top">
       <h3>内置浏览器</h3>
-      <p>浏览器标签页使用系统 WebView，智能体操作的就是你正在看的那个标签页。它们打开页面、点击、输入、读取控制台和网络，并画出方框、箭头和标签来说明自己指的是什么。登录一次，所有标签页都保持登录，重启后也一样。</p>
+      <p>浏览器标签页使用系统 WebView，代理操作的就是你正在看的那个标签页。它们打开页面、点击、输入、读取控制台和网络，并画出方框、箭头和标签来说明自己指的是什么。登录一次，所有标签页都保持登录，重启后也一样。</p>
       <ul>
-        <li><b>设计模式</b>（macOS）：点击一个元素并描述要改什么，智能体会收到它的选择器、样式和截图。</li>
-        <li>手机、平板、PC 和 TV 的设备尺寸；网站向智能体提供页面工具（WebMCP）时也能用上。</li>
-        <li>已保存的登录信息在 macOS 上存于钥匙串，在 Linux 和 Windows 上存于加密保险库。智能体可以在完全匹配的网站上填入，但永远看不到内容；你手动登录后，会出现询问是否保存密码的提示条（macOS）。</li>
-        <li>通行密钥请求只能由你发起，智能体不行。在 macOS 上这需要带有 Apple 通行密钥权限的版本，目前的发行版没有。</li>
+        <li><b>设计模式</b>（macOS）：点击一个元素并描述要改什么，代理会收到它的选择器、样式和截图。</li>
+        <li>手机、平板、PC 和 TV 的设备尺寸；网站向代理提供页面工具（WebMCP）时也能用上。</li>
+        <li>已保存的登录信息在 macOS 上存于钥匙串，在 Linux 和 Windows 上存于加密保险库。代理可以在完全匹配的网站上填入，但永远看不到内容；你手动登录后，会出现询问是否保存密码的提示条（macOS）。</li>
+        <li>通行密钥请求只能由你发起，代理不行。在 macOS 上这需要带有 Apple 通行密钥权限的版本，目前的发行版没有。</li>
         <li>地址栏可以打开网址和本地文件，并用你选的搜索引擎搜索。下载的文件放在“下载”文件夹。</li>
         <li>只运行你自己安装的扩展（macOS 15.4 或更高版本）和用户脚本，Web 检查器、缩放、起始页、macOS 上的打印；页面对话框以卡片形式显示在所属标签页里，其他标签页照常可用（macOS）。</li>
       </ul>
       <p><a href="docs/wiki/Browser.md">更多 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="智能体在浏览器标签页中打开本地页面，逐个点击，并用方框圈出一个坏掉的按钮"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="代理在浏览器标签页中打开本地页面，逐个点击，并用方框圈出一个坏掉的按钮"></td>
   </tr>
   <tr>
     <td valign="top">
       <h3>Git 图</h3>
-      <p>Git 图标签页显示提交轨道、分支和标签、作者头像，以及每个提交改动的文件。它在后台 fetch，智能体 push 之后也保持最新。常用操作右键即达，可能丢失工作的操作会先询问。</p>
+      <p>Git 图标签页显示提交轨道、分支和标签、作者头像，以及每个提交改动的文件。它在后台 fetch，代理 push 之后也保持最新。常用操作右键即达，可能丢失工作的操作会先询问。</p>
       <ul>
         <li>检出、建分支、打标签、cherry-pick、revert、合并、rebase、reset、squash、丢弃提交、编辑提交信息、比较提交，以及在代码托管平台上打开。</li>
         <li>工具栏提供 fetch、pull、push、发布分支、新建分支和 stash；stash 显示在图上。</li>
@@ -83,7 +83,7 @@
   <tr>
     <td valign="top">
       <h3>文件编辑器</h3>
-      <p>从文件树打开文件，在智能体旁边编辑。支持 35 种语言的语法高亮，语言服务器提供补全、跳转到定义、查找引用、重命名和格式化。问题直接显示在行内，<b>用智能体修复</b> 把它交给智能体。选中几行后可以 <b>询问智能体</b>；提出的修改以差异形式显示，由你 <b>应用</b> 或 <b>放弃</b>。</p>
+      <p>从文件树打开文件，在代理旁边编辑。支持 35 种语言的语法高亮，语言服务器提供补全、跳转到定义、查找引用、重命名和格式化。问题直接显示在行内，<b>用智能体修复</b> 把它交给代理。选中几行后可以 <b>询问智能体</b>；提出的修改以差异形式显示，由你 <b>应用</b> 或 <b>放弃</b>。</p>
       <ul>
         <li>用颜色显示 Git 状态的文件树，可以新建、重命名、移动、复制和删除（移到废纸篓）。</li>
         <li>多光标、列选择、按语法扩大选区、转到文件或符号、后退与前进；与上次提交对比的更改标记可以 <b>还原更改</b>。</li>
@@ -96,18 +96,18 @@
       </ul>
       <p><a href="docs/wiki/File-Editor.md">更多 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="文件编辑器在行内显示一个问题，用智能体修复把它发给智能体"></td>
+    <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="文件编辑器在行内显示一个问题，用智能体修复把它发给代理"></td>
   </tr>
   <tr>
     <td valign="top">
       <h3>终端、标签页和窗格</h3>
       <p>终端标签页基于 Ghostty 引擎，可以沿用你的 Ghostty 字体和配色。cozzle 重启或更新时终端照常运行，每个标签页按其中运行的内容命名，比如 Claude Code 或 <code>npm run dev</code>。把视图拆成多个窗格，在窗格之间拖动标签页，把几个项目同时作为工作区打开。</p>
       <ul>
-        <li>在回滚缓冲区中查找，在 cozzle 浏览器或默认浏览器中打开链接，粘贴图片让智能体读取。文件粘贴为路径，粘贴多行前会先询问。</li>
+        <li>在回滚缓冲区中查找，在 cozzle 浏览器或默认浏览器中打开链接，粘贴图片让代理读取。文件粘贴为路径，粘贴多行前会先询问。</li>
         <li>右键菜单可以复制、粘贴、清屏、拆分，或在同一文件夹打开终端；支持 <code>⌘←</code>、<code>⌥⌫</code> 等 macOS 行编辑键；字体、主题、光标、响铃、滚动和回滚缓冲区都可设置。</li>
         <li>关闭有程序在运行的标签页时会先询问。有程序在运行时退出，可以选择 <b>全部结束并退出</b> 或 <b>在后台继续</b>。</li>
         <li>标签页有四种：终端、浏览器、Git 图和文件编辑器。可以重命名、排序、复制和关闭，图标显示其中运行的内容。两侧边栏都可以调整宽度或隐藏。</li>
-        <li><b>复制标签页 ID</b> 拿到编号后，就能对智能体说“控制标签页 7”。</li>
+        <li><b>复制标签页 ID</b> 拿到编号后，就能对代理说“控制标签页 7”。</li>
         <li>命令面板可以执行任何操作，按住 <code>⌘</code> 会显示快捷键提示。</li>
       </ul>
       <p><a href="docs/wiki/Terminal.md">更多 →</a></p>
@@ -116,38 +116,38 @@
   </tr>
   <tr>
     <td valign="top">
-      <h3>审查智能体的改动</h3>
-      <p>文件树下方的 <b>AI 正在编辑</b> 列出智能体此刻正在编辑的文件，并标明是哪个智能体。每个智能体回合开始前，cozzle 会独立于 Git 历史为工作区文件保存一个检查点，所以你能看到某一回合改了什么，也能把文件恢复到之前任意一个回合。在源代码管理面板中，可以给改动的行写评论，发给最后编辑该文件的智能体。</p>
+      <h3>审查代理的改动</h3>
+      <p>文件树下方的 <b>AI 正在编辑</b> 列出代理此刻正在编辑的文件，并标明是哪个代理。每个代理回合开始前，cozzle 会独立于 Git 历史为工作区文件保存一个检查点，所以你能看到某一回合改了什么，也能把文件恢复到之前任意一个回合。在源代码管理面板中，可以给改动的行写评论，发给最后编辑该文件的代理。</p>
       <ul>
         <li>按仓库暂存、取消暂存、放弃、提交、修改上次提交、<b>提交并推送</b> 和 <b>提交并同步</b>。</li>
-        <li>拉取请求卡片显示检查、审查结论和未解决的评论，一键就能把失败日志或评论发给智能体。</li>
+        <li>拉取请求卡片显示检查、审查结论和未解决的评论，一键就能把失败日志或评论发给代理。</li>
       </ul>
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">更多 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="检查点列出某个智能体回合改动的文件，差异上的行评论被发给智能体"></td>
+    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="检查点列出某个代理回合改动的文件，差异上的行评论被发给代理"></td>
   </tr>
 </table>
 
 ### 还有这些
 
-**智能体与提醒**（[详情](docs/wiki/AI-Agents.md)）
-- 照常在 cozzle 终端里运行 `claude` 或 `codex`。cozzle 会告诉智能体如何使用浏览器、终端和编辑器，无需任何设置。
-- 每个智能体的标签页显示分支，以及 **工作中**、**等待输入** 或 **已完成** 徽标。标签页显示未读通知数，**待处理** 把所有未回答的请求汇总在通知顶部。
+**代理与提醒**（[详情](docs/wiki/AI-Agents.md)）
+- 照常在 cozzle 终端里运行 `claude` 或 `codex`。cozzle 会告诉代理如何使用浏览器、终端和编辑器，无需任何设置。
+- 每个代理的标签页显示分支，以及 **工作中**、**等待输入** 或 **已完成** 徽标。标签页显示未读通知数，**待处理** 把所有未回答的请求汇总在通知顶部。
 - 权限请求、提问和计划审批以卡片显示，可用 **允许**、**本次会话允许**、**拒绝** 或给出的选项回答，**前往终端** 跳到提问的标签页。在 macOS 和 Linux 上，系统通知里也有这些按钮（[详情](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)）。
 - 回合结束、请求和失败都有系统通知，每种通知及其声音都可单独开关（[详情](docs/wiki/Settings.md#general)）。多个标签页恢复同一个 Claude Code 会话时，只有最新的那个会报告。
-- 子智能体带着状态列在启动它的标签页下方，点击即可在负责人旁边查看只读的实时日志（[详情](docs/wiki/AI-Agents.md#subagents)）。智能体团队的成员以标签页形式在负责人旁边打开。
-- 智能体可以按 ID 控制任意标签页：输入文字、发送 Ctrl+C 等按键、等待输出、读取编辑器中未保存的文字，以及保存、重新加载或移动标签页。智能体要向不是它打开的终端输入之前，由你选择 **允许**、**在此标签页允许** 或 **拒绝**（[详情](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)）。
-- 状态栏显示每个运行中智能体的模型、剩余上下文和套餐额度：5 小时、每周、按模型的每周额度和额外用量。
-- 智能体面板显示 Claude Code 和 Codex 加载的规则、技能、子智能体、命令、MCP 服务器和钩子；会话列表可以恢复之前的会话。
-- 智能体工作时电脑不会睡眠。跳过权限确认是一个可选开关，默认关闭。
+- 子代理带着状态列在启动它的标签页下方，点击即可在负责人旁边查看只读的实时日志（[详情](docs/wiki/AI-Agents.md#subagents)）。代理团队的成员以标签页形式在负责人旁边打开。
+- 代理可以按 ID 控制任意标签页：输入文字、发送 Ctrl+C 等按键、等待输出、读取编辑器中未保存的文字，以及保存、重新加载或移动标签页。代理要向不是它打开的终端输入之前，由你选择 **允许**、**在此标签页允许** 或 **拒绝**（[详情](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)）。
+- 状态栏显示每个运行中代理的模型、剩余上下文和套餐额度：5 小时、每周、按模型的每周额度和额外用量。
+- 代理面板显示 Claude Code 和 Codex 加载的规则、技能、子代理、命令、MCP 服务器和钩子；会话列表可以恢复之前的会话。
+- 代理工作时电脑不会睡眠。跳过权限确认是一个可选开关，默认关闭。
 
 **拉取请求与议题**（[详情](docs/wiki/GitHub.md)）
 - Git 面板通过你已登录的 `gh` 显示当前分支的拉取请求，提供 **创建 PR** 和 **合并**（就地确认）。
-- **议题** 列出未关闭的议题；**开始** 会创建 worktree、打开 `#123` 标签页，并让你的智能体处理该议题。超出智能体上限的议题排队等待。
+- **议题** 列出未关闭的议题；**开始** 会创建 worktree、打开 `#123` 标签页，并让你的代理处理该议题。超出代理上限的议题排队等待。
 - GitLab（gitlab.com 和自托管）通过 `glab`，Gitea 和 Forgejo 通过 `tea`，用法相同，只是没有审查评论和日志。Bitbucket 只有链接。自托管服务器在 `gitHosts` 设置中指定；其他远程按普通 git 处理。
 
 **远程文件夹与容器**
-- **打开远程文件夹…** 通过系统的 `ssh` 打开 `user@host:/path`。终端和智能体在该主机上运行，重启后重新连接；文件、搜索和源代码管理面板、文件编辑器和 Git 图也通过同一连接在服务器上工作（[详情](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
+- **打开远程文件夹…** 通过系统的 `ssh` 打开 `user@host:/path`。终端和代理在该主机上运行，重启后重新连接；文件、搜索和源代码管理面板、文件编辑器和 Git 图也通过同一连接在服务器上工作（[详情](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
 - **在容器中新建智能体** 在 `docker` 或 `podman` 中运行 Claude Code 或 Codex，只挂载工作区文件夹：不挂主目录、SSH 密钥或其他仓库，去掉所有 capability，登录状态保存在卷中（[详情](docs/wiki/Agent-Containers.md)）。
 
 **搜索**（[详情](docs/wiki/Side-Panels.md#search)）
@@ -158,15 +158,15 @@
 - 界面提供 8 种语言，跟随系统语言。系统开启“减少动态效果”时，动画会关闭。
 - **权限** 显示 cozzle 在 macOS 上可以使用哪些项目；**摄像头** 和 **麦克风** 会先向 macOS 申请，供需要它们的网站使用。
 - **立即更新** 下载新版本，校验签名和校验和，然后回到原来的状态重启，终端继续运行（[详情](docs/wiki/Security-and-Privacy.md#update-signatures)）。
-- cozzle 崩溃或卡住时，会在你的电脑上保存一份报告，不发送任何内容，并在下次启动时提供这个文件，方便你附到 issue 上（[详情](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)）。
+- cozzle 崩溃或卡住时，会在你的电脑上保存一份报告，不发送任何内容，并在下次启动时提供这个文件，方便你附到议题上（[详情](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)）。
 
 cozzle 发出的每个网络请求都列在[企业为什么可以放心使用 cozzle](#enterprise)中。
 
-## 支持的智能体
+## 支持的代理
 
-在 cozzle 终端里运行以下智能体时，cozzle 能识别它们；安装和登录需要你自己完成。每个智能体都会在标签页上显示名字、带 **工作中** 徽标，工作期间电脑不会睡眠，并且在它通过钩子、通知或终端响铃找你时显示 **等待输入**。下表根据各智能体公开的文档，列出 cozzle 还能为它做什么。
+在 cozzle 终端里运行以下代理时，cozzle 能识别它们；安装和登录需要你自己完成。每个代理都会在标签页上显示名字、带 **工作中** 徽标，工作期间电脑不会睡眠，并且在它通过钩子、通知或终端响铃找你时显示 **等待输入**。下表根据各代理公开的文档，列出 cozzle 还能为它做什么。
 
-| 智能体 | 命令 | 工作中 / 等待输入的依据 | 权限请求 | 状态栏 | 重启后 | 是否了解 cozzle 命令 |
+| 代理 | 命令 | 工作中 / 等待输入的依据 | 权限请求 | 状态栏 | 重启后 | 是否了解 cozzle 命令 |
 |---|---|---|---|---|---|---|
 | **Claude Code** | `claude` | 自身状态和钩子 | 卡片：允许、拒绝或选择选项 | 模型、上下文、套餐额度 | 同一会话 | 是 |
 | **Codex** | `codex` | 输出和它的通知 | 在终端中 | 模型、上下文、额度 | 同一会话 | 是 |
@@ -181,11 +181,11 @@ cozzle 发出的每个网络请求都列在[企业为什么可以放心使用 co
 | **Kiro CLI** | `kiro-cli` | 输出，开启后还有通知 | 在终端中 | — | 最近的会话 | — |
 | **Crush** | `crush` | 输出，开启后还有通知 | 在终端中 | — | — | — |
 
-侧边栏中的子智能体只对 Claude Code 和 Codex 显示。cozzle 只在启动时通过它自己的文件交出钩子，从不修改你的智能体配置或仓库。各智能体的具体接入方式：[Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels)。
+侧边栏中的子代理只对 Claude Code 和 Codex 显示。cozzle 只在启动时通过它自己的文件交出钩子，从不修改你的代理配置或仓库。各代理的具体接入方式：[Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels)。
 
-## 面向智能体的 cozzle CLI
+## 面向代理的 cozzle CLI
 
-`cozzle` 是一个在 cozzle 终端内控制应用的命令，可以操作标签页、浏览器、文件、worktree 和通知。在 cozzle 终端里启动 `claude` 或 `codex` 时，智能体会自动拿到这个命令和它的指南。例如，`cozzle browser open http://localhost:3000` 会在你看到的浏览器标签页里打开页面。
+`cozzle` 是一个在 cozzle 终端内控制应用的命令，可以操作标签页、浏览器、文件、worktree 和通知。在 cozzle 终端里启动 `claude` 或 `codex` 时，代理会自动拿到这个命令和它的指南。例如，`cozzle browser open http://localhost:3000` 会在你看到的浏览器标签页里打开页面。
 
 全部命令见 wiki 的 [cozzle CLI](docs/wiki/Cozzle-CLI.md) 页面。
 
@@ -221,7 +221,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 | 用新终端向右 / 向下拆分 | `⌘D` / `⇧⌘D` |
 | 下一个 / 上一个标签页 | `⇧⌘]` / `⇧⌘[` |
 | 跳到标签页 1–10 / 工作区 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
-| 文件 / 源代码管理 / 搜索 / 智能体 | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| 文件 / 源代码管理 / 搜索 / 代理 | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | 询问智能体（在编辑器中） | `⇧⌘I` |
 | 设置 | `⌘,` |
 
@@ -230,12 +230,12 @@ brew install --cask teambuzzle/cozzle/cozzle
 <a id="enterprise"></a>
 ## 企业为什么可以放心使用 cozzle
 
-**本地优先。** cozzle 完全在你的机器上运行。没有 cozzle 账号，也没有 cozzle 服务器，它不会上传你的代码、文件、终端输出或提示词。智能体发给各自服务商的内容，只在你和这些工具之间；cozzle 既不代理，也不记录。
+**本地优先。** cozzle 完全在你的机器上运行。没有 cozzle 账号，也没有 cozzle 服务器，它不会上传你的代码、文件、终端输出或提示词。代理发给各自服务商的内容，只在你和这些工具之间；cozzle 既不转发，也不记录。
 
 **没有遥测。** 源码中没有任何分析、使用跟踪或崩溃上报。所有对外请求都列在下面，你可以自行核对。
 
 <a id="network-access"></a>
-**完整的网络访问清单。** 除了你（或智能体）在浏览器标签页中打开的页面，cozzle 只会发出以下请求：
+**完整的网络访问清单。** 除了你（或代理）在浏览器标签页中打开的页面，cozzle 只会发出以下请求：
 
 | 时机 | 请求 | 发送内容 |
 |---|---|---|
@@ -247,19 +247,19 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 **CLI 仅限本地，范围受控。** `cozzle` 命令只能在这台电脑上访问应用，并使用一个只有 cozzle 打开的终端才拿得到的随机令牌。其他电脑访问不到，没有令牌的请求会被拒绝。（[详情](docs/wiki/Security-and-Privacy.md#the-cozzle-cli-channel)）
 
-**有意不支持手机远程控制。** cozzle 没有用来从手机或其他网络操控智能体的移动应用、中继服务器或配对功能。这类功能需要一个云中继或开放端口，能向存有你代码和凭据的终端输入内容，所以 cozzle 不做。所有操作都在运行它的那台电脑上完成。
+**有意不支持手机远程控制。** cozzle 没有用来从手机或其他网络操控代理的移动应用、中继服务器或配对功能。这类功能需要一个云中继或开放端口，能向存有你代码和凭据的终端输入内容，所以 cozzle 不做。所有操作都在运行它的那台电脑上完成。
 
 **更新经过签名。** 每个版本的校验和文件都用团队自己的密钥签名，签名或校验和对不上的更新，cozzle 一律拒绝。（[详情](docs/wiki/Security-and-Privacy.md#update-signatures)）
 
 **cozzle 在磁盘上保存什么。** 设置、用于恢复的状态，以及让你保持登录的浏览器 Cookie 和网站数据。cozzle 从不保存 Claude 或 Codex 的令牌或密钥。设置 → 浏览器 → 高级 → 网站数据 → **清除…** 可以删除浏览器数据。（[全部文件](docs/wiki/Security-and-Privacy.md#what-stays-on-disk)）
 
-**智能体看不到已保存的密码。** 在 macOS 上，密码保存在钥匙串中，条目归保存它的应用所有。在 Linux 和 Windows 上，以同一用户身份运行的任何程序都能读取系统的密码存储，所以 cozzle 把登录信息放在自己的保险库里，加密保存，用主密码解锁。智能体可以在完全匹配的网站上填入登录信息，但读不到内容；通行密钥请求只有你能发起。（[详情](docs/wiki/Browser.md#saved-logins)）
+**代理看不到已保存的密码。** 在 macOS 上，密码保存在钥匙串中，条目归保存它的应用所有。在 Linux 和 Windows 上，以同一用户身份运行的任何程序都能读取系统的密码存储，所以 cozzle 把登录信息放在自己的保险库里，加密保存，用主密码解锁。代理可以在完全匹配的网站上填入登录信息，但读不到内容；通行密钥请求只有你能发起。（[详情](docs/wiki/Browser.md#saved-logins)）
 
-**智能体权限由你掌控。** 跳过权限确认默认关闭，只有你能在设置中开启。项目自带的设置文件可以把它关掉，但永远不能打开。（[详情](docs/wiki/AI-Agents.md#skip-permission-prompts)）
+**代理权限由你掌控。** 跳过权限确认默认关闭，只有你能在设置中开启。项目自带的设置文件可以把它关掉，但永远不能打开。（[详情](docs/wiki/AI-Agents.md#skip-permission-prompts)）
 
-**智能体读到的内容一律当作数据。** 网页、文件、终端输出和其他智能体的输出里，可能藏着为操纵智能体而写的文字。cozzle 的指南要求智能体只听你的指示，遇到来自内容的请求，先问你再行动。（[详情](docs/wiki/Security-and-Privacy.md#content-that-agents-read)）
+**代理读到的内容一律当作数据。** 网页、文件、终端输出和其他代理的输出里，可能藏着为操纵代理而写的文字。cozzle 的指南要求代理只听你的指示，遇到来自内容的请求，先问你再行动。（[详情](docs/wiki/Security-and-Privacy.md#content-that-agents-read)）
 
-**智能体启动智能体有上限。** 一次请求最多启动 4 个智能体，每个仓库最多保留 8 个这样产生的 worktree，而且每当有智能体启动其他智能体，你都会收到通知。任务以数据形式传递，绝不会当作命令执行。（[详情](docs/wiki/Security-and-Privacy.md#agents-started-on-a-task)）
+**代理启动代理有上限。** 一次请求最多启动 4 个代理，每个仓库最多保留 8 个这样产生的 worktree，而且每当有代理启动其他代理，你都会收到通知。任务以数据形式传递，绝不会当作命令执行。（[详情](docs/wiki/Security-and-Privacy.md#agents-started-on-a-task)）
 
 **用智能体修复和询问智能体只在你点击时发送代码。** 一次性回答可以读取文件，但不能运行命令，也不能修改文件；默认 3 分钟后停止，提出的修改只有在你点击 **应用** 后才会生效。（[详情](docs/wiki/Security-and-Privacy.md#fix-with-agent-and-ask-agent)）
 
@@ -281,10 +281,10 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 ## 面向组织
 
-- **由 IT 团队固定的设置。** 通过 MDM 下发的 macOS 配置描述文件、Windows 注册表项或 Linux 文件，可以关闭跳过权限确认、扩展、用户脚本、已保存的登录、更新检查、用智能体修复 / 询问智能体、远程文件夹和设计模式，让 **代理使用存储的登录信息前询问** 保持开启，并限定 cozzle 配合哪些智能体、一次最多启动几个。这些设置行会显示 **由你的组织管理**，用户无法更改。
+- **由 IT 团队固定的设置。** 通过 MDM 下发的 macOS 配置描述文件、Windows 注册表项或 Linux 文件，可以关闭跳过权限确认、扩展、用户脚本、已保存的登录、更新检查、用智能体修复 / 询问智能体、远程文件夹和设计模式，让 **代理使用存储的登录信息前询问** 保持开启，并限定 cozzle 配合哪些代理、一次最多启动几个。这些设置行会显示 **由你的组织管理**，用户无法更改。
 - **可验证的下载。** 每个发布文件都带有 GitHub 构建来源证明（`gh attestation verify <file> -R teamBuzzle/cozzle`）和签名的校验和，因此即使还没有平台代码签名，安全团队也能批准使用 cozzle（[详情](docs/wiki/Security-and-Privacy.md#update-signatures)）。
-- **本地审计日志。** 智能体的每个操作（命令、打开的页面、权限回答、登录填充、worktree 合并）记一行，写入只留在本机的文件。密码和输入的文字从不写入。
-- **在公司代理后面也能用。** 终端保留你的代理和证书设置，cozzle 自己的更新检查遵循系统代理。
+- **本地审计日志。** 代理的每个操作（命令、打开的页面、权限回答、登录填充、worktree 合并）记一行，写入只留在本机的文件。密码和输入的文字从不写入。
+- **在公司代理服务器后面也能用。** 终端保留你的代理服务器和证书设置，cozzle 自己的更新检查遵循系统的代理服务器设置。
 
 设置方法和示例文件：[For organizations](docs/wiki/For-Organizations.md)。用于安全问卷：[Enterprise and security review](docs/wiki/Enterprise-and-Security-Review.md)。
 
@@ -304,21 +304,21 @@ cargo build --release                        # 生成 target/release/cozzle 和 
 ## 平台支持
 
 - **macOS** 是主要平台，团队在上面开发，每天都在用。
-- **Linux**（x86_64、aarch64）**和 Windows**（x86_64）同样是一等支持：每次推送到 `main`、每个拉取请求以及每周，CI 都会构建和测试它们。终端、智能体、Git、文件、浏览器、**立即更新**（就地替换并校验签名）、防止睡眠、通知和已保存的登录，用起来和 macOS 一样。
-- **仅限 macOS：** 设计模式、浏览器扩展、页面对话框卡片、`browser screenshot`、保存密码提示条、智能体使用已保存登录前的确认卡片，以及菜单栏。在 Windows 上没有终端宿主，所以通知没有按钮，退出应用时终端也会结束。
-- 智能体集成需要 zsh、bash 或 sh。界面提供英语、韩语、日语、简体中文、西班牙语、葡萄牙语（巴西）、德语和法语，在 设置 → 通用 → 语言 中选择。
+- **Linux**（x86_64、aarch64）**和 Windows**（x86_64）同样是一等支持：每次推送到 `main`、每个拉取请求以及每周，CI 都会构建和测试它们。终端、代理、Git、文件、浏览器、**立即更新**（就地替换并校验签名）、防止睡眠、通知和已保存的登录，用起来和 macOS 一样。
+- **仅限 macOS：** 设计模式、浏览器扩展、页面对话框卡片、`browser screenshot`、保存密码提示条、代理使用已保存登录前的确认卡片，以及菜单栏。在 Windows 上通知没有按钮；由于没有终端宿主，退出应用时终端也会结束。
+- 代理集成需要 zsh、bash 或 sh。界面提供英语、韩语、日语、简体中文、西班牙语、葡萄牙语（巴西）、德语和法语，在 设置 → 通用 → 语言 中选择。
 
 完整表格：[Platform support](docs/wiki/Platform-Support.md)。
 
 ## 贡献与反馈
 
-cozzle 由 Buzzle 团队开发，欢迎任何人提交拉取请求。较大的改动请先开 issue 商定方案，再按[拉取请求步骤](CONTRIBUTING.md#pull-requests)提交。你也可以[提交 issue](https://github.com/teamBuzzle/cozzle/issues/new/choose)，报告错误、提出功能需求或提问，用什么语言都可以。使用指南在 [wiki](https://github.com/teamBuzzle/cozzle/wiki)。
+cozzle 由 Buzzle 团队开发，欢迎任何人提交拉取请求。较大的改动请先开议题商定方案，再按[拉取请求步骤](CONTRIBUTING.md#pull-requests)提交。你也可以[提交议题](https://github.com/teamBuzzle/cozzle/issues/new/choose)，报告错误、提出功能需求或提问，用什么语言都可以。使用指南在 [wiki](https://github.com/teamBuzzle/cozzle/wiki)。
 
 cozzle 运行在你的终端、浏览器会话和凭据旁边，所以外部拉取请求的每一行都由团队成员审查，也只有团队成员能合并。这样供应链保持封闭，隐私承诺也始终可以核实；同时 MIT 许可证仍然允许你审计、fork 和修改一切。[了解更多](CONTRIBUTING.md#why-cozzle-works-this-way)。
 
 Buzzle 团队自 2022 年 2 月起持续开发和运营 Buzzle，cozzle 就是团队每天做这件事时用的工具。正因为团队自己离不开它，它会一直得到维护：频繁发布签名版本，每周检查依赖和上游变化，许可证也让你的组织随时可以自行构建并签名一份副本。[详情](SECURITY.md#who-maintains-cozzle-and-for-how-long)。
 
-安全漏洞请通过[安全公告](https://github.com/teamBuzzle/cozzle/security/advisories/new)私下报告，不要提交公开 issue。另见 [SECURITY.md](SECURITY.md) 和 [CONTRIBUTING.md](CONTRIBUTING.md)。
+安全漏洞请通过[安全公告](https://github.com/teamBuzzle/cozzle/security/advisories/new)私下报告，不要提交公开议题。另见 [SECURITY.md](SECURITY.md) 和 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 项目文档：[治理](GOVERNANCE.md)、[行为准则](CODE_OF_CONDUCT.md)、[路线图](ROADMAP.md)、[架构](docs/ARCHITECTURE.md)、[保障案例](docs/ASSURANCE_CASE.md)。
 

@@ -16,7 +16,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-**cozzle es un espacio de trabajo de escritorio para quien programa con agentes: tú y Claude Code, Codex u otro agente de terminal compartís una sola ventana con terminales, un navegador, el historial de Git y los archivos.**
+**cozzle es un espacio de trabajo de escritorio para quien programa con agentes: tú y Claude Code, Codex u otro agente de terminal comparten una sola ventana con terminales, un navegador, el historial de Git y los archivos.**
 
 Es un entorno de desarrollo agéntico (ADE, Agentic Development Environment) que el equipo de Buzzle construye en Rust con [gpui](https://www.gpui.rs/). Todo se ejecuta en tu equipo.
 
@@ -43,7 +43,7 @@ Es un entorno de desarrollo agéntico (ADE, Agentic Development Environment) que
       <ul>
         <li><b>Tomar este archivo</b> copia un solo archivo de otro intento.</li>
         <li><b>Fusionar y cerrar worktree</b> trae la rama de vuelta y limpia; <b>Cerrar worktree</b> conserva la rama.</li>
-        <li>Un conflicto detiene todo y abre el grafo de Git. El trabajo sin confirmar nunca se descarta sin preguntarte.</li>
+        <li>Si hay un conflicto, todo se detiene y se abre el grafo de Git. El trabajo sin confirmar nunca se descarta sin preguntarte.</li>
         <li>Los agentes pueden crear y fusionar worktrees por su cuenta con la CLI de cozzle.</li>
       </ul>
       <p><a href="docs/wiki/Workspaces-and-Tabs.md#worktree-per-agent">Más →</a></p>
@@ -148,7 +148,7 @@ Es un entorno de desarrollo agéntico (ADE, Agentic Development Environment) que
 
 **Carpetas remotas y contenedores**
 - **Abrir carpeta remota…** abre `usuario@host:/ruta` con el `ssh` de tu sistema. Las terminales y los agentes se ejecutan en ese host y se reconectan tras un reinicio, y los paneles Archivos, Búsqueda y Control de código fuente, el editor y el grafo de Git trabajan en el servidor por la misma conexión ([detalles](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
-- **Nuevo agente en contenedor** ejecuta Claude Code o Codex en `docker` o `podman` con solo la carpeta del espacio de trabajo montada: sin carpeta personal, claves SSH ni otros repositorios, sin ninguna capability, y la sesión guardada en un volumen ([detalles](docs/wiki/Agent-Containers.md)).
+- **Nuevo agente en contenedor** ejecuta Claude Code o Codex en `docker` o `podman` con solo la carpeta del espacio de trabajo montada: sin carpeta personal, claves SSH ni otros repositorios, sin ninguna capability del sistema, y el inicio de sesión guardado en un volumen ([detalles](docs/wiki/Agent-Containers.md)).
 
 **Búsqueda** ([detalles](docs/wiki/Side-Panels.md#search))
 - Busca en todo el espacio de trabajo mientras escribes, con coincidencia de mayúsculas, palabra completa, expresiones regulares y filtros para incluir o excluir. Reemplaza una coincidencia, un archivo o todo.
@@ -164,7 +164,7 @@ Cada petición de red que hace cozzle está listada en [Por qué las empresas pu
 
 ## Agentes compatibles
 
-cozzle reconoce estos agentes cuando los ejecutas en una terminal de cozzle; la instalación y el inicio de sesión corren de tu cuenta. Todos reciben su nombre en la pestaña, la insignia **Trabajando**, el equipo despierto mientras trabajan y **Esperando respuesta** cuando te piden algo mediante sus hooks, una notificación o la campana de la terminal. La tabla muestra qué más hace cozzle con cada uno, según lo que documenta el agente.
+cozzle reconoce estos agentes cuando los ejecutas en una terminal de cozzle; la instalación y el inicio de sesión corren por tu cuenta. Todos reciben su nombre en la pestaña, la insignia **Trabajando**, el equipo despierto mientras trabajan y **Esperando respuesta** cuando te piden algo mediante sus hooks, una notificación o la campana de la terminal. La tabla muestra qué más hace cozzle con cada uno, según lo que documenta el agente.
 
 | Agente | Comando | Trabajando / Esperando respuesta según | Solicitudes de permiso | Barra de estado | Tras un reinicio | Conoce los comandos de cozzle |
 |---|---|---|---|---|---|---|
@@ -235,7 +235,7 @@ Todos los atajos, con las teclas para Linux y Windows, están en [Keyboard short
 **Sin telemetría.** El código no contiene analítica, seguimiento de uso ni informes de fallos. Todas las peticiones salientes están listadas abajo, así que puedes comprobarlo.
 
 <a id="network-access"></a>
-**Acceso a la red, al completo.** Aparte de las páginas que tú (o un agente) abráis en una pestaña de navegador, cozzle solo hace estas peticiones:
+**Acceso a la red, al completo.** Aparte de las páginas que tú (o un agente) abran en una pestaña de navegador, cozzle solo hace estas peticiones:
 
 | Cuándo | Petición | Qué se envía |
 |---|---|---|
@@ -267,11 +267,11 @@ Todos los atajos, con las teclas para Linux y Windows, están en [Keyboard short
 
 **Acciones de Git prudentes.** El grafo de Git pregunta antes de un hard reset, de un push forzado y de cada borrado de rama o tag. El push forzado usa solo la forma segura, que se niega a sobrescribir commits remotos que aún no has traído. ([detalles](docs/wiki/Security-and-Privacy.md#git-graph))
 
-**Código abierto, con licencia permisiva.** cozzle es un único código Rust bajo la [licencia MIT](LICENSE) que puedes leer, compilar y auditar tú mismo. Las empresas pueden usarlo de forma interna o comercial, modificarlo y redistribuirlo sin tarifas, registros ni recuento de puestos, y nunca tienen que publicar su propio código. La única condición es conservar el aviso de copyright y de licencia en las copias; se ofrece tal cual, sin garantía. Ninguna dependencia es solo GPL. ([detalles](docs/wiki/Security-and-Privacy.md#license))
+**Código abierto, con licencia permisiva.** cozzle es una única base de código en Rust bajo la [licencia MIT](LICENSE) que puedes leer, compilar y auditar tú mismo. Las empresas pueden usarlo de forma interna o comercial, modificarlo y redistribuirlo sin tarifas, registros ni recuento de puestos, y nunca tienen que publicar su propio código. La única condición es conservar el aviso de copyright y de licencia en las copias; se ofrece tal cual, sin garantía. Ninguna dependencia es solo GPL. ([detalles](docs/wiki/Security-and-Privacy.md#license))
 
 ## Cómo se comprueba cozzle
 
-- **Cada push y pull request** compila y prueba cozzle en macOS, Linux y Windows, y ejecuta Clippy tratando las advertencias como errores.
+- **Con cada push y cada pull request** se compila y se prueba cozzle en macOS, Linux y Windows, y se ejecuta Clippy tratando las advertencias como errores.
 - **Las dependencias** vienen solo de crates.io y se comprueban con cargo-deny contra la base de avisos de RustSec y una lista de licencias compatibles con MIT. Dependabot propone actualizaciones cada semana.
 - **El análisis estático** corre con CodeQL, y OpenSSF Scorecard puntúa cada semana las prácticas de seguridad del repositorio (insignia de arriba).
 - **Las pruebas de propiedades y el fuzzing** lanzan entradas aleatorias contra los analizadores que leen datos externos (salida de Git, respuestas de servidores, URL remotas, fragmentos), para que una entrada malformada no pueda tumbar la app. El fuzzing se ejecuta en cada pull request y cada semana.

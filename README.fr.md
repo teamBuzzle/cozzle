@@ -43,7 +43,7 @@ C'est un environnement de développement agentique (ADE, Agentic Development Env
       <ul>
         <li><b>Prendre ce fichier</b> copie un seul fichier depuis une autre tentative.</li>
         <li><b>Fusionner et fermer le worktree</b> ramène une branche dans le dépôt et fait le ménage ; <b>Fermer le worktree</b> conserve la branche.</li>
-        <li>En cas de conflit, tout s'arrête et le graphe Git s'ouvre. Le travail non validé n'est jamais jeté sans qu'on vous demande.</li>
+        <li>En cas de conflit, tout s'arrête et le graphe Git s'ouvre. Le travail non validé n'est jamais jeté sans vous demander.</li>
         <li>Les agents peuvent eux-mêmes créer et fusionner des worktrees avec la CLI cozzle.</li>
       </ul>
       <p><a href="docs/wiki/Workspaces-and-Tabs.md#worktree-per-agent">En savoir plus →</a></p>
@@ -181,7 +181,7 @@ cozzle reconnaît ces agents quand vous les lancez dans un terminal cozzle ; c'e
 | **Kiro CLI** | `kiro-cli` | La sortie, et les notifications une fois activées | Dans le terminal | — | Dernière session | — |
 | **Crush** | `crush` | La sortie, et les notifications une fois activées | Dans le terminal | — | — | — |
 
-Les sous-agents de la barre latérale s'affichent pour Claude Code et Codex. cozzle ne transmet ses hooks qu'au lancement, par des fichiers qui lui appartiennent, et ne modifie jamais la configuration de votre agent ni le dépôt. Le branchement de chaque agent est détaillé dans [Niveaux de prise en charge des agents](docs/wiki/AI-Agents.md#agent-support-levels).
+Les sous-agents de la barre latérale s'affichent pour Claude Code et Codex. cozzle ne transmet ses hooks qu'au lancement, par des fichiers qui lui appartiennent, et ne modifie jamais la configuration de votre agent ni le dépôt. Le branchement de chaque agent est détaillé dans [Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels).
 
 ## CLI cozzle pour les agents
 
@@ -308,17 +308,17 @@ Sur macOS, `scripts/bundle-dev.sh release` compile et ouvre une `cozzle.app` de 
 - **Uniquement sur macOS :** le mode design, les extensions du navigateur, les cartes de dialogue des pages, `browser screenshot`, la barre d'enregistrement des mots de passe, la carte de demande avant que les agents utilisent les identifiants enregistrés, et la barre des menus. Sous Windows, les notifications n'ont pas de boutons et les terminaux s'arrêtent quand l'app se ferme, faute d'hôte de terminaux.
 - L'intégration des agents nécessite zsh, bash ou sh. L'interface existe en anglais, coréen, japonais, chinois simplifié, espagnol, portugais du Brésil, allemand et français ; choisissez-la dans Réglages → Général → Langue.
 
-Tableau complet : [Plateformes prises en charge](docs/wiki/Platform-Support.md).
+Tableau complet : [Platform support](docs/wiki/Platform-Support.md).
 
 ## Contribuer et donner son avis
 
-cozzle est développé par l'équipe Buzzle, et les pull requests de tout le monde sont les bienvenues. Pour un changement important, ouvrez d'abord une issue afin de vous accorder sur l'approche, puis suivez les [étapes des pull requests](CONTRIBUTING.md#pull-requests). Vous pouvez aussi [ouvrir une issue](https://github.com/teamBuzzle/cozzle/issues/new/choose) pour un bug, une demande de fonctionnalité ou une question, dans la langue de votre choix. Les guides d'utilisation se trouvent dans le [wiki](https://github.com/teamBuzzle/cozzle/wiki).
+cozzle est développé par l'équipe Buzzle, et les pull requests de tout le monde sont les bienvenues. Pour un changement important, ouvrez d'abord un ticket afin de vous accorder sur l'approche, puis suivez les [étapes des pull requests](CONTRIBUTING.md#pull-requests). Vous pouvez aussi [ouvrir un ticket](https://github.com/teamBuzzle/cozzle/issues/new/choose) pour un bug, une demande de fonctionnalité ou une question, dans la langue de votre choix. Les guides d'utilisation se trouvent dans le [wiki](https://github.com/teamBuzzle/cozzle/wiki).
 
 cozzle tourne à côté de vos terminaux, de vos sessions de navigateur et de vos identifiants : un membre de l'équipe relit donc chaque ligne d'une pull request externe, et seule l'équipe fusionne. La chaîne d'approvisionnement reste ainsi fermée et les promesses de confidentialité vérifiables, tandis que la licence MIT vous laisse toujours auditer, forker et tout modifier. [En savoir plus](CONTRIBUTING.md#why-cozzle-works-this-way).
 
 L'équipe Buzzle développe et exploite Buzzle sans interruption depuis février 2022, et cozzle est l'outil dont elle se sert chaque jour pour cela. Il est maintenu parce que l'équipe en dépend : des versions signées fréquentes, une vérification hebdomadaire des dépendances et des changements en amont, et une licence qui permet à votre organisation de compiler et signer sa propre copie à tout moment. [Détails](SECURITY.md#who-maintains-cozzle-and-for-how-long).
 
-Signalez les vulnérabilités de sécurité en privé via un [avis de sécurité](https://github.com/teamBuzzle/cozzle/security/advisories/new), et non dans une issue publique. Voir [SECURITY.md](SECURITY.md) et [CONTRIBUTING.md](CONTRIBUTING.md).
+Signalez les vulnérabilités de sécurité en privé via un [avis de sécurité](https://github.com/teamBuzzle/cozzle/security/advisories/new), et non dans un ticket public. Voir [SECURITY.md](SECURITY.md) et [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Documents du projet : [Gouvernance](GOVERNANCE.md), [Code de conduite](CODE_OF_CONDUCT.md), [Feuille de route](ROADMAP.md), [Architecture](docs/ARCHITECTURE.md), [Dossier d'assurance](docs/ASSURANCE_CASE.md).
 

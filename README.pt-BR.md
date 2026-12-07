@@ -18,7 +18,7 @@
 
 **O cozzle é um espaço de trabalho para desktop feito para quem programa com agentes: você e o Claude Code, o Codex ou outro agente de terminal dividem uma única janela com terminais, um navegador, o histórico do Git e os arquivos.**
 
-É um ambiente de desenvolvimento agêntico (ADE, Agentic Development Environment), feito pelo time Buzzle em Rust com [gpui](https://www.gpui.rs/). Tudo roda no seu computador.
+É um ambiente de desenvolvimento agêntico (ADE, Agentic Development Environment), feito pela equipe Buzzle em Rust com [gpui](https://www.gpui.rs/). Tudo roda no seu computador.
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="Um agente marca um botão que transborda na página, corrige e confere; vários agentes mostram seu estado lado a lado; um pedido de permissão é respondido em um cartão"></p>
 
@@ -29,7 +29,7 @@
 - **Veja o agente trabalhar.** Quando um agente testa uma página, ele usa a aba do navegador que está na sua frente. Você vê cada clique, e o agente pode desenhar uma caixa em volta do que quer mostrar.
 - **Dê uma tarefa para vários agentes e fique com o melhor resultado.** Cada agente ganha o próprio git worktree, então as tentativas nunca se atropelam. Compare lado a lado, faça o merge da que você gostou e feche o resto.
 - **Saiba qual agente precisa de você.** A aba que espera por você fica amarela na barra lateral, e os pedidos de permissão chegam num cartão que você responde sem caçar o terminal.
-- **Confira o que mudou antes de aceitar.** O cozzle salva os arquivos antes de cada vez do agente, lista os arquivos que um agente está editando agora e deixa você comentar linhas do diff para o agente.
+- **Confira o que mudou antes de aceitar.** O cozzle salva os arquivos antes de cada turno do agente, lista os arquivos que um agente está editando agora e deixa você comentar linhas do diff para o agente.
 - **Continue de onde parou.** Os terminais continuam rodando quando o cozzle reinicia ou se atualiza. Workspaces, abas e páginas do navegador voltam, e os agentes retomam a sessão.
 - **Seu código fica com você.** Sem conta, sem servidor do cozzle e sem telemetria. A licença é MIT.
 
@@ -117,14 +117,14 @@
   <tr>
     <td valign="top">
       <h3>Revise o que os agentes mudaram</h3>
-      <p><b>IA editando</b>, abaixo da árvore de arquivos, lista os arquivos que um agente está editando agora, com o nome do agente. Antes de cada vez do agente, o cozzle salva um ponto de restauração dos arquivos do workspace, separado do seu histórico do Git, para você ver o que uma vez mudou e voltar os arquivos para qualquer vez anterior. No painel Controle de Código-Fonte, você pode comentar linhas de uma alteração e enviar os comentários ao agente que editou o arquivo por último.</p>
+      <p><b>IA editando</b>, abaixo da árvore de arquivos, lista os arquivos que um agente está editando agora, com o nome do agente. Antes de cada turno do agente, o cozzle salva um ponto de restauração dos arquivos do workspace, separado do seu histórico do Git, para você ver o que um turno mudou e voltar os arquivos para qualquer turno anterior. No painel Controle de Código-Fonte, você pode comentar linhas de uma alteração e enviar os comentários ao agente que editou o arquivo por último.</p>
       <ul>
         <li>Stage, unstage, descartar, commit, amend, <b>Commit e enviar</b> e <b>Commit e sincronizar</b> por repositório.</li>
         <li>O cartão do pull request mostra os checks, a decisão de revisão e os comentários em aberto, e envia ao agente, com um clique, o log de um check com falha ou os comentários.</li>
       </ul>
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">Mais →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Os pontos de restauração listam os arquivos que uma vez do agente alterou, e um comentário de linha no diff é enviado ao agente"></td>
+    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Os pontos de restauração listam os arquivos que um turno do agente alterou, e um comentário de linha no diff é enviado ao agente"></td>
   </tr>
 </table>
 
@@ -134,7 +134,7 @@
 - Rode `claude` ou `codex` em um terminal do cozzle, como sempre. O cozzle explica ao agente como usar o navegador, os terminais e o editor; não há nada para configurar.
 - A aba de cada agente mostra o branch e um selo **Trabalhando**, **Aguardando Resposta** ou **Concluído**. As abas contam as notificações não lidas, e **Pendentes** reúne todos os pedidos em aberto no topo das Notificações.
 - Pedidos de permissão, perguntas e aprovações de plano aparecem num cartão com **Permitir**, **Permitir na sessão**, **Negar** ou as opções, e **Ir para o terminal** leva você até a aba que perguntou. No macOS e no Linux, a notificação do sistema também tem os botões ([detalhes](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
-- Notificações do sistema para vezes concluídas, pedidos e falhas, com cada tipo e o som podendo ser desligados ([detalhes](docs/wiki/Settings.md#general)). Quando várias abas retomam a mesma sessão do Claude Code, só a mais recente avisa.
+- Notificações do sistema para turnos concluídos, pedidos e falhas, com cada tipo e o som podendo ser desligados ([detalhes](docs/wiki/Settings.md#general)). Quando várias abas retomam a mesma sessão do Claude Code, só a mais recente avisa.
 - Os subagentes aparecem abaixo da aba que os iniciou, com o estado, e um clique mostra o registro ao vivo, somente leitura, ao lado do principal ([detalhes](docs/wiki/AI-Agents.md#subagents)). Os colegas de uma equipe de agentes abrem como abas ao lado do líder.
 - Os agentes controlam qualquer aba pelo ID: digitam, enviam teclas como Ctrl+C, esperam uma saída, leem o texto não salvo de um editor, e salvam, recarregam ou movem abas. Antes que um agente digite em um terminal que ele não abriu, você escolhe **Permitir**, **Permitir nesta aba** ou **Negar** ([detalhes](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - A barra de status mostra o modelo, o contexto restante e os limites do plano de cada agente em execução: 5 horas, semanal, semanal por modelo e uso extra.
@@ -148,7 +148,7 @@
 
 **Pastas remotas e contêineres**
 - **Abrir Pasta Remota…** abre `usuario@host:/caminho` pelo `ssh` do sistema. Terminais e agentes rodam nesse host e se reconectam depois de reiniciar, e os painéis Arquivos, Busca e Controle de Código-Fonte, o editor de arquivos e o grafo do Git trabalham no servidor pela mesma conexão ([detalhes](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
-- **Novo agente em contêiner** roda o Claude Code ou o Codex em `docker` ou `podman` com só a pasta do workspace montada: sem pasta pessoal, chaves SSH ou outros repositórios, sem nenhuma capability, e o login guardado em um volume ([detalhes](docs/wiki/Agent-Containers.md)).
+- **Novo agente em contêiner** roda o Claude Code ou o Codex em `docker` ou `podman` com só a pasta do workspace montada: sem pasta pessoal, chaves SSH ou outros repositórios, com todas as capabilities removidas, e o login guardado em um volume ([detalhes](docs/wiki/Agent-Containers.md)).
 
 **Busca** ([detalhes](docs/wiki/Side-Panels.md#search))
 - Busque em todo o workspace enquanto digita, com diferenciação de maiúsculas, palavra inteira, expressões regulares e filtros para incluir ou excluir. Substitua uma ocorrência, um arquivo ou tudo.
@@ -249,7 +249,7 @@ Todos os atalhos, com as teclas para Linux e Windows, estão em [Keyboard shortc
 
 **Sem controle remoto pelo celular, de propósito.** O cozzle não tem app móvel, servidor de retransmissão nem pareamento para comandar seus agentes de um telefone ou de outra rede. Um recurso assim exigiria um relé na nuvem ou uma porta aberta capaz de digitar em terminais com seu código e suas credenciais, então o cozzle deixa isso de fora. Tudo é comandado no computador onde ele roda.
 
-**As atualizações são assinadas.** O arquivo de somas de cada versão é assinado com a chave própria do time, e o cozzle recusa uma atualização cuja assinatura ou soma não confira. ([detalhes](docs/wiki/Security-and-Privacy.md#update-signatures))
+**As atualizações são assinadas.** O arquivo de somas de cada versão é assinado com a chave própria da equipe, e o cozzle recusa uma atualização cuja assinatura ou soma não confira. ([detalhes](docs/wiki/Security-and-Privacy.md#update-signatures))
 
 **O que o cozzle guarda no disco.** Configurações, o estado de restauração e os cookies e dados de sites do navegador, para você continuar conectado. O cozzle nunca guarda tokens ou chaves do Claude ou do Codex. Configurações → Navegador → Avançado → Dados de sites → **Limpar…** remove os dados do navegador. ([todos os arquivos](docs/wiki/Security-and-Privacy.md#what-stays-on-disk))
 
@@ -271,7 +271,7 @@ Todos os atalhos, com as teclas para Linux e Windows, estão em [Keyboard shortc
 
 ## Como o cozzle é verificado
 
-- **Cada push e pull request** compila e testa o cozzle no macOS, Linux e Windows, e roda o Clippy tratando avisos como erros.
+- **A cada push e pull request**, o cozzle é compilado e testado no macOS, Linux e Windows, e o Clippy roda tratando avisos como erros.
 - **As dependências** vêm apenas do crates.io e são verificadas com cargo-deny contra o banco de alertas do RustSec e uma lista de licenças compatíveis com MIT. O Dependabot propõe atualizações toda semana.
 - **A análise estática** roda com CodeQL, e o OpenSSF Scorecard avalia toda semana as práticas de segurança do repositório (selo acima).
 - **Testes de propriedades e fuzzing** jogam entradas aleatórias nos analisadores que leem dados externos (saída do Git, respostas de servidores, URLs remotas, snippets), para que uma entrada malformada não derrube o app. O fuzzing roda em cada pull request e toda semana.
@@ -303,7 +303,7 @@ No macOS, `scripts/bundle-dev.sh release` compila e abre um `cozzle.app` de dese
 
 ## Plataformas suportadas
 
-- **macOS** é a plataforma principal; o time desenvolve nela e usa todo dia.
+- **macOS** é a plataforma principal; a equipe desenvolve nela e a usa todo dia.
 - **Linux** (x86_64, aarch64) **e Windows** (x86_64) têm suporte completo: o CI compila e testa os dois a cada push para `main`, em pull requests e toda semana. Terminais, agentes, Git, arquivos, o navegador, **Atualizar Agora** (no lugar, com assinatura verificada), manter acordado, notificações e logins salvos funcionam como no macOS.
 - **Só no macOS:** Modo Design, extensões do navegador, cartões de diálogo da página, `browser screenshot`, a barra para salvar senhas, o cartão de confirmação antes de agentes usarem logins salvos e a barra de menus. No Windows, as notificações não têm botões e os terminais terminam quando o app fecha, porque não há host de terminais.
 - A integração com agentes exige zsh, bash ou sh. A interface está em inglês, coreano, japonês, chinês simplificado, espanhol, português do Brasil, alemão e francês; escolha em Configurações → Geral → Idioma.
@@ -312,11 +312,11 @@ Tabela completa: [Platform support](docs/wiki/Platform-Support.md).
 
 ## Contribuições e feedback
 
-O cozzle é feito pelo time Buzzle, e pull requests de qualquer pessoa são bem-vindos. Para uma mudança maior, abra antes uma issue para combinar a abordagem e depois siga os [passos para pull requests](CONTRIBUTING.md#pull-requests). Você também pode [abrir uma issue](https://github.com/teamBuzzle/cozzle/issues/new/choose) para um bug, um pedido de recurso ou uma dúvida, em qualquer idioma. Os guias de uso ficam na [wiki](https://github.com/teamBuzzle/cozzle/wiki).
+O cozzle é feito pela equipe Buzzle, e pull requests de qualquer pessoa são bem-vindos. Para uma mudança maior, abra antes uma issue para combinar a abordagem e depois siga os [passos para pull requests](CONTRIBUTING.md#pull-requests). Você também pode [abrir uma issue](https://github.com/teamBuzzle/cozzle/issues/new/choose) para um bug, um pedido de recurso ou uma dúvida, em qualquer idioma. Os guias de uso ficam na [wiki](https://github.com/teamBuzzle/cozzle/wiki).
 
-O cozzle roda ao lado dos seus terminais, das sessões do navegador e das suas credenciais, então um membro do time revisa cada linha de um pull request externo, e só o time faz o merge. Assim a cadeia de suprimentos fica fechada e as promessas de privacidade continuam verificáveis, enquanto a licença MIT ainda deixa você auditar, fazer fork e mudar tudo. [Saiba mais](CONTRIBUTING.md#why-cozzle-works-this-way).
+O cozzle roda ao lado dos seus terminais, das sessões do navegador e das suas credenciais, então um membro da equipe revisa cada linha de um pull request externo, e só a equipe faz o merge. Assim a cadeia de suprimentos fica fechada e as promessas de privacidade continuam verificáveis, enquanto a licença MIT ainda deixa você auditar, fazer fork e mudar tudo. [Saiba mais](CONTRIBUTING.md#why-cozzle-works-this-way).
 
-O time Buzzle desenvolve e opera o Buzzle sem parar desde fevereiro de 2022, e o cozzle é a ferramenta que ele usa todo dia para isso. Ele é mantido porque o time depende dele: versões assinadas frequentes, verificação semanal de dependências e de mudanças upstream, e uma licença que deixa a sua organização compilar e assinar a própria cópia a qualquer momento. [Detalhes](SECURITY.md#who-maintains-cozzle-and-for-how-long).
+A equipe Buzzle desenvolve e opera o Buzzle sem parar desde fevereiro de 2022, e o cozzle é a ferramenta que ela usa todo dia para isso. Ele é mantido porque a equipe depende dele: versões assinadas frequentes, verificação semanal de dependências e de mudanças upstream, e uma licença que deixa a sua organização compilar e assinar a própria cópia a qualquer momento. [Detalhes](SECURITY.md#who-maintains-cozzle-and-for-how-long).
 
 Relate vulnerabilidades de segurança de forma privada por um [aviso de segurança](https://github.com/teamBuzzle/cozzle/security/advisories/new), e não em uma issue pública. Veja [SECURITY.md](SECURITY.md) e [CONTRIBUTING.md](CONTRIBUTING.md).
 

@@ -18,7 +18,7 @@
 
 **cozzle ist ein Desktop-Arbeitsplatz für Entwickler, die mit Coding-Agenten arbeiten: Du und Claude Code, Codex oder ein anderer Terminal-Agent teilt euch ein Fenster mit Terminals, einem Browser, der Git-Historie und den Dateien.**
 
-Es ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environment), gebaut vom Team Buzzle in Rust mit [gpui](https://www.gpui.rs/). Alles läuft auf deinem Rechner.
+Es ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environment), gebaut vom Buzzle-Team in Rust mit [gpui](https://www.gpui.rs/). Alles läuft auf deinem Rechner.
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="Ein Agent markiert einen überlaufenden Button auf der Seite, behebt ihn und prüft ihn; mehrere Agenten zeigen ihren Status nebeneinander; eine Berechtigungsanfrage wird über eine Karte beantwortet"></p>
 
@@ -181,7 +181,7 @@ cozzle erkennt diese Agenten, wenn du sie in einem cozzle-Terminal startest; ins
 | **Kiro CLI** | `kiro-cli` | Ausgabe, und Benachrichtigungen, sobald du sie einschaltest | Im Terminal | — | Letzte Sitzung | — |
 | **Crush** | `crush` | Ausgabe, und Benachrichtigungen, sobald du sie einschaltest | Im Terminal | — | — | — |
 
-Subagenten in der Seitenleiste gibt es für Claude Code und Codex. cozzle übergibt seine Hooks beim Start nur über eigene Dateien und ändert nie deine Agent-Konfiguration oder das Repository. Wie jeder Agent angebunden ist: [Unterstützungsstufen der Agenten](docs/wiki/AI-Agents.md#agent-support-levels).
+Subagenten in der Seitenleiste gibt es für Claude Code und Codex. cozzle übergibt seine Hooks beim Start nur über eigene Dateien und ändert nie deine Agent-Konfiguration oder das Repository. Wie jeder Agent angebunden ist: [Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels).
 
 ## cozzle-CLI für Agenten
 
@@ -303,18 +303,18 @@ Unter macOS baut und öffnet `scripts/bundle-dev.sh release` eine Entwicklungs-`
 
 ## Plattformunterstützung
 
-- **macOS** ist die Hauptplattform; das Team entwickelt darauf und nutzt es jeden Tag.
+- **macOS** ist die Hauptplattform; das Team entwickelt darauf und nutzt sie jeden Tag.
 - **Linux** (x86_64, aarch64) **und Windows** (x86_64) sind voll unterstützt: Die CI baut und testet sie bei jedem Push auf `main`, bei Pull Requests und jede Woche. Terminals, Agenten, Git, Dateien, der Browser, **Jetzt aktualisieren** (an Ort und Stelle, Signatur geprüft), Wachhalten, Benachrichtigungen und gespeicherte Logins funktionieren wie unter macOS.
 - **Nur unter macOS:** Designmodus, Browser-Erweiterungen, Dialogkarten der Seite, `browser screenshot`, die Leiste zum Speichern von Passwörtern, die Rückfrage-Karte, bevor Agenten gespeicherte Logins nutzen, und die Menüleiste. Unter Windows haben Benachrichtigungen keine Buttons, und Terminals enden, wenn die App beendet wird, weil es keinen Terminal-Host gibt.
 - Die Agent-Integration setzt zsh, bash oder sh voraus. Die Oberfläche gibt es auf Englisch, Koreanisch, Japanisch, vereinfachtem Chinesisch, Spanisch, brasilianischem Portugiesisch, Deutsch und Französisch; du wählst sie unter Einstellungen → Allgemein → Sprache.
 
-Vollständige Tabelle: [Plattformunterstützung](docs/wiki/Platform-Support.md).
+Vollständige Tabelle: [Platform support](docs/wiki/Platform-Support.md).
 
 ## Mitwirken und Feedback
 
-cozzle wird vom Team Buzzle entwickelt, und Pull Requests von allen sind willkommen. Öffne bei größeren Änderungen zuerst ein Issue, um den Ansatz abzustimmen, und folge dann den [Schritten für Pull Requests](CONTRIBUTING.md#pull-requests). Du kannst auch [ein Issue eröffnen](https://github.com/teamBuzzle/cozzle/issues/new/choose), für einen Fehler, einen Feature-Wunsch oder eine Frage, in jeder Sprache. Anleitungen findest du im [Wiki](https://github.com/teamBuzzle/cozzle/wiki).
+cozzle wird vom Buzzle-Team entwickelt, und Pull Requests von allen sind willkommen. Öffne bei größeren Änderungen zuerst ein Issue, um den Ansatz abzustimmen, und folge dann den [Schritten für Pull Requests](CONTRIBUTING.md#pull-requests). Du kannst auch [ein Issue eröffnen](https://github.com/teamBuzzle/cozzle/issues/new/choose), für einen Fehler, einen Feature-Wunsch oder eine Frage, in jeder Sprache. Anleitungen findest du im [Wiki](https://github.com/teamBuzzle/cozzle/wiki).
 
-cozzle läuft direkt neben deinen Terminals, Browser-Sitzungen und Zugangsdaten. Deshalb prüft ein Teammitglied jede Zeile eines fremden Pull Requests, und nur das Team führt zusammen. Das hält die Lieferkette geschlossen und die Datenschutzversprechen überprüfbar, während dir die MIT-Lizenz weiterhin erlaubt, alles zu prüfen, zu forken und zu ändern. [Mehr dazu](CONTRIBUTING.md#why-cozzle-works-this-way).
+cozzle läuft direkt neben deinen Terminals, Browser-Sitzungen und Zugangsdaten. Deshalb prüft ein Teammitglied jede Zeile eines fremden Pull Requests, und nur Teammitglieder mergen. Das hält die Lieferkette geschlossen und die Datenschutzversprechen überprüfbar, während dir die MIT-Lizenz weiterhin erlaubt, alles zu prüfen, zu forken und zu ändern. [Mehr dazu](CONTRIBUTING.md#why-cozzle-works-this-way).
 
 Das Buzzle-Team entwickelt und betreibt Buzzle seit Februar 2022 ohne Unterbrechung, und cozzle ist das Werkzeug, mit dem es das jeden Tag tut. Gepflegt wird es, weil das Team darauf angewiesen ist: häufige signierte Releases, wöchentliche Prüfung von Abhängigkeiten und Upstream-Änderungen und eine Lizenz, mit der deine Organisation jederzeit eine eigene Kopie bauen und signieren kann. [Details](SECURITY.md#who-maintains-cozzle-and-for-how-long).
 
