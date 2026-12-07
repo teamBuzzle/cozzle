@@ -307,9 +307,9 @@ fn keys_with_a_menu_open_go_to_the_menu_first(cx: &mut TestAppContext) {
 fn option_and_a_digit_pick_a_workspace(cx: &mut TestAppContext) {
     let (one, two) = (Folder::new("panel-alt-one"), Folder::new("panel-alt-two"));
     let app = test_ui::open_app(cx, &[&one.0, &two.0]);
-    app.keys(cx, "alt-2");
+    app.keys(cx, &crate::shortcuts::host_keys("alt-2"));
     assert_eq!(app.read(cx, |a, _| a.active_workspace), 1);
-    app.keys(cx, "alt-1");
+    app.keys(cx, &crate::shortcuts::host_keys("alt-1"));
     assert_eq!(app.read(cx, |a, _| a.active_workspace), 0);
 }
 
@@ -482,7 +482,7 @@ fn the_file_list_marks_changes_and_its_menu_creates_renames_and_copies(cx: &mut 
     // An empty name makes nothing.
     pick_file_menu(&app, cx, &dir, true, tr("app.files.new_folder"));
     name_and_commit(&app, cx, "  ");
-    assert_eq!(app.read(cx, |a, _| a.file_edit.is_none()), true);
+    assert!(app.read(cx, |a, _| a.file_edit.is_none()));
 
     // Rename draws the name field in the row, then moves the file.
     pick_file_menu(&app, cx, &root.join("a.txt"), false, tr("app.files.rename"));
