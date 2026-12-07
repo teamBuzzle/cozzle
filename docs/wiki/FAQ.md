@@ -9,8 +9,8 @@ sources:
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/extensions.rs
     title: "src/extensions.rs"
   - id: close-prs
-    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/close-external-prs.yml
-    title: ".github/workflows/close-external-prs.yml"
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md
+    title: "CONTRIBUTING.md"
   - id: usage
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/usage.rs
     title: "src/usage.rs"
@@ -139,8 +139,8 @@ cozzle has no account, server or telemetry. Every outbound request is listed in 
 
 ### Outside pull requests are not accepted
 
-Pull requests from outside the team are closed automatically.[^close-prs] Send bugs, ideas and questions as [issues](Feedback-and-Issues.md).
+Only team members can open pull requests.[^close-prs] Send bugs, ideas and questions as [issues](Feedback-and-Issues.md).
 
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
-[^close-prs]: [.github/workflows/close-external-prs.yml](../../.github/workflows/close-external-prs.yml)
+[^close-prs]: [CONTRIBUTING.md](https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md): pull requests are limited to collaborators in the repository settings.
 [^usage]: [src/usage.rs](../../src/usage.rs)

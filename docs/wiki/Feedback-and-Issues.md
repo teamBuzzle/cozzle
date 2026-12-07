@@ -6,8 +6,8 @@ tags: [issues, contributing]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
 sources:
   - id: close-prs
-    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/close-external-prs.yml
-    title: ".github/workflows/close-external-prs.yml"
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md
+    title: "CONTRIBUTING.md"
   - id: templates
     resource: https://github.com/teamBuzzle/cozzle/tree/main/.github/ISSUE_TEMPLATE
     title: ".github/ISSUE_TEMPLATE/"
@@ -23,7 +23,7 @@ English | [한국어](Feedback-and-Issues-ko.md)
 
 # Feedback and issues
 
-This page explains how to send bugs, feature requests and questions to the team. cozzle is built by the Buzzle team. **Pull requests from outside the team are not accepted and are closed automatically.**[^close-prs] Open an issue instead, and the team will look at it.
+This page explains how to send bugs, feature requests and questions to the team. cozzle is built by the Buzzle team. **Pull requests from outside the team are not accepted; only team members can open them.**[^close-prs] Open an issue instead, and the team will look at it.
 
 **Open an issue: https://github.com/teamBuzzle/cozzle/issues/new/choose**
 
@@ -110,7 +110,7 @@ A report holds the time, cozzle version, operating system, which part failed, an
 | `wontfix` | Not planned this time |
 | `platform: macOS` · `platform: Linux` · `platform: Windows` | Happens only on that operating system |
 
-[^close-prs]: [.github/workflows/close-external-prs.yml](../../.github/workflows/close-external-prs.yml)
+[^close-prs]: [CONTRIBUTING.md](https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md): pull requests are limited to collaborators in the repository settings.
 [^templates]: [.github/ISSUE_TEMPLATE/](../../.github/ISSUE_TEMPLATE/)
 [^menubar]: [src/menubar.rs](../../src/menubar.rs)
 [^security]: [SECURITY.md](../../SECURITY.md)

@@ -6,8 +6,8 @@ tags: [issues, contributing]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
 sources:
   - id: close-prs
-    resource: https://github.com/teamBuzzle/cozzle/blob/main/.github/workflows/close-external-prs.yml
-    title: ".github/workflows/close-external-prs.yml"
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md
+    title: "CONTRIBUTING.md"
   - id: templates
     resource: https://github.com/teamBuzzle/cozzle/tree/main/.github/ISSUE_TEMPLATE
     title: ".github/ISSUE_TEMPLATE/"
@@ -23,7 +23,7 @@ sources:
 
 # 제보와 이슈
 
-버그, 기능 요청, 문의를 팀에 알리는 방법입니다. cozzle은 버즐 팀이 만듭니다. **팀 밖의 Pull Request는 받지 않으며, 열면 자동으로 닫힙니다.**[^close-prs] 대신 이슈로 알려 주시면 팀이 살펴봅니다.
+버그, 기능 요청, 문의를 팀에 알리는 방법입니다. cozzle은 버즐 팀이 만듭니다. **팀 밖의 Pull Request는 받지 않으며, 팀원만 열 수 있습니다.**[^close-prs] 대신 이슈로 알려 주시면 팀이 살펴봅니다.
 
 **이슈 쓰기: https://github.com/teamBuzzle/cozzle/issues/new/choose**
 
@@ -110,7 +110,7 @@ cozzle(앱, `cozzle` 명령, 터미널 호스트)이 패닉으로 끝나거나 �
 | `wontfix` | 이번에는 하지 않기로 함 |
 | `platform: macOS` · `platform: Linux` · `platform: Windows` | 그 운영체제에서만 생기는 일 |
 
-[^close-prs]: [.github/workflows/close-external-prs.yml](../../.github/workflows/close-external-prs.yml)
+[^close-prs]: [CONTRIBUTING.md](https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md): pull requests are limited to collaborators in the repository settings.
 [^templates]: [.github/ISSUE_TEMPLATE/](../../.github/ISSUE_TEMPLATE/)
 [^security]: [SECURITY.md](../../SECURITY.md)
 [^menubar]: [src/menubar.rs](../../src/menubar.rs)

@@ -16,11 +16,7 @@ Installers:
     NestedInstallerFiles:
       - RelativeFilePath: cozzle.exe
         PortableCommandAlias: cozzle
-<<<<<<< HEAD
     InstallerUrl: https://github.com/teamBuzzle/cozzle/releases/download/v0.1.0/cozzle-v0.1.0-windows-x86_64.zip
-=======
-    InstallerUrl: https://github.com/teamBuzzle/cozzle/releases/download/v0.1.0/cozzle-v0.1.0-windows-x86_64.zip
->>>>>>> f40a375 (feat(install): 설치 스크립트가 Linux에서 ~/.local/bin과 메뉴 항목에 설치한다)
     InstallerSha256: REPLACE_WITH_ZIP_SHA256
 ManifestType: singleton
 ManifestVersion: 1.6.0
