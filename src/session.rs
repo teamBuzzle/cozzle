@@ -766,6 +766,128 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// One workspace with a terminal that has scrollback and a command to run again.
+    fn one_terminal(rerun: Option<&str>) -> Saved {
+        Saved {
+            workspaces: vec![SavedWorkspace {
+                root: "/tmp/w".into(),
+                remote: None,
+                open: true,
+                layout: None,
+                tabs: vec![SavedTab {
+                    id: Some(1),
+                    key: None,
+                    kind: TabKind::Shell,
+                    cwd: "/tmp/w".into(),
+                    title: None,
+                    url: None,
+                    file: None,
+                    repo: None,
+                    resume: None,
+                    cont: None,
+                    preview: false,
+                    cursor: None,
+                    restore: Restore {
+                        scrollback: vec!["built".into()],
+                        buffer: None,
+                        rerun: rerun.map(str::to_owned),
+                    },
+                    pty: None,
+                }],
+            }],
+            active_workspace: 0,
+            active_tab: 0,
+            split: None,
+            sidebar: None,
+            inspector: None,
+            panel: None,
+            settings_tab: None,
+            ai_edits_height: None,
+            graph_columns: None,
+            window: None,
+        }
+    }
+
+    #[test]
+    fn saved_session_loads_back_from_home() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::saved_session_loads_back_from_home"
+        )) else {
+            return;
+        };
+        assert!(load().is_none());
+        save(&one_terminal(Some("make")));
+        let file = home.join(".config/cozzle/session.json");
+        assert!(file.is_file());
+        let back = load().expect("just saved");
+        assert_eq!(back.workspaces[0].root, PathBuf::from("/tmp/w"));
+        // A plain save keeps terminal output out of the disk.
+        assert!(back.workspaces[0].tabs[0].restore.is_empty());
+        assert!(!fs::read_to_string(&file).unwrap().contains("built"));
+        // A periodic save of an older state does not replace the newer file.
+        save_at(&one_terminal(None), 0);
+        assert!(load().is_some());
+    }
+
+    #[test]
+    fn update_restart_restores_output_once() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::update_restart_restores_output_once"
+        )) else {
+            return;
+        };
+        save_with_restore(&one_terminal(Some("npm run dev"))).unwrap();
+        let restore = home.join(".config/cozzle/restore.json");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&restore).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let tab = &load().unwrap().workspaces[0].tabs[0];
+        assert_eq!(tab.restore.scrollback, ["built"]);
+        assert_eq!(tab.restore.rerun.as_deref(), Some("npm run dev"));
+        clear_restore();
+        assert!(!restore.exists());
+        assert!(load().unwrap().workspaces[0].tabs[0].restore.is_empty());
+    }
+
+    #[test]
+    fn replay_file_is_private_and_named_per_tab() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::replay_file_is_private_and_named_per_tab"
+        )) else {
+            return;
+        };
+        let path = write_replay(4, "old output").unwrap();
+        assert!(path.starts_with(home.join(".config/cozzle/restore")));
+        assert!(path.to_string_lossy().ends_with("-4.txt"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old output");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(path.parent().unwrap()).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+    }
+
+    #[test]
+    fn broken_session_file_is_ignored() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::broken_session_file_is_ignored"
+        )) else {
+            return;
+        };
+        let dir = home.join(".config/cozzle");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("session.json"), "{ not json").unwrap();
+        assert!(load().is_none());
+    }
+
     #[test]
     fn refuses_unsafe_resume_ids() {
         assert_eq!(

@@ -88,6 +88,8 @@ mod snippets;
 mod subagents;
 mod syntax;
 mod term_activity;
+#[cfg(test)]
+mod test_home;
 #[cfg(debug_assertions)]
 mod test_input;
 mod theme;
