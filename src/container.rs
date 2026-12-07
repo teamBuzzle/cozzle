@@ -50,9 +50,20 @@ pub fn pick(podman: Option<PathBuf>, docker: Option<PathBuf>, root: bool) -> Opt
     if root { docker.or(podman) } else { podman.or(docker) }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The runtime a test on this thread pretends is installed (`Some(None)`: none), so a test never
+    /// depends on a real docker or podman.
+    pub static TEST_RUNTIME: std::cell::RefCell<Option<Option<Found>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// The container runtime on PATH or in a common install folder. Unix only: the launch goes through `sh`.
 #[cfg(unix)]
 pub fn detect() -> Option<Found> {
+    #[cfg(test)]
+    if let Some(found) = TEST_RUNTIME.with_borrow(Clone::clone) {
+        return found;
+    }
     let root = crate::pty_proto::my_uid() == 0;
     pick(crate::agent_bin::find("podman"), crate::agent_bin::find("docker"), root)
 }
