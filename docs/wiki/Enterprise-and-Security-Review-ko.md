@@ -119,6 +119,7 @@ IT가 사용자가 바꿀 수 없는 관리 정책을 정합니다. macOS는 도
 | 증거 | 내용 | 위치 |
 |---|---|---|
 | 서명된 업데이트 체크섬 | `SHA256SUMS.txt`를 팀의 Ed25519 키로 서명(`SHA256SUMS.txt.sig`). 서명하지 못하면 릴리스가 서명 없이 나가지 않고 실패합니다 | [업데이트 서명](Security-and-Privacy-ko.md#업데이트-서명) |
+| Sigstore 서명 | `SHA256SUMS.txt.sigstore.json`: 릴리스 워크플로의 GitHub 신원으로 체크섬에 cosign 키 없는 서명을 하고, 공개 Rekor 투명성 로그에 기록합니다 | [신뢰성과 공급망](Reliability-and-Supply-Chain-ko.md) |
 | GitHub 빌드 증명 | 각 릴리스 파일이 이 저장소의 릴리스 워크플로로 만들어졌다는 서명된 증명 | `gh attestation verify` |
 | SLSA Build Level 3 증명 | 재사용 워크플로인 SLSA generic generator가 만든 `cozzle-<tag>.intoto.jsonl` | `slsa-verifier` |
 | SBOM | `cozzle-<tag>.cdx.json`, CycloneDX 1.5. 모든 Rust 의존성의 버전·라이선스·패키지 URL을 담고, 서명된 체크섬이 덮습니다 | 릴리스 파일 |
@@ -161,6 +162,14 @@ SPDX 문서는 내지 않고, SBOM 형식은 CycloneDX입니다.
    openssl pkeyutl -verify -pubin -inkey update-key.pem -rawin \
      -in SHA256SUMS.txt -sigfile SHA256SUMS.txt.sig
    grep ' cozzle-v0.21.0-macos-universal.zip$' SHA256SUMS.txt | shasum -a 256 -c
+   ```
+
+5. 또는 [cosign](https://github.com/sigstore/cosign)과 Sigstore 번들로 체크섬을 확인합니다. 키 파일이 필요 없습니다.
+
+   ```sh
+   cosign verify-blob SHA256SUMS.txt --bundle SHA256SUMS.txt.sigstore.json \
+     --certificate-identity-regexp '^https://github.com/teamBuzzle/cozzle/.github/workflows/release.yml@refs/heads/main$' \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
 
 `v0.21.0`과 파일 이름은 받은 릴리스와 파일에 맞게 바꾸세요.

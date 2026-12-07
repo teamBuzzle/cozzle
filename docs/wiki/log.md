@@ -2,6 +2,11 @@
 
 ## 2026-12-07
 
+* **Update**: Reliability and Supply Chain (EN and KO), README (8 languages, badge): CI measures test coverage on macOS with cargo-llvm-cov and publishes it to Codecov.
+* **Update**: Reliability and Supply Chain (EN and KO), README (8 languages), MAINTAINING.md: ClusterFuzzLite runs the `fuzz/` targets on every pull request and weekly on `main`; `.github/security-insights.yml` publishes OpenSSF Security Insights (schema 2.2.0) for the project.
+* **New**: Enterprise and Security Review (EN and KO), README (8 languages): one page for a company security questionnaire: what cozzle stores and sends, release evidence (signed checksums, Sigstore, SLSA provenance, SBOM, VEX) with commands to check it, vulnerability handling and known limits; docs/openchain (OpenChain ISO/IEC 5230 and 18974 self-assessments) and docs/SECURE_BY_DESIGN.md.
+* **Fix**: Security and Privacy (EN and KO): the avatar request to api.github.com goes through `gh api` first, as the code does.
+* **Update**: README (8 languages): download count and supported platform badges.
 * **Update**: Reliability and Supply Chain (EN and KO): CI checks REUSE compliance; every file states its copyright and license in `REUSE.toml`.
 * **Fix**: FAQ, Feedback and Issues (EN and KO), CONTRIBUTING.md: outside pull requests are blocked by the repository setting (collaborators only) instead of a workflow that closed them; the winget manifest had leftover merge conflict markers.
 * **Update**: Reliability and Supply Chain (EN and KO), README (8 languages, "How cozzle is checked"): releases carry a keyless Sigstore signature of `SHA256SUMS.txt` (`SHA256SUMS.txt.sigstore.json`, recorded in Rekor, checked with `cosign verify-blob`).

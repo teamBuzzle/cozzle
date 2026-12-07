@@ -119,6 +119,7 @@ Example and the full reference: [For organizations](For-Organizations.md). Check
 | Evidence | What it is | Where |
 |---|---|---|
 | Signed update checksums | `SHA256SUMS.txt` signed with the team's Ed25519 key (`SHA256SUMS.txt.sig`). The release fails instead of publishing unsigned files | [Update signatures](Security-and-Privacy.md#update-signatures) |
+| Sigstore signature | `SHA256SUMS.txt.sigstore.json`: the checksums are also signed keylessly with cosign by the release workflow's GitHub identity and recorded in the public Rekor transparency log | [Reliability and supply chain](Reliability-and-Supply-Chain.md) |
 | GitHub build provenance | A signed statement that each release file was built by this repository's release workflow | `gh attestation verify` |
 | SLSA Build Level 3 provenance | `cozzle-<tag>.intoto.jsonl` from the SLSA generic generator, a reusable workflow | `slsa-verifier` |
 | SBOM | `cozzle-<tag>.cdx.json`, CycloneDX 1.5, every Rust dependency with version, license and package URL, covered by the signed checksums | Release assets |
@@ -161,6 +162,14 @@ No SPDX document is published; the SBOM format is CycloneDX.
    openssl pkeyutl -verify -pubin -inkey update-key.pem -rawin \
      -in SHA256SUMS.txt -sigfile SHA256SUMS.txt.sig
    grep ' cozzle-v0.21.0-macos-universal.zip$' SHA256SUMS.txt | shasum -a 256 -c
+   ```
+
+5. Or check the checksums with [cosign](https://github.com/sigstore/cosign) and the Sigstore bundle, which needs no key file:
+
+   ```sh
+   cosign verify-blob SHA256SUMS.txt --bundle SHA256SUMS.txt.sigstore.json \
+     --certificate-identity-regexp '^https://github.com/teamBuzzle/cozzle/.github/workflows/release.yml@refs/heads/main$' \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
 
 Replace `v0.21.0` and the file name with the release and the file you downloaded.
