@@ -20,7 +20,6 @@ These come from the limitations the wiki lists ([FAQ](docs/wiki/FAQ.md#known-lim
 ## Not planned
 
 - An account, a server or telemetry: cozzle has none ([Security and privacy](docs/wiki/Security-and-Privacy.md)).
-- Accepting outside pull requests ([CONTRIBUTING.md](CONTRIBUTING.md)).
 - Remote control of agents from phones or other networks ([Security and privacy](docs/wiki/Security-and-Privacy.md#no-remote-control-from-phones)).
 
 To suggest something, open an [issue](https://github.com/teamBuzzle/cozzle/issues/new/choose).

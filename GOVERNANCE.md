@@ -5,24 +5,25 @@ cozzle is an open source project (MIT) built by the Buzzle team. This page says 
 ## Who decides
 
 - **Maintainer**: Seokhyun Jang ([@devxian96](https://github.com/devxian96)) is the project maintainer and a repository admin. The maintainer has the final say on scope, releases and security handling.
-- **Team**: the people with write access to the repository, all on team Buzzle: [@devxian96](https://github.com/devxian96), [@youngmi14](https://github.com/youngmi14), [@Hayoung0708](https://github.com/Hayoung0708) and [@DingX2](https://github.com/DingX2). The list is in [.github/CODEOWNERS](.github/CODEOWNERS). Only team members change the code.
-- **Everyone else** takes part through issues. Outside pull requests are closed automatically ([CONTRIBUTING.md](CONTRIBUTING.md)). Reporters of bugs and feature requests are heard, but the team decides what is built.
+- **Team**: the people with write access to the repository, all on team Buzzle: [@devxian96](https://github.com/devxian96), [@youngmi14](https://github.com/youngmi14), [@Hayoung0708](https://github.com/Hayoung0708) and [@DingX2](https://github.com/DingX2). The list is in [.github/CODEOWNERS](.github/CODEOWNERS). Only team members merge changes.
+- **Contributors**: anyone. They open issues and pull requests ([CONTRIBUTING.md](CONTRIBUTING.md)). Contributors are heard, but the team decides what is built and merged.
 
 ## How decisions are made
 
-1. A bug, request or question starts as an issue (templates in `.github/ISSUE_TEMPLATE/`). Design discussion happens in the issue.
-2. A change is made on a branch and opened as a pull request. Since 2026-12-07 the repository ruleset requires, for every change to `main`:
+1. A bug, request or question starts as an issue (templates in `.github/ISSUE_TEMPLATE/`). Design discussion happens in the issue. A bigger outside change should have an agreed issue before the pull request.
+2. A change is made on a branch (a fork, for contributors) and opened as a pull request. Since 2026-12-07 the repository ruleset requires, for every change to `main`:
    - one approval from a team member other than the author, and a new approval after new commits;
    - green CI (build, test and Clippy on macOS, Linux and Windows, and cargo-deny);
-   - squash merge. Nobody pushes to `main` directly; only the release workflow's version commit is exempt.
+   - squash merge, done by a team member. Nobody pushes to `main` directly; only the release workflow's version commit is exempt.
 3. The reviewer checks the change against the rules in `.claude/rules/` (security, naming, language, testing, i18n and docs, git and release).
-4. Disagreement between author and reviewer is settled in the pull request. If they do not agree, the maintainer decides.
+4. A team member reviews every outside pull request against the same rules. CI on a first-time contributor's pull request runs only after a team member approves it, and pull requests from forks get no repository secrets. If the team declines an outside pull request, the reviewer says why in the pull request. Disagreement between author and reviewer is settled in the pull request. If they do not agree, the maintainer decides.
 5. Security reports follow [SECURITY.md](SECURITY.md); they are handled privately, not in public issues.
 
 ## Roles and responsibilities
 
 | Role | Who | Responsibilities |
 |---|---|---|
+| Contributor | Anyone | Open issues and pull requests, follow [CONTRIBUTING.md](CONTRIBUTING.md) and the rules in `.claude/rules/`, license the contribution under MIT. |
 | Maintainer | @devxian96 | Scope and direction, final decision in disputes, access to the repository settings, appointing other roles. |
 | Team member and reviewer | Everyone with write access | Write changes, review other members' pull requests, triage issues, keep the rules in `.claude/rules/` and the wiki current. Never approve their own change. |
 | Release manager | Any team member with write access who runs the release | Checks that remote `main` is up to date and green, starts the release workflow (`workflow_dispatch`; it also runs daily) and watches it until it finishes. The workflow tags, builds macOS, Linux and Windows, signs `SHA256SUMS.txt` with Ed25519 and adds GitHub build provenance. See [docs/MAINTAINING.md](docs/MAINTAINING.md). |

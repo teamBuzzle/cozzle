@@ -137,10 +137,10 @@ macOS ties privacy permissions (files and folders, camera, microphone and so on)
 
 cozzle has no account, server or telemetry. Every outbound request is listed in [Security and privacy](Security-and-Privacy.md#outbound-network-requests).
 
-### Outside pull requests are not accepted
+### Can I send a pull request?
 
-Only team members can open pull requests.[^close-prs] Send bugs, ideas and questions as [issues](Feedback-and-Issues.md).
+Yes. Anyone can open a pull request.[^close-prs] For a bigger change, open an [issue](Feedback-and-Issues.md) first to agree on the approach. A team member reviews every outside pull request, and only team members merge.
 
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
-[^close-prs]: [CONTRIBUTING.md](https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md): pull requests are limited to collaborators in the repository settings.
+[^close-prs]: [CONTRIBUTING.md](https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md): the Pull requests section lists the requirements and the review steps.
 [^usage]: [src/usage.rs](../../src/usage.rs)

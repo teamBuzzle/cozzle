@@ -292,9 +292,9 @@ macOS では、`scripts/bundle-dev.sh release` が開発用の `cozzle.app` を�
 
 ## コントリビューション / フィードバック
 
-cozzle は Buzzle チームが開発しており、チーム外からのプルリクエストは受け付けていません（自動的にクローズされます）。代わりに Issue で協力していただけます。バグ報告・機能リクエスト・質問のいずれかで [Issue を作成](https://github.com/teamBuzzle/cozzle/issues/new/choose)してください。質問はどの言語で書いても構いません。使い方は [Wiki](https://github.com/teamBuzzle/cozzle/wiki) にあります。
+cozzle は Buzzle チームが開発しており、どなたからのプルリクエストも歓迎します。大きな変更は、先に Issue で進め方を合意してから、[プルリクエストの手順](CONTRIBUTING.md#pull-requests)に沿って送ってください。バグ報告・機能リクエスト・質問として [Issue を作成](https://github.com/teamBuzzle/cozzle/issues/new/choose)することもできます。質問はどの言語で書いても構いません。使い方は [Wiki](https://github.com/teamBuzzle/cozzle/wiki) にあります。
 
-理由: cozzle はターミナル、ログイン済みのブラウザ、認証情報のすぐそばで動くため、すべてのコードを責任を持つチームが自ら書いてレビューします。これによりサプライチェーン攻撃の経路が閉じ、プライバシーの約束を確かめ続けられ、Issue は多くの場合 PR より早く修正につながります。MIT ライセンスなので、誰でも監査・フォーク・改変できます。[詳しく](CONTRIBUTING.md#why-cozzle-works-this-way)
+理由: cozzle はターミナル、ログイン済みのブラウザ、認証情報のすぐそばで動くため、外部からのプルリクエストはチームメンバーがすべての行をレビューし、マージできるのもチームメンバーだけです。これによりサプライチェーン攻撃の経路を閉じたまま、プライバシーの約束を確かめ続けられます。MIT ライセンスなので、誰でも監査・フォーク・改変できます。[詳しく](CONTRIBUTING.md#why-cozzle-works-this-way)
 
 誰が保守しているか: 2022年2月から Buzzle を途切れずに開発・運用してきた Buzzle チームです。cozzle はチームが毎日 Buzzle を作るのに使うツールなので、チームが使う限り保守されます。署名付きリリースを頻繁に出し、依存関係と上流の変化を毎週確認し、MIT ライセンスなので組織はいつでも自前でビルドして署名できます。[詳細](SECURITY.md#who-maintains-cozzle-and-for-how-long)。
 
