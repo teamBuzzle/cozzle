@@ -27,7 +27,7 @@
 //! - `dump-files 파일` 파일 목록 줄의 상태 글자·점·도움말을 JSON으로 남기기
 //! - `dump-menu 파일` 열린 우클릭 메뉴 항목과 터미널의 고른 글을 JSON으로 남기기
 //! - `shot 파일` 창이 그린 한 프레임을 PNG로 쓰기(`shot` 기능으로 빌드했을 때만, 화면 녹화 없이)
-//! - `os-move x y` / `os-down x y` / `os-drag x1 y1 x2 y2 steps` / `os-up x y`(macOS) 운영체제 마우스 이벤트를
+//! - `os-move x y` / `os-down x y` / `os-drag x1 y1 x2 y2 steps` / `os-up x y` / `os-rdown x y` / `os-rup x y`(macOS) 운영체제 마우스 이벤트를
 //!   앱 이벤트 대기열에 넣기(NSApplication → NSWindow `sendEvent:` → 뷰). 위 `down`·`drag`는 gpui에 바로 넣어
 //!   AppKit·gpui 창이 이벤트를 웹뷰 같은 운영체제 뷰와 나누는 단계를 건너뛴다. 실제 마우스와 같은 길로 확인할 때
 //!   쓴다. 사용자 커서·다른 앱은 건드리지 않는다. 누름 자리 맨 위 뷰를 로그에 `os-down`으로 적는다
@@ -292,11 +292,13 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                     // 받는 뷰를 고르고(웹뷰 같은 네이티브 뷰가 위에 있으면 그쪽이 받는다) gpui가 그 이벤트를
                     // 플랫폼 경로로 받으므로, 실제 마우스와 같은 길을 지난다. 사용자 커서는 움직이지 않는다.
                     #[cfg(target_os = "macos")]
-                    Some(word @ ("os-move" | "os-down" | "os-up" | "os-drag")) => {
+                    Some(word @ ("os-move" | "os-down" | "os-up" | "os-rdown" | "os-rup" | "os-drag")) => {
                         let steps: Vec<(native::Kind, Point<Pixels>)> = match word {
                             "os-move" => vec![(native::Kind::Move, at(1))],
                             "os-down" => vec![(native::Kind::Down, at(1))],
                             "os-up" => vec![(native::Kind::Up, at(1))],
+                            "os-rdown" => vec![(native::Kind::RightDown, at(1))],
+                            "os-rup" => vec![(native::Kind::RightUp, at(1))],
                             _ => {
                                 let (from, to, n) = (at(1), at(3), num(5).max(1.) as usize);
                                 (1..=n)
@@ -397,6 +399,8 @@ mod native {
         Down,
         Drag,
         Up,
+        RightDown,
+        RightUp,
     }
 
     /// 가장 큰 창(이 앱의 주 창).
@@ -445,7 +449,7 @@ mod native {
                 None => at,
             };
             let target: Option<Retained<AnyObject>> = msg_send![&content, hitTest: local];
-            if let (Kind::Down, Some(target)) = (kind, &target) {
+            if let (Kind::Down | Kind::RightDown, Some(target)) = (kind, &target) {
                 let name: Retained<AnyObject> = msg_send![target, className];
                 let name: *const std::ffi::c_char = msg_send![&name, UTF8String];
                 let name = std::ffi::CStr::from_ptr(name).to_string_lossy();
@@ -456,11 +460,13 @@ mod native {
                 Kind::Down => 1,
                 Kind::Drag => 6,
                 Kind::Up => 2,
+                Kind::RightDown => 3,
+                Kind::RightUp => 4,
             };
             let number: isize = msg_send![&window, windowNumber];
             let info: Retained<AnyObject> = msg_send![class!(NSProcessInfo), processInfo];
             let time: f64 = msg_send![&info, systemUptime];
-            let pressure: f32 = if matches!(kind, Kind::Move | Kind::Up) { 0. } else { 1. };
+            let pressure: f32 = if matches!(kind, Kind::Move | Kind::Up | Kind::RightUp) { 0. } else { 1. };
             let event: Option<Retained<AnyObject>> = msg_send![
                 class!(NSEvent),
                 mouseEventWithType: event_type,
@@ -473,7 +479,8 @@ mod native {
                 clickCount: 1isize,
                 pressure: pressure
             ];
-            let Some(event) = event else {
+            let number = if matches!(kind, Kind::RightDown | Kind::RightUp) { 1 } else { 0 };
+            let Some(event) = event.and_then(|e| crate::browser::with_button(e, number)) else {
                 return;
             };
             // 단추 없는 움직임은 AppKit이 실제 커서로 추적 영역을 따져 그 영역 주인 모두에게 보내므로, 대기열에

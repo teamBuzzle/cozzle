@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<body style="height: 100vh; margin: 0">
+<h1>stale press</h1>
+<script>
+// No page menu, so a right press in a background test app opens nothing on screen.
+addEventListener("contextmenu", (e) => e.preventDefault());
+// Clicks the page got: a lost release the app ends for the page must not add one.
+window.counts = { mousedown: 0, mouseup: 0, click: 0, auxclick: 0 };
+for (const type of Object.keys(window.counts)) {
+  addEventListener(type, () => { window.counts[type] += 1; }, true);
+}
+// A passkey request on load shows the passkey bar: an app control right above the page to click.
+navigator.credentials
+  .get({ publicKey: { challenge: new Uint8Array(16) } })
+  .catch((e) => { document.title = "refused:" + e.name; });
+</script>
+</body>
+</html>

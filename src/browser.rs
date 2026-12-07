@@ -2767,6 +2767,8 @@ static ORIGINAL_SEND_EVENT: std::sync::OnceLock<objc2::runtime::Imp> = std::sync
 thread_local! {
     /// 지금 눌린 마우스 단추를 웹뷰(페이지) 위에서 눌렀는지.
     static PAGE_PRESS: Cell<bool> = const { Cell::new(false) };
+    /// Buttons (bit = buttonNumber) pressed on a web view whose release has not come through yet.
+    static PAGE_BUTTONS: Cell<u64> = const { Cell::new(0) };
 }
 
 #[cfg(target_os = "macos")]
@@ -2810,8 +2812,25 @@ unsafe extern "C-unwind" fn send_event(
             return;
         }
         let kind: usize = unsafe { msg_send![native, type] };
-        match drag_route(kind, PAGE_PRESS.get()) {
-            Route::Press => PAGE_PRESS.set(pressed_on_page(window, native)),
+        let route = drag_route(kind, PAGE_PRESS.get());
+        let button = if matches!(route, Route::Press | Route::Release) {
+            let number: isize = unsafe { msg_send![native, buttonNumber] };
+            1u64.checked_shl(number as u32).unwrap_or(0)
+        } else {
+            0
+        };
+        match route {
+            Route::Press => {
+                let held: usize = unsafe { msg_send![objc2::class!(NSEvent), pressedMouseButtons] };
+                let stale = stale_page_buttons(PAGE_BUTTONS.get(), held as u64, button);
+                if stale != 0 {
+                    release_page_buttons(window, native, stale);
+                }
+                let on_page = pressed_on_page(window, native);
+                PAGE_PRESS.set(on_page);
+                let page = PAGE_BUTTONS.get() & !stale;
+                PAGE_BUTTONS.set(if on_page { page | button } else { page });
+            }
             Route::Plain => {
                 // SAFETY: GPUIWindow는 NSWindow의 하위 클래스다.
                 unsafe {
@@ -2820,7 +2839,10 @@ unsafe extern "C-unwind" fn send_event(
                 }
                 return;
             }
-            Route::Release => PAGE_PRESS.set(false),
+            Route::Release => {
+                PAGE_PRESS.set(false);
+                PAGE_BUTTONS.set(PAGE_BUTTONS.get() & !button);
+            }
             Route::Original => {}
         }
     }
@@ -2830,6 +2852,109 @@ unsafe extern "C-unwind" fn send_event(
     // SAFETY: install_drag_guard에서 같은 모양의 원래 구현을 저장했다.
     let original = unsafe { std::mem::transmute::<objc2::runtime::Imp, SendEvent>(*original) };
     unsafe { original(this, cmd, event) }
+}
+
+/// Page presses whose release never came, as seen at a new press of `button`. A web view can swallow
+/// a release (its context menu tracks the mouse itself), and gpui then keeps the pointer captured by
+/// that web view, so every later click in the app goes to the page. A button pressed again, or no
+/// longer held, has lost its release; one still held is a real chord.
+#[cfg(any(target_os = "macos", test))]
+fn stale_page_buttons(page: u64, held: u64, button: u64) -> u64 {
+    page & (button | !held)
+}
+
+/// Gives gpui the lost releases so it ends those presses and lets go of the web view. Only the gpui
+/// view gets them: the web view swallowed them itself, and a late release there fires a page click.
+/// Far outside the window, so no app control gets a click from them either.
+#[cfg(target_os = "macos")]
+fn release_page_buttons(
+    window: &objc2::runtime::AnyObject,
+    press: &objc2::runtime::AnyObject,
+    stale: u64,
+) {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    let Some(gpui) = AnyClass::get(c"GPUIView") else {
+        return;
+    };
+    // SAFETY: main thread; reads the window's views and builds mouse events for that window.
+    unsafe {
+        let content: Option<Retained<AnyObject>> = msg_send![window, contentView];
+        let Some(content) = content else {
+            return;
+        };
+        let views: Retained<AnyObject> = msg_send![&content, subviews];
+        let count: usize = msg_send![&views, count];
+        let Some(view) = (0..count)
+            .map(|i| -> Retained<AnyObject> { msg_send![&views, objectAtIndex: i] })
+            .find(|v| {
+                let is: Bool = msg_send![v, isKindOfClass: gpui];
+                is.as_bool()
+            })
+        else {
+            return;
+        };
+        let window_number: isize = msg_send![press, windowNumber];
+        let time: f64 = msg_send![press, timestamp];
+        let far = objc2_foundation::NSPoint::new(-100_000., -100_000.);
+        let none: Option<&AnyObject> = None;
+        for number in (0..64u32).filter(|n| stale & (1 << n) != 0) {
+            // NSEventTypeLeftMouseUp·RightMouseUp·OtherMouseUp.
+            let kind: usize = match number {
+                0 => 2,
+                1 => 4,
+                _ => 26,
+            };
+            let up: Option<Retained<AnyObject>> = msg_send![
+                objc2::class!(NSEvent),
+                mouseEventWithType: kind,
+                location: far,
+                modifierFlags: 0usize,
+                timestamp: time,
+                windowNumber: window_number,
+                context: none,
+                eventNumber: 0isize,
+                clickCount: 1isize,
+                pressure: 0f32
+            ];
+            let Some(up) = up.and_then(|up| with_button(up, number)) else {
+                continue;
+            };
+            match number {
+                0 => msg_send![&view, mouseUp: &*up],
+                1 => msg_send![&view, rightMouseUp: &*up],
+                _ => msg_send![&view, otherMouseUp: &*up],
+            }
+        }
+    }
+}
+
+/// `mouseEventWithType:` always reports button 0; other buttons are set on a Quartz copy.
+#[cfg(target_os = "macos")]
+pub(crate) fn with_button(
+    event: objc2::rc::Retained<objc2::runtime::AnyObject>,
+    number: u32,
+) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    if number == 0 {
+        return Some(event);
+    }
+    unsafe extern "C" {
+        fn CGEventSetIntegerValueField(event: *mut AnyObject, field: u32, value: i64);
+    }
+    // kCGMouseEventButtonNumber
+    const BUTTON_NUMBER: u32 = 3;
+    // SAFETY: `CGEvent` returns a Quartz copy owned by the event, valid while `event` lives.
+    unsafe {
+        let quartz: *mut AnyObject = msg_send![&event, CGEvent];
+        if quartz.is_null() {
+            return None;
+        }
+        CGEventSetIntegerValueField(quartz, BUTTON_NUMBER, i64::from(number));
+        msg_send![objc2::class!(NSEvent), eventWithCGEvent: quartz]
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -3343,6 +3468,19 @@ mod tests {
         // `park`: 창 왼쪽 완전히 밖.
         assert!(!super::rects_meet(page(-500. - 64.), window));
         assert!(!super::rects_meet(page(-500.), window));
+    }
+
+    #[test]
+    fn lost_page_releases_are_found_at_the_next_press() {
+        use super::stale_page_buttons;
+        let (left, right) = (1, 2);
+        // A right press on the page lost its release (context menu); a left press anywhere ends it.
+        assert_eq!(stale_page_buttons(right, left, left), right);
+        // Pressing the same button again means its release was lost, held or not.
+        assert_eq!(stale_page_buttons(left, left, left), left);
+        // A right button still held while left is pressed is a real chord, not lost.
+        assert_eq!(stale_page_buttons(right, left | right, left), 0);
+        assert_eq!(stale_page_buttons(0, 0, left), 0);
     }
 
     #[test]
