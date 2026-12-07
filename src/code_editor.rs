@@ -1935,3 +1935,48 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    const TEXT: &str = "[a-c 가é😀\u{3000}\u{a0}\n\r\t/#*\"'`{}\\\\-]{0,40}";
+
+    fn boundary(text: &str, at: usize) -> usize {
+        text.floor_char_boundary(at.min(text.len()))
+    }
+
+    proptest! {
+        #[test]
+        fn comment_lines_never_panics(block in TEXT, html in any::<bool>()) {
+            let tokens = if html { ("<!--", "-->") } else { ("//", "") };
+            let (once, _) = comment_lines(&block, tokens);
+            comment_lines(&once, tokens);
+        }
+
+        #[test]
+        fn line_block_stays_on_boundaries(text in TEXT, a in 0usize..64, b in 0usize..64) {
+            let (a, b) = (boundary(&text, a), boundary(&text, b));
+            let block = line_block(&text, &(a.min(b)..a.max(b)));
+            prop_assert!(text.get(block).is_some());
+        }
+
+        #[test]
+        fn cursor_helpers_never_panic(text in TEXT, at in 0usize..64, expansion in TEXT) {
+            let at = boundary(&text, at);
+            in_comment_or_string(&text, at, "rust");
+            in_comment_or_string(&text, at, "html");
+            prop_assert!(overlap(&text, at, &expansion) <= at);
+            let list = snippets::parse(r#"{"a": {"prefix": "가é.", "body": "x"}, "b": {"prefix": "co", "body": "y"}}"#);
+            completion_matches(&text, at, &list);
+            prefix_before(&text, at, &list);
+        }
+
+        #[test]
+        fn text_parsers_never_panic(text in TEXT, name in TEXT) {
+            frontmatter_table(&text);
+            glob_matches(&text, &name);
+            classify_link(&text, Path::new("/w"));
+        }
+    }
+}

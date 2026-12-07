@@ -1933,3 +1933,36 @@ mod tests {
         assert_eq!(awake_step(true, true, Some(t), later), (true, None));
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Notice texts and hook lines come from agents.
+        #[test]
+        fn agent_texts_never_panic(text in "[a-z가é 0-9{}:\"\\[\\],.]{0,40}") {
+            lookup(&text);
+            localize(&text);
+            clip(&text);
+            kind(&text);
+            parse_edit(&text);
+        }
+
+        /// Every known notice, filled with any value, is recognized.
+        #[test]
+        fn filled_notices_are_found(value in "[a-z가é0-9]{1,8}") {
+            for (pattern, key, _) in AGENT_TEXTS {
+                if pattern.contains("{count}") {
+                    continue;
+                }
+                let text = pattern.replace("{title}", &value).replace("{tool}", &value).replace("{name}", &value);
+                if text.contains('{') {
+                    continue;
+                }
+                prop_assert_eq!(lookup(&text).map(|l| l.0), Some(*key), "{}", text);
+            }
+        }
+    }
+}

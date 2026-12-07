@@ -84,3 +84,16 @@ mod tests {
         assert!(apply("pick 2222 a\npick 2222b b\n", "drop 2222bbbccc").is_err());
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::apply;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn apply_never_panics(todo in "[pickdrsqu a-f0-9가\n\t]{0,60}", plan in "[pickdrsqu a-f0-9가]{0,20}") {
+            let _ = apply(&todo, &plan);
+        }
+    }
+}

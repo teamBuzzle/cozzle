@@ -82,6 +82,10 @@ wry = { version = "0.53.3", package = "lb-wry", features = ["devtools"] }
 # `shot` 기능에서만 창이 그린 화면을 PNG로 쓴다. gpui가 이미 쓰는 판이다.
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
+[dev-dependencies]
+# Property tests for parsers of outside input: they must never panic. Already in the tree.
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+
 [features]
 # README 화면 사진용. 창이 그린 한 프레임을 화면 녹화 없이 PNG로 쓴다(`COZZLE_TEST_INPUT`의 `shot`).
 # 릴리스 빌드에는 넣지 않는다.

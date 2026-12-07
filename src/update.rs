@@ -1515,3 +1515,23 @@ mod tests {
         assert!(latest.is_none_or(|r| r.tag.starts_with('v')));
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::{parse_version, plain_line};
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Release notes and tags come from the network.
+        #[test]
+        fn release_text_never_panics(line in "[a가#*`\\-\\[\\]() ]{0,40}", tag in "v?[0-9.가]{0,12}") {
+            plain_line(&line);
+            parse_version(&tag);
+        }
+
+        #[test]
+        fn versions_round_trip(a in 0u64..1000, b in 0u64..1000, c in 0u64..1000) {
+            prop_assert_eq!(parse_version(&format!("v{a}.{b}.{c}")), Some((a, b, c)));
+        }
+    }
+}

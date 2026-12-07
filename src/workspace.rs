@@ -1893,3 +1893,24 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// git output carries file and branch names from the repository, in any characters.
+        #[test]
+        fn git_output_parsers_never_panic(out in "[ MADRCU?!#a가é\0\t\n:.\\[\\],0-9/ref:hd-]{0,60}") {
+            parse_status(&out);
+            parse_hits(&out);
+            parse_drivers(out.as_bytes());
+            parse_marks(Path::new("/w"), &out);
+            for line in out.lines() {
+                parse_branch(line);
+            }
+            parse_head(&out);
+            let _ = decode_text(out.into_bytes());
+        }
+    }
+}

@@ -566,3 +566,35 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn edit() -> impl Strategy<Value = TextEdit> {
+        (0u32..4, 0u32..8, 0u32..4, 0u32..8, "[x\n가]{0,3}").prop_map(|(l1, c1, l2, c2, new)| {
+            TextEdit::new(lsp_types::Range::new(Position::new(l1, c1), Position::new(l2, c2)), new)
+        })
+    }
+
+    proptest! {
+        /// Server edits may overlap, run backwards or fall outside the text.
+        #[test]
+        fn server_edits_never_panic(
+            text in "[a가😀\n]{0,20}",
+            edits in proptest::collection::vec(edit(), 0..4),
+            utf16 in any::<bool>(),
+        ) {
+            let encoding = if utf16 { Encoding::Utf16 } else { Encoding::Utf32 };
+            apply_edits(&text, &edits, encoding);
+            for e in &edits {
+                edited_line(&text, &edits, e, encoding);
+            }
+        }
+
+        #[test]
+        fn uri_path_never_panics(uri in "file://[/%0-9a-fA-F:가 ]{0,20}") {
+            uri_path(&uri);
+        }
+    }
+}

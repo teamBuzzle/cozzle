@@ -198,3 +198,35 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Positions from a language server can point anywhere; the offsets stay on boundaries.
+        #[test]
+        fn offsets_stay_on_boundaries(
+            text in "[a가😀\n\r]{0,30}",
+            line in 0u32..8,
+            character in 0u32..40,
+            offset in 0usize..120,
+            utf16 in any::<bool>(),
+        ) {
+            let encoding = if utf16 { Encoding::Utf16 } else { Encoding::Utf32 };
+            let at = to_offset(&text, &Position::new(line, character), encoding);
+            prop_assert!(text.is_char_boundary(at));
+            // A position made from an offset leads back to the same offset.
+            let back = to_offset(&text, &to_position(&text, at, encoding), encoding);
+            prop_assert_eq!(back, at);
+            to_editor(&text, &Position::new(line, character), encoding);
+            prop_assert!(text.is_char_boundary(word_start(&text, offset)));
+        }
+
+        #[test]
+        fn strip_snippet_never_panics(snippet in "[a$:{}\\\\|,0-9가]{0,30}") {
+            strip_snippet(&snippet);
+        }
+    }
+}

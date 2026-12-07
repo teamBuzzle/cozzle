@@ -1609,3 +1609,44 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod prop_tests {
+    use super::{Buf, Vim};
+    use proptest::prelude::*;
+
+    const KEYS: &[&str] = &[
+        "h", "j", "k", "l", "w", "b", "e", "W", "B", "E", "0", "$", "^", "G", "g", "x", "X", "d", "c", "y", "p",
+        "P", "r", "R", "u", "i", "a", "o", "O", "A", "I", "v", "V", ".", ";", ",", "f", "F", "t", "T", "%", "{",
+        "}", "(", ")", "<", ">", "~", "J", "s", "S", "D", "C", "Y", "1", "2", "3", "\"", "'", ":", "한", "é",
+        "escape", "enter", "backspace", "ctrl-r", "ctrl-p",
+    ];
+
+    proptest! {
+        /// Any keys on any text (multi-byte characters included) keep the cursor and selection on
+        /// character boundaries and never panic.
+        #[test]
+        fn keys_never_split_characters(
+            text in "[a-c 가한é😀\n\t(){}\"'`]{0,24}",
+            at in 0usize..64,
+            keys in proptest::collection::vec(proptest::sample::select(KEYS), 0..24),
+        ) {
+            let cursor = text.floor_char_boundary(at.min(text.len()));
+            let mut buf = Buf { text, cursor, anchor: cursor };
+            let mut vim = Vim::new("  ");
+            for k in keys {
+                // The editor types what vim passes on.
+                if vim.key(k, &mut buf, &|| Some("붙여".to_owned())).is_none() && k.chars().count() == 1 {
+                    buf.text.insert_str(buf.cursor, k);
+                    buf.cursor += k.len();
+                }
+                prop_assert!(buf.text.is_char_boundary(buf.cursor), "cursor {} in {:?}", buf.cursor, buf.text);
+                if matches!(vim.mode, super::Mode::Visual | super::Mode::VisualLine) {
+                    prop_assert!(buf.text.is_char_boundary(buf.anchor), "anchor {} in {:?}", buf.anchor, buf.text);
+                }
+                if let Some(r) = vim.selection(&buf) {
+                    prop_assert!(buf.text.get(r.clone()).is_some(), "selection {r:?} in {:?}", buf.text);
+                }
+            }
+        }
+    }
+}

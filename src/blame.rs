@@ -601,3 +601,23 @@ filename a.rs
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::{parse, parse_messages};
+    use proptest::prelude::*;
+
+    const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    proptest! {
+        #[test]
+        fn porcelain_parsers_never_panic(lines in proptest::collection::vec("[a-z가 0-9\t-]{0,12}", 0..8)) {
+            // Mix commit lines with the arbitrary ones so the per-commit branches run too.
+            let out: String = lines.iter().enumerate().map(|(i, l)| {
+                if i % 2 == 0 { format!("{HASH} {l}\n") } else { format!("{l}\n") }
+            }).collect();
+            parse(&out);
+            parse_messages(&out);
+        }
+    }
+}
