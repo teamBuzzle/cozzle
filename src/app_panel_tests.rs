@@ -548,3 +548,189 @@ fn opening_a_file_beside_puts_it_in_the_other_pane(cx: &mut TestAppContext) {
     assert!(id > 0);
     assert_eq!(pane, other);
 }
+
+/// Opens the terminal menu of tab `id` and picks the enabled entry `label`.
+fn pick_terminal_menu(app: &AppWindow, cx: &mut TestAppContext, id: usize, label: &str) {
+    let wanted = label.to_owned();
+    let picked = app.act(cx, move |a, window, cx| {
+        let (w, t) = a.find_tab(id).expect("the tab");
+        let tab = &a.workspaces[w].tabs[t];
+        let entries = a.terminal_menu(id, tab.terminal.clone().expect("a terminal"), tab.cwd.clone(), None, cx);
+        a.open_menu(point(px(10.), px(10.)), entries, cx);
+        a.pick_menu(&wanted, window, cx)
+    });
+    assert!(picked, "the menu has {label}");
+}
+
+#[gpui_kit::test]
+fn the_terminal_menu_copies_and_pastes_text_files_and_images(cx: &mut TestAppContext) {
+    use gpui_kit::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat};
+    let dir = Folder::new("panel-term-clip");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.started(cx, id);
+    test_ui::shell_says(id, "copied line\r\n");
+    test_ui::wait_until(cx, app.window, |cx| {
+        pick_terminal_menu(&app, cx, id, tr("common.select_all"));
+        app.read(cx, |a, cx| a.workspaces[0].tabs[0].terminal.as_ref().is_some_and(|t| t.read(cx).has_selection()))
+    });
+    pick_terminal_menu(&app, cx, id, tr("common.copy"));
+    let copied = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+    assert!(copied.contains("copied line"), "{copied:?}");
+    // One line of text pastes as is.
+    cx.write_to_clipboard(ClipboardItem::new_string("echo one".into()));
+    pick_terminal_menu(&app, cx, id, tr("common.paste"));
+    test_ui::wait_until(cx, app.window, |_| test_ui::typed(id).contains("echo one"));
+    // Copied files paste as quoted paths.
+    let files = ClipboardItem::from(ClipboardEntry::ExternalPaths(ExternalPaths(
+        ["/tmp/a b.png".into()].into_iter().collect(),
+    )));
+    cx.write_to_clipboard(files);
+    pick_terminal_menu(&app, cx, id, tr("common.paste"));
+    test_ui::wait_until(cx, app.window, |_| test_ui::typed(id).contains("'/tmp/a b.png'"));
+    // An image goes to an agent as Ctrl+V, which it reads from the clipboard itself.
+    test_ui::shell_runs(id, Some((4301, "claude")));
+    test_ui::wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| a.workspaces[0].tabs[0].terminal.as_ref().is_some_and(|t| super::CozzleApp::terminal_agent(t, cx).is_some()))
+    });
+    cx.write_to_clipboard(ClipboardItem::from(Image::from_bytes(ImageFormat::Png, vec![1])));
+    pick_terminal_menu(&app, cx, id, tr("common.paste"));
+    test_ui::wait_until(cx, app.window, |_| test_ui::typed(id).contains('\x16'));
+}
+
+#[gpui_kit::test]
+fn opening_a_tab_closes_the_new_tab_menus(cx: &mut TestAppContext) {
+    let dir = Folder::new("panel-strip-menu");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    app.act(cx, |a, _, cx| {
+        a.strip_menu = true;
+        a.new_tab_menu = Some(0);
+        cx.notify();
+    });
+    test_ui::settle(cx, app.window);
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    assert_eq!(app.read(cx, |a, _| (a.strip_menu, a.new_tab_menu)), (false, None));
+    assert_eq!(tab_count(&app, cx), 2);
+}
+
+#[gpui_kit::test]
+fn a_browser_that_failed_to_start_is_not_retried_on_every_frame(cx: &mut TestAppContext) {
+    let dir = Folder::new("panel-browser-failed");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = app.act(cx, |a, _, cx| {
+        a.open_tab(0, crate::workspace::TabKind::Browser);
+        let id = a.workspaces[0].tabs[a.active_tab].id;
+        a.browser_failed.insert(id, "no web engine".into());
+        cx.notify();
+        id
+    });
+    test_ui::settle(cx, app.window);
+    let (w, t) = app.read(cx, |a, _| a.find_tab(id)).expect("the tab");
+    assert!(app.read(cx, |a, _| a.workspaces[w].tabs[t].browser.is_none()));
+    // With no browser open, clearing site data says a browser is needed.
+    app.act(cx, |a, _, cx| {
+        a.confirm_clear_site_data = true;
+        a.clear_site_data(cx);
+    });
+    let alert = app.read(cx, |a, _| a.alerts.first().map(|al| (al.title.clone(), al.body.clone())));
+    let expected = (tr("app.site_data.clear_failed").to_owned(), tr("app.site_data.need_browser").to_owned());
+    assert_eq!(alert, Some(expected));
+    assert!(!app.read(cx, |a, _| a.confirm_clear_site_data));
+}
+
+#[gpui_kit::test]
+fn the_status_bar_shows_the_vim_mode_only_when_vim_keys_are_on(cx: &mut TestAppContext) {
+    let dir = Folder::new("panel-vim");
+    std::fs::write(dir.0.join("a.txt"), "one\n").unwrap();
+    let settings = r#"{ "systemNotifications": false, "keepAwake": false, "editorVimMode": true }"#;
+    let app = test_ui::open_app_with(cx, &[&dir.0], settings);
+    assert_eq!(app.read(cx, |a, _| a.vim_status()), None, "a terminal tab has no vim mode");
+    let file = dir.0.join("a.txt");
+    app.act(cx, move |a, window, cx| {
+        a.open_file(&file, None, false, window, cx).expect("opens");
+    });
+    test_ui::settle(cx, app.window);
+    let status = app.read(cx, |a, _| a.vim_status());
+    assert_eq!(status.map(|(mode, _)| mode).as_deref(), Some(tr("app.vim.normal")));
+    app.act(cx, |a, _, cx| a.change_settings(cx, |s| s.editor_vim_mode = false));
+    test_ui::settle(cx, app.window);
+    assert_eq!(app.read(cx, |a, _| a.vim_status()), None);
+}
+
+#[gpui_kit::test]
+fn a_graph_commit_button_opens_the_commit_box_of_its_repository(cx: &mut TestAppContext) {
+    let repo = Repo::new("panel-commit-box");
+    repo.commit("a.txt", "one\n", "first");
+    std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+    let r = root.clone();
+    app.act(cx, move |a, window, cx| a.focus_commit_box(r, window, cx));
+    assert_eq!(app.read(cx, |a, _| (a.panel, a.last_repo.clone())), (Panel::SourceControl, Some(root.clone())));
+    let r = root.clone();
+    test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.commit_inputs.contains_key(&r)));
+    // Once the box exists it gets the keys.
+    let r = root.clone();
+    let focused = app.act(cx, move |a, window, cx| {
+        a.focus_commit_box(r.clone(), window, cx);
+        a.commit_inputs[&r].read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(focused);
+}
+
+#[gpui_kit::test]
+fn resetting_a_workspace_setting_removes_it_from_the_project_file(cx: &mut TestAppContext) {
+    let dir = Folder::new("panel-reset");
+    std::fs::create_dir_all(dir.0.join(".cozzle")).unwrap();
+    let project = dir.0.join(".cozzle").join("settings.json");
+    std::fs::write(&project, r#"{ "terminalFontSize": 21 }"#).unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    assert_eq!(app.read(cx, |a, _| a.settings_for(0).terminal_font_size), 21.);
+    app.act(cx, |a, _, cx| a.reset_workspace_setting("terminalFontSize", cx));
+    let left: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&project).unwrap()).unwrap();
+    assert!(left.get("terminalFontSize").is_none(), "{left}");
+    let user = app.read(cx, |a, _| a.user_settings.terminal_font_size);
+    assert_eq!(app.read(cx, |a, _| a.settings_for(0).terminal_font_size), user);
+    assert!(app.read(cx, |a, _| a.settings_error.is_none()));
+}
+
+#[gpui_kit::test]
+fn file_notices_reload_from_disk_or_say_why_not(cx: &mut TestAppContext) {
+    use crate::workspace::FileNotice;
+    let dir = Folder::new("panel-notice");
+    let file = dir.0.join("a.txt");
+    std::fs::write(&file, "first\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let f = file.clone();
+    let id = app.act(cx, move |a, window, cx| a.open_file(&f, None, false, window, cx).expect("opens"));
+    let set_notice = |app: &AppWindow, cx: &mut TestAppContext, notice: FileNotice, details: bool| {
+        app.act(cx, move |a, _, cx| {
+            let tab = a.tab_mut(id).expect("the tab");
+            tab.file_notice = Some(notice);
+            tab.notice_details = details;
+            cx.notify();
+        });
+        test_ui::settle(cx, app.window);
+    };
+    set_notice(&app, cx, FileNotice::SaveFailed { reason: "disk full".into(), raw: "ENOSPC".into() }, true);
+    set_notice(&app, cx, FileNotice::SaveFailed { reason: "disk full".into(), raw: "ENOSPC".into() }, false);
+    set_notice(&app, cx, FileNotice::Changed, false);
+    let reload = |app: &AppWindow, cx: &mut TestAppContext| {
+        app.act(cx, move |a, window, cx| {
+            let editor = a.tab_mut(id).and_then(|t| t.editor.clone()).expect("an editor");
+            a.reload_tab(id, &editor, window, cx);
+        });
+    };
+    // Gone from disk: the notice stays and an alert says why.
+    std::fs::remove_file(&file).unwrap();
+    reload(&app, cx);
+    let alert = app.read(cx, |a, _| a.alerts.first().map(|al| al.title.clone()));
+    assert_eq!(alert.as_deref(), Some(tr("common.open_file_failed")));
+    assert!(app.act(cx, move |a, _, _| a.tab_mut(id).is_some_and(|t| t.file_notice.is_some())));
+    // Back on disk: the text comes in and the notice goes.
+    std::fs::write(&file, "second\n").unwrap();
+    reload(&app, cx);
+    let text = app.act(cx, move |a, _, cx| a.tab_mut(id).and_then(|t| t.editor.clone()).map(|e| e.read(cx).value().to_string()));
+    assert_eq!(text.as_deref(), Some("second\n"));
+    assert!(app.act(cx, move |a, _, _| a.tab_mut(id).is_some_and(|t| t.file_notice.is_none() && !t.dirty)));
+}
