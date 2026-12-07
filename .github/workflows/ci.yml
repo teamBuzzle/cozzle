@@ -168,6 +168,16 @@ jobs:
             if [ "$a" != "$b" ]; then
               echo "::error::$file differs between the two builds"
               cmp -l "$one/$file" "$two/$file" | head -n 20 || true
+              echo "differing bytes: $(cmp -l "$one/$file" "$two/$file" | wc -l)"
+              cmp -l "$one/$file" "$two/$file" | awk 'NR % 50 == 1 { print $1 }' | head -n 40 | tr '\n' ' ' || true
+              echo
+              for d in "$one" "$two"; do
+                echo "== build paths in $d/$file"
+                strings -n 6 "$d/$file" | grep -E "$RUNNER_TEMP|cargo-one|cargo-two|/one/|second-build" | sort -u | head -n 60 || true
+              done
+              if command -v readelf >/dev/null; then
+                readelf -SW "$one/$file" | sed 's/^ *\[ *[0-9]*\] *//' | awk '{print $1, $4, $5}'
+              fi
               status=1
             fi
           done
