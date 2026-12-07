@@ -479,4 +479,24 @@ mod tests {
         );
         assert_eq!(resolve(&Target::Update, &[]), Some(Jump::Update));
     }
+
+    #[test]
+    fn logins_open_settings_and_reveal_stays_outside_the_window() {
+        let list = vec![workspace("/nowhere/ws")];
+        assert_eq!(
+            resolve(&Target::Logins(PathBuf::from("/nowhere/ws")), &list),
+            Some(Jump::Workspace(0, Some(Panel::Settings)))
+        );
+        assert_eq!(resolve(&Target::Logins(PathBuf::from("/closed")), &list), None);
+        assert_eq!(
+            resolve(&Target::Reveal(PathBuf::from("/nowhere/ws/a.rs")), &list),
+            None
+        );
+    }
+
+    #[test]
+    fn git_target_outside_every_workspace_goes_nowhere() {
+        let list = vec![workspace("/nowhere/ws")];
+        assert_eq!(resolve(&Target::Git(PathBuf::from("/elsewhere/repo")), &list), None);
+    }
 }
