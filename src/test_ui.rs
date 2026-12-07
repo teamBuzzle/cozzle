@@ -529,3 +529,11 @@ impl Drop for FakeCli {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
+
+impl Repo {
+    /// Runs git in the work tree; the trimmed output when it succeeds, None when it fails.
+    pub fn git_ok(&self, args: &[&str]) -> Option<String> {
+        let o = Command::new("git").arg("-C").arg(&self.work).args(args).output().ok()?;
+        o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    }
+}

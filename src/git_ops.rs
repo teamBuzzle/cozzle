@@ -1451,4 +1451,94 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn pull_modes_have_their_own_labels() {
+        let labels: std::collections::HashSet<&str> = PullMode::ALL.into_iter().map(PullMode::label).collect();
+        assert_eq!(labels.len(), PullMode::ALL.len());
+    }
+
+    #[test]
+    fn builds_the_remaining_arguments() {
+        assert_eq!(args(Op::Fetch), ["fetch", "--all", "--prune"]);
+        assert_eq!(args(Op::Pull(PullMode::Rebase)), ["pull", "--rebase"]);
+        assert_eq!(args(Op::Push), ["push"]);
+        assert_eq!(args(Op::Track("origin/x".into())), ["switch", "--track", "origin/x"]);
+        assert_eq!(
+            args(Op::CherryPick { hash: "abc".into(), merge: true }),
+            ["cherry-pick", "-m", "1", "abc"]
+        );
+        assert_eq!(
+            args(Op::Reset { mode: ResetMode::Soft, hash: "abc".into() }),
+            ["reset", "--soft", "abc", "--"]
+        );
+        assert_eq!(
+            args(Op::Reset { mode: ResetMode::Mixed, hash: "abc".into() }),
+            ["reset", "--mixed", "abc", "--"]
+        );
+        assert_eq!(args(Op::Rebase("main".into())), ["rebase", "main"]);
+        assert_eq!(args(Op::DeleteTag("v1".into())), ["tag", "-d", "--", "v1"]);
+        assert_eq!(
+            args(Op::SetUpstream { branch: "b".into(), upstream: "o/b".into() }),
+            ["branch", "-u", "o/b", "b"]
+        );
+        assert_eq!(
+            args(Op::Rewrite { kind: Rewrite::Squash, hash: "abc".into(), message: None }),
+            ["rebase", "-i", "squash", "abc"]
+        );
+        assert_eq!(args(Op::RebaseContinue), ["rebase", "--continue"]);
+        assert_eq!(args(Op::RebaseAbort), ["rebase", "--abort"]);
+    }
+
+    #[test]
+    fn a_failure_to_start_git_or_a_sign_in_prompt_reads_as_an_error() {
+        let gone = finish(Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
+        assert!(gone.is_err_and(|e| !e.is_empty()));
+        // A real git that fails with a sign-in message: the hint is added.
+        let out = Command::new("git")
+            .args(["-c", "alias.auth=!echo 'fatal: Authentication failed for x' >&2; exit 1", "auth"])
+            .output();
+        let error = finish(out).expect_err("the alias fails");
+        assert!(error.ends_with(tr("graph.error.auth")), "{error}");
+    }
+
+    #[test]
+    fn option_like_names_have_no_message() {
+        assert_eq!(message(Path::new("."), "--all"), None);
+    }
+
+    /// A rebase stopped on a conflict goes on once the file is resolved and staged.
+    #[test]
+    fn a_resolved_rebase_continues() {
+        let (base, work) = scratch("rebase-continue");
+        commit_file(&work, "f.txt", "base\n", "base");
+        git(&work, &["switch", "-q", "-c", "side"]);
+        commit_file(&work, "f.txt", "side\n", "side");
+        git(&work, &["switch", "-q", "main"]);
+        commit_file(&work, "f.txt", "main\n", "main");
+        git(&work, &["switch", "-q", "side"]);
+        assert!(run(&work, &Op::Rebase("main".into())).is_err());
+        assert!(rebasing(&work));
+        assert!(rebase_continue(&work).is_err(), "the conflict is not resolved yet");
+        std::fs::write(work.join("f.txt"), "both\n").unwrap();
+        git(&work, &["add", "f.txt"]);
+        rebase_continue(&work).unwrap();
+        assert!(!rebasing(&work));
+        assert_eq!(subjects(&work), ["side", "main", "base"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rewrite_needs_cozzle_cli_and_a_local_repository() {
+        let (base, work) = scratch("rewrite-cli");
+        commit_file(&work, "a.txt", "1\n", "a");
+        commit_file(&work, "b.txt", "2\n", "b");
+        let head = out(&work, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            rewrite_with(&work, Rewrite::Reword, &head, Some("x"), None),
+            Err(tr("graph.error.no_cli").into())
+        );
+        assert_eq!(subjects(&work), ["b", "a"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

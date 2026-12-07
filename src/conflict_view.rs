@@ -999,4 +999,237 @@ mod ui_tests {
         assert!(!test_ui::act(cx, window, &view, |v, _, cx| v.open_conflict(&outside, cx)));
         assert_eq!(state(cx, &w)["conflicts"]["open"], Value::Null);
     }
+
+    type Win = super::super::ui_tests::Win;
+
+    fn dump(cx: &mut TestAppContext, w: &Win) -> Value {
+        state(cx, w)["conflicts"].clone()
+    }
+
+    fn with_view<R>(cx: &mut TestAppContext, w: &Win, f: impl FnOnce(&mut super::GraphView, &mut gpui_kit::Window, &mut gpui_kit::Context<super::GraphView>) -> R) -> R {
+        let (window, view) = (w.0, w.1.clone());
+        test_ui::act(cx, window, &view, f)
+    }
+
+    /// `main` and `side` changed the same line of `file`; the merge of `side` stopped on it.
+    fn stopped_merge(name: &str, file: &str) -> test_ui::Repo {
+        let repo = two_commits(name);
+        repo.commit(file, "base\n", "add file");
+        repo.git(&["switch", "-q", "-c", "side"]);
+        repo.commit(file, "side\n", "side change");
+        repo.git(&["switch", "-q", "main"]);
+        repo.commit(file, "main\n", "main change");
+        repo.git_may_fail(&["merge", "-q", "--no-edit", "side"]);
+        repo
+    }
+
+    #[gpui_kit::test]
+    fn one_hunk_takes_a_side_and_a_stale_hunk_is_refused(cx: &mut TestAppContext) {
+        let repo = stopped_merge("graph-hunk", "h.txt");
+        let w = open_graph(cx, &repo);
+        let file = repo.work.join("h.txt");
+        assert!(with_view(cx, &w, |v, _, cx| v.open_conflict(&file, cx)));
+        // A hunk the view saw before the file changed is not applied.
+        with_view(cx, &w, |v, _, cx| v.take_hunk(0, "stale".into(), Choice::Ours, cx));
+        assert!(state(cx, &w)["notice"]["error"].is_string());
+        let raw = cx.update(|cx| {
+            let v = w.1.read(cx);
+            let doc = v.conflict.open.as_ref().and_then(|o| o.doc.clone()).expect("read").expect("parsed");
+            doc.hunks().next().expect("a hunk").raw.clone()
+        });
+        with_view(cx, &w, |v, _, cx| v.take_hunk(0, raw, Choice::TheirsThenOurs, cx));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "side\nmain\n");
+        // The open file is read again: no hunks left, so the view offers to mark it resolved.
+        assert_eq!(dump(cx, &w)["open"]["hunks"], 0);
+        repo.git_may_fail(&["merge", "--abort"]);
+    }
+
+    #[gpui_kit::test]
+    fn both_sides_and_ours_rewrite_the_whole_file(cx: &mut TestAppContext) {
+        let repo = stopped_merge("graph-both", "b.txt");
+        let w = open_graph(cx, &repo);
+        with_view(cx, &w, |v, _, cx| v.take("b.txt", Choice::OursThenTheirs, cx));
+        assert_eq!(std::fs::read_to_string(repo.work.join("b.txt")).unwrap(), "main\nside\n");
+        let s = state(cx, &w);
+        assert_eq!(s["notice"]["ok"], crate::i18n::tr_args("graph.done", &[("action", &tr("conflicts.take.both"))]));
+        repo.git_may_fail(&["merge", "--abort"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_lockfile_takes_the_incoming_version_and_shows_how_to_rebuild_it(cx: &mut TestAppContext) {
+        let repo = stopped_merge("graph-lock", "Cargo.lock");
+        let w = open_graph(cx, &repo);
+        let command = conflicts::lockfile_command("Cargo.lock").expect("a known lockfile");
+        with_view(cx, &w, |v, _, cx| v.take_lockfile("Cargo.lock", command, cx));
+        assert_eq!(std::fs::read_to_string(repo.work.join("Cargo.lock")).unwrap(), "side\n");
+        let hint = cx.update(|cx| w.1.read(cx).conflict.hint.clone());
+        assert!(hint.is_some_and(|h| h.contains(command)));
+        repo.git_may_fail(&["merge", "--abort"]);
+    }
+
+    /// Adjacent lines changed on each side: git stops, the app solves it, and undo brings the markers back.
+    #[gpui_kit::test]
+    fn sure_hunks_are_solved_after_a_merge_and_can_be_undone(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-auto");
+        repo.commit("n.txt", "1\n2\n3\n", "numbers");
+        repo.git(&["switch", "-q", "-c", "side"]);
+        repo.commit("n.txt", "1\n2\n3x\n", "3x");
+        repo.git(&["switch", "-q", "main"]);
+        repo.commit("n.txt", "1\n2x\n3\n", "2x");
+        let w = open_graph(cx, &repo);
+        with_view(cx, &w, |v, _, cx| v.run_op(crate::git_ops::Op::Merge("side".into()), "merge".into(), cx));
+        let c = dump(cx, &w);
+        assert_eq!(c["op"], "Merge");
+        assert_eq!(c["files"][0]["auto"], 1, "{c}");
+        assert_eq!(std::fs::read_to_string(repo.work.join("n.txt")).unwrap(), "1\n2x\n3x\n");
+        with_view(cx, &w, |v, _, cx| v.undo_auto("n.txt", cx));
+        let c = dump(cx, &w);
+        assert_eq!(c["files"][0]["hunks"], 1);
+        assert_eq!(c["files"][0]["auto"], Value::Null);
+        with_view(cx, &w, |v, _, cx| v.step(Step::Abort, cx));
+        assert_eq!(dump(cx, &w)["op"], Value::Null);
+    }
+
+    #[gpui_kit::test]
+    fn a_stopped_rebase_shows_its_step_and_skips_the_commit(cx: &mut TestAppContext) {
+        let repo = stopped_merge("graph-rebase", "r.txt");
+        repo.git_may_fail(&["merge", "--abort"]);
+        repo.git(&["switch", "-q", "side"]);
+        repo.git_may_fail(&["rebase", "main"]);
+        let w = open_graph(cx, &repo);
+        let c = dump(cx, &w);
+        assert_eq!(c["op"], "Rebase");
+        assert_eq!(c["step"], serde_json::json!([1, 1]));
+        with_view(cx, &w, |v, _, cx| v.step(Step::Skip, cx));
+        assert_eq!(dump(cx, &w)["op"], Value::Null);
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), repo.git(&["rev-parse", "main"]));
+    }
+
+    #[gpui_kit::test]
+    fn a_file_deleted_on_one_side_is_kept_or_deleted(cx: &mut TestAppContext) {
+        let repo = stopped_merge("graph-deleted", "d.txt");
+        repo.git_may_fail(&["merge", "--abort"]);
+        repo.git(&["rm", "-q", "d.txt"]);
+        repo.git(&["commit", "-q", "-m", "drop d"]);
+        repo.git_may_fail(&["merge", "-q", "--no-edit", "side"]);
+        let w = open_graph(cx, &repo);
+        assert_eq!(dump(cx, &w)["files"][0]["kind"], "DeletedByUs");
+        with_view(cx, &w, |v, _, cx| v.file_task(tr("conflicts.file.keep"), "d.txt", conflicts::keep, cx));
+        assert_eq!(dump(cx, &w)["files"], serde_json::json!([]));
+        assert_eq!(std::fs::read_to_string(repo.work.join("d.txt")).unwrap(), "side\n");
+        repo.git_may_fail(&["merge", "--abort"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_second_action_waits_for_the_first(cx: &mut TestAppContext) {
+        let repo = stopped_merge("graph-busy", "w.txt");
+        let w = open_graph(cx, &repo);
+        with_view(cx, &w, |v, _, cx| {
+            v.busy = Some("running".into());
+            v.take("w.txt", Choice::Ours, cx);
+        });
+        assert!(std::fs::read_to_string(repo.work.join("w.txt")).unwrap().contains("<<<<<<<"));
+        repo.git_may_fail(&["merge", "--abort"]);
+    }
+
+    #[gpui_kit::test]
+    fn the_banner_and_file_view_draw_every_state(cx: &mut TestAppContext) {
+        let repo = stopped_merge("graph-draw", "v.txt");
+        let w = open_graph(cx, &repo);
+        let file = repo.work.join("v.txt");
+        // Each change is drawn by the next frame `act` makes; the dump checks what changed.
+        with_view(cx, &w, |v, _, cx| {
+            v.conflict.rerere = 2;
+            v.conflict.auto.insert("v.txt".into(), 1);
+            v.conflict.hint = Some("cargo update".into());
+            v.open_conflict(&file, cx)
+        });
+        assert_eq!(dump(cx, &w)["rerere"], 2);
+        with_view(cx, &w, |v, _, cx| {
+            v.conflict.confirm_abort = true;
+            cx.notify();
+        });
+        // A preview that failed sits above the hunks; one that worked replaces them.
+        with_view(cx, &w, |v, _, cx| {
+            v.conflict.open.as_mut().expect("open").preview = Some(Err("no".into()));
+            cx.notify();
+        });
+        with_view(cx, &w, |v, _, cx| {
+            let open = v.conflict.open.as_mut().expect("open");
+            open.preview = Some(Ok("merged\n".into()));
+            open.has_tool = true;
+            v.busy = Some("busy".into());
+            cx.notify();
+        });
+        with_view(cx, &w, |v, _, cx| {
+            v.busy = None;
+            v.conflict.open.as_mut().expect("open").doc = Some(Err("unreadable".into()));
+            v.conflict.open.as_mut().expect("open").preview = None;
+            cx.notify();
+        });
+        with_view(cx, &w, |v, _, cx| {
+            v.conflict.open.as_mut().expect("open").doc = None;
+            cx.notify();
+        });
+        assert_eq!(dump(cx, &w)["open"]["path"], "v.txt");
+        repo.git_may_fail(&["merge", "--abort"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_previewed_syntax_merge_is_written_and_its_absence_is_reported(cx: &mut TestAppContext) {
+        let repo = stopped_merge("graph-syntax", "s.txt");
+        let w = open_graph(cx, &repo);
+        let file = repo.work.join("s.txt");
+        with_view(cx, &w, |v, _, cx| v.open_conflict(&file, cx));
+        // Nothing to apply before a preview worked.
+        with_view(cx, &w, |v, _, cx| v.apply_syntax(cx));
+        assert!(std::fs::read_to_string(&file).unwrap().contains("<<<<<<<"));
+        with_view(cx, &w, |v, _, cx| {
+            v.conflict.open.as_mut().expect("open").preview = Some(Ok("merged\n".into()));
+            v.apply_syntax(cx);
+        });
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "merged\n");
+        assert!(cx.update(|cx| w.1.read(cx).conflict.open.as_ref().is_some_and(|o| o.preview.is_none())));
+        repo.git_may_fail(&["merge", "--abort"]);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn trying_a_syntax_merge_previews_what_the_tool_wrote(cx: &mut TestAppContext) {
+        let repo = stopped_merge("graph-syntax-try", "t.txt");
+        let tool = fake_mergiraf(&repo, "echo merged > \"$6\"");
+        conflicts::FAKE_MERGIRAF.with(|f| *f.borrow_mut() = Some(tool));
+        let w = open_graph(cx, &repo);
+        let file = repo.work.join("t.txt");
+        with_view(cx, &w, |v, _, cx| v.open_conflict(&file, cx));
+        with_view(cx, &w, |v, _, cx| v.try_syntax(cx));
+        let preview = cx.update(|cx| w.1.read(cx).conflict.open.as_ref().and_then(|o| o.preview.clone()));
+        conflicts::FAKE_MERGIRAF.with(|f| *f.borrow_mut() = None);
+        assert_eq!(preview, Some(Ok("merged\n".to_owned())));
+        assert!(std::fs::read_to_string(&file).unwrap().contains("<<<<<<<"), "a preview writes nothing");
+        repo.git_may_fail(&["merge", "--abort"]);
+    }
+
+    /// A stand-in `mergiraf` that runs `script` with git's arguments (`merge base ours theirs -o out -p path`).
+    #[cfg(unix)]
+    fn fake_mergiraf(repo: &test_ui::Repo, script: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = repo.work.join(".git").join("fake-mergiraf");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[gpui_kit::test]
+    fn edit_opens_the_conflicted_file_in_an_editor_tab(cx: &mut TestAppContext) {
+        let repo = stopped_merge("graph-edit", "e.txt");
+        let (app, w) = super::super::ui_tests::in_app(cx, &repo);
+        with_view(cx, &w, |v, window, cx| v.edit_at("e.txt", Some(3), window, cx));
+        test_ui::settle(cx, app.window);
+        let opened = app.read(cx, |a, _| {
+            a.workspaces[0].tabs.iter().any(|t| t.file.as_ref().is_some_and(|p| p.ends_with("e.txt")))
+        });
+        assert!(opened);
+        repo.git_may_fail(&["merge", "--abort"]);
+    }
 }

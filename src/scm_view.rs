@@ -1750,4 +1750,116 @@ mod ui_tests {
         assert!(pick(&app, cx, &path, Group::Changes, "app.git.open_changes"));
         assert!(app.read(cx, |a, _| a.scm.diff.is_none()));
     }
+    #[test]
+    fn groups_and_marks_read_from_the_status_letters() {
+        use super::{Group, mark_code};
+        let labels: std::collections::HashSet<&str> =
+            [Group::Merge, Group::Staged, Group::Changes, Group::Pr].map(Group::label).into_iter().collect();
+        assert_eq!(labels.len(), 4);
+        let change = |staged, unstaged| Change { path: "a".into(), code: staged, staged, unstaged, orig: None };
+        assert!(!Group::Pr.holds(&change('M', ' ')));
+        assert_eq!(mark_code(&change('U', 'U'), Group::Merge), 'C');
+        assert_eq!(mark_code(&change('M', ' '), Group::Pr), 'M');
+        let staged: String = ['A', 'C', 'D', 'R', 'M'].map(|c| mark_code(&change(c, ' '), Group::Staged)).into_iter().collect();
+        assert_eq!(staged, "AADRM");
+        let tree: String = ['D', 'A', 'R', 'M'].map(|c| mark_code(&change(' ', c), Group::Changes)).into_iter().collect();
+        assert_eq!(tree, "DARM");
+        assert_eq!(mark_code(&change('?', '?'), Group::Changes), 'U');
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_commit_from_another_panel_is_reported(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-empty-away");
+        let (app, path) = open(cx, &repo);
+        app.dispatch(cx, crate::shortcuts::ShowSearch);
+        app.act(cx, |a, _, cx| a.commit(path.clone(), cx));
+        let bodies = app.read(cx, |a, _| a.alerts.iter().map(|al| al.body.clone()).collect::<Vec<_>>());
+        assert!(bodies.iter().any(|b| b == tr("app.git.need_message")), "{bodies:?}");
+    }
+
+    /// Commit and push or sync: the commit is made even when the remote step fails.
+    #[gpui_kit::test]
+    fn commit_then_push_or_sync_commits_first(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-commit-push");
+        let (app, path) = open(cx, &repo);
+        for (n, then) in [super::Then::Push, super::Then::Sync].into_iter().enumerate() {
+            std::fs::write(repo.work.join("a.txt"), format!("change {n}\n")).unwrap();
+            repo.git(&["add", "a.txt"]);
+            type_message(&app, cx, &path, &format!("change {n}"));
+            app.act(cx, |a, _, cx| a.commit_then(path.clone(), then, false, cx));
+            test_ui::settle(cx, app.window);
+            assert_eq!(repo.git(&["log", "-1", "--format=%s"]), format!("change {n}"));
+            assert!(app.read(cx, |a, _| a.git_result.contains_key(&path)));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_commit_hint_follows_the_branch(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-hint");
+        let (app, path) = open(cx, &repo);
+        repo.git(&["switch", "-q", "-c", "topic"]);
+        reread(&app, cx);
+        test_ui::settle(cx, app.window);
+        assert_eq!(app.read(cx, |a, _| a.scm.placeholders.get(&path).cloned()), Some("topic".to_owned()));
+    }
+
+    #[gpui_kit::test]
+    fn the_branch_menu_switches_or_starts_a_new_branch(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-branch-menu");
+        let (app, path) = open(cx, &repo);
+        repo.git(&["branch", "other"]);
+        let pick = |app: &AppWindow, cx: &mut TestAppContext, label: String| {
+            let path = path.clone();
+            let picked = app.act(cx, move |a, window, cx| {
+                a.open_branch_menu(path, Default::default(), cx);
+                a.pick_menu(&label, window, cx)
+            });
+            test_ui::settle(cx, app.window);
+            picked
+        };
+        assert!(pick(&app, cx, "other".into()));
+        assert_eq!(repo.git(&["branch", "--show-current"]), "other");
+        reread(&app, cx);
+        test_ui::settle(cx, app.window);
+        assert!(pick(&app, cx, "✓ other".into()), "the current branch is marked");
+        assert!(pick(&app, cx, tr("app.git.new_branch").into()));
+        assert!(app.read(cx, |a, _| a.scm.new_branch.is_some()));
+    }
+
+    #[gpui_kit::test]
+    fn discarding_several_files_asks_once(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-discard-many");
+        repo.commit("b.txt", "bee\n", "b");
+        let (app, path) = open(cx, &repo);
+        std::fs::write(repo.work.join("a.txt"), "x\n").unwrap();
+        std::fs::write(repo.work.join("b.txt"), "y\n").unwrap();
+        reread(&app, cx);
+        let all = changes(&app, cx);
+        assert_eq!(all.len(), 2);
+        app.act(cx, |a, window, cx| a.confirm_discard(path.clone(), all, window, cx));
+        cx.simulate_prompt_answer(tr("app.git.discard"));
+        test_ui::settle(cx, app.window);
+        assert_eq!(std::fs::read_to_string(repo.work.join("b.txt")).unwrap(), "bee\n");
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "one\n");
+        // Only staged changes: nothing to discard, nothing asked.
+        std::fs::write(repo.work.join("a.txt"), "z\n").unwrap();
+        repo.git(&["add", "a.txt"]);
+        reread(&app, cx);
+        let staged = changes(&app, cx);
+        app.act(cx, |a, window, cx| a.confirm_discard(path.clone(), staged, window, cx));
+        assert!(!cx.has_pending_prompt());
+    }
+
+    /// A commit not yet pushed shows its count on the sync button.
+    #[gpui_kit::test]
+    fn a_commit_not_pushed_is_counted(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-ahead");
+        repo.commit("a.txt", "one\n", "first");
+        repo.git(&["push", "-q", "-u", "origin", "HEAD"]);
+        repo.commit("a.txt", "two\n", "second");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, ShowSourceControl);
+        let ahead = app.read(cx, |a, _| a.workspaces[0].repos.first().map(|r| (r.ahead, r.behind)));
+        assert_eq!(ahead, Some((1, 0)));
+    }
 }

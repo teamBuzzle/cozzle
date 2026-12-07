@@ -707,6 +707,7 @@ mod ui_tests {
     use super::super::test_ui::{self, AppWindow};
     use super::Listing;
     use crate::agent_ask::Choice;
+    use crate::i18n::tr;
 
     /// A repository with one commit, open in the app; returns the window and its first tab's id.
     fn open(cx: &mut TestAppContext, repo: &test_ui::Repo) -> (AppWindow, usize) {
@@ -829,5 +830,122 @@ mod ui_tests {
         assert_eq!(files, ["a.txt"]);
         app.act(cx, |a, _, cx| a.toggle_checkpoint_changes(root, id, cx));
         assert!(app.read(cx, |a, _| a.checkpoints.open.is_none()));
+    }
+    /// The checkpoint counts of the workspace: id -> files changed since.
+    fn counts(app: &AppWindow, cx: &mut TestAppContext) -> Vec<Option<usize>> {
+        app.read(cx, |a, _| match a.checkpoints.lists.get(&a.workspaces[0].root) {
+            Some(Listing::List(list, counts)) => list.iter().map(|c| counts.get(&c.id).copied().flatten()).collect(),
+            _ => Vec::new(),
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_turn_end_recounts_the_changed_files(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-turn");
+        let (app, tab) = open(cx, &repo);
+        take(&app, cx, tab, "edit");
+        assert_eq!(counts(&app, cx), [Some(0)]);
+        std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+        app.act(cx, |a, _, cx| a.checkpoint_turn_ended(tab, cx));
+        test_ui::settle(cx, app.window);
+        assert_eq!(counts(&app, cx), [Some(1)]);
+        let listed = checkpoint(&app, cx, tab, &["list"]).unwrap();
+        assert_eq!(listed[0]["files_changed_since"], 1);
+        assert_eq!(listed[0]["this_tab"], true);
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_that_is_gone_takes_nothing(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-gone");
+        let (app, _) = open(cx, &repo);
+        let (tx, rx) = smol::channel::unbounded();
+        app.act(cx, |a, _, cx| a.take_checkpoint(9_999, "x".into(), Some(tx), cx));
+        assert!(rx.try_recv().expect("answered").is_err());
+        app.act(cx, |a, _, cx| a.take_checkpoint(9_999, "x".into(), None, cx));
+        assert!(app.read(cx, |a, _| a.checkpoints.lists.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn one_restore_at_a_time_and_a_failed_one_is_reported(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-busy");
+        let (app, tab) = open(cx, &repo);
+        let id = take(&app, cx, tab, "edit");
+        let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+        let (tx, rx) = smol::channel::unbounded();
+        app.act(cx, |a, _, cx| {
+            a.checkpoints.busy = true;
+            a.restore_checkpoint(root.clone(), id.clone(), tab, Some(tx), cx);
+        });
+        assert!(rx.try_recv().expect("answered").is_err_and(|e| e.contains("running")));
+        app.act(cx, |a, _, cx| {
+            a.checkpoints.busy = false;
+            a.restore_checkpoint(root.clone(), "missing".into(), tab, None, cx);
+        });
+        test_ui::settle(cx, app.window);
+        let failed = app.read(cx, |a, _| a.alerts.iter().any(|al| al.failed && al.title == tr("app.checkpoints.failed")));
+        assert!(failed);
+    }
+
+    #[gpui_kit::test]
+    fn restoring_past_a_commit_says_so(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-commit");
+        let (app, tab) = open(cx, &repo);
+        let id = take(&app, cx, tab, "edit");
+        repo.commit("a.txt", "committed\n", "second");
+        let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+        app.act(cx, |a, _, cx| a.restore_checkpoint(root, id, tab, None, cx));
+        test_ui::settle(cx, app.window);
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "one\n");
+        let title = app.read(cx, |a, _| a.alerts.first().map(|al| al.title.clone()));
+        assert_eq!(title, Some(crate::i18n::tr_args("app.checkpoints.restored_commits", &[("n", &"1")])));
+    }
+
+    /// The agent's hook ended before the user answered: the restore is not run.
+    #[gpui_kit::test]
+    fn a_settled_restore_question_is_not_answered(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-settled");
+        let (app, tab) = open(cx, &repo);
+        let id = take(&app, cx, tab, "edit");
+        std::fs::write(repo.work.join("a.txt"), "keep\n").unwrap();
+        let rx = app.command_later(cx, Some(tab), &["checkpoint", "restore", &id]);
+        let settle = crate::agent_ask::settles(&serde_json::json!({
+            "session_id": "cozzle-checkpoint",
+            "hook_event_name": "SessionEnd",
+        }))
+        .expect("a session end settles");
+        app.act(cx, |a, _, cx| a.settle_asks(&settle, None, cx));
+        test_ui::settle(cx, app.window);
+        assert_eq!(rx.try_recv().expect("answered"), Err("not answered".into()));
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "keep\n");
+    }
+
+    #[gpui_kit::test]
+    fn the_section_draws_confirm_changes_and_earlier_tabs(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-draw");
+        let (app, tab) = open(cx, &repo);
+        let id = take(&app, cx, tab, "edit");
+        // A checkpoint of a tab that is gone is listed under "earlier".
+        app.act(cx, |a, _, _| a.workspaces[0].tabs[0].key = "another".into());
+        let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+        app.act(cx, |a, _, cx| a.refresh_checkpoints(root.clone(), cx));
+        test_ui::settle(cx, app.window);
+        let states: [Option<Result<Vec<crate::checkpoints::Change>, String>>; 3] =
+            [None, Some(Err("bad".into())), Some(Ok(Vec::new()))];
+        for open in states {
+            app.act(cx, |a, _, cx| {
+                a.checkpoints.confirm = Some(id.clone());
+                a.checkpoints.open = Some((id.clone(), open));
+                cx.notify();
+            });
+            test_ui::settle(cx, app.window);
+        }
+        let rendered = app.act(cx, |a, _, cx| a.render_checkpoints(cx).is_some());
+        assert!(rendered, "an earlier tab's checkpoint keeps the section");
+        app.act(cx, |a, _, cx| {
+            a.checkpoints.folded = true;
+            cx.notify();
+        });
+        test_ui::settle(cx, app.window);
+        assert!(app.act(cx, |a, _, cx| a.render_checkpoints(cx).is_some()));
     }
 }
