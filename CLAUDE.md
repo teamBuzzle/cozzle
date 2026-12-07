@@ -14,6 +14,9 @@ Follow the rules in `.claude/rules/` every time. A change that breaks them is no
 | `.claude/rules/testing.md` | When you check, test or run the app |
 | `.claude/rules/i18n-docs.md` | When UI text or feature behavior changes |
 | `.claude/rules/git-release.md` | When you commit, push or release |
+| `.claude/rules/code-quality.md` | When you write or review code |
+
+For branch, commit, pull request and review work, use the skills `.claude/skills/{new,commit-push,pr,pr-review,pr-review-apply}/SKILL.md` instead of running `git` and `gh` by hand.
 
 Text injected into agents (`src/agent_guide.md`) follows `.claude/skills/agent-prompt/SKILL.md`, and the wiki (`docs/wiki`) follows `.claude/skills/cozzle-wiki/SKILL.md`.
 
