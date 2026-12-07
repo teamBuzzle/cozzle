@@ -76,6 +76,14 @@ main은 보호됩니다. 모든 변경은 풀 리퀘스트로 들어오고, 위 
 
 - `SHA256SUMS.txt`는 팀의 Ed25519 키로 서명되고, **지금 업데이트**와 설치 스크립트는 이와 맞지 않는 파일을 거부합니다. [업데이트 서명](Security-and-Privacy-ko.md#업데이트-서명)을 보세요.
 - 모든 릴리스 파일에는 GitHub 빌드 증명이 붙고, 위처럼 `gh attestation verify`로 확인합니다.
+- 모든 릴리스에는 SLSA 빌드 레벨 3 출처 증명 `cozzle-<태그>.intoto.jsonl`도 붙습니다. [SLSA 범용 생성기](https://github.com/slsa-framework/slsa-github-generator)가 만듭니다. 이 저장소의 단계 밖에서 서명하는 재사용 워크플로이며, 다른 릴리스 파일을 각각 SHA-256으로 가리킵니다. [slsa-verifier](https://github.com/slsa-framework/slsa-verifier)로 확인합니다.
+
+  ```sh
+  slsa-verifier verify-artifact cozzle-v0.20.0-macos-universal.zip \
+    --provenance-path cozzle-v0.20.0.intoto.jsonl \
+    --source-uri github.com/teamBuzzle/cozzle --source-branch main
+  ```
+- `cozzle-<태그>.cdx.json`은 cozzle 크레이트의 [CycloneDX](https://cyclonedx.org) 1.5 SBOM(소프트웨어 자재 명세서)입니다. 의존성 트리의 모든 Rust 의존성을 버전, 라이선스, 패키지 URL과 함께 담습니다. 서명된 `SHA256SUMS.txt`에 들어 있어, 바꿔치면 서명 검증이 실패합니다.
 
 ## 취약점 제보
 

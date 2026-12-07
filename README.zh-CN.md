@@ -8,6 +8,7 @@
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://api.scorecard.dev/projects/github.com/teamBuzzle/cozzle/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
@@ -257,7 +258,7 @@ Windows（x86_64）：从 [Releases](https://github.com/teamBuzzle/cozzle/releas
 - **依赖**用 cargo-deny 对照 RustSec 安全公告数据库和适配 MIT 的许可证白名单检查，并且只来自 crates.io。Dependabot 每周提出更新。
 - **静态分析**使用 CodeQL，OpenSSF Scorecard 每周为仓库的安全实践打分（见上方徽章）。
 - **属性测试和模糊测试**向读取外部数据的解析器（Git 输出、服务器响应、远程 URL、代码片段）输入随机数据，确保畸形输入不会让应用崩溃。
-- **发布**由发布工作流构建，附带签名校验和与 GitHub 构建证明。
+- **发布**由发布工作流构建，附带签名校验和、SLSA 构建级别 3 的来源证明和 CycloneDX SBOM。
 
 详情：[Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md)。
 

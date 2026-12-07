@@ -2,6 +2,7 @@
 
 ## 2026-12-07
 
+* **Update**: Reliability and Supply Chain (EN and KO), README (8 languages, badge and "How cozzle is checked"): releases carry SLSA Build Level 3 provenance (`.intoto.jsonl`, checked with `slsa-verifier`) and a CycloneDX SBOM (`.cdx.json`) listed in the signed `SHA256SUMS.txt`.
 * **Update**: Reliability and Supply Chain (EN and KO): main is protected; every change needs a pull request approved by another team member after CI passes.
 * **Update**: Reliability and Supply Chain (EN and KO), README (8 languages): OpenSSF Best Practices passing badge.
 * **Update**: Reliability and Supply Chain (EN and KO), README (8 languages), SECURITY.md: property tests and fuzz targets for the parsers of outside data; `osv-scanner.toml` lists transitive unmaintained or unsound crates with no fix yet; the security policy states response times.

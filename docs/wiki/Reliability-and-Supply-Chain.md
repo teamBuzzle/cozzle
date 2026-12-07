@@ -76,6 +76,14 @@ Each release is built by the release workflow from a tagged commit on macOS, Lin
 
 - `SHA256SUMS.txt` is signed with the team's Ed25519 key, and **Update Now** and the install script refuse files that do not match it. See [Update signatures](Security-and-Privacy.md#update-signatures).
 - Every release file has GitHub build provenance, checked with `gh attestation verify` as shown above.
+- Every release also has SLSA Build Level 3 provenance, `cozzle-<tag>.intoto.jsonl`. It is made by the [SLSA generic generator](https://github.com/slsa-framework/slsa-github-generator), a reusable workflow that signs the provenance outside this repository's own steps, and it names every other release file by its SHA-256. Check a file with [slsa-verifier](https://github.com/slsa-framework/slsa-verifier):
+
+  ```sh
+  slsa-verifier verify-artifact cozzle-v0.20.0-macos-universal.zip \
+    --provenance-path cozzle-v0.20.0.intoto.jsonl \
+    --source-uri github.com/teamBuzzle/cozzle --source-branch main
+  ```
+- `cozzle-<tag>.cdx.json` is a [CycloneDX](https://cyclonedx.org) 1.5 SBOM (software bill of materials) of the cozzle crate: every Rust dependency in its tree with version, license and package URL. It is listed in the signed `SHA256SUMS.txt`, so it cannot be swapped without the signature failing.
 
 ## Report a vulnerability
 
