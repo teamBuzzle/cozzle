@@ -2,6 +2,17 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.20.0](https://github.com/teamBuzzle/cozzle/releases/tag/v0.20.0) - 2026-12-07
+
+### Features
+
+- **git:** Support GitLab, Gitea, Forgejo and Bitbucket hosts ([e70227c](https://github.com/teamBuzzle/cozzle/commit/e70227cd689b97a4247bb9d40a886b9f8ce30fbf))
+
+### Bug fixes
+
+- **git:** Never guess a self-hosted host that runs gh, glab or tea from the remote name ([5d9f2e9](https://github.com/teamBuzzle/cozzle/commit/5d9f2e9a4fab32810565381ea24bc5e3d5c32fe5))
+- **browser:** Keep the save bar with the error when saving fails and stop pointing to a signed release for passkeys ([a7abc52](https://github.com/teamBuzzle/cozzle/commit/a7abc52255cfcf8c29be16256ae632bd6c092b20))
+
 ## [0.19.2](https://github.com/teamBuzzle/cozzle/releases/tag/v0.19.2) - 2026-12-03
 
 ### Bug fixes
