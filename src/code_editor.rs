@@ -2095,3 +2095,413 @@ mod prop_tests {
         }
     }
 }
+
+/// The editor actions driven through a real `EditorState` in a headless window.
+#[cfg(test)]
+mod ui_tests {
+    use std::ops::Range;
+    use std::path::PathBuf;
+
+    use gpui_kit::component::input::{Editor, EditorState, Escape, InputEvent, Undo};
+    use gpui_kit::{
+        Action, AnyWindowHandle, Context, Entity, IntoElement,
+        ParentElement as _, Render, Styled as _, TestAppContext, Window, div,
+    };
+
+    use super::{
+        DuplicateLineDown, DuplicateLineUp, ExpandSelection, GROWN, INFO, MoveLineDown,
+        MoveLineUp, NEXT_FROM, NextProblem, SESSION, SelectNextOccurrence, ShiftTabKey,
+        ShrinkSelection, TabKey, ToggleComment, ToggleSoftWrap, ToggleWhitespace, VIEW,
+        go_to_line, indent, new_editor, read_only, with_actions,
+    };
+    use crate::app::test_ui;
+
+    struct Host {
+        editor: Entity<EditorState>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            with_actions(div().size_full(), &self.editor).child(Editor::new(&self.editor))
+        }
+    }
+
+    /// A project folder with its own snippets, so the user's snippet files do not matter.
+    struct Project(PathBuf);
+
+    impl Project {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "cozzle-editor-{name}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join(".cozzle/snippets")).expect("temp dir is writable");
+            std::fs::write(
+                dir.join(".cozzle/snippets/javascript.json"),
+                r#"{"for": {"prefix": "zzfor", "body": "for (${1:i} of ${2:list}) {\n\t$0\n}", "description": "loop"},
+                    "pair": {"prefix": "zzpair", "body": "f(${1:a}, ${1:a})"}}"#,
+            )
+            .expect("temp dir is writable");
+            Self(dir)
+        }
+    }
+
+    impl Drop for Project {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    type Win = (AnyWindowHandle, Entity<Host>);
+
+    fn open(cx: &mut TestAppContext, project: &Project, file: &str, text: &str) -> Win {
+        let path = project.0.join(file);
+        let root = project.0.clone();
+        let text = text.to_owned();
+        let (window, host) = test_ui::open(cx, move |window, cx| {
+            let editor = new_editor(&path, Some(&root), text, window, cx);
+            // As the app does: a picked snippet starts its stops after the change lands.
+            cx.subscribe(&editor, |_, editor, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    super::after_change(&editor, cx);
+                }
+            })
+            .detach();
+            Host { editor }
+        });
+        test_ui::act(cx, window, &host, |h, window, cx| {
+            h.editor.update(cx, |s, cx| s.focus(window, cx))
+        });
+        (window, host)
+    }
+
+    fn editor(cx: &mut TestAppContext, (_, host): &Win) -> Entity<EditorState> {
+        cx.update(|cx| host.read(cx).editor.clone())
+    }
+
+    fn text(cx: &mut TestAppContext, w: &Win) -> String {
+        let e = editor(cx, w);
+        cx.update(|cx| e.read(cx).text().to_string())
+    }
+
+    fn selection(cx: &mut TestAppContext, w: &Win) -> Range<usize> {
+        let e = editor(cx, w);
+        cx.update(|cx| e.read(cx).selected_range())
+    }
+
+    fn select(cx: &mut TestAppContext, (window, host): &Win, range: Range<usize>) {
+        test_ui::act(cx, *window, host, |h, _, cx| {
+            h.editor.update(cx, |s, cx| s.set_selected_range(range, cx))
+        });
+    }
+
+    fn press(cx: &mut TestAppContext, (window, host): &Win, action: impl Action) {
+        test_ui::act(cx, *window, host, |_, window, cx| {
+            window.dispatch_action(Box::new(action), cx)
+        });
+    }
+
+    fn type_text(cx: &mut TestAppContext, (window, _): &Win, typed: &str) {
+        cx.simulate_input(*window, typed);
+        test_ui::settle(cx, *window);
+    }
+
+    #[gpui_kit::test]
+    fn toggle_comment_comments_the_cursor_line_and_undo_restores_it(cx: &mut TestAppContext) {
+        let p = Project::new("comment");
+        let w = open(cx, &p, "a.js", "let a = 1;\n  let b = 2;\n");
+        select(cx, &w, 13..13);
+        press(cx, &w, ToggleComment);
+        assert_eq!(text(cx, &w), "let a = 1;\n  // let b = 2;\n");
+        // The cursor stays on the same character, after the inserted marker.
+        assert_eq!(selection(cx, &w), 16..16);
+        press(cx, &w, ToggleComment);
+        assert_eq!(text(cx, &w), "let a = 1;\n  let b = 2;\n");
+        press(cx, &w, ToggleComment);
+        press(cx, &w, Undo);
+        assert_eq!(text(cx, &w), "let a = 1;\n  let b = 2;\n");
+    }
+
+    #[gpui_kit::test]
+    fn toggle_comment_on_a_selection_selects_the_commented_block(cx: &mut TestAppContext) {
+        let p = Project::new("comment-block");
+        let w = open(cx, &p, "a.py", "a = 1\nb = 2\nc = 3");
+        select(cx, &w, 2..8);
+        press(cx, &w, ToggleComment);
+        assert_eq!(text(cx, &w), "# a = 1\n# b = 2\nc = 3");
+        assert_eq!(selection(cx, &w), 0..15);
+    }
+
+    #[gpui_kit::test]
+    fn move_lines_swaps_with_neighbours_and_stops_at_the_edges(cx: &mut TestAppContext) {
+        let p = Project::new("move");
+        let w = open(cx, &p, "a.js", "one\ntwo\nthree");
+        select(cx, &w, 5..5);
+        press(cx, &w, MoveLineUp);
+        assert_eq!(text(cx, &w), "two\none\nthree");
+        assert_eq!(selection(cx, &w), 1..1);
+        // Already the first line: nothing moves.
+        press(cx, &w, MoveLineUp);
+        assert_eq!(text(cx, &w), "two\none\nthree");
+        press(cx, &w, MoveLineDown);
+        press(cx, &w, MoveLineDown);
+        assert_eq!(text(cx, &w), "one\nthree\ntwo");
+        assert_eq!(selection(cx, &w), 11..11);
+        // Already the last line.
+        press(cx, &w, MoveLineDown);
+        assert_eq!(text(cx, &w), "one\nthree\ntwo");
+    }
+
+    #[gpui_kit::test]
+    fn duplicate_lines_copies_the_block_above_or_below(cx: &mut TestAppContext) {
+        let p = Project::new("dup");
+        let w = open(cx, &p, "a.js", "a\nb");
+        select(cx, &w, 0..1);
+        press(cx, &w, DuplicateLineDown);
+        assert_eq!(text(cx, &w), "a\na\nb");
+        // The selection follows the copy below.
+        assert_eq!(selection(cx, &w), 2..3);
+        press(cx, &w, DuplicateLineUp);
+        assert_eq!(text(cx, &w), "a\na\na\nb");
+        assert_eq!(selection(cx, &w), 2..3);
+    }
+
+    #[gpui_kit::test]
+    fn select_next_occurrence_takes_the_word_then_its_next_copies(cx: &mut TestAppContext) {
+        let p = Project::new("next");
+        let w = open(cx, &p, "a.js", "foo bar foo\nfoo");
+        let key = editor(cx, &w).entity_id();
+        let next_from = || NEXT_FROM.with(|m| m.borrow().get(&key).copied());
+        select(cx, &w, 1..1);
+        press(cx, &w, SelectNextOccurrence);
+        assert_eq!(selection(cx, &w), 0..3);
+        press(cx, &w, SelectNextOccurrence);
+        assert_eq!(next_from(), Some(11));
+        press(cx, &w, SelectNextOccurrence);
+        assert_eq!(next_from(), Some(15));
+        // After the last copy the search wraps to the start.
+        press(cx, &w, SelectNextOccurrence);
+        assert_eq!(next_from(), Some(3));
+        // Typing goes to every selected copy.
+        type_text(cx, &w, "z");
+        assert_eq!(text(cx, &w), "z bar z\nz");
+    }
+
+    #[gpui_kit::test]
+    fn select_next_occurrence_on_a_blank_selects_nothing(cx: &mut TestAppContext) {
+        let p = Project::new("next-blank");
+        let w = open(cx, &p, "a.js", "a  b");
+        select(cx, &w, 2..2);
+        press(cx, &w, SelectNextOccurrence);
+        assert_eq!(selection(cx, &w), 2..2);
+    }
+
+    #[gpui_kit::test]
+    fn expand_selection_grows_by_syntax_and_shrink_walks_back(cx: &mut TestAppContext) {
+        let p = Project::new("grow");
+        let w = open(cx, &p, "a.rs", "fn main() { let x = (1 + 2); }");
+        select(cx, &w, 21..22);
+        press(cx, &w, ExpandSelection);
+        let first = selection(cx, &w);
+        assert!(first.start <= 21 && 22 <= first.end && first != (21..22), "{first:?}");
+        press(cx, &w, ExpandSelection);
+        let second = selection(cx, &w);
+        assert!(second.start <= first.start && first.end <= second.end && second != first);
+        press(cx, &w, ShrinkSelection);
+        assert_eq!(selection(cx, &w), first);
+        press(cx, &w, ShrinkSelection);
+        assert_eq!(selection(cx, &w), 21..22);
+        // Nothing left to go back to.
+        press(cx, &w, ShrinkSelection);
+        assert_eq!(selection(cx, &w), 21..22);
+        // A selection made by hand starts a new chain.
+        press(cx, &w, ExpandSelection);
+        select(cx, &w, 0..2);
+        press(cx, &w, ExpandSelection);
+        let key = editor(cx, &w).entity_id();
+        assert_eq!(GROWN.with(|m| m.borrow()[&key].len()), 1);
+    }
+
+    #[gpui_kit::test]
+    fn expand_selection_does_nothing_for_a_language_without_a_grammar(cx: &mut TestAppContext) {
+        let p = Project::new("grow-plain");
+        let w = open(cx, &p, "notes.unknownext", "plain words");
+        select(cx, &w, 0..5);
+        press(cx, &w, ExpandSelection);
+        assert_eq!(selection(cx, &w), 0..5);
+    }
+
+    #[gpui_kit::test]
+    fn view_toggles_flip_wrap_and_whitespace_separately(cx: &mut TestAppContext) {
+        let p = Project::new("view");
+        let w = open(cx, &p, "a.js", "x");
+        let key = editor(cx, &w).entity_id();
+        press(cx, &w, ToggleSoftWrap);
+        assert_eq!(VIEW.with(|m| m.borrow().get(&key).copied()), Some((false, false)));
+        press(cx, &w, ToggleWhitespace);
+        assert_eq!(VIEW.with(|m| m.borrow().get(&key).copied()), Some((false, true)));
+        press(cx, &w, ToggleSoftWrap);
+        assert_eq!(VIEW.with(|m| m.borrow().get(&key).copied()), Some((true, true)));
+    }
+
+    #[gpui_kit::test]
+    fn tab_expands_a_snippet_and_walks_its_stops(cx: &mut TestAppContext) {
+        let p = Project::new("snippet");
+        let w = open(cx, &p, "a.js", "");
+        type_text(cx, &w, "zzfor");
+        press(cx, &w, TabKey);
+        assert_eq!(text(cx, &w), "for (i of list) {\n  \n}");
+        assert_eq!(selection(cx, &w), 5..6);
+        // Typing over the first stop moves the later stops along.
+        type_text(cx, &w, "item");
+        press(cx, &w, TabKey);
+        assert_eq!(selection(cx, &w), 13..17);
+        assert_eq!(text(cx, &w)[13..17], *"list");
+        press(cx, &w, ShiftTabKey);
+        assert_eq!(selection(cx, &w), 5..9);
+        press(cx, &w, TabKey);
+        press(cx, &w, TabKey);
+        // The last stop ($0) ends the session.
+        assert_eq!(selection(cx, &w), 23..23);
+        let key = editor(cx, &w).entity_id();
+        assert!(SESSION.with(|m| !m.borrow().contains_key(&key)));
+    }
+
+    #[gpui_kit::test]
+    fn shift_tab_on_the_first_stop_stays_and_escape_ends_the_session(cx: &mut TestAppContext) {
+        let p = Project::new("snippet-esc");
+        let w = open(cx, &p, "a.js", "");
+        type_text(cx, &w, "zzfor");
+        press(cx, &w, TabKey);
+        press(cx, &w, ShiftTabKey);
+        assert_eq!(selection(cx, &w), 5..6);
+        let key = editor(cx, &w).entity_id();
+        assert!(SESSION.with(|m| m.borrow().contains_key(&key)));
+        press(cx, &w, Escape);
+        assert!(SESSION.with(|m| !m.borrow().contains_key(&key)));
+    }
+
+    #[gpui_kit::test]
+    fn tab_expands_a_typed_prefix_when_no_list_is_open(cx: &mut TestAppContext) {
+        let p = Project::new("snippet-closed");
+        let w = open(cx, &p, "a.js", "  zzfor");
+        select(cx, &w, 7..7);
+        press(cx, &w, TabKey);
+        // The body keeps the line's indent.
+        assert_eq!(text(cx, &w), "  for (i of list) {\n    \n  }");
+        assert_eq!(selection(cx, &w), 7..8);
+    }
+
+    #[gpui_kit::test]
+    fn mirrored_stops_are_selected_together(cx: &mut TestAppContext) {
+        let p = Project::new("snippet-mirror");
+        let w = open(cx, &p, "a.js", "");
+        type_text(cx, &w, "zzpair");
+        press(cx, &w, TabKey);
+        assert_eq!(text(cx, &w), "f(a, a)");
+        type_text(cx, &w, "bb");
+        assert_eq!(text(cx, &w), "f(bb, bb)");
+    }
+
+    #[gpui_kit::test]
+    fn tab_without_a_snippet_indents(cx: &mut TestAppContext) {
+        let p = Project::new("indent");
+        let w = open(cx, &p, "a.js", "x");
+        select(cx, &w, 0..0);
+        press(cx, &w, TabKey);
+        assert_eq!(text(cx, &w), "  x");
+        press(cx, &w, ShiftTabKey);
+        assert_eq!(text(cx, &w), "x");
+    }
+
+    #[gpui_kit::test]
+    fn tab_inside_a_string_or_after_a_selection_does_not_expand(cx: &mut TestAppContext) {
+        let p = Project::new("no-expand");
+        let w = open(cx, &p, "a.js", "\"zzfor");
+        select(cx, &w, 6..6);
+        press(cx, &w, TabKey);
+        assert!(!text(cx, &w).contains("for ("), "{}", text(cx, &w));
+        let w = open(cx, &p, "b.js", "zzfor");
+        select(cx, &w, 0..5);
+        press(cx, &w, TabKey);
+        assert!(!text(cx, &w).contains("for ("), "{}", text(cx, &w));
+    }
+
+    #[gpui_kit::test]
+    fn completion_offers_snippets_and_picking_one_starts_the_stops(cx: &mut TestAppContext) {
+        let p = Project::new("complete");
+        let w = open(cx, &p, "a.js", "zzf");
+        let e = editor(cx, &w);
+        let provider = cx.update(|cx| {
+            e.read(cx).lsp().completion_provider.clone().expect("snippets give a provider")
+        });
+        let (window, host) = (w.0, w.1.clone());
+        let task = test_ui::act(cx, window, &host, |h, window, cx| {
+            let rope = h.editor.read(cx).text().clone();
+            let context = lsp_types::CompletionContext {
+                trigger_kind: lsp_types::CompletionTriggerKind::INVOKED,
+                trigger_character: None,
+            };
+            provider.completions(&rope, 3, context, window, cx)
+        });
+        let response = smol::block_on(task).expect("snippets always answer");
+        let lsp_types::CompletionResponse::Array(items) = response else {
+            panic!("snippets answer with a list");
+        };
+        let item = items.iter().find(|i| i.label == "zzfor").expect("the project snippet");
+        assert_eq!(item.detail.as_deref(), Some("loop"));
+        let Some(lsp_types::CompletionTextEdit::Edit(edit)) = &item.text_edit else {
+            panic!("a snippet replaces what was typed");
+        };
+        assert_eq!(edit.range.start.character, 0);
+        // Picking it puts the expansion in; the change starts the snippet stops.
+        let new_text = edit.new_text.clone();
+        test_ui::act(cx, window, &host, |h, window, cx| {
+            h.editor.update(cx, |s, cx| {
+                s.set_selected_range(0..3, cx);
+                s.replace(new_text, window, cx);
+            });
+        });
+        cx.update(|cx| super::after_change(&e, cx));
+        assert_eq!(selection(cx, &w), 5..6);
+        cx.update(|cx| {
+            assert!(provider.is_completion_trigger(0, "a", cx));
+            assert!(!provider.is_completion_trigger(0, "ab", cx));
+            assert!(!provider.is_completion_trigger(0, ".", cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn go_to_line_moves_the_cursor_and_helpers_read_the_file_settings(cx: &mut TestAppContext) {
+        let p = Project::new("goto");
+        let w = open(cx, &p, "a.go", "a\nb\nc");
+        let e = editor(cx, &w);
+        test_ui::act(cx, w.0, &w.1, |h, window, cx| go_to_line(&h.editor, 3, window, cx));
+        assert_eq!(selection(cx, &w), 4..4);
+        // Go indents with tabs; no problems means F8 stays put.
+        assert_eq!(indent(e.entity_id()), "\t");
+        press(cx, &w, NextProblem);
+        assert_eq!(selection(cx, &w), 4..4);
+        cx.update(|cx| assert!(!read_only(&e, cx)));
+        let w2 = open(cx, &p, "b.py", "");
+        assert_eq!(indent(editor(cx, &w2).entity_id()), "    ");
+    }
+
+    #[gpui_kit::test]
+    fn closing_the_editor_forgets_its_state(cx: &mut TestAppContext) {
+        let p = Project::new("release");
+        let (window, host) = open(cx, &p, "a.js", "x");
+        let path = p.0.join("b.js");
+        let key = test_ui::act(cx, window, &host, |_, window, cx| {
+            let editor = new_editor(&path, None, "y".into(), window, cx);
+            let key = editor.entity_id();
+            assert!(INFO.with(|m| m.borrow().contains_key(&key)));
+            key
+        });
+        cx.run_until_parked();
+        assert!(INFO.with(|m| !m.borrow().contains_key(&key)));
+        // Without its file settings the indent falls back to four spaces.
+        assert_eq!(indent(key), "    ");
+    }
+}
