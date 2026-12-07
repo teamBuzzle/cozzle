@@ -1,0 +1,62 @@
+# Architecture
+
+How cozzle is put together: which processes run, what the main modules do, how data moves, where state lives and where trust changes. Module names are files under `src/`. For the structure rules for contributors see [CLAUDE.md](../CLAUDE.md); for threats and countermeasures see [ASSURANCE_CASE.md](ASSURANCE_CASE.md).
+
+## Processes
+
+cozzle is a local desktop program written in Rust with the gpui UI toolkit. It has no server of its own. Two executables are built from this repository (`Cargo.toml`):
+
+| Process | Binary | Role |
+|---|---|---|
+| App | `cozzle` (`src/main.rs`, `src/app.rs`) | The one window: workspaces and tabs, terminal, browser, editor, Git, agent panels. Owns the loopback control channel. |
+| Terminal host | `cozzle-cli pty-host` (`src/pty_host.rs`) | Holds the shells and their output so terminals survive an app restart or update. Started by the app, runs apart from it, ends when its last terminal closes. On Windows terminals run inside the app instead. |
+| CLI | `cozzle-cli` (`src/bin/cozzle-cli.rs`), also linked as the `cozzle` command inside cozzle terminals | Small client. Subcommands: `pty-host`, `statusline` and `agent-hook` (called by agent CLIs), and the `cozzle ...` commands that agents and users type, which are sent to the app. |
+
+Other programs cozzle starts, always as separate processes with explicit arguments: `git` and `gh`/`glab` (`src/workspace.rs`, `src/git_ops.rs`, `src/forge.rs`), `curl` (avatars and updates), `ssh` (remote workspaces, `src/remote.rs`), `docker` or `podman` (agent containers, `src/container.rs`), language servers (`src/lsp/`), debug adapters (`src/dap/`), and the agent CLIs themselves (Claude Code, Codex and others, `src/agent_cli.rs`).
+
+## Main modules
+
+- **Window and UI**: `src/app.rs` (whole window), `src/*_view.rs` (split-out views), `src/menubar.rs`, `src/shortcuts.rs`, `src/theme.rs`. UI text comes from `src/i18n.rs` and `locales/*.json` (8 languages).
+- **Terminal**: the Ghostty engine through `gpui-cn`; the app side is `src/pty_client.rs`, the wire format `src/pty_proto.rs`, and helpers such as `src/term_link.rs`, `src/term_find.rs`, `src/program_status.rs`.
+- **Agents**: `src/sessions.rs` (finding session records), `src/subagents.rs`, `src/agent_state.rs`, `src/ai_edits.rs`, `src/usage.rs` (usage from the status line), `src/agent_hooks.rs`, `src/agent_guide.md` (text injected into agents), `src/worktree.rs`.
+- **Git**: `src/workspace.rs` (status, hardened git calls), `src/git_ops.rs` (graph actions), `src/graph*.rs`, `src/scm.rs`, `src/avatar.rs`.
+- **Browser**: `src/browser*.rs` (WKWebView on macOS, WebKitGTK on Linux, WebView2 on Windows through `wry`), saved logins in `src/logins*.rs` and `src/login_vault.rs`, WebMCP in `src/webmcp.rs`.
+- **Files and editor**: `src/file_ops.rs`, `src/code_editor.rs`, `src/search.rs`, `src/lsp/`, `src/dap/`.
+- **Control channel**: `src/ipc.rs` (server, tokens) and `src/commands.rs` (what each `cozzle` command does).
+- **Settings and policy**: `src/settings.rs` (user file plus project `.cozzle/settings.json`, allowlisted), `src/policy.rs` (organization policy), `src/audit.rs` (optional local audit log).
+- **Updates**: `src/update.rs`, `src/update/install.rs`, `scripts/install.sh`.
+- **Isolation features**: `src/container.rs` (agents in a container), `src/remote.rs` and `src/remote_fs.rs` (SSH workspaces).
+
+## Data flow
+
+1. **User input**: window events go to `app.rs`, which updates the active tab (terminal, browser, editor, Git or agent view).
+2. **Terminal**: the app sends keystrokes to the terminal host over a Unix socket (`pty_proto` frames), the host writes them to the shell's pty and sends output back; the app renders it with the Ghostty engine. The host keeps the last 2 MiB of output per terminal in memory, so a restarted app can reattach.
+3. **Agents control the app**: a program in a cozzle terminal runs `cozzle <command>`. The CLI reads the app's address and token from environment variables (or the app file for terminals that outlived a restart) and sends one JSON request to `127.0.0.1`. `ipc.rs` checks the token and hands the request to `commands.rs`.
+4. **Agents report state to the app**: the agent CLI calls `cozzle-cli statusline` or `cozzle-cli agent-hook`, which write small state files for the app to read. The app also reads agent session records on disk (`sessions.rs`). Parsers ignore unknown fields.
+5. **Network**: the app itself makes only avatar requests and the update check through `curl`. Everything else comes from what the user or an agent asked for (browser pages, `git push`, the agents' own traffic). Every request is listed in [Security and privacy](wiki/Security-and-Privacy.md#outbound-network-requests).
+6. **Updates**: the app downloads the release archive, `SHA256SUMS.txt` and its signature, verifies the signature with the built-in public key, then the archive hash, then swaps the program (`update/install.rs`).
+
+## Where state lives
+
+All state is on the user's computer; none is sent anywhere. The full table is in [Security and privacy](wiki/Security-and-Privacy.md#what-stays-on-disk). In short:
+
+- `~/.config/cozzle/`: `settings.json`, `session.json` (workspaces, tabs, addresses), `logins.json` (no passwords), `logins.vault` (Linux and Windows only, encrypted), extensions and user scripts.
+- Passwords and two-factor secrets on macOS: the Keychain, service `Cozzle Browser Login`.
+- `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`: agent state files, mode 600, deleted after 7 days.
+- Terminal host socket and token, and the app file (`app.json`, address and token): a mode 700 folder (`$XDG_RUNTIME_DIR/cozzle` or `~/Library/Caches/cozzle/pty`), files mode 600.
+- `~/.cache/cozzle/`: avatars and the per-user `cozzle` command link.
+- Browser cookies and site data: the operating system's web view store.
+- A project's own `.cozzle/settings.json`, `.cozzle/launch.json`, `.devcontainer/devcontainer.json` and `.claude/` are repository content, read under the limits below.
+
+## Trust boundaries
+
+| Boundary | Trusted side | Untrusted side | What enforces it |
+|---|---|---|---|
+| Repository contents | cozzle code, the user's settings | Files in any opened repository (`.git/config`, `.cozzle/settings.json`, `.devcontainer`, `.claude/settings*.json`, file text) | Allowlisted project settings, hardened git, no project hook or statusLine commands ([ASSURANCE_CASE.md](ASSURANCE_CASE.md)) |
+| Control channel | App | Programs in cozzle terminals, other local users | Loopback only, 48-character random token, 4 MB request cap, same-user folders and modes |
+| Terminal host | App | Other local users | Mode 700 folder, mode 600 socket and token, token as first message |
+| Web pages | App UI | Page scripts, extensions the user installed | Separate script world on macOS, per-tab secret elsewhere, navigation limits |
+| Agent content | The user and the injected guide | Web pages, files, issue text, other agents' output | Guide rule (advisory) plus the hard limits on what a request can do |
+| Network | The signed release | Everything on the wire | HTTPS, Ed25519-signed checksums, version rollback refused |
+| Container and SSH tabs | Host app | The agent in the container or the remote host | Only the workspace mounted, capabilities dropped, scoped token that may send only `hook` and `notify` |
+| Organization policy | Policy source (managed preferences, registry, root-owned file) | The user | Policy only makes the app stricter |

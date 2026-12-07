@@ -2,6 +2,7 @@
 
 ## 2026-12-07
 
+* **New**: GOVERNANCE.md, CODE_OF_CONDUCT.md, ROADMAP.md, docs/ARCHITECTURE.md and docs/ASSURANCE_CASE.md (English), a Coding standards section in CONTRIBUTING.md, and a README link line (8 languages). No user-visible behavior changed.
 * **Update**: Reliability and Supply Chain (EN and KO), SECURITY.md: dependency advisories that do not affect cozzle are published as an OpenVEX document; the release workflow runs cargo-deny on the tagged source and does not publish if it fails.
 * **Update**: Reliability and Supply Chain (EN and KO), README (8 languages, badge and "How cozzle is checked"): releases carry SLSA Build Level 3 provenance (`.intoto.jsonl`, checked with `slsa-verifier`) and a CycloneDX SBOM (`.cdx.json`) listed in the signed `SHA256SUMS.txt`.
 * **Update**: Reliability and Supply Chain (EN and KO): main is protected; every change needs a pull request approved by another team member after CI passes.

@@ -300,6 +300,8 @@ Wer es pflegt: das Buzzle-Team, das Buzzle seit Februar 2022 ohne Unterbrechung 
 
 Sicherheitslücken meldest du bitte vertraulich über ein [Security Advisory](https://github.com/teamBuzzle/cozzle/security/advisories/new), nicht in einem öffentlichen Issue. Siehe [SECURITY.md](SECURITY.md) und [CONTRIBUTING.md](CONTRIBUTING.md).
 
+Projektdokumente: [Governance](GOVERNANCE.md), [Verhaltenskodex](CODE_OF_CONDUCT.md), [Roadmap](ROADMAP.md), [Architektur](docs/ARCHITECTURE.md), [Assurance Case](docs/ASSURANCE_CASE.md) (auf Englisch).
+
 ## Lizenz
 
 MIT. Siehe [LICENSE](LICENSE).

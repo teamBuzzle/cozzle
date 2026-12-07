@@ -300,6 +300,8 @@ cozzle 由 Buzzle 团队开发，不接受团队外部的 Pull Request（会被�
 
 安全漏洞请不要公开提交 Issue，而是通过[非公开安全公告](https://github.com/teamBuzzle/cozzle/security/advisories/new)报告。详见 [SECURITY.md](SECURITY.md) 和 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
+项目文档：[治理](GOVERNANCE.md)、[行为准则](CODE_OF_CONDUCT.md)、[路线图](ROADMAP.md)、[架构](docs/ARCHITECTURE.md)、[保障案例](docs/ASSURANCE_CASE.md)（英文）。
+
 ## 许可证
 
 MIT。见 [LICENSE](LICENSE)。

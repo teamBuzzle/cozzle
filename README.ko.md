@@ -300,6 +300,8 @@ cozzle은 버즐 팀이 만들며, 팀 밖에서 온 PR은 받지 않습니다(�
 
 보안 문제는 공개 이슈가 아니라 [비공개 보안 권고](https://github.com/teamBuzzle/cozzle/security/advisories/new)로 알려 주세요. [SECURITY.md](SECURITY.md)와 [CONTRIBUTING.md](CONTRIBUTING.md)를 참고하세요.
 
+프로젝트 문서: [거버넌스](GOVERNANCE.md), [행동 강령](CODE_OF_CONDUCT.md), [로드맵](ROADMAP.md), [아키텍처](docs/ARCHITECTURE.md), [보증 사례](docs/ASSURANCE_CASE.md) (영어).
+
 ## 라이선스
 
 MIT. [LICENSE](LICENSE)를 보세요.

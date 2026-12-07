@@ -300,6 +300,8 @@ Who maintains it: the Buzzle team, which has built and run Buzzle continuously s
 
 Please report security vulnerabilities privately through a [security advisory](https://github.com/teamBuzzle/cozzle/security/advisories/new), not a public issue. See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
+Project documents: [Governance](GOVERNANCE.md), [Code of conduct](CODE_OF_CONDUCT.md), [Roadmap](ROADMAP.md), [Architecture](docs/ARCHITECTURE.md), [Assurance case](docs/ASSURANCE_CASE.md).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
