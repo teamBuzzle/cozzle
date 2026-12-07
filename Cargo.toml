@@ -100,6 +100,11 @@ harness = false
 name = "fake_cli"
 harness = false
 
+# A scripted debug adapter for the Debug panel tests (src/debug_view.rs).
+[[test]]
+name = "fake_dap"
+harness = false
+
 [features]
 # README 화면 사진용. 창이 그린 한 프레임을 화면 녹화 없이 PNG로 쓴다(`COZZLE_TEST_INPUT`의 `shot`).
 # 릴리스 빌드에는 넣지 않는다.

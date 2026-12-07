@@ -981,3 +981,7 @@ mod tests {
         assert_eq!(rows.len(), 8);
     }
 }
+
+#[cfg(test)]
+#[path = "debug_view_tests.rs"]
+mod ui_tests;
