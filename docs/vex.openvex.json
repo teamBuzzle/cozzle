@@ -1,0 +1,250 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/teamBuzzle/cozzle/blob/main/docs/vex.openvex.json",
+  "author": "teamBuzzle",
+  "role": "Project maintainers",
+  "timestamp": "2026-12-07T05:51:15Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2026-0543"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/chrono@0.4.45"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Unmaintained-crate notice, not a vulnerability; transitive, no replacement available upstream."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2025-0057"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/fxhash@0.2.1"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Unmaintained-crate notice, not a vulnerability; transitive through gpui."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2024-0429",
+        "aliases": [
+          "GHSA-wrw7-89jp-8q8g"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/glib@0.18.5"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "glib 0.18 iterator unsoundness; Linux GTK stack of wry, cozzle does not use the affected iterators"
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2024-0384"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/instant@0.1.13"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Unmaintained-crate notice, not a vulnerability; transitive."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2024-0436"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/paste@1.0.15"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Unmaintained-crate notice, not a vulnerability; build-time proc macro, transitive."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2024-0370"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/proc-macro-error@1.0.4"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Unmaintained-crate notice, not a vulnerability; build-time proc macro, transitive."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2026-0097",
+        "aliases": [
+          "GHSA-cq8v-f236-94qc"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/rand@0.7.3"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "rand 0.7 unsound only with a custom logger calling rand::rng(); cozzle installs no such logger"
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2025-0134"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/rustls-pemfile@2.2.0"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Unmaintained-crate notice, not a vulnerability; transitive."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2026-0206"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/rustybuzz@0.20.1"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Unmaintained-crate notice, not a vulnerability; text shaping inside gpui."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2026-0192"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/ttf-parser@0.25.1"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Unmaintained-crate notice, not a vulnerability; font parsing inside gpui."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2026-0371"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/zbus_names@4.3.5"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Unmaintained-crate notice, not a vulnerability; Linux D-Bus stack (keyring, portals)."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2026-0370"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/zvariant@5.15.1"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Unmaintained-crate notice, not a vulnerability; Linux D-Bus stack."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2026-0372"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/teamBuzzle/cozzle",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/zvariant_derive@5.15.1"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Unmaintained-crate notice, not a vulnerability; Linux D-Bus stack."
+    }
+  ]
+}

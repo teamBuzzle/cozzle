@@ -67,6 +67,7 @@ main is protected: every change arrives through a pull request that a team membe
 
 - **Advisories.** A crate with a RustSec vulnerability fails the check. Unmaintained or unsound crates fail when cozzle's tree reaches them, and yanked versions are reported. An advisory can only be ignored in `deny.toml` with a written reason and a review date; there are none today.
 - **OSV and Scorecard.** `osv-scanner.toml` lists the unmaintained or unsound crates that only gpui, the web view or the Linux GTK and D-Bus stack pull in and that have no fixed version yet, each with a reason, so they do not hide a new finding. cargo-deny still fails on any real vulnerability.
+- **VEX.** The same list is published as an OpenVEX document, [`docs/vex.openvex.json`](https://github.com/teamBuzzle/cozzle/blob/main/docs/vex.openvex.json), stating for each advisory why cozzle is not affected.
 - **Licenses.** Only licenses that can ship inside an MIT program are allowed: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0 (file-level, unmodified crates) and CDLA-Permissive-2.0 (the CA certificate list). The one exception is the JetBrains Mono font crate under OFL-1.1, which allows bundling a font with software.
 - **Sources.** Crates come only from crates.io. A git dependency must be allowed in `deny.toml` on purpose.
 
@@ -74,6 +75,7 @@ main is protected: every change arrives through a pull request that a team membe
 
 Each release is built by the release workflow from a tagged commit on macOS, Linux and Windows.[^release]
 
+- cargo-deny runs again on the tagged source before publishing; a release with a known vulnerability or a dependency outside `deny.toml` is not published.
 - `SHA256SUMS.txt` is signed with the team's Ed25519 key, and **Update Now** and the install script refuse files that do not match it. See [Update signatures](Security-and-Privacy.md#update-signatures).
 - Every release file has GitHub build provenance, checked with `gh attestation verify` as shown above.
 - Every release also has SLSA Build Level 3 provenance, `cozzle-<tag>.intoto.jsonl`. It is made by the [SLSA generic generator](https://github.com/slsa-framework/slsa-github-generator), a reusable workflow that signs the provenance outside this repository's own steps, and it names every other release file by its SHA-256. Check a file with [slsa-verifier](https://github.com/slsa-framework/slsa-verifier):
