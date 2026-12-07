@@ -908,3 +908,45 @@ fn an_older_session_file_brings_back_its_two_panes(cx: &mut TestAppContext) {
     let panes = app.read(cx, |a, _| a.layout().pane_of(base + 2) != a.layout().pane_of(base));
     assert!(panes, "the third tab is in the second pane");
 }
+
+#[gpui_kit::test]
+fn agent_states_from_hooks_bells_and_polls_update_the_tabs(cx: &mut TestAppContext) {
+    use crate::agent_state::{Report, State};
+    let repo = Repo::new("panel-agent-states");
+    repo.commit("a.txt", "one\n", "first");
+    std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.started(cx, id);
+    let apply = |app: &AppWindow, cx: &mut TestAppContext, read: Vec<(usize, Report, bool, bool, bool)>| {
+        app.act(cx, move |a, _, cx| a.apply_agent_states(read, cx));
+    };
+    // Another agent's bell waits until the user types in that tab.
+    let earlier = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(1)).expect("a clock past 1 s");
+    app.act(cx, move |a, _, _| {
+        a.attention.insert(id, (earlier, None));
+    });
+    app.dispatch(cx, crate::shortcuts::TerminalKeys("y"));
+    test_ui::wait_until(cx, app.window, |_| crate::term_activity::times(id).typed.is_some_and(|t| t > earlier));
+    apply(&app, cx, vec![(id, Report::default(), false, false, false)]);
+    assert!(app.read(cx, |a, _| a.attention.is_empty() && !a.agent_states.contains_key(&id)));
+    // Another agent with cozzle hooks reports a question: the tab waits and counts as hooked.
+    let waiting = State::Waiting { what: Some("Allow?".into()), asks: true };
+    let hooked = Report { state: Some(Some(waiting.clone())), hooked: true, finished: None };
+    apply(&app, cx, vec![(id, hooked, false, false, false)]);
+    assert!(app.read(cx, |a, _| a.hooked_tabs.contains(&id)));
+    assert_eq!(app.read(cx, |a, _| a.agent_states.get(&id).map(|t| t.state.clone())), Some(waiting.clone()));
+    // A report for a tab that closed raises nothing.
+    let gone = usize::MAX - 7;
+    let asks = Report { state: Some(Some(waiting)), hooked: false, finished: None };
+    let before = app.read(cx, |a, _| a.alerts.len());
+    apply(&app, cx, vec![(gone, asks, false, true, false)]);
+    assert_eq!(app.read(cx, |a, _| a.alerts.len()), before);
+    // Claude Code without hooks starting a turn takes a checkpoint of the work tree.
+    let busy = Report { state: Some(Some(State::Busy)), hooked: false, finished: None };
+    apply(&app, cx, vec![(id, busy, false, true, false)]);
+    assert_eq!(app.read(cx, |a, _| a.agent_states.get(&id).map(|t| t.state.clone())), Some(State::Busy));
+    test_ui::wait_until(cx, app.window, |_| {
+        !repo.git(&["for-each-ref", crate::checkpoints::REF_ROOT]).is_empty()
+    });
+}
