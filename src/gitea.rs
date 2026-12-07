@@ -251,6 +251,51 @@ mod tests {
     }
 
     #[test]
+    fn merge_style_falls_back_to_an_allowed_one() {
+        let merge = |v: Value| parse_repo(&v).1;
+        assert_eq!(merge(serde_json::json!({"default_merge_style": "rebase-merge"})), Merge::Rebase);
+        assert_eq!(merge(serde_json::json!({"default_merge_style": "merge"})), Merge::Merge);
+        // The default style is turned off: merge commits, then squash, then rebase.
+        assert_eq!(merge(serde_json::json!({"default_merge_style": "squash", "allow_squash_merge": false})), Merge::Merge);
+        assert_eq!(merge(serde_json::json!({"default_merge_style": "rebase", "allow_rebase": false, "allow_merge_commits": false})), Merge::Squash);
+        assert_eq!(
+            merge(serde_json::json!({"allow_merge_commits": false, "allow_squash_merge": false})),
+            Merge::Rebase
+        );
+        assert_eq!(parse_repo(&serde_json::json!({})).0, None);
+    }
+
+    #[test]
+    fn pull_request_states() {
+        let pulls = |n: Value| {
+            let mut p = serde_json::json!({"number": 5, "head": {"ref": "b"}});
+            p.as_object_mut().unwrap().extend(n.as_object().unwrap().clone());
+            parse_pulls(&Value::Array(vec![p]), "b", "acme").unwrap()
+        };
+        assert_eq!(pulls(serde_json::json!({"merged": true, "state": "closed"})).state, PrState::Merged);
+        assert_eq!(pulls(serde_json::json!({"state": "closed"})).state, PrState::Closed);
+        assert_eq!(pulls(serde_json::json!({"title": "[WIP] x", "state": "open"})).state, PrState::Draft);
+        assert_eq!(pulls(serde_json::json!({"draft": true})).state, PrState::Draft);
+        // No owner match: the first pull request of the branch.
+        assert_eq!(pulls(serde_json::json!({"title": "x"})).number, 5);
+    }
+
+    #[test]
+    fn helpers_for_hosts_and_commits() {
+        assert_eq!(url_host("https://kim@gitea.example.com:3000/x"), "gitea.example.com");
+        assert_eq!(url_host("ssh.example.com"), "ssh.example.com");
+        assert!(sha_ok("abc123").is_ok());
+        for bad in ["", "HEAD", "abc;x"] {
+            assert_eq!(sha_ok(bad).unwrap_err(), tr("github.failed"));
+        }
+        // An answer that carries an id or number is data even with a message field.
+        assert!(json(r#"{"message": "x", "number": 3}"#).is_ok());
+        assert!(json("nope").is_err());
+        let one = parse_issues(&serde_json::json!({"number": 9, "title": "t"}));
+        assert_eq!(one.len(), 1);
+    }
+
+    #[test]
     fn parses_tea_api_answers() {
         assert_eq!(parse_repo(&fixture("repo.json")), (Some("main".into()), Merge::Squash));
         let pr = parse_pulls(&fixture("pulls.json"), "fix-login", "acme").unwrap();

@@ -1060,6 +1060,192 @@ mod tests {
         assert_eq!(decide(ago(600), false, false, false, false, true, now), Refresh::None);
     }
 
+    use serde_json::json;
+
+    fn slug(url: &str) -> Slug {
+        crate::forge::parse_remote_with(url, &Default::default()).unwrap()
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap().status.success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// A temporary repository whose `origin` names a GitHub repository but is never contacted:
+    /// `origin/main` is set locally, and HEAD is one commit ahead of it.
+    fn repo(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("cozzle-gh-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q", "-b", "feature"]);
+        git(&dir, &["config", "user.name", "t"]);
+        git(&dir, &["config", "user.email", "t@t"]);
+        git(&dir, &["remote", "add", "origin", "https://github.com/acme/demo.git"]);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        git(&dir, &["add", "a.txt"]);
+        git(&dir, &["commit", "-qm", "base"]);
+        git(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+        git(&dir, &["commit", "-qam", "Add two", "-m", "Second line."]);
+        dir
+    }
+
+    #[test]
+    fn resolves_the_branch_remote_and_host() {
+        let dir = repo("resolve");
+        let (remote, found) = resolve(&dir, "feature").unwrap();
+        assert_eq!(remote, "origin");
+        assert_eq!((found.kind, found.owner.as_str(), found.name.as_str()), (Kind::GitHub, "acme", "demo"));
+        // The branch's own remote wins; a remote name that is not a plain word is ignored.
+        git(&dir, &["remote", "add", "up", "https://gitlab.com/team/app.git"]);
+        git(&dir, &["config", "branch.feature.remote", "up"]);
+        let (remote, found) = resolve(&dir, "feature").unwrap();
+        assert_eq!((remote.as_str(), found.kind), ("up", Kind::GitLab));
+        git(&dir, &["config", "branch.feature.remote", ".up"]);
+        assert_eq!(resolve(&dir, "feature").unwrap().0, "origin");
+        // Hosts without a CLI get no pull request panel.
+        git(&dir, &["remote", "set-url", "origin", "git@bitbucket.org:w/r.git"]);
+        assert_eq!(resolve(&dir, "feature"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_the_branch_against_its_base() {
+        let dir = repo("branch");
+        assert_eq!(branch_commits(&dir, "origin", "main"), vec![("Add two".to_owned(), "Second line.".to_owned())]);
+        assert_eq!(remote_branches(&dir, "origin"), vec!["main".to_owned()]);
+        assert_eq!(pr_files(&dir, "origin", "main").unwrap(), vec!["a.txt".to_owned()]);
+        let diff = pr_file_diff(&dir, "origin", "main", "a.txt").unwrap();
+        assert!(diff.starts_with("@@") && diff.contains("+two"), "{diff}");
+        // A base that is not a branch name is refused before git runs.
+        assert!(pr_files(&dir, "origin", "../main").is_err());
+        assert!(pr_file_diff(&dir, "origin", "-main", "a.txt").is_err());
+        assert_eq!(pr_files(&dir, "origin", "gone").unwrap_err(), tr("github.diff_failed"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn create_pr_needs_a_title_before_pushing() {
+        let dir = repo("create");
+        let gh = slug("https://github.com/acme/demo.git");
+        let error = create_pr(&dir, &gh, "feature", "main", "  ", "", false).unwrap_err();
+        assert_eq!(error, tr("github.create.need_title"));
+        assert!(create_pr(&dir, &gh, "bad..name", "main", "t", "", false).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hosts_without_a_cli_are_refused_without_running_one() {
+        let bb = slug("git@bitbucket.org:w/r.git");
+        let no_repo = tr("github.no_repo").to_owned();
+        assert_eq!(fetch_status(&bb, "main").unwrap_err(), no_repo);
+        assert_eq!(poll_checks(&bb, "abc123", None).unwrap_err(), no_repo);
+        assert_eq!(list_issues(&bb, true, "x").unwrap_err(), no_repo);
+        assert_eq!(view_issue(&bb, 1).unwrap_err(), no_repo);
+        assert_eq!(merge_pr(&bb, 1, Merge::Squash, "abc").unwrap_err(), no_repo);
+        assert!(failed_logs(&bb, &[1, 2]).is_empty());
+        // A head that is not a hex commit id is never sent.
+        let gh = slug("https://github.com/acme/demo.git");
+        for sha in ["", "HEAD", "abc;rm"] {
+            assert_eq!(poll_checks(&gh, sha, None).unwrap_err(), tr("github.failed"), "{sha}");
+        }
+    }
+
+    #[test]
+    fn missing_cli_is_named_in_the_error() {
+        let error = run("cozzle-test-no-such-cli", &["--version"], None).unwrap_err();
+        assert_eq!(error, tr_args("github.no_cli", &[("cli", &"cozzle-test-no-such-cli")]));
+    }
+
+    #[test]
+    fn merge_flags_and_finished_prs() {
+        assert_eq!(
+            [Merge::Squash, Merge::Merge, Merge::Rebase].map(Merge::flag),
+            ["--squash", "--merge", "--rebase"]
+        );
+        let mut pr = parse_status(STATUS, "acme").unwrap().pr.unwrap();
+        assert_eq!(pr.failed_runs(0), Vec::<u64>::new());
+        // A merged pull request has nothing left to wait for.
+        pr.state = PrState::Merged;
+        assert!(!pr.pending());
+    }
+
+    #[test]
+    fn picks_the_merge_method_the_repository_allows() {
+        let status = |method: &str, squash: bool, merge: bool, rebase: bool| {
+            let text = json!({"data": {"repository": {
+                "viewerDefaultMergeMethod": method,
+                "squashMergeAllowed": squash, "mergeCommitAllowed": merge, "rebaseMergeAllowed": rebase,
+                "pullRequests": {"nodes": []},
+            }}});
+            parse_status(&text.to_string(), "acme").unwrap().merge
+        };
+        assert_eq!(status("MERGE", true, true, true), Merge::Merge);
+        assert_eq!(status("REBASE", true, true, true), Merge::Rebase);
+        // The viewer's default is not allowed any more: the first allowed one.
+        assert_eq!(status("SQUASH", false, true, true), Merge::Merge);
+        assert_eq!(status("MERGE", true, false, true), Merge::Squash);
+        assert_eq!(status("", false, false, true), Merge::Rebase);
+        assert_eq!(
+            parse_status(r#"{"data": {"repository": null}}"#, "a").unwrap_err(),
+            tr("github.no_repo")
+        );
+    }
+
+    #[test]
+    fn reads_pull_request_states_and_commit_statuses() {
+        let pr = |state: &str, draft: bool, contexts: Value| {
+            let text = json!({"data": {"repository": {"pullRequests": {"nodes": [{
+                "number": 3, "state": state, "isDraft": draft,
+                "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": contexts}}}}]},
+                "reviewThreads": {"nodes": [
+                    {"isResolved": true, "path": "done.rs"},
+                    {"isResolved": false, "path": "old.rs", "originalLine": 4, "diffSide": "LEFT",
+                     "comments": {"nodes": []}},
+                ]},
+            }]}}}});
+            parse_status(&text.to_string(), "acme").unwrap().pr.unwrap()
+        };
+        assert_eq!(pr("MERGED", true, json!([])).state, PrState::Merged);
+        assert_eq!(pr("CLOSED", false, json!([])).state, PrState::Closed);
+        assert_eq!(pr("OPEN", true, json!([])).state, PrState::Draft);
+        let statuses = json!([
+            {"__typename": "StatusContext", "context": "ci/a", "state": "SUCCESS"},
+            {"__typename": "StatusContext", "context": "ci/b", "state": "EXPECTED"},
+            {"__typename": "StatusContext", "context": "ci/c", "state": "ERROR"},
+            {"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "SKIPPED",
+             "detailsUrl": "https://github.com/a/b/actions/runs/77/job/1"},
+        ]);
+        let open = pr("OPEN", false, statuses);
+        let states: Vec<_> = open.checks.iter().map(|c| (c.state, c.status, c.run)).collect();
+        assert_eq!(
+            states,
+            [
+                (CheckState::Pass, true, None),
+                (CheckState::Pending, true, None),
+                (CheckState::Fail, true, None),
+                (CheckState::Pass, false, Some(77)),
+            ]
+        );
+        // Only the unresolved thread, placed on the old side at its original line.
+        assert_eq!(open.threads.len(), 1);
+        assert_eq!((open.threads[0].line, open.threads[0].left), (Some(4), true));
+    }
+
+    #[test]
+    fn strips_terminal_colors_from_logs() {
+        assert_eq!(strip_ansi("\u{1b}[1;31merror\u{1b}[0m: x\u{1b}"), "error: x");
+        // A line without tabs is kept whole, and timestamps are dropped.
+        assert_eq!(trim_log("plain line", 5), "plain line\n");
+        assert_eq!(trim_log("j\ts\t2024-05-01T10:00:00.1234567Z boom", 5), "## j / s\nboom\n");
+    }
+
+    #[test]
+    fn search_text_is_trimmed_and_capped() {
+        assert_eq!(clip("  bug  "), "bug");
+        assert_eq!(clip(&"가".repeat(MAX_SEARCH + 10)).chars().count(), MAX_SEARCH);
+    }
+
     #[test]
     fn queues_issue_agents() {
         let issue = |n| Issue { number: n, title: format!("t{n}"), body: String::new(), url: String::new(), origin: Default::default() };
