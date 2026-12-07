@@ -1029,11 +1029,12 @@ mod tests {
         assert!(rx.try_recv().is_err(), "no step was reported");
     }
 
-    #[cfg(unix)]
     #[test]
-    fn running_tests_count_as_a_source_build() {
-        // Test binaries live under `target/`, like a `cargo build` of the app.
-        assert_eq!(super::detect(), Method::Source);
+    fn test_binaries_under_target_count_as_a_source_build() {
+        // Where `cargo test` puts them; agent sessions share a build dir elsewhere, so not current_exe.
+        assert!(super::is_source(Path::new("/w/target/release/deps/cozzle-0a1b")));
+        assert!(super::is_source(Path::new("/w/target/aarch64-apple-darwin/debug/deps/cozzle-0a1b")));
+        assert!(!super::is_source(Path::new("/Applications/cozzle.app/Contents/MacOS/cozzle")));
     }
 
     #[test]
