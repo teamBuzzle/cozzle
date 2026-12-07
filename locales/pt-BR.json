@@ -443,7 +443,7 @@
   "browser.fill_failed": "Não foi possível preencher",
   "browser.passkey.agent": "Chaves-senha bloqueadas porque um agente usou esta página. Recarregue e continue você mesmo.",
   "browser.passkey.open_external": "Abrir no Navegador Externo",
-  "browser.passkey.unsigned": "Chaves-senha só funcionam em versões assinadas do cozzle.",
+  "browser.passkey.unsigned": "Chaves-senha não estão disponíveis no cozzle. Entre de outra forma ou abra a página no seu navegador padrão.",
   "browser.tip.dismiss": "Ignorar",
   "browser.save.ask": "Salvar a senha de {host}?",
   "browser.save.add": "Adicionar {username} a {host}?",

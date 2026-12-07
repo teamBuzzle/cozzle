@@ -1,0 +1,12 @@
+<!doctype html>
+<html>
+<body>
+<h1>passkey</h1>
+<script>
+// A non-conditional passkey request on load: a build without the entitlement shows the passkey bar.
+navigator.credentials
+  .get({ publicKey: { challenge: new Uint8Array(16) } })
+  .catch((e) => { document.title = "refused:" + e.name; });
+</script>
+</body>
+</html>

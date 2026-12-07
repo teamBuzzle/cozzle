@@ -125,7 +125,7 @@ Chaque fonctionnalité tient ici en une ligne. Les commandes, les options et les
 - Les boîtes de dialogue de la page (alert, confirm, prompt) s'affichent dans une carte de leur onglet, et les autres onglets restent utilisables (macOS).
 - Les téléchargements vont dans votre dossier Téléchargements.
 - Identifiants enregistrés (macOS) : les mots de passe restent dans le Trousseau, et les agents les saisissent sur le site exact sans jamais les voir ; par défaut, cozzle vous demande d'abord ; après une connexion à la main, une barre propose d'enregistrer ou de mettre à jour le mot de passe ([détails](docs/wiki/Browser.md#saved-logins)).
-- Les clés d'accès restent entre vos mains : vous seul pouvez lancer une demande de clé d'accès, jamais un agent (version signée pour macOS).
+- Les clés d'accès restent entre vos mains : vous seul pouvez lancer une demande de clé d'accès, jamais un agent (sur macOS, il faut une version avec l'autorisation de clés d'accès d'Apple, que les versions actuelles n'ont pas).
 - Extensions (macOS 15.4 ou ultérieur) et scripts utilisateur, installés uniquement par vous.
 - Inspecteur web, zoom, page de démarrage des nouveaux onglets et impression sur macOS.
 

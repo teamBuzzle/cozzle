@@ -443,7 +443,7 @@
   "browser.fill_failed": "无法填充",
   "browser.passkey.agent": "代理使用过此页面，因此已阻止通行密钥。请重新载入后自行继续。",
   "browser.passkey.open_external": "在外部浏览器中打开",
-  "browser.passkey.unsigned": "通行密钥仅在已签名的 cozzle 版本中可用。",
+  "browser.passkey.unsigned": "cozzle 中无法使用通行密钥。请用其他方式登录，或在默认浏览器中打开此页面。",
   "browser.tip.dismiss": "忽略",
   "browser.save.ask": "保存 {host} 的密码？",
   "browser.save.add": "将 {username} 添加到 {host}？",

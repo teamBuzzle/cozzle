@@ -443,7 +443,7 @@
   "browser.fill_failed": "入力できませんでした",
   "browser.passkey.agent": "エージェントがこのページを操作したため、パスキーをブロックしました。再読み込みしてご自身で続けてください。",
   "browser.passkey.open_external": "外部ブラウザで開く",
-  "browser.passkey.unsigned": "パスキーは署名済みの cozzle リリースでのみ使用できます。",
+  "browser.passkey.unsigned": "cozzle ではパスキーを使えません。別の方法でサインインするか、既定のブラウザで開いてください。",
   "browser.tip.dismiss": "閉じる",
   "browser.save.ask": "{host} のパスワードを保存しますか？",
   "browser.save.add": "{host} に {username} を追加しますか？",

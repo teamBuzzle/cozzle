@@ -125,7 +125,7 @@ Hier steht jede Funktion in einer Zeile. Befehle, Optionen und die Namen der Ein
 - Dialoge der Seite (alert, confirm, prompt) erscheinen als Karte in ihrem Tab, sodass andere Tabs nutzbar bleiben (macOS).
 - Downloads landen in deinem Downloads-Ordner.
 - Gespeicherte Logins (macOS): Passwörter bleiben im Schlüsselbund, und Agenten füllen sie nur auf genau der passenden Website aus, ohne sie je zu sehen; standardmäßig fragt cozzle dich vorher; nach einer Anmeldung von Hand bietet eine Leiste an, das Passwort zu speichern oder zu aktualisieren ([Details](docs/wiki/Browser.md#saved-logins)).
-- Passkeys bleiben bei dir: Nur du kannst eine Passkey-Anfrage starten, nie ein Agent (signierte macOS-Version).
+- Passkeys bleiben bei dir: Nur du kannst eine Passkey-Anfrage starten, nie ein Agent (unter macOS braucht das einen Build mit Apples Passkey-Berechtigung, den die aktuellen Versionen nicht haben).
 - Erweiterungen (macOS 15.4 oder neuer) und Benutzerskripte, nur von dir installiert.
 - Web-Inspektor, Zoom, Startseite für neue Tabs und Drucken unter macOS.
 

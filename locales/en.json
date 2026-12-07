@@ -443,7 +443,7 @@
   "browser.fill_failed": "Couldn't fill in",
   "browser.passkey.agent": "Passkeys blocked because an agent used this page. Reload and continue yourself.",
   "browser.passkey.open_external": "Open in External Browser",
-  "browser.passkey.unsigned": "Passkeys work only in signed cozzle releases.",
+  "browser.passkey.unsigned": "Passkeys aren't available in cozzle. Sign in another way or open the page in your default browser.",
   "browser.tip.dismiss": "Dismiss",
   "browser.save.ask": "Save password for {host}?",
   "browser.save.add": "Add {username} to {host}?",

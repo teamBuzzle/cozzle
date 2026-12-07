@@ -125,7 +125,7 @@ Cada recurso está aqui em uma linha. Comandos, opções e nomes de configuraç�
 - Os diálogos da página (alert, confirm, prompt) aparecem como um cartão na própria aba, e as outras abas continuam utilizáveis (macOS).
 - Os downloads vão para a pasta Downloads.
 - Logins salvos (macOS): as senhas ficam nas Chaves, e os agentes preenchem no site exato sem nunca vê-las; por padrão, o cozzle pergunta a você antes; ao entrar à mão, uma barra oferece salvar ou atualizar a senha ([detalhes](docs/wiki/Browser.md#saved-logins)).
-- As chaves-senha ficam com você: só você pode iniciar um pedido de chave-senha, nunca um agente (versão assinada para macOS).
+- As chaves-senha ficam com você: só você pode iniciar um pedido de chave-senha, nunca um agente (no macOS, isso exige uma versão com a permissão de chaves-senha da Apple, que as versões atuais não têm).
 - Extensões (macOS 15.4 ou posterior) e scripts de usuário, instalados só por você.
 - Inspetor web, zoom, página inicial para novas abas e impressão no macOS.
 

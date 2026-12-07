@@ -171,6 +171,18 @@ struct SaveOffer {
     password: zeroize::Zeroizing<String>,
     url: String,
     shown: std::time::Instant,
+    /// Why the last Save or Never failed. The bar stays with it, so a failure is never silent.
+    error: Option<String>,
+}
+
+impl SaveOffer {
+    /// The bar after Save or Never: gone when it worked, kept with the reason when it failed.
+    fn answered(self, result: Result<(), String>) -> Option<Self> {
+        result.err().map(|error| Self {
+            error: Some(error),
+            ..self
+        })
+    }
 }
 
 /// The user saved or updated a password from the save bar, or saving failed. The app notes it.
@@ -263,7 +275,8 @@ pub fn downloads_json() -> serde_json::Value {
 /// 패스키 요청을 막은 까닭. 주소 줄 아래에 짧게 알린다.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PasskeyBlock {
-    /// 패스키 엔타이틀먼트가 없는 빌드(개발·ad-hoc 서명).
+    /// A build without the passkey entitlement: any build not signed with a Developer ID,
+    /// the current releases included.
     Unsigned,
     /// 에이전트가 다룬 페이지.
     Agent,
@@ -1574,6 +1587,7 @@ impl Browser {
             password: sign_in.password,
             url,
             shown: std::time::Instant::now(),
+            error: None,
         });
     }
 
@@ -1614,18 +1628,21 @@ impl Browser {
             let old = (login.origin.clone(), login.username.clone());
             crate::logins::upsert(Some((&old.0, &old.1)), login, Some(secret))
         })();
+        let (origin, username) = (offer.origin.clone(), offer.username.clone());
         if result.is_ok() {
             crate::audit::event(
                 None,
                 "login.save",
-                serde_json::json!({ "site": offer.origin, "account": offer.username }),
+                serde_json::json!({ "site": origin, "account": username }),
             );
         }
+        let error = result.as_ref().err().cloned();
+        self.save_offer = offer.answered(result);
         cx.emit(LoginSaved {
-            origin: offer.origin,
-            username: offer.username,
+            origin,
+            username,
             updated,
-            error: result.err(),
+            error,
         });
         cx.notify();
     }
@@ -1682,7 +1699,15 @@ impl Browser {
                         .flex_shrink_0()
                         .text_color(theme::text_secondary()),
                 )
-                .child(div().flex_1().min_w(px(0.)).truncate().child(message))
+                .child(match &offer.error {
+                    Some(error) => div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_color(theme::deleted())
+                        .child(error.clone()),
+                    None => div().flex_1().min_w(px(0.)).truncate().child(message),
+                })
                 .child(
                     action("save-offer-save", primary)
                         .bg(theme::accent())
@@ -1699,7 +1724,8 @@ impl Browser {
                     d.child(action("save-offer-never", tr("browser.save.never")).on_click(
                         cx.listener(|this, _, _, cx| {
                             if let Some(offer) = this.save_offer.take() {
-                                crate::logins::set_never(&offer.origin, true).ok();
+                                let result = crate::logins::set_never(&offer.origin, true);
+                                this.save_offer = offer.answered(result);
                             }
                             cx.notify();
                         }),
@@ -1921,6 +1947,8 @@ impl Browser {
             "focused": self.focus.is_focused(window)
                 || self.address.read(cx).focus_handle(cx).is_focused(window),
             "native": self.native_frame(cx),
+            "passkey_notice": self.passkey_notice.map(|b| format!("{b:?}")),
+            "save_offer": self.save_offer.as_ref().map(|o| o.origin.clone()),
         })
     }
 
@@ -3723,6 +3751,25 @@ mod tests {
         let js = include_str!("browser_runtime.js");
         assert!(js.contains("now - (d.tried || 0) < REFIND_MS"));
         assert!(js.contains(">= MAX_MISSES) drawings.splice(i, 1)"));
+    }
+
+    /// A failed Save or Never keeps the bar and shows why; one that worked closes it.
+    #[test]
+    fn save_bar_stays_with_the_error_when_saving_fails() {
+        let offer = || super::SaveOffer {
+            offer: crate::logins::Offer::Save,
+            origin: "https://example.test".into(),
+            username: "me".into(),
+            password: zeroize::Zeroizing::new("pw".into()),
+            url: "https://example.test/".into(),
+            shown: std::time::Instant::now(),
+            error: None,
+        };
+        assert!(offer().answered(Ok(())).is_none());
+        let kept = offer().answered(Err("Keychain said no".into())).unwrap();
+        assert_eq!(kept.error.as_deref(), Some("Keychain said no"));
+        assert_eq!(kept.username, "me");
+        assert_eq!(*kept.password, "pw");
     }
 
     #[test]

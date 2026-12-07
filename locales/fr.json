@@ -443,7 +443,7 @@
   "browser.fill_failed": "Remplissage impossible",
   "browser.passkey.agent": "Clés d’identification bloquées car un agent a utilisé cette page. Actualisez et continuez vous-même.",
   "browser.passkey.open_external": "Ouvrir dans un navigateur externe",
-  "browser.passkey.unsigned": "Les clés d’identification ne fonctionnent que dans les versions signées de cozzle.",
+  "browser.passkey.unsigned": "Les clés d’identification ne sont pas disponibles dans cozzle. Connectez-vous autrement ou ouvrez la page dans votre navigateur par défaut.",
   "browser.tip.dismiss": "Ignorer",
   "browser.save.ask": "Enregistrer le mot de passe de {host} ?",
   "browser.save.add": "Ajouter {username} à {host} ?",

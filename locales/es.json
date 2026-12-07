@@ -443,7 +443,7 @@
   "browser.fill_failed": "No se pudo rellenar",
   "browser.passkey.agent": "Llaves de acceso bloqueadas porque un agente usó esta página. Vuelve a cargarla y continúa tú.",
   "browser.passkey.open_external": "Abrir en navegador externo",
-  "browser.passkey.unsigned": "Las llaves de acceso solo funcionan en versiones firmadas de cozzle.",
+  "browser.passkey.unsigned": "Las llaves de acceso no están disponibles en cozzle. Inicia sesión de otra forma o abre la página en tu navegador predeterminado.",
   "browser.tip.dismiss": "Descartar",
   "browser.save.ask": "¿Guardar la contraseña de {host}?",
   "browser.save.add": "¿Añadir {username} a {host}?",

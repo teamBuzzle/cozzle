@@ -125,7 +125,7 @@ Aquí está cada función en una línea. Los comandos, las opciones y los nombre
 - Los diálogos de la página (alert, confirm, prompt) aparecen como una tarjeta en su pestaña, así las demás pestañas siguen utilizables (macOS).
 - Las descargas van a tu carpeta Descargas.
 - Inicios de sesión guardados (macOS): las contraseñas se quedan en el Llavero y los agentes las rellenan en el sitio exacto sin verlas nunca; por defecto, cozzle te pregunta antes; al iniciar sesión a mano, una barra ofrece guardar o actualizar la contraseña ([detalles](docs/wiki/Browser.md#saved-logins)).
-- Las llaves de acceso son solo tuyas: solo tú puedes iniciar una solicitud de llave de acceso, nunca un agente (versión firmada para macOS).
+- Las llaves de acceso son solo tuyas: solo tú puedes iniciar una solicitud de llave de acceso, nunca un agente (en macOS hace falta una compilación con el permiso de llaves de acceso de Apple, que las versiones actuales no tienen).
 - Extensiones (macOS 15.4 o posterior) y scripts de usuario, instalados solo por ti.
 - Inspector web, zoom, página de inicio para pestañas nuevas e impresión en macOS.
 

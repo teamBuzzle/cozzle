@@ -125,7 +125,7 @@ Every feature is listed here in one line. Commands, options and setting names ar
 - Page dialogs (alert, confirm, prompt) show as a card in their tab, so other tabs stay usable (macOS).
 - Downloads go to your Downloads folder.
 - Saved logins (macOS): passwords stay in the Keychain, and agents fill them on the exact site without ever seeing them; by default cozzle asks you first; after you sign in by hand, a bar offers to save or update the password ([details](docs/wiki/Browser.md#saved-logins)).
-- Passkeys stay with you: only you can start a passkey request, never an agent (signed macOS release).
+- Passkeys stay with you: only you can start a passkey request, never an agent (on macOS this needs a build with Apple's passkey entitlement, which the current releases do not have).
 - Extensions (macOS 15.4 or later) and user scripts, installed only by you.
 - Web inspector, zoom, a start page for new tabs, and printing on macOS.
 
