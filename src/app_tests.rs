@@ -530,3 +530,64 @@ fn dismissing_the_permissions_intro_saves_it_to_the_user_file(cx: &mut TestAppCo
     let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved["permissionsIntroSeen"], true);
 }
+
+#[gpui_kit::test]
+fn a_file_changed_under_unsaved_edits_offers_a_reload(cx: &mut TestAppContext) {
+    let dir = Folder::new("app-notice-changed");
+    std::fs::write(dir.0.join("a.txt"), "mine\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    open_editor(&app, cx, &dir.0.join("a.txt"));
+    type_text(&app, cx, "x");
+    // A coarse file clock would hide the change; push the time forward instead of sleeping.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::write(dir.0.join("a.txt"), "theirs\n").unwrap();
+    std::fs::File::options().write(true).open(dir.0.join("a.txt")).unwrap().set_modified(later).unwrap();
+    app.act(cx, |a, window, cx| a.check_files(window, cx));
+    let (id, notice) = app.read(cx, |a, _| {
+        let tab = &a.workspaces[0].tabs[a.active_tab];
+        (tab.id, tab.file_notice.clone())
+    });
+    assert_eq!(notice, Some(crate::workspace::FileNotice::Changed));
+    assert_eq!(app.read(cx, |a, _| a.alerts[0].title.clone()), tr("app.alert.file_changed"));
+    test_ui::settle(cx, app.window);
+    app.act(cx, move |a, window, cx| {
+        let editor = a.active_editor().expect("an editor");
+        a.reload_tab(id, &editor, window, cx);
+    });
+    let (text, dirty, notice) = app.read(cx, |a, cx| {
+        let tab = &a.workspaces[0].tabs[a.active_tab];
+        (tab.editor.as_ref().expect("an editor").read(cx).value().to_string(), tab.dirty, tab.file_notice.clone())
+    });
+    assert_eq!((text.as_str(), dirty, notice), ("theirs\n", false, None));
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_failed_save_keeps_the_text_and_shows_why(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Folder::new("app-notice-save");
+    let file = dir.0.join("locked.txt");
+    std::fs::write(&file, "old\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    open_editor(&app, cx, &file);
+    type_text(&app, cx, "new ");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+    app.dispatch(cx, SaveFile);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let notice = app.read(cx, |a, _| a.workspaces[0].tabs[a.active_tab].file_notice.clone());
+    assert!(matches!(notice, Some(crate::workspace::FileNotice::SaveFailed { .. })), "{notice:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "old\n");
+    // The details row shows the system's own words.
+    app.act(cx, |a, _, _| {
+        let t = a.active_tab;
+        a.workspaces[0].tabs[t].notice_details = true;
+    });
+    test_ui::settle(cx, app.window);
+    app.dispatch(cx, SaveFile);
+    let (dirty, notice) = app.read(cx, |a, _| {
+        let tab = &a.workspaces[0].tabs[a.active_tab];
+        (tab.dirty, tab.file_notice.clone())
+    });
+    assert_eq!((dirty, notice), (false, None), "a later save clears the notice");
+    assert!(std::fs::read_to_string(&file).unwrap().starts_with("new "));
+}
