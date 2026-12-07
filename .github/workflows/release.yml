@@ -65,8 +65,11 @@ jobs:
 
   bump:
     needs: version
-    if: needs.version.outputs.fresh == 'true'
+    if: needs.version.outputs.fresh == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # The deploy key lives in the release environment, which only main can use, so a workflow
+    # edited on another branch cannot read it and push past review.
+    environment: release
     permissions:
       contents: write
     env:
