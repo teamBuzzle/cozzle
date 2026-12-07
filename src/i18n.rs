@@ -115,8 +115,15 @@ fn resolve(preferred: &[String]) -> usize {
     EN
 }
 
+/// Tests are written against the first table (Korean), so the machine's language must not leak in
+/// when a test app applies the "system" setting.
+#[cfg(test)]
+fn preferred() -> Vec<String> {
+    vec![LOCALES[0].0.to_owned()]
+}
+
 /// macOS가 고른 언어 순서. 다른 운영체제는 `LANG`.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(test)))]
 fn preferred() -> Vec<String> {
     objc2_foundation::NSLocale::preferredLanguages()
         .iter()
@@ -124,7 +131,7 @@ fn preferred() -> Vec<String> {
         .collect()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(test)))]
 fn preferred() -> Vec<String> {
     std::env::var("LANG")
         .ok()
