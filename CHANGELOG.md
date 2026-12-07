@@ -2,6 +2,20 @@
 
 All notable changes to cozzle. Generated from commit messages.
 
+## [0.21.2](https://github.com/teamBuzzle/cozzle/releases/tag/v0.21.2) - 2026-12-07
+
+### Bug fixes
+
+- **deps:** Update serde_json to 1.0.157 for RUSTSEC-2026-0649 (#25) ([6eeaaa3](https://github.com/teamBuzzle/cozzle/commit/6eeaaa3896d99bb48ce52db0decf0cab56692850))
+- **agents:** Show a subagent as working only when it really is (#27) ([4c27df8](https://github.com/teamBuzzle/cozzle/commit/4c27df8fa8d87e70231744a7fae7c8291849a940))
+- **agents:** Leave Crush's new --normal alone and record checked agent CLI versions (#30) ([e8ebdf9](https://github.com/teamBuzzle/cozzle/commit/e8ebdf9a5a829cbadb630fbcaed00ccb3475cbe2))
+- **agents:** Keep last known plan limits and make agent panel rows clickable (#33) ([b0404e1](https://github.com/teamBuzzle/cozzle/commit/b0404e180073ffededd4c66dd10d51fa2f88b73a))
+
+### Documentation
+
+- **readme:** Rewrite the README with a feature table, feature GIFs and supported agents (#23) ([5356bd4](https://github.com/teamBuzzle/cozzle/commit/5356bd44f3272cd0d3d065729aada9982825072d))
+- **readme:** Show the icon and the name on one line (#31) ([85243be](https://github.com/teamBuzzle/cozzle/commit/85243be4cae3869d005c717c38ed9a2e0adf51bd))
+
 ## [0.21.1](https://github.com/teamBuzzle/cozzle/releases/tag/v0.21.1) - 2026-12-07
 
 ### Bug fixes
