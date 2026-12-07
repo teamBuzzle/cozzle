@@ -422,6 +422,13 @@ type Win = (AnyWindowHandle, Entity<Host>, Entity<EditorState>);
 
 /// An editor on the root's `src/main.rs` with language features attached and its server ready.
 fn open_editor(cx: &mut TestAppContext, root: &Root, text: &str) -> Win {
+    let w = open_attached(cx, root, text);
+    until(cx, &w, "the server", |_| super::ready(&w.2).then_some(()));
+    w
+}
+
+/// An editor on the root's `src/main.rs` with language features attached.
+fn open_attached(cx: &mut TestAppContext, root: &Root, text: &str) -> Win {
     // Server answers wake editor tasks from the reader thread, which a strict test scheduler forbids.
     cx.executor().allow_parking();
     let (path, project, text) = (root.file(), root.dir.clone(), text.to_owned());
@@ -432,9 +439,7 @@ fn open_editor(cx: &mut TestAppContext, root: &Root, text: &str) -> Win {
         Host { editor }
     });
     let editor = cx.update(|cx| host.read(cx).editor.clone());
-    let w = (window, host, editor);
-    until(cx, &w, "the server", |_| super::ready(&w.2).then_some(()));
-    w
+    (window, host, editor)
 }
 
 /// Draws frames until `f` finds something; server answers come from other threads.
@@ -809,4 +814,40 @@ fn status_follows_the_server_and_a_stopped_one_shows_a_notice(cx: &mut TestAppCo
     ));
     assert!(!super::ready(&w.2));
     assert!(super::notice(&w.2, install, settings).is_some());
+}
+
+#[gpui_kit::test]
+fn an_untrusted_folder_asks_first_and_starts_nothing(cx: &mut TestAppContext) {
+    let root = Root::new("ui-untrusted", json!({}));
+    trust::set_for_test(trust::Store::default());
+    let w = open_attached(cx, &root, "fn a() {}\n");
+    assert_eq!(super::status(&w.2), Some(super::Status::Untrusted));
+    let install: super::InstallAction = Rc::new(|_, _, _| {});
+    let settings: super::OpenSettings = Rc::new(|_, _| {});
+    assert!(super::notice(&w.2, install.clone(), settings.clone()).is_some());
+    assert!(!super::ready(&w.2));
+    assert!(root.log().is_empty(), "no server before trust");
+    // "Not Now" remembers the folder until the app restarts; the bar goes away.
+    super::DECLINED.with(|d| d.borrow_mut().insert(root.dir.clone()));
+    assert!(super::notice(&w.2, install, settings).is_none());
+    super::DECLINED.with(|d| d.borrow_mut().remove(&root.dir));
+}
+
+#[test]
+fn an_install_ends_when_its_program_returns_or_its_tab_closes() {
+    use super::{INSTALLS, install_progress, install_started};
+    // The fake server is the configured rust server, so the install finds it.
+    let _root = Root::new("install", json!({}));
+    let installing = || INSTALLS.with_borrow(|m| m.contains_key("rust"));
+    with_registry(|reg| reg.failures.insert("rust", "old failure".into()));
+    install_started("rust", 7);
+    install_progress(7, true);
+    assert!(installing());
+    install_progress(7, false);
+    assert!(!installing());
+    assert!(with_registry(|reg| !reg.failures.contains_key("rust")));
+    // Closing the install tab counts as finished too.
+    install_started("rust", 8);
+    let _ = super::settings_panel(&[1, 2], Rc::new(|_, _, _| {}));
+    assert!(!installing());
 }
