@@ -33,5 +33,12 @@ if [ "$apple" = true ]; then
   CARGO_ENCODED_RUSTFLAGS="$CARGO_ENCODED_RUSTFLAGS$sep-Clink-arg=-Wl,-S"
 fi
 export CARGO_ENCODED_RUSTFLAGS
+# C code that build scripts compile (tree-sitter and its grammars) keeps source paths too, through
+# assert messages and symbol names. The cc crate adds CFLAGS and CXXFLAGS; they split on spaces, so
+# these mappings need paths without spaces.
+maps="-ffile-prefix-map=$root=/cozzle -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$target_dir=/target"
+CFLAGS="${CFLAGS:+$CFLAGS }$maps"
+CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$maps"
+export CFLAGS CXXFLAGS
 cd "$root"
 exec cargo build --release --locked "$@"
