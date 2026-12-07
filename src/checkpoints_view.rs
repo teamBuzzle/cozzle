@@ -660,3 +660,42 @@ fn link(id: impl Into<ElementId>, label: &str, strong: bool) -> Stateful<Div> {
         .hover(|s| s.text_color(theme::text()))
         .child(label.to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Checkpoint, at_time, checkpoint_title};
+    use crate::i18n::tr;
+
+    fn checkpoint(prompt: &str, before_restore: bool) -> Checkpoint {
+        Checkpoint {
+            id: "t/1".into(),
+            commit: "c".into(),
+            tab: "t".into(),
+            at_ms: 1,
+            prompt: prompt.into(),
+            before_restore,
+            head: None,
+        }
+    }
+
+    #[test]
+    fn title_prefers_the_restore_mark_then_the_prompt() {
+        assert_eq!(
+            checkpoint_title(&checkpoint("fix it", true)),
+            tr("app.checkpoints.before_restore")
+        );
+        assert_eq!(checkpoint_title(&checkpoint("fix it", false)), "fix it");
+        assert_eq!(
+            checkpoint_title(&checkpoint("", false)),
+            tr("app.checkpoints.no_prompt")
+        );
+    }
+
+    #[test]
+    fn time_counts_milliseconds_from_the_epoch() {
+        let at = at_time(1_500)
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        assert_eq!(at, std::time::Duration::from_millis(1_500));
+    }
+}
