@@ -427,3 +427,124 @@ fn update_events_alert_remember_a_skipped_version_and_run_a_command(cx: &mut Tes
     app.started(cx, id);
     test_ui::wait_until(cx, app.window, |_| test_ui::typed(id).contains("make install"));
 }
+
+/// Opens the file list menu of `path` and picks `label` from it.
+fn pick_file_menu(app: &AppWindow, cx: &mut TestAppContext, path: &std::path::Path, is_dir: bool, label: &str) {
+    let path = path.to_owned();
+    let wanted = label.to_owned();
+    let picked = app.act(cx, move |a, window, cx| {
+        let entries = a.file_menu(path, is_dir);
+        a.open_menu(point(px(10.), px(10.)), entries, cx);
+        a.pick_menu(&wanted, window, cx)
+    });
+    assert!(picked, "the menu has {label}");
+}
+
+fn name_and_commit(app: &AppWindow, cx: &mut TestAppContext, name: &'static str) {
+    app.act(cx, move |a, window, cx| {
+        a.file_input.update(cx, |i, cx| i.set_value(name, window, cx));
+        a.commit_file_edit(window, cx);
+    });
+}
+
+fn active_file(app: &AppWindow, cx: &mut TestAppContext) -> Option<std::path::PathBuf> {
+    app.read(cx, |a, _| a.workspaces[a.active_workspace].tabs[a.active_tab].file.clone())
+}
+
+#[gpui_kit::test]
+fn the_file_list_marks_changes_and_its_menu_creates_renames_and_copies(cx: &mut TestAppContext) {
+    let repo = Repo::new("panel-files");
+    repo.commit("a.txt", "one\n", "first");
+    std::fs::create_dir_all(repo.work.join("dir")).unwrap();
+    repo.commit("dir/b.txt", "two\n", "second");
+    std::fs::write(repo.work.join("a.txt"), "changed\n").unwrap();
+    std::fs::write(repo.work.join("new.txt"), "new\n").unwrap();
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+    let dir = root.join("dir");
+    app.dispatch(cx, crate::shortcuts::ShowFiles);
+    let (a_txt, d) = (root.join("a.txt"), dir.clone());
+    app.act(cx, move |a, _, cx| {
+        a.workspaces[0].expanded.insert(d);
+        a.refresh_marks(cx);
+    });
+    test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].marks.status(&a_txt) == Some('M')));
+    assert_eq!(app.read(cx, |a, _| a.workspaces[0].marks.status(&root.join("new.txt"))), Some('U'));
+
+    // New file in the root opens it; new folder inside a folder expands that folder.
+    pick_file_menu(&app, cx, &root.join("a.txt"), false, tr("app.files.new_file"));
+    name_and_commit(&app, cx, "c.txt");
+    assert!(root.join("c.txt").is_file());
+    assert_eq!(active_file(&app, cx), Some(root.join("c.txt")));
+    pick_file_menu(&app, cx, &dir, true, tr("app.files.new_folder"));
+    name_and_commit(&app, cx, "sub");
+    assert!(dir.join("sub").is_dir());
+    // An empty name makes nothing.
+    pick_file_menu(&app, cx, &dir, true, tr("app.files.new_folder"));
+    name_and_commit(&app, cx, "  ");
+    assert_eq!(app.read(cx, |a, _| a.file_edit.is_none()), true);
+
+    // Rename draws the name field in the row, then moves the file.
+    pick_file_menu(&app, cx, &root.join("a.txt"), false, tr("app.files.rename"));
+    test_ui::settle(cx, app.window);
+    name_and_commit(&app, cx, "renamed.txt");
+    assert!(root.join("renamed.txt").is_file() && !root.join("a.txt").exists());
+
+    // Copy and paste into a folder, then duplicate in place.
+    pick_file_menu(&app, cx, &root.join("new.txt"), false, tr("common.copy"));
+    pick_file_menu(&app, cx, &dir, true, tr("common.paste"));
+    assert!(dir.join("new.txt").is_file() && root.join("new.txt").is_file());
+    let count = |p: &std::path::Path| std::fs::read_dir(p).map(|d| d.count()).unwrap_or(0);
+    let before = count(&root);
+    pick_file_menu(&app, cx, &root.join("new.txt"), false, tr("app.files.duplicate"));
+    assert_eq!(count(&root), before + 1, "a copy sits next to the file");
+    // Cut and paste moves it once.
+    pick_file_menu(&app, cx, &root.join("c.txt"), false, tr("app.files.cut"));
+    pick_file_menu(&app, cx, &dir, true, tr("common.paste"));
+    assert!(dir.join("c.txt").is_file() && !root.join("c.txt").exists());
+    assert!(app.read(cx, |a, _| a.file_clip.is_none()));
+    assert_eq!(active_file(&app, cx), Some(dir.join("c.txt")), "the open tab follows the move");
+
+    // Open, find in the folder and a terminal there.
+    pick_file_menu(&app, cx, &root.join("renamed.txt"), false, tr("app.files.open"));
+    assert_eq!(active_file(&app, cx), Some(root.join("renamed.txt")));
+    pick_file_menu(&app, cx, &dir.join("b.txt"), false, tr("app.files.find_in_folder"));
+    assert_eq!(app.read(cx, |a, _| a.panel), Panel::Search);
+    pick_file_menu(&app, cx, &dir, true, tr("app.menu.open_terminal_here"));
+    let tab = app.read(cx, |a, _| {
+        let t = &a.workspaces[0].tabs[a.active_tab];
+        (t.kind == crate::workspace::TabKind::Shell, t.cwd.clone())
+    });
+    assert_eq!(tab, (true, dir.clone()));
+
+    // Delete asks first; cancelling keeps the file.
+    pick_file_menu(&app, cx, &root.join("renamed.txt"), false, tr("app.files.delete"));
+    cx.simulate_prompt_answer(tr("common.cancel"));
+    test_ui::settle(cx, app.window);
+    assert!(root.join("renamed.txt").is_file());
+    // Nothing outside the workspace goes to the Trash.
+    let outside = Folder::new("panel-files-outside");
+    std::fs::write(outside.0.join("keep.txt"), "x\n").unwrap();
+    let keep = outside.0.join("keep.txt");
+    app.act(cx, move |a, _, cx| a.trash_file(&keep, cx));
+    assert!(outside.0.join("keep.txt").is_file());
+    let last = app.read(cx, |a, _| a.alerts.first().map(|al| al.title.clone()));
+    assert_eq!(last.as_deref(), Some(tr("app.files.failed")));
+}
+
+#[gpui_kit::test]
+fn opening_a_file_beside_puts_it_in_the_other_pane(cx: &mut TestAppContext) {
+    let dir = Folder::new("panel-files-side");
+    std::fs::write(dir.0.join("a.txt"), "x\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    app.dispatch(cx, crate::shortcuts::SplitRight);
+    assert!(app.read(cx, |a, _| a.is_split()));
+    let other = app.read(cx, |a, _| a.other_pane());
+    pick_file_menu(&app, cx, &dir.0.join("a.txt"), false, tr("app.files.open_side"));
+    let (id, pane) = app.read(cx, |a, _| {
+        let id = a.workspaces[0].tabs.iter().find(|t| t.file.is_some()).map(|t| t.id).expect("opened");
+        (id, a.layout().pane_of(id))
+    });
+    assert!(id > 0);
+    assert_eq!(pane, other);
+}
