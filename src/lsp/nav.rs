@@ -78,7 +78,9 @@ fn edited_line(text: &str, all: &[TextEdit], edit: &TextEdit, encoding: Encoding
         .map(|e| {
             let a = convert::to_offset(text, &e.range.start, encoding);
             let b = convert::to_offset(text, &e.range.end, encoding);
-            e.new_text.matches('\n').count() as isize - text[a..b].matches('\n').count() as isize
+            // A server can send a range that ends before it starts.
+            let old = text.get(a..b).unwrap_or_default();
+            e.new_text.matches('\n').count() as isize - old.matches('\n').count() as isize
         })
         .sum();
     (start.line as isize + shift).max(0) as usize
@@ -463,6 +465,12 @@ mod tests {
     }
 
     #[test]
+    fn backwards_server_range_does_not_panic() {
+        let (back, later) = (edit(0, 2, 0, 0, "x"), edit(1, 0, 1, 0, "y"));
+        assert_eq!(edited_line("ab\ncd", &[back, later.clone()], &later, Encoding::Utf16), 1);
+    }
+
+    #[test]
     fn file_uris_become_paths() {
         assert_eq!(
             uri_path("file:///a/b%20c/%ED%95%9C.rs"),
@@ -557,3 +565,4 @@ mod tests {
         assert!(signature_markdown(&Value::Null).is_none());
     }
 }
+

@@ -1156,9 +1156,10 @@ fn comment_lines(block: &str, (open, close): (&str, &str)) -> (String, isize) {
     let filled: Vec<&&str> = lines.iter().filter(|l| !l.trim().is_empty()).collect();
     let all_commented =
         !filled.is_empty() && filled.iter().all(|l| l.trim_start().starts_with(open));
+    // Only spaces and tabs: a shared byte count of wider blanks (U+3000) could split a character.
     let indent = filled
         .iter()
-        .map(|l| l.len() - l.trim_start().len())
+        .map(|l| l.len() - l.trim_start_matches([' ', '\t']).len())
         .min()
         .unwrap_or(0);
     let out: Vec<String> = lines
@@ -1284,7 +1285,8 @@ fn select_next_occurrence(state: &mut EditorState, _: &mut Window, cx: &mut Cont
     let needle = &text[selection.clone()];
     let from = NEXT_FROM
         .with(|m| m.borrow().get(&key).copied())
-        .filter(|from| *from <= text.len())
+        // Saved before an edit, it may now fall inside a character.
+        .filter(|from| text.is_char_boundary(*from))
         .unwrap_or(selection.end);
     let found = text[from..]
         .find(needle)
@@ -1659,6 +1661,13 @@ impl CompletionProvider for SnippetCompletions {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn comments_lines_indented_with_a_wide_blank() {
+        // A full-width space (3 bytes) next to a line with two spaces split the character.
+        let (out, _) = super::comment_lines("  a\n\u{3000}b", ("//", ""));
+        assert_eq!(out, "//   a\n// \u{3000}b");
+    }
+
     /// Editor keys are unique, and take over an app key only where that is meant.
     #[test]
     fn editor_keys_do_not_clash() {
@@ -1925,3 +1934,4 @@ mod tests {
         assert_eq!(prefix_before("!", 1, &list).map(|(s, _)| s), Some(0));
     }
 }
+

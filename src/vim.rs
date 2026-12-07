@@ -875,7 +875,8 @@ impl Vim {
             }
             '>' | '<' => {
                 let start = bol(&buf.text, range.start);
-                let last = if range.end > range.start { range.end - 1 } else { range.start };
+                // The last character, not `end - 1`: that is inside a multi-byte character.
+                let last = if range.end > range.start { prev(&buf.text, range.end) } else { range.start };
                 let end = eol(&buf.text, last.max(start));
                 let lines: Vec<String> = buf.text[start..end]
                     .split('\n')
@@ -1302,7 +1303,10 @@ pub fn handle(
         slot.vim.mode = Mode::Normal;
     }
     let cursor = if visual && !shown.is_empty() { slot.cursor } else { state.cursor() };
-    let mut buf = Buf { text: text.clone(), cursor: cursor.min(text.len()), anchor: slot.anchor.min(text.len()) };
+    // The text may have changed since the last key (an agent or a formatter): keep both ends on
+    // character boundaries, or the next slice panics.
+    let (cursor, anchor) = (text.floor_char_boundary(cursor), text.floor_char_boundary(slot.anchor));
+    let mut buf = Buf { text: text.clone(), cursor, anchor };
     let clip = cx.read_from_clipboard().and_then(|c| c.text());
     let effects = slot.vim.key(&token, &mut buf, &|| clip.clone()).unwrap_or_default();
     slot.anchor = buf.anchor;
@@ -1528,6 +1532,8 @@ mod tests {
         assert_eq!(run("      |a", "<<"), "  |a");
         assert_eq!(run("\t|a", "<<"), "|a");
         assert_eq!(run("|a\nb\nc", ">j"), "    |a\n    b\nc");
+        // A visual selection ending in a multi-byte character.
+        assert_eq!(run("  |가\nb", "v<"), "|가\nb");
         assert_eq!(run("|ab", "s<esc>"), "|b");
         let mut vim = Vim::new("    ");
         let (_, effects) = run_with(&mut vim, "|a", "2u<c-r>", None);
@@ -1602,3 +1608,4 @@ mod tests {
         assert_eq!(buf.text, "ab");
     }
 }
+
