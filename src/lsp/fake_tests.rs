@@ -53,13 +53,14 @@ fn fake_server() -> PathBuf {
 }
 
 /// A trusted temporary crate whose language server is the fake one, scripted by `config`.
-struct Root {
-    dir: PathBuf,
+/// Also used by the app's language command tests (`lsp_view`).
+pub(crate) struct Root {
+    pub(crate) dir: PathBuf,
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Root {
-    fn new(name: &str, config: Value) -> Self {
+    pub(crate) fn new(name: &str, config: Value) -> Self {
         let lock = TRUST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // Before the folder exists, so a missing server leaves nothing behind.
         let server = fake_server().display().to_string();
@@ -70,6 +71,8 @@ impl Root {
         std::fs::write(dir.join("Cargo.toml"), "").expect("temp dir is writable");
         std::fs::write(dir.join("fake-lsp.json"), config.to_string())
             .expect("temp dir is writable");
+        // The app keeps real paths (`/private/var` on macOS), so the trusted folder must be one too.
+        let dir = dunce::canonicalize(&dir).expect("just created");
         trust::set_for_test(trust::Store {
             trusted: vec![dir.clone()],
             local_servers: false,
@@ -78,12 +81,25 @@ impl Root {
         Self { dir, _lock: lock }
     }
 
-    fn file(&self) -> PathBuf {
+    pub(crate) fn file(&self) -> PathBuf {
         self.dir.join("src/main.rs")
     }
 
-    fn uri(&self) -> String {
+    pub(crate) fn uri(&self) -> String {
         convert::file_uri(&self.file())
+    }
+
+    pub(crate) fn uri_of(&self, path: &Path) -> String {
+        convert::file_uri(path)
+    }
+
+    /// Makes the server answer `method` with `reply` from now on.
+    pub(crate) fn reply(&self, method: &str, reply: Value) {
+        let file = self.dir.join("fake-lsp.json");
+        let mut config: Value = serde_json::from_str(&std::fs::read_to_string(&file).expect("written in new"))
+            .expect("written as JSON");
+        config["replies"][method] = reply;
+        std::fs::write(file, config.to_string()).expect("temp dir is writable");
     }
 
     /// Every message the server received so far.
@@ -103,7 +119,7 @@ impl Root {
     }
 
     /// Waits for the server to receive `method` and returns its last one.
-    fn wait_for(&self, method: &str) -> Value {
+    pub(crate) fn wait_for(&self, method: &str) -> Value {
         wait(method, || self.received(method).pop())
     }
 }

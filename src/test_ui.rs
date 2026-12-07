@@ -170,7 +170,7 @@ pub(crate) fn config_dir() -> PathBuf {
 
 /// Settings every app test starts from: no system notifications and no sleep blocker, so a test
 /// never reaches the desktop.
-const QUIET_SETTINGS: &str = r#"{ "systemNotifications": false, "keepAwake": false }"#;
+pub(crate) const QUIET_SETTINGS: &str = r#"{ "systemNotifications": false, "keepAwake": false }"#;
 
 /// The whole cozzle window, built with `CozzleApp::build` (no `start`: no IPC server, watchers,
 /// session file, crash reports or terminal host).
