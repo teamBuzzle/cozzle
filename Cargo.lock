@@ -1307,6 +1307,8 @@ dependencies = [
  "tree-sitter-scss",
  "tree-sitter-vue-next",
  "unicode-properties",
+ "webview2-com",
+ "windows 0.61.3",
  "windows-sys 0.101.0",
  "zeroize",
 ]

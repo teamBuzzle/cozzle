@@ -27,6 +27,10 @@ mod browser_design;
 mod browser_nav;
 #[cfg(target_os = "macos")]
 mod browser_world;
+// Not wired into the browser yet; its protocol parsing is tested on every system.
+#[cfg(any(target_os = "windows", test))]
+#[allow(dead_code, unused_imports)]
+mod browser_world_win;
 mod code_editor;
 mod dap;
 mod editor_agent;
