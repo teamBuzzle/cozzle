@@ -14,6 +14,8 @@ mod convert;
 mod fallback;
 mod overlay;
 #[cfg(test)]
+mod fake_tests;
+#[cfg(test)]
 mod live_tests;
 pub mod nav;
 mod provider;

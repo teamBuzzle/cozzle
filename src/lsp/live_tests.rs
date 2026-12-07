@@ -16,7 +16,7 @@ use super::rpc::Client;
 use super::servers;
 
 /// 신뢰 값은 프로세스 전체가 함께 쓰므로 신뢰 테스트끼리는 차례로 돈다.
-static TRUST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static TRUST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A command that never initializes gives way to the next one at once; a crash after
 /// initializing waits longer each time, and the registry gives up after `MAX_RESTARTS`.
