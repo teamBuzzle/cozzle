@@ -1490,6 +1490,145 @@ mod tests {
     use super::*;
     use crate::sessions::fixtures;
 
+    const LEAD: &str = "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5";
+
+    /// A home with the fixture Claude Code session, its pid file and one subagent beside it.
+    fn lead_home(home: &Path) -> PathBuf {
+        let claude = home.join(".claude");
+        let session = claude.join(format!("projects/-work-example-app/{LEAD}.jsonl"));
+        let subagents = session.with_extension("").join("subagents");
+        fs::create_dir_all(&subagents).unwrap();
+        fs::create_dir_all(claude.join("sessions")).unwrap();
+        fs::copy(fixtures::path("claude-code/session.jsonl"), &session).unwrap();
+        fs::copy(fixtures::path("claude-code/session-pid.json"), claude.join("sessions/41001.json")).unwrap();
+        for ext in ["jsonl", "meta.json"] {
+            let name = format!("agent-a1b2c3d4e5f60718.{ext}");
+            fs::copy(fixtures::path(&format!("claude-code/subagents/{name}")), subagents.join(name)).unwrap();
+        }
+        session
+    }
+
+    #[test]
+    fn tab_finds_its_session_from_the_pid_file() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::tab_finds_its_session_from_the_pid_file"
+        )) else {
+            return;
+        };
+        let session = lead_home(&home);
+        let cwd = Path::new("/work/example-app");
+        // No live process claims the session, so the pid file decides.
+        assert_eq!(session_file(41001, cwd), Some(session.clone()));
+        assert_eq!(tab_session(sessions::Agent::Claude, 41001, cwd), Some(session));
+        assert!(!disowned(41001));
+        assert!(owns_session(41001, LEAD));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn session_without_a_mark_is_found_by_its_start_time() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::session_without_a_mark_is_found_by_its_start_time"
+        )) else {
+            return;
+        };
+        let cwd = home.join("project");
+        let dir = sessions::claude_project_dir(&home.join(".claude"), &cwd);
+        fs::create_dir_all(&dir).unwrap();
+        // This test process plays an old Claude Code that left no pid file: the one record first
+        // written after it started is its session.
+        let date = std::process::Command::new("date")
+            .args(["-u", "+%Y-%m-%dT%H:%M:%S.000Z"])
+            .output()
+            .unwrap();
+        let at = String::from_utf8(date.stdout).unwrap().trim().to_owned();
+        let file = dir.join("0d6c1f2e-aa11-4b22-8c33-0123456789ab.jsonl");
+        fs::write(&file, format!(r#"{{"type":"user","timestamp":"{at}","message":{{"content":"hi"}}}}"#)).unwrap();
+        assert_eq!(session_file(std::process::id(), &cwd), Some(file));
+        assert!(process_started(std::process::id()).is_some());
+        assert!(process_starts(&[]).is_empty());
+    }
+
+    #[test]
+    fn only_agent_records_under_the_agent_folders_are_readable() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::only_agent_records_under_the_agent_folders_are_readable"
+        )) else {
+            return;
+        };
+        let session = lead_home(&home);
+        let agent = session.with_extension("").join("subagents/agent-a1b2c3d4e5f60718.jsonl");
+        assert!(readable(&agent));
+        // Not yet written: the description file alone is enough.
+        assert!(readable(&agent.with_file_name("agent-new.jsonl")));
+        assert!(!readable(&session));
+        assert!(!readable(&home.join("agent-x.jsonl")));
+        let rollout = home.join(".codex/sessions/2026/rollout-x.jsonl");
+        fs::create_dir_all(rollout.parent().unwrap()).unwrap();
+        fs::write(&rollout, "").unwrap();
+        assert!(readable(&rollout));
+        let sneaky = session.with_extension("").join("subagents/../../agent-x.jsonl");
+        assert!(!readable(&sneaky));
+    }
+
+    #[test]
+    fn team_members_without_a_live_pane_are_not_listed() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::team_members_without_a_live_pane_are_not_listed"
+        )) else {
+            return;
+        };
+        let session = lead_home(&home);
+        let team = home.join(".claude/teams/session-5f0c1d2e/config.json");
+        fs::create_dir_all(team.parent().unwrap()).unwrap();
+        fs::copy(fixtures::path("claude-code/team-config.json"), &team).unwrap();
+        // The tmux servers here are empty, so only the subagent record is listed.
+        let agents = list(&session, None);
+        assert_eq!(agents.len(), 1, "{agents:?}");
+        assert!(agents[0].pane.is_none());
+        assert_eq!(agent(&agents[0].path, None).map(|a| a.id), Some(agents[0].id.clone()));
+    }
+
+    #[test]
+    fn state_tips_say_how_long_it_ran() {
+        let now = SystemTime::now();
+        let sub = Subagent {
+            id: "a".into(),
+            name: "n".into(),
+            kind: "k".into(),
+            state: State::Done,
+            started: now - Duration::from_secs(120),
+            elapsed: Duration::from_secs(60),
+            path: PathBuf::new(),
+            pane: None,
+            parent: None,
+            depth: 1,
+        };
+        let tips: Vec<String> = [
+            State::Running,
+            State::Waiting,
+            State::Done,
+            State::Failed,
+            State::Cancelled,
+            State::Unknown,
+        ]
+        .into_iter()
+        .map(|s| state_tip(&sub, s, now))
+        .collect();
+        let took = elapsed_text(Duration::from_secs(60));
+        assert!(tips.iter().all(|t| !t.is_empty()));
+        assert_eq!(
+            tips[2],
+            tr_args("agent.subagent.tip.done", &[("t", &took), ("ago", &took)])
+        );
+        let unique: HashSet<&String> = tips.iter().collect();
+        assert_eq!(unique.len(), tips.len());
+    }
+
     /// Contract: subagent description files, transcripts, team configs and Codex sub-agent
     /// rollouts, unchanged when a newer CLI adds fields and records.
     #[test]
