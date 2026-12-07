@@ -110,8 +110,13 @@ fn run_as(
     child.wait_with_output().unwrap()
 }
 
+/// The CLI under test. nextest sets the variable at run time to where it unpacked an archive built
+/// on another machine; plain `cargo test` sets it only at build time.
 fn cli() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_cozzle-cli"))
+    std::env::var_os("CARGO_BIN_EXE_cozzle-cli").map_or_else(
+        || PathBuf::from(env!("CARGO_BIN_EXE_cozzle-cli")),
+        PathBuf::from,
+    )
 }
 
 fn run(root: &Path, args: &[&str], app: Option<&str>) -> Output {

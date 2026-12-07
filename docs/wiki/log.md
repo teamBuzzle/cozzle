@@ -2,6 +2,7 @@
 
 ## 2026-12-08
 
+* **Update**: Reliability and Supply Chain, Releases and Versioning (EN and KO): CI builds the tests once per system and runs them with `cargo nextest` split over parallel jobs, and checks the shipped programs with `cargo check`; a pull request that changes only top-level Markdown or `docs/` passes the test checks without running them.
 * **Fix**: AI Agents and FAQ (EN and KO): plan limits in the status bar keep their last reported value instead of falling back to **Limits n/a** when the newest Claude Code status line has no `rate_limits` or no session redrew its status line for 5 minutes; a Codex session before its first turn keeps the last values too. A value older than 5 minutes says when it was reported in its tooltip. With no limits ever reported, nothing shows in their place and the agent name's tooltip says why.
 * **Update**: Side Panels and AI Agents (EN and KO): clicking a row in the Agent section's Sessions tab (or Enter on it) resumes that session in a new terminal tab; rows show the tool icon and a ▷ mark. Config and Sessions rows are reachable with Tab, and their look matches the other right panel lists.
 

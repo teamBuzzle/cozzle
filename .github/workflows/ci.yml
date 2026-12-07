@@ -23,53 +23,76 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # Whether the change can affect the build. The `test (<os>)` checks are required, so a pull request
+  # that only changes docs must still get them: the jobs below are skipped and `test` passes, instead
+  # of `paths-ignore`, which would leave the required checks pending. Markdown under src/ is compiled
+  # in (src/agent_guide.md), so only top-level Markdown and docs/ count. Pushes to main, the weekly
+  # run and manual runs always test everything.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and its first parent (the base).
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Changes
+        id: changes
+        run: |
+          code=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            files=$(git diff --name-only HEAD^1 HEAD)
+            if [ -n "$files" ] && ! grep -qvE '^(docs/|[^/]+\.md$)' <<< "$files"; then
+              code=false
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  # Build, Clippy and the tests of one system, each system on its own so a fast system does not wait
+  # for a slow one (test-system.yml). Windows splits its tests over the most jobs, because they run
+  # many times slower there (they start git and helper programs thousands of times); on macOS and
+  # Linux one test job is quicker than the setup a second one would cost.
+  system:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
+        include:
+          - { os: macos-latest, shards: "[1]" }
+          - { os: ubuntu-24.04, shards: "[1]" }
+          - { os: windows-latest, shards: "[1, 2, 3]" }
+    name: ${{ matrix.os }}
+    uses: ./.github/workflows/test-system.yml
+    with:
+      os: ${{ matrix.os }}
+      shards: ${{ matrix.shards }}
+
+  # The required checks `test (<os>)`. Branch protection names these, so they stay one per system
+  # and report on every run, also when a docs-only change skipped the jobs above. A failure in any
+  # system fails all three; the run's other jobs show which one failed.
+  test:
+    needs: [changes, system]
+    if: always()
+    strategy:
+      matrix:
         os: [macos-latest, ubuntu-24.04, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install system packages (Linux)
-        if: runner.os == 'Linux'
+      - name: Result
+        env:
+          CODE: ${{ needs.changes.outputs.code }}
+          CHANGES: ${{ needs.changes.result }}
+          SYSTEM: ${{ needs.system.result }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang pkg-config \
-            libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libvulkan-dev \
-            libssl-dev libzstd-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        if: runner.os == 'Linux'
-        with:
-          version: 0.17.0
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-        if: runner.os == 'Windows'
-      - name: Windows linker
-        if: runner.os == 'Windows'
-        run: |
-          echo "GHOSTTY_VT_PREBUILT_MSVC=1" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld" >> "$GITHUB_ENV"
-          # Some grammar crates pass GCC-style warning flags that cl.exe rejects; clang-cl takes them.
-          echo "CC_x86_64_pc_windows_msvc=clang-cl" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Build
-        run: cargo build --release --locked
-      - name: Git for the tests
-        # Tests commit in temporary repositories and compare file bytes: give git an identity and
-        # keep line endings as written (Windows runners convert to CRLF by default).
-        run: |
-          git config --global user.name "cozzle CI"
-          git config --global user.email "ci@example.invalid"
-          git config --global core.autocrlf false
-      - name: Test
-        run: cargo test --release --locked
-      # Last, so a lint never hides a test result. Lints that are off on purpose are in Cargo.toml.
-      - name: Clippy
-        run: cargo clippy --release --locked --all-targets -- -D warnings
+          echo "changes=$CHANGES system=$SYSTEM"
+          if [ "$CHANGES" != success ]; then exit 1; fi
+          if [ "$CODE" = false ]; then echo "Only docs changed."; exit 0; fi
+          [ "$SYSTEM" = success ]
 
   # Line and branch coverage of the tests, published to Codecov (README badge). macOS runs the most
   # code, because much of cozzle is macOS-specific. Not a required check. Runs on main only: on a

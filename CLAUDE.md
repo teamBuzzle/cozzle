@@ -25,6 +25,7 @@ Text injected into agents (`src/agent_guide.md`) follows `.claude/skills/agent-p
 ```sh
 cargo build --release          # app (cozzle) and CLI (cozzle-cli)
 cargo test --release           # unit tests + tests/pty_host.rs
+cargo nextest run --release [name]  # the same tests, faster (one process each, as CI runs them); a name part runs only matching tests
 scripts/bundle-dev.sh [release] # macOS development cozzle.app (for checking signing, icon, notifications)
 sh -n scripts/install.sh       # syntax check of the install script
 gh workflow run release.yml -R teamBuzzle/cozzle   # release (the workflow does version, tag, build and publish)
@@ -42,6 +43,7 @@ Install (once):
 ```sh
 rustup component add rust-analyzer
 cargo install --locked rust-analyzer-mcp@0.4.0 codemap-search@1.1.0
+cargo install --locked cargo-nextest
 ```
 
 ## Structure

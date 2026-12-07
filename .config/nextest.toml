@@ -1,0 +1,9 @@
+# cargo-nextest settings. CI runs `cargo nextest run --release --profile ci`; `cargo test --release`
+# runs the same tests.
+
+[profile.ci]
+# Run every test so one failure does not hide the others.
+fail-fast = false
+# Name tests that take over 30 seconds while they run, and list slow and failed tests at the end.
+slow-timeout = "30s"
+final-status-level = "slow"

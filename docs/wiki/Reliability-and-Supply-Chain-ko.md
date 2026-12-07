@@ -49,7 +49,7 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 
 | 검사 | 하는 일 |
 |---|---|
-| 빌드와 테스트 | macOS, Linux(Ubuntu 24.04), Windows에서 `cargo build`와 `cargo test`(릴리스 프로필, 고정된 의존성). |
+| 빌드와 테스트 | macOS, Linux(Ubuntu 24.04), Windows에서 배포하는 프로그램의 `cargo check`와 모든 테스트를 `cargo nextest`로(릴리스 프로필, 고정된 의존성). 테스트는 운영체제마다 한 번 빌드해 여러 작업에 나눠 동시에 돌립니다. 최상위 Markdown 파일이나 `docs/`만 바꾼 풀 리퀘스트는 돌리지 않고 통과합니다. |
 | Clippy | 세 시스템 모두에서 `cargo clippy --all-targets -- -D warnings`. 린트 경고가 하나라도 있으면 실패합니다. 일부러 끈 스타일 린트 두 개는 이유와 함께 `Cargo.toml`에 있습니다. |
 | cargo-deny | 모든 의존성을 RustSec 보안 권고 데이터베이스와 `deny.toml`의 라이선스·금지·출처 규칙에 비춰 검사합니다([아래](#의존성-규칙)).[^deny] |
 | 커버리지 | 테스트가 어느 줄과 분기를 실행하는지 재고(macOS에서 cargo-llvm-cov) 결과를 [Codecov](https://codecov.io/gh/teamBuzzle/cozzle)에 올립니다. 보고용이며 필수 검사는 아닙니다. |
