@@ -401,10 +401,14 @@ fn path() -> Option<PathBuf> {
 }
 
 /// Stands in for `~/.config/cozzle` in test builds (`settings::path`, `session::dir`), so no test reads
-/// or writes the user's files. One folder per test thread keeps parallel tests apart; it is removed
-/// when the thread ends.
+/// or writes the user's files. A test run by `test_home::isolated` gets the folder under its temporary
+/// home, where the app would put it; any other test gets one folder per thread, removed when the
+/// thread ends, which keeps parallel tests apart.
 #[cfg(test)]
 pub(crate) fn test_dir() -> PathBuf {
+    if let Some(home) = crate::test_home::home() {
+        return home.join(".config/cozzle");
+    }
     struct Dir(PathBuf);
     impl Drop for Dir {
         fn drop(&mut self) {

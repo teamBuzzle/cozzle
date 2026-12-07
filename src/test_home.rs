@@ -8,12 +8,17 @@ use std::process::Command;
 /// Set in the child; its value is the temporary home.
 const CHILD: &str = "COZZLE_TEST_HOME";
 
+/// The temporary home when this process is an isolated test's child.
+pub(crate) fn home() -> Option<PathBuf> {
+    std::env::var_os(CHILD).map(PathBuf::from)
+}
+
 /// In the child process, the temporary home to work in. In the parent, runs the child for `test`
 /// (the full test path, `concat!(module_path!(), "::name")`), fails when it fails, and returns
 /// None so the parent's test body ends there.
 pub(crate) fn isolated(test: &str) -> Option<PathBuf> {
-    if let Some(home) = std::env::var_os(CHILD) {
-        return Some(PathBuf::from(home));
+    if let Some(home) = home() {
+        return Some(home);
     }
     // The harness names tests without the crate.
     let name = test.split_once("::").map_or(test, |(_, rest)| rest);
