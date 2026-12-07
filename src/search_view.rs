@@ -1137,7 +1137,7 @@ mod ui_tests {
         let repo = test_ui::Repo::new("search-leave");
         let app = open(cx, &repo);
         app.dispatch(cx, crate::shortcuts::ShowAgent);
-        app.keys(cx, "cmd-shift-n");
+        app.keys(cx, &crate::shortcuts::host_keys("cmd-shift-n"));
         assert_eq!(app.read(cx, |a, _| a.panel), super::super::Panel::Notifications);
     }
 

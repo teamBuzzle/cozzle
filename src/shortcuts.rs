@@ -348,7 +348,7 @@ fn extra_bindings() -> Vec<(&'static str, Box<dyn Action>)> {
 }
 
 /// 이 운영체제에서 쓰는 키.
-fn host_keys(mac: &str) -> String {
+pub(crate) fn host_keys(mac: &str) -> String {
     if cfg!(target_os = "macos") {
         mac.to_owned()
     } else {
