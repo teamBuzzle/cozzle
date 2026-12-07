@@ -1,0 +1,548 @@
+//! `cozzle` CLI requests sent to the app window as the IPC server sends them (`handle_command`):
+//! the answer and what changed in the window. No terminal or webview starts in tests, so browser
+//! commands are checked only up to the point that needs a page.
+
+use gpui_kit::TestAppContext;
+use serde_json::{Value, json};
+
+use super::super::test_ui::{self, AppWindow, Repo};
+use super::super::{AgentTab, Panel, TabKind};
+
+fn ids(app: &AppWindow, cx: &mut TestAppContext, w: usize) -> Vec<usize> {
+    app.read(cx, |a, _| a.workspaces[w].tabs.iter().map(|t| t.id).collect())
+}
+
+fn first_id(app: &AppWindow, cx: &mut TestAppContext) -> String {
+    ids(app, cx, 0)[0].to_string()
+}
+
+/// Sends a request with every field of `ipc::Request` under the test's control.
+fn send(
+    app: &AppWindow,
+    cx: &mut TestAppContext,
+    args: &[&str],
+    tab: Option<usize>,
+    scope: Option<usize>,
+    tab_key: Option<String>,
+) -> smol::channel::Receiver<Result<Value, String>> {
+    let (tx, rx) = smol::channel::unbounded();
+    let request = crate::ipc::Request {
+        args: args.iter().map(|s| (*s).to_owned()).collect(),
+        tab,
+        term: None,
+        secret: None,
+        scope,
+        tab_key,
+    };
+    app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
+    rx
+}
+
+fn input_key(app: &AppWindow, cx: &mut TestAppContext, id: usize) -> String {
+    app.read(cx, |a, _| {
+        let (w, t) = a.find_tab(id).expect("tab exists");
+        a.workspaces[w].tabs[t].input_key.clone()
+    })
+}
+
+/// Waits for an answer that comes from a background thread or task.
+fn answer(
+    cx: &mut TestAppContext,
+    app: &AppWindow,
+    rx: smol::channel::Receiver<Result<Value, String>>,
+) -> Result<Value, String> {
+    test_ui::settle(cx, app.window);
+    rx.try_recv().expect("the command answered")
+}
+
+#[gpui_kit::test]
+fn status_lists_workspaces_with_their_tabs(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-status");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let status = app.command(cx, None, &["status"]).unwrap();
+    let ws = &status["workspaces"][0];
+    assert_eq!(ws["number"], 1);
+    assert_eq!(ws["active"], true);
+    assert_eq!(ws["root"], json!(repo.work.display().to_string()));
+    assert_eq!(ws["tabs"][0]["kind"], "terminal");
+    assert_eq!(ws["tabs"][0]["active"], true);
+    assert_eq!(ws["tabs"][0]["pane"], Value::Null, "not split");
+}
+
+#[gpui_kit::test]
+fn unknown_and_missing_commands_point_to_the_guide(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-unknown");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    assert!(app.command(cx, None, &["fly"]).unwrap_err().contains("fly"));
+    assert!(app.command(cx, None, &[]).unwrap_err().contains("cozzle guide"));
+}
+
+#[gpui_kit::test]
+fn tab_list_is_the_default_tab_command(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-tablist");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let list = app.command(cx, None, &["tab"]).unwrap();
+    assert_eq!(list, app.command(cx, None, &["tab", "list"]).unwrap());
+    assert_eq!(list.as_array().map(Vec::len), Some(1));
+    assert_eq!(list[0]["workspace"], 1);
+}
+
+#[gpui_kit::test]
+fn tab_new_opens_a_named_terminal_in_the_given_folder_without_showing_it(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-tabnew");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let sub = repo.work.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let made = app
+        .command(cx, None, &["tab", "new", "--name", "server", "--cwd", sub.to_str().unwrap()])
+        .unwrap();
+    assert_eq!(made["kind"], "terminal");
+    assert_eq!(made["reused"], false);
+    let id = made["id"].as_u64().unwrap() as usize;
+    let (title, cwd, active) = app.read(cx, |a, _| {
+        let (w, t) = a.find_tab(id).unwrap();
+        let tab = &a.workspaces[w].tabs[t];
+        (tab.title.clone(), tab.cwd.clone(), a.active_tab_id())
+    });
+    assert_eq!(title.as_deref(), Some("server"));
+    assert_eq!(cwd, sub);
+    assert_ne!(active, Some(id), "the user keeps looking at their tab");
+}
+
+#[gpui_kit::test]
+fn tab_new_reuses_an_idle_tab_of_the_same_name_unless_new(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-tabreuse");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let first = app.command(cx, None, &["tab", "new", "graph", "--name", "log"]).unwrap();
+    assert_eq!(first["kind"], "graph");
+    let again = app.command(cx, None, &["tab", "new", "graph", "--name", "log"]).unwrap();
+    assert_eq!(again["id"], first["id"]);
+    assert_eq!(again["reused"], "idle");
+    let fresh = app.command(cx, None, &["tab", "new", "graph", "--name", "log", "--new"]).unwrap();
+    assert_ne!(fresh["id"], first["id"]);
+    assert_eq!(ids(&app, cx, 0).len(), 3);
+}
+
+#[gpui_kit::test]
+fn tab_new_with_a_command_still_running_reuses_that_tab(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-tabrun");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let first = app.command(cx, None, &["tab", "new", "--run", "make watch"]).unwrap();
+    let id = first["id"].as_u64().unwrap() as usize;
+    app.started(cx, id);
+    test_ui::wait_until(cx, app.window, |_| test_ui::typed(id).contains("make watch"));
+    // The command is still in front of the shell.
+    test_ui::shell_runs(id, Some((42, "make")));
+    test_ui::wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| {
+            let (w, t) = a.find_tab(id).expect("tab exists");
+            let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+            terminal.read(cx).foreground().is_some_and(|p| !p.is_shell())
+        })
+    });
+    let again = app.command(cx, None, &["tab", "new", "--run", "make watch"]).unwrap();
+    assert_eq!(again["id"], first["id"]);
+    assert_eq!(again["reused"], "running");
+    assert_eq!(ids(&app, cx, 0).len(), 2, "no second tab");
+}
+
+#[gpui_kit::test]
+fn tab_new_focus_shows_the_tab_and_split_puts_it_in_a_pane(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-tabfocus");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let focused = app.command(cx, None, &["tab", "new", "--focus"]).unwrap();
+    assert_eq!(app.read(cx, |a, _| a.active_tab_id()), focused["id"].as_u64().map(|i| i as usize));
+    let split = app.command(cx, None, &["tab", "new", "--split", "--direction", "down"]).unwrap();
+    assert!(app.read(cx, |a, _| a.is_split()));
+    assert!(split["pane"].is_number(), "{split}");
+}
+
+#[gpui_kit::test]
+fn tab_new_rejects_an_unknown_kind_and_direction(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-tabnewbad");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    assert!(app.command(cx, None, &["tab", "new", "spreadsheet"]).is_err());
+    let err = app.command(cx, None, &["tab", "new", "--direction", "left"]).unwrap_err();
+    assert!(err.contains("left"), "{err}");
+}
+
+#[gpui_kit::test]
+fn tab_select_focus_rename_and_close(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-tabops");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let second = app.command(cx, None, &["tab", "new"]).unwrap()["id"].as_u64().unwrap() as usize;
+    let id = second.to_string();
+    app.command(cx, None, &["tab", "select", &id]).unwrap();
+    assert_eq!(app.read(cx, |a, _| a.active_tab_id()), Some(second));
+    let first = first_id(&app, cx);
+    app.command(cx, None, &["tab", "focus", &first]).unwrap();
+    assert_ne!(app.read(cx, |a, _| a.active_tab_id()), Some(second));
+
+    app.command(cx, None, &["tab", "rename", &id, "dev", "server"]).unwrap();
+    let title = |app: &AppWindow, cx: &mut TestAppContext| {
+        app.read(cx, |a, _| a.workspaces[0].tabs[1].title.clone())
+    };
+    assert_eq!(title(&app, cx).as_deref(), Some("dev server"), "free text joins its words");
+    app.command(cx, None, &["tab", "rename", &id]).unwrap();
+    assert_eq!(title(&app, cx), None, "an empty name restores the default");
+
+    app.command(cx, None, &["tab", "close", &id]).unwrap();
+    assert_eq!(app.read(cx, |a, _| a.find_tab(second)), None);
+}
+
+#[gpui_kit::test]
+fn tab_commands_name_the_calling_tab_as_self(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-tabself");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let me = ids(&app, cx, 0)[0];
+    app.command(cx, Some(me), &["tab", "rename", "self", "mine"]).unwrap();
+    assert_eq!(app.read(cx, |a, _| a.workspaces[0].tabs[0].title.clone()).as_deref(), Some("mine"));
+    assert!(app.command(cx, None, &["tab", "close", "self"]).is_err(), "no calling tab");
+    assert!(app.command(cx, None, &["tab", "select", "abc"]).is_err());
+    assert!(app.command(cx, None, &["tab", "dance"]).unwrap_err().contains("dance"));
+}
+
+#[gpui_kit::test]
+fn workspace_open_select_list_and_close(cx: &mut TestAppContext) {
+    let (a, b) = (Repo::new("cmd-ws-a"), Repo::new("cmd-ws-b"));
+    let app = test_ui::open_app(cx, &[&a.work]);
+    let opened = app
+        .command(cx, None, &["workspace", "open", b.work.to_str().unwrap()])
+        .unwrap();
+    assert_eq!(opened["number"], 2);
+    assert_eq!(app.read(cx, |a, _| a.active_workspace), 1, "the new workspace is shown");
+    app.command(cx, None, &["workspace", "select", "1"]).unwrap();
+    assert_eq!(app.read(cx, |a, _| a.active_workspace), 0);
+
+    let list = app.command(cx, None, &["workspace"]).unwrap();
+    assert_eq!(list.as_array().map(Vec::len), Some(2));
+    assert_eq!(list[0]["active"], true);
+    assert_eq!(list[1]["root"], json!(b.work.display().to_string()));
+
+    app.command(cx, None, &["workspace", "close", "2"]).unwrap();
+    assert_eq!(app.read(cx, |a, _| a.workspaces.len()), 1);
+}
+
+#[gpui_kit::test]
+fn workspace_rejects_bad_numbers_folders_and_subcommands(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-ws-bad");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    for n in ["0", "2", "x"] {
+        assert!(app.command(cx, None, &["workspace", "select", n]).is_err(), "{n}");
+    }
+    assert!(app.command(cx, None, &["workspace", "close"]).is_err());
+    let missing = repo.work.join("missing");
+    assert!(app.command(cx, None, &["workspace", "open", missing.to_str().unwrap()]).is_err());
+    std::fs::write(repo.work.join("file.txt"), "x").unwrap();
+    let file = repo.work.join("file.txt");
+    let err = app.command(cx, None, &["workspace", "open", file.to_str().unwrap()]).unwrap_err();
+    assert!(!err.is_empty());
+    assert!(app.command(cx, None, &["workspace", "rename"]).is_err());
+    assert_eq!(app.read(cx, |a, _| a.workspaces.len()), 1);
+}
+
+#[gpui_kit::test]
+fn open_shows_the_file_in_an_editor_tab_beside(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-open");
+    std::fs::write(repo.work.join("notes.txt"), "one\ntwo\nthree\n").unwrap();
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let viewing = app.read(cx, |a, _| a.active_tab_id());
+    let file = repo.work.join("notes.txt");
+    let opened = app.command(cx, None, &["open", file.to_str().unwrap(), "--line", "2"]).unwrap();
+    assert_eq!(opened["kind"], "editor");
+    let id = opened["id"].as_u64().unwrap() as usize;
+    let (kind, path) = app.read(cx, |a, _| {
+        let (w, t) = a.find_tab(id).unwrap();
+        (a.workspaces[w].tabs[t].kind, a.workspaces[w].tabs[t].file.clone())
+    });
+    assert!(kind == TabKind::Editor);
+    assert_eq!(path.as_deref(), Some(file.as_path()));
+    assert_eq!(app.read(cx, |a, _| a.active_tab_id()), viewing, "the user's tab stays in view");
+    assert!(app.command(cx, None, &["open"]).is_err());
+}
+
+#[gpui_kit::test]
+fn open_url_takes_only_web_addresses_and_drops_repeats(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-openurl");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    assert!(app.command(cx, None, &["open-url", "file:///etc/passwd"]).is_err());
+    assert!(app.command(cx, None, &["open-url"]).is_err());
+    let first = app.command(cx, None, &["open-url", "https://example.com/"]).unwrap();
+    assert_eq!(first["url"], "https://example.com/");
+    let again = app.command(cx, None, &["open-url", "https://example.com/"]).unwrap();
+    assert_eq!(again["repeated"], true);
+}
+
+#[gpui_kit::test]
+fn panel_shows_the_named_panel(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-panel");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    for (name, panel) in [
+        ("scm", Panel::SourceControl),
+        ("search", Panel::Search),
+        ("notifications", Panel::Notifications),
+        ("settings", Panel::Settings),
+        ("files", Panel::Files),
+        ("agent", Panel::Agent),
+    ] {
+        let shown = app.command(cx, None, &["panel", name]).unwrap();
+        assert_eq!(shown["panel"], name);
+        assert!(app.read(cx, |a, _| a.panel == panel), "{name}");
+    }
+    assert!(app.command(cx, None, &["panel", "toolbox"]).is_err());
+}
+
+#[gpui_kit::test]
+fn panel_sessions_opens_the_agent_sessions_tab(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-panel-sessions");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    app.command(cx, None, &["panel", "sessions"]).unwrap();
+    assert!(app.read(cx, |a, _| a.panel == Panel::Agent && a.agent_tab == AgentTab::Sessions));
+}
+
+#[gpui_kit::test]
+fn agent_config_lists_items_and_rejects_other_words(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-agentcfg");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    assert!(app.command(cx, None, &["agent", "config"]).unwrap().is_array());
+    assert!(app.command(cx, None, &["agent"]).is_err());
+}
+
+#[gpui_kit::test]
+fn agents_needs_a_tab(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-agents");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    assert!(app.command(cx, None, &["agents"]).is_err(), "no calling tab");
+    assert!(app.command(cx, None, &["agents", "424242"]).is_err());
+}
+
+#[gpui_kit::test]
+fn notify_records_an_alert_that_leads_to_the_calling_tab(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-notify");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let me = ids(&app, cx, 0)[0];
+    assert_eq!(app.command(cx, Some(me), &["notify", "Build", "done", "in", "3s"]).unwrap(), Value::Null);
+    let (title, body, target) = app.read(cx, |a, _| {
+        let alert = a.alerts.iter().find(|al| al.title == "Build").expect("recorded");
+        (alert.title.clone(), alert.body.clone(), alert.target.clone())
+    });
+    assert_eq!((title.as_str(), body.as_str()), ("Build", "done in 3s"));
+    assert!(matches!(target, Some(crate::notify::Target::Tab(id)) if id == me));
+    assert!(app.command(cx, None, &["notify"]).is_err());
+}
+
+#[gpui_kit::test]
+fn a_container_token_reaches_only_hook_and_notify(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-scope");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let me = ids(&app, cx, 0)[0];
+    for args in [&["status"][..], &["tab", "list"], &["open", "x"], &["browser", "tabs"]] {
+        let rx = send(&app, cx, args, Some(me), Some(me), None);
+        assert_eq!(answer(cx, &app, rx).unwrap_err(), "not allowed from a container", "{args:?}");
+    }
+    let rx = send(&app, cx, &["notify", "from", "box"], Some(me), Some(me), None);
+    assert!(answer(cx, &app, rx).is_ok());
+}
+
+#[gpui_kit::test]
+fn hook_is_accepted_only_over_a_scoped_channel_with_valid_input(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-hook");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let me = ids(&app, cx, 0)[0];
+    let event = json!({
+        "hook_event_name": "PermissionRequest",
+        "session_id": "abc123",
+        "tool_name": "Bash",
+        "tool_input": { "command": "ls" },
+    })
+    .to_string();
+    // Without the container scope a hook is refused, as is input the container may not send.
+    let rx = send(&app, cx, &["hook", &event], Some(me), None, None);
+    assert!(answer(cx, &app, rx).is_err());
+    let rx = send(&app, cx, &["hook", r#"{"hook_event_name":"Bogus"}"#], Some(me), Some(me), None);
+    assert!(answer(cx, &app, rx).is_err());
+    // A permission request waits for the user.
+    let rx = send(&app, cx, &["hook", &event], Some(me), Some(me), None);
+    test_ui::settle(cx, app.window);
+    assert!(rx.try_recv().is_err(), "held until the user answers");
+    assert_eq!(app.read(cx, |a, _| a.asks.len()), 1);
+}
+
+#[gpui_kit::test]
+fn ask_holds_the_request_and_ask_done_validates_its_input(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-ask");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let me = ids(&app, cx, 0)[0];
+    assert!(app.command(cx, Some(me), &["ask", "not json"]).is_err());
+    let ask = json!({ "key": "k1", "tool": "Bash", "detail": "ls", "session": "s1" }).to_string();
+    let rx = app.command_later(cx, Some(me), &["ask", &ask]);
+    assert!(rx.try_recv().is_err(), "held until the user answers");
+    assert_eq!(app.read(cx, |a, _| a.asks.len()), 1);
+
+    assert!(app.command(cx, Some(me), &["ask-done", "{}"]).is_err(), "a settle names its session");
+    let done = json!({ "session": "s1" }).to_string();
+    assert_eq!(app.command(cx, Some(me), &["ask-done", &done]).unwrap(), Value::Null);
+}
+
+#[gpui_kit::test]
+fn search_finds_text_in_the_callers_workspace(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-search");
+    repo.commit("a.txt", "alpha\nneedle here\n", "init");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    assert!(app.command(cx, None, &["search"]).is_err());
+    let rx = app.command_later(cx, None, &["search", "needle", "here"]);
+    let hits = answer(cx, &app, rx).unwrap();
+    assert_eq!(hits[0]["path"], "a.txt", "{hits}");
+    assert_eq!(hits[0]["line"], 2);
+}
+
+#[gpui_kit::test]
+fn git_status_reports_changes_and_refreshes_the_workspace(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-gitstatus");
+    repo.commit("a.txt", "one\n", "init");
+    std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let rx = app.command_later(cx, None, &["git"]);
+    let status = answer(cx, &app, rx).unwrap();
+    assert_eq!(status[0]["branch"], "main", "{status}");
+    assert_eq!(status[0]["changes"][0]["path"], "a.txt");
+    assert!(!app.read(cx, |a, _| a.workspaces[0].repos_stale));
+
+    let rx = app.command_later(cx, None, &["git", "status", "--repo", "elsewhere/"]);
+    assert!(answer(cx, &app, rx).unwrap_err().starts_with("elsewhere:"));
+    assert!(app.command(cx, None, &["git", "push"]).is_err());
+}
+
+#[gpui_kit::test]
+fn git_log_lists_recent_commits_up_to_the_limit(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-gitlog");
+    repo.commit("a.txt", "1\n", "first");
+    repo.commit("a.txt", "2\n", "second");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let rx = app.command_later(cx, None, &["git", "log", "--limit", "1"]);
+    let log = answer(cx, &app, rx).unwrap();
+    assert_eq!(log.as_array().map(Vec::len), Some(1));
+    assert_eq!(log[0]["subject"], "second");
+    assert_eq!(log[0]["hash"].as_str().map(str::len), Some(7));
+    let rx = app.command_later(cx, None, &["git", "log", "--repo", "nope"]);
+    assert!(answer(cx, &app, rx).is_err());
+}
+
+#[gpui_kit::test]
+fn git_log_outside_a_repository_is_an_error(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("cozzle-ui-cmd-norepo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = test_ui::open_app(cx, &[&dir]);
+    let rx = app.command_later(cx, None, &["git", "log"]);
+    assert!(answer(cx, &app, rx).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn browser_lists_need_no_browser_tab(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-browser-lists");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    assert!(app.command(cx, None, &["browser", "extensions"]).unwrap()["extensions"].is_array());
+    assert!(app.command(cx, None, &["browser", "downloads"]).unwrap().is_array());
+    assert_eq!(app.command(cx, None, &["browser", "tabs"]).unwrap(), json!([]));
+}
+
+#[gpui_kit::test]
+fn browser_tabs_lists_a_tab_whose_page_has_not_opened(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-browser-tabs");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let id = app.act(cx, |a, _, _| {
+        let mut tab = crate::workspace::Tab::new(TabKind::Browser, a.workspaces[0].root.clone());
+        tab.url = Some("https://example.com/".into());
+        let id = tab.id;
+        a.workspaces[0].tabs.push(tab);
+        id
+    });
+    let tabs = app.command(cx, None, &["browser", "tabs"]).unwrap();
+    assert_eq!(tabs[0]["id"], id);
+    assert_eq!(tabs[0]["url"], "https://example.com/");
+    assert_eq!(tabs[0]["opener"], Value::Null);
+}
+
+#[gpui_kit::test]
+fn browser_page_commands_without_a_browser_tab_say_how_to_open_one(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-browser-none");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    for op in ["info", "click", "snapshot", "eval"] {
+        let err = app.command(cx, None, &["browser", op]).unwrap_err();
+        assert!(err.contains("cozzle browser open"), "{op}: {err}");
+    }
+    // `--tab` names only a browser tab.
+    let me = first_id(&app, cx);
+    assert!(app.command(cx, None, &["browser", "info", "--tab", &me]).is_err());
+}
+
+#[gpui_kit::test]
+fn browser_command_on_a_tab_whose_page_failed_is_an_error(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-browser-failed");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    app.act(cx, |a, _, _| {
+        let tab = crate::workspace::Tab::new(TabKind::Browser, a.workspaces[0].root.clone());
+        a.browser_failed.insert(tab.id, "no webview".into());
+        a.workspaces[0].tabs.push(tab);
+    });
+    assert!(app.command(cx, None, &["browser", "info"]).is_err());
+}
+
+#[gpui_kit::test]
+fn team_commands_act_only_for_a_proven_leader(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-team");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let leader = ids(&app, cx, 0)[0];
+    let key = Some(input_key(&app, cx, leader));
+    let team = |app: &AppWindow, cx: &mut TestAppContext, args: &[&str], key: Option<String>| {
+        let rx = send(app, cx, args, Some(leader), None, key);
+        answer(cx, app, rx)
+    };
+    // Without the tab's input key the caller is not proven.
+    assert!(team(&app, cx, &["team", "window"], None).is_err());
+    assert!(team(&app, cx, &["team", "window"], Some("wrong".into())).is_err());
+
+    assert_eq!(team(&app, cx, &["team", "window"], key.clone()).unwrap(), json!(format!("@{leader}")));
+    let mate = team(&app, cx, &["team", "split"], key.clone()).unwrap();
+    let mate_id: usize = mate.as_str().unwrap()[1..].parse().unwrap();
+    let panes = team(&app, cx, &["team", "panes"], key.clone()).unwrap();
+    assert_eq!(panes, json!([format!("%{leader}"), format!("%{mate_id}")]));
+    assert_eq!(
+        app.read(cx, |a, _| a.find_tab(mate_id).map(|(w, t)| a.workspaces[w].tabs[t].leader)),
+        Some(Some(leader))
+    );
+
+    let target = mate_id.to_string();
+    team(&app, cx, &["team", "title", &target, "--name", "reviewer"], key.clone()).unwrap();
+    assert_eq!(
+        app.read(cx, |a, _| a.find_tab(mate_id).and_then(|(w, t)| a.workspaces[w].tabs[t].title.clone())),
+        Some("reviewer".into())
+    );
+    // Changing commands act only on teammates, never on the leader itself.
+    let me = leader.to_string();
+    for op in ["title", "kill", "keys", "respawn"] {
+        assert!(team(&app, cx, &["team", op, &me], key.clone()).is_err(), "{op}");
+    }
+    assert!(team(&app, cx, &["team", "respawn", &target], key.clone()).is_err(), "needs --run");
+    app.started(cx, mate_id);
+    team(&app, cx, &["team", "keys", &target, "--text", "y"], key.clone()).unwrap();
+    test_ui::wait_until(cx, app.window, |_| test_ui::typed(mate_id).contains('y'));
+    assert!(team(&app, cx, &["team", "dance"], key.clone()).is_err());
+    team(&app, cx, &["team", "kill", &target], key).unwrap();
+    assert_eq!(app.read(cx, |a, _| a.find_tab(mate_id)), None);
+}
+
+#[gpui_kit::test]
+fn team_split_keeps_the_users_tab_in_view(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-team-view");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let leader = ids(&app, cx, 0)[0];
+    let key = Some(input_key(&app, cx, leader));
+    let rx = send(&app, cx, &["team", "split"], Some(leader), None, key.clone());
+    answer(cx, &app, rx).unwrap();
+    let rx = send(&app, cx, &["team", "split"], Some(leader), None, key);
+    answer(cx, &app, rx).unwrap();
+    assert_eq!(app.read(cx, |a, _| a.active_tab_id()), Some(leader));
+    assert_eq!(ids(&app, cx, 0).len(), 3);
+}

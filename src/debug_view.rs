@@ -217,20 +217,26 @@ impl CozzleApp {
         }
     }
 
+    /// Opening the panel clears an old notice (`show_panel`), so the new one is set after it.
     fn debug_notice(&mut self, notice: String, cx: &mut Context<Self>) {
-        self.debug.notice = Some(notice);
         self.jump_panel(Panel::Debug, cx);
+        self.debug.notice = Some(notice);
     }
 
     fn debug_approve(&mut self, cx: &mut Context<Self>) {
         let Some(Pending { root, launch, command }) = self.debug.pending.take() else { return };
-        if let Err(error) = config::approve(launch.fingerprint(&root)) {
+        let saved = config::approve(launch.fingerprint(&root));
+        self.debug_launch(root, launch, command, cx);
+        if let Err(error) = saved
+            && self.debug.notice.is_none()
+        {
             self.debug.notice = Some(error);
         }
-        self.debug_launch(root, launch, command, cx);
     }
 
     fn debug_launch(&mut self, root: PathBuf, launch: Launch, command: Vec<String>, cx: &mut Context<Self>) {
+        // Before a failed start's notice: opening the panel clears notices.
+        self.jump_panel(Panel::Debug, cx);
         if let Some(old) = self.debug.session.take() {
             old.stop();
         }
@@ -259,7 +265,7 @@ impl CozzleApp {
             }
             Err(error) => self.debug.notice = Some(error),
         }
-        self.jump_panel(Panel::Debug, cx);
+        cx.notify();
     }
 
     pub(super) fn debug_control(&mut self, control: Control) {
@@ -975,3 +981,7 @@ mod tests {
         assert_eq!(rows.len(), 8);
     }
 }
+
+#[cfg(test)]
+#[path = "debug_view_tests.rs"]
+mod ui_tests;

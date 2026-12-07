@@ -89,6 +89,22 @@ proptest = { version = "1.12", default-features = false, features = ["std"] }
 # Same crate as the app dependency, so only the feature is added.
 gpui-cn = { version = "0.9", features = ["test-support"] }
 
+# A scripted language server for the LSP tests (src/lsp/fake_tests.rs). A test target, not an
+# example, because `cargo llvm-cov` builds only test targets. Run as a test it exits at once.
+[[test]]
+name = "fake_lsp"
+harness = false
+
+# Stand-ins for gh, glab, tea and ssh in the app's tests (app::test_ui::FakeCli).
+[[test]]
+name = "fake_cli"
+harness = false
+
+# A scripted debug adapter for the Debug panel tests (src/debug_view.rs).
+[[test]]
+name = "fake_dap"
+harness = false
+
 [features]
 # README 화면 사진용. 창이 그린 한 프레임을 화면 녹화 없이 PNG로 쓴다(`COZZLE_TEST_INPUT`의 `shot`).
 # 릴리스 빌드에는 넣지 않는다.

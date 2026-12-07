@@ -612,3 +612,109 @@ mod tests {
         assert_eq!(super::ai_height(100., 20.), super::MIN_HEIGHT);
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use std::time::{Duration, Instant};
+
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui::{self, AppWindow};
+    use super::{Agent, row_text};
+    use crate::ai_edits::Found;
+
+    fn found(root: &std::path::Path, file: &str, tab: usize) -> Found {
+        Found {
+            agent: Agent::Claude,
+            root: root.to_path_buf(),
+            path: root.join(file),
+            tab,
+        }
+    }
+
+    fn shown(app: &AppWindow, cx: &mut TestAppContext) -> Vec<String> {
+        app.read(cx, |a, _| {
+            a.shown_ai_edits()
+                .map(|(root, edits)| edits.iter().map(|e| row_text(e, root).name).collect())
+                .unwrap_or_default()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn edits_in_the_viewed_workspace_are_listed_newest_first(cx: &mut TestAppContext) {
+        let one = test_ui::Repo::new("ai-edits-one");
+        let two = test_ui::Repo::new("ai-edits-two");
+        std::fs::write(one.work.join("a.rs"), "").unwrap();
+        std::fs::write(one.work.join("b.rs"), "").unwrap();
+        let app = test_ui::open_app(cx, &[&one.work, &two.work]);
+        app.dispatch(cx, crate::shortcuts::ShowFiles);
+        let (root, other) = (one.work.clone(), two.work.clone());
+        app.act(cx, move |a, _, cx| {
+            let now = Instant::now();
+            for edit in [found(&root, "a.rs", 7), found(&root, "b.rs", 7), found(&other, "c.rs", 8)] {
+                a.ai.owners.insert(edit.path.clone(), edit.tab);
+                a.ai.edits.record(edit, now);
+            }
+            cx.notify();
+        });
+        assert_eq!(shown(&app, cx), ["b.rs", "a.rs"]);
+        assert_eq!(app.read(cx, |a, _| a.ai.owners.get(&one.work.join("a.rs")).copied()), Some(7));
+    }
+
+    #[gpui_kit::test]
+    fn a_deleted_file_stays_listed_as_deleted(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("ai-edits-gone");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, crate::shortcuts::ShowFiles);
+        let root = repo.work.clone();
+        app.act(cx, move |a, _, cx| {
+            a.ai.edits.record(found(&root, "gone.rs", 1), Instant::now());
+            cx.notify();
+        });
+        let deleted = app.read(cx, |a, _| {
+            let (root, edits) = a.shown_ai_edits().expect("listed");
+            row_text(edits[0], root).deleted
+        });
+        assert!(deleted);
+    }
+
+    #[gpui_kit::test]
+    fn old_edits_fade_out_of_the_list(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("ai-edits-old");
+        std::fs::write(repo.work.join("a.rs"), "").unwrap();
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, crate::shortcuts::ShowFiles);
+        let root = repo.work.clone();
+        let then = Instant::now();
+        app.act(cx, move |a, _, cx| {
+            a.ai.edits.record(found(&root, "a.rs", 1), then);
+            cx.notify();
+        });
+        let later = then + Duration::from_secs(3600);
+        app.act(cx, move |a, _, _| {
+            a.ai.edits.expire(later, true);
+        });
+        assert_eq!(shown(&app, cx), ["a.rs"], "a fading row is still drawn");
+        app.act(cx, move |a, _, _| {
+            a.ai.edits.expire(later, true);
+        });
+        assert!(shown(&app, cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn folding_and_a_set_height_change_the_section(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("ai-edits-fold");
+        std::fs::write(repo.work.join("a.rs"), "").unwrap();
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, crate::shortcuts::ShowFiles);
+        let root = repo.work.clone();
+        app.act(cx, move |a, _, cx| {
+            a.ai.edits.record(found(&root, "a.rs", 1), Instant::now());
+            a.ai.folded = true;
+            a.ai.height = Some(super::ai_height(10., 500.));
+            cx.notify();
+        });
+        assert_eq!(app.read(cx, |a, _| a.ai.height), Some(super::MIN_HEIGHT));
+        assert_eq!(shown(&app, cx), ["a.rs"], "folding hides rows, not the edit");
+    }
+}

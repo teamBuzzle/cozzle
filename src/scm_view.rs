@@ -1470,3 +1470,284 @@ mod tests {
         assert_eq!(split_path("new/dir/"), ("dir/".into(), "new".into()));
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use std::path::PathBuf;
+
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui::{self, AppWindow};
+    use super::Group;
+    use crate::i18n::tr;
+    use crate::shortcuts::{Commit, ShowSourceControl};
+    use crate::workspace::Change;
+
+    /// A repository with one commit, open on the Source Control panel; returns the window and the
+    /// repository path as the panel names it.
+    fn open(cx: &mut TestAppContext, repo: &test_ui::Repo) -> (AppWindow, PathBuf) {
+        repo.commit("a.txt", "one\n", "first");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, ShowSourceControl);
+        let path = app
+            .read(cx, |a, _| a.workspaces[0].repos.first().map(|r| r.path.clone()))
+            .expect("the panel read the repository");
+        (app, path)
+    }
+
+    fn changes(app: &AppWindow, cx: &mut TestAppContext) -> Vec<Change> {
+        app.read(cx, |a, _| a.workspaces[0].repos[0].changes.clone())
+    }
+
+    /// Lets the panel read the repository again, as its timer would.
+    fn reread(app: &AppWindow, cx: &mut TestAppContext) {
+        app.act(cx, |a, _, cx| {
+            a.workspaces[0].repos_stale = true;
+            cx.notify();
+        });
+    }
+
+    fn type_message(app: &AppWindow, cx: &mut TestAppContext, repo: &std::path::Path, text: &str) {
+        let text = text.to_owned();
+        let repo = repo.to_path_buf();
+        app.act(cx, move |a, window, cx| {
+            let input = a.commit_inputs.get(&repo).expect("commit field").clone();
+            input.update(cx, |s, cx| s.set_value(text, window, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn panel_lists_new_and_changed_files(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-list");
+        let (app, _) = open(cx, &repo);
+        assert!(changes(&app, cx).is_empty());
+        std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+        std::fs::write(repo.work.join("b.txt"), "new\n").unwrap();
+        reread(&app, cx);
+        let mut paths: Vec<String> = changes(&app, cx).into_iter().map(|c| c.path).collect();
+        paths.sort();
+        assert_eq!(paths, ["a.txt", "b.txt"]);
+    }
+
+    #[gpui_kit::test]
+    fn stage_then_commit_with_the_shortcut(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-commit");
+        let (app, path) = open(cx, &repo);
+        std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+        reread(&app, cx);
+        let all = changes(&app, cx);
+        app.act(cx, |a, _, cx| a.stage(path.clone(), all, cx));
+        assert!(changes(&app, cx).iter().all(|c| Group::Staged.holds(c)));
+        type_message(&app, cx, &path, "second");
+        app.dispatch(cx, Commit);
+        assert_eq!(repo.git(&["log", "-1", "--format=%s"]), "second");
+        assert!(changes(&app, cx).is_empty());
+        let message = app.read(cx, |a, cx| a.commit_inputs[&path].read(cx).value().to_string());
+        assert_eq!(message, "", "a commit clears the field");
+    }
+
+    #[gpui_kit::test]
+    fn commit_without_a_message_is_refused(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-empty");
+        let (app, path) = open(cx, &repo);
+        std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+        app.act(cx, |a, _, cx| a.commit(path.clone(), cx));
+        assert!(app.read(cx, |a, _| a.git_result.get(&path).is_some_and(Result::is_err)));
+        assert_eq!(repo.git(&["rev-list", "--count", "HEAD"]), "1");
+    }
+
+    #[gpui_kit::test]
+    fn unstage_moves_a_file_back_to_changes(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-unstage");
+        let (app, path) = open(cx, &repo);
+        std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+        repo.git(&["add", "a.txt"]);
+        reread(&app, cx);
+        let staged = changes(&app, cx);
+        assert!(Group::Staged.holds(&staged[0]));
+        app.act(cx, |a, _, cx| a.unstage(path.clone(), staged, cx));
+        let now = changes(&app, cx);
+        assert!(!Group::Staged.holds(&now[0]) && Group::Changes.holds(&now[0]));
+    }
+
+    #[gpui_kit::test]
+    fn discard_asks_first_and_restores_the_file(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-discard");
+        let (app, path) = open(cx, &repo);
+        std::fs::write(repo.work.join("a.txt"), "oops\n").unwrap();
+        reread(&app, cx);
+        let all = changes(&app, cx);
+        app.act(cx, |a, window, cx| a.confirm_discard(path.clone(), all, window, cx));
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "oops\n");
+        cx.simulate_prompt_answer(tr("app.git.discard"));
+        test_ui::settle(cx, app.window);
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "one\n");
+    }
+
+    #[gpui_kit::test]
+    fn cancelled_discard_keeps_the_change(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-discard-no");
+        let (app, path) = open(cx, &repo);
+        std::fs::write(repo.work.join("a.txt"), "keep\n").unwrap();
+        reread(&app, cx);
+        let all = changes(&app, cx);
+        app.act(cx, |a, window, cx| a.confirm_discard(path.clone(), all, window, cx));
+        cx.simulate_prompt_answer(tr("common.cancel"));
+        test_ui::settle(cx, app.window);
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "keep\n");
+    }
+
+    #[gpui_kit::test]
+    fn diff_opens_under_the_file_and_closes_on_a_second_toggle(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-diff");
+        let (app, path) = open(cx, &repo);
+        std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+        reread(&app, cx);
+        let change = changes(&app, cx).remove(0);
+        app.act(cx, |a, _, cx| a.toggle_diff(path.clone(), change.clone(), Group::Changes, cx));
+        let text = app.read(cx, |a, _| a.scm.diff.as_ref().and_then(|d| d.text.clone()));
+        let text = text.expect("read").expect("a diff");
+        assert!(text.contains("+two"), "{text}");
+        app.act(cx, |a, _, cx| a.toggle_diff(path.clone(), change, Group::Changes, cx));
+        assert!(app.read(cx, |a, _| a.scm.diff.is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn new_branch_checks_the_name_then_switches(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-branch");
+        let (app, path) = open(cx, &repo);
+        app.act(cx, |a, window, cx| a.start_new_branch(path.clone(), window, cx));
+        let name = |app: &AppWindow, cx: &mut TestAppContext, text: &str| {
+            let text = text.to_owned();
+            app.act(cx, move |a, window, cx| {
+                let (_, input, _) = a.scm.new_branch.as_ref().expect("field open");
+                input.clone().update(cx, |s, cx| s.set_value(text, window, cx));
+                a.submit_new_branch(cx);
+            });
+        };
+        name(&app, cx, "bad..name");
+        assert!(app.read(cx, |a, _| a.scm.new_branch.as_ref().is_some_and(|(_, _, e)| e.is_some())));
+        name(&app, cx, "topic");
+        assert!(app.read(cx, |a, _| a.scm.new_branch.is_none()));
+        assert_eq!(repo.git(&["branch", "--show-current"]), "topic");
+    }
+
+    #[gpui_kit::test]
+    fn amend_rewrites_the_last_commit_after_confirming(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-amend");
+        let (app, path) = open(cx, &repo);
+        type_message(&app, cx, &path, "first, reworded");
+        app.act(cx, |a, window, cx| a.confirm_amend(path.clone(), window, cx));
+        cx.simulate_prompt_answer(tr("app.git.amend"));
+        test_ui::settle(cx, app.window);
+        assert_eq!(repo.git(&["log", "-1", "--format=%s"]), "first, reworded");
+        assert_eq!(repo.git(&["rev-list", "--count", "HEAD"]), "1");
+    }
+
+    /// Opens the right-click menu of the first change in `group` and picks `key`'s item.
+    fn pick(app: &AppWindow, cx: &mut TestAppContext, path: &std::path::Path, group: Group, key: &'static str) -> bool {
+        let root = path.to_path_buf();
+        let picked = app.act(cx, move |a, window, cx| {
+            let change = a.workspaces[0].repos[0].changes.iter().find(|c| group.holds(c)).cloned();
+            let Some(change) = change else { return false };
+            let entries = a.change_menu(&root, &change, group);
+            a.open_menu(Default::default(), entries, cx);
+            a.pick_menu(tr(key), window, cx)
+        });
+        test_ui::settle(cx, app.window);
+        picked
+    }
+
+    #[gpui_kit::test]
+    fn a_new_file_menu_stages_and_unstages_it(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-menu-stage");
+        let (app, path) = open(cx, &repo);
+        std::fs::write(repo.work.join("b.txt"), "new\n").unwrap();
+        reread(&app, cx);
+        assert!(pick(&app, cx, &path, Group::Changes, "app.git.stage"));
+        assert!(changes(&app, cx).iter().all(|c| Group::Staged.holds(c)));
+        assert!(pick(&app, cx, &path, Group::Staged, "app.git.unstage"));
+        assert!(changes(&app, cx).iter().all(|c| !Group::Staged.holds(c)));
+    }
+
+    #[gpui_kit::test]
+    fn ignore_in_the_menu_adds_the_file_to_gitignore(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-menu-ignore");
+        let (app, path) = open(cx, &repo);
+        std::fs::write(repo.work.join("build.log"), "x\n").unwrap();
+        reread(&app, cx);
+        assert!(pick(&app, cx, &path, Group::Changes, "app.git.ignore"));
+        let ignore = std::fs::read_to_string(repo.work.join(".gitignore")).unwrap_or_default();
+        assert!(ignore.lines().any(|l| l.contains("build.log")), "{ignore:?}");
+    }
+
+    #[gpui_kit::test]
+    fn open_file_in_the_menu_opens_an_editor_tab(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-menu-open");
+        let (app, path) = open(cx, &repo);
+        std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+        reread(&app, cx);
+        assert!(pick(&app, cx, &path, Group::Changes, "app.git.open_file"));
+        let opened = app.read(cx, |a, _| a.workspaces[0].tabs.iter().any(|t| t.file.as_ref().is_some_and(|p| p.ends_with("a.txt"))));
+        assert!(opened);
+    }
+
+    /// Opens the diff of the changed `a.txt` and waits for its text.
+    fn diff_of_a(app: &AppWindow, cx: &mut TestAppContext, repo: &test_ui::Repo, path: &std::path::Path) -> super::DiffKey {
+        std::fs::write(repo.work.join("a.txt"), "two\nthree\n").unwrap();
+        reread(app, cx);
+        assert!(pick(app, cx, path, Group::Changes, "app.git.open_changes"));
+        test_ui::wait_until(cx, app.window, |cx| {
+            app.read(cx, |a, _| a.scm.diff.as_ref().is_some_and(|d| matches!(d.text, Some(Ok(_)))))
+        });
+        (path.to_path_buf(), "a.txt".into(), Group::Changes)
+    }
+
+    /// The diff row of the first added line.
+    fn added_row(app: &AppWindow, cx: &mut TestAppContext) -> usize {
+        app.read(cx, |a, _| {
+            let d = a.scm.diff.as_ref().expect("a diff");
+            let text = d.text.as_ref().expect("read").as_ref().expect("ok");
+            text.lines().position(|l| l.starts_with('+') && !l.starts_with("+++")).expect("an added line")
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_comment_on_diff_lines_is_kept_until_removed(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-comment");
+        let (app, path) = open(cx, &repo);
+        let key = diff_of_a(&app, cx, &repo, &path);
+        let row = added_row(&app, cx);
+        let k = key.clone();
+        app.act(cx, move |a, window, cx| a.comment_row(k, row, false, window, cx));
+        let k = key.clone();
+        app.act(cx, move |a, window, cx| a.comment_row(k, row + 1, true, window, cx));
+        test_ui::settle(cx, app.window);
+        let span = app.read(cx, |a, _| a.scm.draft.as_ref().map(|d| (d.1, d.2)));
+        assert_eq!(span, Some((row, row + 1)), "shift stretches the comment");
+        // Empty text keeps the field open.
+        app.act(cx, |a, _, cx| a.add_comment(cx));
+        assert!(app.read(cx, |a, _| a.scm.draft.is_some()));
+        app.act(cx, |a, window, cx| {
+            let input = a.scm.draft.as_ref().expect("draft").3.clone();
+            input.update(cx, |s, cx| s.set_value("rename this", window, cx));
+            a.add_comment(cx);
+        });
+        test_ui::settle(cx, app.window);
+        let k = key.clone();
+        let comments = app.read(cx, move |a, _| a.scm.comments.get(&k).map(|c| (c.len(), c[0].text.clone(), c[0].lines.clone())));
+        assert_eq!(comments.as_ref().map(|c| (c.0, c.1.as_str())), Some((1, "rename this")));
+        let k = key.clone();
+        app.act(cx, move |a, _, cx| a.remove_comment(&k, 0, cx));
+        assert!(app.read(cx, move |a, _| !a.scm.comments.contains_key(&key)));
+    }
+
+    #[gpui_kit::test]
+    fn open_changes_twice_closes_the_diff(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("scm-diff-toggle");
+        let (app, path) = open(cx, &repo);
+        diff_of_a(&app, cx, &repo, &path);
+        assert!(pick(&app, cx, &path, Group::Changes, "app.git.open_changes"));
+        assert!(app.read(cx, |a, _| a.scm.diff.is_none()));
+    }
+}

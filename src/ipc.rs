@@ -654,6 +654,119 @@ mod tests {
         assert!(!stale_bin(&me, true, true, 0o700, dead));
     }
 
+    /// Serves one connection like the app's listener thread. `app` answers each request it gets.
+    fn serve_one(
+        line: String,
+        app: impl FnOnce(Request, Reply) + Send + 'static,
+    ) -> (String, usize) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (sender, requests) = smol::channel::unbounded();
+        let app = std::thread::spawn(move || {
+            if let Ok((request, reply)) = requests.recv_blocking() {
+                app(request, reply);
+            }
+        });
+        let client = std::thread::spawn(move || {
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.write_all(line.as_bytes()).unwrap();
+            let mut reply = String::new();
+            BufReader::new(s).read_line(&mut reply).unwrap();
+            reply
+        });
+        let (stream, _) = listener.accept().unwrap();
+        let unchecked = AtomicUsize::new(1);
+        serve(stream, "ab12", &sender, &unchecked);
+        drop(sender);
+        app.join().unwrap();
+        (client.join().unwrap(), unchecked.load(Ordering::Relaxed))
+    }
+
+    fn reply_of(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn served_request_gets_the_app_answer() {
+        let line = "{\"token\":\"ab12\",\"args\":[\"status\"],\"tab\":\"2\"}\n".to_owned();
+        let (reply, unchecked) = serve_one(line, |request, reply| {
+            assert_eq!((request.args, request.tab), (vec!["status".to_owned()], Some(2)));
+            reply.send_blocking(Ok(json!({"tabs": 1}))).unwrap();
+        });
+        assert_eq!(reply_of(&reply), json!({"ok": true, "data": {"tabs": 1}}));
+        assert_eq!(unchecked, 0);
+    }
+
+    #[test]
+    fn served_error_is_passed_on_without_a_token_code() {
+        let line = "{\"token\":\"ab12\",\"args\":[\"tab\",\"9\"]}\n".to_owned();
+        let (reply, _) = serve_one(line, |_, reply| {
+            reply.send_blocking(Err("no such tab".into())).unwrap();
+        });
+        assert_eq!(reply_of(&reply), json!({"ok": false, "error": "no such tab"}));
+    }
+
+    #[test]
+    fn wrong_token_answers_with_the_token_code() {
+        let line = "{\"token\":\"ffff\",\"args\":[]}\n".to_owned();
+        let (reply, unchecked) = serve_one(line, |_, _| panic!("the app never sees it"));
+        let reply = reply_of(&reply);
+        assert_eq!((reply["ok"].clone(), reply["code"].clone()), (json!(false), json!("token")));
+        // A refused connection is no longer counted as waiting either.
+        assert_eq!(unchecked, 0);
+    }
+
+    #[test]
+    fn malformed_request_is_refused() {
+        let line = "{\"token\":\"ab12\", nope}\n".to_owned();
+        let (reply, _) = serve_one(line, |_, _| panic!("the app never sees it"));
+        let reply = reply_of(&reply);
+        assert_eq!(reply["ok"], false);
+        assert!(reply["code"].is_null() && reply["error"].is_string(), "{reply}");
+    }
+
+    #[test]
+    fn app_dropping_the_reply_is_an_error_answer() {
+        let line = "{\"token\":\"ab12\",\"args\":[\"x\"]}\n".to_owned();
+        let (reply, _) = serve_one(line, |_, reply| drop(reply));
+        let reply = reply_of(&reply);
+        assert_eq!(reply["ok"], false);
+        assert!(reply["error"].is_string());
+    }
+
+    #[test]
+    fn closed_app_channel_is_an_error_answer() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::thread::spawn(move || {
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.write_all(b"{\"token\":\"ab12\",\"args\":[]}\n").unwrap();
+            let mut reply = String::new();
+            BufReader::new(s).read_line(&mut reply).unwrap();
+            reply
+        });
+        let (stream, _) = listener.accept().unwrap();
+        let (sender, requests) = smol::channel::unbounded();
+        drop(requests);
+        serve(stream, "ab12", &sender, &AtomicUsize::new(1));
+        let reply = reply_of(&client.join().unwrap());
+        assert_eq!(reply["ok"], false);
+    }
+
+    #[test]
+    fn caller_hanging_up_while_waiting_is_noticed() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        assert!(!peer_closed(&stream));
+        drop(client);
+        // The app still holds the reply, so only the hang-up ends the wait.
+        let (reply, answer) = smol::channel::bounded::<Result<Value, String>>(1);
+        assert!(wait_answer(&stream, &answer).is_none());
+        drop(reply);
+    }
+
     #[test]
     fn tokens_are_long_and_differ() {
         let (a, b) = (token(), token());

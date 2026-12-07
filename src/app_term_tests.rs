@@ -1,0 +1,404 @@
+//! Terminal tabs driven through a fake shell (`test_ui::FakePty`): what programs print and how
+//! they end reaches tab names, folders, alerts and the tab list; what the app types reaches the
+//! program.
+
+use gpui_kit::TestAppContext;
+
+use super::test_ui::{self, AppWindow, shell_says, typed, wait_until};
+
+/// A temp folder (not a repository), removed on drop.
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("cozzle-ui-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir is writable");
+        Self(dunce::canonicalize(&dir).expect("just made"))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The window with one terminal tab whose fake shell has started; returns its tab id.
+fn open(cx: &mut TestAppContext, dir: &Folder) -> (AppWindow, usize) {
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].tabs[0].terminal.is_some()));
+    (app, id)
+}
+
+fn label(app: &AppWindow, cx: &mut TestAppContext) -> String {
+    app.read(cx, |a, cx| super::tab_label(&a.workspaces[0].tabs[a.active_tab], cx).to_string())
+}
+
+#[gpui_kit::test]
+fn a_program_title_names_the_tab(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-title");
+    let (app, id) = open(cx, &dir);
+    shell_says(id, "\x1b]0;deploy\x07");
+    wait_until(cx, app.window, |cx| label(&app, cx) == "deploy");
+}
+
+#[gpui_kit::test]
+fn the_shell_folder_becomes_the_tab_folder(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-cwd");
+    std::fs::create_dir_all(dir.0.join("sub")).unwrap();
+    let (app, id) = open(cx, &dir);
+    let sub = dir.0.join("sub");
+    // A file URI path uses `/`, and a drive path follows one (`/C:/...`).
+    let uri_path = sub.display().to_string().replace('\\', "/");
+    shell_says(id, &format!("\x1b]7;file://localhost/{}\x07", uri_path.trim_start_matches('/')));
+    wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].tabs[0].cwd == sub));
+}
+
+#[gpui_kit::test]
+fn a_program_notification_becomes_an_alert(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-notify");
+    let (app, id) = open(cx, &dir);
+    shell_says(id, "\x1b]9;Deploy ready\x07");
+    wait_until(cx, app.window, |cx| app.read(cx, |a, _| !a.alerts.is_empty()));
+    let (title, body) = app.read(cx, |a, _| (a.alerts[0].title.clone(), a.alerts[0].body.clone()));
+    assert_eq!(body, "Deploy ready");
+    assert!(title.starts_with(crate::i18n::tr("app.terminal.notification")), "{title}");
+}
+
+#[gpui_kit::test]
+fn a_bell_flashes_the_tab_when_set_to_flash(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-bell");
+    let app = test_ui::open_app_with(
+        cx,
+        &[&dir.0],
+        r#"{ "systemNotifications": false, "keepAwake": false, "terminalBell": "flash" }"#,
+    );
+    wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].tabs[0].terminal.is_some()));
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    shell_says(id, "\x07");
+    wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.bell_flash == Some(id)));
+    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    test_ui::settle(cx, app.window);
+    assert_eq!(app.read(cx, |a, _| a.bell_flash), None, "the flash is short");
+}
+
+#[gpui_kit::test]
+fn a_shell_that_ends_closes_its_tab(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-exit");
+    let (app, first) = open(cx, &dir);
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    // Past the time under which an exit counts as a failed start.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    test_ui::shell_exits(first, 0);
+    wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].tabs.len() == 1));
+    assert!(app.read(cx, |a, _| a.alerts.is_empty()), "a normal exit says nothing");
+}
+
+#[gpui_kit::test]
+fn a_shell_that_fails_at_once_says_so(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-fail");
+    let (app, first) = open(cx, &dir);
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    test_ui::shell_exits(first, 3);
+    wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].tabs.len() == 1));
+    let alert = app.read(cx, |a, _| a.alerts.first().map(|al| (al.title.clone(), al.body.clone())));
+    let (title, body) = alert.expect("an alert");
+    assert_eq!(title, crate::i18n::tr("app.terminal.abnormal_exit"));
+    assert!(body.contains('3'), "{body}");
+}
+
+#[gpui_kit::test]
+fn cli_send_types_into_the_program(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-send");
+    let (app, id) = open(cx, &dir);
+    app.command(cx, Some(id), &["tab", "send", "self", "make test", "--enter"]).expect("a tab types into itself");
+    wait_until(cx, app.window, |_| typed(id).contains("make test\r"));
+}
+
+#[gpui_kit::test]
+fn cli_send_from_outside_asks_before_typing(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-send-ask");
+    let (app, id) = open(cx, &dir);
+    let answer = app.command_later(cx, None, &["tab", "send", &id.to_string(), "rm -rf build"]);
+    assert!(answer.try_recv().is_err(), "no answer before the user decides");
+    assert!(!typed(id).contains("rm -rf"));
+}
+
+#[gpui_kit::test]
+fn cli_read_returns_what_the_program_printed(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-read");
+    let (app, id) = open(cx, &dir);
+    shell_says(id, "compiled 12 files\r\n");
+    let answer = app.command_later(cx, None, &["tab", "read", &id.to_string(), "--until", "compiled"]);
+    let mut got = None;
+    wait_until(cx, app.window, |cx| {
+        // The read polls on the test clock.
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        got = answer.try_recv().ok();
+        got.is_some()
+    });
+    let text = got.expect("answered").expect("read");
+    assert!(text.as_str().is_some_and(|t| t.contains("compiled 12 files")), "{text}");
+}
+
+#[gpui_kit::test]
+fn a_running_program_makes_closing_ask(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-busy");
+    let (app, id) = open(cx, &dir);
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    app.dispatch(cx, crate::shortcuts::SelectTab(0));
+    test_ui::shell_runs(id, Some((std::process::id(), "vim")));
+    wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].tabs[0].busy));
+    assert_eq!(label(&app, cx), "Vim", "the tab is named after the program");
+    app.dispatch(cx, crate::shortcuts::CloseTab);
+    assert!(cx.has_pending_prompt(), "a running program is not closed without asking");
+}
+
+#[gpui_kit::test]
+fn a_multi_line_paste_asks_first(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-paste");
+    let (app, id) = open(cx, &dir);
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("rm a\nrm b\n".into()));
+    let pasted = app.act(cx, |a, window, cx| {
+        let terminal = a.workspaces[0].tabs[0].terminal.clone().expect("started");
+        a.confirm_paste(&terminal, window, cx)
+    });
+    assert!(pasted, "the app takes the paste");
+    assert!(!typed(id).contains("rm a"), "nothing runs before the answer");
+    cx.simulate_prompt_answer(crate::i18n::tr("common.paste"));
+    wait_until(cx, app.window, |_| typed(id).contains("rm b"));
+}
+
+/// What the two-second agent poll read for one tab.
+fn report(state: Option<Option<State>>, hooked: bool, finished: Option<Finished>) -> Report {
+    Report { state, hooked, finished }
+}
+
+use crate::agent_state::{Finished, Report, State};
+
+fn waiting() -> State {
+    State::Waiting { what: Some("Bash".into()), asks: true }
+}
+
+/// Runs one agent poll with `read` (tab, report, teammate, deep agent, disowned).
+fn poll(app: &AppWindow, cx: &mut TestAppContext, read: Vec<(usize, Report, bool, bool, bool)>) {
+    app.act(cx, move |a, _, cx| a.apply_agent_states(read, cx));
+}
+
+fn turn(app: &AppWindow, cx: &mut TestAppContext, prompt_offset: i64) -> Finished {
+    let started = app.read(cx, |a, _| a.started_ms);
+    Finished {
+        at: started + 10,
+        message: Some("Refactored the parser".into()),
+        background: 0,
+        waits: false,
+        prompt: started.saturating_add_signed(prompt_offset),
+    }
+}
+
+#[gpui_kit::test]
+fn a_turn_finished_this_run_alerts_once(cx: &mut TestAppContext) {
+    let dir = Folder::new("agent-done");
+    let (app, id) = open(cx, &dir);
+    let done = turn(&app, cx, 1);
+    poll(&app, cx, vec![(id, report(Some(None), true, Some(done.clone())), false, true, false)]);
+    let titles = app.read(cx, |a, _| a.alerts.iter().map(|al| al.body.clone()).collect::<Vec<_>>());
+    assert_eq!(titles.len(), 1);
+    assert!(titles[0].contains("Refactored the parser"), "{titles:?}");
+    poll(&app, cx, vec![(id, report(Some(None), true, Some(done)), false, true, false)]);
+    assert_eq!(app.read(cx, |a, _| a.alerts.len()), 1, "the same turn is not news twice");
+    assert!(app.read(cx, |a, _| a.hooked_tabs.contains(&id)));
+}
+
+#[gpui_kit::test]
+fn a_turn_no_prompt_of_this_run_led_to_stays_quiet(cx: &mut TestAppContext) {
+    let dir = Folder::new("agent-old-turn");
+    let (app, id) = open(cx, &dir);
+    let old = turn(&app, cx, -60_000);
+    poll(&app, cx, vec![(id, report(Some(None), true, Some(old)), false, true, false)]);
+    assert!(app.read(cx, |a, _| a.alerts.is_empty()));
+}
+
+#[gpui_kit::test]
+fn a_settled_wait_alerts_and_the_alert_goes_when_work_resumes(cx: &mut TestAppContext) {
+    let dir = Folder::new("agent-wait");
+    let (app, id) = open(cx, &dir);
+    // Waiting since well before the settle time.
+    let earlier = std::time::Instant::now() - std::time::Duration::from_secs(5);
+    let (tracked, _) = crate::agent_state::step(None, Some(waiting()), None, earlier);
+    app.act(cx, move |a, _, _| {
+        a.agent_states.insert(id, tracked.expect("a state"));
+    });
+    poll(&app, cx, vec![(id, report(Some(Some(waiting())), true, None), false, true, false)]);
+    let wait = app.read(cx, |a, _| a.alerts.first().map(|al| al.wait));
+    assert_eq!(wait, Some(true), "a needs-input alert");
+    poll(&app, cx, vec![(id, report(Some(Some(State::Busy)), true, None), false, true, false)]);
+    assert!(app.read(cx, |a, _| a.alerts.iter().all(|al| !al.wait)), "no longer waiting");
+}
+
+#[gpui_kit::test]
+fn work_that_stops_in_a_hidden_tab_marks_it_done_until_seen(cx: &mut TestAppContext) {
+    let dir = Folder::new("agent-hidden");
+    let (app, id) = open(cx, &dir);
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    poll(&app, cx, vec![(id, report(Some(Some(State::Busy)), true, None), false, true, false)]);
+    assert!(app.read(cx, |a, _| a.agent_states.contains_key(&id)));
+    poll(&app, cx, vec![(id, report(Some(None), true, None), false, true, false)]);
+    assert!(app.read(cx, |a, _| a.agent_done.contains(&id)));
+    app.dispatch(cx, crate::shortcuts::SelectTab(0));
+    poll(&app, cx, vec![(id, report(Some(None), true, None), false, true, false)]);
+    assert!(app.read(cx, |a, _| !a.agent_done.contains(&id)), "seeing the tab clears the mark");
+}
+
+#[gpui_kit::test]
+fn a_disowned_session_shows_no_state(cx: &mut TestAppContext) {
+    let dir = Folder::new("agent-disowned");
+    let (app, id) = open(cx, &dir);
+    poll(&app, cx, vec![(id, report(Some(Some(State::Busy)), true, None), false, true, true)]);
+    assert!(app.read(cx, |a, _| a.hooked_tabs.contains(&id) && !a.agent_states.contains_key(&id)));
+}
+
+#[gpui_kit::test]
+fn another_agent_waits_only_while_its_notice_is_unanswered(cx: &mut TestAppContext) {
+    let dir = Folder::new("agent-other");
+    let (app, id) = open(cx, &dir);
+    app.act(cx, move |a, _, _| {
+        a.attention.insert(id, (std::time::Instant::now(), Some("input".into())));
+    });
+    poll(&app, cx, vec![(id, report(None, false, None), false, false, false)]);
+    let state = app.read(cx, move |a, _| a.agent_states.get(&id).map(|t| t.state.clone()));
+    assert!(matches!(state, Some(State::Waiting { .. })), "{state:?}");
+    // The tab is not listed by this poll: its attention mark goes.
+    poll(&app, cx, Vec::new());
+    assert!(app.read(cx, move |a, _| !a.attention.contains_key(&id)));
+}
+
+#[gpui_kit::test]
+fn alerts_about_a_closed_tab_are_marked_read(cx: &mut TestAppContext) {
+    let dir = Folder::new("agent-closed");
+    let (app, id) = open(cx, &dir);
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let done = turn(&app, cx, 1);
+    poll(&app, cx, vec![(id, report(Some(None), true, Some(done)), false, true, false)]);
+    app.act(cx, move |a, _, _| a.close_tabs_now(0, |_, t| t == id));
+    poll(&app, cx, Vec::new());
+    assert!(app.read(cx, |a, _| a.alerts.iter().all(|al| al.read)));
+}
+
+#[gpui_kit::test]
+fn an_agent_in_front_is_polled_with_its_pid(cx: &mut TestAppContext) {
+    let dir = Folder::new("agent-tabs");
+    let (app, id) = open(cx, &dir);
+    test_ui::shell_runs(id, Some((4242, "claude")));
+    wait_until(cx, app.window, |cx| app.read(cx, |a, cx| !a.agent_tabs(cx).is_empty()));
+    let tabs = app.read(cx, |a, cx| a.agent_tabs(cx));
+    assert_eq!((tabs[0].0, tabs[0].1, tabs[0].4), (id, Some(4242), true));
+}
+
+#[gpui_kit::test]
+fn quitting_with_nothing_to_lose_goes_at_once(cx: &mut TestAppContext) {
+    let dir = Folder::new("quit-clean");
+    let (app, _) = open(cx, &dir);
+    assert!(app.act(cx, |a, _, cx| a.confirm_exit(super::CloseThen::Quit, cx)));
+    assert!(app.read(cx, |a, _| a.quitting));
+}
+
+#[gpui_kit::test]
+fn quitting_with_a_running_program_asks_and_cancel_keeps_it(cx: &mut TestAppContext) {
+    let dir = Folder::new("quit-busy");
+    let (app, id) = open(cx, &dir);
+    test_ui::shell_runs(id, Some((std::process::id(), "vim")));
+    wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].tabs[0].busy));
+    assert!(!app.act(cx, |a, _, cx| a.confirm_exit(super::CloseThen::Quit, cx)));
+    test_ui::settle(cx, app.window);
+    assert!(cx.has_pending_prompt(), "the quit question");
+    cx.simulate_prompt_answer(crate::i18n::tr("common.cancel"));
+    test_ui::settle(cx, app.window);
+    assert!(app.read(cx, |a, _| !a.quitting && a.workspaces[0].tabs.len() == 1));
+}
+
+/// An editor tab on `name` with unsaved text; returns its id.
+fn unsaved(app: &AppWindow, cx: &mut TestAppContext, dir: &Folder, name: &str) -> usize {
+    let file = dir.0.join(name);
+    std::fs::write(&file, "old\n").unwrap();
+    app.act(cx, move |a, window, cx| {
+        a.open_file(&file, None, false, window, cx).expect("opens");
+        let editor = a.active_editor().expect("an editor");
+        editor.update(cx, |s, cx| s.set_value("new\n", window, cx));
+        let t = a.active_tab;
+        a.workspaces[0].tabs[t].dirty = true;
+        a.workspaces[0].tabs[t].id
+    })
+}
+
+#[gpui_kit::test]
+fn save_in_the_close_question_saves_then_closes(cx: &mut TestAppContext) {
+    let dir = Folder::new("close-save");
+    let (app, _) = open(cx, &dir);
+    let id = unsaved(&app, cx, &dir, "a.txt");
+    let root = dir.0.clone();
+    app.act(cx, move |a, window, cx| {
+        a.apply_close_answer(super::CloseThen::Tabs { root, ids: vec![id] }, &[id], true, 0, window, cx)
+    });
+    assert_eq!(std::fs::read_to_string(dir.0.join("a.txt")).unwrap(), "new\n");
+    assert!(app.read(cx, move |a, _| a.find_tab(id).is_none()));
+}
+
+#[gpui_kit::test]
+fn dont_save_closes_without_writing(cx: &mut TestAppContext) {
+    let dir = Folder::new("close-discard");
+    let (app, _) = open(cx, &dir);
+    let id = unsaved(&app, cx, &dir, "a.txt");
+    let root = dir.0.clone();
+    app.act(cx, move |a, window, cx| {
+        a.apply_close_answer(super::CloseThen::Tabs { root, ids: vec![id] }, &[id], true, 1, window, cx)
+    });
+    assert_eq!(std::fs::read_to_string(dir.0.join("a.txt")).unwrap(), "old\n");
+    assert!(app.read(cx, move |a, _| a.find_tab(id).is_none()));
+}
+
+#[gpui_kit::test]
+fn cancel_in_the_close_question_keeps_everything(cx: &mut TestAppContext) {
+    let dir = Folder::new("close-cancel");
+    let (app, _) = open(cx, &dir);
+    let id = unsaved(&app, cx, &dir, "a.txt");
+    let root = dir.0.clone();
+    app.act(cx, move |a, window, cx| {
+        a.apply_close_answer(super::CloseThen::Workspace(root), &[id], true, 2, window, cx)
+    });
+    assert!(app.read(cx, move |a, _| a.find_tab(id).is_some() && a.workspaces.len() == 1));
+}
+
+#[gpui_kit::test]
+fn saving_all_before_quitting_leaves_the_running_programs_question(cx: &mut TestAppContext) {
+    let dir = Folder::new("close-quit-save");
+    let (app, _) = open(cx, &dir);
+    let id = unsaved(&app, cx, &dir, "a.txt");
+    app.act(cx, move |a, window, cx| a.apply_close_answer(super::CloseThen::Quit, &[id], true, 0, window, cx));
+    assert_eq!(std::fs::read_to_string(dir.0.join("a.txt")).unwrap(), "new\n");
+    assert!(app.read(cx, |a, _| a.workspaces[0].tabs.iter().all(|t| !t.dirty)));
+    // Nothing runs in the terminals, so the next frame ends the app without asking again.
+    test_ui::settle(cx, app.window);
+    assert!(app.read(cx, |a, _| a.quitting));
+    assert!(!cx.has_pending_prompt());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_save_that_fails_in_the_close_question_keeps_the_tab(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Folder::new("close-save-fails");
+    let (app, _) = open(cx, &dir);
+    let id = unsaved(&app, cx, &dir, "a.txt");
+    let file = dir.0.join("a.txt");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let root = dir.0.clone();
+    app.act(cx, move |a, window, cx| {
+        a.apply_close_answer(super::CloseThen::Tabs { root, ids: vec![id] }, &[id], true, 0, window, cx)
+    });
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(app.read(cx, move |a, _| a.find_tab(id).is_some()));
+    assert_eq!(app.read(cx, |a, _| a.alerts[0].title.clone()), crate::i18n::tr("app.close.save_failed"));
+}

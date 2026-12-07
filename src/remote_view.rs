@@ -562,3 +562,7 @@ pub(super) fn load_body(id: usize, error: Option<&str>, cx: &Context<CozzleApp>)
         .child(div().max_w(px(420.)).child(body))
         .into_any_element()
 }
+
+#[cfg(all(test, unix))]
+#[path = "remote_view_tests.rs"]
+mod tests;

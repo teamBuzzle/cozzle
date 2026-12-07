@@ -54,6 +54,10 @@ mod program_status;
 #[allow(dead_code)]
 mod sessions;
 
+#[cfg(test)]
+#[path = "../test_home.rs"]
+mod test_home;
+
 #[path = "../agent_cli.rs"]
 #[allow(dead_code)]
 mod agent_cli;

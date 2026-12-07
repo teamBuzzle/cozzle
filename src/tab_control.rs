@@ -623,3 +623,129 @@ mod tests {
         assert_eq!(screen_tail("a\n", 40), "a");
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use std::time::Duration;
+
+    use gpui_kit::TestAppContext;
+    use serde_json::json;
+
+    use super::super::test_ui::{self, AppWindow};
+    use super::TOAST_FOR;
+    use crate::shortcuts::{CopyTabId, NewTerminal};
+
+    fn ids(app: &AppWindow, cx: &mut TestAppContext) -> Vec<usize> {
+        app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|t| t.id).collect())
+    }
+
+    /// Opens `file` from the CLI as an editor tab and returns its id.
+    fn open_editor(app: &AppWindow, cx: &mut TestAppContext, file: &std::path::Path) -> usize {
+        let opened = app.command(cx, None, &["open", file.to_str().unwrap()]).expect("opened");
+        test_ui::settle(cx, app.window);
+        opened["id"].as_u64().expect("an id") as usize
+    }
+
+    #[gpui_kit::test]
+    fn status_and_cwd_describe_a_terminal_tab(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tabctl-status");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let id = ids(&app, cx)[0];
+        let status = app.command(cx, Some(id), &["tab", "status", "self"]).unwrap();
+        assert_eq!(status["id"], id);
+        assert_eq!(status["cwd"], repo.work.display().to_string());
+        let cwd = app.command(cx, None, &["tab", "cwd", &id.to_string()]).unwrap();
+        assert_eq!(cwd, json!(repo.work.display().to_string()));
+    }
+
+    #[gpui_kit::test]
+    fn typing_needs_a_terminal(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tabctl-type");
+        repo.commit("a.txt", "hello\n", "first");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let editor = open_editor(&app, cx, &repo.work.join("a.txt"));
+        let err = app.command(cx, None, &["tab", "send", &editor.to_string(), "hi"]).unwrap_err();
+        assert!(err.contains("not a terminal tab"), "{err}");
+        assert!(app.command(cx, None, &["tab", "send", &editor.to_string()]).is_err());
+        assert!(app.command(cx, None, &["tab", "run", &editor.to_string(), "--keys", "nokey"]).is_err());
+    }
+
+    #[gpui_kit::test]
+    fn editor_tab_reads_saves_and_reloads(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tabctl-editor");
+        repo.commit("a.txt", "hello\n", "first");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let id = open_editor(&app, cx, &repo.work.join("a.txt")).to_string();
+        let read = app.command(cx, None, &["tab", "read", &id]).unwrap();
+        assert_eq!(read["text"], "hello\n");
+        assert_eq!(read["dirty"], false);
+        std::fs::write(repo.work.join("a.txt"), "changed on disk\n").unwrap();
+        app.command(cx, None, &["tab", "reload", &id]).expect("reloaded");
+        let read = app.command(cx, None, &["tab", "read", &id]).unwrap();
+        assert_eq!(read["text"], "changed on disk\n");
+        app.command(cx, None, &["tab", "save", &id]).expect("saved");
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "changed on disk\n");
+    }
+
+    #[gpui_kit::test]
+    fn save_and_reload_refuse_terminal_tabs(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tabctl-refuse");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let id = ids(&app, cx)[0].to_string();
+        assert!(app.command(cx, None, &["tab", "save", &id]).is_err());
+        assert!(app.command(cx, None, &["tab", "reload", &id]).is_err());
+        assert!(app.command(cx, None, &["tab", "fly", &id]).is_err());
+    }
+
+    #[gpui_kit::test]
+    fn move_reorders_tabs_and_checks_its_numbers(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tabctl-move");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, NewTerminal);
+        app.dispatch(cx, NewTerminal);
+        let before = ids(&app, cx);
+        let last = before[2].to_string();
+        app.command(cx, None, &["tab", "move", &last, "--index", "1"]).expect("moved");
+        assert_eq!(ids(&app, cx), [before[2], before[0], before[1]]);
+        assert!(app.command(cx, None, &["tab", "move", &last]).is_err());
+        assert!(app.command(cx, None, &["tab", "move", &last, "--index", "0"]).is_err());
+        assert!(app.command(cx, None, &["tab", "move", &last, "--pane", "3"]).is_err());
+    }
+
+    #[gpui_kit::test]
+    fn move_to_another_pane_shows_it_there(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tabctl-pane");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, crate::shortcuts::SplitRight);
+        app.dispatch(cx, NewTerminal);
+        let third = ids(&app, cx)[2];
+        app.command(cx, None, &["tab", "move", &third.to_string(), "--pane", "1"]).expect("moved");
+        let pane = app.read(cx, |a, _| {
+            let (w, t) = a.find_tab(third).unwrap();
+            a.pane_of(w, t)
+        });
+        assert_eq!(pane, Some(0));
+    }
+
+    #[gpui_kit::test]
+    fn copy_tab_id_puts_it_on_the_clipboard_with_a_short_toast(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tabctl-copy");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let id = ids(&app, cx)[0];
+        app.dispatch(cx, CopyTabId);
+        let copied = cx.read_from_clipboard().and_then(|c| c.text());
+        assert_eq!(copied, Some(id.to_string()));
+        assert!(app.read(cx, |a, _| a.toast.is_some()));
+        cx.executor().advance_clock(TOAST_FOR + Duration::from_millis(10));
+        test_ui::settle(cx, app.window);
+        assert!(app.read(cx, |a, _| a.toast.is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn unknown_tab_is_an_error(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tabctl-unknown");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        assert!(app.command(cx, None, &["tab", "status", "424242"]).is_err());
+        assert!(app.command(cx, None, &["tab", "status", "self"]).is_err(), "no calling tab");
+    }
+}

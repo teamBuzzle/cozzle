@@ -635,3 +635,83 @@ mod tests {
         assert!(find_hits(&rows, "", false).is_empty());
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui::{self, AppWindow, shell_says, wait_until};
+    use crate::shortcuts::{FindInTerminal, FindNext, ToggleFindCase};
+
+    /// A terminal that printed `text`, with the find bar open on `needle`.
+    fn find(cx: &mut TestAppContext, repo: &test_ui::Repo, text: &str, needle: &str) -> AppWindow {
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        app.started(cx, id);
+        shell_says(id, text);
+        let first = text.split("\r\n").next().unwrap_or_default().to_owned();
+        wait_until(cx, app.window, |cx| {
+            app.read(cx, |a, cx| {
+                let terminal = a.workspaces[0].tabs[0].terminal.as_ref().expect("started");
+                terminal.read(cx).frame().rows.iter().any(|r| r.text.contains(first.as_str()))
+            })
+        });
+        app.act(cx, |a, window, cx| a.focus_active(window, cx));
+        app.dispatch(cx, FindInTerminal);
+        let needle = needle.to_owned();
+        app.act(cx, move |a, window, cx| {
+            let input = a.find.as_ref().expect("the find bar is open").input.clone();
+            input.update(cx, |s, cx| s.set_value(needle, window, cx));
+            a.run_find(window, cx);
+        });
+        wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.find.as_ref().is_some_and(|f| f.scan.is_none())));
+        app
+    }
+
+    fn hits(app: &AppWindow, cx: &mut TestAppContext) -> (usize, Option<usize>) {
+        app.read(cx, |a, _| {
+            let f = a.find.as_ref().expect("open");
+            (f.hits.len(), f.current)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn finds_every_hit_in_the_output(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tfind-hits");
+        let app = find(cx, &repo, "alpha one\r\nbeta\r\nAlpha two\r\n", "alpha");
+        assert_eq!(hits(&app, cx).0, 2, "case is ignored by default");
+    }
+
+    #[gpui_kit::test]
+    fn the_case_switch_narrows_the_hits(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tfind-case");
+        let app = find(cx, &repo, "alpha one\r\nAlpha two\r\n", "Alpha");
+        app.dispatch(cx, ToggleFindCase);
+        assert_eq!(hits(&app, cx).0, 1);
+    }
+
+    #[gpui_kit::test]
+    fn find_next_moves_to_the_next_hit_and_wraps(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tfind-next");
+        let app = find(cx, &repo, "x\r\nx\r\n", "x");
+        let (_, start) = hits(&app, cx);
+        let start = start.expect("a hit is picked");
+        app.dispatch(cx, FindNext);
+        assert_eq!(hits(&app, cx).1, Some((start + 1) % 2));
+        app.dispatch(cx, FindNext);
+        assert_eq!(hits(&app, cx).1, Some(start));
+    }
+
+    #[gpui_kit::test]
+    fn closing_the_find_bar_gives_the_keys_back(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tfind-close");
+        let app = find(cx, &repo, "x\r\n", "x");
+        app.act(cx, |a, window, cx| a.close_find(window, cx));
+        assert!(app.read(cx, |a, _| a.find.is_none()));
+        let focused = app.act(cx, |a, window, cx| {
+            let terminal = a.workspaces[0].tabs[0].terminal.clone().expect("started");
+            terminal.read(cx).focus_handle().is_focused(window)
+        });
+        assert!(focused);
+    }
+}

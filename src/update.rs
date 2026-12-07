@@ -133,7 +133,8 @@ fn test_input() -> Option<String> {
 
 /// 자동 확인을 할지. 개발 빌드(디버그)는 테스트 주소를 줄 때만 한다.
 fn auto_allowed() -> bool {
-    !cfg!(debug_assertions) || override_url().is_some()
+    // Tests never reach the network.
+    !cfg!(test) && (!cfg!(debug_assertions) || override_url().is_some())
 }
 
 /// 받아도 되는 주소인지. 정해 둔 호스트의 HTTPS만. 디버그 빌드에서 테스트 주소를 주면 이 컴퓨터(127.0.0.1)의 HTTP도 받는다.
@@ -1657,5 +1658,377 @@ mod prop_tests {
         fn versions_round_trip(a in 0u64..1000, b in 0u64..1000, c in 0u64..1000) {
             prop_assert_eq!(parse_version(&format!("v{a}.{b}.{c}")), Some((a, b, c)));
         }
+    }
+}
+
+/// The update card as the app drives it, in a headless window. Nothing here checks the network,
+/// reads user settings or starts an install: the tests hand the card a release directly.
+#[cfg(test)]
+mod card_tests {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+
+    use super::install::{Installed, Progress, Relaunch};
+    use super::{Interrupted, RELEASES, Release, Stage, UpdateEvent, Updater, current, show};
+    use crate::app::test_ui;
+    use crate::i18n::{tr, tr_args};
+
+    type Log = Rc<RefCell<Vec<String>>>;
+
+    fn describe(event: &UpdateEvent) -> String {
+        match event {
+            UpdateEvent::Alert { title, failed, .. } => format!("alert failed={failed} {title}"),
+            UpdateEvent::Later(tag) => format!("later {tag}"),
+            UpdateEvent::Restart => "restart".into(),
+            UpdateEvent::RestartNow(rerun) => format!("restart-now {rerun:?}"),
+            UpdateEvent::RunInTerminal(command) => format!("run {command}"),
+        }
+    }
+
+    fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Updater>, Log) {
+        let (window, view) = test_ui::open(cx, |_, cx| Updater::new(cx));
+        let log = Log::default();
+        let sink = log.clone();
+        cx.update(|cx| {
+            cx.subscribe(&view, move |_, event: &UpdateEvent, _| {
+                sink.borrow_mut().push(describe(event))
+            })
+            .detach()
+        });
+        test_ui::settle(cx, window);
+        (window, view, log)
+    }
+
+    fn release(version: super::Version) -> Release {
+        Release {
+            tag: format!("v{}", show(version)),
+            version,
+            notes: "## Fixes\n- **ui**: [card](https://example.invalid)\n\n".into(),
+            page: "https://github.com/teamBuzzle/cozzle/releases/tag/next".into(),
+            zip: None,
+            sums: None,
+            sig: None,
+        }
+    }
+
+    fn newer() -> Release {
+        release((current().0 + 1, 0, 0))
+    }
+
+    fn stage(cx: &mut TestAppContext, view: &Entity<Updater>) -> Stage {
+        cx.update(|cx| view.read(cx).flow.stage.clone())
+    }
+
+    fn found(
+        cx: &mut TestAppContext,
+        (window, view): (AnyWindowHandle, &Entity<Updater>),
+        result: Result<Option<Release>, String>,
+        manual: bool,
+        later: Option<&str>,
+    ) {
+        test_ui::act(cx, window, view, |u, _, cx| {
+            u.found(result, manual, later.map(str::to_owned), cx)
+        });
+    }
+
+    /// Puts the card into Ready with a relaunch target that cannot start anything.
+    fn ready(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<Updater>) {
+        test_ui::act(cx, window, view, |u, _, cx| {
+            u.release = Some(newer());
+            u.progress(
+                Progress::Done(Ok(Installed {
+                    app: PathBuf::from("/nonexistent/cozzle-test.app"),
+                    moved: false,
+                })),
+                cx,
+            );
+        });
+    }
+
+    /// The quit handler relaunches a fresh install; a test never leaves one behind.
+    fn forget_relaunch(cx: &mut TestAppContext, view: &Entity<Updater>) {
+        cx.update(|cx| view.update(cx, |u, _| u.relaunch = None));
+    }
+
+    fn interrupted(tab: usize, rerun: Option<&str>) -> Interrupted {
+        Interrupted {
+            tab,
+            place: format!("tab {tab}"),
+            program: "npm".into(),
+            rerun: rerun.map(str::to_owned),
+            checked: rerun.is_some(),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn newer_release_shows_the_card_and_alerts_once(cx: &mut TestAppContext) {
+        let (window, view, log) = open(cx);
+        assert!(!cx.update(|cx| view.read(cx).shown()));
+        found(cx, (window, &view), Ok(Some(newer())), false, None);
+        assert_eq!(stage(cx, &view), Stage::Available);
+        assert!(cx.update(|cx| view.read(cx).shown()));
+        let title = tr_args(
+            "update.alert.available",
+            &[("version", &show(newer().version))],
+        );
+        assert_eq!(*log.borrow(), [format!("alert failed=false {title}")]);
+        // The six-hourly check finds the same version again: no second alert.
+        found(cx, (window, &view), Ok(Some(newer())), false, None);
+        assert_eq!(log.borrow().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn automatic_check_skips_the_version_put_off_with_later(cx: &mut TestAppContext) {
+        let (window, view, log) = open(cx);
+        let tag = newer().tag;
+        found(cx, (window, &view), Ok(Some(newer())), false, Some(&tag));
+        assert_eq!(stage(cx, &view), Stage::Hidden);
+        assert!(log.borrow().is_empty());
+        // The menu check shows it anyway.
+        found(cx, (window, &view), Ok(Some(newer())), true, Some(&tag));
+        assert_eq!(stage(cx, &view), Stage::Available);
+    }
+
+    #[gpui_kit::test]
+    fn same_version_is_up_to_date_only_for_the_menu_check_and_closes_itself(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, view, log) = open(cx);
+        found(cx, (window, &view), Ok(Some(release(current()))), false, None);
+        found(cx, (window, &view), Ok(None), false, None);
+        assert_eq!(stage(cx, &view), Stage::Hidden);
+        found(cx, (window, &view), Ok(Some(release(current()))), true, None);
+        assert_eq!(stage(cx, &view), Stage::UpToDate);
+        cx.executor().advance_clock(Duration::from_secs(6));
+        cx.run_until_parked();
+        assert_eq!(stage(cx, &view), Stage::Hidden);
+        assert!(log.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn up_to_date_timer_never_closes_a_newer_card(cx: &mut TestAppContext) {
+        let (window, view, _) = open(cx);
+        found(cx, (window, &view), Ok(None), true, None);
+        found(cx, (window, &view), Err("offline".into()), true, None);
+        cx.executor().advance_clock(Duration::from_secs(6));
+        cx.run_until_parked();
+        assert_eq!(stage(cx, &view), Stage::CheckFailed("offline".into()));
+    }
+
+    #[gpui_kit::test]
+    fn failed_check_shows_only_for_the_menu_check(cx: &mut TestAppContext) {
+        let (window, view, log) = open(cx);
+        found(cx, (window, &view), Err("offline".into()), false, None);
+        assert_eq!(stage(cx, &view), Stage::Hidden);
+        found(cx, (window, &view), Err("offline".into()), true, None);
+        assert_eq!(stage(cx, &view), Stage::CheckFailed("offline".into()));
+        assert!(log.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn later_closes_the_card_and_remembers_the_tag(cx: &mut TestAppContext) {
+        let (window, view, log) = open(cx);
+        found(cx, (window, &view), Ok(Some(newer())), false, None);
+        test_ui::act(cx, window, &view, |u, _, cx| u.later(cx));
+        assert_eq!(stage(cx, &view), Stage::Hidden);
+        assert_eq!(log.borrow().last().unwrap(), &format!("later {}", newer().tag));
+    }
+
+    #[gpui_kit::test]
+    fn release_page_opens_the_found_release_or_the_list(cx: &mut TestAppContext) {
+        let (window, view, _) = open(cx);
+        test_ui::act(cx, window, &view, |u, _, cx| u.open_page(cx));
+        assert_eq!(cx.opened_url().as_deref(), Some(RELEASES));
+        found(cx, (window, &view), Ok(Some(newer())), false, None);
+        test_ui::act(cx, window, &view, |u, _, cx| u.open_page(cx));
+        assert_eq!(cx.opened_url(), Some(newer().page));
+    }
+
+    #[gpui_kit::test]
+    fn install_progress_keeps_the_step_and_byte_count(cx: &mut TestAppContext) {
+        let (window, view, _) = open(cx);
+        found(cx, (window, &view), Ok(Some(newer())), false, None);
+        // Bytes before any step has no stage to land in.
+        test_ui::act(cx, window, &view, |u, _, cx| u.progress(Progress::Bytes(1, 2), cx));
+        assert_eq!(stage(cx, &view), Stage::Available);
+        test_ui::act(cx, window, &view, |u, _, cx| {
+            u.set_stage(Stage::Working("prepare".into(), None), cx);
+            u.progress(Progress::Bytes(512, 1024), cx);
+            u.progress(Progress::Step("download".into()), cx);
+        });
+        assert_eq!(
+            stage(cx, &view),
+            Stage::Working("download".into(), Some((512, 1024)))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn finished_install_is_ready_and_reports_a_move(cx: &mut TestAppContext) {
+        let (window, view, log) = open(cx);
+        test_ui::act(cx, window, &view, |u, _, cx| {
+            u.release = Some(newer());
+            u.progress(
+                Progress::Done(Ok(Installed {
+                    app: PathBuf::from("/nonexistent/cozzle-test.app"),
+                    moved: true,
+                })),
+                cx,
+            );
+        });
+        assert_eq!(stage(cx, &view), Stage::Ready);
+        let (staged, app) = cx.update(|cx| {
+            let u = view.read(cx);
+            (u.flow.staged, u.relaunch.as_ref().map(|r| r.app.clone()))
+        });
+        assert!(staged);
+        assert_eq!(app, Some(PathBuf::from("/nonexistent/cozzle-test.app")));
+        assert_eq!(
+            *log.borrow(),
+            [format!("alert failed=false {}", tr("update.alert.moved_title"))]
+        );
+        forget_relaunch(cx, &view);
+    }
+
+    #[gpui_kit::test]
+    fn failed_install_alerts_and_offers_retry(cx: &mut TestAppContext) {
+        let (window, view, log) = open(cx);
+        test_ui::act(cx, window, &view, |u, _, cx| {
+            u.progress(Progress::Done(Err("disk full".into())), cx)
+        });
+        assert_eq!(stage(cx, &view), Stage::Failed("disk full".into()));
+        assert_eq!(
+            *log.borrow(),
+            [format!("alert failed=true {}", tr("update.alert.failed"))]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn restart_asks_the_app_only_after_an_install(cx: &mut TestAppContext) {
+        let (window, view, log) = open(cx);
+        test_ui::act(cx, window, &view, |u, _, cx| u.restart(cx));
+        assert!(log.borrow().is_empty());
+        ready(cx, window, &view);
+        test_ui::act(cx, window, &view, |u, _, cx| u.restart(cx));
+        assert_eq!(*log.borrow(), ["restart"]);
+        // Nothing to stop: restart straight away.
+        test_ui::act(cx, window, &view, |u, _, cx| u.ask(Vec::new(), cx));
+        assert_eq!(log.borrow().last().unwrap(), "restart-now []");
+        forget_relaunch(cx, &view);
+    }
+
+    #[gpui_kit::test]
+    fn programs_to_stop_are_confirmed_on_the_card(cx: &mut TestAppContext) {
+        let (window, view, log) = open(cx);
+        ready(cx, window, &view);
+        let items = vec![interrupted(1, Some("npm run dev")), interrupted(2, None)];
+        test_ui::act(cx, window, &view, |u, _, cx| u.ask(items.clone(), cx));
+        assert_eq!(stage(cx, &view), Stage::Confirm(items));
+        assert!(log.borrow().is_empty());
+        let rerun = test_ui::act(cx, window, &view, |u, _, cx| {
+            let rerun = u.flow.confirm();
+            u.restart_now(rerun.clone(), cx);
+            rerun
+        });
+        assert_eq!(rerun, [(1, "npm run dev".to_owned())]);
+        assert_eq!(*log.borrow(), [format!("restart-now {rerun:?}")]);
+        assert_eq!(stage(cx, &view), Stage::Ready);
+        forget_relaunch(cx, &view);
+    }
+
+    #[gpui_kit::test]
+    fn restart_now_without_an_install_does_nothing(cx: &mut TestAppContext) {
+        let (window, view, log) = open(cx);
+        test_ui::act(cx, window, &view, |u, _, cx| u.restart_now(Vec::new(), cx));
+        assert!(log.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn restart_now_refreshes_the_relaunch_time(cx: &mut TestAppContext) {
+        let (window, view, _) = open(cx);
+        ready(cx, window, &view);
+        let stale = Instant::now()
+            .checked_sub(Duration::from_secs(600))
+            .unwrap_or_else(Instant::now);
+        cx.update(|cx| {
+            view.update(cx, |u, _| {
+                if let Some(r) = &mut u.relaunch {
+                    r.at = stale;
+                }
+            })
+        });
+        test_ui::act(cx, window, &view, |u, _, cx| u.restart_now(Vec::new(), cx));
+        assert!(cx.update(|cx| view.read(cx).relaunch.as_ref().is_some_and(Relaunch::fresh)));
+        forget_relaunch(cx, &view);
+    }
+
+    #[gpui_kit::test]
+    fn apply_on_quit_closes_the_card_and_reveal_brings_it_back(cx: &mut TestAppContext) {
+        let (window, view, _) = open(cx);
+        found(cx, (window, &view), Ok(Some(newer())), false, None);
+        test_ui::act(cx, window, &view, |u, _, cx| u.defer(cx));
+        assert_eq!(stage(cx, &view), Stage::Hidden);
+        // A found but not installed release comes back as available.
+        test_ui::act(cx, window, &view, |u, _, cx| u.reveal(cx));
+        assert_eq!(stage(cx, &view), Stage::Available);
+        // Revealing a card that is up changes nothing.
+        test_ui::act(cx, window, &view, |u, _, cx| u.reveal(cx));
+        assert_eq!(stage(cx, &view), Stage::Available);
+    }
+
+    #[gpui_kit::test]
+    fn source_build_installs_in_a_visible_terminal(cx: &mut TestAppContext) {
+        let (window, view, log) = open(cx);
+        test_ui::act(cx, window, &view, |u, _, cx| {
+            u.installed_copy = None;
+            u.set_stage(Stage::Source, cx);
+        });
+        test_ui::act(cx, window, &view, |u, _, cx| u.install_in_terminal(cx));
+        assert_eq!(stage(cx, &view), Stage::Hidden);
+        assert_eq!(
+            *log.borrow(),
+            [format!("run curl -fsSL {} | sh\n", super::INSTALL_SCRIPT)]
+        );
+        // Without an installed copy, "open installed" only closes the card.
+        test_ui::act(cx, window, &view, |u, _, cx| {
+            u.set_stage(Stage::Source, cx);
+            u.open_installed(cx);
+        });
+        assert_eq!(stage(cx, &view), Stage::Hidden);
+    }
+
+    #[gpui_kit::test]
+    fn install_without_a_release_does_nothing(cx: &mut TestAppContext) {
+        let (window, view, _) = open(cx);
+        test_ui::act(cx, window, &view, |u, _, cx| u.install(cx));
+        assert_eq!(stage(cx, &view), Stage::Hidden);
+    }
+
+    #[gpui_kit::test]
+    fn every_stage_draws_its_card(cx: &mut TestAppContext) {
+        let (window, view, _) = open(cx);
+        let stages = [
+            Stage::Available,
+            Stage::Working("download".into(), Some((1, 2))),
+            Stage::Ready,
+            Stage::Confirm(vec![interrupted(1, Some("make")), interrupted(2, None)]),
+            Stage::Source,
+            Stage::Failed("x".into()),
+            Stage::UpToDate,
+            Stage::CheckFailed("y".into()),
+        ];
+        for s in stages {
+            test_ui::act(cx, window, &view, |u, _, cx| {
+                u.release = Some(newer());
+                u.set_stage(s.clone(), cx);
+            });
+            // Drawing keeps the stage: rendering has no side effects on the flow.
+            assert_eq!(stage(cx, &view), s);
+        }
+        let generation = cx.update(|cx| view.read(cx).generation);
+        assert_eq!(generation, 8);
     }
 }

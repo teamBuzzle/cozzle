@@ -722,3 +722,108 @@ mod tests {
         assert_eq!((a.x, a.y, a.w, a.h), (10., 21., 301., 100.));
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use gpui_kit::TestAppContext;
+    use serde_json::json;
+
+    use super::super::test_ui::{self, AppWindow};
+    use crate::shortcuts::{FocusLeftPane, FocusRightPane, NewTerminal, SplitDown, SplitRight, ToggleSplit};
+
+    fn tab_ids(app: &AppWindow, cx: &mut TestAppContext) -> Vec<usize> {
+        app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|t| t.id).collect())
+    }
+
+    fn active_id(app: &AppWindow, cx: &mut TestAppContext) -> Option<usize> {
+        app.read(cx, |a, _| a.active_tab_id())
+    }
+
+    #[gpui_kit::test]
+    fn split_right_opens_a_terminal_beside_and_shows_it(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("split-right");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let first = tab_ids(&app, cx)[0];
+        app.dispatch(cx, SplitRight);
+        let ids = tab_ids(&app, cx);
+        assert_eq!(ids.len(), 2);
+        assert!(app.read(cx, |a, _| a.is_split()));
+        assert_eq!(active_id(&app, cx), Some(ids[1]));
+        assert_eq!(app.read(cx, |a, _| a.visibility(0, 0)), "split");
+        assert_ne!(ids[1], first);
+    }
+
+    #[gpui_kit::test]
+    fn split_down_saves_a_vertical_layout(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("split-down");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, SplitDown);
+        let saved = app.read(cx, |a, _| a.saved_layout(0));
+        assert_eq!(saved["root"]["down"], true, "{saved}");
+        assert_eq!(saved["root"]["children"].as_array().map(Vec::len), Some(2));
+        assert_eq!(saved["focused"], 1, "the new pane has the keyboard");
+    }
+
+    #[gpui_kit::test]
+    fn toggle_split_without_a_second_tab_opens_one_then_merges(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("split-toggle");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let first = tab_ids(&app, cx)[0];
+        app.dispatch(cx, ToggleSplit);
+        assert!(app.read(cx, |a, _| a.is_split()));
+        assert_eq!(tab_ids(&app, cx).len(), 2);
+        // Focus stays on the pane the user was in.
+        assert_eq!(active_id(&app, cx), Some(first));
+        app.dispatch(cx, ToggleSplit);
+        assert!(!app.read(cx, |a, _| a.is_split()));
+        assert_eq!(tab_ids(&app, cx).len(), 2, "merging keeps every tab");
+    }
+
+    #[gpui_kit::test]
+    fn focus_pane_keys_step_and_wrap(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("split-focus");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, SplitRight);
+        let ids = tab_ids(&app, cx);
+        app.dispatch(cx, FocusLeftPane);
+        assert_eq!(active_id(&app, cx), Some(ids[0]));
+        app.dispatch(cx, FocusLeftPane);
+        assert_eq!(active_id(&app, cx), Some(ids[1]), "wraps to the last pane");
+        app.dispatch(cx, FocusRightPane);
+        assert_eq!(active_id(&app, cx), Some(ids[0]));
+    }
+
+    #[gpui_kit::test]
+    fn cli_split_shows_a_listed_tab_and_unsplit_merges(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("split-cli");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, NewTerminal);
+        let ids = tab_ids(&app, cx);
+        let first = ids[0].to_string();
+        let shown = app.command(cx, None, &["tab", "split", &first]).expect("split");
+        assert_eq!(shown["id"], json!(ids[0]));
+        assert!(app.read(cx, |a, _| a.is_split()));
+        app.command(cx, None, &["tab", "unsplit"]).expect("unsplit");
+        assert!(!app.read(cx, |a, _| a.is_split()));
+    }
+
+    #[gpui_kit::test]
+    fn cli_split_rejects_a_missing_id_and_bad_direction(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("split-cli-bad");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        assert!(app.command(cx, None, &["tab", "split"]).is_err());
+        assert!(app.command(cx, None, &["tab", "split", "999999"]).is_err());
+    }
+
+    #[gpui_kit::test]
+    fn closing_the_split_tab_leaves_one_pane(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("split-close");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, SplitRight);
+        let ids = tab_ids(&app, cx);
+        app.command(cx, None, &["tab", "close", &ids[1].to_string()]).expect("close");
+        assert_eq!(tab_ids(&app, cx), [ids[0]]);
+        assert!(!app.read(cx, |a, _| a.is_split()));
+        assert_eq!(active_id(&app, cx), Some(ids[0]));
+    }
+}

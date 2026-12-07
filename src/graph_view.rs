@@ -3763,4 +3763,46 @@ mod ui_tests {
             Some(tr("graph.reason.no_parent"))
         );
     }
+
+    #[gpui_kit::test]
+    fn badge_menus_fit_each_kind_of_ref(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-badges");
+        repo.git(&["branch", "feature", "HEAD~1"]);
+        repo.git(&["tag", "v1"]);
+        std::fs::write(repo.work.join("a.txt"), "3\n").unwrap();
+        repo.git(&["stash", "push", "-q", "-m", "wip"]);
+        let w = open_graph(cx, &repo);
+        let view = w.1.clone();
+        let menus = cx.update(|cx| {
+            let v = view.read(cx);
+            let weak = view.downgrade();
+            v.graph
+                .commits
+                .iter()
+                .flat_map(|c| c.badges.iter())
+                .map(|b| (b.kind, b.head, reasons(&v.badge_menu(b, &weak))))
+                .collect::<Vec<_>>()
+        });
+        let menu = |kind: graph::RefKind, head: bool| {
+            menus
+                .iter()
+                .find(|(k, h, _)| *k == kind && *h == head)
+                .map(|(_, _, m)| m.clone())
+                .unwrap_or_else(|| panic!("a {kind:?} badge"))
+        };
+        let has = |m: &[(String, Option<String>)], key: &'static str| m.iter().any(|(l, _)| l == tr(key));
+        let reason = |m: &[(String, Option<String>)], key: &'static str| {
+            m.iter().find(|(l, _)| l == tr(key)).and_then(|(_, r)| r.clone())
+        };
+        let head = menu(graph::RefKind::Local, true);
+        // A branch with no upstream: pull is there but says why it cannot run.
+        assert_eq!(reason(&head, "graph.action.pull").as_deref(), Some(tr("graph.reason.no_upstream")));
+        assert!(has(&head, "graph.action.fetch"));
+        let other = menu(graph::RefKind::Local, false);
+        assert!(!has(&other, "graph.action.pull"), "only the checked out branch pulls");
+        let tag = menu(graph::RefKind::Tag, false);
+        assert!(!has(&tag, "graph.action.fetch"));
+        let stash = menu(graph::RefKind::Stash, false);
+        assert!(has(&stash, "graph.menu.stash_apply") && has(&stash, "graph.menu.stash_drop"));
+    }
 }

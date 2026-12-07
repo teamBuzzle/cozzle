@@ -695,6 +695,8 @@ mod macos {
 #[cfg(test)]
 mod tests {
     use super::{Click, Target, action_click, decode, encode, launch};
+    #[cfg(target_os = "macos")]
+    use super::{Status, clicks, prepare, request};
     use std::path::PathBuf;
 
     #[test]
@@ -783,6 +785,19 @@ mod tests {
             super::Status::Fallback
         };
         assert_eq!(super::status(), want);
+    }
+
+    /// A plain test executable on macOS must not touch the notification center (it would abort
+    /// the process) and leaves only the in-app list: nothing is sent and no click arrives.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn unbundled_process_sends_nothing() {
+        prepare();
+        request();
+        super::send("t", "b", 1, Some(&Target::Update), Some(2), false);
+        super::send("t", "b", 2, None, None, true);
+        assert_eq!(super::status(), Status::Unbundled);
+        assert!(clicks().try_recv().is_err());
     }
 
     #[test]

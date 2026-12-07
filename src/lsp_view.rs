@@ -328,7 +328,8 @@ impl CozzleApp {
         let Some(edit) = self.pending_rename.take() else { return };
         let mut failed: Vec<String> = Vec::new();
         for file in &edit.files {
-            let Some(path) = nav::uri_path(&file.uri).and_then(|p| p.canonicalize().ok()) else {
+            // Tab paths are canonical without Windows' `\\?\` prefix, so match them the same way.
+            let Some(path) = nav::uri_path(&file.uri).and_then(|p| dunce::canonicalize(p).ok()) else {
                 failed.push(file.uri.clone());
                 continue;
             };
@@ -648,5 +649,253 @@ mod tests {
         let labels: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.detail.as_str())).collect();
         assert_eq!(labels, [("a", "1"), ("B", "2"), ("B", "5"), ("  d", "6")]);
         assert!(outline_rows(Path::new("/w/x.txt"), "text", text).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod ui_tests {
+    use std::time::{Duration, Instant};
+
+    use gpui_kit::component::input::EditorState;
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+    use serde_json::{Value, json};
+
+    use super::super::test_ui::{self, AppWindow};
+    use super::{PaletteList, Row};
+    use crate::lsp::fake_tests::Root;
+
+    fn range(l1: u32, c1: u32, l2: u32, c2: u32) -> Value {
+        json!({"start": {"line": l1, "character": c1}, "end": {"line": l2, "character": c2}})
+    }
+
+    /// Server answers arrive from other threads; a loaded machine starts the server slowly.
+    fn until(cx: &mut TestAppContext, app: &AppWindow, what: &str, mut done: impl FnMut(&mut TestAppContext) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            test_ui::settle(cx, app.window);
+            if done(cx) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The app on the root with `src/main.rs` open in front, its server ready.
+    fn open(cx: &mut TestAppContext, root: &Root, text: &str) -> (AppWindow, Entity<EditorState>) {
+        open_with(cx, root, text, test_ui::QUIET_SETTINGS)
+    }
+
+    fn open_with(
+        cx: &mut TestAppContext,
+        root: &Root,
+        text: &str,
+        settings: &str,
+    ) -> (AppWindow, Entity<EditorState>) {
+        std::fs::write(root.file(), text).expect("temp dir is writable");
+        let app = test_ui::open_app_with(cx, &[&root.dir], settings);
+        let file = root.file();
+        let editor = app.act(cx, move |a, window, cx| {
+            a.open_file(&file, None, false, window, cx).expect("the file opens");
+            a.active_editor().expect("an editor in front")
+        });
+        until(cx, &app, "the server", |_| crate::lsp::ready(&editor));
+        (app, editor)
+    }
+
+    /// Runs a palette row's or a menu's action the way picking it does.
+    fn run(app: &AppWindow, cx: &mut TestAppContext, action: Box<dyn gpui_kit::Action>) {
+        cx.update_window(app.window, |_, window, cx| window.dispatch_action(action, cx))
+            .expect("window is open");
+        test_ui::settle(cx, app.window);
+    }
+
+    fn rows(app: &AppWindow, cx: &mut TestAppContext) -> Option<Vec<Row>> {
+        app.read(cx, |a, _| match a.palette.as_ref().map(|p| &p.list) {
+            Some(PaletteList::Rows(rows) | PaletteList::Symbols { rows, .. }) => Some(rows.clone()),
+            _ => None,
+        })
+    }
+
+    fn wait_rows(app: &AppWindow, cx: &mut TestAppContext) -> Vec<Row> {
+        let mut found = Vec::new();
+        until(cx, app, "palette rows", |cx| {
+            found = rows(app, cx).unwrap_or_default();
+            !found.is_empty()
+        });
+        found
+    }
+
+    fn cursor(editor: &Entity<EditorState>, cx: &mut TestAppContext) -> (u32, u32) {
+        cx.update(|cx| {
+            let at = editor.read(cx).cursor_position();
+            (at.line, at.character)
+        })
+    }
+
+    fn put_cursor(app: &AppWindow, cx: &mut TestAppContext, editor: &Entity<EditorState>, offset: usize) {
+        let editor = editor.clone();
+        app.act(cx, move |_, _, cx| editor.update(cx, |s, cx| s.set_selected_range(offset..offset, cx)));
+    }
+
+    #[gpui_kit::test]
+    fn without_a_server_the_palette_says_so(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("lspview-none");
+        std::fs::write(repo.work.join("notes.txt"), "hello\n").unwrap();
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let file = repo.work.join("notes.txt");
+        app.act(cx, move |a, window, cx| a.open_file(&file, None, false, window, cx).map(|_| ()))
+            .expect("opens");
+        for action in [
+            Box::new(crate::code_editor::WorkspaceSymbols) as Box<dyn gpui_kit::Action>,
+            Box::new(crate::code_editor::FindReferences),
+            Box::new(crate::code_editor::RenameSymbol),
+        ] {
+            app.act(cx, |a, _, _| a.palette = None);
+            run(&app, cx, action);
+            assert!(matches!(rows(&app, cx), Some(r) if r.is_empty()), "an empty list with the notice");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn references_are_listed_and_a_row_opens_its_place(cx: &mut TestAppContext) {
+        let root = Root::new("view-refs", json!({}));
+        let here = root.uri();
+        root.reply("textDocument/references", json!([{"uri": here, "range": range(1, 0, 1, 1)}]));
+        let (app, editor) = open(cx, &root, "fn a() {}\na();\n");
+        put_cursor(&app, cx, &editor, 3);
+        app.dispatch(cx, crate::code_editor::FindReferences);
+        let found = wait_rows(&app, cx);
+        assert_eq!(found[0].detail, "src/main.rs:2");
+        run(&app, cx, found[0].action.boxed_clone());
+        assert_eq!(cursor(&editor, cx), (1, 0));
+        // Back returns to where the jump started, forward goes to the place again.
+        app.dispatch(cx, crate::code_editor::NavigateBack);
+        assert_eq!(cursor(&editor, cx), (0, 3));
+        app.dispatch(cx, crate::code_editor::NavigateForward);
+        assert_eq!(cursor(&editor, cx), (1, 0));
+    }
+
+    #[gpui_kit::test]
+    fn implementations_use_the_same_list(cx: &mut TestAppContext) {
+        let root = Root::new("view-impl", json!({}));
+        let here = root.uri();
+        root.reply("textDocument/implementation", json!([{"uri": here, "range": range(0, 3, 0, 4)}]));
+        let (app, _) = open(cx, &root, "fn a() {}\n");
+        app.dispatch(cx, crate::code_editor::GoToImplementation);
+        assert_eq!(wait_rows(&app, cx)[0].detail, "src/main.rs:1");
+    }
+
+    #[gpui_kit::test]
+    fn workspace_symbols_are_asked_as_the_query_settles(cx: &mut TestAppContext) {
+        let root = Root::new("view-symbols", json!({}));
+        let here = root.uri();
+        root.reply(
+            "workspace/symbol",
+            json!([{"name": "a", "kind": 12, "containerName": "m", "location": {"uri": here, "range": range(0, 3, 0, 4)}}]),
+        );
+        let (app, _) = open(cx, &root, "fn a() {}\n");
+        app.dispatch(cx, crate::code_editor::WorkspaceSymbols);
+        app.act(cx, |a, window, cx| {
+            let input = a.palette.as_ref().expect("open").input.clone();
+            input.update(cx, |s, cx| s.set_value("a", window, cx));
+            a.palette_changed(window, cx);
+        });
+        let mut found = Vec::new();
+        until(cx, &app, "symbols", |cx| {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            found = rows(&app, cx).unwrap_or_default();
+            !found.is_empty()
+        });
+        assert_eq!((found[0].label.as_str(), found[0].detail.as_str()), ("a", "m · src/main.rs:1"));
+        assert_eq!(root.wait_for("workspace/symbol")["params"]["query"], "a");
+    }
+
+    #[gpui_kit::test]
+    fn rename_previews_then_edits_the_open_file_and_the_one_on_disk(cx: &mut TestAppContext) {
+        let root = Root::new("view-rename", json!({}));
+        let lib = root.dir.join("src/lib.rs");
+        std::fs::write(&lib, "a\n").unwrap();
+        let (here, there) = (root.uri(), root.uri_of(&lib));
+        root.reply(
+            "textDocument/rename",
+            json!({"changes": {
+                here: [{"range": range(0, 3, 0, 4), "newText": "b"}],
+                there: [{"range": range(0, 0, 0, 1), "newText": "b"}],
+            }}),
+        );
+        let (app, editor) = open(cx, &root, "fn a() {}\n");
+        put_cursor(&app, cx, &editor, 3);
+        app.dispatch(cx, crate::code_editor::RenameSymbol);
+        let typed = app.read(cx, |a, cx| a.palette.as_ref().expect("open").input.read(cx).value().to_string());
+        assert_eq!(typed, "a", "the field starts with the word at the cursor");
+        app.act(cx, |a, window, cx| {
+            let input = a.palette.as_ref().expect("open").input.clone();
+            input.update(cx, |s, cx| s.set_value("b", window, cx));
+            a.request_rename(window, cx);
+        });
+        let preview = wait_rows(&app, cx);
+        assert!(preview.len() >= 3, "the apply row and one row per changed line");
+        app.dispatch(cx, crate::code_editor::ApplyRename);
+        assert_eq!(cx.update(|cx| editor.read(cx).text().to_string()), "fn b() {}\n");
+        assert_eq!(std::fs::read_to_string(&lib).unwrap(), "b\n");
+        assert!(app.read(cx, |a, _| a.alerts.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn problems_list_errors_first(cx: &mut TestAppContext) {
+        let root = Root::new(
+            "view-problems",
+            json!({"diagnostics": [
+                {"range": range(0, 3, 0, 4), "severity": 2, "message": "unused"},
+                {"range": range(1, 0, 1, 1), "severity": 1, "message": "bad"},
+            ]}),
+        );
+        let (app, editor) = open(cx, &root, "fn a() {}\nx\n");
+        until(cx, &app, "problems", |cx| cx.update(|cx| crate::lsp::problems(&editor, cx).len() == 2));
+        app.dispatch(cx, crate::code_editor::ShowProblems);
+        let found = rows(&app, cx).expect("listed");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].label, "bad");
+        assert!(found[0].detail.starts_with(crate::i18n::tr("lsp.severity.error")), "{}", found[0].detail);
+    }
+
+    #[gpui_kit::test]
+    fn go_to_file_lists_the_workspace_files(cx: &mut TestAppContext) {
+        let root = Root::new("view-files", json!({}));
+        let (app, _) = open(cx, &root, "fn a() {}\n");
+        app.dispatch(cx, crate::shortcuts::GoToFile);
+        let mut files = Vec::new();
+        until(cx, &app, "the file list", |cx| {
+            files = app.read(cx, |a, _| match a.palette.as_ref().map(|p| &p.list) {
+                Some(PaletteList::Files { files, .. }) => files.clone(),
+                _ => Vec::new(),
+            });
+            !files.is_empty()
+        });
+        assert!(files.iter().any(|f| f == "src/main.rs"), "{files:?}");
+    }
+
+    #[gpui_kit::test]
+    fn symbols_in_file_come_from_the_outline(cx: &mut TestAppContext) {
+        let root = Root::new("view-outline", json!({}));
+        let (app, _) = open(cx, &root, "fn alpha() {}\n\nfn beta() {}\n");
+        app.dispatch(cx, crate::code_editor::GoToSymbolInFile);
+        let found = rows(&app, cx).expect("listed");
+        let names: Vec<_> = found.iter().map(|r| (r.label.trim(), r.detail.as_str())).collect();
+        assert!(names.contains(&("alpha", "1")) && names.contains(&("beta", "3")), "{names:?}");
+    }
+
+    #[gpui_kit::test]
+    fn saving_formats_first_when_the_setting_is_on(cx: &mut TestAppContext) {
+        let root = Root::new("view-format", json!({}));
+        root.reply("textDocument/formatting", json!([{"range": range(1, 0, 1, 0), "newText": "    "}]));
+        let settings = r#"{ "systemNotifications": false, "keepAwake": false, "editorFormatOnSave": true }"#;
+        let (app, _) = open_with(cx, &root, "fn a() {}\nb();\n", settings);
+        app.act(cx, |a, window, cx| a.save_formatted(window, cx));
+        let file = root.file();
+        until(cx, &app, "the formatted save", |_| {
+            std::fs::read_to_string(&file).is_ok_and(|t| t == "fn a() {}\n    b();\n")
+        });
     }
 }

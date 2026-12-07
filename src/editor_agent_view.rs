@@ -558,3 +558,199 @@ fn diff_view(old: &str, new: &str) -> Div {
         .flex_col()
         .children(rows)
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui::{self, AppWindow, typed, wait_until};
+    use super::{AgentCard, CardState};
+    use crate::editor_agent::{self as ea, Failure, Reply, Request, Route};
+    use crate::i18n::tr;
+    use crate::sessions::Agent;
+
+    /// A repository with `a.txt`, its first tab running a (fake) Claude Code session and an editor
+    /// tab on `a.txt` in view. Returns the window and the session tab.
+    fn open(cx: &mut TestAppContext, repo: &test_ui::Repo) -> (AppWindow, usize) {
+        repo.commit("a.txt", "one\ntwo\nthree\n", "first");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let session = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        app.started(cx, session);
+        test_ui::shell_runs(session, Some((std::process::id(), "claude")));
+        wait_until(cx, app.window, |cx| {
+            app.read(cx, |a, cx| !a.agent_sessions(0, cx).is_empty())
+        });
+        let file = repo.work.join("a.txt");
+        let opened = app.command(cx, None, &["open", file.to_str().expect("utf-8 temp path")]);
+        let id = opened.expect("opened")["id"].as_u64().expect("an id") as usize;
+        app.act(cx, move |a, window, cx| {
+            let (w, t) = a.find_tab(id).expect("the editor tab");
+            a.select_tab(w, t);
+            a.focus_active(window, cx);
+        });
+        (app, session)
+    }
+
+    fn state(app: &AppWindow, cx: &mut TestAppContext) -> Option<&'static str> {
+        app.read(cx, |a, _| {
+            a.agent_card.as_ref().map(|c| match c.state {
+                CardState::Question => "question",
+                CardState::Choose(_) => "choose",
+                CardState::Running(_) => "running",
+                CardState::Sent { .. } => "sent",
+                CardState::Answer(_) => "answer",
+                CardState::Failed(_) => "failed",
+            })
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_session_in_the_workspace_is_found(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("eagent-sessions");
+        let (app, session) = open(cx, &repo);
+        let found = app.read(cx, |a, cx| a.agent_sessions(0, cx));
+        assert!(found == [(session, Agent::Claude)], "{found:?}");
+    }
+
+    #[gpui_kit::test]
+    fn ask_agent_types_the_question_into_the_session(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("eagent-ask");
+        let (app, session) = open(cx, &repo);
+        app.act(cx, |a, window, cx| a.ask_agent(window, cx));
+        assert_eq!(state(&app, cx), Some("question"));
+        app.act(cx, move |a, window, cx| {
+            // Only the session, whatever is installed here: a one-shot run would start a program.
+            if let Some(card) = a.agent_card.as_mut() {
+                card.routes = vec![Route::Session { tab: session, agent: Agent::Claude }];
+            }
+            a.agent_input.update(cx, |s, cx| s.set_value("why is it slow?", window, cx));
+            a.agent_question_sent(window, cx);
+        });
+        assert_eq!(state(&app, cx), Some("sent"));
+        wait_until(cx, app.window, |_| typed(session).contains("why is it slow?"));
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_question_sends_nothing(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("eagent-empty");
+        let (app, _) = open(cx, &repo);
+        app.act(cx, |a, window, cx| {
+            a.ask_agent(window, cx);
+            a.agent_input.update(cx, |s, cx| s.set_value("   ", window, cx));
+            a.agent_question_sent(window, cx);
+        });
+        assert_eq!(state(&app, cx), Some("question"));
+    }
+
+    #[gpui_kit::test]
+    fn nowhere_to_send_says_the_agent_is_not_installed(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("eagent-none");
+        let (app, _) = open(cx, &repo);
+        app.act(cx, |a, window, cx| {
+            let tab = a.active_tab_id().expect("the editor tab");
+            let file = repo_file(a, tab);
+            a.agent_card = Some(AgentCard {
+                tab,
+                file,
+                region: ea::region("one\n", 1, 1),
+                routes: Vec::new(),
+                state: CardState::Choose(Request::Ask { question: "q".into() }),
+            });
+            a.agent_send_first(window, cx);
+        });
+        let failed = app.read(cx, |a, _| {
+            matches!(a.agent_card.as_ref().map(|c| &c.state), Some(CardState::Failed(Failure::NotInstalled)))
+        });
+        assert!(failed);
+    }
+
+    fn repo_file(a: &super::CozzleApp, tab: usize) -> std::path::PathBuf {
+        a.tab_ref(tab).and_then(|t| t.file.clone()).expect("an editor tab has a file")
+    }
+
+    #[gpui_kit::test]
+    fn apply_replaces_only_the_region(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("eagent-apply");
+        let (app, _) = open(cx, &repo);
+        app.act(cx, |a, window, cx| {
+            let tab = a.active_tab_id().expect("the editor tab");
+            let file = repo_file(a, tab);
+            a.agent_card = Some(AgentCard {
+                tab,
+                file,
+                region: ea::region("one\ntwo\nthree\n", 2, 2),
+                routes: Vec::new(),
+                state: CardState::Answer(Reply { text: "done".into(), replace: Some("TWO".into()) }),
+            });
+            a.agent_apply(window, cx);
+        });
+        let text = app.read(cx, |a, cx| a.active_editor().map(|e| e.read(cx).value().to_string()));
+        assert_eq!(text.as_deref(), Some("one\nTWO\nthree\n"));
+        assert!(app.read(cx, |a, _| a.agent_card.is_none()), "applying closes the card");
+    }
+
+    #[gpui_kit::test]
+    fn apply_refuses_a_region_that_changed(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("eagent-stale");
+        let (app, _) = open(cx, &repo);
+        app.act(cx, |a, window, cx| {
+            let tab = a.active_tab_id().expect("the editor tab");
+            let file = repo_file(a, tab);
+            a.agent_card = Some(AgentCard {
+                tab,
+                file,
+                region: ea::region("one\nTWENTY\nthree\n", 2, 2),
+                routes: Vec::new(),
+                state: CardState::Answer(Reply { text: String::new(), replace: Some("x".into()) }),
+            });
+            a.agent_apply(window, cx);
+        });
+        assert_eq!(state(&app, cx), Some("failed"));
+        let text = app.read(cx, |a, cx| a.active_editor().map(|e| e.read(cx).value().to_string()));
+        assert_eq!(text.as_deref(), Some("one\ntwo\nthree\n"));
+    }
+
+    #[gpui_kit::test]
+    fn diff_comments_go_to_the_session_and_show_it(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("eagent-comments");
+        let (app, session) = open(cx, &repo);
+        let file = repo.work.join("a.txt");
+        let sent = app.act(cx, move |a, window, cx| {
+            let comment = ea::LineComment {
+                first: 2,
+                last: 2,
+                lines: "2".into(),
+                quote: "+two".into(),
+                text: "rename this".into(),
+            };
+            a.send_diff_comments(&file, &[comment], window, cx)
+        });
+        assert!(sent);
+        assert_eq!(app.read(cx, |a, _| a.active_tab_id()), Some(session));
+        wait_until(cx, app.window, |_| typed(session).contains("rename this"));
+    }
+
+    #[gpui_kit::test]
+    fn diff_comments_without_an_agent_say_so(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("eagent-no-agent");
+        repo.commit("a.txt", "one\n", "first");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let file = repo.work.join("a.txt");
+        let sent = app.act(cx, move |a, window, cx| a.send_diff_comments(&file, &[], window, cx));
+        assert!(!sent);
+        assert_eq!(app.read(cx, |a, _| a.alerts[0].title.clone()), tr("app.git.no_agent"));
+    }
+
+    #[gpui_kit::test]
+    fn a_design_note_goes_to_the_session(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("eagent-design");
+        let (app, session) = open(cx, &repo);
+        let opener = app.read(cx, |a, _| a.active_tab_id().expect("a tab"));
+        app.act(cx, move |a, _, cx| {
+            a.design_note(opener, &crate::browser::Design::Send("make it blue".into()), cx)
+        });
+        wait_until(cx, app.window, |_| typed(session).contains("make it blue"));
+        app.act(cx, move |a, _, cx| a.design_note(opener, &crate::browser::Design::Blocked, cx));
+        assert_eq!(app.read(cx, |a, _| a.alerts[0].title.clone()), tr("browser.design.filled"));
+    }
+}

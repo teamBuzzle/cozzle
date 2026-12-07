@@ -1409,3 +1409,177 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use gpui_kit::TestAppContext;
+    use serde_json::{Value, json};
+
+    use super::super::test_ui::{self, AppWindow, typed};
+    use crate::agent_ask::Choice;
+
+    type Answer = smol::channel::Receiver<Result<Value, String>>;
+
+    /// The app with its first terminal started and another tab in front, so a request from the first
+    /// gets the card; returns the first tab.
+    fn open(cx: &mut TestAppContext, repo: &test_ui::Repo) -> (AppWindow, usize) {
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        app.started(cx, tab);
+        app.dispatch(cx, crate::shortcuts::NewTerminal);
+        (app, tab)
+    }
+
+    fn card_shown(app: &AppWindow, cx: &mut TestAppContext, seq: u64) -> bool {
+        app.read(cx, move |a, _| a.asks.iter().any(|p| p.seq == seq && a.ask_card_shown(p)))
+    }
+
+    /// A hook in `tab` asks `ask`; the app holds it until answered.
+    fn ask(app: &AppWindow, cx: &mut TestAppContext, tab: usize, ask: Value) -> (u64, Answer) {
+        let rx = app.command_later(cx, Some(tab), &["ask", &ask.to_string()]);
+        assert!(rx.try_recv().is_err(), "held until answered");
+        let seq = app.read(cx, |a, _| a.asks.last().expect("held").seq);
+        (seq, rx)
+    }
+
+    fn permission(key: &str) -> Value {
+        json!({"key": key, "tool": "Bash", "detail": "cargo build", "rule": true})
+    }
+
+    fn question(key: &str, multi: bool) -> Value {
+        json!({"key": key, "tool": "AskUserQuestion", "questions": [
+            {"text": "Which?", "multi": multi, "options": [["One", "first"], ["Two", "second"], ["Three", ""]]}
+        ]})
+    }
+
+    fn answer(rx: &Answer) -> Value {
+        rx.try_recv().expect("answered").expect("no error")["answer"].clone()
+    }
+
+    fn focus_card(app: &AppWindow, cx: &mut TestAppContext) {
+        app.act(cx, |a, window, cx| a.ask_focus.focus(window, cx));
+        test_ui::settle(cx, app.window);
+    }
+
+    #[gpui_kit::test]
+    fn allowing_a_permission_types_its_key_into_the_terminal(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-allow");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = ask(&app, cx, tab, permission("s:claude:Bash:1"));
+        assert_eq!(app.read(cx, |a, _| a.inbox_asks()), [(tab, crate::i18n::tr("app.ask.permission"))]);
+        assert!(app.read(cx, |a, _| a.alerts.iter().any(|al| al.ask == Some(seq))));
+        app.act(cx, move |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+        assert_eq!(answer(&rx), "keys");
+        test_ui::wait_until(cx, app.window, |_| typed(tab).contains('1'));
+        assert!(app.read(cx, |a, _| a.asks.is_empty() && a.alerts.iter().all(|al| al.ask != Some(seq))));
+    }
+
+    #[gpui_kit::test]
+    fn the_same_request_after_an_answer_ends_at_once(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-again");
+        let (app, tab) = open(cx, &repo);
+        let (seq, _rx) = ask(&app, cx, tab, permission("s:claude:Bash:2"));
+        app.act(cx, move |a, _, cx| a.answer_ask(seq, Choice::Deny, cx));
+        test_ui::wait_until(cx, app.window, |_| typed(tab).contains('\x1b'));
+        let again = app.command_later(cx, Some(tab), &["ask", &permission("s:claude:Bash:2").to_string()]);
+        assert_eq!(answer(&again), "done");
+        assert!(app.read(cx, |a, _| a.asks.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn asking_again_while_held_keeps_one_card(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-reask");
+        let (app, tab) = open(cx, &repo);
+        ask(&app, cx, tab, permission("s:claude:Bash:3"));
+        app.command_later(cx, Some(tab), &["ask", &permission("s:claude:Bash:3").to_string()]);
+        assert_eq!(app.read(cx, |a, _| a.asks.len()), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_background_request_is_answered_through_the_hook(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-background");
+        let (app, tab) = open(cx, &repo);
+        let mut request = permission("s:claude:Edit:4");
+        request["background"] = json!(true);
+        let (seq, rx) = ask(&app, cx, tab, request);
+        app.act(cx, move |a, _, cx| a.answer_from_notification(seq, true, cx));
+        assert_eq!(answer(&rx), "allow");
+        assert!(typed(tab).is_empty(), "nothing typed for a background agent");
+    }
+
+    #[gpui_kit::test]
+    fn a_number_key_on_the_card_picks_that_option(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-digit");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = ask(&app, cx, tab, question("s:claude:Ask:5", false));
+        assert!(card_shown(&app, cx, seq));
+        focus_card(&app, cx);
+        app.keys(cx, "2");
+        assert_eq!(answer(&rx), "keys");
+        test_ui::wait_until(cx, app.window, |_| typed(tab).contains('2'));
+    }
+
+    #[gpui_kit::test]
+    fn a_multiple_choice_toggles_with_space_and_sends_with_enter(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-multi");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = ask(&app, cx, tab, question("s:claude:Ask:6", true));
+        focus_card(&app, cx);
+        app.keys(cx, "1 down down space");
+        let picked = app.read(cx, move |a, _| a.asks.iter().find(|p| p.seq == seq).map(|p| p.picked.clone()));
+        assert_eq!(picked, Some(vec![0, 2]));
+        app.keys(cx, "enter");
+        assert_eq!(answer(&rx), "keys");
+        assert!(app.read(cx, |a, _| a.asks.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn escape_hides_the_card_but_keeps_the_request(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-escape");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = ask(&app, cx, tab, permission("s:claude:Bash:7"));
+        assert!(card_shown(&app, cx, seq));
+        focus_card(&app, cx);
+        app.keys(cx, "escape");
+        assert!(!card_shown(&app, cx, seq));
+        assert!(rx.try_recv().is_err(), "still waiting in the terminal");
+        assert_eq!(app.read(cx, |a, _| a.inbox_asks().len()), 1);
+    }
+
+    #[gpui_kit::test]
+    fn go_to_terminal_releases_a_held_request(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-release");
+        let (app, tab) = open(cx, &repo);
+        let mut request = permission("s:claude:Bash:8");
+        request["release"] = json!(true);
+        let (seq, rx) = ask(&app, cx, tab, request);
+        app.act(cx, move |a, _, cx| a.release_ask(seq, cx));
+        assert_eq!(answer(&rx), "done");
+        assert!(app.read(cx, |a, _| a.asks.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn a_finished_tool_settles_its_request(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-settle");
+        let (app, tab) = open(cx, &repo);
+        let (_, rx) = ask(&app, cx, tab, permission("s:claude:Bash:9"));
+        let done = json!({"session": "s", "agent": "claude", "tool": "Bash"}).to_string();
+        app.command(cx, Some(tab), &["ask-done", &done]).expect("settled");
+        assert_eq!(answer(&rx), "done");
+        assert!(app.read(cx, |a, _| a.asks.is_empty()));
+        assert!(app.command(cx, Some(tab), &["ask-done", "{}"]).is_err());
+        assert!(app.command(cx, Some(tab), &["ask", "not json"]).is_err());
+    }
+
+    #[gpui_kit::test]
+    fn closing_the_tab_drops_its_request(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-closed");
+        let (app, tab) = open(cx, &repo);
+        app.dispatch(cx, crate::shortcuts::NewTerminal);
+        let (_, rx) = ask(&app, cx, tab, permission("s:claude:Bash:10"));
+        app.act(cx, move |a, _, _| a.close_tabs_now(0, |_, t| t == tab));
+        app.act(cx, |a, _, cx| a.tick_asks(cx));
+        assert!(app.read(cx, |a, _| a.asks.is_empty()));
+        assert_eq!(answer(&rx), "done");
+    }
+}

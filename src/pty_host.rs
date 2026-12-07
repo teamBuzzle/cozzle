@@ -93,11 +93,12 @@ fn finish(host: &Host, id: u64, s: &Session, status: Option<portable_pty::ExitSt
         "code": status.as_ref().map(|s| s.exit_code()),
         "signal": status.as_ref().and_then(|s| s.signal().map(str::to_owned)),
     });
+    // Forget it first: an app that hears "exit" must not find the terminal still listed.
+    lock(&host.sessions).remove(&id);
     let client = lock(&s.out).client.take();
     if let Some(c) = client {
         send(&c, &Frame::Json(exit));
     }
-    lock(&host.sessions).remove(&id);
 }
 
 /// Hangs up the shell's process group like a closed terminal, then makes sure the shell ends.

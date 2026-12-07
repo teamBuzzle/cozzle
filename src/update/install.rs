@@ -1014,6 +1014,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Script, app and archive installs all check the release files before touching anything.
+    #[test]
+    fn installs_without_release_files_fail_before_changing_anything() {
+        let (tx, rx) = smol::channel::unbounded();
+        let missing = super::tr("update.error.missing_assets");
+        for method in [
+            Method::Script { app: PathBuf::from("/nonexistent/cozzle.app") },
+            Method::App { app: PathBuf::from("/nonexistent/cozzle.app") },
+            Method::Binaries { dir: PathBuf::from("/nonexistent/bin") },
+        ] {
+            assert_eq!(super::run(&method, &release(None), &tx).err().unwrap(), missing);
+        }
+        assert!(rx.try_recv().is_err(), "no step was reported");
+    }
+
+    #[test]
+    fn test_binaries_under_target_count_as_a_source_build() {
+        // Where `cargo test` puts them; agent sessions share a build dir elsewhere, so not current_exe.
+        assert!(super::is_source(Path::new("/w/target/release/deps/cozzle-0a1b")));
+        assert!(super::is_source(Path::new("/w/target/aarch64-apple-darwin/debug/deps/cozzle-0a1b")));
+        assert!(!super::is_source(Path::new("/Applications/cozzle.app/Contents/MacOS/cozzle")));
+    }
+
+    #[test]
+    fn installed_copy_follows_the_install_script_marker() {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::installed_copy_follows_the_install_script_marker"
+        )) else {
+            return;
+        };
+        let app = home.join("Apps/cozzle.app");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        std::fs::create_dir_all(home.join(".config/cozzle")).unwrap();
+        // The marker the script leaves, written the way an update rewrites it.
+        super::write_marker(&app);
+        let marker: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(super::install_json()).unwrap()).unwrap();
+        assert_eq!(marker, json!({"method": "script", "path": app}));
+        // No Info.plist yet: not an app to open.
+        let without = super::installed_copy();
+        assert_ne!(without.as_deref(), Some(app.as_path()));
+        std::fs::write(app.join("Contents/Info.plist"), "").unwrap();
+        assert_eq!(super::installed_copy(), Some(app));
+    }
+
     #[test]
     fn package_manager_commands() {
         let (program, args) = brew_command(Path::new("/opt/homebrew/bin/brew"));

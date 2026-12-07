@@ -660,3 +660,114 @@ mod tests {
         assert_eq!(word_at(&r, 40), None);
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, TestAppContext, point};
+
+    use super::super::test_ui::{self, AppWindow, shell_says, wait_until};
+    use super::CozzleApp;
+    use crate::i18n::tr;
+    use crate::menu::Entry;
+    use crate::workspace::TabKind;
+
+    fn labels(app: &AppWindow, cx: &mut TestAppContext) -> Vec<String> {
+        app.read(cx, |a, _| {
+            a.menu.as_ref().map_or_else(Vec::new, |m| {
+                m.entries
+                    .iter()
+                    .filter_map(|e| match e {
+                        Entry::Item { label, .. } => Some(label.to_string()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+        })
+    }
+
+    /// Runs the entry labelled `label` of `entries`.
+    fn pick(app: &AppWindow, cx: &mut TestAppContext, entries: Vec<Entry<CozzleApp>>, label: &str) {
+        let run = entries
+            .into_iter()
+            .find_map(|e| match e {
+                Entry::Item { label: l, run, .. } if l == label => Some(run),
+                _ => None,
+            })
+            .expect("the entry is listed");
+        app.act(cx, move |a, window, cx| run(a, window, cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_program_link_asks_where_to_open_it_once(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tlink-program");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let first = app.command(cx, None, &["open-url", "https://example.com/a"]).expect("a web link");
+        assert_eq!(first["url"], "https://example.com/a");
+        assert!(labels(&app, cx).contains(&tr("term.link.copy_url").to_string()));
+        let again = app.command(cx, None, &["open-url", "https://example.com/a"]).expect("a web link");
+        assert_eq!(again["repeated"], true);
+        assert!(app.command(cx, None, &["open-url", "file:///etc/hosts"]).is_err());
+    }
+
+    #[gpui_kit::test]
+    fn copy_url_puts_the_link_on_the_clipboard(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tlink-copy");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let url = "https://example.com/copied";
+        pick(&app, cx, CozzleApp::link_menu(url.into()), tr("term.link.copy_url"));
+        assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some(url));
+    }
+
+    #[gpui_kit::test]
+    fn open_in_app_goes_to_the_tab_already_on_that_page(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tlink-same");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let id = app.act(cx, |a, _, _| {
+            let mut tab = crate::workspace::Tab::new(TabKind::Browser, a.workspaces[0].root.clone());
+            tab.url = Some("https://example.com/page/".into());
+            // No web view in tests: the page counts as failed to open.
+            a.browser_failed.insert(tab.id, "no webview".into());
+            let id = tab.id;
+            a.workspaces[0].tabs.push(tab);
+            id
+        });
+        pick(&app, cx, CozzleApp::link_menu("https://example.com/page".into()), tr("term.link.open_in_cozzle"));
+        let shown = app.read(cx, |a, _| a.workspaces[0].tabs[a.active_tab].id);
+        assert_eq!(shown, id);
+        assert_eq!(app.read(cx, |a, _| a.workspaces[0].tabs.len()), 2, "no second tab");
+    }
+
+    #[gpui_kit::test]
+    fn right_click_on_a_link_offers_it_first(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tlink-right");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        app.started(cx, id);
+        shell_says(id, "docs at https://example.com/docs now\r\n");
+        let terminal = app.read(cx, |a, _| a.workspaces[0].tabs[0].terminal.clone().expect("started"));
+        // The link is marked once a frame has the text and the cell size is measured.
+        wait_until(cx, app.window, |cx| {
+            let key = terminal.entity_id();
+            app.read(cx, |a, _| a.term_links.cells.borrow().contains_key(&key))
+                && cx.update(|cx| terminal.read(cx).frame().rows[0].text.contains("https://"))
+        });
+        let at = app.read(cx, |a, _| {
+            let key = terminal.entity_id();
+            let (cell, inset) = *a.term_links.cells.borrow().get(&key).expect("measured");
+            let origin = *a.term_links.origins.borrow().get(&key).expect("drawn");
+            // Column 12 is inside the link, row 0.
+            point(origin.x + inset + cell.width * 12.5, origin.y + inset + cell.height * 0.5)
+        });
+        let event = MouseDownEvent {
+            button: MouseButton::Right,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        app.act(cx, move |a, window, cx| a.terminal_right_click(id, &terminal, &event, window, cx));
+        test_ui::settle(cx, app.window);
+        let labels = labels(&app, cx);
+        assert_eq!(labels.first(), Some(&tr("term.link.open_in_cozzle").to_string()), "{labels:?}");
+    }
+}

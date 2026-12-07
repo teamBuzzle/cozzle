@@ -1024,3 +1024,135 @@ mod tests {
         assert_eq!(step_hit(&[0, 0], None, 1), None);
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui::{self, AppWindow};
+    use crate::i18n::tr;
+    use crate::shortcuts::{NextSearchResult, PreviousSearchResult, ShowSearch};
+
+    /// A folder with two files that hold `needle`, open on the Search panel.
+    fn open(cx: &mut TestAppContext, repo: &test_ui::Repo) -> AppWindow {
+        std::fs::write(repo.work.join("one.txt"), "needle\nhay\nneedle\n").unwrap();
+        std::fs::write(repo.work.join("two.txt"), "hay\nNeedle\n").unwrap();
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, ShowSearch);
+        app
+    }
+
+    fn search(app: &AppWindow, cx: &mut TestAppContext, text: &str) {
+        let text = text.to_owned();
+        app.act(cx, move |a, window, cx| {
+            a.search.query.update(cx, |s, cx| s.set_value(text, window, cx));
+            a.run_search(cx);
+        });
+    }
+
+    /// (file, hits) of the last search.
+    fn hits(app: &AppWindow, cx: &mut TestAppContext) -> Vec<(String, usize)> {
+        app.read(cx, |a, _| {
+            a.search
+                .found()
+                .map(|d| d.found.files.iter().map(|f| (f.path.clone(), f.hits.len())).collect())
+                .unwrap_or_default()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn finds_every_hit_ignoring_case_by_default(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-find");
+        let app = open(cx, &repo);
+        search(&app, cx, "needle");
+        let mut found = hits(&app, cx);
+        found.sort();
+        assert_eq!(found, [("one.txt".to_owned(), 2), ("two.txt".to_owned(), 1)]);
+    }
+
+    #[gpui_kit::test]
+    fn case_switch_narrows_the_hits(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-case");
+        let app = open(cx, &repo);
+        app.act(cx, |a, _, _| a.search.case = true);
+        search(&app, cx, "Needle");
+        assert_eq!(hits(&app, cx), [("two.txt".to_owned(), 1)]);
+    }
+
+    #[gpui_kit::test]
+    fn a_bad_regex_shows_an_error_instead_of_results(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-regex");
+        let app = open(cx, &repo);
+        app.act(cx, |a, _, _| a.search.regex = true);
+        search(&app, cx, "(unclosed");
+        assert!(app.read(cx, |a, _| matches!(a.search.result, Some(Err(_)))));
+    }
+
+    #[gpui_kit::test]
+    fn empty_query_clears_the_results(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-empty");
+        let app = open(cx, &repo);
+        search(&app, cx, "needle");
+        search(&app, cx, "");
+        assert!(app.read(cx, |a, _| a.search.result.is_none() && !a.search.running));
+    }
+
+    #[gpui_kit::test]
+    fn next_and_previous_result_open_each_hit_in_an_editor(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-step");
+        let app = open(cx, &repo);
+        search(&app, cx, "needle");
+        app.dispatch(cx, NextSearchResult);
+        let first = app.read(cx, |a, _| a.search.selected);
+        assert_eq!(first, Some((0, 0)));
+        let opened = app.read(cx, |a, _| {
+            let ws = &a.workspaces[a.active_workspace];
+            ws.tabs[a.active_tab].file.clone()
+        });
+        assert!(opened.is_some_and(|f| f.ends_with(hits(&app, cx)[0].0.as_str())));
+        app.dispatch(cx, PreviousSearchResult);
+        assert_eq!(app.read(cx, |a, _| a.search.selected), Some((1, 0)), "wraps to the last hit");
+        app.dispatch(cx, PreviousSearchResult);
+        assert_eq!(app.read(cx, |a, _| a.search.selected), Some((0, 1)));
+    }
+
+    #[gpui_kit::test]
+    fn replace_all_rewrites_files_after_confirming(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-replace");
+        let app = open(cx, &repo);
+        search(&app, cx, "needle");
+        app.act(cx, |a, window, cx| {
+            a.search.replace.update(cx, |s, cx| s.set_value("pin", window, cx));
+            a.confirm_replace_all(window, cx);
+        });
+        cx.simulate_prompt_answer(tr("app.search.replace_all"));
+        test_ui::settle(cx, app.window);
+        assert_eq!(std::fs::read_to_string(repo.work.join("one.txt")).unwrap(), "pin\nhay\npin\n");
+        assert_eq!(std::fs::read_to_string(repo.work.join("two.txt")).unwrap(), "hay\npin\n");
+        assert!(hits(&app, cx).is_empty(), "searched again after replacing");
+    }
+
+    #[gpui_kit::test]
+    fn shortcuts_still_work_after_leaving_the_search_field(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-leave");
+        let app = open(cx, &repo);
+        app.dispatch(cx, crate::shortcuts::ShowAgent);
+        app.keys(cx, &crate::shortcuts::host_keys("cmd-shift-n"));
+        assert_eq!(app.read(cx, |a, _| a.panel), super::super::Panel::Notifications);
+    }
+
+    #[gpui_kit::test]
+    fn find_in_folder_limits_the_search_to_that_folder(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("search-folder");
+        std::fs::create_dir_all(repo.work.join("sub")).unwrap();
+        std::fs::write(repo.work.join("sub/three.txt"), "needle\n").unwrap();
+        let app = open(cx, &repo);
+        let sub = repo.work.join("sub");
+        app.act(cx, |a, window, cx| {
+            a.search.query.update(cx, |s, cx| s.set_value("needle", window, cx));
+            a.find_in_folder(&sub, window, cx);
+        });
+        assert_eq!(hits(&app, cx), [("sub/three.txt".to_owned(), 1)]);
+        assert!(app.read(cx, |a, _| a.search.show_filters));
+    }
+}

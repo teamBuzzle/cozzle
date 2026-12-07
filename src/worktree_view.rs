@@ -884,3 +884,280 @@ impl CozzleApp {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use gpui_kit::TestAppContext;
+    use super::super::test_ui::{self, AppWindow};
+    use crate::workspace::TabKind;
+
+    fn repo(name: &str) -> test_ui::Repo {
+        let repo = test_ui::Repo::new(name);
+        repo.commit("a.txt", "base\n", "first");
+        repo
+    }
+
+    fn roots(app: &AppWindow, cx: &mut TestAppContext) -> Vec<std::path::PathBuf> {
+        app.read(cx, |a, _| a.workspaces.iter().map(|w| w.root.clone()).collect())
+    }
+
+    /// Commits `text` to `file` inside the worktree at `dir`.
+    fn commit_in(dir: &std::path::Path, file: &str, text: &str) {
+        std::fs::write(dir.join(file), text).unwrap();
+        for args in [vec!["add", file], vec!["commit", "-q", "-m", "work"]] {
+            let ok = std::process::Command::new("git").arg("-C").arg(dir).args(&args).status().unwrap();
+            assert!(ok.success());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn new_opens_the_worktree_right_after_its_repository(cx: &mut TestAppContext) {
+        let other = repo("wt-new-other");
+        let repo = repo("wt-new");
+        let app = test_ui::open_app(cx, &[&repo.work, &other.work]);
+        let made = app.command(cx, None, &["worktree", "new", "feature"]).expect("created");
+        assert_eq!(made["branch"], "feature");
+        assert_eq!(made["workspace"], 2);
+        let roots = roots(&app, cx);
+        assert_eq!(roots.len(), 3);
+        assert_eq!(roots[1].to_str(), made["path"].as_str());
+        assert_eq!(roots[2], other.work);
+        assert_eq!(app.read(cx, |a, _| a.active_workspace), 0, "no --focus: the user's view stays");
+        assert_eq!(app.read(cx, |a, _| a.workspaces[1].worktree_of.clone()), Some(repo.work.clone()));
+        assert_eq!(repo.git(&["branch", "--list", "--format=%(refname:short)", "feature"]), "feature");
+    }
+
+    #[gpui_kit::test]
+    fn new_with_focus_switches_to_it(cx: &mut TestAppContext) {
+        let repo = repo("wt-focus");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.command(cx, None, &["worktree", "new", "focused", "--focus"]).expect("created");
+        assert_eq!(app.read(cx, |a, _| (a.active_workspace, a.active_tab)), (1, 0));
+    }
+
+    #[gpui_kit::test]
+    fn new_refuses_a_bad_branch_name(cx: &mut TestAppContext) {
+        let repo = repo("wt-bad");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        assert!(app.command(cx, None, &["worktree", "new", "bad..name"]).is_err());
+        assert_eq!(roots(&app, cx).len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn outside_a_repository_every_worktree_command_fails(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("cozzle-ui-wt-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = test_ui::open_app(cx, &[&dir]);
+        assert!(app.command(cx, None, &["worktree", "list"]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn list_reports_branch_changes_and_open_workspace(cx: &mut TestAppContext) {
+        let repo = repo("wt-list");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let made = app.command(cx, None, &["worktree", "new", "listed"]).unwrap();
+        std::fs::write(std::path::Path::new(made["path"].as_str().unwrap()).join("new.txt"), "x").unwrap();
+        let list = app.command(cx, None, &["worktree", "list"]).unwrap();
+        let entry = list.as_array().unwrap().iter().find(|e| e["branch"] == "listed").expect("listed");
+        assert_eq!(entry["workspace"], 2);
+        assert_eq!(entry["changes"], 1);
+        assert_eq!(entry["base"], "main");
+    }
+
+    #[gpui_kit::test]
+    fn merge_brings_the_work_home_and_closes_the_workspace(cx: &mut TestAppContext) {
+        let repo = repo("wt-merge");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let made = app.command(cx, None, &["worktree", "new", "done"]).unwrap();
+        let dir = std::path::PathBuf::from(made["path"].as_str().unwrap());
+        commit_in(&dir, "b.txt", "from the worktree\n");
+        let merged = app.command(cx, None, &["worktree", "merge", "done"]).expect("merged");
+        assert_eq!(merged["merged"], "done");
+        assert_eq!(std::fs::read_to_string(repo.work.join("b.txt")).unwrap(), "from the worktree\n");
+        assert_eq!(roots(&app, cx).len(), 1);
+        assert!(!dir.exists());
+        assert_eq!(app.read(cx, |a, _| a.alerts.len()), 1);
+    }
+
+    #[gpui_kit::test]
+    fn merge_conflict_opens_the_graph_in_the_repository(cx: &mut TestAppContext) {
+        let repo = repo("wt-conflict");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let made = app.command(cx, None, &["worktree", "new", "clash"]).unwrap();
+        let dir = std::path::PathBuf::from(made["path"].as_str().unwrap());
+        commit_in(&dir, "a.txt", "theirs\n");
+        repo.commit("a.txt", "ours\n", "ours");
+        assert!(app.command(cx, None, &["worktree", "merge", "clash"]).is_err());
+        let (w, kind) = app.read(cx, |a, _| {
+            (a.active_workspace, a.workspaces[a.active_workspace].tabs[a.active_tab].kind)
+        });
+        assert_eq!(w, 0);
+        assert!(kind == TabKind::Graph, "the graph tab is shown");
+        assert_eq!(roots(&app, cx).len(), 2, "the worktree stays open");
+        repo.git_may_fail(&["merge", "--abort"]);
+    }
+
+    #[gpui_kit::test]
+    fn remove_drops_a_clean_worktree_and_refuses_a_dirty_one(cx: &mut TestAppContext) {
+        let repo = repo("wt-remove");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let clean = app.command(cx, None, &["worktree", "new", "clean"]).unwrap();
+        let dirty = app.command(cx, None, &["worktree", "new", "dirty"]).unwrap();
+        let dirty_dir = std::path::PathBuf::from(dirty["path"].as_str().unwrap());
+        std::fs::write(dirty_dir.join("a.txt"), "changed\n").unwrap();
+        // Without --yes a dirty worktree is kept (with it, it would go to the Trash).
+        assert!(app.command(cx, None, &["worktree", "remove", "dirty"]).is_err());
+        assert!(dirty_dir.exists());
+        app.command(cx, None, &["worktree", "remove", "clean"]).expect("removed");
+        assert!(!std::path::Path::new(clean["path"].as_str().unwrap()).exists());
+        assert_eq!(roots(&app, cx).len(), 2);
+    }
+
+    #[gpui_kit::test]
+    fn take_copies_one_file_from_a_worktree(cx: &mut TestAppContext) {
+        let repo = repo("wt-take");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let made = app.command(cx, None, &["worktree", "new", "giver"]).unwrap();
+        let dir = std::path::PathBuf::from(made["path"].as_str().unwrap());
+        std::fs::write(dir.join("a.txt"), "better\n").unwrap();
+        let taken = app.command(cx, None, &["worktree", "take", "giver", "a.txt"]).expect("taken");
+        assert_eq!(taken["taken"], "a.txt");
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "better\n");
+        assert!(app.command(cx, None, &["worktree", "take", "giver"]).is_err());
+        assert!(app.command(cx, None, &["worktree", "take", "nobody", "a.txt"]).is_err());
+    }
+
+    #[gpui_kit::test]
+    fn diff_stat_lists_changed_files(cx: &mut TestAppContext) {
+        let repo = repo("wt-diff");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let made = app.command(cx, None, &["worktree", "new", "differ"]).unwrap();
+        let dir = std::path::PathBuf::from(made["path"].as_str().unwrap());
+        commit_in(&dir, "c.txt", "new\n");
+        let diff = app.command(cx, None, &["worktree", "diff", "differ", "--stat"]).unwrap();
+        assert!(diff.as_str().unwrap().contains("c.txt"), "{diff}");
+        assert!(app.command(cx, None, &["worktree", "nope"]).is_err());
+    }
+
+    /// Runs the menu entry labelled `label` of workspace `w`'s worktree menu.
+    fn pick(app: &AppWindow, cx: &mut TestAppContext, w: usize, label: &str) {
+        let label = label.to_owned();
+        app.act(cx, move |a, window, cx| {
+            let run = a
+                .worktree_entries(w)
+                .into_iter()
+                .find_map(|e| match e {
+                    crate::menu::Entry::Item { label: l, run, .. } if l == label.as_str() => Some(run),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no menu entry {label}"));
+            run(a, window, cx);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_starts_an_agent_in_a_named_worktree(cx: &mut TestAppContext) {
+        let repo = repo("wt-menu-agent");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        pick(&app, cx, 0, crate::i18n::tr("worktree.menu.claude"));
+        let suggested = app.read(cx, |a, cx| a.worktree_input.read(cx).value().to_string());
+        assert!(!suggested.is_empty(), "a free name is filled in");
+        app.act(cx, |a, window, cx| {
+            a.worktree_input.update(cx, |s, cx| s.set_value("agent-work", window, cx));
+            a.commit_worktree_branch(window, cx);
+        });
+        let (count, tab) = app.read(cx, |a, _| (a.workspaces.len(), a.workspaces[1].tabs[0].id));
+        assert_eq!(count, 2);
+        assert_eq!(app.read(cx, |a, _| a.active_workspace), 1, "the new worktree is shown");
+        app.started(cx, tab);
+        test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).contains("claude"));
+    }
+
+    #[gpui_kit::test]
+    fn a_name_git_refuses_is_an_alert(cx: &mut TestAppContext) {
+        let repo = repo("wt-menu-bad");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        pick(&app, cx, 0, crate::i18n::tr("worktree.menu.shell"));
+        app.act(cx, |a, window, cx| {
+            a.worktree_input.update(cx, |s, cx| s.set_value("bad..name", window, cx));
+            a.commit_worktree_branch(window, cx);
+        });
+        assert_eq!(app.read(cx, |a, _| a.workspaces.len()), 1);
+        assert_eq!(app.read(cx, |a, _| a.alerts[0].title.clone()), crate::i18n::tr("worktree.failed"));
+    }
+
+    /// Fan-out types its line for a POSIX shell, so name one even where the machine has none (Windows).
+    fn fanout_app(cx: &mut TestAppContext, repo: &test_ui::Repo) -> test_ui::AppWindow {
+        test_ui::open_app_with(
+            cx,
+            &[&repo.work],
+            r#"{ "systemNotifications": false, "keepAwake": false, "terminalShell": "/bin/zsh" }"#,
+        )
+    }
+
+    #[gpui_kit::test]
+    fn fan_out_starts_one_worktree_per_agent(cx: &mut TestAppContext) {
+        let repo = repo("wt-fanout");
+        let app = fanout_app(cx, &repo);
+        pick(&app, cx, 0, crate::i18n::tr("worktree.menu.fanout"));
+        assert_eq!(app.read(cx, |a, _| a.fanout_ask.as_ref().map(|f| f.counts)), Some([2, 0]));
+        app.act(cx, |a, window, cx| {
+            a.fanout_input.update(cx, |s, cx| s.set_value("add a test", window, cx));
+            a.commit_fanout(window, cx);
+        });
+        assert!(app.read(cx, |a, _| a.fanout_ask.is_none()));
+        let worktrees = app.read(cx, |a, _| a.workspaces.iter().filter(|w| w.worktree_of.is_some()).count());
+        assert_eq!(worktrees, 2);
+        let tab = app.read(cx, |a, _| a.workspaces[1].tabs[0].id);
+        app.started(cx, tab);
+        test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).contains("claude"));
+        assert!(!test_ui::typed(tab).contains("add a test"), "the task goes in the environment, not the typed line");
+    }
+
+    #[gpui_kit::test]
+    fn compare_puts_each_worktree_in_its_own_column(cx: &mut TestAppContext) {
+        let repo = repo("wt-compare");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.command(cx, None, &["worktree", "new", "one"]).expect("created");
+        app.command(cx, None, &["worktree", "new", "two"]).expect("created");
+        assert!(!app.act(cx, |a, _, _| a.pick_for_compare(0)), "the repository is not a worktree");
+        assert!(app.act(cx, |a, _, _| a.pick_for_compare(1) && a.pick_for_compare(2)));
+        pick(&app, cx, 1, crate::i18n::tr("worktree.menu.compare"));
+        let (shown, panes, graphs) = app.read(cx, |a, _| {
+            let ws = &a.workspaces[0];
+            (a.active_workspace, ws.layout.count(), ws.tabs.iter().filter(|t| t.kind == TabKind::Graph).count())
+        });
+        assert_eq!((shown, graphs), (0, 2));
+        assert!(panes >= 2, "{panes} panes");
+        assert!(app.read(cx, |a, _| a.compare_pick.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn close_drops_a_clean_worktree_from_the_menu(cx: &mut TestAppContext) {
+        let repo = repo("wt-menu-close");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let made = app.command(cx, None, &["worktree", "new", "gone"]).expect("created");
+        let dir = std::path::PathBuf::from(made["path"].as_str().expect("a path"));
+        pick(&app, cx, 1, crate::i18n::tr("worktree.menu.close"));
+        assert_eq!(roots(&app, cx), std::slice::from_ref(&repo.work));
+        assert!(!dir.exists());
+    }
+
+    #[gpui_kit::test]
+    fn merge_closing_others_merges_one_and_closes_the_rest(cx: &mut TestAppContext) {
+        let repo = repo("wt-merge-others");
+        let app = fanout_app(cx, &repo);
+        // Siblings are the worktrees of one fan-out.
+        pick(&app, cx, 0, crate::i18n::tr("worktree.menu.fanout"));
+        app.act(cx, |a, window, cx| {
+            a.fanout_input.update(cx, |s, cx| s.set_value("try both", window, cx));
+            a.commit_fanout(window, cx);
+        });
+        let keep = app.read(cx, |a, _| a.workspaces[1].root.clone());
+        commit_in(&keep, "b.txt", "kept\n");
+        pick(&app, cx, 1, crate::i18n::tr("worktree.menu.merge_others"));
+        assert_eq!(roots(&app, cx), std::slice::from_ref(&repo.work));
+        assert_eq!(std::fs::read_to_string(repo.work.join("b.txt")).unwrap(), "kept\n");
+    }
+}

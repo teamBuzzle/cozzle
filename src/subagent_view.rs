@@ -1432,3 +1432,142 @@ mod tests {
         assert_eq!(empty_note(false), "agent.subagent.log_missing");
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use std::path::{Path, PathBuf};
+
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui::{self, AppWindow};
+    use crate::i18n::tr;
+    use crate::subagents::{self, Entry};
+
+    /// A Claude Code session under the test home with one finished subagent; returns
+    /// (session record, subagent record).
+    fn session(home: &Path) -> (PathBuf, PathBuf) {
+        let project = home.join(".claude/projects/-work");
+        let subs = project.join("s1/subagents");
+        std::fs::create_dir_all(&subs).expect("test home is writable");
+        let session = project.join("s1.jsonl");
+        std::fs::write(&session, "").expect("test home is writable");
+        let record = subs.join("agent-a1.jsonl");
+        let lines = [
+            r#"{"type":"user","message":{"content":"find the login bug"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cargo test"}}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"fixed it"}]}}"#,
+        ];
+        std::fs::write(&record, lines.join("\n")).expect("test home is writable");
+        std::fs::write(
+            subs.join("agent-a1.meta.json"),
+            r#"{"agentType":"Explore","description":"Login bug","finished":true}"#,
+        )
+        .expect("test home is writable");
+        (session, record)
+    }
+
+    /// The window with the session listed under its first tab, as the watcher would list it.
+    fn open(cx: &mut TestAppContext, home: &Path) -> (AppWindow, usize, PathBuf) {
+        let (session, record) = session(home);
+        let app = test_ui::open_app(cx, &[home]);
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        let agents = subagents::list(&session, None);
+        assert_eq!(agents.len(), 1, "the fixture lists one subagent");
+        app.act(cx, move |a, _, cx| {
+            a.apply_subagents(Some(vec![(tab, Some((session, agents)), None)]), Vec::new(), cx)
+        });
+        (app, tab, record)
+    }
+
+    fn menu_label(app: &AppWindow, cx: &mut TestAppContext, tab: usize) -> String {
+        app.read(cx, |a, _| {
+            let agent = a.sub.lists[&tab].1[0].clone();
+            match a.subagent_menu(0, &agent).remove(0) {
+                crate::menu::Entry::Item { label, .. } => label.to_string(),
+                crate::menu::Entry::Separator => String::new(),
+            }
+        })
+    }
+
+    fn run_menu(app: &AppWindow, cx: &mut TestAppContext, tab: usize) {
+        app.act(cx, move |a, window, cx| {
+            let agent = a.sub.lists[&tab].1[0].clone();
+            if let crate::menu::Entry::Item { run, .. } = a.subagent_menu(0, &agent).remove(0) {
+                run(a, window, cx);
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_listed_subagent_gets_a_row_under_its_tab(cx: &mut TestAppContext) {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::a_listed_subagent_gets_a_row_under_its_tab"
+        )) else {
+            return;
+        };
+        let (app, tab, _) = open(cx, &home);
+        assert_eq!(app.read(cx, |a, _| a.subagent_row_count(tab)), 2, "a heading and the agent");
+        app.act(cx, move |a, _, _| {
+            a.sub.folded.insert(tab);
+        });
+        assert_eq!(app.read(cx, |a, _| a.subagent_row_count(tab)), 1, "folded keeps the heading");
+    }
+
+    #[gpui_kit::test]
+    fn view_log_opens_the_record_and_close_log_closes_it(cx: &mut TestAppContext) {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::view_log_opens_the_record_and_close_log_closes_it"
+        )) else {
+            return;
+        };
+        let (app, tab, record) = open(cx, &home);
+        assert_eq!(menu_label(&app, cx, tab), tr("agent.subagent.view_log"));
+        run_menu(&app, cx, tab);
+        let (kind, file, id) = app.read(cx, |a, _| {
+            let t = &a.workspaces[0].tabs[a.active_tab];
+            (t.kind, t.file.clone(), t.id)
+        });
+        assert!(kind == super::TabKind::Subagent);
+        assert_eq!(file.as_deref(), Some(record.as_path()));
+        let entries = app.read(cx, move |a, _| a.sub.logs.get(&id).map(|l| l.entries.clone()));
+        assert_eq!(
+            entries.expect("the shown log was read").first(),
+            Some(&Entry::Prompt("find the login bug".into()))
+        );
+        assert_eq!(menu_label(&app, cx, tab), tr("agent.subagent.close_log"));
+        run_menu(&app, cx, tab);
+        assert!(app.read(cx, move |a, _| a.find_tab(id).is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn agents_json_lists_the_known_session(cx: &mut TestAppContext) {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::agents_json_lists_the_known_session"
+        )) else {
+            return;
+        };
+        let (app, _, _) = open(cx, &home);
+        let value = app.read(cx, |a, cx| a.subagents_json(0, 0, cx)());
+        assert_eq!(value[0]["name"], "Login bug", "{value}");
+        assert_eq!(value[0]["kind"], "Explore", "{value}");
+    }
+
+    #[gpui_kit::test]
+    fn closing_the_leader_tab_forgets_its_list(cx: &mut TestAppContext) {
+        let Some(home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::closing_the_leader_tab_forgets_its_list"
+        )) else {
+            return;
+        };
+        let (app, tab, _) = open(cx, &home);
+        app.dispatch(cx, crate::shortcuts::NewTerminal);
+        app.dispatch(cx, crate::shortcuts::SelectTab(0));
+        app.dispatch(cx, crate::shortcuts::CloseTab);
+        app.act(cx, |a, _, cx| a.apply_subagents(None, Vec::new(), cx));
+        assert!(app.read(cx, move |a, _| !a.sub.lists.contains_key(&tab)));
+    }
+}

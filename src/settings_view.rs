@@ -2013,3 +2013,177 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use gpui_kit::TestAppContext;
+    use serde_json::Value;
+
+    use super::super::test_ui::{self, AppWindow};
+    use super::SettingsTab;
+    use crate::shortcuts::ShowSettings;
+
+    /// The user settings file the app wrote (the test's stand-in for `~/.config/cozzle`).
+    fn user_file() -> Value {
+        let text = std::fs::read_to_string(test_ui::config_dir().join("settings.json"))
+            .expect("settings file exists");
+        crate::settings::parse_jsonc(&text).expect("valid settings")
+    }
+
+    /// Opens Settings on `tab` and returns the window.
+    fn settings_on(cx: &mut TestAppContext, repo: &test_ui::Repo, tab: SettingsTab) -> AppWindow {
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.dispatch(cx, ShowSettings);
+        app.act(cx, |a, _, cx| {
+            a.settings_tab = tab;
+            cx.notify();
+        });
+        app
+    }
+
+    /// Focuses the settings control `id` and presses `key` on it, as a keyboard user would.
+    fn press(app: &AppWindow, cx: &mut TestAppContext, id: &str, key: &str) {
+        app.act(cx, |a, window, cx| {
+            let focus = a.settings_focus(id, cx);
+            focus.focus(window, cx);
+        });
+        app.press(cx, key);
+    }
+
+    #[gpui_kit::test]
+    fn space_on_a_switch_saves_it_to_the_user_file(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-switch");
+        let app = settings_on(cx, &repo, SettingsTab::General);
+        assert!(!app.read(cx, |a, _| a.settings.editor_vim_mode));
+        press(&app, cx, "editorVimMode", "space");
+        assert_eq!(user_file()["editorVimMode"], true);
+        assert!(app.read(cx, |a, _| a.settings.editor_vim_mode));
+        press(&app, cx, "editorVimMode", "enter");
+        assert_eq!(user_file()["editorVimMode"], false);
+    }
+
+    #[gpui_kit::test]
+    fn font_size_stepper_moves_one_point_each_press(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-stepper");
+        let app = settings_on(cx, &repo, SettingsTab::Terminal);
+        let before = app.read(cx, |a, _| a.settings.terminal_font_size);
+        press(&app, cx, "terminalFontSize-up", "space");
+        press(&app, cx, "terminalFontSize-up", "space");
+        press(&app, cx, "terminalFontSize-down", "space");
+        assert_eq!(app.read(cx, |a, _| a.settings.terminal_font_size), before + 1.);
+        assert_eq!(user_file()["terminalFontSize"].as_f64(), Some(f64::from(before + 1.)));
+    }
+
+    #[gpui_kit::test]
+    fn choice_row_opens_a_menu_and_arrow_keys_pick_a_value(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-choice");
+        let app = settings_on(cx, &repo, SettingsTab::Terminal);
+        let before = app.read(cx, |a, _| a.settings.font_weight);
+        press(&app, cx, "terminalFontWeight", "enter");
+        assert!(app.read(cx, |a, _| a.menu.is_some()), "Enter opens the choices");
+        // The first Down reaches the first choice (the current one), the second the next.
+        app.keys(cx, "down down enter");
+        assert!(app.read(cx, |a, _| a.menu.is_none()));
+        let after = app.read(cx, |a, _| a.settings.font_weight);
+        assert_eq!((before, after), ("normal", "light"));
+        assert_eq!(user_file()["terminalFontWeight"], after);
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_a_choice_menu_without_saving(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-choice-esc");
+        let app = settings_on(cx, &repo, SettingsTab::Terminal);
+        press(&app, cx, "terminalFontWeight", "enter");
+        app.keys(cx, "down escape");
+        assert!(app.read(cx, |a, _| a.menu.is_none()));
+        assert!(user_file().get("terminalFontWeight").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn project_target_writes_the_project_file_and_leaves_the_user_file(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-project");
+        let app = settings_on(cx, &repo, SettingsTab::General);
+        press(&app, cx, "settings-save-Project", "space");
+        press(&app, cx, "editorInlineBlame", "space");
+        let project = std::fs::read_to_string(repo.work.join(".cozzle/settings.json"))
+            .expect("project file was created");
+        let project = crate::settings::parse_jsonc(&project).expect("valid project file");
+        let blame = app.read(cx, |a, _| a.settings.editor_inline_blame);
+        assert_eq!(project["editorInlineBlame"], blame);
+        assert!(user_file().get("editorInlineBlame").is_none());
+        assert!(app.read(cx, |a, _| a.settings_notice.is_some()), "says the file was created");
+    }
+
+    #[gpui_kit::test]
+    fn a_broken_user_file_is_never_overwritten(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-broken");
+        let broken = "{ \"editorVimMode\": tru";
+        let app = test_ui::open_app_with(cx, &[&repo.work], broken);
+        assert!(app.read(cx, |a, _| a.user_file_error.is_some()));
+        app.dispatch(cx, ShowSettings);
+        press(&app, cx, "editorVimMode", "space");
+        let text = std::fs::read_to_string(test_ui::config_dir().join("settings.json")).unwrap();
+        assert_eq!(text, broken);
+        assert!(app.read(cx, |a, _| a.settings_error.is_some()), "the refusal is shown");
+    }
+
+    #[gpui_kit::test]
+    fn search_shows_rows_from_other_categories(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-search");
+        let app = settings_on(cx, &repo, SettingsTab::General);
+        let drawn = |app: &AppWindow, cx: &mut TestAppContext| {
+            app.read(cx, |a, _| a.settings_focus.borrow().contains_key("keepAwake"))
+        };
+        assert!(!drawn(&app, cx), "the Agent page was never shown");
+        app.act(cx, |a, window, cx| {
+            a.settings_search.update(cx, |s, cx| s.set_value("awake", window, cx));
+        });
+        assert!(drawn(&app, cx));
+        press(&app, cx, "keepAwake", "space");
+        assert_eq!(user_file()["keepAwake"], true);
+    }
+
+    #[gpui_kit::test]
+    fn picking_a_category_clears_the_search(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-nav");
+        let app = settings_on(cx, &repo, SettingsTab::General);
+        app.act(cx, |a, window, cx| {
+            a.settings_search.update(cx, |s, cx| s.set_value("font", window, cx));
+        });
+        press(&app, cx, "settings-nav-2", "space");
+        assert_eq!(app.read(cx, |a, _| a.settings_tab), SettingsTab::Terminal);
+        assert_eq!(app.read(cx, |a, cx| a.settings_query(cx)), "");
+    }
+
+    #[gpui_kit::test]
+    fn advanced_section_opens_and_closes(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-advanced");
+        let app = settings_on(cx, &repo, SettingsTab::Terminal);
+        press(&app, cx, "settings-advanced-Terminal", "space");
+        assert!(app.read(cx, |a, _| a.settings_advanced.contains(&SettingsTab::Terminal)));
+        assert!(app.read(cx, |a, _| a.settings_focus.borrow().contains_key("terminalScrollback")), "its rows are drawn");
+        press(&app, cx, "settings-advanced-Terminal", "space");
+        assert!(!app.read(cx, |a, _| a.settings_advanced.contains(&SettingsTab::Terminal)));
+    }
+
+    #[gpui_kit::test]
+    fn each_category_button_shows_its_page(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-pages");
+        let app = settings_on(cx, &repo, SettingsTab::General);
+        // The Browser page reads saved logins, so it is left out.
+        for (i, tab) in SettingsTab::ALL.into_iter().enumerate() {
+            if tab == SettingsTab::Browser {
+                continue;
+            }
+            press(&app, cx, &format!("settings-nav-{i}"), "space");
+            assert_eq!(app.read(cx, |a, _| a.settings_tab), tab);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_agent_page_draws_its_rows(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-agent-page");
+        let app = settings_on(cx, &repo, SettingsTab::Agent);
+        assert!(app.read(cx, |a, _| a.settings_focus.borrow().contains_key("keepAwake")));
+    }
+}

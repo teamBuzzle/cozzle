@@ -28,7 +28,12 @@ pub fn run(target: &Target, script: &str, input: Option<&[u8]>) -> Result<Output
     if !crate::policy::current().remote_workspaces() {
         return Err(tr("policy.off").into());
     }
-    let mut command = Command::new("ssh");
+    // Tests run the fake ssh they set (`app::test_ui::FakeCli`), never the real one.
+    #[cfg(test)]
+    let ssh = crate::app::test_ui::fake_program("ssh").unwrap_or_else(|| PathBuf::from("ssh"));
+    #[cfg(not(test))]
+    let ssh = PathBuf::from("ssh");
+    let mut command = Command::new(ssh);
     command.args(remote::exec_command(target, script));
     finish(command, input)
 }
