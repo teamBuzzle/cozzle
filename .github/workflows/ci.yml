@@ -1,4 +1,5 @@
-# Build and test on every platform cozzle ships for, so Linux and Windows breakage shows up before a release.
+# Build, test and lint on every platform cozzle ships for, so Linux and Windows breakage shows up
+# before a release, and check dependencies against RustSec advisories and the license policy.
 # The system packages and Windows linker setup match release.yml.
 name: CI
 
@@ -9,7 +10,7 @@ on:
   # PR code with the read-only token below and without repository secrets.
   pull_request:
     branches: [main]
-  # Weekly, so toolchain or system package changes surface even in a quiet week.
+  # Weekly, so toolchain or system package changes and new RustSec advisories surface even in a quiet week.
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
@@ -66,3 +67,20 @@ jobs:
           git config --global core.autocrlf false
       - name: Test
         run: cargo test --release --locked
+      # Last, so a lint never hides a test result. Lints that are off on purpose are in Cargo.toml.
+      - name: Clippy
+        run: cargo clippy --release --locked --all-targets -- -D warnings
+
+  # RustSec advisories, licenses, banned crates and sources, as set in deny.toml.
+  deny:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: cargo-deny
+      - name: cargo deny
+        run: cargo deny --locked check
