@@ -27,6 +27,10 @@ mod browser_design;
 mod browser_nav;
 #[cfg(target_os = "macos")]
 mod browser_world;
+// Tests of the pure parts run on every OS. Not wired into `browser` yet.
+#[cfg(any(target_os = "linux", test))]
+#[allow(dead_code)]
+mod browser_world_gtk;
 mod code_editor;
 mod dap;
 mod editor_agent;

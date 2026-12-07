@@ -1307,6 +1307,7 @@ dependencies = [
  "tree-sitter-scss",
  "tree-sitter-vue-next",
  "unicode-properties",
+ "webkit2gtk",
  "windows-sys 0.101.0",
  "zeroize",
 ]

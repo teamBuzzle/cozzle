@@ -115,6 +115,10 @@ shot = ["gpui-cn/test-support", "dep:image"]
 libc = "0.2"
 portable-pty = "0.9"
 
+# Linux script worlds (`browser_world_gtk`). The version wry already uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "=2.0.1", features = ["v2_22"] }
+
 # Windows file identity for the agent edit log (`ai_edits::file_id`). Already in the dependency tree.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
