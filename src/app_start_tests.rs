@@ -195,3 +195,51 @@ fn an_update_restart_lists_running_programs_and_leaves_a_restore_file(cx: &mut T
     let lines = tab["scrollback"].as_array().expect("lines");
     assert!(lines.iter().any(|l| l.as_str().is_some_and(|l| l.contains("build finished"))), "{lines:?}");
 }
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn vim_keys_edit_save_and_close_and_terminal_keys_count_as_input(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::vim_keys_edit_save_and_close_and_terminal_keys_count_as_input"
+    )) else {
+        return;
+    };
+    let dir = folder(&home, "work");
+    std::fs::write(dir.join("a.txt"), "one\n").expect("temp home is writable");
+    let settings = test_ui::config_dir().join("settings.json");
+    std::fs::create_dir_all(test_ui::config_dir()).expect("temp home is writable");
+    std::fs::write(&settings, r#"{ "systemNotifications": false, "keepAwake": false, "editorVimMode": true }"#)
+        .expect("temp home is writable");
+    let app = open_started(cx, &[&dir]);
+    // A key in the terminal is the user's input, not the program's work.
+    let term = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.started(cx, term);
+    app.act(cx, |a, window, cx| a.focus_active(window, cx));
+    cx.simulate_keystrokes(app.window, "a");
+    test_ui::settle(cx, app.window);
+    assert!(crate::term_activity::times(term).input.is_some());
+    // Vim keys in a file editor.
+    let file = dir.join("a.txt");
+    let id = app.act(cx, move |a, window, cx| {
+        let id = a.open_file(&file, None, false, window, cx).expect("opens");
+        a.focus_active(window, cx);
+        id
+    });
+    test_ui::settle(cx, app.window);
+    let mode = |app: &AppWindow, cx: &mut TestAppContext| app.read(cx, |a, _| a.vim_status().map(|(m, _)| m));
+    assert_eq!(mode(&app, cx).as_deref(), Some(tr("app.vim.normal")));
+    cx.simulate_keystrokes(app.window, "i Z");
+    test_ui::settle(cx, app.window);
+    assert_eq!(mode(&app, cx).as_deref(), Some(tr("app.vim.insert")));
+    cx.simulate_keystrokes(app.window, "escape");
+    test_ui::settle(cx, app.window);
+    assert_eq!(mode(&app, cx).as_deref(), Some(tr("app.vim.normal")));
+    cx.simulate_keystrokes(app.window, ": w enter");
+    test_ui::wait_until(cx, app.window, |_| {
+        std::fs::read_to_string(dir.join("a.txt")).is_ok_and(|t| t.starts_with('Z'))
+    });
+    cx.simulate_keystrokes(app.window, ": q enter");
+    test_ui::settle(cx, app.window);
+    assert!(app.read(cx, |a, _| a.find_tab(id).is_none()), ":q closes the tab");
+}
