@@ -1,0 +1,64 @@
+# README badges for the Scorecard score and the release download count, served from this repository.
+# The badge services behind them often time out or answer with a redirect the GitHub image proxy
+# cannot show, so this job draws both badges (scripts/badge_svg.py) and force-pushes them as the only
+# files of the orphan branch `badges`, which the README reads from raw.githubusercontent.com.
+name: Badges
+
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  release:
+    types: [published]
+  # The first run after this workflow or the renderer changes.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/badges.yml
+      - scripts/badge_svg.py
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: badges
+  cancel-in-progress: false
+
+jobs:
+  badges:
+    # Only reviewed code (main, or a release tag cut from it) may write the badges branch.
+    if: ${{ github.event_name == 'release' || github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Push the badges branch.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Draw the badges
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/badge_svg.py --check
+          downloads=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[].assets[].download_count' | awk '{ total += $1 } END { print total + 0 }')
+          score=$(curl -fsS --retry 3 --max-time 30 \
+            "https://api.scorecard.dev/projects/github.com/$GITHUB_REPOSITORY" | jq -er .score)
+          mkdir "$RUNNER_TEMP/badges"
+          python3 scripts/badge_svg.py downloads "$downloads" > "$RUNNER_TEMP/badges/downloads.svg"
+          python3 scripts/badge_svg.py scorecard "$score" > "$RUNNER_TEMP/badges/scorecard.svg"
+          echo "downloads $downloads, scorecard $score"
+      - name: Push the badges branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}/badges
+        run: |
+          set -euo pipefail
+          git init -q -b badges
+          git add downloads.svg scorecard.svg
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "chore: update README badges"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" badges
