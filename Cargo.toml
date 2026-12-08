@@ -1,5 +1,7 @@
 [package]
 name = "cozzle"
+# The last version released with a version commit. Releases take theirs from the git tag
+# (scripts/set-version.sh), so this stays as is and only builds outside a tag report it.
 version = "0.21.2"
 default-run = "cozzle"
 edition = "2024"

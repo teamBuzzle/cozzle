@@ -11,6 +11,8 @@
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+# A release is a tag on a main commit; the version comes from the tag, not from main's Cargo.toml.
+"$root/scripts/set-version.sh"
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
 target_dir=${CARGO_TARGET_DIR:-$root/target}
 if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then

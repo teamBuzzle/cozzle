@@ -3,6 +3,8 @@
 # 지난 릴리스 뒤에 feat·fix·perf·refactor 커밋이 하나도 없으면 내지 않는다.
 # 버전은 커밋 종류로 정한다: feat → 0.x 올림, 그 밖 → 마지막 자리 올림.
 # 수동 실행(Run workflow)으로 바로 낼 수도 있다.
+# A release is a vX.Y.Z tag on the main commit it releases; nothing is pushed to main. The build
+# jobs write the tag's version into Cargo.toml and Cargo.lock (scripts/set-version.sh) before building.
 name: Release
 
 on:
@@ -28,6 +30,7 @@ jobs:
     outputs:
       tag: ${{ steps.next.outputs.tag }}
       fresh: ${{ steps.next.outputs.fresh }}
+      sha: ${{ steps.next.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,55 +62,39 @@ jobs:
             echo "Version did not change ($tag)."
             exit 0
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "fresh=true" >> "$GITHUB_OUTPUT"
+          # The tag goes on the commit this version was computed from, even if main moved on since.
+          {
+            echo "tag=$tag"
+            echo "fresh=true"
+            echo "sha=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
           echo "Next release: $tag ($count releasable commits)"
 
-  bump:
+  tag:
     needs: version
     if: needs.version.outputs.fresh == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # The deploy key lives in the release environment, which only main can use, so a workflow
-    # edited on another branch cannot read it and push past review.
-    environment: release
+    # Only a tag is pushed, which the main ruleset does not cover, so GITHUB_TOKEN is enough. A tag pushed
+    # with GITHUB_TOKEN starts no other workflow; none listens for tags or releases.
     permissions:
       contents: write
     env:
       TAG: ${{ needs.version.outputs.tag }}
+      SHA: ${{ needs.version.outputs.sha }}
     steps:
-      # main only takes reviewed pull requests; the ruleset lets this deploy key push the version commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
-      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
-        with:
-          tool: git-cliff
-      - name: Update version and changelog, tag, push
+          ref: ${{ needs.version.outputs.sha }}
+      - name: Tag the released commit
         run: |
-          version=${TAG#v}
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for attempt in 1 2 3; do
-            git fetch origin main
-            git reset --hard origin/main
-            perl -0pi -e "s/^version = \"[^\"]+\"/version = \"$version\"/m" Cargo.toml
-            perl -0pi -e "s/(name = \"cozzle\"\nversion = )\"[^\"]+\"/\$1\"$version\"/" Cargo.lock
-            git cliff --tag "$TAG" -o CHANGELOG.md
-            git add Cargo.toml Cargo.lock CHANGELOG.md
-            git commit -m "chore(release): $TAG"
-            git tag -a "$TAG" -m "$TAG"
-            # --atomic: a rejected main push must not leave the tag behind on the remote.
-            if git push --atomic origin HEAD:main "$TAG"; then exit 0; fi
-            git tag -d "$TAG"
-            sleep 5
-          done
-          echo "Could not push the release commit" >&2
-          exit 1
+          git tag -a "$TAG" -m "$TAG" "$SHA"
+          git push origin "refs/tags/$TAG"
 
   build-macos:
-    needs: [version, bump]
-    if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.bump.result == 'success' || needs.bump.result == 'skipped') }}
+    needs: [version, tag]
+    if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
     runs-on: macos-latest
     outputs:
       notarized: ${{ steps.sign.outputs.notarized }}
@@ -117,6 +104,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.version.outputs.tag }}
+      - name: Set the version from the tag
+        run: scripts/set-version.sh "$TAG"
       - name: Install Rust targets
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -307,8 +296,8 @@ jobs:
   # Linux(x86_64·aarch64). libghostty-vt는 Linux용 미리 빌드한 파일이 없어 ghostty-vt-sys가 Zig 0.17로 소스에서 빌드한다.
   # gpui는 X11·Wayland·xkbcommon·Vulkan·fontconfig, 브라우저 탭(wry)은 webkit2gtk-4.1·libsoup3이 필요하다.
   build-linux:
-    needs: [version, bump]
-    if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.bump.result == 'success' || needs.bump.result == 'skipped') }}
+    needs: [version, tag]
+    if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -337,6 +326,8 @@ jobs:
       # The arm64 runner image may have no Rust. A pinned action instead of `curl | sh`.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Set the version from the tag
+        run: scripts/set-version.sh "$TAG"
       # Reproducible build settings (path remapping, SOURCE_DATE_EPOCH): scripts/build-release.sh.
       - name: Build
         run: scripts/build-release.sh
@@ -360,8 +351,8 @@ jobs:
   # Windows(x86_64 MSVC). libghostty-vt는 미리 빌드한 Windows 라이브러리(GNU ABI)를 쓴다.
   # link.exe는 그 라이브러리를 받지 못해(LNK1143) rust-lld로 링크하고, lld가 MSVC·Windows SDK 라이브러리를 찾도록 개발자 환경을 연다.
   build-windows:
-    needs: [version, bump]
-    if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.bump.result == 'success' || needs.bump.result == 'skipped') }}
+    needs: [version, tag]
+    if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
     runs-on: windows-latest
     defaults:
       run:
@@ -376,6 +367,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.version.outputs.tag }}
+      - name: Set the version from the tag
+        run: scripts/set-version.sh "$TAG"
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build
@@ -394,8 +387,8 @@ jobs:
   # Dependency check on the exact tagged source: a release never ships with a known vulnerability
   # (RustSec advisory) or a dependency outside the deny.toml rules.
   deny:
-    needs: [version, bump]
-    if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.bump.result == 'success' || needs.bump.result == 'skipped') }}
+    needs: [version, tag]
+    if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -441,6 +434,7 @@ jobs:
       # CycloneDX SBOM of the Rust dependency tree. It goes in dist before the checksums, so SHA256SUMS.txt and its signature cover it.
       - name: SBOM
         run: |
+          scripts/set-version.sh "$TAG"
           cargo cyclonedx --format json --spec-version 1.5 --override-filename "cozzle-$TAG.cdx"
           mv "cozzle-$TAG.cdx.json" dist/
       - name: Checksums
