@@ -16,7 +16,17 @@ fn main() {
     let template = "assets/macos/Info.plist";
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={template}");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    // Browser features that need the web view's help, named once so the code says what it needs:
+    // `script_world`, a script world page scripts cannot reach (`browser_world*`), and
+    // `page_dialogs`, page alert/confirm/prompt handed to cozzle (`js_dialogs*`).
+    println!("cargo::rustc-check-cfg=cfg(script_world)");
+    println!("cargo::rustc-check-cfg=cfg(page_dialogs)");
+    if matches!(os.as_str(), "macos" | "windows" | "linux") {
+        println!("cargo::rustc-cfg=script_world");
+        println!("cargo::rustc-cfg=page_dialogs");
+    }
+    if os != "macos" {
         return;
     }
     let version = std::env::var("CARGO_PKG_VERSION").unwrap();

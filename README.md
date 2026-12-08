@@ -53,12 +53,12 @@ It is an Agentic Development Environment (ADE), built by team Buzzle in Rust wit
       <h3>Built-in browser</h3>
       <p>Browser tabs use the system web view, and agents drive the same tab you are looking at. They open pages, click, type, read the console and network, and draw boxes, arrows and labels to show what they mean. Sign in once and every tab stays signed in, even after a restart.</p>
       <ul>
-        <li><b>Design Mode</b> (macOS): click an element and describe the change; your agent gets its selector, styles and a screenshot.</li>
+        <li><b>Design Mode</b> (macOS, Windows): click an element and describe the change; your agent gets its selector, styles and a screenshot.</li>
         <li>Device sizes for mobile, tablet, PC and TV, and page tools (WebMCP) when a site offers them to agents.</li>
-        <li>Saved logins stay in the macOS Keychain, or in an encrypted vault on Linux and Windows. Agents can fill them on the exact site but never see them, and after you sign in by hand a bar offers to save the password (macOS).</li>
+        <li>Saved logins stay in the macOS Keychain, or in an encrypted vault on Linux and Windows. Agents can fill them on the exact site but never see them, and after you sign in by hand a bar offers to save the password (macOS, Windows).</li>
         <li>Only you can start a passkey request, never an agent. On macOS this needs a build with Apple's passkey entitlement, which current releases do not have.</li>
         <li>The address bar opens addresses and local files and searches with the engine you choose. Downloads go to your Downloads folder.</li>
-        <li>Extensions (macOS 15.4 or later) and user scripts that only you install, web inspector, zoom, a start page, printing on macOS, and page dialogs as a card in their own tab, so other tabs stay usable (macOS).</li>
+        <li>Extensions (macOS 15.4 or later, Windows) and user scripts that only you install, web inspector, zoom, a start page, printing on macOS, and page dialogs as a card in their own tab, so other tabs stay usable (macOS, Windows).</li>
       </ul>
       <p><a href="docs/wiki/Browser.md">More →</a></p>
     </td>
@@ -302,7 +302,7 @@ On macOS, `scripts/bundle-dev.sh release` builds and opens a development `cozzle
 
 - **macOS** is the primary platform; the team develops on it and uses it every day.
 - **Linux** (x86_64, aarch64) **and Windows** (x86_64) are first-class: CI builds and tests them on every push to `main`, on pull requests and every week. Terminals, agents, Git, files, the browser, **Update Now** (in place, signature checked), keep-awake, notifications and saved logins work as on macOS.
-- **Only on macOS:** Design Mode, browser extensions, page dialog cards, `browser screenshot`, the save-password bar, the request card before agents use saved logins, and the menu bar. On Windows, notifications have no buttons and terminals end when the app quits, because there is no terminal host.
+- **Only on macOS and Windows:** browser extensions. **Only on macOS:** the menu bar and opening an extension's toolbar popup. On Windows, notifications have no buttons and terminals end when the app quits, because there is no terminal host.
 - Agent integration needs zsh, bash or sh. The interface is in English, Korean, Japanese, Simplified Chinese, Spanish, Brazilian Portuguese, German and French; pick one in Settings → General → Language.
 
 Full table: [Platform support](docs/wiki/Platform-Support.md).

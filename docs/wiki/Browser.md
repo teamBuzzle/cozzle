@@ -109,11 +109,11 @@ Settings → Browser → **Logins** keeps a username and password per site. On m
 - An agent fills a saved login with `cozzle browser login --submit`. cozzle fills it only when the tab's site (scheme, host, port) is exactly the saved site, and the agent never sees the password. After a fill, only `snapshot` (field values hidden), `text`, `wait`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and they take only refs or `text:` targets, not CSS selectors. Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot`, is refused. On forms that ask for the username first, cozzle fills the username, goes to the next screen and fills the password in the same call.
 - When you give an agent a site, username and password and ask it to sign in or save them, it saves them with `cozzle browser login save`. The agent can only add new logins. It cannot change, delete or read existing ones; do that yourself in Settings.
 - Each fill and each save appears in Notifications. A save shows "An agent saved a login: <site> · <username>"; click it to open the Logins list.
-- With **Ask before agents use saved logins** on (the default), cozzle asks you in the browser tab before an agent fills or saves an account, once per account until cozzle quits. Linux and Windows have no such request card yet, so there the agent is refused and told to ask you; fill with the key button in the address bar, or turn the setting off.
-- After you sign in by hand on an `https` page, a bar at the top of the tab asks **Save password for <site>?** with **Save**, **Not now** and **Never for this site**. If that username is saved with another password it asks **Update password for <username>?**; if the site has other saved accounts it offers to add this one. The site is the exact origin, like filling. Saving goes to the Keychain and shows in Notifications; if saving fails, the bar stays and shows why. **Never for this site** is kept in `~/.config/cozzle/logins-never.json`; remove a site from the **Never saved** list under Logins. macOS only.[^logins]
+- With **Ask before agents use saved logins** on (the default), cozzle asks you in the browser tab before an agent fills or saves an account, once per account until cozzle quits. The card sits above the page on every system; only a mouse click on **Allow** approves, so a page cannot approve it with forged key presses. The buttons answer only the request the card shows, and **Allow** is ignored for half a second after a new request takes the card. The same request while one is already waiting is refused.
+- After you sign in by hand on an `https` page, a bar at the top of the tab asks **Save password for <site>?** with **Save**, **Not now** and **Never for this site**. If that username is saved with another password it asks **Update password for <username>?**; if the site has other saved accounts it offers to add this one. The site is the exact origin, like filling. Saving goes to the Keychain (the vault on Linux and Windows) and shows in Notifications; if saving fails, the bar stays and shows why. **Never for this site** is kept in `~/.config/cozzle/logins-never.json`; remove a site from the **Never saved** list under Logins.[^logins]
   - cozzle reads the typed password in a separate script world that page scripts and agents cannot reach, and keeps it in memory only until you answer, the tab moves on or closes. It never goes to agents, logs or notifications.
   - No bar when an agent clicked, typed, filled or pressed keys on that page, ran `eval`, `tools` or `call` there, or when a user script or extension runs on it. A password that a script put in the field does not count; only one you typed or pasted does.
-  - On Linux and Windows the webview has no separate script world, so the password could only be read in the page world, which page scripts and agent `eval` share. cozzle does not offer to save there; add logins in Settings.
+  - The password is read in a separate script world, which page scripts cannot reach: a WebKitGTK script world on Linux and a DevTools isolated world on Windows.
 
 ### Passkeys
 
@@ -123,12 +123,13 @@ Only you can start a passkey request. cozzle lets a request through only after y
 
 ## JavaScript dialogs
 
-On macOS, a page's `alert`, `confirm` and `prompt` appear as a card under the address bar of that tab, so other tabs and panes stay usable while the page waits for an answer. The card's first line shows the full origin of the site, such as `https://example.com:8443`. `Enter` answers **OK** and `Esc` answers **Cancel**; a `prompt` card has a text field.[^js-dialogs]
+A page's `alert`, `confirm` and `prompt` appear as a card under the address bar of that tab, so other tabs and panes stay usable while the page waits for an answer. The card's first line shows the full origin of the site, such as `https://example.com:8443`. `Enter` answers **OK** and `Esc` answers **Cancel**; a `prompt` card has a text field.[^js-dialogs]
 
 - When the same origin opens a second dialog, the card shows **Don't show more dialogs from this page**. Clicking it closes the dialog with the default answer, and later dialogs from that origin get the default answer for the rest of the run.
 - Closing the tab answers an open dialog with the default answer.
 - Dialogs from a tab you are not viewing are not shown. They get the default answer: `alert` is ignored, `confirm` returns `false` and `prompt` returns `null`.
-- On Windows and Linux, the web view engine shows its own dialogs.
+- On Windows, cozzle turns off WebView2's own dialogs and shows the same card. `beforeunload` prompts are accepted at once.
+- On Linux WebKitGTK does not say which frame or document opened the dialog. The card names the site of the page that has finished loading, and says "this page" when that page has frames. A dialog that opens while the tab is moving to another page gets the default answer without a card, and the history records it. The leave-page question (`beforeunload`) is the engine's own dialog.
 
 ## Extensions and user scripts
 
@@ -136,7 +137,7 @@ Install, turn on, turn off and delete them in [Settings](Settings.md#extensions)
 
 | Kind | Install | Where it applies |
 |---|---|---|
-| Extension | **Install extension** → choose an extension folder, `.zip` or `.crx` | Every browser tab. macOS 15.4 or later only |
+| Extension | **Install extension** → choose an extension folder, `.zip` or `.crx` | Every browser tab. macOS 15.4 or later and Windows; **Open** (toolbar popup) is macOS only. On Windows a policy that turns extensions off at start keeps them off for the run, and one pushed later drops the loaded extensions at once; until cozzle has confirmed what the browser profile runs, it fills and offers to save on no page |
 | User script | **Install script** → choose a `.user.js` file | Pages that match an `@match` line in the `// ==UserScript==` header and no `@exclude` or `@exclude-match` line. cozzle injects it after the document loads (DOMContentLoaded), also when the page has changed its address within the same site by then. All operating systems |
 
 - An extension with a toolbar action shows its popup with the **Open** button.
@@ -183,7 +184,7 @@ Shapes: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text` and `clea
 
 ## Design Mode
 
-Design Mode lets you show an agent a page element instead of describing it (macOS).
+Design Mode lets you show an agent a page element instead of describing it.
 
 1. Click **Design Mode** in the browser toolbar, or have an agent run `cozzle browser design on`.
 2. Move the pointer over the page. The element under it gets an outline.

@@ -689,7 +689,6 @@
   "logins.edit": "編集",
   "logins.error.bad_site": "サイトのアドレスが無効です。https://example.com の形式で入力してください",
   "logins.error.agent_exists": "このサイトには同じユーザー名のログインがすでにあります。エージェントは変更・削除できないのでユーザーに頼んでください",
-  "logins.error.ask_unavailable": "「エージェントが保存したログインを使う前に確認」がオンで、この OS ではまだ確認できません。鍵ボタンで入力するか設定をオフにするようユーザーに頼んでください",
   "logins.error.duplicate": "このサイトには同じユーザ名のログインがすでにあります",
   "logins.error.keychain_read": "キーチェーンから読み込めませんでした: {error}",
   "logins.error.keychain_save": "キーチェーンに保存できませんでした: {error}",

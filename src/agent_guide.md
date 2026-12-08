@@ -109,7 +109,7 @@ Security rules, because the agent must never hold the user's credentials:
 - After a fill, only `snapshot`, `text`, `wait`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and only with refs or `text:` targets (CSS selectors could probe the password). `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot` are refused. `snapshot` always shows password and code fields as `filled` only.
 - cozzle fills only when the tab's origin (scheme, host, port) exactly matches the saved site; other subdomains or http/https count as other sites (phishing protection), and it checks this again before each step of a multi-step form. It never fills cross-origin iframe forms, pages still loading after `--timeout`, pages where you ran `eval` (`reload`, then `login`), or URLs that user or extension scripts run on (`reload`; if an extension is the cause, ask the user).
 - Each fill is recorded in the in-app notifications. If the user enabled "Ask before agents use saved logins", each account waits for the user's approval the first time after cozzle starts.
-- On Linux and Windows saved logins sit in a vault the user unlocks with a master password. If `login` or `login save` says they are locked, ask the user with `cozzle notify` to unlock them in Settings > Browser > Logins; never ask for the master password, because only the user may type it. If it says the app cannot ask for approval there, ask the user to fill the login with the key button instead.
+- On Linux and Windows saved logins sit in a vault the user unlocks with a master password. If `login` or `login save` says they are locked, ask the user with `cozzle notify` to unlock them in Settings > Browser > Logins; never ask for the master password, because only the user may type it.
 - Check login state with `cozzle browser cookies` (includes HttpOnly) and leave cookies unchanged, because editing or deleting them signs the user out.
 - When you save credentials the user gave you, pass the password only on stdin with `--password-stdin` as shown above, never as an argument, in a file or in a log, because arguments are visible to other processes; do not repeat it back to the user. `login save` only creates new entries (an existing site and username is refused); to edit, delete or read saved passwords, ask the user (Settings > Browser > Logins). Each save is recorded in the in-app notifications; with "Ask before agents use saved logins" on it waits for the user's approval (open the site in a browser tab first), and the first `login` with that account asks again.
 </saved_logins>
@@ -163,7 +163,7 @@ cozzle browser info                       # url of the page shown now (not a loa
 cozzle browser tabs                       # id, url, title, visible, opener
 cozzle browser device <fit|mobile|tablet|pc|tv>
 cozzle browser snapshot [--max 300]       # visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames; pageTools (WebMCP), savedLogin
-cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path (macOS); --full: whole page up to 16000px
+cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path; --full: whole page up to 16000px
 cozzle browser text [--max 8000]          # page text incl. same-origin iframes
 cozzle browser html [css] [--max 20000]   # outerHTML
 cozzle browser click <target>             # target = ref | text:<label> | CSS; returns popup {tab, url} if a window opened
@@ -180,7 +180,7 @@ cozzle browser wait <target|text:...>     # until shown; all waits return url an
 cozzle browser wait --gone <target>
 cozzle browser wait --url <pattern>       # with *: full glob match (*/done); without: substring
 cozzle browser wait --network-idle        # loaded and no fetch/XHR for 0.5 s
-cozzle browser dialog [list]              # open dialog and history (macOS)
+cozzle browser dialog [list]              # open dialog and history
 cozzle browser dialog accept|dismiss [--text <text>]  # answer the open one, else the next one in this tab
 cozzle browser downloads                  # url, saved path, state (OS Downloads folder)
 cozzle browser logins | login [--account <username>] [--submit] | otp [--submit]  # login --submit completes username-first forms; result: submitted|needs-2fa
@@ -195,7 +195,7 @@ cozzle browser call <tool> [json-object] [--max 65536]  # run a WebMCP tool; ret
 cozzle browser eval <js>                  # value as JSON
 cozzle browser storage | cookies | perf   # local/sessionStorage | cookies incl. HttpOnly | load timing
 cozzle browser devtools                   # open the web inspector for the user
-cozzle browser design [on|off]            # Design Mode: the user clicks an element to send you a note (macOS)
+cozzle browser design [on|off]            # Design Mode: the user clicks an element to send you a note
 cozzle browser extensions                 # name, version, enabled, @match
 Tabs and workspaces:
 cozzle status                             # all workspaces and tabs

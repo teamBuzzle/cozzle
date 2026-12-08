@@ -689,7 +689,6 @@
   "logins.edit": "Editar",
   "logins.error.bad_site": "Dirección de sitio no válida. Usa el formato https://example.com",
   "logins.error.agent_exists": "Este sitio ya tiene un inicio de sesión con ese usuario. Los agentes no pueden cambiarlo ni borrarlo; pídeselo al usuario",
-  "logins.error.ask_unavailable": "\"Preguntar antes de que los agentes usen inicios de sesión\" está activado y este sistema aún no puede preguntar. Pide al usuario que lo rellene con el botón de llave o que desactive el ajuste",
   "logins.error.duplicate": "Este sitio ya tiene un inicio de sesión con ese nombre de usuario",
   "logins.error.keychain_read": "No se pudo leer del llavero: {error}",
   "logins.error.keychain_save": "No se pudo guardar en el llavero: {error}",

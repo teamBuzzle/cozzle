@@ -116,8 +116,19 @@ libc = "0.2"
 portable-pty = "0.9"
 
 # Windows file identity for the agent edit log (`ai_edits::file_id`). Already in the dependency tree.
+# Linux script worlds (`browser_world_gtk`), page captures (`page_shot`) and dialog senders
+# (`js_dialogs_gtk`, WebKitGTK 2.40+), in the versions wry already uses; `png` writes the capture and
+# GTK starts before the first web view context (`browser::build_view`).
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "=2.0.1", features = ["v2_40"] }
+cairo-rs = { version = "0.18", features = ["png"] }
+gtk = "0.18"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+# DevTools protocol calls for the isolated script world (`browser_world_win`). Same versions wry uses.
+webview2-com = "0.38"
+windows = "0.61"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

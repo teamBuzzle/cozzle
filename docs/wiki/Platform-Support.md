@@ -40,12 +40,12 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 | Notification sound switch | ✓ | — | — | Not needed: the system's own notification settings decide the sound there |
 | Permissions page (camera, microphone, disk) | ✓ | — | — | Not needed: only macOS asks per app |
 | Terminals survive an app restart | ✓ | ✓ | ✗ | The terminal host needs Unix sockets and passing terminals between processes |
-| Request card before agents use saved logins | ✓ | ✗ | ✗ | The card is drawn by the page dialog code below; until then agents are refused while the setting is on, which is the safe answer |
-| Page dialog cards (`alert`, `confirm`, `prompt`, `browser dialog`) | ✓ | ✗ | ✗ | They hook WKWebView's UI delegate; the other web views show their own dialogs and the web view library does not let cozzle answer them |
-| Save-password bar | ✓ | ✗ | ✗ | It reads the typed password in the separate script world; elsewhere that would mean the page world, which page scripts and agent `eval` share |
-| Design Mode | ✓ | ✗ | ✗ | It runs in a separate script world, which the other web views do not offer; in the page world a page could forge its edits |
-| `browser screenshot` | ✓ | ✗ | ✗ | It uses WKWebView's snapshot call, which the web view library does not offer for the others |
-| Browser extensions | ✓ (15.4+) | ✗ | ✗ | They use WKWebExtension |
+| Request card before agents use saved logins | ✓ | ✓ | ✓ | Drawn by cozzle above the page; only a mouse click approves |
+| Page dialog cards (`alert`, `confirm`, `prompt`, `browser dialog`) | ✓ | ✓ | ✓ | WKWebView's UI delegate, WebKitGTK's `script-dialog` signal, WebView2's `ScriptDialogOpening` with its own dialogs off. On Linux the leave-page question stays the engine's |
+| Save-password bar | ✓ | ✓ | ✓ | It reads the typed password in a separate script world (a WebKitGTK script world on Linux, a DevTools isolated world on Windows), never in the page world that page scripts and agent `eval` share |
+| Design Mode | ✓ | ✓ | ✓ | It runs in the separate script world; in the page world a page could forge its picks |
+| `browser screenshot` | ✓ | ✓ | ✓ | WKWebView's and WebKitGTK's snapshot calls, WebView2's DevTools capture. On Linux `--full` joins captures of the visible page |
+| Browser extensions | ✓ (15.4+) | ✗ | ✓ | WKWebExtension, WebView2 profile extensions (the **Open** button for a toolbar popup is macOS only: WebView2 has no call to open one). WebKitGTK cannot load browser extensions: its only extensions are native libraries loaded into the page process |
 | Passkeys | ✗ (Developer ID builds only) | engine | engine | macOS needs an entitlement Apple grants only with a Developer ID, which the current releases do not have; elsewhere the web view's own support applies |
 | Menu bar, About, Dock icon | ✓ | — | — | macOS concepts; the same commands are in the command palette and shortcuts |
 | Language order from the system | ✓ | ✓ | ✓ | System list, `LANG` |

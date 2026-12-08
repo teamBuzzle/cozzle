@@ -689,7 +689,6 @@
   "logins.edit": "Modifier",
   "logins.error.bad_site": "Adresse de site non valide. Utilisez la forme https://example.com",
   "logins.error.agent_exists": "Ce site a déjà un identifiant avec ce nom d'utilisateur. Les agents ne peuvent pas le modifier ni le supprimer ; demandez à l'utilisateur",
-  "logins.error.ask_unavailable": "« Demander avant que les agents utilisent les identifiants » est activé et ce système ne peut pas encore demander. Demandez à l’utilisateur de remplir avec le bouton clé ou de désactiver le réglage",
   "logins.error.duplicate": "Ce site a déjà un identifiant avec ce nom d’utilisateur",
   "logins.error.keychain_read": "Impossible de lire le trousseau : {error}",
   "logins.error.keychain_save": "Impossible d’enregistrer dans le trousseau : {error}",

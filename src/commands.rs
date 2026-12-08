@@ -44,8 +44,11 @@ const VALUE_FLAGS: &[&str] = &[
 const MAX_UPLOAD: u64 = 25 * 1024 * 1024;
 
 /// `browser screenshot --full`의 최대 높이(CSS 픽셀). 끝없는 페이지에서 그림이 터지지 않게 자른다.
-#[cfg(target_os = "macos")]
+#[cfg(script_world)]
 const MAX_SHOT_HEIGHT: f64 = 16_000.;
+/// The most view-sized pieces `browser screenshot --full` stitches: 16000px in views of 160px or more.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const MAX_SHOT_PIECES: usize = 100;
 
 fn base64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1471,8 +1474,8 @@ impl CozzleApp {
                 }
                 None => Answer::Now(Err("device <fit|mobile|tablet|pc|tv>".into())),
             },
-            "design" if !cfg!(target_os = "macos") => {
-                Answer::Now(Err("design: Design Mode needs macOS".into()))
+            "design" if !cfg!(script_world) => {
+                Answer::Now(Err("design: Design Mode needs macOS or Windows".into()))
             }
             "design" => match args.word(2) {
                 Some("on") if !crate::policy::current().design_mode() => {
@@ -1802,14 +1805,14 @@ impl CozzleApp {
         reply: Reply,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(script_world))]
         {
             let _ = (browser, args, timeout, cx);
             reply
-                .try_send(Err("스크린샷은 macOS에서만 지원합니다".into()))
+                .try_send(Err("screenshot needs macOS or Windows".into()))
                 .ok();
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(script_world)]
         {
             let measure = if let Some(target) = args.flags.get("--selector") {
                 Some(runtime_call("rect", &[json!(target)]))
@@ -1861,21 +1864,34 @@ impl CozzleApp {
                     return;
                 };
                 // 문서 전체를 PDF로 받아 한 장으로 그린다. 안 되면 한 화면씩 스크롤하며 찍어 잇는다.
-                let (sender, shot) = smol::channel::bounded(1);
-                let size = (n("w").min(MAX_SHOT_HEIGHT), n("h").min(MAX_SHOT_HEIGHT));
-                cx.update(|cx| {
-                    browser.read(cx).full_shot(
-                        size,
-                        move |result| {
-                            sender.try_send(result).ok();
-                        },
-                        cx,
-                    )
-                });
-                let result = match shot.recv().await {
-                    Ok(Ok(path)) => Ok((path, n("h") > MAX_SHOT_HEIGHT)),
-                    _ => stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await,
+                #[cfg(not(target_os = "linux"))]
+                let result = {
+                    let (sender, shot) = smol::channel::bounded(1);
+                    let size = (n("w").min(MAX_SHOT_HEIGHT), n("h").min(MAX_SHOT_HEIGHT));
+                    cx.update(|cx| {
+                        browser.read(cx).full_shot(
+                            size,
+                            move |result| {
+                                sender.try_send(result).ok();
+                            },
+                            cx,
+                        )
+                    });
+                    match shot.recv().await {
+                        Ok(Ok(path)) => Ok((path, n("h") > MAX_SHOT_HEIGHT)),
+                        #[cfg(target_os = "macos")]
+                        _ => stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await,
+                        // WebView2 draws the whole document itself; there is nothing to stitch.
+                        #[cfg(target_os = "windows")]
+                        Ok(Err(error)) => Err(error),
+                        #[cfg(target_os = "windows")]
+                        Err(_) => Err("WebView2 did not take the screenshot".into()),
+                    }
                 };
+                // Always in view-sized pieces on Linux: a whole-document snapshot would size its image
+                // from the page, before any cap applies.
+                #[cfg(target_os = "linux")]
+                let result = stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await;
                 let result = result.map(|(path, clipped)| {
                     let mut out = json!({ "path": path.display().to_string() });
                     if clipped {
@@ -1898,12 +1914,12 @@ impl CozzleApp {
         args: &Args,
         cx: &App,
     ) -> Result<Value, String> {
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(page_dialogs))]
         {
             let _ = (browser, args, cx);
-            Err("대화상자 다루기는 macOS에서만 지원합니다".into())
+            Err("dialog needs macOS or Windows".into())
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(page_dialogs)]
         {
             let webview = browser.read(cx).webview_ptr(cx);
             match args.word(2) {
@@ -1929,8 +1945,6 @@ impl CozzleApp {
     /// `browser login|otp [--account 아이디] [--submit]`. 저장한 로그인 정보로 앱이 직접 채운다.
     /// 비밀번호·인증 코드는 에이전트에게 돌려주지 않는다. 지금 탭 origin과 정확히 같은 항목만 쓴다.
     #[allow(clippy::too_many_arguments)]
-    // Elsewhere the ask branch returns early, before the macOS request card code.
-    #[cfg_attr(not(target_os = "macos"), allow(unreachable_code))]
     fn agent_login(
         &mut self,
         otp: bool,
@@ -1975,10 +1989,8 @@ impl CozzleApp {
             }
         };
         let submit = args.has("--submit");
-        #[cfg(target_os = "macos")]
         let (origin, username) = (login.origin.clone(), login.username.clone());
         let target = browser.clone();
-        #[cfg(target_os = "macos")]
         let refusal = reply.clone();
         let ask = self.settings_for(w).browser.agent_login_confirm
             && !crate::logins::agent_allowed(&login.origin, &login.username);
@@ -2044,60 +2056,63 @@ impl CozzleApp {
             run(self, cx);
             return Answer::Later;
         }
-        // There is no request sheet here yet, so asking means refusing: the user fills with the key
-        // button, or turns off "Ask before agents use saved logins".
-        #[cfg(not(target_os = "macos"))]
-        {
-            drop(run);
-            return Answer::Now(Err(crate::i18n::tr("logins.error.ask_unavailable").into()));
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let (sender, answer) = smol::channel::bounded(1);
-
-            browser.read(cx).ask(
-                crate::i18n::tr("app.login.ask_title"),
-                &crate::i18n::tr_args(
-                    if otp {
-                        "app.login.ask_otp"
-                    } else {
-                        "app.login.ask_sign_in"
-                    },
-                    &[("origin", &origin), ("username", &username)],
-                ),
-                &[
-                    crate::i18n::tr("app.login.allow"),
-                    crate::i18n::tr("app.login.deny"),
-                ],
-                move |ok| {
-                    sender.try_send(ok).ok();
-                },
-                cx,
-            );
-            cx.spawn(async move |this, cx| {
-                let ok = answer.recv().await.unwrap_or(false);
-                this.update(cx, |this, cx| {
-                    if ok {
-                        crate::logins::allow_agent(&origin, &username);
-                        run(this, cx);
-                    } else {
-                        refusal
-                            .try_send(Err("사용자가 로그인 정보 사용을 거절했습니다. `cozzle notify`로 사용자에게 직접 로그인을 부탁하세요".into()))
-                            .ok();
-                    }
-                })
-                .ok();
+        let message = crate::i18n::tr_args(
+            if otp {
+                "app.login.ask_otp"
+            } else {
+                "app.login.ask_sign_in"
+            },
+            &[("origin", &origin), ("username", &username)],
+        );
+        let answer = self.ask_login(browser, "app.login.ask_title", message, cx);
+        cx.spawn(async move |this, cx| {
+            // A closed tab drops the request, which counts as a denial.
+            let ok = answer.recv().await.unwrap_or(false);
+            this.update(cx, |this, cx| {
+                if ok {
+                    crate::logins::allow_agent(&origin, &username);
+                    run(this, cx);
+                } else {
+                    refusal
+                        .try_send(Err("사용자가 로그인 정보 사용을 거절했습니다. `cozzle notify`로 사용자에게 직접 로그인을 부탁하세요".into()))
+                        .ok();
+                }
             })
-            .detach();
-        }
+            .ok();
+        })
+        .detach();
         Answer::Later
+    }
+
+    /// Shows an agent's login request as a card above `browser`'s page, and lists it in the in-app
+    /// notifications so a request on a hidden tab is not missed. The answer comes only from a click.
+    fn ask_login(
+        &mut self,
+        browser: &Entity<Browser>,
+        title_key: &'static str,
+        message: String,
+        cx: &mut Context<Self>,
+    ) -> smol::channel::Receiver<bool> {
+        let title = crate::i18n::tr(title_key).to_owned();
+        let tab = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .find(|t| {
+                t.browser
+                    .as_ref()
+                    .is_some_and(|b| b.entity_id() == browser.entity_id())
+            })
+            .map(|t| crate::notify::Target::Tab(t.id));
+        self.push_alert(tab, title.clone(), message.clone(), false);
+        cx.notify();
+        browser.update(cx, |b, cx| b.ask_login(title, message, cx))
     }
 
     /// `browser login save --site <origin> --username <아이디> --password-stdin`.
     /// 에이전트가 사용자에게 받은 로그인을 새로 저장만 한다. 있는 로그인은 바꾸거나 지우지 못한다.
     /// 비밀번호는 CLI가 표준 입력으로 받아 요청의 `secret`으로만 오고, 답·알림·오류에 싣지 않는다.
     /// "에이전트가 로그인 정보를 쓸 때 묻기"가 켜져 있으면 저장도 사용자의 허락을 받는다.
-    #[cfg_attr(not(target_os = "macos"), allow(unreachable_code))]
     fn agent_save_login(
         &mut self,
         args: &Args,
@@ -2137,7 +2152,6 @@ impl CozzleApp {
         let w = self.caller_workspace(caller);
         let ask = self.settings_for(w).browser.agent_login_confirm;
         let (origin, user) = (login.origin.clone(), login.username.clone());
-        #[cfg(target_os = "macos")]
         let (site, username) = (origin.clone(), user.clone());
         let saved = reply.clone();
         let run = move |this: &mut Self, cx: &mut Context<Self>| {
@@ -2160,7 +2174,7 @@ impl CozzleApp {
             run(self, cx);
             return Answer::Later;
         }
-        // 허락 시트는 브라우저 탭 창에 띄운다. 로그인할 사이트를 먼저 열게 한다.
+        // The request card shows above a browser tab, so the site must be open first.
         let Some(browser) = self
             .target_browser(args, caller)
             .and_then(|(w, t)| self.workspaces[w].tabs[t].browser.clone())
@@ -2169,46 +2183,26 @@ impl CozzleApp {
                 "\"에이전트가 로그인 정보를 쓸 때 묻기\"가 켜져 있어 사용자의 허락이 필요합니다. 먼저 `cozzle browser open <로그인 페이지>`로 사이트를 연 뒤 다시 저장하세요".into(),
             ));
         };
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = browser;
-            drop(run);
-            return Answer::Now(Err(crate::i18n::tr("logins.error.ask_unavailable").into()));
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let (sender, answer) = smol::channel::bounded(1);
-            browser.read(cx).ask(
-                crate::i18n::tr("app.login.ask_save_title"),
-                &crate::i18n::tr_args(
-                    "app.login.ask_save",
-                    &[("origin", &site), ("username", &username)],
-                ),
-                &[
-                    crate::i18n::tr("app.login.allow"),
-                    crate::i18n::tr("app.login.deny"),
-                ],
-                move |ok| {
-                    sender.try_send(ok).ok();
-                },
-                cx,
-            );
-            cx.spawn(async move |this, cx| {
-                let ok = answer.recv().await.unwrap_or(false);
-                this.update(cx, |this, cx| {
-                    if ok {
-                        // 저장 허락은 저장에만 쓴다. 채우기는 처음 쓸 때 따로 묻는다.
-                        run(this, cx);
-                    } else {
-                        reply
-                            .try_send(Err("사용자가 로그인 저장을 거절했습니다".into()))
-                            .ok();
-                    }
-                })
-                .ok();
+        let message = crate::i18n::tr_args(
+            "app.login.ask_save",
+            &[("origin", &site), ("username", &username)],
+        );
+        let answer = self.ask_login(&browser, "app.login.ask_save_title", message, cx);
+        cx.spawn(async move |this, cx| {
+            let ok = answer.recv().await.unwrap_or(false);
+            this.update(cx, |this, cx| {
+                if ok {
+                    // This approval covers the save only; the first fill asks again.
+                    run(this, cx);
+                } else {
+                    reply
+                        .try_send(Err("사용자가 로그인 저장을 거절했습니다".into()))
+                        .ok();
+                }
             })
-            .detach();
-        }
+            .ok();
+        })
+        .detach();
         Answer::Later
     }
 
@@ -2363,11 +2357,11 @@ async fn poll(browser: &Entity<Browser>, js: &str, timeout: u64, cx: &mut AsyncA
     }
 }
 
-/// The key `js_dialogs` keeps a tab's dialogs under (`Browser::webview_ptr`); 0 off macOS.
+/// The key `js_dialogs` keeps a tab's dialogs under (`Browser::webview_ptr`); 0 without page dialogs.
 fn webview_key(browser: &Entity<Browser>, cx: &App) -> usize {
-    #[cfg(target_os = "macos")]
+    #[cfg(page_dialogs)]
     return browser.read(cx).webview_ptr(cx);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(page_dialogs))]
     {
         let _ = (browser, cx);
         0
@@ -2629,7 +2623,7 @@ async fn answer_or_dialog(
     webview: usize,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(page_dialogs))]
     let _ = webview;
     let started = std::time::Instant::now();
     loop {
@@ -2645,7 +2639,7 @@ async fn answer_or_dialog(
                 |t| interpret(&t),
             );
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(page_dialogs)]
         if let Some(dialog) = crate::js_dialogs::open_json(webview) {
             return Ok(json!({
                 "ok": true,
@@ -2758,9 +2752,9 @@ async fn drive_login_steps(job: &LoginJob, cx: &mut AsyncApp) -> Result<Value, S
 }
 
 async fn login_steps(job: &LoginJob, code: &str, cx: &mut AsyncApp) -> Result<Value, String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(page_dialogs)]
     let webview = cx.update(|cx| job.browser.read(cx).webview_ptr(cx));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(page_dialogs))]
     let webview = 0;
     let secrets = [job.secret.password.as_str(), job.secret.totp.as_str(), code];
     let deadline = std::time::Instant::now() + Duration::from_millis(job.timeout);
@@ -2882,7 +2876,8 @@ async fn wait_answer(
 
 /// 문서 전체를 한 화면씩 스크롤하며 찍어 한 장으로 잇고, 원래 스크롤 자리로 돌려 둔다.
 /// (경로, 너무 길어 잘랐는지). 화면에 붙어 있는 머리글 같은 요소는 조각마다 다시 찍힌다.
-#[cfg(target_os = "macos")]
+/// The page reports its own sizes, so the number of pieces is capped too.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 async fn stitch_page(
     browser: &Entity<Browser>,
     height: f64,
@@ -2920,7 +2915,8 @@ async fn stitch_page(
             Ok(Err(error)) => break Err(error),
             Err(_) => break Err("화면을 찍지 못했습니다".into()),
         }
-        if actual + view >= total - 1. || actual < top - 1. || view <= 0. {
+        let done = actual + view >= total - 1. || actual < top - 1. || view <= 0.;
+        if done || parts.len() >= MAX_SHOT_PIECES {
             break Ok(());
         }
         top = actual + view;
@@ -3355,7 +3351,7 @@ mod tests {
     }
 
     /// A dialog stops every page script until someone answers it, so the wait reports the dialog.
-    #[cfg(target_os = "macos")]
+    #[cfg(page_dialogs)]
     #[gpui_kit::test]
     fn a_dialog_on_the_page_ends_the_wait_with_the_dialog(cx: &mut gpui_kit::TestAppContext) {
         const WEBVIEW: usize = 0xd1a1;

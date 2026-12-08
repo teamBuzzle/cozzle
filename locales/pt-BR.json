@@ -689,7 +689,6 @@
   "logins.edit": "Editar",
   "logins.error.bad_site": "Endereço de site inválido. Use o formato https://example.com",
   "logins.error.agent_exists": "Este site já tem um login com esse usuário. Agentes não podem alterá-lo nem excluí-lo; peça ao usuário",
-  "logins.error.ask_unavailable": "\"Perguntar antes de agentes usarem logins salvos\" está ligado e este sistema ainda não pode perguntar. Peça ao usuário para preencher com o botão de chave ou desligar a configuração",
   "logins.error.duplicate": "Este site já tem um login com esse nome de usuário",
   "logins.error.keychain_read": "Não foi possível ler das Chaves: {error}",
   "logins.error.keychain_save": "Não foi possível salvar nas Chaves: {error}",
