@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,7 +14,7 @@ use gpui_cn::terminal::{
 };
 use serde_json::{Value, json};
 
-use crate::pty_proto::{self, Frame, VERSION, read_frame, write_frame};
+use crate::pty_proto::{self, Frame, UnixStream, VERSION, read_frame, write_frame};
 
 /// 업데이트로 다시 켜는 중. 이때는 터미널을 닫아도 호스트의 셸을 끝내지 않는다.
 pub static DETACH: AtomicBool = AtomicBool::new(false);
@@ -110,7 +109,8 @@ fn build(
     resources: &Path,
     terminfo: &Path,
 ) -> Spawn {
-    let mut env: std::collections::BTreeMap<String, String> = base.into_iter().collect();
+    let mut env: std::collections::BTreeMap<String, String> =
+        base.into_iter().map(|(k, v)| (env_key(&k), v)).collect();
     let explicit = options.program().map(Path::to_path_buf);
     let program = explicit
         .clone()
@@ -120,17 +120,17 @@ fn build(
         other => other,
     };
     let mut args = options.args().to_vec();
-    let home = env.get("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
+    let home = home_of(&env);
     let cwd = match options.cwd() {
         WorkingDirectory::Path(path) if path.is_dir() => Some(path.clone()),
         WorkingDirectory::Path(_) | WorkingDirectory::Home => home.clone().or(Some("/".into())),
         _ => None,
     };
     for name in gpui_cn::shell::FOREIGN_TERMINAL_ENV {
-        env.remove(*name);
+        env.remove(&env_key(name));
     }
     for name in options.env_remove() {
-        env.remove(name);
+        env.remove(&env_key(name));
     }
     let set = |env: &mut std::collections::BTreeMap<String, String>,
                k: &str,
@@ -202,7 +202,7 @@ fn build(
         _ => {}
     }
     for (k, v) in options.env() {
-        env.insert(k.clone(), v.clone());
+        env.insert(env_key(k), v.clone());
     }
     // A debug test run keeps its isolated HOME: `/usr/bin/login` would reset it to the real one,
     // with the real shell startup files, PATH and agents.
@@ -236,6 +236,28 @@ fn build(
     }
 }
 
+/// The key an environment variable is stored under. Windows names are case-insensitive (`Path` and
+/// `PATH` are one variable), so they are kept in capitals there: otherwise the app's `PATH` with the
+/// cozzle folder and the system's `Path` would both reach the shell, and either could win.
+fn env_key(name: &str) -> String {
+    if cfg!(windows) {
+        name.to_ascii_uppercase()
+    } else {
+        name.to_owned()
+    }
+}
+
+/// The user's home: `HOME`, or `USERPROFILE` on Windows, as a terminal inside the app uses.
+fn home_of(env: &std::collections::BTreeMap<String, String>) -> Option<PathBuf> {
+    let var = |name: &str| env.get(name).filter(|v| !v.is_empty());
+    let home = if cfg!(windows) {
+        var("USERPROFILE").or_else(|| var("HOME"))
+    } else {
+        var("HOME")
+    };
+    home.map(PathBuf::from)
+}
+
 /// 호스트를 쓸 수 있는지: 소켓을 둘 안전한 사용자 폴더가 있다. 없으면 터미널을 앱 안에서 돌린다.
 pub fn available() -> bool {
     pty_proto::private_dir().is_ok()
@@ -260,6 +282,8 @@ fn connect() -> io::Result<UnixStream> {
             }
         }
     };
+    // Windows: only the user (and administrators) can make a socket in that folder.
+    #[cfg(unix)]
     if !pty_proto::peer_ok(pty_proto::peer_uid(&stream), pty_proto::my_uid()) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -280,7 +304,6 @@ fn connect() -> io::Result<UnixStream> {
 
 /// 앱과 따로 도는 호스트를 띄운다. 새 세션으로 떼어 앱이 끝나도 남는다.
 fn start_host() -> io::Result<()> {
-    use std::os::unix::process::CommandExt;
     // 호스트는 앱 실행 파일 옆의 `cozzle-cli`가 띄운다.
     let cli = crate::git_ops::cli_path().ok_or(io::ErrorKind::NotFound)?;
     let mut command = std::process::Command::new(cli);
@@ -289,6 +312,15 @@ fn start_host() -> io::Result<()> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    let mut child = spawn_detached(&mut command)?;
+    // 호스트가 바로 떨어져 나가지 않으므로 기다리지 않는다. 좀비가 남지 않게 뒤에서 거둔다.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+#[cfg(unix)]
+fn spawn_detached(command: &mut std::process::Command) -> io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
     // SAFETY: fork 뒤 exec 전에 setsid만 부른다(async-signal-safe).
     unsafe {
         command.pre_exec(|| {
@@ -296,10 +328,23 @@ fn start_host() -> io::Result<()> {
             Ok(())
         });
     }
-    let mut child = command.spawn()?;
-    // 호스트가 바로 떨어져 나가지 않으므로 기다리지 않는다. 좀비가 남지 않게 뒤에서 거둔다.
-    std::thread::spawn(move || child.wait());
-    Ok(())
+    command.spawn()
+}
+
+/// Windows: no console, and its own process group so the app's Ctrl+C or console close does not reach
+/// it. Leave the app's job if the job allows it, so a launcher that ends its job does not end the
+/// shells; a job that forbids leaving refuses the flag, so then start inside it.
+#[cfg(windows)]
+fn spawn_detached(command: &mut std::process::Command) -> io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    let flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    command
+        .creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB)
+        .spawn()
+        .or_else(|_| command.creation_flags(flags).spawn())
 }
 
 /// 보통으로 끝낼 때: 호스트의 터미널을 모두 닫는다. 호스트가 없으면 아무것도 하지 않는다.
@@ -307,8 +352,8 @@ pub fn shutdown() {
     let Some(socket) = pty_proto::socket_path() else {
         return;
     };
-    // 호스트가 없으면 새로 띄우지 않는다.
-    if !socket.exists() {
+    // 호스트가 없으면 새로 띄우지 않는다. Windows cannot follow a socket file, so do not follow it.
+    if std::fs::symlink_metadata(&socket).is_err() {
         return;
     }
     if let Ok(mut stream) = connect() {
@@ -521,7 +566,8 @@ impl ByteHandle for Handle {
     }
 }
 
-#[cfg(test)]
+/// The shells and paths below are Unix ones.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -792,5 +838,27 @@ mod tests {
         assert!(is_shell("a-very-long-shell-name", "a-very-long-she", &[]));
         // A cut inside a multibyte character must not panic.
         assert!(!is_shell("a셸셸셸셸셸", "zsh", &[]));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    /// The system's `Path` and the app's `PATH` (with the cozzle folder first) are one variable.
+    #[test]
+    fn variables_differing_in_case_are_one() {
+        let options = LocalTerminalOptions::default()
+            .with_program(r"C:\Windows\System32\cmd.exe", Vec::<String>::new())
+            .with_env("PATH", r"C:\cozzle-bin;C:\Windows")
+            .with_cwd(WorkingDirectory::Home);
+        let base = [
+            ("Path".to_owned(), r"C:\Windows".to_owned()),
+            ("UserProfile".to_owned(), r"C:\Users\a".to_owned()),
+        ];
+        let s = build(&options, base, Path::new(r"C:\res"), Path::new(r"C:\ti"));
+        let paths: Vec<_> = s.env.iter().filter(|(k, _)| k.eq_ignore_ascii_case("path")).collect();
+        assert_eq!(paths, [&("PATH".to_owned(), r"C:\cozzle-bin;C:\Windows".to_owned())]);
+        assert_eq!(s.cwd.as_deref(), Some(Path::new(r"C:\Users\a")));
     }
 }

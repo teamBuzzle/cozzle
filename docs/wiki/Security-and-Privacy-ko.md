@@ -219,7 +219,7 @@ macOS에서는 키체인과 코드 서명이 이런 경우를 막아서, macOS�
 | `~/.config/cozzle/browser-session-cookies.plist` | 브라우저 세션 쿠키(macOS). 본인만 읽을 수 있습니다(권한 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | 설치한 확장·사용자 스크립트와 꺼 둔 목록 |
 | `~/.cache/cozzle/avatars-v2/` | 프로필 이미지. 파일 이름은 이메일의 MD5 해시 |
-| `$XDG_RUNTIME_DIR/cozzle/app.json` 또는 `~/Library/Caches/cozzle/pty/app.json` | 지금 켜진 앱의 CLI 주소·토큰·프로세스 번호·켠 시각(권한 600, 폴더 권한 700). cozzle을 끝내면 지웁니다 |
+| `$XDG_RUNTIME_DIR/cozzle/app.json`, `~/Library/Caches/cozzle/pty/app.json` 또는 `%LOCALAPPDATA%\cozzle\pty\app.json` | 지금 켜진 앱의 CLI 주소·토큰·프로세스 번호·켠 시각(권한 600, 폴더 권한 700). cozzle을 끝내면 지웁니다 |
 
 브라우저 쿠키와 사이트 데이터는 설정 → 브라우저 → **고급** → **사이트 데이터** → **지우기…**로 한 번에 지웁니다. 세션 쿠키 파일도 함께 지워집니다.
 

@@ -78,9 +78,7 @@ mod policy;
 #[allow(dead_code)]
 mod program_status;
 mod proxy;
-#[cfg(unix)]
 mod pty_client;
-#[cfg(unix)]
 #[allow(dead_code)]
 mod pty_proto;
 // 앱은 환경 변수 이름만 쓰고, 나머지는 cozzle-cli가 쓴다.

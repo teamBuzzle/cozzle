@@ -220,7 +220,7 @@ When an agent saves a login you gave it (`cozzle browser login save`), the passw
 | `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS). Readable only by you (mode 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | Installed extensions and user scripts, and the list of turned-off items |
 | `~/.cache/cozzle/avatars-v2/` | Avatar images. File names are the MD5 hash of the email |
-| `$XDG_RUNTIME_DIR/cozzle/app.json` or `~/Library/Caches/cozzle/pty/app.json` | The running app's CLI address, token, process ID and start time (mode 600, folder mode 700). Deleted when cozzle quits |
+| `$XDG_RUNTIME_DIR/cozzle/app.json`, `~/Library/Caches/cozzle/pty/app.json` or `%LOCALAPPDATA%\cozzle\pty\app.json` | The running app's CLI address, token, process ID and start time (mode 600, folder mode 700). Deleted when cozzle quits |
 
 To remove all browser cookies and site data at once, use Settings → Browser → **Advanced** → **Site data** → **Clear…**. This also deletes the session cookie file.
 

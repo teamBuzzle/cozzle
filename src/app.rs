@@ -844,10 +844,8 @@ impl CozzleApp {
                 let _ = child.wait();
             }
             // CLI가 끝난 앱의 주소를 찾지 않게 앱 파일을 지운다(새로 켠 앱이 적었으면 둔다).
-            #[cfg(unix)]
             crate::pty_proto::remove_endpoint(std::process::id());
             // 보통으로 끝내면 터미널 호스트의 터미널도 모두 닫는다. 업데이트로 다시 켤 때와 충돌 때만 남는다.
-            #[cfg(unix)]
             if !crate::pty_client::DETACH.load(std::sync::atomic::Ordering::Relaxed) {
                 crate::pty_client::shutdown();
             }
@@ -1948,7 +1946,6 @@ impl CozzleApp {
                                     report = contained;
                                 }
                                 // Claude Code가 OSC 7501로 알린 상태가 훅·세션 파일보다 앞선다.
-                                #[cfg(unix)]
                                 if claude.is_some() && !disowned
                                     && let Some(state) = crate::pty_client::program_status(tab)
                                         .and_then(|(s, k)| {
@@ -2573,12 +2570,9 @@ impl CozzleApp {
                 tab_name(tab).unwrap_or_else(|| tab.kind.label().into())
             })
             .collect();
-        #[cfg(unix)]
         let background = work
             .iter()
             .any(|id| crate::pty_client::session_of(*id).is_some());
-        #[cfg(not(unix))]
-        let background = false;
         let mut answers = vec![PromptButton::ok(tr("app.quit.end_all"))];
         if background {
             answers.push(PromptButton::new(tr("app.quit.background")));
@@ -2616,12 +2610,9 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) {
         self.quitting = true;
-        #[cfg(unix)]
         if background {
             crate::pty_client::DETACH.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        #[cfg(not(unix))]
-        let _ = background;
         self.discard_all();
         match then {
             CloseThen::Window => window.remove_window(),
@@ -4188,7 +4179,7 @@ impl CozzleApp {
             .with_appearance(s.appearance());
         let engine = s.engine();
         let (shell, shell_args) = (s.shell, s.shell_args);
-        let persistent = cfg!(unix) && s.persistent_terminals;
+        let persistent = s.persistent_terminals;
         let root = self.workspaces.get(w).map(|ws| ws.root.clone());
         let Some(tab) = self.workspaces.get_mut(w).and_then(|ws| ws.tabs.get_mut(t)) else {
             return false;
@@ -4275,14 +4266,13 @@ impl CozzleApp {
         };
         #[cfg(not(test))]
         let terminal = match Self::host_source(tab, &options, replay_file, persistent) {
-            #[cfg(unix)]
             Some(inner) => {
                 let source = crate::term_activity::Tap { tab: id, inner };
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime());
                 cx.new(|cx| TerminalState::new(engine, config, window, cx))
             }
-            _ => {
+            None => {
                 let inner = gpui_cn::terminal::LocalPty::new(options.clone());
                 let source = crate::term_activity::Tap { tab: id, inner };
                 // TerminalState::local과 같은 엔진이다.
@@ -4311,7 +4301,6 @@ impl CozzleApp {
 
     /// 터미널 호스트에 띄울 터미널. 꺼져 있거나 셸 환경을 만들지 못하면 None(앱 안에서 띄운다).
     /// 지난번 터미널 번호가 있으면 다시 붙고, 그새 끝났으면 복원 입력으로 새로 띄운다.
-    #[cfg(unix)]
     #[cfg_attr(test, allow(dead_code))]
     fn host_source(
         tab: &mut crate::workspace::Tab,
@@ -4333,20 +4322,8 @@ impl CozzleApp {
         })
     }
 
-    #[cfg(not(unix))]
-    #[cfg_attr(test, allow(dead_code))]
-    fn host_source(
-        _: &mut crate::workspace::Tab,
-        _: &LocalTerminalOptions,
-        _: Option<PathBuf>,
-        _: bool,
-    ) -> Option<()> {
-        None
-    }
-
     /// 이 탭 터미널의 호스트 번호. 아직 띄우지 않은 탭은 지난번 번호.
     fn host_session(tab: &crate::workspace::Tab) -> Option<u64> {
-        #[cfg(unix)]
         if let Some(id) = crate::pty_client::session_of(tab.id) {
             return Some(id);
         }
@@ -8831,7 +8808,6 @@ impl CozzleApp {
                     Ok(()) => {
                         this.discard_all();
                         // 터미널 호스트의 셸은 끝내지 않고 둔다. 다시 켠 앱이 다시 붙는다.
-                        #[cfg(unix)]
                         crate::pty_client::DETACH.store(true, std::sync::atomic::Ordering::Relaxed);
                         cx.quit();
                     }
@@ -9057,25 +9033,7 @@ impl CozzleApp {
         } else if cfg!(target_os = "linux") {
             crate::agent_state::linux_inhibit("idle:sleep", std::process::id()).spawn()
         } else if cfg!(windows) {
-            // SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) holds
-            // while this helper lives; it ends with cozzle (Wait-Process) or when killed.
-            let mut c = std::process::Command::new("powershell");
-            c.args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                concat!(
-                    "$k = Add-Type -Name Power -Namespace Cozzle -PassThru -MemberDefinition ",
-                    "'[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);';",
-                    "[void]$k::SetThreadExecutionState([uint32]2147483651);",
-                    "Wait-Process -Id $env:COZZLE_PID",
-                ),
-            ])
-            .env("COZZLE_PID", &pid);
-            // CREATE_NO_WINDOW: no console window flashes up from the windowed app.
-            #[cfg(windows)]
-            std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
-            c.spawn()
+            crate::agent_state::windows_awake(true, std::process::id()).spawn()
         } else {
             return;
         };
