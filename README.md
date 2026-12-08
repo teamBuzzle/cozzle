@@ -53,12 +53,12 @@ It is an Agentic Development Environment (ADE), built by team Buzzle in Rust wit
       <h3>Built-in browser</h3>
       <p>Browser tabs use the system web view, and agents drive the same tab you are looking at. They open pages, click, type, read the console and network, and draw boxes, arrows and labels to show what they mean. Sign in once and every tab stays signed in, even after a restart.</p>
       <ul>
-        <li><b>Design Mode</b> (macOS, Windows): click an element and describe the change; your agent gets its selector, styles and a screenshot.</li>
+        <li><b>Design Mode</b>: click an element and describe the change; your agent gets its selector, styles and a screenshot.</li>
         <li>Device sizes for mobile, tablet, PC and TV, and page tools (WebMCP) when a site offers them to agents.</li>
-        <li>Saved logins stay in the macOS Keychain, or in an encrypted vault on Linux and Windows. Agents can fill them on the exact site but never see them, and after you sign in by hand a bar offers to save the password (macOS, Windows).</li>
+        <li>Saved logins stay in the macOS Keychain, or in an encrypted vault on Linux and Windows. Agents can fill them on the exact site but never see them, and after you sign in by hand a bar offers to save the password.</li>
         <li>Only you can start a passkey request, never an agent. On macOS this needs a build with Apple's passkey entitlement, which current releases do not have.</li>
         <li>The address bar opens addresses and local files and searches with the engine you choose. Downloads go to your Downloads folder.</li>
-        <li>Extensions (macOS 15.4 or later, Windows) and user scripts that only you install, web inspector, zoom, a start page, printing on macOS, and page dialogs as a card in their own tab, so other tabs stay usable (macOS, Windows).</li>
+        <li>Extensions (macOS 15.4 or later, Windows) and user scripts that only you install, web inspector, zoom, a start page, printing on macOS, and page dialogs as a card in their own tab, so other tabs stay usable.</li>
       </ul>
       <p><a href="docs/wiki/Browser.md">More →</a></p>
     </td>
