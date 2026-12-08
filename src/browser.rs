@@ -126,6 +126,8 @@ enum Notice {
     Moved,
     /// The main frame committed a new document.
     Committed,
+    /// The page's web content process ended (memory pressure, long idle, crash); the page is blank.
+    PageEnded,
     Title(String),
     /// (페이지 origin, PNG 바이트)
     Favicon(String, Vec<u8>),
@@ -741,6 +743,13 @@ pub struct Browser {
     /// 페이지 파비콘(PNG)과 그 페이지 origin. 주소가 다른 origin으로 바뀌면 쓰지 않는다.
     /// 주소 소식은 iframe 이동에도 와서, 그때 지우면 파비콘이 사라진 채 남는다.
     favicon: Option<(String, Arc<Image>)>,
+    /// The last address the web view reported. Kept for when its page process ends and the web view
+    /// reports no address, so the address bar and saved tabs keep it and the page can be reloaded.
+    last_url: String,
+    /// The page process ended while the tab was hidden; reload when it is shown.
+    page_ended: bool,
+    /// When this tab last reloaded a lost page, for the loop guard (`may_reload_lost_page`).
+    lost_reloads: Vec<std::time::Instant>,
     shown: bool,
     device: Device,
     device_menu: bool,
@@ -801,6 +810,7 @@ impl Browser {
         let clicks = notices.clone();
         let opener = notices.clone();
         let loads = notices.clone();
+        let ended = notices.clone();
         #[cfg(page_dialogs)]
         let dialogs = notices.clone();
         #[cfg(script_world)]
@@ -943,7 +953,9 @@ impl Browser {
         {
             use wry::WebViewExtMacOS as _;
             let webview = view.raw().webview();
-            crate::browser_nav::attach(&webview);
+            crate::browser_nav::attach(&webview, move || {
+                ended.try_send(Notice::PageEnded).ok();
+            });
             let js = private_script(WORLD_POST);
             crate::browser_world::install(&webview, &js, include_str!("login_capture.js"), move |m| {
                 if let Some(notice) = world_notice(m.private, m.login, m.body, &m.frame_url, m.main) {
@@ -965,13 +977,25 @@ impl Browser {
             .ok();
         }
         #[cfg(target_os = "windows")]
-        install_windows_hooks(&view, &private_script(WORLD_POST), move |notice| {
-            world_notices.try_send(notice).ok();
-        });
+        {
+            install_windows_hooks(&view, &private_script(WORLD_POST), move |notice| {
+                world_notices.try_send(notice).ok();
+            });
+            let watched = on_page_end_windows(&view, move || {
+                ended.try_send(Notice::PageEnded).ok();
+            });
+            if let Err(error) = watched {
+                eprintln!("cozzle: this tab will not reload by itself if its page process ends: {error}");
+            }
+        }
         #[cfg(target_os = "linux")]
         {
+            use webkit2gtk::WebViewExt as _;
             use wry::WebViewExtUnix as _;
             let webview = view.raw().webview();
+            webview.connect_web_process_terminated(move |_, _| {
+                ended.try_send(Notice::PageEnded).ok();
+            });
             let js = private_script(WORLD_POST);
             let worlds = world::install(&webview, &js, include_str!("login_capture.js"), move |m| {
                 if let Some(notice) = world_notice(m.private, m.login, m.body, &m.frame_url, m.main) {
@@ -1059,6 +1083,9 @@ impl Browser {
         #[cfg(page_dialogs)]
         cx.on_release(|this: &mut Self, cx| crate::js_dialogs::forget(this.webview_ptr(cx)))
             .detach();
+        #[cfg(target_os = "macos")]
+        cx.on_release(|this: &mut Self, cx| crate::browser_nav::forget(this.webview_ptr(cx)))
+            .detach();
         let pump = cx.spawn_in(window, async move |this, cx| {
             while let Ok(notice) = inbox.recv().await {
                 let applied = this.update_in(cx, |this, window, cx| {
@@ -1067,6 +1094,13 @@ impl Browser {
                         Notice::Committed => {
                             crate::browser_data::save_soon(cx);
                             this.page_moved(true, cx);
+                        }
+                        Notice::PageEnded => {
+                            this.page_ended = true;
+                            if this.shown {
+                                this.restore_lost_page(cx);
+                            }
+                            this.sync_address(window, cx);
                         }
                         Notice::Submitted(mut sign_in) => {
                             // The address the tab shows, which follows in-page moves; the frame's
@@ -1077,6 +1111,7 @@ impl Browser {
                         Notice::Moved => {
                             // 이동 요청 주소가 아니라 실제로 연 문서 주소를 쓴다. 요청은 iframe 이동이거나
                             // 취소·실패할 수 있어, 그 주소를 쓰면 문서는 그대로인데 주소만 바뀐다.
+                            this.remember_url(cx);
                             let url = this.url(cx);
                             let moved = this.logins.first().is_some_and(|l| {
                                 crate::logins::origin_of(&url).as_deref() != Some(&l.origin)
@@ -1093,6 +1128,7 @@ impl Browser {
                                     .timer(std::time::Duration::from_millis(300))
                                     .await;
                                 this.update_in(cx, |this, window, cx| {
+                                    this.remember_url(cx);
                                     this.sync_address(window, cx)
                                 })
                                 .ok();
@@ -1160,6 +1196,9 @@ impl Browser {
             focus: cx.focus_handle(),
             title: None,
             favicon: None,
+            last_url: String::new(),
+            page_ended: false,
+            lost_reloads: Vec::new(),
             shown: true,
             device: Device::Fit,
             device_menu: false,
@@ -1198,6 +1237,30 @@ impl Browser {
             self.address
                 .update(cx, |input, cx| input.set_value(url, window, cx));
         }
+    }
+
+    /// Keeps the address the web view reports now, if it reports one.
+    fn remember_url(&mut self, cx: &App) {
+        let url = self.page_url(cx);
+        if !url.is_empty() {
+            self.last_url = url;
+        }
+    }
+
+    /// Opens the last address again when the page process ended or the web view lost its page,
+    /// unless that happened too often lately: a page that keeps ending its process would loop.
+    fn restore_lost_page(&mut self, cx: &mut Context<Self>) {
+        let ended = std::mem::take(&mut self.page_ended);
+        let page = self.page_url(cx);
+        if !should_restore(ended, &page, self.loading(cx), &self.last_url) {
+            return;
+        }
+        if !may_reload_lost_page(&mut self.lost_reloads, std::time::Instant::now()) {
+            eprintln!("cozzle: a tab's page process keeps ending; it waits for a manual reload");
+            return;
+        }
+        let url = self.last_url.clone();
+        self.navigate(&url, cx);
     }
 
     pub fn reload(&self, cx: &App) -> Navigation {
@@ -1924,7 +1987,13 @@ impl Browser {
 
     /// 지금 문서의 주소. 아직 열고 있는(commit 전) 주소가 아니라 실제로 보이는 문서의 주소이고,
     /// 같은 문서 안 이동(#, pushState)은 따른다. 열던 이동이 취소·실패해도 주소가 앞서가지 않는다.
+    /// When the web view reports no address (its page process ended), the last address it reported.
     pub fn url(&self, cx: &App) -> String {
+        shown_url(self.page_url(cx), &self.last_url)
+    }
+
+    /// The address the web view reports, empty when it has none.
+    fn page_url(&self, cx: &App) -> String {
         #[cfg(target_os = "macos")]
         if let Some(url) = crate::browser_nav::committed_url(&self.webview(cx)) {
             return url;
@@ -2041,8 +2110,12 @@ impl Browser {
     /// 타이머·rAF를 늦춰, 에이전트가 뒤에서 다루는 탭이 느려진다. 다시 보일 때는 그리기가 자리를 되돌린다.
     /// 치울 때 키 입력 자리를 앱 화면으로 돌리는데(focus_parent), 키 입력이 이 페이지에
     /// 있지 않았으면(다른 칸의 페이지에서 치는 중이면) 그 자리를 그대로 둔다.
-    pub fn set_shown(&mut self, shown: bool, cx: &App) {
+    /// A tab whose page process ended while hidden reloads its page when shown.
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.shown != shown {
+            if shown {
+                self.restore_lost_page(cx);
+            }
             self.shown = shown;
             let view = self.view.read(cx);
             #[cfg(target_os = "macos")]
@@ -3473,6 +3546,33 @@ fn keep_visible_when_covered(view: &WebView) {
 
 /// Puts cozzle's script and the sign-in capture in their DevTools worlds and hands page dialogs to
 /// `js_dialogs`. A tab where WebView2 refuses keeps working without them, and the log says so.
+/// Calls `ended` when the page's render process exits; WebView2 then shows its own error page.
+#[cfg(target_os = "windows")]
+fn on_page_end_windows(view: &WebView, ended: impl Fn() + 'static) -> windows::core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        ICoreWebView2ProcessFailedEventArgs,
+    };
+    use wry::WebViewExtWindows as _;
+    let handler = webview2_com::ProcessFailedEventHandler::create(Box::new(
+        move |_, args: Option<ICoreWebView2ProcessFailedEventArgs>| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            // SAFETY: WebView2 event args, read on the UI thread during the event.
+            unsafe { args.ProcessFailedKind(&mut kind)? };
+            // Other kinds are iframes, helper processes or the whole browser process, which a
+            // reload of this page does not bring back.
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                ended();
+            }
+            Ok(())
+        },
+    ));
+    let mut token = 0i64;
+    // SAFETY: WebView2 public API on the UI thread. The web view keeps the handler alive.
+    unsafe { view.raw().webview().add_ProcessFailed(&handler, &mut token) }
+}
+
 #[cfg(target_os = "windows")]
 fn install_windows_hooks(view: &WebView, private_js: &str, deliver: impl Fn(Notice) + 'static) {
     use windows::core::Interface as _;
@@ -3649,6 +3749,36 @@ fn is_browsable(url: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://") || lower == "about:blank"
 }
 
+/// The address a tab shows: the web view's, or the last one it reported when it reports none.
+fn shown_url(page: String, last: &str) -> String {
+    if page.is_empty() { last.to_owned() } else { page }
+}
+
+/// Whether a tab should open `last` again: its page process ended, or (in case that notice was
+/// missed) the web view shows no page while nothing loads. Only web and file pages are reopened.
+fn should_restore(ended: bool, page: &str, loading: bool, last: &str) -> bool {
+    let lower = last.to_ascii_lowercase();
+    let reopenable = lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("file://");
+    let page_gone = (page.is_empty() || page.eq_ignore_ascii_case("about:blank")) && !loading;
+    reopenable && (ended || page_gone)
+}
+
+/// Reloads of a lost page allowed within `LOST_RELOAD_WINDOW`; past that the tab waits for the user.
+const LOST_RELOADS: usize = 3;
+const LOST_RELOAD_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Notes a reload of a lost page at `now` and says whether it may go ahead.
+fn may_reload_lost_page(recent: &mut Vec<std::time::Instant>, now: std::time::Instant) -> bool {
+    recent.retain(|at| now.duration_since(*at) < LOST_RELOAD_WINDOW);
+    if recent.len() >= LOST_RELOADS {
+        return false;
+    }
+    recent.push(now);
+    true
+}
+
 /// file:// 주소가 든 폴더 주소(끝에 `/`). 로컬 파일이 아니면 None.
 fn file_root(url: &str) -> Option<String> {
     let url = url.trim().split(['?', '#']).next()?;
@@ -3769,6 +3899,37 @@ mod tests {
         SearchEngine, address_to_url, base64_decode, fit, origin_of, page_favicon, page_message,
         same_origin,
     };
+
+    #[test]
+    fn lost_page_keeps_its_address_and_reloads_without_looping() {
+        use super::{LOST_RELOAD_WINDOW, may_reload_lost_page, should_restore, shown_url};
+        use std::time::{Duration, Instant};
+        let last = "https://example.com/a";
+        // The web view reports no address once its page process ended.
+        assert_eq!(shown_url(String::new(), last), last);
+        assert_eq!(shown_url("https://example.com/b".into(), last), "https://example.com/b");
+        // Ended: reload even if the web view still names a page (WebView2 shows its error page).
+        assert!(should_restore(true, last, false, last));
+        // Missed notice: a blank web view with a known page is restored, unless it is loading.
+        assert!(should_restore(false, "", false, last));
+        assert!(should_restore(false, "about:blank", false, last));
+        assert!(!should_restore(false, "", true, last));
+        assert!(!should_restore(false, last, false, last));
+        // Nothing to reopen: a new tab, or a page that was blank on purpose.
+        assert!(!should_restore(true, "", false, ""));
+        assert!(!should_restore(true, "", false, "about:blank"));
+        assert!(should_restore(true, "", false, "file:///tmp/a.html"));
+
+        let start = Instant::now();
+        let mut recent = Vec::new();
+        for i in 0..3 {
+            assert!(may_reload_lost_page(&mut recent, start + Duration::from_secs(i)));
+        }
+        // A page that keeps ending its process stops reloading by itself...
+        assert!(!may_reload_lost_page(&mut recent, start + Duration::from_secs(5)));
+        // ...until the window has passed.
+        assert!(may_reload_lost_page(&mut recent, start + LOST_RELOAD_WINDOW + Duration::from_secs(3)));
+    }
 
     #[test]
     fn login_asks_answer_in_order_only_by_click_and_deny_when_dropped() {
