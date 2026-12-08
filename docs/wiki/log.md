@@ -2,6 +2,7 @@
 
 ## 2026-12-08
 
+* **Fix**: Browser (EN and KO): Reload on a tab left blank after its page process ended opens the tab's address again; it used to reload the empty page and do nothing. On macOS the Reload button shows a loading icon while a page loads, so a reload of the same page no longer looks like nothing happened.
 * **Fix**: Browser (EN and KO): a tab whose page process ended (memory pressure, long idle, crash) no longer stays blank with an empty address bar. It keeps its address, in the address bar and in saved tabs, and reloads the page at once if it is the tab you see, or when you open it next. A page that ends its process more than three times in a minute is left for you to reload. macOS, Linux and Windows.
 * **Fix**: Checkpoints (Side Panels) no longer miss a file that was rewritten with the same size within about a second of the last index write: the temporary index keeps the user's index time, so Git rechecks such files instead of trusting their old file stats (seen on Linux).
 * **Update**: Reliability and Supply Chain (EN and KO): CI runs the macOS build, Clippy and tests in one job (hosted macOS runners are scarce, and waiting jobs were cancelled before they started); a new push cancels only an older pull request run, so every `main` commit keeps its own result.

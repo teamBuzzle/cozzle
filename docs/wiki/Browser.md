@@ -210,7 +210,7 @@ Everything from the page is cut to a fixed length and put between marker lines t
 - Downloads go to your Downloads folder. When a file with the same name exists, the new one gets a number (`name (1).ext`), and `cozzle browser downloads` shows that final path.
 - A tab you can see in cozzle keeps running animations and transitions even when another window covers cozzle, so agents can work on it while you use another app.
 - After a restart, browser tabs restore their `http` and `https` addresses.
-- The system can end a page's process, for example under memory pressure or after the page sat unused for a long time. The tab keeps its address, and the page reloads at once if you are looking at it, or when you next open the tab. If the page keeps ending its process (more than three times in a minute), the tab waits for you to reload it.
+- The system can end a page's process, for example under memory pressure or after the page sat unused for a long time. The tab keeps its address, and the page reloads at once if you are looking at it, or when you next open the tab. If the page keeps ending its process (more than three times in a minute), the tab waits for you to reload it. Reload (button, ⌘R or `cozzle browser reload`) on such a blank tab opens its address again. On macOS the Reload button turns into a loading icon while a page loads.
 - If cozzle cannot create the web view, the tab stays a browser tab and shows the reason with **Retry**, and a notification says so. Terminals, files and Git keep working.
 
 ## Linux rendering

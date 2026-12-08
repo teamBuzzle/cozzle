@@ -750,6 +750,8 @@ pub struct Browser {
     page_ended: bool,
     /// When this tab last reloaded a lost page, for the loop guard (`may_reload_lost_page`).
     lost_reloads: Vec<std::time::Instant>,
+    /// A redraw is queued to see whether the page finished loading.
+    loading_redraw: bool,
     shown: bool,
     device: Device,
     device_menu: bool,
@@ -1074,6 +1076,7 @@ impl Browser {
                 if let InputEvent::PressEnter { .. } = event {
                     let text = input.read(cx).value().to_string();
                     this.navigate(&text, cx);
+                    cx.notify();
                     // 주소를 연 뒤에는 입력 칸에서 빠져나와 페이지를 본다.
                     this.focus.focus(window, cx);
                 }
@@ -1199,6 +1202,7 @@ impl Browser {
             last_url: String::new(),
             page_ended: false,
             lost_reloads: Vec::new(),
+            loading_redraw: false,
             shown: true,
             device: Device::Fit,
             device_menu: false,
@@ -1263,7 +1267,28 @@ impl Browser {
         self.navigate(&url, cx);
     }
 
+    /// The web view sends no notice when a load ends, so redraw until it has.
+    fn redraw_while_loading(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.loading_redraw, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LOADING_REDRAW).await;
+            this.update(cx, |this, cx| {
+                this.loading_redraw = false;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn reload(&self, cx: &App) -> Navigation {
+        // After its page process ended the tab holds about:blank, and reloading that shows nothing.
+        let page = self.page_url(cx);
+        if should_restore(false, &page, false, &self.last_url) {
+            return self.load(&self.last_url, cx);
+        }
         #[cfg(target_os = "macos")]
         return crate::browser_nav::reload(&self.webview(cx));
         #[cfg(not(target_os = "macos"))]
@@ -1926,6 +1951,10 @@ impl Browser {
     /// 주소를 연다. 주소 칸은 미리 바꾸지 않는다. 이동이 취소·실패하면 문서는 그대로인데
     /// 주소만 바뀐 채 남기 때문이다. 실제로 문서가 바뀌면(commit) 주소 칸을 맞춘다.
     pub fn navigate(&mut self, url: &str, cx: &mut Context<Self>) -> Navigation {
+        self.load(url, cx)
+    }
+
+    fn load(&self, url: &str, cx: &App) -> Navigation {
         let url = address_to_url(url, self.search);
         // 로컬 파일은 사용자·에이전트가 연 것만, 그 폴더 안에서만 연다. 이동 허락은 웹뷰가 묻기 전에 둔다.
         self.allow_files(file_root(&url));
@@ -1950,7 +1979,7 @@ impl Browser {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            self.view.update(cx, |view, _| view.load_url(&url));
+            self.view.read(cx).raw().load_url(&url).ok();
             Navigation {
                 started: true,
                 expect: Some(url),
@@ -2702,6 +2731,11 @@ impl Browser {
 impl Render for Browser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hints = self.hints;
+        // Shown so Reload visibly does something even when the same page comes back at once.
+        let loading = self.loading(cx);
+        if loading {
+            self.redraw_while_loading(cx);
+        }
         let button = |id: &'static str, name: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -2820,8 +2854,15 @@ impl Render for Browser {
                             .on_click(cx.listener(|this, _, _, cx| drop(this.forward(cx)))),
                     )
                     .child(
-                        button("browser-reload", "rotate-cw", tr("shortcuts.reload"))
-                            .on_click(cx.listener(|this, _, _, cx| drop(this.reload(cx)))),
+                        button(
+                            "browser-reload",
+                            if loading { "loader" } else { "rotate-cw" },
+                            tr("shortcuts.reload"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            drop(this.reload(cx));
+                            cx.notify();
+                        })),
                     )
                     .when(self.login_menu, |bar| {
                         bar.child(
@@ -3768,6 +3809,8 @@ fn should_restore(ended: bool, page: &str, loading: bool, last: &str) -> bool {
 /// Reloads of a lost page allowed within `LOST_RELOAD_WINDOW`; past that the tab waits for the user.
 const LOST_RELOADS: usize = 3;
 const LOST_RELOAD_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+/// How often the toolbar checks whether a page finished loading.
+const LOADING_REDRAW: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// Notes a reload of a lost page at `now` and says whether it may go ahead.
 fn may_reload_lost_page(recent: &mut Vec<std::time::Instant>, now: std::time::Instant) -> bool {
