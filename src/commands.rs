@@ -46,6 +46,9 @@ const MAX_UPLOAD: u64 = 25 * 1024 * 1024;
 /// `browser screenshot --full`의 최대 높이(CSS 픽셀). 끝없는 페이지에서 그림이 터지지 않게 자른다.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 const MAX_SHOT_HEIGHT: f64 = 16_000.;
+/// The most view-sized pieces `browser screenshot --full` stitches: 16000px in views of 160px or more.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const MAX_SHOT_PIECES: usize = 100;
 
 fn base64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1861,27 +1864,28 @@ impl CozzleApp {
                     return;
                 };
                 // 문서 전체를 PDF로 받아 한 장으로 그린다. 안 되면 한 화면씩 스크롤하며 찍어 잇는다.
-                let (sender, shot) = smol::channel::bounded(1);
-                let size = (n("w").min(MAX_SHOT_HEIGHT), n("h").min(MAX_SHOT_HEIGHT));
-                cx.update(|cx| {
-                    browser.read(cx).full_shot(
-                        size,
-                        move |result| {
-                            sender.try_send(result).ok();
-                        },
-                        cx,
-                    )
-                });
-                let result = match shot.recv().await {
-                    Ok(Ok(path)) => Ok((path, n("h") > MAX_SHOT_HEIGHT)),
-                    #[cfg(target_os = "macos")]
-                    _ => stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await,
-                    // The Linux capture already holds the whole document.
-                    #[cfg(not(target_os = "macos"))]
-                    Ok(Err(error)) => Err(error),
-                    #[cfg(not(target_os = "macos"))]
-                    Err(_) => Err("화면을 찍지 못했습니다".into()),
+                #[cfg(target_os = "macos")]
+                let result = {
+                    let (sender, shot) = smol::channel::bounded(1);
+                    let size = (n("w").min(MAX_SHOT_HEIGHT), n("h").min(MAX_SHOT_HEIGHT));
+                    cx.update(|cx| {
+                        browser.read(cx).full_shot(
+                            size,
+                            move |result| {
+                                sender.try_send(result).ok();
+                            },
+                            cx,
+                        )
+                    });
+                    match shot.recv().await {
+                        Ok(Ok(path)) => Ok((path, n("h") > MAX_SHOT_HEIGHT)),
+                        _ => stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await,
+                    }
                 };
+                // Always in view-sized pieces: a whole-document capture would size its image from
+                // the page, before any cap applies.
+                #[cfg(target_os = "linux")]
+                let result = stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await;
                 let result = result.map(|(path, clipped)| {
                     let mut out = json!({ "path": path.display().to_string() });
                     if clipped {
@@ -2866,7 +2870,8 @@ async fn wait_answer(
 
 /// 문서 전체를 한 화면씩 스크롤하며 찍어 한 장으로 잇고, 원래 스크롤 자리로 돌려 둔다.
 /// (경로, 너무 길어 잘랐는지). 화면에 붙어 있는 머리글 같은 요소는 조각마다 다시 찍힌다.
-#[cfg(target_os = "macos")]
+/// The page reports its own sizes, so the number of pieces is capped too.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 async fn stitch_page(
     browser: &Entity<Browser>,
     height: f64,
@@ -2904,7 +2909,8 @@ async fn stitch_page(
             Ok(Err(error)) => break Err(error),
             Err(_) => break Err("화면을 찍지 못했습니다".into()),
         }
-        if actual + view >= total - 1. || actual < top - 1. || view <= 0. {
+        let done = actual + view >= total - 1. || actual < top - 1. || view <= 0.;
+        if done || parts.len() >= MAX_SHOT_PIECES {
             break Ok(());
         }
         top = actual + view;

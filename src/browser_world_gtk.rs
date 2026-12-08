@@ -127,16 +127,14 @@ pub fn install(
 pub fn eval_in_world(webview: &WebView, js: &str, world: &str) -> smol::channel::Receiver<String> {
     let (sender, receiver) = smol::channel::bounded(1);
     let fail = |e: &str| serde_json::json!({ "ok": false, "error": e }).to_string();
-    webview.run_javascript_in_world(
+    webview.evaluate_javascript(
         js,
-        world,
+        Some(world),
+        None,
         None::<&webkit2gtk::gio::Cancellable>,
         move |result| {
             let text = match result {
-                Ok(result) => result
-                    .js_value()
-                    .map(|value| value.to_string())
-                    .unwrap_or_else(|| fail("the script did not answer")),
+                Ok(value) => value.to_string(),
                 Err(error) => fail(&format!("the script failed: {error}")),
             };
             sender.try_send(text).ok();

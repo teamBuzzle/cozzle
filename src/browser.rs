@@ -1264,22 +1264,18 @@ impl Browser {
         let z = self.zoom;
         let rect = rect.map(|(x, y, w, h)| (x * z, y * z, w * z, h * z));
         let webview = self.view.read(cx).raw().webview();
-        crate::page_shot::take(&webview, webkit2gtk::SnapshotRegion::Visible, rect, done);
+        crate::page_shot::take(&webview, rect, done);
     }
 
-    /// The whole document, cut to `(w, h)` CSS pixels from its top left, in one PNG.
+    /// The visible page as an image, a piece of a stitched whole-page capture.
     #[cfg(target_os = "linux")]
-    pub fn full_shot(
+    pub fn capture(
         &self,
-        (w, h): (f64, f64),
-        done: impl FnOnce(Result<std::path::PathBuf, String>) + 'static,
+        done: impl FnOnce(Result<crate::page_shot::Image, String>) + 'static,
         cx: &App,
     ) {
         use wry::WebViewExtUnix as _;
-        let z = self.zoom;
-        let webview = self.view.read(cx).raw().webview();
-        let region = webkit2gtk::SnapshotRegion::FullDocument;
-        crate::page_shot::take(&webview, region, Some((0., 0., w * z, h * z)), done);
+        crate::page_shot::capture(&self.view.read(cx).raw().webview(), done);
     }
 
     /// 화면을 PNG로 찍는다. `rect`는 웹뷰 화면 기준 CSS 픽셀(x, y, 너비, 높이)이고 None이면 보이는 화면 전체.
@@ -1329,7 +1325,7 @@ impl Browser {
     }
 
     /// CSS 픽셀 하나가 웹뷰 포인트 몇인지(화면 크기 맞춤·확대 비율).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn zoom(&self) -> f64 {
         self.zoom
     }
@@ -3425,6 +3421,13 @@ fn build_view(
     // A launch that dies inside WebKitGTK leaves the marker, and the next one starts in safe rendering.
     #[cfg(target_os = "linux")]
     crate::webkit_env::begin();
+    // The web context needs GTK, which the web view library starts only when it builds the view.
+    #[cfg(target_os = "linux")]
+    if !gtk::is_initialized_main_thread() {
+        // The web view library needs the X11 backend.
+        gtk::gdk::set_allowed_backends("x11");
+        gtk::init().map_err(|e| wry::Error::Io(std::io::Error::other(e)))?;
+    }
     let view = CONTEXT.with_borrow_mut(|context| {
         WebView::build(
             configure(wry::WebViewBuilder::new_with_web_context(context)),

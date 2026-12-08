@@ -426,6 +426,8 @@ pub fn forget(webview: usize) {
     close(webview, false, None, false, "탭 닫힘");
     AUTO.with_borrow_mut(|a| a.remove(&webview));
     RECORDS.with_borrow_mut(|r| r.remove(&webview));
+    #[cfg(target_os = "linux")]
+    TOP.with_borrow_mut(|t| t.remove(&webview));
 }
 
 /// 그 웹뷰에 지금 떠 있는 대화상자 카드.
@@ -726,13 +728,111 @@ unsafe extern "C-unwind" fn run_prompt(
     );
 }
 
+/// Who may be named on a Linux dialog card, per web view. WebKitGTK names neither the frame nor
+/// the document that opened a dialog, so this follows the top-level document from the web view's
+/// own load and policy signals, never from the page.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+struct TopPage {
+    /// Origin of the committed top-level document; None when it has none (about:, file:, data:).
+    origin: Option<String>,
+    /// Address of the committed top-level document, without its fragment.
+    url: String,
+    /// A top-level navigation started and has not committed: the asking document may be the old
+    /// one, while the address already names the next.
+    pending: bool,
+    /// This document loaded a frame, and the frame may be the one asking.
+    frames: bool,
+    /// Documents that loaded frames. A page restored from the back/forward cache loads none again.
+    framed: std::collections::VecDeque<String>,
+}
+
+/// How many framed documents `TopPage` remembers per tab.
+#[cfg(any(target_os = "linux", test))]
+const FRAMED_KEEP: usize = 100;
+
+#[cfg(any(target_os = "linux", test))]
+impl TopPage {
+    fn started(&mut self) {
+        self.pending = true;
+    }
+
+    fn committed(&mut self, uri: &str) {
+        self.pending = false;
+        self.url = uri.split('#').next().unwrap_or_default().to_owned();
+        self.origin = crate::logins::origin_of(uri).filter(|_| uri.contains("://"));
+        self.frames = self.framed.contains(&self.url);
+    }
+
+    /// The load ended, committed or failed.
+    fn finished(&mut self) {
+        self.pending = false;
+    }
+
+    /// A frame of this document got its response.
+    fn frame_loaded(&mut self) {
+        self.frames = true;
+        if !self.framed.contains(&self.url) {
+            self.framed.push_back(self.url.clone());
+            if self.framed.len() > FRAMED_KEEP {
+                self.framed.pop_front();
+            }
+        }
+    }
+
+    /// The card's first line, or None when the dialog gets the default answer because the asking
+    /// document is unknown (a navigation is pending). With frames any of them may ask: "this page".
+    fn title(&self) -> Option<String> {
+        if self.pending {
+            return None;
+        }
+        Some(match (&self.origin, self.frames) {
+            (Some(origin), false) => origin.clone(),
+            _ => tr("dialog.this_page").into(),
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+thread_local! {
+    static TOP: RefCell<HashMap<usize, TopPage>> = RefCell::new(HashMap::new());
+}
+
 /// Answers the page's `alert`, `confirm` and `prompt` with the tab's card instead of the engine's
 /// own dialog window. The page waits until `close`. Leave-page questions keep the engine's handling.
 #[cfg(target_os = "linux")]
 pub fn attach(webview: &webkit2gtk::WebView) {
-    use webkit2gtk::glib::object::ObjectType as _;
+    use webkit2gtk::glib::object::{Cast as _, ObjectType as _};
     use webkit2gtk::glib::prelude::ObjectExt as _;
-    use webkit2gtk::{ScriptDialogType, WebViewExt as _};
+    use webkit2gtk::{
+        LoadEvent, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt as _,
+        ScriptDialogType, WebViewExt as _,
+    };
+    let top = |webview: &webkit2gtk::WebView, change: &dyn Fn(&mut TopPage)| {
+        let key = webview.as_ptr() as usize;
+        TOP.with_borrow_mut(|t| change(t.entry(key).or_default()));
+    };
+    webview.connect_load_changed(move |webview, event| match event {
+        LoadEvent::Started => top(webview, &|t| t.started()),
+        LoadEvent::Committed => {
+            let uri = webview.uri().map(|u| u.to_string()).unwrap_or_default();
+            top(webview, &|t| t.committed(&uri));
+        }
+        LoadEvent::Finished => top(webview, &|t| t.finished()),
+        _ => {}
+    });
+    // Only frame navigations get a response decision; subresources do not.
+    webview.connect_decide_policy(move |webview, decision, kind| {
+        let frame = kind == PolicyDecisionType::Response
+            && decision
+                .downcast_ref::<ResponsePolicyDecision>()
+                .is_some_and(|r| !r.is_main_frame_main_resource());
+        if frame {
+            top(webview, &|t| t.frame_loaded());
+        }
+        // Not handled: the web view library and the engine still decide.
+        false
+    });
     webview.connect_script_dialog(|webview, dialog| {
         let kind = match dialog.dialog_type() {
             ScriptDialogType::Alert => "alert",
@@ -740,12 +840,14 @@ pub fn attach(webview: &webkit2gtk::WebView) {
             ScriptDialogType::Prompt => "prompt",
             _ => return false,
         };
-        // WebKitGTK does not say which frame asked, so the title is the top-level page's origin.
-        let uri = webview.uri().map(|u| u.to_string()).unwrap_or_default();
-        let origin = crate::logins::origin_of(&uri)
-            .filter(|_| uri.contains("://"))
-            .unwrap_or_else(|| tr("dialog.this_page").into());
+        let key = webview.as_ptr() as usize;
         let message = dialog.message().map(|m| m.to_string()).unwrap_or_default();
+        let title = TOP.with_borrow(|t| t.get(&key).map_or(Some(tr("dialog.this_page").into()), TopPage::title));
+        let Some(origin) = title else {
+            // Handled with nothing set: the engine gives the default answer once this returns.
+            record(key, kind, tr("dialog.this_page"), &message, "dismissed (navigating)");
+            return true;
+        };
         let default_text = (kind == "prompt").then(|| {
             dialog
                 .prompt_get_default_text()
@@ -754,9 +856,11 @@ pub fn attach(webview: &webkit2gtk::WebView) {
         });
         // A hidden tab (`Browser::set_shown`) hides its web view.
         let visible = webview.property::<bool>("visible");
-        // A second reference keeps the dialog open after this handler returns.
+        // A second reference keeps the dialog open after this handler returns. `close` is only for
+        // an answer that comes later; an answer given before returning is read on return.
         let dialog = dialog.clone();
-        let key = webview.as_ptr() as usize;
+        let later = std::rc::Rc::new(std::cell::Cell::new(false));
+        let answered_later = later.clone();
         present(kind, key, origin, message, default_text, visible, move |ok, text| {
             if kind == "confirm" {
                 dialog.confirm_set_confirmed(ok);
@@ -765,8 +869,11 @@ pub fn attach(webview: &webkit2gtk::WebView) {
             if let Some(text) = text.filter(|_| kind == "prompt") {
                 dialog.prompt_set_text(&text);
             }
-            dialog.close();
+            if answered_later.get() {
+                dialog.close();
+            }
         });
+        later.set(true);
         true
     });
 }
@@ -860,6 +967,39 @@ mod tests {
         forget(key);
         assert!(AUTO.with_borrow(|a| !a.contains_key(&key)));
         assert_eq!(history_json(key)["dialogs"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn linux_cards_name_only_a_known_top_level_sender() {
+        let this_page = crate::i18n::tr("dialog.this_page").to_owned();
+        let mut top = super::TopPage::default();
+        // Nothing committed yet: no origin to name.
+        assert_eq!(top.title(), Some(this_page.clone()));
+        top.started();
+        top.committed("https://a.test:8443/x#y");
+        top.finished();
+        assert_eq!(top.title().as_deref(), Some("https://a.test:8443"));
+        // A navigation to another site is pending: the old page may still ask, so no card.
+        top.started();
+        assert_eq!(top.title(), None);
+        top.committed("https://b.test/");
+        assert_eq!(top.title().as_deref(), Some("https://b.test"));
+        // A frame may ask in the page's name.
+        top.frame_loaded();
+        assert_eq!(top.title(), Some(this_page.clone()));
+        top.started();
+        top.committed("https://c.test/");
+        assert_eq!(top.title().as_deref(), Some("https://c.test"));
+        // Back to the framed page from the back/forward cache: no frame loads again.
+        top.started();
+        top.committed("https://b.test/#again");
+        assert_eq!(top.title(), Some(this_page.clone()));
+        // A failed navigation that never committed leaves the page as it was.
+        top.started();
+        top.finished();
+        assert_eq!(top.title(), Some(this_page));
+        top.committed("about:blank");
+        assert_eq!(top.title(), Some(crate::i18n::tr("dialog.this_page").to_owned()));
     }
 
     #[test]

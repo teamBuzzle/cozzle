@@ -128,7 +128,7 @@ On macOS and Linux, a page's `alert`, `confirm` and `prompt` appear as a card un
 - When the same origin opens a second dialog, the card shows **Don't show more dialogs from this page**. Clicking it closes the dialog with the default answer, and later dialogs from that origin get the default answer for the rest of the run.
 - Closing the tab answers an open dialog with the default answer.
 - Dialogs from a tab you are not viewing are not shown. They get the default answer: `alert` is ignored, `confirm` returns `false` and `prompt` returns `null`.
-- On Linux the card shows the origin of the top-level page, because WebKitGTK does not say which frame opened the dialog, and the leave-page question (`beforeunload`) is the engine's own dialog.
+- On Linux WebKitGTK does not say which frame or document opened the dialog. The card names the site of the page that has finished loading, and says "this page" when that page has frames. A dialog that opens while the tab is moving to another page gets the default answer without a card, and the history records it. The leave-page question (`beforeunload`) is the engine's own dialog.
 - On Windows, the web view engine shows its own dialogs.
 
 ## Extensions and user scripts

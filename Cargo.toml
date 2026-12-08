@@ -115,11 +115,13 @@ shot = ["gpui-cn/test-support", "dep:image"]
 libc = "0.2"
 portable-pty = "0.9"
 
-# Linux script worlds (`browser_world_gtk`) and page captures (`page_shot`). The versions wry
-# already uses; `png` writes the capture.
+# Linux script worlds (`browser_world_gtk`), page captures (`page_shot`) and dialog senders
+# (`js_dialogs`, WebKitGTK 2.40+). The versions wry already uses; `png` writes the capture.
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = { version = "=2.0.1", features = ["v2_22"] }
+webkit2gtk = { version = "=2.0.1", features = ["v2_40"] }
 cairo-rs = { version = "0.18", features = ["png"] }
+# Starts GTK before the first web view context (`browser::build_view`).
+gtk = "0.18"
 
 # Windows file identity for the agent edit log (`ai_edits::file_id`). Already in the dependency tree.
 [target.'cfg(windows)'.dependencies]

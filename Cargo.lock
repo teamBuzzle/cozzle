@@ -1280,6 +1280,7 @@ dependencies = [
  "ghostty-vt",
  "gpui-cn",
  "gpui-kit",
+ "gtk",
  "ignore",
  "image",
  "lb-wry",
