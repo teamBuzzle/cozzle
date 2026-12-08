@@ -5,6 +5,7 @@
 //! 실패 까닭(NSError)을 받아 두며, 주소는 열고 있는 주소가 아니라 실제로 연 문서 주소를 읽는다.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
@@ -16,11 +17,15 @@ use crate::browser::Navigation;
 thread_local! {
     /// 실패한 이동(WKNavigation 주소)과 그 까닭. 최근 것만 둔다.
     static FAILED: RefCell<Vec<(usize, String)>> = const { RefCell::new(Vec::new()) };
+    /// Per web view (its address): what to call when its page process ends.
+    static ENDED: RefCell<HashMap<usize, Box<dyn Fn()>>> = RefCell::new(HashMap::new());
 }
 
-/// 웹뷰의 이동 위임 객체에 실패 소식 메서드를 붙인다. WebKit은 위임 객체를 정할 때 어떤 메서드가
-/// 있는지 읽어 두므로, 붙인 뒤 같은 위임 객체를 다시 정한다.
-pub fn attach(webview: &AnyObject) {
+/// Adds the failure and page-process-ended methods to the web view's navigation delegate, and calls
+/// `ended` when this web view's page process ends. WebKit reads which methods a delegate has when it
+/// is set, so the same delegate is set again afterwards.
+pub fn attach(webview: &AnyObject, ended: impl Fn() + 'static) {
+    ENDED.with_borrow_mut(|e| e.insert(webview as *const AnyObject as usize, Box::new(ended)));
     // SAFETY: 메인 스레드에서 WKWebView 공개 API와 Objective-C 런타임을 부른다. 붙이는 메서드는
     // WKNavigationDelegate의 선택 메서드와 같은 꼴(v@:@@@)이다. 이미 있으면 class_addMethod가 건너뛴다.
     unsafe {
@@ -36,6 +41,15 @@ pub fn attach(webview: &AnyObject) {
         ] {
             objc2::ffi::class_addMethod(class, name, imp, c"v@:@@@".as_ptr());
         }
+        // Without this method WebKit leaves a page whose process ended blank (URL nil) unless it
+        // decides to reload by itself, which it does not for every reason the process ends.
+        let imp: Imp = std::mem::transmute(page_ended as unsafe extern "C-unwind" fn(_, _, _));
+        objc2::ffi::class_addMethod(
+            class,
+            sel!(webViewWebContentProcessDidTerminate:),
+            imp,
+            c"v@:@".as_ptr(),
+        );
         // Wrap the policy method once per class so the navigation handler, which only gets the URL,
         // can tell which frame navigates and which page started it (`Frame`).
         let policy = sel!(webView:decidePolicyForNavigationAction:decisionHandler:);
@@ -50,6 +64,20 @@ pub fn attach(webview: &AnyObject) {
         }
         let _: () = msg_send![webview, setNavigationDelegate: &*delegate];
     }
+}
+
+/// Drops what `attach` keeps for a closed tab, so a later web view at the same address does not
+/// call it.
+pub fn forget(webview: usize) {
+    ENDED.with_borrow_mut(|e| e.remove(&webview));
+}
+
+unsafe extern "C-unwind" fn page_ended(_this: *mut AnyObject, _cmd: Sel, webview: *mut AnyObject) {
+    ENDED.with_borrow(|e| {
+        if let Some(ended) = e.get(&(webview as usize)) {
+            ended();
+        }
+    });
 }
 
 /// The web view library's own policy method, called after `decide` notes the frame.
