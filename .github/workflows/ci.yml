@@ -10,6 +10,9 @@ on:
   # PR code with the read-only token below and without repository secrets.
   pull_request:
     branches: [main]
+  # The merge queue tests each queued pull request on top of main and the PRs ahead of it, so main
+  # stays green without rebasing and re-approving every branch after each merge.
+  merge_group:
   # Weekly, so toolchain or system package changes and new RustSec advisories surface even in a quiet week.
   schedule:
     - cron: "17 3 * * 1"
@@ -103,7 +106,7 @@ jobs:
   # code, because much of cozzle is macOS-specific. Not a required check. Runs on main only: on a
   # pull request it would repeat the macOS test run for a number nobody reads there.
   coverage:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -154,7 +157,7 @@ jobs:
   # release builds per system take long, so this runs on main, weekly and by hand
   # (`gh workflow run ci.yml --ref <branch>`), not on every pull request.
   reproducible:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     strategy:
       fail-fast: false
       matrix:
