@@ -837,6 +837,32 @@ pub fn linux_inhibit(what: &str, pid: u32) -> std::process::Command {
     command
 }
 
+/// Windows sleep blocker held while process `pid` lives: a PowerShell helper calling
+/// SetThreadExecutionState, which holds while the helper runs. Killing it releases it, and it ends by
+/// itself when `pid` exits. `display` also keeps the screen on.
+pub fn windows_awake(display: bool, pid: u32) -> std::process::Command {
+    // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, plus ES_DISPLAY_REQUIRED.
+    let flags: u32 = if display { 0x8000_0003 } else { 0x8000_0001 };
+    let mut command = std::process::Command::new("powershell");
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!(
+                "$k = Add-Type -Name Power -Namespace Cozzle -PassThru -MemberDefinition \
+                 '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);';\
+                 [void]$k::SetThreadExecutionState([uint32]{flags});\
+                 Wait-Process -Id $env:COZZLE_PID"
+            ),
+        ])
+        .env("COZZLE_PID", pid.to_string());
+    // CREATE_NO_WINDOW: no console window flashes up from a windowless process.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+}
+
 /// 일이 멈춘 뒤에도 잠자기 막기를 이만큼 더 둔다. 다음 차례를 잠깐 기다리는 사이에 잠들지 않게.
 pub const AWAKE_GRACE: Duration = Duration::from_secs(30);
 

@@ -430,11 +430,8 @@ impl CozzleApp {
             });
             value["program"] = json!(program);
             value["agent"] = json!(Self::terminal_cli(terminal, cx).map(|c| c.id));
-            #[cfg(unix)]
-            {
-                value["agent_state"] =
-                    json!(crate::pty_client::program_status(tab.id).map(|(state, _)| state));
-            }
+            value["agent_state"] =
+                json!(crate::pty_client::program_status(tab.id).map(|(state, _)| state));
             value["input"] = json!(match self.input_gate(me, w, t) {
                 Gate::Own | Gate::Spawned | Gate::Granted => "allowed",
                 Gate::Ask => "ask",

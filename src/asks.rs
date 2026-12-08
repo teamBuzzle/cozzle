@@ -137,13 +137,7 @@ fn same_process(asked: Option<usize>, from: Option<usize>) -> bool {
 
 /// The terminal's OSC 7501 state, if its host reported one.
 fn tab_status(tab: usize) -> Option<String> {
-    #[cfg(unix)]
-    return crate::pty_client::program_status(tab).map(|(state, _)| state);
-    #[cfg(not(unix))]
-    {
-        let _ = tab;
-        None
-    }
+    crate::pty_client::program_status(tab).map(|(state, _)| state)
 }
 
 /// 터미널에 답 키를 보내도 되는지. 키는 지금 떠 있는 프롬프트로 들어가므로, 이 요청이 아직 그 프롬프트라고
@@ -409,13 +403,10 @@ impl CozzleApp {
             let Some(keys) = agent_ask::keys(&pending.ask, &choice) else {
                 return;
             };
-            #[cfg(unix)]
             let status = pending
                 .tab
                 .and_then(crate::pty_client::program_status)
                 .map(|(state, _)| state);
-            #[cfg(not(unix))]
-            let status: Option<String> = None;
             if !may_send_keys(live(pending), self.older_on_tab(pending), status.as_deref()) {
                 return;
             }

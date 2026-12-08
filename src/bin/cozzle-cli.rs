@@ -37,16 +37,13 @@ mod ghostty;
 #[allow(dead_code)]
 mod agent_bin;
 
-#[cfg(unix)]
 #[path = "../pty_proto.rs"]
 #[allow(dead_code)]
 mod pty_proto;
 
-#[cfg(unix)]
 #[path = "../pty_host.rs"]
 mod pty_host;
 
-#[cfg(unix)]
 #[path = "../program_status.rs"]
 mod program_status;
 
@@ -210,7 +207,6 @@ fn main() -> ExitCode {
         return remote_git(&args[1..]);
     }
     // 앱이 띄우는 터미널 호스트. 앱을 다시 켜도 셸이 살아 있게 한다.
-    #[cfg(unix)]
     if args.first().map(String::as_str) == Some("pty-host") {
         return pty_host::run();
     }
@@ -530,24 +526,12 @@ fn send(addr: &str, body: &Value) -> std::io::Result<Value> {
 }
 
 /// 지금 켜진 앱의 주소와 토큰(사용자 전용 앱 파일). 검사를 하나라도 못 넘으면 None.
-#[cfg(unix)]
 fn discover() -> Option<(String, String)> {
     pty_proto::read_endpoint().map(|e| (e.addr, e.token))
 }
 
-#[cfg(not(unix))]
-fn discover() -> Option<(String, String)> {
-    None
-}
-
-#[cfg(unix)]
 fn app_alive(pid: u32) -> bool {
     pty_proto::alive(pid)
-}
-
-#[cfg(not(unix))]
-fn app_alive(_pid: u32) -> bool {
-    true
 }
 
 /// `open <파일>`의 상대 경로를 이 셸의 작업 폴더 기준 절대 경로로 바꾼다.

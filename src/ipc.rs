@@ -287,7 +287,6 @@ pub fn start() -> std::io::Result<Server> {
             }
         })?;
 
-    #[cfg(unix)]
     {
         let started = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

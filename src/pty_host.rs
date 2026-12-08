@@ -6,10 +6,11 @@
 //! - 마지막 터미널이 닫히면 끝난다. 앱이 보통으로 끝나면 `shutdown`으로 모두 닫고 끝난다.
 //!   종료 때 "백그라운드에서 계속"을 고르면 업데이트 때처럼 연결만 끊긴다.
 //! - 붙은 앱이 없는데 일하는 에이전트가 있으면 호스트가 잠자기를 막는다(앱의 잠자기 막기는 앱과 함께 사라진다).
+//! - Windows: the same host holds each shell's ConPTY. Closing a terminal closes its ConPTY, which ends
+//!   the programs still attached to that console.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,7 +20,7 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 use serde_json::{Value, json};
 
 use crate::program_status;
-use crate::pty_proto::{self, Frame, VERSION, read_frame, write_frame};
+use crate::pty_proto::{self, Frame, UnixListener, UnixStream, VERSION, read_frame, write_frame};
 
 /// 터미널마다 쌓는 출력. 다시 붙을 때 이만큼 다시 보낸다.
 const RING: usize = 2 * 1024 * 1024;
@@ -37,7 +38,9 @@ struct Out {
 
 struct Session {
     pid: u32,
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    /// Taken when the terminal ends: on Windows the ConPTY stays open, and its output unfinished,
+    /// until the master is dropped.
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     writer: Mutex<Box<dyn Write + Send>>,
     child: Mutex<Box<dyn Child + Send + Sync>>,
     out: Mutex<Out>,
@@ -99,10 +102,16 @@ fn finish(host: &Host, id: u64, s: &Session, status: Option<portable_pty::ExitSt
     if let Some(c) = client {
         send(&c, &Frame::Json(exit));
     }
+    // Closing a ConPTY waits for its output to drain, so do it off the monitor thread.
+    if let Some(master) = lock(&s.master).take() {
+        std::thread::spawn(move || drop(master));
+    }
 }
 
 /// Hangs up the shell's process group like a closed terminal, then makes sure the shell ends.
 fn hang_up(s: &Session) {
+    // Windows has no process groups; closing the ConPTY in `finish` ends the console's programs.
+    #[cfg(unix)]
     if let Ok(pgid) = libc::pid_t::try_from(s.pid)
         && pgid > 0
     {
@@ -124,22 +133,27 @@ pub fn run() -> ExitCode {
 
 fn random_token() -> std::io::Result<String> {
     let mut bytes = [0u8; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Options for a file only this user may open (0600 on Unix; the folder's access list on Windows).
+fn private_file() -> std::fs::OpenOptions {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+}
+
 fn serve() -> std::io::Result<()> {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     pty_proto::private_dir()?;
     let socket = pty_proto::socket_path().ok_or(std::io::ErrorKind::NotFound)?;
     let token_file = pty_proto::token_path().ok_or(std::io::ErrorKind::NotFound)?;
     // One host per socket: a second one starting at the same time would replace the first one's socket and token.
-    let lock_file = std::fs::OpenOptions::new()
-        .write(true)
+    let lock_file = private_file()
         .create(true)
         .truncate(false)
-        .mode(0o600)
         .open(socket.with_extension("lock"))?;
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -147,8 +161,8 @@ fn serve() -> std::io::Result<()> {
         if UnixStream::connect(&socket).is_ok() {
             return Ok(());
         }
-        // SAFETY: flock on a file this function keeps open; the lock lasts until the process ends.
-        if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        // The lock lasts while this function keeps the file open, which is until the process ends.
+        if lock_file.try_lock().is_ok() {
             break;
         }
         // The holder is starting (socket soon) or exiting (lock soon free).
@@ -160,14 +174,16 @@ fn serve() -> std::io::Result<()> {
     let _ = std::fs::remove_file(&socket);
     let token = random_token()?;
     let _ = std::fs::remove_file(&token_file);
-    std::fs::OpenOptions::new()
-        .write(true)
+    private_file()
         .create_new(true)
-        .mode(0o600)
         .open(&token_file)?
         .write_all(token.as_bytes())?;
     let listener = UnixListener::bind(&socket)?;
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+    #[cfg(unix)]
+    std::fs::set_permissions(
+        &socket,
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )?;
     let host = Arc::new(Host::default());
     let started = Instant::now();
     {
@@ -230,6 +246,8 @@ fn size(value: &Value) -> PtySize {
 }
 
 fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<()> {
+    // Windows: only the user (and administrators) can open the socket's folder; the token is checked below.
+    #[cfg(unix)]
     if !pty_proto::peer_ok(pty_proto::peer_uid(&stream), pty_proto::my_uid()) {
         return Ok(());
     }
@@ -290,7 +308,9 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                 "resize" => {
                     if let Some(s) = &session {
                         lock(&s.seen).input = Some(Instant::now());
-                        let _ = lock(&s.master).resize(size(&m));
+                        if let Some(master) = lock(&s.master).as_ref() {
+                            let _ = master.resize(size(&m));
+                        }
                     }
                 }
                 "kill" => {
@@ -358,22 +378,29 @@ fn program_status_events(s: &Session, events: Vec<program_status::Event>) {
 fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) {
     {
         let mut out = lock(&s.out);
+        let (a, b) = out.ring.as_slices();
+        let mut all = a.to_vec();
+        all.extend_from_slice(b);
         if replay {
-            let (a, b) = out.ring.as_slices();
-            let mut all = a.to_vec();
-            all.extend_from_slice(b);
-            send(conn, &Frame::Data(all));
+            send(conn, &Frame::Data(replayable(&all)));
             if let Some(fg) = lock(&s.fg).as_ref() {
                 send(conn, &Frame::Json(fg.clone()));
             }
             if let Some(status) = lock(&s.status).as_ref() {
                 send(conn, &Frame::Json(status.clone()));
             }
+        } else if !all.is_empty() {
+            // A new shell's first output came before this attach: pass it on as is. ConPTY's opening
+            // cursor query is among it, and ConPTY waits for the answer.
+            send(conn, &Frame::Data(all));
         }
         out.client = Some(conn.clone());
     }
     let want = size(m);
     let master = lock(&s.master);
+    let Some(master) = master.as_ref() else {
+        return;
+    };
     if replay {
         let mut nudge = want;
         nudge.rows = want.rows.saturating_sub(1).max(1);
@@ -441,7 +468,7 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
     }
     let session = Arc::new(Session {
         pid: child.process_id().unwrap_or(0),
-        master: Mutex::new(pty.master),
+        master: Mutex::new(Some(pty.master)),
         writer: Mutex::new(writer),
         child: Mutex::new(child),
         out: Mutex::new(Out {
@@ -495,6 +522,20 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
         finish(&host, id, &s, status);
     });
     Ok((id, session))
+}
+
+/// Kept output as replayed to an app that attaches again. A cursor position query (ConPTY sends one
+/// as it starts) is left out: answered again, the answer would reach the shell as typed text.
+fn replayable(data: &[u8]) -> Vec<u8> {
+    const QUERY: &[u8] = b"\x1b[6n";
+    let mut kept = Vec::with_capacity(data.len());
+    let mut rest = data;
+    while let Some(at) = rest.windows(QUERY.len()).position(|w| w == QUERY) {
+        kept.extend_from_slice(&rest[..at]);
+        rest = &rest[at + QUERY.len()..];
+    }
+    kept.extend_from_slice(rest);
+    kept
 }
 
 /// Whether this terminal's agent is working. A foreground program that is no known agent is not work.
@@ -562,6 +603,8 @@ fn start_awake() -> Option<std::process::Child> {
         c
     } else if cfg!(target_os = "linux") {
         crate::agent_state::linux_inhibit("sleep", std::process::id())
+    } else if cfg!(windows) {
+        crate::agent_state::windows_awake(false, std::process::id())
     } else {
         return None;
     };
@@ -576,13 +619,10 @@ fn start_awake() -> Option<std::process::Child> {
 /// 앞 프로그램이 바뀌었으면 알린다. 같은 그룹이라도 `exec`로 프로그램이 바뀔 수 있어 매번 다시 본다.
 /// 셸인지는 터미널이 가린다(macOS 로그인 셸은 `login`이 띄워 여기서는 셸 이름을 모른다).
 fn watch_foreground(s: &Session) {
-    let Some(pgid) = lock(&s.master).process_group_leader() else {
+    let Some((pid, name, argv, cwd)) = front(s) else {
         return;
     };
-    let Some((name, argv, cwd)) = describe(pgid) else {
-        return;
-    };
-    let message = json!({"t": "fg", "pid": pgid, "name": name, "argv": argv, "cwd": cwd});
+    let message = json!({"t": "fg", "pid": pid, "name": name, "argv": argv, "cwd": cwd});
     if lock(&s.fg).as_ref().is_some_and(|m| *m == message) {
         return;
     }
@@ -611,13 +651,87 @@ fn agent_of(fg: &Value) -> Option<&'static crate::agent_cli::Cli> {
 /// Whether Claude Code is the terminal's foreground program now. OSC 7501 is answered only then,
 /// so other output (a printed file) cannot make the host type a reply into the terminal.
 fn claude_in_front(s: &Session) -> bool {
-    let Some(pgid) = lock(&s.master).process_group_leader() else {
-        return false;
-    };
-    describe(pgid).is_some_and(|(name, argv, _)| {
+    front(s).is_some_and(|(_, name, argv, _)| {
         agent_of(&json!({"name": name, "argv": argv})).and_then(|a| a.deep)
             == Some(crate::sessions::Agent::Claude)
     })
+}
+
+/// The terminal's foreground program: (pid, name, arguments, working folder).
+type Front = (u32, String, Vec<String>, Option<String>);
+
+/// On Unix, the leader of the terminal's foreground process group.
+#[cfg(unix)]
+fn front(s: &Session) -> Option<Front> {
+    let pgid = lock(&s.master).as_ref()?.process_group_leader()?;
+    let (name, argv, cwd) = describe(pgid)?;
+    Some((u32::try_from(pgid).ok()?, name, argv, cwd))
+}
+
+/// Windows has no foreground group for a console: take the shell's newest descendant, which is what
+/// reads the keys in a shell that runs one command at a time, or the shell itself. Windows does not
+/// let another process read a program's arguments or working folder cheaply, so they stay empty.
+#[cfg(windows)]
+fn front(s: &Session) -> Option<Front> {
+    let (pid, name) = newest_descendant(s.pid, &processes())?;
+    Some((pid, name, Vec::new(), None))
+}
+
+/// Every running process as (pid, parent pid, executable name), from a Toolhelp snapshot.
+#[cfg(windows)]
+fn processes() -> Vec<(u32, u32, String)> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    let mut out = Vec::new();
+    // SAFETY: the snapshot handle is checked and closed here; the entry's size is set as the API asks.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
+            return out;
+        }
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &raw mut entry) != 0;
+        while more {
+            let name = &entry.szExeFile;
+            let len = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+            out.push((
+                entry.th32ProcessID,
+                entry.th32ParentProcessID,
+                String::from_utf16_lossy(&name[..len]),
+            ));
+            more = Process32NextW(snapshot, &raw mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    out
+}
+
+/// The last process a breadth-first walk down from `root` reaches (the deepest, and among those the
+/// one listed last, the newest), or `root` itself. Windows reuses a dead parent's pid, so each pid is
+/// visited once.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn newest_descendant(root: u32, table: &[(u32, u32, String)]) -> Option<(u32, String)> {
+    let mut last = table.iter().find(|(pid, ..)| *pid == root)?;
+    let mut seen = std::collections::HashSet::from([root]);
+    let mut queue = VecDeque::from([root]);
+    while let Some(parent) = queue.pop_front() {
+        let children = table
+            .iter()
+            .filter(|(pid, ppid, _)| *ppid == parent && *pid != parent);
+        for child in children {
+            if seen.insert(child.0) {
+                last = child;
+                queue.push_back(child.0);
+            }
+        }
+    }
+    Some((last.0, last.2.clone()))
 }
 
 /// 프로세스의 (이름, 인자, 작업 폴더).
@@ -708,7 +822,7 @@ fn describe(pid: i32) -> Option<(String, Vec<String>, Option<String>)> {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 fn describe(_pid: i32) -> Option<(String, Vec<String>, Option<String>)> {
     None
 }
@@ -718,6 +832,7 @@ mod tests {
     use super::*;
 
     /// Frames the attached app reads, until `done` says enough or a few seconds pass.
+    #[cfg(unix)]
     fn read_until(
         app: &std::sync::mpsc::Receiver<Frame>,
         done: impl Fn(&str, &[Value]) -> bool,
@@ -737,6 +852,7 @@ mod tests {
 
     /// A shell on a pty of this test process: no socket, no running host is touched.
     /// The returned channel carries what the attached app would read.
+    #[cfg(unix)]
     fn start(
         host: &Arc<Host>,
         script: &str,
@@ -762,6 +878,7 @@ mod tests {
         (id, s, rx)
     }
 
+    #[cfg(unix)]
     #[test]
     fn terminal_runs_until_its_shell_exits() {
         let host = Arc::new(Host::default());
@@ -783,6 +900,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&ring).contains("got:abc"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn hang_up_ends_the_shell_and_reports_it() {
         let host = Arc::new(Host::default());
@@ -805,6 +923,7 @@ mod tests {
         assert!(!lock(&host.sessions).contains_key(&id));
     }
 
+    #[cfg(unix)]
     #[test]
     fn status_from_a_program_that_is_not_claude_code_only_clears() {
         let host = Arc::new(Host::default());
@@ -827,6 +946,12 @@ mod tests {
         let error = spawn(&host, &json!({"argv": ["/bin/sh"]})).err().unwrap();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         assert!(lock(&host.sessions).is_empty());
+    }
+
+    #[test]
+    fn replay_leaves_out_cursor_position_queries() {
+        assert_eq!(replayable(b"\x1b[6nhi\x1b[6n\x1b[6;1Hok\x1b[6n"), b"hi\x1b[6;1Hok");
+        assert_eq!(replayable(b"plain"), b"plain");
     }
 
     #[test]
@@ -858,6 +983,20 @@ mod tests {
         let cwd = std::fs::canonicalize(cwd.unwrap()).unwrap();
         assert_eq!(cwd, std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap());
         assert_eq!(describe(-1), None);
+    }
+
+    #[test]
+    fn foreground_on_windows_is_the_newest_descendant() {
+        let p = |pid: u32, ppid: u32, name: &str| (pid, ppid, name.to_owned());
+        // shell 10 runs node 20, which started a helper 30; 40 belongs to someone else.
+        let table = [p(1, 0, "init"), p(10, 1, "pwsh.exe"), p(20, 10, "node.exe"), p(30, 20, "git.exe"), p(40, 1, "x")];
+        assert_eq!(newest_descendant(10, &table), Some((30, "git.exe".into())));
+        assert_eq!(newest_descendant(40, &table), Some((40, "x".into())));
+        assert_eq!(newest_descendant(99, &table), None);
+        // A pid listed as its own parent, or a cycle from reused pids, ends the walk.
+        let cycle = [p(5, 6, "a.exe"), p(6, 5, "b.exe"), p(7, 7, "c.exe")];
+        assert_eq!(newest_descendant(5, &cycle), Some((6, "b.exe".into())));
+        assert_eq!(newest_descendant(7, &cycle), Some((7, "c.exe".into())));
     }
 
     #[test]

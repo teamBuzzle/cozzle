@@ -77,6 +77,11 @@ argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 # Real paths without the Windows `\\?\` prefix, which git and path comparisons reject. wry already uses it.
 dunce = "1"
 smol = "2"
+# The terminal host (`cozzle-cli pty-host`) holds the shells: a pty on Unix, ConPTY on Windows.
+# gpui-cn already uses this version.
+portable-pty = "0.9"
+# The terminal host's token, from the system's random source on every platform. Already in the tree.
+getrandom = "0.3"
 # 터미널 호스트가 셸 환경을 cozzle 터미널과 똑같이 맞춘다. gpui-cn이 이미 쓰는 판이다.
 ghostty-vt = { version = "0.9", features = ["png"] }
 toon-format = { version = "0.7.0", default-features = false }
@@ -112,12 +117,9 @@ harness = false
 # 릴리스 빌드에는 넣지 않는다.
 shot = ["gpui-cn/test-support", "dep:image"]
 
-# 터미널 호스트(`cozzle-cli pty-host`)가 셸을 쥔다. 둘 다 gpui-cn이 이미 쓰는 판이다.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-portable-pty = "0.9"
 
-# Windows file identity for the agent edit log (`ai_edits::file_id`). Already in the dependency tree.
 # Linux script worlds (`browser_world_gtk`), page captures (`page_shot`) and dialog senders
 # (`js_dialogs_gtk`, WebKitGTK 2.40+), in the versions wry already uses; `png` writes the capture and
 # GTK starts before the first web view context (`browser::build_view`).
@@ -126,11 +128,15 @@ webkit2gtk = { version = "=2.0.1", features = ["v2_40"] }
 cairo-rs = { version = "0.18", features = ["png"] }
 gtk = "0.18"
 
+# Windows file identity for the agent edit log (`ai_edits::file_id`), and the terminal host's
+# process checks (`pty_proto::alive`, `pty_host::front`). Already in the dependency tree.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
 # DevTools protocol calls for the isolated script world (`browser_world_win`). Same versions wry uses.
 webview2-com = "0.38"
 windows = "0.61"
+# AF_UNIX sockets (Windows 10 1803+) for the terminal host; std has them only on Unix. Already in Cargo.lock.
+uds_windows = "1.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

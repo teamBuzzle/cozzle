@@ -9,11 +9,22 @@
 //!
 //! 보안: 소켓과 토큰은 0700 폴더(`$XDG_RUNTIME_DIR/cozzle` 또는 `~/Library/Caches/cozzle/pty`)에 두고,
 //! 토큰 파일은 0600이다. 같은 사용자만 닿고, 호스트는 첫 말로 토큰을 받아야 연결을 받는다. 네트워크는 쓰지 않는다.
+//! Windows uses an AF_UNIX socket (Windows 10 1803+) in `%LOCALAPPDATA%\cozzle\pty`, which the profile's
+//! access list keeps to the user (and administrators). The shells and their ConPTYs live in the host, so
+//! nothing is handed between processes on any system.
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 use serde_json::Value;
+
+// The app only connects; the listener is the host's.
+#[cfg(unix)]
+#[allow(unused_imports)]
+pub use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(windows)]
+#[allow(unused_imports)]
+pub use uds_windows::{UnixListener, UnixStream};
 
 pub const VERSION: u64 = 1;
 /// 한 토막의 크기 상한.
@@ -75,13 +86,16 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<Frame>> {
 /// 유닉스 소켓 경로 길이 상한(macOS `sun_path`는 104바이트, 끝 0 포함).
 const MAX_SOCKET_PATH: usize = 100;
 
-/// 소켓과 토큰을 두는 사용자 폴더(`$XDG_RUNTIME_DIR/cozzle`, 아니면 `~/Library/Caches/cozzle/pty`·`~/.cache/cozzle/pty`).
+/// 소켓과 토큰을 두는 사용자 폴더(`$XDG_RUNTIME_DIR/cozzle`, 아니면 `~/Library/Caches/cozzle/pty`·`~/.cache/cozzle/pty`,
+/// Windows `%LOCALAPPDATA%\cozzle\pty`).
 /// 소켓 경로가 너무 길면 None이다. 그때는 다른(남이 쓸 수 있는) 폴더로 가지 않고 터미널을 앱 안에서 돌린다.
 pub fn dir() -> Option<PathBuf> {
-    let dir = match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
+    let var = |name| std::env::var_os(name).filter(|v: &std::ffi::OsString| !v.is_empty());
+    let dir = match var("XDG_RUNTIME_DIR") {
         Some(runtime) => PathBuf::from(runtime).join("cozzle"),
+        None if cfg!(windows) => PathBuf::from(var("LOCALAPPDATA")?).join("cozzle").join("pty"),
         None => {
-            let home = PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?);
+            let home = PathBuf::from(var("HOME")?);
             if cfg!(target_os = "macos") {
                 home.join("Library/Caches/cozzle/pty")
             } else {
@@ -106,16 +120,41 @@ pub fn token_path() -> Option<PathBuf> {
 }
 
 /// 폴더를 0700으로 만들고 확인한다. 연결하거나 토큰을 읽기 전마다 부른다.
-#[cfg(unix)]
 pub fn private_dir() -> io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
     let dir = dir().ok_or(io::ErrorKind::NotFound)?;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)?;
-    check_dir(&dir, my_uid())?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&dir)?;
+    check_private(&dir)?;
     Ok(dir)
+}
+
+#[cfg(unix)]
+fn check_private(dir: &std::path::Path) -> io::Result<()> {
+    check_dir(dir, my_uid())
+}
+
+/// Windows: the folder is under the user's profile, whose access list admits only the user, SYSTEM and
+/// administrators, and what is made in it inherits that. A link or junction could lead elsewhere, so refuse it.
+#[cfg(windows)]
+fn check_private(dir: &std::path::Path) -> io::Result<()> {
+    let meta = std::fs::symlink_metadata(dir)?;
+    if !meta.is_dir() || is_reparse(&meta) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "pty dir is not private",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn is_reparse(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 /// `dir`이 `uid`의 진짜 폴더(링크가 아님)이고 남이 열 수 없는지(0700). 아니면 거절한다(고쳐 쓰지 않는다).
@@ -194,15 +233,12 @@ const ENDPOINT: &str = "app.json";
 const MAX_ENDPOINT: u64 = 4096;
 
 /// 앱 파일을 사용자 폴더(0700)에 0600으로 원자적으로 쓴다.
-#[cfg(unix)]
 pub fn write_endpoint(endpoint: &Endpoint) -> io::Result<()> {
     write_endpoint_in(&private_dir()?, endpoint)
 }
 
-#[cfg(unix)]
 pub fn write_endpoint_in(dir: &std::path::Path, endpoint: &Endpoint) -> io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    check_dir(dir, my_uid())?;
+    check_private(dir)?;
     let part = dir.join(format!("{ENDPOINT}.{}.part", std::process::id()));
     let _ = std::fs::remove_file(&part);
     let body = serde_json::json!({
@@ -211,11 +247,14 @@ pub fn write_endpoint_in(dir: &std::path::Path, endpoint: &Endpoint) -> io::Resu
         "pid": endpoint.pid,
         "started": endpoint.started,
     });
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let written = options
         .open(&part)
         .and_then(|mut file| file.write_all(body.to_string().as_bytes()))
         .and_then(|()| std::fs::rename(&part, dir.join(ENDPOINT)));
@@ -227,9 +266,30 @@ pub fn write_endpoint_in(dir: &std::path::Path, endpoint: &Endpoint) -> io::Resu
 
 /// 지금 켜진 앱. 폴더·파일이 내 것이고 남이 못 열며(0700·0600) 링크가 아니고, 주소가 이 컴퓨터(루프백)이며,
 /// 적힌 앱이 살아 있을 때만 믿는다. 하나라도 어긋나면 None(고쳐 쓰지 않는다).
-#[cfg(unix)]
 pub fn read_endpoint() -> Option<Endpoint> {
-    read_endpoint_in(&dir()?, my_uid()).filter(|e| alive(e.pid))
+    read_endpoint_file(&dir()?).filter(|e| alive(e.pid))
+}
+
+#[cfg(unix)]
+fn read_endpoint_file(dir: &std::path::Path) -> Option<Endpoint> {
+    read_endpoint_in(dir, my_uid())
+}
+
+#[cfg(windows)]
+fn read_endpoint_file(dir: &std::path::Path) -> Option<Endpoint> {
+    check_private(dir).ok()?;
+    let path = dir.join(ENDPOINT);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || is_reparse(&meta) {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_ENDPOINT)
+        .read_to_string(&mut text)
+        .ok()?;
+    parse_endpoint(&text)
 }
 
 /// 검사만 하고 앱이 살아 있는지는 보지 않는다.
@@ -248,7 +308,12 @@ pub fn read_endpoint_in(dir: &std::path::Path, uid: u32) -> Option<Endpoint> {
     }
     let mut text = String::new();
     file.take(MAX_ENDPOINT).read_to_string(&mut text).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
+    parse_endpoint(&text)
+}
+
+/// The app file's fields, if the address is on this computer (loopback) and the token is hex.
+fn parse_endpoint(text: &str) -> Option<Endpoint> {
+    let value: Value = serde_json::from_str(text).ok()?;
     let addr = value["addr"].as_str()?;
     let loopback = addr
         .parse::<std::net::SocketAddr>()
@@ -266,11 +331,10 @@ pub fn read_endpoint_in(dir: &std::path::Path, uid: u32) -> Option<Endpoint> {
 }
 
 /// 끝날 때 앱 파일을 지운다. 그새 다른(새로 켠) 앱이 적었으면 두고 간다.
-#[cfg(unix)]
 pub fn remove_endpoint(pid: u32) {
     let Some(dir) = dir() else { return };
     // ponytail: 읽고 지우는 사이에 새 앱이 쓰면 그 파일을 지울 수 있다. 새 앱은 켜는 데 그보다 훨씬 오래 걸린다.
-    if read_endpoint_in(&dir, my_uid()).is_some_and(|e| e.pid == pid) {
+    if read_endpoint_file(&dir).is_some_and(|e| e.pid == pid) {
         let _ = std::fs::remove_file(dir.join(ENDPOINT));
     }
 }
@@ -283,6 +347,30 @@ pub fn alive(pid: u32) -> bool {
     };
     // SAFETY: 신호 0은 보내지 않고 있는지만 본다.
     pid > 0 && unsafe { libc::kill(pid, 0) } == 0
+}
+
+/// Whether this process is running. Another user's process cannot be opened, so it is not our app.
+#[cfg(windows)]
+pub fn alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    const STILL_ACTIVE: u32 = 259;
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: the handle is checked before use and closed here.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let running = GetExitCodeProcess(process, &raw mut code) != 0 && code == STILL_ACTIVE;
+        CloseHandle(process);
+        running
+    }
 }
 
 /// 길이를 보지 않고 같은지 견준다(토큰).
@@ -327,6 +415,45 @@ mod tests {
         assert!(read_frame(&mut [0u8, 0, 0, 0].as_slice()).is_err());
         assert!(read_frame(&mut [0xffu8, 0, 0, 0, 1].as_slice()).is_err());
         assert!(same_token("ab", "ab") && !same_token("ab", "ac") && !same_token("a", "ab"));
+    }
+
+    #[test]
+    fn endpoint_round_trips_and_needs_loopback_and_hex_token() {
+        let dir = std::env::temp_dir().join(format!("cozzle-endpoint-rt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let ep = Endpoint {
+            addr: "127.0.0.1:4567".into(),
+            token: "ab12".into(),
+            pid: std::process::id(),
+            started: 9,
+        };
+        write_endpoint_in(&dir, &ep).unwrap();
+        assert_eq!(read_endpoint_file(&dir), Some(ep));
+        assert!(alive(std::process::id()) && !alive(0) && !alive(u32::MAX));
+        assert_eq!(parse_endpoint(r#"{"addr":"10.0.0.1:80","token":"ab","pid":1}"#), None);
+        assert_eq!(parse_endpoint(r#"{"addr":"127.0.0.1:80","token":"a b","pid":1}"#), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A junction or link in place of the folder could lead to a folder others can write.
+    #[cfg(windows)]
+    #[test]
+    fn windows_refuses_a_linked_folder() {
+        let root = std::env::temp_dir().join(format!("cozzle-proto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let real = root.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        assert!(check_private(&real).is_ok());
+        assert!(check_private(&root.join("none")).is_err());
+        let link = root.join("link");
+        // Making a link can need a privilege the runner lacks; check it only when it was made.
+        if std::os::windows::fs::symlink_dir(&real, &link).is_ok() {
+            assert!(check_private(&link).is_err());
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[cfg(unix)]

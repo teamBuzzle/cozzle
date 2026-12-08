@@ -1,8 +1,6 @@
 //! 터미널 호스트(`cozzle-cli pty-host`)를 실제로 띄워 본다: 띄우기, 떨어졌다 다시 붙기(쌓인 출력 다시 받기),
 //! 입력, 토큰 없는 연결 거절, 마지막 터미널이 닫히면 호스트가 끝나는지.
-#![cfg(unix)]
 
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -13,7 +11,41 @@ use serde_json::{Value, json};
 #[allow(dead_code)]
 mod pty_proto;
 
-use pty_proto::{Frame, VERSION, read_frame, write_frame};
+use pty_proto::{Frame, UnixStream, VERSION, read_frame, write_frame};
+
+/// ConPTY asks for the cursor position when it starts and waits for the answer, as a terminal gives it.
+const CURSOR_QUERY: &str = "\x1b[6n";
+
+fn answer_cursor_query(s: &mut UnixStream, bytes: &[u8]) {
+    if String::from_utf8_lossy(bytes).contains(CURSOR_QUERY) {
+        write_frame(s, &Frame::Data(b"\x1b[1;1R".to_vec())).unwrap();
+    }
+}
+
+/// Whether the socket file is there. Windows cannot open an AF_UNIX socket file, so do not follow it.
+fn socket_exists(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir.join(format!("pty-v{VERSION}.sock"))).is_ok()
+}
+
+/// A shell that prints its terminal number and 42, then echoes one line it reads.
+fn echo_shell() -> Value {
+    if cfg!(windows) {
+        let cmd = r"C:\Windows\System32\cmd.exe";
+        let script = "echo term-!COZZLE_TERM!.& set /a x=40+2 >nul& echo first-!x!& set /p line=& echo got-!line!";
+        json!({
+            "program": cmd, "argv": [cmd, "/d", "/v:on", "/c", script],
+            "env": [["SystemRoot", std::env::var("SystemRoot").unwrap_or_default()]],
+            "cwd": std::env::temp_dir(), "rows": 24, "cols": 80,
+        })
+    } else {
+        let script =
+            "echo term-$COZZLE_TERM.; echo first-$((40+2)); while read line; do echo got-$line; done";
+        json!({
+            "program": "/bin/sh", "argv": ["/bin/sh", "-c", script],
+            "env": [["PATH", "/usr/bin:/bin"]], "cwd": "/", "rows": 24, "cols": 80,
+        })
+    }
+}
 
 fn connect(dir: &Path, token: &str) -> UnixStream {
     let mut s = UnixStream::connect(dir.join(format!("pty-v{VERSION}.sock"))).unwrap();
@@ -30,6 +62,7 @@ fn json_reply(s: &mut UnixStream, want: &str) -> Value {
     loop {
         match read_frame(s).unwrap() {
             Some(Frame::Json(v)) if v["t"] == want => return v,
+            Some(Frame::Data(bytes)) => answer_cursor_query(s, &bytes),
             Some(_) => {}
             None => panic!("연결이 끊겼습니다 ({want})"),
         }
@@ -41,7 +74,10 @@ fn output_until(s: &mut UnixStream, needle: &str) -> String {
     let mut text = String::new();
     while !text.contains(needle) {
         match read_frame(s).unwrap() {
-            Some(Frame::Data(bytes)) => text.push_str(&String::from_utf8_lossy(&bytes)),
+            Some(Frame::Data(bytes)) => {
+                answer_cursor_query(s, &bytes);
+                text.push_str(&String::from_utf8_lossy(&bytes));
+            }
             Some(_) => {}
             None => panic!("연결이 끊겼습니다: {text:?}"),
         }
@@ -64,13 +100,14 @@ fn host_keeps_terminals_across_reconnects() {
     let token = loop {
         if let Ok(t) = std::fs::read_to_string(dir.join(format!("pty-v{VERSION}.token")))
             && t.len() == 64
-            && dir.join(format!("pty-v{VERSION}.sock")).exists()
+            && socket_exists(&dir)
         {
             break t;
         }
         assert!(Instant::now() < deadline, "호스트가 뜨지 않았습니다");
         std::thread::sleep(Duration::from_millis(20));
     };
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
@@ -84,16 +121,9 @@ fn host_keeps_terminals_across_reconnects() {
 
     let mut a = connect(&dir, &token);
     json_reply(&mut a, "welcome");
-    let script =
-        "echo term-$COZZLE_TERM.; echo first-$((40+2)); while read line; do echo got-$line; done";
-    write_frame(
-        &mut a,
-        &Frame::Json(json!({
-            "t": "spawn", "program": "/bin/sh", "argv": ["/bin/sh", "-c", script],
-            "env": [["PATH", "/usr/bin:/bin"]], "cwd": "/", "rows": 24, "cols": 80,
-        })),
-    )
-    .unwrap();
+    let mut spawn = echo_shell();
+    spawn["t"] = "spawn".into();
+    write_frame(&mut a, &Frame::Json(spawn)).unwrap();
     let id = json_reply(&mut a, "spawned")["id"].as_u64().unwrap();
     // 셸은 제 터미널 번호를 안다(앱을 다시 켜도 `cozzle` 명령이 지금 탭을 찾는다).
     let first = output_until(&mut a, "first-42");
@@ -112,7 +142,9 @@ fn host_keeps_terminals_across_reconnects() {
     json_reply(&mut b, "attached");
     // 떨어져 있던 동안의 출력까지 다시 받는다.
     output_until(&mut b, "first-42");
-    write_frame(&mut b, &Frame::Data(b"again\n".to_vec())).unwrap();
+    // Enter is a carriage return to a console.
+    let enter: &[u8] = if cfg!(windows) { b"again\r" } else { b"again\n" };
+    write_frame(&mut b, &Frame::Data(enter.to_vec())).unwrap();
     output_until(&mut b, "got-again");
 
     // 없는 번호는 끝난 것으로 알린다.
@@ -133,7 +165,7 @@ fn host_keeps_terminals_across_reconnects() {
         assert!(Instant::now() < deadline, "호스트가 끝나지 않았습니다");
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(!dir.join(format!("pty-v{VERSION}.sock")).exists());
+    assert!(!socket_exists(&dir));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -147,6 +179,7 @@ impl Drop for Host {
     }
 }
 
+#[cfg(unix)]
 fn start_host(root: &Path) -> (Host, PathBuf, String) {
     let _ = std::fs::remove_dir_all(root);
     std::fs::create_dir_all(root).unwrap();
@@ -171,6 +204,7 @@ fn start_host(root: &Path) -> (Host, PathBuf, String) {
 }
 
 /// A background job that keeps the terminal open must not keep a dead shell's tab alive.
+#[cfg(unix)]
 #[test]
 fn shell_exit_closes_terminal_despite_background_job() {
     let root = std::env::temp_dir().join(format!("cozzle-pty-bg-{}", std::process::id()));
@@ -209,6 +243,7 @@ fn shell_exit_closes_terminal_despite_background_job() {
 
 /// Runs a shell (started as `program`) that prints Claude Code's status query and reads a line,
 /// and returns what it read.
+#[cfg(unix)]
 fn answer_to_status_query(dir: &Path, token: &str, program: &Path) -> String {
     let mut a = connect(dir, token);
     json_reply(&mut a, "welcome");
@@ -234,6 +269,7 @@ fn answer_to_status_query(dir: &Path, token: &str, program: &Path) -> String {
 
 /// The host answers Claude Code's status query, but output of other programs that only looks like it
 /// must not make the host type into the terminal.
+#[cfg(unix)]
 #[test]
 fn status_query_is_answered_only_for_claude_code() {
     let root = std::env::temp_dir().join(format!("cozzle-pty-osc-{}", std::process::id()));

@@ -39,7 +39,7 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 | Notification click-through and Allow/Deny buttons | ✓ | ✓ | ✗ | Linux uses notification actions. A Windows toast can only call back into an app registered with a COM activator, which a portable zip cannot register |
 | Notification sound switch | ✓ | — | — | Not needed: the system's own notification settings decide the sound there |
 | Permissions page (camera, microphone, disk) | ✓ | — | — | Not needed: only macOS asks per app |
-| Terminals survive an app restart | ✓ | ✓ | ✗ | The terminal host needs Unix sockets and passing terminals between processes |
+| Terminals survive an app restart | ✓ | ✓ | ✓ | The terminal host holds the shells. On Windows it holds their ConPTYs and listens on an AF_UNIX socket (Windows 10 1803 or later). See [Terminal](Terminal.md#terminals-survive-restarts) |
 | Request card before agents use saved logins | ✓ | ✓ | ✓ | Drawn by cozzle above the page; only a mouse click approves |
 | Page dialog cards (`alert`, `confirm`, `prompt`, `browser dialog`) | ✓ | ✓ | ✓ | WKWebView's UI delegate, WebKitGTK's `script-dialog` signal, WebView2's `ScriptDialogOpening` with its own dialogs off. On Linux the leave-page question stays the engine's |
 | Save-password bar | ✓ | ✓ | ✓ | It reads the typed password in a separate script world (a WebKitGTK script world on Linux, a DevTools isolated world on Windows), never in the page world that page scripts and agent `eval` share |
