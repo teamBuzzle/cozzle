@@ -6,8 +6,14 @@
 //! that exists only in contexts of that name. Page scripts live in the main world, so they can
 //! neither call the binding nor read what goes through it. Every `Runtime.bindingCalled` is checked
 //! against the contexts the protocol reported for our worlds before it becomes a `Message`.
+//! The world names carry a random suffix per run, so no other isolated world (an extension's, say)
+//! can take our name and get our bindings, and a message's address comes from the frame tree, not
+//! from what the world sent.
 //! Page-world messages (the passkey gate) keep using the webview's own IPC channel.
 //! `browser screenshot` uses the same channel (`Page.captureScreenshot`).
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
@@ -20,8 +26,25 @@ pub const LOGIN_WORLD: &str = "cozzle-login";
 /// Binding name in the login world, for submitted sign-ins only. Its messages carry a password.
 pub const LOGIN: &str = "cozzleLogin";
 
-/// (binding, world) pairs. A binding call counts only from a context of its own world.
-const BINDINGS: [(&str, &str); 2] = [(PRIVATE, WORLD), (LOGIN, LOGIN_WORLD)];
+/// (binding, world name) pairs. A binding call counts only from a context of its own world.
+type Bindings = [(&'static str, String); 2];
+
+/// This run's real name for `WORLD` or `LOGIN_WORLD`, the constant plus a random suffix.
+pub fn world_name(world: &str) -> &'static str {
+    static NAMES: OnceLock<(String, String)> = OnceLock::new();
+    let (ui, login) = NAMES.get_or_init(|| {
+        let suffix = crate::ipc::token();
+        (format!("{WORLD}-{suffix}"), format!("{LOGIN_WORLD}-{suffix}"))
+    });
+    if world == LOGIN_WORLD { login } else { ui }
+}
+
+fn bindings() -> Bindings {
+    [
+        (PRIVATE, world_name(WORLD).to_owned()),
+        (LOGIN, world_name(LOGIN_WORLD).to_owned()),
+    ]
+}
 
 /// Largest binding payload accepted: a favicon (64 KiB of base64) plus the JSON around it fits.
 const MAX_PAYLOAD: usize = 256 * 1024;
@@ -38,8 +61,7 @@ pub struct Message {
 }
 
 /// The script for one world: takes the binding off the world's global object, then gives the world
-/// the same `window.webkit.messageHandlers.<name>.postMessage` the macOS scripts post to. The frame
-/// address is read inside the world, where page scripts cannot replace `location`.
+/// the same `window.webkit.messageHandlers.<name>.postMessage` the macOS scripts post to.
 fn world_script(binding: &str, source: &str) -> String {
     let binding = Value::from(binding);
     format!(
@@ -47,8 +69,7 @@ fn world_script(binding: &str, source: &str) -> String {
   const send = globalThis[{binding}];
   delete globalThis[{binding}];
   if (window.top !== window || typeof send !== "function") return;
-  const where = location;
-  const postMessage = (body) => send(JSON.stringify({{ url: where.href, body: String(body) }}));
+  const postMessage = (body) => send(String(body));
   window.webkit = {{ messageHandlers: {{ [{binding}]: {{ postMessage }} }} }};
 }})();
 {source}"#
@@ -60,16 +81,51 @@ struct WorldContext {
     id: i64,
     world: String,
     frame: String,
+    /// The address of the document this context belongs to, fixed when it was created and moved
+    /// only by a same-document navigation. None when the frame was not known yet.
+    url: Option<String>,
 }
 
-/// The contexts of cozzle's worlds and the top frame, as the DevTools events report them.
-#[derive(Default)]
+/// The contexts of cozzle's worlds and the frames, as the DevTools events report them.
 struct Contexts {
+    bindings: Bindings,
     top: Option<String>,
+    /// Frame id to its address.
+    frames: HashMap<String, String>,
     worlds: Vec<WorldContext>,
 }
 
 impl Contexts {
+    fn new(bindings: Bindings) -> Self {
+        Self {
+            bindings,
+            top: None,
+            frames: HashMap::new(),
+            worlds: Vec::new(),
+        }
+    }
+
+    /// Takes the top frame and every frame address from a `Page.getFrameTree` answer.
+    fn tree(&mut self, answer: &str) {
+        fn walk(node: &Value, frames: &mut HashMap<String, String>) {
+            let frame = &node["frame"];
+            if let (Some(id), Some(url)) = (frame["id"].as_str(), frame["url"].as_str()) {
+                frames.insert(id.to_owned(), url.to_owned());
+            }
+            for child in node["childFrames"].as_array().into_iter().flatten() {
+                walk(child, frames);
+            }
+        }
+        self.top = top_frame(answer);
+        if let Ok(answer) = serde_json::from_str::<Value>(answer) {
+            walk(&answer["frameTree"], &mut self.frames);
+        }
+        // Contexts created before the tree answered belong to the documents it lists.
+        for context in self.worlds.iter_mut().filter(|c| c.url.is_none()) {
+            context.url = self.frames.get(&context.frame).cloned();
+        }
+    }
+
     /// Applies one DevTools event. Returns a message for a binding call that passes every check.
     fn apply(&mut self, method: &str, params: &Value) -> Option<Message> {
         match method {
@@ -87,6 +143,30 @@ impl Contexts {
                 None
             }
             "Runtime.bindingCalled" => self.binding(params),
+            "Page.frameNavigated" => {
+                let frame = &params["frame"];
+                let id = frame["id"].as_str()?.to_owned();
+                if frame.get("parentId").is_none() {
+                    self.top = Some(id.clone());
+                }
+                // A new document: contexts of the old one must not speak for it.
+                self.worlds.retain(|c| c.frame != id);
+                self.frames.insert(id, frame["url"].as_str()?.to_owned());
+                None
+            }
+            "Page.navigatedWithinDocument" => {
+                let id = params["frameId"].as_str()?.to_owned();
+                let url = params["url"].as_str()?.to_owned();
+                for context in self.worlds.iter_mut().filter(|c| c.frame == id) {
+                    context.url = Some(url.clone());
+                }
+                self.frames.insert(id, url);
+                None
+            }
+            "Page.frameDetached" => {
+                self.frames.remove(params["frameId"].as_str()?);
+                None
+            }
             _ => None,
         }
     }
@@ -101,37 +181,32 @@ impl Contexts {
             return;
         };
         let is_our_world =
-            aux["type"] == "isolated" && BINDINGS.iter().any(|(_, world)| *world == name);
+            aux["type"] == "isolated" && self.bindings.iter().any(|(_, world)| world == name);
         if is_our_world {
             self.worlds.push(WorldContext {
                 id,
                 world: name.to_owned(),
                 frame: frame.to_owned(),
+                url: self.frames.get(frame).cloned(),
             });
         }
     }
 
     fn binding(&self, params: &Value) -> Option<Message> {
         let name = params["name"].as_str()?;
-        let (_, world) = BINDINGS.iter().find(|(binding, _)| *binding == name)?;
+        let (_, world) = self.bindings.iter().find(|(binding, _)| *binding == name)?;
         let id = params["executionContextId"].as_i64()?;
         let context = self.worlds.iter().find(|c| c.id == id && c.world == *world)?;
-        let payload = params["payload"].as_str()?;
-        if payload.len() > MAX_PAYLOAD {
+        let body = params["payload"].as_str()?;
+        if body.len() > MAX_PAYLOAD {
             return None;
         }
-        let Value::Object(mut sent) = serde_json::from_str(payload).ok()? else {
-            return None;
-        };
-        let (Some(Value::String(frame_url)), Some(Value::String(body))) =
-            (sent.remove("url"), sent.remove("body"))
-        else {
-            return None;
-        };
+        // A context whose document address is unknown sends nothing.
+        let frame_url = context.url.clone()?;
         Some(Message {
             private: name == PRIVATE,
             login: name == LOGIN,
-            body,
+            body: body.to_owned(),
             frame_url,
             main: self.top.as_deref() == Some(context.frame.as_str()),
         })
@@ -227,11 +302,14 @@ mod webview2 {
     };
     use windows::core::{HSTRING, PWSTR};
 
-    const EVENTS: [&str; 4] = [
+    const EVENTS: [&str; 7] = [
         "Runtime.executionContextCreated",
         "Runtime.executionContextDestroyed",
         "Runtime.executionContextsCleared",
         "Runtime.bindingCalled",
+        "Page.frameNavigated",
+        "Page.navigatedWithinDocument",
+        "Page.frameDetached",
     ];
 
     /// Adds cozzle's world script (`private_js`) and the sign-in capture in the login world
@@ -244,23 +322,26 @@ mod webview2 {
         login_js: &str,
         deliver: impl Fn(Message) + 'static,
     ) -> bool {
-        let contexts = Rc::new(RefCell::new(Contexts::default()));
+        let contexts = Rc::new(RefCell::new(Contexts::new(super::bindings())));
+        let (ui, login) = (super::world_name(super::WORLD), super::world_name(super::LOGIN_WORLD));
         let deliver: Rc<dyn Fn(Message)> = Rc::new(deliver);
         let listening = EVENTS
             .iter()
             .all(|event| listen(webview, event, &contexts, &deliver).is_ok());
         let ignore = |_: Result<String, String>| {};
         let calls = [
-            ("Runtime.addBinding", json!({ "name": super::PRIVATE, "executionContextName": super::WORLD })),
-            ("Runtime.addBinding", json!({ "name": super::LOGIN, "executionContextName": super::LOGIN_WORLD })),
+            ("Runtime.addBinding", json!({ "name": super::PRIVATE, "executionContextName": ui })),
+            ("Runtime.addBinding", json!({ "name": super::LOGIN, "executionContextName": login })),
             (
                 "Page.addScriptToEvaluateOnNewDocument",
-                json!({ "source": super::world_script(super::PRIVATE, private_js), "worldName": super::WORLD }),
+                json!({ "source": super::world_script(super::PRIVATE, private_js), "worldName": ui }),
             ),
             (
                 "Page.addScriptToEvaluateOnNewDocument",
-                json!({ "source": super::world_script(super::LOGIN, login_js), "worldName": super::LOGIN_WORLD }),
+                json!({ "source": super::world_script(super::LOGIN, login_js), "worldName": login }),
             ),
+            // Frame events, which give message addresses, arrive only while Page is enabled.
+            ("Page.enable", json!({})),
             // Bindings reach new contexts and context events arrive only while Runtime is enabled.
             ("Runtime.enable", json!({})),
         ];
@@ -354,7 +435,7 @@ mod webview2 {
     ) {
         let (next_view, refused) = (view.clone(), answer.clone());
         // Answers with the context of the existing world of that name in the frame.
-        let params = json!({ "frameId": frame, "worldName": world });
+        let params = json!({ "frameId": frame, "worldName": super::world_name(world) });
         let started = call(view, "Page.createIsolatedWorld", &params, move |created| {
             let Some(id) = created.ok().as_deref().and_then(super::world_context) else {
                 return reply(&answer, failure("the script world is not available"));
@@ -423,7 +504,9 @@ mod webview2 {
     ) -> windows::core::Result<()> {
         let contexts = contexts.clone();
         call(webview, "Page.getFrameTree", &json!({}), move |answer| {
-            contexts.borrow_mut().top = answer.ok().as_deref().and_then(super::top_frame);
+            if let Ok(answer) = answer {
+                contexts.borrow_mut().tree(&answer);
+            }
         })
     }
 
@@ -468,19 +551,22 @@ mod tests {
         contexts.apply("Runtime.bindingCalled", &params)
     }
 
+    const UI: &str = "cozzle-ui-SECRET";
+    const LOGIN_NAME: &str = "cozzle-login-SECRET";
+
     fn ready() -> Contexts {
-        let mut contexts = Contexts {
-            top: Some("TOP".into()),
-            ..Contexts::default()
-        };
+        let mut contexts = Contexts::new([(PRIVATE, UI.into()), (LOGIN, LOGIN_NAME.into())]);
+        let tree = r#"{"frameTree":{"frame":{"id":"TOP","url":"https://a.test/x"},
+            "childFrames":[{"frame":{"id":"CHILD","parentId":"TOP","url":"https://b.test/"}}]}}"#;
+        contexts.tree(tree);
         created(&mut contexts, 1, "", "default", "TOP");
-        created(&mut contexts, 2, WORLD, "isolated", "TOP");
-        created(&mut contexts, 3, LOGIN_WORLD, "isolated", "TOP");
-        created(&mut contexts, 4, WORLD, "isolated", "CHILD");
+        created(&mut contexts, 2, UI, "isolated", "TOP");
+        created(&mut contexts, 3, LOGIN_NAME, "isolated", "TOP");
+        created(&mut contexts, 4, UI, "isolated", "CHILD");
         contexts
     }
 
-    const SENT: &str = r#"{"url":"https://a.test/x","body":"{\"kind\":\"focus\"}"}"#;
+    const SENT: &str = r#"{"kind":"focus"}"#;
 
     #[test]
     fn binding_calls_from_our_worlds_become_messages() {
@@ -493,6 +579,54 @@ mod tests {
         assert!(login.login && !login.private && login.main);
         let child = called(&mut contexts, PRIVATE, 4, SENT).expect("child frame");
         assert!(!child.main);
+        assert_eq!(child.frame_url, "https://b.test/");
+    }
+
+    #[test]
+    fn worlds_named_without_the_secret_do_not_count() {
+        let mut contexts = ready();
+        // Another isolated world (an extension's) using the public prefix.
+        created(&mut contexts, 6, WORLD, "isolated", "TOP");
+        created(&mut contexts, 7, LOGIN_WORLD, "isolated", "TOP");
+        assert!(called(&mut contexts, PRIVATE, 6, SENT).is_none());
+        assert!(called(&mut contexts, LOGIN, 7, SENT).is_none());
+        // This run's names carry a random suffix and differ per world.
+        assert!(world_name(WORLD).starts_with("cozzle-ui-") && world_name(WORLD).len() > 20);
+        assert_ne!(world_name(WORLD), world_name(LOGIN_WORLD));
+    }
+
+    #[test]
+    fn addresses_come_from_the_frame_tree() {
+        let mut contexts = ready();
+        // A same-document move updates the address.
+        let moved = json!({ "frameId": "TOP", "url": "https://a.test/y" });
+        contexts.apply("Page.navigatedWithinDocument", &moved);
+        assert_eq!(called(&mut contexts, PRIVATE, 2, SENT).unwrap().frame_url, "https://a.test/y");
+        // A context of an unknown frame sends nothing.
+        created(&mut contexts, 8, UI, "isolated", "NEW");
+        assert!(called(&mut contexts, PRIVATE, 8, SENT).is_none());
+    }
+
+    #[test]
+    fn old_documents_cannot_speak_for_new_ones() {
+        let mut contexts = ready();
+        // The top frame moves to another site; a late call from the old document's context is
+        // dropped instead of being put under the new address.
+        let navigated = json!({ "frame": { "id": "TOP", "url": "https://evil.test/" } });
+        contexts.apply("Page.frameNavigated", &navigated);
+        assert!(called(&mut contexts, PRIVATE, 2, SENT).is_none());
+        assert!(called(&mut contexts, LOGIN, 3, SENT).is_none());
+        // The child frame keeps its own document.
+        assert_eq!(called(&mut contexts, PRIVATE, 4, SENT).unwrap().frame_url, "https://b.test/");
+        // The new document's context speaks for the new address.
+        created(&mut contexts, 9, UI, "isolated", "TOP");
+        assert_eq!(called(&mut contexts, PRIVATE, 9, SENT).unwrap().frame_url, "https://evil.test/");
+        // Contexts created before the frame tree answered get their address from it.
+        let mut early = Contexts::new([(PRIVATE, UI.into()), (LOGIN, LOGIN_NAME.into())]);
+        created(&mut early, 2, UI, "isolated", "TOP");
+        assert!(called(&mut early, PRIVATE, 2, SENT).is_none());
+        early.tree(r#"{"frameTree":{"frame":{"id":"TOP","url":"https://a.test/"}}}"#);
+        assert_eq!(called(&mut early, PRIVATE, 2, SENT).unwrap().frame_url, "https://a.test/");
     }
 
     #[test]
@@ -505,13 +639,10 @@ mod tests {
         assert!(called(&mut contexts, PRIVATE, 3, SENT).is_none());
         assert!(called(&mut contexts, "other", 2, SENT).is_none());
         // A context named like our world but not isolated does not count.
-        created(&mut contexts, 5, WORLD, "default", "TOP");
+        created(&mut contexts, 5, UI, "default", "TOP");
         assert!(called(&mut contexts, PRIVATE, 5, SENT).is_none());
-        // Malformed and oversized payloads.
-        assert!(called(&mut contexts, PRIVATE, 2, "not json").is_none());
-        assert!(called(&mut contexts, PRIVATE, 2, r#"{"url":"https://a.test/"}"#).is_none());
-        let big = json!({ "url": "https://a.test/", "body": "x".repeat(MAX_PAYLOAD) }).to_string();
-        assert!(called(&mut contexts, PRIVATE, 2, &big).is_none());
+        // Oversized payloads.
+        assert!(called(&mut contexts, PRIVATE, 2, &"x".repeat(MAX_PAYLOAD + 1)).is_none());
     }
 
     #[test]

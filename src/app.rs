@@ -983,6 +983,7 @@ impl CozzleApp {
                 // IT may have pushed a new policy while the app was in the background.
                 let before = crate::policy::current();
                 if crate::policy::reload() != before {
+                    crate::extensions::apply_policy();
                     this.apply_settings(cx);
                 }
                 for view in this.visible_graphs() {

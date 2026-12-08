@@ -137,7 +137,7 @@ Install, turn on, turn off and delete them in [Settings](Settings.md#extensions)
 
 | Kind | Install | Where it applies |
 |---|---|---|
-| Extension | **Install extension** → choose an extension folder, `.zip` or `.crx` | Every browser tab. macOS 15.4 or later and Windows; **Open** (toolbar popup) is macOS only |
+| Extension | **Install extension** → choose an extension folder, `.zip` or `.crx` | Every browser tab. macOS 15.4 or later and Windows; **Open** (toolbar popup) is macOS only. On Windows a policy that turns extensions off at start keeps them off for the run, and one pushed later drops the loaded extensions at once; until cozzle has confirmed what the browser profile runs, it fills and offers to save on no page |
 | User script | **Install script** → choose a `.user.js` file | Pages that match an `@match` line in the `// ==UserScript==` header and no `@exclude` or `@exclude-match` line. cozzle injects it after the document loads (DOMContentLoaded), also when the page has changed its address within the same site by then. All operating systems |
 
 - An extension with a toolbar action shows its popup with the **Open** button.

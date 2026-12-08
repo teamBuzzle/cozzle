@@ -23,62 +23,53 @@ pub fn profile(webview: &ICoreWebView2) -> windows::core::Result<ICoreWebView2Pr
 }
 
 /// Removes every extension of the profile, also ones a past run left, then calls `then` once all
-/// removals have answered.
+/// removals have answered, with whether every one of them worked.
 pub fn clear(
     profile: &ICoreWebView2Profile7,
-    then: impl FnOnce() + 'static,
+    then: impl FnOnce(bool) + 'static,
 ) -> windows::core::Result<()> {
-    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |_, list| {
-        let mut extensions = Vec::new();
-        if let Some(list) = list {
-            let mut count = 0u32;
-            // SAFETY: the list WebView2 handed over, read on the UI thread.
-            unsafe { list.Count(&mut count)? };
-            for i in 0..count {
-                // SAFETY: as above; `i` is below the count.
-                extensions.push(unsafe { list.GetValueAtIndex(i)? });
-            }
+    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |listed, list| {
+        let Some(list) = list.filter(|_| listed.is_ok()) else {
+            then(false);
+            return Ok(());
+        };
+        let mut count = 0u32;
+        // SAFETY: the list WebView2 handed over, read on the UI thread.
+        let extensions = unsafe { list.Count(&mut count) }.and_then(|()| {
+            // SAFETY: as above; `i` is below the count.
+            (0..count).map(|i| unsafe { list.GetValueAtIndex(i) }).collect::<Result<Vec<_>, _>>()
+        });
+        match extensions {
+            Ok(extensions) => remove_each(extensions, then),
+            Err(_) => then(false),
         }
-        remove_each(extensions, then);
         Ok(())
     }));
     // SAFETY: WebView2 public API on the UI thread. WebView2 keeps the handler until it answers.
     unsafe { profile.GetBrowserExtensions(&handler) }
 }
 
-/// Removes `extensions`, then calls `then` after the last answer (at once when there are none).
-fn remove_each(extensions: Vec<ICoreWebView2BrowserExtension>, then: impl FnOnce() + 'static) {
-    let left = Rc::new(Cell::new(extensions.len()));
-    let then = Rc::new(Cell::new(Some(then)));
-    let finish = move || {
-        if let Some(then) = then.take() {
-            then();
-        }
-    };
+/// Removes `extensions`, then calls `then` after the last answer (at once when there are none)
+/// with whether all of them were removed.
+fn remove_each(extensions: Vec<ICoreWebView2BrowserExtension>, then: impl FnOnce(bool) + 'static) {
     if extensions.is_empty() {
-        finish();
+        then(true);
         return;
     }
-    let finish = Rc::new(finish);
+    let left = Rc::new(Cell::new(extensions.len()));
+    let all_ok = Rc::new(Cell::new(true));
+    let then = Rc::new(Cell::new(Some(then)));
     for extension in extensions {
-        let (left, finish) = (left.clone(), finish.clone());
-        let done = move || {
+        let (left, all_ok, then) = (left.clone(), all_ok.clone(), then.clone());
+        remove(&extension, move |ok| {
+            all_ok.set(all_ok.get() && ok);
             left.set(left.get() - 1);
-            if left.get() == 0 {
-                finish();
+            if left.get() == 0
+                && let Some(then) = then.take()
+            {
+                then(all_ok.get());
             }
-        };
-        let handler = BrowserExtensionRemoveCompletedHandler::create(Box::new({
-            let done = done.clone();
-            move |_| {
-                done();
-                Ok(())
-            }
-        }));
-        // SAFETY: WebView2 public API on the UI thread.
-        if unsafe { extension.Remove(&handler) }.is_err() {
-            done();
-        }
+        });
     }
 }
 
@@ -107,9 +98,19 @@ pub fn add(
     }
 }
 
-/// Removes one extension that `add` gave back.
-pub fn remove(extension: &ICoreWebView2BrowserExtension) {
-    let handler = BrowserExtensionRemoveCompletedHandler::create(Box::new(|_| Ok(())));
+/// Removes one extension. `done` gets whether WebView2 removed it.
+pub fn remove(extension: &ICoreWebView2BrowserExtension, done: impl FnOnce(bool) + 'static) {
+    let done = Rc::new(Cell::new(Some(done)));
+    let answer = done.clone();
+    let handler = BrowserExtensionRemoveCompletedHandler::create(Box::new(move |result| {
+        if let Some(done) = answer.take() {
+            done(result.is_ok());
+        }
+        Ok(())
+    }));
     // SAFETY: WebView2 public API on the UI thread.
-    unsafe { extension.Remove(&handler) }.ok();
+    let started = unsafe { extension.Remove(&handler) };
+    if let (Err(_), Some(done)) = (started, done.take()) {
+        done(false);
+    }
 }
