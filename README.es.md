@@ -303,7 +303,7 @@ En macOS, `scripts/bundle-dev.sh release` compila y abre una `cozzle.app` de des
 
 - **macOS** es la plataforma principal; el equipo desarrolla en ella y la usa a diario.
 - **Linux** (x86_64, aarch64) **y Windows** (x86_64) tienen soporte completo: CI los compila y los prueba con cada push a `main`, en los pull requests y cada semana. Las terminales, los agentes, Git, los archivos, el navegador, **Actualizar ahora** (en su sitio, con firma comprobada), mantener despierto, las notificaciones y los inicios de sesión guardados funcionan igual que en macOS.
-- **Solo en macOS y Windows:** el modo diseño, las extensiones del navegador, las tarjetas de diálogo de página, `browser screenshot` y la barra para guardar contraseñas. **Solo en macOS:** la barra de menús y abrir la ventana emergente de la barra de herramientas de una extensión. En Windows, las notificaciones no tienen botones y las terminales terminan al cerrar la app, porque no hay host de terminales.
+- **Solo en macOS y Windows:** las extensiones del navegador. **Solo en macOS:** la barra de menús y abrir la ventana emergente de la barra de herramientas de una extensión. En Windows, las notificaciones no tienen botones y las terminales terminan al cerrar la app, porque no hay host de terminales.
 - La integración con agentes requiere zsh, bash o sh. La interfaz está en inglés, coreano, japonés, chino simplificado, español, portugués de Brasil, alemán y francés; elige uno en Ajustes → General → Idioma.
 
 Tabla completa: [Platform support](docs/wiki/Platform-Support.md).

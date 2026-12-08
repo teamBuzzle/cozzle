@@ -1,5 +1,5 @@
-//! Browser tab screenshots as PNG files: drawn here from WKWebView snapshots on macOS, and saved as
-//! they come on Windows (`browser_world_win::screenshot`). Files live in cozzle's cache folder; ones
+//! Browser tab screenshots as PNG files: drawn here from WKWebView snapshots on macOS and WebKitGTK
+//! snapshots on Linux, and saved as they come on Windows (`browser_world_win::screenshot`). Files live in cozzle's cache folder; ones
 //! older than a day and all but the newest 50 are removed at each shot.
 
 #[cfg(target_os = "macos")]
@@ -348,9 +348,120 @@ pub fn stitch(parts: &[(Retained<AnyObject>, f64)], height: f64) -> Result<PathB
     write(&bytes)
 }
 
+/// A snapshot of the visible page (Linux). Keeps the snapshot's device scale.
+#[cfg(target_os = "linux")]
+pub type Image = cairo::ImageSurface;
+
+/// The visible page of `webview` (Linux, `webkit_web_view_get_snapshot`). Only the visible region:
+/// a whole-document capture would size its image from the page before any limit applies.
+#[cfg(target_os = "linux")]
+pub fn capture(webview: &webkit2gtk::WebView, done: impl FnOnce(Result<Image, String>) + 'static) {
+    use webkit2gtk::WebViewExt as _;
+    let region = webkit2gtk::SnapshotRegion::Visible;
+    let options = webkit2gtk::SnapshotOptions::NONE;
+    webview.snapshot(region, options, None::<&webkit2gtk::gio::Cancellable>, move |result| {
+        done(
+            result
+                .map_err(|e| format!("the page could not be captured: {e}"))
+                .and_then(|surface| {
+                    Image::try_from(surface).map_err(|_| "the capture is not an image".to_owned())
+                }),
+        )
+    });
+}
+
+/// A PNG of the visible page. `rect` is in web view points from its top left, cut to the visible
+/// page; None keeps all of it.
+#[cfg(target_os = "linux")]
+pub fn take(
+    webview: &webkit2gtk::WebView,
+    rect: Option<(f64, f64, f64, f64)>,
+    done: impl FnOnce(Result<PathBuf, String>) + 'static,
+) {
+    capture(webview, move |image| {
+        done(image.and_then(|image| {
+            let (sx, sy) = image.device_scale();
+            let size = (f64::from(image.width()) / sx, f64::from(image.height()) / sy);
+            let (x, y, w, h) = clip(rect.unwrap_or((0., 0., size.0, size.1)), size)
+                .ok_or("the area is outside the page")?;
+            let out = blank(w, h, (sx, sy))?;
+            paint(&out, &image, -x, -y)?;
+            save(&out)
+        }))
+    });
+}
+
+/// Pieces captured while scrolling, each with its top in points, joined top to bottom into one PNG
+/// `height` points high.
+#[cfg(target_os = "linux")]
+pub fn stitch(parts: &[(Image, f64)], height: f64) -> Result<PathBuf, String> {
+    let (first, _) = parts.first().ok_or("nothing was captured")?;
+    let scale = first.device_scale();
+    let width = f64::from(first.width()) / scale.0;
+    let out = blank(width, height, scale)?;
+    for (part, top) in parts {
+        paint(&out, part, 0., *top)?;
+    }
+    save(&out)
+}
+
+/// An empty image of `w` × `h` points at `scale`, refused when it would be too large.
+#[cfg(target_os = "linux")]
+fn blank(w: f64, h: f64, (sx, sy): (f64, f64)) -> Result<Image, String> {
+    if !canvas_ok(w, h, sx.max(sy)) {
+        return Err("the area is too large to capture".into());
+    }
+    let out = Image::create(cairo::Format::ARgb32, (w * sx).ceil() as i32, (h * sy).ceil() as i32)
+        .map_err(|e| format!("the capture failed: {e}"))?;
+    out.set_device_scale(sx, sy);
+    Ok(out)
+}
+
+/// Paints `part` onto `out` with its top left at (x, y) points.
+#[cfg(target_os = "linux")]
+fn paint(out: &Image, part: &Image, x: f64, y: f64) -> Result<(), String> {
+    let fail = |e: cairo::Error| format!("the capture failed: {e}");
+    let cr = cairo::Context::new(out).map_err(fail)?;
+    cr.set_source_surface(part, x, y).map_err(fail)?;
+    cr.paint().map_err(fail)
+}
+
+#[cfg(target_os = "linux")]
+fn save(image: &Image) -> Result<PathBuf, String> {
+    let mut bytes = Vec::new();
+    image
+        .write_to_png(&mut bytes)
+        .map_err(|e| format!("the capture could not be turned into a PNG: {e}"))?;
+    write(&bytes)
+}
+
+/// `rect` cut to a `size` area from (0, 0). None when nothing of it is inside.
+#[cfg(any(target_os = "linux", test))]
+fn clip((x, y, w, h): (f64, f64, f64, f64), (width, height): (f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    if ![x, y, w, h].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let (left, top) = (x.max(0.), y.max(0.));
+    let (right, bottom) = ((x + w).min(width), (y + h).min(height));
+    (left < right && top < bottom).then_some((left, top, right - left, bottom - top))
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::{canvas_ok, write_new};
+
+    #[test]
+    fn capture_areas_are_cut_to_the_page() {
+        use super::clip;
+        let page = (800., 600.);
+        assert_eq!(clip((10., 20., 30., 40.), page), Some((10., 20., 30., 40.)));
+        assert_eq!(clip((-10., 590., 30., 40.), page), Some((0., 590., 20., 10.)));
+        assert_eq!(clip((0., 0., 2000., 16_000.), page), Some((0., 0., 800., 600.)));
+        assert_eq!(clip((900., 0., 10., 10.), page), None);
+        assert_eq!(clip((10., 10., 0., 5.), page), None);
+        assert_eq!(clip((f64::NAN, 0., 10., 10.), page), None);
+    }
 
     #[test]
     fn shots_in_the_same_millisecond_keep_their_own_files() {

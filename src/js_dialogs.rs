@@ -1,8 +1,8 @@
 //! A browser tab's JavaScript `alert`, `confirm` and `prompt`, shown as a card above that tab.
 //!
 //! The system hooks hand each dialog to `present`: `js_dialogs_mac` on macOS (WKWebView UI delegate)
-//! and `js_dialogs_win` on Windows (WebView2 `ScriptDialogOpening`, with the engine's own dialogs
-//! turned off). Linux (WebKitGTK) keeps the engine's dialogs.
+//! `js_dialogs_win` on Windows (WebView2 `ScriptDialogOpening`, with the engine's own dialogs
+//! turned off) and `js_dialogs_gtk` on Linux (WebKitGTK `script-dialog`).
 //!
 //! The card is drawn by the browser tab, not a window sheet, so other tabs and panes stay usable. Its
 //! title is the whole origin. When the same origin opens a second dialog the card offers "don't show
@@ -19,6 +19,13 @@ use crate::i18n::tr;
 mod mac;
 #[cfg(target_os = "macos")]
 pub use mac::install;
+// Its sender tracking is tested on every system.
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[path = "js_dialogs_gtk.rs"]
+mod gtk;
+#[cfg(target_os = "linux")]
+pub use gtk::attach;
 
 /// 이번 실행 동안 origin마다 띄운 대화상자 수와, "더 보지 않기"를 고른 origin.
 /// 페이지가 alert를 되풀이해 창을 막지 못하게 두 번째부터 끄는 칸을 보인다.
@@ -113,6 +120,8 @@ pub fn forget(webview: usize) {
     close(webview, false, None, false, "탭 닫힘");
     AUTO.with_borrow_mut(|a| a.remove(&webview));
     RECORDS.with_borrow_mut(|r| r.remove(&webview));
+    #[cfg(target_os = "linux")]
+    gtk::forget(webview);
 }
 
 /// 그 웹뷰에 지금 떠 있는 대화상자 카드.
@@ -279,7 +288,7 @@ pub fn present(
 
 /// The dialog title for a frame address: its origin, or "this page" for one without a host
 /// (`data:`, `about:` and the like).
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn uri_origin(uri: &str) -> String {
     let Some((scheme, rest)) = uri.split_once("://") else {
         return tr("dialog.this_page").into();

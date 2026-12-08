@@ -41,11 +41,11 @@ cozzle은 `main`에 올라오는 커밋, 풀 리퀘스트, 매주 한 번 macOS�
 | 권한 페이지(카메라, 마이크, 디스크) | ✓ | — | — | 필요 없음: 앱마다 묻는 것은 macOS뿐입니다 |
 | 앱을 다시 켜도 터미널 유지 | ✓ | ✓ | ✗ | 터미널 호스트에 Unix 소켓과 프로세스 사이 터미널 넘기기가 필요합니다 |
 | 에이전트가 로그인 정보를 쓰기 전 묻는 카드 | ✓ | ✓ | ✓ | cozzle이 페이지 위에 그리고, 마우스로 눌러야만 허락됩니다 |
-| 페이지 대화상자 카드(`alert`·`confirm`·`prompt`, `browser dialog`) | ✓ | ✗ | ✓ | WKWebView UI 델리게이트, WebView2는 자기 대화상자를 끄고 `ScriptDialogOpening`으로 받습니다. Linux는 웹뷰 라이브러리가 WebKitGTK 대화상자에 cozzle이 답하게 해 주지 않아 엔진이 직접 띄웁니다 |
-| 비밀번호 저장 막대 | ✓ | ✗ | ✓ | 입력한 비밀번호를 따로 떨어진 스크립트 세계(Windows는 DevTools 격리 세계)에서 읽습니다. Linux에는 그런 세계가 없고, 페이지 세계는 페이지 스크립트와 에이전트 `eval`이 함께 씁니다 |
-| 디자인 모드 | ✓ | ✗ | ✓ | 따로 떨어진 스크립트 세계에서 돕니다. 페이지 세계에서는 페이지가 고른 요소를 꾸며 낼 수 있습니다 |
-| `browser screenshot` | ✓ | ✗ | ✓ | WKWebView 스냅숏 호출, WebView2 DevTools 캡처를 씁니다. 웹뷰 라이브러리가 WebKitGTK에는 캡처를 주지 않습니다 |
-| 브라우저 확장 | ✓ (15.4+) | ✗ | ✓ | WKWebExtension, WebView2 프로필 확장을 씁니다(툴바 팝업을 여는 **열기** 단추는 macOS만: WebView2에 팝업을 여는 호출이 없습니다). WebKitGTK는 확장을 지원하지 않습니다 |
+| 페이지 대화상자 카드(`alert`·`confirm`·`prompt`, `browser dialog`) | ✓ | ✓ | ✓ | WKWebView UI 델리게이트, WebKitGTK `script-dialog` 신호, WebView2는 자기 대화상자를 끄고 `ScriptDialogOpening`으로 받습니다. Linux에서 페이지를 떠날지 묻는 대화상자는 엔진이 띄웁니다 |
+| 비밀번호 저장 막대 | ✓ | ✓ | ✓ | 입력한 비밀번호를 따로 떨어진 스크립트 세계(Linux는 WebKitGTK 스크립트 세계, Windows는 DevTools 격리 세계)에서 읽고, 페이지 스크립트와 에이전트 `eval`이 함께 쓰는 페이지 세계에서는 읽지 않습니다 |
+| 디자인 모드 | ✓ | ✓ | ✓ | 따로 떨어진 스크립트 세계에서 돕니다. 페이지 세계에서는 페이지가 고른 요소를 꾸며 낼 수 있습니다 |
+| `browser screenshot` | ✓ | ✓ | ✓ | WKWebView와 WebKitGTK의 스냅숏 호출, WebView2 DevTools 캡처를 씁니다. Linux의 `--full`은 보이는 화면을 찍어 잇습니다 |
+| 브라우저 확장 | ✓ (15.4+) | ✗ | ✓ | WKWebExtension, WebView2 프로필 확장을 씁니다(툴바 팝업을 여는 **열기** 단추는 macOS만: WebView2에 팝업을 여는 호출이 없습니다). WebKitGTK는 브라우저 확장을 읽지 못합니다. 그 확장은 페이지 프로세스에 읽어 들이는 네이티브 라이브러리뿐입니다 |
 | 패스키 | ✗ (Developer ID 빌드만) | 엔진 | 엔진 | macOS는 Apple이 Developer ID에만 내주는 권한이 필요한데 지금 릴리스에는 없고, 그 밖에는 웹뷰 자체 지원을 따릅니다 |
 | 메뉴 막대, 정보 창, Dock 아이콘 | ✓ | — | — | macOS의 개념입니다. 같은 명령은 명령 팔레트와 단축키에 있습니다 |
 | 시스템 언어 순서 | ✓ | ✓ | ✓ | 시스템 목록, `LANG` |

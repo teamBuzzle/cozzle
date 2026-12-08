@@ -303,7 +303,7 @@ cargo build --release                        # 生成 target/release/cozzle 和 
 
 - **macOS** 是主要平台，团队在上面开发，每天都在用。
 - **Linux**（x86_64、aarch64）**和 Windows**（x86_64）同样是一等支持：每次推送到 `main`、每个拉取请求以及每周，CI 都会构建和测试它们。终端、代理、Git、文件、浏览器、**立即更新**（就地替换并校验签名）、防止睡眠、通知和已保存的登录，用起来和 macOS 一样。
-- **仅限 macOS 和 Windows：** 设计模式、浏览器扩展、页面对话框卡片、`browser screenshot`、保存密码提示条。**仅限 macOS：** 菜单栏，以及打开扩展的工具栏弹出窗口。在 Windows 上通知没有按钮；由于没有终端宿主，退出应用时终端也会结束。
+- **仅限 macOS 和 Windows：** 浏览器扩展。**仅限 macOS：** 菜单栏，以及打开扩展的工具栏弹出窗口。在 Windows 上通知没有按钮；由于没有终端宿主，退出应用时终端也会结束。
 - 代理集成需要 zsh、bash 或 sh。界面提供英语、韩语、日语、简体中文、西班牙语、葡萄牙语（巴西）、德语和法语，在 设置 → 通用 → 语言 中选择。
 
 完整表格：[Platform support](docs/wiki/Platform-Support.md)。

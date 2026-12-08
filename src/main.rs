@@ -31,6 +31,10 @@ mod browser_world;
 #[cfg(any(target_os = "windows", test))]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod browser_world_win;
+// Tests of the pure parts run on every system.
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod browser_world_gtk;
 mod code_editor;
 mod dap;
 mod editor_agent;
@@ -66,7 +70,6 @@ mod menu;
 mod menubar;
 mod motion;
 mod notify;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod page_shot;
 mod pane_tree;
 mod permissions;

@@ -22,7 +22,7 @@ fn main() {
     // `page_dialogs`, page alert/confirm/prompt handed to cozzle (`js_dialogs*`).
     println!("cargo::rustc-check-cfg=cfg(script_world)");
     println!("cargo::rustc-check-cfg=cfg(page_dialogs)");
-    if matches!(os.as_str(), "macos" | "windows") {
+    if matches!(os.as_str(), "macos" | "windows" | "linux") {
         println!("cargo::rustc-cfg=script_world");
         println!("cargo::rustc-cfg=page_dialogs");
     }

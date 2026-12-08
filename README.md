@@ -302,7 +302,7 @@ On macOS, `scripts/bundle-dev.sh release` builds and opens a development `cozzle
 
 - **macOS** is the primary platform; the team develops on it and uses it every day.
 - **Linux** (x86_64, aarch64) **and Windows** (x86_64) are first-class: CI builds and tests them on every push to `main`, on pull requests and every week. Terminals, agents, Git, files, the browser, **Update Now** (in place, signature checked), keep-awake, notifications and saved logins work as on macOS.
-- **Only on macOS and Windows:** Design Mode, browser extensions, page dialog cards, `browser screenshot` and the save-password bar. **Only on macOS:** the menu bar and opening an extension's toolbar popup. On Windows, notifications have no buttons and terminals end when the app quits, because there is no terminal host.
+- **Only on macOS and Windows:** browser extensions. **Only on macOS:** the menu bar and opening an extension's toolbar popup. On Windows, notifications have no buttons and terminals end when the app quits, because there is no terminal host.
 - Agent integration needs zsh, bash or sh. The interface is in English, Korean, Japanese, Simplified Chinese, Spanish, Brazilian Portuguese, German and French; pick one in Settings → General → Language.
 
 Full table: [Platform support](docs/wiki/Platform-Support.md).

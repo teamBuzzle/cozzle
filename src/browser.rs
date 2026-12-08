@@ -29,11 +29,14 @@ fn private_script(post: &str) -> String {
     include_str!("browser_private.js").replace("__COZZLE_POST__", post)
 }
 
-/// The script world of this system: WKContentWorld on macOS, a DevTools isolated world on Windows.
+/// The script world of this system: WKContentWorld on macOS, a DevTools isolated world on Windows,
+/// a WebKitGTK script world on Linux.
 #[cfg(target_os = "macos")]
 use crate::browser_world as world;
 #[cfg(target_os = "windows")]
 use crate::browser_world_win as world;
+#[cfg(target_os = "linux")]
+use crate::browser_world_gtk as world;
 
 /// The sender in cozzle's world. Each system's world gives it the same message handler.
 #[cfg(script_world)]
@@ -792,7 +795,9 @@ impl Browser {
     ) -> wry::Result<Entity<Self>> {
         let (notices, inbox) = unbounded();
         let titles = notices.clone();
-        #[cfg(not(target_os = "macos"))]
+        // The web view's own message channel: everything without script worlds, the page world's
+        // passkey notices on Windows (Linux and macOS have a page world handler for those).
+        #[cfg(any(not(script_world), target_os = "windows"))]
         let clicks = notices.clone();
         let opener = notices.clone();
         let loads = notices.clone();
@@ -963,6 +968,21 @@ impl Browser {
         install_windows_hooks(&view, &private_script(WORLD_POST), move |notice| {
             world_notices.try_send(notice).ok();
         });
+        #[cfg(target_os = "linux")]
+        {
+            use wry::WebViewExtUnix as _;
+            let webview = view.raw().webview();
+            let js = private_script(WORLD_POST);
+            let worlds = world::install(&webview, &js, include_str!("login_capture.js"), move |m| {
+                if let Some(notice) = world_notice(m.private, m.login, m.body, &m.frame_url, m.main) {
+                    world_notices.try_send(notice).ok();
+                }
+            });
+            if !worlds {
+                eprintln!("cozzle: WebKitGTK refused the script world; shortcuts and sign-in capture are off in this tab");
+            }
+            crate::js_dialogs::attach(&webview);
+        }
         let view = cx.new(|_| view);
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
         #[cfg(page_dialogs)]
@@ -1255,6 +1275,39 @@ impl Browser {
         self.view.read(cx).raw().webview().as_raw() as usize
     }
 
+    /// The WebKitGTK web view's address, the key of this tab's page dialogs (`js_dialogs::attach`).
+    #[cfg(target_os = "linux")]
+    pub fn webview_ptr(&self, cx: &App) -> usize {
+        use webkit2gtk::glib::object::ObjectType as _;
+        use wry::WebViewExtUnix as _;
+        self.view.read(cx).raw().webview().as_ptr() as usize
+    }
+
+    /// A PNG of `rect` (CSS pixels on the visible page, x, y, width, height), or of the visible page.
+    #[cfg(target_os = "linux")]
+    pub fn screenshot(
+        &self,
+        rect: Option<(f64, f64, f64, f64)>,
+        done: impl FnOnce(Result<std::path::PathBuf, String>) + 'static,
+        cx: &App,
+    ) {
+        use wry::WebViewExtUnix as _;
+        let z = self.zoom;
+        let rect = rect.map(|(x, y, w, h)| (x * z, y * z, w * z, h * z));
+        crate::page_shot::take(&self.view.read(cx).raw().webview(), rect, done);
+    }
+
+    /// The visible page as an image, a piece of a stitched whole-page capture.
+    #[cfg(target_os = "linux")]
+    pub fn capture(
+        &self,
+        done: impl FnOnce(Result<crate::page_shot::Image, String>) + 'static,
+        cx: &App,
+    ) {
+        use wry::WebViewExtUnix as _;
+        crate::page_shot::capture(&self.view.read(cx).raw().webview(), done);
+    }
+
     /// A PNG of `rect` (CSS pixels on the visible page, x, y, width, height), or of the visible page.
     #[cfg(target_os = "windows")]
     pub fn screenshot(
@@ -1328,7 +1381,7 @@ impl Browser {
     }
 
     /// CSS 픽셀 하나가 웹뷰 포인트 몇인지(화면 크기 맞춤·확대 비율).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn zoom(&self) -> f64 {
         self.zoom
     }
@@ -1458,6 +1511,18 @@ impl Browser {
     #[cfg(script_world)]
     fn eval_isolated(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
         self.eval_in_world(js, world::LOGIN_WORLD, cx)
+    }
+
+    /// Runs `js` in the top-level document of the named script world.
+    #[cfg(target_os = "linux")]
+    fn eval_in_world(
+        &self,
+        js: &str,
+        name: &'static str,
+        cx: &App,
+    ) -> smol::channel::Receiver<String> {
+        use wry::WebViewExtUnix as _;
+        world::eval_in_world(&self.view.read(cx).raw().webview(), js, name)
     }
 
     /// Runs `js` in the top-level document of the named script world.
@@ -3466,6 +3531,13 @@ fn build_view(
     // A launch that dies inside WebKitGTK leaves the marker, and the next one starts in safe rendering.
     #[cfg(target_os = "linux")]
     crate::webkit_env::begin();
+    // The web context needs GTK, which the web view library starts only when it builds the view.
+    #[cfg(target_os = "linux")]
+    if !gtk::is_initialized_main_thread() {
+        // The web view library needs the X11 backend.
+        gtk::gdk::set_allowed_backends("x11");
+        gtk::init().map_err(|e| wry::Error::Io(std::io::Error::other(e)))?;
+    }
     let view = CONTEXT.with_borrow_mut(|context| {
         WebView::build(
             configure(wry::WebViewBuilder::new_with_web_context(context)),
