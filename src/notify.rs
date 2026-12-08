@@ -1057,7 +1057,7 @@ mod tests {
         let click = encode(launch(), 7, Some(&Target::File(PathBuf::from("C:\\a b\\x.rs"))));
         let open = super::link("default", "s3cret", None, &click);
         assert!(open.starts_with("cozzle:default/s3cret//"));
-        assert!(open.bytes().all(|b| b.is_ascii_alphanumeric() || b":/".contains(&b)), "{open}");
+        assert!(open.bytes().all(|b| b.is_ascii_alphanumeric() || b":/".contains(&b)));
         let got = super::click_from_link(&open, "s3cret").unwrap();
         assert_eq!((got.alert, got.target), (Some(7), Some(Target::File(PathBuf::from("C:\\a b\\x.rs")))));
         let allow = super::link("allow", "s3cret", Some(4), &click);
