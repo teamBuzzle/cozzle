@@ -148,6 +148,39 @@
     return "ok";
   };
 
+  // The app redraws over the system web view and sets the mouse cursor each time, so it needs the
+  // page's cursor. "auto" is resolved like the web view does: a hand on links, a text cursor on
+  // editable fields and over text.
+  const editable = (el) =>
+    el.isContentEditable ||
+    el.tagName === "TEXTAREA" ||
+    (el.tagName === "INPUT" && !/^(button|submit|reset|checkbox|radio|range|color|file|image|hidden)$/.test(el.type));
+  const overText = (x, y) => {
+    const caret = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
+    const node = caret && caret.startContainer;
+    if (!node || node.nodeType !== Node.TEXT_NODE || !node.length) return false;
+    const start = Math.min(caret.startOffset, node.length - 1);
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + 1);
+    return [...range.getClientRects()].some((b) => b.left - 4 <= x && x <= b.right + 4 && b.top <= y && y <= b.bottom);
+  };
+  let cursor = "";
+  document.addEventListener("mousemove", (e) => {
+    const el = e.isTrusted && e.target instanceof Element ? e.target : null;
+    if (!el) return;
+    // A url() cursor lists a keyword fallback last.
+    let now = getComputedStyle(el).cursor.split(",").pop().trim();
+    if (now === "auto") {
+      if (el.closest("a[href], area[href]")) now = "pointer";
+      else now = editable(el) || overText(e.clientX, e.clientY) ? "text" : "default";
+    }
+    if (now !== cursor) {
+      cursor = now;
+      post({ kind: "cursor", cursor: now });
+    }
+  }, true);
+
   // A real click in the page moves the app focus to this tab.
   document.addEventListener("mousedown", (e) => { if (e.isTrusted) post({ kind: "focus" }); }, true);
 
