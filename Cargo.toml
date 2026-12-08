@@ -131,7 +131,7 @@ gtk = "0.18"
 # Windows file identity for the agent edit log (`ai_edits::file_id`), and the terminal host's
 # process checks (`pty_proto::alive`, `pty_host::front`). Already in the dependency tree.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
 # DevTools protocol calls for the isolated script world (`browser_world_win`). Same versions wry uses.
 webview2-com = "0.38"
 windows = "0.61"

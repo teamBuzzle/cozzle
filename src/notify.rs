@@ -7,6 +7,12 @@
 //!   NSUserNotificationCenter로 띄운다.
 //! - 실행 파일만 띄운 개발 실행: 다른 앱 이름(osascript는 스크립트 편집기)으로 뜨므로 운영체제 알림은
 //!   띄우지 않고 앱 안 알림 목록에만 남긴다.
+//!
+//! Windows: a toast can call back only into an app registered with a COM activator, which a portable
+//! app cannot register. A toast can also open a link, though (protocol activation), and any per-user
+//! program can own a link scheme. So cozzle registers `cozzle:` under `HKCU\Software\Classes`, its
+//! toasts open `cozzle:` links on a click or an Allow/Deny button, and Windows starts
+//! `cozzle.exe --notification <link>`, which hands the link to the running app (`windows::forward`).
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -168,12 +174,10 @@ pub fn send(
         let _ = sound;
         linux::send(title, body, encode(launch(), alert, target), ask);
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
     {
-        // ponytail: Windows toasts from PowerShell cannot call back into cozzle; actions need a
-        // registered app id with a COM activator.
-        let _ = (alert, target, ask, sound);
-        fallback(title, body);
+        let _ = sound;
+        windows::send(title, body, &encode(launch(), alert, target), ask);
     }
 }
 
@@ -263,9 +267,9 @@ mod linux {
     }
 }
 
-/// What the user chose on a notification with actions (`notify-send --wait` prints the action key).
-/// Dismissed or timed out prints nothing: no click.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// What the user chose on a notification with actions (`notify-send --wait` prints the action key;
+/// a Windows toast link names it). Dismissed or timed out prints nothing: no click.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 fn action_click(chosen: &str, click: &str, ask: Option<u64>) -> Option<Click> {
     let mut out = decode(click, launch());
     match chosen.trim() {
@@ -276,6 +280,91 @@ fn action_click(chosen: &str, click: &str, ask: Option<u64>) -> Option<Click> {
         _ => return None,
     }
     Some(out)
+}
+
+const LINK_SCHEME: &str = "cozzle:";
+
+/// The link a Windows toast opens for `chosen` (`default`, `allow` or `deny`): this run's secret, the
+/// permission request number and the click (`encode`) in hex, so Windows passes it on unchanged.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn link(chosen: &str, secret: &str, ask: Option<u64>, click: &str) -> String {
+    let ask = ask.map(|seq| seq.to_string()).unwrap_or_default();
+    let hex: String = click.bytes().map(|b| format!("{b:02x}")).collect();
+    format!("{LINK_SCHEME}{chosen}/{secret}/{ask}/{hex}")
+}
+
+/// The click a toast link carries, if it has this run's secret. Any web page or program can open a
+/// `cozzle:` link, but only cozzle's own toasts know the secret.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn click_from_link(link: &str, secret: &str) -> Option<Click> {
+    let mut parts = link.strip_prefix(LINK_SCHEME)?.splitn(4, '/');
+    let (chosen, sent, ask, hex) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    if secret.is_empty() || !crate::pty_proto::same_token(sent, secret) {
+        return None;
+    }
+    let ask = match ask {
+        "" => None,
+        seq => Some(seq.parse().ok()?),
+    };
+    action_click(chosen, &unhex(hex.trim_end_matches('/'))?, ask)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn unhex(hex: &str) -> Option<String> {
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+        .collect::<Option<Vec<u8>>>()?;
+    String::from_utf8(bytes).ok()
+}
+
+/// A Windows toast: title and body, the link a click opens, and the links of the Allow and Deny buttons.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn toast_xml(title: &str, body: &str, open: Option<&str>, answers: Option<(&str, &str)>) -> String {
+    let launch = open
+        .map(|link| format!(r#" activationType="protocol" launch="{}""#, xml_text(link)))
+        .unwrap_or_default();
+    let actions = answers
+        .map(|(allow, deny)| {
+            let button = |label: &str, link: &str| {
+                format!(
+                    r#"<action activationType="protocol" content="{}" arguments="{}"/>"#,
+                    xml_text(label),
+                    xml_text(link)
+                )
+            };
+            format!(
+                "<actions>{}{}</actions>",
+                button(crate::i18n::tr("app.ask.allow"), allow),
+                button(crate::i18n::tr("app.ask.deny"), deny)
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        r#"<toast{launch}><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>{actions}</toast>"#,
+        xml_text(title),
+        xml_text(body)
+    )
+}
+
+/// Text for an XML element or attribute. Control characters other than tab and newline are not
+/// allowed in XML and would make Windows refuse the whole toast, so they are left out.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn xml_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '\t' | '\n' => out.push(c),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// macOS 밖에서 운영체제 명령으로 띄운다.
@@ -297,27 +386,159 @@ fn fallback_command(title: &str, body: &str) -> Option<std::process::Command> {
         let mut command = std::process::Command::new("notify-send");
         command.args(["--app-name=cozzle", "--", title, body]);
         Some(command)
-    } else if cfg!(target_os = "windows") {
-        // 제목·내용은 환경 변수로 넘기고 PowerShell 안에서 XML로 이스케이프한다.
-        let script = concat!(
-            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;",
-            "$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);",
-            "$t = $x.GetElementsByTagName('text');",
-            "$t.Item(0).InnerText = $env:COZZLE_NOTIFY_TITLE;",
-            "$t.Item(1).InnerText = $env:COZZLE_NOTIFY_BODY;",
-            "$id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';",
-            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($x))",
-        );
-        let mut command = std::process::Command::new("powershell");
-        command
-            .args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .env("COZZLE_NOTIFY_TITLE", title)
-            .env("COZZLE_NOTIFY_BODY", body);
-        Some(command)
+    } else if cfg!(windows) {
+        Some(toast_command(&toast_xml(title, body, None, None)))
     } else {
         None
     }
 }
+
+/// Shows a toast. The XML goes in an environment variable, so no text becomes part of the script.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn toast_command(xml: &str) -> std::process::Command {
+    let script = concat!(
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;",
+        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null;",
+        "$x = [Windows.Data.Xml.Dom.XmlDocument]::new();",
+        "$x.LoadXml($env:COZZLE_TOAST_XML);",
+        "$id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';",
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($x))",
+    );
+    let mut command = std::process::Command::new("powershell");
+    command
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("COZZLE_TOAST_XML", xml);
+    // CREATE_NO_WINDOW: no console window flashes up from the windowed app.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+}
+
+/// Windows toast links (see the module comment).
+#[cfg(windows)]
+pub mod windows {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Whether `cozzle:` links reach this cozzle. Without it a toast that opens one would only show
+    /// Windows' "no app for this link" dialog, so toasts then carry no links.
+    static REGISTERED: AtomicBool = AtomicBool::new(false);
+    const SCHEME_KEY: &str = r"Software\Classes\cozzle";
+    const COMMAND_KEY: &str = r"Software\Classes\cozzle\shell\open\command";
+    /// The argument Windows starts `cozzle.exe` with for a toast link.
+    pub const ARG: &str = "--notification";
+
+    /// This run's link secret.
+    fn secret() -> &'static str {
+        static SECRET: OnceLock<String> = OnceLock::new();
+        SECRET.get_or_init(|| {
+            let mut bytes = [0u8; 16];
+            // Without a secret no link is accepted (`click_from_link`), so toasts just lose their links.
+            if getrandom::fill(&mut bytes).is_err() {
+                return String::new();
+            }
+            bytes.iter().map(|b| format!("{b:02x}")).collect()
+        })
+    }
+
+    pub fn send(title: &str, body: &str, click: &str, ask: Option<u64>) {
+        let secret = secret();
+        let xml = if REGISTERED.load(Ordering::Relaxed) && !secret.is_empty() {
+            let link = |chosen| super::link(chosen, secret, ask, click);
+            let answers = ask.map(|_| (link("allow"), link("deny")));
+            let answers = answers.as_ref().map(|(a, d)| (a.as_str(), d.as_str()));
+            super::toast_xml(title, body, Some(&link("default")), answers)
+        } else {
+            super::toast_xml(title, body, None, None)
+        };
+        // 알림 프로그램이 늦게 끝나도 화면이 멈추지 않게 따로 돌린다.
+        std::thread::spawn(move || {
+            let _ = super::toast_command(&xml).status();
+        });
+    }
+
+    /// A link the running app received from `forward`. One without this run's secret (a toast from an
+    /// earlier run, or a link from elsewhere) only brings cozzle forward.
+    pub fn receive(link: &str) {
+        let click = super::click_from_link(link, secret()).unwrap_or_default();
+        super::clicks_channel().0.try_send(click).ok();
+    }
+
+    /// Makes `cozzle:` links start this `cozzle.exe`, for the current user only (no administrator).
+    /// Each start writes it again, so a moved or updated cozzle stays the one that opens them.
+    pub fn register() {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let command = format!("\"{}\" {ARG} \"%1\"", exe.display());
+        let done = set_value(SCHEME_KEY, None, "URL:cozzle")
+            && set_value(SCHEME_KEY, Some("URL Protocol"), "")
+            && set_value(COMMAND_KEY, None, &command);
+        REGISTERED.store(done, Ordering::Relaxed);
+    }
+
+    fn set_value(key: &str, name: Option<&str>, value: &str) -> bool {
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+        use windows_sys::Win32::System::Registry::{
+            HKEY, HKEY_CURRENT_USER, REG_SZ, RegCloseKey, RegCreateKeyW, RegSetValueExW,
+        };
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (key, name, data) = (wide(key), name.map(wide), wide(value));
+        let Ok(size) = u32::try_from(data.len() * 2) else {
+            return false;
+        };
+        let mut handle: HKEY = std::ptr::null_mut();
+        // SAFETY: every string is NUL-terminated UTF-16 that outlives the calls; the key handle is
+        // checked and closed here.
+        unsafe {
+            if RegCreateKeyW(HKEY_CURRENT_USER, key.as_ptr(), &raw mut handle) != ERROR_SUCCESS {
+                return false;
+            }
+            let name = name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr());
+            let set = RegSetValueExW(handle, name, 0, REG_SZ, data.as_ptr().cast(), size);
+            RegCloseKey(handle);
+            set == ERROR_SUCCESS
+        }
+    }
+
+    /// `cozzle.exe --notification <link>`, started by Windows for a toast click: hands the link to the
+    /// running app (its address and token are in `app.json`, as for the `cozzle` command) and says
+    /// whether an app answered. If none did, this process starts cozzle as usual.
+    pub fn forward(link: &str) -> bool {
+        use std::io::{BufRead, Write};
+        // Windows lets the process a toast click started bring a window forward; pass that on to
+        // the app, which shows the place the toast points to.
+        // SAFETY: a plain call with a constant.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
+                windows_sys::Win32::UI::WindowsAndMessaging::ASFW_ANY,
+            )
+        };
+        let Some(app) = crate::pty_proto::read_endpoint() else {
+            return false;
+        };
+        let Ok(mut stream) = std::net::TcpStream::connect(&app.addr) else {
+            return false;
+        };
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+        // The token goes first: the app checks it before reading the rest (`ipc::read_request`).
+        let line = format!(
+            "{{\"token\":{},\"args\":{}}}\n",
+            serde_json::Value::from(app.token),
+            serde_json::json!([super::FORWARD_COMMAND, link])
+        );
+        if stream.write_all(line.as_bytes()).is_err() {
+            return false;
+        }
+        let mut answer = String::new();
+        let _ = std::io::BufReader::new(stream).read_line(&mut answer);
+        serde_json::from_str::<serde_json::Value>(&answer).is_ok()
+    }
+}
+
+/// The app command `windows::forward` sends. Hidden: not in the guide.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const FORWARD_COMMAND: &str = "notification";
 
 #[cfg(target_os = "macos")]
 // NSUserNotificationCenter는 deprecated지만 ad-hoc 서명 번들에서 cozzle 이름으로 띄우는 유일한 길이다.
@@ -829,6 +1050,33 @@ mod tests {
         // Dismissed, timed out, or an answer without a pending request: nothing happens.
         assert_eq!(action_click("", &click, Some(9)), None);
         assert_eq!(action_click("allow", &click, None), None);
+    }
+
+    #[test]
+    fn toast_links_need_this_runs_secret() {
+        let click = encode(launch(), 7, Some(&Target::File(PathBuf::from("C:\\a b\\x.rs"))));
+        let open = super::link("default", "s3cret", None, &click);
+        assert!(open.starts_with("cozzle:default/s3cret//"));
+        assert!(open.bytes().all(|b| b.is_ascii_alphanumeric() || b":/".contains(&b)), "{open}");
+        let got = super::click_from_link(&open, "s3cret").unwrap();
+        assert_eq!((got.alert, got.target), (Some(7), Some(Target::File(PathBuf::from("C:\\a b\\x.rs")))));
+        let allow = super::link("allow", "s3cret", Some(4), &click);
+        assert_eq!(super::click_from_link(&allow, "s3cret").unwrap().answer, Some((4, true)));
+        // A link without the secret, or with another, does nothing; nor does a run without a secret.
+        assert_eq!(super::click_from_link(&allow, "other"), None);
+        assert_eq!(super::click_from_link(&allow.replace("s3cret", ""), ""), None);
+        assert_eq!(super::click_from_link("cozzle:allow/s3cret/4/zz", "s3cret"), None);
+        assert_eq!(super::click_from_link("https://x/allow/s3cret/4/", "s3cret"), None);
+    }
+
+    #[test]
+    fn toast_text_cannot_change_the_toast() {
+        let xml = super::toast_xml("<a href=\"x\">&", "'\u{1b}[31mred", Some("cozzle:o&k"), Some(("cozzle:a", "cozzle:d")));
+        assert!(xml.contains("<text>&lt;a href=&quot;x&quot;&gt;&amp;</text><text>&apos;[31mred</text>"), "{xml}");
+        assert!(xml.contains(r#"launch="cozzle:o&amp;k""#));
+        assert_eq!(xml.matches("<action ").count(), 2);
+        let plain = super::toast_xml("t", "b", None, None);
+        assert!(!plain.contains("launch") && !plain.contains("<actions>"));
     }
 
     #[cfg(target_os = "linux")]
