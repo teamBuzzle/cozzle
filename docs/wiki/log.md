@@ -2,6 +2,7 @@
 
 ## 2026-12-08
 
+* **Update**: Browser (EN and KO): the login request card's buttons answer only the request they were drawn for, **Allow** waits half a second after the card changes, and a duplicate request while one waits is refused.
 * **Update**: Browser, FAQ, Platform Support (EN and KO), README (8 languages): with **Ask before agents use saved logins** on, agents are asked on a card above the browser page on Linux and Windows too, instead of being refused; macOS uses the same card instead of a window sheet. Only a mouse click on **Allow** approves, so a page cannot approve with forged key presses.
 * **Fix**: Reliability and Supply Chain (EN and KO): Linux release builds repeat bit for bit. `scripts/build-release.sh` fixes the compile-time seed of `const-random` (ahash hash keys) and runs Zig, which builds libghostty-vt, on one CPU, because Zig numbered anonymous constants in thread order; the page no longer says the Linux cause is unknown.
 * **Update**: Reliability and Supply Chain, Releases and Versioning (EN and KO): CI builds the tests once per system and runs them with `cargo nextest` split over parallel jobs, and checks the shipped programs with `cargo check`; a pull request that changes only top-level Markdown or `docs/` passes the test checks without running them.

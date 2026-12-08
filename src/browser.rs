@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use gpui_cn::webview::{WebFrame, WebView};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -735,7 +736,7 @@ pub struct Browser {
     /// 막은 패스키 요청 알림. 닫거나 외부 브라우저로 열면 지운다.
     passkey_notice: Option<PasskeyBlock>,
     /// Agent login requests waiting for the user, oldest first; the card shows the first.
-    login_asks: Vec<LoginAsk>,
+    login_asks: LoginAsks,
     /// 페이지 대화상자 카드에 키 입력을 받는 자리.
     #[cfg(target_os = "macos")]
     dialog_focus: FocusHandle,
@@ -1125,7 +1126,7 @@ impl Browser {
             logins: Vec::new(),
             login_menu: false,
             passkey_notice: None,
-            login_asks: Vec::new(),
+            login_asks: LoginAsks::default(),
             #[cfg(target_os = "macos")]
             dialog_focus: cx.focus_handle(),
             #[cfg(target_os = "macos")]
@@ -2163,28 +2164,63 @@ impl Browser {
 
 /// An agent's request to use or save a login. Only a mouse click on its card answers it.
 struct LoginAsk {
+    id: u64,
     title: String,
     message: String,
     answer: smol::channel::Sender<bool>,
 }
 
-fn push_login_ask(
-    asks: &mut Vec<LoginAsk>,
-    title: String,
-    message: String,
-) -> smol::channel::Receiver<bool> {
-    let (answer, receiver) = smol::channel::bounded(1);
-    asks.push(LoginAsk {
-        title,
-        message,
-        answer,
-    });
-    receiver
+/// How long a newly shown request ignores Allow, so a click aimed at the card before it is not
+/// taken as approval of the one that replaced it.
+const LOGIN_ASK_SETTLE: Duration = Duration::from_millis(500);
+
+/// A tab's login requests. The card shows the first; its buttons answer that request by id only.
+#[derive(Default)]
+struct LoginAsks {
+    list: Vec<LoginAsk>,
+    next_id: u64,
+    /// When the first request took the card.
+    shown_at: Option<Instant>,
 }
 
-fn answer_login_ask(asks: &mut Vec<LoginAsk>, allow: bool) {
-    if !asks.is_empty() {
-        asks.remove(0).answer.try_send(allow).ok();
+impl LoginAsks {
+    /// Queues a request. The same request while one is waiting gets a closed receiver, which the
+    /// caller reads as a denial.
+    fn push(&mut self, title: String, message: String, now: Instant) -> smol::channel::Receiver<bool> {
+        let (answer, receiver) = smol::channel::bounded(1);
+        if self.list.iter().any(|a| a.title == title && a.message == message) {
+            return receiver;
+        }
+        if self.list.is_empty() {
+            self.shown_at = Some(now);
+        }
+        self.next_id += 1;
+        self.list.push(LoginAsk {
+            id: self.next_id,
+            title,
+            message,
+            answer,
+        });
+        receiver
+    }
+
+    fn first(&self) -> Option<&LoginAsk> {
+        self.list.first()
+    }
+
+    /// Answers request `id` if the card still shows it. Allow also needs the card to have shown it
+    /// for `LOGIN_ASK_SETTLE`.
+    fn answer(&mut self, id: u64, allow: bool, now: Instant) -> bool {
+        let shows_it = self.list.first().is_some_and(|a| a.id == id);
+        let settled = self
+            .shown_at
+            .is_some_and(|at| now.saturating_duration_since(at) >= LOGIN_ASK_SETTLE);
+        if !shows_it || (allow && !settled) {
+            return false;
+        }
+        self.list.remove(0).answer.try_send(allow).ok();
+        self.shown_at = Some(now);
+        true
     }
 }
 
@@ -2204,13 +2240,14 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> smol::channel::Receiver<bool> {
         cx.notify();
-        push_login_ask(&mut self.login_asks, title, message)
+        self.login_asks.push(title, message, Instant::now())
     }
 
     /// Above the page, not over it: an OS web view would cover an overlay. No focus or key handler,
     /// so neither Allow nor Deny can be pressed from the keyboard.
     fn login_ask_view(&self, cx: &mut Context<Self>) -> Option<Div> {
         let ask = self.login_asks.first()?;
+        let id = ask.id;
         let text_button = |id: &'static str, label: &'static str, primary: bool| {
             div()
                 .id(id)
@@ -2253,17 +2290,17 @@ impl Browser {
                         .child(div().flex_1())
                         .child(
                             text_button("login-ask-deny", tr("app.login.deny"), false).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    answer_login_ask(&mut this.login_asks, false);
+                                cx.listener(move |this, _, _, cx| {
+                                    this.login_asks.answer(id, false, Instant::now());
                                     cx.notify();
                                 }),
                             ),
                         )
                         .child(
                             text_button("login-ask-allow", tr("app.login.allow"), true).on_click(
-                                cx.listener(|this, event: &ClickEvent, _, cx| {
+                                cx.listener(move |this, event: &ClickEvent, _, cx| {
                                     if pointer_click(event) {
-                                        answer_login_ask(&mut this.login_asks, true);
+                                        this.login_asks.answer(id, true, Instant::now());
                                         cx.notify();
                                     }
                                 }),
@@ -3542,17 +3579,33 @@ mod tests {
 
     #[test]
     fn login_asks_answer_in_order_only_by_click_and_deny_when_dropped() {
-        use super::{answer_login_ask, pointer_click, push_login_ask};
-        let mut asks = Vec::new();
-        let first = push_login_ask(&mut asks, "t".into(), "a".into());
-        let second = push_login_ask(&mut asks, "t".into(), "b".into());
-        answer_login_ask(&mut asks, true);
+        use super::{LOGIN_ASK_SETTLE, LoginAsks, pointer_click};
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let later = |ms: u64| start + Duration::from_millis(ms);
+        let mut asks = LoginAsks::default();
+        let first = asks.push("t".into(), "a".into(), start);
+        let second = asks.push("t".into(), "b".into(), later(10));
+        // The same request while one waits is refused, not queued.
+        let duplicate = asks.push("t".into(), "a".into(), later(20));
+        assert!(smol::block_on(duplicate.recv()).is_err());
+        let (first_id, second_id) = (asks.first().unwrap().id, asks.list[1].id);
+        // Allow right after the card appears is ignored.
+        assert!(!asks.answer(first_id, true, later(100)));
+        let settled = start + LOGIN_ASK_SETTLE;
+        // A button drawn for another request answers nothing.
+        assert!(!asks.answer(second_id, true, settled));
+        assert!(asks.answer(first_id, true, settled));
         assert_eq!(first.try_recv(), Ok(true));
         assert!(second.try_recv().is_err(), "the second request still waits");
-        answer_login_ask(&mut asks, false);
+        // A second click on the old card, or a quick click on the new one, does not approve it.
+        assert!(!asks.answer(first_id, true, settled + LOGIN_ASK_SETTLE));
+        assert!(!asks.answer(second_id, true, settled + Duration::from_millis(100)));
+        // Deny needs no wait.
+        assert!(asks.answer(second_id, false, settled + Duration::from_millis(100)));
         assert_eq!(second.try_recv(), Ok(false));
         // A closed tab drops its requests; the caller reads that as a denial.
-        let third = push_login_ask(&mut asks, "t".into(), "c".into());
+        let third = asks.push("t".into(), "c".into(), later(2000));
         drop(asks);
         assert!(smol::block_on(third.recv()).is_err());
         // Keyboard activation must never approve.
