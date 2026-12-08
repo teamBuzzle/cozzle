@@ -53,12 +53,12 @@ Es un entorno de desarrollo agéntico (ADE, Agentic Development Environment) que
       <h3>Navegador integrado</h3>
       <p>Las pestañas del navegador usan la vista web del sistema, y los agentes manejan la misma pestaña que estás mirando. Abren páginas, hacen clic, escriben, leen la consola y la red, y dibujan recuadros, flechas y etiquetas para mostrarte a qué se refieren. Inicia sesión una vez y todas las pestañas la conservan, incluso tras reiniciar.</p>
       <ul>
-        <li><b>Modo diseño</b> (macOS, Windows): haz clic en un elemento y describe el cambio; tu agente recibe su selector, sus estilos y una captura.</li>
+        <li><b>Modo diseño</b>: haz clic en un elemento y describe el cambio; tu agente recibe su selector, sus estilos y una captura.</li>
         <li>Tamaños de dispositivo para móvil, tableta, PC y TV, y herramientas de página (WebMCP) cuando un sitio las ofrece a los agentes.</li>
-        <li>Los inicios de sesión guardados se quedan en el Llavero de macOS, o en un almacén cifrado en Linux y Windows. Los agentes pueden rellenarlos en el sitio exacto pero nunca los ven, y cuando inicias sesión a mano una barra te ofrece guardar la contraseña (macOS, Windows).</li>
+        <li>Los inicios de sesión guardados se quedan en el Llavero de macOS, o en un almacén cifrado en Linux y Windows. Los agentes pueden rellenarlos en el sitio exacto pero nunca los ven, y cuando inicias sesión a mano una barra te ofrece guardar la contraseña.</li>
         <li>Solo tú puedes iniciar una solicitud de llave de acceso, nunca un agente. En macOS hace falta una compilación con el permiso de llaves de acceso de Apple, que las versiones actuales no tienen.</li>
         <li>La barra de direcciones abre direcciones y archivos locales, y busca con el motor que elijas. Las descargas van a tu carpeta Descargas.</li>
-        <li>Extensiones (macOS 15.4 o posterior, Windows) y scripts de usuario que solo instalas tú, inspector web, zoom, página de inicio, impresión en macOS y diálogos de página como tarjeta en su propia pestaña, para que las demás sigan utilizables (macOS, Windows).</li>
+        <li>Extensiones (macOS 15.4 o posterior, Windows) y scripts de usuario que solo instalas tú, inspector web, zoom, página de inicio, impresión en macOS y diálogos de página como tarjeta en su propia pestaña, para que las demás sigan utilizables.</li>
       </ul>
       <p><a href="docs/wiki/Browser.md">Más →</a></p>
     </td>

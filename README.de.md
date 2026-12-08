@@ -53,12 +53,12 @@ Es ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environmen
       <h3>Eingebauter Browser</h3>
       <p>Browser-Tabs nutzen die Web-Ansicht des Systems, und Agenten steuern genau den Tab, den du gerade ansiehst. Sie öffnen Seiten, klicken, tippen, lesen Konsole und Netzwerk und zeichnen Rahmen, Pfeile und Beschriftungen, um zu zeigen, was sie meinen. Melde dich einmal an, und jeder Tab bleibt angemeldet, auch nach einem Neustart.</p>
       <ul>
-        <li><b>Designmodus</b> (macOS, Windows): Klicke auf ein Element und beschreibe die Änderung; dein Agent bekommt Selektor, Stile und einen Screenshot.</li>
+        <li><b>Designmodus</b>: Klicke auf ein Element und beschreibe die Änderung; dein Agent bekommt Selektor, Stile und einen Screenshot.</li>
         <li>Gerätegrößen für Mobil, Tablet, PC und TV sowie Seitenwerkzeuge (WebMCP), wenn eine Website sie Agenten anbietet.</li>
-        <li>Gespeicherte Logins bleiben im macOS-Schlüsselbund oder unter Linux und Windows in einem verschlüsselten Tresor. Agenten können sie auf genau der passenden Website ausfüllen, sehen sie aber nie, und nach einer Anmeldung von Hand bietet eine Leiste an, das Passwort zu speichern (macOS, Windows).</li>
+        <li>Gespeicherte Logins bleiben im macOS-Schlüsselbund oder unter Linux und Windows in einem verschlüsselten Tresor. Agenten können sie auf genau der passenden Website ausfüllen, sehen sie aber nie, und nach einer Anmeldung von Hand bietet eine Leiste an, das Passwort zu speichern.</li>
         <li>Nur du kannst eine Passkey-Anfrage starten, nie ein Agent. Unter macOS braucht das einen Build mit Apples Passkey-Berechtigung, den die aktuellen Releases nicht haben.</li>
         <li>Die Adressleiste öffnet Adressen und lokale Dateien und sucht mit der Suchmaschine deiner Wahl. Downloads landen in deinem Downloads-Ordner.</li>
-        <li>Erweiterungen (macOS 15.4 oder neuer, Windows) und Benutzerskripte, die nur du installierst, Web-Inspektor, Zoom, eine Startseite, Drucken unter macOS und Seitendialoge als Karte in ihrem eigenen Tab, sodass andere Tabs nutzbar bleiben (macOS, Windows).</li>
+        <li>Erweiterungen (macOS 15.4 oder neuer, Windows) und Benutzerskripte, die nur du installierst, Web-Inspektor, Zoom, eine Startseite, Drucken unter macOS und Seitendialoge als Karte in ihrem eigenen Tab, sodass andere Tabs nutzbar bleiben.</li>
       </ul>
       <p><a href="docs/wiki/Browser.md">Mehr →</a></p>
     </td>
