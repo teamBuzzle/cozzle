@@ -199,7 +199,7 @@ fn snapshot_tree(repo: &Repo) -> Result<String, String> {
         let _ = std::fs::remove_file(&index.0);
         if seed {
             match &real {
-                Some(real) if std::fs::copy(real, &index.0).is_ok() => {}
+                Some(real) if copy_index(real, &index.0).is_ok() => {}
                 _ => continue,
             }
         }
@@ -239,6 +239,19 @@ fn snapshot_tree(repo: &Repo) -> Result<String, String> {
         }
     }
     Err(String::new())
+}
+
+/// Copies the index with its own mtime. Git trusts an entry's stat data only when the entry is older
+/// than the index file; a copy with a fresh mtime (as on Linux) would hide a same-size edit made within
+/// the timestamp granularity of the last index write.
+fn copy_index(real: &Path, to: &Path) -> std::io::Result<()> {
+    // Read before copying: if the index is rewritten in between, an older mtime only means more rehashing.
+    let mtime = std::fs::metadata(real)?.modified()?;
+    std::fs::copy(real, to)?;
+    std::fs::File::options()
+        .write(true)
+        .open(to)?
+        .set_modified(mtime)
 }
 
 fn head(repo: &Repo) -> Option<String> {
@@ -748,6 +761,36 @@ mod tests {
         let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
         restore(&dir, &c.id, "a1", 50, |_| Ok(())).unwrap();
         assert!(!marker.exists(), "the repository's gpg.program ran");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sees_a_same_size_edit_with_the_same_timestamp() {
+        let dir = repo_dir("racy");
+        // Stands in for a ctime in the same second, which the timestamps below cannot set.
+        sh(&dir, &["config", "core.trustctime", "false"]);
+        let at = UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let set_mtime = |path: &Path| {
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+        };
+        // The index entry and the index file share one timestamp, so Git must treat the entry as racy.
+        set_mtime(&dir.join("a.txt"));
+        sh(&dir, &["add", "a.txt"]);
+        set_mtime(&dir.join(".git/index"));
+        let c = take(&dir, "a1", "", 50).unwrap().unwrap();
+        fs::write(dir.join("a.txt"), "a2\n").unwrap();
+        set_mtime(&dir.join("a.txt"));
+        let got: Vec<String> = changes(&dir, &c.id)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.path)
+            .collect();
+        assert_eq!(got, ["a.txt"]);
         let _ = fs::remove_dir_all(&dir);
     }
 
