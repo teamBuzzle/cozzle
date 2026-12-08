@@ -1,7 +1,7 @@
 //! 브라우저 확장(WebExtension)과 사용자 스크립트(.user.js).
 //!
 //! 사용자가 설정의 "확장" 탭에서 직접 고른 것만 들인다. 에이전트 CLI는 목록만 본다.
-//! 확장은 macOS 15.4+의 WebKit WebExtension 기능으로 돌린다. 고른 폴더·.zip·.crx는
+//! 확장은 macOS 15.4+의 WebKit WebExtension 기능, Windows는 WebView2 프로필 확장(`extensions_win`)으로 돌린다. 고른 폴더·.zip·.crx는
 //! `~/.config/cozzle/extensions/<id>`에 풀어 두고 다음 실행 때 다시 읽는다.
 //! 사용자 스크립트는 모든 운영체제에서 쓴다. `~/.config/cozzle/userscripts`에 두고,
 //! 페이지 문서가 다 읽히면(DOMContentLoaded) `@match`가 맞는 것을 넣는다.
@@ -26,6 +26,9 @@ pub struct Extension {
     pub enabled: bool,
     /// 툴바 동작(action·browser_action)이 있다.
     pub has_action: bool,
+    /// Match patterns of the pages it can run code on (`reach`). macOS asks WebKit instead.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    reach: Vec<String>,
 }
 
 pub struct UserScript {
@@ -87,13 +90,21 @@ fn disabled() -> (Vec<String>, Vec<String>) {
     (list("disabledExtensions"), list("disabledUserScripts"))
 }
 
-/// 운영체제가 확장을 돌릴 수 있는지(macOS 15.4+).
+/// 운영체제가 확장을 돌릴 수 있는지(macOS 15.4+, Windows).
 pub fn supported() -> bool {
     #[cfg(target_os = "macos")]
     return webkit::supported();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    return true;
+    #[cfg(target_os = "linux")]
     false
 }
+
+/// The system's extension runner: the same `load` and `unload` on macOS and Windows.
+#[cfg(target_os = "macos")]
+use webkit as runner;
+#[cfg(target_os = "windows")]
+use webview2 as runner;
 
 impl Store {
     fn load() -> Self {
@@ -176,6 +187,36 @@ pub fn start() {
 }
 
 /// 새 브라우저 탭이 확장을 쓰게 한다. 확장을 못 쓰는 운영체제에서는 그대로 돌려준다.
+/// On Windows every tab allows them even under a policy that turns them off: WebView2 refuses a tab
+/// whose environment differs from the others, so the policy is applied in `attach` instead.
+#[cfg(target_os = "windows")]
+pub fn with_extensions(builder: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
+    use wry::WebViewBuilderExtWindows as _;
+    builder.with_browser_extensions_enabled(true)
+}
+
+/// Loads the turned-on extensions into the WebView2 profile when the first tab exists, and drops
+/// them from later tabs' profile once a policy turns extensions off.
+#[cfg(target_os = "windows")]
+pub fn attach(webview: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2) {
+    let on = crate::policy::current().extensions();
+    let wanted = if on { enabled_ids() } else { Vec::new() };
+    webview2::attach(webview, wanted, extensions_dir().ok());
+}
+
+#[cfg(target_os = "windows")]
+fn enabled_ids() -> Vec<String> {
+    STORE.with_borrow(|store| {
+        store
+            .extensions
+            .iter()
+            .filter(|e| e.enabled)
+            .map(|e| e.id.clone())
+            .collect()
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
 pub fn with_extensions(builder: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
     // Checked per web view, not only at start: an organization policy that turns extensions off
     // while the app runs must keep new tabs from loading them.
@@ -218,8 +259,22 @@ pub fn injects_into(url: &str) -> bool {
     user_script_code(url).is_some() || webkit::injects_into(url)
 }
 
+/// Windows asks the turned-on extensions' manifests, since WebView2 cannot say which pages an
+/// extension runs on.
+#[cfg(target_os = "windows")]
+pub fn injects_into(url: &str) -> bool {
+    let extension_reaches = crate::policy::current().extensions()
+        && STORE.with_borrow(|store| {
+            store
+                .extensions
+                .iter()
+                .any(|e| e.enabled && applies(&e.reach, &[], url))
+        });
+    user_script_code(url).is_some() || extension_reaches
+}
+
 /// Elsewhere there are no extensions, only user scripts.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 pub fn injects_into(url: &str) -> bool {
     user_script_code(url).is_some()
 }
@@ -279,7 +334,40 @@ fn read_manifest(dir: &Path) -> Result<Extension, String> {
         has_action: ["action", "browser_action", "page_action"]
             .iter()
             .any(|key| manifest.get(key).is_some()),
+        reach: reach(&manifest),
     })
+}
+
+/// The match patterns of every page an extension may run code on: its content scripts and its host
+/// permissions (any path, since a host permission covers the whole site). `activeTab` lets it run
+/// on whatever page the user invokes it on, so it counts as every page.
+fn reach(manifest: &Value) -> Vec<String> {
+    let strings = |value: &Value| -> Vec<String> {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect()
+    };
+    let scripts = manifest["content_scripts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|script| strings(&script["matches"]));
+    let permissions = strings(&manifest["host_permissions"])
+        .into_iter()
+        .chain(strings(&manifest["permissions"]))
+        .chain(strings(&manifest["optional_host_permissions"]))
+        .filter_map(|p| match p.as_str() {
+            "<all_urls>" | "activeTab" => Some("<all_urls>".to_owned()),
+            _ => {
+                let (scheme, rest) = p.split_once("://")?;
+                let host = rest.split('/').next().unwrap_or(rest);
+                Some(format!("{scheme}://{host}/*"))
+            }
+        });
+    scripts.chain(permissions).collect()
 }
 
 /// `__MSG_appName__`이면 기본 언어의 messages.json에서 찾는다(이름은 대소문자를 가리지 않는다).
@@ -374,7 +462,25 @@ fn unzip(zip: &Path, to: &Path) -> Result<(), String> {
             Err(tr("ext.error.unzip").into())
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    // The system's own `tar` (Windows 10 and later) reads zip files.
+    #[cfg(target_os = "windows")]
+    {
+        let root = std::env::var_os("SystemRoot").ok_or(tr("ext.error.unzip"))?;
+        fs::create_dir_all(to).map_err(|e| e.to_string())?;
+        let status = std::process::Command::new(Path::new(&root).join("System32").join("tar.exe"))
+            .arg("-xf")
+            .arg(zip)
+            .arg("-C")
+            .arg(to)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(tr("ext.error.unzip").into())
+        }
+    }
+    #[cfg(target_os = "linux")]
     {
         let _ = (zip, to);
         Err(tr("ext.unsupported").into())
@@ -424,14 +530,14 @@ fn install_extension(source: &Path) -> Result<String, String> {
         let manifest = read_manifest(&dir)?;
         let id = slug(&manifest.name);
         let target = root.join(&id);
-        #[cfg(target_os = "macos")]
-        webkit::unload(&id);
+        #[cfg(not(target_os = "linux"))]
+        runner::unload(&id);
         if target.exists() {
             fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
         }
         fs::rename(&dir, &target).map_err(|e| e.to_string())?;
-        #[cfg(target_os = "macos")]
-        webkit::load(&id, &target);
+        #[cfg(not(target_os = "linux"))]
+        runner::load(&id, &target);
         Ok(manifest.name)
     });
     fs::remove_dir_all(&staging).ok();
@@ -611,13 +717,13 @@ fn set_enabled(key: String, on: bool, cx: &mut App) {
         store.error = store.save().err();
     });
     // 웹킷이 완료 처리기에서 STORE를 고칠 수 있어 빌림 밖에서 부른다.
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     if is_extension && !on {
-        webkit::unload(&key);
+        runner::unload(&key);
     } else if is_extension && let Ok(dir) = extensions_dir() {
-        webkit::load(&key, &dir.join(&key));
+        runner::load(&key, &dir.join(&key));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     let _ = is_extension;
 }
 
@@ -630,8 +736,8 @@ fn remove(key: String, cx: &mut App) {
         store.confirm_remove = None;
         let is_extension = store.extensions.iter().any(|e| e.id == key);
         let path = if is_extension {
-            #[cfg(target_os = "macos")]
-            webkit::unload(&key);
+            #[cfg(not(target_os = "linux"))]
+            runner::unload(&key);
             extensions_dir().map(|d| d.join(&key))
         } else {
             scripts_dir().map(|d| d.join(&key))
@@ -769,7 +875,9 @@ pub fn settings_panel() -> Div {
         }
         for e in store.extensions.iter().filter(|_| policy.extensions()) {
             let id = e.id.clone();
-            let action = (supported && e.enabled && e.has_action).then(|| {
+            // WebView2 has no call that opens an extension's popup.
+            let opens_action = cfg!(target_os = "macos") && supported;
+            let action = (opens_action && e.enabled && e.has_action).then(|| {
                 button(SharedString::from(format!("act-{}", e.id)), tr("ext.open")).on_click(
                     move |_, _, _| {
                         #[cfg(target_os = "macos")]
@@ -826,6 +934,76 @@ pub fn settings_panel() -> Div {
                     .child(e)
             }))
     })
+}
+
+/// The WebView2 side: one profile for all tabs, found through the first tab.
+#[cfg(target_os = "windows")]
+mod webview2 {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2, ICoreWebView2BrowserExtension, ICoreWebView2Profile7,
+    };
+
+    use crate::extensions_win as profile;
+
+    thread_local! {
+        static PROFILE: RefCell<Option<ICoreWebView2Profile7>> = const { RefCell::new(None) };
+        static LOADED: RefCell<HashMap<String, ICoreWebView2BrowserExtension>> =
+            RefCell::new(HashMap::new());
+    }
+
+    /// The first tab clears what a past run left in the profile and adds `wanted`; a later tab
+    /// only drops everything when `wanted` became empty under a policy.
+    pub fn attach(webview: &ICoreWebView2, wanted: Vec<String>, dir: Option<PathBuf>) {
+        if PROFILE.with_borrow(Option::is_some) {
+            if wanted.is_empty() {
+                let ids: Vec<String> = LOADED.with_borrow(|l| l.keys().cloned().collect());
+                ids.iter().for_each(|id| unload(id));
+            }
+            return;
+        }
+        let found = match profile::profile(webview) {
+            Ok(found) => found,
+            Err(error) => {
+                eprintln!("cozzle: this WebView2 runtime cannot run extensions: {error}");
+                return;
+            }
+        };
+        PROFILE.set(Some(found.clone()));
+        let cleared = profile::clear(&found, move || {
+            for id in wanted {
+                if let Some(dir) = &dir {
+                    load(&id, &dir.join(&id));
+                }
+            }
+        });
+        if let Err(error) = cleared {
+            eprintln!("cozzle: could not reset the browser extensions: {error}");
+        }
+    }
+
+    /// Adds an extension. Before the first tab there is no profile; `attach` adds it then.
+    pub fn load(id: &str, dir: &Path) {
+        let Some(found) = PROFILE.with_borrow(Clone::clone) else {
+            return;
+        };
+        let id = id.to_owned();
+        profile::add(&found, dir, move |added| match added {
+            Ok(extension) => {
+                LOADED.with_borrow_mut(|l| l.insert(id, extension));
+            }
+            Err(error) => eprintln!("cozzle: WebView2 did not add the extension {id}: {error}"),
+        });
+    }
+
+    pub fn unload(id: &str) {
+        if let Some(extension) = LOADED.with_borrow_mut(|l| l.remove(id)) {
+            profile::remove(&extension);
+        }
+    }
 }
 
 /// 웹킷 쪽 확장 실행(macOS 15.4+).
@@ -1048,7 +1226,7 @@ mod tests {
 
     use super::{
         STORE, Store, applies, crx_zip, install_user_script, list_json, match_pattern,
-        parse_header, read_manifest, slug, tr, unpack, user_script_code,
+        parse_header, reach, read_manifest, slug, tr, unpack, user_script_code,
     };
 
     /// A fresh temp folder for one test, removed on drop.
@@ -1257,6 +1435,24 @@ mod tests {
     fn slug_of_symbols_only_falls_back() {
         assert_eq!(slug("!!!"), "extension");
         assert_eq!(slug("Ünï Côde"), "ünï-côde");
+    }
+
+    #[test]
+    fn reach_covers_content_scripts_and_host_permissions() {
+        let manifest = serde_json::json!({
+            "content_scripts": [{ "matches": ["https://a.test/app/*"] }],
+            "host_permissions": ["https://*.b.test/api"],
+            "permissions": ["storage"],
+        });
+        let pages = reach(&manifest);
+        assert!(applies(&pages, &[], "https://a.test/app/x"));
+        assert!(!applies(&pages, &[], "https://a.test/other"));
+        // A host permission covers the whole site, whatever path it names.
+        assert!(applies(&pages, &[], "https://x.b.test/login"));
+        assert!(!applies(&pages, &[], "https://c.test/"));
+        let active = serde_json::json!({ "permissions": ["activeTab"] });
+        assert!(applies(&reach(&active), &[], "https://any.test/"));
+        assert!(reach(&serde_json::json!({})).is_empty());
     }
 
     #[test]

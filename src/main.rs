@@ -27,9 +27,9 @@ mod browser_design;
 mod browser_nav;
 #[cfg(target_os = "macos")]
 mod browser_world;
-// Not wired into the browser yet; its protocol parsing is tested on every system.
+// Its protocol parsing is tested on every system.
 #[cfg(any(target_os = "windows", test))]
-#[allow(dead_code, unused_imports)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod browser_world_win;
 mod code_editor;
 mod dap;
@@ -38,6 +38,8 @@ mod conflicts;
 mod crash;
 mod container;
 mod extensions;
+#[cfg(target_os = "windows")]
+mod extensions_win;
 mod file_ops;
 mod forge;
 mod ghostty;
@@ -51,8 +53,9 @@ mod graph;
 mod i18n;
 mod icons;
 mod ipc;
-#[cfg(target_os = "macos")]
 mod js_dialogs;
+#[cfg(target_os = "windows")]
+mod js_dialogs_win;
 mod key_route;
 mod logins;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -63,7 +66,7 @@ mod menu;
 mod menubar;
 mod motion;
 mod notify;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod page_shot;
 mod pane_tree;
 mod permissions;

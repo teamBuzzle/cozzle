@@ -53,12 +53,12 @@ Es ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environmen
       <h3>Eingebauter Browser</h3>
       <p>Browser-Tabs nutzen die Web-Ansicht des Systems, und Agenten steuern genau den Tab, den du gerade ansiehst. Sie öffnen Seiten, klicken, tippen, lesen Konsole und Netzwerk und zeichnen Rahmen, Pfeile und Beschriftungen, um zu zeigen, was sie meinen. Melde dich einmal an, und jeder Tab bleibt angemeldet, auch nach einem Neustart.</p>
       <ul>
-        <li><b>Designmodus</b> (macOS): Klicke auf ein Element und beschreibe die Änderung; dein Agent bekommt Selektor, Stile und einen Screenshot.</li>
+        <li><b>Designmodus</b> (macOS, Windows): Klicke auf ein Element und beschreibe die Änderung; dein Agent bekommt Selektor, Stile und einen Screenshot.</li>
         <li>Gerätegrößen für Mobil, Tablet, PC und TV sowie Seitenwerkzeuge (WebMCP), wenn eine Website sie Agenten anbietet.</li>
-        <li>Gespeicherte Logins bleiben im macOS-Schlüsselbund oder unter Linux und Windows in einem verschlüsselten Tresor. Agenten können sie auf genau der passenden Website ausfüllen, sehen sie aber nie, und nach einer Anmeldung von Hand bietet eine Leiste an, das Passwort zu speichern (macOS).</li>
+        <li>Gespeicherte Logins bleiben im macOS-Schlüsselbund oder unter Linux und Windows in einem verschlüsselten Tresor. Agenten können sie auf genau der passenden Website ausfüllen, sehen sie aber nie, und nach einer Anmeldung von Hand bietet eine Leiste an, das Passwort zu speichern (macOS, Windows).</li>
         <li>Nur du kannst eine Passkey-Anfrage starten, nie ein Agent. Unter macOS braucht das einen Build mit Apples Passkey-Berechtigung, den die aktuellen Releases nicht haben.</li>
         <li>Die Adressleiste öffnet Adressen und lokale Dateien und sucht mit der Suchmaschine deiner Wahl. Downloads landen in deinem Downloads-Ordner.</li>
-        <li>Erweiterungen (macOS 15.4 oder neuer) und Benutzerskripte, die nur du installierst, Web-Inspektor, Zoom, eine Startseite, Drucken unter macOS und Seitendialoge als Karte in ihrem eigenen Tab, sodass andere Tabs nutzbar bleiben (macOS).</li>
+        <li>Erweiterungen (macOS 15.4 oder neuer, Windows) und Benutzerskripte, die nur du installierst, Web-Inspektor, Zoom, eine Startseite, Drucken unter macOS und Seitendialoge als Karte in ihrem eigenen Tab, sodass andere Tabs nutzbar bleiben (macOS, Windows).</li>
       </ul>
       <p><a href="docs/wiki/Browser.md">Mehr →</a></p>
     </td>
@@ -303,7 +303,7 @@ Unter macOS baut und öffnet `scripts/bundle-dev.sh release` eine Entwicklungs-`
 
 - **macOS** ist die Hauptplattform; das Team entwickelt darauf und nutzt sie jeden Tag.
 - **Linux** (x86_64, aarch64) **und Windows** (x86_64) sind voll unterstützt: Die CI baut und testet sie bei jedem Push auf `main`, bei Pull Requests und jede Woche. Terminals, Agenten, Git, Dateien, der Browser, **Jetzt aktualisieren** (an Ort und Stelle, Signatur geprüft), Wachhalten, Benachrichtigungen und gespeicherte Logins funktionieren wie unter macOS.
-- **Nur unter macOS:** Designmodus, Browser-Erweiterungen, Dialogkarten der Seite, `browser screenshot`, die Leiste zum Speichern von Passwörtern und die Menüleiste. Unter Windows haben Benachrichtigungen keine Buttons, und Terminals enden, wenn die App beendet wird, weil es keinen Terminal-Host gibt.
+- **Nur unter macOS und Windows:** Designmodus, Browser-Erweiterungen, Dialogkarten der Seite, `browser screenshot` und die Leiste zum Speichern von Passwörtern. **Nur unter macOS:** die Menüleiste und das Öffnen des Symbolleisten-Pop-ups einer Erweiterung. Unter Windows haben Benachrichtigungen keine Buttons, und Terminals enden, wenn die App beendet wird, weil es keinen Terminal-Host gibt.
 - Die Agent-Integration setzt zsh, bash oder sh voraus. Die Oberfläche gibt es auf Englisch, Koreanisch, Japanisch, vereinfachtem Chinesisch, Spanisch, brasilianischem Portugiesisch, Deutsch und Französisch; du wählst sie unter Einstellungen → Allgemein → Sprache.
 
 Vollständige Tabelle: [Platform support](docs/wiki/Platform-Support.md).

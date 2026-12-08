@@ -28,9 +28,36 @@ fn private_script(post: &str) -> String {
     include_str!("browser_private.js").replace("__COZZLE_POST__", post)
 }
 
+/// The script world of this system: WKContentWorld on macOS, a DevTools isolated world on Windows.
+#[cfg(target_os = "macos")]
+use crate::browser_world as world;
+#[cfg(target_os = "windows")]
+use crate::browser_world_win as world;
+
+/// The sender in cozzle's world. Each system's world gives it the same message handler.
+#[cfg(script_world)]
+const WORLD_POST: &str = "((handler) => (message) => handler.postMessage(JSON.stringify(message)))(window.webkit.messageHandlers.cozzle)";
+
+/// Turns one message from a script world into a notice. A login-world message is a submitted
+/// sign-in; its body holds the password, so it is wiped as soon as it is read.
+#[cfg(script_world)]
+fn world_notice(private: bool, login: bool, body: String, frame_url: &str, main: bool) -> Option<Notice> {
+    if login {
+        let body = zeroize::Zeroizing::new(body);
+        return submitted(&body, frame_url, main).map(Notice::Submitted);
+    }
+    let from = if private {
+        Source::Private { trusted: true }
+    } else {
+        Source::Page
+    };
+    let value = serde_json::from_str(&body).ok()?;
+    route(&value, frame_url, main, from)
+}
+
 /// The sender for systems without script worlds: the secret is added with `+` so page code that
 /// hooks JSON serialization never sees it, and the poster is taken before page scripts run.
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(not(script_world), test))]
 fn secret_post(secret: &str) -> String {
     format!(
         "((post, stringify) => (message) => post('{{\"secret\":' + {secret} + ',\"m\":' + stringify(message) + '}}'))(window.ipc.postMessage.bind(window.ipc), JSON.stringify)",
@@ -114,8 +141,8 @@ enum Notice {
     Dialog,
     /// The user clicked an element in Design Mode.
     Design(crate::browser_design::Pick),
-    /// A sign-in submitted in the top-level document (macOS login world only).
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// A sign-in submitted in the top-level document (login world only).
+    #[cfg_attr(not(script_world), allow(dead_code))]
     Submitted(Submitted),
 }
 
@@ -134,7 +161,7 @@ struct Submitted {
 
 /// Reads a login-world message. Only https top-level documents count, and the origin comes from the
 /// frame that really sent it.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(script_world), allow(dead_code))]
 fn submitted(body: &str, frame_url: &str, main: bool) -> Option<Submitted> {
     let serde_json::Value::Object(mut value) = serde_json::from_str(body).ok()? else {
         return None;
@@ -345,7 +372,7 @@ pub fn passkeys_available() -> bool {
     true
 }
 
-/// Per-document marks where there is no separate script world (Linux, Windows). `document` counts
+/// Per-document marks where there is no separate script world (Linux). `document` counts
 /// main-frame commits; a mark holds the count it was made in, so a new document clears it.
 ///
 /// Both fail closed:
@@ -368,7 +395,7 @@ pub struct DocMarks {
     scripted_uncertain: AtomicBool,
 }
 
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(script_world, allow(dead_code))]
 impl DocMarks {
     // Stored as document + 1 so 0 means never.
     fn now(&self) -> u64 {
@@ -421,7 +448,7 @@ impl DocMarks {
 }
 
 /// 채움 여부를 읽는 떨어진 세계 스크립트. 한 스크립트라 채우기(login_fill.js)와 섞여 돌지 않는다.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(script_world), allow(dead_code))]
 fn filled_check_script(scripted: bool) -> &'static str {
     if scripted {
         "window.__cozzleScripted = true; String(window.__cozzleFilled === true)"
@@ -519,7 +546,7 @@ const MAX_FAVICON_BASE64: usize = 64 * 1024;
 const MAX_FAVICON_SIDE: u32 = 256;
 
 /// A private script message signed with this tab's secret (systems without script worlds).
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(script_world, allow(dead_code))]
 fn page_message(body: &str, secret: &str) -> Option<serde_json::Value> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     (value["secret"].as_str() == Some(secret)).then(|| value["m"].clone())
@@ -737,16 +764,16 @@ pub struct Browser {
     /// Agent login requests waiting for the user, oldest first; the card shows the first.
     login_asks: Vec<LoginAsk>,
     /// 페이지 대화상자 카드에 키 입력을 받는 자리.
-    #[cfg(target_os = "macos")]
+    #[cfg(page_dialogs)]
     dialog_focus: FocusHandle,
     /// 지금 보이는 페이지 대화상자 카드.
-    #[cfg(target_os = "macos")]
+    #[cfg(page_dialogs)]
     dialog: Option<DialogCard>,
     /// Design Mode is on: hovering outlines, a click picks instead of reaching the page.
     design: bool,
     design_card: Option<DesignCard>,
     /// Without a separate script world the filled and eval marks live here, per document.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(script_world))]
     marks: Arc<DocMarks>,
     /// A sign-in the user submitted, waiting for the page to move.
     submitted: Option<Submitted>,
@@ -764,20 +791,23 @@ impl Browser {
     ) -> wry::Result<Entity<Self>> {
         let (notices, inbox) = unbounded();
         let titles = notices.clone();
+        #[cfg(not(target_os = "macos"))]
         let clicks = notices.clone();
         let opener = notices.clone();
         let loads = notices.clone();
-        #[cfg(target_os = "macos")]
+        #[cfg(page_dialogs)]
         let dialogs = notices.clone();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(script_world)]
+        let world_notices = notices.clone();
+        #[cfg(not(script_world))]
         let secret = crate::ipc::token();
         let external_links = Arc::new(AtomicBool::new(settings.external_links));
         let external = external_links.clone();
         let files = Arc::new(Mutex::new(None::<String>));
         let (nav_root, load_root) = (files.clone(), files.clone());
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(script_world))]
         let marks = Arc::new(DocMarks::default());
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(script_world))]
         let (load_marks, nav_marks) = (marks.clone(), marks.clone());
         let view = build_view(
             move |builder| {
@@ -803,7 +833,7 @@ impl Browser {
                     );
                 // Without script worlds the private script shares the page world, signs its messages
                 // with a secret, and its keys count as untrusted (`PageKey::trusted`).
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(not(script_world))]
                 let builder = builder
                     .with_initialization_script(private_script(&secret_post(&secret)))
                     .with_ipc_handler(move |request| {
@@ -819,6 +849,17 @@ impl Browser {
                             clicks.try_send(notice).ok();
                         }
                     });
+                // On Windows cozzle's script runs in the DevTools world (`browser_world_win`); the
+                // web view's own channel carries only the page world's passkey notices.
+                #[cfg(target_os = "windows")]
+                let builder = builder.with_ipc_handler(move |request| {
+                    let notice = serde_json::from_str(request.body()).ok().and_then(|value| {
+                        route(&value, &request.uri().to_string(), true, Source::Page)
+                    });
+                    if let Some(notice) = notice {
+                        clicks.try_send(notice).ok();
+                    }
+                });
                 builder
                     .with_navigation_handler(move |url| {
                         let root = nav_root.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -829,7 +870,7 @@ impl Browser {
                         if !may_navigate(&url, root.as_deref(), &frame) {
                             return false;
                         }
-                        #[cfg(not(target_os = "macos"))]
+                        #[cfg(not(script_world))]
                         nav_marks.navigating();
                         notices.try_send(Notice::Moved).ok();
                         true
@@ -838,7 +879,7 @@ impl Browser {
                         // `Started` is the main frame's commit.
                         if matches!(event, wry::PageLoadEvent::Started) {
                             // A new document: counted here, synchronously, so no fill can slip between.
-                            #[cfg(not(target_os = "macos"))]
+                            #[cfg(not(script_world))]
                             load_marks.committed();
                             loads.try_send(Notice::Committed).ok();
                         }
@@ -897,27 +938,10 @@ impl Browser {
             use wry::WebViewExtMacOS as _;
             let webview = view.raw().webview();
             crate::browser_nav::attach(&webview);
-            let js = private_script(
-                "((handler) => (message) => handler.postMessage(JSON.stringify(message)))(window.webkit.messageHandlers.cozzle)",
-            );
-            crate::browser_world::install(&webview, &js, include_str!("login_capture.js"), move |message| {
-                if message.login {
-                    let body = zeroize::Zeroizing::new(message.body);
-                    if let Some(sign_in) = submitted(&body, &message.frame_url, message.main) {
-                        clicks.try_send(Notice::Submitted(sign_in)).ok();
-                    }
-                    return;
-                }
-                let from = if message.private {
-                    Source::Private { trusted: true }
-                } else {
-                    Source::Page
-                };
-                let notice = serde_json::from_str(&message.body)
-                    .ok()
-                    .and_then(|value| route(&value, &message.frame_url, message.main, from));
-                if let Some(notice) = notice {
-                    clicks.try_send(notice).ok();
+            let js = private_script(WORLD_POST);
+            crate::browser_world::install(&webview, &js, include_str!("login_capture.js"), move |m| {
+                if let Some(notice) = world_notice(m.private, m.login, m.body, &m.frame_url, m.main) {
+                    world_notices.try_send(notice).ok();
                 }
             });
             // The web view starts at 0×0 and gets its real place when first drawn. A tab opened in
@@ -934,9 +958,13 @@ impl Browser {
             })
             .ok();
         }
+        #[cfg(target_os = "windows")]
+        install_windows_hooks(&view, &private_script(WORLD_POST), move |notice| {
+            world_notices.try_send(notice).ok();
+        });
         let view = cx.new(|_| view);
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
-        #[cfg(target_os = "macos")]
+        #[cfg(page_dialogs)]
         crate::js_dialogs::watch(browser.read(cx).webview_ptr(cx), move || {
             dialogs.try_send(Notice::Dialog).ok();
         });
@@ -946,7 +974,7 @@ impl Browser {
             b.search = settings.search;
             b.device = Device::parse(&settings.device).unwrap_or(Device::Fit);
             b.base_zoom = settings.zoom;
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(script_world))]
             {
                 b.marks = marks;
             }
@@ -1007,7 +1035,7 @@ impl Browser {
             },
         );
         // 탭을 닫을 때 떠 있던 대화상자는 기본값으로 넘긴다. 페이지가 답을 기다리며 멈춰 있지 않게.
-        #[cfg(target_os = "macos")]
+        #[cfg(page_dialogs)]
         cx.on_release(|this: &mut Self, cx| crate::js_dialogs::forget(this.webview_ptr(cx)))
             .detach();
         let pump = cx.spawn_in(window, async move |this, cx| {
@@ -1082,13 +1110,13 @@ impl Browser {
                             this.login_menu = false;
                         }
                         Notice::Passkey(block) => this.passkey_notice = Some(block),
-                        #[cfg(target_os = "macos")]
+                        #[cfg(page_dialogs)]
                         Notice::Dialog => this.sync_dialog(window, cx),
-                        #[cfg(not(target_os = "macos"))]
+                        #[cfg(not(page_dialogs))]
                         Notice::Dialog => {}
-                        #[cfg(target_os = "macos")]
+                        #[cfg(script_world)]
                         Notice::Design(pick) => this.design_picked(pick, window, cx),
-                        #[cfg(not(target_os = "macos"))]
+                        #[cfg(not(script_world))]
                         Notice::Design(_) => {}
                         Notice::PageFocused => {
                             this.device_menu = false;
@@ -1126,13 +1154,13 @@ impl Browser {
             login_menu: false,
             passkey_notice: None,
             login_asks: Vec::new(),
-            #[cfg(target_os = "macos")]
+            #[cfg(page_dialogs)]
             dialog_focus: cx.focus_handle(),
-            #[cfg(target_os = "macos")]
+            #[cfg(page_dialogs)]
             dialog: None,
             design: false,
             design_card: None,
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(script_world))]
             marks: Default::default(),
             submitted: None,
             save_offer: None,
@@ -1218,6 +1246,40 @@ impl Browser {
         objc2::rc::Retained::as_ptr(&self.view.read(cx).raw().webview()) as usize
     }
 
+    /// The WebView2 object's address, the key of this tab's page dialogs (`install_windows_hooks`).
+    #[cfg(target_os = "windows")]
+    pub fn webview_ptr(&self, cx: &App) -> usize {
+        use windows::core::Interface as _;
+        use wry::WebViewExtWindows as _;
+        self.view.read(cx).raw().webview().as_raw() as usize
+    }
+
+    /// A PNG of `rect` (CSS pixels on the visible page, x, y, width, height), or of the visible page.
+    #[cfg(target_os = "windows")]
+    pub fn screenshot(
+        &self,
+        rect: Option<(f64, f64, f64, f64)>,
+        done: impl FnOnce(Result<std::path::PathBuf, String>) + 'static,
+        cx: &App,
+    ) {
+        use wry::WebViewExtWindows as _;
+        let shot = world::screenshot(&self.view.read(cx).raw().webview(), rect);
+        save_shot(shot, done, cx);
+    }
+
+    /// One PNG of the whole document (`size` in CSS pixels).
+    #[cfg(target_os = "windows")]
+    pub fn full_shot(
+        &self,
+        size: (f64, f64),
+        done: impl FnOnce(Result<std::path::PathBuf, String>) + 'static,
+        cx: &App,
+    ) {
+        use wry::WebViewExtWindows as _;
+        let shot = world::full_page(&self.view.read(cx).raw().webview(), size);
+        save_shot(shot, done, cx);
+    }
+
     /// 화면을 PNG로 찍는다. `rect`는 웹뷰 화면 기준 CSS 픽셀(x, y, 너비, 높이)이고 None이면 보이는 화면 전체.
     #[cfg(target_os = "macos")]
     pub fn screenshot(
@@ -1292,9 +1354,9 @@ impl Browser {
     /// 새 문서를 열면 저절로 사라진다. 페이지 세계의 패스키 문지기에도 같은 표시를 남긴다.
     pub fn mark_scripted(&self, cx: &App) {
         self.mark_agent(true, cx);
-        #[cfg(target_os = "macos")]
+        #[cfg(script_world)]
         drop(self.eval_isolated("window.__cozzleScripted = true; 'ok'", cx));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(script_world))]
         self.marks.mark_scripted();
     }
 
@@ -1306,9 +1368,9 @@ impl Browser {
         if scripted {
             self.mark_agent(true, cx);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(script_world)]
         return self.eval_isolated(filled_check_script(scripted), cx);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(script_world))]
         {
             let _ = cx;
             if scripted {
@@ -1329,7 +1391,7 @@ impl Browser {
         submit: bool,
         cx: &App,
     ) -> Result<smol::channel::Receiver<String>, String> {
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(script_world))]
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
@@ -1354,7 +1416,7 @@ impl Browser {
                 .map_err(|e| e.to_string())?;
             Ok(receiver)
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(script_world)]
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
@@ -1366,13 +1428,13 @@ impl Browser {
     /// 지금 문서에 비밀번호 칸·2단계 인증 코드 칸이 보이는지 본다(답: `{ok,password,otp}`). 칸 값은 읽지 않는다.
     /// 여러 단계 로그인이 다음 화면을 기다릴 때 쓴다.
     pub fn probe_login(&self, origin: &str, cx: &App) -> smol::channel::Receiver<String> {
-        #[cfg(target_os = "macos")]
+        #[cfg(script_world)]
         {
             let args = serde_json::json!({ "origin": origin, "mode": "probe" });
             let js = include_str!("login_fill.js").replace("__ARGS__", &args.to_string());
             self.eval_isolated(&js, cx)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(script_world))]
         {
             let args = serde_json::json!({ "origin": origin, "mode": "probe" });
             let js = include_str!("login_fill.js").replace("__ARGS__", &args.to_string());
@@ -1392,9 +1454,21 @@ impl Browser {
 
     /// 페이지 스크립트와 떨어진 스크립트 세계(WKContentWorld)의 맨 위 문서에서 돌린다.
     /// 그 세계의 전역·함수는 페이지나 `browser eval`이 보거나 바꿀 수 없다. 스크립트는 글을 돌려줘야 한다.
-    #[cfg(target_os = "macos")]
+    #[cfg(script_world)]
     fn eval_isolated(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
-        self.eval_in_world(js, crate::browser_world::LOGIN_WORLD, cx)
+        self.eval_in_world(js, world::LOGIN_WORLD, cx)
+    }
+
+    /// Runs `js` in the top-level document of the named script world.
+    #[cfg(target_os = "windows")]
+    fn eval_in_world(
+        &self,
+        js: &str,
+        name: &'static str,
+        cx: &App,
+    ) -> smol::channel::Receiver<String> {
+        use wry::WebViewExtWindows as _;
+        world::eval_in_world(&self.view.read(cx).raw().webview(), js, name)
     }
 
     /// Runs `js` in the top-level document of the named script world.
@@ -1524,7 +1598,7 @@ impl Browser {
             .evaluate_script(&agent_mark_script(script))
             .ok();
         // A submit on this document is no longer the user's alone: no save bar (login_capture.js).
-        #[cfg(target_os = "macos")]
+        #[cfg(script_world)]
         drop(self.eval_isolated("window.__cozzleAgent = true; 'ok'", cx));
     }
 
@@ -1840,6 +1914,7 @@ impl Browser {
         }
         #[cfg(not(target_os = "macos"))]
         {
+            #[cfg(not(script_world))]
             self.marks.navigating();
             self.view.update(cx, |view, _| view.back().ok());
             Navigation {
@@ -1858,6 +1933,7 @@ impl Browser {
         }
         #[cfg(not(target_os = "macos"))]
         {
+            #[cfg(not(script_world))]
             self.marks.navigating();
             self.view.update(cx, |view, _| view.forward().ok());
             Navigation {
@@ -1992,14 +2068,14 @@ fn key_badge(label: &str, held: Option<&str>) -> Option<Div> {
 }
 
 /// 탭 위에 보이는 페이지 대화상자 카드와 prompt 글 칸.
-#[cfg(target_os = "macos")]
+#[cfg(page_dialogs)]
 struct DialogCard {
     card: crate::js_dialogs::Card,
     input: Option<Entity<InputState>>,
     _enter: Option<Subscription>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(page_dialogs)]
 impl Browser {
     /// 대화상자가 뜨거나 닫힌 뒤 카드·prompt 칸·키 입력 자리를 맞춘다.
     /// 이 탭이 키 입력을 쥐고 있을 때만 카드로 옮긴다. 다른 칸에서 치던 글을 빼앗지 않게.
@@ -2279,7 +2355,7 @@ impl Browser {
         self.design
     }
 
-    /// Turns Design Mode on or off in cozzle's own page script (separate world, macOS only).
+    /// Turns Design Mode on or off in cozzle's own page script (separate world, so not on Linux).
     pub fn set_design(&mut self, on: bool, cx: &mut Context<Self>) {
         let on = if on && !crate::policy::current().design_mode() {
             cx.emit(Design::Off);
@@ -2291,10 +2367,10 @@ impl Browser {
         if !on {
             self.design_card = None;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(script_world)]
         drop(self.eval_in_world(
             &format!("window.__cozzleDesign ? window.__cozzleDesign({on}) : 'none'"),
-            crate::browser_world::WORLD,
+            world::WORLD,
             cx,
         ));
         cx.notify();
@@ -2303,7 +2379,7 @@ impl Browser {
     /// A pick from the page: refused on a document with a filled saved login (like the commands
     /// outside `ALLOWED_AFTER_FILL`), otherwise cropped to a screenshot and shown with a field for
     /// the user's instruction.
-    #[cfg(target_os = "macos")]
+    #[cfg(script_world)]
     fn design_picked(
         &mut self,
         pick: crate::browser_design::Pick,
@@ -2337,7 +2413,7 @@ impl Browser {
         .detach();
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(script_world)]
     fn show_design_card(
         &mut self,
         pick: crate::browser_design::Pick,
@@ -2538,9 +2614,9 @@ impl Render for Browser {
                 }))
         });
 
-        #[cfg(target_os = "macos")]
+        #[cfg(page_dialogs)]
         let dialog = self.dialog_view(cx);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(page_dialogs))]
         let dialog: Option<Stateful<Div>> = None;
         let design_card = self.design_view(cx);
 
@@ -2660,7 +2736,7 @@ impl Render for Browser {
                                 .child(div().flex_none().mx_auto().children(device_choices)),
                         )
                     })
-                    .when(cfg!(target_os = "macos"), |bar| {
+                    .when(cfg!(script_world), |bar| {
                         bar.child(
                             button(
                                 "browser-design",
@@ -3291,6 +3367,51 @@ fn keep_visible_when_covered(view: &WebView) {
             let _: () = objc2::msg_send![&*webview, _setWindowOcclusionDetectionEnabled: Bool::NO];
         }
     }
+}
+
+/// Puts cozzle's script and the sign-in capture in their DevTools worlds and hands page dialogs to
+/// `js_dialogs`. A tab where WebView2 refuses keeps working without them, and the log says so.
+#[cfg(target_os = "windows")]
+fn install_windows_hooks(view: &WebView, private_js: &str, deliver: impl Fn(Notice) + 'static) {
+    use windows::core::Interface as _;
+    use wry::WebViewExtWindows as _;
+    let webview = view.raw().webview();
+    let login_js = include_str!("login_capture.js");
+    let worlds = world::install(&webview, private_js, login_js, move |m| {
+        if let Some(notice) = world_notice(m.private, m.login, m.body, &m.frame_url, m.main) {
+            deliver(notice);
+        }
+    });
+    if !worlds {
+        eprintln!("cozzle: WebView2 refused the script world; shortcuts and sign-in capture are off in this tab");
+    }
+    crate::extensions::attach(&webview);
+    let key = webview.as_raw() as usize;
+    let dialogs = crate::js_dialogs_win::install(&webview, &view.raw().controller(), move |d| {
+        let origin = crate::js_dialogs::uri_origin(&d.uri);
+        crate::js_dialogs::present(key, d.kind, origin, d.message, d.default_text, d.visible, d.answer);
+    });
+    if let Err(error) = dialogs {
+        eprintln!("cozzle: page dialogs stay with WebView2 in this tab: {error}");
+    }
+}
+
+/// Writes a screenshot from WebView2 (base64 PNG) to the shot folder and passes on its path.
+#[cfg(target_os = "windows")]
+fn save_shot(
+    shot: smol::channel::Receiver<Result<String, String>>,
+    done: impl FnOnce(Result<std::path::PathBuf, String>) + 'static,
+    cx: &App,
+) {
+    cx.spawn(async move |_| {
+        let png = match shot.recv().await {
+            Ok(Ok(data)) => base64_decode(&data).ok_or_else(|| "WebView2 sent a broken PNG".to_owned()),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err("WebView2 did not take the screenshot".to_owned()),
+        };
+        done(png.and_then(|png| crate::page_shot::write(&png)));
+    })
+    .detach();
 }
 
 /// 웹뷰를 만든다. Windows·Linux는 데이터 폴더를 주지 않으면 실행 파일 옆에 두거나 쿠키를 남기지 않아,

@@ -7,6 +7,7 @@
 //! neither call the binding nor read what goes through it. Every `Runtime.bindingCalled` is checked
 //! against the contexts the protocol reported for our worlds before it becomes a `Message`.
 //! Page-world messages (the passkey gate) keep using the webview's own IPC channel.
+//! `browser screenshot` uses the same channel (`Page.captureScreenshot`).
 
 use serde_json::{Value, json};
 
@@ -172,8 +173,44 @@ fn eval_answer(answer: &str) -> String {
     }
 }
 
+/// `Page.captureScreenshot` parameters for a PNG of `rect` (CSS pixels from the top-left of the
+/// visible page) or of the visible page. The protocol clips in document coordinates, so the
+/// visible page's scroll offset (`scroll`) is added.
+fn shot_params(rect: Option<(f64, f64, f64, f64)>, scroll: (f64, f64)) -> Value {
+    match rect {
+        Some((x, y, w, h)) => json!({
+            "format": "png",
+            "clip": { "x": x + scroll.0, "y": y + scroll.1, "width": w, "height": h, "scale": 1 },
+        }),
+        None => json!({ "format": "png" }),
+    }
+}
+
+/// Parameters for one PNG of the whole document (`size` in CSS pixels), drawn beyond the visible
+/// page without scrolling it.
+fn full_page_params((w, h): (f64, f64)) -> Value {
+    json!({
+        "format": "png",
+        "captureBeyondViewport": true,
+        "clip": { "x": 0, "y": 0, "width": w, "height": h, "scale": 1 },
+    })
+}
+
+/// The visible page's scroll offset from a `Page.getLayoutMetrics` answer.
+fn scroll_offset(answer: &str) -> Option<(f64, f64)> {
+    let answer: Value = serde_json::from_str(answer).ok()?;
+    let viewport = &answer["cssVisualViewport"];
+    Some((viewport["pageX"].as_f64()?, viewport["pageY"].as_f64()?))
+}
+
+/// The base64 PNG of a `Page.captureScreenshot` answer.
+fn shot_data(answer: &str) -> Option<String> {
+    let answer: Value = serde_json::from_str(answer).ok()?;
+    Some(answer["data"].as_str()?.to_owned())
+}
+
 #[cfg(target_os = "windows")]
-pub use webview2::{eval_in_world, install};
+pub use webview2::{eval_in_world, full_page, install, screenshot};
 
 #[cfg(target_os = "windows")]
 mod webview2 {
@@ -254,6 +291,55 @@ mod webview2 {
     }
 
     const REFUSED: &str = "WebView2 refused the DevTools call";
+    const NO_SHOT: &str = "WebView2 did not take the screenshot";
+
+    /// A PNG (base64) of `rect` on the visible page, or of the whole visible page.
+    pub fn screenshot(
+        webview: &ICoreWebView2,
+        rect: Option<(f64, f64, f64, f64)>,
+    ) -> smol::channel::Receiver<Result<String, String>> {
+        let (sender, receiver) = smol::channel::bounded(1);
+        let Some(rect) = rect else {
+            capture(webview, super::shot_params(None, (0., 0.)), sender);
+            return receiver;
+        };
+        let (view, answer) = (webview.clone(), sender.clone());
+        let started = call(webview, "Page.getLayoutMetrics", &json!({}), move |metrics| {
+            match metrics.ok().as_deref().and_then(super::scroll_offset) {
+                Some(scroll) => capture(&view, super::shot_params(Some(rect), scroll), answer),
+                None => drop(answer.try_send(Err(NO_SHOT.into()))),
+            }
+        });
+        if started.is_err() {
+            sender.try_send(Err(REFUSED.into())).ok();
+        }
+        receiver
+    }
+
+    /// One PNG (base64) of the whole document, `size` in CSS pixels.
+    pub fn full_page(
+        webview: &ICoreWebView2,
+        size: (f64, f64),
+    ) -> smol::channel::Receiver<Result<String, String>> {
+        let (sender, receiver) = smol::channel::bounded(1);
+        capture(webview, super::full_page_params(size), sender);
+        receiver
+    }
+
+    fn capture(
+        webview: &ICoreWebView2,
+        params: Value,
+        answer: smol::channel::Sender<Result<String, String>>,
+    ) {
+        let refused = answer.clone();
+        let started = call(webview, "Page.captureScreenshot", &params, move |shot| {
+            let png = shot.ok().as_deref().and_then(super::shot_data);
+            answer.try_send(png.ok_or_else(|| NO_SHOT.into())).ok();
+        });
+        if started.is_err() {
+            refused.try_send(Err(REFUSED.into())).ok();
+        }
+    }
 
     fn reply(answer: &smol::channel::Sender<String>, text: String) {
         answer.try_send(text).ok();
@@ -452,6 +538,23 @@ mod tests {
         assert!(js.contains(r#"delete globalThis["cozzleLogin"]"#));
         assert!(js.contains(r#"messageHandlers: { ["cozzleLogin"]: { postMessage } }"#));
         assert!(js.ends_with("\nSOURCE();"));
+    }
+
+    #[test]
+    fn screenshot_clips_in_document_coordinates() {
+        let clip = &shot_params(Some((10., 20., 30., 40.)), (0., 500.))["clip"];
+        assert_eq!(clip["x"], 10.);
+        assert_eq!(clip["y"], 520.);
+        assert_eq!(clip["width"], 30.);
+        assert!(shot_params(None, (0., 500.)).get("clip").is_none());
+        let full = full_page_params((800., 3000.));
+        assert_eq!(full["captureBeyondViewport"], true);
+        assert_eq!(full["clip"]["height"], 3000.);
+        let metrics = r#"{"cssVisualViewport":{"pageX":5,"pageY":7.5,"clientWidth":800}}"#;
+        assert_eq!(scroll_offset(metrics), Some((5., 7.5)));
+        assert_eq!(scroll_offset("{}"), None);
+        assert_eq!(shot_data(r#"{"data":"iVBOR"}"#).as_deref(), Some("iVBOR"));
+        assert_eq!(shot_data("{}"), None);
     }
 
     #[test]
