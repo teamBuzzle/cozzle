@@ -15,9 +15,11 @@ on:
     - cron: "17 3 * * 1"
   workflow_dispatch:
 
+# A new push to a pull request cancels its older run. Runs on main all finish, so every main commit
+# keeps its own result (and the README badge shows a real one, not a cancelled run).
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -53,8 +55,10 @@ jobs:
 
   # Build, Clippy and the tests of one system, each system on its own so a fast system does not wait
   # for a slow one (test-system.yml). Windows splits its tests over the most jobs, because they run
-  # many times slower there (they start git and helper programs thousands of times); on macOS and
-  # Linux one test job is quicker than the setup a second one would cost.
+  # many times slower there (they start git and helper programs thousands of times); on Linux one
+  # test job is quicker than the setup a second one would cost. macOS runs everything in one job:
+  # hosted macOS runners are scarce (5 at a time per organization, shared with coverage and the
+  # reproducible build), and jobs waiting for one were cancelled before they started.
   system:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -62,7 +66,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, shards: "[1]" }
+          - { os: macos-latest, shards: "[1]", single: true }
           - { os: ubuntu-24.04, shards: "[1]" }
           - { os: windows-latest, shards: "[1, 2, 3]" }
     name: ${{ matrix.os }}
@@ -70,6 +74,7 @@ jobs:
     with:
       os: ${{ matrix.os }}
       shards: ${{ matrix.shards }}
+      single: ${{ matrix.single || false }}
 
   # The required checks `test (<os>)`. Branch protection names these, so they stay one per system
   # and report on every run, also when a docs-only change skipped the jobs above. A failure in any
