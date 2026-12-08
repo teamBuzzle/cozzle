@@ -778,11 +778,11 @@ pub struct Browser {
     page_ended: bool,
     /// When this tab last reloaded a lost page, for the loop guard (`may_reload_lost_page`).
     lost_reloads: Vec<std::time::Instant>,
-    /// The page's mouse cursor. The app sets the cursor after every redraw, so it must know it.
-    cursor: CursorStyle,
     shown: bool,
     device: Device,
     device_menu: bool,
+    /// The page's mouse cursor. The app sets the cursor after every redraw, so it must know it.
+    cursor: CursorStyle,
     /// 지난번에 그린 페이지 칸 크기. 기기 크기를 맞출 때 쓴다.
     area: Rc<Cell<(f32, f32)>>,
     zoom: f64,
@@ -1230,10 +1230,10 @@ impl Browser {
             last_url: String::new(),
             page_ended: false,
             lost_reloads: Vec::new(),
-            cursor: CursorStyle::Arrow,
             shown: true,
             device: Device::Fit,
             device_menu: false,
+            cursor: CursorStyle::Arrow,
             area: Rc::new(Cell::new((0., 0.))),
             zoom: 1.,
             base_zoom: 1.,
