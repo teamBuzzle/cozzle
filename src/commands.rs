@@ -655,6 +655,15 @@ impl CozzleApp {
                 }
                 _ => Answer::Now(Err("hook <json>".into())),
             },
+            // A Windows toast click, from `cozzle.exe --notification` (`notify::windows::forward`).
+            #[cfg(windows)]
+            Some(crate::notify::FORWARD_COMMAND) => Answer::Now(match args.word(1) {
+                Some(link) => {
+                    crate::notify::windows::receive(link);
+                    Ok(Value::Null)
+                }
+                None => Err("notification <link>".into()),
+            }),
             Some("notify") => Answer::Now(match args.word(1) {
                 Some(title) => {
                     // 부른 탭이 있으면 누르면 그 탭으로 간다.
@@ -694,7 +703,8 @@ impl CozzleApp {
         let root = caller.map(|(w, _)| self.workspaces[w].root.as_path());
         crate::audit::set_caller(Some((actor.clone(), tab)));
         let word = |i: usize| args.get(i).map(String::as_str);
-        if word(0) == Some("ask") {
+        // A toast link carries its secret; it is the user's click, not a command to record.
+        if matches!(word(0), Some("ask" | crate::notify::FORWARD_COMMAND)) {
             return;
         }
         let detail = json!({ "args": crate::audit::redact_args(args) });

@@ -194,6 +194,17 @@ fn restored_bounds(cx: &gpui_kit::App) -> Option<WindowBounds> {
 fn main() {
     // First, so a panic anywhere after this leaves a local report.
     crash::install("app");
+    // Windows started this for a toast click: the running app takes it, or this starts cozzle as usual.
+    #[cfg(windows)]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if let [flag, link] = args.as_slice()
+            && flag == notify::windows::ARG
+            && notify::windows::forward(link)
+        {
+            return;
+        }
+    }
     // 스레드가 생기기 전에 지운다. 터미널·다시 켜기·자식 프로세스 모두 여기서 환경을 물려받는다.
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_some_and(inherited_agent_var) {
@@ -239,6 +250,8 @@ fn main() {
             menubar::init(cx);
             // 번들로 돌면 처음 켤 때 운영체제 알림 권한을 묻는다.
             notify::prepare();
+            #[cfg(windows)]
+            notify::windows::register();
             #[cfg(target_os = "macos")]
             set_dock_icon();
             let options = WindowOptions {
