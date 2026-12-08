@@ -53,12 +53,12 @@ C'est un environnement de développement agentique (ADE, Agentic Development Env
       <h3>Navigateur intégré</h3>
       <p>Les onglets de navigateur utilisent la vue web du système, et les agents pilotent l'onglet même que vous regardez. Ils ouvrent des pages, cliquent, tapent du texte, lisent la console et le réseau, et dessinent des cadres, des flèches et des étiquettes pour montrer de quoi ils parlent. Connectez-vous une fois : tous les onglets restent connectés, même après un redémarrage.</p>
       <ul>
-        <li><b>Mode design</b> (macOS) : cliquez sur un élément et décrivez la modification ; votre agent reçoit son sélecteur, ses styles et une capture.</li>
+        <li><b>Mode design</b> (macOS, Windows) : cliquez sur un élément et décrivez la modification ; votre agent reçoit son sélecteur, ses styles et une capture.</li>
         <li>Tailles d'appareil pour mobile, tablette, PC et TV, et outils de page (WebMCP) quand un site en propose aux agents.</li>
-        <li>Les identifiants enregistrés restent dans le Trousseau de macOS, ou dans un coffre chiffré sous Linux et Windows. Les agents peuvent les saisir sur le site exact sans jamais les voir, et après une connexion à la main, une barre propose d'enregistrer le mot de passe (macOS).</li>
+        <li>Les identifiants enregistrés restent dans le Trousseau de macOS, ou dans un coffre chiffré sous Linux et Windows. Les agents peuvent les saisir sur le site exact sans jamais les voir, et après une connexion à la main, une barre propose d'enregistrer le mot de passe (macOS, Windows).</li>
         <li>Vous seul pouvez lancer une demande de clé d'accès, jamais un agent. Sur macOS, il faut pour cela une version dotée de l'autorisation de clés d'accès d'Apple, ce qui n'est pas le cas des versions actuelles.</li>
         <li>La barre d'adresse ouvre les adresses et les fichiers locaux, et lance une recherche avec le moteur de votre choix. Les téléchargements vont dans votre dossier Téléchargements.</li>
-        <li>Extensions (macOS 15.4 ou ultérieur) et scripts utilisateur que vous seul installez, inspecteur web, zoom, page de démarrage, impression sur macOS, et boîtes de dialogue des pages affichées dans une carte de leur onglet, pour que les autres onglets restent utilisables (macOS).</li>
+        <li>Extensions (macOS 15.4 ou ultérieur, Windows) et scripts utilisateur que vous seul installez, inspecteur web, zoom, page de démarrage, impression sur macOS, et boîtes de dialogue des pages affichées dans une carte de leur onglet, pour que les autres onglets restent utilisables (macOS, Windows).</li>
       </ul>
       <p><a href="docs/wiki/Browser.md">En savoir plus →</a></p>
     </td>
@@ -303,7 +303,7 @@ Sur macOS, `scripts/bundle-dev.sh release` compile et ouvre une `cozzle.app` de 
 
 - **macOS** est la plateforme principale ; l'équipe développe dessus et s'en sert tous les jours.
 - **Linux** (x86_64, aarch64) **et Windows** (x86_64) sont pris en charge à part entière : la CI les compile et les teste à chaque push sur `main`, sur les pull requests et chaque semaine. Les terminaux, les agents, Git, les fichiers, le navigateur, **Mettre à jour** (sur place, signature vérifiée), le maintien en éveil, les notifications et les identifiants enregistrés fonctionnent comme sur macOS.
-- **Uniquement sur macOS :** le mode design, les extensions du navigateur, les cartes de dialogue des pages, `browser screenshot`, la barre d'enregistrement des mots de passe et la barre des menus. Sous Windows, les notifications n'ont pas de boutons et les terminaux s'arrêtent quand l'app se ferme, faute d'hôte de terminaux.
+- **Uniquement sur macOS et Windows :** le mode design, les extensions du navigateur, les cartes de dialogue des pages, `browser screenshot` et la barre d'enregistrement des mots de passe. **Uniquement sur macOS :** la barre des menus et l'ouverture de la fenêtre de la barre d'outils d'une extension. Sous Windows, les notifications n'ont pas de boutons et les terminaux s'arrêtent quand l'app se ferme, faute d'hôte de terminaux.
 - L'intégration des agents nécessite zsh, bash ou sh. L'interface existe en anglais, coréen, japonais, chinois simplifié, espagnol, portugais du Brésil, allemand et français ; choisissez-la dans Réglages → Général → Langue.
 
 Tableau complet : [Platform support](docs/wiki/Platform-Support.md).

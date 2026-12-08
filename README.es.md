@@ -53,12 +53,12 @@ Es un entorno de desarrollo agéntico (ADE, Agentic Development Environment) que
       <h3>Navegador integrado</h3>
       <p>Las pestañas del navegador usan la vista web del sistema, y los agentes manejan la misma pestaña que estás mirando. Abren páginas, hacen clic, escriben, leen la consola y la red, y dibujan recuadros, flechas y etiquetas para mostrarte a qué se refieren. Inicia sesión una vez y todas las pestañas la conservan, incluso tras reiniciar.</p>
       <ul>
-        <li><b>Modo diseño</b> (macOS): haz clic en un elemento y describe el cambio; tu agente recibe su selector, sus estilos y una captura.</li>
+        <li><b>Modo diseño</b> (macOS, Windows): haz clic en un elemento y describe el cambio; tu agente recibe su selector, sus estilos y una captura.</li>
         <li>Tamaños de dispositivo para móvil, tableta, PC y TV, y herramientas de página (WebMCP) cuando un sitio las ofrece a los agentes.</li>
-        <li>Los inicios de sesión guardados se quedan en el Llavero de macOS, o en un almacén cifrado en Linux y Windows. Los agentes pueden rellenarlos en el sitio exacto pero nunca los ven, y cuando inicias sesión a mano una barra te ofrece guardar la contraseña (macOS).</li>
+        <li>Los inicios de sesión guardados se quedan en el Llavero de macOS, o en un almacén cifrado en Linux y Windows. Los agentes pueden rellenarlos en el sitio exacto pero nunca los ven, y cuando inicias sesión a mano una barra te ofrece guardar la contraseña (macOS, Windows).</li>
         <li>Solo tú puedes iniciar una solicitud de llave de acceso, nunca un agente. En macOS hace falta una compilación con el permiso de llaves de acceso de Apple, que las versiones actuales no tienen.</li>
         <li>La barra de direcciones abre direcciones y archivos locales, y busca con el motor que elijas. Las descargas van a tu carpeta Descargas.</li>
-        <li>Extensiones (macOS 15.4 o posterior) y scripts de usuario que solo instalas tú, inspector web, zoom, página de inicio, impresión en macOS y diálogos de página como tarjeta en su propia pestaña, para que las demás sigan utilizables (macOS).</li>
+        <li>Extensiones (macOS 15.4 o posterior, Windows) y scripts de usuario que solo instalas tú, inspector web, zoom, página de inicio, impresión en macOS y diálogos de página como tarjeta en su propia pestaña, para que las demás sigan utilizables (macOS, Windows).</li>
       </ul>
       <p><a href="docs/wiki/Browser.md">Más →</a></p>
     </td>
@@ -303,7 +303,7 @@ En macOS, `scripts/bundle-dev.sh release` compila y abre una `cozzle.app` de des
 
 - **macOS** es la plataforma principal; el equipo desarrolla en ella y la usa a diario.
 - **Linux** (x86_64, aarch64) **y Windows** (x86_64) tienen soporte completo: CI los compila y los prueba con cada push a `main`, en los pull requests y cada semana. Las terminales, los agentes, Git, los archivos, el navegador, **Actualizar ahora** (en su sitio, con firma comprobada), mantener despierto, las notificaciones y los inicios de sesión guardados funcionan igual que en macOS.
-- **Solo en macOS:** el modo diseño, las extensiones del navegador, las tarjetas de diálogo de página, `browser screenshot`, la barra para guardar contraseñas y la barra de menús. En Windows, las notificaciones no tienen botones y las terminales terminan al cerrar la app, porque no hay host de terminales.
+- **Solo en macOS y Windows:** el modo diseño, las extensiones del navegador, las tarjetas de diálogo de página, `browser screenshot` y la barra para guardar contraseñas. **Solo en macOS:** la barra de menús y abrir la ventana emergente de la barra de herramientas de una extensión. En Windows, las notificaciones no tienen botones y las terminales terminan al cerrar la app, porque no hay host de terminales.
 - La integración con agentes requiere zsh, bash o sh. La interfaz está en inglés, coreano, japonés, chino simplificado, español, portugués de Brasil, alemán y francés; elige uno en Ajustes → General → Idioma.
 
 Tabla completa: [Platform support](docs/wiki/Platform-Support.md).
