@@ -1272,6 +1272,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "block2 0.6.2",
+ "cairo-rs",
  "core-foundation 0.10.1",
  "core-foundation-sys",
  "dispatch2",

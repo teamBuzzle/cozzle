@@ -163,7 +163,7 @@ cozzle browser info                       # url of the page shown now (not a loa
 cozzle browser tabs                       # id, url, title, visible, opener
 cozzle browser device <fit|mobile|tablet|pc|tv>
 cozzle browser snapshot [--max 300]       # visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames; pageTools (WebMCP), savedLogin
-cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path (macOS); --full: whole page up to 16000px
+cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path (macOS, Linux); --full: whole page up to 16000px
 cozzle browser text [--max 8000]          # page text incl. same-origin iframes
 cozzle browser html [css] [--max 20000]   # outerHTML
 cozzle browser click <target>             # target = ref | text:<label> | CSS; returns popup {tab, url} if a window opened
@@ -180,7 +180,7 @@ cozzle browser wait <target|text:...>     # until shown; all waits return url an
 cozzle browser wait --gone <target>
 cozzle browser wait --url <pattern>       # with *: full glob match (*/done); without: substring
 cozzle browser wait --network-idle        # loaded and no fetch/XHR for 0.5 s
-cozzle browser dialog [list]              # open dialog and history (macOS)
+cozzle browser dialog [list]              # open dialog and history (macOS, Linux)
 cozzle browser dialog accept|dismiss [--text <text>]  # answer the open one, else the next one in this tab
 cozzle browser downloads                  # url, saved path, state (OS Downloads folder)
 cozzle browser logins | login [--account <username>] [--submit] | otp [--submit]  # login --submit completes username-first forms; result: submitted|needs-2fa
@@ -195,7 +195,7 @@ cozzle browser call <tool> [json-object] [--max 65536]  # run a WebMCP tool; ret
 cozzle browser eval <js>                  # value as JSON
 cozzle browser storage | cookies | perf   # local/sessionStorage | cookies incl. HttpOnly | load timing
 cozzle browser devtools                   # open the web inspector for the user
-cozzle browser design [on|off]            # Design Mode: the user clicks an element to send you a note (macOS)
+cozzle browser design [on|off]            # Design Mode: the user clicks an element to send you a note (macOS, Linux)
 cozzle browser extensions                 # name, version, enabled, @match
 Tabs and workspaces:
 cozzle status                             # all workspaces and tabs

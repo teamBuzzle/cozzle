@@ -44,7 +44,7 @@ const VALUE_FLAGS: &[&str] = &[
 const MAX_UPLOAD: u64 = 25 * 1024 * 1024;
 
 /// `browser screenshot --full`의 최대 높이(CSS 픽셀). 끝없는 페이지에서 그림이 터지지 않게 자른다.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const MAX_SHOT_HEIGHT: f64 = 16_000.;
 
 fn base64(bytes: &[u8]) -> String {
@@ -1471,8 +1471,8 @@ impl CozzleApp {
                 }
                 None => Answer::Now(Err("device <fit|mobile|tablet|pc|tv>".into())),
             },
-            "design" if !cfg!(target_os = "macos") => {
-                Answer::Now(Err("design: Design Mode needs macOS".into()))
+            "design" if !cfg!(script_worlds) => {
+                Answer::Now(Err("design: Design Mode needs macOS or Linux".into()))
             }
             "design" => match args.word(2) {
                 Some("on") if !crate::policy::current().design_mode() => {
@@ -1802,14 +1802,14 @@ impl CozzleApp {
         reply: Reply,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = (browser, args, timeout, cx);
             reply
-                .try_send(Err("스크린샷은 macOS에서만 지원합니다".into()))
+                .try_send(Err("스크린샷은 macOS와 Linux에서만 지원합니다".into()))
                 .ok();
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let measure = if let Some(target) = args.flags.get("--selector") {
                 Some(runtime_call("rect", &[json!(target)]))
@@ -1874,7 +1874,13 @@ impl CozzleApp {
                 });
                 let result = match shot.recv().await {
                     Ok(Ok(path)) => Ok((path, n("h") > MAX_SHOT_HEIGHT)),
+                    #[cfg(target_os = "macos")]
                     _ => stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await,
+                    // The Linux capture already holds the whole document.
+                    #[cfg(not(target_os = "macos"))]
+                    Ok(Err(error)) => Err(error),
+                    #[cfg(not(target_os = "macos"))]
+                    Err(_) => Err("화면을 찍지 못했습니다".into()),
                 };
                 let result = result.map(|(path, clipped)| {
                     let mut out = json!({ "path": path.display().to_string() });
@@ -1898,12 +1904,12 @@ impl CozzleApp {
         args: &Args,
         cx: &App,
     ) -> Result<Value, String> {
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = (browser, args, cx);
-            Err("대화상자 다루기는 macOS에서만 지원합니다".into())
+            Err("대화상자 다루기는 macOS와 Linux에서만 지원합니다".into())
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let webview = browser.read(cx).webview_ptr(cx);
             match args.word(2) {
@@ -2341,11 +2347,11 @@ async fn poll(browser: &Entity<Browser>, js: &str, timeout: u64, cx: &mut AsyncA
     }
 }
 
-/// The key `js_dialogs` keeps a tab's dialogs under (`Browser::webview_ptr`); 0 off macOS.
+/// The key `js_dialogs` keeps a tab's dialogs under (`Browser::webview_ptr`); 0 on Windows.
 fn webview_key(browser: &Entity<Browser>, cx: &App) -> usize {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     return browser.read(cx).webview_ptr(cx);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (browser, cx);
         0
@@ -2600,14 +2606,14 @@ fn not_a_repo<'a>(rel: &str, rels: impl Iterator<Item = &'a str>) -> String {
 const SCRIPT_TIMEOUT: &str = "페이지가 응답하지 않았습니다(시간 초과)";
 
 /// 웹뷰 스크립트 답을 기다린다. 스크립트가 띄운 대화상자는 답할 때까지 스크립트를 멈추므로,
-/// 그동안 기다리지 않고 대화상자를 알려 준다. `webview`는 `Browser::webview_ptr`(macOS 밖에서는 쓰지 않는다).
+/// 그동안 기다리지 않고 대화상자를 알려 준다. `webview`는 `Browser::webview_ptr`(Windows에서는 쓰지 않는다).
 async fn answer_or_dialog(
     answer: smol::channel::Receiver<String>,
     timeout: u64,
     webview: usize,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = webview;
     let started = std::time::Instant::now();
     loop {
@@ -2623,7 +2629,7 @@ async fn answer_or_dialog(
                 |t| interpret(&t),
             );
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(dialog) = crate::js_dialogs::open_json(webview) {
             return Ok(json!({
                 "ok": true,
@@ -2736,9 +2742,9 @@ async fn drive_login_steps(job: &LoginJob, cx: &mut AsyncApp) -> Result<Value, S
 }
 
 async fn login_steps(job: &LoginJob, code: &str, cx: &mut AsyncApp) -> Result<Value, String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let webview = cx.update(|cx| job.browser.read(cx).webview_ptr(cx));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let webview = 0;
     let secrets = [job.secret.password.as_str(), job.secret.totp.as_str(), code];
     let deadline = std::time::Instant::now() + Duration::from_millis(job.timeout);
@@ -3333,7 +3339,7 @@ mod tests {
     }
 
     /// A dialog stops every page script until someone answers it, so the wait reports the dialog.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[gpui_kit::test]
     fn a_dialog_on_the_page_ends_the_wait_with_the_dialog(cx: &mut gpui_kit::TestAppContext) {
         const WEBVIEW: usize = 0xd1a1;

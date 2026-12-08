@@ -19,7 +19,7 @@
   const reject = Promise.reject.bind(Promise);
   const resolve = Promise.resolve.bind(Promise);
   // No secret: a page can fake this notice anyway, and it only shows the blocked-passkey bar.
-  // macOS has a page world handler that accepts nothing else (browser_world.rs).
+  // macOS and Linux have a page world handler that accepts nothing else (browser_world*.rs).
   const handlers = window.webkit && window.webkit.messageHandlers;
   const handler = handlers && handlers.cozzlePasskey;
   const ipcPost = handler ? handler.postMessage.bind(handler) : window.ipc && window.ipc.postMessage.bind(window.ipc);

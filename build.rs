@@ -16,7 +16,14 @@ fn main() {
     let template = "assets/macos/Info.plist";
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={template}");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+    // `script_worlds`: the web view runs cozzle's scripts in separate script worlds (macOS
+    // WKContentWorld, Linux WebKitGTK worlds), so pages cannot see or fake them.
+    println!("cargo::rustc-check-cfg=cfg(script_worlds)");
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if os == "macos" || os == "linux" {
+        println!("cargo::rustc-cfg=script_worlds");
+    }
+    if os != "macos" {
         return;
     }
     let version = std::env::var("CARGO_PKG_VERSION").unwrap();

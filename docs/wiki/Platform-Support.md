@@ -41,11 +41,11 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 | Permissions page (camera, microphone, disk) | ✓ | — | — | Not needed: only macOS asks per app |
 | Terminals survive an app restart | ✓ | ✓ | ✗ | The terminal host needs Unix sockets and passing terminals between processes |
 | Request card before agents use saved logins | ✓ | ✓ | ✓ | Drawn by cozzle above the page; only a mouse click approves |
-| Page dialog cards (`alert`, `confirm`, `prompt`, `browser dialog`) | ✓ | ✗ | ✗ | They hook WKWebView's UI delegate; the other web views show their own dialogs and the web view library does not let cozzle answer them |
-| Save-password bar | ✓ | ✗ | ✗ | It reads the typed password in the separate script world; elsewhere that would mean the page world, which page scripts and agent `eval` share |
-| Design Mode | ✓ | ✗ | ✗ | It runs in a separate script world, which the other web views do not offer; in the page world a page could forge its edits |
-| `browser screenshot` | ✓ | ✗ | ✗ | It uses WKWebView's snapshot call, which the web view library does not offer for the others |
-| Browser extensions | ✓ (15.4+) | ✗ | ✗ | They use WKWebExtension |
+| Page dialog cards (`alert`, `confirm`, `prompt`, `browser dialog`) | ✓ | ✓ | ✗ | WKWebView's UI delegate and WebKitGTK's `script-dialog` signal; WebView2 shows its own dialogs and the web view library does not let cozzle answer them |
+| Save-password bar | ✓ | ✓ | ✗ | It reads the typed password in a separate script world; WebView2 has none, so there it would mean the page world, which page scripts and agent `eval` share |
+| Design Mode | ✓ | ✓ | ✗ | It runs in a separate script world, which WebView2 does not offer; in the page world a page could forge its edits |
+| `browser screenshot` | ✓ | ✓ | ✗ | The snapshot calls of WKWebView and WebKitGTK; the web view library offers none for WebView2 |
+| Browser extensions | ✓ (15.4+) | ✗ | ✗ | They use WKWebExtension. WebKitGTK cannot load browser extensions: its only extensions are native libraries loaded into the page process |
 | Passkeys | ✗ (Developer ID builds only) | engine | engine | macOS needs an entitlement Apple grants only with a Developer ID, which the current releases do not have; elsewhere the web view's own support applies |
 | Menu bar, About, Dock icon | ✓ | — | — | macOS concepts; the same commands are in the command palette and shortcuts |
 | Language order from the system | ✓ | ✓ | ✓ | System list, `LANG` |

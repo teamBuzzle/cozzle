@@ -1,14 +1,21 @@
-//! 브라우저 탭 화면을 PNG 파일로 찍는다(WKWebView `takeSnapshotWithConfiguration`).
+//! 브라우저 탭 화면을 PNG 파일로 찍는다(WKWebView `takeSnapshotWithConfiguration`, WebKitGTK
+//! `webkit_web_view_get_snapshot`).
 //! 파일은 cozzle 캐시 폴더에 두고, 하루 넘은 것과 50장을 넘는 오래된 것은 찍을 때 지운다.
 
+#[cfg(target_os = "macos")]
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+#[cfg(target_os = "macos")]
 use block2::RcBlock;
+#[cfg(target_os = "macos")]
 use objc2::rc::Retained;
+#[cfg(target_os = "macos")]
 use objc2::runtime::{AnyClass, AnyObject, Bool};
+#[cfg(target_os = "macos")]
 use objc2::{msg_send, sel};
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 const KEEP: usize = 50;
@@ -18,7 +25,13 @@ pub fn dir() -> PathBuf {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
-    home.join("Library/Caches/cozzle/screenshots")
+    #[cfg(target_os = "macos")]
+    return home.join("Library/Caches/cozzle/screenshots");
+    #[cfg(not(target_os = "macos"))]
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".cache"))
+        .join("cozzle/screenshots")
 }
 
 /// 오래된 스크린샷을 지운다.
@@ -43,6 +56,7 @@ fn prune(dir: &std::path::Path) {
 
 /// 웹뷰 화면(보기 좌표 포인트, 위가 0)의 `rect`를 찍어 PNG 파일로 둔다. None이면 보이는 화면 전체.
 /// WebKit은 웹뷰에 보이는 영역만 그린다. 그 밖은 비어 나오므로 문서 전체는 `stitch`로 잇는다.
+#[cfg(target_os = "macos")]
 pub fn take(
     webview: &AnyObject,
     rect: Option<NSRect>,
@@ -54,6 +68,7 @@ pub fn take(
 }
 
 /// `take`와 같지만 그림(NSImage)을 돌려준다.
+#[cfg(target_os = "macos")]
 pub fn capture(
     webview: &AnyObject,
     rect: Option<NSRect>,
@@ -95,9 +110,11 @@ pub fn capture(
     };
 }
 
+#[cfg(target_os = "macos")]
 const FAIL: &str = "그림을 PNG로 바꾸지 못했습니다";
 
 /// NSBitmapImageRep을 PNG 바이트로.
+#[cfg(target_os = "macos")]
 unsafe fn png_bytes(rep: &AnyObject) -> Result<Vec<u8>, String> {
     // SAFETY: 호출자가 rep이 NSBitmapImageRep임을 보장한다.
     unsafe {
@@ -153,6 +170,7 @@ fn write_new(dir: &std::path::Path, bytes: &[u8]) -> Result<PathBuf, String> {
 }
 
 /// NSImage를 PNG 파일로 쓴다.
+#[cfg(target_os = "macos")]
 pub fn save(image: &AnyObject) -> Result<PathBuf, String> {
     // SAFETY: NSImage → TIFF NSData → NSBitmapImageRep. 모두 AppKit 공개 API다.
     let bytes = unsafe {
@@ -168,6 +186,7 @@ pub fn save(image: &AnyObject) -> Result<PathBuf, String> {
 /// 문서 전체(`rect`, 웹뷰 포인트)를 한 장으로 찍는다. `takeSnapshot`은 보이는 영역만 그리므로
 /// `createPDF`로 그 영역을 PDF로 받아 쪽마다 비트맵 하나에 위에서부터 이어 그린다.
 /// 스크롤하지 않아 붙어 있는 머리글이 한 번만 나오고, 웹뷰 크기와 사용자가 보던 자리도 그대로다.
+#[cfg(target_os = "macos")]
 pub fn full_page(
     webview: &AnyObject,
     rect: NSRect,
@@ -212,6 +231,7 @@ pub fn full_page(
 }
 
 /// PDF의 쪽들을 위에서부터 이어 그린 PNG. `scale`은 포인트 하나의 픽셀 수다.
+#[cfg(target_os = "macos")]
 unsafe fn pdf_png(data: &AnyObject, scale: f64) -> Result<Vec<u8>, String> {
     // SAFETY: 호출자가 data가 PDF NSData임을 보장한다. 나머지는 AppKit 공개 API다.
     unsafe {
@@ -260,6 +280,7 @@ fn canvas_ok(width: f64, height: f64, scale: f64) -> bool {
 }
 
 /// 크기(포인트)와 배율로 빈 RGBA 비트맵을 만든다.
+#[cfg(target_os = "macos")]
 unsafe fn canvas(width: f64, height: f64, scale: f64) -> Result<Retained<AnyObject>, String> {
     if !canvas_ok(width, height, scale) {
         return Err(FAIL.into());
@@ -291,6 +312,7 @@ unsafe fn canvas(width: f64, height: f64, scale: f64) -> Result<Retained<AnyObje
 /// 스크롤하며 찍은 화면 조각들을 위에서부터 이어 한 장으로 쓴다.
 /// `parts`는 (그림, 문서 위에서 떨어진 거리(포인트)), `height`는 전체 높이(포인트)다.
 /// 겹치는 곳은 나중 조각이 덮는다.
+#[cfg(target_os = "macos")]
 pub fn stitch(parts: &[(Retained<AnyObject>, f64)], height: f64) -> Result<PathBuf, String> {
     let (first, _) = parts.first().ok_or(FAIL)?;
     // SAFETY: 모두 NSImage·NSBitmapImageRep·NSGraphicsContext 공개 API이고 메인 스레드에서 부른다.
@@ -321,6 +343,67 @@ pub fn stitch(parts: &[(Retained<AnyObject>, f64)], height: f64) -> Result<PathB
     write(&bytes)
 }
 
+/// A PNG of the web view (Linux, `webkit_web_view_get_snapshot`). `rect` is in web view points from
+/// the region's top left, cut to the region; None keeps the whole region.
+#[cfg(target_os = "linux")]
+pub fn take(
+    webview: &webkit2gtk::WebView,
+    region: webkit2gtk::SnapshotRegion,
+    rect: Option<(f64, f64, f64, f64)>,
+    done: impl FnOnce(Result<PathBuf, String>) + 'static,
+) {
+    use webkit2gtk::WebViewExt as _;
+    let options = webkit2gtk::SnapshotOptions::NONE;
+    webview.snapshot(region, options, None::<&webkit2gtk::gio::Cancellable>, move |result| {
+        let png = result
+            .map_err(|e| format!("the page could not be captured: {e}"))
+            .and_then(|surface| surface_png(&surface, rect));
+        done(png.and_then(|bytes| write(&bytes)));
+    });
+}
+
+/// The part `rect` (points) of a snapshot as PNG bytes, at the snapshot's pixel density.
+#[cfg(target_os = "linux")]
+fn surface_png(surface: &cairo::Surface, rect: Option<(f64, f64, f64, f64)>) -> Result<Vec<u8>, String> {
+    let fail = |e: cairo::Error| format!("the capture could not be turned into a PNG: {e}");
+    let (sx, sy) = surface.device_scale();
+    let image = cairo::ImageSurface::try_from(surface.clone())
+        .map_err(|_| "the capture is not an image".to_owned())?;
+    let size = (f64::from(image.width()) / sx, f64::from(image.height()) / sy);
+    let (x, y, w, h) = clip(rect.unwrap_or((0., 0., size.0, size.1)), size)
+        .ok_or("the area is outside the page")?;
+    if !canvas_ok(w, h, sx.max(sy)) {
+        return Err("the area is too large to capture".into());
+    }
+    let out = cairo::ImageSurface::create(
+        cairo::Format::ARgb32,
+        (w * sx).ceil() as i32,
+        (h * sy).ceil() as i32,
+    )
+    .map_err(fail)?;
+    out.set_device_scale(sx, sy);
+    {
+        let cr = cairo::Context::new(&out).map_err(fail)?;
+        cr.set_source_surface(&image, -x, -y).map_err(fail)?;
+        cr.paint().map_err(fail)?;
+    }
+    let mut bytes = Vec::new();
+    out.write_to_png(&mut bytes)
+        .map_err(|e| format!("the capture could not be turned into a PNG: {e}"))?;
+    Ok(bytes)
+}
+
+/// `rect` cut to a `size` area from (0, 0). None when nothing of it is inside.
+#[cfg(any(target_os = "linux", test))]
+fn clip((x, y, w, h): (f64, f64, f64, f64), (width, height): (f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    if ![x, y, w, h].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let (left, top) = (x.max(0.), y.max(0.));
+    let (right, bottom) = ((x + w).min(width), (y + h).min(height));
+    (left < right && top < bottom).then_some((left, top, right - left, bottom - top))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{canvas_ok, write_new};
@@ -334,6 +417,18 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(std::fs::read(&a).unwrap(), b"a");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn capture_areas_are_cut_to_the_page() {
+        use super::clip;
+        let page = (800., 600.);
+        assert_eq!(clip((10., 20., 30., 40.), page), Some((10., 20., 30., 40.)));
+        assert_eq!(clip((-10., 590., 30., 40.), page), Some((0., 590., 20., 10.)));
+        assert_eq!(clip((0., 0., 2000., 16_000.), page), Some((0., 0., 800., 600.)));
+        assert_eq!(clip((900., 0., 10., 10.), page), None);
+        assert_eq!(clip((10., 10., 0., 5.), page), None);
+        assert_eq!(clip((f64::NAN, 0., 10., 10.), page), None);
     }
 
     #[test]

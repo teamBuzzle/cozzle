@@ -6,7 +6,8 @@
 //! 감싸, delegate가 붙는 순간 그 클래스에 세 메서드를 `class_addMethod`로 더한다.
 //! WebKit은 delegate가 붙을 때 응답하는 메서드를 확인하므로 원래 setter보다 먼저 더해야 한다.
 //! 페이지의 `window.print()`도 같은 delegate에 비공개 `_webView:printFrame:`을 더해 인쇄 시트로 받는다.
-//! Windows(WebView2)와 Linux(WebKitGTK)는 엔진이 기본 대화상자를 띄우므로 손대지 않는다.
+//! Linux (WebKitGTK) answers the web view's "script-dialog" signal with the same card (`attach`).
+//! Windows (WebView2) shows the engine's own dialogs.
 //!
 //! 대화상자는 창 시트가 아니라 그 브라우저 탭이 그리는 카드라 다른 탭·칸을 막지 않는다. 제목에 origin 전체를
 //! 보인다. 같은 origin이 두 번째 대화상자를 띄우면 "더 보지 않기"를 보여, 고르면 이번 실행 동안 그 origin의 대화상자는 기본값
@@ -16,25 +17,39 @@
 //! 그 메서드는 `class_replaceMethod`로 바꾼다. 고른 답은 이번 실행 동안 origin·종류마다 기억하고,
 //! 숨은 탭이나 창이 없는 페이지의 요청은 거절한다. 허용하면 macOS가 cozzle에 처음 한 번 더 묻는다.
 
-use std::cell::{Cell, RefCell};
+#[cfg(target_os = "macos")]
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+#[cfg(target_os = "macos")]
 use std::sync::OnceLock;
 
+#[cfg(target_os = "macos")]
 use block2::{Block, RcBlock};
+#[cfg(target_os = "macos")]
 use objc2::rc::Retained;
+#[cfg(target_os = "macos")]
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+#[cfg(target_os = "macos")]
 use objc2::{MainThreadMarker, Message as _, ffi, msg_send, sel};
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{NSAlert, NSAlertSecondButtonReturn, NSModalResponse, NSWindow};
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSRect, NSString};
 
-use crate::i18n::{tr, tr_args};
+use crate::i18n::tr;
+#[cfg(target_os = "macos")]
+use crate::i18n::tr_args;
 
 /// 감싸기 전 `setUIDelegate:` 구현.
+#[cfg(target_os = "macos")]
 static ORIGINAL_SET_UI_DELEGATE: OnceLock<Imp> = OnceLock::new();
 
+#[cfg(target_os = "macos")]
 type SetUIDelegate = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
 
 /// 앱 시작 때 한 번 부른다. 두 번 불러도 한 번만 감싼다.
+#[cfg(target_os = "macos")]
 pub fn install() {
     let Some(webview) = AnyClass::get(c"WKWebView") else {
         return;
@@ -49,6 +64,7 @@ pub fn install() {
     });
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C-unwind" fn set_ui_delegate(
     this: *mut AnyObject,
     cmd: Sel,
@@ -66,6 +82,7 @@ unsafe extern "C-unwind" fn set_ui_delegate(
     }
 }
 
+#[cfg(target_os = "macos")]
 type Alert = unsafe extern "C-unwind" fn(
     &AnyObject,
     Sel,
@@ -74,6 +91,7 @@ type Alert = unsafe extern "C-unwind" fn(
     &AnyObject,
     &Block<dyn Fn()>,
 );
+#[cfg(target_os = "macos")]
 type Confirm = unsafe extern "C-unwind" fn(
     &AnyObject,
     Sel,
@@ -82,6 +100,7 @@ type Confirm = unsafe extern "C-unwind" fn(
     &AnyObject,
     &Block<dyn Fn(Bool)>,
 );
+#[cfg(target_os = "macos")]
 type Prompt = unsafe extern "C-unwind" fn(
     &AnyObject,
     Sel,
@@ -93,6 +112,7 @@ type Prompt = unsafe extern "C-unwind" fn(
 );
 
 /// 이미 그 메서드가 있는 클래스(직접 구현한 delegate)는 건드리지 않는다(class_addMethod가 거절).
+#[cfg(target_os = "macos")]
 fn add_dialog_methods(class: &AnyClass) {
     let alert: Alert = run_alert;
     let confirm: Confirm = run_confirm;
@@ -128,10 +148,12 @@ fn add_dialog_methods(class: &AnyClass) {
     }
 }
 
+#[cfg(target_os = "macos")]
 type PrintFrame = unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, *mut AnyObject);
 
 /// 페이지의 `window.print()`. WebKit은 UI delegate에 이 비공개 메서드가 없으면 인쇄를 버린다.
 /// 페이지가 이 답을 기다리는 동안 인쇄 시트를 띄우면 페이지를 그려 받지 못해 멈추므로 다음 메인 큐 차례에 띄운다.
+#[cfg(target_os = "macos")]
 unsafe extern "C-unwind" fn run_print(
     _this: &AnyObject,
     _cmd: Sel,
@@ -152,6 +174,7 @@ unsafe extern "C-unwind" fn run_print(
 }
 
 /// 페이지가 보이는 창에 인쇄 시트를 붙인다. 숨은 탭이거나 창에 이미 시트가 있으면 넘긴다.
+#[cfg(target_os = "macos")]
 fn print_page(webview: &AnyObject) {
     let Some(window) = visible_window(webview) else {
         return;
@@ -188,6 +211,7 @@ fn print_page(webview: &AnyObject) {
     }
 }
 
+#[cfg(target_os = "macos")]
 type MediaPermission = unsafe extern "C-unwind" fn(
     &AnyObject,
     Sel,
@@ -199,6 +223,7 @@ type MediaPermission = unsafe extern "C-unwind" fn(
 );
 
 /// wry가 이미 구현한(무조건 허용) 메서드라 더하지 않고 바꾼다. 없는 클래스에는 더해진다.
+#[cfg(target_os = "macos")]
 fn replace_media_permission(class: &AnyClass) {
     let ours: MediaPermission = request_media_capture;
     let class = class as *const AnyClass as *mut AnyClass;
@@ -227,6 +252,7 @@ thread_local! {
 
 /// 대화상자 제목. origin 전체(`scheme://host:port`)를 보여 어느 사이트가 띄웠는지 알게 한다.
 /// 호스트가 없는 불투명 origin(data:, about: 등)은 "이 페이지"다.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn origin_title(scheme: &str, host: &str, port: isize) -> String {
     if host.is_empty() {
         return tr("dialog.this_page").into();
@@ -243,6 +269,7 @@ fn origin_title(scheme: &str, host: &str, port: isize) -> String {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn page_origin(frame: &AnyObject) -> String {
     // SAFETY: frame은 WKFrameInfo, securityOrigin은 WKSecurityOrigin이다.
     let origin: Option<Retained<AnyObject>> = unsafe { msg_send![frame, securityOrigin] };
@@ -253,12 +280,14 @@ fn page_origin(frame: &AnyObject) -> String {
 }
 
 /// WKSecurityOrigin을 제목 글로.
+#[cfg(target_os = "macos")]
 fn security_origin(origin: &AnyObject) -> String {
     let (scheme, host, port) = origin_parts(origin);
     origin_title(&scheme, &host, port)
 }
 
 /// WKSecurityOrigin의 (scheme, host, port). 포트를 안 적었으면 0이다.
+#[cfg(target_os = "macos")]
 fn origin_parts(origin: &AnyObject) -> (String, String, isize) {
     // SAFETY: origin은 WKSecurityOrigin이다.
     let (scheme, host, port) = unsafe {
@@ -276,6 +305,7 @@ type OriginKey = (String, String, u16);
 
 /// 카메라·마이크 답을 기억하는 키: 소문자 scheme·host와 기본값을 채운 포트.
 /// host가 없는 불투명 origin(data:, about:, file:, blob: 등)은 서로 구별할 수 없어 None이다.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn media_origin_key(scheme: &str, host: &str, port: isize) -> Option<OriginKey> {
     if host.is_empty() {
         return None;
@@ -291,6 +321,7 @@ fn media_origin_key(scheme: &str, host: &str, port: isize) -> Option<OriginKey> 
 }
 
 /// 요청한 프레임의 주소. 없으면 None.
+#[cfg(target_os = "macos")]
 fn frame_url(frame: &AnyObject) -> Option<String> {
     // SAFETY: frame은 WKFrameInfo, request는 NSURLRequest다.
     unsafe {
@@ -302,6 +333,7 @@ fn frame_url(frame: &AnyObject) -> Option<String> {
 }
 
 /// 페이지를 볼 수 있는 창. 숨은 탭·창 밖에 치운 탭(`browser::out_of_view`)이면 None이다.
+#[cfg(target_os = "macos")]
 fn visible_window(webview: &AnyObject) -> Option<Retained<NSWindow>> {
     let view = webview.downcast_ref::<objc2_app_kit::NSView>()?;
     if crate::browser::out_of_view(view) {
@@ -312,6 +344,7 @@ fn visible_window(webview: &AnyObject) -> Option<Retained<NSWindow>> {
 
 /// 창에 붙는 시트로 띄워 다른 cozzle 창은 막지 않는다. 이미 시트가 붙어 있으면(다른 탭의
 /// 대화상자 등) 겹쳐 붙일 수 없어 앱 모달로 띄운다.
+#[cfg(target_os = "macos")]
 fn run_alert_sheet(
     alert: &NSAlert,
     window: Retained<NSWindow>,
@@ -496,17 +529,16 @@ fn record(webview: usize, kind: &'static str, origin: &str, message: &str, answe
 /// 에이전트가 답을 걸어 두었으면 띄우지 않고 그 답으로 넘긴다(prompt는 `text`로).
 /// 보이지 않는 탭이거나 "더 보지 않기"를 고른 origin이면 띄우지 않고 기본값으로 넘긴다.
 /// 숨은 탭에서 띄우면 사용자가 보지 않는 페이지가 답을 기다리며 멈춰 있기 때문이다.
+/// `key` is the web view's address and `visible` whether the user can see its page.
 fn present(
     kind: &'static str,
-    webview: &AnyObject,
-    frame: &AnyObject,
-    message: &NSString,
+    key: usize,
+    origin: String,
+    message: String,
     default_text: Option<String>,
+    visible: bool,
     done: impl FnOnce(bool, Option<String>) + 'static,
 ) {
-    let origin = page_origin(frame);
-    let message = message.to_string();
-    let key = webview as *const AnyObject as usize;
     if let Some(auto) = AUTO.with_borrow_mut(|a| a.remove(&key)) {
         let answer = if auto.accept {
             "accepted (에이전트)"
@@ -523,7 +555,7 @@ fn present(
     let muted = SHOWN.with_borrow(|s| s.muted.contains(&origin));
     // 카드를 그릴 탭이 없으면(앱 밖 웹뷰) 기다릴 곳이 없으니 기본값으로 넘긴다.
     let watched = WAKE.with_borrow(|w| w.contains_key(&key));
-    if muted || !watched || visible_window(webview).is_none() {
+    if muted || !watched || !visible {
         let why = if muted {
             "더 보지 않기"
         } else {
@@ -559,6 +591,7 @@ fn present(
     wake(key);
 }
 
+#[cfg(target_os = "macos")]
 thread_local! {
     /// 이번 실행 동안 (origin, 종류)마다 고른 카메라·마이크 답. 허용이면 true.
     static MEDIA: RefCell<HashMap<(OriginKey, isize), bool>> =
@@ -566,6 +599,7 @@ thread_local! {
 }
 
 /// WKMediaCaptureType(0 카메라, 1 마이크, 2 둘 다)의 이름.
+#[cfg(target_os = "macos")]
 fn capture_name(kind: isize) -> &'static str {
     match kind {
         0 => tr("dialog.media.camera"),
@@ -574,6 +608,7 @@ fn capture_name(kind: isize) -> &'static str {
     }
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C-unwind" fn request_media_capture(
     _this: &AnyObject,
     _cmd: Sel,
@@ -622,6 +657,14 @@ unsafe extern "C-unwind" fn request_media_capture(
     });
 }
 
+/// (key, origin title, visible) of a dialog from `frame` in `webview`.
+#[cfg(target_os = "macos")]
+fn page_of(webview: &AnyObject, frame: &AnyObject) -> (usize, String, bool) {
+    let key = webview as *const AnyObject as usize;
+    (key, page_origin(frame), visible_window(webview).is_some())
+}
+
+#[cfg(target_os = "macos")]
 unsafe extern "C-unwind" fn run_alert(
     _this: &AnyObject,
     _cmd: Sel,
@@ -631,11 +674,13 @@ unsafe extern "C-unwind" fn run_alert(
     handler: &Block<dyn Fn()>,
 ) {
     let handler = handler.copy();
-    present("alert", webview, frame, message, None, move |_, _| {
+    let (key, origin, visible) = page_of(webview, frame);
+    present("alert", key, origin, message.to_string(), None, visible, move |_, _| {
         handler.call(())
     });
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C-unwind" fn run_confirm(
     _this: &AnyObject,
     _cmd: Sel,
@@ -645,11 +690,13 @@ unsafe extern "C-unwind" fn run_confirm(
     handler: &Block<dyn Fn(Bool)>,
 ) {
     let handler = handler.copy();
-    present("confirm", webview, frame, message, None, move |ok, _| {
+    let (key, origin, visible) = page_of(webview, frame);
+    present("confirm", key, origin, message.to_string(), None, visible, move |ok, _| {
         handler.call((Bool::new(ok),))
     });
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C-unwind" fn run_prompt(
     _this: &AnyObject,
     _cmd: Sel,
@@ -661,12 +708,14 @@ unsafe extern "C-unwind" fn run_prompt(
 ) {
     let handler = handler.copy();
     let default_text = Some(default_text.map(|t| t.to_string()).unwrap_or_default());
+    let (key, origin, visible) = page_of(webview, frame);
     present(
         "prompt",
-        webview,
-        frame,
-        prompt,
+        key,
+        origin,
+        prompt.to_string(),
         default_text,
+        visible,
         move |_, text| match text {
             Some(text) => {
                 let text = NSString::from_str(&text);
@@ -675,6 +724,51 @@ unsafe extern "C-unwind" fn run_prompt(
             None => handler.call((std::ptr::null_mut(),)),
         },
     );
+}
+
+/// Answers the page's `alert`, `confirm` and `prompt` with the tab's card instead of the engine's
+/// own dialog window. The page waits until `close`. Leave-page questions keep the engine's handling.
+#[cfg(target_os = "linux")]
+pub fn attach(webview: &webkit2gtk::WebView) {
+    use webkit2gtk::glib::object::ObjectType as _;
+    use webkit2gtk::glib::prelude::ObjectExt as _;
+    use webkit2gtk::{ScriptDialogType, WebViewExt as _};
+    webview.connect_script_dialog(|webview, dialog| {
+        let kind = match dialog.dialog_type() {
+            ScriptDialogType::Alert => "alert",
+            ScriptDialogType::Confirm => "confirm",
+            ScriptDialogType::Prompt => "prompt",
+            _ => return false,
+        };
+        // WebKitGTK does not say which frame asked, so the title is the top-level page's origin.
+        let uri = webview.uri().map(|u| u.to_string()).unwrap_or_default();
+        let origin = crate::logins::origin_of(&uri)
+            .filter(|_| uri.contains("://"))
+            .unwrap_or_else(|| tr("dialog.this_page").into());
+        let message = dialog.message().map(|m| m.to_string()).unwrap_or_default();
+        let default_text = (kind == "prompt").then(|| {
+            dialog
+                .prompt_get_default_text()
+                .map(|t| t.to_string())
+                .unwrap_or_default()
+        });
+        // A hidden tab (`Browser::set_shown`) hides its web view.
+        let visible = webview.property::<bool>("visible");
+        // A second reference keeps the dialog open after this handler returns.
+        let dialog = dialog.clone();
+        let key = webview.as_ptr() as usize;
+        present(kind, key, origin, message, default_text, visible, move |ok, text| {
+            if kind == "confirm" {
+                dialog.confirm_set_confirmed(ok);
+            }
+            // Without a text a prompt answers null.
+            if let Some(text) = text.filter(|_| kind == "prompt") {
+                dialog.prompt_set_text(&text);
+            }
+            dialog.close();
+        });
+        true
+    });
 }
 
 #[cfg(test)]

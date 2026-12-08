@@ -53,12 +53,12 @@
       <h3>Navegador integrado</h3>
       <p>As abas do navegador usam a visualização web do sistema, e os agentes controlam a mesma aba que você está olhando. Eles abrem páginas, clicam, digitam, leem o console e a rede, e desenham caixas, setas e rótulos para mostrar do que estão falando. Entre uma vez e todas as abas continuam conectadas, mesmo depois de reiniciar.</p>
       <ul>
-        <li><b>Modo Design</b> (macOS): clique em um elemento e descreva a mudança; seu agente recebe o seletor, os estilos e uma captura.</li>
+        <li><b>Modo Design</b> (macOS e Linux): clique em um elemento e descreva a mudança; seu agente recebe o seletor, os estilos e uma captura.</li>
         <li>Tamanhos de dispositivo para celular, tablet, PC e TV, e ferramentas de página (WebMCP) quando um site as oferece para agentes.</li>
         <li>Os logins salvos ficam nas Chaves do macOS, ou em um cofre criptografado no Linux e no Windows. Os agentes podem preenchê-los no site exato, mas nunca os veem, e quando você entra à mão uma barra oferece salvar a senha (macOS).</li>
         <li>Só você pode iniciar um pedido de chave-senha, nunca um agente. No macOS, isso exige uma versão com a permissão de chaves-senha da Apple, que as versões atuais não têm.</li>
         <li>A barra de endereço abre endereços e arquivos locais e busca no buscador que você escolher. Os downloads vão para a pasta Downloads.</li>
-        <li>Extensões (macOS 15.4 ou posterior) e scripts de usuário que só você instala, inspetor web, zoom, página inicial, impressão no macOS e diálogos da página como um cartão na própria aba, para que as outras abas continuem utilizáveis (macOS).</li>
+        <li>Extensões (macOS 15.4 ou posterior) e scripts de usuário que só você instala, inspetor web, zoom, página inicial, impressão no macOS e diálogos da página como um cartão na própria aba, para que as outras abas continuem utilizáveis (macOS e Linux).</li>
       </ul>
       <p><a href="docs/wiki/Browser.md">Mais →</a></p>
     </td>
@@ -303,7 +303,7 @@ No macOS, `scripts/bundle-dev.sh release` compila e abre um `cozzle.app` de dese
 
 - **macOS** é a plataforma principal; a equipe desenvolve nela e a usa todo dia.
 - **Linux** (x86_64, aarch64) **e Windows** (x86_64) têm suporte completo: o CI compila e testa os dois a cada push para `main`, em pull requests e toda semana. Terminais, agentes, Git, arquivos, o navegador, **Atualizar Agora** (no lugar, com assinatura verificada), manter acordado, notificações e logins salvos funcionam como no macOS.
-- **Só no macOS:** Modo Design, extensões do navegador, cartões de diálogo da página, `browser screenshot`, a barra para salvar senhas e a barra de menus. No Windows, as notificações não têm botões e os terminais terminam quando o app fecha, porque não há host de terminais.
+- **Só no macOS:** extensões do navegador e a barra de menus. **Não disponível no Windows:** Modo Design, cartões de diálogo da página, `browser screenshot` e a barra para salvar senhas. No Windows, as notificações não têm botões e os terminais terminam quando o app fecha, porque não há host de terminais.
 - A integração com agentes exige zsh, bash ou sh. A interface está em inglês, coreano, japonês, chinês simplificado, espanhol, português do Brasil, alemão e francês; escolha em Configurações → Geral → Idioma.
 
 Tabela completa: [Platform support](docs/wiki/Platform-Support.md).

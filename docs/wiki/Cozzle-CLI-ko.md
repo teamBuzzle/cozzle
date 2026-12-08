@@ -277,7 +277,7 @@ cozzle browser storage             # localStorage·sessionStorage
 cozzle browser cookies             # 지금 주소의 쿠키(HttpOnly 포함)
 cozzle browser perf                # 로드 시간·리소스 수
 cozzle browser devtools            # 사용자에게 웹 검사기를 엽니다
-cozzle browser design [on|off]     # 디자인 모드: 사용자가 요소를 눌러 에이전트에게 메모를 보냅니다(macOS)
+cozzle browser design [on|off]     # 디자인 모드: 사용자가 요소를 눌러 에이전트에게 메모를 보냅니다(macOS·Linux)
 ```
 
 ## 파일 열기

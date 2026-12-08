@@ -27,9 +27,9 @@ mod browser_design;
 mod browser_nav;
 #[cfg(target_os = "macos")]
 mod browser_world;
-// Tests of the pure parts run on every OS. Not wired into `browser` yet.
+// Tests of the pure parts run on every OS.
 #[cfg(any(target_os = "linux", test))]
-#[allow(dead_code)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod browser_world_gtk;
 mod code_editor;
 mod dap;
@@ -51,7 +51,7 @@ mod graph;
 mod i18n;
 mod icons;
 mod ipc;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod js_dialogs;
 mod key_route;
 mod logins;
@@ -63,7 +63,7 @@ mod menu;
 mod menubar;
 mod motion;
 mod notify;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod page_shot;
 mod pane_tree;
 mod permissions;
