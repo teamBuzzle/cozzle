@@ -1,5 +1,6 @@
 # Build, Clippy and the tests of one system, called by ci.yml once per system. The tests are built
-# once and run from a nextest archive in one or more shard jobs, next to Clippy.
+# once and run from a nextest archive in one or more shard jobs, next to Clippy. With `single`, one
+# job does all three instead (macOS, where hosted runners are scarce).
 name: Test one system
 
 on:
@@ -12,6 +13,10 @@ on:
       shards:
         type: string
         required: true
+      # Build, Clippy and the tests in one job, so the system needs one runner per run instead of three.
+      single:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,6 +24,7 @@ permissions:
 jobs:
   # Builds the tests once and hands them to the shard jobs as a nextest archive.
   build:
+    if: ${{ !inputs.single }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: 60
     defaults:
@@ -57,6 +63,7 @@ jobs:
   # does not wait for it. Its own cache: it compiles in check mode, which shares nothing with the
   # build job's artifacts. Lints that are off on purpose are in Cargo.toml.
   clippy:
+    if: ${{ !inputs.single }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: 60
     defaults:
@@ -111,3 +118,38 @@ jobs:
         run: >-
           cargo nextest run --archive-file nextest.tar.zst --workspace-remap .
           --profile ci --partition count:${{ matrix.shard }}/${{ strategy.job-total }}
+
+  # The same checks as the three jobs above in one job, for `single`.
+  all:
+    if: inputs.single
+    name: build, clippy and test
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-setup
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
+        with:
+          tool: cargo-nextest
+      - name: Git for the tests
+        run: |
+          git config --global user.name "cozzle CI"
+          git config --global user.email "ci@example.invalid"
+          git config --global core.autocrlf false
+      - name: Build
+        run: cargo check --release --locked --bins
+      - name: Test
+        run: cargo nextest run --release --locked --profile ci
+      # Also after a failed test, so a lint never hides behind a test result or the other way round.
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --release --locked --all-targets -- -D warnings
