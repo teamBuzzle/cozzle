@@ -78,6 +78,31 @@ enum Source {
     Page,
 }
 
+/// The app cursor for a CSS cursor keyword (`auto` is resolved by the page script).
+fn page_cursor(css: &str) -> CursorStyle {
+    match css {
+        "pointer" => CursorStyle::PointingHand,
+        "text" => CursorStyle::IBeam,
+        "vertical-text" => CursorStyle::IBeamCursorForVerticalLayout,
+        "crosshair" => CursorStyle::Crosshair,
+        "grab" => CursorStyle::OpenHand,
+        "grabbing" => CursorStyle::ClosedHand,
+        "not-allowed" | "no-drop" => CursorStyle::OperationNotAllowed,
+        "alias" => CursorStyle::DragLink,
+        "col-resize" => CursorStyle::ResizeColumn,
+        "row-resize" => CursorStyle::ResizeRow,
+        "ew-resize" => CursorStyle::ResizeLeftRight,
+        "ns-resize" => CursorStyle::ResizeUpDown,
+        "e-resize" => CursorStyle::ResizeRight,
+        "w-resize" => CursorStyle::ResizeLeft,
+        "n-resize" => CursorStyle::ResizeUp,
+        "s-resize" => CursorStyle::ResizeDown,
+        "nwse-resize" | "nw-resize" | "se-resize" => CursorStyle::ResizeUpLeftDownRight,
+        "nesw-resize" | "ne-resize" | "sw-resize" => CursorStyle::ResizeUpRightDownLeft,
+        _ => CursorStyle::Arrow,
+    }
+}
+
 /// Turns one page message into a notice. Origins and addresses come from the frame that really
 /// sent it (`frame_url`), never from the message. Private messages count only from the top-level
 /// document; the page world may only report a blocked passkey request, which is harmless to fake.
@@ -104,6 +129,7 @@ fn route(value: &serde_json::Value, frame_url: &str, main: bool, from: Source) -
             value["present"].as_bool().unwrap_or(false),
         )),
         "userscripts" => Some(Notice::UserScripts(frame_url.to_owned())),
+        "cursor" => Some(Notice::Cursor(page_cursor(value["cursor"].as_str()?))),
         // Only from the separate world: a page must not be able to stage a pick.
         "design" if trusted => {
             let mut pick = crate::browser_design::parse(&value["pick"])?;
@@ -132,6 +158,8 @@ enum Notice {
     /// (페이지 origin, PNG 바이트)
     Favicon(String, Vec<u8>),
     PageFocused,
+    /// The mouse cursor the page asks for where the mouse is.
+    Cursor(CursorStyle),
     Key(PageKey),
     /// 문서를 다 읽은 페이지 주소. 맞는 사용자 스크립트를 넣는다.
     UserScripts(String),
@@ -750,6 +778,8 @@ pub struct Browser {
     page_ended: bool,
     /// When this tab last reloaded a lost page, for the loop guard (`may_reload_lost_page`).
     lost_reloads: Vec<std::time::Instant>,
+    /// The page's mouse cursor. The app sets the cursor after every redraw, so it must know it.
+    cursor: CursorStyle,
     shown: bool,
     device: Device,
     device_menu: bool,
@@ -1179,6 +1209,7 @@ impl Browser {
                             this.device_menu = false;
                             this.focus.focus(window, cx);
                         }
+                        Notice::Cursor(cursor) => this.cursor = cursor,
                     }
                     cx.notify();
                 });
@@ -1199,6 +1230,7 @@ impl Browser {
             last_url: String::new(),
             page_ended: false,
             lost_reloads: Vec::new(),
+            cursor: CursorStyle::Arrow,
             shown: true,
             device: Device::Fit,
             device_menu: false,
@@ -2741,6 +2773,15 @@ impl Render for Browser {
                     .size_full()
             }
         };
+        let cursor = self.cursor;
+        let frame = frame.child(
+            canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |_, hitbox, window, _| window.set_cursor_style(cursor, &hitbox),
+            )
+            .absolute()
+            .size_full(),
+        );
         let area = self.area.clone();
         let entity = cx.entity().downgrade();
         let measure = canvas(
@@ -3899,6 +3940,24 @@ mod tests {
         SearchEngine, address_to_url, base64_decode, fit, origin_of, page_favicon, page_message,
         same_origin,
     };
+
+    #[test]
+    fn page_cursor_messages_set_the_app_cursor() {
+        use super::{CursorStyle, Notice, Source, page_cursor, route};
+        let from = Source::Private { trusted: true };
+        let msg = serde_json::json!({ "kind": "cursor", "cursor": "pointer" });
+        let Some(Notice::Cursor(cursor)) = route(&msg, "https://a.test/", true, from) else {
+            panic!("a cursor message is a cursor notice");
+        };
+        assert_eq!(cursor, CursorStyle::PointingHand);
+        // Only the top-level document reports, and the page world cannot.
+        assert!(route(&msg, "https://a.test/", false, from).is_none());
+        assert!(route(&msg, "https://a.test/", true, Source::Page).is_none());
+        assert_eq!(page_cursor("text"), CursorStyle::IBeam);
+        assert_eq!(page_cursor("grab"), CursorStyle::OpenHand);
+        assert_eq!(page_cursor("default"), CursorStyle::Arrow);
+        assert_eq!(page_cursor("url(x.png) 0 0"), CursorStyle::Arrow);
+    }
 
     #[test]
     fn lost_page_keeps_its_address_and_reloads_without_looping() {
