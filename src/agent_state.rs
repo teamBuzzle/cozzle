@@ -45,6 +45,9 @@ pub struct Report {
     pub state: Option<Option<State>>,
     /// cozzle 훅이 붙어 상태를 알리는지. 붙었으면 터미널 알림(OSC 9/777)은 훅과 같은 일이라 버린다.
     pub hooked: bool,
+    /// The state came from the agent's own OSC 7501 report (`from_program_status`), so it is exact
+    /// even for an agent without hooks.
+    pub exact: bool,
     /// 마지막으로 끝난 차례(`Stop` 훅).
     pub finished: Option<Finished>,
 }
@@ -86,6 +89,7 @@ pub fn read(pid: u32) -> Report {
     Report {
         state: merge(record.as_ref().map(record_state), file),
         hooked: record.is_some(),
+        exact: false,
         finished: record.as_ref().and_then(finished),
     }
 }
@@ -719,6 +723,7 @@ pub fn read_only_records(dir: &Path) -> Option<Report> {
     Some(Report {
         state: Some(record_state(&record)),
         hooked: true,
+        exact: false,
         finished: finished(&record),
     })
 }

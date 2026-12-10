@@ -199,7 +199,9 @@ pub static ALL: &[Cli] = &[
         deep: None,
         // Amp rings the bell instead of playing a sound when `AMP_FORCE_BEL` is set.
         attention: Attention::Bell,
-        resume: &[],
+        // `amp threads continue --help`: `--last` continues "the last thread for this terminal and mode
+        // in this checkout, falling back to the last thread in this checkout".
+        resume: &["threads", "continue", "--last"],
         resume_id: "",
         skip: None,
         env: &[("AMP_FORCE_BEL", "1")],
@@ -333,6 +335,14 @@ pub static ALL: &[Cli] = &[
     },
 ];
 
+/// Agents that report their state to the terminal with OSC 7501 (`program_status`): Claude Code
+/// 2.1.295+ after the host answers its query, and these without asking. Codex 0.163.0+
+/// (openai/codex#52725), Goose 1.56+ (`GOOSE_CLI_PROGRAM_STATUS`, aaif-goose/goose#12928), Qwen Code
+/// 0.27.0+ in its default terminal UI (QwenLM/qwen-code#16407) and OpenCode 2.x
+/// (packages/tui/src/context/program-status.ts). Older versions send nothing and stay on the
+/// other signals.
+const PROGRAM_STATUS: &[&str] = &[CLAUDE, CODEX, "goose", "qwen", "opencode"];
+
 pub fn by_id(id: &str) -> Option<&'static Cli> {
     ALL.iter().find(|c| c.id == id)
 }
@@ -394,6 +404,11 @@ pub fn detect(name: &str, argv: &[String]) -> Option<&'static Cli> {
 }
 
 impl Cli {
+    /// Whether the agent reports its state with OSC 7501 (`PROGRAM_STATUS`).
+    pub fn program_status(&self) -> bool {
+        PROGRAM_STATUS.contains(&self.id)
+    }
+
     /// The line that continues the latest session in the current folder, from table constants only.
     pub fn resume_command(&self) -> Option<String> {
         (!self.resume.is_empty()).then(|| format!("{} {}\n", self.id, self.resume.join(" ")))
@@ -483,6 +498,11 @@ mod tests {
             }
         }
         assert_eq!(of_agent(Agent::Codex).id, CODEX);
+        // Every agent named as reporting OSC 7501 is in the table.
+        for id in PROGRAM_STATUS {
+            assert!(by_id(id).is_some_and(Cli::program_status), "{id}");
+        }
+        assert!(!by_id(GEMINI).unwrap().program_status());
     }
 
     #[test]
@@ -583,7 +603,10 @@ mod tests {
             by_id(GEMINI).unwrap().resume_command().as_deref(),
             Some("gemini --resume latest\n")
         );
-        assert_eq!(by_id("amp").unwrap().resume_command(), None);
+        assert_eq!(
+            by_id("amp").unwrap().resume_command().as_deref(),
+            Some("amp threads continue --last\n")
+        );
         assert!(by_id("x; rm -rf ~").is_none());
     }
 

@@ -167,13 +167,13 @@ O cozzle reconhece estes agentes quando você os roda em um terminal do cozzle; 
 | Agente | Comando | Trabalhando / Aguardando Resposta a partir de | Pedidos de permissão | Barra de status | Depois de reiniciar | Conhece os comandos do cozzle |
 |---|---|---|---|---|---|---|
 | **Claude Code** | `claude` | O próprio estado e os hooks | Cartão: permitir, negar ou escolher uma opção | Modelo, contexto, limites do plano | A mesma sessão | Sim |
-| **Codex** | `codex` | A saída e as notificações dele | No terminal | Modelo, contexto, limites | A mesma sessão | Sim |
+| **Codex** | `codex` | O próprio estado e as notificações dele | No terminal | Modelo, contexto, limites | A mesma sessão | Sim |
 | **Gemini CLI** | `gemini` | Hooks | No terminal | Modelo, contexto | A mesma sessão | Com a extensão nas Configurações |
-| **Qwen Code** | `qwen` | Hooks | Cartão: permitir ou negar | Contexto | A mesma sessão | Uma nota curta ao iniciar |
+| **Qwen Code** | `qwen` | O próprio estado e os hooks | Cartão: permitir ou negar | Contexto | A mesma sessão | Uma nota curta e o skill ao iniciar |
 | **GitHub Copilot CLI** | `copilot` | Hooks | Cartão: permitir ou negar (modo padrão) | — | A mesma sessão | Skill do cozzle ao iniciar |
 | **OpenCode** | `opencode` | Plugin (1.x) | Cartão: permitir ou negar | Modelo, contexto | A mesma sessão | — |
-| **Goose** | `goose` | A saída e a campainha | No terminal | — | A última sessão | Uma nota curta ao iniciar |
-| **Amp** | `amp` | A saída e a campainha | No terminal | — | — | — |
+| **Goose** | `goose` | O próprio estado e a campainha | No terminal | — | A última sessão | Uma nota curta ao iniciar |
+| **Amp** | `amp` | A saída e a campainha | No terminal | — | A última sessão | — |
 | **Aider** | `aider` | A saída e a campainha | No terminal | — | A última sessão | — |
 | **Cursor CLI** | `cursor-agent` | A saída, e as notificações depois que você as liga | No terminal | — | A última sessão | — |
 | **Kiro CLI** | `kiro-cli` | A saída, e as notificações depois que você as liga | No terminal | — | A última sessão | — |

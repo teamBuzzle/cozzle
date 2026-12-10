@@ -173,7 +173,7 @@ fn a_multi_line_paste_asks_first(cx: &mut TestAppContext) {
 
 /// What the two-second agent poll read for one tab.
 fn report(state: Option<Option<State>>, hooked: bool, finished: Option<Finished>) -> Report {
-    Report { state, hooked, finished }
+    Report { state, hooked, exact: false, finished }
 }
 
 use crate::agent_state::{Finished, Report, State};

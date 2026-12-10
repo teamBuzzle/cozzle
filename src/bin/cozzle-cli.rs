@@ -908,6 +908,13 @@ fn agent_version(agent: &str) -> Option<String> {
     Some(out)
 }
 
+/// A skills folder of cozzle's own in `dir` holding only the cozzle skill.
+fn skills_dir(dir: &std::path::Path) -> Option<String> {
+    let skills = dir.join("skills");
+    write_hook_file(&skills.join("cozzle"), "SKILL.md", &agent_skill::skill_md(false))?;
+    Some(skills.to_string_lossy().into_owned())
+}
+
 /// The quoted `cozzle-cli` path hooks run.
 fn hook_exe() -> Option<String> {
     Some(quote(&std::env::current_exe().ok()?.to_string_lossy()))
@@ -948,7 +955,14 @@ fn hook_env(cli: &agent_cli::Cli) -> Option<(String, String)> {
             if std::path::Path::new(own).exists() {
                 return None;
             }
-            let settings = agent_hooks::settings_file(cli.id, &agent_hooks::command(&exe, cli.id));
+            let mut settings = agent_hooks::settings_file(cli.id, &agent_hooks::command(&exe, cli.id));
+            // Qwen Code also loads skills from the folders in `skills.directories`, trusted or not
+            // (docs/users/configuration/settings.md).
+            if cli.id == "qwen"
+                && let Some(skills) = skills_dir(&dir)
+            {
+                settings["skills"] = serde_json::json!({ "directories": [skills] });
+            }
             let path = write_hook_file(&dir, "settings.json", &format!("{settings:#}\n"))?;
             Some((var.to_owned(), path.to_string_lossy().into_owned()))
         }
@@ -1636,6 +1650,20 @@ mod tests {
             let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             let cmd = file["hooks"]["AfterAgent"][0]["hooks"][0]["command"].as_str().unwrap();
             assert!(cmd.ends_with(" agent-hook --agent gemini \"$PPID\""));
+            assert!(file.get("skills").is_none());
+        }
+        // Qwen Code's file also names a skills folder holding the cozzle skill.
+        let qwen_own = std::path::Path::new(if cfg!(target_os = "macos") {
+            "/Library/Application Support/QwenCode/system-defaults.json"
+        } else {
+            "/etc/qwen-code/system-defaults.json"
+        });
+        if !qwen_own.exists() && std::env::var_os("QWEN_CODE_SYSTEM_DEFAULTS_PATH").is_none() {
+            let qwen = launch_env("qwen");
+            let path = &qwen.iter().find(|(k, _)| k == "QWEN_CODE_SYSTEM_DEFAULTS_PATH").unwrap().1;
+            let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let skills = file["skills"]["directories"][0].as_str().unwrap();
+            assert!(std::path::Path::new(skills).join("cozzle/SKILL.md").is_file());
         }
         // OpenCode 1.x gets a plugin folder (only when one is installed here); Copilot gets one as an
         // argument, only for an interactive start.

@@ -933,23 +933,30 @@ fn agent_states_from_hooks_bells_and_polls_update_the_tabs(cx: &mut TestAppConte
     assert!(app.read(cx, |a, _| a.attention.is_empty() && !a.agent_states.contains_key(&id)));
     // Another agent with cozzle hooks reports a question: the tab waits and counts as hooked.
     let waiting = State::Waiting { what: Some("Allow?".into()), asks: true };
-    let hooked = Report { state: Some(Some(waiting.clone())), hooked: true, finished: None };
+    let hooked = Report { state: Some(Some(waiting.clone())), hooked: true, exact: false, finished: None };
     apply(&app, cx, vec![(id, hooked, false, false, false)]);
     assert!(app.read(cx, |a, _| a.hooked_tabs.contains(&id)));
     assert_eq!(app.read(cx, |a, _| a.agent_states.get(&id).map(|t| t.state.clone())), Some(waiting.clone()));
     // A report for a tab that closed raises nothing.
     let gone = usize::MAX - 7;
-    let asks = Report { state: Some(Some(waiting)), hooked: false, finished: None };
+    let asks = Report { state: Some(Some(waiting)), hooked: false, exact: false, finished: None };
     let before = app.read(cx, |a, _| a.alerts.len());
     apply(&app, cx, vec![(gone, asks, false, true, false)]);
     assert_eq!(app.read(cx, |a, _| a.alerts.len()), before);
     // Claude Code without hooks starting a turn takes a checkpoint of the work tree.
-    let busy = Report { state: Some(Some(State::Busy)), hooked: false, finished: None };
+    let busy = Report { state: Some(Some(State::Busy)), hooked: false, exact: false, finished: None };
     apply(&app, cx, vec![(id, busy, false, true, false)]);
     assert_eq!(app.read(cx, |a, _| a.agent_states.get(&id).map(|t| t.state.clone())), Some(State::Busy));
     test_ui::wait_until(cx, app.window, |_| {
         !repo.git(&["for-each-ref", crate::checkpoints::REF_ROOT]).is_empty()
     });
+    // Another agent without hooks that reports with OSC 7501 shows its state as reported, even idle.
+    let exact = Report { state: Some(None), hooked: false, exact: true, finished: None };
+    apply(&app, cx, vec![(id, exact, false, false, false)]);
+    assert!(app.read(cx, |a, _| !a.hooked_tabs.contains(&id) && !a.agent_states.contains_key(&id)));
+    let exact = Report { state: Some(Some(State::Busy)), hooked: false, exact: true, finished: None };
+    apply(&app, cx, vec![(id, exact, false, false, false)]);
+    assert_eq!(app.read(cx, |a, _| a.agent_states.get(&id).map(|t| t.state.clone())), Some(State::Busy));
 }
 
 #[gpui_kit::test]

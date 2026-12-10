@@ -1932,7 +1932,7 @@ impl CozzleApp {
                     .background_spawn(async move {
                         targets
                             .into_iter()
-                            .map(|(tab, pid, cwd, teammate, deep)| {
+                            .map(|(tab, pid, cwd, teammate, deep, status)| {
                                 // Claude Code is the deep agent with a pid; another agent's pid is
                                 // there for its own hooks (`agent_hooks`).
                                 let claude = pid.filter(|_| deep);
@@ -1945,14 +1945,16 @@ impl CozzleApp {
                                 {
                                     report = contained;
                                 }
-                                // Claude Code가 OSC 7501로 알린 상태가 훅·세션 파일보다 앞선다.
-                                if claude.is_some() && !disowned
+                                // A state the agent reported with OSC 7501 comes before hooks and session files.
+                                if status
+                                    && !disowned
                                     && let Some(state) = crate::pty_client::program_status(tab)
                                         .and_then(|(s, k)| {
                                             crate::agent_state::from_program_status(&s, k.as_deref())
                                         })
                                 {
                                     report.state = Some(state);
+                                    report.exact = true;
                                 }
                                 let branch = cwd.and_then(|d| crate::workspace::head_branch(&d));
                                 ((tab, report, teammate, deep, disowned), (tab, branch))
@@ -1986,8 +1988,8 @@ impl CozzleApp {
 
     /// Terminal tabs with an agent in front: (tab, pid of Claude Code or of another agent with cozzle
     /// hooks, working folder, agent team teammate, Claude Code or Codex rather than another agent from
-    /// the table).
-    fn agent_tabs(&self, cx: &App) -> Vec<(usize, Option<u32>, Option<PathBuf>, bool, bool)> {
+    /// the table, the agent reports its state with OSC 7501).
+    fn agent_tabs(&self, cx: &App) -> Vec<(usize, Option<u32>, Option<PathBuf>, bool, bool, bool)> {
         self.workspaces
             .iter()
             .flat_map(|ws| &ws.tabs)
@@ -1995,7 +1997,7 @@ impl CozzleApp {
                 let terminal = tab.terminal.as_ref()?;
                 // The host sees only the runtime client; the agent's state comes over the tab's channel.
                 if tab.container.is_some() {
-                    return Some((tab.id, None, None, false, true));
+                    return Some((tab.id, None, None, false, true, false));
                 }
                 let cli = Self::terminal_cli(terminal, cx)?;
                 let agent = cli.deep;
@@ -2011,6 +2013,7 @@ impl CozzleApp {
                     state.cwd().map(Path::to_path_buf),
                     teammate,
                     agent.is_some(),
+                    cli.program_status(),
                 ))
             })
             .collect()
@@ -2069,7 +2072,7 @@ impl CozzleApp {
             {
                 self.attention.remove(&tab);
             }
-            let reported = if deep {
+            let reported = if deep || report.exact {
                 report.state
             } else if report.hooked {
                 crate::agent_state::settle_stale(report.state, times.output, now)
@@ -2109,7 +2112,7 @@ impl CozzleApp {
             // Busy that only the output heuristic saw (a redraw, a status line tick) is not work done.
             if state.is_some() {
                 self.agent_done.remove(&tab);
-            } else if (deep || report.hooked)
+            } else if (deep || report.hooked || report.exact)
                 && self.agent_states.contains_key(&tab)
                 && (self.busy_reported.contains(&tab) || unreported)
                 && !self.tab_shown(tab)
@@ -2122,8 +2125,9 @@ impl CozzleApp {
                 self.busy_reported.remove(&tab);
             }
             // 훅이 없는 탭(Codex, 훅 전에 띄운 Claude Code)은 일하다 멈추면 끝난 것으로 본다.
-            // Only for Claude Code and Codex: other agents' quiet output is not a finished turn.
-            if deep
+            // Only for Claude Code, Codex and agents that report their state with OSC 7501: other
+            // agents' quiet output is not a finished turn.
+            if (deep || report.exact)
                 && !report.hooked
                 && !teammate
                 // The user has typed in this app run; output alone never makes a turn.
