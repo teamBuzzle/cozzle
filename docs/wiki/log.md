@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-11
+
+* **Fix**: AI Agents (EN and KO), README (8 languages): checked every listed agent against its current docs and changelog. Crush no longer gets `CRUSH_SKILLS_DIR`, which replaces every global skills folder and hid the user's own skills. OpenCode gets cozzle's plugin folder only when `opencode --version` says 1.x, because 2.x does not run 1.x plugins and its `OPENCODE_CONFIG_DIR` replaces the user's global config folder; Skip permission prompts maps to OpenCode's `--auto`. Codex no longer gets the bypass flag next to `--approve-for-me` (`--not-so-yolo`), which it refuses. GitHub Copilot CLI's `agent_idle` notification counts as idle, and a sandbox escape named under `toolInput` gets no card either. The hook locations of Goose (`~/.agents/plugins/<name>/hooks/hooks.json`), Amp and Crush are corrected.
+
 ## 2026-12-10
 
 * **Update**: AI Agents (EN and KO), README (8 languages): after a restart without the terminal host, Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode continue the session ID their cozzle hooks reported for the tab (`gemini --resume <id>`, `qwen --resume <id>`, `copilot --resume=<id>`, `opencode --session <id>`) instead of the folder's latest session, which stays the fallback. GitHub Copilot CLI gets the cozzle skill in cozzle's `--plugin-dir` plugin, and Crush gets it from a skills folder named by `CRUSH_SKILLS_DIR`; Crush now restores with `crush --continue`.

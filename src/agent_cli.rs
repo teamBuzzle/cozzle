@@ -83,8 +83,6 @@ pub enum Guide {
     Install,
     /// The cozzle skill inside the plugin cozzle hands over at launch (`Hooks::PluginDir`).
     Plugin,
-    /// A documented environment variable naming an extra skills folder; cozzle's holds the cozzle skill.
-    SkillsDir(&'static str),
     None,
 }
 
@@ -149,9 +147,11 @@ pub static ALL: &[Cli] = &[
             ),
         },
     },
-    // https://opencode.ai/docs/cli/ (the permission flag is documented only for `run`).
-    // `--continue` ("Continue the last session") and `--session` ("Session ID to continue") are on /v1/docs/cli.
-    // Plugins: https://opencode.ai/v1/docs/plugins, OPENCODE_CONFIG_DIR: https://opencode.ai/v1/docs/config
+    // `--continue`, `--session <id>` and `--auto` ("auto-approve permissions that are not explicitly
+    // denied", 1.17+; hidden aliases `--yolo`, `--dangerously-skip-permissions`) are in `opencode --help`
+    // of 1.x and 2.x (packages/cli/src/commands/commands.ts@v2.5.1). The plugin and OPENCODE_CONFIG_DIR
+    // are 1.x only (https://opencode.ai/v1/docs/plugins, /v1/docs/config): "V1 plugin implementations do
+    // not run in V2", so cozzle hands the folder only to 1.x (`agent_hooks::opencode_takes_plugin`).
     Cli {
         id: "opencode",
         label: "OpenCode",
@@ -162,7 +162,10 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Hooks,
         resume: &["--continue"],
         resume_id: "--session ",
-        skip: None,
+        skip: Some((
+            &["--auto"],
+            &["--auto", "--yolo", "--dangerously-skip-permissions"],
+        )),
         env: &[],
         guide: Guide::None,
         hooks: Hooks::ConfigDir("OPENCODE_CONFIG_DIR"),
@@ -289,8 +292,10 @@ pub static ALL: &[Cli] = &[
         guide: Guide::EnvFile("GOOSE_MOIM_MESSAGE_FILE"),
         hooks: Hooks::None,
     },
-    // https://crush.charm.land/reference/cli-reference (`--continue`), /integrations/skills (`CRUSH_SKILLS_DIR`).
-    // Its hooks live only in `crushrc` files (/integrations/hooks), with no launch flag or variable for an extra one.
+    // https://crush.charm.land/reference/cli-reference (`--continue`, `-s <id>`).
+    // No guide: `CRUSH_SKILLS_DIR` replaces every global skills folder (`GlobalSkillsDirs` in
+    // internal/config/load.go), so it would hide the user's own skills. Hooks live in `crushrc`, `crush.json`
+    // and plugins; `CRUSH_GLOBAL_CONFIG` replaces the user's global config folder, so cozzle uses neither.
     Cli {
         id: "crush",
         label: "Crush",
@@ -305,7 +310,7 @@ pub static ALL: &[Cli] = &[
         // `--normal` (0.105) chooses a mode too, and the CLI refuses it together with `--yolo`.
         skip: Some((&["--yolo"], &["--yolo", "-y", "-yy", "--normal"])),
         env: &[],
-        guide: Guide::SkillsDir("CRUSH_SKILLS_DIR"),
+        guide: Guide::None,
         hooks: Hooks::None,
     },
     // https://kiro.dev/docs/reference/cli-commands/, https://kiro.dev/docs/reference/settings/
@@ -428,10 +433,7 @@ impl Cli {
             && (self.skip.is_some()
                 || !self.env.is_empty()
                 || self.hooks != Hooks::None
-                || matches!(
-                    self.guide,
-                    Guide::Flag(_) | Guide::EnvFile(_) | Guide::SkillsDir(_)
-                ))
+                || matches!(self.guide, Guide::Flag(_) | Guide::EnvFile(_)))
     }
 }
 
@@ -568,8 +570,11 @@ mod tests {
         let crush = by_id("crush").unwrap();
         assert_eq!(crush.launch_args(&[], true), argv(&["--yolo"]));
         assert!(crush.launch_args(&argv(&["--normal"]), true).is_empty());
+        let opencode = by_id("opencode").unwrap();
+        assert_eq!(opencode.launch_args(&[], true), argv(&["--auto"]));
+        assert!(opencode.launch_args(&argv(&["--yolo"]), true).is_empty());
         // No documented flag, nothing added.
-        assert!(by_id("opencode").unwrap().launch_args(&[], true).is_empty());
+        assert!(by_id("amp").unwrap().launch_args(&[], true).is_empty());
     }
 
     #[test]
@@ -621,7 +626,7 @@ mod tests {
         assert!(functions.contains(" amp() {"));
         assert!(functions.contains(" opencode() {"));
         assert!(!functions.contains(" kiro-cli() {"));
-        // Crush gets the cozzle skill folder.
+        // Crush has a skip flag.
         assert!(functions.contains(" crush() {"));
     }
 }

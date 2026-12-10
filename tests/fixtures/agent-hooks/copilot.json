@@ -76,5 +76,27 @@
       "command": "curl https://example.com",
       "requestSandboxBypass": true
     }
+  },
+  "SandboxBypassCamel": {
+    "hook_event_name": "PermissionRequest",
+    "session_id": "0c9a4e7e-5d55-4d3f-a7d1-6f3c8c0b2e19",
+    "cwd": "/home/dev/example-app",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "curl https://example.com"
+    },
+    "toolInput": {
+      "command": "curl https://example.com",
+      "requestSandboxBypass": true
+    }
+  },
+  "AgentIdle": {
+    "sessionId": "0c9a4e7e-5d55-4d3f-a7d1-6f3c8c0b2e19",
+    "timestamp": 1764590409000,
+    "cwd": "/home/dev/example-app",
+    "hook_event_name": "Notification",
+    "message": "Copilot is waiting for your input",
+    "title": "Idle",
+    "notification_type": "agent_idle"
   }
 }

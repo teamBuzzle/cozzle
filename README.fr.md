@@ -171,13 +171,13 @@ cozzle reconnaît ces agents quand vous les lancez dans un terminal cozzle ; c'e
 | **Gemini CLI** | `gemini` | Hooks | Dans le terminal | Modèle, contexte | Même session | Avec l'extension depuis les Réglages |
 | **Qwen Code** | `qwen` | Hooks | Carte : autoriser ou refuser | Contexte | Même session | Courte note au lancement |
 | **GitHub Copilot CLI** | `copilot` | Hooks | Carte : autoriser ou refuser (mode par défaut) | — | Même session | Skill cozzle au lancement |
-| **OpenCode** | `opencode` | Plugin | Carte : autoriser ou refuser | Modèle, contexte | Même session | — |
+| **OpenCode** | `opencode` | Plugin (1.x) | Carte : autoriser ou refuser | Modèle, contexte | Même session | — |
 | **Goose** | `goose` | La sortie et la sonnerie | Dans le terminal | — | Dernière session | Courte note au lancement |
 | **Amp** | `amp` | La sortie et la sonnerie | Dans le terminal | — | — | — |
 | **Aider** | `aider` | La sortie et la sonnerie | Dans le terminal | — | Dernière session | — |
 | **Cursor CLI** | `cursor-agent` | La sortie, et les notifications une fois activées | Dans le terminal | — | Dernière session | — |
 | **Kiro CLI** | `kiro-cli` | La sortie, et les notifications une fois activées | Dans le terminal | — | Dernière session | — |
-| **Crush** | `crush` | La sortie, et les notifications une fois activées | Dans le terminal | — | Dernière session | Skill cozzle au lancement |
+| **Crush** | `crush` | La sortie, et les notifications une fois activées | Dans le terminal | — | Dernière session | — |
 
 Les sous-agents de la barre latérale s'affichent pour Claude Code et Codex. cozzle ne transmet ses hooks qu'au lancement, par des fichiers qui lui appartiennent, et ne modifie jamais la configuration de votre agent ni le dépôt. Le branchement de chaque agent est détaillé dans [Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels).
 

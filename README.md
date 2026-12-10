@@ -171,13 +171,13 @@ cozzle recognizes these agents when you run them in a cozzle terminal; you insta
 | **Gemini CLI** | `gemini` | Hooks | In the terminal | Model, context | Same session | With the extension from Settings |
 | **Qwen Code** | `qwen` | Hooks | Card: allow or deny | Context | Same session | Short note at launch |
 | **GitHub Copilot CLI** | `copilot` | Hooks | Card: allow or deny (default mode) | — | Same session | cozzle skill at launch |
-| **OpenCode** | `opencode` | Plugin | Card: allow or deny | Model, context | Same session | — |
+| **OpenCode** | `opencode` | Plugin (1.x) | Card: allow or deny | Model, context | Same session | — |
 | **Goose** | `goose` | Output and the bell | In the terminal | — | Latest session | Short note at launch |
 | **Amp** | `amp` | Output and the bell | In the terminal | — | — | — |
 | **Aider** | `aider` | Output and the bell | In the terminal | — | Latest session | — |
 | **Cursor CLI** | `cursor-agent` | Output, and notifications once you turn them on | In the terminal | — | Latest session | — |
 | **Kiro CLI** | `kiro-cli` | Output, and notifications once you turn them on | In the terminal | — | Latest session | — |
-| **Crush** | `crush` | Output, and notifications once you turn them on | In the terminal | — | Latest session | cozzle skill at launch |
+| **Crush** | `crush` | Output, and notifications once you turn them on | In the terminal | — | Latest session | — |
 
 Subagents in the sidebar are shown for Claude Code and Codex. cozzle hands its hooks over only through files of its own at launch and never edits your agent configuration or the repository. How each one is wired: [Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels).
 
