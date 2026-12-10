@@ -2,6 +2,7 @@
 
 ## 2026-12-11
 
+* **Fix**: Browser and Cozzle CLI (EN and KO): `cozzle browser device mobile` (and the other sizes) now resizes a tab that is not in view. Its page kept the pane's width, so `window.innerWidth` and screenshots stayed wide; now the page takes the device's CSS size right away, and the command prints that width.
 * **Update**: AI Agents (EN and KO), README (8 languages): Codex 0.163.0+, Goose 1.56+, Qwen Code 0.27.0+ and OpenCode 2.x report their own state with OSC 7501, and cozzle now shows it exactly while that agent is in front. Qwen Code gets the cozzle skill through `skills.directories` in cozzle's system defaults file, and the Gemini CLI extension carries it too. Amp resumes with `amp threads continue --last`.
 * **Fix**: AI Agents (EN and KO), README (8 languages): checked every listed agent against its current docs and changelog. Crush no longer gets `CRUSH_SKILLS_DIR`, which replaces every global skills folder and hid the user's own skills. OpenCode gets cozzle's plugin folder only when `opencode --version` says 1.x, because 2.x does not run 1.x plugins and its `OPENCODE_CONFIG_DIR` replaces the user's global config folder; Skip permission prompts maps to OpenCode's `--auto`. Codex no longer gets the bypass flag next to `--approve-for-me` (`--not-so-yolo`), which it refuses. GitHub Copilot CLI's `agent_idle` notification counts as idle, and a sandbox escape named under `toolInput` gets no card either. The hook locations of Goose (`~/.agents/plugins/<name>/hooks/hooks.json`), Amp and Crush are corrected.
 

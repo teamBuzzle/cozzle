@@ -84,7 +84,7 @@ Click the viewport button to show the list of sizes in place of the address row.
 | PC | 1440×900 |
 | TV | 1920×1080 |
 
-A size larger than the tab is scaled down to fit, keeping its ratio, and centered. It is never scaled up. Choose the default size for new tabs in Settings. Agents change it with commands such as `cozzle browser device mobile`.
+A size larger than the tab is scaled down to fit, keeping its ratio, and centered. It is never scaled up. Choose the default size for new tabs in Settings. Agents change it with commands such as `cozzle browser device mobile`. This works on a tab that is not in view too: its page takes the size at once, so the page width and screenshots match the device.
 
 ## Staying signed in
 

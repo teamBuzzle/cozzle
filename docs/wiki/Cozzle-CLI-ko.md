@@ -214,7 +214,7 @@ cozzle browser ask "<할 일>" [--until <css|ref|text:글자> | --url <패턴> |
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # open처럼 기다림
-cozzle browser device <fit|mobile|tablet|pc|tv>
+cozzle browser device <fit|mobile|tablet|pc|tv>  # 페이지의 CSS 너비를 찍음
 cozzle browser extensions               # 설치한 확장·사용자 스크립트 목록
 ```
 

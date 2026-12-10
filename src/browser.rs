@@ -792,6 +792,28 @@ pub fn fit(device: (f32, f32), area: (f32, f32)) -> (f32, f32, f32) {
     (scale, device.0 * scale, device.1 * scale)
 }
 
+/// The web view size of a hidden tab, at the unscaled page zoom: nothing fits it into a pane, so
+/// the page's CSS size is exactly the device's. Fit takes `pane` (the last drawn page area) when
+/// given, else keeps whatever size the page has.
+fn hidden_page_size(device: Device, zoom: f64, pane: Option<(f32, f32)>) -> Option<(f64, f64)> {
+    match device.size() {
+        Some((w, h)) => Some((f64::from(w) * zoom, f64::from(h) * zoom)),
+        None => pane
+            .filter(|(w, h)| *w >= 1. && *h >= 1.)
+            .map(|(w, h)| (f64::from(w), f64::from(h))),
+    }
+}
+
+/// The page's CSS width: the device's, or for Fit the pane's at the page zoom. None before a Fit
+/// tab was ever drawn.
+fn viewport_width(device: Device, area_width: f32, zoom: f64) -> Option<f32> {
+    match device.size() {
+        Some((w, _)) => Some(w),
+        None if area_width > 0. => Some((f64::from(area_width) / zoom) as f32),
+        None => None,
+    }
+}
+
 pub struct Browser {
     view: Entity<WebView>,
     address: Entity<InputState>,
@@ -1034,6 +1056,7 @@ impl Browser {
             // the background may never be drawn, so give it a page size outside the window now.
             let size = window.viewport_size();
             let (w, h) = park_size(
+                None,
                 (0., 0.),
                 (0., 0.),
                 Some((f64::from(size.width), f64::from(size.height))),
@@ -2239,7 +2262,46 @@ impl Browser {
     pub fn set_device(&mut self, device: Device, cx: &mut Context<Self>) {
         self.device = device;
         self.device_menu = false;
+        // A hidden tab is not drawn, so drawing would never give its page the new size.
+        if !self.shown {
+            self.size_hidden_page(true, cx).ok();
+        }
         cx.notify();
+    }
+
+    /// The page's CSS width with the current device size, for the agent's `device` answer.
+    pub fn viewport_width(&self) -> Option<f32> {
+        viewport_width(self.device, self.area.get().0, self.base_zoom)
+    }
+
+    /// Sizes a hidden tab's page for its device and keeps it out of the window (`park`). The
+    /// page's real size matters even unseen: agents read and capture it. `to_pane` gives Fit the
+    /// last drawn page area, for a tab switched back to Fit while hidden.
+    #[cfg(target_os = "macos")]
+    fn size_hidden_page(&mut self, to_pane: bool, cx: &mut Context<Self>) -> wry::Result<()> {
+        use wry::WebViewExtMacOS as _;
+        let pane = to_pane.then(|| self.area.get());
+        let device = hidden_page_size(self.device, self.base_zoom, pane);
+        if device.is_some() {
+            self.apply_zoom(self.base_zoom, cx);
+        }
+        let view = self.view.read(cx);
+        let page = view.raw().webview();
+        keep_focus(Some(&page), || park(view, &page, self.area.get(), device))
+    }
+
+    /// Sizes a hidden tab's page for its device; see the macOS version for `to_pane`.
+    #[cfg(not(target_os = "macos"))]
+    fn size_hidden_page(&mut self, to_pane: bool, cx: &mut Context<Self>) -> wry::Result<()> {
+        let pane = to_pane.then(|| self.area.get());
+        let Some((width, height)) = hidden_page_size(self.device, self.base_zoom, pane) else {
+            return Ok(());
+        };
+        self.apply_zoom(self.base_zoom, cx);
+        self.view.read(cx).set_bounds(wry::Rect {
+            position: wry::dpi::LogicalPosition::new(0., 0.).into(),
+            size: wry::dpi::LogicalSize::new(width, height).into(),
+        })
     }
 
     pub fn cycle_device(&mut self, cx: &mut Context<Self>) {
@@ -2275,21 +2337,18 @@ impl Browser {
                 self.restore_lost_page(cx);
             }
             self.shown = shown;
-            let view = self.view.read(cx);
             #[cfg(target_os = "macos")]
-            {
+            if shown {
                 use wry::WebViewExtMacOS as _;
+                let view = self.view.read(cx);
                 let page = view.raw().webview();
-                let _ = keep_focus(Some(&page), || {
-                    if shown {
-                        view.set_visible(true)
-                    } else {
-                        park(view, &page, self.area.get())
-                    }
-                });
+                let _ = keep_focus(Some(&page), || view.set_visible(true));
             }
             #[cfg(not(target_os = "macos"))]
-            view.set_visible(shown).ok();
+            self.view.read(cx).set_visible(shown).ok();
+            if !shown {
+                self.size_hidden_page(false, cx).ok();
+            }
             // A hidden tab's drawings could show over the tab in view, so the page keeps them
             // unpainted until its tab is seen again.
             drop(self.eval(&drawings_shown_script(shown), cx));
@@ -3604,10 +3663,16 @@ fn page_of(
     }
 }
 
-/// 보지 않는 탭의 웹뷰를 창 왼쪽 완전히 밖에 둔다. 크기는 그대로 두어 페이지 배치가 바뀌지 않는다.
-/// 숨기지 않으므로 키 입력은 직접 앱 화면으로 돌린다. 창 밖이라 포인터는 닿지 않는다.
+/// Puts a hidden tab's web view fully left of the window. It keeps its size, so the page layout
+/// does not change, unless a device size asks for another. It is not hidden, so keyboard focus
+/// goes back to the app here; off the window, the pointer cannot reach it.
 #[cfg(target_os = "macos")]
-fn park(view: &WebView, page: &objc2_app_kit::NSView, area: (f32, f32)) -> wry::Result<()> {
+fn park(
+    view: &WebView,
+    page: &objc2_app_kit::NSView,
+    area: (f32, f32),
+    device: Option<(f64, f64)>,
+) -> wry::Result<()> {
     view.raw().focus_parent()?;
     let frame = page.frame().size;
     let content = page
@@ -3615,6 +3680,7 @@ fn park(view: &WebView, page: &objc2_app_kit::NSView, area: (f32, f32)) -> wry::
         .and_then(|w| w.contentView())
         .map(|v| v.frame().size);
     let (width, height) = park_size(
+        device,
         (frame.width, frame.height),
         (f64::from(area.0), f64::from(area.1)),
         content.map(|c| (c.width, c.height)),
@@ -3625,13 +3691,19 @@ fn park(view: &WebView, page: &objc2_app_kit::NSView, area: (f32, f32)) -> wry::
     })
 }
 
-/// The size a parked page keeps. A tab that was never drawn has a 0×0 web view, where a snapshot
-/// is empty and every element "is not visible", so it borrows the last page area, else the
-/// window's content size, else a common desktop size.
+/// The size a parked page keeps: its device size first, since nothing draws a hidden tab to give
+/// it one. A tab that was never drawn has a 0×0 web view, where a snapshot is empty and every
+/// element "is not visible", so it borrows the last page area, else the window's content size,
+/// else a common desktop size.
 #[cfg(any(target_os = "macos", test))]
-fn park_size(frame: (f64, f64), area: (f64, f64), content: Option<(f64, f64)>) -> (f64, f64) {
+fn park_size(
+    device: Option<(f64, f64)>,
+    frame: (f64, f64),
+    area: (f64, f64),
+    content: Option<(f64, f64)>,
+) -> (f64, f64) {
     let usable = |(w, h): (f64, f64)| w >= 1. && h >= 1.;
-    [Some(frame), Some(area), content]
+    [device, Some(frame), Some(area), content]
         .into_iter()
         .flatten()
         .find(|s| usable(*s))
@@ -4712,10 +4784,37 @@ mod tests {
     #[test]
     fn a_never_drawn_tab_is_parked_at_a_usable_size() {
         use super::park_size;
-        assert_eq!(park_size((900., 700.), (0., 0.), None), (900., 700.));
-        assert_eq!(park_size((0., 0.), (800., 600.), Some((1400., 900.))), (800., 600.));
-        assert_eq!(park_size((0., 0.), (0., 0.), Some((1400., 900.))), (1400., 900.));
-        assert_eq!(park_size((0., 0.), (0., 0.), None), (1280., 800.));
+        assert_eq!(park_size(None, (900., 700.), (0., 0.), None), (900., 700.));
+        assert_eq!(
+            park_size(None, (0., 0.), (800., 600.), Some((1400., 900.))),
+            (800., 600.)
+        );
+        assert_eq!(
+            park_size(None, (0., 0.), (0., 0.), Some((1400., 900.))),
+            (1400., 900.)
+        );
+        assert_eq!(park_size(None, (0., 0.), (0., 0.), None), (1280., 800.));
+    }
+
+    /// `browser device mobile` on a hidden tab: nothing draws it, so its parked page must take the
+    /// phone size instead of keeping the pane's width, and the answer reports that width.
+    #[test]
+    fn hidden_tab_takes_its_device_size() {
+        use super::{Device, hidden_page_size, park_size, viewport_width};
+        let mobile = hidden_page_size(Device::Mobile, 1., None);
+        assert_eq!(mobile, Some((390., 844.)));
+        assert_eq!(park_size(mobile, (1435., 900.), (1435., 900.), None), (390., 844.));
+        assert_eq!(hidden_page_size(Device::Tv, 1.25, None), Some((2400., 1350.)));
+        // `device fit` on a hidden tab goes back to the pane, not the phone size it had.
+        let fit = hidden_page_size(Device::Fit, 1., Some((1435., 900.)));
+        assert_eq!(park_size(fit, (390., 844.), (1435., 900.), None), (1435., 900.));
+        assert_eq!(hidden_page_size(Device::Fit, 1., None), None);
+        assert_eq!(hidden_page_size(Device::Fit, 1., Some((0., 0.))), None);
+        assert_eq!(park_size(None, (1435., 900.), (1435., 900.), None), (1435., 900.));
+        assert_eq!(viewport_width(Device::Mobile, 1435., 1.), Some(390.));
+        assert_eq!(viewport_width(Device::Tv, 1435., 1.25), Some(1920.));
+        assert_eq!(viewport_width(Device::Fit, 1435., 1.), Some(1435.));
+        assert_eq!(viewport_width(Device::Fit, 0., 1.), None);
     }
 
     #[test]
