@@ -77,17 +77,18 @@ js 'document.getElementById("app").scrollTop = 1200; 1' > /dev/null
 check deep 'diff("#deep", 6)' box '#deep' --label deep
 follow deep-follow 'document.getElementById("app").scrollTop += 90; 1' 'diff("#deep", 6)'
 # A drawing on a tab out of view stays in that tab: nothing is painted until the tab is seen.
-tabid() { grep -o '"tab"[^0-9]*[0-9]*' | grep -o '[0-9]*$' | head -1; }
+# The CLI prints `key: value` lines.
+tabid() { grep -E -o '^"?tab"?: *[0-9]+' | grep -o '[0-9]*$' | head -1; }
 seen=$(cozzle browser info 2>&1 | tabid)
-cozzle browser open "http://127.0.0.1:$port/index.html" --new > hidden-open.txt 2>&1
-hidden=$(tabid < hidden-open.txt)
+cozzle browser open "http://127.0.0.1:$port/index.html" --new --name hidden > hidden-open.txt 2>&1
+hidden=$(cozzle browser info --name hidden 2>&1 | tabid)
 cozzle browser info --tab "$seen" --focus > /dev/null 2>&1
 frame
 cozzle browser draw box '#plain' --label hidden-tab --tab "$hidden" > hidden-draw.txt 2>&1
 sleep 0.3
 layer='!!document.querySelector("#__cozzle_draw text")'
 {
-  echo "drawn $(grep -o '"shown"[^a-z]*[a-z]*' hidden-draw.txt | grep -o '[a-z]*$')"
+  echo "drawn $(grep -E -o '^"?shown"?: *[a-z]+' hidden-draw.txt | grep -o '[a-z]*$')"
   echo "hidden-layer $(cozzle browser eval "$layer" --tab "$hidden" 2>&1)"
   echo "seen-label $(cozzle browser eval '[...document.querySelectorAll("#__cozzle_layer text")].some((t) => t.textContent === "hidden-tab")' --tab "$seen" 2>&1)"
 } > hidden.txt
