@@ -2222,7 +2222,15 @@ impl Browser {
             }
             #[cfg(not(target_os = "macos"))]
             view.set_visible(shown).ok();
+            // A hidden tab's drawings could show over the tab in view, so the page keeps them
+            // unpainted until its tab is seen again.
+            drop(self.eval(&drawings_shown_script(shown), cx));
         }
+    }
+
+    /// Whether this tab is in view; `browser draw` passes it so a drawing on a hidden tab waits.
+    pub fn shown(&self) -> bool {
+        self.shown
     }
 
     /// 화면 확인용(`COZZLE_TEST_INPUT` `dump`): 운영체제 웹뷰가 보이는지와 그 자리.
@@ -3562,6 +3570,11 @@ fn park_size(frame: (f64, f64), area: (f64, f64), content: Option<(f64, f64)>) -
         .unwrap_or((1280., 800.))
 }
 
+/// Tells the page runtime whether its tab is in view (`window.__cozzle.shown`).
+fn drawings_shown_script(shown: bool) -> String {
+    format!("window.__cozzle && window.__cozzle.shown({shown})")
+}
+
 /// 치운 웹뷰와 창 왼쪽 끝 사이. 그림자·테두리도 창에 걸치지 않게 띄운다.
 #[cfg(target_os = "macos")]
 const PARK_GAP: f64 = 64.;
@@ -4603,6 +4616,43 @@ mod tests {
         let js = include_str!("browser_runtime.js");
         assert!(js.contains("now - (d.tried || 0) < REFIND_MS"));
         assert!(js.contains(">= MAX_MISSES) drawings.splice(i, 1)"));
+    }
+
+    /// A hidden tab paints no drawings (they showed over the tab in view) and paints them again
+    /// when it is shown. `scripts/check-browser-draw.sh` checks it in the app.
+    #[test]
+    fn hidden_tabs_hold_their_drawings() {
+        assert_eq!(
+            super::drawings_shown_script(false),
+            "window.__cozzle && window.__cozzle.shown(false)"
+        );
+        let js = include_str!("browser_runtime.js");
+        assert!(js.contains("if (!drawings.length || !tabShown) {\n      if (svg) svg.remove();"));
+        assert!(js.contains("if (spec.hidden !== undefined) tabShown = !spec.hidden;"));
+        assert!(js.contains("    shown: (on) => {\n      tabShown = !!on;\n      paint();"));
+    }
+
+    /// Draw labels wrap, stay on screen and do not cover each other (`tests/draw_labels.js` runs the
+    /// runtime's own layout functions). Long labels used to be one line cut off at the window edge.
+    /// It needs Node.js; CI runners have it, so only a local run without it skips.
+    #[test]
+    fn draw_label_layout() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let out = std::process::Command::new("node")
+            .arg(root.join("tests/draw_labels.js"))
+            .arg(root.join("src/browser_runtime.js"))
+            .output();
+        let out = match out {
+            Ok(out) => out,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::env::var_os("CI").is_none() => {
+                eprintln!("draw_label_layout: skipped, node not found");
+                return;
+            }
+            Err(e) => panic!("node could not run: {e}"),
+        };
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let js = include_str!("browser_runtime.js");
+        assert!(js.contains("placeLabel(w, h, natural, label.view, taken.filter((r) => r !== box))"));
     }
 
     /// A failed Save or Never keeps the bar and shows why; one that worked closes it.

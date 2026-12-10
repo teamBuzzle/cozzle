@@ -277,13 +277,91 @@
   const LAYER_STYLE = "all:initial;position:absolute;left:0;top:0;width:100px;height:100px;overflow:visible;pointer-events:none;z-index:2147483647";
   // 단색 선에 부드러운 그림자만 둔다. 밝은 배경·어두운 배경 모두에서 떠 보인다.
   const SHADOW = "filter: drop-shadow(0 2px 5px rgba(0,0,0,.35))";
+  // Labels wrap instead of running past the box or the window edge (a long Korean label used to be cut off).
+  const LABEL_FONT = "-apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif";
+  const LABEL_MAX_WIDTH = 280;
+  const LABEL_LINE_HEIGHT = 1.3;
+  const LABEL_PAD_X = 8;
+  const LABEL_PAD_Y = 4;
+  const LABEL_MARGIN = 4;
+  const LABEL_GAP = 6;
+  const LABEL_STACK_OFFSET = 10;
+  let labelMeasure = null;
+  // Breaks text into lines no wider than `max`: at a space when the line has one, otherwise between any
+  // two characters, since CJK text often has no spaces. `\n` starts a new line.
+  const wrapLabel = (text, max, measure) => {
+    const lines = [];
+    for (const part of String(text).split("\n")) {
+      let line = "";
+      for (const ch of part) {
+        if (!line || measure(line + ch) <= max) {
+          line += ch;
+          continue;
+        }
+        const cut = line.lastIndexOf(" ");
+        if (ch !== " " && cut > 0) {
+          lines.push(line.slice(0, cut));
+          line = line.slice(cut + 1) + ch;
+        } else {
+          lines.push(line);
+          line = ch === " " ? "" : ch;
+        }
+      }
+      lines.push(line);
+    }
+    return lines;
+  };
+  const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  // Rect {x, y, w, h} for a w x h label inside `view`, clear of `taken` (other boxes and labels already
+  // placed), so labels neither run off screen nor cover each other. Tried in order next to its box (`at`
+  // with w and h) or point: above, below, inside the top-left corner, right, left. When none is free it
+  // takes the nearest free row above or below, else stacks on the first spot with a small offset; both
+  // set `leader` so a thin line ties the label back to its box. `exact` keeps the position (draw text).
+  const placeLabel = (w, h, at, view, taken = []) => {
+    const left = view.x + LABEL_MARGIN;
+    const top = view.y + LABEL_MARGIN;
+    const right = view.x + view.w - LABEL_MARGIN;
+    const bottom = view.y + view.h - LABEL_MARGIN;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+    const put = (x, y) => ({ x: clamp(x, left, right - w), y: clamp(y, top, bottom - h), w, h });
+    if (at.exact) return put(at.x, at.y);
+    const own = { x: at.x, y: at.y, w: at.w || 0, h: at.h || 0 };
+    const free = (r, coversOwn = false) => !taken.some((t) => overlaps(r, t)) && (coversOwn || !overlaps(r, own));
+    const above = put(own.x, own.y - LABEL_GAP - h);
+    const below = put(own.x, own.y + own.h + LABEL_GAP);
+    const inside = at.h !== undefined ? put(own.x + LABEL_GAP, own.y + LABEL_GAP) : null;
+    const toRight = put(own.x + own.w + LABEL_GAP, own.y);
+    const toLeft = put(own.x - LABEL_GAP - w, own.y);
+    if (free(above)) return above;
+    if (free(below)) return below;
+    if (inside && free(inside, true)) return inside;
+    if (free(toRight)) return toRight;
+    if (free(toLeft)) return toLeft;
+    const step = h + LABEL_GAP;
+    for (let k = 1; k * step < view.h; k++) {
+      for (const dy of [k * step, -k * step]) {
+        const row = put(above.x, above.y + dy);
+        if (free(row)) return { ...row, leader: true };
+      }
+    }
+    const stacked = taken.filter((t) => overlaps(above, t)).length * LABEL_STACK_OFFSET;
+    return { ...put(above.x + stacked, above.y + stacked), leader: true };
+  };
   const drawings = [];
   const REFIND_MS = 1000;
   const MAX_MISSES = 5;
   let painted = "";
   let ticking = false;
+  // Whether the app shows this tab. A hidden tab paints nothing, so its drawings never appear over
+  // the tab in view, and keeps them for when it is seen again.
+  let tabShown = true;
+  const startTicking = () => {
+    if (ticking || !tabShown || !drawings.length) return;
+    ticking = true;
+    requestAnimationFrame(tick);
+  };
   const tick = () => {
-    if (!drawings.length) {
+    if (!drawings.length || !tabShown) {
       ticking = false;
       return;
     }
@@ -312,22 +390,20 @@
     } else if (spec.w !== undefined) {
       box = { x: spec.x - scrollX, y: spec.y - scrollY, w: spec.w, h: spec.h };
     }
-    // 이름표는 도형 위에 두되, 화면 맨 위에 붙으면 아래로 내린다.
-    const above = () => (box.y - 12 < 20 ? box.y + box.h + 26 : box.y - 12);
     const out = { shape, color: spec.color || "#FF2D55", width: spec.width || 4, size: spec.size || 15, box };
     if (shape === "line" || shape === "arrow") {
       out.line = { x1: spec.x1 - scrollX, y1: spec.y1 - scrollY, x2: spec.x2 - scrollX, y2: spec.y2 - scrollY };
-      if (spec.label) out.label = { x: out.line.x1, y: out.line.y1 - 12, text: spec.label };
+      if (spec.label) out.label = { x: out.line.x1, y: out.line.y1, text: spec.label };
     } else if (shape === "text") {
-      out.label = { x: spec.x - scrollX, y: spec.y - scrollY, text: spec.text };
+      out.label = { x: spec.x - scrollX, y: spec.y - scrollY, text: spec.text, at: "baseline" };
     } else if (spec.label) {
-      out.label = { x: box.x, y: above(), text: spec.label };
+      out.label = { x: box.x, y: box.y, w: box.w, h: box.h, text: spec.label };
     }
     return out;
   };
   const paint = () => {
     let svg = document.getElementById("__cozzle_draw");
-    if (!drawings.length) {
+    if (!drawings.length || !tabShown) {
       if (svg) svg.remove();
       painted = "";
       return;
@@ -358,10 +434,16 @@
     const sy = o.height / 100 || 1;
     const X = (x) => +((x - o.left) / sx).toFixed(2);
     const Y = (y) => +((y - o.top) / sy).toFixed(2);
+    const view = { x: X(0), y: Y(0), w: +(Math.min(innerWidth, document.documentElement.clientWidth || innerWidth) / sx).toFixed(2), h: +(innerHeight / sy).toFixed(2) };
     const shapes = drawings.map(resolve).filter(Boolean).map((s) => {
       if (s.box) s.box = { x: X(s.box.x), y: Y(s.box.y), w: +(s.box.w / sx).toFixed(2), h: +(s.box.h / sy).toFixed(2) };
       if (s.line) s.line = { x1: X(s.line.x1), y1: Y(s.line.y1), x2: X(s.line.x2), y2: Y(s.line.y2) };
-      if (s.label) s.label = { ...s.label, x: X(s.label.x), y: Y(s.label.y) };
+      if (s.label) {
+        s.label = { ...s.label, x: X(s.label.x), y: Y(s.label.y) };
+        if (s.label.w !== undefined) Object.assign(s.label, { w: +(s.label.w / sx).toFixed(2), h: +(s.label.h / sy).toFixed(2) });
+        // The label is laid out against the visible area, so a resize must repaint it.
+        s.label.view = view;
+      }
       return s;
     });
     const key = JSON.stringify(shapes);
@@ -369,9 +451,11 @@
     painted = key;
     const layer = svg.firstChild;
     layer.replaceChildren();
-    for (const s of shapes) render(layer, s);
+    // Labels are placed one by one around every box and the labels before them.
+    const taken = shapes.filter((s) => s.box).map((s) => s.box);
+    for (const s of shapes) render(layer, s, taken);
   };
-  const render = (layer, { shape, color, width, size, box, line, label }) => {
+  const render = (layer, { shape, color, width, size, box, line, label }, taken) => {
     const make = (tag, attrs, parent = layer) => {
       const el = document.createElementNS(NS, tag);
       for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
@@ -399,12 +483,34 @@
       }
     }
     if (label && label.text) {
+      // Inline style so page CSS (font-size on svg text and the like) cannot change the measured text.
+      const font = `700 ${size}px ${LABEL_FONT}`;
       const group = make("g", { style: SHADOW });
-      const t = make("text", { x: label.x, y: label.y, fill: "#fff", "font-size": size, "font-family": "-apple-system, 'Apple SD Gothic Neo', sans-serif", "font-weight": 700 }, group);
-      t.textContent = label.text;
+      const t = make("text", { x: 0, y: 0, fill: "#fff", style: `font:${font};letter-spacing:normal;word-spacing:normal` }, group);
+      const room = label.view.w - 2 * LABEL_MARGIN - 2 * LABEL_PAD_X;
+      const max = label.at === "baseline" ? room : Math.min(Math.max(label.w || 0, LABEL_MAX_WIDTH), room);
+      labelMeasure = labelMeasure || document.createElement("canvas").getContext("2d");
+      labelMeasure.font = font;
+      wrapLabel(label.text, max, (s) => labelMeasure.measureText(s).width).forEach((line, i) => {
+        make("tspan", { x: 0, dy: i ? size * LABEL_LINE_HEIGHT : 0 }, t).textContent = line;
+      });
       const b = t.getBBox();
-      const bg = make("rect", { x: b.x - 8, y: b.y - 4, width: b.width + 16, height: b.height + 8, rx: 6, fill: color }, group);
-      group.insertBefore(bg, t);
+      const w = b.width + 2 * LABEL_PAD_X;
+      const h = b.height + 2 * LABEL_PAD_Y;
+      const natural = label.at === "baseline" ? { x: label.x + b.x - LABEL_PAD_X, y: label.y + b.y - LABEL_PAD_Y, exact: true } : label;
+      const at = placeLabel(w, h, natural, label.view, taken.filter((r) => r !== box));
+      taken.push(at);
+      if (at.leader) {
+        // From the box edge nearest the label's middle to the label edge nearest that point.
+        const tx = Math.max(natural.x, Math.min(at.x + w / 2, natural.x + (natural.w || 0)));
+        const ty = Math.max(natural.y, Math.min(at.y + h / 2, natural.y + (natural.h || 0)));
+        const lead = make("g", { style: SHADOW });
+        make("line", { x1: tx, y1: ty, x2: Math.max(at.x, Math.min(tx, at.x + w)), y2: Math.max(at.y, Math.min(ty, at.y + h)), stroke: color, "stroke-width": 1.5, "stroke-linecap": "round" }, lead);
+        layer.insertBefore(lead, group);
+      }
+      group.insertBefore(make("rect", { x: 0, y: 0, width: w, height: h, rx: 6, fill: color }, group), t);
+      t.setAttribute("transform", `translate(${LABEL_PAD_X - b.x} ${LABEL_PAD_Y - b.y})`);
+      group.setAttribute("transform", `translate(${at.x} ${at.y})`);
     }
   };
   const mouse = (el, type, at, extra = {}) => {
@@ -736,6 +842,7 @@
     // 페이지 위에 도형·글자를 그린다. 좌표는 문서 기준 CSS 픽셀, ref·선택자로 그린 상자는 그 요소를 따라간다.
     // 그림 층은 클릭을 막지 않는다.
     draw: (spec) => {
+      if (spec.hidden !== undefined) tabShown = !spec.hidden;
       if (spec.shape === "clear") {
         drawings.length = 0;
         paint();
@@ -750,11 +857,15 @@
       drawings.push({ spec, el });
       for (const doc of frames().docs) follow(doc);
       paint();
-      if (!ticking) {
-        ticking = true;
-        requestAnimationFrame(tick);
-      }
-      return { ok: true, shape: spec.shape, count: drawings.length };
+      startTicking();
+      return { ok: true, shape: spec.shape, count: drawings.length, shown: tabShown };
+    },
+    // The app calls this when the tab is shown or hidden (Browser::set_shown).
+    shown: (on) => {
+      tabShown = !!on;
+      paint();
+      startTicking();
+      return tabShown;
     },
     // 페이지가 WebMCP로 등록한 도구(browser_webmcp.js). frames()가 들여다볼 수 있는 같은 origin 문서만 본다.
     // 다른 origin iframe의 도구는 여기에 나오지 않는다. 값은 모두 페이지가 준 것이라 앱이 다시 거른다.

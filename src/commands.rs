@@ -1611,7 +1611,11 @@ impl CozzleApp {
             ),
             "perf" => eval(call("perf", &[]), self, cx),
             "draw" => match draw_spec(args) {
-                Ok(spec) => eval(call("draw", &[spec]), self, cx),
+                Ok(mut spec) => {
+                    // A drawing on a tab out of view waits unpainted until the tab is seen.
+                    spec["hidden"] = json!(!browser.read(cx).shown());
+                    eval(call("draw", &[spec]), self, cx)
+                }
                 Err(error) => Answer::Now(Err(error)),
             },
             "wait" => {

@@ -269,6 +269,10 @@ cozzle browser draw clear
 
 Drawings do not block clicks and follow scrolling. `box` and `highlight` stay on their element as it moves, also inside scrolling boxes, same-origin iframes and fixed elements, and with page zoom or a device size. With a ref from `snapshot` are more accurate than guessed coordinates. When the element is gone, the drawing looks for it again about once a second and is removed after about 5 seconds.
 
+A `--label` always shows its full text: a long label wraps onto several lines (as wide as the box, at least 280 px, never wider than the window), Korean and other text without spaces included. It sits above its box, or below it, inside its top-left corner, to its right or to its left, whichever spot is on screen and does not cover another box or label. When none is free it moves to the nearest free row with a thin line back to its box, and the labels are placed again when the page scrolls or the window changes size.
+
+Drawings belong to their tab. A drawing made on a tab that is not in view (`--tab`) appears only when you open that tab; it never shows over another tab.
+
 ### Developer tools
 
 ```

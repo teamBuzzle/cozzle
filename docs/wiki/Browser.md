@@ -170,7 +170,7 @@ cozzle browser call search_flights '{"from":"ICN","to":"NRT"}'
 
 ## Draw on the page
 
-Agents use drawing to point at a problem on screen. Drawings do not block clicks and follow scrolling.
+Agents use drawing to point at a problem on screen. Drawings do not block clicks and follow scrolling. Labels show their full text, wrapping when long, and stay on screen without covering each other. A drawing on a tab you are not looking at appears when you open that tab.
 
 ```sh
 cozzle browser snapshot                       # elements with refs (e1, e2 ...)
