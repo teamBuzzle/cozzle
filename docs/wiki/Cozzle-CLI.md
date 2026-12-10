@@ -273,6 +273,8 @@ A `--label` always shows its full text: a long label wraps onto several lines (a
 
 Drawings belong to their tab. A drawing made on a tab that is not in view (`--tab`) appears only when you open that tab; it never shows over another tab.
 
+Drawings stay with the tab: a reload, going back to the same address, or quitting and reopening cozzle draws them again once the page loads. A drawing on an element finds it again by its CSS path, and if the element is not there, it is drawn where the element was. Going to another address, or `draw clear`, removes them.
+
 ### Developer tools
 
 ```

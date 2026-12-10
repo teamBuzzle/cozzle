@@ -61,6 +61,8 @@ pub struct Tab {
     pub startup: Option<String>,
     /// 브라우저가 처음 열 주소. 세션을 복원할 때 쓴다.
     pub url: Option<String>,
+    /// Drawings saved for `url`; the browser takes them when it is made.
+    pub drawings: Vec<serde_json::Value>,
     /// 처음 화면에 보일 때 만든다. Git 그래프 탭은 비운다.
     pub terminal: Option<gpui_kit::Entity<gpui_cn::terminal::TerminalState>>,
     /// 브라우저 탭의 페이지. 처음 보일 때 만든다.
@@ -142,6 +144,7 @@ impl Tab {
             title: None,
             startup: None,
             url: None,
+            drawings: Vec::new(),
             terminal: None,
             browser: None,
             graph: None,

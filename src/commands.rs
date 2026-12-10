@@ -1622,7 +1622,16 @@ impl CozzleApp {
                 Ok(mut spec) => {
                     // A drawing on a tab out of view waits unpainted until the tab is seen.
                     spec["hidden"] = json!(!browser.read(cx).shown());
-                    eval(call("draw", &[spec]), self, cx)
+                    // The tab keeps what the page drew, to draw it again after a reload or restart.
+                    let js = call("draw", std::slice::from_ref(&spec));
+                    let tab = browser.clone();
+                    self.eval_then(&browser, js, timeout, 0, reply.clone(), cx, move |result, _, cx| {
+                        if let Ok(answer) = &result {
+                            tab.update(cx, |b, cx| b.note_drawing(&spec, answer, cx));
+                        }
+                        result
+                    });
+                    Answer::Later
                 }
                 Err(error) => Answer::Now(Err(error)),
             },

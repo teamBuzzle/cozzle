@@ -382,11 +382,12 @@
   const resolve = ({ spec, el }) => {
     const shape = spec.shape;
     let box = null;
-    if (spec.target) {
-      if (!el || !el.isConnected) return null;
+    if (el && el.isConnected) {
       const r = screenBox(el);
       const pad = shape === "highlight" ? 2 : 6;
       box = { x: r.x - pad, y: r.y - pad, w: r.w + pad * 2, h: r.h + pad * 2 };
+    } else if (spec.target && spec.w === undefined) {
+      return null;
     } else if (spec.w !== undefined) {
       box = { x: spec.x - scrollX, y: spec.y - scrollY, w: spec.w, h: spec.h };
     }
@@ -426,7 +427,8 @@
       d.tried = now;
       d.el = find(d.spec.target);
       if (d.el) d.misses = 0;
-      else if ((d.misses = (d.misses || 0) + 1) >= MAX_MISSES) drawings.splice(i, 1);
+      // A drawing restored with a saved rectangle stays there; one without it goes.
+      else if ((d.misses = (d.misses || 0) + 1) >= MAX_MISSES) d.spec.w === undefined ? drawings.splice(i, 1) : delete d.spec.target;
     }
     // 화면 좌표를 그림 층 좌표로 바꾼다. 층의 실제 원점·배율을 재므로 html 위치·여백·변형이 있어도 맞는다.
     const o = svg.getBoundingClientRect();
@@ -454,6 +456,25 @@
     // Labels are placed one by one around every box and the labels before them.
     const taken = shapes.filter((s) => s.box).map((s) => s.box);
     for (const s of shapes) render(layer, s, taken);
+  };
+  const startDrawing = () => {
+    for (const doc of frames().docs) follow(doc);
+    paint();
+    startTicking();
+  };
+  // A CSS path that finds the element again in a new document of the same page.
+  const cssPath = (el) => {
+    const parts = [];
+    for (; el && el.nodeType === 1 && el !== el.ownerDocument.documentElement; el = el.parentElement) {
+      if (el.id) {
+        parts.unshift("#" + CSS.escape(el.id));
+        break;
+      }
+      let n = 1;
+      for (let s = el.previousElementSibling; s; s = s.previousElementSibling) if (s.localName === el.localName) n++;
+      parts.unshift(`${el.localName}:nth-of-type(${n})`);
+    }
+    return parts.join(" > ");
   };
   const render = (layer, { shape, color, width, size, box, line, label }, taken) => {
     const make = (tag, attrs, parent = layer) => {
@@ -855,10 +876,24 @@
         if (!el) return missing(spec.target);
       }
       drawings.push({ spec, el });
-      for (const doc of frames().docs) follow(doc);
-      paint();
-      startTicking();
-      return { ok: true, shape: spec.shape, count: drawings.length, shown: tabShown };
+      startDrawing();
+      const out = { ok: true, shape: spec.shape, count: drawings.length, shown: tabShown };
+      // The app saves these to draw the shape again after a reload: refs do not survive one.
+      if (el) {
+        const r = screenBox(el);
+        out.selector = cssPath(el);
+        out.rect = { x: r.x + scrollX, y: r.y + scrollY, w: r.w, h: r.h };
+      }
+      return out;
+    },
+    // Saved drawings for a page loaded anew (reload, restart). A target not found uses its saved rectangle.
+    redraw: (specs) => {
+      drawings.length = 0;
+      for (const spec of specs || []) {
+        if (SHAPES.includes(spec.shape)) drawings.push({ spec, el: spec.target ? find(spec.target) : null });
+      }
+      startDrawing();
+      return { ok: true, count: drawings.length, shown: tabShown };
     },
     // The app calls this when the tab is shown or hidden (Browser::set_shown).
     shown: (on) => {

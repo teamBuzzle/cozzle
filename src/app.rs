@@ -4411,8 +4411,12 @@ impl CozzleApp {
                 .detach();
                 tab.browser = Some(browser.clone());
                 let start = settings.start_page.clone();
+                let drawings = std::mem::take(&mut tab.drawings);
                 if let Some(url) = tab.url.take().or(start) {
-                    browser.update(cx, |b, cx| b.navigate(&url, cx));
+                    browser.update(cx, |b, cx| {
+                        b.restore_drawings(&url, drawings);
+                        b.navigate(&url, cx)
+                    });
                 }
                 Some(browser)
             }
@@ -8517,6 +8521,14 @@ fn config_row_id(config: &agent_config::Item) -> String {
 }
 
 /// The element and focus id of an Agent panel session row.
+/// The address a browser tab saves: its page's, else the address it has not opened yet (a restored
+/// tab never shown). Only web addresses are saved, so a blank page never replaces a real one.
+fn saved_url(page: Option<String>, pending: Option<&str>) -> Option<String> {
+    let is_web = |u: &str| u.starts_with("http");
+    page.filter(|u| is_web(u))
+        .or_else(|| pending.filter(|u| is_web(u)).map(str::to_owned))
+}
+
 fn session_row_id(session: &Session) -> String {
     format!("agent-session-{}", session.id)
 }
@@ -8622,11 +8634,14 @@ impl CozzleApp {
                             key: Some(tab.key.clone()),
                             kind: tab.kind,
                             title: tab.title.clone(),
-                            url: tab
+                            url: saved_url(
+                                tab.browser.as_ref().map(|b| b.read(cx).url(cx)),
+                                tab.url.as_deref(),
+                            ),
+                            drawings: tab
                                 .browser
                                 .as_ref()
-                                .map(|b| b.read(cx).url(cx))
-                                .filter(|u| u.starts_with("http")),
+                                .map_or_else(|| tab.drawings.clone(), |b| b.read(cx).drawings().to_vec()),
                             file: tab.file.clone(),
                             repo: tab.repo.clone(),
                             cwd,
@@ -8922,6 +8937,7 @@ impl CozzleApp {
                         }
                         tab.title = saved.title.clone();
                         tab.url = saved.url.clone();
+                        tab.drawings = saved.drawings.clone();
                         tab.file = saved.file.clone();
                         tab.preview = saved.preview;
                         tab.markdown_view =
@@ -9515,6 +9531,18 @@ use crate::sessions::shell_quote;
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_browser_tab_saves_its_real_address() {
+        use super::saved_url;
+        let real = "https://example.com/a";
+        // A tab never shown since the restart has no page yet: it saves the address it will open.
+        assert_eq!(saved_url(None, Some(real)).as_deref(), Some(real));
+        // A page that ended or still loads shows its last address, never a blank one.
+        assert_eq!(saved_url(Some("about:blank".into()), Some(real)).as_deref(), Some(real));
+        assert_eq!(saved_url(Some(String::new()), None), None);
+        assert_eq!(saved_url(Some("https://b.test/".into()), Some(real)).as_deref(), Some("https://b.test/"));
+    }
+
+    #[test]
     fn saved_position_skips_teammates() {
         // 리더, 팀원, 팀원, 다른 탭.
         let skipped = [false, true, true, false];
@@ -9530,6 +9558,7 @@ mod tests {
             cwd: "/tmp".into(),
             title: None,
             url: None,
+            drawings: Vec::new(),
             file: None,
             repo: None,
             resume: None,
