@@ -35,9 +35,11 @@ const NAME: &str = "cozzle";
 /// `cozzle` subcommands that run inside the skill without a permission prompt: reads, notifications
 /// and `browser press`. Commands that run commands or scripts (`tab run|send|new --run`,
 /// `browser eval|call`), handle logins or pick page elements are left out and follow the user's
-/// permission settings. `press` is in because a shortcut is part of driving the page and asking for
-/// every key wore users out; its events are synthetic, so the page's own default actions and cozzle's
-/// app shortcuts (which accept only trusted keys) do not run, and passkey requests stay blocked after it.
+/// permission settings. `press` is in at the user's request, because asking for every key or shortcut
+/// wore them out. It is still a page action: `Enter` submits the focused form (the runtime calls
+/// `requestSubmit`), as clicking a submit button would, while `click` itself still asks. It returns
+/// only the focused element's tag, never field values, so it cannot read a filled password; its
+/// events are untrusted, so cozzle's app shortcuts ignore them, and passkey requests stay blocked after it.
 /// Claude Code는 `;`·`&&`로 이은 명령을 부분마다 따로 맞춰 보므로 `cozzle tab read; rm …`의 `rm`은 여기에 걸리지 않는다.
 pub const ALLOWED_COMMANDS: &[&str] = &[
     "guide",
@@ -267,6 +269,8 @@ mod tests {
                 assert!(!risky.contains(&word), "{command}");
             }
         }
+        // Decision: key presses (which can submit a form) run without asking at the user's request;
+        // picking elements (`click`, `fill`) still asks.
         assert!(allowed_tools().contains("Bash(cozzle browser press:*)"), "key presses do not ask");
         assert!(!allowed_tools().contains("Bash(cozzle:*)"));
         assert!(!allowed_tools().contains("Bash(cozzle *)"));
