@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-10
+
+* **Fix**: Browser (EN and KO): the mouse cursor really follows the page now (a hand on links and `cursor: pointer`, a text cursor over text). The 0.22.2 fix tied the page's cursor to an app hitbox under the page, but the app's window composition hides every hitbox under the native page from hover, so the arrow still won; the tab now asks for the page's cursor window-wide while the mouse is on the uncovered page. A menu or the command palette over the page keeps its own cursor.
+
 ## 2026-12-08
 
 * **Fix**: Browser (EN and KO): Reload on a tab left blank after its page process ended opens the tab's address again; it used to reload the empty page and do nothing. On macOS the Reload button shows a loading icon while a page loads, so a reload of the same page no longer looks like nothing happened.

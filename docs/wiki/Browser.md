@@ -207,7 +207,7 @@ Everything from the page is cut to a fixed length and put between marker lines t
 
 - While you view another tab, the page stays open. On macOS it is moved outside the window instead of hidden, so its timers and animations keep full speed while an agent works on it in the background.
 - A page's `window.print()` opens the print sheet on macOS.[^js-dialogs]
-- The mouse cursor follows the page: a hand on links and anything styled `cursor: pointer`, a text cursor over text and fields, and the page's other cursor keywords. Inside an iframe it stays an arrow, and image cursors (`url(...)`) show their fallback keyword.
+- The mouse cursor follows the page: a hand on links and anything styled `cursor: pointer`, a text cursor over text and fields, and the page's other cursor keywords. Inside an iframe it stays an arrow, and image cursors (`url(...)`) show their fallback keyword. A menu or the command palette open over the page keeps its own cursor.
 - Downloads go to your Downloads folder. When a file with the same name exists, the new one gets a number (`name (1).ext`), and `cozzle browser downloads` shows that final path.
 - A tab you can see in cozzle keeps running animations and transitions even when another window covers cozzle, so agents can work on it while you use another app.
 - After a restart, browser tabs restore their `http` and `https` addresses.

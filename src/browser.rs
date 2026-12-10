@@ -103,6 +103,35 @@ fn page_cursor(css: &str) -> CursorStyle {
     }
 }
 
+/// Whether the page's cursor applies at `at`: inside the page frame and not under a menu or
+/// palette the app draws over it (`page_on_top`).
+fn mouse_on_page(bounds: Bounds<Pixels>, at: Point<Pixels>, page_on_top: bool) -> bool {
+    page_on_top && bounds.contains(&at)
+}
+
+/// Whether the native page is the topmost view under the mouse. GPUI cannot tell, as its hit test
+/// stops at native content, so AppKit's own hit test answers.
+#[cfg(target_os = "macos")]
+fn page_on_top(page: &objc2::runtime::AnyObject) -> bool {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    // SAFETY: AppKit calls on the main thread, where GPUI paints and dispatches input.
+    unsafe {
+        let window: Option<Retained<AnyObject>> = msg_send![page, window];
+        let Some(window) = window else { return false };
+        let content: Option<Retained<AnyObject>> = msg_send![&*window, contentView];
+        let Some(content) = content else { return false };
+        // The window's frame view holds the app's views and the native page side by side.
+        let frame: Option<Retained<AnyObject>> = msg_send![&*content, superview];
+        let root = frame.unwrap_or(content);
+        // `hitTest:` takes a point in the superview's space; the root has none, so window space.
+        let at: objc2_foundation::NSPoint = msg_send![&*window, mouseLocationOutsideOfEventStream];
+        let hit: Option<Retained<AnyObject>> = msg_send![&*root, hitTest: at];
+        hit.is_some_and(|view| msg_send![&*view, isDescendantOf: page])
+    }
+}
+
 /// Turns one page message into a notice. Origins and addresses come from the frame that really
 /// sent it (`frame_url`), never from the message. Private messages count only from the top-level
 /// document; the page world may only report a blocked passkey request, which is harmless to fake.
@@ -2807,11 +2836,38 @@ impl Render for Browser {
                     .size_full()
             }
         };
+        // A hitbox cursor never shows here: GPUI's window composition hides every hitbox under
+        // the native page from hover, so the app would fall back to an arrow. Ask for the page's
+        // cursor window-wide while the mouse is on the page, and redraw when it moves on or off.
         let cursor = self.cursor;
+        #[cfg(target_os = "macos")]
+        let page = {
+            use wry::WebViewExtMacOS as _;
+            self.view.read(cx).raw().webview()
+        };
+        let on_page = move |bounds: Bounds<Pixels>, at: Point<Pixels>| {
+            #[cfg(target_os = "macos")]
+            let page_on_top = page_on_top(&page);
+            #[cfg(not(target_os = "macos"))]
+            let page_on_top = true;
+            mouse_on_page(bounds, at, page_on_top)
+        };
         let frame = frame.child(
             canvas(
-                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                move |_, hitbox, window, _| window.set_cursor_style(cursor, &hitbox),
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let painted_on_page = on_page(bounds, window.mouse_position());
+                    if painted_on_page {
+                        window.set_window_cursor_style(cursor);
+                    }
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+                        if phase == DispatchPhase::Bubble
+                            && on_page(bounds, event.position) != painted_on_page
+                        {
+                            window.refresh();
+                        }
+                    });
+                },
             )
             .absolute()
             .size_full(),
@@ -4000,6 +4056,19 @@ mod tests {
         assert_eq!(page_cursor("grab"), CursorStyle::OpenHand);
         assert_eq!(page_cursor("default"), CursorStyle::Arrow);
         assert_eq!(page_cursor("url(x.png) 0 0"), CursorStyle::Arrow);
+    }
+
+    #[test]
+    fn page_cursor_applies_only_on_the_uncovered_page() {
+        use super::mouse_on_page;
+        use gpui_kit::{bounds, point, px, size};
+        let page = bounds(point(px(10.), px(40.)), size(px(300.), px(200.)));
+        assert!(mouse_on_page(page, point(px(20.), px(50.)), true));
+        // A menu or palette drawn over the page keeps its own cursor.
+        assert!(!mouse_on_page(page, point(px(20.), px(50.)), false));
+        // The address bar above and the space right of the page are not the page.
+        assert!(!mouse_on_page(page, point(px(20.), px(39.)), true));
+        assert!(!mouse_on_page(page, point(px(310.), px(50.)), true));
     }
 
     #[test]

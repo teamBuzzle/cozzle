@@ -180,6 +180,8 @@
       post({ kind: "cursor", cursor: now });
     }
   }, true);
+  // Leaving the page forgets the cursor, so coming back reports it even when it is the same.
+  document.addEventListener("mouseout", (e) => { if (!e.relatedTarget) cursor = ""; }, true);
 
   // A real click in the page moves the app focus to this tab.
   document.addEventListener("mousedown", (e) => { if (e.isTrusted) post({ kind: "focus" }); }, true);
