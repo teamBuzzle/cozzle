@@ -697,6 +697,19 @@ pub fn hook_usage(pid: u32) -> Option<Value> {
     Some(record["usage"].clone()).filter(Value::is_object)
 }
 
+/// The session ID another agent's hooks reported for the process `pid`: its newest record's name.
+pub fn hook_session(pid: u32) -> Option<String> {
+    session_of(&sessions::statusline_dir()?, pid)
+}
+
+fn session_of(dir: &Path, pid: u32) -> Option<String> {
+    hook_records(dir)
+        .filter(|(_, r)| has_pid(r, pid))
+        .max_by_key(|(_, r)| r["at"].as_u64().unwrap_or(0))
+        .and_then(|(path, _)| Some(path.file_stem()?.to_str()?.to_owned()))
+        .filter(|id| sessions::safe_id(id))
+}
+
 /// The newest hook record in a folder that holds one tab's records only (an agent container's).
 #[allow(dead_code)] // app only
 pub fn read_only_records(dir: &Path) -> Option<Report> {
@@ -1452,6 +1465,21 @@ mod tests {
         // A usage-only event for a session with no record writes nothing.
         event(serde_json::json!({"session_id": "o-2", "hook_event_name": "Usage", "usage": {}}));
         assert!(!dir.join("o-2.state").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn hook_records_name_the_session_of_a_process() {
+        let dir = std::env::temp_dir().join(format!("cozzle-hook-session-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        apply_hook(&dir, &serde_json::json!({"session_id": "s-1", "hook_event_name": "SessionStart"}), &[81]);
+        apply_hook(&dir, &serde_json::json!({"session_id": "s-2", "hook_event_name": "SessionStart"}), &[82]);
+        assert_eq!(session_of(&dir, 81).as_deref(), Some("s-1"));
+        assert_eq!(session_of(&dir, 82).as_deref(), Some("s-2"));
+        assert_eq!(session_of(&dir, 83), None);
+        // A session that ended leaves nothing to resume.
+        apply_hook(&dir, &serde_json::json!({"session_id": "s-1", "hook_event_name": "SessionEnd"}), &[81]);
+        assert_eq!(session_of(&dir, 81), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

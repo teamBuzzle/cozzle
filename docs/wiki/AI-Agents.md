@@ -241,12 +241,12 @@ What cozzle can show for an agent depends on what the agent documents. cozzle us
 |---|---|---|---|---|---|
 | Claude Code | Exact (OSC 7501 and hooks) | Model, context, plan limits | Card with **Allow** / **Deny** / options | Yes | Its session ID |
 | Codex | Output and its notifications | Model, context, limits | Notification, **Go to Terminal** | Yes | Its session ID |
-| Gemini CLI | Exact (hooks) | Model, context | Notification, **Go to Terminal** | No | Latest session |
-| Qwen Code | Exact (hooks) | Context | Card with **Allow** / **Deny** (questions in the terminal) | No | Latest session |
-| GitHub Copilot CLI | Exact (hooks, plugin) | No | Card with **Allow** / **Deny** in its default mode (questions in the terminal) | No | Latest session |
-| OpenCode | Exact (plugin) | Model, context | Card with **Allow** / **Deny** (questions in the terminal) | No | Latest session |
+| Gemini CLI | Exact (hooks) | Model, context | Notification, **Go to Terminal** | No | Its session ID |
+| Qwen Code | Exact (hooks) | Context | Card with **Allow** / **Deny** (questions in the terminal) | No | Its session ID |
+| GitHub Copilot CLI | Exact (hooks, plugin) | No | Card with **Allow** / **Deny** in its default mode (questions in the terminal) | No | Its session ID |
+| OpenCode | Exact (plugin) | Model, context | Card with **Allow** / **Deny** (questions in the terminal) | No | Its session ID |
 | Goose, Amp, Aider | Output and the bell | No | Bell only | No | Goose, Aider: latest session |
-| Cursor CLI, Kiro CLI, Crush | Output and their notifications, when you turn them on | No | Notification only | No | Cursor CLI, Kiro CLI: latest session |
+| Cursor CLI, Kiro CLI, Crush | Output and their notifications, when you turn them on | No | Notification only | No | Latest session (Cursor CLI, Kiro CLI, Crush) |
 
 How cozzle hands over its hooks, and why the others stay on the estimate:
 
@@ -256,9 +256,9 @@ How cozzle hands over its hooks, and why the others stay on the estimate:
 - **OpenCode**: `OPENCODE_CONFIG_DIR` names a cozzle folder whose `plugins/cozzle.js` forwards `session.status`, `session.idle`, `permission.asked`/`replied`, `question.asked`/`replied`/`rejected` and finished replies of the top-level session (subagent sessions are skipped). The context window comes from the provider list OpenCode reports. For `permission.asked` the plugin waits for the hook's answer and passes it to the reply call of the SDK client OpenCode gives plugins (`postSessionIdPermissionsPermissionId`, `once` or `reject`). OpenCode keeps its own prompt up meanwhile; when you answer there, the plugin stops the hook and the card goes. An OpenCode whose plugin client lacks that call gets no card and asks in the terminal. Questions (`question.asked`) stay in the terminal.
 - **Codex**: Codex has a `PermissionRequest` hook that can answer, but it runs only hooks you have reviewed and trusted in its `/hooks` view (or managed hooks); cozzle would have to add itself to your trusted list. Requests stay in the terminal.
 - **Aider**: no hooks. cozzle sets `AIDER_NOTIFICATIONS=true` and a `AIDER_NOTIFICATIONS_COMMAND` that rings the terminal bell, which Aider runs whenever it waits for you (a finished reply or a yes/no question).
-- **Cursor CLI, Kiro CLI, Amp, Goose, Crush**: they read hooks or plugins only from your user folder or the repository (`~/.cursor/hooks.json`, `~/.kiro/hooks/`, `~/.config/amp/plugins/`, `~/.config/goose/hooks.json`, `crush.json`), with no launch flag or variable for an extra file, so cozzle would have to write into your configuration. They stay on the output and notification estimate, and their requests stay in the terminal, even where a hook or plugin could answer (Amp's `tool.call`, Cursor's `beforeShellExecution`).
+- **Cursor CLI, Kiro CLI, Amp, Goose, Crush**: they read hooks or plugins only from your user folder or the repository (`~/.cursor/hooks.json`, `~/.kiro/hooks/`, `~/.config/amp/plugins/`, `~/.config/goose/hooks.json`, `crushrc`), with no launch flag or variable for an extra file, so cozzle would have to write into your configuration. They stay on the output and notification estimate, and their requests stay in the terminal, even where a hook or plugin could answer (Amp's `tool.call`, Cursor's `beforeShellExecution`).
 - A turn stopped with `Esc` may send no end event. When a hooked agent other than Claude Code still reads **Working** but its terminal has been quiet for 20 seconds, the tab goes idle; these agents animate while they work.
-- Not wired yet: subagent logs for these agents (their subagent records have other formats) and resuming a specific session ID.
+- Not wired yet: subagent logs for these agents (their subagent records have other formats).
 
 ## Other terminal agents
 
@@ -272,21 +272,22 @@ Every agent below gets:
 
 | Agent | Command | Attention signal | cozzle note | Skip permission prompts | Restored with |
 |---|---|---|---|---|---|
-| Gemini CLI | `gemini` | cozzle hooks ([support levels](#agent-support-levels)) | **Settings → Agent → Gemini CLI extension** | `--approval-mode=yolo` | `gemini --resume latest` |
-| GitHub Copilot CLI | `copilot` | cozzle hooks | — | `--allow-all` | `copilot --continue` |
-| Qwen Code | `qwen` | cozzle hooks | `--append-system-prompt <short note>` | `--approval-mode=yolo` | `qwen --continue` |
+| Gemini CLI | `gemini` | cozzle hooks ([support levels](#agent-support-levels)) | **Settings → Agent → Gemini CLI extension** | `--approval-mode=yolo` | `gemini --resume <session ID>` |
+| GitHub Copilot CLI | `copilot` | cozzle hooks | cozzle skill in cozzle's plugin | `--allow-all` | `copilot --resume=<session ID>` |
+| Qwen Code | `qwen` | cozzle hooks | `--append-system-prompt <short note>` | `--approval-mode=yolo` | `qwen --resume <session ID>` |
 | Goose | `goose` | Bell (cozzle sets `GOOSE_CLI_BELL=true`) | `GOOSE_MOIM_MESSAGE_FILE=<short note file>` | — (autonomous by default) | `goose session -r` |
 | Amp | `amp` | Bell (cozzle sets `AMP_FORCE_BEL=1`) | — | — (no prompts by default) | — |
 | Cursor CLI | `cursor-agent` | Notifications after you turn on `notifications` in `~/.cursor/cli-config.json` | — | `--force` | `cursor-agent resume` |
 | Kiro CLI | `kiro-cli` | Notifications after you set `chat.enableNotifications` (`bel` or `osc9`) | — | — | `kiro-cli chat --resume` |
 | Aider | `aider` | Bell (cozzle sets `AIDER_NOTIFICATIONS` and a bell command) | — | `--yes-always` | `aider --restore-chat-history` |
-| Crush | `crush` | Output only, unless you set `option notifications osc` or `bell` | — | `--yolo` | — |
-| OpenCode | `opencode` | cozzle plugin | — | — | `opencode --continue` |
+| Crush | `crush` | Output only, unless you set `option notifications osc` or `bell` | `CRUSH_SKILLS_DIR=<cozzle skills folder>` | `--yolo` | `crush --continue` |
+| OpenCode | `opencode` | cozzle plugin | — | — | `opencode --session <session ID>` |
 
 - **Command**: cozzle recognizes the program by this name, or by the script an interpreter (`node`, `python`, a shell) runs, so npm installs count too. The same word in another command's arguments does not. Cursor's shorter `agent` command is too common a name to recognize.
 - **cozzle note** and **Skip permission prompts**: cozzle wraps a command in a shell function like `claude` only when it adds something in this table, and adds the flag only to an interactive start (no subcommand or prompt first) that does not choose a permission mode itself. A variable you already set wins. `command <name>` runs the original.
 - **Gemini CLI extension**: Gemini CLI reads only a system prompt that replaces its own, or files in its user folder, so cozzle does not pass anything at launch. **Install** writes `~/.gemini/extensions/cozzle/` (`gemini-extension.json`, `GEMINI.md` with the short note that applies only when `COZZLE_ADDR` is set, and a `.cozzle-managed` mark). **Remove** deletes only those files, and a folder that cozzle did not create is never changed.
-- **Restored with**: when cozzle restarts without the terminal host, it types this documented command in the same tab. These continue the latest session for that folder or repository, not a session ID, so two tabs of the same agent in one folder both open the latest one.
+- **Restored with**: when cozzle restarts without the terminal host, it types this documented command in the same tab. Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode continue the session ID their cozzle hooks reported for that tab; without one (the hooks did not run, or the session ended) they continue the latest session, like `gemini --resume latest`, `qwen --continue`, `copilot --continue` and `opencode --continue`. The other agents continue the latest session for that folder or repository, so two tabs of the same agent in one folder both open the latest one.
+- **cozzle skill**: GitHub Copilot CLI loads the cozzle skill from `skills/cozzle/SKILL.md` in the plugin cozzle passes with `--plugin-dir` (macOS and Linux). Crush loads it from the skills folder `CRUSH_SKILLS_DIR` names, which holds only `cozzle/SKILL.md` and is under `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/crush/<version>/skills/`. A `CRUSH_SKILLS_DIR` you already set wins. Like other skills, only its short description loads until the agent needs it. OpenCode documents no skill folder it reads from `OPENCODE_CONFIG_DIR`, so it gets no cozzle note.
 - Not used: hooks and plugins in your own or the repository's configuration folders, and user instruction files (`AGENTS.md` and the like). cozzle's own hook files go to `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<agent>/<version>/` and are named only for that launch.
 
 

@@ -241,12 +241,12 @@ Gemini CLI, Qwen Code, OpenCode는 [cozzle 훅](#에이전트별-지원-수준)�
 |---|---|---|---|---|---|
 | Claude Code | 정확함(OSC 7501, 훅) | 모델, 컨텍스트, 요금제 한도 | **허용**·**거부**·선택지가 있는 카드 | 있음 | 그 세션 ID |
 | Codex | 출력과 Codex 알림 | 모델, 컨텍스트, 한도 | 알림, **터미널로 이동** | 있음 | 그 세션 ID |
-| Gemini CLI | 정확함(훅) | 모델, 컨텍스트 | 알림, **터미널로 이동** | 없음 | 최근 세션 |
-| Qwen Code | 정확함(훅) | 컨텍스트 | **허용**·**거부** 카드(질문은 터미널) | 없음 | 최근 세션 |
-| GitHub Copilot CLI | 정확함(훅, 플러그인) | 없음 | 기본 모드에서 **허용**·**거부** 카드(질문은 터미널) | 없음 | 최근 세션 |
-| OpenCode | 정확함(플러그인) | 모델, 컨텍스트 | **허용**·**거부** 카드(질문은 터미널) | 없음 | 최근 세션 |
+| Gemini CLI | 정확함(훅) | 모델, 컨텍스트 | 알림, **터미널로 이동** | 없음 | 그 세션 ID |
+| Qwen Code | 정확함(훅) | 컨텍스트 | **허용**·**거부** 카드(질문은 터미널) | 없음 | 그 세션 ID |
+| GitHub Copilot CLI | 정확함(훅, 플러그인) | 없음 | 기본 모드에서 **허용**·**거부** 카드(질문은 터미널) | 없음 | 그 세션 ID |
+| OpenCode | 정확함(플러그인) | 모델, 컨텍스트 | **허용**·**거부** 카드(질문은 터미널) | 없음 | 그 세션 ID |
 | Goose, Amp, Aider | 출력과 벨 | 없음 | 벨만 | 없음 | Goose, Aider: 최근 세션 |
-| Cursor CLI, Kiro CLI, Crush | 출력, 그리고 켜 두면 그 알림 | 없음 | 알림만 | 없음 | Cursor CLI, Kiro CLI: 최근 세션 |
+| Cursor CLI, Kiro CLI, Crush | 출력, 그리고 켜 두면 그 알림 | 없음 | 알림만 | 없음 | 최근 세션(Cursor CLI, Kiro CLI, Crush) |
 
 cozzle이 훅을 넘기는 방법과, 나머지가 어림으로 남는 까닭:
 
@@ -256,9 +256,9 @@ cozzle이 훅을 넘기는 방법과, 나머지가 어림으로 남는 까닭:
 - **OpenCode**: `OPENCODE_CONFIG_DIR`로 cozzle 폴더를 넘기고, 그 안의 `plugins/cozzle.js`가 최상위 세션의 `session.status`, `session.idle`, `permission.asked`·`replied`, `question.asked`·`replied`·`rejected`와 끝난 답을 보냅니다(서브에이전트 세션은 뺍니다). 컨텍스트 창은 OpenCode가 알려 주는 제공자 목록에서 읽습니다. `permission.asked`이면 플러그인이 훅의 답을 기다렸다가 OpenCode가 플러그인에 주는 SDK 클라이언트의 답하기 호출(`postSessionIdPermissionsPermissionId`, `once`나 `reject`)로 넘깁니다. 그동안 OpenCode 자신의 확인 창도 떠 있고, 거기서 답하면 플러그인이 훅을 멈춰 카드가 사라집니다. 플러그인 클라이언트에 그 호출이 없는 OpenCode는 카드 없이 터미널에서 묻습니다. 질문(`question.asked`)은 터미널에 남습니다.
 - **Codex**: 답할 수 있는 `PermissionRequest` 훅이 있지만, Codex는 사용자가 `/hooks` 화면에서 검토해 믿는다고 한 훅(또는 관리되는 훅)만 돌립니다. cozzle이 그 목록에 자신을 넣어야 해서 요청은 터미널에 남습니다.
 - **Aider**: 훅이 없습니다. cozzle이 `AIDER_NOTIFICATIONS=true`와 터미널 벨을 울리는 `AIDER_NOTIFICATIONS_COMMAND`를 넣고, Aider는 사용자를 기다릴 때마다(답을 마쳤거나 예/아니요를 물을 때) 그 명령을 돌립니다.
-- **Cursor CLI, Kiro CLI, Amp, Goose, Crush**: 훅이나 플러그인을 사용자 폴더나 저장소(`~/.cursor/hooks.json`, `~/.kiro/hooks/`, `~/.config/amp/plugins/`, `~/.config/goose/hooks.json`, `crush.json`)에서만 읽고 실행할 때 파일을 더할 옵션이나 변수가 없습니다. 쓰려면 사용자 설정에 파일을 써야 해서 출력·알림 어림으로 남고, 훅이나 플러그인이 답할 수 있는 경우(Amp의 `tool.call`, Cursor의 `beforeShellExecution`)에도 요청은 터미널에 남습니다.
+- **Cursor CLI, Kiro CLI, Amp, Goose, Crush**: 훅이나 플러그인을 사용자 폴더나 저장소(`~/.cursor/hooks.json`, `~/.kiro/hooks/`, `~/.config/amp/plugins/`, `~/.config/goose/hooks.json`, `crushrc`)에서만 읽고 실행할 때 파일을 더할 옵션이나 변수가 없습니다. 쓰려면 사용자 설정에 파일을 써야 해서 출력·알림 어림으로 남고, 훅이나 플러그인이 답할 수 있는 경우(Amp의 `tool.call`, Cursor의 `beforeShellExecution`)에도 요청은 터미널에 남습니다.
 - `Esc`로 멈춘 차례는 끝 이벤트가 없을 수 있습니다. Claude Code가 아닌 훅 에이전트가 **작업 중**인데 터미널이 20초 조용하면 쉬는 것으로 봅니다. 이 에이전트들은 일하는 동안 화면이 움직입니다.
-- 아직 없는 것: 이 에이전트들의 서브에이전트 기록(형식이 다릅니다)과 특정 세션 ID로 이어 열기.
+- 아직 없는 것: 이 에이전트들의 서브에이전트 기록(형식이 다릅니다).
 
 ## 다른 터미널 에이전트
 
@@ -272,21 +272,22 @@ cozzle 터미널에서 아래 에이전트를 돌려도 cozzle이 알아봅니�
 
 | 에이전트 | 명령 | 부르는 신호 | cozzle 안내 | 권한 확인 생략 | 다시 켤 때 |
 |---|---|---|---|---|---|
-| Gemini CLI | `gemini` | cozzle 훅([지원 수준](#에이전트별-지원-수준)) | **설정 → 에이전트 → Gemini CLI 확장** | `--approval-mode=yolo` | `gemini --resume latest` |
-| GitHub Copilot CLI | `copilot` | cozzle 훅 | — | `--allow-all` | `copilot --continue` |
-| Qwen Code | `qwen` | cozzle 훅 | `--append-system-prompt <짧은 안내>` | `--approval-mode=yolo` | `qwen --continue` |
+| Gemini CLI | `gemini` | cozzle 훅([지원 수준](#에이전트별-지원-수준)) | **설정 → 에이전트 → Gemini CLI 확장** | `--approval-mode=yolo` | `gemini --resume <세션 ID>` |
+| GitHub Copilot CLI | `copilot` | cozzle 훅 | cozzle 플러그인 안의 cozzle 스킬 | `--allow-all` | `copilot --resume=<세션 ID>` |
+| Qwen Code | `qwen` | cozzle 훅 | `--append-system-prompt <짧은 안내>` | `--approval-mode=yolo` | `qwen --resume <세션 ID>` |
 | Goose | `goose` | 벨(cozzle이 `GOOSE_CLI_BELL=true`를 줌) | `GOOSE_MOIM_MESSAGE_FILE=<짧은 안내 파일>` | —(기본이 자율) | `goose session -r` |
 | Amp | `amp` | 벨(cozzle이 `AMP_FORCE_BEL=1`을 줌) | — | —(기본이 확인 없음) | — |
 | Cursor CLI | `cursor-agent` | `~/.cursor/cli-config.json`의 `notifications`를 켜면 알림 | — | `--force` | `cursor-agent resume` |
 | Kiro CLI | `kiro-cli` | `chat.enableNotifications`(`bel`·`osc9`)를 켜면 알림 | — | — | `kiro-cli chat --resume` |
 | Aider | `aider` | 벨(cozzle이 `AIDER_NOTIFICATIONS`와 벨 명령을 넣음) | — | `--yes-always` | `aider --restore-chat-history` |
-| Crush | `crush` | 출력만(`option notifications osc`·`bell`을 주면 알림·벨) | — | `--yolo` | — |
-| OpenCode | `opencode` | cozzle 플러그인 | — | — | `opencode --continue` |
+| Crush | `crush` | 출력만(`option notifications osc`·`bell`을 주면 알림·벨) | `CRUSH_SKILLS_DIR=<cozzle 스킬 폴더>` | `--yolo` | `crush --continue` |
+| OpenCode | `opencode` | cozzle 플러그인 | — | — | `opencode --session <세션 ID>` |
 
 - **명령**: 이 이름의 프로그램, 또는 인터프리터(`node`, `python`, 셸)가 돌리는 스크립트 이름으로 알아보므로 npm으로 깐 것도 됩니다. 다른 명령의 인자에 같은 낱말이 있는 것은 치지 않습니다. Cursor의 짧은 `agent` 명령은 너무 흔한 이름이라 알아보지 않습니다.
 - **cozzle 안내**·**권한 확인 생략**: 이 표에서 붙일 것이 있을 때만 `claude`처럼 셸 함수로 감싸고, 옵션은 하위 명령이나 프롬프트 없이 대화로 켜면서 권한 방식을 직접 정하지 않은 실행에만 붙입니다. 이미 정해 둔 환경 변수가 이깁니다. 원래 명령은 `command <이름>`.
 - **Gemini CLI 확장**: Gemini CLI는 자기 프롬프트를 통째로 바꾸는 시스템 프롬프트나 사용자 폴더의 파일만 읽어서, 켤 때는 아무것도 넘기지 않습니다. **설치**는 `~/.gemini/extensions/cozzle/`에 `gemini-extension.json`, `COZZLE_ADDR`가 있을 때만 따르라는 짧은 안내 `GEMINI.md`, 표시 파일 `.cozzle-managed`를 씁니다. **제거**는 그 파일만 지우고, cozzle이 만들지 않은 폴더는 건드리지 않습니다.
-- **다시 켤 때**: 터미널 호스트 없이 다시 켜면 같은 탭에 이 문서화된 명령을 입력합니다. 세션 번호가 아니라 그 폴더·저장소의 마지막 세션을 이어 열므로, 같은 폴더에 같은 에이전트 탭이 둘이면 둘 다 마지막 세션을 엽니다.
+- **다시 켤 때**: 터미널 호스트 없이 다시 켜면 같은 탭에 이 문서화된 명령을 입력합니다. Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode는 cozzle 훅이 그 탭에 알려 준 세션 ID를 이어 엽니다. ID가 없으면(훅이 돌지 않았거나 세션이 끝났으면) `gemini --resume latest`, `qwen --continue`, `copilot --continue`, `opencode --continue`처럼 마지막 세션을 엽니다. 다른 에이전트는 그 폴더·저장소의 마지막 세션을 이어 열므로, 같은 폴더에 같은 에이전트 탭이 둘이면 둘 다 마지막 세션을 엽니다.
+- **cozzle 스킬**: GitHub Copilot CLI는 cozzle이 `--plugin-dir`로 넘기는 플러그인의 `skills/cozzle/SKILL.md`에서 cozzle 스킬을 읽습니다(macOS, Linux). Crush는 `CRUSH_SKILLS_DIR`가 가리키는 스킬 폴더에서 읽습니다. 이 폴더에는 `cozzle/SKILL.md`만 있고 `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/crush/<판>/skills/`에 있습니다. 이미 정해 둔 `CRUSH_SKILLS_DIR`가 이깁니다. 다른 스킬처럼 에이전트가 필요할 때까지 짧은 설명만 읽힙니다. OpenCode는 `OPENCODE_CONFIG_DIR`에서 스킬 폴더를 읽는다고 문서화하지 않아 cozzle 안내를 받지 않습니다.
 - 쓰지 않는 것: 사용자나 저장소 설정 폴더의 훅과 플러그인, 사용자 안내 파일(`AGENTS.md` 등). cozzle의 훅 파일은 `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<에이전트>/<판>/`에 두고 그 실행에만 넘깁니다.
 
 
