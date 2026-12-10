@@ -191,6 +191,41 @@ fn tab_select_focus_rename_and_close(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_agent_closes_a_running_terminal_without_asking_but_the_user_is_asked(
+    cx: &mut TestAppContext,
+) {
+    let repo = Repo::new("cmd-close-busy");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let busy_terminal = |app: &AppWindow, cx: &mut TestAppContext| {
+        app.dispatch(cx, crate::shortcuts::NewTerminal);
+        let id = *ids(app, cx, 0).last().expect("the new tab");
+        app.act(cx, move |a, _, _| a.tab_mut(id).expect("the tab").busy = true);
+        id
+    };
+
+    let agent_closes = busy_terminal(&app, cx);
+    app.command(cx, None, &["tab", "close", &agent_closes.to_string()]).unwrap();
+    assert!(app.read(cx, |a, _| a.find_tab(agent_closes).is_none()), "closed at once");
+    assert!(app.read(cx, |a, _| a.close_prompt.is_none()));
+    assert!(!cx.has_pending_prompt(), "the user is not asked");
+
+    let user_closes = busy_terminal(&app, cx);
+    app.dispatch(cx, crate::shortcuts::CloseTab);
+    assert!(cx.has_pending_prompt(), "the user's own close still asks");
+    assert!(app.read(cx, |a, _| a.find_tab(user_closes).is_some()));
+}
+
+#[gpui_kit::test]
+fn an_agent_close_refuses_unsaved_edits(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-close-dirty");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let id = ids(&app, cx, 0)[0];
+    app.act(cx, move |a, _, _| a.tab_mut(id).expect("the tab").dirty = true);
+    assert!(app.command(cx, None, &["tab", "close", &id.to_string()]).is_err());
+    assert!(app.read(cx, |a, _| a.find_tab(id).is_some()), "the edits stay");
+}
+
+#[gpui_kit::test]
 fn tab_commands_name_the_calling_tab_as_self(cx: &mut TestAppContext) {
     let repo = Repo::new("cmd-tabself");
     let app = test_ui::open_app(cx, &[&repo.work]);

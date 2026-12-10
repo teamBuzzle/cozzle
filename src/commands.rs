@@ -839,13 +839,19 @@ impl CozzleApp {
                 self.focus_active(window, cx);
                 Value::Null
             }),
-            Some("close") => self.resolve_tab(args.word(2), caller).map(|(w, t)| {
-                let id = self.workspaces[w].tabs[t].id;
-                if let Some(browser) = &self.workspaces[w].tabs[t].browser {
+            // An agent's close never prompts the user (the prompt is for their own clicks and ⌘W),
+            // but it refuses unsaved edits instead of throwing them away.
+            Some("close") => self.resolve_tab(args.word(2), caller).and_then(|(w, t)| {
+                let tab = &self.workspaces[w].tabs[t];
+                if tab.dirty {
+                    return Err("the tab has unsaved changes; ask the user to save or close it".into());
+                }
+                let id = tab.id;
+                if let Some(browser) = &tab.browser {
                     browser.update(cx, |b, cx| b.set_shown(false, cx));
                 }
-                self.close_tabs(w, |_, tab| tab == id);
-                Value::Null
+                self.close_tabs_now(w, |_, tab| tab == id);
+                Ok(Value::Null)
             }),
             Some("split") => match (args.word(2), check_direction(args)) {
                 (_, Err(error)) => Err(error),

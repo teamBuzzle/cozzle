@@ -98,8 +98,9 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 - `--keys` 이름: `enter`, `tab`, `esc`, `backspace`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`, `ctrl-a`~`ctrl-z`(`ctrl+c`도 됩니다). 모르는 이름이면 실패하고 아무것도 보내지 않습니다.
 - `tab read`는 화면 끝 `--lines`줄을 찍습니다. `--scrollback`은 화면 위 줄까지 읽습니다(탭이 위로 굴렀다 돌아옵니다). `--until <정규식>`은 화면이 맞을 때까지(0.2초마다, `--timeout` ms까지, 기본 10000, 최대 600000) 기다렸다 찍고, 시간이 지나면 화면을 담아 실패합니다. 한 줄 전체는 `(?m)^…$`로 맞춥니다.
 - `tab status`는 탭 항목에 더해 `program`(셸 앞에서 도는 명령, 프롬프트면 null), `agent`(Claude Code, Codex 등 아는 에이전트), `agent_state`(에이전트가 알린 상태: working, blocked, idle…), `input`(`allowed`, `ask`, `blocked`)을 줍니다. 프로그램이 끝나면 탭이 닫히므로 종료 코드는 없습니다.
-- 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줍니다. `tab reload`는 저장하지 않은 편집이 있으면 거절합니다(사라지기 때문입니다). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.
+- 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줍니다. `tab reload`와 `tab close`는 저장하지 않은 편집이 있으면 거절합니다(사라지기 때문입니다). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.
 - 브라우저 탭: `browser` 명령은 `--tab <id>`를 받습니다. `tab reload`, `tab status`(`url` 포함), `tab move`, `tab select`, `tab close`도 됩니다.
+- `tab close`는 프로그램이 도는 탭이어도 사용자에게 묻지 않습니다. 닫기 확인은 사용자가 직접 닫는 탭에만 뜹니다.
 
 ### 다른 탭에 입력하기
 
