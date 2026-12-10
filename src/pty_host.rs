@@ -348,8 +348,8 @@ fn program_status_events(s: &Session, events: Vec<program_status::Event>) {
     if events.is_empty() {
         return;
     }
-    // `clear` arrives as Claude Code exits, when the shell may already be in front; it only resets.
-    let trusted = claude_in_front(s);
+    // `clear` arrives as the agent exits, when the shell may already be in front; it only resets.
+    let trusted = status_agent_in_front(s);
     for event in events {
         let clear = matches!(&event, program_status::Event::Status { state, .. } if state == "clear");
         if !trusted && !clear {
@@ -648,12 +648,12 @@ fn agent_of(fg: &Value) -> Option<&'static crate::agent_cli::Cli> {
     crate::agent_cli::detect(fg["name"].as_str().unwrap_or_default(), &argv)
 }
 
-/// Whether Claude Code is the terminal's foreground program now. OSC 7501 is answered only then,
-/// so other output (a printed file) cannot make the host type a reply into the terminal.
-fn claude_in_front(s: &Session) -> bool {
+/// Whether an agent that reports its state with OSC 7501 (`Cli::program_status`) is the terminal's
+/// foreground program now. OSC 7501 is answered and passed on only then, so other output (a printed
+/// file) cannot make the host type a reply into the terminal or set a tab's state.
+fn status_agent_in_front(s: &Session) -> bool {
     front(s).is_some_and(|(_, name, argv, _)| {
-        agent_of(&json!({"name": name, "argv": argv})).and_then(|a| a.deep)
-            == Some(crate::sessions::Agent::Claude)
+        agent_of(&json!({"name": name, "argv": argv})).is_some_and(|a| a.program_status())
     })
 }
 

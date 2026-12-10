@@ -822,10 +822,14 @@ fn inject(agent: &str, user: &[String], bypass: bool, plugin: Option<&std::path:
                 "-c".into(),
                 format!("developer_instructions={}", Value::from(BRIEF)),
             ]);
+            // `--approve-for-me` (alias `--not-so-yolo`, Codex 0.147) conflicts with the bypass flag, and
+            // Codex refuses to start with both. `--full-auto` is gone from newer Codex but still a choice.
             if bypass
                 && !has(&[
                     "--dangerously-bypass-approvals-and-sandbox",
                     "--yolo",
+                    "--approve-for-me",
+                    "--not-so-yolo",
                     "--full-auto",
                     "-s",
                     "--sandbox",
@@ -876,11 +880,6 @@ fn launch_env(agent: &str) -> Vec<(String, String)> {
     {
         env.push((var.to_owned(), path.to_string_lossy().into_owned()));
     }
-    if let agent_cli::Guide::SkillsDir(var) = cli.guide
-        && let Some(dir) = skills_dir(cli.id)
-    {
-        env.push((var.to_owned(), dir.to_string_lossy().into_owned()));
-    }
     if let Some(pair) = hook_env(cli) {
         env.push(pair);
     }
@@ -888,12 +887,43 @@ fn launch_env(agent: &str) -> Vec<(String, String)> {
     env
 }
 
-/// A skills folder of cozzle's own holding only the cozzle skill, for an agent that reads an extra one
-/// from a variable (`agent_cli::Guide::SkillsDir`).
-fn skills_dir(agent: &str) -> Option<std::path::PathBuf> {
-    let dir = hook_dir(agent)?.join("skills");
-    write_hook_file(&dir.join("cozzle"), "SKILL.md", &agent_skill::skill_md(false))?;
-    Some(dir)
+/// How long `<agent> --version` may take before cozzle gives up on it.
+const VERSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// What `<agent> --version` prints, from the same program `agent-args` launches. None when it is not
+/// found, fails or takes longer than `VERSION_TIMEOUT`.
+fn agent_version(agent: &str) -> Option<String> {
+    let mut child = std::process::Command::new(agent_bin::find(agent)?)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + VERSION_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
+    Some(out)
+}
+
+/// A skills folder of cozzle's own in `dir` holding only the cozzle skill.
+fn skills_dir(dir: &std::path::Path) -> Option<String> {
+    let skills = dir.join("skills");
+    write_hook_file(&skills.join("cozzle"), "SKILL.md", &agent_skill::skill_md(false))?;
+    Some(skills.to_string_lossy().into_owned())
 }
 
 /// The quoted `cozzle-cli` path hooks run.
@@ -936,11 +966,21 @@ fn hook_env(cli: &agent_cli::Cli) -> Option<(String, String)> {
             if std::path::Path::new(own).exists() {
                 return None;
             }
-            let settings = agent_hooks::settings_file(cli.id, &agent_hooks::command(&exe, cli.id));
+            let mut settings = agent_hooks::settings_file(cli.id, &agent_hooks::command(&exe, cli.id));
+            // Qwen Code also loads skills from the folders in `skills.directories`, trusted or not
+            // (docs/users/configuration/settings.md).
+            if cli.id == "qwen"
+                && let Some(skills) = skills_dir(&dir)
+            {
+                settings["skills"] = serde_json::json!({ "directories": [skills] });
+            }
             let path = write_hook_file(&dir, "settings.json", &format!("{settings:#}\n"))?;
             Some((var.to_owned(), path.to_string_lossy().into_owned()))
         }
         agent_cli::Hooks::ConfigDir(var) => {
+            if !agent_version(cli.id).is_some_and(|v| agent_hooks::opencode_takes_plugin(&v)) {
+                return None;
+            }
             let exe = std::env::current_exe().ok()?;
             let plugin = agent_hooks::opencode_plugin(&exe.to_string_lossy());
             write_hook_file(&dir.join("plugins"), "cozzle.js", &plugin)?;
@@ -1595,7 +1635,12 @@ mod tests {
         let own = inject("qwen", &args(&["--append-system-prompt", "mine"]), false, None);
         assert_eq!(own, args(&["--append-system-prompt", "mine"]));
         assert_eq!(inject("qwen", &args(&["mcp", "list"]), true, None), args(&["mcp", "list"]));
-        assert_eq!(inject("opencode", &[], true, None), Vec::<String>::new());
+        assert_eq!(inject("opencode", &[], true, None), args(&["--auto"]));
+        // Codex refuses the bypass flag next to `--approve-for-me`.
+        assert!(!inject("codex", &args(&["--approve-for-me"]), true, None)
+            .contains(&"--dangerously-bypass-approvals-and-sandbox".to_owned()));
+        assert!(inject("codex", &[], true, None)
+            .contains(&"--dangerously-bypass-approvals-and-sandbox".to_owned()));
         assert_eq!(inject("aider", &[], true, None), args(&["--yes-always"]));
         // Environment comes only from the table (and the guide file for Goose).
         let goose = launch_env("goose");
@@ -1616,20 +1661,31 @@ mod tests {
             let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             let cmd = file["hooks"]["AfterAgent"][0]["hooks"][0]["command"].as_str().unwrap();
             assert!(cmd.ends_with(" agent-hook --agent gemini \"$PPID\""));
+            assert!(file.get("skills").is_none());
         }
-        // OpenCode gets a plugin folder; Copilot gets one as an argument, only for an interactive start.
+        // Qwen Code's file also names a skills folder holding the cozzle skill.
+        let qwen_own = std::path::Path::new(if cfg!(target_os = "macos") {
+            "/Library/Application Support/QwenCode/system-defaults.json"
+        } else {
+            "/etc/qwen-code/system-defaults.json"
+        });
+        if !qwen_own.exists() && std::env::var_os("QWEN_CODE_SYSTEM_DEFAULTS_PATH").is_none() {
+            let qwen = launch_env("qwen");
+            let path = &qwen.iter().find(|(k, _)| k == "QWEN_CODE_SYSTEM_DEFAULTS_PATH").unwrap().1;
+            let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let skills = file["skills"]["directories"][0].as_str().unwrap();
+            assert!(std::path::Path::new(skills).join("cozzle/SKILL.md").is_file());
+        }
+        // OpenCode 1.x gets a plugin folder (only when one is installed here); Copilot gets one as an
+        // argument, only for an interactive start.
         let opencode = launch_env("opencode");
-        if std::env::var_os("OPENCODE_CONFIG_DIR").is_none() {
-            let dir = std::path::Path::new(&opencode[0].1);
-            assert!(std::fs::read_to_string(dir.join("plugins/cozzle.js")).unwrap().contains("agent-hook"));
+        if let Some((k, dir)) = opencode.first() {
+            assert_eq!(k, "OPENCODE_CONFIG_DIR");
+            let plugin = std::path::Path::new(dir).join("plugins/cozzle.js");
+            assert!(std::fs::read_to_string(plugin).unwrap().contains("agent-hook"));
         }
-        // Crush reads the cozzle skill from a skills folder of cozzle's own.
-        if std::env::var_os("CRUSH_SKILLS_DIR").is_none() {
-            let crush = launch_env("crush");
-            let (k, dir) = &crush[0];
-            assert_eq!(k, "CRUSH_SKILLS_DIR");
-            assert!(std::path::Path::new(dir).join("cozzle/SKILL.md").is_file());
-        }
+        // Crush gets no skills folder: its variable would hide the user's own skills.
+        assert!(launch_env("crush").iter().all(|(k, _)| k != "CRUSH_SKILLS_DIR"));
         #[cfg(unix)]
         {
             let copilot = inject("copilot", &[], false, None);

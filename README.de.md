@@ -168,17 +168,17 @@ cozzle erkennt diese Agenten, wenn du sie in einem cozzle-Terminal startest; ins
 | Agent | Befehl | Arbeitet / Wartet auf Eingabe aus | Berechtigungsanfragen | Statusleiste | Nach einem Neustart | Kennt die cozzle-Befehle |
 |---|---|---|---|---|---|---|
 | **Claude Code** | `claude` | Eigener Zustand und Hooks | Karte: erlauben, ablehnen oder Option wählen | Modell, Kontext, Plan-Limits | Dieselbe Sitzung | Ja |
-| **Codex** | `codex` | Ausgabe und eigene Benachrichtigungen | Im Terminal | Modell, Kontext, Limits | Dieselbe Sitzung | Ja |
+| **Codex** | `codex` | Eigener Zustand und eigene Benachrichtigungen | Im Terminal | Modell, Kontext, Limits | Dieselbe Sitzung | Ja |
 | **Gemini CLI** | `gemini` | Hooks | Im Terminal | Modell, Kontext | Dieselbe Sitzung | Mit der Erweiterung aus den Einstellungen |
-| **Qwen Code** | `qwen` | Hooks | Karte: erlauben oder ablehnen | Kontext | Dieselbe Sitzung | Kurzer Hinweis beim Start |
+| **Qwen Code** | `qwen` | Eigener Zustand und Hooks | Karte: erlauben oder ablehnen | Kontext | Dieselbe Sitzung | Kurzer Hinweis und Skill beim Start |
 | **GitHub Copilot CLI** | `copilot` | Hooks | Karte: erlauben oder ablehnen (Standardmodus) | — | Dieselbe Sitzung | cozzle-Skill beim Start |
-| **OpenCode** | `opencode` | Plugin | Karte: erlauben oder ablehnen | Modell, Kontext | Dieselbe Sitzung | — |
-| **Goose** | `goose` | Ausgabe und Glocke | Im Terminal | — | Letzte Sitzung | Kurzer Hinweis beim Start |
-| **Amp** | `amp` | Ausgabe und Glocke | Im Terminal | — | — | — |
+| **OpenCode** | `opencode` | Plugin (1.x) | Karte: erlauben oder ablehnen | Modell, Kontext | Dieselbe Sitzung | — |
+| **Goose** | `goose` | Eigener Zustand und Glocke | Im Terminal | — | Letzte Sitzung | Kurzer Hinweis beim Start |
+| **Amp** | `amp` | Ausgabe und Glocke | Im Terminal | — | Letzte Sitzung | — |
 | **Aider** | `aider` | Ausgabe und Glocke | Im Terminal | — | Letzte Sitzung | — |
 | **Cursor CLI** | `cursor-agent` | Ausgabe, und Benachrichtigungen, sobald du sie einschaltest | Im Terminal | — | Letzte Sitzung | — |
 | **Kiro CLI** | `kiro-cli` | Ausgabe, und Benachrichtigungen, sobald du sie einschaltest | Im Terminal | — | Letzte Sitzung | — |
-| **Crush** | `crush` | Ausgabe, und Benachrichtigungen, sobald du sie einschaltest | Im Terminal | — | Letzte Sitzung | cozzle-Skill beim Start |
+| **Crush** | `crush` | Ausgabe, und Benachrichtigungen, sobald du sie einschaltest | Im Terminal | — | Letzte Sitzung | — |
 
 Subagenten in der Seitenleiste gibt es für Claude Code und Codex. cozzle übergibt seine Hooks beim Start nur über eigene Dateien und ändert nie deine Agent-Konfiguration oder das Repository. Wie jeder Agent angebunden ist: [Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels).
 

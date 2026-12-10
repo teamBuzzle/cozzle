@@ -116,6 +116,17 @@ pub fn copilot_hooks(command: &str) -> Value {
     file
 }
 
+/// Whether the OpenCode whose `--version` printed `version` runs cozzle's plugin: only 1.x. OpenCode 2.x
+/// does not run 1.x plugins, and there `OPENCODE_CONFIG_DIR` replaces the user's own global config
+/// folder (packages/cli/src/server-process.ts@v2.5.1), so handing it over would hide the user's config.
+/// 2.x reports its state with OSC 7501 instead. An unreadable version gets nothing.
+pub fn opencode_takes_plugin(version: &str) -> bool {
+    let major = version
+        .split_whitespace()
+        .find_map(|word| word.trim_start_matches('v').split('.').next()?.parse::<u32>().ok());
+    major == Some(1)
+}
+
 /// cozzle's OpenCode plugin (`plugins/cozzle.js` in the folder `OPENCODE_CONFIG_DIR` names). It sends
 /// the events of top-level sessions to `agent-hook`; subagent (child) sessions are skipped so they do
 /// not flip the tab's state. Errors are swallowed: a missing app must not break the session.
@@ -240,8 +251,11 @@ pub fn permission_request(agent: &str, input: &Value) -> Option<Value> {
     if !safe_id(session) || !tool_ok || !tool_input.is_object() {
         return None;
     }
+    // The Copilot hooks reference names it under `toolInput`, the camelCase payload.
+    let sandbox_bypass = tool_input["requestSandboxBypass"] == true
+        || input["toolInput"]["requestSandboxBypass"] == true;
     if matches!(tool, "AskUserQuestion" | "ask_user_question" | "ask_user" | "question")
-        || tool_input["requestSandboxBypass"] == true
+        || sandbox_bypass
     {
         return None;
     }
@@ -370,7 +384,8 @@ pub fn normalize(
                 let kind = match input["notification_type"].as_str()? {
                     "permission_prompt" => "permission_prompt",
                     "elicitation_dialog" => "elicitation_dialog",
-                    "idle_prompt" => "idle_prompt",
+                    // GitHub Copilot CLI says `agent_idle` where Claude Code says `idle_prompt`.
+                    "idle_prompt" | "agent_idle" => "idle_prompt",
                     _ => return None,
                 };
                 out["notification_type"] = kind.into();
@@ -630,6 +645,10 @@ mod tests {
         assert_eq!(ask["session_id"], "0c9a4e7e-5d55-4d3f-a7d1-6f3c8c0b2e19");
         assert_eq!(ask["notification_type"], "permission_prompt");
         assert_eq!(name(&run("copilot", "Stop")), Some("Stop"));
+        assert_eq!(
+            run("copilot", "AgentIdle").unwrap()["notification_type"],
+            "idle_prompt"
+        );
         // A finished background shell is not a question for the user.
         assert_eq!(run("copilot", "ShellCompleted"), None);
     }
@@ -683,6 +702,7 @@ mod tests {
         );
         // An allow cannot approve a sandbox escape, so no card offers one.
         assert_eq!(request("copilot", "SandboxBypass"), None);
+        assert_eq!(request("copilot", "SandboxBypassCamel"), None);
         // OpenCode: only when cozzle's plugin can pass the answer on.
         let push = request("opencode", "permission_reply").unwrap();
         let ask = crate::agent_ask::summarize(&push, true).unwrap();
@@ -768,5 +788,15 @@ mod tests {
         let plugin = opencode_plugin("/x/it's/cozzle-cli");
         assert!(plugin.contains(r#"const CLI = "/x/it's/cozzle-cli";"#));
         assert!(plugin.contains("postSessionIdPermissionsPermissionId"));
+    }
+
+    #[test]
+    fn opencode_plugin_only_for_1x() {
+        assert!(opencode_takes_plugin("1.19.6\n"));
+        assert!(opencode_takes_plugin("opencode v1.17.20"));
+        assert!(!opencode_takes_plugin("2.5.1"));
+        assert!(!opencode_takes_plugin("0.3.0"));
+        assert!(!opencode_takes_plugin(""));
+        assert!(!opencode_takes_plugin("error: unknown"));
     }
 }

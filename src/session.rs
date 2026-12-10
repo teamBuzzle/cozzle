@@ -685,7 +685,7 @@ mod tests {
         // Only table agents with a documented resume line come back; the line is never read from the file.
         let odd = json!({"workspaces": [{"root": "/a", "tabs": [
             {"kind": "terminal", "continue": "gemini; rm -rf ~"},
-            {"kind": "terminal", "continue": "amp"},
+            {"kind": "terminal", "continue": "not-an-agent"},
             {"kind": "terminal", "continue": "aider", "continueId": "a b;c"},
         ]}]});
         let odd = from_json(&odd).unwrap();

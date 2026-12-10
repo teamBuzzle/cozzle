@@ -95,11 +95,16 @@ pub fn skill_md(claude: bool) -> String {
 
 /// 내용이 다를 때만 사용자 전용(0700 폴더, 0600 파일)으로 원자적으로 쓴다.
 fn write_if_changed(dir: &Path, name: &str, text: &str) -> bool {
-    if std::fs::read(dir.join(name)).is_ok_and(|old| old == text.as_bytes()) {
+    let path = dir.join(name);
+    if std::fs::read(&path).is_ok_and(|old| old == text.as_bytes()) {
         return true;
     }
-    crate::agent_state::write_private(dir, name, text.as_bytes());
-    std::fs::read(dir.join(name)).is_ok_and(|now| now == text.as_bytes())
+    // A name may have folders in it (`skills/cozzle/SKILL.md`).
+    let (Some(parent), Some(file)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    crate::agent_state::write_private(parent, &file.to_string_lossy(), text.as_bytes());
+    std::fs::read(&path).is_ok_and(|now| now == text.as_bytes())
 }
 
 /// Claude Code 플러그인 폴더. `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<cozzle 버전>`.
@@ -202,6 +207,12 @@ fn remove_managed(dir: &Path, files: &[(&str, String)]) -> Result<(), String> {
     }
     for name in files.iter().map(|(name, _)| *name).chain([CODEX_MARK]) {
         let _ = std::fs::remove_file(dir.join(name));
+        // Then the folders of a nested name, deepest first, while they are empty.
+        for folder in Path::new(name).ancestors().skip(1) {
+            if !folder.as_os_str().is_empty() {
+                let _ = std::fs::remove_dir(dir.join(folder));
+            }
+        }
     }
     let _ = std::fs::remove_dir(dir);
     Ok(())
@@ -226,6 +237,8 @@ fn gemini_files() -> Vec<(&'static str, String)> {
             serde_json::to_string_pretty(&manifest).unwrap_or_default() + "\n",
         ),
         ("GEMINI.md", outside_note()),
+        // Extensions carry skills in `skills/<name>/SKILL.md` (docs/extensions/reference.md).
+        ("skills/cozzle/SKILL.md", skill_md(false)),
     ]
 }
 
@@ -336,6 +349,8 @@ mod tests {
         let note = std::fs::read_to_string(ext.join("GEMINI.md")).unwrap();
         assert!(note.starts_with("<cozzle_environment>\nThis note applies only when the COZZLE_ADDR"));
         assert!(!note.contains("You are running in a cozzle terminal tab."));
+        // The extension carries the cozzle skill in a nested folder, removed with it.
+        assert!(ext.join("skills/cozzle/SKILL.md").is_file());
         remove_gemini_extension(&home).unwrap();
         assert!(!ext.exists());
         // A file the user added keeps the folder; a folder without the mark is not touched.

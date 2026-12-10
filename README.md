@@ -168,17 +168,17 @@ cozzle recognizes these agents when you run them in a cozzle terminal; you insta
 | Agent | Command | Working / Needs Input from | Permission requests | Status bar | After a restart | Knows the cozzle commands |
 |---|---|---|---|---|---|---|
 | **Claude Code** | `claude` | Its own state and hooks | Card: allow, deny or pick an option | Model, context, plan limits | Same session | Yes |
-| **Codex** | `codex` | Output and its notifications | In the terminal | Model, context, limits | Same session | Yes |
+| **Codex** | `codex` | Its own state and notifications | In the terminal | Model, context, limits | Same session | Yes |
 | **Gemini CLI** | `gemini` | Hooks | In the terminal | Model, context | Same session | With the extension from Settings |
-| **Qwen Code** | `qwen` | Hooks | Card: allow or deny | Context | Same session | Short note at launch |
+| **Qwen Code** | `qwen` | Its own state and hooks | Card: allow or deny | Context | Same session | Short note and skill at launch |
 | **GitHub Copilot CLI** | `copilot` | Hooks | Card: allow or deny (default mode) | — | Same session | cozzle skill at launch |
-| **OpenCode** | `opencode` | Plugin | Card: allow or deny | Model, context | Same session | — |
-| **Goose** | `goose` | Output and the bell | In the terminal | — | Latest session | Short note at launch |
-| **Amp** | `amp` | Output and the bell | In the terminal | — | — | — |
+| **OpenCode** | `opencode` | Plugin (1.x) | Card: allow or deny | Model, context | Same session | — |
+| **Goose** | `goose` | Its own state and the bell | In the terminal | — | Latest session | Short note at launch |
+| **Amp** | `amp` | Output and the bell | In the terminal | — | Latest session | — |
 | **Aider** | `aider` | Output and the bell | In the terminal | — | Latest session | — |
 | **Cursor CLI** | `cursor-agent` | Output, and notifications once you turn them on | In the terminal | — | Latest session | — |
 | **Kiro CLI** | `kiro-cli` | Output, and notifications once you turn them on | In the terminal | — | Latest session | — |
-| **Crush** | `crush` | Output, and notifications once you turn them on | In the terminal | — | Latest session | cozzle skill at launch |
+| **Crush** | `crush` | Output, and notifications once you turn them on | In the terminal | — | Latest session | — |
 
 Subagents in the sidebar are shown for Claude Code and Codex. cozzle hands its hooks over only through files of its own at launch and never edits your agent configuration or the repository. How each one is wired: [Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels).
 
