@@ -865,11 +865,24 @@ fn launch_env(agent: &str) -> Vec<(String, String)> {
     {
         env.push((var.to_owned(), path.to_string_lossy().into_owned()));
     }
+    if let agent_cli::Guide::SkillsDir(var) = cli.guide
+        && let Some(dir) = skills_dir(cli.id)
+    {
+        env.push((var.to_owned(), dir.to_string_lossy().into_owned()));
+    }
     if let Some(pair) = hook_env(cli) {
         env.push(pair);
     }
     env.retain(|(k, _)| std::env::var_os(k).is_none());
     env
+}
+
+/// A skills folder of cozzle's own holding only the cozzle skill, for an agent that reads an extra one
+/// from a variable (`agent_cli::Guide::SkillsDir`).
+fn skills_dir(agent: &str) -> Option<std::path::PathBuf> {
+    let dir = hook_dir(agent)?.join("skills");
+    write_hook_file(&dir.join("cozzle"), "SKILL.md", &agent_skill::skill_md(false))?;
+    Some(dir)
 }
 
 /// The quoted `cozzle-cli` path hooks run.
@@ -926,7 +939,8 @@ fn hook_env(cli: &agent_cli::Cli) -> Option<(String, String)> {
     }
 }
 
-/// cozzle's GitHub Copilot CLI plugin folder (`--plugin-dir`): a manifest and `hooks.json`.
+/// cozzle's GitHub Copilot CLI plugin folder (`--plugin-dir`): a manifest, `hooks.json` and the cozzle
+/// skill (plugins load skills from `skills/<name>/SKILL.md`, docs.github.com cli-plugin-reference).
 fn copilot_plugin() -> Option<std::path::PathBuf> {
     let exe = hook_exe()?;
     let dir = hook_dir("copilot")?;
@@ -938,6 +952,7 @@ fn copilot_plugin() -> Option<std::path::PathBuf> {
     let hooks = agent_hooks::copilot_hooks(&agent_hooks::command(&exe, "copilot"));
     write_hook_file(&dir, "plugin.json", &format!("{manifest:#}\n"))?;
     write_hook_file(&dir, "hooks.json", &format!("{hooks:#}\n"))?;
+    write_hook_file(&dir.join("skills/cozzle"), "SKILL.md", &agent_skill::skill_md(false))?;
     Some(dir)
 }
 
@@ -1597,12 +1612,22 @@ mod tests {
             let dir = std::path::Path::new(&opencode[0].1);
             assert!(std::fs::read_to_string(dir.join("plugins/cozzle.js")).unwrap().contains("agent-hook"));
         }
+        // Crush reads the cozzle skill from a skills folder of cozzle's own.
+        if std::env::var_os("CRUSH_SKILLS_DIR").is_none() {
+            let crush = launch_env("crush");
+            let (k, dir) = &crush[0];
+            assert_eq!(k, "CRUSH_SKILLS_DIR");
+            assert!(std::path::Path::new(dir).join("cozzle/SKILL.md").is_file());
+        }
         #[cfg(unix)]
         {
             let copilot = inject("copilot", &[], false, None);
             assert_eq!(copilot[0], "--plugin-dir");
             let hooks = std::fs::read_to_string(std::path::Path::new(&copilot[1]).join("hooks.json")).unwrap();
             assert!(hooks.contains("--agent copilot"));
+            // The plugin carries the cozzle skill.
+            let skill = std::fs::read_to_string(std::path::Path::new(&copilot[1]).join("skills/cozzle/SKILL.md")).unwrap();
+            assert!(skill.starts_with("---\nname: cozzle\n"));
             assert_eq!(inject("copilot", &args(&["mcp", "list"]), false, None), args(&["mcp", "list"]));
         }
         let _ = std::fs::remove_dir_all(hook_dir("x").unwrap().parent().unwrap());

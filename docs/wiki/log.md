@@ -2,6 +2,7 @@
 
 ## 2026-12-10
 
+* **Update**: AI Agents (EN and KO), README (8 languages): after a restart without the terminal host, Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode continue the session ID their cozzle hooks reported for the tab (`gemini --resume <id>`, `qwen --resume <id>`, `copilot --resume=<id>`, `opencode --session <id>`) instead of the folder's latest session, which stays the fallback. GitHub Copilot CLI gets the cozzle skill in cozzle's `--plugin-dir` plugin, and Crush gets it from a skills folder named by `CRUSH_SKILLS_DIR`; Crush now restores with `crush --continue`.
 * **Fix**: Browser (EN and KO): the mouse cursor really follows the page now (a hand on links and `cursor: pointer`, a text cursor over text). The 0.22.2 fix tied the page's cursor to an app hitbox under the page, but the app's window composition hides every hitbox under the native page from hover, so the arrow still won; the tab now asks for the page's cursor window-wide while the mouse is on the uncovered page. A menu or the command palette over the page keeps its own cursor.
 
 ## 2026-12-08

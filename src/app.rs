@@ -8612,6 +8612,11 @@ impl CozzleApp {
                             .and_then(|t| Self::terminal_cli(t, cx))
                             .filter(|c| c.deep.is_none() && c.resume_command().is_some())
                             .map(|c| c.id);
+                        // The session that agent's hooks reported, so a restart continues it rather than the latest.
+                        let cont_id = cont
+                            .and(tab.terminal.as_ref())
+                            .and_then(|t| t.read(cx).foreground().map(|p| p.pid()))
+                            .and_then(crate::agent_state::hook_session);
                         crate::session::SavedTab {
                             id: Some(tab.id),
                             key: Some(tab.key.clone()),
@@ -8627,6 +8632,7 @@ impl CozzleApp {
                             cwd,
                             resume: None,
                             cont,
+                            cont_id,
                             preview: tab.preview,
                             cursor: tab.editor.as_ref().map(|e| {
                                 let at = e.read(cx).cursor_position();
@@ -8929,7 +8935,7 @@ impl CozzleApp {
                                 saved
                                     .cont
                                     .and_then(crate::agent_cli::by_id)
-                                    .and_then(|c| c.resume_command())
+                                    .and_then(|c| c.resume_session_command(saved.cont_id.as_deref()))
                             })
                             .or_else(|| saved.restore.rerun.as_ref().map(|c| format!("{c}\n")));
                         tab.replay = saved.restore.scrollback.clone();
@@ -9528,6 +9534,7 @@ mod tests {
             repo: None,
             resume: None,
             cont: None,
+            cont_id: None,
             preview: false,
             cursor: None,
             restore: Default::default(),

@@ -38,6 +38,9 @@ pub struct Cli {
     pub attention: Attention,
     /// Arguments that continue the latest session for the current folder. Empty: no documented way.
     pub resume: &'static [&'static str],
+    /// Documented option that continues one session by its ID; the ID is appended right after it.
+    /// Only agents whose cozzle hooks report the session ID use it. Empty: none.
+    pub resume_id: &'static str,
     /// Documented flag that skips all permission prompts, and options that already choose a mode.
     pub skip: Option<(&'static [&'static str], &'static [&'static str])>,
     /// Environment set when cozzle launches the agent from a terminal.
@@ -78,6 +81,10 @@ pub enum Guide {
     EnvFile(&'static str),
     /// Installed into the agent's user folder from Settings on request.
     Install,
+    /// The cozzle skill inside the plugin cozzle hands over at launch (`Hooks::PluginDir`).
+    Plugin,
+    /// A documented environment variable naming an extra skills folder; cozzle's holds the cozzle skill.
+    SkillsDir(&'static str),
     None,
 }
 
@@ -95,6 +102,7 @@ pub static ALL: &[Cli] = &[
         deep: Some(Agent::Claude),
         attention: Attention::Hooks,
         resume: &[],
+        resume_id: "",
         skip: None,
         env: &[],
         guide: Guide::Launch,
@@ -109,6 +117,7 @@ pub static ALL: &[Cli] = &[
         deep: Some(Agent::Codex),
         attention: Attention::Notify,
         resume: &[],
+        resume_id: "",
         skip: None,
         env: &[],
         guide: Guide::Launch,
@@ -125,6 +134,7 @@ pub static ALL: &[Cli] = &[
         deep: None,
         attention: Attention::Hooks,
         resume: &["--resume", "latest"],
+        resume_id: "--resume ",
         skip: Some((
             &["--approval-mode=yolo"],
             &["--approval-mode", "--yolo", "-y"],
@@ -140,7 +150,7 @@ pub static ALL: &[Cli] = &[
         },
     },
     // https://opencode.ai/docs/cli/ (the permission flag is documented only for `run`).
-    // `--continue` ("continue the last session") is in `opencode --help`.
+    // `--continue` ("Continue the last session") and `--session` ("Session ID to continue") are on /v1/docs/cli.
     // Plugins: https://opencode.ai/v1/docs/plugins, OPENCODE_CONFIG_DIR: https://opencode.ai/v1/docs/config
     Cli {
         id: "opencode",
@@ -151,6 +161,7 @@ pub static ALL: &[Cli] = &[
         deep: None,
         attention: Attention::Hooks,
         resume: &["--continue"],
+        resume_id: "--session ",
         skip: None,
         env: &[],
         guide: Guide::None,
@@ -169,6 +180,7 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Notify,
         // `cursor-agent --help` lists the `resume` subcommand ("Resume the latest chat session").
         resume: &["resume"],
+        resume_id: "",
         skip: Some((&["--force"], &["--force", "-f", "--yolo"])),
         env: &[],
         guide: Guide::None,
@@ -185,6 +197,7 @@ pub static ALL: &[Cli] = &[
         // Amp rings the bell instead of playing a sound when `AMP_FORCE_BEL` is set.
         attention: Attention::Bell,
         resume: &[],
+        resume_id: "",
         skip: None,
         env: &[("AMP_FORCE_BEL", "1")],
         guide: Guide::None,
@@ -203,6 +216,7 @@ pub static ALL: &[Cli] = &[
         // rings the terminal itself.
         attention: Attention::Bell,
         resume: &["--restore-chat-history"],
+        resume_id: "",
         skip: Some((&["--yes-always"], &["--yes-always"])),
         env: &[
             ("AIDER_NOTIFICATIONS", "true"),
@@ -223,12 +237,13 @@ pub static ALL: &[Cli] = &[
         deep: None,
         attention: Attention::Hooks,
         resume: &["--continue"],
+        resume_id: "--resume=",
         skip: Some((
             &["--allow-all"],
             &["--allow-all", "--yolo", "--allow-all-tools"],
         )),
         env: &[],
-        guide: Guide::None,
+        guide: Guide::Plugin,
         hooks: Hooks::PluginDir,
     },
     // https://github.com/QwenLM/qwen-code/blob/main/docs/users/configuration/settings.md, .../features/headless.md,
@@ -242,6 +257,7 @@ pub static ALL: &[Cli] = &[
         deep: None,
         attention: Attention::Hooks,
         resume: &["--continue"],
+        resume_id: "--resume ",
         skip: Some((
             &["--approval-mode=yolo"],
             &["--approval-mode", "--yolo", "-y"],
@@ -266,13 +282,15 @@ pub static ALL: &[Cli] = &[
         deep: None,
         attention: Attention::Bell,
         resume: &["session", "-r"],
+        resume_id: "",
         // Autonomous mode is already the default (`GOOSE_MODE=auto`); there is no flag to map.
         skip: None,
         env: &[("GOOSE_CLI_BELL", "true")],
         guide: Guide::EnvFile("GOOSE_MOIM_MESSAGE_FILE"),
         hooks: Hooks::None,
     },
-    // https://github.com/charmbracelet/crush (README; its resume flags are only in the source, not documented)
+    // https://crush.charm.land/reference/cli-reference (`--continue`), /integrations/skills (`CRUSH_SKILLS_DIR`).
+    // Its hooks live only in `crushrc` files (/integrations/hooks), with no launch flag or variable for an extra one.
     Cli {
         id: "crush",
         label: "Crush",
@@ -282,11 +300,12 @@ pub static ALL: &[Cli] = &[
         deep: None,
         // Native notifications by default; `option notifications osc|bell` reaches cozzle.
         attention: Attention::Activity,
-        resume: &[],
+        resume: &["--continue"],
+        resume_id: "",
         // `--normal` (0.105) chooses a mode too, and the CLI refuses it together with `--yolo`.
         skip: Some((&["--yolo"], &["--yolo", "-y", "-yy", "--normal"])),
         env: &[],
-        guide: Guide::None,
+        guide: Guide::SkillsDir("CRUSH_SKILLS_DIR"),
         hooks: Hooks::None,
     },
     // https://kiro.dev/docs/reference/cli-commands/, https://kiro.dev/docs/reference/settings/
@@ -300,6 +319,7 @@ pub static ALL: &[Cli] = &[
         // `chat.enableNotifications` with `chat.notificationMethod` bel or osc9.
         attention: Attention::Notify,
         resume: &["chat", "--resume"],
+        resume_id: "",
         // `--trust-all-tools` is documented for `kiro-cli chat` only, so it is not added to a bare start.
         skip: None,
         env: &[],
@@ -374,6 +394,15 @@ impl Cli {
         (!self.resume.is_empty()).then(|| format!("{} {}\n", self.id, self.resume.join(" ")))
     }
 
+    /// The line that continues the session the agent's hooks reported, else the latest one.
+    /// The ID comes from a saved file, so only plain IDs are typed.
+    pub fn resume_session_command(&self, session: Option<&str>) -> Option<String> {
+        match session.filter(|id| !self.resume_id.is_empty() && sessions::safe_id(id)) {
+            Some(id) => Some(format!("{} {}{id}\n", self.id, self.resume_id)),
+            None => self.resume_command(),
+        }
+    }
+
     /// Arguments cozzle puts before the user's. The skip flag is added only for an interactive start
     /// (no subcommand or prompt word first) that has not chosen a permission mode itself.
     #[allow(dead_code)] // Only `cozzle agent-args` launches agents.
@@ -399,7 +428,10 @@ impl Cli {
             && (self.skip.is_some()
                 || !self.env.is_empty()
                 || self.hooks != Hooks::None
-                || matches!(self.guide, Guide::Flag(_) | Guide::EnvFile(_)))
+                || matches!(
+                    self.guide,
+                    Guide::Flag(_) | Guide::EnvFile(_) | Guide::SkillsDir(_)
+                ))
     }
 }
 
@@ -551,6 +583,37 @@ mod tests {
     }
 
     #[test]
+    fn resumes_the_hooked_session_by_id() {
+        let line = |id: &str, session: Option<&str>| by_id(id).unwrap().resume_session_command(session);
+        assert_eq!(
+            line(GEMINI, Some("4f1c-2b")).as_deref(),
+            Some("gemini --resume 4f1c-2b\n")
+        );
+        assert_eq!(
+            line("copilot", Some("ab_1")).as_deref(),
+            Some("copilot --resume=ab_1\n")
+        );
+        assert_eq!(
+            line("opencode", Some("ses_9")).as_deref(),
+            Some("opencode --session ses_9\n")
+        );
+        // An unsafe or missing ID falls back to the latest session.
+        assert_eq!(
+            line("qwen", Some("x; rm -rf ~")).as_deref(),
+            Some("qwen --continue\n")
+        );
+        assert_eq!(line("qwen", None).as_deref(), Some("qwen --continue\n"));
+        // Without hooks there is no ID to use.
+        assert_eq!(
+            line("crush", Some("abc")).as_deref(),
+            Some("crush --continue\n")
+        );
+        for c in ALL.iter().filter(|c| !c.resume_id.is_empty()) {
+            assert!(c.hooks != Hooks::None && !c.resume.is_empty(), "{}", c.id);
+        }
+    }
+
+    #[test]
     fn wraps_only_agents_with_something_to_add() {
         let functions = shell_functions();
         assert!(functions.contains(" claude() {"));
@@ -558,5 +621,7 @@ mod tests {
         assert!(functions.contains(" amp() {"));
         assert!(functions.contains(" opencode() {"));
         assert!(!functions.contains(" kiro-cli() {"));
+        // Crush gets the cozzle skill folder.
+        assert!(functions.contains(" crush() {"));
     }
 }

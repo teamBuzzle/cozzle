@@ -880,6 +880,7 @@ fn an_older_session_file_brings_back_its_two_panes(cx: &mut TestAppContext) {
         repo: None,
         resume: None,
         cont: None,
+        cont_id: None,
         preview: false,
         cursor: None,
         restore: Default::default(),

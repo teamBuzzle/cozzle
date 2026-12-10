@@ -168,16 +168,16 @@ O cozzle reconhece estes agentes quando você os roda em um terminal do cozzle; 
 |---|---|---|---|---|---|---|
 | **Claude Code** | `claude` | O próprio estado e os hooks | Cartão: permitir, negar ou escolher uma opção | Modelo, contexto, limites do plano | A mesma sessão | Sim |
 | **Codex** | `codex` | A saída e as notificações dele | No terminal | Modelo, contexto, limites | A mesma sessão | Sim |
-| **Gemini CLI** | `gemini` | Hooks | No terminal | Modelo, contexto | A última sessão | Com a extensão nas Configurações |
-| **Qwen Code** | `qwen` | Hooks | Cartão: permitir ou negar | Contexto | A última sessão | Uma nota curta ao iniciar |
-| **GitHub Copilot CLI** | `copilot` | Hooks | Cartão: permitir ou negar (modo padrão) | — | A última sessão | — |
-| **OpenCode** | `opencode` | Plugin | Cartão: permitir ou negar | Modelo, contexto | A última sessão | — |
+| **Gemini CLI** | `gemini` | Hooks | No terminal | Modelo, contexto | A mesma sessão | Com a extensão nas Configurações |
+| **Qwen Code** | `qwen` | Hooks | Cartão: permitir ou negar | Contexto | A mesma sessão | Uma nota curta ao iniciar |
+| **GitHub Copilot CLI** | `copilot` | Hooks | Cartão: permitir ou negar (modo padrão) | — | A mesma sessão | Skill do cozzle ao iniciar |
+| **OpenCode** | `opencode` | Plugin | Cartão: permitir ou negar | Modelo, contexto | A mesma sessão | — |
 | **Goose** | `goose` | A saída e a campainha | No terminal | — | A última sessão | Uma nota curta ao iniciar |
 | **Amp** | `amp` | A saída e a campainha | No terminal | — | — | — |
 | **Aider** | `aider` | A saída e a campainha | No terminal | — | A última sessão | — |
 | **Cursor CLI** | `cursor-agent` | A saída, e as notificações depois que você as liga | No terminal | — | A última sessão | — |
 | **Kiro CLI** | `kiro-cli` | A saída, e as notificações depois que você as liga | No terminal | — | A última sessão | — |
-| **Crush** | `crush` | A saída, e as notificações depois que você as liga | No terminal | — | — | — |
+| **Crush** | `crush` | A saída, e as notificações depois que você as liga | No terminal | — | A última sessão | Skill do cozzle ao iniciar |
 
 Os subagentes na barra lateral aparecem para o Claude Code e o Codex. O cozzle entrega os hooks só por arquivos próprios na hora de iniciar e nunca mexe na configuração do seu agente nem no repositório. Como cada um é conectado: [Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels).
 

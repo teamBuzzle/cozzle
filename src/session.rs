@@ -106,6 +106,8 @@ pub struct SavedTab {
     pub resume: Option<(Agent, String)>,
     /// Another agent from the `agent_cli` table that ran here; restored with its documented resume line.
     pub cont: Option<&'static str>,
+    /// The session ID that agent's cozzle hooks reported, so the restart continues that session.
+    pub cont_id: Option<String>,
     /// 편집 탭이 미리보기 탭이었는지.
     pub preview: bool,
     /// 편집 탭의 커서(줄, 칸). 다시 열면 그 자리로 간다.
@@ -225,6 +227,7 @@ fn to_json(saved: &Saved) -> Value {
                 "repo": tab.repo,
                 "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
                 "continue": tab.cont,
+                "continueId": tab.cont_id,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     })
@@ -291,6 +294,10 @@ fn from_json(value: &Value) -> Option<Saved> {
                                 .and_then(crate::agent_cli::by_id)
                                 .filter(|c| c.resume_command().is_some())
                                 .map(|c| c.id),
+                            cont_id: tab["continueId"]
+                                .as_str()
+                                .filter(|id| crate::sessions::safe_id(id))
+                                .map(str::to_owned),
                             preview: tab["preview"].as_bool().unwrap_or(false),
                             cursor: tab["cursor"].as_array().and_then(|c| {
                                 Some((c.first()?.as_u64()? as u32, c.get(1)?.as_u64()? as u32))
@@ -547,6 +554,7 @@ mod tests {
                         repo: None,
                         resume: Some((Agent::Claude, "abc-123".into())),
                         cont: None,
+                        cont_id: None,
                         preview: false,
                         cursor: None,
                         restore: Restore::default(),
@@ -563,6 +571,7 @@ mod tests {
                         repo: None,
                         resume: None,
                         cont: None,
+                        cont_id: None,
                         preview: false,
                         cursor: None,
                         restore: Restore::default(),
@@ -579,6 +588,7 @@ mod tests {
                         repo: None,
                         resume: None,
                         cont: None,
+                        cont_id: None,
                         preview: true,
                         cursor: None,
                         restore: Restore::default(),
@@ -595,6 +605,7 @@ mod tests {
                         repo: Some("/tmp/a/sub".into()),
                         resume: None,
                         cont: Some("gemini"),
+                        cont_id: Some("4f1c-2b".into()),
                         preview: false,
                         cursor: None,
                         restore: Restore::default(),
@@ -653,15 +664,18 @@ mod tests {
         assert_eq!(tabs[0].key.as_deref(), Some("0123456789abcdef"));
         assert_eq!(tabs[1].key, None);
         assert_eq!((tabs[0].cont, tabs[3].cont), (None, Some("gemini")));
+        assert_eq!(tabs[3].cont_id.as_deref(), Some("4f1c-2b"));
         // Only table agents with a documented resume line come back; the line is never read from the file.
         let odd = json!({"workspaces": [{"root": "/a", "tabs": [
             {"kind": "terminal", "continue": "gemini; rm -rf ~"},
             {"kind": "terminal", "continue": "amp"},
-            {"kind": "terminal", "continue": "aider"},
+            {"kind": "terminal", "continue": "aider", "continueId": "a b;c"},
         ]}]});
         let odd = from_json(&odd).unwrap();
         let conts: Vec<_> = odd.workspaces[0].tabs.iter().map(|t| t.cont).collect();
         assert_eq!(conts, vec![None, None, Some("aider")]);
+        // A session ID with shell characters is dropped.
+        assert_eq!(odd.workspaces[0].tabs[2].cont_id, None);
         assert_eq!((tabs[0].id, tabs[1].id), (Some(7), None));
         assert_eq!(tabs[1].url.as_deref(), Some("http://localhost:3000"));
         assert!(!back.workspaces[0].open);
@@ -690,6 +704,7 @@ mod tests {
             repo: None,
             resume: None,
             cont: None,
+            cont_id: None,
             preview: false,
             cursor: Some((12, 3)),
             restore,
@@ -792,6 +807,7 @@ mod tests {
                     repo: None,
                     resume: None,
                     cont: None,
+                    cont_id: None,
                     preview: false,
                     cursor: None,
                     restore: Restore {
