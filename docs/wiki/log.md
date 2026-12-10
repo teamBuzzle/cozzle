@@ -2,6 +2,7 @@
 
 ## 2026-12-10
 
+* **Update**: AI Agents (EN and KO): `cozzle browser press` (keys and shortcuts such as `Meta+A` or `Ctrl+Enter`) runs inside the cozzle skill without a permission prompt. Its key events are synthetic, so they cannot run cozzle's app shortcuts, and passkey requests stay blocked after it.
 * **Update**: Terminal and Cozzle CLI (EN and KO): `cozzle tab close` from an agent closes the tab without the close confirmation, even when a program runs in it; closing a tab yourself still asks. An agent's close is refused while an editor tab has unsaved edits.
 * **Update**: Browser and Cozzle CLI (EN and KO), README (8 languages): `cozzle browser ask` lets an agent ask you to do a step in a browser tab (sign in, a verification code or passkey, a captcha, an approval). The tab shows a bar above its page with the request and **Done** / **Can't do it**, a mark in the tab bar and **Needs you** in the sidebar, and you get a system notification with sound. The command waits until the page shows the `--until`/`--url`/`--gone` condition, you answer, or 10 minutes pass, and exits 0 (done), 1 (skipped) or 2 (timed out). `browser login` points agents at it when no login or two-factor secret is saved.
 * **Fix**: Browser (EN and KO): browser tabs keep their address across a restart. A tab not opened since the last start saved no address, and a tab whose page ended or was still loading could save a blank page; now the last real address is always saved. macOS, Linux and Windows.

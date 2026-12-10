@@ -32,9 +32,12 @@ const DESCRIPTION: &str = "Control the cozzle app that this terminal runs in (CO
 /// 스킬·플러그인 이름. Claude Code에서는 `cozzle:cozzle`이 된다.
 const NAME: &str = "cozzle";
 
-/// 스킬 안에서 권한을 묻지 않고 돌릴 `cozzle` 하위 명령. 읽기·알림만 넣는다.
-/// 명령·스크립트를 돌리거나(`tab run|send|new --run`, `browser eval|call`) 페이지를 움직이거나
-/// 로그인을 다루는 명령은 넣지 않는다 — 그런 것은 사용자의 권한 설정대로 묻는다.
+/// `cozzle` subcommands that run inside the skill without a permission prompt: reads, notifications
+/// and `browser press`. Commands that run commands or scripts (`tab run|send|new --run`,
+/// `browser eval|call`), handle logins or pick page elements are left out and follow the user's
+/// permission settings. `press` is in because a shortcut is part of driving the page and asking for
+/// every key wore users out; its events are synthetic, so the page's own default actions and cozzle's
+/// app shortcuts (which accept only trusted keys) do not run, and passkey requests stay blocked after it.
 /// Claude Code는 `;`·`&&`로 이은 명령을 부분마다 따로 맞춰 보므로 `cozzle tab read; rm …`의 `rm`은 여기에 걸리지 않는다.
 pub const ALLOWED_COMMANDS: &[&str] = &[
     "guide",
@@ -48,6 +51,7 @@ pub const ALLOWED_COMMANDS: &[&str] = &[
     "browser screenshot",
     "browser console",
     "browser network",
+    "browser press",
     "git status",
     "git log",
     "pr status",
@@ -249,12 +253,13 @@ pub fn remove_gemini_extension(home: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// 묻지 않고 도는 명령에 명령 실행·스크립트·로그인·페이지 조작이 끼지 않는다.
+    /// Commands that run without asking never run commands, scripts or logins, and never pick page
+    /// elements; `browser press` is the one page action allowed.
     #[test]
     fn allowed_commands_are_read_only() {
         let risky = [
             "run", "send", "new", "close", "eval", "call", "login", "otp", "fill", "type",
-            "click", "press", "upload", "open", "storage", "cookies", "html", "dialog", "select",
+            "click", "upload", "open", "storage", "cookies", "html", "dialog", "select",
             "drag", "check", "workspace", "rebase",
         ];
         for command in ALLOWED_COMMANDS {
@@ -262,6 +267,7 @@ mod tests {
                 assert!(!risky.contains(&word), "{command}");
             }
         }
+        assert!(allowed_tools().contains("Bash(cozzle browser press:*)"), "key presses do not ask");
         assert!(!allowed_tools().contains("Bash(cozzle:*)"));
         assert!(!allowed_tools().contains("Bash(cozzle *)"));
     }
