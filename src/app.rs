@@ -6810,6 +6810,9 @@ impl CozzleApp {
 
 // ── 가운데: 탭 줄과 본문 ─────────────────────────────────────
 
+/// Width of the scroll buttons at the ends of an overflowing tab strip.
+const STRIP_SCROLL_BUTTON: f32 = 24.;
+
 impl CozzleApp {
     /// 탭 줄. 나눠 보면 칸마다 하나씩 그린다. `range`는 그 칸의 탭 자리, `ends`는
     /// 왼쪽 끝(사이드바 펴기 단추)과 오른쪽 끝(우측 패널 펴기 단추)에 닿는지.
@@ -6820,7 +6823,6 @@ impl CozzleApp {
         ends: [bool; 2],
         cx: &Context<Self>,
     ) -> AnyElement {
-        let ws = &self.workspaces[self.active_workspace];
         let workspace = self.active_workspace;
         // 탭 줄 + 버튼 아래로 펼치는 탭 종류 메뉴.
         let menu_here = self.strip_menu && self.layout().focused == pane;
@@ -6877,6 +6879,7 @@ impl CozzleApp {
                 .child(crate::motion::drop_in(menu, "strip-menu-in"))
         });
 
+        let overflows = self.motion.strip_overflows(pane, range.len());
         let strip = div()
             .relative()
             .h(px(BAR_HEIGHT))
@@ -6901,268 +6904,17 @@ impl CozzleApp {
                 )
             })
             .child(
+                // The meter measures the whole tab area, scroll buttons included, so whether the
+                // tabs overflow does not depend on whether the buttons were shown last frame.
                 div()
                     .flex_1()
                     .min_w(px(0.))
                     .flex()
                     .relative()
                     .child(self.motion.strip_meter(pane))
-                    .on_drag_move(cx.listener(
-                        move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
-                            let range = this.pane_range(pane);
-                            let count = range.len();
-                            let (slot, _) =
-                                tab_motion::fit_tabs(f32::from(event.bounds.size.width), count);
-                            let list = tab_motion::List {
-                                place: RenamePlace::Strip,
-                                pane,
-                                workspace: this.active_workspace,
-                                start: range.start,
-                                scrolled: this.motion.strip_scrolled(pane),
-                            };
-                            this.drag_list(list, &vec![1.; count], slot, event, cx)
-                        },
-                    ))
-                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                        this.drop_on_list(RenamePlace::Strip, pane, dragged, cx)
-                    }))
-                    .child({
-                        let ids: Vec<usize> = ws.tabs[range.clone()].iter().map(|t| t.id).collect();
-                        let offsets = self.motion.offsets(
-                            RenamePlace::Strip,
-                            workspace,
-                            &ids,
-                            &vec![1.; ids.len()],
-                        );
-                        let (slot, fit) = self.motion.slot(pane, ids.len());
-                        let icon_only = fit == tab_motion::TabFit::Icon;
-                        let shown_id = self.layout().pane(pane).and_then(|p| p.active);
-                        // 이 칸에 보이는 탭. 바뀌면 그 탭이 보이게 줄을 굴린다.
-                        let pane_shown = ws.tabs[range.clone()]
-                            .iter()
-                            .enumerate()
-                            .find(|&(_, tab)| Some(tab.id) == shown_id)
-                            .map(|(local, tab)| (local, tab.id));
-                        let scroll = self.motion.strip_scroll(pane, pane_shown);
-                        let tabs: Vec<AnyElement> = ws.tabs[range.clone()]
-                            .iter()
-                            .enumerate()
-                            .map(|(local, tab)| {
-                                let index = range.start + local;
-                                let current = index == self.active_tab;
-                                // 다른 칸에 보이는 탭도 보이는 탭처럼 밝게 둔다.
-                                let shown = current || Some(tab.id) == shown_id;
-                                let visual = tab_visual(tab, 13., cx);
-                                let tab_id = tab.id;
-                                let label = tab_label(tab, cx);
-                                let renaming = self.renaming == Some((tab_id, RenamePlace::Strip));
-                                let lifted = self.motion.lifted(RenamePlace::Strip, tab_id);
-                                let grow = self.motion.grow(tab_id);
-                                let group = SharedString::from(format!("strip-tab-{tab_id}"));
-                                let unread = self.tab_unread(tab_id);
-                                let element = div()
-                                    .id(("tab", tab_id))
-                                    .tooltip(tab_id_tip(&label, tab_id))
-                                    .group(group.clone())
-                                    .flex_1()
-                                    .min_w(px(tab_motion::TAB_ICON_WIDTH * grow))
-                                    .map(|mut t| {
-                                        t.style().flex_grow = Some(grow);
-                                        t
-                                    })
-                                    .when(grow < 1., |t| t.opacity(grow).overflow_hidden())
-                                    .relative()
-                                    .left(px(offsets[local] * slot))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    // 넓으면 이름을 가운데에, 좁으면 왼쪽부터 두고 오른쪽은 닫기 단추 자리로 비운다.
-                                    .map(|t| match fit {
-                                        tab_motion::TabFit::Full => t.justify_center().px(px(30.)),
-                                        tab_motion::TabFit::Narrow => t.pl(px(10.)).pr(px(28.)),
-                                        tab_motion::TabFit::Icon => t.justify_center(),
-                                    })
-                                    .border_l_1()
-                                    .border_color(theme::border())
-                                    .bg(if lifted {
-                                        theme::selection()
-                                    } else if shown {
-                                        theme::background()
-                                    } else {
-                                        theme::tab_inactive()
-                                    })
-                                    .when(!shown, |t| t.border_b_1())
-                                    // 보는 칸의 탭은 진하게, 옆 칸에 보이는 탭은 한 단계 흐리게 적어 포커스를 가린다.
-                                    .text_color(if current {
-                                        theme::text()
-                                    } else if shown {
-                                        rgb(0xC7C7CC)
-                                    } else {
-                                        rgb(0xAEAEB2)
-                                    })
-                                    .when(current, |t| t.font_weight(FontWeight::SEMIBOLD))
-                                    // 칸이 둘 이상이면 키보드가 있는 칸의 탭 위에 강조선을 둔다.
-                                    .when(current && many, |t| {
-                                        t.child(
-                                            div()
-                                                .absolute()
-                                                .top_0()
-                                                .left_0()
-                                                .right_0()
-                                                .h(px(2.))
-                                                .bg(theme::accent()),
-                                        )
-                                    })
-                                    .children(self.browser_ask_stripe(tab_id))
-                                    .on_click(cx.listener(
-                                        move |this, event: &ClickEvent, window, cx| {
-                                            this.select_tab(workspace, index);
-                                            if event.click_count() >= 2 {
-                                                if !this.pin_tab(tab_id) {
-                                                    this.start_rename(
-                                                        tab_id,
-                                                        RenamePlace::Strip,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }
-                                            } else {
-                                                this.focus_active(window, cx);
-                                            }
-                                            cx.notify();
-                                        },
-                                    ))
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                            let entries = this.tab_menu(
-                                                workspace,
-                                                index,
-                                                RenamePlace::Strip,
-                                                cx,
-                                            );
-                                            this.open_menu(event.position, entries, cx);
-                                        }),
-                                    )
-                                    .on_drag(
-                                        DraggedTab {
-                                            id: tab_id,
-                                            workspace,
-                                            index,
-                                            pane,
-                                            place: RenamePlace::Strip,
-                                            label: label.clone(),
-                                        },
-                                        {
-                                            let motion = self.motion.preview_source();
-                                            move |tab, grab, _, cx| {
-                                                motion.preview(tab.label.clone(), grab, cx)
-                                            }
-                                        },
-                                    )
-                                    .when(self.show_hints.is_some() && index < 10, |t| {
-                                        t.children(self.held_badge(&tr_args(
-                                            "shortcuts.select_tab",
-                                            &[("n", &(index + 1))],
-                                        )))
-                                    })
-                                    // 아이콘만 남으면 보는 탭과 포인터를 올린 탭은 아이콘 자리에 닫기 단추를 보인다.
-                                    .child(div().flex_none().flex().child(visual).when(
-                                        icon_only && !renaming,
-                                        |d| {
-                                            if current {
-                                                d.invisible()
-                                            } else {
-                                                d.group_hover(group.clone(), |s| s.invisible())
-                                            }
-                                        },
-                                    ))
-                                    .children(self.browser_ask_dot(tab_id))
-                                    .when(renaming, |t| {
-                                        t.child(
-                                            div().w(px(140.)).child(Input::new(&self.rename_input)),
-                                        )
-                                    })
-                                    .when(!renaming && !icon_only, |t| {
-                                        t.child(
-                                            div()
-                                                .min_w(px(0.))
-                                                .truncate()
-                                                .when(tab.preview, |d| {
-                                                    d.italic().text_color(theme::text_muted())
-                                                })
-                                                .child(label),
-                                        )
-                                    })
-                                    // 읽지 않은 알림 수는 닫기 단추 자리에 둔다. 그 탭에 포인터를 올리면 닫기 단추가 된다.
-                                    .when(unread > 0 && !icon_only, |t| {
-                                        t.child(
-                                            div()
-                                                .absolute()
-                                                .right(px(6.))
-                                                .size(px(20.))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .group_hover(group.clone(), |s| s.invisible())
-                                                .child(unread_badge(unread)),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .id(("close-tab", index))
-                                            .tooltip(tip(tr("common.close_tab")))
-                                            .absolute()
-                                            .size(px(20.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(px(5.))
-                                            .map(|d| {
-                                                if !icon_only && unread > 0 {
-                                                    d.right(px(6.))
-                                                        .invisible()
-                                                        .group_hover(group.clone(), |s| s.visible())
-                                                } else if !icon_only {
-                                                    d.right(px(6.))
-                                                        .invisible()
-                                                        .group_hover("tab-strip", |s| s.visible())
-                                                } else if current && !renaming {
-                                                    d.left(px((slot - 20.) / 2.))
-                                                } else {
-                                                    d.left(px((slot - 20.) / 2.))
-                                                        .invisible()
-                                                        .group_hover(group.clone(), |s| s.visible())
-                                                }
-                                            })
-                                            .hover(|s| s.bg(theme::selection()))
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                cx.stop_propagation();
-                                                this.close_tab(index);
-                                                this.focus_active(window, cx);
-                                                cx.notify();
-                                            }))
-                                            .child(icon("x", 10., theme::text_muted())),
-                                    );
-                                // 끄는 탭은 비켜 가는 다른 탭 위에 그린다.
-                                if lifted {
-                                    deferred(element).into_any_element()
-                                } else {
-                                    element.into_any_element()
-                                }
-                            })
-                            .collect();
-                        self.motion.saw_tabs(ids.into_iter());
-                        // 아이콘만으로도 넘치면 탭을 숨기거나 겹치지 않고 줄을 가로로 굴린다(휠·트랙패드).
-                        div()
-                            .id(("strip-tabs", pane))
-                            .size_full()
-                            .flex()
-                            .overflow_x_scroll()
-                            .track_scroll(&scroll)
-                            .children(tabs)
-                    })
-                    .children(self.motion.insert_marker(pane)),
+                    .when(overflows, |d| d.child(self.strip_scroll_button(pane, false, cx)))
+                    .child(self.render_strip_tabs(pane, range, many, cx))
+                    .when(overflows, |d| d.child(self.strip_scroll_button(pane, true, cx))),
             )
             .child(
                 keyed(
@@ -7205,6 +6957,290 @@ impl CozzleApp {
             .group("tab-strip")
             .when(menu_here, |s| s.children(strip_menu.map(deferred)));
         strip.into_any_element()
+    }
+
+    /// A scroll button at one end of an overflowing tab strip; dimmed when that end is reached.
+    fn strip_scroll_button(&self, pane: usize, forward: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let (at_start, at_end) = self.motion.strip_at_ends(pane);
+        let at_this_end = if forward { at_end } else { at_start };
+        let (id, name, label) = if forward {
+            ("strip-scroll-right", "chevron-right", "app.strip.scroll_right")
+        } else {
+            ("strip-scroll-left", "chevron-left", "app.strip.scroll_left")
+        };
+        div()
+            .id((id, pane))
+            .tooltip(tip(tr(label)))
+            .w(px(STRIP_SCROLL_BUTTON))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .border_b_1()
+            .when(forward, |d| d.border_l_1())
+            .border_color(theme::border())
+            .bg(theme::tab_inactive())
+            .hover(|s| s.bg(theme::selection()))
+            .when(at_this_end, |d| d.opacity(0.4))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.motion.scroll_strip_page(pane, forward);
+                cx.notify();
+            }))
+            .child(icon(name, 12., theme::text_muted()))
+    }
+
+    /// The scrolling row of tabs of one pane's strip.
+    fn render_strip_tabs(
+        &self,
+        pane: usize,
+        range: std::ops::Range<usize>,
+        many: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let ws = &self.workspaces[self.active_workspace];
+        let workspace = self.active_workspace;
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .relative()
+            .on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                    let range = this.pane_range(pane);
+                    let count = range.len();
+                    let (slot, _) =
+                        tab_motion::fit_tabs(f32::from(event.bounds.size.width), count);
+                    let list = tab_motion::List {
+                        place: RenamePlace::Strip,
+                        pane,
+                        workspace: this.active_workspace,
+                        start: range.start,
+                        scrolled: this.motion.strip_scrolled(pane),
+                    };
+                    this.drag_list(list, &vec![1.; count], slot, event, cx)
+                },
+            ))
+            .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                this.drop_on_list(RenamePlace::Strip, pane, dragged, cx)
+            }))
+            .child({
+                let ids: Vec<usize> = ws.tabs[range.clone()].iter().map(|t| t.id).collect();
+                let offsets = self.motion.offsets(
+                    RenamePlace::Strip,
+                    workspace,
+                    &ids,
+                    &vec![1.; ids.len()],
+                );
+                let (slot, fit) = self.motion.slot(pane, ids.len());
+                let shown_id = self.layout().pane(pane).and_then(|p| p.active);
+                let pane_shown = shown_id.filter(|id| ids.contains(id));
+                let scroll = self.motion.strip_scroll(pane, &ids, pane_shown);
+                let tabs: Vec<AnyElement> = ws.tabs[range.clone()]
+                    .iter()
+                    .enumerate()
+                    .map(|(local, tab)| {
+                        let index = range.start + local;
+                        let current = index == self.active_tab;
+                        // 다른 칸에 보이는 탭도 보이는 탭처럼 밝게 둔다.
+                        let shown = current || Some(tab.id) == shown_id;
+                        let visual = tab_visual(tab, 13., cx);
+                        let tab_id = tab.id;
+                        let label = tab_label(tab, cx);
+                        let renaming = self.renaming == Some((tab_id, RenamePlace::Strip));
+                        let lifted = self.motion.lifted(RenamePlace::Strip, tab_id);
+                        let grow = self.motion.grow(tab_id);
+                        let group = SharedString::from(format!("strip-tab-{tab_id}"));
+                        let unread = self.tab_unread(tab_id);
+                        let element = div()
+                            .id(("tab", tab_id))
+                            .tooltip(tab_id_tip(&label, tab_id))
+                            .group(group.clone())
+                            .flex_1()
+                            .min_w(px(tab_motion::TAB_MIN_WIDTH * grow))
+                            .map(|mut t| {
+                                t.style().flex_grow = Some(grow);
+                                t
+                            })
+                            .when(grow < 1., |t| t.opacity(grow).overflow_hidden())
+                            .relative()
+                            .left(px(offsets[local] * slot))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            // Wide: the name in the middle. Narrow: icon at the left, the name
+                            // truncated after it, and the right end kept for the close button.
+                            .map(|t| match fit {
+                                tab_motion::TabFit::Full => t.justify_center().px(px(30.)),
+                                tab_motion::TabFit::Narrow => t.pl(px(10.)).pr(px(28.)),
+                            })
+                            .border_l_1()
+                            .border_color(theme::border())
+                            .bg(if lifted {
+                                theme::selection()
+                            } else if shown {
+                                theme::background()
+                            } else {
+                                theme::tab_inactive()
+                            })
+                            .when(!shown, |t| t.border_b_1())
+                            // 보는 칸의 탭은 진하게, 옆 칸에 보이는 탭은 한 단계 흐리게 적어 포커스를 가린다.
+                            .text_color(if current {
+                                theme::text()
+                            } else if shown {
+                                rgb(0xC7C7CC)
+                            } else {
+                                rgb(0xAEAEB2)
+                            })
+                            .when(current, |t| t.font_weight(FontWeight::SEMIBOLD))
+                            // 칸이 둘 이상이면 키보드가 있는 칸의 탭 위에 강조선을 둔다.
+                            .when(current && many, |t| {
+                                t.child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .right_0()
+                                        .h(px(2.))
+                                        .bg(theme::accent()),
+                                )
+                            })
+                            .children(self.browser_ask_stripe(tab_id))
+                            .on_click(cx.listener(
+                                move |this, event: &ClickEvent, window, cx| {
+                                    this.select_tab(workspace, index);
+                                    if event.click_count() >= 2 {
+                                        if !this.pin_tab(tab_id) {
+                                            this.start_rename(
+                                                tab_id,
+                                                RenamePlace::Strip,
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    } else {
+                                        this.focus_active(window, cx);
+                                    }
+                                    cx.notify();
+                                },
+                            ))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                    let entries = this.tab_menu(
+                                        workspace,
+                                        index,
+                                        RenamePlace::Strip,
+                                        cx,
+                                    );
+                                    this.open_menu(event.position, entries, cx);
+                                }),
+                            )
+                            .on_drag(
+                                DraggedTab {
+                                    id: tab_id,
+                                    workspace,
+                                    index,
+                                    pane,
+                                    place: RenamePlace::Strip,
+                                    label: label.clone(),
+                                },
+                                {
+                                    let motion = self.motion.preview_source();
+                                    move |tab, grab, _, cx| {
+                                        motion.preview(tab.label.clone(), grab, cx)
+                                    }
+                                },
+                            )
+                            .when(self.show_hints.is_some() && index < 10, |t| {
+                                t.children(self.held_badge(&tr_args(
+                                    "shortcuts.select_tab",
+                                    &[("n", &(index + 1))],
+                                )))
+                            })
+                            .child(div().flex_none().flex().child(visual))
+                            .children(self.browser_ask_dot(tab_id))
+                            .when(renaming, |t| {
+                                t.child(
+                                    div().w(px(140.)).child(Input::new(&self.rename_input)),
+                                )
+                            })
+                            .when(!renaming, |t| {
+                                t.child(
+                                    div()
+                                        .min_w(px(0.))
+                                        .truncate()
+                                        .when(tab.preview, |d| {
+                                            d.italic().text_color(theme::text_muted())
+                                        })
+                                        .child(label),
+                                )
+                            })
+                            // The unread count sits where the close button goes; hovering the tab
+                            // swaps it for the close button. The shown tab always has the button.
+                            .when(unread > 0 && !current, |t| {
+                                t.child(
+                                    div()
+                                        .absolute()
+                                        .right(px(6.))
+                                        .size(px(20.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .group_hover(group.clone(), |s| s.invisible())
+                                        .child(unread_badge(unread)),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id(("close-tab", index))
+                                    .tooltip(tip(tr("common.close_tab")))
+                                    .absolute()
+                                    .right(px(6.))
+                                    .size(px(20.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(5.))
+                                    // Always on the shown tab. On others it shows on hover: over the
+                                    // whole strip when tabs are wide, over that tab when narrow.
+                                    .when(!current, |d| {
+                                        let hover_tab = unread > 0 || fit == tab_motion::TabFit::Narrow;
+                                        let hover_group = if hover_tab {
+                                            group.clone()
+                                        } else {
+                                            SharedString::from("tab-strip")
+                                        };
+                                        d.invisible().group_hover(hover_group, |s| s.visible())
+                                    })
+                                    .hover(|s| s.bg(theme::selection()))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.close_tab(index);
+                                        this.focus_active(window, cx);
+                                        cx.notify();
+                                    }))
+                                    .child(icon("x", 10., theme::text_muted())),
+                            );
+                        // 끄는 탭은 비켜 가는 다른 탭 위에 그린다.
+                        if lifted {
+                            deferred(element).into_any_element()
+                        } else {
+                            element.into_any_element()
+                        }
+                    })
+                    .collect();
+                self.motion.saw_tabs(ids.into_iter());
+                // When tabs at their minimum width overflow, the row scrolls sideways (wheel, trackpad,
+                // scroll buttons) instead of hiding or overlapping tabs.
+                div()
+                    .id(("strip-tabs", pane))
+                    .size_full()
+                    .flex()
+                    .overflow_x_scroll()
+                    .track_scroll(&scroll)
+                    .children(tabs)
+            })
+            .children(self.motion.insert_marker(pane))
     }
 
     fn render_main(&self, cx: &Context<Self>) -> impl IntoElement {

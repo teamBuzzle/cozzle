@@ -39,35 +39,37 @@ pub(super) struct List {
     pub scrolled: f32,
 }
 
-/// 탭 줄 탭 한 칸의 모양. 좁아질수록 이름을 줄이고, 더 좁으면 아이콘만 남긴다.
+/// The shape of one tab in the tab strip. A narrower tab truncates its name; it never gets
+/// narrower than `TAB_MIN_WIDTH`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum TabFit {
-    /// 이름을 가운데에 두고 닫기 단추 자리를 양쪽에 둔다.
+    /// The name in the middle, with room for the close button on both sides.
     Full,
-    /// 이름을 왼쪽부터 두고 잘라 보인다.
+    /// Icon at the left, the name truncated after it, the close button at the right edge.
     Narrow,
-    /// 아이콘만. 닫기 단추는 보는 탭과 포인터를 올린 탭에만.
-    Icon,
 }
 
-/// 이보다 넓으면 `Full`.
+/// Wider than this is `Full`.
 pub(super) const TAB_FULL_WIDTH: f32 = 128.;
-/// 이보다 좁으면 아이콘만(`Icon`).
-const TAB_LABEL_WIDTH: f32 = 72.;
-/// 탭이 이보다 좁아지지 않는다. 모두 이 넓이로도 넘치면 탭 줄을 가로로 굴린다.
-pub(super) const TAB_ICON_WIDTH: f32 = 36.;
+/// Tabs never get narrower than this (icon, a few letters and the close button). When every tab
+/// at this width still does not fit, the strip scrolls sideways.
+pub(super) const TAB_MIN_WIDTH: f32 = 88.;
 
-/// 탭 줄 넓이에 탭 `count`개를 고르게 나눈 한 칸의 넓이와 모양.
+/// The width and shape of one slot when `count` tabs share a strip `strip` points wide.
 pub(super) fn fit_tabs(strip: f32, count: usize) -> (f32, TabFit) {
-    let width = (strip / count.max(1) as f32).max(TAB_ICON_WIDTH);
+    let width = (strip / count.max(1) as f32).max(TAB_MIN_WIDTH);
     let fit = if width >= TAB_FULL_WIDTH {
         TabFit::Full
-    } else if width >= TAB_LABEL_WIDTH {
-        TabFit::Narrow
     } else {
-        TabFit::Icon
+        TabFit::Narrow
     };
     (width, fit)
+}
+
+/// Whether `count` tabs at the minimum width overflow a strip `strip` points wide. An unmeasured
+/// strip (0 before the first frame) does not overflow.
+pub(super) fn strip_overflows(strip: f32, count: usize) -> bool {
+    strip > 0. && count as f32 * TAB_MIN_WIDTH > strip
 }
 
 /// 탭 목록 밖으로 끌어 나갔을 때 포인터를 따라다니는 반투명한 작은 탭.
@@ -196,14 +198,28 @@ pub(super) struct Motion {
     strip_width: RefCell<HashMap<usize, Rc<Cell<f32>>>>,
     /// 칸별 탭 줄의 가로 스크롤. 탭이 아이콘만으로도 넘칠 때 굴린다.
     strip_scroll: RefCell<HashMap<usize, ScrollHandle>>,
-    /// 칸별로 지난번 보이게 굴린 탭 id와 그 탭이 다 커졌는지. 보는 탭이 바뀌면 그 탭이 보이게 굴린다.
-    strip_shown: RefCell<HashMap<usize, (usize, bool)>>,
+    /// Per pane, what the strip keeps in view (see `StripFollow`).
+    strip_shown: RefCell<HashMap<usize, StripFollow>>,
     /// 시스템의 "동작 줄이기". 켜져 있으면 자리를 바로 옮긴다.
     reduce: Cell<bool>,
     /// 다른 칸 탭을 끌어올 때 그 칸 탭 줄의 탭 수. 놓을 자리 표시의 위치를 잡는다.
     foreign_count: Cell<usize>,
     /// 지금까지 본 가장 큰 탭 id. 이보다 큰 탭은 새로 생긴 탭이라 폭을 키우며 들어온다.
     newest: Cell<Option<usize>>,
+}
+
+/// The tab a pane's strip keeps scrolled into view: the shown tab, or a tab that just opened.
+#[derive(Clone, Copy, PartialEq)]
+struct StripFollow {
+    /// The tab kept in view.
+    tab: usize,
+    /// The pane's shown tab at that time; when it changes, the strip follows it instead.
+    shown: Option<usize>,
+    /// Whether `tab` had finished growing in, so no more scrolling is needed.
+    settled: bool,
+    /// The strip's visible width then. When it changes (the window resizes, the scroll buttons
+    /// appear), the strip scrolls `tab` into view again.
+    view: f32,
 }
 
 /// 항목 `from`을 `to` 자리로 옮겼을 때 모델 순서 각 항목의 시작 자리.
@@ -304,23 +320,71 @@ impl Motion {
         fit_tabs(self.width(pane).get(), count)
     }
 
-    /// 탭 줄의 가로 스크롤. 보는 탭(`shown`, 목록 안 자리와 id)이 바뀌었으면 그 탭이 보이게 굴린다.
-    /// 새 탭은 폭을 키우며 들어오므로 다 커질 때까지, 그리고 다 큰 뒤 한 번 더 굴린다.
-    pub fn strip_scroll(&self, pane: usize, shown: Option<(usize, usize)>) -> ScrollHandle {
+    /// The strip's sideways scroll. `ids` are the pane's tabs in order and `shown` the one it
+    /// shows. When the shown tab changes or a tab opens (even in the background), the strip scrolls
+    /// it into view; it does not change which tab is shown or focused. A new tab grows in, so the
+    /// strip scrolls until it is fully grown.
+    /// Call it before `grow`, which marks new tabs as seen.
+    pub fn strip_scroll(&self, pane: usize, ids: &[usize], shown: Option<usize>) -> ScrollHandle {
         let handle = self.scroll(pane);
-        if let Some((local, id)) = shown {
-            let growing = self.newest.get().is_some_and(|newest| id > newest)
-                || self
-                    .slides
-                    .borrow()
-                    .get(&(2, id))
-                    .is_some_and(|s| s.moving(Instant::now()));
-            let before = self.strip_shown.borrow_mut().insert(pane, (id, !growing));
-            if before != Some((id, true)) {
-                handle.scroll_to_item(local);
-            }
+        let newest = self.newest.get();
+        let opened = ids
+            .iter()
+            .copied()
+            .filter(|&id| newest.is_some_and(|newest| id > newest))
+            .max();
+        let before = self.strip_shown.borrow().get(&pane).copied();
+        let tab = match (opened, before) {
+            (Some(id), _) => Some(id),
+            (None, Some(b)) if b.shown == shown && ids.contains(&b.tab) => Some(b.tab),
+            _ => shown,
+        };
+        let Some(tab) = tab else {
+            return handle;
+        };
+        let growing = opened == Some(tab)
+            || self
+                .slides
+                .borrow()
+                .get(&(2, tab))
+                .is_some_and(|s| s.moving(Instant::now()));
+        let view = f32::from(handle.bounds().size.width);
+        let follow = StripFollow {
+            tab,
+            shown,
+            settled: !growing,
+            view,
+        };
+        self.strip_shown.borrow_mut().insert(pane, follow);
+        let already_in_view = before.is_some_and(|b| b.tab == tab && b.settled && b.view == view);
+        if let (false, Some(local)) = (already_in_view, ids.iter().position(|&id| id == tab)) {
+            handle.scroll_to_item(local);
         }
         handle
+    }
+
+    /// Whether this pane's tabs overflow its strip at the minimum width (the scroll buttons show).
+    pub fn strip_overflows(&self, pane: usize, count: usize) -> bool {
+        strip_overflows(self.width(pane).get(), count)
+    }
+
+    /// Scrolls the strip about one view toward the end (`forward`) or the start, from a scroll button.
+    pub fn scroll_strip_page(&self, pane: usize, forward: bool) {
+        let handle = self.scroll(pane);
+        let view = f32::from(handle.bounds().size.width);
+        let page = (view - TAB_MIN_WIDTH).max(TAB_MIN_WIDTH);
+        let max = f32::from(handle.max_offset().x);
+        let offset = handle.offset();
+        let x = f32::from(offset.x) + if forward { -page } else { page };
+        handle.set_offset(point(px(x.clamp(-max, 0.)), offset.y));
+    }
+
+    /// Whether the strip is scrolled to its start and to its end, for dimming the scroll buttons.
+    pub fn strip_at_ends(&self, pane: usize) -> (bool, bool) {
+        let handle = self.scroll(pane);
+        let x = f32::from(handle.offset().x);
+        let max = f32::from(handle.max_offset().x);
+        (x >= 0., x <= -max)
     }
 
     /// 탭 줄을 굴린 만큼(포인트, 앞으로 굴렸으면 음수).
@@ -727,19 +791,21 @@ mod tests {
     }
 
     #[test]
-    fn tabs_shrink_then_drop_label_then_scroll() {
-        use super::{TAB_ICON_WIDTH, TabFit, fit_tabs};
-        // 넓으면 고르게 나눠 이름을 다 보인다.
+    fn tabs_shrink_to_the_minimum_then_scroll() {
+        use super::{TAB_MIN_WIDTH, TabFit, fit_tabs, strip_overflows};
+        // Wide: split evenly with the whole name.
         assert_eq!(fit_tabs(800., 4), (200., TabFit::Full));
         assert_eq!(fit_tabs(800., 6).1, TabFit::Full);
-        // 좁아지면 이름을 줄이고, 더 좁으면 아이콘만 남긴다.
+        // Narrower: the name truncates.
         assert_eq!(fit_tabs(800., 8), (100., TabFit::Narrow));
-        assert_eq!(fit_tabs(800., 16), (50., TabFit::Icon));
-        // 아이콘만으로도 넘치면 최소 넓이에서 멈춘다(줄은 가로로 굴린다).
-        assert_eq!(fit_tabs(800., 40), (TAB_ICON_WIDTH, TabFit::Icon));
-        assert!(fit_tabs(800., 40).0 * 40. > 800.);
-        // 탭이 없거나 줄을 아직 재지 않았어도 넓이가 0이 되지 않는다.
-        assert_eq!(fit_tabs(0., 0).0, TAB_ICON_WIDTH);
+        // Never narrower than the minimum; the strip scrolls instead.
+        assert_eq!(fit_tabs(800., 16), (TAB_MIN_WIDTH, TabFit::Narrow));
+        assert_eq!(fit_tabs(800., 40), (TAB_MIN_WIDTH, TabFit::Narrow));
+        assert!(!strip_overflows(800., 9));
+        assert!(strip_overflows(800., 10));
+        // An unmeasured strip neither collapses tabs nor shows scroll buttons.
+        assert_eq!(fit_tabs(0., 0).0, TAB_MIN_WIDTH);
+        assert!(!strip_overflows(0., 40));
     }
 
     #[test]
@@ -899,5 +965,144 @@ mod ui_tests {
         let sizes = app.read(cx, |a, _| a.sidebar_sizes(0));
         assert_eq!(sizes.len(), 3);
         assert!(sizes.iter().all(|s| *s == sizes[0]), "no subagents: equal rows {sizes:?}");
+    }
+
+    const MANY_TABS: usize = 20;
+
+    /// The app with more tabs than fit the strip, once every tab has grown in and the strip has
+    /// stopped following the newest one.
+    fn many_tabs(cx: &mut TestAppContext, repo: &test_ui::Repo) -> (AppWindow, usize) {
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        for _ in 1..MANY_TABS {
+            app.dispatch(cx, NewTerminal);
+        }
+        let pane = app.read(cx, |a, _| a.layout().focused);
+        test_ui::wait_until(cx, app.window, |cx| {
+            app.read(cx, move |a, _| {
+                let handle = a.motion.scroll(pane);
+                let settled = a.motion.strip_shown.borrow().get(&pane).is_some_and(|f| f.settled);
+                settled
+                    && (0..MANY_TABS).all(|i| {
+                        handle
+                            .bounds_for_item(i)
+                            .is_some_and(|b| f32::from(b.size.width) >= super::TAB_MIN_WIDTH - 0.5)
+                    })
+            })
+        });
+        (app, pane)
+    }
+
+    /// The strip's viewport and where tab `local` is on screen (its laid-out bounds moved by the scroll).
+    fn tab_bounds(
+        app: &AppWindow,
+        cx: &mut TestAppContext,
+        pane: usize,
+        local: usize,
+    ) -> (gpui_kit::Bounds<gpui_kit::Pixels>, gpui_kit::Bounds<gpui_kit::Pixels>) {
+        app.read(cx, move |a, _| {
+            let handle = a.motion.scroll(pane);
+            let tab = handle.bounds_for_item(local).expect("tab laid out");
+            (handle.bounds(), tab + handle.offset())
+        })
+    }
+
+    fn is_in_view(app: &AppWindow, cx: &mut TestAppContext, pane: usize, local: usize) -> bool {
+        let (view, tab) = tab_bounds(app, cx, pane, local);
+        view.left() <= tab.left() + gpui_kit::px(0.5) && tab.right() <= view.right() + gpui_kit::px(0.5)
+    }
+
+    fn click(app: &AppWindow, cx: &mut TestAppContext, at: gpui_kit::Point<gpui_kit::Pixels>) {
+        use gpui_kit::{AppContext as _, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+        cx.update_window(app.window, |_, window, cx| {
+            let down = MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            };
+            window.dispatch_event(down.to_platform_input(), cx);
+            let up = MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            };
+            window.dispatch_event(up.to_platform_input(), cx);
+        })
+        .expect("window is open");
+        test_ui::settle(cx, app.window);
+    }
+
+    #[gpui_kit::test]
+    fn many_tabs_hold_the_minimum_width_and_scroll_with_buttons(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("strip-overflow");
+        let (app, pane) = many_tabs(cx, &repo);
+        let (overflows, strip) = app.read(cx, move |a, _| {
+            (a.motion.strip_overflows(pane, MANY_TABS), a.motion.width(pane).get())
+        });
+        assert!(overflows, "{MANY_TABS} tabs overflow a {strip}pt strip");
+        // The scroll buttons take their room at both ends of the strip.
+        let (view, _) = tab_bounds(&app, cx, pane, 0);
+        let buttons = strip - f32::from(view.size.width);
+        assert!((buttons - 2. * super::super::STRIP_SCROLL_BUTTON).abs() < 1., "{buttons}");
+        // The newest tab is shown and scrolled into view; the first is scrolled out.
+        assert!(is_in_view(&app, cx, pane, MANY_TABS - 1));
+        assert!(!is_in_view(&app, cx, pane, 0));
+        // The left button scrolls back toward the start.
+        let before = app.read(cx, move |a, _| a.motion.strip_scrolled(pane));
+        app.act(cx, move |a, _, _| a.motion.scroll_strip_page(pane, false));
+        let after = app.read(cx, move |a, _| a.motion.strip_scrolled(pane));
+        assert!(after > before, "{before} -> {after}");
+        // Switching to a tab scrolled out of view scrolls it back in.
+        app.act(cx, |a, _, _| a.select_tab(0, 0));
+        test_ui::settle(cx, app.window);
+        assert!(is_in_view(&app, cx, pane, 0));
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_opened_in_the_background_is_scrolled_into_view_without_being_shown(
+        cx: &mut TestAppContext,
+    ) {
+        let repo = test_ui::Repo::new("strip-background");
+        let (app, pane) = many_tabs(cx, &repo);
+        app.act(cx, |a, _, _| a.select_tab(0, 0));
+        test_ui::settle(cx, app.window);
+        assert!(!is_in_view(&app, cx, pane, MANY_TABS - 1));
+        app.command(cx, None, &["tab", "new"]).expect("tab new answers");
+        test_ui::wait_until(cx, app.window, |cx| {
+            app.read(cx, move |a, _| {
+                a.motion.strip_shown.borrow().get(&pane).is_some_and(|f| f.settled)
+            })
+        });
+        assert!(is_in_view(&app, cx, pane, MANY_TABS));
+        assert_eq!(app.read(cx, |a, _| a.active_tab), 0, "the shown tab stays");
+    }
+
+    #[gpui_kit::test]
+    fn a_few_tabs_show_no_scroll_buttons(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("strip-fits");
+        let (app, _) = three_tabs(cx, &repo);
+        let pane = app.read(cx, |a, _| a.layout().focused);
+        let (overflows, strip) =
+            app.read(cx, move |a, _| (a.motion.strip_overflows(pane, 3), a.motion.width(pane).get()));
+        assert!(!overflows);
+        let (view, _) = tab_bounds(&app, cx, pane, 0);
+        assert!((strip - f32::from(view.size.width)).abs() < 1., "no buttons take room");
+    }
+
+    #[gpui_kit::test]
+    fn a_narrow_tab_has_its_close_button_at_the_right_edge(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("strip-close");
+        let (app, pane) = many_tabs(cx, &repo);
+        let last = MANY_TABS - 1;
+        let (_, tab) = tab_bounds(&app, cx, pane, last);
+        let middle_y = tab.center().y;
+        // The middle of a narrow tab is not the close button: clicking it keeps the tab.
+        click(&app, cx, gpui_kit::point(tab.center().x, middle_y));
+        assert_eq!(app.read(cx, |a, _| a.workspaces[0].tabs.len()), MANY_TABS);
+        // The shown tab's close button sits 6pt in from its right edge (20pt wide).
+        click(&app, cx, gpui_kit::point(tab.right() - gpui_kit::px(16.), middle_y));
+        assert_eq!(app.read(cx, |a, _| a.workspaces[0].tabs.len()), MANY_TABS - 1);
     }
 }

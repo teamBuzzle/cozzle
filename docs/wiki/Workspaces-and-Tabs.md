@@ -141,9 +141,9 @@ Tab icons follow the content. A browser tab shows the page favicon. A terminal t
 
 When the tab bar gets crowded, tabs share its width evenly and shrink:
 
-1. Narrower tabs cut their name short with `…`.
-2. Below about 72 px, a tab shows only its icon. The × appears in place of the icon on the tab you are viewing and on the tab under the pointer.
-3. When even icon-only tabs (36 px) do not fit, the tab bar scrolls sideways. Scroll with the mouse wheel or the trackpad. Switching tabs scrolls the tab you switch to into view. No tab is hidden or overlapped.
+1. Narrower tabs keep the icon at the left and cut their name short with `…`. The × stays at the right edge: always on the tab you are viewing, and on other narrow tabs when the pointer is over them.
+2. Tabs never get narrower than 88 px. When they still do not fit, the tab bar scrolls sideways, and scroll buttons (‹ and ›) appear at both ends; each click moves about one view. You can also scroll with the mouse wheel or the trackpad.
+3. Switching tabs, with a click or a shortcut, scrolls the tab you switch to into view. A new tab is scrolled into view too, even one opened in the background, without changing the tab you are viewing. No tab is hidden or overlapped.
 
 Dragging to reorder and the **+** button work the same in every case.[^app]
 

@@ -378,6 +378,8 @@
   "app.settings_tab.terminal": "Terminal",
   "app.settings_tab.general": "Allgemein",
   "app.sidebar.new_tab": "Neuer Tab",
+  "app.strip.scroll_left": "Tabs nach links scrollen",
+  "app.strip.scroll_right": "Tabs nach rechts scrollen",
   "app.site_data.clear": "Löschen…",
   "app.site_data.clear_failed": "Websitedaten konnten nicht gelöscht werden",
   "app.site_data.cleared": "Websitedaten gelöscht",
