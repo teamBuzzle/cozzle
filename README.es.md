@@ -57,6 +57,7 @@ Es un entorno de desarrollo agéntico (ADE, Agentic Development Environment) que
         <li>Tamaños de dispositivo para móvil, tableta, PC y TV, y herramientas de página (WebMCP) cuando un sitio las ofrece a los agentes.</li>
         <li>Los inicios de sesión guardados se quedan en el Llavero de macOS, o en un almacén cifrado en Linux y Windows. Los agentes pueden rellenarlos en el sitio exacto pero nunca los ven, y cuando inicias sesión a mano una barra te ofrece guardar la contraseña.</li>
         <li>Solo tú puedes iniciar una solicitud de llave de acceso, nunca un agente. En macOS hace falta una compilación con el permiso de llaves de acceso de Apple, que las versiones actuales no tienen.</li>
+        <li>Cuando un agente necesita que inicies sesión, escribas un código o resuelvas un captcha, la pestaña del navegador lo indica en una barra sobre la página, con los botones Hecho y No puedo, una marca en la pestaña y una notificación con sonido.</li>
         <li>La barra de direcciones abre direcciones y archivos locales, y busca con el motor que elijas. Las descargas van a tu carpeta Descargas.</li>
         <li>Extensiones (macOS 15.4 o posterior, Windows) y scripts de usuario que solo instalas tú, inspector web, zoom, página de inicio, impresión en macOS y diálogos de página como tarjeta en su propia pestaña, para que las demás sigan utilizables.</li>
       </ul>

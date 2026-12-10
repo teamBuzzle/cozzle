@@ -803,6 +803,10 @@ pub struct Browser {
     /// The last address the web view reported. Kept for when its page process ends and the web view
     /// reports no address, so the address bar and saved tabs keep it and the page can be reloaded.
     last_url: String,
+    /// Drawings (`browser draw`) on the page at `drawn_at`, saved with the tab and drawn again when
+    /// that page loads anew (reload, restart). Moving to another page drops them.
+    drawings: Vec<serde_json::Value>,
+    drawn_at: String,
     /// The page process ended while the tab was hidden; reload when it is shown.
     page_ended: bool,
     /// When this tab last reloaded a lost page, for the loop guard (`may_reload_lost_page`).
@@ -890,6 +894,9 @@ impl Browser {
             move |builder| {
                 let builder = crate::extensions::with_extensions(builder)
                     .with_url("about:blank")
+                    // wry focuses a new web view by default (WebView2 MoveFocus, GTK grab_focus), which
+                    // took the keyboard from the user's pane whenever an agent opened a tab.
+                    .with_focused(false)
                     .with_initialization_script(
                         include_str!("browser_runtime.js")
                             .replace("__SECRET_FIELD__", include_str!("secret_field.js")),
@@ -1184,6 +1191,7 @@ impl Browser {
                             }
                             this.sync_address(window, cx);
                             this.page_moved(false, cx);
+                            this.sync_drawings(false, cx);
                             // 같은 문서 안 이동(#)은 이동을 정한 뒤에 주소가 바뀌고 commit 소식이 없어 조금 뒤 한 번 더 맞춘다.
                             cx.spawn_in(window, async move |this, cx| {
                                 cx.background_executor()
@@ -1211,6 +1219,10 @@ impl Browser {
                                 this.set_design(true, cx);
                             }
                             let now = this.url(cx);
+                            // Sent once per document at DOMContentLoaded; frames send their own address.
+                            if same_page(&url, &now) {
+                                this.sync_drawings(true, cx);
+                            }
                             if let Some(guard) = user_script_guard(&url, &now)
                                 && let Some(js) = crate::extensions::user_script_code(&now)
                             {
@@ -1260,6 +1272,8 @@ impl Browser {
             title: None,
             favicon: None,
             last_url: String::new(),
+            drawings: Vec::new(),
+            drawn_at: String::new(),
             page_ended: false,
             lost_reloads: Vec::new(),
             loading_redraw: false,
@@ -1307,7 +1321,7 @@ impl Browser {
     /// Keeps the address the web view reports now, if it reports one.
     fn remember_url(&mut self, cx: &App) {
         let url = self.page_url(cx);
-        if !url.is_empty() {
+        if !is_blank(&url) {
             self.last_url = url;
         }
     }
@@ -2012,7 +2026,61 @@ impl Browser {
     /// 주소를 연다. 주소 칸은 미리 바꾸지 않는다. 이동이 취소·실패하면 문서는 그대로인데
     /// 주소만 바뀐 채 남기 때문이다. 실제로 문서가 바뀌면(commit) 주소 칸을 맞춘다.
     pub fn navigate(&mut self, url: &str, cx: &mut Context<Self>) -> Navigation {
+        // A tab with no page yet (just restored, never shown, or its page ended) keeps the address
+        // it is opening, so a save during the load does not lose it.
+        if is_blank(&self.page_url(cx)) {
+            let target = address_to_url(url, self.search);
+            if is_reopenable(&target) {
+                self.last_url = target;
+            }
+        }
         self.load(url, cx)
+    }
+
+    /// Drawings to save with the tab.
+    pub fn drawings(&self) -> &[serde_json::Value] {
+        &self.drawings
+    }
+
+    /// Takes the drawings saved for `url` (a restored tab); they are drawn when that page loads.
+    pub fn restore_drawings(&mut self, url: &str, drawings: Vec<serde_json::Value>) {
+        self.drawn_at = url.to_owned();
+        self.drawings = drawings;
+    }
+
+    /// Notes a `browser draw` the page took, with the page's answer (see `saved_drawing`).
+    pub fn note_drawing(&mut self, spec: &serde_json::Value, answer: &serde_json::Value, cx: &App) {
+        if spec["shape"] == "clear" {
+            self.drawings.clear();
+            return;
+        }
+        let url = self.url(cx);
+        if !same_page(&url, &self.drawn_at) {
+            self.drawings.clear();
+            self.drawn_at = url;
+        }
+        self.drawings.push(saved_drawing(spec, answer));
+    }
+
+    /// After the page moved: a new document of the same page gets its drawings again, and another
+    /// page drops them (and clears the layer when the move stayed in the document).
+    fn sync_drawings(&mut self, new_document: bool, cx: &App) {
+        if self.drawings.is_empty() {
+            return;
+        }
+        if same_page(&self.url(cx), &self.drawn_at) {
+            if new_document {
+                let specs = serde_json::Value::Array(self.drawings.clone());
+                // A new document thinks it is shown; a hidden tab tells it first, so it paints nothing yet.
+                let shown = drawings_shown_script(self.shown);
+                drop(self.eval(&format!("{shown}; window.__cozzle && window.__cozzle.redraw({specs})"), cx));
+            }
+            return;
+        }
+        self.drawings.clear();
+        if !new_document {
+            drop(self.eval("window.__cozzle && window.__cozzle.draw({shape:'clear'})", cx));
+        }
     }
 
     fn load(&self, url: &str, cx: &App) -> Navigation {
@@ -2222,7 +2290,15 @@ impl Browser {
             }
             #[cfg(not(target_os = "macos"))]
             view.set_visible(shown).ok();
+            // A hidden tab's drawings could show over the tab in view, so the page keeps them
+            // unpainted until its tab is seen again.
+            drop(self.eval(&drawings_shown_script(shown), cx));
         }
+    }
+
+    /// Whether this tab is in view; `browser draw` passes it so a drawing on a hidden tab waits.
+    pub fn shown(&self) -> bool {
+        self.shown
     }
 
     /// 화면 확인용(`COZZLE_TEST_INPUT` `dump`): 운영체제 웹뷰가 보이는지와 그 자리.
@@ -3562,6 +3638,11 @@ fn park_size(frame: (f64, f64), area: (f64, f64), content: Option<(f64, f64)>) -
         .unwrap_or((1280., 800.))
 }
 
+/// Tells the page runtime whether its tab is in view (`window.__cozzle.shown`).
+fn drawings_shown_script(shown: bool) -> String {
+    format!("window.__cozzle && window.__cozzle.shown({shown})")
+}
+
 /// 치운 웹뷰와 창 왼쪽 끝 사이. 그림자·테두리도 창에 걸치지 않게 띄운다.
 #[cfg(target_os = "macos")]
 const PARK_GAP: f64 = 64.;
@@ -3837,7 +3918,7 @@ pub fn no_injected_scripts(injected: bool) -> Result<(), String> {
 /// refused there: it could read the field values, requests or logs holding them, or show a password
 /// the page revealed. `snapshot` hides field values on such a document.
 pub const ALLOWED_AFTER_FILL: &[&str] = &[
-    "snapshot", "text", "wait", "click", "hover", "scroll", "draw", "press", "type", "select",
+    "snapshot", "text", "wait", "ask", "click", "hover", "scroll", "draw", "press", "type", "select",
     "check", "uncheck", "drag", "upload", "fill", "perf",
 ];
 
@@ -3888,17 +3969,61 @@ fn is_browsable(url: &str) -> bool {
 }
 
 /// The address a tab shows: the web view's, or the last one it reported when it reports none.
+/// A blank page (a page process that ended, or a load not committed yet) never hides the last one.
 fn shown_url(page: String, last: &str) -> String {
-    if page.is_empty() { last.to_owned() } else { page }
+    if is_blank(&page) && !last.is_empty() { last.to_owned() } else { page }
+}
+
+/// No address, or `about:blank`: what a web view reports before a load commits or after its page ended.
+fn is_blank(url: &str) -> bool {
+    url.is_empty() || url.eq_ignore_ascii_case("about:blank")
+}
+
+/// Web and file pages: the addresses a tab can open again.
+fn is_reopenable(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("file://")
+}
+
+/// Whether two addresses are the same page: only the `#` part may differ.
+fn same_page(a: &str, b: &str) -> bool {
+    let base = |u: &str| u.split('#').next().unwrap_or_default().to_owned();
+    base(a) == base(b)
+}
+
+/// The drawing to save from a `browser draw` spec and the page's answer. A snapshot ref (`e12`)
+/// does not survive a reload, so it becomes the CSS path the page found; a drawing on an element
+/// also keeps that element's document rectangle, used when the element is not found again.
+fn saved_drawing(spec: &serde_json::Value, answer: &serde_json::Value) -> serde_json::Value {
+    let mut saved = spec.clone();
+    // Whether the tab was in view when drawn is not part of the drawing.
+    saved.as_object_mut().map(|o| o.remove("hidden"));
+    let Some(target) = spec["target"].as_str() else {
+        return saved;
+    };
+    let is_ref = target.len() > 1
+        && target.starts_with('e')
+        && target[1..].bytes().all(|b| b.is_ascii_digit());
+    match answer["selector"].as_str().filter(|s| !s.is_empty()) {
+        Some(selector) if is_ref => saved["target"] = selector.into(),
+        None if is_ref => {
+            saved.as_object_mut().map(|o| o.remove("target"));
+        }
+        _ => {}
+    }
+    let rect = &answer["rect"];
+    if ["x", "y", "w", "h"].iter().all(|k| rect[k].is_number()) {
+        for k in ["x", "y", "w", "h"] {
+            saved[k] = rect[k].clone();
+        }
+    }
+    saved
 }
 
 /// Whether a tab should open `last` again: its page process ended, or (in case that notice was
 /// missed) the web view shows no page while nothing loads. Only web and file pages are reopened.
 fn should_restore(ended: bool, page: &str, loading: bool, last: &str) -> bool {
-    let lower = last.to_ascii_lowercase();
-    let reopenable = lower.starts_with("https://")
-        || lower.starts_with("http://")
-        || lower.starts_with("file://");
+    let reopenable = is_reopenable(last);
     let page_gone = (page.is_empty() || page.eq_ignore_ascii_case("about:blank")) && !loading;
     reopenable && (ended || page_gone)
 }
@@ -4079,6 +4204,10 @@ mod tests {
         // The web view reports no address once its page process ended.
         assert_eq!(shown_url(String::new(), last), last);
         assert_eq!(shown_url("https://example.com/b".into(), last), "https://example.com/b");
+        // A blank page (ended, or a load not committed yet) never hides the real address.
+        assert_eq!(shown_url("about:blank".into(), last), last);
+        assert_eq!(shown_url("ABOUT:BLANK".into(), last), last);
+        assert_eq!(shown_url("about:blank".into(), ""), "about:blank");
         // Ended: reload even if the web view still names a page (WebView2 shows its error page).
         assert!(should_restore(true, last, false, last));
         // Missed notice: a blank web view with a known page is restored, unless it is loading.
@@ -4602,7 +4731,76 @@ mod tests {
     fn lost_drawing_targets_are_not_searched_every_frame() {
         let js = include_str!("browser_runtime.js");
         assert!(js.contains("now - (d.tried || 0) < REFIND_MS"));
-        assert!(js.contains(">= MAX_MISSES) drawings.splice(i, 1)"));
+        assert!(js.contains(">= MAX_MISSES) d.spec.w === undefined ? drawings.splice(i, 1)"));
+    }
+
+    #[test]
+    fn a_drawing_is_saved_so_a_new_document_can_find_it_again() {
+        use super::saved_drawing;
+        use serde_json::json;
+        let answer = json!({ "ok": true, "selector": "#main > p:nth-of-type(2)", "rect": { "x": 10, "y": 20, "w": 30, "h": 40 } });
+        // A snapshot ref becomes the CSS path and keeps the element's rectangle as a fallback.
+        let saved = saved_drawing(&json!({ "shape": "box", "target": "e12", "label": "here", "color": "#f00" }), &answer);
+        assert_eq!(saved, json!({ "shape": "box", "target": "#main > p:nth-of-type(2)", "label": "here", "color": "#f00", "x": 10, "y": 20, "w": 30, "h": 40 }));
+        // A CSS selector the agent gave is kept as is.
+        let saved = saved_drawing(&json!({ "shape": "highlight", "target": "#pw" }), &answer);
+        assert_eq!(saved["target"], "#pw");
+        // A ref the page could not name keeps only its rectangle; a shape at coordinates is unchanged.
+        let saved = saved_drawing(&json!({ "shape": "box", "target": "e3" }), &json!({ "ok": true, "rect": answer["rect"] }));
+        assert_eq!(saved, json!({ "shape": "box", "x": 10, "y": 20, "w": 30, "h": 40 }));
+        let rect = json!({ "shape": "rect", "x": 1, "y": 2, "w": 3, "h": 4 });
+        assert_eq!(saved_drawing(&rect, &json!({ "ok": true })), rect);
+    }
+
+    #[test]
+    fn drawings_belong_to_one_page() {
+        use super::same_page;
+        assert!(same_page("https://a.test/x", "https://a.test/x#top"));
+        assert!(!same_page("https://a.test/x", "https://a.test/y"));
+        assert!(!same_page("https://a.test/x?q=1", "https://a.test/x"));
+        let js = include_str!("browser_runtime.js");
+        // Restored drawings fall back to their saved rectangle, and the layer never takes clicks.
+        assert!(js.contains("redraw: (specs) =>"));
+        assert!(js.contains("} else if (spec.target && spec.w === undefined) {"));
+        assert!(js.contains("pointer-events:none"));
+    }
+
+    /// A hidden tab paints no drawings (they showed over the tab in view) and paints them again
+    /// when it is shown. `scripts/check-browser-draw.sh` checks it in the app.
+    #[test]
+    fn hidden_tabs_hold_their_drawings() {
+        assert_eq!(
+            super::drawings_shown_script(false),
+            "window.__cozzle && window.__cozzle.shown(false)"
+        );
+        // A Windows checkout may turn the file's line ends into CRLF.
+        let js = include_str!("browser_runtime.js").replace("\r\n", "\n");
+        assert!(js.contains("if (!drawings.length || !tabShown) {\n      if (svg) svg.remove();"));
+        assert!(js.contains("if (spec.hidden !== undefined) tabShown = !spec.hidden;"));
+        assert!(js.contains("    shown: (on) => {\n      tabShown = !!on;\n      paint();"));
+    }
+
+    /// Draw labels wrap, stay on screen and do not cover each other (`tests/draw_labels.js` runs the
+    /// runtime's own layout functions). Long labels used to be one line cut off at the window edge.
+    /// It needs Node.js; CI runners have it, so only a local run without it skips.
+    #[test]
+    fn draw_label_layout() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let out = std::process::Command::new("node")
+            .arg(root.join("tests/draw_labels.js"))
+            .arg(root.join("src/browser_runtime.js"))
+            .output();
+        let out = match out {
+            Ok(out) => out,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::env::var_os("CI").is_none() => {
+                eprintln!("draw_label_layout: skipped, node not found");
+                return;
+            }
+            Err(e) => panic!("node could not run: {e}"),
+        };
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let js = include_str!("browser_runtime.js");
+        assert!(js.contains("placeLabel(w, h, natural, label.view, taken.filter((r) => r !== box))"));
     }
 
     /// A failed Save or Never keeps the bar and shows why; one that worked closes it.

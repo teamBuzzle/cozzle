@@ -378,6 +378,8 @@
   "app.settings_tab.terminal": "Terminal",
   "app.settings_tab.general": "Geral",
   "app.sidebar.new_tab": "Nova Aba",
+  "app.strip.scroll_left": "Rolar abas para a esquerda",
+  "app.strip.scroll_right": "Rolar abas para a direita",
   "app.site_data.clear": "Limpar…",
   "app.site_data.clear_failed": "Não foi possível limpar os dados de sites",
   "app.site_data.cleared": "Dados de sites limpos",
@@ -1295,5 +1297,10 @@
   "debug.breakpoints": "Pontos de interrupção",
   "debug.console": "Console de depuração",
   "debug.start_hint": "F9 define um ponto de interrupção, F5 inicia",
-  "app.ask.card_debug_eval": "{agent} quer avaliar no depurador"
+  "app.ask.card_debug_eval": "{agent} quer avaliar no depurador",
+  "browser.ask.title": "Precisa da sua ação · {name}",
+  "browser.ask.agent": "Agente",
+  "browser.ask.badge": "Precisa de você",
+  "browser.ask.done": "Pronto",
+  "browser.ask.skip": "Não consigo"
 }

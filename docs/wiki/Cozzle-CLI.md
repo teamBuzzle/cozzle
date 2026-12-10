@@ -100,8 +100,9 @@ Terminal tabs:
 - `--keys` names: `enter`, `tab`, `esc`, `backspace`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`, `ctrl-a` to `ctrl-z` (`ctrl+c` works too). An unknown name fails and nothing is sent.
 - `tab read` prints the last `--lines` lines of the screen. `--scrollback` also reads lines above the screen (the tab scrolls up and back). `--until <regex>` waits until the screen matches (checked every 0.2 s, up to `--timeout` ms, default 10000, at most 600000) and then prints; on timeout it fails with the screen in the message. Use `(?m)^…$` to match a whole line.
 - `tab status` adds to the tab fields: `program` (the command running in front of the shell, null at the prompt), `agent` (Claude Code, Codex and the other known agents), `agent_state` (the state the agent reports: working, blocked, idle…), and `input`: `allowed`, `ask` or `blocked`. A finished program closes its tab, so there is no exit code to read.
-- Editor tabs: `tab read` gives `{ file, dirty, text }` with unsaved edits. `tab reload` is refused while the tab has unsaved edits, because they would be lost. Open a file at a line with `cozzle open <file> --line N`.
+- Editor tabs: `tab read` gives `{ file, dirty, text }` with unsaved edits. `tab reload` and `tab close` are refused while the tab has unsaved edits, because they would be lost. Open a file at a line with `cozzle open <file> --line N`.
 - Browser tabs: `browser` commands take `--tab <id>` (see [Browser commands](#browser)); `tab reload`, `tab status` (with `url`), `tab move`, `tab select` and `tab close` work on them too.
+- `tab close` never asks you, even when the tab runs a program; the close confirmation is only for tabs you close yourself.
 
 ### Typing into other tabs
 
@@ -122,7 +123,7 @@ Typing into a terminal can run any command as you, so cozzle checks who types wh
 - With `--name`, it reuses a tab of the same name and type. A terminal is reused only when its shell is idle, and `--run` runs in that tab (`rerun`; `idle` without `--run`). With `--run`, a terminal is rerun only when the agent may type into it without asking; otherwise a new tab opens.
 - `reused` is `false` for a new tab.
 - `--new` creates a new tab even if one with the same name exists.
-- `--split` shows the tab beside the user's view. `--focus` switches to the tab.
+- `--split` shows the tab beside the user's view. `--focus` switches to the tab. Only `--focus` moves the user's keyboard; a tab an agent opens or loads otherwise never takes it.
 - Result: `{ id, kind, reused, visible, pane }`, and `listed: true` when `--split` found no room and only added the tab to a tab bar.[^commands]
 
 Where `--split`, `tab split`, `browser open --split` and `open` put a tab:
@@ -211,6 +212,7 @@ cozzle browser fill <ref|css> <text>    # input, textarea, select, contenteditab
 cozzle browser press [key]              # Enter by default. Tab, Escape ...
 cozzle browser scroll [up|down|top|bottom|ref]  # down by default
 cozzle browser wait <css|text:words>
+cozzle browser ask "<what to do>" [--until <css|ref|text:words> | --url <pattern> | --gone <target>] [--timeout 600000]
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # wait like open
@@ -220,6 +222,7 @@ cozzle browser extensions               # installed extensions and user scripts
 
 - `open` reuses the target tab. With `--new`, it opens a new tab. `--split` shows it beside the user's view (see [Tabs](#tabs)); a new tab without `--split` only goes into a tab bar.
 - Commands that wait for the page take `--timeout <ms>` (15000 by default).
+- `ask` asks the user to do a step in the tab (sign in, a verification code, a captcha): a bar above the page with **Done** and **Can't do it**, a mark on the tab and a notification (see [Browser](Browser.md#when-an-agent-needs-you)). It waits until the `--until`, `--url` or `--gone` condition holds or the user answers, up to 10 minutes by default, and prints `result`: `met` or `done` (exit code 0), `skipped` with a `reason` (1) or `timeout` (2).
 - `open`, `back`, `forward` and `reload` answer `tab`, `ok`, `url` and `title` when the page has loaded, or with `ok: false` after the timeout. They fail with the reason (exit code 1) when the load is cancelled, for example by a later `open` on the same tab, when it fails, or when the page stays the same (a 204 answer, a download, or a page that blocks leaving). `back` and `forward` fail when there is no page in the history.
 - Typical order: `open` → `snapshot` → `click` or `fill` with a ref → `snapshot` or `text` again to check.
 - After the page changes, get new refs with `snapshot`.
@@ -269,6 +272,12 @@ cozzle browser draw clear
 
 Drawings do not block clicks and follow scrolling. `box` and `highlight` stay on their element as it moves, also inside scrolling boxes, same-origin iframes and fixed elements, and with page zoom or a device size. With a ref from `snapshot` are more accurate than guessed coordinates. When the element is gone, the drawing looks for it again about once a second and is removed after about 5 seconds.
 
+A `--label` always shows its full text: a long label wraps onto several lines (as wide as the box, at least 280 px, never wider than the window), Korean and other text without spaces included. It sits above its box, or below it, inside its top-left corner, to its right or to its left, whichever spot is on screen and does not cover another box or label. When none is free it moves to the nearest free row with a thin line back to its box, and the labels are placed again when the page scrolls or the window changes size.
+
+Drawings belong to their tab. A drawing made on a tab that is not in view (`--tab`) appears only when you open that tab; it never shows over another tab.
+
+Drawings stay with the tab: a reload, going back to the same address, or quitting and reopening cozzle draws them again once the page loads. A drawing on an element finds it again by its CSS path, and if the element is not there, it is drawn where the element was. Going to another address, or `draw clear`, removes them.
+
 ### Developer tools
 
 ```
@@ -285,7 +294,7 @@ cozzle browser design [on|off]     # Design Mode: the user clicks an element to 
 ## Open a file
 
 ```
-cozzle open <file> [--line N]
+cozzle open <file> [--line N] [--focus]
 ```
 
 Relative paths start from the working folder of the shell that ran the command. Result: `{ id, kind: editor }`. Details are in [File editor](File-Editor.md).

@@ -49,6 +49,11 @@ cases() {
   follow frame-follow 'frame.contentWindow.scrollBy(0, 30); 1' 'diff("#inframe", 6)'
   check fixed 'diff("#fixed", 6)' box '#fixed'
   follow fixed-follow 'scrollBy(0, 120); 1' 'diff("#fixed", 6)'
+  check label 'labelOut()' box '#edge' --label '로그인 버튼 아래에 있는 고객센터 링크를 눌러 문의 내역을 확인하세요'
+  cozzle browser draw clear > /dev/null 2>&1
+  for i in 0 1 2 3 4 5 6 7; do cozzle browser draw box "#g$i" --label "고객 문의 항목 $i 상세 보기" >> draw.log 2>&1; done
+  sleep 0.3
+  echo "${prefix}labels $(js 'labelsClash()')" >> results.txt
   check coords 'diffAt(100, 1000, 50, 40)' rect 100 1000 50 40
   follow coords-follow 'scrollBy(0, -200); 1' 'diffAt(100, 1000, 50, 40)'
   # snapshot ref도 같은 자리에 그린다(iframe 안 단추).
@@ -71,6 +76,25 @@ prefix=app/
 js 'document.getElementById("app").scrollTop = 1200; 1' > /dev/null
 check deep 'diff("#deep", 6)' box '#deep' --label deep
 follow deep-follow 'document.getElementById("app").scrollTop += 90; 1' 'diff("#deep", 6)'
+# A drawing on a tab out of view stays in that tab: nothing is painted until the tab is seen.
+# The CLI prints `key: value` lines.
+tabid() { grep -E -o '^"?tab"?: *[0-9]+' | grep -o '[0-9]*$' | head -1; }
+seen=$(cozzle browser info 2>&1 | tabid)
+cozzle browser open "http://127.0.0.1:$port/index.html" --new --name hidden > hidden-open.txt 2>&1
+hidden=$(cozzle browser info --name hidden 2>&1 | tabid)
+cozzle browser info --tab "$seen" --focus > /dev/null 2>&1
+frame
+cozzle browser draw box '#plain' --label hidden-tab --tab "$hidden" > hidden-draw.txt 2>&1
+sleep 0.3
+layer='!!document.querySelector("#__cozzle_draw text")'
+{
+  echo "drawn $(grep -E -o '^"?shown"?: *[a-z]+' hidden-draw.txt | grep -o '[a-z]*$')"
+  echo "hidden-layer $(cozzle browser eval "$layer" --tab "$hidden" 2>&1)"
+  echo "seen-label $(cozzle browser eval '[...document.querySelectorAll("#__cozzle_layer text")].some((t) => t.textContent === "hidden-tab")' --tab "$seen" 2>&1)"
+} > hidden.txt
+cozzle browser info --tab "$hidden" --focus > /dev/null 2>&1
+frame
+echo "shown-layer $(cozzle browser eval "$layer" --tab "$hidden" 2>&1)" >> hidden.txt
 touch done
 RUN
 # 첫 cozzle 터미널(COZZLE_ADDR가 있는 셸)에서 한 번만 돌린다.
@@ -90,10 +114,12 @@ done
 
 cd "$tmp/out"
 cat results.txt view.txt
-[ "$(wc -l < results.txt)" -eq 28 ] || { cat draw.log open.txt device.txt >&2; echo "check-browser-draw: 결과가 모자랍니다" >&2; exit 1; }
+[ "$(wc -l < results.txt)" -eq 32 ] || { cat draw.log open.txt device.txt >&2; echo "check-browser-draw: 결과가 모자랍니다" >&2; exit 1; }
 # 값은 따옴표가 붙어 나올 수 있다. 숫자가 아니거나 1px 이상이면 실패.
 bad=$(tr -d '"' < results.txt | awk '$2 !~ /^[0-9.]+$/ || $2 + 0 >= 1')
 [ -z "$bad" ] || { echo "check-browser-draw: 어긋남" >&2; echo "$bad" >&2; cat draw.log >&2; exit 1; }
 # 모바일로 바꾼 뒤 웹뷰 크기가 실제로 바뀌어야 모바일에서 본 것이다.
 [ "$(sed -n 1p view.txt | cut -d' ' -f2-)" != "$(sed -n 2p view.txt | cut -d' ' -f2-)" ] || { echo "check-browser-draw: 기기 크기가 바뀌지 않았습니다" >&2; exit 1; }
+printf 'drawn false\nhidden-layer false\nseen-label false\nshown-layer true\n' > hidden-want.txt
+tr -d '"' < hidden.txt | diff hidden-want.txt - || { echo "check-browser-draw: a hidden tab's drawing showed, or did not come back" >&2; cat hidden-open.txt hidden-draw.txt >&2; exit 1; }
 echo "check-browser-draw: ok"

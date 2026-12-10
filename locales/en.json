@@ -378,6 +378,8 @@
   "app.settings_tab.terminal": "Terminal",
   "app.settings_tab.general": "General",
   "app.sidebar.new_tab": "New Tab",
+  "app.strip.scroll_left": "Scroll Tabs Left",
+  "app.strip.scroll_right": "Scroll Tabs Right",
   "app.site_data.clear": "Clear…",
   "app.site_data.clear_failed": "Couldn't clear site data",
   "app.site_data.cleared": "Site data cleared",
@@ -1295,5 +1297,10 @@
   "debug.breakpoints": "Breakpoints",
   "debug.console": "Debug Console",
   "debug.start_hint": "F9 sets a breakpoint, F5 starts",
-  "app.ask.card_debug_eval": "{agent} wants to evaluate in the debugger"
+  "app.ask.card_debug_eval": "{agent} wants to evaluate in the debugger",
+  "browser.ask.title": "Your action needed · {name}",
+  "browser.ask.agent": "Agent",
+  "browser.ask.badge": "Needs you",
+  "browser.ask.done": "Done",
+  "browser.ask.skip": "Can't do it"
 }

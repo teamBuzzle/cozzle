@@ -378,6 +378,8 @@
   "app.settings_tab.terminal": "Terminal",
   "app.settings_tab.general": "Général",
   "app.sidebar.new_tab": "Nouvel onglet",
+  "app.strip.scroll_left": "Faire défiler les onglets vers la gauche",
+  "app.strip.scroll_right": "Faire défiler les onglets vers la droite",
   "app.site_data.clear": "Effacer…",
   "app.site_data.clear_failed": "Impossible d’effacer les données de sites",
   "app.site_data.cleared": "Données de sites effacées",
@@ -1295,5 +1297,10 @@
   "debug.breakpoints": "Points d’arrêt",
   "debug.console": "Console de débogage",
   "debug.start_hint": "F9 place un point d’arrêt, F5 démarre",
-  "app.ask.card_debug_eval": "{agent} veut évaluer dans le débogueur"
+  "app.ask.card_debug_eval": "{agent} veut évaluer dans le débogueur",
+  "browser.ask.title": "Action requise · {name}",
+  "browser.ask.agent": "Agent",
+  "browser.ask.badge": "Action requise",
+  "browser.ask.done": "C'est fait",
+  "browser.ask.skip": "Impossible"
 }

@@ -88,6 +88,9 @@ pub struct SavedWorkspace {
     pub tabs: Vec<SavedTab>,
 }
 
+/// Drawings a tab keeps across a restart; a file with more is cut here.
+const MAX_DRAWINGS: usize = 100;
+
 pub struct SavedTab {
     /// 탭 id. 다시 켜도 같은 id를 써서 지난 실행의 알림이 그 탭으로 간다.
     pub id: Option<usize>,
@@ -98,6 +101,8 @@ pub struct SavedTab {
     pub title: Option<String>,
     /// 브라우저 탭이 보던 주소.
     pub url: Option<String>,
+    /// Drawings (`browser draw`) on that page, drawn again when it loads.
+    pub drawings: Vec<Value>,
     /// 편집 탭이 열던 파일.
     pub file: Option<PathBuf>,
     /// Git 그래프 탭이 고른 저장소.
@@ -220,6 +225,7 @@ fn to_json(saved: &Saved) -> Value {
                 "cwd": tab.cwd,
                 "title": tab.title,
                 "url": tab.url,
+                "drawings": (!tab.drawings.is_empty()).then_some(&tab.drawings),
                 "file": tab.file,
                 "preview": tab.preview,
                 "cursor": tab.cursor.map(|(l, c)| [l, c]),
@@ -286,6 +292,13 @@ fn from_json(value: &Value) -> Option<Saved> {
                             cwd: PathBuf::from(tab["cwd"].as_str().unwrap_or_default()),
                             title: text(&tab["title"]),
                             url: text(&tab["url"]),
+                            drawings: tab["drawings"]
+                                .as_array()
+                                .map(|d| {
+                                    let shapes = d.iter().filter(|d| d.is_object());
+                                    shapes.take(MAX_DRAWINGS).cloned().collect()
+                                })
+                                .unwrap_or_default(),
                             file: text(&tab["file"]).map(PathBuf::from),
                             repo: text(&tab["repo"]).map(PathBuf::from),
                             resume,
@@ -550,6 +563,7 @@ mod tests {
                         cwd: "/tmp/a/src".into(),
                         title: Some("dev".into()),
                         url: None,
+                        drawings: Vec::new(),
                         file: None,
                         repo: None,
                         resume: Some((Agent::Claude, "abc-123".into())),
@@ -567,6 +581,7 @@ mod tests {
                         cwd: "/tmp/a".into(),
                         title: None,
                         url: Some("http://localhost:3000".into()),
+                        drawings: Vec::new(),
                         file: None,
                         repo: None,
                         resume: None,
@@ -584,6 +599,7 @@ mod tests {
                         cwd: "/tmp/a".into(),
                         title: None,
                         url: None,
+                        drawings: Vec::new(),
                         file: Some("/tmp/a/main.rs".into()),
                         repo: None,
                         resume: None,
@@ -601,6 +617,7 @@ mod tests {
                         cwd: "/tmp/a".into(),
                         title: None,
                         url: None,
+                        drawings: Vec::new(),
                         file: None,
                         repo: Some("/tmp/a/sub".into()),
                         resume: None,
@@ -692,6 +709,24 @@ mod tests {
     }
 
     #[test]
+    fn browser_tabs_keep_their_address_and_drawings() {
+        let drawing = json!({ "shape": "box", "target": "#main", "label": "here", "x": 1, "y": 2, "w": 3, "h": 4 });
+        let saved = json!({"workspaces": [{"root": "/a", "tabs": [
+            {"kind": "browser", "url": "https://a.test/", "drawings": [drawing, "junk"]},
+            {"kind": "browser", "url": "https://b.test/"},
+        ]}]});
+        let back = from_json(&saved).unwrap();
+        let tabs = &back.workspaces[0].tabs;
+        assert_eq!(tabs[0].url.as_deref(), Some("https://a.test/"));
+        assert_eq!(tabs[0].drawings, vec![drawing]);
+        assert!(tabs[1].drawings.is_empty());
+        // Written back, the drawings come back again, and a tab without any writes none.
+        let again = to_json(&back);
+        assert_eq!(again["workspaces"][0]["tabs"][0]["drawings"][0]["label"], "here");
+        assert!(again["workspaces"][0]["tabs"][1]["drawings"].is_null());
+    }
+
+    #[test]
     fn restore_round_trips_scrollback_and_unsaved_buffers() {
         let tab = |kind, restore| SavedTab {
             id: None,
@@ -700,6 +735,7 @@ mod tests {
             cwd: "/tmp/a".into(),
             title: None,
             url: None,
+            drawings: Vec::new(),
             file: Some("/tmp/a/x.rs".into()),
             repo: None,
             resume: None,
@@ -803,6 +839,7 @@ mod tests {
                     cwd: "/tmp/w".into(),
                     title: None,
                     url: None,
+                    drawings: Vec::new(),
                     file: None,
                     repo: None,
                     resume: None,

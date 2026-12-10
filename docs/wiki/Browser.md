@@ -121,6 +121,16 @@ Passkeys (WebAuthn) work on macOS 13.3 or later only in a build that has Apple's
 
 Only you can start a passkey request. cozzle lets a request through only after you click or type in the page, and blocks it when an agent clicked, typed or ran a script on the page. Agents cannot read passkey responses that a site writes to the console.[^agent-guide]
 
+## When an agent needs you
+
+Some steps only you can do: signing in to an account the agent has no saved login for, a verification code or passkey, a captcha, or an approval. The agent then runs `cozzle browser ask`, and the browser tab tells you what to do:
+
+- A bar above the tab's page names the agent and the request, with **Done** and **Can't do it**. It does not take the keyboard, so you can keep typing where you were.
+- The tab shows a dot and a colored line in the tab bar, and **Needs you** in the left sidebar.
+- A system notification with sound and an in-app notification, both titled **Your action needed**. Clicking them opens the tab. If you are already looking at the tab, only the bar and the in-app notification appear.
+
+Do the step in the page. The bar goes away by itself when the page shows what the agent waits for (for example, the sign-in form is gone); otherwise press **Done**. Press **Can't do it** if you cannot or will not do it now, and the agent goes on without it. Closing the tab counts as **Can't do it**. After 10 minutes without an answer, the bar goes away and the agent is told it timed out.[^agent-guide]
+
 ## JavaScript dialogs
 
 A page's `alert`, `confirm` and `prompt` appear as a card under the address bar of that tab, so other tabs and panes stay usable while the page waits for an answer. The card's first line shows the full origin of the site, such as `https://example.com:8443`. `Enter` answers **OK** and `Esc` answers **Cancel**; a `prompt` card has a text field.[^js-dialogs]
@@ -170,7 +180,7 @@ cozzle browser call search_flights '{"from":"ICN","to":"NRT"}'
 
 ## Draw on the page
 
-Agents use drawing to point at a problem on screen. Drawings do not block clicks and follow scrolling.
+Agents use drawing to point at a problem on screen. Drawings do not block clicks and follow scrolling. Labels show their full text, wrapping when long, and stay on screen without covering each other. A drawing on a tab you are not looking at appears when you open that tab. Drawings stay through a reload and a restart of cozzle, and go away when the tab moves to another address.
 
 ```sh
 cozzle browser snapshot                       # elements with refs (e1, e2 ...)
