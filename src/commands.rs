@@ -523,13 +523,21 @@ impl CozzleApp {
                 Some(file) => {
                     let line = args.flags.get("--line").and_then(|n| n.parse().ok());
                     let viewing = self.active_tab_id();
+                    let keys = window.focused(cx);
                     let caller_tab = self.caller_id(caller);
+                    let focus = args.has("--focus");
                     self.open_file(Path::new(file), line, false, window, cx)
                         .map(|id| {
-                            // 사용자가 보던 탭은 그대로 두고 파일은 옆 칸에 보인다.
+                            if focus {
+                                return json!({ "id": id, "kind": "editor" });
+                            }
+                            // The user's tab stays in view and their keyboard stays where it was
+                            // (`focus_active` would move it to the tab's default spot, such as the address bar).
                             if let Some((w, t)) = viewing.and_then(|v| self.find_tab(v)) {
                                 self.select_tab(w, t);
-                                self.focus_active(window, cx);
+                            }
+                            if let Some(keys) = keys {
+                                keys.focus(window, cx);
                             }
                             let shown =
                                 viewing == Some(id) || self.arrange_for_agent(id, caller_tab, false);
@@ -1801,10 +1809,17 @@ impl CozzleApp {
         let by_agent = self
             .agent_click
             .is_some_and(|(tab, at)| tab == opener && at.elapsed() < AGENT_POPUP_WINDOW);
-        if self.is_shown(w, t) && !by_agent {
+        if self.popup_takes_view(w, t, by_agent) {
             self.select_tab(w, new);
         }
         cx.notify();
+    }
+
+    /// Whether a popup from tab `(w, t)` replaces the user's view: only from the tab the user is on,
+    /// never from a page shown beside it (an agent's split) nor from an agent's click.
+    pub(super) fn popup_takes_view(&self, w: usize, t: usize, by_agent: bool) -> bool {
+        let users_tab = w == self.active_workspace && t == self.active_tab;
+        users_tab && !by_agent
     }
 
     /// `browser screenshot [--full] [--selector css]`. 찍은 PNG 경로를 답한다.

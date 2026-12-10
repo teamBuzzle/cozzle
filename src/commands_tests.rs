@@ -546,3 +546,90 @@ fn team_split_keeps_the_users_tab_in_view(cx: &mut TestAppContext) {
     assert_eq!(app.read(cx, |a, _| a.active_tab_id()), Some(leader));
     assert_eq!(ids(&app, cx, 0).len(), 3);
 }
+
+/// Whether the keyboard is in terminal tab `id`.
+fn keys_in_terminal(app: &AppWindow, cx: &mut TestAppContext, id: usize) -> bool {
+    app.act(cx, |a, window, cx| {
+        let (w, t) = a.find_tab(id).expect("tab exists");
+        let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+        terminal.read(cx).focus_handle().is_focused(window)
+    })
+}
+
+/// An app whose first terminal has the keyboard, as when the user is typing in it.
+fn typing_user(cx: &mut TestAppContext, name: &str) -> (Repo, AppWindow, usize) {
+    let repo = Repo::new(name);
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let mine = ids(&app, cx, 0)[0];
+    app.started(cx, mine);
+    test_ui::settle(cx, app.window);
+    assert!(keys_in_terminal(&app, cx, mine));
+    (repo, app, mine)
+}
+
+fn assert_user_keeps_keys(app: &AppWindow, cx: &mut TestAppContext, mine: usize, what: &str) {
+    test_ui::settle(cx, app.window);
+    assert_eq!(app.read(cx, |a, _| a.active_tab_id()), Some(mine), "{what}: view moved");
+    assert!(keys_in_terminal(app, cx, mine), "{what}: keyboard moved");
+}
+
+#[gpui_kit::test]
+fn agent_tabs_leave_the_keyboard_in_the_users_terminal(cx: &mut TestAppContext) {
+    let (repo, app, mine) = typing_user(cx, "cmd-nofocus");
+    // No web view starts in tests: place browser tabs the way `browser open [--split]` does.
+    for quiet in [false, true] {
+        app.act(cx, |a, _, _| {
+            let tab = crate::workspace::Tab::new(TabKind::Browser, a.workspaces[0].root.clone());
+            let id = tab.id;
+            // A shown browser tab would start a real web view when drawn.
+            a.browser_failed.insert(id, "no web view in tests".into());
+            a.workspaces[0].tabs.push(tab);
+            a.arrange_for_agent(id, None, quiet);
+        });
+        assert_user_keeps_keys(&app, cx, mine, "browser open");
+    }
+    let run = app.command(cx, None, &["tab", "new", "terminal", "--run", "make watch"]).unwrap();
+    app.started(cx, run["id"].as_u64().unwrap() as usize);
+    assert_user_keeps_keys(&app, cx, mine, "tab new terminal --run");
+    let split = app.command(cx, None, &["tab", "new", "terminal", "--split"]).unwrap();
+    app.started(cx, split["id"].as_u64().unwrap() as usize);
+    assert_user_keeps_keys(&app, cx, mine, "tab new terminal --split");
+    let file = repo.work.join("notes.txt");
+    std::fs::write(&file, "hi\n").unwrap();
+    app.command(cx, None, &["open", file.to_str().unwrap()]).unwrap();
+    assert_user_keeps_keys(&app, cx, mine, "open <file>");
+}
+
+#[gpui_kit::test]
+fn a_popup_from_a_page_beside_the_user_does_not_take_the_view(cx: &mut TestAppContext) {
+    let (_repo, app, mine) = typing_user(cx, "cmd-nofocus-popup");
+    let side = app.command(cx, None, &["tab", "new", "terminal", "--split"]).unwrap();
+    let side = side["id"].as_u64().unwrap() as usize;
+    app.started(cx, side);
+    assert!(app.read(cx, |a, _| a.is_split()), "shown beside the user");
+    let follows = |app: &AppWindow, cx: &mut TestAppContext, opener: usize| {
+        app.read(cx, |a, _| {
+            let (w, t) = a.find_tab(opener).expect("tab exists");
+            a.popup_takes_view(w, t, false)
+        })
+    };
+    assert!(!follows(&app, cx, side), "a popup from the page beside the user");
+    assert!(follows(&app, cx, mine), "a popup from the user's own page");
+    assert_user_keeps_keys(&app, cx, mine, "popup");
+}
+
+#[gpui_kit::test]
+fn focus_flag_moves_the_keyboard_to_the_new_tab(cx: &mut TestAppContext) {
+    let (repo, app, mine) = typing_user(cx, "cmd-focus-moves");
+    let made = app.command(cx, None, &["tab", "new", "terminal", "--focus"]).unwrap();
+    let id = made["id"].as_u64().unwrap() as usize;
+    app.started(cx, id);
+    test_ui::settle(cx, app.window);
+    assert_eq!(app.read(cx, |a, _| a.active_tab_id()), Some(id));
+    assert!(keys_in_terminal(&app, cx, id) && !keys_in_terminal(&app, cx, mine));
+    let file = repo.work.join("focus.txt");
+    std::fs::write(&file, "hi\n").unwrap();
+    let opened = app.command(cx, None, &["open", file.to_str().unwrap(), "--focus"]).unwrap();
+    test_ui::settle(cx, app.window);
+    assert_eq!(app.read(cx, |a, _| a.active_tab_id()), opened["id"].as_u64().map(|i| i as usize));
+}

@@ -120,7 +120,7 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 - `--name`을 주면 같은 이름·종류의 탭을 다시 씁니다. 터미널은 셸이 놀고 있을 때만 다시 쓰고, `--run`은 그 탭에서 돕니다(`rerun`, `--run`이 없으면 `idle`). `--run`을 주면 에이전트가 묻지 않고 입력할 수 있는 터미널만 다시 치고, 아니면 새 탭을 엽니다.
 - 새 탭이면 `reused`는 `false`입니다.
 - `--new`는 같은 이름이 있어도 새로 만듭니다.
-- `--split`은 그 탭을 사용자 화면 옆 칸에 보입니다. `--focus`는 그 탭으로 옮겨 갑니다.
+- `--split`은 그 탭을 사용자 화면 옆 칸에 보입니다. `--focus`는 그 탭으로 옮겨 갑니다. 사용자의 키보드 입력 자리는 `--focus`일 때만 옮겨 가고, 에이전트가 열거나 불러온 탭이 가져가지 않습니다.
 - 결과: `{ id, kind, reused, visible, pane }`. `--split`이 자리를 못 찾아 탭 줄에만 넣었으면 `listed: true`가 붙습니다.[^commands]
 
 `--split`, `tab split`, `browser open --split`, `open`이 탭을 두는 자리:
@@ -287,7 +287,7 @@ cozzle browser design [on|off]     # 디자인 모드: 사용자가 요소를 �
 ## 파일 열기
 
 ```
-cozzle open <파일> [--line N]
+cozzle open <파일> [--line N] [--focus]
 ```
 
 상대 경로는 명령을 친 셸의 작업 폴더 기준입니다. 결과: `{ id, kind: editor }`. 자세한 동작은 [파일 편집기](File-Editor-ko.md)에 있습니다.

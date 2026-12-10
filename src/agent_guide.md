@@ -28,7 +28,7 @@ Local, reversible actions (reading, editing workspace files, builds, tests, open
 <tabs>
 - When the user needs to see something now (a result page, a reproduction, something to review), show it beside their current view with `--split` (`browser open <url> --split`, `tab split <id>`, `open <file>`); their view stays. If the result has `listed: true`, there was no room for another pane and the tab is only in a tab bar, so tell the user its name.
 - When the user does not need to see it (server logs, builds, tests), create the tab without `--split` or `--focus`; it goes into a tab bar and does not change what the user sees.
-- Use `--focus` only when the user asks you to switch to that tab, because it replaces their view.
+- Use `--focus` only when the user asks you to switch to that tab, because it replaces their view and takes their keyboard. Without it, the keyboard stays where the user is typing.
 - Keep the tab count down: reuse tabs by giving the same `--name` to the same purpose (`tab new terminal --name dev-server`, `browser open <url> --name preview`), and close temporary tabs when done.
 - cozzle places `--split` tabs itself and leaves the user's pane and your terminal's pane in place; `--direction` is accepted but ignored.
 - Browser tabs are shared with the user. Keep the tab they are looking at open; use another with `--name` or `--new` when you need a different page.
@@ -223,7 +223,7 @@ cozzle worktree take <branch> <path>      # copy one file (path from the reposit
 cozzle worktree merge [branch] [--close-others [--yes]]  # no branch: this worktree; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out
 cozzle worktree remove [branch] [--yes]   # keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
 Other:
-cozzle open <file> [--line N]             # editor tab beside the user's view (like --split); listed: true when there was no room
+cozzle open <file> [--line N] [--focus]   # editor tab beside the user's view (like --split); listed: true when there was no room; --focus switches to it
 cozzle agents [id|self]                   # subagents of that tab's Claude Code or Codex (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent)
 cozzle agent config
 cozzle settings [list|get <key>] [--scope user|workspace|policy]  # no scope: effective (default < user < workspace < policy; `managed` lists what the organization fixed, do not ask to change it); workspace: only overridden keys; keys as in settings.json (terminalFontSize, browser.zoom)

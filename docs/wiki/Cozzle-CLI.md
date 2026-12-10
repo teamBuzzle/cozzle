@@ -122,7 +122,7 @@ Typing into a terminal can run any command as you, so cozzle checks who types wh
 - With `--name`, it reuses a tab of the same name and type. A terminal is reused only when its shell is idle, and `--run` runs in that tab (`rerun`; `idle` without `--run`). With `--run`, a terminal is rerun only when the agent may type into it without asking; otherwise a new tab opens.
 - `reused` is `false` for a new tab.
 - `--new` creates a new tab even if one with the same name exists.
-- `--split` shows the tab beside the user's view. `--focus` switches to the tab.
+- `--split` shows the tab beside the user's view. `--focus` switches to the tab. Only `--focus` moves the user's keyboard; a tab an agent opens or loads otherwise never takes it.
 - Result: `{ id, kind, reused, visible, pane }`, and `listed: true` when `--split` found no room and only added the tab to a tab bar.[^commands]
 
 Where `--split`, `tab split`, `browser open --split` and `open` put a tab:
@@ -289,7 +289,7 @@ cozzle browser design [on|off]     # Design Mode: the user clicks an element to 
 ## Open a file
 
 ```
-cozzle open <file> [--line N]
+cozzle open <file> [--line N] [--focus]
 ```
 
 Relative paths start from the working folder of the shell that ran the command. Result: `{ id, kind: editor }`. Details are in [File editor](File-Editor.md).

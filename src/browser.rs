@@ -890,6 +890,9 @@ impl Browser {
             move |builder| {
                 let builder = crate::extensions::with_extensions(builder)
                     .with_url("about:blank")
+                    // wry focuses a new web view by default (WebView2 MoveFocus, GTK grab_focus), which
+                    // took the keyboard from the user's pane whenever an agent opened a tab.
+                    .with_focused(false)
                     .with_initialization_script(
                         include_str!("browser_runtime.js")
                             .replace("__SECRET_FIELD__", include_str!("secret_field.js")),
