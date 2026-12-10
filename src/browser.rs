@@ -4773,7 +4773,8 @@ mod tests {
             super::drawings_shown_script(false),
             "window.__cozzle && window.__cozzle.shown(false)"
         );
-        let js = include_str!("browser_runtime.js");
+        // A Windows checkout may turn the file's line ends into CRLF.
+        let js = include_str!("browser_runtime.js").replace("\r\n", "\n");
         assert!(js.contains("if (!drawings.length || !tabShown) {\n      if (svg) svg.remove();"));
         assert!(js.contains("if (spec.hidden !== undefined) tabShown = !spec.hidden;"));
         assert!(js.contains("    shown: (on) => {\n      tabShown = !!on;\n      paint();"));
