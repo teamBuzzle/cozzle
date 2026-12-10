@@ -57,6 +57,7 @@ C'est un environnement de développement agentique (ADE, Agentic Development Env
         <li>Tailles d'appareil pour mobile, tablette, PC et TV, et outils de page (WebMCP) quand un site en propose aux agents.</li>
         <li>Les identifiants enregistrés restent dans le Trousseau de macOS, ou dans un coffre chiffré sous Linux et Windows. Les agents peuvent les saisir sur le site exact sans jamais les voir, et après une connexion à la main, une barre propose d'enregistrer le mot de passe.</li>
         <li>Vous seul pouvez lancer une demande de clé d'accès, jamais un agent. Sur macOS, il faut pour cela une version dotée de l'autorisation de clés d'accès d'Apple, ce qui n'est pas le cas des versions actuelles.</li>
+        <li>Quand un agent a besoin que vous vous connectiez, saisissiez un code ou résolviez un captcha, l'onglet du navigateur l'indique dans une barre au-dessus de la page, avec les boutons C'est fait et Impossible, une marque sur l'onglet et une notification sonore.</li>
         <li>La barre d'adresse ouvre les adresses et les fichiers locaux, et lance une recherche avec le moteur de votre choix. Les téléchargements vont dans votre dossier Téléchargements.</li>
         <li>Extensions (macOS 15.4 ou ultérieur, Windows) et scripts utilisateur que vous seul installez, inspecteur web, zoom, page de démarrage, impression sur macOS, et boîtes de dialogue des pages affichées dans une carte de leur onglet, pour que les autres onglets restent utilisables.</li>
       </ul>

@@ -366,7 +366,7 @@ fn request(addr: &str, token: &str, args: &[String], secret: Option<Value>) -> E
     match call_app(addr, token, args, secret) {
         Ok(value) => {
             print_value(&value);
-            ExitCode::SUCCESS
+            ExitCode::from(exit_code(args, &value))
         }
         Err(error) => {
             eprintln!("cozzle: {error}");
@@ -640,6 +640,17 @@ fn settings_command(args: &[String]) -> Result<Value, String> {
 }
 
 /// 글자는 그대로, 구조가 있는 값은 TOON으로 찍는다.
+/// The exit code of an answered command. `browser ask` (the only answer with `request`) tells the
+/// agent's script how the user answered: 0 done or condition met, 1 skipped, 2 timed out.
+fn exit_code(args: &[String], value: &Value) -> u8 {
+    let is_ask = args.first().map(String::as_str) == Some("browser") && value.get("request").is_some();
+    match value["result"].as_str() {
+        Some("skipped" | "cancelled") if is_ask => 1,
+        Some("timeout") if is_ask => 2,
+        _ => 0,
+    }
+}
+
 fn print_value(value: &Value) {
     match value {
         Value::Null => {}
@@ -1801,6 +1812,20 @@ mod tests {
     }
 
     /// One request line out, one answer line back, over a local socket that stands in for the app.
+    #[test]
+    fn browser_ask_answers_map_to_exit_codes() {
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let ask = args(&["browser", "ask", "--tab", "3", "Sign in"]);
+        let answer = |result: &str| json!({ "tab": 3, "result": result, "request": "Sign in" });
+        assert_eq!(exit_code(&ask, &answer("done")), 0);
+        assert_eq!(exit_code(&ask, &answer("met")), 0);
+        assert_eq!(exit_code(&ask, &answer("skipped")), 1);
+        assert_eq!(exit_code(&ask, &answer("timeout")), 2);
+        // Another command's `result` keeps the plain success code.
+        let login = args(&["browser", "login", "--submit"]);
+        assert_eq!(exit_code(&login, &json!({ "result": "timeout" })), 0);
+    }
+
     #[test]
     fn sends_one_line_and_reads_one_answer() {
         use std::io::{BufRead as _, Write as _};

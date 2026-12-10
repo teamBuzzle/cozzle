@@ -1636,15 +1636,8 @@ impl CozzleApp {
                 Err(error) => Answer::Now(Err(error)),
             },
             "wait" => {
-                let js = if args.has("--network-idle") {
-                    call("idle", &[json!(500)])
-                } else if let Some(pattern) = args.flags.get("--url") {
-                    call("urlIs", &[json!(pattern)])
-                } else if let Some(gone) = args.flags.get("--gone") {
-                    format!("!{}", call("exists", &[json!(gone)]))
-                } else if args.word(2).is_some() {
-                    call("exists", &[json!(args.rest(2))])
-                } else {
+                let target = args.word(2).map(|_| args.rest(2));
+                let Some(js) = wait_condition(args, target) else {
                     return Answer::Now(Err(
                         "wait <css|ref|text:글자> | --network-idle | --url <패턴> | --gone <css>  [--timeout ms]"
                             .into(),
@@ -1652,6 +1645,22 @@ impl CozzleApp {
                 };
                 self.wait_reply(&browser, js, timeout, false, tab_id, reply, cx);
                 Answer::Later
+            }
+            "ask" => {
+                let text = args.rest(2);
+                if text.trim().is_empty() {
+                    return Answer::Now(Err(
+                        "ask \"<what the user must do>\" [--until <css|ref|text:…> | --url <pattern> | --gone <css|ref|text:…>] [--timeout ms]"
+                            .into(),
+                    ));
+                }
+                let check = wait_condition(args, args.flags.get("--until").cloned())
+                    .map(|js| (browser.clone(), js));
+                let timeout = args.number("--timeout", super::browser_ask_view::ASK_TIMEOUT_MS);
+                match self.start_browser_ask(tab_id, caller, text, check, timeout, reply, cx) {
+                    Ok(()) => Answer::Later,
+                    Err(error) => Answer::Now(Err(error)),
+                }
             }
             other => Answer::Now(Err(format!("모르는 browser 명령입니다: {other}"))),
         }
@@ -2012,7 +2021,7 @@ impl CozzleApp {
                     "저장된 로그인 정보"
                 };
                 return Answer::Now(Err(format!(
-                    "{origin}에 {what}가 없습니다(하위 도메인·http/https가 다르면 다른 사이트입니다). `cozzle browser logins`로 목록을 보고, 없으면 `cozzle notify`로 사용자에게 로그인을 부탁하세요"
+                    "{origin}에 {what}가 없습니다(하위 도메인·http/https가 다르면 다른 사이트입니다). `cozzle browser logins`로 목록을 보고, 없으면 `cozzle browser ask --tab <id> \"<what to do>\" --until <condition>`으로 사용자에게 로그인을 부탁하세요"
                 )));
             }
             many => {
@@ -2109,7 +2118,7 @@ impl CozzleApp {
                     run(this, cx);
                 } else {
                     refusal
-                        .try_send(Err("사용자가 로그인 정보 사용을 거절했습니다. `cozzle notify`로 사용자에게 직접 로그인을 부탁하세요".into()))
+                        .try_send(Err("사용자가 로그인 정보 사용을 거절했습니다. `cozzle browser ask --tab <id> \"<what to do>\" --until <condition>`으로 사용자에게 직접 로그인을 부탁하세요".into()))
                         .ok();
                 }
             })
@@ -2372,7 +2381,7 @@ let mut value =                             json!({
 }
 
 /// One answer of a polled page script.
-enum Poll {
+pub(super) enum Poll {
     Value(Value),
     /// A JavaScript dialog holds the page: the answer to give the agent (`answer_or_dialog`).
     Dialog(Value),
@@ -2383,12 +2392,27 @@ enum Poll {
 /// Runs `js` once and waits for its answer, at most `timeout` ms. A dialog stops page scripts until
 /// someone answers it, so it is reported instead of waiting (a plain `recv` hung `open` and `wait`
 /// forever behind an alert).
-async fn poll(browser: &Entity<Browser>, js: &str, timeout: u64, cx: &mut AsyncApp) -> Poll {
+pub(super) async fn poll(browser: &Entity<Browser>, js: &str, timeout: u64, cx: &mut AsyncApp) -> Poll {
     let (answer, webview) = cx.update(|cx| (browser.read(cx).eval(js, cx), webview_key(browser, cx)));
     match answer_or_dialog(answer, timeout, webview, cx).await {
         Ok(value) if value.get("dialog").is_some() => Poll::Dialog(value),
         Ok(value) => Poll::Value(value),
         Err(error) => Poll::Failed(error),
+    }
+}
+
+/// The page script that is true when a `wait`/`ask` condition holds: `--network-idle`, `--url`,
+/// `--gone`, or `target` (the element `wait` names, or `ask --until`). None without a condition.
+fn wait_condition(args: &Args, target: Option<String>) -> Option<String> {
+    let call = runtime_call;
+    if args.has("--network-idle") {
+        Some(call("idle", &[json!(500)]))
+    } else if let Some(pattern) = args.flags.get("--url") {
+        Some(call("urlIs", &[json!(pattern)]))
+    } else if let Some(gone) = args.flags.get("--gone") {
+        Some(format!("!{}", call("exists", &[json!(gone)])))
+    } else {
+        target.map(|target| call("exists", &[json!(target)]))
     }
 }
 
@@ -2407,6 +2431,9 @@ fn webview_key(browser: &Entity<Browser>, cx: &App) -> usize {
 fn same_url(a: &str, b: &str) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
 }
+
+/// `browser login`'s next step when the site asks for a second factor and no secret is saved.
+const ASK_FOR_2FA: &str = "No two-factor secret is saved for this login, so `cozzle browser otp` cannot fill it. Ask the user: cozzle browser ask --tab <id> \"Enter the verification code\" --gone <code field>";
 
 /// browser commands that never read the page document, so they skip the saved-login fill check.
 /// Navigating replaces the document (and its lock); `login`/`otp` check the fill state themselves.
@@ -2428,6 +2455,7 @@ fn page_targets(op: &str, args: &Args) -> Vec<String> {
             .into_iter()
             .collect(),
         "wait" if args.word(2).is_some() => vec![args.rest(2)],
+        "ask" => args.flags.get("--until").cloned().into_iter().collect(),
         "draw" => draw_spec(args)
             .ok()
             .and_then(|spec| spec["target"].as_str().map(str::to_owned))
@@ -2435,7 +2463,7 @@ fn page_targets(op: &str, args: &Args) -> Vec<String> {
             .collect(),
         _ => Vec::new(),
     };
-    if op == "wait"
+    if matches!(op, "wait" | "ask")
         && let Some(gone) = args.flags.get("--gone")
     {
         out.push(gone.clone());
@@ -2798,7 +2826,15 @@ async fn login_steps(job: &LoginJob, code: &str, cx: &mut AsyncApp) -> Result<Va
             .saturating_duration_since(std::time::Instant::now())
             .as_millis() as u64
     };
-    let finish = |filled: &[Value], submitted: &Value, result: &str| json!({ "filled": filled, "submitted": submitted, "result": result });
+    // Without a saved two-factor secret `otp` cannot help: point the agent at the user.
+    let no_otp = job.secret.totp.trim().is_empty();
+    let finish = |filled: &[Value], submitted: &Value, result: &str| {
+        let mut out = json!({ "filled": filled, "submitted": submitted, "result": result });
+        if result == "needs-2fa" && no_otp {
+            out["next"] = ASK_FOR_2FA.into();
+        }
+        out
+    };
     let mut phase = LoginPhase::Start;
     let mut filled: Vec<Value> = Vec::new();
     let mut submitted = Value::Null;

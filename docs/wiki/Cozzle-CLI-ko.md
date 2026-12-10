@@ -209,6 +209,7 @@ cozzle browser fill <ref|css> <text>    # input·textarea·select·contenteditab
 cozzle browser press [key]              # 기본 Enter. Tab, Escape …
 cozzle browser scroll [up|down|top|bottom|ref]  # 기본 down
 cozzle browser wait <css|text:글자>
+cozzle browser ask "<할 일>" [--until <css|ref|text:글자> | --url <패턴> | --gone <대상>] [--timeout 600000]
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # open처럼 기다림
@@ -218,6 +219,7 @@ cozzle browser extensions               # 설치한 확장·사용자 스크립�
 
 - `open`은 대상 탭을 다시 씁니다. `--new`면 새 탭에 엽니다. `--split`은 사용자 화면 옆 칸에 보입니다([탭](#탭) 참고). `--split` 없이 만든 새 탭은 탭 줄에만 들어갑니다.
 - 페이지를 기다리는 명령은 `--timeout <ms>`(기본 15000)를 받습니다.
+- `ask`는 사용자에게 탭에서 할 일(로그인, 인증 코드, 캡차)을 부탁합니다. 페이지 위에 **완료했어요**·**못 해요** 단추가 있는 줄을 띄우고, 탭에 표시를 하고, 알림을 보냅니다([브라우저](Browser-ko.md#에이전트가-도움을-청할-때)). `--until`·`--url`·`--gone` 조건이 맞거나 사용자가 답할 때까지(기본 10분) 기다리고 `result`를 찍습니다: `met`·`done`(종료 코드 0), `reason`이 붙은 `skipped`(1), `timeout`(2).
 - `open`·`back`·`forward`·`reload`는 페이지를 다 열면 `tab`·`ok`·`url`·`title`을 답하고, 시간이 지나면 `ok: false`로 답합니다. 열기가 취소되거나(같은 탭에 뒤이은 `open` 등) 실패하거나, 페이지가 그대로면(204 응답, 내려받기, 떠나기를 막는 페이지) 까닭을 적고 실패합니다(종료 코드 1). `back`·`forward`는 방문 기록에 갈 페이지가 없으면 실패합니다.
 - 작업 순서: `open` → `snapshot` → ref로 `click`·`fill` → 다시 `snapshot`이나 `text`로 확인.
 - ref는 페이지가 바뀌면 다시 `snapshot`으로 받습니다.

@@ -3918,7 +3918,7 @@ pub fn no_injected_scripts(injected: bool) -> Result<(), String> {
 /// refused there: it could read the field values, requests or logs holding them, or show a password
 /// the page revealed. `snapshot` hides field values on such a document.
 pub const ALLOWED_AFTER_FILL: &[&str] = &[
-    "snapshot", "text", "wait", "click", "hover", "scroll", "draw", "press", "type", "select",
+    "snapshot", "text", "wait", "ask", "click", "hover", "scroll", "draw", "press", "type", "select",
     "check", "uncheck", "drag", "upload", "fill", "perf",
 ];
 

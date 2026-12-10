@@ -1295,5 +1295,10 @@
   "debug.breakpoints": "Puntos de interrupción",
   "debug.console": "Consola de depuración",
   "debug.start_hint": "F9 pone un punto de interrupción, F5 inicia",
-  "app.ask.card_debug_eval": "{agent} quiere evaluar en el depurador"
+  "app.ask.card_debug_eval": "{agent} quiere evaluar en el depurador",
+  "browser.ask.title": "Necesita tu acción · {name}",
+  "browser.ask.agent": "Agente",
+  "browser.ask.badge": "Te necesita",
+  "browser.ask.done": "Hecho",
+  "browser.ask.skip": "No puedo"
 }

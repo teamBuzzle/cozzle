@@ -211,6 +211,7 @@ cozzle browser fill <ref|css> <text>    # input, textarea, select, contenteditab
 cozzle browser press [key]              # Enter by default. Tab, Escape ...
 cozzle browser scroll [up|down|top|bottom|ref]  # down by default
 cozzle browser wait <css|text:words>
+cozzle browser ask "<what to do>" [--until <css|ref|text:words> | --url <pattern> | --gone <target>] [--timeout 600000]
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # wait like open
@@ -220,6 +221,7 @@ cozzle browser extensions               # installed extensions and user scripts
 
 - `open` reuses the target tab. With `--new`, it opens a new tab. `--split` shows it beside the user's view (see [Tabs](#tabs)); a new tab without `--split` only goes into a tab bar.
 - Commands that wait for the page take `--timeout <ms>` (15000 by default).
+- `ask` asks the user to do a step in the tab (sign in, a verification code, a captcha): a bar above the page with **Done** and **Can't do it**, a mark on the tab and a notification (see [Browser](Browser.md#when-an-agent-needs-you)). It waits until the `--until`, `--url` or `--gone` condition holds or the user answers, up to 10 minutes by default, and prints `result`: `met` or `done` (exit code 0), `skipped` with a `reason` (1) or `timeout` (2).
 - `open`, `back`, `forward` and `reload` answer `tab`, `ok`, `url` and `title` when the page has loaded, or with `ok: false` after the timeout. They fail with the reason (exit code 1) when the load is cancelled, for example by a later `open` on the same tab, when it fails, or when the page stays the same (a 204 answer, a download, or a page that blocks leaving). `back` and `forward` fail when there is no page in the history.
 - Typical order: `open` → `snapshot` → `click` or `fill` with a ref → `snapshot` or `text` again to check.
 - After the page changes, get new refs with `snapshot`.

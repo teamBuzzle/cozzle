@@ -41,6 +41,8 @@ mod ai_edits_view;
 mod alerts;
 #[path = "asks.rs"]
 mod asks;
+#[path = "browser_ask_view.rs"]
+mod browser_ask_view;
 #[path = "checkpoints_view.rs"]
 mod checkpoints_view;
 #[path = "commands.rs"]
@@ -221,6 +223,8 @@ pub struct CozzleApp {
     /// Browser tabs whose web view could not be made, with the reason. They show it with **Retry**
     /// instead of trying again on every frame.
     browser_failed: std::collections::HashMap<usize, String>,
+    /// Browser tabs where an agent waits for the user to act (`cozzle browser ask`), by tab id.
+    browser_asks: std::collections::HashMap<usize, browser_ask_view::BrowserAsk>,
     /// cozzle 훅이 상태를 알리는 탭. 이 탭의 터미널 알림은 훅과 같은 일이라 버린다.
     hooked_tabs: std::collections::HashSet<usize>,
     /// 탭마다 마지막으로 본 끝난 차례(`Stop` 훅이 적은 때). 같은 차례를 두 번 알리지 않는다.
@@ -705,6 +709,7 @@ impl CozzleApp {
             attention: Default::default(),
             tab_alerts: Default::default(),
             browser_failed: Default::default(),
+            browser_asks: Default::default(),
             hooked_tabs: Default::default(),
             turns_seen: Default::default(),
             busy_reported: Default::default(),
@@ -6652,6 +6657,7 @@ impl CozzleApp {
                                 self.agent_states.get(&tab_id).map(|t| &t.state),
                                 self.agent_done.contains(&tab_id) && !current,
                             ))
+                            .children(self.browser_ask_badge(tab_id))
                             // 닫기 단추는 마우스를 올린 줄과 보는 줄에만 보인다. 자리는 늘 잡아 두어 줄이 흔들리지 않는다.
                             .group(row_group.clone())
                             .child(
@@ -7007,6 +7013,7 @@ impl CozzleApp {
                                                 .bg(theme::accent()),
                                         )
                                     })
+                                    .children(self.browser_ask_stripe(tab_id))
                                     .on_click(cx.listener(
                                         move |this, event: &ClickEvent, window, cx| {
                                             this.select_tab(workspace, index);
@@ -7070,6 +7077,7 @@ impl CozzleApp {
                                             }
                                         },
                                     ))
+                                    .children(self.browser_ask_dot(tab_id))
                                     .when(renaming, |t| {
                                         t.child(
                                             div().w(px(140.)).child(Input::new(&self.rename_input)),
@@ -7317,7 +7325,10 @@ impl CozzleApp {
             return div()
                 .flex_1()
                 .min_h(px(0.))
-                .child(browser.clone())
+                .flex()
+                .flex_col()
+                .children(self.render_browser_ask(tab.id, cx))
+                .child(div().flex_1().min_h(px(0.)).child(browser.clone()))
                 .into_any_element();
         }
         if tab.editor.is_none()

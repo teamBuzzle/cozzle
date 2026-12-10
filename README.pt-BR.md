@@ -57,6 +57,7 @@
         <li>Tamanhos de dispositivo para celular, tablet, PC e TV, e ferramentas de página (WebMCP) quando um site as oferece para agentes.</li>
         <li>Os logins salvos ficam nas Chaves do macOS, ou em um cofre criptografado no Linux e no Windows. Os agentes podem preenchê-los no site exato, mas nunca os veem, e quando você entra à mão uma barra oferece salvar a senha.</li>
         <li>Só você pode iniciar um pedido de chave-senha, nunca um agente. No macOS, isso exige uma versão com a permissão de chaves-senha da Apple, que as versões atuais não têm.</li>
+        <li>Quando um agente precisa que você entre na conta, digite um código ou resolva um captcha, a aba do navegador avisa numa barra acima da página, com os botões Pronto e Não consigo, uma marca na aba e uma notificação com som.</li>
         <li>A barra de endereço abre endereços e arquivos locais e busca no buscador que você escolher. Os downloads vão para a pasta Downloads.</li>
         <li>Extensões (macOS 15.4 ou posterior, Windows) e scripts de usuário que só você instala, inspetor web, zoom, página inicial, impressão no macOS e diálogos da página como um cartão na própria aba, para que as outras abas continuem utilizáveis.</li>
       </ul>

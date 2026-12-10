@@ -57,6 +57,7 @@ Es ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environmen
         <li>Gerätegrößen für Mobil, Tablet, PC und TV sowie Seitenwerkzeuge (WebMCP), wenn eine Website sie Agenten anbietet.</li>
         <li>Gespeicherte Logins bleiben im macOS-Schlüsselbund oder unter Linux und Windows in einem verschlüsselten Tresor. Agenten können sie auf genau der passenden Website ausfüllen, sehen sie aber nie, und nach einer Anmeldung von Hand bietet eine Leiste an, das Passwort zu speichern.</li>
         <li>Nur du kannst eine Passkey-Anfrage starten, nie ein Agent. Unter macOS braucht das einen Build mit Apples Passkey-Berechtigung, den die aktuellen Releases nicht haben.</li>
+        <li>Wenn ein Agent dich zum Anmelden, für einen Code oder ein Captcha braucht, zeigt der Browser-Tab das in einer Leiste über der Seite, mit den Knöpfen Erledigt und Geht nicht, einer Markierung am Tab und einer Benachrichtigung mit Ton.</li>
         <li>Die Adressleiste öffnet Adressen und lokale Dateien und sucht mit der Suchmaschine deiner Wahl. Downloads landen in deinem Downloads-Ordner.</li>
         <li>Erweiterungen (macOS 15.4 oder neuer, Windows) und Benutzerskripte, die nur du installierst, Web-Inspektor, Zoom, eine Startseite, Drucken unter macOS und Seitendialoge als Karte in ihrem eigenen Tab, sodass andere Tabs nutzbar bleiben.</li>
       </ul>

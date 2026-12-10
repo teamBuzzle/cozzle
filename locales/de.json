@@ -1295,5 +1295,10 @@
   "debug.breakpoints": "Haltepunkte",
   "debug.console": "Debugkonsole",
   "debug.start_hint": "F9 setzt einen Haltepunkt, F5 startet",
-  "app.ask.card_debug_eval": "{agent} möchte im Debugger auswerten"
+  "app.ask.card_debug_eval": "{agent} möchte im Debugger auswerten",
+  "browser.ask.title": "Deine Aktion nötig · {name}",
+  "browser.ask.agent": "Agent",
+  "browser.ask.badge": "Wartet auf dich",
+  "browser.ask.done": "Erledigt",
+  "browser.ask.skip": "Geht nicht"
 }
