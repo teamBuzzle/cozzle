@@ -30,6 +30,7 @@ Commit the current changes with a Conventional Commit message and push the branc
    - Stage specific files with `git add <file>...`. Never use `git add -A` or `git add .`. Never stage `.env`, keys or tokens; warn instead.
    - Read `git diff --cached` for newly added brand names of other products (`.claude/rules/naming.md`) and for text that is not English (`.claude/rules/language.md`).
    - When user-visible behavior changed, the same commit updates the wiki (`docs/wiki` EN and `*-ko.md`) and `docs/wiki/log.md`, the 8 `locales/*.json` files, the 8 `README*.md` files, and `src/agent_guide.md` for agent-facing features (`.claude/rules/i18n-docs.md`). Add what is missing before committing.
+   - When a wiki change alters what users read, the mapped landing pages (`docs/landing-map.md`) are updated in Korean and English in the same task and noted in `docs/wiki/log.md`.
 5. **Write the message.**
    ```
    <type>(<scope>): <description>
