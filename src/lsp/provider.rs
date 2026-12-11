@@ -616,6 +616,81 @@ fn file_actions(value: Value, uri: &str) -> Vec<lsp_types::CodeAction> {
         .collect()
 }
 
+/// Asks `client` for the fixes of `range`, passing the diagnostics it sent on those lines.
+fn request_actions(
+    client: &std::sync::Arc<super::rpc::Client>,
+    encoding: Encoding,
+    uri: &str,
+    sent: &Value,
+    text: &str,
+    range: Range<usize>,
+    cx: &mut App,
+) -> Task<Result<Vec<lsp_types::CodeAction>>> {
+    let start = convert::to_position(text, range.start, encoding);
+    let end = convert::to_position(text, range.end, encoding);
+    let diagnostics: Vec<Value> = sent
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| {
+            let line = |p: &str| d["range"][p]["line"].as_u64().unwrap_or(0) as u32;
+            line("start") <= end.line && line("end") >= start.line
+        })
+        .cloned()
+        .collect();
+    let pending = client.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": {"start": start, "end": end},
+            "context": {"diagnostics": diagnostics},
+        }),
+    );
+    let uri = uri.to_owned();
+    cx.spawn(async move |_| {
+        let value = smol::future::or(async { pending.wait().await.ok() }, async {
+            smol::Timer::after(Duration::from_secs(3)).await;
+            None
+        })
+        .await
+        .unwrap_or_default();
+        Ok(file_actions(value, &uri))
+    })
+}
+
+/// Applies a fix's edits to this file as one undo step.
+fn apply_action(
+    state: Entity<EditorState>,
+    action: &lsp_types::CodeAction,
+    uri: &str,
+    encoding: Encoding,
+    window: &mut Window,
+    cx: &mut App,
+) -> Task<Result<()>> {
+    let edits = edits_for(action, uri);
+    // The editor calls this while it is being updated, so edit it right after.
+    window.defer(cx, move |window, cx| {
+        state.update(cx, |state, cx| {
+            let text = state.text().to_string();
+            let ranges = edits
+                .into_iter()
+                .map(|e| {
+                    let a = convert::to_offset(&text, &e.range.start, encoding);
+                    let b = convert::to_offset(&text, &e.range.end, encoding);
+                    (a..b, e.new_text)
+                })
+                .collect();
+            if let Some((range, new)) = merge_edits(&text, ranges) {
+                let cursor = range.start + new.len();
+                state.set_selected_range(range, cx);
+                state.replace(new, window, cx);
+                state.set_selected_range(cursor..cursor, cx);
+            }
+        });
+    });
+    Task::ready(Ok(()))
+}
+
 impl CodeActionProvider for Provider {
     fn id(&self) -> SharedString {
         "lsp".into()
@@ -633,44 +708,11 @@ impl CodeActionProvider for Provider {
         let Some(client) = self.doc.client().filter(|c| c.is_ready()) else {
             return Task::ready(Ok(vec![]));
         };
-        if !self.doc.has_code_actions() {
+        let Some((server, _)) = self.doc.server.as_ref().filter(|_| self.doc.has_code_actions()) else {
             return Task::ready(Ok(vec![]));
-        }
-        let encoding = self.doc.encoding();
-        let start = convert::to_position(&text, range.start, encoding);
-        let end = convert::to_position(&text, range.end, encoding);
-        // Diagnostics on the lines of the range, as the server sent them.
-        let diagnostics: Vec<Value> = self
-            .doc
-            .diagnostics
-            .borrow()
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|d| {
-                let line = |p: &str| d["range"][p]["line"].as_u64().unwrap_or(0) as u32;
-                line("start") <= end.line && line("end") >= start.line
-            })
-            .cloned()
-            .collect();
-        let pending = client.request(
-            "textDocument/codeAction",
-            json!({
-                "textDocument": {"uri": self.doc.uri},
-                "range": {"start": start, "end": end},
-                "context": {"diagnostics": diagnostics},
-            }),
-        );
-        let uri = self.doc.uri.clone();
-        cx.spawn(async move |_| {
-            let value = smol::future::or(async { pending.wait().await.ok() }, async {
-                smol::Timer::after(Duration::from_secs(3)).await;
-                None
-            })
-            .await
-            .unwrap_or_default();
-            Ok(file_actions(value, &uri))
-        })
+        };
+        let sent = self.doc.diagnostics_of(server.id);
+        request_actions(&client, self.doc.encoding(), &self.doc.uri, &sent, &text, range, cx)
     }
 
     fn perform_code_action(
@@ -681,29 +723,59 @@ impl CodeActionProvider for Provider {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        let encoding = self.doc.encoding();
-        let edits = edits_for(&action, &self.doc.uri);
-        // The editor calls this while it is being updated, so edit it right after.
-        window.defer(cx, move |window, cx| {
-            state.update(cx, |state, cx| {
-            let text = state.text().to_string();
-            let ranges = edits
-                .into_iter()
-                .map(|e| {
-                    let a = convert::to_offset(&text, &e.range.start, encoding);
-                    let b = convert::to_offset(&text, &e.range.end, encoding);
-                    (a..b, e.new_text)
-                })
-                .collect();
-            if let Some((range, new)) = merge_edits(&text, ranges) {
-                let cursor = range.start + new.len();
-                state.set_selected_range(range, cx);
-                state.replace(new, window, cx);
-                state.set_selected_range(cursor..cursor, cx);
-            }
-            });
-        });
-        Task::ready(Ok(()))
+        apply_action(state, &action, &self.doc.uri, self.doc.encoding(), window, cx)
+    }
+}
+
+/// Quick fixes of one linter (`Doc::linters`), listed beside the main server's.
+pub struct LinterActions {
+    doc: Rc<Doc>,
+    index: usize,
+}
+
+impl LinterActions {
+    pub fn new(doc: Rc<Doc>, index: usize) -> Self {
+        Self { doc, index }
+    }
+
+    fn server(&self) -> &'static str {
+        self.doc.linters.get(self.index).map_or("", |l| l.server.id)
+    }
+}
+
+impl CodeActionProvider for LinterActions {
+    fn id(&self) -> SharedString {
+        format!("lsp-{}", self.server()).into()
+    }
+
+    fn code_actions(
+        &self,
+        state: Entity<EditorState>,
+        range: Range<usize>,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
+        let text = state.read(cx).text().to_string();
+        self.doc.sync(&text);
+        let Some((client, encoding)) = self.doc.linter_client(self.index) else {
+            return Task::ready(Ok(vec![]));
+        };
+        let sent = self.doc.diagnostics_of(self.server());
+        request_actions(&client, encoding, &self.doc.uri, &sent, &text, range, cx)
+    }
+
+    fn perform_code_action(
+        &self,
+        state: Entity<EditorState>,
+        action: lsp_types::CodeAction,
+        _push_to_history: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<()>> {
+        let Some((_, encoding)) = self.doc.linter_client(self.index) else {
+            return Task::ready(Ok(()));
+        };
+        apply_action(state, &action, &self.doc.uri, encoding, window, cx)
     }
 }
 

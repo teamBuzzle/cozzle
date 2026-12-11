@@ -175,7 +175,7 @@ cozzle has no plug-in system for its own code. You can add these three kinds of 
 
 | You add | Where | How |
 |---|---|---|
-| A language server for a built-in language | **Language Servers** | **Install**, or point to your own build with `"servers": {"<id>": "/absolute/path"}` in `~/.config/cozzle/language.json`. Ids: `rust`, `typescript`, `python`, `go`, `c`, `java`, `kotlin`, `php`, `html`, `css`, `json`, `yaml`, `bash` |
+| A language server for a built-in language | **Language Servers** | **Install**, or point to your own build with `"servers": {"<id>": "/absolute/path"}` in `~/.config/cozzle/language.json`. Ids: `rust`, `typescript`, `python`, `go`, `c`, `java`, `kotlin`, `php`, `html`, `css`, `json`, `yaml`, `bash`, and the linters `eslint`, `biome`, `ruff` |
 | A browser extension or user script | **Extensions** | See below and [Browser](Browser.md#extensions-and-user-scripts) |
 | Snippets | `~/.config/cozzle/snippets/<language>.json` (yours), `<workspace>/.cozzle/snippets/<language>.json` (the project's) | Same file name as the language, such as `rust.json`; a later file wins for the same prefix |
 

@@ -175,7 +175,7 @@ cozzle에는 앱 코드를 넓히는 플러그인 체계가 없습니다. 아래
 
 | 더하는 것 | 위치 | 방법 |
 |---|---|---|
-| 기본 언어의 언어 서버 | **언어 서버** | **설치**를 누르거나, `~/.config/cozzle/language.json`에 `"servers": {"<id>": "/절대/경로"}`로 직접 만든 서버를 가리킵니다. id: `rust`, `typescript`, `python`, `go`, `c`, `java`, `kotlin`, `php`, `html`, `css`, `json`, `yaml`, `bash` |
+| 기본 언어의 언어 서버 | **언어 서버** | **설치**를 누르거나, `~/.config/cozzle/language.json`에 `"servers": {"<id>": "/절대/경로"}`로 직접 만든 서버를 가리킵니다. id: `rust`, `typescript`, `python`, `go`, `c`, `java`, `kotlin`, `php`, `html`, `css`, `json`, `yaml`, `bash`, 린터 `eslint`, `biome`, `ruff` |
 | 브라우저 확장과 사용자 스크립트 | **확장** | 아래와 [브라우저](Browser-ko.md#확장과-사용자-스크립트)를 봅니다 |
 | 스니펫 | `~/.config/cozzle/snippets/<언어>.json`(내 것), `<워크스페이스>/.cozzle/snippets/<언어>.json`(프로젝트 것) | 언어 이름과 같은 파일 이름(`rust.json` 등). 같은 접두어는 나중 파일이 이깁니다 |
 

@@ -132,6 +132,12 @@ cozzle open src/app.rs --line 120 # 120번째 줄에 커서
 - 서버가 뜨는 중이거나 도는 동안은 아무것도 보이지 않습니다. 서버가 없어도 완성 목록에 키워드와 열린 파일의 단어가 나옵니다.
 - 멈춘 서버는 2, 4, 8…초 뒤 세 번까지 다시 띄웁니다. **다시 시도**는 바로 띄웁니다.
 - TypeScript·JavaScript는 `typescript-language-server`를 먼저 띄우고, 뜨지 못하면(TypeScript 7에는 그 서버가 쓰는 `tsserver`가 없음) TypeScript 7의 `tsc --lsp --stdio` 서버를 씁니다.
+- 린터는 언어 서버 옆에서 함께 돕니다. 파일이 있는 폴더부터 워크스페이스 폴더까지 그 린터의 설정이 있을 때만 띄웁니다.
+  - ESLint(`vscode-eslint-language-server`): `eslint.config.*`, `.eslintrc*`, 또는 `package.json`의 `eslintConfig`.
+  - Biome(`biome lsp-proxy`): `biome.json`이나 `biome.jsonc`.
+  - Ruff(`ruff server`): `ruff.toml`, `.ruff.toml`, 또는 `pyproject.toml`의 `[tool.ruff]` 표.
+- 린터의 문제는 언어 서버의 문제와 함께 보이고 출처에 린터 이름이 붙습니다. 린터가 주는 수정은 **빠른 수정**에 나옵니다. 신뢰·설치·다시 띄우기 규칙은 언어 서버와 같습니다.
+- **워크스페이스 안의 서버 쓰기**를 켜면 프로젝트에 깔린 것(`node_modules/.bin`)을 먼저 씁니다.
 
 ## 문제
 

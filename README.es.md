@@ -88,6 +88,7 @@ Es un entorno de desarrollo agéntico (ADE, Agentic Development Environment) que
         <li>Varios cursores, selección en columna, ampliar la selección por sintaxis, ir al archivo o al símbolo, atrás y adelante, y barras de cambios respecto al último commit con <b>Revertir cambio</b>.</li>
         <li>Los servidores de lenguaje también dan tarjetas de tipos y de firma, implementaciones, renombrado con vista previa, formato al guardar y símbolos del espacio de trabajo. Los avisos ofrecen <b>Confiar</b>, <b>Instalar</b> o <b>Reintentar</b> con un clic.</li>
         <li>Un contador de problemas en la esquina, <code>F8</code> y <code>⇧F8</code> para recorrerlos, y correcciones rápidas desde la tarjeta o el teclado.</li>
+        <li>ESLint, Biome y Ruff se ejecutan junto al servidor de lenguaje cuando el proyecto tiene su configuración; sus problemas y correcciones rápidas aparecen en el mismo lugar.</li>
         <li>Teclas de Vim opcionales y un depurador para Python y para C, C++, Rust y Swift.</li>
         <li>Quién cambió la línea del cursor, cuándo y en qué commit.</li>
         <li>Se editan archivos de hasta 20 MB y se abren en solo lectura hasta 50 MB; el ajuste de líneas largas y los servidores de lenguaje se apagan donde ralentizarían la escritura.</li>

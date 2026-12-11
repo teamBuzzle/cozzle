@@ -132,6 +132,12 @@ When a server needs you, a bar appears above the editor:
 - Nothing shows while a server starts or runs. Without a server, completions still offer keywords and words from open files.
 - A server that stops is started again after 2, 4, 8… seconds, up to three times; **Retry** starts it at once.
 - For TypeScript and JavaScript, cozzle starts `typescript-language-server` and, when that cannot start (TypeScript 7 has no `tsserver` for it), the `tsc --lsp --stdio` server of TypeScript 7.
+- Linters run beside the language server, each only when the project has its config between the file's folder and the workspace folder:
+  - ESLint (`vscode-eslint-language-server`): `eslint.config.*`, `.eslintrc*`, or `eslintConfig` in `package.json`.
+  - Biome (`biome lsp-proxy`): `biome.json` or `biome.jsonc`.
+  - Ruff (`ruff server`): `ruff.toml`, `.ruff.toml`, or a `[tool.ruff]` table in `pyproject.toml`.
+- A linter's problems show with the language server's, with the linter as the source, and its fixes are in **Quick Fix**. Linters follow the same trust, install and restart rules as language servers.
+- With **Use servers inside the workspace** on, the project's own copy (`node_modules/.bin`) is used first.
 
 ## Problems
 

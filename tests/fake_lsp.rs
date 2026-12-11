@@ -11,7 +11,8 @@
 //! - `replies`: method → result. Requests not listed get `null`.
 //! - `errors`: method → error message.
 //! - `silent`: methods never answered (the client gives up or cancels).
-//! - `diagnostics`: published for a document after each didOpen and didChange.
+//! - `diagnostics`: published for a document after each didOpen and didChange; one without a
+//!   `source` gets the server's first argument.
 //! - `crash`: exit with a message on stderr right after `initialized`.
 //! - `ask`: after `initialized`, ask the client for its configuration and workspace folders.
 
@@ -32,7 +33,8 @@ fn main() {
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut out = std::io::stdout().lock();
     while let Some(message) = read_frame(&mut input) {
-        let _ = writeln!(log, "{message}");
+        // One write per line: two fakes may share the log (a linter beside a server).
+        let _ = log.write_all(format!("{message}\n").as_bytes());
         let method = message["method"].as_str().unwrap_or_default();
         let id = message.get("id").cloned();
         let listed = |key: &str| {
@@ -82,6 +84,8 @@ fn main() {
             ("exit", None) => std::process::exit(0),
             ("textDocument/didOpen" | "textDocument/didChange", None) => {
                 if let Some(diagnostics) = config.get("diagnostics") {
+                    let mut diagnostics = diagnostics.clone();
+                    tag_source(&mut diagnostics);
                     let uri = &message["params"]["textDocument"]["uri"];
                     let params = json!({"uri": uri, "diagnostics": diagnostics});
                     send(
@@ -103,6 +107,17 @@ fn main() {
                 send(&mut out, reply);
             }
             _ => {}
+        }
+    }
+}
+
+/// Gives diagnostics without a `source` the first argument as theirs, so a test running the
+/// fake as two servers can tell their lists apart.
+fn tag_source(diagnostics: &mut Value) {
+    let Some(arg) = std::env::args().nth(1) else { return };
+    for d in diagnostics.as_array_mut().into_iter().flatten() {
+        if let Some(d) = d.as_object_mut() {
+            d.entry("source").or_insert_with(|| json!(arg));
         }
     }
 }

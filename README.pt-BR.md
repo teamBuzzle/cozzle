@@ -88,6 +88,7 @@
         <li>Vários cursores, seleção em coluna, expandir a seleção pela sintaxe, ir para arquivo ou símbolo, voltar e avançar, e barras de alteração em relação ao último commit com <b>Reverter alteração</b>.</li>
         <li>Os servidores de linguagem também trazem cartões de tipo e de assinatura, implementações, renomear com prévia, formatar ao salvar e símbolos do workspace. Os avisos oferecem <b>Confiar</b>, <b>Instalar</b> ou <b>Tentar novamente</b> com um clique.</li>
         <li>Um contador de problemas no canto, <code>F8</code> e <code>⇧F8</code> para percorrer os problemas, e correções rápidas pelo cartão ou pelo teclado.</li>
+        <li>ESLint, Biome e Ruff rodam ao lado do servidor de linguagem quando o projeto tem a configuração deles; seus problemas e correções rápidas aparecem no mesmo lugar.</li>
         <li>Teclas do Vim opcionais e um depurador para Python e para C, C++, Rust e Swift.</li>
         <li>Quem alterou a linha do cursor, quando e em qual commit.</li>
         <li>Arquivos de até 20 MB abrem para edição e até 50 MB em somente leitura; a quebra de linhas longas e os servidores de linguagem desligam onde deixariam a digitação lenta.</li>
