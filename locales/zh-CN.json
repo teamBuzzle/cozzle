@@ -1302,5 +1302,6 @@
   "browser.ask.agent": "代理",
   "browser.ask.badge": "需要你",
   "browser.ask.done": "已完成",
-  "browser.ask.skip": "做不了"
+  "browser.ask.skip": "做不了",
+  "editor.format.failed": "无法格式化"
 }

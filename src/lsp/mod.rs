@@ -12,6 +12,7 @@
 
 mod convert;
 mod fallback;
+mod format;
 mod overlay;
 #[cfg(test)]
 pub(crate) mod fake_tests;
@@ -1040,6 +1041,24 @@ fn untrust(folder: &Path) {
             keep
         });
     });
+}
+
+pub use format::Choice;
+
+/// How saving `path` (in the workspace `folder`) formats it: nothing outside a trusted folder.
+pub fn format_choice(editor: &Entity<EditorState>, path: &Path, folder: &Path) -> Choice {
+    let server_formats = doc_of(editor).is_some_and(|doc| {
+        doc.client.borrow().as_ref().filter(|c| c.is_ready()).and_then(|c| c.capabilities()).is_some_and(|c| {
+            let provider = &c["documentFormattingProvider"];
+            !provider.is_null() && *provider != false
+        })
+    });
+    format::choose(path, folder, server_formats, &trust::get())
+}
+
+/// Runs `formatter` on `text` as `path`. Blocks for up to a few seconds; call it off the UI thread.
+pub fn format_with(formatter: format::Formatter, path: &Path, text: &str, folder: &Path) -> Result<String, String> {
+    format::run(formatter, path, text, folder, &trust::get())
 }
 
 /// 파일을 저장한 뒤 부른다. 서버가 저장 시점 검사를 돌린다.

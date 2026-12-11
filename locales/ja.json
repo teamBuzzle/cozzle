@@ -1302,5 +1302,6 @@
   "browser.ask.agent": "エージェント",
   "browser.ask.badge": "対応待ち",
   "browser.ask.done": "完了しました",
-  "browser.ask.skip": "できません"
+  "browser.ask.skip": "できません",
+  "editor.format.failed": "フォーマットできませんでした"
 }

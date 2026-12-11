@@ -1302,5 +1302,6 @@
   "browser.ask.agent": "Agent",
   "browser.ask.badge": "Action requise",
   "browser.ask.done": "C'est fait",
-  "browser.ask.skip": "Impossible"
+  "browser.ask.skip": "Impossible",
+  "editor.format.failed": "Formatage impossible"
 }

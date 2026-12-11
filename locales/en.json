@@ -1302,5 +1302,6 @@
   "browser.ask.agent": "Agent",
   "browser.ask.badge": "Needs you",
   "browser.ask.done": "Done",
-  "browser.ask.skip": "Can't do it"
+  "browser.ask.skip": "Can't do it",
+  "editor.format.failed": "Couldn't format"
 }

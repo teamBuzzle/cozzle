@@ -12,6 +12,7 @@ use super::{CozzleApp, Palette};
 use crate::code_editor::{self, OpenLocation};
 use crate::i18n::{tr, tr_args};
 use crate::goto::Place;
+use crate::lsp::Choice;
 use crate::lsp::nav::{self, Location, WorkspaceEdit};
 use crate::shortcuts;
 
@@ -461,22 +462,50 @@ impl CozzleApp {
 
     /// Save, formatting first through the language server when the setting is on.
     pub(super) fn save_formatted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let format = self
-            .settings
-            .editor_format_on_save
-            .then(|| self.active_editor())
-            .flatten()
-            .filter(crate::lsp::ready)
-            .and_then(|editor| nav::format(&editor, window, cx));
-        let (Some(format), Some(id)) = (format, self.active_tab_id()) else {
+        let editor = self.settings.editor_format_on_save.then(|| self.active_editor()).flatten();
+        let path = self.current_place(cx).map(|p| p.path);
+        let (Some(editor), Some(path), Some(id)) = (editor, path, self.active_tab_id()) else {
             self.save_file(cx);
             return;
         };
-        cx.spawn(async move |this, cx| {
-            format.await;
-            let _ = this.update(cx, |this, cx| this.save_tab_or_alert(id, cx));
-        })
-        .detach();
+        let folder = self
+            .root_of(&path)
+            .unwrap_or_else(|| path.parent().unwrap_or(&path).to_path_buf());
+        match crate::lsp::format_choice(&editor, &path, &folder) {
+            Choice::Server => {
+                let Some(format) = nav::format(&editor, window, cx) else {
+                    return self.save_file(cx);
+                };
+                cx.spawn(async move |this, cx| {
+                    format.await;
+                    let _ = this.update(cx, |this, cx| this.save_tab_or_alert(id, cx));
+                })
+                .detach();
+            }
+            Choice::Tool(formatter) => {
+                let before = editor.read(cx).text().to_string();
+                let input = before.clone();
+                let task = cx.background_spawn(async move {
+                    crate::lsp::format_with(formatter, &path, &input, &folder)
+                });
+                cx.spawn_in(window, async move |this, cx| {
+                    let result = task.await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        match result {
+                            // Typing during the run moves the text; then it saves as typed.
+                            Ok(text) if *editor.read(cx).text() == before => {
+                                nav::replace_text(&editor, &text, window, cx);
+                            }
+                            Ok(_) => {}
+                            Err(error) => this.alert(tr("editor.format.failed"), error, true),
+                        }
+                        this.save_tab_or_alert(id, cx);
+                    });
+                })
+                .detach();
+            }
+            Choice::None => self.save_file(cx),
+        }
     }
 
     fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
@@ -888,7 +917,7 @@ mod ui_tests {
 
     #[gpui_kit::test]
     fn saving_formats_first_when_the_setting_is_on(cx: &mut TestAppContext) {
-        let root = Root::new("view-format", json!({}));
+        let root = Root::new("view-format", json!({"capabilities": {"documentFormattingProvider": true}}));
         root.reply("textDocument/formatting", json!([{"range": range(1, 0, 1, 0), "newText": "    "}]));
         let settings = r#"{ "systemNotifications": false, "keepAwake": false, "editorFormatOnSave": true }"#;
         let (app, _) = open_with(cx, &root, "fn a() {}\nb();\n", settings);

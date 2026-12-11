@@ -667,6 +667,20 @@ pub(super) fn project_bins<A: Copy>(
     Vec::new()
 }
 
+/// `program` from the folders servers may come from (`allowed_dirs`), for the formatters.
+pub(super) fn find_program(program: &str, workspace: Option<&Path>, store: &Store) -> Option<PathBuf> {
+    allowed_dirs(workspace, store)
+        .into_iter()
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join(program))
+        .find(|p| p.is_file() && usable(p))
+}
+
+/// Whether `dir` holds the config of the linter `id` (the formatters share Biome's and Ruff's).
+pub(super) fn linter_configured(id: &str, dir: &Path) -> bool {
+    LINTERS.iter().find(|l| l.id == id).is_some_and(|l| configured(l, dir))
+}
+
 /// 파일에서 가장 가까운 루트 표시 파일의 폴더, 없으면 .git 폴더, 그것도 없으면 파일의 폴더.
 pub fn root_for(server: &Server, file: &Path) -> PathBuf {
     let dir = file.parent().unwrap_or(file);

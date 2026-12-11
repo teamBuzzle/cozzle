@@ -89,6 +89,7 @@ C'est un environnement de développement agentique (ADE, Agentic Development Env
         <li>Les serveurs de langage fournissent aussi des cartes de survol et de signature, les implémentations, le renommage avec aperçu, le formatage à l'enregistrement et les symboles de l'espace de travail. Les indications proposent <b>Faire confiance</b>, <b>Installer</b> ou <b>Réessayer</b> en un clic.</li>
         <li>Un compteur de problèmes dans le coin, <code>F8</code> et <code>⇧F8</code> pour passer d'un problème à l'autre, et des corrections rapides depuis la carte de survol ou au clavier.</li>
         <li>ESLint, Biome et Ruff tournent à côté du serveur de langage quand le projet a leur configuration ; leurs problèmes et corrections rapides s'affichent au même endroit.</li>
+        <li>Dans les dossiers de confiance, l'enregistrement formate le fichier avec le formateur du projet (Prettier, Biome, Ruff, rustfmt, gofmt) ou le serveur de langage.</li>
         <li>Touches Vim en option, et un débogueur pour Python ainsi que pour C, C++, Rust et Swift.</li>
         <li>Qui a modifié la ligne du curseur, quand et dans quel commit.</li>
         <li>Les fichiers jusqu'à 20 Mo s'ouvrent en modification, jusqu'à 50 Mo en lecture seule ; le retour à la ligne des lignes longues et les serveurs de langage se désactivent là où ils ralentiraient la saisie.</li>
