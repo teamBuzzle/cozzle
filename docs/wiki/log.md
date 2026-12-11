@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-12
+
+* **Fix**: a terminal tab no longer freezes for good when you type or paste (or cozzle sends text, such as Design Mode or failing checks) while the program in it is busy writing output, as a long Claude Code session does. cozzle waited for the terminal host to take the input before drawing more output, while the program waited for its output to be read before reading input. Input now waits in cozzle and the output keeps flowing. No page described the freeze, so no page changes.
+
 ## 2026-12-11
 
 * **Fix**: Browser and Cozzle CLI (EN and KO): `cozzle browser device mobile` (and the other sizes) now resizes a tab that is not in view. Its page kept the pane's width, so `window.innerWidth` and screenshots stayed wide; now the page takes the device's CSS size right away, and the command prints that width.

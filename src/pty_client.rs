@@ -371,7 +371,7 @@ pub struct HostPty {
 }
 
 struct Handle {
-    stream: Mutex<UnixStream>,
+    input: Arc<Outbox>,
     exit: Arc<Mutex<Option<ExitStatus>>>,
     foreground: Arc<Mutex<Option<ForegroundProcess>>>,
     tab: usize,
@@ -477,6 +477,7 @@ impl ByteSource for HostPty {
         let mut reader = stream.try_clone()?;
         let (exit_r, fg_r, tab) = (exit.clone(), fg.clone(), self.tab);
         let shell = self.spawn.shell.clone();
+        let writable = sink.clone();
         std::thread::Builder::new()
             .name("cozzle-pty-client".into())
             .spawn(move || {
@@ -522,7 +523,7 @@ impl ByteSource for HostPty {
                 }
             })?;
         Ok(Box::new(Handle {
-            stream: Mutex::new(stream),
+            input: Outbox::start(stream, move || writable.writable())?,
             exit,
             foreground: fg,
             tab,
@@ -530,20 +531,121 @@ impl ByteSource for HostPty {
     }
 }
 
-impl Handle {
-    fn send(&self, frame: &Frame) -> io::Result<()> {
-        write_frame(&mut *lock(&self.stream), frame)
+/// Input on its way to the host, at most this much at a time. The engine writes input on the thread
+/// that also parses output, so a write must never wait on the host (`ByteHandle::write`): a program
+/// busy writing reads no input, so the host stops taking it, and an engine waiting on the host stops
+/// reading the output the program is blocked on, which freezes the terminal for good.
+const INPUT_QUEUE_BYTES: usize = 64 * 1024;
+
+/// Frames for the host, written in order by their own thread.
+struct Outbox {
+    queue: Mutex<Queue>,
+    ready: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct Queue {
+    frames: std::collections::VecDeque<Frame>,
+    /// Input bytes in `frames`.
+    bytes: usize,
+    /// A write was short: call `writable` once input has gone out.
+    full: bool,
+    /// Closing, or the connection broke: take nothing more and stop after what is queued.
+    closed: bool,
+}
+
+impl Outbox {
+    fn start(mut stream: UnixStream, writable: impl Fn() + Send + 'static) -> io::Result<Arc<Self>> {
+        let outbox = Arc::new(Self {
+            queue: Mutex::default(),
+            ready: std::sync::Condvar::new(),
+        });
+        let this = outbox.clone();
+        std::thread::Builder::new()
+            .name("cozzle-pty-input".into())
+            .spawn(move || {
+                while let Some(frame) = this.next() {
+                    let sent = write_frame(&mut stream, &frame).is_ok();
+                    let mut queue = lock(&this.queue);
+                    if let Frame::Data(bytes) = &frame {
+                        queue.bytes -= bytes.len();
+                    }
+                    if !sent {
+                        queue.closed = true;
+                        queue.frames.clear();
+                        queue.bytes = 0;
+                    }
+                    let wake = std::mem::take(&mut queue.full);
+                    drop(queue);
+                    if wake {
+                        writable();
+                    }
+                }
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            })?;
+        Ok(outbox)
+    }
+
+    /// The next frame to write, waiting for one; `None` once closed and empty.
+    fn next(&self) -> Option<Frame> {
+        let mut queue = lock(&self.queue);
+        loop {
+            if let Some(frame) = queue.frames.pop_front() {
+                return Some(frame);
+            }
+            if queue.closed {
+                return None;
+            }
+            queue = self
+                .ready
+                .wait(queue)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+
+    /// Queues as much input as fits and returns how much that was.
+    fn write(&self, bytes: &[u8]) -> io::Result<usize> {
+        let mut queue = lock(&self.queue);
+        if queue.closed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        let taken = bytes.len().min(INPUT_QUEUE_BYTES - queue.bytes);
+        if taken < bytes.len() {
+            queue.full = true;
+        }
+        if taken > 0 {
+            queue.bytes += taken;
+            queue.frames.push_back(Frame::Data(bytes[..taken].to_vec()));
+            self.ready.notify_one();
+        }
+        Ok(taken)
+    }
+
+    /// Queues a control message. They are small, so they are never refused while open.
+    fn send(&self, frame: Frame) -> io::Result<()> {
+        let mut queue = lock(&self.queue);
+        if queue.closed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        queue.frames.push_back(frame);
+        self.ready.notify_one();
+        Ok(())
+    }
+
+    /// Writes what is queued, then closes the connection.
+    fn close(&self) {
+        lock(&self.queue).closed = true;
+        self.ready.notify_one();
     }
 }
 
 impl ByteHandle for Handle {
     fn write(&self, bytes: &[u8]) -> io::Result<usize> {
-        self.send(&Frame::Data(bytes.to_vec()))?;
-        Ok(bytes.len())
+        self.input.write(bytes)
     }
 
     fn resize(&self, viewport: Viewport) -> io::Result<()> {
-        self.send(&Frame::Json(
+        self.input.send(Frame::Json(
             json!({"t": "resize", "rows": viewport.rows(), "cols": viewport.columns()}),
         ))
     }
@@ -555,10 +657,10 @@ impl ByteHandle for Handle {
     /// 탭을 닫으면 셸을 끝낸다. 업데이트로 다시 켜는 중이면 연결만 끊고 셸은 호스트에 둔다.
     fn close(&self) {
         if !DETACH.load(Ordering::Relaxed) {
-            let _ = self.send(&Frame::Json(json!({"t": "kill"})));
+            let _ = self.input.send(Frame::Json(json!({"t": "kill"})));
             set_session(self.tab, None);
         }
-        let _ = lock(&self.stream).shutdown(std::net::Shutdown::Both);
+        self.input.close();
     }
 
     fn foreground(&self) -> Option<ForegroundProcess> {
@@ -769,6 +871,48 @@ mod tests {
         ] {
             assert!(foreground(&bad, "zsh").is_none(), "{bad}");
         }
+    }
+
+    /// A Claude Code session froze for good when input (a long paste) met a burst of output: the
+    /// engine's write waited on the host, so nothing read the output the program was blocked on.
+    #[test]
+    fn input_never_waits_on_a_host_that_is_not_reading() {
+        let (app, mut host) = UnixStream::pair().unwrap();
+        let woken = Arc::new(AtomicBool::new(false));
+        let woke = woken.clone();
+        let input = Outbox::start(app, move || woke.store(true, Ordering::SeqCst)).unwrap();
+        let handle = Handle {
+            input,
+            exit: Arc::default(),
+            foreground: Arc::default(),
+            tab: 0,
+        };
+        const CHUNK: usize = 64 * 1024;
+        const CHUNKS: usize = 64;
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // Far more than the socket buffers hold, while the host reads nothing.
+            let chunk = vec![b'x'; CHUNK];
+            let taken: usize = (0..CHUNKS).map(|_| handle.write(&chunk).unwrap()).sum();
+            let _ = done.send((taken, handle));
+        });
+        let (taken, _handle) = finished
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a write waited on the host");
+        assert!(0 < taken && taken < CHUNK * CHUNKS);
+        // Once the host reads again, the engine hears it can write the rest.
+        let mut read = 0;
+        while read < taken {
+            match read_frame(&mut host).unwrap() {
+                Some(Frame::Data(bytes)) => read += bytes.len(),
+                other => panic!("unexpected frame {other:?}"),
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !woken.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(woken.load(Ordering::SeqCst));
     }
 
     #[test]
