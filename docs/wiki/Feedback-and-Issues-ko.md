@@ -77,7 +77,7 @@ git rev-parse --short HEAD
 
 ## 충돌과 멈춤 보고서
 
-cozzle(앱, `cozzle` 명령, 터미널 호스트)이 패닉으로 끝나거나 창이 5초 넘게 응답하지 않으면 이 컴퓨터에 글 파일로 보고서를 남겨요. 어디로도 보내지 않아요. 다음 실행 때 알림에 **cozzle이 비정상 종료되었거나 멈췄습니다**가 뜨고, 누르면 파일 관리자에서 최근 보고서를 보여 줘요. 그 파일을 [버그 리포트](https://github.com/teamBuzzle/cozzle/issues/new/choose)에 첨부해 주세요.
+cozzle(앱, `cozzle` 명령, 터미널 호스트)이 패닉으로 끝나거나 창이 5초 넘게 응답하지 않으면 이 컴퓨터에 글 파일로 보고서를 남겨요. 어디로도 보내지 않아요. 다음 실행 때 알림에 **cozzle이 비정상 종료되었거나 멈췄어요**가 뜨고, 누르면 파일 관리자에서 최근 보고서를 보여 줘요. 그 파일을 [버그 리포트](https://github.com/teamBuzzle/cozzle/issues/new/choose)에 첨부해 주세요.
 
 | 시스템 | 폴더 |
 |---|---|

@@ -9790,10 +9790,10 @@ mod tests {
         // 프로그램 확인을 끄면 저장 안 한 탭만 묻는다.
         assert_eq!(super::split_confirm(&tabs, false), (vec![2], vec![]));
         // 테스트 언어는 한국어다(`i18n::set` 전).
-        assert_eq!(super::workspace_close_detail(3, 0), "탭 3개가 닫힙니다.");
+        assert_eq!(super::workspace_close_detail(3, 0), "탭 3개가 닫혀요.");
         assert_eq!(
             super::workspace_close_detail(3, 1),
-            "탭 3개가 닫힙니다. 그중 1개에서 도는 프로그램도 멈춥니다."
+            "탭 3개가 닫혀요. 그중 1개에서 도는 프로그램도 멈춰요."
         );
     }
 

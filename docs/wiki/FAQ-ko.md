@@ -45,7 +45,7 @@ xattr -dr com.apple.quarantine /Applications/cozzle.app
 
 설치 스크립트(`curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh`)는 격리 표시를 지워 주므로, 그것으로 설치한 앱은 이 단계 없이 열려요.
 
-### "cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다"
+### "cozzle 앱에서 연 터미널 안에서만 쓸 수 있어요"
 
 cozzle 밖 터미널이거나, 환경 변수 `COZZLE_ADDR`·`COZZLE_TOKEN`이 사라진 셸이에요(`sudo -i`, `env -i`, 원격 접속 등). cozzle 터미널 탭에서 다시 실행하세요.
 
@@ -74,7 +74,7 @@ rm -r ~/.cache/cozzle/avatars-v2
 
 ### 브라우저 확장을 설치할 수 없다
 
-설정 → 확장에 "이 운영체제 버전에서는 확장을 쓸 수 없습니다"가 보이면, 운영체제가 확장을 돌리지 못하는 거예요. 확장은 macOS 15.4 이상에서만 돌아가요. 사용자 스크립트(`.user.js`)는 모든 운영체제에서 쓸 수 있어요.[^extensions]
+설정 → 확장에 "이 운영체제 버전에서는 확장을 쓸 수 없어요"가 보이면, 운영체제가 확장을 돌리지 못하는 거예요. 확장은 macOS 15.4 이상에서만 돌아가요. 사용자 스크립트(`.user.js`)는 모든 운영체제에서 쓸 수 있어요.[^extensions]
 
 ### 브라우저 로그인을 모두 풀고 싶다
 
