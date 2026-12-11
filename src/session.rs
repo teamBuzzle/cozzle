@@ -121,6 +121,9 @@ pub struct SavedTab {
     pub restore: Restore,
     /// 터미널 호스트의 터미널 번호. 다시 켜면 이 터미널에 다시 붙는다.
     pub pty: Option<u64>,
+    /// `Tab::spawned_by`, so an agent may still type into the tabs it made after a restart. Kept only
+    /// when that tab comes back with the same id.
+    pub spawned_by: Option<usize>,
 }
 
 /// 업데이트로 다시 켤 때 탭 하나가 넘겨받는 것.
@@ -230,6 +233,7 @@ fn to_json(saved: &Saved) -> Value {
                 "preview": tab.preview,
                 "cursor": tab.cursor.map(|(l, c)| [l, c]),
                 "pty": tab.pty,
+                "spawnedBy": tab.spawned_by,
                 "repo": tab.repo,
                 "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
                 "continue": tab.cont,
@@ -317,6 +321,7 @@ fn from_json(value: &Value) -> Option<Saved> {
                             }),
                             restore: Restore::default(),
                             pty: tab["pty"].as_u64(),
+                            spawned_by: tab["spawnedBy"].as_u64().map(|id| id as usize),
                         })
                     })
                     .collect(),
@@ -573,6 +578,7 @@ mod tests {
                         cursor: None,
                         restore: Restore::default(),
                         pty: None,
+                        spawned_by: None,
                     },
                     SavedTab {
                         id: None,
@@ -591,6 +597,7 @@ mod tests {
                         cursor: None,
                         restore: Restore::default(),
                         pty: None,
+                        spawned_by: None,
                     },
                     SavedTab {
                         id: None,
@@ -609,6 +616,7 @@ mod tests {
                         cursor: None,
                         restore: Restore::default(),
                         pty: None,
+                        spawned_by: None,
                     },
                     SavedTab {
                         id: None,
@@ -627,6 +635,7 @@ mod tests {
                         cursor: None,
                         restore: Restore::default(),
                         pty: None,
+                        spawned_by: None,
                     },
                 ],
             }],
@@ -745,6 +754,7 @@ mod tests {
             cursor: Some((12, 3)),
             restore,
             pty: Some(4),
+            spawned_by: Some(7),
         };
         let shell = Restore {
             scrollback: vec!["$ npm run dev".into(), "ready on :3000".into()],
@@ -789,6 +799,7 @@ mod tests {
         assert_eq!(tabs[2].restore, editor);
         assert_eq!(tabs[2].cursor, Some((12, 3)));
         assert_eq!(tabs[0].pty, Some(4));
+        assert_eq!(tabs[0].spawned_by, Some(7), "the creating agent tab survives a restart");
         assert_eq!((back.panel, back.settings_tab), (Some(5), Some(1)));
         // 다른 판의 파일과 줄 바꿈이 든 명령은 받지 않는다.
         let mut other = from_json(&to_json(&saved)).unwrap();
@@ -853,6 +864,7 @@ mod tests {
                         rerun: rerun.map(str::to_owned),
                     },
                     pty: None,
+                    spawned_by: None,
                 }],
             }],
             active_workspace: 0,

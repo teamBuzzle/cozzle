@@ -66,6 +66,26 @@ fn set_session(tab: usize, id: Option<u64>) {
     let map = map.get_or_insert_with(HashMap::new);
     match id {
         Some(id) => map.insert(tab, id),
+        None => {
+            set_shell_key(tab, None);
+            map.remove(&tab)
+        }
+    };
+}
+
+/// Tab id → the `COZZLE_TAB_KEY` its reattached shell started with, from an earlier run of the app.
+static SHELL_KEYS: Mutex<Option<HashMap<usize, String>>> = Mutex::new(None);
+
+/// The key a shell that outlived an app restart still sends; the tab's own `input_key` is new.
+pub fn shell_key(tab: usize) -> Option<String> {
+    lock(&SHELL_KEYS).as_ref()?.get(&tab).cloned()
+}
+
+pub(crate) fn set_shell_key(tab: usize, key: Option<&str>) {
+    let mut map = lock(&SHELL_KEYS);
+    let map = map.get_or_insert_with(HashMap::new);
+    match key.filter(|k| !k.is_empty()) {
+        Some(key) => map.insert(tab, key.to_owned()),
         None => map.remove(&tab),
     };
 }
@@ -453,6 +473,7 @@ impl ByteSource for HostPty {
                         if let Some(file) = &self.cleanup {
                             let _ = std::fs::remove_file(file);
                         }
+                        set_shell_key(self.tab, v["key"].as_str());
                         break self.attach;
                     }
                     Some("spawned") => break v["id"].as_u64(),

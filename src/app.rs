@@ -8715,6 +8715,7 @@ impl CozzleApp {
                             }),
                             restore: Default::default(),
                             pty: Self::host_session(tab),
+                            spawned_by: tab.spawned_by,
                         }
                     })
                     .collect(),
@@ -8954,6 +8955,7 @@ impl CozzleApp {
             Some(_) => remote_of(ws).and_then(|t| t.root()).is_some(),
             None => ws.root.is_dir(),
         };
+        let first_restored = self.workspaces.len();
         for (w, ws) in saved.workspaces.iter().enumerate() {
             if !restorable(ws) {
                 continue;
@@ -9018,6 +9020,7 @@ impl CozzleApp {
                         tab.recovered = saved.restore.buffer.clone();
                         tab.cursor = saved.cursor;
                         tab.pty = saved.pty;
+                        tab.spawned_by = saved.spawned_by;
                         ids.insert(index, tab.id);
                         tab
                     })
@@ -9047,6 +9050,10 @@ impl CozzleApp {
                 viewed = id(saved.active_tab);
             }
             self.workspaces.push(workspace);
+        }
+        // A creator that did not come back under its saved id is gone, and that id may name another tab.
+        for tab in self.workspaces[first_restored..].iter_mut().flat_map(|ws| ws.tabs.iter_mut()) {
+            tab.spawned_by = tab.spawned_by.filter(|id| used.contains(id));
         }
         self.ensure_workspace();
         let kept = saved.workspaces.iter().map(restorable);
@@ -9628,6 +9635,7 @@ mod tests {
             cursor: None,
             restore: Default::default(),
             pty: None,
+            spawned_by: None,
         };
         crate::session::Saved {
             workspaces: vec![crate::session::SavedWorkspace {

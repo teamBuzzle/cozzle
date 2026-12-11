@@ -52,6 +52,9 @@ struct Session {
     seen: Mutex<Seen>,
     /// The monitor saw the shell exit; it closes the terminal on the next tick if output has not ended it.
     exited: AtomicBool,
+    /// The shell's `COZZLE_TAB_KEY`. The shell keeps it after the app restarts, so a reattaching app
+    /// takes it back (`attached`) and the shell's `cozzle` calls still prove their tab.
+    tab_key: Option<String>,
 }
 
 #[derive(Default)]
@@ -296,7 +299,10 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                         .and_then(|id| lock(&host.sessions).get(&id).cloned());
                     match found {
                         Some(s) => {
-                            send(&conn, &Frame::Json(json!({"t": "attached", "pid": s.pid})));
+                            send(
+                                &conn,
+                                &Frame::Json(json!({"t": "attached", "pid": s.pid, "key": s.tab_key})),
+                            );
                             attach(&s, &conn, &m, true);
                             session = Some(s);
                         }
@@ -410,6 +416,15 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) {
     let _ = master.resize(want);
 }
 
+fn tab_key_of(m: &Value) -> Option<String> {
+    m["env"]
+        .as_array()?
+        .iter()
+        .find(|pair| pair[0].as_str() == Some("COZZLE_TAB_KEY"))?[1]
+        .as_str()
+        .map(str::to_owned)
+}
+
 /// Runs a spawn counted in `spawning`, so the monitor does not exit while the shell is being started
 /// (the session is listed only after it runs).
 fn spawning<T>(host: &Host, f: impl FnOnce() -> T) -> T {
@@ -479,6 +494,7 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
         status: Mutex::new(None),
         seen: Mutex::default(),
         exited: AtomicBool::new(false),
+        tab_key: tab_key_of(m),
     });
     lock(&host.sessions).insert(id, session.clone());
     host.ever.store(true, Ordering::Relaxed);
