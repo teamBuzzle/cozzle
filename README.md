@@ -2,6 +2,10 @@
 
 <h1 align="center"><img src="assets/icon/cozzle-512.png" width="56" height="56" alt="" align="absmiddle"> cozzle</h1>
 
+<h3 align="center">The ADE for web developers</h3>
+
+<p align="center">Your terminal, browser and Git are in one window. Your agent uses the same browser you see, even on sites you're signed in to, and it never sees your passwords.</p>
+
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
@@ -14,9 +18,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-**cozzle is a desktop workspace for developers who build with coding agents: you and Claude Code, Codex or another terminal agent share one window of terminals, a browser, Git history and files.**
-
-It is an Agentic Development Environment (ADE), built by team Buzzle in Rust with [gpui](https://www.gpui.rs/). Everything runs on your computer.
+It works with Claude Code, Codex and other terminal agents. ADE stands for Agentic Development Environment. Team Buzzle builds cozzle in Rust with [gpui](https://www.gpui.rs/), and everything runs on your computer.
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="An agent marks an overflowing button on the page, fixes it and checks it; several agents show their state side by side; a permission request is answered from a card"></p>
 
@@ -24,10 +26,10 @@ It is an Agentic Development Environment (ADE), built by team Buzzle in Rust wit
 
 ## Highlights
 
-- **Watch your agent work.** When an agent tests a page, it uses the browser tab in front of you. You see every click, and the agent can draw a box around the thing it means.
-- **Give one task to several agents and keep the best result.** Each agent gets its own git worktree, so attempts never collide. Compare them side by side, merge the one you like and close the rest.
-- **Know which agent needs you.** A tab that waits for you turns yellow in the sidebar, and permission requests arrive as a card you can answer without hunting for the terminal.
+- **See the page while your agent builds it.** Your agent writes the code, then tests the page in the browser tab in front of you. You see every click, and the agent can draw a box around the thing it means. If something's off, it fixes it and checks again.
 - **Check what changed before you keep it.** cozzle saves the files before every agent turn, lists the files an agent is editing right now, and lets you leave line comments for the agent on its diff.
+- **Know which agent needs you.** A tab that waits for you turns yellow in the sidebar, and permission requests arrive as a card you can answer without hunting for the terminal.
+- **Give one task to several agents and keep the best result.** Each agent gets its own git worktree, so attempts never collide. Compare them side by side, merge the one you like and close the rest.
 - **Pick up where you left off.** Terminals keep running when cozzle restarts or updates. Workspaces, tabs and browser pages come back, and agents continue their sessions.
 - **Your code stays with you.** No account, no cozzle server and no telemetry. The license is MIT.
 

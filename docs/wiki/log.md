@@ -3,6 +3,7 @@
 ## 2026-12-12
 
 * **Fix**: a terminal tab no longer freezes for good when you type or paste (or cozzle sends text, such as Design Mode or failing checks) while the program in it is busy writing output, as a long Claude Code session does. cozzle waited for the terminal host to take the input before drawing more output, while the program waited for its output to be read before reading input. Input now waits in cozzle and the output keeps flowing. No page described the freeze, so no page changes.
+* **Update**: Home (EN and KO), README (8 languages): cozzle now leads with its slogan, "The ADE for web developers" (KO: "웹 개발자를 위한 ADE, cozzle"), and one sentence on why it fits: the terminal, the browser and Git are in one window, and the agent uses the browser you see, signed-in sites included, without seeing passwords. The README highlights now open with the web development flow (write the code, check the page in the browser, fix it); no feature was removed. `docs/landing-map.md` notes that the landing hero carries the same slogan.
 
 ## 2026-12-11
 

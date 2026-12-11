@@ -2,6 +2,10 @@
 
 <h1 align="center"><img src="assets/icon/cozzle-512.png" width="56" height="56" alt="" align="absmiddle"> cozzle</h1>
 
+<h3 align="center">为 Web 开发者打造的 ADE</h3>
+
+<p align="center">终端、浏览器和 Git 都在一个窗口里。代理用的就是你眼前的浏览器，在你已登录的网站上也能干活，但看不到你的密码。</p>
+
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
@@ -14,9 +18,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-**cozzle 是为借助编码代理开发的人准备的桌面工作区：你和 Claude Code、Codex 或其他终端代理在同一个窗口里共用终端、浏览器、Git 历史和文件。**
-
-它是一个代理开发环境（ADE，Agentic Development Environment），由 Buzzle 团队用 Rust 和 [gpui](https://www.gpui.rs/) 开发。一切都在你的电脑上运行。
+它支持 Claude Code、Codex 和其他终端代理。ADE 指代理开发环境（Agentic Development Environment）。cozzle 由 Buzzle 团队用 Rust 和 [gpui](https://www.gpui.rs/) 开发，一切都在你的电脑上运行。
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="代理在页面上标出溢出的按钮，修好后再检查一遍；几个代理的状态并排显示；在卡片上回答权限请求"></p>
 
@@ -24,10 +26,10 @@
 
 ## 亮点
 
-- **看着代理干活。** 代理测试页面时，用的就是你眼前的浏览器标签页。每一次点击你都看得到，代理还能把它说的东西用方框圈出来。
-- **一个任务交给几个代理，留下最好的结果。** 每个代理有自己的 git worktree，几次尝试互不干扰。并排比较，合并你满意的那个，其余的关掉。
-- **一眼看出哪个代理在等你。** 等你回应的标签页在侧边栏里会变成黄色；权限请求以卡片形式出现，不用去翻终端就能回答。
+- **代理边写，你边看页面。** 代理写完代码，就在你眼前的浏览器标签页里测试页面。每一次点击你都看得到，代理还能把它说的东西用方框圈出来。哪里不对，它就改好再检查一遍。
 - **先看改了什么，再决定留不留。** 每个代理回合开始前，cozzle 都会保存文件；它列出代理此刻正在编辑的文件，你还可以在它的差异上留行评论给代理。
+- **一眼看出哪个代理在等你。** 等你回应的标签页在侧边栏里会变成黄色；权限请求以卡片形式出现，不用去翻终端就能回答。
+- **一个任务交给几个代理，留下最好的结果。** 每个代理有自己的 git worktree，几次尝试互不干扰。并排比较，合并你满意的那个，其余的关掉。
 - **从上次停下的地方继续。** cozzle 重启或更新时终端照常运行。工作区、标签页和浏览器页面都会回来，代理接着之前的会话继续。
 - **代码留在你手里。** 没有账号，没有 cozzle 服务器，没有遥测。许可证是 MIT。
 

@@ -2,6 +2,10 @@
 
 <h1 align="center"><img src="assets/icon/cozzle-512.png" width="56" height="56" alt="" align="absmiddle"> cozzle</h1>
 
+<h3 align="center">Web 開発者のための ADE</h3>
+
+<p align="center">ターミナル、ブラウザ、Git がひとつのウィンドウにあります。エージェントはあなたが見ているブラウザをそのまま使うので、ログイン済みのサイトでも作業できます。パスワードは見えません。</p>
+
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
@@ -14,9 +18,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-**cozzle は、コーディングエージェントと一緒に開発する人のためのデスクトップワークスペースです。あなたと Claude Code、Codex などのターミナルエージェントが、ひとつのウィンドウでターミナル・ブラウザ・Git 履歴・ファイルを共有します。**
-
-エージェント開発環境（ADE: Agentic Development Environment）として、チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で作っています。すべてあなたのコンピュータの上で動きます。
+Claude Code、Codex などのターミナルエージェントと一緒に使えます。ADE はエージェント開発環境（Agentic Development Environment）のことです。チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で作っていて、すべてあなたのコンピュータの上で動きます。
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="エージェントがページ上のはみ出したボタンに印を付け、直して確かめる。複数のエージェントの状態が並んで見え、権限リクエストにはカードから答える"></p>
 
@@ -24,10 +26,10 @@
 
 ## 特長
 
-- **エージェントの作業が目の前で見えます。** エージェントがページを確かめるときは、あなたが見ているブラウザタブを使います。クリックはすべて見えますし、エージェントは指したいものをボックスで囲んで示せます。
-- **ひとつの作業を複数のエージェントに任せて、いちばん良い結果を残せます。** エージェントごとに専用の git worktree があるので、試行どうしがぶつかりません。並べて比べ、気に入ったものをマージして、残りは閉じます。
-- **どのエージェントがあなたを待っているかわかります。** 応答待ちのタブはサイドバーで黄色になります。権限リクエストはカードで届くので、ターミナルを探さずにその場で答えられます。
+- **エージェントが作っているページを、その場で見られます。** エージェントはコードを書き、あなたの目の前のブラウザタブでページを確かめます。クリックはすべて見えますし、指したいものはボックスで囲んで示せます。おかしなところがあれば直して、もう一度確かめます。
 - **残す前に、何が変わったかを確かめられます。** cozzle はエージェントのターンごとにファイルを保存し、エージェントがいま編集しているファイルを一覧にします。差分には行コメントを付けてエージェントに返せます。
+- **どのエージェントがあなたを待っているかわかります。** 応答待ちのタブはサイドバーで黄色になります。権限リクエストはカードで届くので、ターミナルを探さずにその場で答えられます。
+- **ひとつの作業を複数のエージェントに任せて、いちばん良い結果を残せます。** エージェントごとに専用の git worktree があるので、試行どうしがぶつかりません。並べて比べ、気に入ったものをマージして、残りは閉じます。
 - **中断したところから再開できます。** cozzle を再起動しても、アップデートしても、ターミナルは動き続けます。ワークスペース、タブ、ブラウザのページが戻り、エージェントはセッションの続きから始めます。
 - **コードは手元から出ていきません。** アカウントも cozzle のサーバーもテレメトリもありません。ライセンスは MIT です。
 

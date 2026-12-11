@@ -11,4 +11,5 @@
   - Keep the facts identical; the style may differ (the landing is task-focused, with more examples).
   - If a page has no mapping, add it to `docs/landing-map.md`.
   - The landing may name other products on its comparison page; the wiki and this repository may not (`naming.md`).
+- Intros (README, wiki Home, landing hero, repository description) lead with the slogan: "The ADE for web developers" in English, "웹 개발자를 위한 ADE, cozzle" in Korean, and the same meaning written natively in other languages. Korean copy uses 해요체 with the user as the subject, plain words and one message per sentence. English copy is written on its own, not translated: second person, contractions, short plain sentences, no hype words (seamless, supercharge, unleash, powerful, effortless), no lists of three, no em-dash slogans.
 - Which language to write in is in `language.md`.
