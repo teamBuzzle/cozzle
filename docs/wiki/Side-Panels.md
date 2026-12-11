@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "Right panel"
-description: "The Files, Source Control, Search, Agent and Notifications sections of the right panel."
+description: "The Files, Source Control, Search, Problems, Agent and Notifications sections of the right panel."
 tags: [files, git, search, agent, notifications]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
 sources:
@@ -35,6 +35,9 @@ sources:
   - id: search
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/search.rs
     title: "src/search.rs"
+  - id: problems
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/problems_view.rs
+    title: "src/problems_view.rs"
 ---
 
 English | [한국어](Side-Panels-ko.md)
@@ -48,6 +51,7 @@ The right panel works on the current workspace. Choose a section with the icon t
 | Files | `⇧⌘E` | Folder tree with Git status |
 | Source Control | `⇧⌘G` | Commit, sync, stage and discard per repository |
 | Search | `⇧⌘F` | Text search in the workspace |
+| Problems | | Problems of open files, by file |
 | Agent | `⇧⌘S` | Claude Code and Codex configuration and session history |
 | Notifications (bell button) | `⇧⌘N` | Notification list |
 | Settings (gear button) | `⌘,` | See [Settings](Settings.md) |
@@ -207,6 +211,16 @@ Results:
 
 Agents search with `cozzle search <query>`. It runs `git grep`, ignores case and matches the text literally.
 
+## Problems
+
+Problems lists what the language servers and linters report for the files open in editor tabs of this workspace, grouped by file, files with errors first.[^problems]
+
+- Each row shows the severity icon, the message, and the source with the line and column.
+- Click a row to go to that place.
+- The sparkle button on a row (it shows on hover) goes there and runs **Fix with Agent** for that problem, like the button in the [editor's hover card](File-Editor.md#fix-with-agent-and-ask-agent).
+
+Agents read the same list with `cozzle diagnostics` ([Cozzle CLI](Cozzle-CLI.md#other-commands)).
+
 ## Agent
 
 The Agent section has two tabs: **Config** and **Sessions**.
@@ -307,3 +321,4 @@ Unread notifications have an accent bar at the left and a bold title. Read ones 
 [^file-ops]: [src/file_ops.rs](../../src/file_ops.rs)
 [^scm]: [src/scm_view.rs](../../src/scm_view.rs), [src/scm.rs](../../src/scm.rs)
 [^search]: [src/search.rs](../../src/search.rs)
+[^problems]: [src/problems_view.rs](../../src/problems_view.rs)

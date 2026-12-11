@@ -715,8 +715,24 @@ fn byte_before(text: &gpui_kit::component::input::Rope, offset: usize) -> Option
     text.get_byte(offset.checked_sub(1)?)
 }
 
-/// Problems of an editor as (0-based line, column, severity, message), in file order.
-pub fn problems(editor: &Entity<EditorState>, cx: &App) -> Vec<(u32, u32, &'static str, String)> {
+pub use overlay::Severity;
+
+/// One problem of an open file, from its main server or a linter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    /// 0-based line and column.
+    pub line: u32,
+    pub column: u32,
+    /// Byte offset of its start in the editor (for "Fix with Agent").
+    pub offset: usize,
+    pub severity: Severity,
+    pub message: String,
+    /// Source and code, such as `eslint no-unused-vars`. Empty when the server names neither.
+    pub source: String,
+}
+
+/// Problems of an editor in file order.
+pub fn problems(editor: &Entity<EditorState>, cx: &App) -> Vec<Problem> {
     use gpui_kit::component::input::RopeExt as _;
     let Some(o) = overlay::view_of(editor.entity_id()) else {
         return Vec::new();
@@ -726,8 +742,16 @@ pub fn problems(editor: &Entity<EditorState>, cx: &App) -> Vec<(u32, u32, &'stat
         .diags
         .iter()
         .map(|d| {
-            let at = rope.offset_to_position(d.range.start.min(rope.len()));
-            (at.line, at.character, d.severity.label(), overlay::first_line(&d.message, 160))
+            let offset = d.range.start.min(rope.len());
+            let at = rope.offset_to_position(offset);
+            Problem {
+                line: at.line,
+                column: at.character,
+                offset,
+                severity: d.severity,
+                message: overlay::first_line(&d.message, 160),
+                source: d.origin.clone(),
+            }
         })
         .collect()
 }

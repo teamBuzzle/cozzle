@@ -44,6 +44,16 @@ impl Severity {
         }
     }
 
+    /// The English name agents read (`cozzle diagnostics`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Info => "info",
+            Severity::Hint => "hint",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Severity::Error => tr("lsp.severity.error"),

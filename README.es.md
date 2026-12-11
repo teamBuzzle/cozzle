@@ -90,6 +90,7 @@ Es un entorno de desarrollo agéntico (ADE, Agentic Development Environment) que
         <li>Un contador de problemas en la esquina, <code>F8</code> y <code>⇧F8</code> para recorrerlos, y correcciones rápidas desde la tarjeta o el teclado.</li>
         <li>ESLint, Biome y Ruff se ejecutan junto al servidor de lenguaje cuando el proyecto tiene su configuración; sus problemas y correcciones rápidas aparecen en el mismo lugar.</li>
         <li>En carpetas de confianza, guardar formatea el archivo con el formateador del proyecto (Prettier, Biome, Ruff, rustfmt, gofmt) o el servidor de lenguaje.</li>
+        <li>Un panel <b>Problemas</b> lista los problemas de los archivos abiertos por archivo; un clic lleva allí y <b>Corregir con agente</b> se lo pasa a tu agente.</li>
         <li>Teclas de Vim opcionales y un depurador para Python y para C, C++, Rust y Swift.</li>
         <li>Quién cambió la línea del cursor, cuándo y en qué commit.</li>
         <li>Se editan archivos de hasta 20 MB y se abren en solo lectura hasta 50 MB; el ajuste de líneas largas y los servidores de lenguaje se apagan donde ralentizarían la escritura.</li>

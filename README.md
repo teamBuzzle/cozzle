@@ -90,6 +90,7 @@ It is an Agentic Development Environment (ADE), built by team Buzzle in Rust wit
         <li>A problem count in the corner, <code>F8</code> and <code>⇧F8</code> to step through problems, and quick fixes from the hover card or the keyboard.</li>
         <li>ESLint, Biome and Ruff run beside the language server when the project has their config; their problems and quick fixes show in the same place.</li>
         <li>Saving formats the file with the project's formatter (Prettier, Biome, Ruff, rustfmt, gofmt) or the language server, in trusted folders.</li>
+        <li>A <b>Problems</b> panel lists the problems of open files by file; click one to go there, or hand it to your agent with <b>Fix with Agent</b>.</li>
         <li>Optional Vim keys, and a debugger for Python and for C, C++, Rust and Swift.</li>
         <li>Who changed the cursor line, when and in which commit.</li>
         <li>Files up to 20 MB open for editing and up to 50 MB read-only; long-line wrapping and language servers turn off where they would slow typing.</li>

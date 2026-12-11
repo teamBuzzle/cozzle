@@ -90,6 +90,7 @@
         <li>Um contador de problemas no canto, <code>F8</code> e <code>⇧F8</code> para percorrer os problemas, e correções rápidas pelo cartão ou pelo teclado.</li>
         <li>ESLint, Biome e Ruff rodam ao lado do servidor de linguagem quando o projeto tem a configuração deles; seus problemas e correções rápidas aparecem no mesmo lugar.</li>
         <li>Em pastas confiáveis, salvar formata o arquivo com o formatador do projeto (Prettier, Biome, Ruff, rustfmt, gofmt) ou o servidor de linguagem.</li>
+        <li>Um painel <b>Problemas</b> lista os problemas dos arquivos abertos por arquivo; um clique leva até lá e <b>Corrigir com agente</b> entrega ao seu agente.</li>
         <li>Teclas do Vim opcionais e um depurador para Python e para C, C++, Rust e Swift.</li>
         <li>Quem alterou a linha do cursor, quando e em qual commit.</li>
         <li>Arquivos de até 20 MB abrem para edição e até 50 MB em somente leitura; a quebra de linhas longas e os servidores de linguagem desligam onde deixariam a digitação lenta.</li>

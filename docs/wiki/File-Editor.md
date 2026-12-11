@@ -149,7 +149,7 @@ When a server needs you, a bar appears above the editor:
 - Problems are underlined by severity: errors red, warnings yellow, information blue (wavy), hints with a thin gray line. A dot in the gutter marks each line with a problem.
 - The first line of the most severe problem shows dimmed after the end of its line. Turn it off with **Settings → General → Editor → Show problems at the end of the line**. On that line the commit note gives way to the problem.
 - The bottom right of the editor counts errors (✕) and warnings (⚠). Click it, or press `F8`, for the next problem; `⇧F8` goes back. Both wrap around.
-- **Show Problems** in the command palette lists the problems of every open file in this workspace, errors first. Pick one to go there.
+- **Show Problems** in the command palette lists the problems of every open file in this workspace, errors first. Pick one to go there. The **Problems** section of the right panel keeps the same list open, grouped by file ([Side Panels](Side-Panels.md#problems)).
 
 ## Hover card
 

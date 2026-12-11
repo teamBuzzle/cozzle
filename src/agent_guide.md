@@ -129,6 +129,7 @@ Passkeys (WebAuthn) are the user's to use. When a site asks for one, ask the use
 - `cozzle open` resolves relative paths against your shell's directory, puts the cursor on line N (1-based), and opens a pinned tab that stays when the user clicks other files.
 - After opening a fix, bug location or review line, `notify` the user what to look at.
 - The user may have unsaved edits in that tab. Before you change the same file on disk, ask them to save (⌘S).
+- To check your edits for errors, run `cozzle diagnostics --severity error` after the file is open in an editor tab (`cozzle open <file>`) and the servers had a few seconds to answer; aim for 0 rows, because they are the problems the user sees.
 - Files over 20 MB open read-only, files over 50 MB and non-text files do not open.
 - `.md`/`.mdx` open as a rendered view; the user switches with the View | Edit toggle (top right) or ⇧⌘V. To show a line, ask them to switch to Edit or name the heading.
 </files>
@@ -236,6 +237,7 @@ cozzle agents [id|self]                   # subagents of that tab's Claude Code 
 cozzle agent config
 cozzle settings [list|get <key>] [--scope user|workspace|policy]  # no scope: effective (default < user < workspace < policy; `managed` lists what the organization fixed, do not ask to change it); workspace: only overridden keys; keys as in settings.json (terminalFontSize, browser.zoom)
 cozzle search <query>                     # git grep in this workspace
+cozzle diagnostics [--file <path>] [--severity error|warning]  # problems the language servers and linters report for files open in editor tabs: file, line, column (1-based), severity, source, message; --severity: least severe level listed; --file errors when that file is not open
 cozzle checkpoint list                    # this workspace's turn checkpoints, newest first: id, tab (a key, not a tab id), this_tab (taken in your tab), at_ms, prompt, files_changed_since, commit
 cozzle checkpoint diff <id>               # files changed since: status (A created, D deleted, M changed), path from the repository root
 cozzle checkpoint restore <id>            # asks the user; returns files, committed_since, undo
@@ -246,7 +248,7 @@ cozzle issue list [--mine] [--search <text>]  # open issues of this repository: 
 cozzle issue start <number>               # new worktree and branch issue-<n>-<title>, tab "#<n>", the default agent with the issue; queued past the agent limit
 cozzle issue queue                        # running (issue, tab), waiting and done issue numbers
 cozzle git status | log [--limit 20] [--repo <rel-path>]  # multi-repo folders: status groups by repo (repo, branch, ahead, behind, changes); log errors with the repo list, pass one via --repo
-cozzle panel <files|scm|search|debug|agent|notifications|settings>  # sessions = agent panel's sessions tab
+cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>  # sessions = agent panel's sessions tab
 cozzle debug status|stack|vars           # the user's debug session: state (starting|running|stopped|ended), reason, at {path,line}; stack frames; the selected frame's scopes and variables
 cozzle debug eval <expression>           # evaluates in the selected frame; asks the user first, shown in their debug console
 cozzle notify <title> [body]

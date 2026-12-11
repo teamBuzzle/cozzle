@@ -96,6 +96,8 @@ mod term_scroll;
 mod lsp_view;
 #[path = "debug_view.rs"]
 mod debug_view;
+#[path = "problems_view.rs"]
+mod problems_view;
 use lsp_view::PaletteList;
 #[path = "remote_view.rs"]
 mod remote_view;
@@ -137,11 +139,13 @@ enum Panel {
     /// 상단 톱니 버튼. 구역 버튼 줄에는 없다.
     Settings,
     Debug,
+    /// Problems of the open files (`problems_view.rs`).
+    Problems,
 }
 
 impl Panel {
     /// 세션에 적는 순서.
-    const SAVED: [Panel; 7] = [
+    const SAVED: [Panel; 8] = [
         Panel::Files,
         Panel::SourceControl,
         Panel::Search,
@@ -149,11 +153,13 @@ impl Panel {
         Panel::Notifications,
         Panel::Settings,
         Panel::Debug,
+        Panel::Problems,
     ];
-    const ALL: [Panel; 5] = [
+    const ALL: [Panel; 6] = [
         Panel::Files,
         Panel::SourceControl,
         Panel::Search,
+        Panel::Problems,
         Panel::Debug,
         Panel::Agent,
     ];
@@ -166,6 +172,7 @@ impl Panel {
             Panel::Agent => tr("shortcuts.show_agent"),
             Panel::Notifications => tr("shortcuts.show_notifications"),
             Panel::Debug => tr("shortcuts.show_debug"),
+            Panel::Problems => tr("problems.title"),
             Panel::Settings => tr("shortcuts.settings"),
         }
     }
@@ -179,6 +186,7 @@ impl Panel {
             Panel::Agent => "bot",
             Panel::Notifications => "bell",
             Panel::Debug => "bug",
+            Panel::Problems => "triangle-alert",
             Panel::Settings => "settings",
         }
     }
@@ -7811,6 +7819,7 @@ impl CozzleApp {
             Panel::Agent => self.render_agent(cx).into_any_element(),
             Panel::Notifications => self.render_alerts(cx).into_any_element(),
             Panel::Debug => self.render_debug(cx).into_any_element(),
+            Panel::Problems => self.render_problems(cx).into_any_element(),
             Panel::Settings => self.render_settings(cx).into_any_element(),
         };
 

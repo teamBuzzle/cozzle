@@ -1303,5 +1303,7 @@
   "browser.ask.badge": "확인 필요",
   "browser.ask.done": "완료했어요",
   "browser.ask.skip": "못 해요",
-  "editor.format.failed": "서식을 정리하지 못함"
+  "editor.format.failed": "서식을 정리하지 못함",
+  "problems.title": "문제",
+  "problems.empty": "열린 파일에 문제 없음"
 }

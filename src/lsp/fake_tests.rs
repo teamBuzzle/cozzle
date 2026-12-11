@@ -537,9 +537,9 @@ fn server_problems_show_in_the_overlay_and_f8_visits_them(cx: &mut TestAppContex
         (!p.is_empty()).then_some(p)
     });
     assert_eq!(problems.len(), 2);
-    assert_eq!((problems[0].0, problems[0].1), (0, 3));
+    assert_eq!((problems[0].line, problems[0].column), (0, 3));
     assert_eq!(
-        (problems[1].0, problems[1].1, problems[1].3.as_str()),
+        (problems[1].line, problems[1].column, problems[1].message.as_str()),
         (1, 4, "bad `y`")
     );
     let key = w.2.entity_id();

@@ -1303,5 +1303,7 @@
   "browser.ask.badge": "Precisa de você",
   "browser.ask.done": "Pronto",
   "browser.ask.skip": "Não consigo",
-  "editor.format.failed": "Não foi possível formatar"
+  "editor.format.failed": "Não foi possível formatar",
+  "problems.title": "Problemas",
+  "problems.empty": "Nenhum problema nos arquivos abertos"
 }

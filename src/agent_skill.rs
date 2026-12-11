@@ -44,6 +44,7 @@ const NAME: &str = "cozzle";
 pub const ALLOWED_COMMANDS: &[&str] = &[
     "guide",
     "status",
+    "diagnostics",
     "tab list",
     "tab read",
     "browser snapshot",

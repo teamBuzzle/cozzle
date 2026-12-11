@@ -329,12 +329,13 @@ cozzle settings --scope workspace
 
 ```
 cozzle search <검색어>                 # 이 워크스페이스에서 git grep (path, line, text)
+cozzle diagnostics [--file <경로>] [--severity error|warning]  # 편집 탭에 열린 파일의 문제 (file, line, column, severity, source, message)
 cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab 키, this_tab, at_ms, prompt, files_changed_since)
 cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M, path)
 cozzle checkpoint restore <id>         # 먼저 요청 카드에서 묻습니다. files, committed_since, undo를 돌려줌
 cozzle git status                      # 바뀐 파일 (path, change)
 cozzle git log [--limit 20]            # hash, subject, author, when, refs
-cozzle panel <files|scm|search|debug|agent|notifications|settings>
+cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
 cozzle debug status|stack|vars          # your debug session, read only
 cozzle debug eval <expression>         # asks you first
 cozzle notify <제목> [내용]            # cozzle 알림 + 운영체제 알림
@@ -343,6 +344,7 @@ cozzle guide                           # help, --help, -h도 같음
 
 - `panel`은 `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림`, `설정`도 받습니다. `sessions`·`세션`은 에이전트 구역의 세션 탭을 엽니다.
 - `debug status`, `debug stack`, `debug vars`는 사용자의 디버그 세션(상태, 멈춘 자리, 프레임, 고른 프레임의 변수)을 읽습니다. `debug eval <식>`은 먼저 요청 카드로 묻고, **이 탭에서 허용**하면 그 탭이 닫히거나 새 디버그 세션이 시작될 때까지 묻지 않고 실행합니다. 실행한 식은 디버그 콘솔에 보이고, 감사 기록에는 식 없이 결정만 남습니다.
+- `diagnostics`는 언어 서버와 린터가 알린 문제를 **문제** 패널과 같은 목록으로 돌려줍니다. 줄과 칸은 1부터 셉니다. `--severity warning`은 경고와 오류를, `error`는 오류만 보입니다. 편집 탭에 열린 파일만 검사하므로, 열리지 않은 파일을 `--file`로 주면 먼저 `cozzle open` 하라는 오류가 납니다.
 - `notify`는 설정에서 시스템 알림을 끄지 않았다면 운영체제 알림으로도 뜹니다.
 
 ## 예시: 화면 확인하기

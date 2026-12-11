@@ -1303,5 +1303,7 @@
   "browser.ask.badge": "需要你",
   "browser.ask.done": "已完成",
   "browser.ask.skip": "做不了",
-  "editor.format.failed": "无法格式化"
+  "editor.format.failed": "无法格式化",
+  "problems.title": "问题",
+  "problems.empty": "打开的文件中没有问题"
 }

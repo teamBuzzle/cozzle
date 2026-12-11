@@ -38,6 +38,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--until",
     "--pane",
     "--index",
+    "--file",
+    "--severity",
 ];
 
 /// `browser upload`로 한 번에 넣을 수 있는 파일 크기 합. 파일은 base64 글로 페이지에 넘어간다.
@@ -352,6 +354,7 @@ fn parse_panel(name: &str) -> Option<Panel> {
         "notifications" | "알림" => Panel::Notifications,
         "settings" | "설정" => Panel::Settings,
         "debug" => Panel::Debug,
+        "problems" => Panel::Problems,
         _ => return None,
     })
 }
@@ -568,6 +571,12 @@ impl CozzleApp {
                 }
             },
             Some("git") => self.git_command(&args, caller, reply.clone(), cx),
+            Some("diagnostics") => Answer::Now(self.diagnostics_command(
+                args.flags.get("--file").map(String::as_str),
+                args.flags.get("--severity").map(String::as_str),
+                self.caller_workspace(caller),
+                cx,
+            )),
             Some("checkpoint") => {
                 match self.checkpoint_command(&args.words, args.flags.get("--prompt"), caller, &reply, cx) {
                     Some(result) => Answer::Now(result),

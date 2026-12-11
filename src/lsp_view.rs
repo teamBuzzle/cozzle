@@ -443,14 +443,11 @@ impl CozzleApp {
         let mut rows: Vec<(usize, Row)> = Vec::new();
         for tab in &ws.tabs {
             let (Some(path), Some(editor)) = (&tab.file, &tab.editor) else { continue };
-            for (line, column, severity, message) in crate::lsp::problems(editor, cx) {
-                let place = Location { path: path.clone(), line, column, text: message };
-                let rank = [tr("lsp.severity.error"), tr("lsp.severity.warning")]
-                    .iter()
-                    .position(|s| *s == severity)
-                    .unwrap_or(2);
+            for problem in crate::lsp::problems(editor, cx) {
+                let place = Location { path: path.clone(), line: problem.line, column: problem.column, text: problem.message };
+                let rank = problem.severity.min(crate::lsp::Severity::Info) as usize;
                 let mut row = open_row(place.text.clone(), &place, root);
-                row.detail = format!("{severity} · {}", row.detail);
+                row.detail = format!("{} · {}", problem.severity.label(), row.detail);
                 rows.push((rank, row));
             }
         }
@@ -887,6 +884,40 @@ mod ui_tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].label, "bad");
         assert!(found[0].detail.starts_with(crate::i18n::tr("lsp.severity.error")), "{}", found[0].detail);
+    }
+
+    #[gpui_kit::test]
+    fn agents_read_problems_and_the_panel_lists_them(cx: &mut TestAppContext) {
+        let root = Root::new(
+            "view-diagnostics",
+            json!({"diagnostics": [
+                {"range": range(0, 3, 0, 4), "severity": 2, "message": "unused", "source": "lint"},
+                {"range": range(1, 0, 1, 1), "severity": 1, "message": "bad"},
+            ]}),
+        );
+        let (app, editor) = open(cx, &root, "fn a() {}\nx\n");
+        until(cx, &app, "problems", |cx| cx.update(|cx| crate::lsp::problems(&editor, cx).len() == 2));
+        let all = app.command(cx, None, &["diagnostics"]).expect("answers");
+        assert_eq!(
+            (&all[0]["file"], &all[0]["line"], &all[0]["column"], &all[0]["severity"], &all[0]["message"]),
+            (&json!("src/main.rs"), &json!(2), &json!(1), &json!("error"), &json!("bad"))
+        );
+        assert_eq!(all[1]["source"], "lint");
+        let errors = app.command(cx, None, &["diagnostics", "--severity", "error"]).expect("answers");
+        assert_eq!(errors.as_array().map(Vec::len), Some(1));
+        let file = root.file().display().to_string();
+        let one = app.command(cx, None, &["diagnostics", "--file", &file]).expect("answers");
+        assert_eq!(one.as_array().map(Vec::len), Some(2));
+        // A file that is not open has no server checking it; the error says what to do.
+        let closed = root.dir.join("src/other.rs").display().to_string();
+        let error = app.command(cx, None, &["diagnostics", "--file", &closed]).expect_err("not open");
+        assert!(error.contains("cozzle open"), "{error}");
+        assert!(app.command(cx, None, &["diagnostics", "--severity", "fatal"]).is_err());
+        // The panel shows the same problems, grouped under their file.
+        app.command(cx, None, &["panel", "problems"]).expect("the panel opens");
+        let listed = app.read(cx, |a, cx| a.workspace_problems(a.active_workspace, cx));
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].problems[0].message, "bad");
     }
 
     #[gpui_kit::test]

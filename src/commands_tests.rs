@@ -319,6 +319,7 @@ fn panel_shows_the_named_panel(cx: &mut TestAppContext) {
         ("settings", Panel::Settings),
         ("files", Panel::Files),
         ("agent", Panel::Agent),
+        ("problems", Panel::Problems),
     ] {
         let shown = app.command(cx, None, &["panel", name]).unwrap();
         assert_eq!(shown["panel"], name);
