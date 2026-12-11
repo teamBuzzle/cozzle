@@ -34,6 +34,8 @@ pub struct Client {
     /// 죽은 까닭(시작 실패·종료). 설정 화면에 보인다.
     pub error: Mutex<Option<String>>,
     child: Mutex<Option<Child>>,
+    /// The answer to each `workspace/configuration` item (`servers::settings`).
+    settings: Value,
 }
 
 struct Outbox {
@@ -49,6 +51,7 @@ impl Client {
         args: &[&str],
         root: &Path,
         path_env: &str,
+        settings: Value,
         diagnostics: DiagnosticsSink,
     ) -> Result<Arc<Client>, String> {
         let mut child = Command::new(program)
@@ -82,6 +85,7 @@ impl Client {
             last_stderr: Mutex::new(String::new()),
             error: Mutex::new(None),
             child: Mutex::new(Some(child)),
+            settings,
         });
         std::thread::Builder::new()
             .name(format!("lsp-write-{name}"))
@@ -395,12 +399,12 @@ fn read_loop(
                     let _ = tx.try_send(reply);
                 }
             }
-            // 서버가 묻는 요청. 설정은 비워 보내고 나머지는 받았다고만 답한다.
+            // Requests from the server: settings from cozzle's own table, the rest only acknowledged.
             (Some(id), Some(method)) => {
                 let result = match method {
                     "workspace/configuration" => {
                         let count = message["params"]["items"].as_array().map_or(0, Vec::len);
-                        Value::Array(vec![Value::Null; count])
+                        Value::Array(vec![client.settings.clone(); count])
                     }
                     "workspace/workspaceFolders" => Value::Array(vec![]),
                     _ => Value::Null,

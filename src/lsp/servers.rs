@@ -198,6 +198,148 @@ pub const SERVERS: &[Server] = &[
     },
 ];
 
+/// Linters that run beside a file's main server, each only when its project config is present
+/// (`configured`). Their `markers` are those config files.
+pub const LINTERS: &[Server] = &[
+    Server {
+        id: "eslint",
+        label: "ESLint",
+        commands: &[("vscode-eslint-language-server", STDIO)],
+        languages: JS_LIKE,
+        markers: ESLINT_CONFIGS,
+        install: &[npm!("vscode-langservers-extracted")],
+    },
+    Server {
+        id: "biome",
+        label: "Biome",
+        commands: &[("biome", &["lsp-proxy"])],
+        languages: &[
+            "typescript",
+            "typescriptreact",
+            "javascript",
+            "javascriptreact",
+            "json",
+            "jsonc",
+            "css",
+        ],
+        markers: &["biome.json", "biome.jsonc"],
+        install: &[npm!("@biomejs/biome"), brew!("biome")],
+    },
+    Server {
+        id: "ruff",
+        label: "Ruff",
+        commands: &[("ruff", &["server"])],
+        languages: &["python"],
+        markers: &["ruff.toml", ".ruff.toml", "pyproject.toml"],
+        install: &[
+            Install {
+                tool: "pipx",
+                args: &["install", "ruff"],
+                help: "https://pipx.pypa.io/stable/installation/",
+            },
+            brew!("ruff"),
+        ],
+    },
+];
+
+const JS_LIKE: &[&str] = &[
+    "typescript",
+    "typescriptreact",
+    "javascript",
+    "javascriptreact",
+];
+
+const ESLINT_CONFIGS: &[&str] = &[
+    "eslint.config.js",
+    "eslint.config.mjs",
+    "eslint.config.cjs",
+    "eslint.config.ts",
+    "eslint.config.mts",
+    "eslint.config.cts",
+    ".eslintrc",
+    ".eslintrc.js",
+    ".eslintrc.cjs",
+    ".eslintrc.json",
+    ".eslintrc.yaml",
+    ".eslintrc.yml",
+    "package.json",
+];
+
+/// Main servers and linters, for the settings list and installs.
+pub fn all() -> impl Iterator<Item = &'static Server> {
+    SERVERS.iter().chain(LINTERS)
+}
+
+fn is_linter(server: &Server) -> bool {
+    LINTERS.iter().any(|l| l.id == server.id)
+}
+
+/// Whether `dir` holds `linter`'s project config. A `package.json` or `pyproject.toml` counts
+/// only with the linter's own section, since most projects have one.
+fn configured(linter: &Server, dir: &Path) -> bool {
+    linter.markers.iter().any(|name| {
+        let file = dir.join(name);
+        match *name {
+            "package.json" => std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .is_some_and(|v| v.get("eslintConfig").is_some()),
+            "pyproject.toml" => std::fs::read_to_string(&file)
+                .is_ok_and(|t| t.lines().any(|l| l.trim_start().starts_with("[tool.ruff"))),
+            _ => file.is_file(),
+        }
+    })
+}
+
+/// Linters configured for `file`, each with its root (the folder of the nearest config).
+/// Looks only from the file's folder up to `folder`, the trusted workspace, never above it.
+pub fn linters_for(file: &Path, folder: &Path) -> Vec<(&'static Server, PathBuf)> {
+    let Some(language) = language_id(file) else {
+        return Vec::new();
+    };
+    let dir = file.parent().unwrap_or(file);
+    LINTERS
+        .iter()
+        .filter(|l| l.languages.contains(&language))
+        .filter_map(|l| {
+            let root = dir
+                .ancestors()
+                .take_while(|d| d.starts_with(folder))
+                .find(|d| configured(l, d))?;
+            Some((l, root.to_path_buf()))
+        })
+        .collect()
+}
+
+/// What a server gets when it asks for its settings (`workspace/configuration`). `Null` for
+/// servers that use their own defaults.
+pub fn settings(server: &Server, root: &Path) -> serde_json::Value {
+    if server.id != "eslint" {
+        return serde_json::Value::Null;
+    }
+    // The ESLint server has no defaults of its own and stops on a missing setting.
+    let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    serde_json::json!({
+        "validate": "on",
+        "run": "onType",
+        "format": false,
+        "quiet": false,
+        "useESLintClass": false,
+        "onIgnoredFiles": "off",
+        "rulesCustomizations": [],
+        "problems": {"shortenToSingleLine": false},
+        "nodePath": null,
+        "workingDirectory": {"mode": "location"},
+        "workspaceFolder": {"uri": super::convert::file_uri(root), "name": name},
+        "experimental": {},
+        "codeAction": {
+            "disableRuleComment": {"enable": true, "location": "separateLine"},
+            "showDocumentation": {"enable": false},
+        },
+        "codeActionOnSave": {"enable": false, "mode": "all"},
+    })
+}
+
 /// 파일 이름으로 LSP languageId를 고른다. 모르는 파일은 None.
 pub fn language_id(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -485,28 +627,58 @@ pub fn find_all(
             found.push((path, args));
         }
     }
-    if !found.is_empty() {
-        return found;
+    // A linter must match the project's own version and its plugins, so the project copy goes
+    // first; a language server from the project is used only when none is installed globally.
+    if is_linter(server) {
+        let mut local = project_bins(server.commands, workspace, root, store);
+        local.extend(found);
+        return local;
     }
+    if found.is_empty() {
+        found = project_bins(server.commands, workspace, root, store);
+    }
+    found
+}
+
+/// Commands found in the nearest `node_modules/.bin`, from `root` up to `workspace` and never
+/// above it. Nothing unless the user allowed workspace binaries.
+pub(super) fn project_bins<A: Copy>(
+    commands: &[(&str, A)],
+    workspace: Option<&Path>,
+    root: Option<&Path>,
+    store: &Store,
+) -> Vec<(PathBuf, A)> {
     let Some(workspace) = workspace.filter(|_| store.local_servers) else {
-        return found;
+        return Vec::new();
     };
     let start = root
         .filter(|r| r.starts_with(workspace))
         .unwrap_or(workspace);
-    // 전역 설치가 없을 때만 프로젝트에 설치된 서버를 쓴다.
     for dir in start.ancestors().take_while(|d| d.starts_with(workspace)) {
-        for (bin, args) in server.commands {
-            let path = dir.join("node_modules/.bin").join(bin);
-            if path.is_file() {
-                found.push((path, args));
-            }
-        }
+        let found: Vec<(PathBuf, A)> = commands
+            .iter()
+            .map(|(bin, args)| (dir.join("node_modules/.bin").join(bin), *args))
+            .filter(|(path, _)| path.is_file())
+            .collect();
         if !found.is_empty() {
-            break;
+            return found;
         }
     }
-    found
+    Vec::new()
+}
+
+/// `program` from the folders servers may come from (`allowed_dirs`), for the formatters.
+pub(super) fn find_program(program: &str, workspace: Option<&Path>, store: &Store) -> Option<PathBuf> {
+    allowed_dirs(workspace, store)
+        .into_iter()
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join(program))
+        .find(|p| p.is_file() && usable(p))
+}
+
+/// Whether `dir` holds the config of the linter `id` (the formatters share Biome's and Ruff's).
+pub(super) fn linter_configured(id: &str, dir: &Path) -> bool {
+    LINTERS.iter().find(|l| l.id == id).is_some_and(|l| configured(l, dir))
 }
 
 /// 파일에서 가장 가까운 루트 표시 파일의 폴더, 없으면 .git 폴더, 그것도 없으면 파일의 폴더.
@@ -544,7 +716,7 @@ mod tests {
     #[test]
     fn install_commands_are_quoted_argv() {
         // 표의 인자는 셸이 따로 읽는 글자가 없는 낱말뿐이다.
-        for server in SERVERS {
+        for server in all() {
             assert!(!server.install.is_empty(), "{}", server.id);
             for install in server.install {
                 for word in std::iter::once(&install.tool).chain(install.args) {
@@ -647,6 +819,68 @@ mod tests {
         let node = |v: &str| home.join(".nvm/versions/node").join(v).join("bin");
         assert_eq!(dirs[..3], [node("v20.11.0"), node("v18.2.1"), node("v9.0.0")]);
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn linters_run_only_with_their_project_config() {
+        let base = std::env::temp_dir().join(format!("cozzle-lsp-linters-{}", std::process::id()));
+        let ws = base.join("ws");
+        std::fs::create_dir_all(ws.join("web/src")).unwrap();
+        let ids = |file: &str| {
+            linters_for(&ws.join(file), &ws)
+                .into_iter()
+                .map(|(l, root)| (l.id, root))
+                .collect::<Vec<_>>()
+        };
+        // A config above the workspace is not read.
+        std::fs::write(base.join("biome.json"), "{}").unwrap();
+        std::fs::write(ws.join("package.json"), r#"{"name": "x"}"#).unwrap();
+        std::fs::write(ws.join("pyproject.toml"), "[project]\nname = \"x\"\n").unwrap();
+        assert!(ids("web/src/a.ts").is_empty());
+        assert!(ids("a.py").is_empty());
+        // The nearest config sets the root; a package.json counts with its eslintConfig key.
+        std::fs::write(ws.join("web/eslint.config.mjs"), "").unwrap();
+        std::fs::write(ws.join("biome.jsonc"), "{}").unwrap();
+        assert_eq!(
+            ids("web/src/a.ts"),
+            [("eslint", ws.join("web")), ("biome", ws.clone())]
+        );
+        std::fs::write(ws.join("package.json"), r#"{"eslintConfig": {}}"#).unwrap();
+        assert_eq!(ids("b.js")[0], ("eslint", ws.clone()));
+        // Biome also checks JSON and CSS; ESLint does not.
+        assert_eq!(ids("x.css"), [("biome", ws.clone())]);
+        std::fs::write(ws.join("pyproject.toml"), "[tool.ruff.lint]\nselect = [\"E\"]\n").unwrap();
+        assert_eq!(ids("a.py"), [("ruff", ws.clone())]);
+        // Linters never take the main server's place.
+        assert_eq!(for_language("python").map(|s| s.id), Some("python"));
+        assert_eq!(for_language("css").map(|s| s.id), Some("css"));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn linters_prefer_the_project_copy_when_allowed() {
+        let base = std::env::temp_dir().join(format!("cozzle-lsp-biome-{}", std::process::id()));
+        let bin = base.join("node_modules/.bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("biome"), "").unwrap();
+        let biome = LINTERS.iter().find(|l| l.id == "biome").unwrap();
+        let mut store = Store::default();
+        let local = bin.join("biome");
+        assert!(!find_all(biome, Some(&base), Some(&base), &store).iter().any(|(p, _)| *p == local));
+        store.local_servers = true;
+        let found = find_all(biome, Some(&base), Some(&base), &store);
+        assert_eq!(found[0], (local, &["lsp-proxy"][..]));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn only_eslint_gets_settings() {
+        let root = Path::new("/w/app");
+        let eslint = LINTERS.iter().find(|l| l.id == "eslint").unwrap();
+        let settings = settings(eslint, root);
+        assert_eq!(settings["validate"], "on");
+        assert_eq!(settings["workspaceFolder"]["name"], "app");
+        assert!(super::settings(for_language("rust").unwrap(), root).is_null());
     }
 
     #[test]

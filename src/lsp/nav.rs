@@ -369,11 +369,58 @@ pub fn edit_editor(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
+    let text = editor.read(cx).text().to_string();
+    let Some((range, new)) = byte_edit(&text, edits, encoding) else {
+        return false;
+    };
+    replace_range(editor, range, new, window, cx);
+    true
+}
+
+/// Puts `text` in the editor as one undo step, replacing only the part that changed, so the
+/// cursor and the scroll stay where they were.
+pub fn replace_text(editor: &Entity<EditorState>, text: &str, window: &mut Window, cx: &mut App) {
+    let old = editor.read(cx).text().to_string();
+    if let Some((range, new)) = changed_part(&old, text) {
+        replace_range(editor, range, new.to_owned(), window, cx);
+    }
+}
+
+/// The byte range of `old` to replace and its new text, trimming what both share at either end.
+fn changed_part<'a>(old: &str, new: &'a str) -> Option<(std::ops::Range<usize>, &'a str)> {
+    if old == new {
+        return None;
+    }
+    let prefix = old
+        .char_indices()
+        .zip(new.chars())
+        .find(|((_, a), b)| a != b)
+        .map_or(old.len().min(new.len()), |((i, _), _)| i);
+    let room = old.len().min(new.len()) - prefix;
+    let suffix = old[prefix..]
+        .chars()
+        .rev()
+        .zip(new[prefix..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .scan(0, |sum, n| {
+            *sum += n;
+            Some(*sum)
+        })
+        .take_while(|&s| s <= room)
+        .last()
+        .unwrap_or(0);
+    Some((prefix..old.len() - suffix, &new[prefix..new.len() - suffix]))
+}
+
+fn replace_range(
+    editor: &Entity<EditorState>,
+    range: std::ops::Range<usize>,
+    new: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
     editor.update(cx, |state, cx| {
-        let text = state.text().to_string();
-        let Some((range, new)) = byte_edit(&text, edits, encoding) else {
-            return false;
-        };
         let cursor = state.cursor();
         state.set_selected_range(range.clone(), cx);
         state.replace(new.clone(), window, cx);
@@ -383,8 +430,7 @@ pub fn edit_editor(
             cursor.min(range.start + new.len())
         };
         state.set_selected_range(moved..moved, cx);
-        true
-    })
+    });
 }
 
 /// Asks the server to format the file and applies the answer. `None` when no server can.
@@ -462,6 +508,16 @@ mod tests {
 
     fn edit(l1: u32, c1: u32, l2: u32, c2: u32, new: &str) -> TextEdit {
         TextEdit::new(Range::new(Position::new(l1, c1), Position::new(l2, c2)), new.into())
+    }
+
+    #[test]
+    fn a_whole_new_text_replaces_only_what_changed() {
+        assert_eq!(super::changed_part("a  b\nc\n", "a b\nc\n"), Some((2..3, "")));
+        assert_eq!(super::changed_part("same", "same"), None);
+        // Shared ends do not overlap when the text only grows.
+        assert_eq!(super::changed_part("aa", "aaa"), Some((2..2, "a")));
+        assert_eq!(super::changed_part("한글", "한국글"), Some((3..3, "국")));
+        assert_eq!(super::changed_part("x", ""), Some((0..1, "")));
     }
 
     #[test]

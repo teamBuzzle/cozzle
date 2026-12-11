@@ -153,6 +153,7 @@ fn complete(
         args,
         &root,
         &servers::path_env(Some(workspace), &store),
+        serde_json::Value::Null,
         Arc::new(|_, _| {}),
     )
     .ok()?;
@@ -302,7 +303,7 @@ fn open_project(server_id: &str, dir: &Path, files: &[(&str, &str)]) -> Option<(
         return None;
     };
     let env = servers::path_env(Some(dir), &store);
-    let client = Client::start(server.id, &program, args, &root, &env, Arc::new(|_, _| {})).ok()?;
+    let client = Client::start(server.id, &program, args, &root, &env, serde_json::Value::Null, Arc::new(|_, _| {})).ok()?;
     let started = Instant::now();
     while !client.is_ready() {
         if client.is_dead() || started.elapsed() > Duration::from_secs(30) {

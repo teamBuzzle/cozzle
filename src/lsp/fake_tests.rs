@@ -89,7 +89,7 @@ impl Root {
             .collect()
     }
 
-    fn received(&self, method: &str) -> Vec<Value> {
+    pub(crate) fn received(&self, method: &str) -> Vec<Value> {
         self.log()
             .into_iter()
             .filter(|m| m["method"] == method)
@@ -121,7 +121,7 @@ fn wait<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
 }
 
 fn start(root: &Root, sink: super::rpc::DiagnosticsSink) -> Arc<Client> {
-    Client::start("rust", &fake_server(), &[], &root.dir, "", sink).expect("the fake server starts")
+    Client::start("rust", &fake_server(), &[], &root.dir, "", Value::Null, sink).expect("the fake server starts")
 }
 
 fn no_sink() -> super::rpc::DiagnosticsSink {
@@ -216,7 +216,7 @@ fn a_server_that_exits_reports_its_last_stderr_line() {
 fn a_missing_program_fails_to_start() {
     let root = Root::new("rpc-missing", json!({}));
     let missing = root.dir.join("no-such-server");
-    let started = Client::start("rust", &missing, &[], &root.dir, "", no_sink());
+    let started = Client::start("rust", &missing, &[], &root.dir, "", Value::Null, no_sink());
     let error = started.err().expect("nothing to run");
     assert!(error.contains("no-such-server"), "{error}");
 }
@@ -390,7 +390,49 @@ fn servers_that_serve_diagnostics_on_request_are_asked_after_edits() {
         })
         .await
     });
-    assert_eq!(got, Some(json!([item])));
+    assert_eq!(got, Some(("rust", json!([item]))));
+}
+
+#[test]
+fn a_linter_runs_beside_the_main_server_and_both_lists_are_kept() {
+    let item = |line: u32| {
+        json!({"range": {"start": {"line": line, "character": 0}, "end": {"line": line, "character": 1}}, "message": "m"})
+    };
+    let root = Root::new("doc-linter", json!({"diagnostics": [item(0)]}));
+    std::fs::write(root.dir.join("tsconfig.json"), "{}").expect("temp dir is writable");
+    std::fs::write(root.dir.join("biome.json"), "{}").expect("temp dir is writable");
+    // The fake stands in for both; it tags its diagnostics with its first argument.
+    let fake = fake_server().display().to_string();
+    trust::set_for_test(trust::Store {
+        trusted: vec![root.dir.clone()],
+        local_servers: false,
+        servers: BTreeMap::from([("typescript".into(), fake.clone()), ("biome".into(), fake)]),
+    });
+    let file = root.dir.join("src/a.ts");
+    let doc = Doc::new(&file, Some(&root.dir), "x\ny\n");
+    assert_eq!(doc.linters.iter().map(|l| l.server.id).collect::<Vec<_>>(), ["biome"]);
+    let (tx, rx) = smol::channel::unbounded();
+    with_open(|open| open.get_mut(&doc.uri).unwrap().diagnostics = Some(tx));
+    doc.client().expect("the main server starts");
+    let mut got = std::collections::HashMap::new();
+    while got.len() < 2 {
+        let (server, list) = block(async {
+            smol::future::or(async { rx.recv().await.ok() }, async {
+                smol::Timer::after(WAIT).await;
+                None
+            })
+            .await
+        })
+        .expect("diagnostics from both servers");
+        got.insert(server, list);
+    }
+    *doc.diagnostics.borrow_mut() = got;
+    let mut origins: Vec<String> = doc.problems("x\ny\n").into_iter().map(|d| d.origin).collect();
+    origins.sort();
+    assert_eq!(origins, ["--stdio", "lsp-proxy"]);
+    // A save reaches both.
+    super::saved(&file);
+    wait("two saves", || (root.received("textDocument/didSave").len() == 2).then_some(()));
 }
 
 // ── The editor with a server ──
@@ -495,9 +537,9 @@ fn server_problems_show_in_the_overlay_and_f8_visits_them(cx: &mut TestAppContex
         (!p.is_empty()).then_some(p)
     });
     assert_eq!(problems.len(), 2);
-    assert_eq!((problems[0].0, problems[0].1), (0, 3));
+    assert_eq!((problems[0].line, problems[0].column), (0, 3));
     assert_eq!(
-        (problems[1].0, problems[1].1, problems[1].3.as_str()),
+        (problems[1].line, problems[1].column, problems[1].message.as_str()),
         (1, 4, "bad `y`")
     );
     let key = w.2.entity_id();

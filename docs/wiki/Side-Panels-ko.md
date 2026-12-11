@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "오른쪽 패널"
-description: "오른쪽 패널의 파일, 소스 제어, 검색, 에이전트, 알림 구역을 설명합니다."
+description: "오른쪽 패널의 파일, 소스 제어, 검색, 문제, 에이전트, 알림 구역을 설명합니다."
 tags: [files, git, search, agent, notifications]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
 sources:
@@ -35,6 +35,9 @@ sources:
   - id: search
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/search.rs
     title: "src/search.rs"
+  - id: problems
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/problems_view.rs
+    title: "src/problems_view.rs"
 ---
 
 [English](Side-Panels.md) | 한국어
@@ -48,6 +51,7 @@ sources:
 | 파일 | `⇧⌘E` | 폴더 트리와 Git 상태 |
 | 소스 제어 | `⇧⌘G` | 저장소마다 커밋·동기화·올리고 내리기·버리기 |
 | 검색 | `⇧⌘F` | 워크스페이스 안 글자 찾기 |
+| 문제 | | 열린 파일의 문제, 파일별 |
 | 에이전트 | `⇧⌘S` | Claude Code·Codex 구성과 세션 기록 |
 | 알림(종 버튼) | `⇧⌘N` | 알림 모음 |
 | 설정(톱니 버튼) | `⌘,` | [설정](Settings-ko.md) |
@@ -207,6 +211,16 @@ sources:
 
 에이전트는 `cozzle search <검색어>`로 찾습니다. `git grep`으로, 대소문자를 가리지 않고 적은 글자 그대로 찾습니다.
 
+## 문제
+
+문제 구역은 이 워크스페이스의 편집 탭에 열린 파일에 대해 언어 서버와 린터가 알린 문제를 파일별로 묶어 보입니다. 오류가 있는 파일이 먼저 옵니다.[^problems]
+
+- 줄마다 심각도 아이콘, 메시지, 출처와 줄·칸이 보입니다.
+- 줄을 누르면 그 자리로 갑니다.
+- 줄에 마우스를 올리면 나오는 반짝이 단추는 그 자리로 가서 그 문제로 **에이전트로 고치기**를 합니다. [편집기 카드](File-Editor-ko.md#에이전트로-고치기와-에이전트에게-묻기)의 단추와 같습니다.
+
+에이전트는 `cozzle diagnostics`로 같은 목록을 읽습니다([Cozzle 명령](Cozzle-CLI-ko.md#그-밖)).
+
 ## 에이전트
 
 에이전트 구역에는 **구성**과 **세션** 하위 탭이 있습니다.
@@ -307,3 +321,4 @@ cozzle 안 알림을 모으고, 운영체제 알림으로도 띄웁니다.[^noti
 [^file-ops]: [src/file_ops.rs](../../src/file_ops.rs)
 [^scm]: [src/scm_view.rs](../../src/scm_view.rs), [src/scm.rs](../../src/scm.rs)
 [^search]: [src/search.rs](../../src/search.rs)
+[^problems]: [src/problems_view.rs](../../src/problems_view.rs)

@@ -1302,5 +1302,8 @@
   "browser.ask.agent": "Agente",
   "browser.ask.badge": "Te necesita",
   "browser.ask.done": "Hecho",
-  "browser.ask.skip": "No puedo"
+  "browser.ask.skip": "No puedo",
+  "editor.format.failed": "No se pudo formatear",
+  "problems.title": "Problemas",
+  "problems.empty": "Sin problemas en los archivos abiertos"
 }

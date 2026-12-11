@@ -63,6 +63,11 @@ cozzle open src/app.rs --line 120 # cursor on line 120
 - A tab with unsaved changes has `●` before its name.
 - If you close a tab with unsaved changes, cozzle stops the first attempt and shows a notification. **Close it again** to discard the changes.
 - Saving refreshes the change list in Source Control.
+- In a trusted folder, when the project has a formatter config, saving formats the file first (**Format on save** in [Settings](Settings.md#general), on by default), as one undo step that keeps the cursor and scroll. Without a config the file is saved as written, so projects that do not format their code get no noisy diffs:
+  - The formatter whose config is nearest, between the file's folder and the workspace folder: Prettier (`.prettierrc*`, `prettier.config.*`, or `prettier` in `package.json`), Biome (`biome.json`), Ruff (`ruff format` with a Ruff config) or rustfmt (`rustfmt.toml`).
+  - Go files always go through `gofmt`, the convention for Go.
+  - **Format Document** (`⇧⌥F`) still formats with the language server on request.
+- Formatters are found on your `PATH`, or first in the project's `node_modules/.bin` with **Use servers inside the workspace** on; cozzle never runs a command a project file names. If formatting fails or takes over 5 seconds, a notification says why and the file is saved as is.
 
 ## Editing
 
@@ -132,13 +137,19 @@ When a server needs you, a bar appears above the editor:
 - Nothing shows while a server starts or runs. Without a server, completions still offer keywords and words from open files.
 - A server that stops is started again after 2, 4, 8… seconds, up to three times; **Retry** starts it at once.
 - For TypeScript and JavaScript, cozzle starts `typescript-language-server` and, when that cannot start (TypeScript 7 has no `tsserver` for it), the `tsc --lsp --stdio` server of TypeScript 7.
+- Linters run beside the language server, each only when the project has its config between the file's folder and the workspace folder:
+  - ESLint (`vscode-eslint-language-server`): `eslint.config.*`, `.eslintrc*`, or `eslintConfig` in `package.json`.
+  - Biome (`biome lsp-proxy`): `biome.json` or `biome.jsonc`.
+  - Ruff (`ruff server`): `ruff.toml`, `.ruff.toml`, or a `[tool.ruff]` table in `pyproject.toml`.
+- A linter's problems show with the language server's, with the linter as the source, and its fixes are in **Quick Fix**. Linters follow the same trust, install and restart rules as language servers.
+- With **Use servers inside the workspace** on, the project's own copy (`node_modules/.bin`) is used first.
 
 ## Problems
 
 - Problems are underlined by severity: errors red, warnings yellow, information blue (wavy), hints with a thin gray line. A dot in the gutter marks each line with a problem.
 - The first line of the most severe problem shows dimmed after the end of its line. Turn it off with **Settings → General → Editor → Show problems at the end of the line**. On that line the commit note gives way to the problem.
 - The bottom right of the editor counts errors (✕) and warnings (⚠). Click it, or press `F8`, for the next problem; `⇧F8` goes back. Both wrap around.
-- **Show Problems** in the command palette lists the problems of every open file in this workspace, errors first. Pick one to go there.
+- **Show Problems** in the command palette lists the problems of every open file in this workspace, errors first. Pick one to go there. The **Problems** section of the right panel keeps the same list open, grouped by file ([Side Panels](Side-Panels.md#problems)).
 
 ## Hover card
 

@@ -577,6 +577,16 @@ fn absolute_open_path(args: &[String]) -> Vec<String> {
         }
         return out;
     }
+    // `diagnostics --file <path>` names a file from this shell's folder too.
+    if args.first().map(String::as_str) == Some("diagnostics") {
+        if let Some(i) = out.iter().position(|a| a == "--file")
+            && let Some(file) = out.get_mut(i + 1)
+            && let Ok(path) = std::path::absolute(&*file)
+        {
+            *file = path.to_string_lossy().into_owned();
+        }
+        return out;
+    }
     if args.first().map(String::as_str) != Some("open") {
         return out;
     }
@@ -1566,6 +1576,10 @@ mod tests {
             absolute_open_path(&args(&["tab", "x"])),
             args(&["tab", "x"])
         );
+        let out = absolute_open_path(&args(&["diagnostics", "--severity", "error", "--file", "src/a.ts"]));
+        assert_eq!(&out[..4], &args(&["diagnostics", "--severity", "error", "--file"])[..]);
+        let path = std::path::Path::new(&out[4]);
+        assert!(path.is_absolute() && path.ends_with("src/a.ts"));
     }
 
     #[test]

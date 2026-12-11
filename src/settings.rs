@@ -174,7 +174,8 @@ pub struct Settings {
     pub editor_inline_blame: bool,
     /// Shows each problem's message after its line in the file editor.
     pub editor_inline_problems: bool,
-    /// Formats a file through its language server before saving it.
+    /// Formats a file before saving it when the project has a formatter config (gofmt for Go
+    /// always). Trusted folders only; user file only.
     pub editor_format_on_save: bool,
     /// Vim keys in the file editor.
     pub editor_vim_mode: bool,
@@ -984,7 +985,7 @@ impl Settings {
             update_later: text(&value["updateLater"]),
             editor_inline_blame: flag("editorInlineBlame", true),
             editor_inline_problems: flag("editorInlineProblems", true),
-            editor_format_on_save: flag("editorFormatOnSave", false),
+            editor_format_on_save: flag("editorFormatOnSave", true),
             editor_vim_mode: flag("editorVimMode", false),
             editor_agent: pick(&value["editorAgent"], EDITOR_AGENTS),
             editor_agent_timeout: {
@@ -1517,6 +1518,15 @@ mod tests {
         assert_eq!((secs(json!(-1)), secs(json!("x"))), (30, 180));
         let overlay = Overlay::parse(r#"{"editorAgentTimeout": 1800}"#);
         assert!(overlay.values.is_empty() && user_only("editorAgentTimeout"));
+    }
+
+    #[test]
+    fn format_on_save_is_on_by_default_and_user_only() {
+        assert!(Settings::default().editor_format_on_save);
+        assert!(!Settings::from_json(&json!({"editorFormatOnSave": false})).editor_format_on_save);
+        // A repository cannot make cozzle run its formatter.
+        let overlay = Overlay::parse(r#"{"editorFormatOnSave": true}"#);
+        assert!(overlay.values.is_empty() && user_only("editorFormatOnSave"));
     }
 
     #[test]

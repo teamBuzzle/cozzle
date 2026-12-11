@@ -12,6 +12,7 @@
 
 mod convert;
 mod fallback;
+mod format;
 mod overlay;
 #[cfg(test)]
 pub(crate) mod fake_tests;
@@ -110,10 +111,12 @@ struct Registry {
 struct Open {
     language: &'static str,
     text: Arc<str>,
-    client: Option<Weak<Client>>,
-    diagnostics: Option<smol::channel::Sender<Value>>,
-    /// Number of the last diagnostics request; older answers are dropped.
-    pulled: u64,
+    /// The main server and the linters this document is open on.
+    clients: Vec<Weak<Client>>,
+    /// (server id, diagnostics) to the document's editor.
+    diagnostics: Option<smol::channel::Sender<(&'static str, Value)>>,
+    /// Number of the last diagnostics request per server; older answers are dropped.
+    pulled: HashMap<&'static str, u64>,
 }
 
 static REGISTRY: Mutex<Option<Registry>> = Mutex::new(None);
@@ -127,11 +130,53 @@ fn with_open<R>(f: impl FnOnce(&mut HashMap<String, Open>) -> R) -> R {
     f(OPEN.lock().unwrap().get_or_insert_default())
 }
 
-/// 서버가 보낸 진단을 그 문서의 편집기로 넘긴다.
-fn route_diagnostics(uri: &str, diagnostics: Value) {
+/// Passes the diagnostics `server` sent to the document's editor, which keeps one list per server.
+fn route_diagnostics(uri: &str, server: &'static str, diagnostics: Value) {
     with_open(|open| {
         if let Some(tx) = open.get(uri).and_then(|o| o.diagnostics.as_ref()) {
-            let _ = tx.try_send(diagnostics);
+            let _ = tx.try_send((server, diagnostics));
+        }
+    });
+}
+
+/// A linter beside the document's main server (`servers::linters_for`).
+struct Linter {
+    server: &'static Server,
+    root: PathBuf,
+    client: RefCell<Option<Arc<Client>>>,
+    /// Whether this client was asked for diagnostics once it was ready.
+    asked: Cell<bool>,
+}
+
+fn live(slot: &RefCell<Option<Arc<Client>>>) -> Option<Arc<Client>> {
+    slot.borrow().clone().filter(|c| !c.is_dead())
+}
+
+fn offers_actions(slot: &RefCell<Option<Arc<Client>>>) -> bool {
+    slot.borrow()
+        .as_ref()
+        .and_then(|c| c.capabilities())
+        .is_some_and(|c| !c["codeActionProvider"].is_null() && c["codeActionProvider"] != false)
+}
+
+fn encoding_of(slot: &RefCell<Option<Arc<Client>>>) -> Encoding {
+    Encoding::from_capabilities(slot.borrow().as_ref().and_then(|c| c.capabilities()))
+}
+
+/// Closes `uri` on `client` and ends the server when no document uses it any more.
+fn release(uri: &str, server: &Server, root: &Path, client: Option<Arc<Client>>) {
+    let Some(client) = client else { return };
+    client.notify("textDocument/didClose", json!({"textDocument": {"uri": uri}}));
+    with_registry(|reg| {
+        let key = (server.id, root.to_path_buf());
+        if let Some(running) = reg.running.get_mut(&key)
+            && Arc::ptr_eq(&running.client, &client)
+        {
+            running.docs = running.docs.saturating_sub(1);
+            if running.docs == 0 {
+                reg.running.remove(&key);
+                client.shutdown();
+            }
         }
     });
 }
@@ -152,8 +197,10 @@ pub(crate) struct Doc {
     version: Cell<i32>,
     /// 서버에 마지막으로 보낸 글.
     synced: RefCell<String>,
-    /// The last diagnostics as the server sent them (server positions), for quick fix requests.
-    diagnostics: RefCell<Value>,
+    /// The last diagnostics of each server as it sent them (server positions), for quick fix
+    /// requests and for the merged problem list.
+    diagnostics: RefCell<HashMap<&'static str, Value>>,
+    linters: Vec<Linter>,
 }
 
 impl Doc {
@@ -170,6 +217,12 @@ impl Doc {
         {
             *root = folder.clone();
         }
+        // Linters only beside a main server, so trust and its notices stay in one place.
+        let linters = if server.is_some() {
+            servers::linters_for(path, &folder)
+        } else {
+            Vec::new()
+        };
         let uri = convert::file_uri(path);
         with_open(|open| {
             open.insert(
@@ -177,9 +230,9 @@ impl Doc {
                 Open {
                     language,
                     text: text.into(),
-                    client: None,
+                    clients: Vec::new(),
                     diagnostics: None,
-                    pulled: 0,
+                    pulled: HashMap::new(),
                 },
             )
         });
@@ -191,26 +244,51 @@ impl Doc {
             client: RefCell::new(None),
             version: Cell::new(0),
             synced: RefCell::new(text.to_owned()),
-            diagnostics: RefCell::new(Value::Null),
+            diagnostics: RefCell::new(HashMap::new()),
+            linters: linters
+                .into_iter()
+                .map(|(server, root)| Linter {
+                    server,
+                    root,
+                    client: RefCell::new(None),
+                    asked: Cell::new(false),
+                })
+                .collect(),
         }
     }
 
-    /// 쓸 수 있는 서버. 처음이면 띄우고 문서를 연다. 죽었으면 다시 띄운다.
+    /// 쓸 수 있는 서버. 처음이면 띄우고 문서를 연다. 죽었으면 다시 띄운다. Linters start and
+    /// restart along with it.
     fn client(&self) -> Option<Arc<Client>> {
+        for linter in &self.linters {
+            let had = linter.client.borrow().as_ref().map(Arc::as_ptr);
+            let now = self.connect(linter.server, &linter.root, &linter.client);
+            if now.as_ref().map(Arc::as_ptr) != had {
+                linter.asked.set(false);
+            }
+        }
         let (server, root) = self.server.as_ref()?;
+        self.connect(server, root, &self.client)
+    }
+
+    /// The live client of `server` for this document in `slot`, started and opened if needed.
+    fn connect(
+        &self,
+        server: &'static Server,
+        root: &Path,
+        slot: &RefCell<Option<Arc<Client>>>,
+    ) -> Option<Arc<Client>> {
         let store = trust::get();
         if !store.is_trusted(&self.folder) {
             // 신뢰를 거둔 폴더면 쓰던 서버와 연결을 끊는다(서버는 `untrust`가 끝낸다).
-            self.client.borrow_mut().take();
+            slot.borrow_mut().take();
             return None;
         }
-        if let Some(client) = self.client.borrow().as_ref()
-            && !client.is_dead()
-        {
-            return Some(client.clone());
+        if let Some(client) = live(slot) {
+            return Some(client);
         }
-        let had = self.client.borrow_mut().take();
-        let key = (server.id, root.clone());
+        let had = slot.borrow_mut().take();
+        let key = (server.id, root.to_path_buf());
         let client = with_registry(|reg| {
             if let Some(old) = had {
                 // The first document to notice a dead server takes it out.
@@ -243,13 +321,15 @@ impl Doc {
             let found = servers::find_all(server, Some(&self.folder), Some(root), &store);
             let index = reg.candidate.get(&key).copied().unwrap_or(0);
             let (program, args) = found.get(index).or(found.first())?.clone();
+            let id = server.id;
             match Client::start(
                 server.id,
                 &program,
                 args,
                 root,
                 &servers::path_env(Some(&self.folder), &store),
-                Arc::new(route_diagnostics),
+                servers::settings(server, root),
+                Arc::new(move |uri, diagnostics| route_diagnostics(uri, id, diagnostics)),
             ) {
                 Ok(client) => {
                     reg.running.insert(
@@ -281,11 +361,37 @@ impl Doc {
         );
         with_open(|open| {
             if let Some(o) = open.get_mut(&self.uri) {
-                o.client = Some(Arc::downgrade(&client));
+                o.clients.retain(|c| c.upgrade().is_some_and(|c| !c.is_dead()));
+                o.clients.push(Arc::downgrade(&client));
             }
         });
-        *self.client.borrow_mut() = Some(client.clone());
+        *slot.borrow_mut() = Some(client.clone());
         Some(client)
+    }
+
+    /// Every server this document is open on: the main one first, then the linters.
+    fn live_clients(&self) -> Vec<(&'static str, Arc<Client>)> {
+        let main = self.server.as_ref().map(|(s, _)| (s.id, &self.client));
+        main.into_iter()
+            .chain(self.linters.iter().map(|l| (l.server.id, &l.client)))
+            .filter_map(|(id, slot)| Some((id, live(slot)?)))
+            .collect()
+    }
+
+    /// Problems from the main server and every linter, in editor byte offsets.
+    fn problems(&self, text: &str) -> Vec<overlay::Diag> {
+        let diagnostics = self.diagnostics.borrow();
+        let main = self.server.as_ref().map(|(s, _)| (s.id, &self.client));
+        main.into_iter()
+            .chain(self.linters.iter().map(|l| (l.server.id, &l.client)))
+            .filter_map(|(id, slot)| Some(provider::diags(text, diagnostics.get(id)?, encoding_of(slot))))
+            .flatten()
+            .collect()
+    }
+
+    /// Whether the main server or a linter offers quick fixes.
+    fn any_actions(&self) -> bool {
+        self.has_code_actions() || self.linters.iter().any(|l| offers_actions(&l.client))
     }
 
     /// 글이 바뀌었으면 서버에 전체 글로 알린다.
@@ -299,22 +405,25 @@ impl Doc {
                 o.text = text.into();
             }
         });
-        let Some(client) = self.client.borrow().clone().filter(|c| !c.is_dead()) else {
+        let clients = self.live_clients();
+        if clients.is_empty() {
             return;
-        };
+        }
         self.version.set(self.version.get() + 1);
-        client.notify(
-            "textDocument/didChange",
-            json!({
-                "textDocument": {"uri": self.uri, "version": self.version.get()},
-                "contentChanges": [{"text": text}],
-            }),
-        );
-        self.pull(&client);
+        for (id, client) in clients {
+            client.notify(
+                "textDocument/didChange",
+                json!({
+                    "textDocument": {"uri": self.uri, "version": self.version.get()},
+                    "contentChanges": [{"text": text}],
+                }),
+            );
+            self.pull(id, &client);
+        }
     }
 
     /// Asks for diagnostics when the server serves them on request instead of sending them.
-    fn pull(&self, client: &Arc<Client>) {
+    fn pull(&self, server: &'static str, client: &Arc<Client>) {
         if client
             .capabilities()
             .is_none_or(|c| c.get("diagnosticProvider").is_none())
@@ -323,9 +432,9 @@ impl Doc {
         }
         let uri = self.uri.clone();
         let Some(seq) = with_open(|open| {
-            let o = open.get_mut(&uri)?;
-            o.pulled += 1;
-            Some(o.pulled)
+            let pulled = open.get_mut(&uri)?.pulled.entry(server).or_default();
+            *pulled += 1;
+            Some(*pulled)
         }) else {
             return;
         };
@@ -340,24 +449,31 @@ impl Doc {
             let Some(items) = pulled_items(&reply) else {
                 return;
             };
-            let latest = with_open(|open| open.get(&uri).is_some_and(|o| o.pulled == seq));
+            let latest = with_open(|open| open.get(&uri).is_some_and(|o| o.pulled.get(server) == Some(&seq)));
             if latest {
-                route_diagnostics(&uri, items);
+                route_diagnostics(&uri, server, items);
             }
         });
     }
 
     pub(crate) fn has_code_actions(&self) -> bool {
-        self.client
-            .borrow()
-            .as_ref()
-            .and_then(|c| c.capabilities())
-            .is_some_and(|c| !c["codeActionProvider"].is_null() && c["codeActionProvider"] != false)
+        offers_actions(&self.client)
     }
 
     fn encoding(&self) -> Encoding {
-        let client = self.client.borrow();
-        Encoding::from_capabilities(client.as_ref().and_then(|c| c.capabilities()))
+        encoding_of(&self.client)
+    }
+
+    /// The `index`th linter's ready client and its position encoding, for its quick fixes.
+    fn linter_client(&self, index: usize) -> Option<(Arc<Client>, Encoding)> {
+        let linter = self.linters.get(index)?;
+        let client = live(&linter.client).filter(|c| c.is_ready())?;
+        Some((client, encoding_of(&linter.client)))
+    }
+
+    /// The diagnostics `server` last sent for this document, as it sent them.
+    fn diagnostics_of(&self, server: &str) -> Value {
+        self.diagnostics.borrow().get(server).cloned().unwrap_or_default()
     }
 
     /// 같은 언어로 열린 문서 글. 이 문서가 맨 앞.
@@ -381,28 +497,12 @@ impl Doc {
 impl Drop for Doc {
     fn drop(&mut self) {
         with_open(|open| open.remove(&self.uri));
-        let Some(client) = self.client.get_mut().take() else {
-            return;
-        };
-        client.notify(
-            "textDocument/didClose",
-            json!({"textDocument": {"uri": self.uri}}),
-        );
-        let Some((server, root)) = &self.server else {
-            return;
-        };
-        with_registry(|reg| {
-            let key = (server.id, root.clone());
-            if let Some(running) = reg.running.get_mut(&key)
-                && Arc::ptr_eq(&running.client, &client)
-            {
-                running.docs = running.docs.saturating_sub(1);
-                if running.docs == 0 {
-                    reg.running.remove(&key);
-                    client.shutdown();
-                }
-            }
-        });
+        if let Some((server, root)) = &self.server {
+            release(&self.uri, server, root, self.client.get_mut().take());
+        }
+        for linter in &mut self.linters {
+            release(&self.uri, linter.server, &linter.root, linter.client.get_mut().take());
+        }
     }
 }
 
@@ -430,7 +530,7 @@ pub fn attach(
     })
     .detach();
 
-    let (tx, rx) = smol::channel::unbounded::<Value>();
+    let (tx, rx) = smol::channel::unbounded::<(&'static str, Value)>();
     with_open(|open| {
         if let Some(o) = open.get_mut(&doc.uri) {
             o.diagnostics = Some(tx);
@@ -454,6 +554,10 @@ pub fn attach(
         lsp.hover_provider = Some(provider.clone());
         lsp.definition_provider = Some(provider.clone());
         lsp.code_action_providers.push(provider);
+        for index in 0..doc.linters.len() {
+            lsp.code_action_providers
+                .push(Rc::new(provider::LinterActions::new(doc.clone(), index)));
+        }
         // A definition in another file opens that file in its own tab.
         let target_doc = Rc::downgrade(&doc);
         lsp.show_document = Some(Rc::new(move |params, window, cx| {
@@ -515,16 +619,28 @@ pub fn attach(
                         .as_ref()
                         .map(|c| (c.is_ready(), c.is_dead()))
                 };
-                restart |= matches!(state(), Some((_, true)));
+                let linter_died = doc
+                    .linters
+                    .iter()
+                    .any(|l| l.client.borrow().as_ref().is_some_and(|c| c.is_dead()));
+                restart |= matches!(state(), Some((_, true))) || linter_died;
                 if restart && doc.client().is_some() {
                     restart = false;
                 }
                 let now = state();
                 if now == Some((true, false))
                     && last != Some(now)
+                    && let Some((server, _)) = doc.server.as_ref()
                     && let Some(client) = doc.client.borrow().clone()
                 {
-                    doc.pull(&client);
+                    doc.pull(server.id, &client);
+                }
+                for linter in &doc.linters {
+                    if let Some(client) = live(&linter.client).filter(|c| c.is_ready())
+                        && !linter.asked.replace(true)
+                    {
+                        doc.pull(linter.server.id, &client);
+                    }
                 }
                 drop(doc);
                 if last.is_some() && last != Some(now) && cx.update(|w, _| w.refresh()).is_err() {
@@ -541,21 +657,23 @@ pub fn attach(
     let overlay_weak = overlay_view.downgrade();
     window
         .spawn(cx, async move |cx| {
-            while let Ok(mut latest) = rx.recv().await {
-                while let Ok(newer) = rx.try_recv() {
-                    latest = newer;
-                }
+            while let Ok(first) = rx.recv().await {
                 let Some(doc) = encoding_doc.upgrade() else {
                     break;
                 };
-                let encoding = doc.encoding();
-                let fixes = doc.has_code_actions();
-                *doc.diagnostics.borrow_mut() = latest.clone();
-                drop(doc);
+                // Each server's newest list replaces only that server's problems.
+                {
+                    let mut kept = doc.diagnostics.borrow_mut();
+                    for (server, list) in std::iter::once(first).chain(std::iter::from_fn(|| rx.try_recv().ok())) {
+                        kept.insert(server, list);
+                    }
+                }
                 let Ok(text) = weak.read_with(cx, |state, _| state.text().to_string()) else {
                     break;
                 };
-                let items = provider::diags(&text, &latest, encoding);
+                let fixes = doc.any_actions();
+                let items = doc.problems(&text);
+                drop(doc);
                 let alive = overlay_weak.update(cx, |overlay, cx| {
                     overlay.fixes = fixes;
                     overlay.set_diags(items, cx);
@@ -597,8 +715,24 @@ fn byte_before(text: &gpui_kit::component::input::Rope, offset: usize) -> Option
     text.get_byte(offset.checked_sub(1)?)
 }
 
-/// Problems of an editor as (0-based line, column, severity, message), in file order.
-pub fn problems(editor: &Entity<EditorState>, cx: &App) -> Vec<(u32, u32, &'static str, String)> {
+pub use overlay::Severity;
+
+/// One problem of an open file, from its main server or a linter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    /// 0-based line and column.
+    pub line: u32,
+    pub column: u32,
+    /// Byte offset of its start in the editor (for "Fix with Agent").
+    pub offset: usize,
+    pub severity: Severity,
+    pub message: String,
+    /// Source and code, such as `eslint no-unused-vars`. Empty when the server names neither.
+    pub source: String,
+}
+
+/// Problems of an editor in file order.
+pub fn problems(editor: &Entity<EditorState>, cx: &App) -> Vec<Problem> {
     use gpui_kit::component::input::RopeExt as _;
     let Some(o) = overlay::view_of(editor.entity_id()) else {
         return Vec::new();
@@ -608,8 +742,16 @@ pub fn problems(editor: &Entity<EditorState>, cx: &App) -> Vec<(u32, u32, &'stat
         .diags
         .iter()
         .map(|d| {
-            let at = rope.offset_to_position(d.range.start.min(rope.len()));
-            (at.line, at.character, d.severity.label(), overlay::first_line(&d.message, 160))
+            let offset = d.range.start.min(rope.len());
+            let at = rope.offset_to_position(offset);
+            Problem {
+                line: at.line,
+                column: at.character,
+                offset,
+                severity: d.severity,
+                message: overlay::first_line(&d.message, 160),
+                source: d.origin.clone(),
+            }
         })
         .collect()
 }
@@ -925,14 +1067,29 @@ fn untrust(folder: &Path) {
     });
 }
 
+pub use format::Formatter;
+
+/// The formatter saving `path` (in the workspace `folder`) runs, if the project opts in.
+pub fn formatter_for(path: &Path, folder: &Path) -> Option<Formatter> {
+    format::choose(path, folder, &trust::get())
+}
+
+/// Runs `formatter` on `text` as `path`. Blocks for up to a few seconds; call it off the UI thread.
+pub fn format_with(formatter: Formatter, path: &Path, text: &str, folder: &Path) -> Result<String, String> {
+    format::run(formatter, path, text, folder, &trust::get())
+}
+
 /// 파일을 저장한 뒤 부른다. 서버가 저장 시점 검사를 돌린다.
 pub fn saved(path: &Path) {
     let uri = convert::file_uri(path);
     let found = with_open(|open| {
-        open.get(&uri)
-            .and_then(|o| Some((o.client.as_ref()?.upgrade()?, o.text.clone())))
+        open.get(&uri).map(|o| {
+            let clients: Vec<Arc<Client>> = o.clients.iter().filter_map(Weak::upgrade).collect();
+            (clients, o.text.clone())
+        })
     });
-    if let Some((client, text)) = found {
+    let Some((clients, text)) = found else { return };
+    for client in clients {
         client.notify(
             "textDocument/didSave",
             json!({"textDocument": {"uri": uri}, "text": &*text}),
@@ -963,7 +1120,7 @@ thread_local! {
 
 /// [설치]가 돌릴 셸 한 줄과 (서버 id, 언어 이름). cozzle에 박아 둔 표(`servers::SERVERS`)에서만 만든다.
 pub fn install_line(id: &str) -> Option<(&'static str, &'static str, String)> {
-    let server = servers::SERVERS.iter().find(|s| s.id == id)?;
+    let server = servers::all().find(|s| s.id == id)?;
     Some((
         server.id,
         server.label,
@@ -1008,7 +1165,7 @@ pub fn install_progress(tab: usize, busy: bool) {
 
 /// 설치가 끝났다. 서버를 찾으면 진행을 지우고, 못 찾으면 실패로 둔다.
 fn install_finished(id: &'static str) {
-    let Some(server) = servers::SERVERS.iter().find(|s| s.id == id) else {
+    let Some(server) = servers::all().find(|s| s.id == id) else {
         return;
     };
     let found = servers::find(server, None, None, &trust::get()).is_some();
@@ -1079,7 +1236,7 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
             .collect()
     });
     let mut servers_group = crate::app::group();
-    for server in servers::SERVERS {
+    for server in servers::all() {
         let found = servers::find(server, None, None, &store);
         let progress = INSTALLS.with_borrow(|m| match m.get(server.id) {
             Some(Install::Running { .. }) => Some(true),

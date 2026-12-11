@@ -90,6 +90,9 @@ Es funktioniert mit Claude Code, Codex und anderen Terminal-Agenten. ADE steht f
         <li>Mehrere Cursor, Spaltenauswahl, Auswahl nach Syntax erweitern, Gehe zu Datei oder Symbol, Zurück und Vorwärts sowie Änderungsbalken gegenüber dem letzten Commit mit <b>Änderung zurücksetzen</b>.</li>
         <li>Sprachserver liefern außerdem Hover- und Signaturkarten, Implementierungen, Umbenennen mit Vorschau, Formatieren beim Speichern und Arbeitsbereichssymbole. Hinweise bieten <b>Vertrauen</b>, <b>Installieren</b> oder <b>Erneut versuchen</b> mit einem Klick.</li>
         <li>Ein Problemzähler in der Ecke, <code>F8</code> und <code>⇧F8</code>, um durch die Probleme zu springen, und Schnellkorrekturen über die Hover-Karte oder die Tastatur.</li>
+        <li>ESLint, Biome und Ruff laufen neben dem Sprachserver, wenn das Projekt ihre Konfiguration hat; ihre Probleme und Schnellkorrekturen erscheinen am selben Ort.</li>
+        <li>Hat das Projekt eine Formatierer-Konfiguration, formatiert Speichern die Datei damit (Prettier, Biome, Ruff, rustfmt; gofmt für Go), in vertrauenswürdigen Ordnern.</li>
+        <li>Ein Bereich <b>Probleme</b> listet die Probleme offener Dateien nach Datei; ein Klick springt hin, <b>Mit Agent beheben</b> gibt es an Ihren Agenten.</li>
         <li>Optionale Vim-Tasten und ein Debugger für Python sowie für C, C++, Rust und Swift.</li>
         <li>Wer die Cursorzeile geändert hat, wann und in welchem Commit.</li>
         <li>Dateien bis 20 MB öffnen sich zum Bearbeiten, bis 50 MB schreibgeschützt; Umbruch langer Zeilen und Sprachserver schalten sich dort ab, wo sie das Tippen bremsen würden.</li>

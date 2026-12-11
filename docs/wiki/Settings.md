@@ -79,7 +79,7 @@ Agents only read values, with `cozzle settings`. See [cozzle CLI](Cozzle-CLI.md#
 | Check for updates automatically | On | Checks GitHub Releases for a new version 10 seconds after launch and every 6 hours (ⓘ). **Check for Updates…** in the menu works even when this is off. See [Security and privacy](Security-and-Privacy.md#outbound-network-requests)[^update] |
 | Show commit info for the cursor line | On | In the **Editor** group. Shows the author, age and summary of the commit for the cursor line after the line in editor tabs. See [File editor](File-Editor.md#commit-info-for-the-cursor-line) |
 | Show problems at the end of the line | On | In the **Editor** group. Shows the first line of each line's most severe problem after the line. See [File editor](File-Editor.md#problems) |
-| Format on save | Off | In the **Editor** group. Saving first asks the file's language server to format it, then saves. Without a server it saves as is. Only the user settings file sets it |
+| Format on save | On | In the **Editor** group. In trusted folders, when the project has a formatter config (or for Go files), saving first formats the file with that formatter, then saves. Without one it saves as written. See [File Editor](File-Editor.md#save). Only the user settings file sets it |
 | Vim keys | Off | In the **Editor** group. Vim keys in file editor tabs; the status bar shows the mode. See [File editor](File-Editor.md#vim-keys) |
 | Agent when none is running | Claude Code | In the **Editor** group. Which agent answers **Fix with Agent** and **Ask Agent** when no session runs in the workspace: Claude Code, Codex, or **Ask Each Time**. Falls back to whichever is installed. All projects only. See [File editor](File-Editor.md#fix-with-agent-and-ask-agent) |
 | Checkpoints kept | 50 | File only, no row in Settings: key `checkpointLimit` (1–1000). Agent turn [checkpoints](Side-Panels.md#checkpoints) kept per workspace; older ones are removed. All projects only |
@@ -175,7 +175,7 @@ cozzle has no plug-in system for its own code. You can add these three kinds of 
 
 | You add | Where | How |
 |---|---|---|
-| A language server for a built-in language | **Language Servers** | **Install**, or point to your own build with `"servers": {"<id>": "/absolute/path"}` in `~/.config/cozzle/language.json`. Ids: `rust`, `typescript`, `python`, `go`, `c`, `java`, `kotlin`, `php`, `html`, `css`, `json`, `yaml`, `bash` |
+| A language server for a built-in language | **Language Servers** | **Install**, or point to your own build with `"servers": {"<id>": "/absolute/path"}` in `~/.config/cozzle/language.json`. Ids: `rust`, `typescript`, `python`, `go`, `c`, `java`, `kotlin`, `php`, `html`, `css`, `json`, `yaml`, `bash`, and the linters `eslint`, `biome`, `ruff` |
 | A browser extension or user script | **Extensions** | See below and [Browser](Browser.md#extensions-and-user-scripts) |
 | Snippets | `~/.config/cozzle/snippets/<language>.json` (yours), `<workspace>/.cozzle/snippets/<language>.json` (the project's) | Same file name as the language, such as `rust.json`; a later file wins for the same prefix |
 

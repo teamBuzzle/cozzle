@@ -442,14 +442,11 @@ impl CozzleApp {
         let mut rows: Vec<(usize, Row)> = Vec::new();
         for tab in &ws.tabs {
             let (Some(path), Some(editor)) = (&tab.file, &tab.editor) else { continue };
-            for (line, column, severity, message) in crate::lsp::problems(editor, cx) {
-                let place = Location { path: path.clone(), line, column, text: message };
-                let rank = [tr("lsp.severity.error"), tr("lsp.severity.warning")]
-                    .iter()
-                    .position(|s| *s == severity)
-                    .unwrap_or(2);
+            for problem in crate::lsp::problems(editor, cx) {
+                let place = Location { path: path.clone(), line: problem.line, column: problem.column, text: problem.message };
+                let rank = problem.severity.min(crate::lsp::Severity::Info) as usize;
                 let mut row = open_row(place.text.clone(), &place, root);
-                row.detail = format!("{severity} · {}", row.detail);
+                row.detail = format!("{} · {}", problem.severity.label(), row.detail);
                 rows.push((rank, row));
             }
         }
@@ -459,22 +456,39 @@ impl CozzleApp {
         self.open_palette_with(PaletteList::Rows(rows), &placeholder, window, cx);
     }
 
-    /// Save, formatting first through the language server when the setting is on.
+    /// Save, formatting first when the setting is on and the project has a formatter config.
     pub(super) fn save_formatted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let format = self
-            .settings
-            .editor_format_on_save
-            .then(|| self.active_editor())
-            .flatten()
-            .filter(crate::lsp::ready)
-            .and_then(|editor| nav::format(&editor, window, cx));
-        let (Some(format), Some(id)) = (format, self.active_tab_id()) else {
+        let editor = self.settings.editor_format_on_save.then(|| self.active_editor()).flatten();
+        let path = self.current_place(cx).map(|p| p.path);
+        let (Some(editor), Some(path), Some(id)) = (editor, path, self.active_tab_id()) else {
             self.save_file(cx);
             return;
         };
-        cx.spawn(async move |this, cx| {
-            format.await;
-            let _ = this.update(cx, |this, cx| this.save_tab_or_alert(id, cx));
+        let folder = self
+            .root_of(&path)
+            .unwrap_or_else(|| path.parent().unwrap_or(&path).to_path_buf());
+        let Some(formatter) = crate::lsp::formatter_for(&path, &folder) else {
+            self.save_file(cx);
+            return;
+        };
+        let before = editor.read(cx).text().to_string();
+        let input = before.clone();
+        let task = cx.background_spawn(async move {
+            crate::lsp::format_with(formatter, &path, &input, &folder)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match result {
+                    // Typing during the run moves the text; then it saves as typed.
+                    Ok(text) if *editor.read(cx).text() == before => {
+                        nav::replace_text(&editor, &text, window, cx);
+                    }
+                    Ok(_) => {}
+                    Err(error) => this.alert(tr("editor.format.failed"), error, true),
+                }
+                this.save_tab_or_alert(id, cx);
+            });
         })
         .detach();
     }
@@ -861,6 +875,42 @@ mod ui_tests {
     }
 
     #[gpui_kit::test]
+    fn agents_read_problems_and_the_panel_lists_them(cx: &mut TestAppContext) {
+        let root = Root::new(
+            "view-diagnostics",
+            json!({"diagnostics": [
+                {"range": range(0, 3, 0, 4), "severity": 2, "message": "unused", "source": "lint"},
+                {"range": range(1, 0, 1, 1), "severity": 1, "message": "bad"},
+            ]}),
+        );
+        let (app, editor) = open(cx, &root, "fn a() {}\nx\n");
+        until(cx, &app, "problems", |cx| cx.update(|cx| crate::lsp::problems(&editor, cx).len() == 2));
+        let all = app.command(cx, None, &["diagnostics"]).expect("answers");
+        // The file is relative to the workspace, with the system's separator (`src\main.rs` on Windows).
+        let rel = std::path::Path::new("src").join("main.rs").display().to_string();
+        assert_eq!(
+            (&all[0]["file"], &all[0]["line"], &all[0]["column"], &all[0]["severity"], &all[0]["message"]),
+            (&json!(rel), &json!(2), &json!(1), &json!("error"), &json!("bad"))
+        );
+        assert_eq!(all[1]["source"], "lint");
+        let errors = app.command(cx, None, &["diagnostics", "--severity", "error"]).expect("answers");
+        assert_eq!(errors.as_array().map(Vec::len), Some(1));
+        let file = root.file().display().to_string();
+        let one = app.command(cx, None, &["diagnostics", "--file", &file]).expect("answers");
+        assert_eq!(one.as_array().map(Vec::len), Some(2));
+        // A file that is not open has no server checking it; the error says what to do.
+        let closed = root.dir.join("src/other.rs").display().to_string();
+        let error = app.command(cx, None, &["diagnostics", "--file", &closed]).expect_err("not open");
+        assert!(error.contains("cozzle open"), "{error}");
+        assert!(app.command(cx, None, &["diagnostics", "--severity", "fatal"]).is_err());
+        // The panel shows the same problems, grouped under their file.
+        app.command(cx, None, &["panel", "problems"]).expect("the panel opens");
+        let listed = app.read(cx, |a, cx| a.workspace_problems(a.active_workspace, cx));
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].problems[0].message, "bad");
+    }
+
+    #[gpui_kit::test]
     fn go_to_file_lists_the_workspace_files(cx: &mut TestAppContext) {
         let root = Root::new("view-files", json!({}));
         let (app, _) = open(cx, &root, "fn a() {}\n");
@@ -887,15 +937,15 @@ mod ui_tests {
     }
 
     #[gpui_kit::test]
-    fn saving_formats_first_when_the_setting_is_on(cx: &mut TestAppContext) {
-        let root = Root::new("view-format", json!({}));
+    fn saving_leaves_a_project_without_a_formatter_config_as_written(cx: &mut TestAppContext) {
+        let root = Root::new("view-format", json!({"capabilities": {"documentFormattingProvider": true}}));
         root.reply("textDocument/formatting", json!([{"range": range(1, 0, 1, 0), "newText": "    "}]));
         let settings = r#"{ "systemNotifications": false, "keepAwake": false, "editorFormatOnSave": true }"#;
         let (app, _) = open_with(cx, &root, "fn a() {}\nb();\n", settings);
         app.act(cx, |a, window, cx| a.save_formatted(window, cx));
-        let file = root.file();
-        until(cx, &app, "the formatted save", |_| {
-            std::fs::read_to_string(&file).is_ok_and(|t| t == "fn a() {}\n    b();\n")
-        });
+        test_ui::settle(cx, app.window);
+        // No rustfmt.toml: neither rustfmt nor the server's formatting runs.
+        assert!(root.received("textDocument/formatting").is_empty());
+        assert_eq!(std::fs::read_to_string(root.file()).ok().as_deref(), Some("fn a() {}\nb();\n"));
     }
 }
