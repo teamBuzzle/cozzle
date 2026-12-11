@@ -886,9 +886,11 @@ mod ui_tests {
         let (app, editor) = open(cx, &root, "fn a() {}\nx\n");
         until(cx, &app, "problems", |cx| cx.update(|cx| crate::lsp::problems(&editor, cx).len() == 2));
         let all = app.command(cx, None, &["diagnostics"]).expect("answers");
+        // The file is relative to the workspace, with the system's separator (`src\main.rs` on Windows).
+        let rel = std::path::Path::new("src").join("main.rs").display().to_string();
         assert_eq!(
             (&all[0]["file"], &all[0]["line"], &all[0]["column"], &all[0]["severity"], &all[0]["message"]),
-            (&json!("src/main.rs"), &json!(2), &json!(1), &json!("error"), &json!("bad"))
+            (&json!(rel), &json!(2), &json!(1), &json!("error"), &json!("bad"))
         );
         assert_eq!(all[1]["source"], "lint");
         let errors = app.command(cx, None, &["diagnostics", "--severity", "error"]).expect("answers");
