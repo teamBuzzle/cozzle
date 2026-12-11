@@ -1903,11 +1903,11 @@ mod tests {
         }
         assert_eq!(
             localize("Claude needs your permission to use Bash"),
-            "Claude가 Bash 사용 권한을 요청합니다"
+            "Claude가 Bash 사용 권한을 요청해요"
         );
         assert_eq!(
             localize("  Claude is waiting for your input\n"),
-            "Claude가 작업을 마쳤습니다"
+            "Claude가 작업을 마쳤어요"
         );
     }
 
@@ -1951,10 +1951,10 @@ mod tests {
             waiting_body(Some("input needed")),
             tr_args("app.agent.waiting_what", &[("what", &"입력 필요")])
         );
-        // 알림 문장은 문장 그대로 쓴다(겹친 "기다립니다 (… 요청합니다)"가 되지 않게).
+        // 알림 문장은 문장 그대로 쓴다(겹친 "기다려요 (… 요청해요)"가 되지 않게).
         assert_eq!(
             waiting_body(Some("Claude needs your permission to use Bash")),
-            "Claude가 Bash 사용 권한을 요청합니다"
+            "Claude가 Bash 사용 권한을 요청해요"
         );
         assert_eq!(
             waiting_body(Some("custom text")),
