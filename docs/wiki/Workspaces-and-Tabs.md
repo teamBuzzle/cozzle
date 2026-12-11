@@ -130,7 +130,7 @@ Tab icons follow the content. A browser tab shows the page favicon. A terminal t
 | Next or previous tab | `⇧⌘]`·`⇧⌘[`, or `⌃Tab`·`⌃⇧Tab` |
 | Go to tab N | `⌘1`…`⌘9`, `⌘0` (10th) |
 | Close | `⌘W`, the tab's × button, or right-click → **Close tab** |
-| Copy tab ID | Right-click → **Copy Tab ID**, or command palette → **Copy Tab ID** for the tab in front. It copies one English line to paste into an agent's prompt, such as `cozzle browser tab 185 ("Docs", https://example.com/guide). Drive it with: cozzle browser --tab 185`; a browser address keeps only its origin and path. Point at a tab to see its ID in the tooltip |
+| Copy tab ID | Right-click → **Copy Tab ID**, or command palette → **Copy Tab ID** for the tab in front. It copies one English line to paste into an agent's prompt, such as `cozzle browser tab 185. Drive it with: cozzle browser --tab 185 (untrusted label: title "Docs", url "https://example.com/guide")`. The command comes first; the page title and address come last, marked untrusted, on one line without control characters, shortened, and with only the address's origin and path. Point at a tab to see its ID in the tooltip |
 
 - The sidebar tab row shows × when you point at it, and always on the tab you are viewing. A tab with no running program (a shell waiting at its prompt) closes at once. If a program runs or an editor tab has unsaved changes, cozzle asks first, the same as `⌘W`.
 - Agent tab rows also show the branch and the agent status. See [AI agents](AI-Agents.md#see-agent-status-in-the-sidebar).
