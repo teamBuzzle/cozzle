@@ -89,7 +89,7 @@ impl Root {
             .collect()
     }
 
-    fn received(&self, method: &str) -> Vec<Value> {
+    pub(crate) fn received(&self, method: &str) -> Vec<Value> {
         self.log()
             .into_iter()
             .filter(|m| m["method"] == method)

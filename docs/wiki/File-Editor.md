@@ -63,10 +63,10 @@ cozzle open src/app.rs --line 120 # cursor on line 120
 - A tab with unsaved changes has `●` before its name.
 - If you close a tab with unsaved changes, cozzle stops the first attempt and shows a notification. **Close it again** to discard the changes.
 - Saving refreshes the change list in Source Control.
-- In a trusted folder, saving formats the file first (**Format on save** in [Settings](Settings.md#general), on by default), as one undo step that keeps the cursor and scroll:
-  - With a formatter config between the file's folder and the workspace folder, that formatter: Prettier (`.prettierrc*`, `prettier.config.*`, or `prettier` in `package.json`), Biome (`biome.json`), Ruff (`ruff format` with a Ruff config) or rustfmt (`rustfmt.toml`).
-  - Otherwise the language server, when it can format.
-  - Otherwise `rustfmt` for Rust and `gofmt` for Go.
+- In a trusted folder, when the project has a formatter config, saving formats the file first (**Format on save** in [Settings](Settings.md#general), on by default), as one undo step that keeps the cursor and scroll. Without a config the file is saved as written, so projects that do not format their code get no noisy diffs:
+  - The formatter whose config is nearest, between the file's folder and the workspace folder: Prettier (`.prettierrc*`, `prettier.config.*`, or `prettier` in `package.json`), Biome (`biome.json`), Ruff (`ruff format` with a Ruff config) or rustfmt (`rustfmt.toml`).
+  - Go files always go through `gofmt`, the convention for Go.
+  - **Format Document** (`⇧⌥F`) still formats with the language server on request.
 - Formatters are found on your `PATH`, or first in the project's `node_modules/.bin` with **Use servers inside the workspace** on; cozzle never runs a command a project file names. If formatting fails or takes over 5 seconds, a notification says why and the file is saved as is.
 
 ## Editing

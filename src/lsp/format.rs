@@ -25,15 +25,6 @@ pub enum Formatter {
     Gofmt,
 }
 
-/// How a save formats the file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Choice {
-    Tool(Formatter),
-    /// The language server's `textDocument/formatting`.
-    Server,
-    None,
-}
-
 const PRETTIER_CONFIGS: &[&str] = &[
     ".prettierrc",
     ".prettierrc.json",
@@ -64,24 +55,15 @@ const BIOME_FILES: &[&str] = &[
     "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "json", "jsonc", "css", "graphql",
 ];
 
-/// Picks how saving `file` formats it. Nothing outside a trusted `folder`; a formatter the
-/// project configures first, then the language server when it formats, then the language's own
-/// formatter (rustfmt, gofmt).
-pub fn choose(file: &Path, folder: &Path, server_formats: bool, store: &Store) -> Choice {
+/// The formatter a save runs on `file`: only in a trusted `folder`, and only when the project
+/// opts in with a formatter config, or for Go, where gofmt is the convention. A project without
+/// one keeps its files as written, because reformatting them would fill diffs with noise.
+pub fn choose(file: &Path, folder: &Path, store: &Store) -> Option<Formatter> {
     if !store.is_trusted(folder) {
-        return Choice::None;
+        return None;
     }
-    if let Some(formatter) = configured(file, folder) {
-        return Choice::Tool(formatter);
-    }
-    if server_formats {
-        return Choice::Server;
-    }
-    match extension(file).as_deref() {
-        Some("rs") => Choice::Tool(Formatter::Rustfmt),
-        Some("go") => Choice::Tool(Formatter::Gofmt),
-        _ => Choice::None,
-    }
+    let is_go = extension(file).as_deref() == Some("go");
+    configured(file, folder).or_else(|| is_go.then_some(Formatter::Gofmt))
 }
 
 fn extension(file: &Path) -> Option<String> {
@@ -255,23 +237,33 @@ mod tests {
     fn the_project_config_picks_the_formatter() {
         let ws = TempDir::new("pick");
         let store = trusting(&ws.0);
-        let pick = |file: &str, server: bool| choose(&ws.0.join(file), &ws.0, server, &store);
-        // Nothing configured: the server if it formats, else the language's own formatter.
-        assert_eq!(pick("src/a.ts", false), Choice::None);
-        assert_eq!(pick("src/a.ts", true), Choice::Server);
-        assert_eq!(pick("src/main.rs", true), Choice::Server);
-        assert_eq!(pick("src/main.rs", false), Choice::Tool(Formatter::Rustfmt));
-        assert_eq!(pick("main.go", false), Choice::Tool(Formatter::Gofmt));
+        let pick = |file: &str| choose(&ws.0.join(file), &ws.0, &store);
+        // Nothing configured: no formatting, except gofmt for Go.
+        assert_eq!(pick("src/a.ts"), None);
+        assert_eq!(pick("a.py"), None);
+        assert_eq!(pick("main.go"), Some(Formatter::Gofmt));
         ws.write("biome.json", "{}");
-        assert_eq!(pick("src/a.ts", true), Choice::Tool(Formatter::Biome));
+        assert_eq!(pick("src/a.ts"), Some(Formatter::Biome));
         // The nearer config wins, and a package.json counts with its prettier key.
         ws.write("src/package.json", r#"{"prettier": {}}"#);
-        assert_eq!(pick("src/a.ts", true), Choice::Tool(Formatter::Prettier));
-        assert_eq!(pick("src/notes.md", true), Choice::Tool(Formatter::Prettier));
+        assert_eq!(pick("src/a.ts"), Some(Formatter::Prettier));
+        assert_eq!(pick("src/notes.md"), Some(Formatter::Prettier));
         ws.write("pyproject.toml", "[tool.ruff]\n");
-        assert_eq!(pick("a.py", true), Choice::Tool(Formatter::Ruff));
+        assert_eq!(pick("a.py"), Some(Formatter::Ruff));
+    }
+
+    #[test]
+    fn rust_formats_only_with_a_rustfmt_config() {
+        let ws = TempDir::new("rustfmt-opt-in");
+        let store = trusting(&ws.0);
+        let file = ws.0.join("src/main.rs");
+        ws.write("Cargo.toml", "[package]\nname = \"x\"\n");
+        assert_eq!(choose(&file, &ws.0, &store), None);
+        ws.write(".rustfmt.toml", "");
+        assert_eq!(choose(&file, &ws.0, &store), Some(Formatter::Rustfmt));
+        std::fs::remove_file(ws.0.join(".rustfmt.toml")).expect("just written");
         ws.write("rustfmt.toml", "");
-        assert_eq!(pick("src/main.rs", true), Choice::Tool(Formatter::Rustfmt));
+        assert_eq!(choose(&file, &ws.0, &store), Some(Formatter::Rustfmt));
     }
 
     #[test]
@@ -279,8 +271,9 @@ mod tests {
         let ws = TempDir::new("untrusted");
         ws.write(".prettierrc", "{}");
         let store = Store::default();
-        for (file, server) in [("a.ts", false), ("a.ts", true), ("main.rs", false)] {
-            assert_eq!(choose(&ws.0.join(file), &ws.0, server, &store), Choice::None);
+        ws.write("rustfmt.toml", "");
+        for file in ["a.ts", "main.rs", "main.go"] {
+            assert_eq!(choose(&ws.0.join(file), &ws.0, &store), None);
         }
     }
 

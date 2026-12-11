@@ -89,7 +89,7 @@ Es ist eine agentische Entwicklungsumgebung (ADE, Agentic Development Environmen
         <li>Sprachserver liefern außerdem Hover- und Signaturkarten, Implementierungen, Umbenennen mit Vorschau, Formatieren beim Speichern und Arbeitsbereichssymbole. Hinweise bieten <b>Vertrauen</b>, <b>Installieren</b> oder <b>Erneut versuchen</b> mit einem Klick.</li>
         <li>Ein Problemzähler in der Ecke, <code>F8</code> und <code>⇧F8</code>, um durch die Probleme zu springen, und Schnellkorrekturen über die Hover-Karte oder die Tastatur.</li>
         <li>ESLint, Biome und Ruff laufen neben dem Sprachserver, wenn das Projekt ihre Konfiguration hat; ihre Probleme und Schnellkorrekturen erscheinen am selben Ort.</li>
-        <li>In vertrauenswürdigen Ordnern formatiert Speichern die Datei mit dem Formatierer des Projekts (Prettier, Biome, Ruff, rustfmt, gofmt) oder dem Sprachserver.</li>
+        <li>Hat das Projekt eine Formatierer-Konfiguration, formatiert Speichern die Datei damit (Prettier, Biome, Ruff, rustfmt; gofmt für Go), in vertrauenswürdigen Ordnern.</li>
         <li>Ein Bereich <b>Probleme</b> listet die Probleme offener Dateien nach Datei; ein Klick springt hin, <b>Mit Agent beheben</b> gibt es an Ihren Agenten.</li>
         <li>Optionale Vim-Tasten und ein Debugger für Python sowie für C, C++, Rust und Swift.</li>
         <li>Wer die Cursorzeile geändert hat, wann und in welchem Commit.</li>

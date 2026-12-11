@@ -174,8 +174,8 @@ pub struct Settings {
     pub editor_inline_blame: bool,
     /// Shows each problem's message after its line in the file editor.
     pub editor_inline_problems: bool,
-    /// Formats a file before saving it: with the formatter the project configures, else its
-    /// language server. Trusted folders only; user file only.
+    /// Formats a file before saving it when the project has a formatter config (gofmt for Go
+    /// always). Trusted folders only; user file only.
     pub editor_format_on_save: bool,
     /// Vim keys in the file editor.
     pub editor_vim_mode: bool,

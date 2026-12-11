@@ -1067,21 +1067,15 @@ fn untrust(folder: &Path) {
     });
 }
 
-pub use format::Choice;
+pub use format::Formatter;
 
-/// How saving `path` (in the workspace `folder`) formats it: nothing outside a trusted folder.
-pub fn format_choice(editor: &Entity<EditorState>, path: &Path, folder: &Path) -> Choice {
-    let server_formats = doc_of(editor).is_some_and(|doc| {
-        doc.client.borrow().as_ref().filter(|c| c.is_ready()).and_then(|c| c.capabilities()).is_some_and(|c| {
-            let provider = &c["documentFormattingProvider"];
-            !provider.is_null() && *provider != false
-        })
-    });
-    format::choose(path, folder, server_formats, &trust::get())
+/// The formatter saving `path` (in the workspace `folder`) runs, if the project opts in.
+pub fn formatter_for(path: &Path, folder: &Path) -> Option<Formatter> {
+    format::choose(path, folder, &trust::get())
 }
 
 /// Runs `formatter` on `text` as `path`. Blocks for up to a few seconds; call it off the UI thread.
-pub fn format_with(formatter: format::Formatter, path: &Path, text: &str, folder: &Path) -> Result<String, String> {
+pub fn format_with(formatter: Formatter, path: &Path, text: &str, folder: &Path) -> Result<String, String> {
     format::run(formatter, path, text, folder, &trust::get())
 }
 
