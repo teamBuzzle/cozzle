@@ -886,6 +886,7 @@ fn an_older_session_file_brings_back_its_two_panes(cx: &mut TestAppContext) {
         cursor: None,
         restore: Default::default(),
         pty: None,
+        spawned_by: None,
     };
     let base = crate::workspace::Tab::next_id() + 1000;
     let saved = Saved {

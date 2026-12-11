@@ -123,6 +123,7 @@ fn host_keeps_terminals_across_reconnects() {
     json_reply(&mut a, "welcome");
     let mut spawn = echo_shell();
     spawn["t"] = "spawn".into();
+    spawn["env"].as_array_mut().unwrap().push(json!(["COZZLE_TAB_KEY", "key-of-tab"]));
     write_frame(&mut a, &Frame::Json(spawn)).unwrap();
     let id = json_reply(&mut a, "spawned")["id"].as_u64().unwrap();
     // 셸은 제 터미널 번호를 안다(앱을 다시 켜도 `cozzle` 명령이 지금 탭을 찾는다).
@@ -139,7 +140,8 @@ fn host_keeps_terminals_across_reconnects() {
         &Frame::Json(json!({"t": "attach", "id": id, "rows": 30, "cols": 100})),
     )
     .unwrap();
-    json_reply(&mut b, "attached");
+    // The shell still holds the key it started with; the reattaching app takes it back.
+    assert_eq!(json_reply(&mut b, "attached")["key"], "key-of-tab");
     // 떨어져 있던 동안의 출력까지 다시 받는다.
     output_until(&mut b, "first-42");
     // Enter is a carriage return to a console.

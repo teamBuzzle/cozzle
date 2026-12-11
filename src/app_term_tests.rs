@@ -126,6 +126,66 @@ fn cli_send_from_outside_asks_before_typing(cx: &mut TestAppContext) {
     assert!(!typed(id).contains("rm -rf"));
 }
 
+/// Sends `args` from tab `from` with `tab_key` as its shell's `COZZLE_TAB_KEY`.
+fn from_shell(
+    app: &AppWindow,
+    cx: &mut TestAppContext,
+    from: usize,
+    tab_key: &str,
+    args: &[&str],
+) -> smol::channel::Receiver<Result<serde_json::Value, String>> {
+    let (tx, rx) = smol::channel::unbounded();
+    let request = crate::ipc::Request {
+        args: args.iter().map(|s| (*s).to_owned()).collect(),
+        tab: Some(from),
+        term: None,
+        secret: None,
+        scope: None,
+        tab_key: Some(tab_key.to_owned()),
+    };
+    app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
+    rx
+}
+
+#[gpui_kit::test]
+fn a_shell_from_before_a_restart_types_into_its_own_tabs_only(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-send-restart");
+    let (app, agent) = open(cx, &dir);
+    // The app restarted: the agent's shell still sends the key it started with, which the terminal
+    // host handed back on reattach. The tab's own key is new.
+    const OLD_KEY: &str = "key-from-the-last-run";
+    crate::pty_client::set_shell_key(agent, Some(OLD_KEY));
+    let made = from_shell(&app, cx, agent, OLD_KEY, &["tab", "new", "terminal", "--name", "dev-server"]);
+    let made = made.try_recv().expect("answered").expect("tab new")["id"].as_u64().expect("an id") as usize;
+    // (creator, terminal started) of the made tab.
+    let made_tab = |a: &super::CozzleApp| {
+        a.find_tab(made).map(|(w, t)| (a.workspaces[w].tabs[t].spawned_by, a.workspaces[w].tabs[t].terminal.is_some()))
+    };
+    assert_eq!(app.read(cx, |a, _| made_tab(a).and_then(|(by, _)| by)), Some(agent));
+    wait_until(cx, app.window, |cx| app.read(cx, |a, _| made_tab(a).is_some_and(|(_, started)| started)));
+
+    // Its own tab and the tab it made take input without a card, as before the restart.
+    let rx = from_shell(&app, cx, agent, OLD_KEY, &["tab", "send", &made.to_string(), "--keys", "ctrl-c"]);
+    assert!(rx.try_recv().expect("answered at once").is_ok());
+    wait_until(cx, app.window, |_| typed(made).contains('\u{3}'));
+    let status = from_shell(&app, cx, agent, OLD_KEY, &["tab", "status", "self"]);
+    assert_eq!(status.try_recv().expect("answered").expect("status")["input"], "allowed");
+
+    // A tab the user opened still asks.
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let user = app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|t| t.id).max().expect("tabs"));
+    assert_ne!(user, made);
+    let rx = from_shell(&app, cx, agent, OLD_KEY, &["tab", "send", &user.to_string(), "--keys", "ctrl-c"]);
+    assert!(rx.try_recv().is_err(), "waits for the user's answer");
+    assert_eq!(app.read(cx, |a, _| a.asks.len()), 1);
+
+    // A key the host never gave counts as no proof, so even the agent's own tabs ask.
+    let rx = from_shell(&app, cx, agent, "guessed", &["tab", "send", &made.to_string(), "--keys", "ctrl-c"]);
+    assert!(rx.try_recv().is_err(), "waits for the user's answer");
+    assert_eq!(app.read(cx, |a, _| a.asks.len()), 2);
+    crate::pty_client::set_shell_key(agent, None);
+}
+
 #[gpui_kit::test]
 fn cli_read_returns_what_the_program_printed(cx: &mut TestAppContext) {
     let dir = Folder::new("term-read");

@@ -489,34 +489,24 @@ impl CozzleApp {
         // 셸의 탭 번호는 앱을 다시 켜면 낡는다. 호스트 터미널 번호를 아는 탭이 있으면 그쪽이 맞다.
         let known = request.term.and_then(crate::pty_client::tab_of);
         let caller = known.or(request.tab).and_then(|id| self.find_tab(id));
+        // The caller counts as itself (own tab, tabs it spawned, its grants) only when it sent its
+        // tab's input key; `tab`/`term` alone can name any tab.
+        let me = caller.filter(|&at| self.proves_tab(request.tab_key.as_deref(), at));
         self.audit_command(&request.args, caller, cx);
         let answer = match args.word(0) {
             Some("status") => Answer::Now(Ok(self.status_json(cx))),
             Some("browser") if args.word(1) == Some("login") && args.word(2) == Some("save") => {
                 self.agent_save_login(&args, caller, secret.take(), reply.clone(), cx)
             }
-            Some("tab") => {
-                // The caller counts as itself (own tab, tabs it spawned, its grants) only when it sent
-                // its tab's input key; `tab`/`term` alone can name any tab.
-                let me = caller.filter(|&(w, t)| {
-                    crate::ipc::key_matches(request.tab_key.as_deref(), &self.workspaces[w].tabs[t].input_key)
-                });
-                self.tab_command(&args, caller, me, &reply, window, cx)
-            }
+            Some("tab") => self.tab_command(&args, caller, me, &reply, window, cx),
             // Agent team pane commands from the `tmux` shim. Not in the guide. Like `tab`, the caller
             // must prove its tab with the input key, or it could type into another leader's teammates.
             Some("team") => {
-                let me = caller.filter(|&(w, t)| {
-                    crate::ipc::key_matches(request.tab_key.as_deref(), &self.workspaces[w].tabs[t].input_key)
-                });
                 Answer::Now(self.team_command(&args, me, window, cx))
             }
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
             // Like `tab`: an eval grant belongs to a tab, so only a caller that proves its tab uses one.
             Some("debug") => {
-                let me = caller.filter(|&(w, t)| {
-                    crate::ipc::key_matches(request.tab_key.as_deref(), &self.workspaces[w].tabs[t].input_key)
-                });
                 self.debug_command(&args, me, caller, &reply, cx)
             }
             Some("browser") => {
@@ -759,6 +749,14 @@ impl CozzleApp {
     /// 명령을 부른 터미널 탭 id.
     pub(super) fn caller_id(&self, caller: Option<(usize, usize)>) -> Option<usize> {
         caller.and_then(|(w, t)| Some(self.workspaces.get(w)?.tabs.get(t)?.id))
+    }
+
+    /// Whether `sent` is the input key of tab (w, t): the one its shell got from this app, or, for a
+    /// shell that outlived an app restart, the one it got before (the terminal host kept it).
+    fn proves_tab(&self, sent: Option<&str>, (w, t): (usize, usize)) -> bool {
+        let tab = &self.workspaces[w].tabs[t];
+        crate::ipc::key_matches(sent, &tab.input_key)
+            || crate::pty_client::shell_key(tab.id).is_some_and(|key| crate::ipc::key_matches(sent, &key))
     }
 
     fn status_json(&self, cx: &App) -> Value {
