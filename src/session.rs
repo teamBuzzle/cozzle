@@ -124,6 +124,8 @@ pub struct SavedTab {
     /// `Tab::spawned_by`, so an agent may still type into the tabs it made after a restart. Kept only
     /// when that tab comes back with the same id.
     pub spawned_by: Option<usize>,
+    /// `Tab::agents`: agent tab ids and `agent_cli` ids, kept the same way as `spawned_by`.
+    pub agents: Vec<(usize, &'static str)>,
 }
 
 /// 업데이트로 다시 켤 때 탭 하나가 넘겨받는 것.
@@ -234,6 +236,7 @@ fn to_json(saved: &Saved) -> Value {
                 "cursor": tab.cursor.map(|(l, c)| [l, c]),
                 "pty": tab.pty,
                 "spawnedBy": tab.spawned_by,
+                "agents": (!tab.agents.is_empty()).then(|| tab.agents.iter().map(|(id, agent)| json!([id, agent])).collect::<Vec<_>>()),
                 "repo": tab.repo,
                 "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
                 "continue": tab.cont,
@@ -322,6 +325,15 @@ fn from_json(value: &Value) -> Option<Saved> {
                             restore: Restore::default(),
                             pty: tab["pty"].as_u64(),
                             spawned_by: tab["spawnedBy"].as_u64().map(|id| id as usize),
+                            agents: tab["agents"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|a| {
+                                    let id = a.get(0)?.as_u64()? as usize;
+                                    Some((id, crate::agent_cli::by_id(a.get(1)?.as_str()?)?.id))
+                                })
+                                .collect(),
                         })
                     })
                     .collect(),
@@ -579,6 +591,7 @@ mod tests {
                         restore: Restore::default(),
                         pty: None,
                         spawned_by: None,
+                        agents: Vec::new(),
                     },
                     SavedTab {
                         id: None,
@@ -598,6 +611,7 @@ mod tests {
                         restore: Restore::default(),
                         pty: None,
                         spawned_by: None,
+                        agents: Vec::new(),
                     },
                     SavedTab {
                         id: None,
@@ -617,6 +631,7 @@ mod tests {
                         restore: Restore::default(),
                         pty: None,
                         spawned_by: None,
+                        agents: Vec::new(),
                     },
                     SavedTab {
                         id: None,
@@ -636,6 +651,7 @@ mod tests {
                         restore: Restore::default(),
                         pty: None,
                         spawned_by: None,
+                        agents: Vec::new(),
                     },
                 ],
             }],
@@ -755,6 +771,7 @@ mod tests {
             restore,
             pty: Some(4),
             spawned_by: Some(7),
+            agents: vec![(7, "claude"), (9, "no-such-agent")],
         };
         let shell = Restore {
             scrollback: vec!["$ npm run dev".into(), "ready on :3000".into()],
@@ -800,6 +817,7 @@ mod tests {
         assert_eq!(tabs[2].cursor, Some((12, 3)));
         assert_eq!(tabs[0].pty, Some(4));
         assert_eq!(tabs[0].spawned_by, Some(7), "the creating agent tab survives a restart");
+        assert_eq!(tabs[0].agents, vec![(7, "claude")], "the owning agent survives; unknown agents drop");
         assert_eq!((back.panel, back.settings_tab), (Some(5), Some(1)));
         // 다른 판의 파일과 줄 바꿈이 든 명령은 받지 않는다.
         let mut other = from_json(&to_json(&saved)).unwrap();
@@ -865,6 +883,7 @@ mod tests {
                     },
                     pty: None,
                     spawned_by: None,
+                    agents: Vec::new(),
                 }],
             }],
             active_workspace: 0,

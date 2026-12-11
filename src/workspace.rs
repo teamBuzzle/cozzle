@@ -112,7 +112,8 @@ pub struct Tab {
     /// outlives an app restart keeps an old key and counts as unverified.
     pub input_key: String,
     /// Agent terminal tabs that drove this tab through `cozzle` (created, opened or used it), oldest
-    /// first, with the agent's name then. Not saved, like `spawned_by`.
+    /// first, with the agent's `agent_cli` id. Saved like `spawned_by`, kept only for agent tabs that
+    /// come back under the same id.
     pub agents: Vec<(usize, &'static str)>,
     /// `tab new --run`으로 띄운 명령. 같은 폴더·같은 명령의 `tab new`가 이 탭을 다시 쓴다.
     pub run: Option<String>,    /// Extra environment for the shell, such as the fan-out prompt (`COZZLE_PROMPT`). Not saved.

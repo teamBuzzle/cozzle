@@ -794,7 +794,7 @@ impl CozzleApp {
         let (w, t) = caller?;
         let tab = self.workspaces.get(w)?.tabs.get(t)?;
         let cli = Self::terminal_cli(tab.terminal.as_ref()?, cx)?;
-        Some((tab.id, cli.label))
+        Some((tab.id, cli.id))
     }
 
     /// 명령을 부른 터미널 탭 id.

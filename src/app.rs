@@ -3169,6 +3169,7 @@ impl CozzleApp {
         if ow != w {
             title = format!("{title} ({})", self.workspaces[ow].name);
         }
+        let agent = crate::agent_cli::by_id(agent).map_or(agent, |cli| cli.label);
         let label = tr_args("app.tab.owner", &[("agent", &agent), ("tab", &title)]);
         vec![
             menu::info(label, self.agent_dot(owner)),
@@ -8765,6 +8766,7 @@ impl CozzleApp {
                             restore: Default::default(),
                             pty: Self::host_session(tab),
                             spawned_by: tab.spawned_by,
+                            agents: tab.agents.clone(),
                         }
                     })
                     .collect(),
@@ -9070,6 +9072,7 @@ impl CozzleApp {
                         tab.cursor = saved.cursor;
                         tab.pty = saved.pty;
                         tab.spawned_by = saved.spawned_by;
+                        tab.agents = saved.agents.clone();
                         ids.insert(index, tab.id);
                         tab
                     })
@@ -9103,6 +9106,7 @@ impl CozzleApp {
         // A creator that did not come back under its saved id is gone, and that id may name another tab.
         for tab in self.workspaces[first_restored..].iter_mut().flat_map(|ws| ws.tabs.iter_mut()) {
             tab.spawned_by = tab.spawned_by.filter(|id| used.contains(id));
+            tab.agents.retain(|(id, _)| used.contains(id));
         }
         self.ensure_workspace();
         let kept = saved.workspaces.iter().map(restorable);
@@ -9685,6 +9689,7 @@ mod tests {
             restore: Default::default(),
             pty: None,
             spawned_by: None,
+            agents: Vec::new(),
         };
         crate::session::Saved {
             workspaces: vec![crate::session::SavedWorkspace {
