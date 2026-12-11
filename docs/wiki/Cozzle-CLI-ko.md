@@ -47,7 +47,7 @@ cozzle status     # 워크스페이스와 탭 전체
 `cozzle` 명령도 cozzle 터미널의 `PATH`에만 들어가요(`~/.cache/cozzle/bin-<프로세스 번호>/`, 권한 700). 터미널 호스트가 도는 동안에는 새로 켠 cozzle이 끝난 cozzle의 폴더를 지우지 않으므로, 다시 켜기를 넘긴 터미널에서도 `cozzle`이 그대로 돼요. cozzle 밖에서 실행하면 이렇게 나와요.
 
 ```
-cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
+cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있어요
 ```
 
 ## 출력과 종료 코드

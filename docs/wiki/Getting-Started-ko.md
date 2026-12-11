@@ -95,7 +95,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 `main`에 올라오는 커밋, 풀 리퀘스트, 매주 한 번 macOS·Linux·Windows에서 빌드하고 테스트해요. 매일 쓰는 곳은 macOS이고, macOS에서만 되는 기능이 있어요. [지원 플랫폼](Platform-Support-ko.md)을 보세요.
 
-Linux에서는 앱이 브라우저 탭용 WebKitGTK 4.1에 링크되어 있어 이것 없이는 켜지지 않아요. 설치 스크립트가 먼저 확인하고 설치할 패키지를 알려 줘요(예: Debian·Ubuntu는 `sudo apt install libwebkit2gtk-4.1-0`). 라이브러리는 있는데 브라우저 탭을 띄우지 못하면 그 탭에 **브라우저에는 WebKitGTK 4.1이 필요합니다**와 **다시 시도**가 보이고, 터미널·파일·Git은 그대로 써요.
+Linux에서는 앱이 브라우저 탭용 WebKitGTK 4.1에 링크되어 있어 이것 없이는 켜지지 않아요. 설치 스크립트가 먼저 확인하고 설치할 패키지를 알려 줘요(예: Debian·Ubuntu는 `sudo apt install libwebkit2gtk-4.1-0`). 라이브러리는 있는데 브라우저 탭을 띄우지 못하면 그 탭에 **브라우저에는 WebKitGTK 4.1이 필요해요**와 **다시 시도**가 보이고, 터미널·파일·Git은 그대로 써요.
 
 ### 직접 빌드하기
 
