@@ -31,6 +31,8 @@ Landing paths are the Korean page paths. "Home" is the landing home page; `/설�
 
 `README*.md` also feeds `/문서/개념/ade란` and `/문서/사용-방법/결과-비교`.
 
+The landing Home hero carries the same slogan as the README and wiki Home: "웹 개발자를 위한 ADE, cozzle" in Korean and "The ADE for web developers" in English. When the slogan or the sentence under it changes, change the hero too.
+
 ## How to update the landing
 
 1. Open Buzzle editor project 24 (`app.buzzle.tools/?project=24`) in the cozzle browser and edit through its WebMCP tools.

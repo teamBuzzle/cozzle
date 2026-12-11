@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "cozzle"
-description: "Overview of cozzle, the Buzzle team's agent development environment, and the table of contents of this wiki."
+description: "Overview of cozzle, the ADE for web developers, and the table of contents of this wiki."
 tags: [overview]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
 sources:
@@ -17,7 +17,11 @@ English | [한국어](Home-ko.md)
 
 # cozzle
 
-cozzle is the Buzzle team's agent development environment (ADE, Agentic Development Environment). It puts terminals, a browser, a Git graph and a file editor in one window. When you start Claude Code or Codex in a cozzle terminal, the agent can drive the same screen through the `cozzle` command.
+**The ADE for web developers**
+
+Your terminal, browser and Git are in one window. Your agent uses the same browser you see, even on sites you're signed in to, and it never sees your passwords.
+
+ADE stands for Agentic Development Environment. Start Claude Code or Codex in a cozzle terminal, and the agent drives the same screen through the `cozzle` command. It writes the code and checks the page in the browser tab you see. If something's off, it fixes it. cozzle also has a Git graph and a file editor.
 
 - cozzle is a native app built in Rust with [gpui](https://www.gpui.rs/). Everything runs locally.[^readme]
 - The interface is available in eight languages; this wiki uses the English labels. Change the language in [Settings](Settings.md#general) → General → **Language**.

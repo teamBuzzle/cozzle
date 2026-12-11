@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "홈"
-description: "버즐 팀의 에이전트 개발 환경 cozzle을 소개하고 이 위키의 목차를 보입니다."
+description: "웹 개발자를 위한 ADE, cozzle을 소개하고 이 위키의 목차를 보여 줘요."
 tags: [overview]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
 sources:
@@ -17,11 +17,15 @@ sources:
 
 # cozzle
 
-cozzle은 버즐 팀이 쓰는 에이전트 개발 환경(ADE, Agentic Development Environment)입니다. 터미널, 브라우저, Git 그래프, 파일 편집기를 창 하나에 모았습니다. 이 창의 터미널에서 Claude Code나 Codex를 켜면, 에이전트가 `cozzle` 명령으로 같은 화면을 함께 다룹니다.
+**웹 개발자를 위한 ADE, cozzle**
 
-- Rust와 [gpui](https://www.gpui.rs/)로 만든 네이티브 앱입니다. 모두 로컬에서 돕니다.[^readme]
-- 화면 글자는 8개 언어로 볼 수 있습니다. [설정](Settings-ko.md#일반) → 일반 → **언어**에서 바꿉니다.
-- 개요는 [README](https://github.com/teamBuzzle/cozzle/blob/main/README.ko.md)에도 있습니다. README는 영어, 한국어, 日本語, 简体中文, Español, Français, Deutsch, Português (Brasil)로 읽을 수 있습니다.
+터미널, 브라우저, Git을 창 하나에서 써요. 에이전트는 내가 보는 브라우저를 그대로 써서 로그인한 사이트에서도 일할 수 있어요. 비밀번호는 보지 못해요.
+
+ADE는 에이전트 개발 환경(Agentic Development Environment)을 뜻해요. cozzle 터미널에서 Claude Code나 Codex를 켜면, 에이전트가 `cozzle` 명령으로 같은 화면을 다뤄요. 에이전트는 코드를 쓰고, 내가 보는 브라우저 탭에서 페이지를 확인해요. 이상한 곳이 있으면 바로 고쳐요. Git 그래프와 파일 편집기도 있어요.
+
+- Rust와 [gpui](https://www.gpui.rs/)로 만든 네이티브 앱이에요. 모두 내 컴퓨터에서 돌아가요.[^readme]
+- 화면 글자는 8개 언어로 볼 수 있어요. [설정](Settings-ko.md#일반) → 일반 → **언어**에서 바꿔요.
+- 개요는 [README](https://github.com/teamBuzzle/cozzle/blob/main/README.ko.md)에도 있어요. README는 영어, 한국어, 日本語, 简体中文, Español, Français, Deutsch, Português (Brasil)로 읽을 수 있어요.
 
 ## 바로 설치하기
 

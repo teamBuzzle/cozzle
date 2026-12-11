@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-cozzle is the Buzzle team's ADE (Agentic Development Environment). In one window built with Rust + gpui, the user and Claude Code or Codex share terminals, a browser, Git and files. It is a public repository (teamBuzzle/cozzle, MIT).
+cozzle is the ADE for web developers (ADE: Agentic Development Environment), built by the Buzzle team. In one window built with Rust + gpui, the user and Claude Code or Codex share terminals, a browser, Git and files, and the agent uses the same browser the user sees. Keep work pointed at the web development flow: write code, check it in the browser, fix it. It is a public repository (teamBuzzle/cozzle, MIT).
 
 ## Before you start
 

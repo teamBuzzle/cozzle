@@ -2,6 +2,10 @@
 
 <h1 align="center"><img src="assets/icon/cozzle-512.png" width="56" height="56" alt="" align="absmiddle"> cozzle</h1>
 
+<h3 align="center">웹 개발자를 위한 ADE, cozzle</h3>
+
+<p align="center">터미널, 브라우저, Git을 창 하나에서 써요. 에이전트는 내가 보는 브라우저를 그대로 써서 로그인한 사이트에서도 일할 수 있어요. 비밀번호는 보지 못해요.</p>
+
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
@@ -14,22 +18,20 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-**cozzle은 코딩 에이전트와 함께 개발하는 사람을 위한 데스크톱 작업 공간입니다. 사용자와 Claude Code, Codex 같은 터미널 에이전트가 창 하나에서 터미널·브라우저·Git 기록·파일을 함께 씁니다.**
-
-에이전트 개발 환경(ADE, Agentic Development Environment)이며, 버즐 팀이 Rust와 [gpui](https://www.gpui.rs/)로 만들었습니다. 모든 것이 사용자 컴퓨터에서 돕니다.
+Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이전트 개발 환경(Agentic Development Environment)을 뜻해요. 버즐 팀이 Rust와 [gpui](https://www.gpui.rs/)로 만들었고, 모든 게 내 컴퓨터에서 돌아가요.
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="에이전트가 페이지에서 넘친 버튼을 표시하고 고친 뒤 다시 확인하는 장면, 여러 에이전트의 상태가 나란히 보이는 장면, 권한 요청을 카드에서 허용하는 장면"></p>
 
-<p align="center"><b>내려받기:</b> macOS·Linux·Windows용 파일은 <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a>에 있습니다. macOS와 Linux는 명령 한 줄로 설치할 수 있습니다(<a href="#install">설치</a> 참고).</p>
+<p align="center"><b>내려받기:</b> macOS·Linux·Windows용 파일은 <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a>에 있어요. macOS와 Linux는 명령 한 줄로 설치할 수 있어요(<a href="#install">설치</a> 참고).</p>
 
 ## 한눈에 보기
 
-- **에이전트가 일하는 모습을 그대로 봅니다.** 에이전트가 페이지를 시험할 때 내 앞에 열린 브라우저 탭을 씁니다. 클릭 하나하나가 보이고, 에이전트는 말하려는 곳에 상자를 그려 보여 줍니다.
-- **한 가지 일을 여러 에이전트에게 맡기고 가장 좋은 결과만 남깁니다.** 에이전트마다 자기 git worktree가 있어서 서로 부딪히지 않습니다. 결과를 나란히 비교하고, 마음에 드는 것을 병합한 뒤 나머지는 닫으면 됩니다.
-- **어느 에이전트가 답을 기다리는지 바로 압니다.** 기다리는 탭은 사이드바에서 노랗게 표시되고, 권한 요청은 카드로 떠서 터미널을 찾아다니지 않고 답할 수 있습니다.
-- **남기기 전에 무엇이 바뀌었는지 확인합니다.** 에이전트 차례마다 파일을 따로 저장해 두고, 지금 에이전트가 고치는 파일을 보여 주고, 변경 줄에 댓글을 달아 에이전트에게 돌려보낼 수 있습니다.
-- **하던 곳에서 다시 시작합니다.** cozzle을 다시 켜거나 업데이트해도 터미널은 계속 돕니다. 워크스페이스·탭·브라우저 페이지가 돌아오고, 에이전트는 세션을 이어 갑니다.
-- **코드는 사용자 컴퓨터를 떠나지 않습니다.** 계정도, cozzle 서버도, 텔레메트리도 없습니다. 라이선스는 MIT입니다.
+- **에이전트가 만드는 페이지를 바로 봐요.** 에이전트는 코드를 쓰고, 내 앞에 열린 브라우저 탭에서 페이지를 시험해요. 클릭 하나하나가 보이고, 에이전트는 말하려는 곳에 상자를 그려 보여 줘요. 이상한 곳이 있으면 고치고 다시 확인해요.
+- **남기기 전에 무엇이 바뀌었는지 확인해요.** 에이전트 차례마다 파일을 따로 저장해 둬요. 지금 에이전트가 고치는 파일을 보여 주고, 변경 줄에 댓글을 달아 에이전트에게 돌려보낼 수 있어요.
+- **어느 에이전트가 나를 기다리는지 바로 알아요.** 기다리는 탭은 사이드바에서 노랗게 표시돼요. 권한 요청은 카드로 떠서 터미널을 찾아다니지 않고 바로 답할 수 있어요.
+- **한 가지 일을 여러 에이전트에게 맡기고 가장 좋은 결과만 남겨요.** 에이전트마다 자기 git worktree가 있어서 서로 부딪히지 않아요. 결과를 나란히 비교하고, 마음에 드는 것을 병합한 뒤 나머지는 닫으면 돼요.
+- **하던 곳에서 다시 시작해요.** cozzle을 다시 켜거나 업데이트해도 터미널은 계속 돌아가요. 워크스페이스·탭·브라우저 페이지가 돌아오고, 에이전트는 세션을 이어 가요.
+- **코드는 내 컴퓨터를 떠나지 않아요.** 계정도, cozzle 서버도, 텔레메트리도 없어요. 라이선스는 MIT예요.
 
 ## 기능
 

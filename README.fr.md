@@ -2,6 +2,10 @@
 
 <h1 align="center"><img src="assets/icon/cozzle-512.png" width="56" height="56" alt="" align="absmiddle"> cozzle</h1>
 
+<h3 align="center">L'ADE des développeurs web</h3>
+
+<p align="center">Votre terminal, votre navigateur et Git tiennent dans une seule fenêtre. Votre agent utilise le navigateur que vous voyez, y compris sur les sites où vous êtes connecté, sans jamais voir vos mots de passe.</p>
+
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
@@ -14,9 +18,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-**cozzle est un espace de travail de bureau pour les développeurs qui codent avec des agents : vous et Claude Code, Codex ou un autre agent de terminal partagez une seule fenêtre, avec ses terminaux, un navigateur, l'historique Git et les fichiers.**
-
-C'est un environnement de développement agentique (ADE, Agentic Development Environment), développé par l'équipe Buzzle en Rust avec [gpui](https://www.gpui.rs/). Tout tourne sur votre ordinateur.
+Il fonctionne avec Claude Code, Codex et d'autres agents de terminal. ADE signifie environnement de développement agentique (Agentic Development Environment). L'équipe Buzzle le développe en Rust avec [gpui](https://www.gpui.rs/), et tout tourne sur votre ordinateur.
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="Un agent signale un bouton qui déborde sur la page, le corrige et vérifie ; plusieurs agents affichent leur état côte à côte ; une demande d'autorisation est acceptée depuis une carte"></p>
 
@@ -24,10 +26,10 @@ C'est un environnement de développement agentique (ADE, Agentic Development Env
 
 ## Points forts
 
-- **Regardez votre agent travailler.** Quand un agent teste une page, il se sert de l'onglet de navigateur que vous avez sous les yeux. Vous voyez chaque clic, et l'agent peut entourer d'un cadre ce dont il parle.
-- **Confiez une tâche à plusieurs agents et gardez le meilleur résultat.** Chaque agent a son propre git worktree : les tentatives ne se marchent jamais dessus. Comparez-les côte à côte, fusionnez celle qui vous plaît et fermez les autres.
-- **Sachez quel agent a besoin de vous.** Un onglet qui vous attend passe au jaune dans la barre latérale, et les demandes d'autorisation arrivent sous forme de carte : vous y répondez sans chercher le terminal.
+- **Voyez la page pendant que votre agent la construit.** Votre agent écrit le code, puis teste la page dans l'onglet de navigateur que vous avez sous les yeux. Vous voyez chaque clic, et l'agent peut entourer d'un cadre ce dont il parle. Si quelque chose cloche, il corrige et vérifie à nouveau.
 - **Vérifiez ce qui a changé avant de le garder.** cozzle sauvegarde les fichiers avant chaque tour d'agent, liste les fichiers qu'un agent est en train de modifier et vous laisse commenter des lignes de son diff à l'intention de l'agent.
+- **Sachez quel agent a besoin de vous.** Un onglet qui vous attend passe au jaune dans la barre latérale, et les demandes d'autorisation arrivent sous forme de carte : vous y répondez sans chercher le terminal.
+- **Confiez une tâche à plusieurs agents et gardez le meilleur résultat.** Chaque agent a son propre git worktree : les tentatives ne se marchent jamais dessus. Comparez-les côte à côte, fusionnez celle qui vous plaît et fermez les autres.
 - **Reprenez là où vous en étiez.** Les terminaux continuent de tourner quand cozzle redémarre ou se met à jour. Espaces de travail, onglets et pages du navigateur reviennent, et les agents poursuivent leur session.
 - **Votre code reste chez vous.** Pas de compte, pas de serveur cozzle, pas de télémétrie. La licence est MIT.
 
