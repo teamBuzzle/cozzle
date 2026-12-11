@@ -520,9 +520,26 @@ fn send(addr: &str, body: &Value) -> std::io::Result<Value> {
     let sent = writeln!(stream, "{text}");
     zeroize::Zeroize::zeroize(&mut text);
     sent?;
+    read_reply(stream, MAX_REPLY)
+}
+
+/// Largest reply line accepted. The biggest real reply (a whole page, `webmcp::MAX_FULL`) is far
+/// below it; a stranger now holding the app's old port cannot fill this process's memory.
+const MAX_REPLY: u64 = 64 << 20;
+
+/// Reads one reply line of at most `max` bytes and accepts only a JSON object.
+fn read_reply(reader: impl std::io::Read, max: u64) -> std::io::Result<Value> {
+    let invalid = |e: String| std::io::Error::new(std::io::ErrorKind::InvalidData, e);
     let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line)?;
-    serde_json::from_str(&line).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    BufReader::new(std::io::Read::take(reader, max)).read_line(&mut line)?;
+    if !line.ends_with('\n') {
+        return Err(invalid(format!("reply cut or longer than {max} bytes")));
+    }
+    let value: Value = serde_json::from_str(&line).map_err(|e| invalid(e.to_string()))?;
+    if !value.is_object() {
+        return Err(invalid("reply is not a JSON object".to_owned()));
+    }
+    Ok(value)
 }
 
 /// 지금 켜진 앱의 주소와 토큰(사용자 전용 앱 파일). 검사를 하나라도 못 넘으면 None.
@@ -1512,6 +1529,16 @@ mod tests {
         let refused = container_refusal(true, None).unwrap();
         assert!(refused.starts_with("printf '%s\\n' 'cozzle: ") && refused.ends_with(" >&2; false"));
         assert!(container_refusal(true, Some("0")).is_some());
+    }
+
+    #[test]
+    fn replies_are_bounded_json_objects() {
+        let read = |text: &str, max| read_reply(text.as_bytes(), max);
+        assert_eq!(read("{\"ok\":true}\n", 64).unwrap(), json!({"ok": true}));
+        // Longer than the limit, cut without a newline, or not an object: refused.
+        assert!(read("{\"ok\":true}\n", 8).is_err());
+        assert!(read("{\"ok\":true}", 64).is_err());
+        assert!(read("[1,2]\n", 64).is_err());
     }
 
     #[test]
