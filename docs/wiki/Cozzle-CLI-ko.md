@@ -138,7 +138,7 @@ cozzle tab run 7 "pnpm test" && cozzle tab read 7 --until "(?m)^(PASS|FAIL)" --t
 cozzle tab send 7 --keys ctrl-c
 ```
 
-`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(사용자가 입력하는 칸에 보임), `split`(다른 칸에 보임), `hidden` 중 하나예요. `pane`은 읽는 순서의 칸 번호(1부터)이고, 나누지 않았으면 null이에요.
+`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(사용자가 입력하는 칸에 보임), `split`(다른 칸에 보임), `hidden` 중 하나예요. `pane`은 읽는 순서의 칸 번호(1부터)이고, 나누지 않았으면 null이에요. `owner`는 `cozzle`로 그 탭을 마지막으로 열거나 다룬 에이전트 터미널 탭의 id이고, 없으면 null이에요.
 
 ## 워크스페이스
 

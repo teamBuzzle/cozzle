@@ -317,6 +317,18 @@ pub(super) enum Answer {
     Later,
 }
 
+/// How many agents a tab remembers; older ones drop off.
+const AGENTS_KEPT: usize = 4;
+
+/// Moves `agent` to the end of `agents` (newest last), keeping at most `AGENTS_KEPT`.
+fn push_agent(agents: &mut Vec<(usize, &'static str)>, agent: (usize, &'static str)) {
+    agents.retain(|(id, _)| *id != agent.0);
+    agents.push(agent);
+    if agents.len() > AGENTS_KEPT {
+        agents.remove(0);
+    }
+}
+
 pub(super) fn kind_name(kind: TabKind) -> &'static str {
     match kind {
         TabKind::Shell => "terminal",
@@ -493,6 +505,7 @@ impl CozzleApp {
         // tab's input key; `tab`/`term` alone can name any tab.
         let me = caller.filter(|&at| self.proves_tab(request.tab_key.as_deref(), at));
         self.audit_command(&request.args, caller, cx);
+        let first_new = crate::workspace::Tab::next_id();
         let answer = match args.word(0) {
             Some("status") => Answer::Now(Ok(self.status_json(cx))),
             Some("browser") if args.word(1) == Some("login") && args.word(2) == Some("save") => {
@@ -521,6 +534,7 @@ impl CozzleApp {
                     let focus = args.has("--focus");
                     self.open_file(Path::new(file), line, false, window, cx)
                         .map(|id| {
+                            self.note_agent(id, caller, cx);
                             if focus {
                                 return json!({ "id": id, "kind": "editor" });
                             }
@@ -687,6 +701,7 @@ impl CozzleApp {
             ))),
             None => Answer::Now(Err("명령이 없습니다. `cozzle guide`를 보세요".into())),
         };
+        self.note_agent_on_new_tabs(first_new, caller, cx);
         if let Answer::Now(result) = answer {
             reply.try_send(result).ok();
         }
@@ -743,7 +758,43 @@ impl CozzleApp {
             "visible": self.visibility(w, t),
             // 나눠 보면 탭이 든 칸: 1은 왼쪽(위), 2는 오른쪽(아래). 나누지 않았으면 null.
             "pane": self.pane_of(w, t).map(|pane| pane + 1),
+            // The agent terminal tab that last drove this tab (`note_agent`), if still open.
+            "owner": self.tab_owner(w, t).map(|(id, _)| id),
         })
+    }
+
+    /// Records the caller's agent on tab `target` when the caller is another terminal running an agent,
+    /// so the tab's menu can say which agent works on it.
+    pub(super) fn note_agent(&mut self, target: usize, caller: Option<(usize, usize)>, cx: &App) {
+        let Some((me, agent)) = self.caller_agent(caller, cx) else {
+            return;
+        };
+        if me == target {
+            return;
+        }
+        if let Some((w, t)) = self.find_tab(target) {
+            push_agent(&mut self.workspaces[w].tabs[t].agents, (me, agent));
+        }
+    }
+
+    /// `note_agent` for every tab the command created (ids from `first_new` on).
+    fn note_agent_on_new_tabs(&mut self, first_new: usize, caller: Option<(usize, usize)>, cx: &App) {
+        let Some((me, agent)) = self.caller_agent(caller, cx) else {
+            return;
+        };
+        for tab in self.workspaces.iter_mut().flat_map(|ws| ws.tabs.iter_mut()) {
+            if tab.id >= first_new && tab.id != me {
+                push_agent(&mut tab.agents, (me, agent));
+            }
+        }
+    }
+
+    /// The calling terminal tab's id and the agent running in it, if one is.
+    fn caller_agent(&self, caller: Option<(usize, usize)>, cx: &App) -> Option<(usize, &'static str)> {
+        let (w, t) = caller?;
+        let tab = self.workspaces.get(w)?.tabs.get(t)?;
+        let cli = Self::terminal_cli(tab.terminal.as_ref()?, cx)?;
+        Some((tab.id, cli.id))
     }
 
     /// 명령을 부른 터미널 탭 id.
@@ -823,6 +874,7 @@ impl CozzleApp {
                         .map(PathBuf::from)
                         .unwrap_or_else(|| self.workspaces[w].root.clone());
                     if let Some((t, reuse)) = self.reusable_tab(w, kind, &cwd, args, me, cx) {
+                        self.note_agent(self.workspaces[w].tabs[t].id, caller, cx);
                         return Answer::Now(self.show_tab(w, t, Some(reuse), args, caller, window, cx));
                     }
                     let mut tab = crate::workspace::Tab::new(kind, cwd);
@@ -865,6 +917,7 @@ impl CozzleApp {
                 (None, _) => Err("tab split <id>".into()),
                 (Some(_), Ok(())) => self.resolve_tab(args.word(2), caller).map(|(w, t)| {
                     let id = self.workspaces[w].tabs[t].id;
+                    self.note_agent(id, caller, cx);
                     let shown = self.arrange_for_agent(id, self.caller_id(caller), false);
                     let (w, t) = self.find_tab(id).unwrap_or((w, t));
                     let mut answer = self.tab_json(w, t, cx);
@@ -1364,6 +1417,7 @@ impl CozzleApp {
         {
             return Answer::Now(Err(error));
         }
+        self.note_agent(tab_id, caller, cx);
         let caller = self.caller_id(caller);
         let mut listed = false;
         if args.has("--split") {

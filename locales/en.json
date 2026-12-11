@@ -1305,5 +1305,8 @@
   "browser.ask.skip": "Can't do it",
   "editor.format.failed": "Couldn't format",
   "problems.title": "Problems",
-  "problems.empty": "No problems in open files"
+  "problems.empty": "No problems in open files",
+  "app.tab.agent": "Agent: {agent}",
+  "app.tab.owner": "Agent: {agent} · {tab}",
+  "app.tab.owner_jump": "Go to Agent Tab"
 }
