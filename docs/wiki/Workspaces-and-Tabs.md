@@ -130,7 +130,7 @@ Tab icons follow the content. A browser tab shows the page favicon. A terminal t
 | Next or previous tab | `⇧⌘]`·`⇧⌘[`, or `⌃Tab`·`⌃⇧Tab` |
 | Go to tab N | `⌘1`…`⌘9`, `⌘0` (10th) |
 | Close | `⌘W`, the tab's × button, or right-click → **Close tab** |
-| Copy tab ID | Right-click → **Copy Tab ID**, or command palette → **Copy Tab ID** for the tab in front. Point at a tab to see its ID in the tooltip |
+| Copy tab ID | Right-click → **Copy Tab ID**, or command palette → **Copy Tab ID** for the tab in front. It copies one English line to paste into an agent's prompt, such as `cozzle browser tab 185 ("Docs", https://example.com/guide). Drive it with: cozzle browser --tab 185`; a browser address keeps only its origin and path. Point at a tab to see its ID in the tooltip |
 
 - The sidebar tab row shows × when you point at it, and always on the tab you are viewing. A tab with no running program (a shell waiting at its prompt) closes at once. If a program runs or an editor tab has unsaved changes, cozzle asks first, the same as `⌘W`.
 - Agent tab rows also show the branch and the agent status. See [AI agents](AI-Agents.md#see-agent-status-in-the-sidebar).
@@ -138,6 +138,7 @@ Tab icons follow the content. A browser tab shows the page favicon. A terminal t
 - An editor tab with unsaved changes has `●` before its name.
 - Editor tabs cannot be duplicated, because editing the same file in two tabs would overwrite one set of changes.
 - The tab ID is the number `cozzle` commands take, so you can tell an agent "control tab 7". The agent reads any tab and can drive terminal, browser, editor and Git graph tabs; before it types into a terminal tab it did not create, cozzle asks you on a card (**Allow**, **Allow for This Tab**, **Deny**). See [Typing into other tabs](Cozzle-CLI.md#typing-into-other-tabs). An ID can change when cozzle restarts.
+- A tab an agent opened or used through `cozzle` (`tab new`, `tab split`, `browser`, `open`, or a worktree it started) names that agent at the top of its context menu, such as **Agent: Claude Code · Terminal** with the agent's status dot (blue working, yellow waiting, green done). **Go to Agent Tab** switches to the agent's terminal. A terminal running an agent names its own agent, and a tab you opened yourself shows nothing. cozzle does not save this, so it is gone after a restart.
 
 When the tab bar gets crowded, tabs share its width evenly and shrink:
 
@@ -149,6 +150,7 @@ Dragging to reorder and the **+** button work the same in every case.[^app]
 
 The tab context menu has:
 
+- The agent working on the tab and Go to Agent Tab, when an agent opened or used it
 - Rename, Duplicate
 - Reload (browser tabs)
 - Copy working folder path, Show in Finder

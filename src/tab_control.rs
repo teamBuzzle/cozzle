@@ -14,6 +14,21 @@ use super::asks::TAB_INPUT_KEY;
 use super::commands::{Answer, Args, kind_name};
 use super::*;
 
+/// One English line for an agent's prompt: the tab's kind, id, title, URL or file, and the command
+/// that drives it. English like the agent guide, whatever the UI language. The URL keeps only origin
+/// and path (`audit::clean_url`), so a token in the query never reaches the clipboard.
+fn reference_text(kind: TabKind, id: usize, title: &str, place: Option<&str>) -> String {
+    let title = title.replace(['\n', '\r'], " ").replace('"', "'");
+    let place = place.map(|p| format!(", {p}")).unwrap_or_default();
+    let head = |name: &str| format!("cozzle {name} tab {id} (\"{title}\"{place})");
+    match kind {
+        TabKind::Shell => format!("{}. Read it with: cozzle tab read {id}", head("terminal")),
+        TabKind::Browser => format!("{}. Drive it with: cozzle browser --tab {id}", head("browser")),
+        TabKind::Editor => format!("{}. Check it with: cozzle tab status {id}", head("file")),
+        other => format!("{}. Check it with: cozzle tab status {id}", head(kind_name(other))),
+    }
+}
+
 /// How long the Copy Tab ID toast stays.
 const TOAST_FOR: Duration = Duration::from_millis(1600);
 /// `tab read --until`: how often the screen is checked, the default wait and the longest one.
@@ -515,9 +530,29 @@ impl CozzleApp {
         Ok(Value::Null)
     }
 
-    /// Tab menu and command palette: copies the id `cozzle tab` commands take, with a short toast.
+    /// `reference_text` for tab (w, t).
+    pub(super) fn tab_reference(&self, w: usize, t: usize, cx: &App) -> String {
+        let tab = &self.workspaces[w].tabs[t];
+        let place = match tab.kind {
+            TabKind::Browser => tab
+                .browser
+                .as_ref()
+                .map(|b| b.read(cx).url(cx))
+                .or_else(|| tab.url.clone())
+                .filter(|u| !u.is_empty())
+                .map(|u| crate::audit::clean_url(&u)),
+            _ => tab.file.as_ref().map(|f| f.display().to_string()),
+        };
+        reference_text(tab.kind, tab.id, &super::tab_label(tab, cx), place.as_deref())
+    }
+
+    /// Tab menu and command palette: copies `tab_reference`, so pasting it into an agent's prompt
+    /// names the tab and how to use it, with a short toast.
     pub(super) fn copy_tab_id(&mut self, id: usize, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()));
+        let Some(text) = self.find_tab(id).map(|(w, t)| self.tab_reference(w, t, cx)) else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
         let at = Instant::now();
         self.toast = Some((tr_args("app.tab.id_copied", &[("id", &id)]), at));
         cx.spawn(async move |this, cx| {
@@ -730,12 +765,26 @@ mod ui_tests {
         let app = test_ui::open_app(cx, &[&repo.work]);
         let id = ids(&app, cx)[0];
         app.dispatch(cx, CopyTabId);
-        let copied = cx.read_from_clipboard().and_then(|c| c.text());
-        assert_eq!(copied, Some(id.to_string()));
+        let copied = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+        assert!(copied.starts_with(&format!("cozzle terminal tab {id} (")), "{copied}");
+        assert!(copied.ends_with(&format!("Read it with: cozzle tab read {id}")), "{copied}");
         assert!(app.read(cx, |a, _| a.toast.is_some()));
         cx.executor().advance_clock(TOAST_FOR + Duration::from_millis(10));
         test_ui::settle(cx, app.window);
         assert!(app.read(cx, |a, _| a.toast.is_none()));
+    }
+
+    #[test]
+    fn reference_text_names_the_tab_and_its_command_without_the_query() {
+        let url = crate::audit::clean_url("https://u:pw@buzzle.tools/editor?token=secret#x");
+        assert_eq!(
+            super::reference_text(crate::workspace::TabKind::Browser, 185, "Buzzle \"editor\"", Some(&url)),
+            "cozzle browser tab 185 (\"Buzzle 'editor'\", https://buzzle.tools/editor). Drive it with: cozzle browser --tab 185"
+        );
+        assert_eq!(
+            super::reference_text(crate::workspace::TabKind::Shell, 178, "dev-server", None),
+            "cozzle terminal tab 178 (\"dev-server\"). Read it with: cozzle tab read 178"
+        );
     }
 
     #[gpui_kit::test]

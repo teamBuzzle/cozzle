@@ -1305,5 +1305,8 @@
   "browser.ask.skip": "Impossible",
   "editor.format.failed": "Formatage impossible",
   "problems.title": "Problèmes",
-  "problems.empty": "Aucun problème dans les fichiers ouverts"
+  "problems.empty": "Aucun problème dans les fichiers ouverts",
+  "app.tab.agent": "Agent : {agent}",
+  "app.tab.owner": "Agent : {agent} · {tab}",
+  "app.tab.owner_jump": "Aller à l’onglet de l’agent"
 }

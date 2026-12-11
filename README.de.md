@@ -111,7 +111,8 @@ Es funktioniert mit Claude Code, Codex und anderen Terminal-Agenten. ADE steht f
         <li>Ein Rechtsklick-Menü zum Kopieren, Einfügen, Leeren, Teilen oder Öffnen eines Terminals im selben Ordner; die Zeilenbearbeitungstasten von macOS wie <code>⌘←</code> und <code>⌥⌫</code>; Einstellungen für Schrift, Farbschema, Cursor, Glocke, Scrollen und Scrollback.</li>
         <li>Vor dem Schließen eines Tabs mit laufendem Programm fragt cozzle nach. Beendest du die App, während noch etwas läuft, wählst du <b>Alles beenden und schließen</b> oder <b>Im Hintergrund weiterlaufen</b>.</li>
         <li>Vier Arten von Tabs: Terminal, Browser, Git-Graph und Dateieditor. Du kannst sie umbenennen, umsortieren, duplizieren und schließen; das Symbol eines Tabs zeigt, was darin läuft. Beide Seitenleisten lassen sich in der Breite ändern oder ausblenden.</li>
-        <li><b>Tab-ID kopieren</b> gibt dir die Nummer, mit der du einem Agenten „steuere Tab 7“ sagen kannst.</li>
+        <li><b>Tab-ID kopieren</b> kopiert eine Zeile zum Einfügen bei einem Agenten: welcher Tab es ist und mit welchem Befehl er ihn steuert.</li>
+        <li>Ein Rechtsklick auf einen Tab zeigt, welcher Agent daran arbeitet, und springt zu diesem Agenten.</li>
         <li>Eine Befehlspalette für jede Aktion und Tastenkürzel-Hinweise, wenn du <code>⌘</code> gedrückt hältst.</li>
       </ul>
       <p><a href="docs/wiki/Terminal.md">Mehr →</a></p>

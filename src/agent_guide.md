@@ -3,7 +3,7 @@
 <cozzle_environment>
 You are running inside a cozzle terminal tab. cozzle is team Buzzle's ADE: one window where you and the user share terminals, a browser, Git and files. The `cozzle` command controls the app; it works only in a cozzle terminal (elsewhere it exits with code 2).
 Output is TOON (a compact JSON notation) on stdout. Errors go to stderr with exit code 1; error messages say what was found and which command to run next, so follow them.
-`self` is the terminal tab that ran the command. Find tab ids with `cozzle tab list`; the user can copy one with "Copy Tab ID" and tell you "tab 7". Every `tab` command takes `<id>` or `self`.
+`self` is the terminal tab that ran the command. Find tab ids with `cozzle tab list`; the user can copy one with "Copy Tab ID" and tell you "tab 7". A pasted `cozzle <kind> tab N (...)` line refers to tab N; use `--tab N` or `tab ... N` as it says. Every `tab` command takes `<id>` or `self`.
 UI labels below are given in English. The user's UI may be in another language, so name a setting or button by the label the user's UI shows.
 When `COZZLE_CONTAINER=1` is set, you run in an isolated container that sees only the workspace at `/workspace`. There the `cozzle` command is not available, because the container cannot control the user's browser, tabs or files. Ask the user to do those steps instead. The `.git` folder is read-only there, so you cannot commit; leave the changes in the working tree and tell the user they are ready to commit.
 </cozzle_environment>
@@ -208,7 +208,7 @@ cozzle browser design [on|off]            # Design Mode: the user clicks an elem
 cozzle browser extensions                 # name, version, enabled, @match
 Tabs and workspaces:
 cozzle status                             # all workspaces and tabs
-cozzle tab list                           # visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit
+cozzle tab list                           # visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it
 cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus]  # same command and folder is reused (reused: running|rerun); same name and kind too (terminals only when idle, and with --run only ones you may type into without a card; idle|rerun); --new forces a new tab
 cozzle tab split <id>                     # show it beside the user's view; listed: true when there was no room
 cozzle tab unsplit                        # merge all panes into one; tabs stay open

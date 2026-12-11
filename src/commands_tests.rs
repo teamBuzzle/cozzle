@@ -669,3 +669,70 @@ fn focus_flag_moves_the_keyboard_to_the_new_tab(cx: &mut TestAppContext) {
     test_ui::settle(cx, app.window);
     assert_eq!(app.read(cx, |a, _| a.active_tab_id()), opened["id"].as_u64().map(|i| i as usize));
 }
+
+/// Starts tab `id`'s terminal and makes Claude Code its foreground program.
+fn run_claude(app: &AppWindow, cx: &mut TestAppContext, id: usize) {
+    app.started(cx, id);
+    test_ui::shell_runs(id, Some((42, "claude")));
+    test_ui::wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| {
+            let (w, t) = a.find_tab(id).expect("tab exists");
+            let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+            terminal.read(cx).foreground().is_some_and(|p| p.name() == "claude")
+        })
+    });
+}
+
+fn menu_labels(app: &AppWindow, cx: &mut TestAppContext, id: usize) -> Vec<String> {
+    app.read(cx, |a, cx| {
+        let (w, t) = a.find_tab(id).expect("tab exists");
+        a.tab_menu(w, t, super::super::RenamePlace::Strip, cx)
+            .into_iter()
+            .filter_map(|e| match e {
+                crate::menu::Entry::Item { label, .. } => Some(label.to_string()),
+                crate::menu::Entry::Separator => None,
+            })
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+fn tabs_an_agent_opens_name_that_agent_as_their_owner(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-owner");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let agent = ids(&app, cx, 0)[0];
+    run_claude(&app, cx, agent);
+    let made = app.command(cx, Some(agent), &["tab", "new", "--name", "server"]).unwrap();
+    let server = made["id"].as_u64().unwrap() as usize;
+    // No web view starts in tests: the tab `browser open` makes next has a failed page.
+    app.act(cx, |a, _, _| {
+        a.browser_failed.insert(crate::workspace::Tab::next_id(), "no webview".into());
+    });
+    assert!(app.command(cx, Some(agent), &["browser", "open", "https://example.com/"]).is_err());
+    let list = app.command(cx, None, &["tab", "list"]).unwrap();
+    let tabs = list.as_array().unwrap();
+    let owner_of = |id: usize| tabs.iter().find(|t| t["id"] == id).unwrap()["owner"].clone();
+    assert_eq!(owner_of(server), json!(agent));
+    let browser = tabs.iter().find(|t| t["kind"] == "browser").expect("browser tab");
+    assert_eq!(browser["owner"], json!(agent));
+    assert_eq!(owner_of(agent), Value::Null, "the agent's own tab");
+    let jump = crate::i18n::tr("app.tab.owner_jump").to_owned();
+    let labels = menu_labels(&app, cx, server);
+    assert!(labels[0].contains("Claude Code"), "{labels:?}");
+    assert!(labels.contains(&jump));
+    // The agent's own terminal shows its agent, with no jump to itself.
+    let own = menu_labels(&app, cx, agent);
+    assert!(own[0].contains("Claude Code"), "{own:?}");
+    assert!(!own.contains(&jump));
+}
+
+#[gpui_kit::test]
+fn tabs_the_user_opens_have_no_owner(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-owner-none");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let made = app.command(cx, None, &["tab", "new", "--name", "mine"]).unwrap();
+    let id = made["id"].as_u64().unwrap() as usize;
+    let list = app.command(cx, None, &["tab", "list"]).unwrap();
+    assert!(list.as_array().unwrap().iter().all(|t| t["owner"].is_null()));
+    assert_eq!(menu_labels(&app, cx, id)[0], crate::i18n::tr("app.tab.rename"));
+}

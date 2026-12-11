@@ -20,6 +20,8 @@ pub enum Entry<T> {
         disabled: bool,
         /// 흐린 까닭. 마우스를 올리면 풍선 도움말로 보인다.
         reason: Option<SharedString>,
+        /// A state dot before the label, for an info row such as a tab's agent.
+        dot: Option<Rgba>,
         run: Run<T>,
     },
     Separator,
@@ -35,7 +37,21 @@ pub fn item<T>(
         keys: None,
         disabled: false,
         reason: None,
+        dot: None,
         run: Rc::new(run),
+    }
+}
+
+/// A muted row that only informs, with an optional state dot. It cannot be picked.
+pub fn info<T>(label: impl Into<SharedString>, dot: Option<Rgba>) -> Entry<T> {
+    Entry::Item {
+        label: label.into(),
+        danger: false,
+        keys: None,
+        disabled: true,
+        reason: None,
+        dot,
+        run: Rc::new(|_: &mut T, _: &mut Window, _: &mut Context<T>| {}),
     }
 }
 
@@ -47,6 +63,7 @@ pub fn with_keys<T>(entry: Entry<T>, keys: impl Into<SharedString>) -> Entry<T> 
             danger,
             disabled,
             reason,
+            dot,
             run,
             ..
         } => Entry::Item {
@@ -55,6 +72,7 @@ pub fn with_keys<T>(entry: Entry<T>, keys: impl Into<SharedString>) -> Entry<T> 
             keys: Some(keys.into()),
             disabled,
             reason,
+            dot,
             run,
         },
         separator => separator,
@@ -73,12 +91,14 @@ pub fn disabled_for<T>(entry: Entry<T>, reason: Option<&str>) -> Entry<T> {
             label,
             danger,
             keys,
+            dot,
             run,
             ..
         } => Entry::Item {
             label,
             danger,
             keys,
+            dot,
             disabled: reason.is_some(),
             reason: reason
                 .filter(|r| !r.is_empty())
@@ -101,6 +121,7 @@ pub fn danger<T>(
             keys: None,
             disabled: false,
             reason: None,
+            dot: None,
             run,
         },
         separator => separator,
@@ -199,6 +220,7 @@ pub fn render<T: 'static>(
                 keys,
                 disabled,
                 reason,
+                dot,
                 run,
             } => {
                 let run = run.clone();
@@ -238,7 +260,14 @@ pub fn render<T: 'static>(
                             cx.notify();
                         }))
                     })
-                    .child(label.clone())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .children(dot.map(|c| div().size(px(6.)).rounded_full().bg(c)))
+                            .child(label.clone()),
+                    )
                     .children(keys.clone().map(|keys| {
                         div()
                             .flex_shrink_0()

@@ -1305,5 +1305,8 @@
   "browser.ask.skip": "做不了",
   "editor.format.failed": "无法格式化",
   "problems.title": "问题",
-  "problems.empty": "打开的文件中没有问题"
+  "problems.empty": "打开的文件中没有问题",
+  "app.tab.agent": "负责: {agent}",
+  "app.tab.owner": "负责: {agent} · {tab}",
+  "app.tab.owner_jump": "转到智能体标签页"
 }

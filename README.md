@@ -111,7 +111,8 @@ It works with Claude Code, Codex and other terminal agents. ADE stands for Agent
         <li>A right-click menu to copy, paste, clear, split or open a terminal in the same folder; macOS line-editing keys such as <code>⌘←</code> and <code>⌥⌫</code>; settings for font, theme, cursor, bell, scrolling and scrollback.</li>
         <li>Closing a tab with a running program asks first. When you quit with something running, choose <b>End All and Quit</b> or <b>Keep Running in Background</b>.</li>
         <li>Four kinds of tab: terminal, browser, Git graph and file editor. Rename, reorder, duplicate and close them; a tab's icon shows what runs in it. Resize or hide both sidebars.</li>
-        <li><b>Copy Tab ID</b> gives you the number to say "control tab 7" to an agent.</li>
+        <li><b>Copy Tab ID</b> copies a line you can paste to an agent, naming the tab and the command that drives it.</li>
+        <li>Right-click a tab to see which agent is working on it, and jump to that agent.</li>
         <li>A command palette for every action, and shortcut hints when you hold <code>⌘</code>.</li>
       </ul>
       <p><a href="docs/wiki/Terminal.md">More →</a></p>

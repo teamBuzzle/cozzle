@@ -3086,7 +3086,8 @@ impl CozzleApp {
         let id = tab.id;
         let cwd = tab.cwd.clone();
         let count = self.workspaces[workspace].tabs.len();
-        let mut entries = vec![
+        let mut entries = self.tab_agent_entries(workspace, index, cx);
+        entries.extend([
             item(tr("app.tab.rename"), move |this: &mut Self, window, cx| {
                 this.start_rename(id, place, window, cx)
             }),
@@ -3094,7 +3095,7 @@ impl CozzleApp {
                 tr("app.tab.duplicate"),
                 move |this: &mut Self, window, cx| this.duplicate_tab(id, window, cx),
             ),
-        ];
+        ]);
         if let Some(browser) = &tab.browser {
             let browser = browser.clone();
             entries.push(item(tr("app.tab.reload"), move |_: &mut Self, _, cx| {
@@ -3140,6 +3141,54 @@ impl CozzleApp {
         entries.extend(self.split_entries(workspace, id));
         let _ = cx;
         entries
+    }
+
+    /// The agent terminal tab that last drove tab (w, t) through `cozzle` and is still open, with the
+    /// agent's name.
+    pub(super) fn tab_owner(&self, w: usize, t: usize) -> Option<(usize, &'static str)> {
+        let tab = self.workspaces.get(w)?.tabs.get(t)?;
+        tab.agents.iter().rev().find(|(id, _)| self.find_tab(*id).is_some()).copied()
+    }
+
+    /// Top of a tab's menu: which agent works on it, and a jump to that agent's tab. A terminal
+    /// running an agent shows its own agent; a tab no agent touched shows nothing.
+    fn tab_agent_entries(&self, w: usize, t: usize, cx: &App) -> Vec<menu::Entry<Self>> {
+        let tab = &self.workspaces[w].tabs[t];
+        let own = tab.terminal.as_ref().and_then(|term| Self::terminal_cli(term, cx));
+        if let Some(cli) = own {
+            let label = tr_args("app.tab.agent", &[("agent", &cli.label)]);
+            return vec![menu::info(label, self.agent_dot(tab.id)), separator()];
+        }
+        let Some((owner, agent)) = self.tab_owner(w, t) else {
+            return Vec::new();
+        };
+        let Some((ow, ot)) = self.find_tab(owner) else {
+            return Vec::new();
+        };
+        let mut title = tab_label(&self.workspaces[ow].tabs[ot], cx).to_string();
+        if ow != w {
+            title = format!("{title} ({})", self.workspaces[ow].name);
+        }
+        let label = tr_args("app.tab.owner", &[("agent", &agent), ("tab", &title)]);
+        vec![
+            menu::info(label, self.agent_dot(owner)),
+            item(tr("app.tab.owner_jump"), move |this: &mut Self, window, cx| {
+                if let Some((w, t)) = this.find_tab(owner) {
+                    this.select_tab(w, t);
+                    this.focus_active(window, cx);
+                }
+            }),
+            separator(),
+        ]
+    }
+
+    /// The state dot color of an agent tab, as in the sidebar badge: working, waiting, or done.
+    fn agent_dot(&self, tab: usize) -> Option<Rgba> {
+        match self.agent_states.get(&tab).map(|t| &t.state) {
+            Some(crate::agent_state::State::Busy) => Some(theme::accent()),
+            Some(crate::agent_state::State::Waiting { .. }) => Some(theme::modified()),
+            None => self.agent_done.contains(&tab).then(theme::added),
+        }
     }
 
     fn duplicate_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {

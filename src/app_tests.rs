@@ -459,7 +459,8 @@ fn tab_menu_rename_and_copy_id(cx: &mut TestAppContext) {
     pick(&app, cx, |a, cx| a.tab_menu(0, 0, place, cx), tr("app.tab.rename"));
     assert!(app.read(cx, |a, _| a.renaming == Some((id, place))));
     pick(&app, cx, |a, cx| a.tab_menu(0, 0, place, cx), tr("shortcuts.copy_tab_id"));
-    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some(id.to_string()));
+    let copied = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+    assert!(copied.contains(&format!("tab read {id}")), "{copied}");
 }
 
 #[gpui_kit::test]

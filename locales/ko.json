@@ -1305,5 +1305,8 @@
   "browser.ask.skip": "못 해요",
   "editor.format.failed": "서식을 정리하지 못함",
   "problems.title": "문제",
-  "problems.empty": "열린 파일에 문제 없음"
+  "problems.empty": "열린 파일에 문제 없음",
+  "app.tab.agent": "담당: {agent}",
+  "app.tab.owner": "담당: {agent} · {tab}",
+  "app.tab.owner_jump": "에이전트 탭으로 이동"
 }
