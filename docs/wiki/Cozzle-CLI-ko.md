@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Cozzle 명령"
-description: "cozzle 터미널에서 앱을 다루는 cozzle 명령 전체 레퍼런스입니다."
+description: "cozzle 터미널에서 앱을 다루는 cozzle 명령 전체 레퍼런스예요."
 tags: [cli, agents]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-29T09:00:00Z" }
 sources:
@@ -29,7 +29,7 @@ sources:
 
 # cozzle 명령
 
-`cozzle`은 cozzle 터미널 안에서 cozzle 앱을 다루는 명령입니다. 주로 에이전트가 쓰지만 사람이 쳐도 됩니다. 이 페이지는 명령 전체를 정리한 레퍼런스입니다.
+`cozzle`은 cozzle 터미널 안에서 cozzle 앱을 다루는 명령이에요. 주로 에이전트가 쓰지만 사람이 쳐도 돼요. 이 페이지는 명령 전체를 정리한 레퍼런스예요.
 
 ```sh
 cozzle guide      # 에이전트용 설명서 전체
@@ -38,13 +38,13 @@ cozzle status     # 워크스페이스와 탭 전체
 
 ## cozzle 터미널 안에서만 동작하는 이유
 
-앱이 켜질 때 `127.0.0.1`의 빈 포트와 무작위 토큰(48자리 16진수)을 정하고, 그 둘을 **cozzle이 연 터미널의 환경 변수로만** 넘깁니다(`COZZLE_ADDR`, `COZZLE_TOKEN`). 다른 사용자는 cozzle을 조작할 수 없습니다.[^ipc]
+앱이 켜질 때 `127.0.0.1`의 빈 포트와 무작위 토큰(48자리 16진수)을 정하고, 그 둘을 **cozzle이 연 터미널의 환경 변수로만** 넘겨요(`COZZLE_ADDR`, `COZZLE_TOKEN`). 다른 사용자는 cozzle을 조작할 수 없어요.[^ipc]
 
-터미널은 cozzle을 다시 켜도(업데이트·충돌) 살아 있어서, 그 환경에는 옛 포트와 토큰이 남습니다. 그래서 cozzle은 켤 때마다 지금 주소·토큰·프로세스 번호·켠 시각을 터미널 호스트 폴더(`$XDG_RUNTIME_DIR/cozzle` 또는 `~/Library/Caches/cozzle/pty`, 권한 700)의 `app.json`(권한 600)에도 적고, 끝낼 때 지웁니다. 옛 주소가 답하지 않거나 토큰이 거절되면 `cozzle`은 이 파일을 읽어 지금 켜진 앱에 명령을 한 번 더 보냅니다. 폴더와 파일이 본인 것이고 본인만 열 수 있으며 링크가 아니고, 주소가 이 컴퓨터 안이고, 앱 프로세스가 살아 있을 때만 이 파일을 씁니다. Windows에서는 나와 관리자만 열 수 있는 `%LOCALAPPDATA%\cozzle\pty` 폴더에 두고, 폴더와 파일이 링크가 아닐 때만 씁니다.[^cli]
+터미널은 cozzle을 다시 켜도(업데이트·충돌) 살아 있어서, 그 환경에는 옛 포트와 토큰이 남아요. 그래서 cozzle은 켤 때마다 지금 주소·토큰·프로세스 번호·켠 시각을 터미널 호스트 폴더(`$XDG_RUNTIME_DIR/cozzle` 또는 `~/Library/Caches/cozzle/pty`, 권한 700)의 `app.json`(권한 600)에도 적고, 끝낼 때 지워요. 옛 주소가 답하지 않거나 토큰이 거절되면 `cozzle`은 이 파일을 읽어 지금 켜진 앱에 명령을 한 번 더 보내요. 폴더와 파일이 본인 것이고 본인만 열 수 있으며 링크가 아니고, 주소가 이 컴퓨터 안이고, 앱 프로세스가 살아 있을 때만 이 파일을 써요. Windows에서는 나와 관리자만 열 수 있는 `%LOCALAPPDATA%\cozzle\pty` 폴더에 두고, 폴더와 파일이 링크가 아닐 때만 써요.[^cli]
 
-이어지는 터미널에는 터미널 호스트 안의 번호인 `COZZLE_TERM`도 들어갑니다. 앱은 이 번호로 지금 그 터미널을 보이는 탭을 찾으므로, 다시 켠 뒤에도 `self`는 맞는 탭을 가리킵니다. 다시 켜기 전에 받은 탭 번호는 바뀌니 `cozzle tab list`로 다시 확인하세요.
+이어지는 터미널에는 터미널 호스트 안의 번호인 `COZZLE_TERM`도 들어가요. 앱은 이 번호로 지금 그 터미널을 보이는 탭을 찾으므로, 다시 켠 뒤에도 `self`는 맞는 탭을 가리켜요. 다시 켜기 전에 받은 탭 번호는 바뀌니 `cozzle tab list`로 다시 확인하세요.
 
-`cozzle` 명령도 cozzle 터미널의 `PATH`에만 들어갑니다(`~/.cache/cozzle/bin-<프로세스 번호>/`, 권한 700). cozzle 밖에서 실행하면 이렇게 나옵니다.
+`cozzle` 명령도 cozzle 터미널의 `PATH`에만 들어가요(`~/.cache/cozzle/bin-<프로세스 번호>/`, 권한 700). cozzle 밖에서 실행하면 이렇게 나와요.
 
 ```
 cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
@@ -54,23 +54,23 @@ cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있습니다
 
 | 결과 | 출력 |
 |---|---|
-| 글 한 덩어리(`tab read`, `browser text` 등) | 그대로 찍습니다 |
-| 목록·객체 | [TOON](https://github.com/toon-format/toon)(Token-Oriented Object Notation)으로 찍습니다. JSON과 같은 내용을 토큰을 덜 쓰는 표 모양으로 적은 것입니다 |
-| 돌려줄 값이 없음 | 아무것도 찍지 않습니다 |
+| 글 한 덩어리(`tab read`, `browser text` 등) | 그대로 찍어요 |
+| 목록·객체 | [TOON](https://github.com/toon-format/toon)(Token-Oriented Object Notation)으로 찍어요. JSON과 같은 내용을 토큰을 덜 쓰는 표 모양으로 적은 것이에요 |
+| 돌려줄 값이 없음 | 아무것도 찍지 않아요 |
 
 | 종료 코드 | 뜻 |
 |---|---|
 | 0 | 성공 |
-| 1 | 실패. 이유는 stderr에 `cozzle: …`로 나옵니다 |
+| 1 | 실패. 이유는 stderr에 `cozzle: …`로 나와요 |
 | 2 | cozzle 터미널 밖에서 실행함 |
 
 ## 공통 규칙
 
-- `self`는 명령을 부른 터미널 탭입니다. 탭 id는 `cozzle tab list`로 보거나, 탭을 오른쪽 클릭해 **탭 ID 복사**를 누릅니다(명령 팔레트에서는 앞에 보이는 탭, 탭 도움말에도 ID가 보입니다). 모든 `tab` 명령이 같은 `<id>`나 `self`를 받습니다. id는 cozzle을 다시 켜면 바뀔 수 있습니다.
-- 따옴표 없이 쓴 낱말들은 이어 붙여 한 문장으로 받습니다(`cozzle notify 빌드 끝 모두 통과` → 제목 `빌드`, 내용 `끝 모두 통과`).
-- 자유 글(`tab run`, `tab send`, `tab rename`, `notify`, `search`)에서는 첫 낱말 뒤의 `--옵션`도 글에 들어갑니다: `cozzle tab run self ls --color auto`는 `ls --color auto`를 실행합니다. 어느 명령이든 `--` 뒤는 옵션으로 읽지 않습니다. `tab send` 끝의 `--enter`는 그대로 옵션입니다.
-- 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --color --label --line --direction --until --pane --index`. 그 밖의 `--무엇`은 켜고 끄는 옵션입니다.[^commands]
-- 워크스페이스를 정하지 않는 명령은 명령을 부른 터미널의 워크스페이스를 씁니다.
+- `self`는 명령을 부른 터미널 탭이에요. 탭 id는 `cozzle tab list`로 보거나, 탭을 오른쪽 클릭해 **탭 ID 복사**를 눌러요(명령 팔레트에서는 앞에 보이는 탭, 탭 도움말에도 ID가 보여요). 모든 `tab` 명령이 같은 `<id>`나 `self`를 받아요. id는 cozzle을 다시 켜면 바뀔 수 있어요.
+- 따옴표 없이 쓴 낱말들은 이어 붙여 한 문장으로 받아요(`cozzle notify 빌드 끝 모두 통과` → 제목 `빌드`, 내용 `끝 모두 통과`).
+- 자유 글(`tab run`, `tab send`, `tab rename`, `notify`, `search`)에서는 첫 낱말 뒤의 `--옵션`도 글에 들어가요: `cozzle tab run self ls --color auto`는 `ls --color auto`를 실행해요. 어느 명령이든 `--` 뒤는 옵션으로 읽지 않아요. `tab send` 끝의 `--enter`는 그대로 옵션이에요.
+- 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --color --label --line --direction --until --pane --index`. 그 밖의 `--무엇`은 켜고 끄는 옵션이에요.[^commands]
+- 워크스페이스를 정하지 않는 명령은 명령을 부른 터미널의 워크스페이스를 써요.
 
 ## 탭
 
@@ -95,41 +95,41 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 ```
 
 터미널 탭:
-- `--keys` 이름: `enter`, `tab`, `esc`, `backspace`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`, `ctrl-a`~`ctrl-z`(`ctrl+c`도 됩니다). 모르는 이름이면 실패하고 아무것도 보내지 않습니다.
-- `tab read`는 화면 끝 `--lines`줄을 찍습니다. `--scrollback`은 화면 위 줄까지 읽습니다(탭이 위로 굴렀다 돌아옵니다). `--until <정규식>`은 화면이 맞을 때까지(0.2초마다, `--timeout` ms까지, 기본 10000, 최대 600000) 기다렸다 찍고, 시간이 지나면 화면을 담아 실패합니다. 한 줄 전체는 `(?m)^…$`로 맞춥니다.
-- `tab status`는 탭 항목에 더해 `program`(셸 앞에서 도는 명령, 프롬프트면 null), `agent`(Claude Code, Codex 등 아는 에이전트), `agent_state`(에이전트가 알린 상태: working, blocked, idle…), `input`(`allowed`, `ask`, `blocked`)을 줍니다. 프로그램이 끝나면 탭이 닫히므로 종료 코드는 없습니다.
-- 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줍니다. `tab reload`와 `tab close`는 저장하지 않은 편집이 있으면 거절합니다(사라지기 때문입니다). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.
-- 브라우저 탭: `browser` 명령은 `--tab <id>`를 받습니다. `tab reload`, `tab status`(`url` 포함), `tab move`, `tab select`, `tab close`도 됩니다.
-- `tab close`는 프로그램이 도는 탭이어도 사용자에게 묻지 않습니다. 닫기 확인은 사용자가 직접 닫는 탭에만 뜹니다.
+- `--keys` 이름: `enter`, `tab`, `esc`, `backspace`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`, `ctrl-a`~`ctrl-z`(`ctrl+c`도 돼요). 모르는 이름이면 실패하고 아무것도 보내지 않아요.
+- `tab read`는 화면 끝 `--lines`줄을 찍어요. `--scrollback`은 화면 위 줄까지 읽어요(탭이 위로 굴렀다 돌아와요). `--until <정규식>`은 화면이 맞을 때까지(0.2초마다, `--timeout` ms까지, 기본 10000, 최대 600000) 기다렸다 찍고, 시간이 지나면 화면을 담아 실패해요. 한 줄 전체는 `(?m)^…$`로 맞춰요.
+- `tab status`는 탭 항목에 더해 `program`(셸 앞에서 도는 명령, 프롬프트면 null), `agent`(Claude Code, Codex 등 아는 에이전트), `agent_state`(에이전트가 알린 상태: working, blocked, idle…), `input`(`allowed`, `ask`, `blocked`)을 줘요. 프로그램이 끝나면 탭이 닫히므로 종료 코드는 없어요.
+- 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줘요. `tab reload`와 `tab close`는 저장하지 않은 편집이 있으면 거절해요(사라지기 때문이에요). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.
+- 브라우저 탭: `browser` 명령은 `--tab <id>`를 받아요. `tab reload`, `tab status`(`url` 포함), `tab move`, `tab select`, `tab close`도 돼요.
+- `tab close`는 프로그램이 도는 탭이어도 사용자에게 묻지 않아요. 닫기 확인은 사용자가 직접 닫는 탭에만 떠요.
 
 ### 다른 탭에 입력하기
 
-터미널에 입력하면 사용자 권한으로 어떤 명령이든 돌 수 있어서, cozzle은 누가 어디에 입력하는지 봅니다(`tab run`, `tab send`, `tab clear`).
-- 에이전트는 자기 탭과, 같은 워크스페이스에서 `tab new`로 자기가 만든 탭에는 묻지 않고 입력합니다.
-- 그 밖의 탭(사용자 탭, 다른 에이전트가 만들었거나 도는 탭, 다른 워크스페이스의 탭)은 요청 카드로 사용자에게 묻습니다: "*에이전트*가 탭 3 · *제목*에 입력하려 합니다"와 입력할 내용. **허용**은 한 번, **이 탭에서 허용**은 그 탭이 닫힐 때까지 그 에이전트가 그 탭에 다시 입력하게 두고, **거부**는 막습니다. 명령은 답을 기다립니다.
-- 에이전트는 cozzle이 터미널마다 주는 비밀값 `COZZLE_TAB_KEY`로 자기가 어느 탭에서 도는지 증명합니다. `COZZLE_TAB`만으로는 탭 이름을 댈 뿐입니다. 맞는 키가 없는 호출은 모르는 에이전트로 보고 늘 카드를 띄웁니다. cozzle을 다시 켜도 계속 돈 터미널은 옛 키를 가지므로, 다시 켠 뒤에는 그 에이전트가 자기 탭에 입력할 때도 카드가 뜹니다.
-- `tab new --run`은 에이전트가 묻지 않고 입력할 수 있는 놀고 있는 터미널에서만 명령을 다시 칩니다(위 참고). 아니면 새 탭을 열어, 이름이나 명령이 같은 사용자 탭에는 치지 않습니다.
-- 조직은 정책 키 `agentTabInput`으로 에이전트가 만들지 않은 탭에 입력하는 것을 막을 수 있습니다([조직에서 쓰기](For-Organizations-ko.md)).
-- 읽기(`tab read`, `tab status`)는 묻지 않습니다. 화면에 비밀값이 보일 수 있어, 에이전트 안내는 그것을 옮겨 적지 말라고 합니다.
-- 감사 로그를 켜면 시도마다 `tab.input` 이벤트에 대상 탭, 종류(`text`, `keys`, `clear`), 결정(`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`)을 남깁니다. 입력한 글은 남기지 않습니다.
+터미널에 입력하면 사용자 권한으로 어떤 명령이든 돌 수 있어서, cozzle은 누가 어디에 입력하는지 봐요(`tab run`, `tab send`, `tab clear`).
+- 에이전트는 자기 탭과, 같은 워크스페이스에서 `tab new`로 자기가 만든 탭에는 묻지 않고 입력해요.
+- 그 밖의 탭(사용자 탭, 다른 에이전트가 만들었거나 도는 탭, 다른 워크스페이스의 탭)은 요청 카드로 사용자에게 물어요: "*에이전트*가 탭 3 · *제목*에 입력하려 해요"와 입력할 내용. **허용**은 한 번, **이 탭에서 허용**은 그 탭이 닫힐 때까지 그 에이전트가 그 탭에 다시 입력하게 두고, **거부**는 막아요. 명령은 답을 기다려요.
+- 에이전트는 cozzle이 터미널마다 주는 비밀값 `COZZLE_TAB_KEY`로 자기가 어느 탭에서 도는지 증명해요. `COZZLE_TAB`만으로는 탭 이름을 댈 뿐이에요. 맞는 키가 없는 호출은 모르는 에이전트로 보고 늘 카드를 띄워요. cozzle을 다시 켜도 계속 돈 터미널은 옛 키를 가지므로, 다시 켠 뒤에는 그 에이전트가 자기 탭에 입력할 때도 카드가 떠요.
+- `tab new --run`은 에이전트가 묻지 않고 입력할 수 있는 놀고 있는 터미널에서만 명령을 다시 쳐요(위 참고). 아니면 새 탭을 열어, 이름이나 명령이 같은 사용자 탭에는 치지 않아요.
+- 조직은 정책 키 `agentTabInput`으로 에이전트가 만들지 않은 탭에 입력하는 것을 막을 수 있어요([조직에서 쓰기](For-Organizations-ko.md)).
+- 읽기(`tab read`, `tab status`)는 묻지 않아요. 화면에 비밀값이 보일 수 있어, 에이전트 안내는 그것을 옮겨 적지 말라고 해요.
+- 감사 로그를 켜면 시도마다 `tab.input` 이벤트에 대상 탭, 종류(`text`, `keys`, `clear`), 결정(`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`)을 남겨요. 입력한 글은 남기지 않아요.
 
 `tab new`:
-- 종류를 빼면 터미널입니다. `shell`, `git`, `터미널`, `브라우저`, `그래프`도 받습니다.
-- `--cwd`를 빼면 워크스페이스 폴더에서 엽니다.
-- 탭만 만들고 사용자가 보는 화면과 키 입력 자리는 바꾸지 않습니다. 탭은 다른 칸(없으면 에이전트 칸)의 탭 줄에 들어갑니다. 보지 않는 탭도 바로 돌기 시작합니다.
-- `--run`을 주면 같은 폴더에서 같은 명령으로 띄운 터미널을 다시 씁니다. 그 명령이 아직 돌면(터미널 앞 프로세스 그룹이 셸이 아니면) 아무것도 치지 않고 `reused`가 `running`, 프롬프트로 돌아와 있으면 다시 치고 `rerun`입니다.
-- `--name`을 주면 같은 이름·종류의 탭을 다시 씁니다. 터미널은 셸이 놀고 있을 때만 다시 쓰고, `--run`은 그 탭에서 돕니다(`rerun`, `--run`이 없으면 `idle`). `--run`을 주면 에이전트가 묻지 않고 입력할 수 있는 터미널만 다시 치고, 아니면 새 탭을 엽니다.
-- 새 탭이면 `reused`는 `false`입니다.
-- `--new`는 같은 이름이 있어도 새로 만듭니다.
-- `--split`은 그 탭을 사용자 화면 옆 칸에 보입니다. `--focus`는 그 탭으로 옮겨 갑니다. 사용자의 키보드 입력 자리는 `--focus`일 때만 옮겨 가고, 에이전트가 열거나 불러온 탭이 가져가지 않습니다.
-- 결과: `{ id, kind, reused, visible, pane }`. `--split`이 자리를 못 찾아 탭 줄에만 넣었으면 `listed: true`가 붙습니다.[^commands]
+- 종류를 빼면 터미널이에요. `shell`, `git`, `터미널`, `브라우저`, `그래프`도 받아요.
+- `--cwd`를 빼면 워크스페이스 폴더에서 열어요.
+- 탭만 만들고 사용자가 보는 화면과 키 입력 자리는 바꾸지 않아요. 탭은 다른 칸(없으면 에이전트 칸)의 탭 줄에 들어가요. 보지 않는 탭도 바로 돌기 시작해요.
+- `--run`을 주면 같은 폴더에서 같은 명령으로 띄운 터미널을 다시 써요. 그 명령이 아직 돌면(터미널 앞 프로세스 그룹이 셸이 아니면) 아무것도 치지 않고 `reused`가 `running`, 프롬프트로 돌아와 있으면 다시 치고 `rerun`이에요.
+- `--name`을 주면 같은 이름·종류의 탭을 다시 써요. 터미널은 셸이 놀고 있을 때만 다시 쓰고, `--run`은 그 탭에서 돌아가요(`rerun`, `--run`이 없으면 `idle`). `--run`을 주면 에이전트가 묻지 않고 입력할 수 있는 터미널만 다시 치고, 아니면 새 탭을 열어요.
+- 새 탭이면 `reused`는 `false`예요.
+- `--new`는 같은 이름이 있어도 새로 만들어요.
+- `--split`은 그 탭을 사용자 화면 옆 칸에 보여요. `--focus`는 그 탭으로 옮겨 가요. 사용자의 키보드 입력 자리는 `--focus`일 때만 옮겨 가고, 에이전트가 열거나 불러온 탭이 가져가지 않아요.
+- 결과: `{ id, kind, reused, visible, pane }`. `--split`이 자리를 못 찾아 탭 줄에만 넣었으면 `listed: true`가 붙어요.[^commands]
 
 `--split`, `tab split`, `browser open --split`, `open`이 탭을 두는 자리:
-- 에이전트 터미널이 있는 칸과 사용자가 입력하는 칸은 바꾸지 않습니다. 보이는 탭도 키 입력 자리도 그대로입니다.
-- 처음 한 번은 그 칸을 잘라 60%를 남깁니다. 그 뒤로는 다른 칸 가운데 가장 큰 칸을 자리가 있으면 반으로 나누고, 없으면 그 칸 맨 앞에 보입니다.
-- 어느 칸도 440×280포인트보다 작게 자르지 않습니다. 단 칸이 하나뿐이면 좁아도 옆 칸 하나는 만듭니다. 좌우가 먼저이고 `--direction`은 따르지 않습니다. 가운데 영역이 1600포인트보다 좁으면 칸은 둘까지, 1600부터 셋, 2400(또는 1800×1100)부터 넷입니다.
-- 자리가 없으면 탭 줄에만 넣고 결과에 `listed: true`를 적습니다.
-- 사용자가 보는 워크스페이스와 탭은 바뀌지 않습니다.
+- 에이전트 터미널이 있는 칸과 사용자가 입력하는 칸은 바꾸지 않아요. 보이는 탭도 키 입력 자리도 그대로예요.
+- 처음 한 번은 그 칸을 잘라 60%를 남겨요. 그 뒤로는 다른 칸 가운데 가장 큰 칸을 자리가 있으면 반으로 나누고, 없으면 그 칸 맨 앞에 보여요.
+- 어느 칸도 440×280포인트보다 작게 자르지 않아요. 단 칸이 하나뿐이면 좁아도 옆 칸 하나는 만들어요. 좌우가 먼저이고 `--direction`은 따르지 않아요. 가운데 영역이 1600포인트보다 좁으면 칸은 둘까지, 1600부터 셋, 2400(또는 1800×1100)부터 넷이에요.
+- 자리가 없으면 탭 줄에만 넣고 결과에 `listed: true`를 적어요.
+- 사용자가 보는 워크스페이스와 탭은 바뀌지 않아요.
 
 ```sh
 cozzle tab new terminal --name dev --run "pnpm dev"
@@ -138,7 +138,7 @@ cozzle tab run 7 "pnpm test" && cozzle tab read 7 --until "(?m)^(PASS|FAIL)" --t
 cozzle tab send 7 --keys ctrl-c
 ```
 
-`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(사용자가 입력하는 칸에 보임), `split`(다른 칸에 보임), `hidden` 중 하나입니다. `pane`은 읽는 순서의 칸 번호(1부터)이고, 나누지 않았으면 null입니다.
+`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(사용자가 입력하는 칸에 보임), `split`(다른 칸에 보임), `hidden` 중 하나예요. `pane`은 읽는 순서의 칸 번호(1부터)이고, 나누지 않았으면 null이에요.
 
 ## 워크스페이스
 
@@ -151,7 +151,7 @@ cozzle workspace close <번호>    # 마지막 하나는 닫지 않습니다
 
 ## worktree
 
-에이전트마다 git worktree 하나. 한 저장소의 에이전트들이 서로 파일을 덮어쓰지 않습니다. 저장소는 부른 터미널의 워크스페이스 저장소입니다(worktree에서 부르면 원래 저장소).
+에이전트마다 git worktree 하나. 한 저장소의 에이전트들이 서로 파일을 덮어쓰지 않아요. 저장소는 부른 터미널의 워크스페이스 저장소예요(worktree에서 부르면 원래 저장소).
 
 ```
 cozzle worktree new [브랜치] [--run <명령>] [--focus]  # 새 브랜치(기본 agent-N)를 <저장소>.worktrees/<브랜치>에 만들고 워크스페이스로 엽니다
@@ -164,20 +164,20 @@ cozzle worktree merge [브랜치] [--close-others [--yes]]  # 저장소의 지�
 cozzle worktree remove [브랜치] [--yes] # worktree를 떼고 브랜치는 남깁니다
 ```
 
-브랜치를 안 주면 `merge`·`remove`·`diff`는 부른 worktree를 다룹니다. `merge`는 커밋 안 한 변경이 있으면 하지 않고, 충돌하면 멈춘 뒤 저장소의 Git 그래프를 사용자에게 엽니다. `remove`는 커밋 안 한 변경이 있으면 하지 않고, `--yes`면 폴더째 휴지통으로 보냅니다. 강제로 하는 것은 없습니다.
+브랜치를 안 주면 `merge`·`remove`·`diff`는 부른 worktree를 다뤄요. `merge`는 커밋 안 한 변경이 있으면 하지 않고, 충돌하면 멈춘 뒤 저장소의 Git 그래프를 사용자에게 열어요. `remove`는 커밋 안 한 변경이 있으면 하지 않고, `--yes`면 폴더째 휴지통으로 보내요. 강제로 하는 것은 없어요.
 
 한 가지 일을 여러 에이전트에게([워크스페이스와 탭](Workspaces-and-Tabs-ko.md#한-가지-일을-여러-에이전트에게) 참고):
 
-- `new --agent claude --count 3 --prompt "<일>"`은 저장소의 지금 브랜치에서 worktree 셋(`agent-N`)을 만들고, 일을 첫 메시지로 주어 각각에서 Claude Code를 띄웁니다. `--prompt -`는 표준 입력에서 일을 읽습니다. 브랜치 이름은 에이전트가 하나일 때만 줄 수 있습니다. `--prompt` 없이 `--agent`만 주면 `--run claude`처럼 일 없이 띄웁니다. 답에는 각각의 `branch`, `path`, `workspace`, 터미널 `tab`이 있습니다.
-- 한도: 한 번에 1~4개, 저장소마다 이렇게 만든 worktree는 8개까지. 부를 때마다 사용자에게 개수와 일의 앞부분을 알림으로 보입니다.
-- `diff`는 worktree가 만들어진 브랜치에서 갈라진 뒤(`git merge-base`)의 변경을 커밋한 것과 안 한 것 모두 보이고, 새 파일은 `?? <경로>`로 덧붙입니다. `--stat`은 요약만.
-- `compare`는 준 브랜치들의 worktree를 나란히 엽니다. 브랜치를 안 주면 부른 worktree와 같은 실행의 다른 worktree들.
-- `take`는 그 worktree의 `<경로>`(저장소 맨 위 기준) 파일을 부른 워크스페이스의 체크아웃으로 복사합니다. worktree 밖 경로, `.git`, 심볼릭 링크, 체크아웃에서 커밋 안 한 변경이 있는 파일은 하지 않습니다.
-- `merge --close-others`는 `merge`처럼 병합한 뒤 같은 실행의 다른 worktree를 닫습니다(브랜치는 남습니다). 커밋 안 한 변경이 있는 것은 열어 두고 사용자에게 묻고, `--yes`면 휴지통으로 보냅니다.
+- `new --agent claude --count 3 --prompt "<일>"`은 저장소의 지금 브랜치에서 worktree 셋(`agent-N`)을 만들고, 일을 첫 메시지로 주어 각각에서 Claude Code를 띄워요. `--prompt -`는 표준 입력에서 일을 읽어요. 브랜치 이름은 에이전트가 하나일 때만 줄 수 있어요. `--prompt` 없이 `--agent`만 주면 `--run claude`처럼 일 없이 띄워요. 답에는 각각의 `branch`, `path`, `workspace`, 터미널 `tab`이 있어요.
+- 한도: 한 번에 1~4개, 저장소마다 이렇게 만든 worktree는 8개까지. 부를 때마다 사용자에게 개수와 일의 앞부분을 알림으로 보여요.
+- `diff`는 worktree가 만들어진 브랜치에서 갈라진 뒤(`git merge-base`)의 변경을 커밋한 것과 안 한 것 모두 보이고, 새 파일은 `?? <경로>`로 덧붙여요. `--stat`은 요약만.
+- `compare`는 준 브랜치들의 worktree를 나란히 열어요. 브랜치를 안 주면 부른 worktree와 같은 실행의 다른 worktree들.
+- `take`는 그 worktree의 `<경로>`(저장소 맨 위 기준) 파일을 부른 워크스페이스의 체크아웃으로 복사해요. worktree 밖 경로, `.git`, 심볼릭 링크, 체크아웃에서 커밋 안 한 변경이 있는 파일은 하지 않아요.
+- `merge --close-others`는 `merge`처럼 병합한 뒤 같은 실행의 다른 worktree를 닫아요(브랜치는 남아요). 커밋 안 한 변경이 있는 것은 열어 두고 사용자에게 묻고, `--yes`면 휴지통으로 보내요.
 
 ## GitHub
 
-부른 터미널 브랜치의 풀 리퀘스트(GitLab은 머지 리퀘스트)와 저장소 이슈를 사용자의 `gh`, `glab`, `tea`로 읽습니다([풀 리퀘스트와 이슈](GitHub-ko.md) 참고). 도구의 오류는 그대로 돌려줍니다.
+부른 터미널 브랜치의 풀 리퀘스트(GitLab은 머지 리퀘스트)와 저장소 이슈를 사용자의 `gh`, `glab`, `tea`로 읽어요([풀 리퀘스트와 이슈](GitHub-ko.md) 참고). 도구의 오류는 그대로 돌려줘요.
 
 ```
 cozzle pr status                    # number, title, url, state(open|draft|merged|closed), base, review, unresolved, checks(passed, failed, pending, failed_names). 없으면 pr: null
@@ -188,18 +188,18 @@ cozzle issue start <number>         # worktree와 브랜치 issue-<n>-<제목>, 
 cozzle issue queue                  # 실행 중(issue, tab), 대기, 마친 이슈 번호
 ```
 
-`pr status`는 Git 패널이 1분 안에 읽은 것이 있으면 그것으로 답해, 늘 호스트에 묻지는 않습니다. `pr checks`의 로그는 GitHub와 GitLab에서만 나옵니다.
+`pr status`는 Git 패널이 1분 안에 읽은 것이 있으면 그것으로 답해, 늘 호스트에 묻지는 않아요. `pr checks`의 로그는 GitHub와 GitLab에서만 나와요.
 
 ## 브라우저
 
-대상 탭은 이 순서로 고릅니다.[^commands]
+대상 탭은 이 순서로 골라요.[^commands]
 
 1. `--tab <id>`를 주면 그 탭만(브라우저 탭이 아니면 오류)
 2. `--name <이름>`을 주면 이 워크스페이스에서 그 이름의 브라우저 탭(페이지 제목이 아니라 붙인 이름)
 3. 이 워크스페이스에서 보고 있는 브라우저 탭
 4. 이 워크스페이스의 마지막 브라우저 탭
 
-대상이 없으면 `open`만 새 탭을 만들고(`--name`이 있으면 그 이름으로), 나머지는 오류를 냅니다.
+대상이 없으면 `open`만 새 탭을 만들고(`--name`이 있으면 그 이름으로), 나머지는 오류를 내요.
 
 ```
 cozzle browser open <url> [--split] [--new] [--name 이름] [--focus]   # goto도 같음. 로드 완료까지 기다림. url은 file:///…나 절대 경로도 됨(그 파일이 든 폴더만 읽음)
@@ -218,14 +218,14 @@ cozzle browser device <fit|mobile|tablet|pc|tv>  # 페이지의 CSS 너비를 �
 cozzle browser extensions               # 설치한 확장·사용자 스크립트 목록
 ```
 
-- `open`은 대상 탭을 다시 씁니다. `--new`면 새 탭에 엽니다. `--split`은 사용자 화면 옆 칸에 보입니다([탭](#탭) 참고). `--split` 없이 만든 새 탭은 탭 줄에만 들어갑니다.
-- 페이지를 기다리는 명령은 `--timeout <ms>`(기본 15000)를 받습니다.
-- `ask`는 사용자에게 탭에서 할 일(로그인, 인증 코드, 캡차)을 부탁합니다. 페이지 위에 **완료했어요**·**못 해요** 단추가 있는 줄을 띄우고, 탭에 표시를 하고, 알림을 보냅니다([브라우저](Browser-ko.md#에이전트가-도움을-청할-때)). `--until`·`--url`·`--gone` 조건이 맞거나 사용자가 답할 때까지(기본 10분) 기다리고 `result`를 찍습니다: `met`·`done`(종료 코드 0), `reason`이 붙은 `skipped`(1), `timeout`(2).
-- `open`·`back`·`forward`·`reload`는 페이지를 다 열면 `tab`·`ok`·`url`·`title`을 답하고, 시간이 지나면 `ok: false`로 답합니다. 열기가 취소되거나(같은 탭에 뒤이은 `open` 등) 실패하거나, 페이지가 그대로면(204 응답, 내려받기, 떠나기를 막는 페이지) 까닭을 적고 실패합니다(종료 코드 1). `back`·`forward`는 방문 기록에 갈 페이지가 없으면 실패합니다.
+- `open`은 대상 탭을 다시 써요. `--new`면 새 탭에 열어요. `--split`은 사용자 화면 옆 칸에 보여요([탭](#탭) 참고). `--split` 없이 만든 새 탭은 탭 줄에만 들어가요.
+- 페이지를 기다리는 명령은 `--timeout <ms>`(기본 15000)를 받아요.
+- `ask`는 사용자에게 탭에서 할 일(로그인, 인증 코드, 캡차)을 부탁해요. 페이지 위에 **완료했어요**·**못 해요** 단추가 있는 줄을 띄우고, 탭에 표시를 하고, 알림을 보내요([브라우저](Browser-ko.md#에이전트가-도움을-청할-때)). `--until`·`--url`·`--gone` 조건이 맞거나 사용자가 답할 때까지(기본 10분) 기다리고 `result`를 찍어요: `met`·`done`(종료 코드 0), `reason`이 붙은 `skipped`(1), `timeout`(2).
+- `open`·`back`·`forward`·`reload`는 페이지를 다 열면 `tab`·`ok`·`url`·`title`을 답하고, 시간이 지나면 `ok: false`로 답해요. 열기가 취소되거나(같은 탭에 뒤이은 `open` 등) 실패하거나, 페이지가 그대로면(204 응답, 내려받기, 떠나기를 막는 페이지) 까닭을 적고 실패해요(종료 코드 1). `back`·`forward`는 방문 기록에 갈 페이지가 없으면 실패해요.
 - 작업 순서: `open` → `snapshot` → ref로 `click`·`fill` → 다시 `snapshot`이나 `text`로 확인.
-- ref는 페이지가 바뀌면 다시 `snapshot`으로 받습니다.
-- `about:` 페이지처럼 cozzle 런타임이 없는 페이지에서는 페이지 명령이 실패합니다.
-- `extensions`는 목록만 봅니다(`supported`, 확장의 `id`·`name`·`version`·`enabled`·`action`, 사용자 스크립트의 `file`·`name`·`match`·`enabled`). 설치는 사용자가 설정에서 합니다.[^extensions]
+- ref는 페이지가 바뀌면 다시 `snapshot`으로 받아요.
+- `about:` 페이지처럼 cozzle 런타임이 없는 페이지에서는 페이지 명령이 실패해요.
+- `extensions`는 목록만 봐요(`supported`, 확장의 `id`·`name`·`version`·`enabled`·`action`, 사용자 스크립트의 `file`·`name`·`match`·`enabled`). 설치는 사용자가 설정에서 해요.[^extensions]
 
 ### 페이지 도구 (WebMCP)
 
@@ -234,12 +234,12 @@ cozzle browser tools                       # name, title, description, inputSche
 cozzle browser call <도구> [JSON 객체] [--max 65536]      # 도구를 돌리고 content(또는 value)를 돌려줌
 ```
 
-- 도구는 https·localhost 페이지에만 있습니다. `tools`는 탭과 같은 origin의 도구를 같은 origin 프레임까지 100개까지 보입니다(`frame`은 `snapshot`의 프레임 번호).
-- `call`은 도구를 돌리기 전에 입력이 `inputSchema`(`type`, `required`, `enum`, `properties`, `items`, `additionalProperties: false`)에 맞는지 봅니다. 입력은 JSON 객체 하나, 64 KB까지이고, 없으면 `{}`를 넘깁니다.
-- 결과는 도구의 `content` 배열이고, 없으면 값을 `value`로 줍니다. 64 KB(또는 `--max <바이트>`, 8 MB까지)를 넘으면 앞부분과 `truncated: true`, 전체 크기 `bytes`, 결과 전체를 담은 JSON 파일 `path`(`~/.cache/cozzle/tool-results`, 나만 읽을 수 있고 하루가 지나거나 최근 50개 밖이면 지워짐)를 줍니다. 8 MB를 넘는 결과는 파일에서도 잘리고 `note`가 알려 줍니다. 도구가 오류를 던지면 종료 코드 1입니다.
-- `call`은 `--timeout`(기본 15000ms)까지 기다린 뒤 도구를 취소합니다. 도구가 사용자 입력(`requestUserInteraction`)을 기다리면 사용자에게 알림을 보내고 10분까지 기다립니다.
-- 결과에는 늘 `untrusted`가 붙습니다. 이름·설명·결과는 웹사이트가 준 값입니다.
-- 그 페이지에 저장한 로그인을 채웠으면 다른 페이지로 옮길 때까지 `tools`·`call`이 막힙니다.[^commands]
+- 도구는 https·localhost 페이지에만 있어요. `tools`는 탭과 같은 origin의 도구를 같은 origin 프레임까지 100개까지 보여요(`frame`은 `snapshot`의 프레임 번호).
+- `call`은 도구를 돌리기 전에 입력이 `inputSchema`(`type`, `required`, `enum`, `properties`, `items`, `additionalProperties: false`)에 맞는지 봐요. 입력은 JSON 객체 하나, 64 KB까지이고, 없으면 `{}`를 넘겨요.
+- 결과는 도구의 `content` 배열이고, 없으면 값을 `value`로 줘요. 64 KB(또는 `--max <바이트>`, 8 MB까지)를 넘으면 앞부분과 `truncated: true`, 전체 크기 `bytes`, 결과 전체를 담은 JSON 파일 `path`(`~/.cache/cozzle/tool-results`, 나만 읽을 수 있고 하루가 지나거나 최근 50개 밖이면 지워짐)를 줘요. 8 MB를 넘는 결과는 파일에서도 잘리고 `note`가 알려 줘요. 도구가 오류를 던지면 종료 코드 1이에요.
+- `call`은 `--timeout`(기본 15000ms)까지 기다린 뒤 도구를 취소해요. 도구가 사용자 입력(`requestUserInteraction`)을 기다리면 사용자에게 알림을 보내고 10분까지 기다려요.
+- 결과에는 늘 `untrusted`가 붙어요. 이름·설명·결과는 웹사이트가 준 값이에요.
+- 그 페이지에 저장한 로그인을 채웠으면 다른 페이지로 옮길 때까지 `tools`·`call`이 막혀요.[^commands]
 
 ### 저장한 로그인
 
@@ -250,11 +250,11 @@ cozzle browser otp [--submit]           # 2단계 인증 코드를 만들어 채
 printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <아이디> --password-stdin [--totp-secret-stdin]
 ```
 
-- `login --submit`은 한 번 불러 로그인을 끝냅니다. 페이지가 다 열리기를 기다리고, 아이디를 먼저 받는 폼이면 아이디를 넣고 다음 화면으로 넘긴 뒤 같은 사이트에 비밀번호 칸이 나오면 채워 제출합니다. `result`는 `submitted`나 `needs-2fa`(이때 `otp --submit`)이고, `--submit`이 없으면 `filled`나 `username-only`입니다.
-- `login`·`otp`는 비밀번호와 코드를 돌려주지 않습니다. 에이전트가 `eval`을 돌린 페이지에는 채우지 않으니, 다시 연 뒤 `eval`·`html`보다 먼저 `login`을 부릅니다.
-- 채운 뒤에는 그 페이지를 떠날 때까지 `snapshot`(칸 값은 숨김)·`text`·`wait`·`click`·`hover`·`scroll`·`draw`·`press`·`type`·`select`·`check`·`uncheck`·`drag`·`upload`·`fill`·`perf`만 돌고, 대상은 CSS 선택자가 아니라 ref나 `text:`만 받습니다. `eval`·`html`·`storage`·`console`·`network`·`tools`·`call`·`screenshot`을 비롯한 나머지는 막습니다.
-- `login save`는 사용자가 에이전트에게 준 로그인을 저장합니다. 비밀번호는 표준 입력으로만 받고, `--password`처럼 인자로 준 비밀값은 거절합니다(다른 프로그램이 인자를 볼 수 있습니다). `--totp-secret-stdin`이면 둘째 줄이 2단계 인증 비밀값입니다. 사이트는 설정 화면처럼 origin으로 저장합니다.
-- `login save`는 새 항목만 만듭니다. 같은 사이트·아이디가 있으면 거절하고, 에이전트는 저장한 로그인을 고치거나 지우거나 읽지 못합니다. 저장할 때마다 알림에 남고, 누르면 설정 → 브라우저 → **로그인 정보**가 열립니다. **에이전트가 로그인 정보를 쓸 때 묻기**가 켜져 있으면 브라우저 탭에서 허락을 받은 뒤 저장합니다. 저장 허락은 채우기 허락이 아니어서, 그 계정으로 처음 `login`할 때 다시 묻습니다.[^logins]
+- `login --submit`은 한 번 불러 로그인을 끝내요. 페이지가 다 열리기를 기다리고, 아이디를 먼저 받는 폼이면 아이디를 넣고 다음 화면으로 넘긴 뒤 같은 사이트에 비밀번호 칸이 나오면 채워 제출해요. `result`는 `submitted`나 `needs-2fa`(이때 `otp --submit`)이고, `--submit`이 없으면 `filled`나 `username-only`예요.
+- `login`·`otp`는 비밀번호와 코드를 돌려주지 않아요. 에이전트가 `eval`을 돌린 페이지에는 채우지 않으니, 다시 연 뒤 `eval`·`html`보다 먼저 `login`을 불러요.
+- 채운 뒤에는 그 페이지를 떠날 때까지 `snapshot`(칸 값은 숨김)·`text`·`wait`·`click`·`hover`·`scroll`·`draw`·`press`·`type`·`select`·`check`·`uncheck`·`drag`·`upload`·`fill`·`perf`만 돌고, 대상은 CSS 선택자가 아니라 ref나 `text:`만 받아요. `eval`·`html`·`storage`·`console`·`network`·`tools`·`call`·`screenshot`을 비롯한 나머지는 막아요.
+- `login save`는 사용자가 에이전트에게 준 로그인을 저장해요. 비밀번호는 표준 입력으로만 받고, `--password`처럼 인자로 준 비밀값은 거절해요(다른 프로그램이 인자를 볼 수 있어요). `--totp-secret-stdin`이면 둘째 줄이 2단계 인증 비밀값이에요. 사이트는 설정 화면처럼 origin으로 저장해요.
+- `login save`는 새 항목만 만들어요. 같은 사이트·아이디가 있으면 거절하고, 에이전트는 저장한 로그인을 고치거나 지우거나 읽지 못해요. 저장할 때마다 알림에 남고, 누르면 설정 → 브라우저 → **로그인 정보**가 열려요. **에이전트가 로그인 정보를 쓸 때 묻기**가 켜져 있으면 브라우저 탭에서 허락을 받은 뒤 저장해요. 저장 허락은 채우기 허락이 아니어서, 그 계정으로 처음 `login`할 때 다시 물어요.[^logins]
 
 ### 페이지 위에 그리기
 
@@ -268,13 +268,13 @@ cozzle browser draw clear
   공통: --color '#FF2D55'   좌표는 문서 기준 CSS 픽셀
 ```
 
-그림은 클릭을 막지 않고 스크롤을 따라갑니다. `box`·`highlight`는 안쪽 스크롤 상자·같은 origin iframe·고정 요소 안에서도, 확대나 기기 크기를 바꿔도 요소를 따라 붙습니다. 좌표를 짐작하기보다 `snapshot`의 ref로 `box`·`highlight`를 쓰는 편이 정확합니다. 요소가 사라지면 1초쯤마다 다시 찾고, 5초쯤 지나면 그림을 지웁니다.
+그림은 클릭을 막지 않고 스크롤을 따라가요. `box`·`highlight`는 안쪽 스크롤 상자·같은 origin iframe·고정 요소 안에서도, 확대나 기기 크기를 바꿔도 요소를 따라 붙어요. 좌표를 짐작하기보다 `snapshot`의 ref로 `box`·`highlight`를 쓰는 편이 정확해요. 요소가 사라지면 1초쯤마다 다시 찾고, 5초쯤 지나면 그림을 지워요.
 
-`--label` 이름표는 글자를 끝까지 다 보여 줍니다. 길면 여러 줄로 접고(상자 너비, 적어도 280px, 창 너비를 넘지 않음), 띄어쓰기 없는 한국어도 글자 사이에서 접습니다. 자리는 상자 위, 아래, 상자 안 왼쪽 위, 오른쪽, 왼쪽 가운데 화면 안에 있으면서 다른 상자나 이름표를 가리지 않는 첫 자리입니다. 빈자리가 없으면 가장 가까운 빈 줄로 옮기고 상자까지 가는 가는 선을 긋습니다. 페이지를 스크롤하거나 창 크기가 바뀌면 다시 자리를 잡습니다.
+`--label` 이름표는 글자를 끝까지 다 보여 줘요. 길면 여러 줄로 접고(상자 너비, 적어도 280px, 창 너비를 넘지 않음), 띄어쓰기 없는 한국어도 글자 사이에서 접어요. 자리는 상자 위, 아래, 상자 안 왼쪽 위, 오른쪽, 왼쪽 가운데 화면 안에 있으면서 다른 상자나 이름표를 가리지 않는 첫 자리예요. 빈자리가 없으면 가장 가까운 빈 줄로 옮기고 상자까지 가는 가는 선을 그어요. 페이지를 스크롤하거나 창 크기가 바뀌면 다시 자리를 잡아요.
 
-그림은 그린 탭에만 있습니다. 보고 있지 않은 탭(`--tab`)에 그린 그림은 그 탭을 열 때 나타나고, 다른 탭 위에는 보이지 않습니다.
+그림은 그린 탭에만 있어요. 보고 있지 않은 탭(`--tab`)에 그린 그림은 그 탭을 열 때 나타나고, 다른 탭 위에는 보이지 않아요.
 
-그림은 탭에 남습니다. 새로 고침하거나 같은 주소로 돌아오거나 cozzle을 닫았다 다시 열면 페이지가 뜬 뒤 다시 그립니다. 요소에 그린 그림은 CSS 경로로 요소를 다시 찾고, 요소가 없으면 그 요소가 있던 자리에 그립니다. 다른 주소로 가거나 `draw clear`를 하면 지워집니다.
+그림은 탭에 남아요. 새로 고침하거나 같은 주소로 돌아오거나 cozzle을 닫았다 다시 열면 페이지가 뜬 뒤 다시 그려요. 요소에 그린 그림은 CSS 경로로 요소를 다시 찾고, 요소가 없으면 그 요소가 있던 자리에 그려요. 다른 주소로 가거나 `draw clear`를 하면 지워져요.
 
 ### 개발자 도구
 
@@ -295,7 +295,7 @@ cozzle browser design [on|off]     # 디자인 모드: 사용자가 요소를 �
 cozzle open <파일> [--line N] [--focus]
 ```
 
-상대 경로는 명령을 친 셸의 작업 폴더 기준입니다. 결과: `{ id, kind: editor }`. 자세한 동작은 [파일 편집기](File-Editor-ko.md)에 있습니다.
+상대 경로는 명령을 친 셸의 작업 폴더 기준이에요. 결과: `{ id, kind: editor }`. 자세한 동작은 [파일 편집기](File-Editor-ko.md)에 있어요.
 
 ## 에이전트
 
@@ -304,7 +304,7 @@ cozzle agents [id|self]     # 그 탭 Claude Code·Codex가 띄운 서브에이�
 cozzle agent config         # 이 워크스페이스의 Claude Code·Codex 구성
 ```
 
-`agent config`의 열: `tool`(claude·codex), `kind`(instructions·settings·skill·command·prompt·agent·rule·mcp·plugin), `scope`(project·parent·user), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않습니다.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.
+`agent config`의 열: `tool`(claude·codex), `kind`(instructions·settings·skill·command·prompt·agent·rule·mcp·plugin), `scope`(project·parent·user), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않아요.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.
 
 ## 설정 읽기
 
@@ -312,18 +312,18 @@ cozzle agent config         # 이 워크스페이스의 Claude Code·Codex 구�
 cozzle settings [list|get <키>] [--scope user|workspace|policy]
 ```
 
-- 범위를 빼면 실제 값(기본값 ← 사용자 ← 워크스페이스 ← 조직 정책)을 보입니다. 정책이 있으면 목록 끝의 `managed`에 조직이 정한 키와 값이 나옵니다.
-- `--scope policy`는 조직 정책만 보입니다. [조직에서 쓰기](For-Organizations-ko.md)를 보세요.
-- `--scope user`는 사용자 파일 값, `--scope workspace`는 `.cozzle/settings.json`이 덮어쓰는 키만 보입니다.
-- 키는 `settings.json`의 이름 그대로입니다(`terminalFontSize`, `browser.zoom` 등).
-- 읽기만 합니다. 앱에 묻지 않고 설정 파일을 직접 읽으며, 워크스페이스는 터미널의 `COZZLE_WORKSPACE`(없으면 지금 폴더)로 정합니다.[^cli]
+- 범위를 빼면 실제 값(기본값 ← 사용자 ← 워크스페이스 ← 조직 정책)을 보여요. 정책이 있으면 목록 끝의 `managed`에 조직이 정한 키와 값이 나와요.
+- `--scope policy`는 조직 정책만 보여요. [조직에서 쓰기](For-Organizations-ko.md)를 보세요.
+- `--scope user`는 사용자 파일 값, `--scope workspace`는 `.cozzle/settings.json`이 덮어쓰는 키만 보여요.
+- 키는 `settings.json`의 이름 그대로예요(`terminalFontSize`, `browser.zoom` 등).
+- 읽기만 해요. 앱에 묻지 않고 설정 파일을 직접 읽으며, 워크스페이스는 터미널의 `COZZLE_WORKSPACE`(없으면 지금 폴더)로 정해요.[^cli]
 
 ```sh
 cozzle settings get browser.zoom
 cozzle settings --scope workspace
 ```
 
-에이전트 안내에는 설정 파일을 직접 고치지 말고 사용자에게 부탁하라고 적혀 있습니다. 범위 규칙은 [설정](Settings-ko.md#내-설정과-프로젝트-값)에 있습니다.
+에이전트 안내에는 설정 파일을 직접 고치지 말고 사용자에게 부탁하라고 적혀 있어요. 범위 규칙은 [설정](Settings-ko.md#내-설정과-프로젝트-값)에 있어요.
 
 ## 그 밖
 
@@ -342,10 +342,10 @@ cozzle notify <제목> [내용]            # cozzle 알림 + 운영체제 알림
 cozzle guide                           # help, --help, -h도 같음
 ```
 
-- `panel`은 `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림`, `설정`도 받습니다. `sessions`·`세션`은 에이전트 구역의 세션 탭을 엽니다.
-- `debug status`, `debug stack`, `debug vars`는 사용자의 디버그 세션(상태, 멈춘 자리, 프레임, 고른 프레임의 변수)을 읽습니다. `debug eval <식>`은 먼저 요청 카드로 묻고, **이 탭에서 허용**하면 그 탭이 닫히거나 새 디버그 세션이 시작될 때까지 묻지 않고 실행합니다. 실행한 식은 디버그 콘솔에 보이고, 감사 기록에는 식 없이 결정만 남습니다.
-- `diagnostics`는 언어 서버와 린터가 알린 문제를 **문제** 패널과 같은 목록으로 돌려줍니다. 줄과 칸은 1부터 셉니다. `--severity warning`은 경고와 오류를, `error`는 오류만 보입니다. 편집 탭에 열린 파일만 검사하므로, 열리지 않은 파일을 `--file`로 주면 먼저 `cozzle open` 하라는 오류가 납니다.
-- `notify`는 설정에서 시스템 알림을 끄지 않았다면 운영체제 알림으로도 뜹니다.
+- `panel`은 `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림`, `설정`도 받아요. `sessions`·`세션`은 에이전트 구역의 세션 탭을 열어요.
+- `debug status`, `debug stack`, `debug vars`는 사용자의 디버그 세션(상태, 멈춘 자리, 프레임, 고른 프레임의 변수)을 읽어요. `debug eval <식>`은 먼저 요청 카드로 묻고, **이 탭에서 허용**하면 그 탭이 닫히거나 새 디버그 세션이 시작될 때까지 묻지 않고 실행해요. 실행한 식은 디버그 콘솔에 보이고, 감사 기록에는 식 없이 결정만 남아요.
+- `diagnostics`는 언어 서버와 린터가 알린 문제를 **문제** 패널과 같은 목록으로 돌려줘요. 줄과 칸은 1부터 세어요. `--severity warning`은 경고와 오류를, `error`는 오류만 보여요. 편집 탭에 열린 파일만 검사하므로, 열리지 않은 파일을 `--file`로 주면 먼저 `cozzle open` 하라는 오류가 나요.
+- `notify`는 설정에서 시스템 알림을 끄지 않았다면 운영체제 알림으로도 떠요.
 
 ## 예시: 화면 확인하기
 

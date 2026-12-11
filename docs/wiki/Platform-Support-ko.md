@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "지원 플랫폼"
-description: "macOS, Linux, Windows에서 되는 것과 macOS에서만 되는 기능의 까닭."
+description: "macOS, Linux, Windows에서 되는 것과 macOS에서만 되는 기능의 까닭을 다뤄요."
 tags: [platforms, linux, windows, macos]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-03T12:00:00Z" }
 sources:
@@ -21,9 +21,9 @@ sources:
 
 [English](Platform-Support.md) | 한국어
 
-Linux나 Windows에서 cozzle을 쓰거나, 세 운영체제가 섞인 팀에 들이려는 사람을 위한 페이지입니다. Linux와 Windows도 1급 지원입니다. ✓는 그 기능이 같은 방식이나 그 운영체제의 같은 목적 기능으로 된다는 뜻이고, 빠진 것마다 까닭을 한 줄로 적습니다.
+Linux나 Windows에서 cozzle을 쓰거나, 세 운영체제가 섞인 팀에 들이려는 사람을 위한 페이지예요. Linux와 Windows도 1급 지원이에요. ✓는 그 기능이 같은 방식이나 그 운영체제의 같은 목적 기능으로 된다는 뜻이고, 빠진 것마다 까닭을 한 줄로 적었어요.
 
-cozzle은 `main`에 올라오는 커밋, 풀 리퀘스트, 매주 한 번 macOS·Linux(x86_64)·Windows(x86_64)에서 빌드하고 테스트합니다.[^ci] 매일 쓰는 곳은 macOS입니다.
+cozzle은 `main`에 올라오는 커밋, 풀 리퀘스트, 매주 한 번 macOS·Linux(x86_64)·Windows(x86_64)에서 빌드하고 테스트해요.[^ci] 매일 쓰는 곳은 macOS예요.
 
 ## 운영체제별 지원
 
@@ -31,32 +31,32 @@ cozzle은 `main`에 올라오는 커밋, 풀 리퀘스트, 매주 한 번 macOS�
 |---|---|---|---|---|
 | 터미널, 에이전트, Git, 파일, 편집기, 찾기, 브라우저 탭, 에이전트 브라우저 명령 | ✓ | ✓ | ✓ | |
 | 관리 정책과 감사 기록 | ✓ | ✓ | ✓ | 구성 프로필, `/etc/cozzle/policy.json`(root 소유), `HKLM\Software\Policies\Buzzle\cozzle` |
-| **지금 업데이트**(서명된 체크섬과 버전 확인) | ✓ | ✓ | ✓ | 앱이나 실행 파일 둘을 바꿉니다. winget으로 설치했으면 winget으로 업데이트합니다.[^install] cozzle이 쓸 수 없는 폴더면 내려받기를 엽니다 |
-| 로그인 정보 저장 | ✓ | ✓ | ✓ | macOS는 키체인, 그 밖에는 암호화한 보관함입니다. 그곳의 비밀번호 저장소는 내가 실행한 어떤 프로그램이든 읽을 수 있기 때문입니다. [보안과 개인정보](Security-and-Privacy-ko.md#linux와-windows의-로그인-정보)를 보세요[^vault] |
+| **지금 업데이트**(서명된 체크섬과 버전 확인) | ✓ | ✓ | ✓ | 앱이나 실행 파일 둘을 바꿔요. winget으로 설치했으면 winget으로 업데이트해요.[^install] cozzle이 쓸 수 없는 폴더면 내려받기를 열어요 |
+| 로그인 정보 저장 | ✓ | ✓ | ✓ | macOS는 키체인, 그 밖에는 암호화한 보관함을 써요. 그곳의 비밀번호 저장소는 내가 실행한 어떤 프로그램이든 읽을 수 있기 때문이에요. [보안과 개인정보](Security-and-Privacy-ko.md#linux와-windows의-로그인-정보)를 보세요[^vault] |
 | 에이전트 작업 중 잠자기 막기 | ✓ | ✓ | ✓ | `caffeinate`, `systemd-inhibit`, `SetThreadExecutionState` |
 | 휴지통으로 지우기 | ✓ | ✓ | ✓ | 휴지통, `gio trash`, 휴지통(Recycle Bin) |
 | 알림 | ✓ | ✓ | ✓ | 알림 센터, `notify-send`, 시스템 토스트 |
-| 알림을 눌러 이동, 허용·거부 단추 | ✓ | ✓ | ✓ | Linux는 알림 동작을 씁니다. Windows 토스트는 cozzle이 내 사용자에게만 등록한 `cozzle:` 링크를 열고, 설치 프로그램이 필요 없습니다. [사이드 패널](Side-Panels-ko.md#알림) 참고 |
-| 알림 소리 스위치 | ✓ | — | — | 필요 없음: 그곳에서는 운영체제 알림 설정이 소리를 정합니다 |
-| 권한 페이지(카메라, 마이크, 디스크) | ✓ | — | — | 필요 없음: 앱마다 묻는 것은 macOS뿐입니다 |
-| 앱을 다시 켜도 터미널 유지 | ✓ | ✓ | ✓ | 터미널 호스트가 셸을 쥡니다. Windows에서는 셸의 ConPTY를 쥐고 AF_UNIX 소켓(Windows 10 1803 이상)으로 듣습니다. [터미널](Terminal-ko.md#다시-켜도-살아-있는-터미널) 참고 |
-| 에이전트가 로그인 정보를 쓰기 전 묻는 카드 | ✓ | ✓ | ✓ | cozzle이 페이지 위에 그리고, 마우스로 눌러야만 허락됩니다 |
-| 페이지 대화상자 카드(`alert`·`confirm`·`prompt`, `browser dialog`) | ✓ | ✓ | ✓ | WKWebView UI 델리게이트, WebKitGTK `script-dialog` 신호, WebView2는 자기 대화상자를 끄고 `ScriptDialogOpening`으로 받습니다. Linux에서 페이지를 떠날지 묻는 대화상자는 엔진이 띄웁니다 |
-| 비밀번호 저장 막대 | ✓ | ✓ | ✓ | 입력한 비밀번호를 따로 떨어진 스크립트 세계(Linux는 WebKitGTK 스크립트 세계, Windows는 DevTools 격리 세계)에서 읽고, 페이지 스크립트와 에이전트 `eval`이 함께 쓰는 페이지 세계에서는 읽지 않습니다 |
-| 디자인 모드 | ✓ | ✓ | ✓ | 따로 떨어진 스크립트 세계에서 돕니다. 페이지 세계에서는 페이지가 고른 요소를 꾸며 낼 수 있습니다 |
-| `browser screenshot` | ✓ | ✓ | ✓ | WKWebView와 WebKitGTK의 스냅숏 호출, WebView2 DevTools 캡처를 씁니다. Linux의 `--full`은 보이는 화면을 찍어 잇습니다 |
-| 브라우저 확장 | ✓ (15.4+) | ✗ | ✓ | WKWebExtension, WebView2 프로필 확장을 씁니다(툴바 팝업을 여는 **열기** 단추는 macOS만: WebView2에 팝업을 여는 호출이 없습니다). WebKitGTK는 브라우저 확장을 읽지 못합니다. 그 확장은 페이지 프로세스에 읽어 들이는 네이티브 라이브러리뿐입니다 |
-| 패스키 | ✗ (Developer ID 빌드만) | 엔진 | 엔진 | macOS는 Apple이 Developer ID에만 내주는 권한이 필요한데 지금 릴리스에는 없고, 그 밖에는 웹뷰 자체 지원을 따릅니다 |
-| 메뉴 막대, 정보 창, Dock 아이콘 | ✓ | — | — | macOS의 개념입니다. 같은 명령은 명령 팔레트와 단축키에 있습니다 |
+| 알림을 눌러 이동, 허용·거부 단추 | ✓ | ✓ | ✓ | Linux는 알림 동작을 써요. Windows 토스트는 cozzle이 내 사용자에게만 등록한 `cozzle:` 링크를 열고, 설치 프로그램이 필요 없어요. [사이드 패널](Side-Panels-ko.md#알림) 참고 |
+| 알림 소리 스위치 | ✓ | — | — | 필요 없음: 그곳에서는 운영체제 알림 설정이 소리를 정해요 |
+| 권한 페이지(카메라, 마이크, 디스크) | ✓ | — | — | 필요 없음: 앱마다 묻는 것은 macOS뿐이에요 |
+| 앱을 다시 켜도 터미널 유지 | ✓ | ✓ | ✓ | 터미널 호스트가 셸을 쥐어요. Windows에서는 셸의 ConPTY를 쥐고 AF_UNIX 소켓(Windows 10 1803 이상)으로 들어요. [터미널](Terminal-ko.md#다시-켜도-살아-있는-터미널) 참고 |
+| 에이전트가 로그인 정보를 쓰기 전 묻는 카드 | ✓ | ✓ | ✓ | cozzle이 페이지 위에 그리고, 마우스로 눌러야만 허락돼요 |
+| 페이지 대화상자 카드(`alert`·`confirm`·`prompt`, `browser dialog`) | ✓ | ✓ | ✓ | WKWebView UI 델리게이트, WebKitGTK `script-dialog` 신호, WebView2는 자기 대화상자를 끄고 `ScriptDialogOpening`으로 받아요. Linux에서 페이지를 떠날지 묻는 대화상자는 엔진이 띄워요 |
+| 비밀번호 저장 막대 | ✓ | ✓ | ✓ | 입력한 비밀번호를 따로 떨어진 스크립트 세계(Linux는 WebKitGTK 스크립트 세계, Windows는 DevTools 격리 세계)에서 읽고, 페이지 스크립트와 에이전트 `eval`이 함께 쓰는 페이지 세계에서는 읽지 않아요 |
+| 디자인 모드 | ✓ | ✓ | ✓ | 따로 떨어진 스크립트 세계에서 돌아가요. 페이지 세계에서는 페이지가 고른 요소를 꾸며 낼 수 있어요 |
+| `browser screenshot` | ✓ | ✓ | ✓ | WKWebView와 WebKitGTK의 스냅숏 호출, WebView2 DevTools 캡처를 써요. Linux의 `--full`은 보이는 화면을 찍어 이어 붙여요 |
+| 브라우저 확장 | ✓ (15.4+) | ✗ | ✓ | WKWebExtension, WebView2 프로필 확장을 써요(툴바 팝업을 여는 **열기** 단추는 macOS만: WebView2에 팝업을 여는 호출이 없어요). WebKitGTK는 브라우저 확장을 읽지 못해요. 그 확장은 페이지 프로세스에 읽어 들이는 네이티브 라이브러리뿐이에요 |
+| 패스키 | ✗ (Developer ID 빌드만) | 엔진 | 엔진 | macOS는 Apple이 Developer ID에만 내주는 권한이 필요한데 지금 릴리스에는 없고, 그 밖에는 웹뷰 자체 지원을 따라요 |
+| 메뉴 막대, 정보 창, Dock 아이콘 | ✓ | — | — | macOS의 개념이에요. 같은 명령은 명령 팔레트와 단축키에 있어요 |
 | 시스템 언어 순서 | ✓ | ✓ | ✓ | 시스템 목록, `LANG` |
-| 브라우저 안전한 렌더링 | — | ✓ | — | WebKitGTK 우회책입니다. [브라우저](Browser-ko.md#linux-렌더링)를 보세요 |
+| 브라우저 안전한 렌더링 | — | ✓ | — | WebKitGTK 우회책이에요. [브라우저](Browser-ko.md#linux-렌더링)를 보세요 |
 
 ✓ 됨, ✗ 없음, — 그 운영체제에는 필요 없음.
 
 ## 필요한 것
 
-- Linux: glibc 2.39 이상과 WebKitGTK 4.1. 앱이 WebKitGTK에 링크되어 있어 없으면 켜지지 않고, 설치 스크립트가 먼저 확인합니다. [시작하기](Getting-Started-ko.md)를 보세요.
-- 에이전트 통합에는 zsh, bash, sh 중 하나가 필요합니다.
+- Linux: glibc 2.39 이상과 WebKitGTK 4.1. 앱이 WebKitGTK에 링크되어 있어 없으면 켜지지 않고, 설치 스크립트가 먼저 확인해요. [시작하기](Getting-Started-ko.md)를 보세요.
+- 에이전트 통합에는 zsh, bash, sh 중 하나가 필요해요.
 
 [^ci]: [.github/workflows/ci.yml](../../.github/workflows/ci.yml)
 [^install]: [src/update/install.rs](../../src/update/install.rs)

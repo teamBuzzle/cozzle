@@ -29,7 +29,7 @@ ADE는 에이전트 개발 환경(Agentic Development Environment)을 뜻해요.
 
 ## 바로 설치하기
 
-터미널에서 아래 명령을 실행하세요(권장). 최신 릴리스를 `/Applications`에 넣고, macOS가 경고 없이 엽니다.
+터미널에서 아래 명령을 실행하세요(권장). 최신 릴리스를 `/Applications`에 넣고, macOS가 경고 없이 열어요.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
@@ -37,24 +37,24 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 dmg로 설치하려면:
 
-1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 macOS용 `cozzle-<버전>-macos-universal.dmg`를 받습니다.
-2. dmg를 열고 cozzle을 응용 프로그램 폴더로 끌어 놓습니다.
-3. cozzle을 한 번 열어 봅니다. Apple Developer ID 서명이 없어 macOS가 막습니다.
-4. 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행합니다.
+1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 macOS용 `cozzle-<버전>-macos-universal.dmg`를 받아요.
+2. dmg를 열고 cozzle을 응용 프로그램 폴더로 끌어 놓아요.
+3. cozzle을 한 번 열어 봐요. Apple Developer ID 서명이 없어 macOS가 막아요.
+4. 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행해요.
 
-Releases가 비어 있으면 아직 첫 릴리스 전이니 직접 빌드하세요. 빌드 방법과 첫 실행은 [시작하기](Getting-Started-ko.md)에 있습니다.
+Releases가 비어 있으면 아직 첫 릴리스 전이니 직접 빌드하세요. 빌드 방법과 첫 실행은 [시작하기](Getting-Started-ko.md)에 있어요.
 
 ## 화면 구성
 
 | 자리 | 있는 것 |
 |---|---|
 | 왼쪽 사이드바 | 워크스페이스(폴더) 목록, 그 아래 탭 목록과 서브에이전트 목록. **새 탭**, **새 워크스페이스** 버튼 |
-| 가운데 | 탭 줄과 지금 보는 탭. 여러 칸으로 나눠 탭 여러 개를 함께 볼 수 있습니다 |
+| 가운데 | 탭 줄과 지금 보는 탭. 여러 칸으로 나눠 탭 여러 개를 함께 볼 수 있어요 |
 | 오른쪽 패널 | 아이콘 탭 네 개(파일, 소스 제어, 검색, 에이전트). 위쪽 종 버튼은 알림, 톱니 버튼은 설정 |
 | 하단 상태 줄 | cozzle 터미널에서 도는 Claude Code·Codex의 모델, 남은 한도, 남은 컨텍스트. 오른쪽은 지금 탭의 작업 폴더 |
 | 메뉴 막대(macOS) | cozzle, 파일, 편집, 보기, 이동, 창, 도움말 메뉴[^menubar] |
 
-좌우 사이드바는 가장자리를 끌어 넓이를 바꾸고, `⌘B`·`⌥⌘B`로 접습니다.
+좌우 사이드바는 가장자리를 끌어 넓이를 바꾸고, `⌘B`·`⌥⌘B`로 접어요.
 
 ## 목차
 

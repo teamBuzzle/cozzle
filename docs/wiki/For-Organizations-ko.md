@@ -29,9 +29,9 @@ sources:
 
 # 조직에서 쓰기
 
-여러 컴퓨터에 cozzle을 배포하는 IT·보안 담당자를 위한 페이지입니다. 관리 정책으로 설정을 고정하는 법, 로컬 감사 기록을 모으는 법, 프록시와 회사 루트 인증서 환경에서 cozzle이 어떻게 동작하는지 다룹니다.
+여러 컴퓨터에 cozzle을 배포하는 IT·보안 담당자를 위한 페이지예요. 관리 정책으로 설정을 고정하는 법, 로컬 감사 기록을 모으는 법, 프록시와 회사 루트 인증서 환경에서 cozzle이 어떻게 동작하는지 다뤄요.
 
-예: macOS 구성 프로필로 모든 사람의 자동 업데이트와 저장된 로그인을 끄고([아래](#macos-구성-프로필)), 한 컴퓨터에서 확인합니다.
+예: macOS 구성 프로필로 모든 사람의 자동 업데이트와 저장된 로그인을 끄고([아래](#macos-구성-프로필)), 한 컴퓨터에서 확인해요.
 
 ```sh
 cozzle settings --scope policy
@@ -39,41 +39,41 @@ cozzle settings --scope policy
 
 ## 관리 정책
 
-정책은 IT가 정합니다. cozzle은 읽기만 하고 쓰지 않으며, 사용자가 덮어쓸 수 없습니다.[^policy]
+정책은 IT가 정해요. cozzle은 읽기만 하고 쓰지 않으며, 사용자가 덮어쓸 수 없어요.[^policy]
 
 - 우선순위: **정책 > 사용자 설정 > 프로젝트 설정**.
-- 설정 화면에서 정책이 정한 줄은 정해진 값을 보이고 바꿀 수 없으며 **조직에서 관리함**이 붙습니다. 정책이 확장이나 저장된 로그인을 끄면 그 패널에도 같은 표시가 나옵니다.
-- `cozzle settings`(범위 없이)는 실제 값을 보이고 끝에 `managed`로 정책이 정한 키를 붙입니다. `cozzle settings --scope policy`는 정책만 보입니다.
-- 앱을 켤 때와 창이 다시 활성화될 때마다 정책을 읽습니다. 정책이 바뀌어도 다시 켤 필요가 없습니다. 다만 브라우저 확장은 켤 때 올리므로 다시 켜야 합니다.
-- 모든 키는 선택입니다. 모르는 키와 잘못된 값은 무시하고 로그에 남깁니다.
+- 설정 화면에서 정책이 정한 줄은 정해진 값을 보이고 바꿀 수 없으며 **조직에서 관리함**이 붙어요. 정책이 확장이나 저장된 로그인을 끄면 그 패널에도 같은 표시가 나와요.
+- `cozzle settings`(범위 없이)는 실제 값을 보이고 끝에 `managed`로 정책이 정한 키를 붙여요. `cozzle settings --scope policy`는 정책만 보여요.
+- 앱을 켤 때와 창이 다시 활성화될 때마다 정책을 읽어요. 정책이 바뀌어도 다시 켤 필요가 없어요. 다만 브라우저 확장은 켤 때 올리므로 다시 켜야 해요.
+- 모든 키는 선택이에요. 모르는 키와 잘못된 값은 무시하고 로그에 남겨요.
 
 ### 키
 
 | 키 | 형식 | 효과 |
 |---|---|---|
-| `bypassPermissions` | `false` | **권한 확인 없이 실행**을 끈 채로 고정합니다. |
-| `allowedAgents` | 에이전트 id 목록 | 이 에이전트만 연동합니다. cozzle 안내, 권한 확인 생략 옵션, 실행 환경 변수를 이들에게만 붙입니다. 나머지는 입력한 그대로 돕니다. id: `claude`, `codex`, `gemini`, `copilot`, `qwen`, `goose`, `amp`, `cursor-agent`, `kiro-cli`, `aider`, `crush`, `opencode`([src/agent_cli.rs](../../src/agent_cli.rs)의 `id`). |
-| `extensions` | `false` | 브라우저 확장을 올리지 않고 설치도 막습니다. 실행 중에 끄면 그 뒤에 여는 브라우저 탭부터 적용되고, 이미 열린 탭은 cozzle을 다시 켜야 확장이 내려갑니다. |
-| `userScripts` | `false` | 사용자 스크립트를 돌리지 않고 설치도 막습니다. |
-| `savedLogins` | `false` | 저장된 로그인을 숨기고, 더할 수 없게 하며, 사용자든 에이전트든 채우지 않습니다. 목록 파일과 키체인 항목은 디스크에 그대로 둡니다. |
-| `updateCheck` | `false` | 자동·수동 업데이트 확인을 모두 막습니다. **업데이트 확인…**은 조직에서 껐다고 알립니다. |
-| `fanOut` | 숫자 | **여러 에이전트로 시도…** 한 번에 띄울 수 있는 에이전트 수(최대 4). `0`이면 끕니다. 에이전트 없는 worktree는 그대로 됩니다. |
-| `editorAgentActions` | `false` | 파일 편집기의 **에이전트로 고치기**와 **에이전트에게 묻기**, 소스 제어에서 변경 댓글 보내기, 실패한 검사·리뷰 댓글을 에이전트에 보내기를 끕니다. |
-| `remoteWorkspaces` | `false` | **원격 폴더 열기…**를 끕니다. 복원되거나 이미 열린 원격 워크스페이스도 연결하지 않고, 그 줄에 **조직에서 끈 기능입니다**가 나옵니다. |
-| `designMode` | `false` | 브라우저 도구 막대의 **디자인 모드**와 `cozzle browser design on`을 끕니다. 정책이 오기 전에 고른 요소도 보내지 않습니다. |
-| `agentTabInput` | `false` | 에이전트가 자기가 만들지 않은 터미널 탭에 입력하지 못합니다(`cozzle tab run`, `send`, `clear`). 요청 카드도 띄우지 않고 명령이 실패합니다. 자기 탭과 자기가 만든 탭은 그대로 씁니다. [다른 탭에 입력하기](Cozzle-CLI-ko.md#다른-탭에-입력하기)를 보세요. |
-| `agentContainers` | `"off"` 또는 `"required"` | [컨테이너 안의 에이전트](Agent-Containers-ko.md): `"off"`는 **컨테이너에서 새 에이전트**를 끕니다. `"required"`는 worktree 에이전트를 컨테이너에서 띄우고, cozzle이 띄우는 에이전트(cozzle 터미널의 `claude`, `codex` 등 에이전트 명령)가 호스트에서 돌지 않게 거절합니다. `command claude`처럼 다른 길로 부른 명령은 막지 않습니다. |
-| `agentLoginConfirm` | `true` | **에이전트가 로그인 정보를 쓸 때 묻기**를 켠 채로 고정하고, 설정의 그 줄을 잠급니다. |
-| `auditLog` | `true` 또는 `false` | [감사 기록](#감사-기록)을 켜거나 끈 채로 고정합니다. |
+| `bypassPermissions` | `false` | **권한 확인 없이 실행**을 끈 채로 고정해요. |
+| `allowedAgents` | 에이전트 id 목록 | 이 에이전트만 연동해요. cozzle 안내, 권한 확인 생략 옵션, 실행 환경 변수를 이들에게만 붙여요. 나머지는 입력한 그대로 돌아가요. id: `claude`, `codex`, `gemini`, `copilot`, `qwen`, `goose`, `amp`, `cursor-agent`, `kiro-cli`, `aider`, `crush`, `opencode`([src/agent_cli.rs](../../src/agent_cli.rs)의 `id`). |
+| `extensions` | `false` | 브라우저 확장을 올리지 않고 설치도 막아요. 실행 중에 끄면 그 뒤에 여는 브라우저 탭부터 적용되고, 이미 열린 탭은 cozzle을 다시 켜야 확장이 내려가요. |
+| `userScripts` | `false` | 사용자 스크립트를 돌리지 않고 설치도 막아요. |
+| `savedLogins` | `false` | 저장된 로그인을 숨기고, 더할 수 없게 하며, 사용자든 에이전트든 채우지 않아요. 목록 파일과 키체인 항목은 디스크에 그대로 둬요. |
+| `updateCheck` | `false` | 자동·수동 업데이트 확인을 모두 막아요. **업데이트 확인…**은 조직에서 껐다고 알려요. |
+| `fanOut` | 숫자 | **여러 에이전트로 시도…** 한 번에 띄울 수 있는 에이전트 수(최대 4). `0`이면 꺼요. 에이전트 없는 worktree는 그대로 돼요. |
+| `editorAgentActions` | `false` | 파일 편집기의 **에이전트로 고치기**와 **에이전트에게 묻기**, 소스 제어에서 변경 댓글 보내기, 실패한 검사·리뷰 댓글을 에이전트에 보내기를 꺼요. |
+| `remoteWorkspaces` | `false` | **원격 폴더 열기…**를 꺼요. 복원되거나 이미 열린 원격 워크스페이스도 연결하지 않고, 그 줄에 **조직에서 끈 기능입니다**가 나와요. |
+| `designMode` | `false` | 브라우저 도구 막대의 **디자인 모드**와 `cozzle browser design on`을 꺼요. 정책이 오기 전에 고른 요소도 보내지 않아요. |
+| `agentTabInput` | `false` | 에이전트가 자기가 만들지 않은 터미널 탭에 입력하지 못해요(`cozzle tab run`, `send`, `clear`). 요청 카드도 띄우지 않고 명령이 실패해요. 자기 탭과 자기가 만든 탭은 그대로 써요. [다른 탭에 입력하기](Cozzle-CLI-ko.md#다른-탭에-입력하기)를 보세요. |
+| `agentContainers` | `"off"` 또는 `"required"` | [컨테이너 안의 에이전트](Agent-Containers-ko.md): `"off"`는 **컨테이너에서 새 에이전트**를 꺼요. `"required"`는 worktree 에이전트를 컨테이너에서 띄우고, cozzle이 띄우는 에이전트(cozzle 터미널의 `claude`, `codex` 등 에이전트 명령)가 호스트에서 돌지 않게 거절해요. `command claude`처럼 다른 길로 부른 명령은 막지 않아요. |
+| `agentLoginConfirm` | `true` | **에이전트가 로그인 정보를 쓸 때 묻기**를 켠 채로 고정하고, 설정의 그 줄을 잠가요. |
+| `auditLog` | `true` 또는 `false` | [감사 기록](#감사-기록)을 켜거나 끈 채로 고정해요. |
 | `auditLogPath` | 절대 경로 | 감사 기록을 쓸 파일. |
 
-스위치는 더 엄격한 값만 받습니다. 정책의 `"updateCheck": true`와 `"agentLoginConfirm": false`는 무시합니다.
+스위치는 더 엄격한 값만 받아요. 정책의 `"updateCheck": true`와 `"agentLoginConfirm": false`는 무시해요.
 
-업데이트 채널이나 버전 고정은 정책 키가 아닙니다. 버전을 관리하려면 `updateCheck`를 `false`로 두고 원하는 버전을 소프트웨어 배포 도구로 까세요.
+업데이트 채널이나 버전 고정은 정책 키가 아니에요. 버전을 관리하려면 `updateCheck`를 `false`로 두고 원하는 버전을 소프트웨어 배포 도구로 까세요.
 
 ### macOS 구성 프로필
 
-cozzle은 번들 id `tools.buzzle.cozzle`의 관리 환경설정을 CFPreferences로 읽습니다. macOS가 강제(forced)라고 알려 주는 키만 쓰므로, 누군가 `defaults write`로 쓴 값은 무시합니다. 기기 관리 서비스의 구성 프로필(도메인 `tools.buzzle.cozzle` 사용자 지정 설정)로 내려 주거나, 시험할 때는 아래 프로필을 직접 설치하세요.
+cozzle은 번들 id `tools.buzzle.cozzle`의 관리 환경설정을 CFPreferences로 읽어요. macOS가 강제(forced)라고 알려 주는 키만 쓰므로, 누군가 `defaults write`로 쓴 값은 무시해요. 기기 관리 서비스의 구성 프로필(도메인 `tools.buzzle.cozzle` 사용자 지정 설정)로 내려 주거나, 시험할 때는 아래 프로필을 직접 설치하세요.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -110,11 +110,11 @@ cozzle은 번들 id `tools.buzzle.cozzle`의 관리 환경설정을 CFPreference
 </plist>
 ```
 
-식별자와 UUID는 조직의 것으로 바꾸세요. 값은 `/Library/Managed Preferences/`에 들어가며 `defaults read "/Library/Managed Preferences/tools.buzzle.cozzle"`로 볼 수 있습니다.
+식별자와 UUID는 조직의 것으로 바꾸세요. 값은 `/Library/Managed Preferences/`에 들어가며 `defaults read "/Library/Managed Preferences/tools.buzzle.cozzle"`로 볼 수 있어요.
 
 ### Windows 레지스트리
 
-cozzle은 `HKLM\Software\Policies\Buzzle\cozzle`을 `reg query`로 읽습니다. 그룹 정책 기본 설정이나 기기 관리 서비스로 정하세요.
+cozzle은 `HKLM\Software\Policies\Buzzle\cozzle`을 `reg query`로 읽어요. 그룹 정책 기본 설정이나 기기 관리 서비스로 정하세요.
 
 | 값 | 형식 |
 |---|---|
@@ -138,7 +138,7 @@ Windows Registry Editor Version 5.00
 
 ### Linux 정책 파일
 
-cozzle은 `/etc/cozzle/policy.json`을 읽습니다. 파일과 `/etc/cozzle` 폴더가 모두 root 소유이고 그룹·다른 사용자가 쓸 수 없을 때만 씁니다. 아니면 무시하고 까닭을 로그에 남깁니다.
+cozzle은 `/etc/cozzle/policy.json`을 읽어요. 파일과 `/etc/cozzle` 폴더가 모두 root 소유이고 그룹·다른 사용자가 쓸 수 없을 때만 써요. 아니면 무시하고 까닭을 로그에 남겨요.
 
 ```sh
 sudo mkdir -p /etc/cozzle
@@ -156,19 +156,19 @@ sudo chown -R root:root /etc/cozzle
 sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 ```
 
-감사 기록 폴더는 cozzle을 쓰는 사용자가 쓸 수 있어야 합니다.
+감사 기록 폴더는 cozzle을 쓰는 사용자가 쓸 수 있어야 해요.
 
 ## 감사 기록
 
-감사 기록은 에이전트가 cozzle에서 한 일을 이 컴퓨터에만 남깁니다. 기본은 꺼짐입니다. 설정 → 에이전트 → **감사 기록**(`"auditLog": true`)으로 켜거나 `auditLog` 정책으로 고정하세요.[^audit]
+감사 기록은 에이전트가 cozzle에서 한 일을 이 컴퓨터에만 남겨요. 기본은 꺼짐이에요. 설정 → 에이전트 → **감사 기록**(`"auditLog": true`)으로 켜거나 `auditLog` 정책으로 고정하세요.[^audit]
 
-- 파일: `~/.config/cozzle/audit.jsonl`, 또는 `auditLogPath`(정책이 먼저, 그다음 사용자 설정). 폴더는 0700, 파일은 0600으로 만듭니다. 파일 자리에 있는 링크는 따라가지 않습니다.
-- 돌려쓰기: 파일이 10 MB를 넘게 되면 `audit.jsonl.1`이 되고, 예전 파일은 `.5`까지 밀리며, 가장 오래된 것은 지웁니다.
-- 어디로도 보내지 않습니다. 로그 수집 도구로 파일을 가져가세요.
+- 파일: `~/.config/cozzle/audit.jsonl`, 또는 `auditLogPath`(정책이 먼저, 그다음 사용자 설정). 폴더는 0700, 파일은 0600으로 만들어요. 파일 자리에 있는 링크는 따라가지 않아요.
+- 돌려쓰기: 파일이 10 MB를 넘게 되면 `audit.jsonl.1`이 되고, 예전 파일은 `.5`까지 밀리며, 가장 오래된 것은 지워요.
+- 어디로도 보내지 않아요. 로그 수집 도구로 파일을 가져가세요.
 
 ### 이벤트 형식
 
-한 줄에 JSON 객체 하나입니다.
+한 줄에 JSON 객체 하나예요.
 
 ```json
 {"ts":"2026-12-03T09:15:02.123Z","workspace":"/Users/me/src/app","tab":12,"actor":{"kind":"agent","agent":"claude"},"event":"cli","detail":{"args":["browser","fill","e12","redacted"]}}
@@ -201,8 +201,8 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 
 ### 절대 남기지 않는 것
 
-- 비밀번호, 일회용 코드, 2단계 인증 비밀값. 저장된 로그인 이벤트에는 사이트와 계정만 남습니다.
-- 입력하거나 채운 글: `browser fill`·`browser type`의 글, `browser eval` 스크립트, `browser call` 인자, `tab send`·`tab run`의 글, `--text`·`--prompt`·`--run`과 이름에 password·secret·token·key가 든 옵션의 값. 모두 `"redacted"`로 바꿉니다.
+- 비밀번호, 일회용 코드, 2단계 인증 비밀값. 저장된 로그인 이벤트에는 사이트와 계정만 남아요.
+- 입력하거나 채운 글: `browser fill`·`browser type`의 글, `browser eval` 스크립트, `browser call` 인자, `tab send`·`tab run`의 글, `--text`·`--prompt`·`--run`과 이름에 password·secret·token·key가 든 옵션의 값. 모두 `"redacted"`로 바꿔요.
 - 주소의 사용자 정보, 쿼리, 조각(`https://host/path`만 남김).
 - 코드, 질문, 프롬프트, 권한 요청의 명령 줄.
 
@@ -210,19 +210,19 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 
 ### 터미널
 
-터미널은 앱의 환경을 그대로 받습니다. `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`(소문자 포함)와 `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`도 그대로입니다. 로그인 셸은 셸 시작 파일도 읽으므로 거기 둔 값도 보통의 터미널처럼 적용됩니다.[^pty-client]
+터미널은 앱의 환경을 그대로 받아요. `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`(소문자 포함)와 `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`도 그대로예요. 로그인 셸은 셸 시작 파일도 읽으므로 거기 둔 값도 보통의 터미널처럼 적용돼요.[^pty-client]
 
 ### 앱이 직접 보내는 요청
 
-cozzle이 스스로 보내는 요청은 업데이트 확인과 아바타뿐이고 둘 다 `curl`을 씁니다([보안과 개인정보](Security-and-Privacy-ko.md#밖으로-나가는-네트워크-요청) 참고).[^proxy]
+cozzle이 스스로 보내는 요청은 업데이트 확인과 아바타뿐이고 둘 다 `curl`을 써요([보안과 개인정보](Security-and-Privacy-ko.md#밖으로-나가는-네트워크-요청) 참고).[^proxy]
 
-- `HTTPS_PROXY`나 `ALL_PROXY`가 있으면 `curl`이 그것(과 `NO_PROXY`)을 씁니다.
-- 이 값 없이 Dock에서 앱을 열었으면, 실행마다 한 번 macOS 시스템 프록시(`scutil --proxy`)를 읽어 HTTPS 프록시(없으면 SOCKS 프록시)를 `--proxy`로, 예외 목록을 `--noproxy`로 넘깁니다. 프록시 자동 구성(PAC) 파일은 해석하지 않으니 HTTPS 프록시도 함께 정하세요.
-- macOS의 `/usr/bin/curl`은 시스템 신뢰 저장소로 인증서를 확인하므로, 시스템 키체인에 설치한(예: 구성 프로필로) 회사 루트 인증서를 믿습니다. Windows의 `curl.exe`는 Windows 인증서 저장소를 씁니다. Linux의 `curl`은 배포판 CA 묶음을 쓰고, `CURL_CA_BUNDLE`·`SSL_CERT_FILE`이 있으면 그것을 씁니다.
+- `HTTPS_PROXY`나 `ALL_PROXY`가 있으면 `curl`이 그것(과 `NO_PROXY`)을 써요.
+- 이 값 없이 Dock에서 앱을 열었으면, 실행마다 한 번 macOS 시스템 프록시(`scutil --proxy`)를 읽어 HTTPS 프록시(없으면 SOCKS 프록시)를 `--proxy`로, 예외 목록을 `--noproxy`로 넘겨요. 프록시 자동 구성(PAC) 파일은 해석하지 않으니 HTTPS 프록시도 함께 정하세요.
+- macOS의 `/usr/bin/curl`은 시스템 신뢰 저장소로 인증서를 확인하므로, 시스템 키체인에 설치한(예: 구성 프로필로) 회사 루트 인증서를 믿어요. Windows의 `curl.exe`는 Windows 인증서 저장소를 써요. Linux의 `curl`은 배포판 CA 묶음을 쓰고, `CURL_CA_BUNDLE`·`SSL_CERT_FILE`이 있으면 그것을 써요.
 
 ### 브라우저 탭
 
-브라우저 탭은 시스템 웹 뷰를 쓰므로 환경 변수가 아니라 운영체제의 프록시 설정(PAC 포함)과 인증서 저장소를 따릅니다.
+브라우저 탭은 시스템 웹 뷰를 쓰므로 환경 변수가 아니라 운영체제의 프록시 설정(PAC 포함)과 인증서 저장소를 따라요.
 
 [^policy]: [src/policy.rs](../../src/policy.rs), [src/settings.rs](../../src/settings.rs)
 [^audit]: [src/audit.rs](../../src/audit.rs)
