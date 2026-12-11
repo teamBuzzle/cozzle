@@ -1490,8 +1490,11 @@ impl CozzleApp {
             }
             "device" => match args.word(2).and_then(Device::parse) {
                 Some(device) => {
-                    browser.update(cx, |b, cx| b.set_device(device, cx));
-                    Answer::Now(Ok(json!({ "device": device.name() })))
+                    let width = browser.update(cx, |b, cx| {
+                        b.set_device(device, cx);
+                        b.viewport_width()
+                    });
+                    Answer::Now(Ok(json!({ "device": device.name(), "width": width })))
                 }
                 None => Answer::Now(Err("device <fit|mobile|tablet|pc|tv>".into())),
             },

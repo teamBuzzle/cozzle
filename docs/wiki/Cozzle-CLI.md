@@ -216,7 +216,7 @@ cozzle browser ask "<what to do>" [--until <css|ref|text:words> | --url <pattern
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # wait like open
-cozzle browser device <fit|mobile|tablet|pc|tv>
+cozzle browser device <fit|mobile|tablet|pc|tv>  # prints the page's CSS width
 cozzle browser extensions               # installed extensions and user scripts
 ```
 

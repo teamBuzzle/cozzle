@@ -168,7 +168,7 @@ cozzle browser open <url> [--split] [--new] [--name <name>] [--focus]  # url may
 cozzle browser back | forward | reload    # wait like open; back/forward fail when there is no history entry
 cozzle browser info                       # url of the page shown now (not a load still in progress), title
 cozzle browser tabs                       # id, url, title, visible, opener
-cozzle browser device <fit|mobile|tablet|pc|tv>
+cozzle browser device <fit|mobile|tablet|pc|tv>  # CSS viewport size, also for a tab not in view; prints the page's CSS width
 cozzle browser snapshot [--max 300]       # visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames; pageTools (WebMCP), savedLogin
 cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path; --full: whole page up to 16000px
 cozzle browser text [--max 8000]          # page text incl. same-origin iframes
