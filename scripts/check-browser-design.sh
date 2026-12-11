@@ -49,7 +49,7 @@ wait_file() {
   done
 }
 state() { send 'draw' 'wait 300' 'draw' "dump $tmp/out/$1.json"; wait_file "$tmp/out/$1.json"; }
-ep=$tmp/run/cozzle/app.json
+ep=$tmp/run/cozzle/app-$pid.json
 wait_file "$ep"
 cli() {
   COZZLE_ADDR=$(jq -r .addr "$ep") COZZLE_TOKEN=$(jq -r .token "$ep") COZZLE_PID=$pid \

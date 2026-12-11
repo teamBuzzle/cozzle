@@ -217,29 +217,46 @@ pub fn read_token() -> Option<String> {
     (token.len() == 64).then_some(token)
 }
 
-/// 지금 켜진 앱의 CLI 통로(주소·토큰). 앱을 다시 켜면 포트와 토큰이 바뀌는데, 호스트에 살아 있던 셸은
-/// 옛 값을 환경 변수로 쥐고 있다. 그래서 앱이 켤 때마다 이 파일에 적고, CLI는 옛 값이 안 통하면 여기서 다시 찾는다.
+/// The running app's CLI channel (address and token). A restart changes both, while shells kept by the
+/// host still hold the old values in their environment, so each app writes its own file here
+/// (`app-<pid>.json`) and the CLI looks the app up when the old values fail. One file per app, so a
+/// second app (a source build, a test) neither overwrites another's nor deletes it when it quits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Endpoint {
     pub addr: String,
     pub token: String,
     pub pid: u32,
-    /// 앱이 켜진 때(유닉스 초).
+    /// When the app started (Unix seconds).
     pub started: u64,
 }
 
-const ENDPOINT: &str = "app.json";
-/// 앱 파일의 크기 상한. 이보다 크면 읽지 않는다.
+/// The one shared file older versions wrote; removed when an app writes its own.
+const LEGACY_ENDPOINT: &str = "app.json";
+/// Files larger than this are not read.
 const MAX_ENDPOINT: u64 = 4096;
 
-/// 앱 파일을 사용자 폴더(0700)에 0600으로 원자적으로 쓴다.
+fn endpoint_name(pid: u32) -> String {
+    format!("app-{pid}.json")
+}
+
+/// The pid in an app file name, which is exactly `app-<digits>.json`.
+fn endpoint_pid(name: &str) -> Option<u32> {
+    let digits = name.strip_prefix("app-")?.strip_suffix(".json")?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// Writes this app's file atomically, mode 0600, in the user folder (0700).
 pub fn write_endpoint(endpoint: &Endpoint) -> io::Result<()> {
     write_endpoint_in(&private_dir()?, endpoint)
 }
 
 pub fn write_endpoint_in(dir: &std::path::Path, endpoint: &Endpoint) -> io::Result<()> {
     check_private(dir)?;
-    let part = dir.join(format!("{ENDPOINT}.{}.part", std::process::id()));
+    let name = endpoint_name(endpoint.pid);
+    let part = dir.join(format!("{name}.part"));
     let _ = std::fs::remove_file(&part);
     let body = serde_json::json!({
         "addr": endpoint.addr,
@@ -257,29 +274,61 @@ pub fn write_endpoint_in(dir: &std::path::Path, endpoint: &Endpoint) -> io::Resu
     let written = options
         .open(&part)
         .and_then(|mut file| file.write_all(body.to_string().as_bytes()))
-        .and_then(|()| std::fs::rename(&part, dir.join(ENDPOINT)));
+        .and_then(|()| std::fs::rename(&part, dir.join(&name)));
     if written.is_err() {
         let _ = std::fs::remove_file(&part);
+        return written;
     }
-    written
+    remove_ended_endpoints(dir, endpoint.pid);
+    Ok(())
 }
 
-/// 지금 켜진 앱. 폴더·파일이 내 것이고 남이 못 열며(0700·0600) 링크가 아니고, 주소가 이 컴퓨터(루프백)이며,
-/// 적힌 앱이 살아 있을 때만 믿는다. 하나라도 어긋나면 None(고쳐 쓰지 않는다).
+/// Removes the files of apps that ended without removing theirs (crash, kill), and the legacy file.
+fn remove_ended_endpoints(dir: &std::path::Path, mine: u32) {
+    let _ = std::fs::remove_file(dir.join(LEGACY_ENDPOINT));
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let pid = entry.file_name().to_str().and_then(endpoint_pid);
+        if pid.is_some_and(|pid| pid != mine && !alive(pid)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The running app: of the app files that pass the checks (folder and file are mine, nobody else can
+/// open them (0700, 0600), neither is a link, the address is loopback, the name's pid is the file's),
+/// the newest-started one whose process is alive. None if there is none (nothing is repaired).
 pub fn read_endpoint() -> Option<Endpoint> {
-    read_endpoint_file(&dir()?).filter(|e| alive(e.pid))
+    let dir = dir()?;
+    check_private(&dir).ok()?;
+    newest_endpoint(&dir, read_endpoint_file, alive)
+}
+
+fn newest_endpoint(
+    dir: &std::path::Path,
+    read: impl Fn(&std::path::Path) -> Option<Endpoint>,
+    alive: impl Fn(u32) -> bool,
+) -> Option<Endpoint> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_str().and_then(endpoint_pid)?;
+            read(&entry.path()).filter(|e| e.pid == pid && alive(pid))
+        })
+        .max_by_key(|e| (e.started, e.pid))
 }
 
 #[cfg(unix)]
-fn read_endpoint_file(dir: &std::path::Path) -> Option<Endpoint> {
-    read_endpoint_in(dir, my_uid())
+fn read_endpoint_file(path: &std::path::Path) -> Option<Endpoint> {
+    read_endpoint_at(path, my_uid())
 }
 
 #[cfg(windows)]
-fn read_endpoint_file(dir: &std::path::Path) -> Option<Endpoint> {
-    check_private(dir).ok()?;
-    let path = dir.join(ENDPOINT);
-    let meta = std::fs::symlink_metadata(&path).ok()?;
+fn read_endpoint_file(path: &std::path::Path) -> Option<Endpoint> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || is_reparse(&meta) {
         return None;
     }
@@ -292,15 +341,21 @@ fn read_endpoint_file(dir: &std::path::Path) -> Option<Endpoint> {
     parse_endpoint(&text)
 }
 
-/// 검사만 하고 앱이 살아 있는지는 보지 않는다.
+/// Checks the folder for `uid` and returns its newest app file, without asking whether the app is alive.
 #[cfg(unix)]
 pub fn read_endpoint_in(dir: &std::path::Path, uid: u32) -> Option<Endpoint> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     check_dir(dir, uid).ok()?;
+    newest_endpoint(dir, |path| read_endpoint_at(path, uid), |_| true)
+}
+
+/// One app file, if it is a regular file (not a link) owned by `uid` that nobody else can open.
+#[cfg(unix)]
+fn read_endpoint_at(path: &std::path::Path, uid: u32) -> Option<Endpoint> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(dir.join(ENDPOINT))
+        .open(path)
         .ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
@@ -330,12 +385,10 @@ fn parse_endpoint(text: &str) -> Option<Endpoint> {
     })
 }
 
-/// 끝날 때 앱 파일을 지운다. 그새 다른(새로 켠) 앱이 적었으면 두고 간다.
+/// Removes this app's file when it quits. Other apps' files stay.
 pub fn remove_endpoint(pid: u32) {
-    let Some(dir) = dir() else { return };
-    // ponytail: 읽고 지우는 사이에 새 앱이 쓰면 그 파일을 지울 수 있다. 새 앱은 켜는 데 그보다 훨씬 오래 걸린다.
-    if read_endpoint_file(&dir).is_some_and(|e| e.pid == pid) {
-        let _ = std::fs::remove_file(dir.join(ENDPOINT));
+    if let Some(dir) = dir() {
+        let _ = std::fs::remove_file(dir.join(endpoint_name(pid)));
     }
 }
 
@@ -431,7 +484,7 @@ mod tests {
             started: 9,
         };
         write_endpoint_in(&dir, &ep).unwrap();
-        assert_eq!(read_endpoint_file(&dir), Some(ep));
+        assert_eq!(read_endpoint_file(&dir.join(endpoint_name(ep.pid))), Some(ep));
         assert!(alive(std::process::id()) && !alive(0) && !alive(u32::MAX));
         assert_eq!(parse_endpoint(r#"{"addr":"10.0.0.1:80","token":"ab","pid":1}"#), None);
         assert_eq!(parse_endpoint(r#"{"addr":"127.0.0.1:80","token":"a b","pid":1}"#), None);
@@ -512,7 +565,7 @@ mod tests {
         assert!(write_endpoint_in(&dir, &ep).is_err());
         set(&dir, 0o700);
         write_endpoint_in(&dir, &ep).unwrap();
-        let file = dir.join(ENDPOINT);
+        let file = dir.join(endpoint_name(ep.pid));
         assert_eq!(mode(&file), 0o600);
         assert_eq!(read_endpoint_in(&dir, me), Some(ep.clone()));
         assert!(alive(std::process::id()) && !alive(0) && !alive(u32::MAX));
@@ -543,9 +596,59 @@ mod tests {
             r#"{"addr":"127.0.0.1:80","token":"a b","pid":1}"#,
             r#"{"addr":"127.0.0.1:80","token":"","pid":1}"#,
         ] {
+            // Named for the pid it holds, so only the address or token can be what refuses it.
+            let file = dir.join(endpoint_name(1));
             std::fs::write(&file, body).unwrap();
             set(&file, 0o600);
             assert_eq!(read_endpoint_in(&dir, me), None, "{body}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two apps at once (a source build next to the installed one): each has its own file, so the
+    /// second neither hides the first once it ends nor deletes the first's file when it quits.
+    #[cfg(unix)]
+    #[test]
+    fn each_app_has_its_own_file_and_the_newest_live_one_wins() {
+        let dir = std::env::temp_dir().join(format!("cozzle-endpoints-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let app = |pid, started, port| Endpoint {
+            addr: format!("127.0.0.1:{port}"),
+            token: "ab12".into(),
+            pid,
+            started,
+        };
+        let read = |alive: &dyn Fn(u32) -> bool| {
+            newest_endpoint(&dir, |p| read_endpoint_at(p, my_uid()), alive)
+        };
+        // Two live processes of this user stand for the two apps.
+        let (me, parent) = (std::process::id(), std::os::unix::process::parent_id());
+        let (first, second) = (app(parent, 1, 4001), app(me, 2, 4002));
+        // An older version's single file goes once an app writes its own.
+        std::fs::write(dir.join(LEGACY_ENDPOINT), "{}").unwrap();
+        write_endpoint_in(&dir, &first).unwrap();
+        assert!(!dir.join(LEGACY_ENDPOINT).exists());
+        write_endpoint_in(&dir, &second).unwrap();
+        assert!(dir.join(endpoint_name(parent)).exists(), "a live app's file stays");
+        assert_eq!(read(&|_| true), Some(second.clone()), "the newest app");
+        // The second app ended (killed, so its file stayed): the first is found, not nothing.
+        assert_eq!(read(&|pid| pid == parent), Some(first.clone()));
+        assert_eq!(read(&|_| false), None);
+        // Writing tidies files of ended apps (`u32::MAX` is never a live pid).
+        std::fs::write(dir.join(endpoint_name(u32::MAX)), "{}").unwrap();
+        write_endpoint_in(&dir, &second).unwrap();
+        assert!(!dir.join(endpoint_name(u32::MAX)).exists());
+        // The second app quits: only its own file goes.
+        std::fs::remove_file(dir.join(endpoint_name(me))).unwrap();
+        assert_eq!(read(&|_| true), Some(first.clone()));
+        // A file whose name names another pid is not trusted.
+        std::fs::rename(dir.join(endpoint_name(parent)), dir.join(endpoint_name(me))).unwrap();
+        assert_eq!(read(&|_| true), None);
+        assert_eq!(endpoint_pid("app-12.json"), Some(12));
+        for name in ["app.json", "app-.json", "app-1a.json", "app-1.json.part", "xapp-1.json"] {
+            assert_eq!(endpoint_pid(name), None, "{name}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

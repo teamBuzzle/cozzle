@@ -95,10 +95,33 @@ fn stale_env_falls_back_to_the_app_file() {
     assert_eq!(app.join().unwrap()["token"], "beef");
     drop(old_app);
 
+    // A second app started later and was killed, leaving its file: the CLI still reaches the live app
+    // instead of failing on the dead one (the bug where every command in a kept terminal failed).
+    let (addr, app) = fake_app();
+    write(&addr);
+    let killed = i32::MAX as u32;
+    let (killed_addr, killed_app) = fake_app();
+    pty_proto::write_endpoint_in(
+        &dir,
+        &pty_proto::Endpoint {
+            addr: killed_addr,
+            token: "dead".into(),
+            pid: killed,
+            started: 2,
+        },
+    )
+    .unwrap();
+    let out = cli(&root, &dead_addr(), &killed.to_string());
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(app.join().unwrap()["token"], "beef");
+    drop(killed_app);
+    let _ = std::fs::remove_file(dir.join(format!("app-{killed}.json")));
+
     // 남이 읽을 수 있는 앱 파일은 믿지 않는다: 다시 보내지 않고 연결 실패로 끝난다.
     let (addr, _app) = fake_app();
     write(&addr);
-    std::fs::set_permissions(dir.join("app.json"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let file = dir.join(format!("app-{}.json", std::process::id()));
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
     let out = cli(&root, &dead_addr(), &std::process::id().to_string());
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);

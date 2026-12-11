@@ -43,7 +43,7 @@ All state is on the user's computer; none is sent anywhere. The full table is in
 - `~/.config/cozzle/`: `settings.json`, `session.json` (workspaces, tabs, addresses), `logins.json` (no passwords), `logins.vault` (Linux and Windows only, encrypted), extensions and user scripts.
 - Passwords and two-factor secrets on macOS: the Keychain, service `Cozzle Browser Login`.
 - `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`: agent state files, mode 600, deleted after 7 days.
-- Terminal host socket and token, and the app file (`app.json`, address and token): a mode 700 folder (`$XDG_RUNTIME_DIR/cozzle` or `~/Library/Caches/cozzle/pty`), files mode 600.
+- Terminal host socket and token, and each app's file (`app-<pid>.json`, address and token): a mode 700 folder (`$XDG_RUNTIME_DIR/cozzle` or `~/Library/Caches/cozzle/pty`), files mode 600.
 - `~/.cache/cozzle/`: avatars and the per-user `cozzle` command link.
 - Browser cookies and site data: the operating system's web view store.
 - A project's own `.cozzle/settings.json`, `.cozzle/launch.json`, `.devcontainer/devcontainer.json` and `.claude/` are repository content, read under the limits below.
