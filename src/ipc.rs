@@ -174,8 +174,12 @@ fn bin_dir(cli: &Path) -> Option<PathBuf> {
     // 다른 사용자가 미리 만들어 둘 수 있는 공용 임시 폴더 대신 홈 아래 사용자 전용 폴더를 쓴다.
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     let base = PathBuf::from(home).join(".cache/cozzle");
+    // Shells in a running terminal host outlive their app and keep its folder on PATH, so an ended
+    // app's folder goes only when no host could still hold such a shell.
     #[cfg(unix)]
-    remove_stale_bins(&base);
+    if !host_running() {
+        remove_stale_bins(&base);
+    }
     let dir = base.join(format!("bin-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
     #[cfg(unix)]
@@ -212,6 +216,15 @@ fn bin_dir(cli: &Path) -> Option<PathBuf> {
 
 /// 터미널 프로그램이 링크를 열 때 부르는 `$BROWSER` 이름. Claude Code 등이 `$BROWSER <주소>`로 연다.
 pub const BROWSER_LINK: &str = "cozzle-browser";
+
+/// Whether a terminal host listens on this user's socket. A bare connection says nothing to it; the host
+/// drops a connection that sends no greeting.
+#[cfg(unix)]
+fn host_running() -> bool {
+    crate::pty_proto::socket_path()
+        .is_some_and(|socket| std::os::unix::net::UnixStream::connect(socket).is_ok())
+}
+
 /// 끝난 앱이 남긴 `bin-<pid>` 폴더를 지운다. 끝날 때 지우는 것과 달리 충돌·강제 종료 뒤에도 치워진다.
 #[cfg(unix)]
 fn remove_stale_bins(base: &Path) {

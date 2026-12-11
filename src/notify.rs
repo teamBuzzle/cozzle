@@ -502,7 +502,7 @@ pub mod windows {
     }
 
     /// `cozzle.exe --notification <link>`, started by Windows for a toast click: hands the link to the
-    /// running app (its address and token are in `app.json`, as for the `cozzle` command) and says
+    /// running app (its address and token are in its `app-<pid>.json`, as for the `cozzle` command) and says
     /// whether an app answered. If none did, this process starts cozzle as usual.
     pub fn forward(link: &str) -> bool {
         use std::io::{BufRead, Write};

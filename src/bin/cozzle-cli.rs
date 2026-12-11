@@ -469,11 +469,7 @@ fn call_app(
         body["secret"] = secret;
     }
     // 셸을 띄운 앱이 끝났으면(앱을 다시 켰으면) 그 주소에 보내지 않는다. 그 포트를 이제 누가 열었을지 모른다.
-    let gone = std::env::var("COZZLE_PID")
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .is_some_and(|pid| !app_alive(pid));
-    let mut response = if gone {
+    let mut response = if shell_app_gone() {
         Err(std::io::ErrorKind::ConnectionRefused.into())
     } else {
         send(addr, &body)
@@ -545,6 +541,14 @@ fn read_reply(reader: impl std::io::Read, max: u64) -> std::io::Result<Value> {
 /// 지금 켜진 앱의 주소와 토큰(사용자 전용 앱 파일). 검사를 하나라도 못 넘으면 None.
 fn discover() -> Option<(String, String)> {
     pty_proto::read_endpoint().map(|e| (e.addr, e.token))
+}
+
+/// Whether the app that started this shell (`COZZLE_PID`) has ended, so its address is stale.
+fn shell_app_gone() -> bool {
+    std::env::var("COZZLE_PID")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .is_some_and(|pid| !app_alive(pid))
 }
 
 fn app_alive(pid: u32) -> bool {
@@ -1211,13 +1215,9 @@ fn checkpoint_app(prompt: &str) {
         return;
     };
     let line: String = prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect();
-    let body = json!({
-        "token": token,
-        "tab": std::env::var("COZZLE_TAB").ok(),
-        "term": std::env::var("COZZLE_TERM").ok(),
-        "args": ["checkpoint", "take", "--prompt", line],
-    });
-    let _ = send(&addr, &body);
+    // `call_app` finds the running app when this shell outlived the one that started it.
+    let args = ["checkpoint", "take", "--prompt", &line].map(str::to_owned);
+    let _ = call_app(&addr, &token, &args, None);
 }
 
 /// Tells the app that requests this hook event settled, so their cards go even when Claude Code keeps
@@ -1229,21 +1229,10 @@ fn settle_app(settle: &agent_ask::Settle) {
     let (Ok(addr), Ok(token)) = (std::env::var("COZZLE_ADDR"), std::env::var("COZZLE_TOKEN")) else {
         return;
     };
-    // The sending terminal, so only requests asked in this tab settle.
-    let mut body = json!({
-        "token": token,
-        "tab": std::env::var("COZZLE_TAB").ok(),
-        "term": std::env::var("COZZLE_TERM").ok(),
-        "args": ["ask-done", settle.to_json().to_string()],
-    });
-    if send(&addr, &body).is_ok_and(|r| r["code"] != "token") {
-        return;
-    }
-    // The app restarted: send to the running one.
-    if let Some((addr, token)) = discover() {
-        body["token"] = token.into();
-        let _ = send(&addr, &body);
-    }
+    // `call_app` sends the terminal along, so only requests asked in this tab settle, and finds the
+    // running app after a restart.
+    let args = ["ask-done".to_owned(), settle.to_json().to_string()];
+    let _ = call_app(&addr, &token, &args, None);
 }
 
 /// 권한·질문을 앱에 보이고 답을 기다린다. 백그라운드 서브 에이전트의 답만 훅 출력(decision)으로 돌려준다.
@@ -1277,6 +1266,13 @@ fn hold_in_app(ask: &agent_ask::Ask, limit_secs: u64) -> Held {
     let (Ok(mut addr), Ok(mut token)) = (std::env::var("COZZLE_ADDR"), std::env::var("COZZLE_TOKEN")) else {
         return Held::Gone;
     };
+    // Never send the request to the port of an app that has ended: another program may hold it now.
+    if shell_app_gone() {
+        let Some(running) = discover() else {
+            return Held::Gone;
+        };
+        (addr, token) = running;
+    }
     let mut body = json!({
         "tab": std::env::var("COZZLE_TAB").ok(),
         "term": std::env::var("COZZLE_TERM").ok(),

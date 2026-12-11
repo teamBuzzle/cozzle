@@ -128,7 +128,7 @@ Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode도 같은 종류의 훅을 �
 
 - 앱은 `127.0.0.1`(이 컴퓨터 안)의 빈 포트만 열어요. 다른 컴퓨터에서는 닿지 않아요.
 - 요청마다 48자리 무작위 토큰이 맞아야 해요. 토큰은 운영체제 난수로 만들고, cozzle이 연 터미널의 환경 변수로 넘겨요.
-- 다시 켜기를 넘기고 살아남은 터미널이 새 앱을 찾도록 주소와 토큰을 터미널 호스트 폴더(권한 700)의 `app.json`(권한 600, 원자적으로 쓰고 cozzle을 끝내면 지움)에도 적어요. `cozzle` 명령은 폴더와 파일이 본인 것이고 본인만 열 수 있으며 링크가 아니고, 주소가 `127.0.0.1`이고, 앱 프로세스가 살아 있을 때만 이 파일을 써요. 앱이 끝난 옛 주소에는 명령을 보내지 않아요. 토큰은 찍지 않아요. `cozzle status`와 `cozzle settings`에도 나오지 않아요.[^ipc]
+- 다시 켜기를 넘기고 살아남은 터미널이 새 앱을 찾도록 주소와 토큰을 터미널 호스트 폴더(권한 700)에 앱마다 따로 `app-<프로세스 번호>.json`(권한 600, 원자적으로 쓰고 그 cozzle을 끝내면 지움. 끝내지 못하고 멈춘 cozzle의 파일은 다음 cozzle이 켤 때 지움)으로도 적어요. `cozzle` 명령은 폴더와 파일이 본인 것이고 본인만 열 수 있으며 링크가 아니고, 이름의 프로세스 번호가 내용과 같고, 주소가 `127.0.0.1`이고, 앱 프로세스가 살아 있을 때만 그 파일을 쓰며, 그중 가장 나중에 켠 앱을 골라요. 앱은 명령마다 토큰을 그대로 확인해요. 앱이 끝난 옛 주소에는 명령을 보내지 않아요. 토큰은 찍지 않아요. `cozzle status`와 `cozzle settings`에도 나오지 않아요.[^ipc]
 - 요청 한 줄은 4MB까지만 받아요.[^ipc]
 - `cozzle` 명령 링크는 홈 아래 사용자 전용 폴더(`~/.cache/cozzle/bin-<번호>`, 권한 700)에 둬요. 다른 사용자가 미리 만들어 둘 수 있는 공용 임시 폴더는 쓰지 않아요.
 
@@ -219,7 +219,7 @@ macOS에서는 키체인과 코드 서명이 이런 경우를 막아서, macOS�
 | `~/.config/cozzle/browser-session-cookies.plist` | 브라우저 세션 쿠키(macOS). 본인만 읽을 수 있어요(권한 600) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | 설치한 확장·사용자 스크립트와 꺼 둔 목록 |
 | `~/.cache/cozzle/avatars-v2/` | 프로필 이미지. 파일 이름은 이메일의 MD5 해시 |
-| `$XDG_RUNTIME_DIR/cozzle/app.json`, `~/Library/Caches/cozzle/pty/app.json` 또는 `%LOCALAPPDATA%\cozzle\pty\app.json` | 지금 켜진 앱의 CLI 주소·토큰·프로세스 번호·켠 시각(권한 600, 폴더 권한 700). cozzle을 끝내면 지워요 |
+| `$XDG_RUNTIME_DIR/cozzle/app-<pid>.json`, `~/Library/Caches/cozzle/pty/app-<pid>.json` 또는 `%LOCALAPPDATA%\cozzle\pty\app-<pid>.json` | 켜진 앱마다의 CLI 주소·토큰·프로세스 번호·켠 시각(권한 600, 폴더 권한 700). 그 cozzle을 끝내면 지워요 |
 
 브라우저 쿠키와 사이트 데이터는 설정 → 브라우저 → **고급** → **사이트 데이터** → **지우기…**로 한 번에 지워요. 세션 쿠키 파일도 함께 지워져요.
 
