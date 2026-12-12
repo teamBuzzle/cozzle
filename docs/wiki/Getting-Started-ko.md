@@ -32,8 +32,6 @@ sources:
 
 ### Releases에서 받기 (macOS)
 
-[Releases](https://github.com/teamBuzzle/cozzle/releases)가 비어 있으면 아직 첫 릴리스 전이에요. 그때는 [직접 빌드](#직접-빌드하기)하세요.
-
 릴리스 앱은 Apple 실리콘과 Intel에서 모두 도는 유니버설 앱이에요. macOS 12 이상이 필요해요.[^release]
 
 설치 스크립트를 권장해요. `cozzle.app`을 `/Applications`(또는 `~/Applications`)에 넣고 내려받은 파일의 격리 표시를 지워, macOS가 경고 없이 열어요.[^install]

@@ -42,7 +42,7 @@ Or use the dmg:
 3. Open cozzle once. macOS blocks it, because the app is not signed with an Apple Developer ID.
 4. Go to System Settings → Privacy & Security and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
-If Releases is empty, the first release has not been published yet, so build from source. To build and run cozzle for the first time, see [Getting started](Getting-Started.md).
+To build cozzle from source or run it for the first time, see [Getting started](Getting-Started.md).
 
 ## The window
 

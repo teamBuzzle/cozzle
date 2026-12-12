@@ -32,8 +32,6 @@ Follow this page to install cozzle, open your first workspace, and start an agen
 
 ### Download from Releases (macOS)
 
-If [Releases](https://github.com/teamBuzzle/cozzle/releases) is empty, the first release has not been published yet. In that case, [build from source](#build-from-source).
-
 The release app is a universal app for Apple silicon and Intel. It needs macOS 12 or later.[^release]
 
 The recommended way is the install script. It puts `cozzle.app` in `/Applications` (or `~/Applications`) and clears the download quarantine flag, so macOS opens cozzle without a warning:[^install]
