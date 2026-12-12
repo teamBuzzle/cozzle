@@ -718,7 +718,12 @@ fn tabs_an_agent_opens_name_that_agent_as_their_owner(cx: &mut TestAppContext) {
     assert_eq!(owner_of(agent), Value::Null, "the agent's own tab");
     let jump = crate::i18n::tr("app.tab.owner_jump").to_owned();
     let labels = menu_labels(&app, cx, server);
-    assert!(labels[0].contains("Claude Code"), "{labels:?}");
+    let owner_title = app.read(cx, |a, cx| {
+        let (w, t) = a.find_tab(agent).expect("agent tab exists");
+        super::super::tab_label(&a.workspaces[w].tabs[t], cx).to_string()
+    });
+    // Only the owner tab's name and id: no label and no agent kind before it.
+    assert_eq!(labels[0], format!("{owner_title} #{agent}"));
     assert!(labels.contains(&jump));
     // The agent's own terminal shows its agent, with no jump to itself.
     let own = menu_labels(&app, cx, agent);
