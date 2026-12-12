@@ -105,6 +105,7 @@ mod update;
 mod usage;
 mod vim;
 mod webmcp;
+mod webmcp_form;
 mod workspace;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod webkit_env;

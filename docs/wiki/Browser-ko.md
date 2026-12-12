@@ -172,6 +172,8 @@ cozzle browser call search_flights '{"from":"ICN","to":"NRT"}'
 ```
 
 - 도구는 사이트의 단추를 누른 것처럼 페이지 안에서 돌아가요. cozzle은 먼저 입력이 도구 스키마에 맞는지 봐요.
+- `toolname`·`tooldescription` 속성이 있는 폼도 도구예요. 폼의 칸이 도구의 입력이 되고, 칸 설명은 `toolparamdescription`, 칸의 레이블, `aria-description` 순서로 가져와요. 에이전트가 부르면 칸을 채우고 제출 단추에 포커스를 둬요. 내용을 확인하고 제출은 내가 해요. `toolautosubmit`이 있는 폼만 호출이 바로 제출해요.
+- 페이지의 도구 스키마에 문제가 있으면 cozzle이 브라우저 점검 도구처럼 알려 줘요. `toolname`이나 `tooldescription`이 없는 폼, `name`이나 설명이 없는 칸, 잘못된 `pattern`, JSON 객체가 아닌 `registerTool` 스키마가 해당돼요. 에이전트는 `cozzle browser tools`의 `warnings`로 보고, 같은 내용이 페이지 콘솔(개발자 도구와 `cozzle browser console`)에 한 번씩 남아요.
 - 페이지와 같은 origin의 문서·프레임 도구만 보여요. 다른 사이트 프레임의 도구는 보이지 않아요.
 - 도구가 사용자 입력을 기다리면 cozzle이 알림(**페이지 도구가 기다려요**)을 보내고, 에이전트는 10분까지 기다려요.
 - 호출은 `cozzle browser console`에 `[webmcp] call ...`로 남아요.

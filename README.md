@@ -57,6 +57,7 @@ It works with Claude Code, Codex and other terminal agents. ADE stands for Agent
       <ul>
         <li><b>Design Mode</b>: click an element and describe the change; your agent gets its selector, styles and a screenshot.</li>
         <li>Device sizes for mobile, tablet, PC and TV, and page tools (WebMCP) when a site offers them to agents.</li>
+        <li>Page tools also come from forms a site marks for agents: the agent fills the form, and you check it and press submit yourself unless the site lets it submit. When a site's page tools are set up wrong, cozzle lists the problems for the agent and in the page console.</li>
         <li>Saved logins stay in the macOS Keychain, or in an encrypted vault on Linux and Windows. Agents can fill them on the exact site but never see them, and after you sign in by hand a bar offers to save the password.</li>
         <li>Only you can start a passkey request, never an agent. On macOS this needs a build with Apple's passkey entitlement, which current releases do not have.</li>
         <li>When an agent needs you to sign in, enter a code or solve a captcha, the browser tab says so in a bar above the page, with Done and Can't do it buttons, a mark on the tab and a notification with sound.</li>

@@ -232,9 +232,13 @@ cozzle browser extensions               # installed extensions and user scripts
 ### Page tools (WebMCP)
 
 ```
-cozzle browser tools                       # name, title, description, inputSchema, annotations, frame, origin
+cozzle browser tools                       # name, title, description, inputSchema, annotations, frame, origin; warnings
 cozzle browser call <tool> [json-object] [--max 65536]   # runs the tool; returns content (or value)
 ```
+
+- Form tools (`<form toolname tooldescription>`) are listed after registered tools with `form: true` and `autosubmit`. Their `inputSchema` comes from the form's named, enabled fields as a browser derives it (text, date and time, number and range, select, checkbox, radio, color; `required`, `min`, `max`, `step`, `pattern`, options). A name already taken or against the name rules is skipped.
+- `call` on a form tool fills the fields (firing `input` and `change`) and returns `submitted: false` with a `note`; the user submits. With `toolautosubmit` it checks the form's validation, submits it (`SubmitEvent.agentInvoked` is `true`) and returns `submitted: true`, plus the value the page passes to `SubmitEvent.respondWith()`. An unknown field or a value the field does not take fails without changing the form.
+- `warnings` lists schema problems of the tab's origin, up to 50, each with `severity` (`error` or `warning`), `code`, `message`, and `tool` and `element` when known: `missing-tool-name`, `missing-tool-description`, `required-param-missing-name` (errors), `param-missing-name`, `param-missing-description` (warnings), `invalid-pattern` and `invalid-schema` (a `registerTool` schema that does not serialize to a JSON object; the call throws a `TypeError`). Each is also written once to the page console as `WebMCP: ...`.
 
 - Only https and localhost pages have tools. `tools` lists tools of the tab's origin, including same-origin frames (`frame` is the frame number from `snapshot`), up to 100.
 - `call` checks the input against `inputSchema` (`type`, `required`, `enum`, `properties`, `items`, `additionalProperties: false`) before it runs the tool. Input is one JSON object, 64 KB at most; without input the tool gets `{}`.

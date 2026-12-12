@@ -2605,9 +2605,16 @@ async fn webmcp_run(
             .timer(Duration::from_millis(250))
             .await;
     };
-    let tools = crate::webmcp::tools(&listed, &origin);
+    let (tools, warnings) = crate::webmcp::tools(&listed, &origin);
+    if !warnings.is_empty() {
+        // The page console (web inspector and `browser console`) shows each warning once.
+        drop(eval(runtime_call("toolIssues", &[json!(warnings)]), cx));
+    }
     let Some((name, input)) = call else {
         let mut out = json!({ "untrusted": UNTRUSTED, "tools": tools });
+        if !warnings.is_empty() {
+            out["warnings"] = json!(warnings);
+        }
         if !ready {
             out["ready"] = json!(false);
         }
@@ -2638,29 +2645,38 @@ async fn webmcp_run(
             cx,
         )
     });
-    let key = wait_answer(start, timeout, cx).await?["call"].clone();
+    let started = wait_answer(start, timeout, cx).await?;
+    let key = started["call"].clone();
+    // A form tool that fills or submits right away answers in the start reply, before a
+    // submit can navigate the page away.
+    let mut finished = Some(started["finished"].clone()).filter(Value::is_object);
     let begun = std::time::Instant::now();
     let mut deadline = begun + Duration::from_millis(timeout);
     let mut notified = false;
     loop {
-        cx.background_executor()
-            .timer(Duration::from_millis(100))
-            .await;
-        let script = runtime_call("toolPoll", std::slice::from_ref(&key));
-        let now = std::time::Instant::now();
-        let state = match poll(&browser, &script, 1000, cx).await {
-            Poll::Value(value) => value,
-            // 도구가 띄운 대화상자는 페이지 스크립트를 멈춘다. 기다리지 않고 알려 준다.
-            Poll::Dialog(value) => {
-                return Ok(json!({
-                    "dialog": value["dialog"],
-                    "note": "도구가 대화상자를 띄워 페이지가 멈춰 있습니다. `cozzle browser dialog accept|dismiss`로 답하세요",
-                }));
+        let state = match finished.take() {
+            Some(state) => state,
+            None => {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let script = runtime_call("toolPoll", std::slice::from_ref(&key));
+                match poll(&browser, &script, 1000, cx).await {
+                    Poll::Value(value) => value,
+                    // 도구가 띄운 대화상자는 페이지 스크립트를 멈춘다. 기다리지 않고 알려 준다.
+                    Poll::Dialog(value) => {
+                        return Ok(json!({
+                            "dialog": value["dialog"],
+                            "note": "도구가 대화상자를 띄워 페이지가 멈춰 있습니다. `cozzle browser dialog accept|dismiss`로 답하세요",
+                        }));
+                    }
+                    // Not answered within the second: ask again. Any other failure ends the call.
+                    Poll::Failed(error) if error == SCRIPT_TIMEOUT => Value::Null,
+                    Poll::Failed(error) => return Err(error),
+                }
             }
-            // Not answered within the second: ask again. Any other failure ends the call.
-            Poll::Failed(error) if error == SCRIPT_TIMEOUT => Value::Null,
-            Poll::Failed(error) => return Err(error),
         };
+        let now = std::time::Instant::now();
         match state["state"].as_str() {
             Some("done") => {
                 let text = state["result"].as_str().unwrap_or("null");
@@ -2674,6 +2690,15 @@ async fn webmcp_run(
                 let shaped = crate::webmcp::result(text, cut_by_page, max);
                 for (k, v) in shaped.as_object().into_iter().flatten() {
                     out[k] = v.clone();
+                }
+                if let Some(form) = state["form"].as_object() {
+                    let submitted = form.get("submitted") == Some(&Value::Bool(true));
+                    out["submitted"] = json!(submitted);
+                    out["note"] = json!(if submitted {
+                        crate::webmcp_form::SUBMITTED
+                    } else {
+                        crate::webmcp_form::NOT_SUBMITTED
+                    });
                 }
                 if shaped["truncated"] == true {
                     match crate::webmcp::save(text) {

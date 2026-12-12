@@ -57,6 +57,7 @@ Il fonctionne avec Claude Code, Codex et d'autres agents de terminal. ADE signif
       <ul>
         <li><b>Mode design</b> : cliquez sur un élément et décrivez la modification ; votre agent reçoit son sélecteur, ses styles et une capture.</li>
         <li>Tailles d'appareil pour mobile, tablette, PC et TV, et outils de page (WebMCP) quand un site en propose aux agents.</li>
+        <li>Les formulaires qu'un site marque pour les agents deviennent aussi des outils de page : l'agent remplit le formulaire, et vous le vérifiez puis l'envoyez vous-même, sauf si le site autorise l'envoi. Si les outils de page d'un site sont mal configurés, cozzle signale les problèmes à l'agent et dans la console de la page.</li>
         <li>Les identifiants enregistrés restent dans le Trousseau de macOS, ou dans un coffre chiffré sous Linux et Windows. Les agents peuvent les saisir sur le site exact sans jamais les voir, et après une connexion à la main, une barre propose d'enregistrer le mot de passe.</li>
         <li>Vous seul pouvez lancer une demande de clé d'accès, jamais un agent. Sur macOS, il faut pour cela une version dotée de l'autorisation de clés d'accès d'Apple, ce qui n'est pas le cas des versions actuelles.</li>
         <li>Quand un agent a besoin que vous vous connectiez, saisissiez un code ou résolviez un captcha, l'onglet du navigateur l'indique dans une barre au-dessus de la page, avec les boutons C'est fait et Impossible, une marque sur l'onglet et une notification sonore.</li>
