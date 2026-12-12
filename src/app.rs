@@ -3156,8 +3156,7 @@ impl CozzleApp {
         let tab = &self.workspaces[w].tabs[t];
         let own = tab.terminal.as_ref().and_then(|term| Self::terminal_cli(term, cx));
         if let Some(cli) = own {
-            let label = tr_args("app.tab.agent", &[("agent", &cli.label)]);
-            return vec![menu::info(label, self.agent_dot(tab.id)), separator()];
+            return vec![menu::info(cli.label), separator()];
         }
         let Some((owner, agent)) = self.tab_owner(w, t) else {
             return Vec::new();
@@ -3165,14 +3164,17 @@ impl CozzleApp {
         let Some((ow, ot)) = self.find_tab(owner) else {
             return Vec::new();
         };
-        let mut title = tab_label(&self.workspaces[ow].tabs[ot], cx).to_string();
-        if ow != w {
-            title = format!("{title} ({})", self.workspaces[ow].name);
+        // The owner tab's own name and id; the agent kind only stands in for an empty title.
+        let mut title = tab_label(&self.workspaces[ow].tabs[ot], cx).trim().to_string();
+        if title.is_empty() {
+            title = crate::agent_cli::by_id(agent).map_or(agent, |cli| cli.label).to_string();
         }
-        let agent = crate::agent_cli::by_id(agent).map_or(agent, |cli| cli.label);
-        let label = tr_args("app.tab.owner", &[("agent", &agent), ("tab", &title)]);
+        let mut label = tr_args("app.tab.owner", &[("tab", &title), ("id", &owner)]);
+        if ow != w {
+            label = format!("{label} ({})", self.workspaces[ow].name);
+        }
         vec![
-            menu::info(label, self.agent_dot(owner)),
+            menu::info(label),
             item(tr("app.tab.owner_jump"), move |this: &mut Self, window, cx| {
                 if let Some((w, t)) = this.find_tab(owner) {
                     this.select_tab(w, t);
@@ -3181,15 +3183,6 @@ impl CozzleApp {
             }),
             separator(),
         ]
-    }
-
-    /// The state dot color of an agent tab, as in the sidebar badge: working, waiting, or done.
-    fn agent_dot(&self, tab: usize) -> Option<Rgba> {
-        match self.agent_states.get(&tab).map(|t| &t.state) {
-            Some(crate::agent_state::State::Busy) => Some(theme::accent()),
-            Some(crate::agent_state::State::Waiting { .. }) => Some(theme::modified()),
-            None => self.agent_done.contains(&tab).then(theme::added),
-        }
     }
 
     fn duplicate_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {

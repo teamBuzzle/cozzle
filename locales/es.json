@@ -1306,7 +1306,6 @@
   "editor.format.failed": "No se pudo formatear",
   "problems.title": "Problemas",
   "problems.empty": "Sin problemas en los archivos abiertos",
-  "app.tab.agent": "Agente: {agent}",
-  "app.tab.owner": "Agente: {agent} · {tab}",
+  "app.tab.owner": "{tab} #{id}",
   "app.tab.owner_jump": "Ir a la pestaña del agente"
 }

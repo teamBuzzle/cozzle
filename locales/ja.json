@@ -1306,7 +1306,6 @@
   "editor.format.failed": "フォーマットできませんでした",
   "problems.title": "問題",
   "problems.empty": "開いているファイルに問題なし",
-  "app.tab.agent": "担当: {agent}",
-  "app.tab.owner": "担当: {agent} · {tab}",
+  "app.tab.owner": "{tab} #{id}",
   "app.tab.owner_jump": "エージェントのタブへ移動"
 }
