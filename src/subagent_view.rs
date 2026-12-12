@@ -623,23 +623,16 @@ impl CozzleApp {
             let current = viewing.as_ref() == Some(&view_key(agent));
             let state = agent.state.shown(&agent.id, &waiting);
             let color = state_color(state);
-            let dot = || div().size(px(7.)).mx(px(2.)).flex_shrink_0().rounded_full();
-            let mark = match (state, &agent.pane) {
+            let mark = match (state_icon(state), &agent.pane) {
                 (_, Some(_)) => icon("terminal", 11., theme::accent()).into_any_element(),
-                // Breathes while it works, like the tab's own state badge.
-                (State::Running, _) => dot()
-                    .bg(color)
-                    .with_animation(
-                        SharedString::from(format!("subagent-busy-{tab_id}-{}", agent.id)),
-                        crate::motion::breathe(),
-                        |d, t| d.opacity(1. - 0.6 * (t * std::f32::consts::PI).sin()),
-                    )
-                    .into_any_element(),
-                (State::Waiting, _) => dot().bg(color).into_any_element(),
-                (State::Done, _) => icon("check", 11., color).into_any_element(),
-                (State::Failed, _) => icon("circle-x", 11., color).into_any_element(),
-                (State::Cancelled, _) => icon("ban", 11., color).into_any_element(),
-                (State::Unknown, _) => icon("circle-question-mark", 11., color).into_any_element(),
+                // Turns while it works, like the agent tab's own icon.
+                (SPINNER, _) => spinner(
+                    SharedString::from(format!("subagent-busy-{tab_id}-{}", agent.id)),
+                    11.,
+                    color,
+                )
+                .into_any_element(),
+                (name, _) => icon(name, 11., color).into_any_element(),
             };
             let clicked = agent.clone();
             // 새로 생긴 줄은 살짝 내려오며 떠오른다.
@@ -694,13 +687,6 @@ impl CozzleApp {
                                     theme::text_secondary()
                                 })
                                 .child(agent.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(11.))
-                                .text_color(color)
-                                .child(row_label(state)),
                         ),
                     appear,
                 )
@@ -1009,7 +995,6 @@ impl CozzleApp {
                             "indent": indent,
                             "kind": a.kind,
                             "state": state.label(),
-                            "label": row_label(state),
                             "tip": row_tip(a, state, SystemTime::now()),
                             "pane": a.pane.as_ref().map(|p| p.attach_command()),
                             "current": viewing.as_ref() == Some(&view_key(a)),
@@ -1133,21 +1118,28 @@ fn header_text(agents: &[(&Subagent, usize)]) -> String {
     }
 }
 
-/// Mark and label color of a state, the same colors as the tab's state badge:
-/// working blue, needs input yellow, done green, failed red, the rest muted.
+/// Icon color of a state, the same colors as the agent tab's icon:
+/// working blue, needs input yellow, failed red, the rest (done included) muted.
 fn state_color(state: State) -> Rgba {
     match state {
         State::Running => theme::accent(),
         State::Waiting => theme::modified(),
-        State::Done => theme::added(),
         State::Failed => theme::deleted(),
-        State::Cancelled | State::Unknown => theme::text_muted(),
+        State::Done | State::Cancelled | State::Unknown => theme::text_muted(),
     }
 }
 
-/// The right end of a row: the state only. A running time said little and kept changing.
-fn row_label(state: State) -> String {
-    state.title().to_owned()
+/// The icon a row starts with, the only place it shows its state (the tooltip says it in words).
+/// `SPINNER` is drawn turning.
+fn state_icon(state: State) -> &'static str {
+    match state {
+        State::Running => SPINNER,
+        State::Waiting => "hand",
+        State::Done => "check",
+        State::Failed => "circle-x",
+        State::Cancelled => "ban",
+        State::Unknown => "circle-question-mark",
+    }
 }
 
 fn row_tip(agent: &Subagent, state: State, now: SystemTime) -> String {
@@ -1260,7 +1252,7 @@ fn entry_lines(entry: &Entry, tone: &Tone, out: &mut Vec<Line>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        RECENT, State, Subagent, empty_note, follow_after_scroll, header_text, row_label,
+        RECENT, State, Subagent, empty_note, follow_after_scroll, header_text, state_icon,
         sidebar_rows,
     };
     use gpui_kit::px;
@@ -1373,19 +1365,27 @@ mod tests {
     }
 
     #[test]
-    fn rows_say_their_state() {
-        let running = agent("a", None, State::Running);
-        for state in [
+    fn every_state_has_its_own_icon() {
+        // The icon is the only mark of a row's state, so no two states share one.
+        let icons: HashSet<&str> = [
             State::Running,
             State::Waiting,
             State::Done,
             State::Failed,
             State::Cancelled,
             State::Unknown,
-        ] {
-            assert_eq!(row_label(state), state.title());
-        }
-        // Every state reads differently.
+        ]
+        .map(state_icon)
+        .into();
+        assert_eq!(icons.len(), 6);
+        assert_eq!(state_icon(State::Running), super::SPINNER);
+        assert_eq!(state_icon(State::Done), "check");
+    }
+
+    #[test]
+    fn rows_say_their_state() {
+        let running = agent("a", None, State::Running);
+        // Every state reads differently (in the row tooltip and `cozzle agents`).
         let titles: HashSet<&str> = [
             State::Running,
             State::Waiting,

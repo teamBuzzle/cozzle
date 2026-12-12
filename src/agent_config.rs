@@ -752,6 +752,9 @@ pub mod text {
     pub fn overrides() -> &'static str {
         tr("agent.config.overrides")
     }
+    pub fn instructions() -> &'static str {
+        tr("agent.config.instructions")
+    }
     pub fn rules() -> &'static str {
         tr("agent.config.rules")
     }
@@ -767,8 +770,8 @@ pub mod text {
     pub fn mcp() -> &'static str {
         "MCP"
     }
-    pub fn hooks() -> &'static str {
-        tr("agent.config.hooks")
+    pub fn hooks_settings() -> &'static str {
+        tr("agent.config.hooks_settings")
     }
 
     pub fn scope(scope: Scope) -> &'static str {
@@ -788,9 +791,67 @@ pub struct Row<'a> {
     pub shadowed: Vec<&'a Item>,
 }
 
-pub struct Group<'a> {
-    pub label: &'static str,
-    pub rows: Vec<Row<'a>>,
+/// One section of the agent panel's rail, in rail order.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Section {
+    Instructions,
+    Rules,
+    Skills,
+    Commands,
+    Subagents,
+    Mcp,
+    /// Hooks plus the settings files, output styles, plugins and agent memory.
+    Hooks,
+}
+
+impl Section {
+    pub const ALL: [Section; 7] = [
+        Section::Instructions,
+        Section::Rules,
+        Section::Skills,
+        Section::Commands,
+        Section::Subagents,
+        Section::Mcp,
+        Section::Hooks,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Instructions => text::instructions(),
+            Section::Rules => text::rules(),
+            Section::Skills => text::skills(),
+            Section::Commands => text::commands(),
+            Section::Subagents => text::subagents(),
+            Section::Mcp => text::mcp(),
+            Section::Hooks => text::hooks_settings(),
+        }
+    }
+
+    fn kinds(self) -> &'static [Kind] {
+        match self {
+            Section::Instructions => &[Kind::Instructions],
+            Section::Rules => &[Kind::Rule],
+            Section::Skills => &[Kind::Skill],
+            Section::Commands => &[Kind::Command, Kind::Prompt, Kind::Workflow],
+            Section::Subagents => &[Kind::Agent],
+            Section::Mcp => &[Kind::Mcp],
+            Section::Hooks => &[
+                Kind::Hook,
+                Kind::Settings,
+                Kind::OutputStyle,
+                Kind::Plugin,
+                Kind::Memory,
+            ],
+        }
+    }
+
+    /// Only one item of a name is used, so the others are shadowed.
+    fn single_name(self) -> bool {
+        matches!(
+            self,
+            Section::Skills | Section::Commands | Section::Subagents | Section::Mcp
+        )
+    }
 }
 
 impl Item {
@@ -811,53 +872,44 @@ impl Item {
     }
 }
 
-/// 한 도구가 이 폴더에서 읽는 것. 빈 묶음은 뺀다.
-/// 스킬·서브에이전트·명령·MCP는 같은 이름이면 하나만 쓰이므로 이기는 것만 줄로 두고 나머지는 `shadowed`에 담는다.
-pub fn panel_groups(items: &[Item], tool: Tool) -> Vec<Group<'_>> {
-    let groups: [(&str, &[Kind], bool); 6] = [
-        (text::rules(), &[Kind::Instructions, Kind::Rule], false),
-        (text::skills(), &[Kind::Skill], true),
-        (text::subagents(), &[Kind::Agent], true),
-        (
-            text::commands(),
-            &[Kind::Command, Kind::Prompt, Kind::Workflow],
-            true,
-        ),
-        (text::mcp(), &[Kind::Mcp], true),
-        (text::hooks(), &[Kind::Hook], false),
-    ];
-    groups
+/// What one tool reads in this folder for `section`, keeping only items whose name or detail
+/// contains `query` (any case; empty keeps all). Skills, subagents, commands and MCP use one item
+/// per name, so only the winner is a row and the rest go into its `shadowed`.
+pub fn section_rows<'a>(items: &'a [Item], tool: Tool, section: Section, query: &str) -> Vec<Row<'a>> {
+    let query = query.to_lowercase();
+    let kinds = section.kinds();
+    let mut of: Vec<&Item> = items
         .iter()
-        .filter_map(|&(label, kinds, single)| {
-            let mut of: Vec<&Item> = items
-                .iter()
-                .filter(|i| i.tool == tool && kinds.contains(&i.kind))
-                .collect();
-            // 앞선 것이 이긴다. Claude Code 스킬은 사용자 것이 프로젝트 것을 이기고, 나머지는 프로젝트가 이긴다.
-            of.sort_by_key(|i| {
-                let user_first = tool == Tool::Claude && i.kind == Kind::Skill;
-                let rank = match (i.scope, user_first) {
-                    (Scope::Managed, _) => 0,
-                    (Scope::User, true) | (Scope::Project, false) => 1,
-                    (Scope::Project, true) | (Scope::Parent, false) => 2,
-                    (Scope::Parent, true) | (Scope::User, false) => 3,
-                    (Scope::Plugin, _) => 4,
-                };
-                (i.kind != Kind::Instructions, rank)
-            });
-            let mut rows: Vec<Row<'_>> = Vec::new();
-            for item in of {
-                match rows.iter_mut().find(|r| single && r.item.name == item.name) {
-                    Some(row) => row.shadowed.push(item),
-                    None => rows.push(Row {
-                        item,
-                        shadowed: Vec::new(),
-                    }),
-                }
-            }
-            (!rows.is_empty()).then_some(Group { label, rows })
+        .filter(|i| i.tool == tool && kinds.contains(&i.kind))
+        .filter(|i| {
+            query.is_empty()
+                || i.name.to_lowercase().contains(&query)
+                || i.detail.to_lowercase().contains(&query)
         })
-        .collect()
+        .collect();
+    // The first wins. A user Claude Code skill beats a project one; elsewhere the project wins.
+    of.sort_by_key(|i| {
+        let user_first = tool == Tool::Claude && i.kind == Kind::Skill;
+        match (i.scope, user_first) {
+            (Scope::Managed, _) => 0,
+            (Scope::User, true) | (Scope::Project, false) => 1,
+            (Scope::Project, true) | (Scope::Parent, false) => 2,
+            (Scope::Parent, true) | (Scope::User, false) => 3,
+            (Scope::Plugin, _) => 4,
+        }
+    });
+    let single = section.single_name();
+    let mut rows: Vec<Row<'_>> = Vec::new();
+    for item in of {
+        match rows.iter_mut().find(|r| single && r.item.name == item.name) {
+            Some(row) => row.shadowed.push(item),
+            None => rows.push(Row {
+                item,
+                shadowed: Vec::new(),
+            }),
+        }
+    }
+    rows
 }
 
 #[derive(Default, PartialEq, Debug)]
@@ -1196,22 +1248,34 @@ mod tests {
         );
 
         let items = load_with_home(&root, Some(&home), true);
-        let groups = panel_groups(&items, Tool::Claude);
-        let labels: Vec<&str> = groups.iter().map(|g| g.label).collect();
-        assert_eq!(labels, [text::skills(), text::subagents(), text::hooks()]);
-        let skills = &groups[0].rows;
-        assert_eq!(skills.len(), 2, "pr 하나 + p:tidy");
+        let rows = |section| section_rows(&items, Tool::Claude, section, "");
+        let skills = rows(Section::Skills);
+        assert_eq!(skills.len(), 2, "one pr + p:tidy");
         assert_eq!(skills[0].item.scope, Scope::User);
         assert_eq!(skills[0].shadowed[0].scope, Scope::Project);
         assert_eq!(skills[1].item.name, "p:tidy");
-        assert_eq!(groups[1].rows[0].item.scope, Scope::Project);
-        let hook = groups[2].rows[0].item;
+        assert_eq!(rows(Section::Subagents)[0].item.scope, Scope::Project);
+        let hooks = rows(Section::Hooks);
+        let hook = hooks
+            .iter()
+            .find(|r| r.item.kind == Kind::Hook)
+            .expect("the hook row")
+            .item;
         assert_eq!(
             (hook.name.as_str(), hook.detail.as_str()),
             ("PostToolUse", "Edit")
         );
+        // The search keeps only matching names or details, in any case.
+        let found = section_rows(&items, Tool::Claude, Section::Skills, "TIDY");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].item.name, "p:tidy");
+        assert!(section_rows(&items, Tool::Claude, Section::Skills, "nothing-like-this").is_empty());
         assert!(!format!("{items:?}").contains("sk-secret"));
-        assert!(panel_groups(&items, Tool::Codex).is_empty());
+        assert!(
+            Section::ALL
+                .iter()
+                .all(|&s| section_rows(&items, Tool::Codex, s, "").is_empty())
+        );
         let _ = fs::remove_dir_all(base);
     }
 

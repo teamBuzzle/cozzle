@@ -85,15 +85,15 @@ The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBu
 
 Subagents that Claude Code starts with its Agent (Task) tool, and sub-agents that Codex starts with `spawn_agent`, appear in the left sidebar, below the terminal tab that started them. Agent team teammates that run in tmux panes appear in the same list.[^subagents]
 
-- Each row shows the name (the Agent tool's `description`, the teammate name, or for Codex the agent's nickname, else the first line of its task) and, on the right, its state in the state's color. The tooltip shows the type (the Agent tool's agent type or the Codex role), what the state means, how long it took and how long ago it ended.
+- Each row shows the name (the Agent tool's `description`, the teammate name, or for Codex the agent's nickname, else the first line of its task) after a mark for its state (below); the state has no word on the row, so the name keeps the room. The tooltip shows the type (the Agent tool's agent type or the Codex role), what the state means, how long it took and how long ago it ended.
 - A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows working and waiting subagents, the others for 5 minutes after their last activity, and those with an open log tab.
 - The state comes only from records that say so, never from a quiet log:
 
 | State | Mark | When |
 |---|---|---|
-| **Working** | breathing blue dot, like the tab's own **Working** | No finish record yet, the Claude Code or Codex process of the tab that owns it is alive, and it is really working: the tab's turn is active, or, after the turn ends, it is a background subagent (or one another subagent started, or a Codex sub-agent) whose log was written in the last 10 minutes or that waits on a background job of its own. A foreground subagent cannot work once the tab's turn is over. |
-| **Needs Input** | yellow dot | Working, and one of its permission requests or questions waits for you. |
-| **Done** | green check | The description file's finish mark, the `SubagentStop` hook, a `SubagentStop` hook line or a finished reply at the end of its log, once every background shell, agent or monitor it started has reported back. For Codex, the end of its turn. |
+| **Working** | blue spinning ring, like the tab's own **Working** | No finish record yet, the Claude Code or Codex process of the tab that owns it is alive, and it is really working: the tab's turn is active, or, after the turn ends, it is a background subagent (or one another subagent started, or a Codex sub-agent) whose log was written in the last 10 minutes or that waits on a background job of its own. A foreground subagent cannot work once the tab's turn is over. |
+| **Needs Input** | yellow raised hand | Working, and one of its permission requests or questions waits for you. |
+| **Done** | gray check | The description file's finish mark, the `SubagentStop` hook, a `SubagentStop` hook line or a finished reply at the end of its log, once every background shell, agent or monitor it started has reported back. For Codex, the end of its turn. |
 | **Failed** | red circled cross | Its log ends on an API error (a rate limit, for example). For Codex, an error in its turn. |
 | **Cancelled** | gray slashed circle | Its log ends with an interruption (`Esc`), or it was stopped from the task list. For Codex, an interrupted turn. |
 | **Unknown** | gray question mark | No finish record, and it is not working by the rule above: the process that ran it is gone (it was killed, or the session was resumed by a new process), or the tab's turn is over and it is a foreground subagent or has been quiet for 10 minutes with nothing of its own pending. It is not shown as working or done. |
@@ -141,7 +141,7 @@ Agents read the same list with `cozzle agents`.
 
 ## View the agent configuration
 
-The **Config** tab of the [Agent section](Side-Panels.md#agent) in the right panel shows, for Claude Code or Codex, the rules, skills, subagents, commands, MCP servers and hooks that load in the workspace. Agents read the full list with `cozzle agent config` and open this tab for you with `cozzle panel agent`.[^agent-config]
+The [Agent section](Side-Panels.md#agent) of the right panel shows, for Claude Code or Codex, the instructions, rules, skills, commands, subagents, MCP servers, hooks and settings that load in the workspace, one section each. Agents read the full list with `cozzle agent config` and open this section for you with `cozzle panel agent`.[^agent-config]
 
 ## Skip permission prompts
 
@@ -184,13 +184,13 @@ When Claude Code asks for a permission, a question (`AskUserQuestion`) or a plan
 
 Each sidebar tab row where Claude Code or Codex runs shows the Git branch of that terminal's working folder, such as `main`. A worktree shows its own branch. A detached HEAD shows the first 7 characters of the commit. Point at it to see the full text in a tooltip.[^agent-state]
 
-The row also shows what the agent is doing:
+The tab icon itself also changes to show what the agent is doing; point at it for the meaning:
 
-| Badge | Meaning |
+| Mark | Meaning |
 |---|---|
-| Blue **Working** that pulses | The agent is working. With reduce motion on, the text stays still |
-| Yellow **Needs Input** | The agent waits for you, for example for a permission. The tooltip shows what it asks, in the cozzle UI language when cozzle knows the text. When it asks for a permission or an answer, cozzle also sends a notification after 1.5 seconds, unless a card already announced it. An idle prompt after a finished turn is not a wait. The notification is removed when the wait ends, and a notification for a closed tab no longer counts as unread. Claude Code, the [agents with cozzle hooks](#agent-support-levels), and [other agents](#other-terminal-agents) that send a notification or ring the bell |
-| Green **Done** with a check | The agent finished while you looked at another tab. It goes away when you open the tab |
+| Blue spinning ring | The agent is working. With reduce motion on, the ring stays still |
+| Yellow raised hand | The agent waits for you, for example for a permission. The tooltip shows what it asks, in the cozzle UI language when cozzle knows the text. When it asks for a permission or an answer, cozzle also sends a notification after 1.5 seconds, unless a card already announced it. An idle prompt after a finished turn is not a wait. The notification is removed when the wait ends, and a notification for a closed tab no longer counts as unread. Claude Code, the [agents with cozzle hooks](#agent-support-levels), and [other agents](#other-terminal-agents) that send a notification or ring the bell |
+| Gray check | The agent finished while you looked at another tab. The tab gets its own icon back when you open it |
 
 An idle tab raises no alert. A notification or **Done** comes only from something that happened in that tab's own Claude Code: a permission or question, a turn that ends after you sent a prompt since cozzle started, or a failure. These never raise one: Claude Code's reminder after a minute at the prompt ("waiting for your input"), a dialog such as a picker (it is not a request), a turn that ends in a session you resumed or that a background agent woke before you sent a prompt (the hook records your last prompt), and output the terminal redraws while the agent is quiet. A **Done** mark needs a **Working** state that a hook or the terminal state reported, not output alone.
 
@@ -229,7 +229,7 @@ When the same tool runs in several terminals, the tab you are viewing comes firs
 
 - **When cozzle restarts**: cozzle saves the session IDs that were running in terminals and continues them in the same tab with `claude --resume <id>` or `codex resume <id>`. See [Session restore](Getting-Started.md#session-restore).
 - **Other agents**: see [Other terminal agents](#other-terminal-agents).
-- **To pick an earlier session**: in the [Sessions tab](Side-Panels.md#sessions) of the Agent section, click its row.
+- **To pick an earlier session**: in [Sessions](Side-Panels.md#sessions) of the Agent section, click its row.
 
 ## From the file editor
 

@@ -22,6 +22,8 @@ pub const PULSE: Duration = Duration::from_millis(1200);
 const DROP: f32 = 4.;
 /// 계속 숨 쉬는 점이 다시 그리는 횟수(초당). 화면 주사율로 돌면 창 전체를 쉬지 않고 다시 그린다.
 const BREATHE_FPS: f32 = 12.;
+/// Redraws a second of a turning spinner: enough to read as turning, not the display rate.
+const SPIN_FPS: f32 = 20.;
 
 /// 일하는 동안 계속 숨 쉬는 점. 앱 하나에 같은 시계를 써 모든 점이 함께 뛰고, 초당 `BREATHE_FPS`번만 다시 그린다.
 pub fn breathe() -> Animation {
@@ -29,6 +31,14 @@ pub fn breathe() -> Animation {
         .repeat_synced()
         .with_max_fps(BREATHE_FPS)
         .with_easing(ease_in_out)
+}
+
+/// A working spinner's turn: one full turn a second, at a steady speed. Shares the app clock like
+/// `breathe`, redrawn `SPIN_FPS` times a second.
+pub fn spin() -> Animation {
+    Animation::new(Duration::from_secs(1))
+        .repeat_synced()
+        .with_max_fps(SPIN_FPS)
 }
 
 pub fn ease_out(t: f32) -> f32 {

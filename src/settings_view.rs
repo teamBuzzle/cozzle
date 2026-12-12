@@ -454,6 +454,53 @@ impl CozzleApp {
             .update(cx, |s, cx| s.set_value("", window, cx));
     }
 
+    /// A category button of a left rail (Settings, Agent): icon, plus the name when `wide`;
+    /// narrow, the name shows as a tooltip.
+    pub(super) fn rail_button(
+        &self,
+        id: &str,
+        icon_name: &'static str,
+        label: &'static str,
+        on: bool,
+        wide: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let color = if on {
+            theme::text()
+        } else {
+            theme::text_secondary()
+        };
+        let button = div()
+            .id(SharedString::from(id.to_owned()))
+            .h(px(28.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .when(wide, |d| d.px(px(8.)))
+            .when(!wide, |d| d.justify_center())
+            .rounded(px(theme::RADIUS_CONTROL))
+            .relative();
+        focusable(button, &self.settings_focus(id, cx))
+            .when(on, |d| d.bg(theme::selection()))
+            .when(!on, |d| {
+                d.child(crate::motion::hover_fill(
+                    theme::row_hover(),
+                    theme::RADIUS_CONTROL,
+                ))
+            })
+            .when(!wide, |d| d.tooltip(tip(label)))
+            .child(icon(icon_name, 15., color))
+            .when(wide, |d| {
+                d.child(
+                    div()
+                        .text_size(px(theme::TEXT_SMALL))
+                        .text_color(color)
+                        .truncate()
+                        .child(label),
+                )
+            })
+    }
+
     pub(super) fn render_settings(&self, cx: &Context<Self>) -> impl IntoElement {
         let query = self.settings_query(cx);
         let searching = !query.is_empty();
@@ -468,48 +515,7 @@ impl CozzleApp {
             .gap(px(2.))
             .children(SettingsTab::ALL.into_iter().enumerate().map(|(i, t)| {
                 let on = t == tab && !searching;
-                let id = format!("settings-nav-{i}");
-                let button = div()
-                    .id(SharedString::from(id.clone()))
-                    .h(px(28.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .when(wide, |d| d.px(px(8.)))
-                    .when(!wide, |d| d.justify_center())
-                    .rounded(px(theme::RADIUS_CONTROL))
-                    .relative();
-                focusable(button, &self.settings_focus(&id, cx))
-                    .when(on, |d| d.bg(theme::selection()))
-                    .when(!on, |d| {
-                        d.child(crate::motion::hover_fill(
-                            theme::row_hover(),
-                            theme::RADIUS_CONTROL,
-                        ))
-                    })
-                    .when(!wide, |d| d.tooltip(tip(t.label())))
-                    .child(icon(
-                        t.icon(),
-                        15.,
-                        if on {
-                            theme::text()
-                        } else {
-                            theme::text_secondary()
-                        },
-                    ))
-                    .when(wide, |d| {
-                        d.child(
-                            div()
-                                .text_size(px(theme::TEXT_SMALL))
-                                .text_color(if on {
-                                    theme::text()
-                                } else {
-                                    theme::text_secondary()
-                                })
-                                .truncate()
-                                .child(t.label()),
-                        )
-                    })
+                self.rail_button(&format!("settings-nav-{i}"), t.icon(), t.label(), on, wide, cx)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.settings_tab = t;
                         this.clear_settings_search(window, cx);

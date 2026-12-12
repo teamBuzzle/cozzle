@@ -594,10 +594,10 @@ fn a_failed_save_keeps_the_text_and_shows_why(cx: &mut TestAppContext) {
 }
 
 /// Shows the Agent panel on `tab`.
-fn agent_panel(app: &AppWindow, cx: &mut TestAppContext, tab: super::AgentTab) {
+fn agent_panel(app: &AppWindow, cx: &mut TestAppContext, section: super::AgentSection) {
     app.dispatch(cx, ShowAgent);
     app.act(cx, move |a, _, cx| {
-        a.agent_tab = tab;
+        a.agent_section = section;
         cx.notify();
     });
 }
@@ -614,7 +614,7 @@ fn enter_on(app: &AppWindow, cx: &mut TestAppContext, id: &str) {
 fn a_session_row_resumes_its_session_in_a_new_tab(cx: &mut TestAppContext) {
     let dir = Folder::new("app-session-row");
     let app = test_ui::open_app(cx, &[&dir.0]);
-    agent_panel(&app, cx, super::AgentTab::Sessions);
+    agent_panel(&app, cx, super::AgentSection::Sessions);
     let cwd = dir.0.clone();
     let session = crate::sessions::Session {
         agent: crate::sessions::Agent::Claude,
@@ -649,26 +649,22 @@ fn a_config_row_opens_its_file(cx: &mut TestAppContext) {
     let dir = Folder::new("app-config-row");
     std::fs::write(dir.0.join("CLAUDE.md"), "# Rules\n").expect("temp dir is writable");
     let app = test_ui::open_app(cx, &[&dir.0]);
-    agent_panel(&app, cx, super::AgentTab::Config);
+    agent_panel(
+        &app,
+        cx,
+        super::AgentSection::Config(crate::agent_config::Section::Instructions),
+    );
     app.act(cx, |a, _, cx| a.reload_agent_config(cx));
     test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.agent_config.is_some()));
-    let (row, file, group) = app.read(cx, |a, _| {
+    let (row, file) = app.read(cx, |a, _| {
         let (_, items) = a.agent_config.as_ref().expect("loaded");
         let item = items
             .iter()
             .find(|i| i.path.file_name().is_some_and(|n| n == "CLAUDE.md") && i.path.starts_with(&a.workspaces[0].root))
             .expect("the project CLAUDE.md");
-        let group = crate::agent_config::panel_groups(items, a.agent_tool)
-            .into_iter()
-            .find(|g| g.rows.iter().any(|r| r.item.path == item.path))
-            .expect("its group")
-            .label;
-        (super::config_row_id(item), item.path.clone(), group)
+        (super::config_row_id(item), item.path.clone())
     });
-    app.act(cx, move |a, _, cx| {
-        a.agent_open.insert((a.agent_tool, group));
-        cx.notify();
-    });
+    test_ui::settle(cx, app.window);
     enter_on(&app, cx, &row);
     let opened = app.read(cx, |a, _| {
         a.workspaces[a.active_workspace].tabs[a.active_tab].file.clone()

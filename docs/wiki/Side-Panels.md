@@ -44,14 +44,21 @@ English | [한국어](Side-Panels-ko.md)
 
 # Right panel
 
-The right panel works on the current workspace. Choose a section with the icon tabs at the top. Hover over an icon to see its name in a tooltip.[^app] Press `⌥⌘B` to hide or show the panel.
+The right panel works on the current workspace. Choose a section with the icons at the top. Hover over an icon to see its name in a tooltip.[^app] Press `⌥⌘B` to hide or show the panel.
+
+The bar at the top has three parts:
+
+1. **Files**, **Source Control**, **Search** and **Agent**. While an agent in this workspace is working, the **Agent** icon turns into a spinning ring.
+2. **⋯ Editor Tools**, which opens **Problems** and **Debug**. **Problems** also shows on the bar with a red count while there are problems, and **Debug**, with its icon at play, while a debug session runs.
+3. Notifications, Settings and the panel button, dimmed at the right.
 
 | Section | Shortcut | Contents |
 |---|---|---|
 | Files | `⇧⌘E` | Folder tree with Git status |
 | Source Control | `⇧⌘G` | Commit, sync, stage and discard per repository |
 | Search | `⇧⌘F` | Text search in the workspace |
-| Problems | | Problems of open files, by file |
+| Problems (**⋯**) | | Problems of open files, by file |
+| Debug (**⋯**) | | See [Debugger](File-Editor.md#debugger) |
 | Agent | `⇧⌘S` | Claude Code and Codex configuration and session history |
 | Notifications (bell button) | `⇧⌘N` | Notification list |
 | Settings (gear button) | `⌘,` | See [Settings](Settings.md) |
@@ -223,37 +230,40 @@ Agents read the same list with `cozzle diagnostics` ([Cozzle CLI](Cozzle-CLI.md#
 
 ## Agent
 
-The Agent section has two tabs: **Config** and **Sessions**.
+The Agent section is laid out like [Settings](Settings.md): a list of sections on the left, and the chosen section on the right.
+
+1. Pick **Claude Code** or **Codex** at the top.
+2. Pick a section on the left. **Sessions** sits apart at the bottom.
+3. Type in the search box to narrow the section you are on.
 
 ### Configuration
 
-This tab shows what Claude Code or Codex loads in the workspace.[^agent-config]
+The configuration sections show what Claude Code or Codex loads in the workspace.[^agent-config]
 
-1. Pick **Claude Code** or **Codex** at the top.
-2. Click a group to expand it. Groups start collapsed, and empty groups are hidden.
-3. Click an item, or move to it with Tab and press Enter, to open its file in an editor tab. Markdown files open in the view mode, with the frontmatter as a table.
-
-| Group | What it lists |
+| Section | What it lists |
 |---|---|
-| Rules | `CLAUDE.md` or `AGENTS.md` files, and files in `rules/` |
+| Instructions | `CLAUDE.md` or `AGENTS.md` files |
+| Rules | Files in `rules/` |
 | Skills | Skills |
-| Subagents | Claude Code subagents |
 | Commands | Slash commands, Codex prompts and workflows |
+| Subagents | Claude Code subagents |
 | MCP | MCP servers |
-| Hooks | One row per hook event, with its matcher |
+| Hooks & Settings | One row per hook event with its matcher, settings files, output styles, plugins and agent memory |
 
-- Each row shows the name, a scope tag (**Project**, **User**, **Plugin** or **Parent Folder**) and a one-line description when there is one.
+- Items are grouped in one card per scope (**Project**, **Parent Folder**, **User**, **Managed**, **Plugin**), with the number of items in each. Empty cards are hidden.
+- Click an item, or move to it with Tab and press Enter, to open its file in an editor tab. Markdown files open in the view mode, with the frontmatter as a table.
+- Each row shows the name and a one-line description when there is one.
 - Items from enabled Claude Code plugins appear as `<plugin>:<name>`.
 - When a skill, subagent, command or MCP server has the same name at two levels, only the one that wins is shown, tagged **Overridden**. Click the tag to show the hidden one. For Claude Code skills the user one wins; otherwise the project one wins.
 - Right-click an item for Open, Copy path and Show in Finder.
 - Secret values, such as `env` values in settings, hook commands, and the `env` and `headers` of MCP servers, are never shown.
-- The tab reloads when you open it and every 3 seconds while you view it.
+- A section reloads when you open it and every 3 seconds while you view it.
 
-Agents read the full list, including settings summaries and plugins, with `cozzle agent config`. Its output does not change with this tab.
+Agents read the full list, including settings summaries and plugins, with `cozzle agent config`. Its output does not change with this panel.
 
 ### Sessions
 
-This tab lists up to 50 recent Claude Code and Codex sessions that ran in the open workspace folders, newest first.[^sessions] Each row shows the tool's icon, the title and a ▷ mark, and below them the time, workspace, branch and message count.
+**Sessions** lists up to 50 recent Claude Code and Codex sessions that ran in the open workspace folders, newest first.[^sessions] Only those of the tool picked at the top show. Each row shows the tool's icon, the title and a ▷ mark, and below them the time, workspace, branch and message count.
 
 To continue an earlier session, click its row (or move to it with Tab and press Enter). cozzle opens a terminal tab in the session's folder and runs `claude --resume <id>` or `codex resume <id>`. Right-click a row for **Resume this session**, **Copy title** and **Copy session ID**.
 
