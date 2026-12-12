@@ -206,6 +206,16 @@ fn bar_tools(problems: usize, debugging: bool) -> Vec<Panel> {
     tools
 }
 
+/// A right bar button's icon. The icon itself shows the state: a working agent turns `SPINNER`
+/// (drawn by `spinner`), a running debug session shows the debug icon at play.
+fn bar_icon(panel: Panel, agent_working: bool, debugging: bool) -> &'static str {
+    match panel {
+        Panel::Agent if agent_working => SPINNER,
+        Panel::Debug if debugging => "bug-play",
+        _ => panel.icon(),
+    }
+}
+
 pub struct CozzleApp {
     workspaces: Vec<Workspace>,
     active_workspace: usize,
@@ -5524,6 +5534,16 @@ fn icon(name: &str, size: f32, color: Rgba) -> Svg {
         .text_color(color)
 }
 
+/// The icon that means "working". Drawn turning by `spinner`.
+const SPINNER: &str = "loader-circle";
+
+/// A turning `SPINNER`. Reduced motion draws it still (`with_animation` shows the last frame).
+fn spinner(id: impl Into<ElementId>, size: f32, color: Rgba) -> AnimationElement<Svg> {
+    icon(SPINNER, size, color).with_animation(id, crate::motion::spin(), |s, t| {
+        s.with_transformation(Transformation::rotate(percentage(t)))
+    })
+}
+
 /// 탭의 읽지 않은 알림 수 배지. 9를 넘으면 `9+`.
 fn unread_badge(n: usize) -> Div {
     div()
@@ -5542,25 +5562,34 @@ fn unread_badge(n: usize) -> Div {
         .child(alerts::badge_text(n))
 }
 
-/// The agent state as a small mark on the corner of the tab icon, so the row's name keeps its
-/// room: working blue (breathing dot), needs input yellow, finished unseen a green check.
-/// The tooltip says which.
-fn agent_state_badge(
+/// The icon an agent tab row starts with in place of the tab's own icon while its agent has a
+/// state to show: working a spinner, needs input a raised hand, finished unseen a check.
+fn agent_state_icon(state: Option<&crate::agent_state::State>, done: bool) -> Option<&'static str> {
+    use crate::agent_state::State;
+    match state {
+        Some(State::Busy) => Some(SPINNER),
+        Some(State::Waiting { .. }) => Some("hand"),
+        None if done => Some("check"),
+        None => None,
+    }
+}
+
+/// The agent state drawn as the row's leading icon (`agent_state_icon`). The tooltip says which.
+fn agent_state_mark(
     tab: usize,
     state: Option<&crate::agent_state::State>,
     done: bool,
+    size: f32,
 ) -> Option<AnyElement> {
     use crate::agent_state::State;
+    let name = agent_state_icon(state, done)?;
     let base = div()
         .id(("agent-state", tab))
-        .absolute()
-        .right(px(-3.))
-        .bottom(px(-2.))
+        .flex_none()
         .flex()
         .items_center()
         .justify_center();
-    let dot = |color| div().size(px(6.)).rounded_full().bg(color);
-    let badge = match state {
+    let mark = match state {
         Some(State::Waiting { what, .. }) => {
             let tip = match what {
                 Some(what) => tr_args(
@@ -5570,22 +5599,16 @@ fn agent_state_badge(
                 None => tr("agent.state.waiting_tip").to_owned(),
             };
             base.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
-                .child(dot(theme::modified()))
+                .child(icon(name, size, theme::modified()))
         }
-        // Reduced motion draws the dot still.
-        Some(State::Busy) => base.tooltip(tip(tr("agent.state.busy_tip"))).child(
-            dot(theme::accent()).with_animation(
-                ("agent-busy", tab),
-                crate::motion::breathe(),
-                |d, t| d.opacity(1. - 0.6 * (t * std::f32::consts::PI).sin()),
-            ),
-        ),
-        None if done => base
+        Some(State::Busy) => base
+            .tooltip(tip(tr("agent.state.busy_tip")))
+            .child(spinner(("agent-busy", tab), size, theme::accent())),
+        None => base
             .tooltip(tip(tr("agent.state.done_tip")))
-            .child(icon("check", 9., theme::added())),
-        None => return None,
+            .child(icon(name, size, theme::text_muted())),
     };
-    Some(badge.into_any_element())
+    Some(mark.into_any_element())
 }
 
 /// 사이드바 에이전트 탭 줄의 작업 폴더 브랜치. 좁으면 먼저 줄어든다.
@@ -6170,17 +6193,6 @@ fn quiet_icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {
     tinted_icon_button(id, name, theme::text_muted())
 }
 
-/// A small state dot on the top right corner of a bar button.
-fn state_dot(color: Rgba) -> Div {
-    div()
-        .absolute()
-        .top(px(3.))
-        .right(px(3.))
-        .size(px(6.))
-        .rounded_full()
-        .bg(color)
-}
-
 fn tinted_icon_button(id: impl Into<ElementId>, name: &str, color: Rgba) -> Stateful<Div> {
     div()
         .id(id)
@@ -6707,15 +6719,13 @@ impl CozzleApp {
                                 },
                             )
                             .child(
-                                div()
-                                    .flex_none()
-                                    .relative()
-                                    .child(visual)
-                                    .children(agent_state_badge(
-                                        tab_id,
-                                        self.agent_states.get(&tab_id).map(|t| &t.state),
-                                        self.agent_done.contains(&tab_id) && !current,
-                                    )),
+                                agent_state_mark(
+                                    tab_id,
+                                    self.agent_states.get(&tab_id).map(|t| &t.state),
+                                    self.agent_done.contains(&tab_id) && !current,
+                                    14.,
+                                )
+                                .unwrap_or(visual),
                             )
                             .child(if renaming {
                                 div()
@@ -7837,7 +7847,14 @@ impl CozzleApp {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.jump_panel(panel, cx);
                             }))
-                            .child(icon(panel.icon(), 14., color))
+                            .map(|d| match bar_icon(panel, agent_working, debugging) {
+                                SPINNER => d.child(spinner(
+                                    "agent-working",
+                                    14.,
+                                    if on { color } else { theme::claude() },
+                                )),
+                                name => d.child(icon(name, 14., color)),
+                            })
                             .when(panel == Panel::SourceControl && changed > 0, |d| {
                                 d.child(
                                     unread_badge(changed)
@@ -7848,25 +7865,22 @@ impl CozzleApp {
                                         .text_color(theme::text_secondary()),
                                 )
                             })
-                            .when(panel == Panel::Agent && agent_working, |d| {
-                                d.child(state_dot(theme::claude()))
-                            })
                     }),
                 ));
 
         let tools = bar_tools(problems, debugging).into_iter().map(|panel| {
-            let button = keyed(icon_button(panel.label(), panel.icon()), panel.label(), self.show_hints)
+            let name = bar_icon(panel, agent_working, debugging);
+            keyed(icon_button(panel.label(), name), panel.label(), self.show_hints)
                 .when(self.panel == panel, |b| b.bg(theme::selection()))
-                .on_click(cx.listener(move |this, _, _, cx| this.jump_panel(panel, cx)));
-            match panel {
-                Panel::Problems => button.child(
-                    unread_badge(problems)
-                        .absolute()
-                        .top(px(0.))
-                        .right(px(-2.)),
-                ),
-                _ => button.child(state_dot(theme::added())),
-            }
+                .on_click(cx.listener(move |this, _, _, cx| this.jump_panel(panel, cx)))
+                .when(panel == Panel::Problems, |b| {
+                    b.child(
+                        unread_badge(problems)
+                            .absolute()
+                            .top(px(0.))
+                            .right(px(-2.)),
+                    )
+                })
         });
         let more = icon_button("editor-tools", "ellipsis")
             .tooltip(tip(tr("app.editor_tools")))

@@ -623,20 +623,16 @@ impl CozzleApp {
             let current = viewing.as_ref() == Some(&view_key(agent));
             let state = agent.state.shown(&agent.id, &waiting);
             let color = state_color(state);
-            let dot = || div().size(px(7.)).mx(px(2.)).flex_shrink_0().rounded_full();
             let mark = match (state_icon(state), &agent.pane) {
                 (_, Some(_)) => icon("terminal", 11., theme::accent()).into_any_element(),
-                (Some(name), _) => icon(name, 11., color).into_any_element(),
-                // Breathes while it works, like the tab's own state badge.
-                (None, _) if state == State::Running => dot()
-                    .bg(color)
-                    .with_animation(
-                        SharedString::from(format!("subagent-busy-{tab_id}-{}", agent.id)),
-                        crate::motion::breathe(),
-                        |d, t| d.opacity(1. - 0.6 * (t * std::f32::consts::PI).sin()),
-                    )
-                    .into_any_element(),
-                (None, _) => dot().bg(color).into_any_element(),
+                // Turns while it works, like the agent tab's own icon.
+                (SPINNER, _) => spinner(
+                    SharedString::from(format!("subagent-busy-{tab_id}-{}", agent.id)),
+                    11.,
+                    color,
+                )
+                .into_any_element(),
+                (name, _) => icon(name, 11., color).into_any_element(),
             };
             let clicked = agent.clone();
             // 새로 생긴 줄은 살짝 내려오며 떠오른다.
@@ -1122,27 +1118,27 @@ fn header_text(agents: &[(&Subagent, usize)]) -> String {
     }
 }
 
-/// Mark color of a state, the same colors as the tab's state badge:
-/// working blue, needs input yellow, done green, failed red, the rest muted.
+/// Icon color of a state, the same colors as the agent tab's icon:
+/// working blue, needs input yellow, failed red, the rest (done included) muted.
 fn state_color(state: State) -> Rgba {
     match state {
         State::Running => theme::accent(),
         State::Waiting => theme::modified(),
-        State::Done => theme::added(),
         State::Failed => theme::deleted(),
-        State::Cancelled | State::Unknown => theme::text_muted(),
+        State::Done | State::Cancelled | State::Unknown => theme::text_muted(),
     }
 }
 
 /// The icon a row starts with, the only place it shows its state (the tooltip says it in words).
-/// `None` draws a dot: an agent still at work or waiting has no end to mark yet.
-fn state_icon(state: State) -> Option<&'static str> {
+/// `SPINNER` is drawn turning.
+fn state_icon(state: State) -> &'static str {
     match state {
-        State::Running | State::Waiting => None,
-        State::Done => Some("check"),
-        State::Failed => Some("circle-x"),
-        State::Cancelled => Some("ban"),
-        State::Unknown => Some("circle-question-mark"),
+        State::Running => SPINNER,
+        State::Waiting => "hand",
+        State::Done => "check",
+        State::Failed => "circle-x",
+        State::Cancelled => "ban",
+        State::Unknown => "circle-question-mark",
     }
 }
 
@@ -1369,20 +1365,21 @@ mod tests {
     }
 
     #[test]
-    fn state_icon_marks_ends_and_dots_the_rest() {
-        // Working and waiting share the dot (told apart by color); every end has its own icon.
-        assert_eq!(state_icon(State::Running), None);
-        assert_eq!(state_icon(State::Waiting), None);
+    fn every_state_has_its_own_icon() {
+        // The icon is the only mark of a row's state, so no two states share one.
         let icons: HashSet<&str> = [
+            State::Running,
+            State::Waiting,
             State::Done,
             State::Failed,
             State::Cancelled,
             State::Unknown,
         ]
-        .map(|s| state_icon(s).expect("an ended state has an icon"))
+        .map(state_icon)
         .into();
-        assert_eq!(icons.len(), 4);
-        assert_eq!(state_icon(State::Done), Some("check"));
+        assert_eq!(icons.len(), 6);
+        assert_eq!(state_icon(State::Running), super::SPINNER);
+        assert_eq!(state_icon(State::Done), "check");
     }
 
     #[test]

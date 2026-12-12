@@ -1056,6 +1056,24 @@ fn the_right_bar_shows_problems_and_debug_only_when_they_have_something() {
 }
 
 #[test]
+fn state_shows_through_the_icon_itself() {
+    use super::{SPINNER, agent_state_icon, bar_icon};
+    use crate::agent_state::State;
+    // Right bar: a working agent turns, a running debug session plays; otherwise the panel icon.
+    assert_eq!(bar_icon(Panel::Agent, true, false), SPINNER);
+    assert_eq!(bar_icon(Panel::Agent, false, true), Panel::Agent.icon());
+    assert_eq!(bar_icon(Panel::Debug, false, true), "bug-play");
+    assert_eq!(bar_icon(Panel::Debug, true, false), Panel::Debug.icon());
+    assert_eq!(bar_icon(Panel::Problems, true, true), Panel::Problems.icon());
+    // Agent tab rows: the state replaces the tab icon, and an idle agent keeps it.
+    let waiting = State::Waiting { what: None, asks: true };
+    assert_eq!(agent_state_icon(Some(&State::Busy), true), Some(SPINNER));
+    assert_eq!(agent_state_icon(Some(&waiting), false), Some("hand"));
+    assert_eq!(agent_state_icon(None, true), Some("check"));
+    assert_eq!(agent_state_icon(None, false), None);
+}
+
+#[test]
 fn the_session_search_matches_title_folder_or_branch_of_the_picked_tool() {
     use crate::sessions::{Agent, Session};
     let session = Session {

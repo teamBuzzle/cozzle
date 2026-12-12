@@ -48,8 +48,8 @@ The right panel works on the current workspace. Choose a section with the icons 
 
 The bar at the top has three parts:
 
-1. **Files**, **Source Control**, **Search** and **Agent**. A dot on **Agent** means an agent in this workspace is working.
-2. **⋯ Editor Tools**, which opens **Problems** and **Debug**. **Problems** also shows on the bar with a red count while there are problems, and **Debug** with a green dot while a debug session runs.
+1. **Files**, **Source Control**, **Search** and **Agent**. While an agent in this workspace is working, the **Agent** icon turns into a spinning ring.
+2. **⋯ Editor Tools**, which opens **Problems** and **Debug**. **Problems** also shows on the bar with a red count while there are problems, and **Debug**, with its icon at play, while a debug session runs.
 3. Notifications, Settings and the panel button, dimmed at the right.
 
 | Section | Shortcut | Contents |

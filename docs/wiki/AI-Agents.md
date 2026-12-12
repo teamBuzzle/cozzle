@@ -91,9 +91,9 @@ Subagents that Claude Code starts with its Agent (Task) tool, and sub-agents tha
 
 | State | Mark | When |
 |---|---|---|
-| **Working** | breathing blue dot, like the tab's own **Working** | No finish record yet, the Claude Code or Codex process of the tab that owns it is alive, and it is really working: the tab's turn is active, or, after the turn ends, it is a background subagent (or one another subagent started, or a Codex sub-agent) whose log was written in the last 10 minutes or that waits on a background job of its own. A foreground subagent cannot work once the tab's turn is over. |
-| **Needs Input** | yellow dot | Working, and one of its permission requests or questions waits for you. |
-| **Done** | green check | The description file's finish mark, the `SubagentStop` hook, a `SubagentStop` hook line or a finished reply at the end of its log, once every background shell, agent or monitor it started has reported back. For Codex, the end of its turn. |
+| **Working** | blue spinning ring, like the tab's own **Working** | No finish record yet, the Claude Code or Codex process of the tab that owns it is alive, and it is really working: the tab's turn is active, or, after the turn ends, it is a background subagent (or one another subagent started, or a Codex sub-agent) whose log was written in the last 10 minutes or that waits on a background job of its own. A foreground subagent cannot work once the tab's turn is over. |
+| **Needs Input** | yellow raised hand | Working, and one of its permission requests or questions waits for you. |
+| **Done** | gray check | The description file's finish mark, the `SubagentStop` hook, a `SubagentStop` hook line or a finished reply at the end of its log, once every background shell, agent or monitor it started has reported back. For Codex, the end of its turn. |
 | **Failed** | red circled cross | Its log ends on an API error (a rate limit, for example). For Codex, an error in its turn. |
 | **Cancelled** | gray slashed circle | Its log ends with an interruption (`Esc`), or it was stopped from the task list. For Codex, an interrupted turn. |
 | **Unknown** | gray question mark | No finish record, and it is not working by the rule above: the process that ran it is gone (it was killed, or the session was resumed by a new process), or the tab's turn is over and it is a foreground subagent or has been quiet for 10 minutes with nothing of its own pending. It is not shown as working or done. |
@@ -184,13 +184,13 @@ When Claude Code asks for a permission, a question (`AskUserQuestion`) or a plan
 
 Each sidebar tab row where Claude Code or Codex runs shows the Git branch of that terminal's working folder, such as `main`. A worktree shows its own branch. A detached HEAD shows the first 7 characters of the commit. Point at it to see the full text in a tooltip.[^agent-state]
 
-A mark on the corner of the tab icon also shows what the agent is doing; point at it for the meaning:
+The tab icon itself also changes to show what the agent is doing; point at it for the meaning:
 
 | Mark | Meaning |
 |---|---|
-| Blue dot that pulses | The agent is working. With reduce motion on, the dot stays still |
-| Yellow dot | The agent waits for you, for example for a permission. The tooltip shows what it asks, in the cozzle UI language when cozzle knows the text. When it asks for a permission or an answer, cozzle also sends a notification after 1.5 seconds, unless a card already announced it. An idle prompt after a finished turn is not a wait. The notification is removed when the wait ends, and a notification for a closed tab no longer counts as unread. Claude Code, the [agents with cozzle hooks](#agent-support-levels), and [other agents](#other-terminal-agents) that send a notification or ring the bell |
-| Green check | The agent finished while you looked at another tab. It goes away when you open the tab |
+| Blue spinning ring | The agent is working. With reduce motion on, the ring stays still |
+| Yellow raised hand | The agent waits for you, for example for a permission. The tooltip shows what it asks, in the cozzle UI language when cozzle knows the text. When it asks for a permission or an answer, cozzle also sends a notification after 1.5 seconds, unless a card already announced it. An idle prompt after a finished turn is not a wait. The notification is removed when the wait ends, and a notification for a closed tab no longer counts as unread. Claude Code, the [agents with cozzle hooks](#agent-support-levels), and [other agents](#other-terminal-agents) that send a notification or ring the bell |
+| Gray check | The agent finished while you looked at another tab. The tab gets its own icon back when you open it |
 
 An idle tab raises no alert. A notification or **Done** comes only from something that happened in that tab's own Claude Code: a permission or question, a turn that ends after you sent a prompt since cozzle started, or a failure. These never raise one: Claude Code's reminder after a minute at the prompt ("waiting for your input"), a dialog such as a picker (it is not a request), a turn that ends in a session you resumed or that a background agent woke before you sent a prompt (the hook records your last prompt), and output the terminal redraws while the agent is quiet. A **Done** mark needs a **Working** state that a hook or the terminal state reported, not output alone.
 
