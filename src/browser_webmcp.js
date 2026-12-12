@@ -175,6 +175,9 @@
   // collected; the app derives the schema and the issues (webmcp_form.rs) and checks the input.
   const MAX_FORMS = 50;
   const MAX_CONTROLS = 200;
+  const MAX_PROBLEMS = 5;
+  // Total JSON size of the forms sent to the app; later forms are dropped past it.
+  const MAX_FORMS_BYTES = 256 * 1024;
   const LABELABLE = "button,input,meter,output,progress,select,textarea";
   const createElement = Document.prototype.createElement;
   const setter = (proto, key) => Object.getOwnPropertyDescriptor(proto, key).set;
@@ -268,6 +271,17 @@
       controls,
       fieldsets,
     };
+  };
+  const collectForms = () => {
+    const out = [];
+    let bytes = 0;
+    for (const form of [...document.querySelectorAll("form")].filter(declared).slice(0, MAX_FORMS)) {
+      const facts = collectForm(form);
+      bytes += stringify(facts).length;
+      if (bytes > MAX_FORMS_BYTES) break;
+      out.push(facts);
+    }
+    return out;
   };
   const formNamed = (name) =>
     [...document.querySelectorAll("form")].find((f) => f.getAttribute("toolname") === name && f.hasAttribute("tooldescription"));
@@ -383,10 +397,13 @@
     }
     const validate = !form.noValidate && !(submitter && submitter.formNoValidate);
     if (validate && !checkValidity.call(form)) {
+      // Names and messages are page text: report them as a tool error, which the app marks as
+      // untrusted, and keep them short.
       const problems = [...form.elements]
         .filter((el) => el.willValidate && !el.checkValidity())
-        .map((el) => `${(el.getAttribute("name") || "").trim()}: ${el.validationMessage}. `);
-      return failed("Form validation failed: " + problems.join(""));
+        .slice(0, MAX_PROBLEMS)
+        .map((el) => `${clip((el.getAttribute("name") || "").trim(), 100)}: ${clip(el.validationMessage, 200)}. `);
+      return finished({ state: "error", error: clip("Form validation failed: " + problems.join(""), 1000) });
     }
     let event = null;
     let response = null;
@@ -519,7 +536,7 @@
           inputSchema: def.inputSchema === undefined ? null : def.inputSchema.slice(0, 16 * 1024 + 1),
           annotations: def.annotations,
         })),
-        forms: [...document.querySelectorAll("form")].filter(declared).slice(0, MAX_FORMS).map(collectForm),
+        forms: collectForms(),
         issues: issues.slice(),
       }),
       start: (name, inputText) => {

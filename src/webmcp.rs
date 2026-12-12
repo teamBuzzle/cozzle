@@ -78,6 +78,9 @@ pub fn tools(listed: &Value, tab_origin: &str) -> (Vec<Value>, Vec<Value>) {
         let description = cut(tool["description"].as_str().unwrap_or_default(), MAX_DESCRIPTION);
         tool["description"] = json!(description);
         tool["title"] = json!(cut(tool["title"].as_str().unwrap_or_default(), MAX_TITLE));
+        if tool["inputSchema"].to_string().len() > MAX_SCHEMA {
+            tool["inputSchema"] = too_large();
+        }
         tool["annotations"] = Value::Null;
         tool["form"] = json!(true);
         tool["frame"] = json!(form["frame"].as_u64().unwrap_or(0));
@@ -88,6 +91,11 @@ pub fn tools(listed: &Value, tab_origin: &str) -> (Vec<Value>, Vec<Value>) {
     let page_issues = listed["issues"].as_array().into_iter().flatten();
     let page_issues = page_issues.filter(|i| same_origin(i, tab_origin)).cloned();
     (out, warnings(page_issues.chain(found)))
+}
+
+/// Stands in for a schema over `MAX_SCHEMA`, registered or derived from a form.
+fn too_large() -> Value {
+    json!({ "note": "schema too large to show; input is not checked" })
 }
 
 /// Shapes, de-duplicates and caps the issues: only known severities, short page-provided text.
@@ -131,7 +139,7 @@ fn registered_tools(listed: &Value, tab_origin: &str) -> Vec<Value> {
         }
         let schema = tool["inputSchema"].as_str().map(|text| {
             if text.len() > MAX_SCHEMA {
-                json!({ "note": "schema too large to show; input is not checked" })
+                too_large()
             } else {
                 serde_json::from_str(text).unwrap_or(Value::Null)
             }
@@ -387,6 +395,19 @@ mod tests {
                 ("missing-tool-name", ""),
             ]
         );
+    }
+
+    #[test]
+    fn caps_a_derived_form_schema_like_a_registered_one() {
+        let controls: Vec<Value> = (0..20)
+            .map(|i| json!({ "tag": "input", "type": "text", "name": format!("f{i}"), "paramDescription": "d".repeat(2000) }))
+            .collect();
+        let listed = json!({ "forms": [
+            { "name": "big", "description": "Big", "controls": controls, "fieldsets": [], "frame": 0, "origin": "https://shop.test" },
+        ] });
+        let (out, _) = tools(&listed, "https://shop.test");
+        assert_eq!(out[0]["name"], "big");
+        assert_eq!(out[0]["inputSchema"], too_large());
     }
 
     #[test]
