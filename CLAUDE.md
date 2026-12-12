@@ -13,6 +13,7 @@ Follow the rules in `.claude/rules/` every time. A change that breaks them is no
 | `.claude/rules/secure-coding.md` | When you handle files, processes, network, repository settings or secrets |
 | `.claude/rules/testing.md` | When you check, test or run the app |
 | `.claude/rules/i18n-docs.md` | When UI text, feature behavior, the wiki or the landing docs change |
+| `.claude/rules/docs-writing.md` | When you write or edit the landing docs, the wiki or the README |
 | `.claude/rules/git-release.md` | When you commit, push or release |
 | `.claude/rules/code-quality.md` | When you write or review code |
 
