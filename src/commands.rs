@@ -600,9 +600,9 @@ impl CozzleApp {
             },
             Some("panel") => Answer::Now(match args.word(1).and_then(parse_panel) {
                 Some(panel) => {
-                    // 예전 이름 `sessions`는 에이전트 패널의 세션 탭으로 간다.
+                    // The old name `sessions` opens the Agent panel's Sessions section.
                     if matches!(args.word(1), Some("sessions" | "세션")) {
-                        self.agent_tab = AgentTab::Sessions;
+                        self.agent_section = AgentSection::Sessions;
                     }
                     self.jump_panel(panel, cx);
                     Ok(json!({ "panel": args.word(1) }))

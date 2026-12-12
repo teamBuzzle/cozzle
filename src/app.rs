@@ -35,6 +35,8 @@ use crate::workspace::{self as ws_git, TabKind, Workspace};
 pub(crate) use settings_view::toggle_row;
 use settings_view::{SettingsTab, scope_words};
 
+#[path = "agent_view.rs"]
+mod agent_view;
 #[path = "ai_edits_view.rs"]
 mod ai_edits_view;
 #[path = "alerts.rs"]
@@ -155,12 +157,11 @@ impl Panel {
         Panel::Debug,
         Panel::Problems,
     ];
-    const ALL: [Panel; 6] = [
+    /// The segmented control of the right bar, always shown.
+    const PRIMARY: [Panel; 4] = [
         Panel::Files,
         Panel::SourceControl,
         Panel::Search,
-        Panel::Problems,
-        Panel::Debug,
         Panel::Agent,
     ];
 
@@ -192,6 +193,19 @@ impl Panel {
     }
 }
 
+/// The editor tools shown as icons next to the segmented control: Problems only while there are
+/// problems, Debug only while a session runs. Both stay in the editor tools menu either way.
+fn bar_tools(problems: usize, debugging: bool) -> Vec<Panel> {
+    let mut tools = Vec::new();
+    if problems > 0 {
+        tools.push(Panel::Problems);
+    }
+    if debugging {
+        tools.push(Panel::Debug);
+    }
+    tools
+}
+
 pub struct CozzleApp {
     workspaces: Vec<Workspace>,
     active_workspace: usize,
@@ -202,15 +216,15 @@ pub struct CozzleApp {
     sessions: Vec<Session>,
     /// Goes up with each `reload_sessions`, so a read that finishes late does not replace a newer one.
     sessions_seq: usize,
-    agent_tab: AgentTab,
+    agent_section: AgentSection,
+    /// The Agent panel's search field: filters configuration items or sessions.
+    agent_search: Entity<InputState>,
     /// 보고 있는 워크스페이스의 Claude Code·Codex 구성. 읽기 전이면 `None`.
     agent_config: Option<(PathBuf, Vec<agent_config::Item>)>,
     /// A read of `agent_config` is running.
     agent_config_busy: bool,
-    /// 구성 탭에서 보고 있는 도구.
+    /// The tool the Agent panel shows (Claude Code or Codex).
     agent_tool: agent_config::Tool,
-    /// 펼친 구성 묶음. 처음엔 모두 접혀 있다.
-    agent_open: std::collections::HashSet<(agent_config::Tool, &'static str)>,
     /// 가려진 같은 이름 항목까지 펼친 줄(도구, 묶음, 이름).
     agent_shadow_open: std::collections::HashSet<(agent_config::Tool, &'static str, String)>,
     usage: Usage,
@@ -649,12 +663,16 @@ impl CozzleApp {
         .detach();
         let settings_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("app.settings.search")));
-        cx.subscribe(&settings_search, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        })
-        .detach();
+        let agent_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("agent.config.search")));
+        for search in [&settings_search, &agent_search] {
+            cx.subscribe(search, |_, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         let updater = cx.new(crate::update::Updater::new);
         // 카드가 뜨고 닫힐 때 웹뷰를 숨기고 다시 보이게 다시 그린다.
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
@@ -702,11 +720,11 @@ impl CozzleApp {
             new_tab_menu: None,
             sessions: Vec::new(),
             sessions_seq: 0,
-            agent_tab: AgentTab::Config,
+            agent_section: AgentSection::Config(agent_config::Section::Instructions),
+            agent_search,
             agent_config: None,
             agent_config_busy: false,
             agent_tool: agent_config::Tool::Claude,
-            agent_open: Default::default(),
             agent_shadow_open: Default::default(),
             usage: Usage::default(),
             agent_states: Default::default(),
@@ -1118,7 +1136,7 @@ impl CozzleApp {
 
     /// 에이전트 패널의 구성 탭이 보일 때만 읽는다. 바뀐 게 없으면 다시 그리지 않는다.
     fn reload_agent_config(&mut self, cx: &mut Context<Self>) {
-        if self.panel != Panel::Agent || self.agent_tab != AgentTab::Config {
+        if self.panel != Panel::Agent || self.agent_section == AgentSection::Sessions {
             return;
         }
         let root = self.workspaces[self.active_workspace].root.clone();
@@ -4197,6 +4215,36 @@ impl CozzleApp {
         }
     }
 
+    /// The right bar's ⋯ menu: Problems with its count and Debug with its state, which also
+    /// reach the panels while their icons are hidden.
+    fn open_editor_tools(
+        &mut self,
+        at: Point<Pixels>,
+        problems: usize,
+        debugging: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let open = |panel: Panel| {
+            item(panel.label(), move |this: &mut Self, _, cx| {
+                this.jump_panel(panel, cx)
+            })
+        };
+        let mut problems_entry = open(Panel::Problems);
+        if problems > 0 {
+            problems_entry = with_keys(problems_entry, problems.to_string());
+        }
+        let mut debug_entry = open(Panel::Debug);
+        if debugging {
+            debug_entry = with_keys(debug_entry, tr("debug.state.running"));
+        }
+        let entries = vec![
+            menu::info(tr("app.editor_tools")),
+            problems_entry,
+            debug_entry,
+        ];
+        self.open_menu(at, entries, cx);
+    }
+
     /// 보이는 탭에 터미널이 없으면 만든다. 셸은 탭의 작업 폴더에서 시작한다.
     fn ensure_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (w, t) = (self.active_workspace, self.active_tab);
@@ -5476,8 +5524,6 @@ fn icon(name: &str, size: f32, color: Rgba) -> Svg {
         .text_color(color)
 }
 
-/// 사이드바 탭 줄 오른쪽의 에이전트 상태. 색으로 가린다: 작업 중 파랑(숨 쉬는 점), 입력 대기 노랑,
-/// 보지 않는 사이 마쳤으면 초록 체크. 마우스를 올리면 무엇인지 적는다.
 /// 탭의 읽지 않은 알림 수 배지. 9를 넘으면 `9+`.
 fn unread_badge(n: usize) -> Div {
     div()
@@ -5496,6 +5542,9 @@ fn unread_badge(n: usize) -> Div {
         .child(alerts::badge_text(n))
 }
 
+/// The agent state as a small mark on the corner of the tab icon, so the row's name keeps its
+/// room: working blue (breathing dot), needs input yellow, finished unseen a green check.
+/// The tooltip says which.
 fn agent_state_badge(
     tab: usize,
     state: Option<&crate::agent_state::State>,
@@ -5504,13 +5553,15 @@ fn agent_state_badge(
     use crate::agent_state::State;
     let base = div()
         .id(("agent-state", tab))
-        .flex_none()
+        .absolute()
+        .right(px(-3.))
+        .bottom(px(-2.))
         .flex()
         .items_center()
-        .gap(px(4.))
-        .text_size(px(theme::TEXT_CAPTION));
+        .justify_center();
+    let dot = |color| div().size(px(6.)).rounded_full().bg(color);
     let badge = match state {
-        Some(state @ State::Waiting { what, .. }) => {
+        Some(State::Waiting { what, .. }) => {
             let tip = match what {
                 Some(what) => tr_args(
                     "agent.state.waiting_tip_what",
@@ -5518,28 +5569,20 @@ fn agent_state_badge(
                 ),
                 None => tr("agent.state.waiting_tip").to_owned(),
             };
-            base.text_color(theme::modified())
-                .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
-                .child(div().size(px(6.)).rounded_full().bg(theme::modified()))
-                .child(state.label())
+            base.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
+                .child(dot(theme::modified()))
         }
-        Some(State::Busy) => {
-            // The label itself breathes while the agent works; no separate dot. Reduced motion
-            // draws it still.
-            let label = div().child(State::Busy.label()).with_animation(
+        // Reduced motion draws the dot still.
+        Some(State::Busy) => base.tooltip(tip(tr("agent.state.busy_tip"))).child(
+            dot(theme::accent()).with_animation(
                 ("agent-busy", tab),
                 crate::motion::breathe(),
                 |d, t| d.opacity(1. - 0.6 * (t * std::f32::consts::PI).sin()),
-            );
-            base.text_color(theme::accent())
-                .tooltip(tip(tr("agent.state.busy_tip")))
-                .child(label)
-        }
+            ),
+        ),
         None if done => base
-            .text_color(theme::added())
             .tooltip(tip(tr("agent.state.done_tip")))
-            .child(icon("check", 11., theme::added()))
-            .child(tr("agent.state.done")),
+            .child(icon("check", 9., theme::added())),
         None => return None,
     };
     Some(badge.into_any_element())
@@ -5893,58 +5936,11 @@ fn key_badge(keys: String) -> Div {
         .child(keys)
 }
 
-/// 에이전트 패널 안의 작은 탭.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AgentTab {
-    Config,
+/// The section picked on the Agent panel's left rail.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AgentSection {
+    Config(agent_config::Section),
     Sessions,
-}
-
-impl AgentTab {
-    const ALL: [AgentTab; 2] = [AgentTab::Config, AgentTab::Sessions];
-
-    fn label(self) -> &'static str {
-        match self {
-            AgentTab::Config => tr("app.agent_tab.config"),
-            AgentTab::Sessions => tr("app.agent_tab.sessions"),
-        }
-    }
-}
-
-/// 밑줄 탭 줄. 설정 화면과 에이전트 패널이 같은 모양을 쓴다.
-fn underline_tabs(id: &'static str) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .gap(px(6.))
-        .overflow_x_scroll()
-        .px(px(10.))
-        .mb(px(8.))
-        .border_b_1()
-        .border_color(theme::border())
-        .text_size(px(theme::TEXT_SMALL))
-}
-
-/// 밑줄 탭 하나. 고른 탭은 강조색 밑줄과 굵은 글자.
-fn underline_tab(label: &'static str, on: bool) -> Stateful<Div> {
-    div()
-        .id(label)
-        .flex_shrink_0()
-        .py(px(8.))
-        .border_b_2()
-        .border_color(if on {
-            theme::accent()
-        } else {
-            rgba(0x00000000)
-        })
-        .text_color(if on {
-            theme::text()
-        } else {
-            theme::text_muted()
-        })
-        .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
-        .hover(|d| d.text_color(theme::text()))
-        .child(label)
 }
 
 /// 설치된 고정폭 글꼴. 처음 고를 때 한 번 찾는다.
@@ -6166,6 +6162,26 @@ fn auto_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
 }
 
 fn icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {
+    tinted_icon_button(id, name, theme::text_secondary())
+}
+
+/// An app control (bell, settings, panel toggle): dimmer than the work tools beside it.
+fn quiet_icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {
+    tinted_icon_button(id, name, theme::text_muted())
+}
+
+/// A small state dot on the top right corner of a bar button.
+fn state_dot(color: Rgba) -> Div {
+    div()
+        .absolute()
+        .top(px(3.))
+        .right(px(3.))
+        .size(px(6.))
+        .rounded_full()
+        .bg(color)
+}
+
+fn tinted_icon_button(id: impl Into<ElementId>, name: &str, color: Rgba) -> Stateful<Div> {
     div()
         .id(id)
         .size(px(28.))
@@ -6176,7 +6192,7 @@ fn icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {
         .rounded(px(6.))
         .relative()
         .child(crate::motion::hover_fill(theme::selection(), 6.))
-        .child(icon(name, 16., theme::text_secondary()))
+        .child(icon(name, 16., color))
 }
 
 fn section_label(text: &'static str) -> Div {
@@ -6367,7 +6383,13 @@ impl CozzleApp {
                 tr("shortcuts.toggle_inspector"),
             )
         };
-        keyed(icon_button(id, name), label, self.show_hints).on_click(move |_, window, cx| {
+        // The right toggle sits with the other dim app controls of the right bar.
+        let button = if left {
+            icon_button(id, name)
+        } else {
+            quiet_icon_button(id, name)
+        };
+        keyed(button, label, self.show_hints).on_click(move |_, window, cx| {
             if left {
                 window.dispatch_action(Box::new(ToggleSidebar), cx);
             } else {
@@ -6684,7 +6706,17 @@ impl CozzleApp {
                                     )))
                                 },
                             )
-                            .child(visual)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .relative()
+                                    .child(visual)
+                                    .children(agent_state_badge(
+                                        tab_id,
+                                        self.agent_states.get(&tab_id).map(|t| &t.state),
+                                        self.agent_done.contains(&tab_id) && !current,
+                                    )),
+                            )
                             .child(if renaming {
                                 div()
                                     .flex_1()
@@ -6707,11 +6739,6 @@ impl CozzleApp {
                                     .get(&tab_id)
                                     .map(|b| tab_branch_badge(tab_id, b)),
                             )
-                            .children(agent_state_badge(
-                                tab_id,
-                                self.agent_states.get(&tab_id).map(|t| &t.state),
-                                self.agent_done.contains(&tab_id) && !current,
-                            ))
                             .children(self.browser_ask_badge(tab_id))
                             // 닫기 단추는 마우스를 올린 줄과 보는 줄에만 보인다. 자리는 늘 잡아 두어 줄이 흔들리지 않는다.
                             .group(row_group.clone())
@@ -7733,10 +7760,11 @@ impl CozzleApp {
 
 impl CozzleApp {
     fn render_inspector(&self, cx: &Context<Self>) -> impl IntoElement {
-        // 선택 배경은 버튼마다 두지 않고 하나를 직전 구역에서 지금 구역으로 미끄러뜨린다.
-        // 알림·설정은 줄에 없으니 배경을 감추고, 거기서 돌아오면 제자리에서 떠오른다.
-        let slot = |panel: Panel| Panel::ALL.iter().position(|&p| p == panel);
-        let count = Panel::ALL.len();
+        // One selection background slides from the last primary panel to the current one. The
+        // other panels are not in the segmented control, so the background hides and comes back
+        // in place.
+        let slot = |panel: Panel| Panel::PRIMARY.iter().position(|&p| p == panel);
+        let count = Panel::PRIMARY.len();
         let thumb = slot(self.panel).map(|to| {
             let from = self.anim.panel_from.and_then(slot);
             let id = ("segment-thumb", from.unwrap_or(count) * (count + 1) + to);
@@ -7766,6 +7794,18 @@ impl CozzleApp {
                 .into_any_element(),
             }
         });
+        let ws = &self.workspaces[self.active_workspace];
+        let changed: usize = ws.repos.iter().map(|r| r.changes.len()).sum();
+        let agent_working = self
+            .agent_states
+            .values()
+            .any(|t| crate::agent_state::keeps_awake(Some(&t.state)));
+        let problems: usize = self
+            .workspace_problems(self.active_workspace, cx)
+            .iter()
+            .map(|f| f.problems.len())
+            .sum();
+        let debugging = self.debug.session.is_some();
         let segments =
             div()
                 .flex_1()
@@ -7774,8 +7814,13 @@ impl CozzleApp {
                 .rounded(px(7.))
                 .bg(theme::segment_track())
                 .child(div().relative().flex().children(thumb).children(
-                    Panel::ALL.into_iter().map(|panel| {
+                    Panel::PRIMARY.into_iter().map(|panel| {
                         let on = panel == self.panel;
+                        let color = if on {
+                            rgb(0xFFFFFF)
+                        } else {
+                            theme::text_secondary()
+                        };
                         div()
                             .id(panel.label())
                             .relative()
@@ -7788,28 +7833,46 @@ impl CozzleApp {
                             .items_center()
                             .justify_center()
                             .rounded(px(5.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if on {
-                                rgb(0xFFFFFF)
-                            } else {
-                                theme::text_secondary()
-                            })
                             .tooltip(tip(panel.label()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.jump_panel(panel, cx);
                             }))
-                            .child(icon(
-                                panel.icon(),
-                                14.,
-                                if on {
-                                    rgb(0xFFFFFF)
-                                } else {
-                                    theme::text_secondary()
-                                },
-                            ))
+                            .child(icon(panel.icon(), 14., color))
+                            .when(panel == Panel::SourceControl && changed > 0, |d| {
+                                d.child(
+                                    unread_badge(changed)
+                                        .absolute()
+                                        .top(px(-3.))
+                                        .right(px(2.))
+                                        .bg(theme::control_hover())
+                                        .text_color(theme::text_secondary()),
+                                )
+                            })
+                            .when(panel == Panel::Agent && agent_working, |d| {
+                                d.child(state_dot(theme::claude()))
+                            })
                     }),
                 ));
+
+        let tools = bar_tools(problems, debugging).into_iter().map(|panel| {
+            let button = keyed(icon_button(panel.label(), panel.icon()), panel.label(), self.show_hints)
+                .when(self.panel == panel, |b| b.bg(theme::selection()))
+                .on_click(cx.listener(move |this, _, _, cx| this.jump_panel(panel, cx)));
+            match panel {
+                Panel::Problems => button.child(
+                    unread_badge(problems)
+                        .absolute()
+                        .top(px(0.))
+                        .right(px(-2.)),
+                ),
+                _ => button.child(state_dot(theme::added())),
+            }
+        });
+        let more = icon_button("editor-tools", "ellipsis")
+            .tooltip(tip(tr("app.editor_tools")))
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.open_editor_tools(event.position(), problems, debugging, cx)
+            }));
 
         let toggle = |panel: Panel| {
             cx.listener(
@@ -7825,7 +7888,7 @@ impl CozzleApp {
             )
         };
         let bell = keyed(
-            icon_button("notifications", "bell"),
+            quiet_icon_button("notifications", "bell"),
             tr("shortcuts.show_notifications"),
             self.show_hints,
         )
@@ -7848,7 +7911,7 @@ impl CozzleApp {
             )
         });
         let gear = keyed(
-            icon_button("settings", "settings"),
+            quiet_icon_button("settings", "settings"),
             tr("shortcuts.settings"),
             self.show_hints,
         )
@@ -7866,7 +7929,7 @@ impl CozzleApp {
             Panel::Settings => self.render_settings(cx).into_any_element(),
         };
 
-        let self_scrolls = matches!(self.panel, Panel::Search | Panel::Settings);
+        let self_scrolls = matches!(self.panel, Panel::Search | Panel::Settings | Panel::Agent);
         div()
             .w(px(self.inspector_width))
             .flex_shrink_0()
@@ -7886,6 +7949,9 @@ impl CozzleApp {
                     .pl(px(10.))
                     .pr(px(8.))
                     .child(segments)
+                    .child(div().w(px(4.)))
+                    .children(tools)
+                    .child(more)
                     .child(div().w(px(4.)))
                     .child(bell)
                     .child(gear)
@@ -8247,138 +8313,6 @@ impl CozzleApp {
             }))
     }
 
-    fn render_agent(&self, cx: &Context<Self>) -> impl IntoElement {
-        let tabs = underline_tabs("agent-tabs")
-            .mt(px(4.))
-            .children(AgentTab::ALL.into_iter().map(|tab| {
-                underline_tab(tab.label(), tab == self.agent_tab).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.agent_tab = tab;
-                        match tab {
-                            AgentTab::Config => this.reload_agent_config(cx),
-                            AgentTab::Sessions => this.reload_sessions(cx),
-                        }
-                        cx.notify();
-                    },
-                ))
-            }));
-        let body = match self.agent_tab {
-            AgentTab::Config => self.render_agent_config(cx).into_any_element(),
-            AgentTab::Sessions => self.render_sessions(cx).into_any_element(),
-        };
-        div().flex().flex_col().child(tabs).child(body)
-    }
-
-    /// 고른 도구(Claude Code·Codex)가 이 폴더에서 읽는 것을 묶음별로 보인다. 묶음은 처음엔 접혀 있다.
-    fn render_agent_config(&self, cx: &Context<Self>) -> Div {
-        use agent_config::{Tool, text};
-        let switch = div()
-            .flex()
-            .gap(px(2.))
-            .p(px(2.))
-            .mx(px(10.))
-            .mb(px(6.))
-            .rounded(px(theme::RADIUS_CONTROL + 1.))
-            .bg(theme::segment_track())
-            .children([Tool::Claude, Tool::Codex].into_iter().map(|tool| {
-                let on = tool == self.agent_tool;
-                div()
-                    .id(SharedString::from(format!("agent-tool-{tool:?}")))
-                    .flex_1()
-                    .h(px(theme::CONTROL_H))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(theme::RADIUS_CONTROL - 1.))
-                    .text_size(px(theme::TEXT_SMALL))
-                    .text_color(if on { theme::text() } else { theme::text_secondary() })
-                    .cursor_pointer()
-                    .when(on, |s| s.bg(theme::segment_on()).font_weight(FontWeight::MEDIUM))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.agent_tool = tool;
-                        cx.notify();
-                    }))
-                    .child(tool.label())
-            }));
-        let root = div().flex().flex_col().child(switch);
-        let Some((ws_root, items)) = &self.agent_config else {
-            return root.child(note(text::loading()));
-        };
-        let tool = self.agent_tool;
-        let groups = agent_config::panel_groups(items, tool);
-        if groups.is_empty() {
-            return root.child(note(text::empty()));
-        }
-        let mut list = div().flex().flex_col().gap(px(1.)).px(px(8.));
-        for group in groups {
-            let label = group.label;
-            let open = self.agent_open.contains(&(tool, label));
-            let id = format!("agent-group-{tool:?}-{label}");
-            let header = div()
-                .id(SharedString::from(id.clone()))
-                .h(px(26.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px(px(6.))
-                .rounded(px(theme::RADIUS_CONTROL))
-                .relative()
-                .cursor_pointer()
-                .child(crate::motion::hover_fill(theme::row_hover(), theme::RADIUS_CONTROL))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.agent_open.remove(&(tool, label)) {
-                        this.agent_open.insert((tool, label));
-                    }
-                    cx.notify();
-                }))
-                .child(icon(
-                    if open { "chevron-down" } else { "chevron-right" },
-                    10.,
-                    theme::text_muted(),
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(theme::TEXT_CAPTION))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text_muted())
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(px(theme::TEXT_CAPTION))
-                        .text_color(theme::text_muted())
-                        .child(group.rows.len().to_string()),
-                );
-            list = list.child(settings_view::focusable(header, &self.settings_focus(&id, cx)));
-            if !open {
-                continue;
-            }
-            for row in group.rows {
-                let key = (tool, label, row.item.name.clone());
-                let shadow_open = self.agent_shadow_open.contains(&key);
-                let overrides = (!row.shadowed.is_empty()).then(|| key.clone());
-                list = list.child(self.agent_config_row(
-                    row.item,
-                    overrides,
-                    shadow_open,
-                    ws_root,
-                    cx,
-                ));
-                if shadow_open {
-                    for item in row.shadowed {
-                        list = list.child(
-                            self.agent_config_row(item, None, false, ws_root, cx)
-                                .pl(px(34.))
-                                .opacity(0.6),
-                        );
-                    }
-                }
-            }
-        }
-        root.child(list)
-    }
-
     /// 이름과 범위 태그, 짧으면 설명 한 줄. 누르면(또는 Enter) 파일을 연다.
     /// `overrides`가 있으면 같은 이름을 가린 줄이라 "덮어씀"을 누르면 가려진 것을 펼친다.
     fn agent_config_row(
@@ -8509,16 +8443,21 @@ impl CozzleApp {
         }
     }
 
-    fn render_sessions(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// Past sessions of the picked tool whose title, folder or branch contains `query`.
+    fn render_sessions(&self, query: &str, cx: &Context<Self>) -> impl IntoElement {
+        let shown: Vec<&Session> = self
+            .sessions
+            .iter()
+            .filter(|s| agent_view::session_matches(s, self.agent_tool, query))
+            .collect();
         div()
             .flex()
             .flex_col()
             .gap(px(1.))
-            .px(px(8.))
-            .when(self.sessions.is_empty(), |d| {
+            .when(shown.is_empty(), |d| {
                 d.child(note(tr("app.sessions.empty")))
             })
-            .children(self.sessions.iter().map(|session| self.session_row(session, cx)))
+            .children(shown.into_iter().map(|session| self.session_row(session, cx)))
     }
 
     /// Agent icon, title and the resume mark; below, when, where and how long. Click or Enter

@@ -4,8 +4,8 @@
 use gpui_kit::{Focusable as _, TestAppContext, point, px};
 
 use super::test_ui::{self, AppWindow, Repo};
-use super::{AgentTab, Panel, RenamePlace};
-use crate::agent_config::{Item, Kind, Scope, Tool};
+use super::{AgentSection, Panel, RenamePlace};
+use crate::agent_config::{Item, Kind, Scope, Section, Tool};
 use crate::i18n::tr;
 
 /// A temp folder (not a repository), removed on drop.
@@ -95,20 +95,23 @@ fn the_agent_panel_shows_open_groups_and_opens_their_files(cx: &mut TestAppConte
             item(Kind::Mcp, Scope::Project, "docs", "/usr/bin/docs", &m),
         ];
         a.show_panel(Panel::Agent);
-        a.agent_tab = AgentTab::Config;
+        a.agent_section = AgentSection::Config(Section::Skills);
         a.agent_config = Some((root, items));
-        // Every group open, and the shadowed project skill shown under the user one.
-        for label in [
-            crate::agent_config::text::skills(),
-            crate::agent_config::text::rules(),
-            crate::agent_config::text::mcp(),
-        ] {
-            a.agent_open.insert((Tool::Claude, label));
-        }
+        // The shadowed project skill shown under the user one.
         a.agent_shadow_open.insert((Tool::Claude, crate::agent_config::text::skills(), "review".into()));
         cx.notify();
     });
     test_ui::settle(cx, app.window);
+    // The search keeps only matching rows; then every section draws.
+    app.act(cx, |a, window, cx| {
+        a.agent_search.update(cx, |s, cx| s.set_value("REVIEW", window, cx));
+    });
+    test_ui::settle(cx, app.window);
+    for section in Section::ALL {
+        app.act(cx, move |a, window, cx| a.pick_agent_section(AgentSection::Config(section), window, cx));
+        test_ui::settle(cx, app.window);
+    }
+    assert!(app.read(cx, |a, cx| a.agent_search.read(cx).value().is_empty()), "picking a section clears the search");
     // Codex has nothing here: the panel says so.
     app.act(cx, |a, _, cx| {
         a.agent_tool = Tool::Codex;
@@ -148,7 +151,7 @@ fn the_agent_panel_lists_past_sessions(cx: &mut TestAppContext) {
     // The empty list says so; then the sessions draw.
     app.act(cx, |a, _, cx| {
         a.show_panel(Panel::Agent);
-        a.agent_tab = AgentTab::Sessions;
+        a.agent_section = AgentSection::Sessions;
         cx.notify();
     });
     test_ui::settle(cx, app.window);
@@ -1037,4 +1040,39 @@ fn font_and_shell_lists_hold_only_usable_entries(cx: &mut TestAppContext) {
     assert!(fonts.iter().all(|f| !f.starts_with('.')), "hidden system fonts are left out: {fonts:?}");
     let shells = super::system_shells();
     assert!(shells.iter().all(|s| s.starts_with('/')), "only paths, no comments: {shells:?}");
+}
+
+#[test]
+fn the_right_bar_shows_problems_and_debug_only_when_they_have_something() {
+    use super::bar_tools;
+    assert!(bar_tools(0, false).is_empty(), "only the four primary panels");
+    assert_eq!(bar_tools(3, false), [Panel::Problems]);
+    assert_eq!(bar_tools(0, true), [Panel::Debug]);
+    assert_eq!(bar_tools(1, true), [Panel::Problems, Panel::Debug]);
+    assert_eq!(
+        Panel::PRIMARY,
+        [Panel::Files, Panel::SourceControl, Panel::Search, Panel::Agent]
+    );
+}
+
+#[test]
+fn the_session_search_matches_title_folder_or_branch_of_the_picked_tool() {
+    use crate::sessions::{Agent, Session};
+    let session = Session {
+        agent: Agent::Claude,
+        title: "Fix the build".into(),
+        workspace: "shop".into(),
+        branch: Some("feat/cart".into()),
+        modified: std::time::SystemTime::now(),
+        messages: None,
+        id: "0f3c".into(),
+        cwd: std::env::temp_dir(),
+    };
+    let matches = |tool, query| super::agent_view::session_matches(&session, tool, query);
+    assert!(matches(Tool::Claude, ""));
+    assert!(matches(Tool::Claude, "BUILD"));
+    assert!(matches(Tool::Claude, "shop"));
+    assert!(matches(Tool::Claude, "cart"));
+    assert!(!matches(Tool::Claude, "docs"));
+    assert!(!matches(Tool::Codex, ""), "a Claude Code session is not listed under Codex");
 }

@@ -29,15 +29,6 @@ pub enum State {
     },
 }
 
-impl State {
-    pub fn label(&self) -> &'static str {
-        match self {
-            State::Busy => tr("agent.state.busy"),
-            State::Waiting { .. } => tr("agent.state.waiting"),
-        }
-    }
-}
-
 /// 탭 하나의 Claude Code에서 읽은 것.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {

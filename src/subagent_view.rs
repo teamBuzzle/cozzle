@@ -624,10 +624,11 @@ impl CozzleApp {
             let state = agent.state.shown(&agent.id, &waiting);
             let color = state_color(state);
             let dot = || div().size(px(7.)).mx(px(2.)).flex_shrink_0().rounded_full();
-            let mark = match (state, &agent.pane) {
+            let mark = match (state_icon(state), &agent.pane) {
                 (_, Some(_)) => icon("terminal", 11., theme::accent()).into_any_element(),
+                (Some(name), _) => icon(name, 11., color).into_any_element(),
                 // Breathes while it works, like the tab's own state badge.
-                (State::Running, _) => dot()
+                (None, _) if state == State::Running => dot()
                     .bg(color)
                     .with_animation(
                         SharedString::from(format!("subagent-busy-{tab_id}-{}", agent.id)),
@@ -635,11 +636,7 @@ impl CozzleApp {
                         |d, t| d.opacity(1. - 0.6 * (t * std::f32::consts::PI).sin()),
                     )
                     .into_any_element(),
-                (State::Waiting, _) => dot().bg(color).into_any_element(),
-                (State::Done, _) => icon("check", 11., color).into_any_element(),
-                (State::Failed, _) => icon("circle-x", 11., color).into_any_element(),
-                (State::Cancelled, _) => icon("ban", 11., color).into_any_element(),
-                (State::Unknown, _) => icon("circle-question-mark", 11., color).into_any_element(),
+                (None, _) => dot().bg(color).into_any_element(),
             };
             let clicked = agent.clone();
             // 새로 생긴 줄은 살짝 내려오며 떠오른다.
@@ -694,13 +691,6 @@ impl CozzleApp {
                                     theme::text_secondary()
                                 })
                                 .child(agent.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(11.))
-                                .text_color(color)
-                                .child(row_label(state)),
                         ),
                     appear,
                 )
@@ -1009,7 +999,6 @@ impl CozzleApp {
                             "indent": indent,
                             "kind": a.kind,
                             "state": state.label(),
-                            "label": row_label(state),
                             "tip": row_tip(a, state, SystemTime::now()),
                             "pane": a.pane.as_ref().map(|p| p.attach_command()),
                             "current": viewing.as_ref() == Some(&view_key(a)),
@@ -1133,7 +1122,7 @@ fn header_text(agents: &[(&Subagent, usize)]) -> String {
     }
 }
 
-/// Mark and label color of a state, the same colors as the tab's state badge:
+/// Mark color of a state, the same colors as the tab's state badge:
 /// working blue, needs input yellow, done green, failed red, the rest muted.
 fn state_color(state: State) -> Rgba {
     match state {
@@ -1145,9 +1134,16 @@ fn state_color(state: State) -> Rgba {
     }
 }
 
-/// The right end of a row: the state only. A running time said little and kept changing.
-fn row_label(state: State) -> String {
-    state.title().to_owned()
+/// The icon a row starts with, the only place it shows its state (the tooltip says it in words).
+/// `None` draws a dot: an agent still at work or waiting has no end to mark yet.
+fn state_icon(state: State) -> Option<&'static str> {
+    match state {
+        State::Running | State::Waiting => None,
+        State::Done => Some("check"),
+        State::Failed => Some("circle-x"),
+        State::Cancelled => Some("ban"),
+        State::Unknown => Some("circle-question-mark"),
+    }
 }
 
 fn row_tip(agent: &Subagent, state: State, now: SystemTime) -> String {
@@ -1260,7 +1256,7 @@ fn entry_lines(entry: &Entry, tone: &Tone, out: &mut Vec<Line>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        RECENT, State, Subagent, empty_note, follow_after_scroll, header_text, row_label,
+        RECENT, State, Subagent, empty_note, follow_after_scroll, header_text, state_icon,
         sidebar_rows,
     };
     use gpui_kit::px;
@@ -1373,19 +1369,26 @@ mod tests {
     }
 
     #[test]
-    fn rows_say_their_state() {
-        let running = agent("a", None, State::Running);
-        for state in [
-            State::Running,
-            State::Waiting,
+    fn state_icon_marks_ends_and_dots_the_rest() {
+        // Working and waiting share the dot (told apart by color); every end has its own icon.
+        assert_eq!(state_icon(State::Running), None);
+        assert_eq!(state_icon(State::Waiting), None);
+        let icons: HashSet<&str> = [
             State::Done,
             State::Failed,
             State::Cancelled,
             State::Unknown,
-        ] {
-            assert_eq!(row_label(state), state.title());
-        }
-        // Every state reads differently.
+        ]
+        .map(|s| state_icon(s).expect("an ended state has an icon"))
+        .into();
+        assert_eq!(icons.len(), 4);
+        assert_eq!(state_icon(State::Done), Some("check"));
+    }
+
+    #[test]
+    fn rows_say_their_state() {
+        let running = agent("a", None, State::Running);
+        // Every state reads differently (in the row tooltip and `cozzle agents`).
         let titles: HashSet<&str> = [
             State::Running,
             State::Waiting,

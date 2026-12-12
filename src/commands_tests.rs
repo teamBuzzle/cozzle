@@ -6,7 +6,7 @@ use gpui_kit::TestAppContext;
 use serde_json::{Value, json};
 
 use super::super::test_ui::{self, AppWindow, Repo};
-use super::super::{AgentTab, Panel, TabKind};
+use super::super::{AgentSection, Panel, TabKind};
 
 fn ids(app: &AppWindow, cx: &mut TestAppContext, w: usize) -> Vec<usize> {
     app.read(cx, |a, _| a.workspaces[w].tabs.iter().map(|t| t.id).collect())
@@ -333,7 +333,7 @@ fn panel_sessions_opens_the_agent_sessions_tab(cx: &mut TestAppContext) {
     let repo = Repo::new("cmd-panel-sessions");
     let app = test_ui::open_app(cx, &[&repo.work]);
     app.command(cx, None, &["panel", "sessions"]).unwrap();
-    assert!(app.read(cx, |a, _| a.panel == Panel::Agent && a.agent_tab == AgentTab::Sessions));
+    assert!(app.read(cx, |a, _| a.panel == Panel::Agent && a.agent_section == AgentSection::Sessions));
 }
 
 #[gpui_kit::test]
