@@ -230,9 +230,13 @@ cozzle browser extensions               # 설치한 확장·사용자 스크립�
 ### 페이지 도구 (WebMCP)
 
 ```
-cozzle browser tools                       # name, title, description, inputSchema, annotations, frame, origin
+cozzle browser tools                       # name, title, description, inputSchema, annotations, frame, origin; warnings
 cozzle browser call <도구> [JSON 객체] [--max 65536]      # 도구를 돌리고 content(또는 value)를 돌려줌
 ```
+
+- 폼 도구(`<form toolname tooldescription>`)는 등록한 도구 뒤에 `form: true`, `autosubmit`과 함께 보여요. `inputSchema`는 폼에서 이름이 있고 켜진 칸으로 브라우저와 같은 방식으로 만들어요(텍스트, 날짜·시간, 숫자·범위, select, 체크박스, 라디오, 색, 그리고 `required`·`min`·`max`·`step`·`pattern`·선택지). 이미 쓴 이름이나 이름 규칙에 안 맞는 폼은 빠져요.
+- 폼 도구를 `call`하면 칸을 채우고(`input`·`change` 이벤트) `submitted: false`와 `note`를 돌려줘요. 제출은 사용자가 해요. `toolautosubmit`이 있으면 폼 검사를 거쳐 제출하고(`SubmitEvent.agentInvoked`가 `true`) `submitted: true`와 함께 페이지가 `SubmitEvent.respondWith()`로 넘긴 값을 돌려줘요. 없는 칸이나 칸이 받지 않는 값이면 폼을 바꾸지 않고 실패해요.
+- `warnings`는 탭 origin의 스키마 문제를 50개까지 보여요. 항목마다 `severity`(`error`·`warning`), `code`, `message`, 알 때는 `tool`·`element`가 있어요. `missing-tool-name`, `missing-tool-description`, `required-param-missing-name`은 오류, `param-missing-name`, `param-missing-description`은 경고이고, `invalid-pattern`과 `invalid-schema`(JSON 객체로 바뀌지 않는 `registerTool` 스키마, 호출은 `TypeError`를 던짐)도 있어요. 같은 내용이 페이지 콘솔에 `WebMCP: ...`로 한 번씩 남아요.
 
 - 도구는 https·localhost 페이지에만 있어요. `tools`는 탭과 같은 origin의 도구를 같은 origin 프레임까지 100개까지 보여요(`frame`은 `snapshot`의 프레임 번호).
 - `call`은 도구를 돌리기 전에 입력이 `inputSchema`(`type`, `required`, `enum`, `properties`, `items`, `additionalProperties: false`)에 맞는지 봐요. 입력은 JSON 객체 하나, 64 KB까지이고, 없으면 `{}`를 넘겨요.

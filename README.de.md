@@ -57,6 +57,7 @@ Es funktioniert mit Claude Code, Codex und anderen Terminal-Agenten. ADE steht f
       <ul>
         <li><b>Designmodus</b>: Klicke auf ein Element und beschreibe die Änderung; dein Agent bekommt Selektor, Stile und einen Screenshot.</li>
         <li>Gerätegrößen für Mobil, Tablet, PC und TV sowie Seitenwerkzeuge (WebMCP), wenn eine Website sie Agenten anbietet.</li>
+        <li>Auch Formulare, die eine Website für Agenten markiert, werden zu Seitenwerkzeugen: Der Agent füllt das Formular aus, und Sie prüfen und senden es selbst ab, außer die Website erlaubt das Absenden. Sind die Seitenwerkzeuge einer Website falsch eingerichtet, meldet cozzle die Probleme dem Agenten und in der Konsole der Seite.</li>
         <li>Gespeicherte Logins bleiben im macOS-Schlüsselbund oder unter Linux und Windows in einem verschlüsselten Tresor. Agenten können sie auf genau der passenden Website ausfüllen, sehen sie aber nie, und nach einer Anmeldung von Hand bietet eine Leiste an, das Passwort zu speichern.</li>
         <li>Nur du kannst eine Passkey-Anfrage starten, nie ein Agent. Unter macOS braucht das einen Build mit Apples Passkey-Berechtigung, den die aktuellen Releases nicht haben.</li>
         <li>Wenn ein Agent dich zum Anmelden, für einen Code oder ein Captcha braucht, zeigt der Browser-Tab das in einer Leiste über der Seite, mit den Knöpfen Erledigt und Geht nicht, einer Markierung am Tab und einer Benachrichtigung mit Ton.</li>

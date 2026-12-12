@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebMCP forms</title>
+<!-- Opened by scripts/check-webmcp.sh: declarative form tools and the schema warnings they report. -->
+<h1>WebMCP forms</h1>
+
+<form toolname="book_table" tooldescription="Books a table.">
+  <label for="guest">Guest name</label>
+  <input id="guest" name="guest">
+  <input type="date" name="day" required toolparamdescription="Day of the visit">
+  <input type="number" name="party" min="1" max="8" toolparamdescription="Number of people">
+  <select name="seat" toolparamdescription="Where to sit">
+    <option value="in">Inside</option>
+    <option value="out">Terrace</option>
+  </select>
+  <input name="note">
+  <input required placeholder="nameless and required">
+  <input type="email" placeholder="nameless">
+  <button type="submit">Book</button>
+</form>
+
+<form toolname="search_site" tooldescription="Searches the site." toolautosubmit>
+  <input name="q" toolparamdescription="Search words">
+</form>
+
+<form toolname="order_code" tooldescription="Looks up an order." toolautosubmit>
+  <input name="code" pattern="[0-9]+" toolparamdescription="Order number">
+</form>
+
+<form tooldescription="A form without a tool name."></form>
+
+<script>
+  window.checks = {};
+  document.querySelector("[toolname=search_site]").addEventListener("submit", (e) => {
+    e.preventDefault();
+    window.checks.agentInvoked = e.agentInvoked === true;
+    if (e.agentInvoked) e.respondWith(Promise.resolve({ hits: [e.target.q.value] }));
+  });
+  document.modelContext.addEventListener("toolactivated", (e) => (window.checks.activated = e.toolName));
+  document.modelContext
+    .registerTool({ name: "broken", description: "Bad schema.", inputSchema: { toJSON: () => 1 }, execute: () => 1 })
+    .catch((e) => (window.checks.broken = e.name));
+</script>

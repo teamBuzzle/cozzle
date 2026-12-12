@@ -57,6 +57,7 @@ Funciona con Claude Code, Codex y otros agentes de terminal. ADE significa entor
       <ul>
         <li><b>Modo diseño</b>: haz clic en un elemento y describe el cambio; tu agente recibe su selector, sus estilos y una captura.</li>
         <li>Tamaños de dispositivo para móvil, tableta, PC y TV, y herramientas de página (WebMCP) cuando un sitio las ofrece a los agentes.</li>
+        <li>Los formularios que un sitio marca para agentes también son herramientas de página: el agente rellena el formulario y tú lo revisas y lo envías, salvo que el sitio permita enviarlo. Si las herramientas de página de un sitio están mal configuradas, cozzle muestra los problemas al agente y en la consola de la página.</li>
         <li>Los inicios de sesión guardados se quedan en el Llavero de macOS, o en un almacén cifrado en Linux y Windows. Los agentes pueden rellenarlos en el sitio exacto pero nunca los ven, y cuando inicias sesión a mano una barra te ofrece guardar la contraseña.</li>
         <li>Solo tú puedes iniciar una solicitud de llave de acceso, nunca un agente. En macOS hace falta una compilación con el permiso de llaves de acceso de Apple, que las versiones actuales no tienen.</li>
         <li>Cuando un agente necesita que inicies sesión, escribas un código o resuelvas un captcha, la pestaña del navegador lo indica en una barra sobre la página, con los botones Hecho y No puedo, una marca en la pestaña y una notificación con sonido.</li>
