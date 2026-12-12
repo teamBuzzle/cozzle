@@ -43,6 +43,10 @@
       original(...args);
     };
   }
+  // Kept before the page can replace the console, for WebMCP schema warnings (toolIssues).
+  const logError = console.error;
+  const logWarn = console.warn;
+  const reportedIssues = new Set();
   window.addEventListener("error", (e) =>
     push(logs, MAX_LOGS, { level: "error", text: short(e.message + " @ " + e.filename + ":" + e.lineno), at: Date.now() })
   );
@@ -904,8 +908,11 @@
     },
     // 페이지가 WebMCP로 등록한 도구(browser_webmcp.js). frames()가 들여다볼 수 있는 같은 origin 문서만 본다.
     // 다른 origin iframe의 도구는 여기에 나오지 않는다. 값은 모두 페이지가 준 것이라 앱이 다시 거른다.
+    // Declarative form tools and schema issues come along; the app derives their schemas.
     tools: () => {
       const out = [];
+      const forms = [];
+      const issues = [];
       let ready = true;
       for (const [frame, doc] of frames().docs.entries()) {
         const view = doc.defaultView;
@@ -913,11 +920,26 @@
           const listed = view && view.__cozzleTools && view.__cozzleTools.list();
           if (!listed) continue;
           if (!listed.ready) ready = false;
-          for (const tool of listed.tools.slice(0, 200)) out.push({ ...tool, frame, origin: view.origin });
+          const origin = view.origin;
+          for (const tool of listed.tools.slice(0, 200)) out.push({ ...tool, frame, origin });
+          for (const form of (listed.forms || []).slice(0, 50)) forms.push({ ...form, frame, origin });
+          for (const issue of (listed.issues || []).slice(0, 50)) issues.push({ ...issue, frame, origin });
         } catch (_) {}
-        if (out.length >= 200) break;
+        if (out.length >= 200 || forms.length >= 200) break;
       }
-      return { ready, tools: out };
+      return { ready, tools: out, forms, issues };
+    },
+    // Writes each WebMCP schema warning to the console once per document, as errors or warnings.
+    toolIssues: (list) => {
+      for (const issue of list || []) {
+        const key = JSON.stringify(issue);
+        if (reportedIssues.has(key)) continue;
+        reportedIssues.add(key);
+        const where = [issue.tool && `tool "${issue.tool}"`, issue.element].filter(Boolean).join(", ");
+        const write = issue.severity === "error" ? logError : logWarn;
+        write(`WebMCP: ${issue.message}${where ? ` (${where})` : ""}`);
+      }
+      return true;
     },
     toolStart: (frame, name, input) => {
       const doc = frames().docs[frame];
@@ -925,6 +947,11 @@
       if (!view || !view.__cozzleTools) return fail("그 프레임이 사라졌습니다. `cozzle browser tools`로 다시 보세요");
       const started = view.__cozzleTools.start(name, input);
       if (!started || started.ok !== true) return fail((started && started.error) || "도구를 시작하지 못했습니다");
+      // A form tool that filled or submitted at once answers here.
+      if (started.finished) {
+        push(logs, MAX_LOGS, { level: "info", text: short(`[webmcp] call ${name} (frame ${frame}): ${started.finished.state}`), at: Date.now() });
+        return { ok: true, finished: started.finished };
+      }
       const key = "t" + nextCall++;
       toolCalls.set(key, { tools: view.__cozzleTools, id: started.call, name });
       push(logs, MAX_LOGS, { level: "info", text: short(`[webmcp] call ${name} (frame ${frame})`), at: Date.now() });

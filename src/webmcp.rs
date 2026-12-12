@@ -12,6 +12,8 @@ pub const UNTRUSTED: &str =
 const MAX_TOOLS: usize = 100;
 const MAX_TITLE: usize = 200;
 const MAX_DESCRIPTION: usize = 2000;
+const MAX_WARNINGS: usize = 50;
+const MAX_WARNING: usize = 500;
 /// 입력 스키마 JSON 글 최대 길이. 넘으면 스키마 없이 보이고 입력도 검사하지 않는다.
 const MAX_SCHEMA: usize = 16 * 1024;
 /// 도구에 넘기는 입력 JSON 글 최대 길이.
@@ -46,19 +48,85 @@ fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
-/// 런타임 `tools()` 답에서 탭 origin과 같은 프레임의 도구만 골라 다듬는다.
-/// 같은 이름이 여러 프레임에 있으면 앞(위) 프레임 것만 남긴다. `call`도 이 목록에서 찾는다.
-pub fn tools(listed: &Value, tab_origin: &str) -> Vec<Value> {
+/// Whether a listed entry (tool, form or issue) comes from a frame of the tab's origin.
+fn same_origin(entry: &Value, tab_origin: &str) -> bool {
+    entry["origin"]
+        .as_str()
+        .and_then(crate::logins::origin_of)
+        .is_some_and(|o| o == tab_origin)
+}
+
+/// The tools of the tab's origin frames and the schema warnings found on them.
+///
+/// Registered tools come first, then form tools (`webmcp_form`). A name already taken, or one that
+/// breaks the name rules, is skipped silently like the browser does. With the same name in several
+/// frames the first (upper) frame wins. `call` looks tools up in this list.
+pub fn tools(listed: &Value, tab_origin: &str) -> (Vec<Value>, Vec<Value>) {
+    let mut out = registered_tools(listed, tab_origin);
+    let mut found = Vec::new();
+    for form in listed["forms"].as_array().into_iter().flatten() {
+        if !same_origin(form, tab_origin) {
+            continue;
+        }
+        let Some(mut tool) = crate::webmcp_form::tool(form, &mut found) else {
+            continue;
+        };
+        let name = tool["name"].as_str().unwrap_or_default().to_owned();
+        if !valid_name(&name) || out.iter().any(|t| t["name"] == name.as_str()) {
+            continue;
+        }
+        let description = cut(tool["description"].as_str().unwrap_or_default(), MAX_DESCRIPTION);
+        tool["description"] = json!(description);
+        tool["title"] = json!(cut(tool["title"].as_str().unwrap_or_default(), MAX_TITLE));
+        tool["annotations"] = Value::Null;
+        tool["form"] = json!(true);
+        tool["frame"] = json!(form["frame"].as_u64().unwrap_or(0));
+        tool["origin"] = json!(tab_origin);
+        out.push(tool);
+    }
+    out.truncate(MAX_TOOLS);
+    let page_issues = listed["issues"].as_array().into_iter().flatten();
+    let page_issues = page_issues.filter(|i| same_origin(i, tab_origin)).cloned();
+    (out, warnings(page_issues.chain(found)))
+}
+
+/// Shapes, de-duplicates and caps the issues: only known severities, short page-provided text.
+fn warnings(issues: impl Iterator<Item = Value>) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for issue in issues {
+        let Some(severity) = issue["severity"].as_str().filter(|s| matches!(*s, "error" | "warning"))
+        else {
+            continue;
+        };
+        let text = |key: &str, max: usize| issue[key].as_str().map(|t| json!(cut(t, max)));
+        let mut shaped = json!({
+            "severity": severity,
+            "code": text("code", 40),
+            "message": text("message", MAX_WARNING),
+        });
+        for key in ["tool", "element"] {
+            if let Some(value) = text(key, MAX_TITLE) {
+                shaped[key] = value;
+            }
+        }
+        if !out.contains(&shaped) {
+            out.push(shaped);
+        }
+        if out.len() >= MAX_WARNINGS {
+            break;
+        }
+    }
+    out
+}
+
+/// Tools registered with `registerTool`.
+fn registered_tools(listed: &Value, tab_origin: &str) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     for tool in listed["tools"].as_array().into_iter().flatten() {
         let Some(name) = tool["name"].as_str().filter(|n| valid_name(n)) else {
             continue;
         };
-        let origin = tool["origin"]
-            .as_str()
-            .and_then(crate::logins::origin_of)
-            .filter(|o| o == tab_origin);
-        if origin.is_none() || out.iter().any(|t| t["name"] == name) {
+        if !same_origin(tool, tab_origin) || out.iter().any(|t| t["name"] == name) {
             continue;
         }
         let schema = tool["inputSchema"].as_str().map(|text| {
@@ -264,13 +332,61 @@ mod tests {
             { "name": "search", "description": "dup", "frame": 1, "origin": "https://shop.test" },
             { "name": "big", "description": "é".repeat(5000), "inputSchema": "x".repeat(MAX_SCHEMA + 1), "frame": 1, "origin": "https://shop.test:443" },
         ]});
-        let out = tools(&listed, "https://shop.test");
+        let (out, warnings) = tools(&listed, "https://shop.test");
         let names: Vec<&str> = out.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["search", "big"]);
         assert_eq!(out[0]["description"], "find");
         assert_eq!(out[0]["inputSchema"]["type"], "object");
         assert!(out[1]["description"].as_str().unwrap().len() <= MAX_DESCRIPTION);
         assert!(out[1]["inputSchema"]["note"].is_string());
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn adds_form_tools_and_their_warnings() {
+        let text = json!({ "tag": "input", "type": "text", "name": "q", "element": "input[name=\"q\"]" });
+        let form = |name: &str, origin: &str| {
+            json!({ "name": name, "description": "Search", "autosubmit": true, "element": "form",
+                "controls": [text], "fieldsets": [], "frame": 1, "origin": origin })
+        };
+        let listed = json!({
+            "tools": [{ "name": "search", "description": "x", "frame": 0, "origin": "https://shop.test" }],
+            "forms": [
+                form("find", "https://shop.test"),
+                // Taken by a registered tool, against the name rules, or from another origin.
+                form("search", "https://shop.test"),
+                form("bad name", "https://shop.test"),
+                form("other", "https://other.test"),
+                { "description": "no name", "element": "form#x", "frame": 0, "origin": "https://shop.test" },
+            ],
+            "issues": [
+                { "severity": "error", "code": "invalid-schema", "tool": "broken", "message": "invalid input schema: does not serialize to a JSON object", "origin": "https://shop.test" },
+                { "severity": "error", "message": "cross", "origin": "https://other.test" },
+                { "severity": "fatal", "message": "unknown severity", "origin": "https://shop.test" },
+            ],
+        });
+        let (out, warnings) = tools(&listed, "https://shop.test");
+        let names: Vec<&str> = out.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["search", "find"]);
+        assert_eq!(out[1]["form"], true);
+        assert_eq!(out[1]["autosubmit"], true);
+        assert_eq!(out[1]["frame"], 1);
+        assert_eq!(out[1]["inputSchema"]["properties"]["q"]["type"], "string");
+        // Like the browser, a form that is not registered still reports its fields.
+        let found: Vec<(&str, &str)> = warnings
+            .iter()
+            .map(|w| (w["code"].as_str().unwrap(), w["tool"].as_str().unwrap_or("")))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("invalid-schema", "broken"),
+                ("param-missing-description", "find"),
+                ("param-missing-description", "search"),
+                ("param-missing-description", "bad name"),
+                ("missing-tool-name", ""),
+            ]
+        );
     }
 
     #[test]

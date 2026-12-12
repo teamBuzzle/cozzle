@@ -46,6 +46,21 @@ cozzle browser call big '{"n":300000}' --max 400000 > bigmax.txt 2>&1
 i=0; while [ \$i -lt 120 ]; do cozzle browser call big '{"n":200000}' > /dev/null 2>&1 || echo \$i >> many.fail; i=\$((i + 1)); done
 cozzle browser eval '1 + 1' > alive.txt 2>&1
 cozzle browser console > console.txt 2>&1
+# Declarative form tools in their own tab, closed at the end.
+cozzle browser open "http://127.0.0.1:$port/forms.html" --name webmcp-test > fopen.txt 2>&1
+sleep 2
+cozzle browser tools --name webmcp-test > ftools.txt 2>&1
+cozzle browser call book_table '{"guest":"Kim","day":"2026-12-24","party":4,"seat":"out"}' --name webmcp-test > fbook.txt 2>&1; echo \$? > fbook.code
+cozzle browser call book_table '{"day":"2026-12-24","nope":1}' --name webmcp-test > fnope.txt 2>&1; echo \$? > fnope.code
+cozzle browser call book_table '{"day":"2026-12-24","seat":"roof"}' --name webmcp-test > fseat.txt 2>&1; echo \$? > fseat.code
+cozzle browser call search_site '{"q":"pasta"}' --name webmcp-test > fsearch.txt 2>&1; echo \$? > fsearch.code
+cozzle browser eval 'JSON.stringify({ guest: document.querySelector("[name=guest]").value, seat: document.querySelector("[name=seat]").value, focused: document.activeElement.textContent, checks })' --name webmcp-test > fchecks.txt 2>&1
+cozzle browser console --name webmcp-test > fconsole.txt 2>&1
+# A file page has no tools (only https and localhost pages do).
+cozzle browser open "file://$root/tests/fixtures/webmcp/forms.html" --name webmcp-test > ffile-open.txt 2>&1
+cozzle browser tools --name webmcp-test > ffile.txt 2>&1; echo \$? > ffile.code
+cozzle tab close "\$(sed -n 's/^tab: //p' fopen.txt)" > fclose.txt 2>&1
+cozzle browser tabs > ftabs.txt 2>&1
 touch done
 RUN
 # 첫 cozzle 터미널(COZZLE_ADDR가 있는 셸)에서 한 번만 돌린다.
@@ -85,4 +100,18 @@ grep -q 'truncated: true' big.txt && grep -q 'bytes: ' big.txt && [ "$(cat bigsi
 ! grep -q 'truncated' bigmax.txt && [ "$(wc -c < bigmax.txt)" -gt 300000 ] || fail "--max"
 [ ! -e many.fail ] || fail "잇단 큰 결과 호출"
 grep -q '2' alive.txt && kill -0 $pid 2>/dev/null || fail "JSON으로 못 바꾸는 eval 결과 뒤 앱이 살아 있지 않음"
+grep -q 'book_table' ftools.txt && grep -q 'search_site' ftools.txt && grep -q 'autosubmit: true' ftools.txt || fail "form tools"
+grep -q 'Number of people' ftools.txt && grep -q 'Guest name' ftools.txt && grep -q 'Terrace' ftools.txt || fail "form schema"
+for code in missing-tool-name required-param-missing-name param-missing-name param-missing-description invalid-schema; do
+  grep -q "$code" ftools.txt || fail "warning $code"
+done
+[ "$(cat fbook.code)" = 0 ] && grep -q 'submitted: false' fbook.txt || fail "fill without toolautosubmit"
+[ "$(cat fnope.code)" = 1 ] && grep -q 'no such parameter' fnope.txt || fail "unknown parameter"
+[ "$(cat fseat.code)" = 1 ] || fail "value outside the options"
+[ "$(cat fsearch.code)" = 0 ] && grep -q 'pasta' fsearch.txt && grep -q 'submitted: true' fsearch.txt || fail "toolautosubmit + respondWith"
+grep -q '"guest":"Kim"' fchecks.txt && grep -q '"seat":"out"' fchecks.txt && grep -q '"focused":"Book"' fchecks.txt || fail "filled fields"
+grep -q '"agentInvoked":true' fchecks.txt && grep -q '"activated":"search_site"' fchecks.txt && grep -q '"broken":"TypeError"' fchecks.txt || fail "page events"
+grep -q 'WebMCP: Form level `toolname`' fconsole.txt && grep -q 'WebMCP: invalid input schema' fconsole.txt || fail "console warnings"
+[ "$(cat ffile.code)" = 1 ] || fail "tools on a file page"
+! grep -q 'webmcp-test\|forms.html' ftabs.txt || fail "webmcp-test tab closed"
 echo "check-webmcp: ok"

@@ -172,6 +172,8 @@ cozzle browser call search_flights '{"from":"ICN","to":"NRT"}'
 ```
 
 - The tool runs in the page, as if the site's own button ran it. cozzle checks the input against the tool's schema first.
+- A form with `toolname` and `tooldescription` attributes is a tool too. Its fields become the tool's input, described by `toolparamdescription`, the field's label or `aria-description`. An agent's call fills the fields and focuses the submit button; you check the form and submit it. Only a form with `toolautosubmit` is submitted by the call.
+- When a page's tool schema has a problem, cozzle reports it like a browser's audits: a form without `toolname` or `tooldescription`, a field without `name` or a description, an invalid `pattern`, or a `registerTool` schema that is not a JSON object. Agents see the list as `warnings` in `cozzle browser tools`, and each one is written once to the page console (developer tools and `cozzle browser console`).
 - Only tools of the page's own origin and its same-origin frames are shown. Tools in frames from other sites are not.
 - When a tool asks for your input, cozzle sends a notification (**A page tool needs you**) and the agent waits up to 10 minutes.
 - Each call is listed in `cozzle browser console` (`[webmcp] call ...`).

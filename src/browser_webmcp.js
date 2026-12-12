@@ -45,11 +45,24 @@
   }
   const changed = () => later(() => fire("toolchange"));
 
-  // 명세의 "도구 스키마 직렬화": 객체만 받고 JSON 글로 적어 둔다(등록 뒤 페이지가 객체를 바꿔도 그대로).
-  const schemaText = (schema) => {
+  // Schema problems the app shows as `warnings` (registerTool rejections here, form issues in
+  // webmcp_form.rs). Capped and de-duplicated.
+  const MAX_ISSUES = 50;
+  const issues = [];
+  const note = (issue) => {
+    const key = stringify(issue);
+    if (issues.length < MAX_ISSUES && !issues.some((i) => stringify(i) === key)) issues.push(issue);
+  };
+  // The spec's "serialize a tool schema": an object that serializes to a JSON object (or array),
+  // kept as JSON text so later changes to the page's object do not matter.
+  const schemaText = (schema, which) => {
     if (schema === undefined) return undefined;
-    if (schema === null || typeof schema !== "object") throw new TypeError("schema must be an object");
-    return stringify(schema);
+    if (schema === null || typeof schema !== "object") throw new TypeError(`invalid ${which}: must be an object`);
+    const text = stringify(schema);
+    if (text === undefined) throw new TypeError(`invalid ${which}: toJSON() returns undefined`);
+    const value = parse(text);
+    if (value === null || typeof value !== "object") throw new TypeError(`invalid ${which}: does not serialize to a JSON object`);
+    return text;
   };
   const registerTool = async (tool, options = {}) => {
     if (!tool || typeof tool !== "object") throw new TypeError("registerTool needs a tool dictionary");
@@ -59,8 +72,20 @@
     if (tools.has(name)) throw new Ex(`A tool named "${name}" is already registered`, "InvalidStateError");
     if (!NAME.test(name)) throw new Ex(`Invalid tool name "${name}"`, "InvalidStateError");
     if (!description) throw new Ex("Tool description must not be empty", "InvalidStateError");
-    const inputSchema = schemaText(tool.inputSchema);
-    const outputSchema = schemaText(tool.outputSchema);
+    let inputSchema, outputSchema;
+    try {
+      inputSchema = schemaText(tool.inputSchema, "input schema");
+      outputSchema = schemaText(tool.outputSchema, "output schema");
+    } catch (error) {
+      let message;
+      try {
+        message = String(error && error.message !== undefined ? error.message : error);
+      } catch (_) {
+        message = "invalid schema";
+      }
+      note({ severity: "error", code: "invalid-schema", tool: name, message: message.slice(0, 300) });
+      throw error;
+    }
     // 스키마 직렬화(toJSON)가 같은 이름을 먼저 등록했을 수 있다.
     if (tools.has(name)) throw new Ex(`A tool named "${name}" is already registered`, "InvalidStateError");
     const signal = options && options.signal;
@@ -143,6 +168,267 @@
     );
     fire("toolactivated", def.name);
     return call;
+  };
+
+
+  // Declarative tools: `<form toolname tooldescription>`. Here only the facts the schema needs are
+  // collected; the app derives the schema and the issues (webmcp_form.rs) and checks the input.
+  const MAX_FORMS = 50;
+  const MAX_CONTROLS = 200;
+  const LABELABLE = "button,input,meter,output,progress,select,textarea";
+  const createElement = Document.prototype.createElement;
+  const setter = (proto, key) => Object.getOwnPropertyDescriptor(proto, key).set;
+  const setInputValue = setter(HTMLInputElement.prototype, "value");
+  const setTextValue = setter(HTMLTextAreaElement.prototype, "value");
+  const setSelectValue = setter(HTMLSelectElement.prototype, "value");
+  const setChecked = setter(HTMLInputElement.prototype, "checked");
+  const setSelected = setter(HTMLOptionElement.prototype, "selected");
+  const requestSubmit = HTMLFormElement.prototype.requestSubmit;
+  const checkValidity = HTMLFormElement.prototype.checkValidity;
+  let patternFlags = "v";
+  try {
+    new RegExp("", "v");
+  } catch (_) {
+    patternFlags = "u";
+  }
+  const clip = (value, max = 2000) => (value === null || value === undefined ? null : String(value).slice(0, max));
+  const describe = (el) => {
+    const attr = ["name", "toolname"].find((a) => el.getAttribute(a));
+    const which = el.id ? "#" + el.id : attr ? `[${attr}="${el.getAttribute(attr)}"]` : "";
+    return clip(el.localName + which, 200);
+  };
+  const labelText = (el) => {
+    const parts = [...(el.labels || [])].map((label) => {
+      const copy = label.cloneNode(true);
+      for (const inner of copy.querySelectorAll(LABELABLE)) inner.remove();
+      return copy.textContent.trim();
+    });
+    return parts.join("; ") || null;
+  };
+  // Controls that can be parameters: enabled, not read-only, not custom elements.
+  const formControls = (form) =>
+    [...form.elements].filter(
+      (el) => el.localName !== "object" && !el.localName.includes("-") && !el.matches(":disabled") && !el.hasAttribute("readonly")
+    );
+  const isSubmit = (el) => (el.localName === "button" || el.localName === "input") && (el.type === "submit" || el.type === "image");
+  const declared = (form) => form.hasAttribute("toolname") || form.hasAttribute("tooldescription");
+  const collectForm = (form) => {
+    const fieldsets = [];
+    const fieldsetIndex = new Map();
+    const controls = formControls(form)
+      .slice(0, MAX_CONTROLS)
+      .map((el) => {
+        const chain = [];
+        for (let node = el.parentElement; node && node !== form; node = node.parentElement) {
+          if (node.localName !== "fieldset") continue;
+          if (!fieldsetIndex.has(node)) {
+            fieldsetIndex.set(node, fieldsets.length);
+            fieldsets.push(clip(node.getAttribute("toolparamdescription")));
+          }
+          chain.push(fieldsetIndex.get(node));
+        }
+        const pattern = el.localName === "input" ? el.getAttribute("pattern") : null;
+        let patternError = null;
+        if (pattern !== null) {
+          try {
+            new RegExp(pattern, patternFlags);
+          } catch (error) {
+            patternError = clip(error.message, 300);
+          }
+        }
+        return {
+          tag: el.localName,
+          type: clip(el.type, 40),
+          name: clip((el.getAttribute("name") || "").trim(), 200),
+          required: el.required === true,
+          multiple: el.multiple === true,
+          paramDescription: clip(el.getAttribute("toolparamdescription")),
+          label: clip(labelText(el)),
+          ariaDescription: clip(el.getAttribute("aria-description")),
+          pattern: clip(pattern),
+          patternError,
+          min: clip(el.getAttribute("min"), 100),
+          max: clip(el.getAttribute("max"), 100),
+          step: clip(el.getAttribute("step"), 100),
+          value: clip(el.getAttribute("value"), 200),
+          options:
+            el.localName === "select"
+              ? [...el.options].slice(0, 200).map((o) => ({ value: clip(o.value, 200), text: clip(o.textContent, 200) }))
+              : undefined,
+          fieldsets: chain,
+          element: describe(el),
+        };
+      });
+    return {
+      name: clip(form.getAttribute("toolname"), 200),
+      description: clip(form.getAttribute("tooldescription"), 4000),
+      title: clip(form.getAttribute("tooltitle"), 400),
+      autosubmit: form.hasAttribute("toolautosubmit"),
+      element: describe(form),
+      controls,
+      fieldsets,
+    };
+  };
+  const formNamed = (name) =>
+    [...document.querySelectorAll("form")].find((f) => f.getAttribute("toolname") === name && f.hasAttribute("tooldescription"));
+
+  // How the browser reads an input value: strings, numbers and booleans as text.
+  const asText = (value) => {
+    if (typeof value === "string") return value;
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+    if (typeof value === "boolean") return String(value);
+    return null;
+  };
+  const asBool = (value) => {
+    if (typeof value === "boolean") return value;
+    if (Number.isInteger(value)) return value !== 0;
+    if (typeof value === "string") {
+      const lower = value.toLowerCase();
+      if (lower === "true" || value === "1") return true;
+      if (lower === "false" || value === "0") return false;
+    }
+    return null;
+  };
+  // An input keeps a value only when it is valid for its type (a date input drops "tomorrow").
+  const keeps = (type, text) => {
+    const probe = createElement.call(document, "input");
+    probe.type = type;
+    setInputValue.call(probe, text);
+    return probe.value !== "";
+  };
+  const notify = (el) => {
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const TEXT_TYPES = new Set(["text", "email", "search", "tel", "url", "password", "date", "datetime-local", "month", "week", "time", "color"]);
+  // A list of distinct values, each one of `allowed`; null otherwise.
+  const pickFrom = (allowed, value) => {
+    if (!Array.isArray(value)) return null;
+    const picked = new Set();
+    for (const item of value) {
+      const text = asText(item);
+      if (text === null || !allowed.includes(text) || picked.has(text)) return null;
+      picked.add(text);
+    }
+    return picked;
+  };
+  // A function that fills one parameter's controls with `value`, or null when the value does not fit.
+  const filler = (group, value) => {
+    const all = (type) => group.every((el) => el.localName === "input" && el.type === type);
+    const first = group[0];
+    if (all("checkbox") && group.length === 1) {
+      const on = asBool(value);
+      return on === null ? null : () => (setChecked.call(first, on), notify(first));
+    }
+    if (all("checkbox")) {
+      const picked = pickFrom(group.map((el) => el.value), value);
+      return picked && (() => group.forEach((el) => (setChecked.call(el, picked.has(el.value)), notify(el))));
+    }
+    if (all("radio")) {
+      const text = asText(value);
+      const match = group.filter((el) => el.value === text);
+      return text === null || !match.length ? null : () => match.forEach((el) => (setChecked.call(el, true), notify(el)));
+    }
+    if (group.length !== 1) return null;
+    if (first.localName === "select") {
+      const values = [...first.options].map((o) => o.value);
+      if (first.multiple) {
+        const picked = pickFrom(values, value);
+        return picked && (() => ([...first.options].forEach((o) => setSelected.call(o, picked.has(o.value))), notify(first)));
+      }
+      const text = asText(value);
+      return text === null || !values.includes(text) ? null : () => (setSelectValue.call(first, text), notify(first));
+    }
+    const text = asText(value);
+    if (text === null) return null;
+    if (first.localName === "textarea") return () => (setTextValue.call(first, text), notify(first));
+    if (first.localName !== "input") return null;
+    const type = first.type;
+    const isText = TEXT_TYPES.has(type) || (type === "hidden" && !!first.getAttribute("toolparamdescription"));
+    const isNumber = type === "number" || type === "range";
+    const fits = isText ? text === "" || keeps(type, text) : isNumber && text !== "" && keeps(type, text);
+    return fits ? () => (setInputValue.call(first, text), notify(first)) : null;
+  };
+  const failed = (error) => ({ ok: false, error });
+  const finished = (state) => ({ ok: true, finished: state });
+  // Fills the form like the browser does. Without `toolautosubmit` it focuses the submit button and
+  // leaves the submit to the user; with it, it submits and, when the page answers through
+  // `SubmitEvent.respondWith()`, waits for that answer as the result.
+  const startForm = (form, name, input) => {
+    const controls = formControls(form);
+    const autosubmit = form.hasAttribute("toolautosubmit");
+    const submitter = controls.find(isSubmit) || null;
+    if (!submitter && !autosubmit) return failed("No submit button was found, but for a form without `toolautosubmit`, there must be a submit button");
+    const groups = new Map();
+    for (const el of controls) {
+      const key = (el.getAttribute("name") || "").trim();
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(el);
+    }
+    // Check every value before changing anything, so a bad one leaves the form as it was.
+    const fills = [];
+    for (const [key, value] of Object.entries(input)) {
+      const group = groups.get(key);
+      if (!group) return failed(`Input contains a parameter "${key}" but there is no such parameter for the tool`);
+      const fill = filler(group, value);
+      const text = asText(value);
+      if (!fill) return failed(text === null ? `Invalid value for parameter ${key}` : `Invalid value "${text}" for parameter ${key}`);
+      fills.push(fill);
+    }
+    for (const fill of fills) fill();
+    fire("toolactivated", name);
+    if (!autosubmit) {
+      submitter.focus();
+      return finished({ state: "done", result: "null", form: { submitted: false } });
+    }
+    const validate = !form.noValidate && !(submitter && submitter.formNoValidate);
+    if (validate && !checkValidity.call(form)) {
+      const problems = [...form.elements]
+        .filter((el) => el.willValidate && !el.checkValidity())
+        .map((el) => `${(el.getAttribute("name") || "").trim()}: ${el.validationMessage}. `);
+      return failed("Form validation failed: " + problems.join(""));
+    }
+    let event = null;
+    let response = null;
+    const mark = (e) => {
+      if (e.target !== form || event) return;
+      event = e;
+      define(e, "agentInvoked", { value: true });
+      define(e, "respondWith", {
+        value: (promise) => {
+          if (!e.defaultPrevented) throw new Ex("Call preventDefault() before respondWith()", "InvalidStateError");
+          response = Promise.resolve(promise);
+        },
+      });
+    };
+    window.addEventListener("submit", mark, true);
+    try {
+      requestSubmit.call(form, submitter || undefined);
+    } finally {
+      window.removeEventListener("submit", mark, true);
+    }
+    if (!event) return failed("The form was not submitted");
+    if (!event.defaultPrevented) return finished({ state: "done", result: "null", form: { submitted: true } });
+    if (!response) return failed("The site has a programming error: it called preventDefault() on the 'submit' event, without also calling respondWith() with the tool result");
+    const id = nextCall++;
+    const call = { def: { name }, controller: new AbortController(), needsUser: false, asked: false };
+    calls.set(id, call);
+    const end = (state) => {
+      if (calls.get(id) === call) call.finished = { ...state, form: { submitted: true } };
+    };
+    response.then(
+      (value) => {
+        let text;
+        try {
+          // Objects go back as JSON, anything else as its text (JSON string).
+          text = value !== null && typeof value === "object" ? stringify(value) : stringify(String(value));
+        } catch (_) {}
+        if (text === undefined) return end({ state: "error", error: "respondWith promise resolved with a value that could not be serialized" });
+        end({ state: "done", result: text.length > MAX_RESULT ? text.slice(0, MAX_RESULT) : text, truncated: text.length > MAX_RESULT });
+      },
+      () => end({ state: "error", error: "respondWith promise was rejected" })
+    );
+    return { ok: true, call: id };
   };
 
   context.registerTool = registerTool;
@@ -233,15 +519,19 @@
           inputSchema: def.inputSchema === undefined ? null : def.inputSchema.slice(0, 16 * 1024 + 1),
           annotations: def.annotations,
         })),
+        forms: [...document.querySelectorAll("form")].filter(declared).slice(0, MAX_FORMS).map(collectForm),
+        issues: issues.slice(),
       }),
       start: (name, inputText) => {
         const def = tools.get(String(name));
-        if (!def) return { ok: false, error: `이 페이지에 "${name}" 도구가 없습니다. \`cozzle browser tools\`로 다시 보세요` };
+        const form = def ? null : formNamed(String(name));
+        if (!def && !form) return { ok: false, error: `이 페이지에 "${name}" 도구가 없습니다. \`cozzle browser tools\`로 다시 보세요` };
         let input;
         try {
           input = parse(inputText);
         } catch (_) {}
-        if (!input || typeof input !== "object") return { ok: false, error: "입력은 JSON 객체여야 합니다(invalid input)" };
+        if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, error: "입력은 JSON 객체여야 합니다(invalid input)" };
+        if (form) return startForm(form, String(name), input);
         const id = nextCall++;
         const call = run(def, input, (text, error) => {
           const entry = calls.get(id);
