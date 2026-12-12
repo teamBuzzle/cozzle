@@ -288,7 +288,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 - **由 IT 团队固定的设置。** 通过 MDM 下发的 macOS 配置描述文件、Windows 注册表项或 Linux 文件，可以关闭跳过权限确认、扩展、用户脚本、已保存的登录、更新检查、用智能体修复 / 询问智能体、远程文件夹和设计模式，让 **代理使用存储的登录信息前询问** 保持开启，并限定 cozzle 配合哪些代理、一次最多启动几个。这些设置行会显示 **由你的组织管理**，用户无法更改。
 - **可验证的下载。** 每个发布文件都带有 GitHub 构建来源证明（`gh attestation verify <file> -R teamBuzzle/cozzle`）和签名的校验和，因此即使还没有平台代码签名，安全团队也能批准使用 cozzle（[详情](docs/wiki/Security-and-Privacy.md#update-signatures)）。
-- **本地审计日志。** 代理的每个操作（命令、打开的页面、权限回答、登录填充、worktree 合并）记一行，写入只留在本机的文件。密码和输入的文字从不写入。
+- **本地审计日志。** 代理的每个操作（命令、打开的页面、权限回答、登录填充、worktree 合并）记一行，写入只留在本机的文件。密码和输入的文字从不写入。可以用策略强制开启并指定写入位置。
 - **在公司代理服务器后面也能用。** 终端保留你的代理服务器和证书设置，cozzle 自己的更新检查遵循系统的代理服务器设置。
 
 设置方法和示例文件：[For organizations](docs/wiki/For-Organizations.md)。用于安全问卷：[Enterprise and security review](docs/wiki/Enterprise-and-Security-Review.md)。
@@ -319,7 +319,7 @@ cargo build --release                        # 生成 target/release/cozzle 和 
 
 cozzle 由 Buzzle 团队开发，欢迎任何人提交拉取请求。较大的改动请先开议题商定方案，再按[拉取请求步骤](CONTRIBUTING.md#pull-requests)提交。你也可以[提交议题](https://github.com/teamBuzzle/cozzle/issues/new/choose)，报告错误、提出功能需求或提问，用什么语言都可以。使用指南在 [wiki](https://github.com/teamBuzzle/cozzle/wiki)。
 
-cozzle 运行在你的终端、浏览器会话和凭据旁边，所以外部拉取请求的每一行都由团队成员审查，也只有团队成员能合并。这样供应链保持封闭，隐私承诺也始终可以核实；同时 MIT 许可证仍然允许你审计、fork 和修改一切。[了解更多](CONTRIBUTING.md#why-cozzle-works-this-way)。
+cozzle 运行在你的终端、浏览器会话和凭据旁边，所以外部拉取请求的每一行都由团队成员审查，也只有团队成员能合并。这样每个改动在发布前都经过检查，隐私承诺也始终可以核实；同时 MIT 许可证仍然允许你审计、fork 和修改一切。[了解更多](CONTRIBUTING.md#why-cozzle-works-this-way)。
 
 Buzzle 团队自 2022 年 2 月起持续开发和运营 Buzzle，cozzle 就是团队每天做这件事时用的工具。正因为团队自己离不开它，它会一直得到维护：频繁发布签名版本，每周检查依赖和上游变化，许可证也让你的组织随时可以自行构建并签名一份副本。[详情](SECURITY.md#who-maintains-cozzle-and-for-how-long)。
 

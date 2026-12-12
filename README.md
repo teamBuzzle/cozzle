@@ -287,7 +287,7 @@ Details: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.m
 
 - **Settings your IT team fixes.** A macOS configuration profile pushed by your MDM, a Windows registry key or a Linux file can turn off skipping permission prompts, extensions, user scripts, saved logins, update checks, Fix with Agent / Ask Agent, remote folders and Design Mode, keep **Ask before agents use saved logins** on, and limit which agents cozzle works with and how many start at once. Those rows show **Managed by your organization**, and users cannot change them.
 - **Verifiable downloads.** Every release file carries GitHub build provenance (`gh attestation verify <file> -R teamBuzzle/cozzle`) and a signed checksum, so a security team can approve cozzle before it has platform code signing ([details](docs/wiki/Security-and-Privacy.md#update-signatures)).
-- **A local audit log.** One line per agent action (commands, pages opened, permission answers, login fills, worktree merges) in a file that stays on this computer. Passwords and typed text are never written.
+- **A local audit log.** One line per agent action (commands, pages opened, permission answers, login fills, worktree merges) in a file that stays on this computer. Passwords and typed text are never written. A policy can force it on and set where it's written.
 - **Works behind a company proxy.** Terminals keep your proxy and certificate settings, and cozzle's own update check follows the system proxy.
 
 Setup with example files: [For organizations](docs/wiki/For-Organizations.md). For a security questionnaire: [Enterprise and security review](docs/wiki/Enterprise-and-Security-Review.md).
@@ -318,7 +318,7 @@ Full table: [Platform support](docs/wiki/Platform-Support.md).
 
 cozzle is built by the Buzzle team, and pull requests from anyone are welcome. For a bigger change, open an issue first to agree on the approach, then follow the [pull request steps](CONTRIBUTING.md#pull-requests). You can also [open an issue](https://github.com/teamBuzzle/cozzle/issues/new/choose) for a bug, a feature request or a question, in any language. How-to guides live in the [wiki](https://github.com/teamBuzzle/cozzle/wiki).
 
-cozzle runs next to your terminals, browser sessions and credentials, so a team member reviews every line of an outside pull request, and only team members merge. That keeps the supply chain closed and the privacy promises checkable, while the MIT license still lets you audit, fork and change everything. [Read more](CONTRIBUTING.md#why-cozzle-works-this-way).
+cozzle runs next to your terminals, browser sessions and credentials, so a team member reviews every line of an outside pull request, and only team members merge. That way every change is checked before it ships and the privacy promises stay checkable, while the MIT license still lets you audit, fork and change everything. [Read more](CONTRIBUTING.md#why-cozzle-works-this-way).
 
 The Buzzle team has built and run Buzzle continuously since February 2022, and cozzle is the tool it uses every day to do that. It is maintained because the team depends on it: frequent signed releases, weekly dependency and upstream checks, and a license that lets your organization build and sign its own copy at any time. [Details](SECURITY.md#who-maintains-cozzle-and-for-how-long).
 
