@@ -288,7 +288,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 - **IT가 정하는 설정.** MDM으로 배포하는 macOS 구성 프로필, Windows 레지스트리, Linux 파일로 권한 확인 생략, 확장, 사용자 스크립트, 저장된 로그인, 업데이트 확인, 에이전트로 고치기·에이전트에게 묻기, 원격 폴더, 디자인 모드를 끌 수 있어요. **에이전트가 로그인 정보를 쓸 때 묻기**를 켠 채로 고정하고, 연동할 에이전트와 한 번에 띄울 수도 정할 수 있어요. 그 줄에는 **조직에서 관리함**이 붙고 사용자는 바꿀 수 없어요.
 - **확인할 수 있는 다운로드.** 모든 릴리스 파일에 GitHub 빌드 증명(`gh attestation verify <파일> -R teamBuzzle/cozzle`)과 서명된 체크섬이 붙어서, 운영체제 코드 서명이 없어도 보안팀이 승인할 근거가 돼요([자세히](docs/wiki/Security-and-Privacy-ko.md#업데이트-서명)).
-- **로컬 감사 기록.** 에이전트가 한 일(명령, 연 페이지, 권한 답, 로그인 채우기, worktree 병합)을 이 컴퓨터의 파일에 한 줄씩 남겨요. 비밀번호와 입력한 글은 남기지 않아요.
+- **로컬 감사 기록.** 에이전트가 한 일(명령, 연 페이지, 권한 답, 로그인 채우기, worktree 병합)을 이 컴퓨터의 파일에 한 줄씩 남겨요. 비밀번호와 입력한 글은 남기지 않아요. 정책으로 늘 켜 두고 파일 위치를 정할 수 있어요.
 - **회사 프록시 뒤에서도 동작.** 터미널은 프록시와 인증서 설정을 그대로 받고, cozzle의 업데이트 확인은 시스템 프록시를 따라요.
 
 설정 방법과 예시 파일은 [조직에서 쓰기](docs/wiki/For-Organizations-ko.md)에, 보안 설문용 정리는 [기업 보안 검토](docs/wiki/Enterprise-and-Security-Review-ko.md)에 있어요.
@@ -319,7 +319,7 @@ macOS에서는 `scripts/bundle-dev.sh release`가 개발용 `cozzle.app`을 만�
 
 cozzle은 버즐 팀이 만들고, 누구의 풀 리퀘스트든 환영해요. 큰 변경은 먼저 이슈로 방향을 맞춘 뒤 [풀 리퀘스트 절차](CONTRIBUTING.md#pull-requests)를 따라 주세요. 버그, 기능 요청, 질문이 있으면 [이슈를 열어](https://github.com/teamBuzzle/cozzle/issues/new/choose) 주세요. 어느 나라 말로 써도 괜찮아요. 사용법은 [위키](https://github.com/teamBuzzle/cozzle/wiki)에 있어요.
 
-cozzle은 터미널, 로그인된 브라우저, 인증 정보 바로 옆에서 돌아가요. 그래서 팀원이 외부 풀 리퀘스트의 모든 줄을 검토하고, 병합도 팀원만 해요. 이렇게 공급망 경로를 닫아 두고 개인정보 약속을 계속 확인할 수 있게 하면서도, MIT 라이선스라 누구나 코드를 검토하고 포크해 바꿀 수 있어요. [자세히](CONTRIBUTING.md#why-cozzle-works-this-way)
+cozzle은 터미널, 로그인된 브라우저, 인증 정보 바로 옆에서 돌아가요. 그래서 팀원이 외부 풀 리퀘스트의 모든 줄을 검토하고, 병합도 팀원만 해요. 이렇게 모든 변경을 배포 전에 확인하고 개인정보 약속을 계속 확인할 수 있게 하면서도, MIT 라이선스라 누구나 코드를 검토하고 포크해 바꿀 수 있어요. [자세히](CONTRIBUTING.md#why-cozzle-works-this-way)
 
 버즐 팀은 2022년 2월부터 버즐을 쉬지 않고 만들고 운영해 왔고, cozzle은 그 일에 매일 쓰는 도구예요. 팀이 cozzle에 기대어 일하니 계속 유지돼요. 서명된 릴리스를 자주 내고, 의존성과 상위 변화를 매주 확인해요. 라이선스도 조직이 언제든 직접 빌드하고 서명할 수 있게 열려 있어요. [자세히](SECURITY.md#who-maintains-cozzle-and-for-how-long)
 
