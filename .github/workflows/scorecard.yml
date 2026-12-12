@@ -14,7 +14,8 @@ permissions: {}
 
 concurrency:
   group: scorecard
-  cancel-in-progress: true
+  # Never cancel mid-upload: a cancelled run leaves an error on the code scanning status.
+  cancel-in-progress: false
 
 jobs:
   analysis:
