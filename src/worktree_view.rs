@@ -755,22 +755,18 @@ impl CozzleApp {
             if let Some(hash) = worktree::fork_point(path) {
                 self.pending_compare.insert(graph.id, hash);
             }
-            let url = self
+            let preview = self
                 .workspaces
                 .iter()
                 .find(|ws| ws.root == *path)
                 .and_then(|ws| ws.tabs.iter().rev().find(|t| t.kind == TabKind::Browser))
-                .and_then(|t| match &t.browser {
-                    Some(b) => Some(b.read(cx).url(cx)),
-                    None => t.url.clone(),
-                })
-                .filter(|u| !u.is_empty() && u != "about:blank");
-            let preview = url.map(|url| {
-                let mut tab = crate::workspace::Tab::new(TabKind::Browser, path.clone());
-                tab.title = Some(branch.clone());
-                tab.url = Some(url);
-                tab
-            });
+                .and_then(|shown| {
+                    let url = match &shown.browser {
+                        Some(b) => Some(b.read(cx).url(cx)),
+                        None => shown.url.clone(),
+                    };
+                    preview_tab(shown, url?, &branch, path)
+                });
             columns.push((graph.id, preview.as_ref().map(|t| t.id)));
             self.workspaces[w].tabs.push(graph);
             self.workspaces[w].tabs.extend(preview);
@@ -885,6 +881,24 @@ impl CozzleApp {
     }
 }
 
+/// The compare preview of a worktree's browser tab: the same page in the same browser session, so
+/// a page behind a test sign-in opens with that account and never with the user's own.
+fn preview_tab(
+    shown: &crate::workspace::Tab,
+    url: String,
+    branch: &str,
+    worktree: &std::path::Path,
+) -> Option<crate::workspace::Tab> {
+    if url.is_empty() || url == "about:blank" {
+        return None;
+    }
+    let mut tab = crate::workspace::Tab::new(TabKind::Browser, worktree.to_owned());
+    tab.title = Some(branch.to_owned());
+    tab.url = Some(url);
+    tab.browser_session = shown.browser_session.clone();
+    Some(tab)
+}
+
 #[cfg(test)]
 mod ui_tests {
     use gpui_kit::TestAppContext;
@@ -895,6 +909,18 @@ mod ui_tests {
         let repo = test_ui::Repo::new(name);
         repo.commit("a.txt", "base\n", "first");
         repo
+    }
+
+    #[test]
+    fn a_compare_preview_stays_in_the_browser_session_of_the_tab_it_shows() {
+        let worktree = std::path::Path::new("/work/feature");
+        let mut shown = crate::workspace::Tab::new(TabKind::Browser, worktree.to_owned());
+        shown.browser_session = Some("qa".to_owned());
+        let preview = super::preview_tab(&shown, "http://localhost:3000/".into(), "feature", worktree)
+            .expect("a page to preview");
+        assert_eq!(preview.browser_session.as_deref(), Some("qa"));
+        assert_eq!(preview.url.as_deref(), Some("http://localhost:3000/"));
+        assert!(super::preview_tab(&shown, "about:blank".into(), "feature", worktree).is_none());
     }
 
     fn roots(app: &AppWindow, cx: &mut TestAppContext) -> Vec<std::path::PathBuf> {

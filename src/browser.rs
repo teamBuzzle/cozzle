@@ -1151,10 +1151,10 @@ impl Browser {
         });
     }
 
-    /// Clears all site data (cookies, localStorage, IndexedDB, cache) of the default store. Call it
-    /// on a default-session tab: every such tab shares that store.
-    pub fn clear_site_data(&self, cx: &App) -> wry::Result<()> {
-        crate::browser_data::forget_session_cookies(None);
+    /// Clears all site data (cookies, localStorage, IndexedDB, cache) of this tab's store, which
+    /// every tab of the same `session` shares (None: the default store).
+    pub fn clear_site_data(&self, session: Option<&str>, cx: &App) -> wry::Result<()> {
+        crate::browser_data::forget_session_cookies(session);
         self.view.read(cx).raw().clear_all_browsing_data()
     }
 
@@ -3946,6 +3946,20 @@ fn save_shot(
     .detach();
 }
 
+// One web context per store (None: the default one), kept for the tabs opened later.
+#[cfg(not(target_os = "macos"))]
+thread_local! {
+    static CONTEXTS: std::cell::RefCell<Vec<(Option<String>, wry::WebContext)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Forgets the web context of a deleted session, so its next tab starts from the emptied folder
+/// instead of the cookies the old context still holds in memory.
+#[cfg(not(target_os = "macos"))]
+pub fn forget_web_context(session: &str) {
+    CONTEXTS.with_borrow_mut(|contexts| crate::browser_session::drop_context(contexts, session));
+}
+
 /// Makes the web view. Without a data folder Windows and Linux keep data next to the executable
 /// or keep no cookies, so default tabs share the cozzle data folder and each named session gets
 /// its own folder.
@@ -3956,10 +3970,6 @@ fn build_view(
     window: &mut Window,
     cx: &mut App,
 ) -> wry::Result<WebView> {
-    thread_local! {
-        static CONTEXTS: std::cell::RefCell<Vec<(Option<String>, wry::WebContext)>> =
-            const { std::cell::RefCell::new(Vec::new()) };
-    }
     let folder = match session {
         Some(name) => {
             crate::browser_session::check_name(name)

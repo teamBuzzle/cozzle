@@ -302,7 +302,10 @@ fn from_json(value: &Value) -> Option<Saved> {
                             cwd: PathBuf::from(tab["cwd"].as_str().unwrap_or_default()),
                             title: text(&tab["title"]),
                             url: text(&tab["url"]),
+                            // Names saved before capital letters were refused reopen in the
+                            // lowercase session, not in the user's default store.
                             browser_session: text(&tab["browserSession"])
+                                .map(|s| s.to_ascii_lowercase())
                                 .filter(|s| crate::browser_session::check_name(s).is_ok()),
                             drawings: tab["drawings"]
                                 .as_array()

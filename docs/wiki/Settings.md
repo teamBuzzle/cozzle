@@ -158,7 +158,7 @@ To install a server:
 | Open new-window links in default browser | Off | When off, new-window links open in the same tab |
 | Logins | | Saved logins, with **Add**. On Linux and Windows, first the vault's master password with **Create Vault** or **Unlock**, and **Lock**. See [Browser](Browser.md#saved-logins) |
 | Ask before agents use saved logins | On | ⓘ explains what on and off do |
-| Advanced › Site data | | **Clear…** → **Clear All**. This signs you out of every site |
+| Advanced › Site data | | **Clear…** → **Clear All**. This signs you out of every site, in [separate browser sessions](Browser.md#separate-sessions) too |
 | Advanced › Safe rendering | Automatic | Linux only. Turns on a WebKitGTK workaround for blank or crashing pages at the next launch: Automatic, On, Off. Key `browserSafeRendering`. See [Browser](Browser.md#linux-rendering). All projects only |
 
 The search engine, start page, viewport size and zoom are pop-up buttons.
