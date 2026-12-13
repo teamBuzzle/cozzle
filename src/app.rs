@@ -9522,32 +9522,46 @@ impl CozzleApp {
 
 /// 설정의 브라우저 탭.
 impl CozzleApp {
-    /// Any open default-session browser tab. Those tabs share one store, so one clears it; a
-    /// named session's tab would clear only that session.
-    fn any_browser(&self) -> Option<Entity<Browser>> {
-        self.workspaces
-            .iter()
-            .flat_map(|ws| &ws.tabs)
-            .filter(|tab| tab.browser_session.is_none())
-            .find_map(|tab| tab.browser.clone())
+    /// One open browser tab per store, with its session (None: the default store). The tabs of a
+    /// store share it, so one tab clears it.
+    fn store_browsers(&self) -> Vec<(Option<String>, Entity<Browser>)> {
+        let mut stores: Vec<(Option<String>, Entity<Browser>)> = Vec::new();
+        for tab in self.workspaces.iter().flat_map(|ws| &ws.tabs) {
+            let is_new_store = !stores.iter().any(|(session, _)| *session == tab.browser_session);
+            if let (Some(browser), true) = (&tab.browser, is_new_store) {
+                stores.push((tab.browser_session.clone(), browser.clone()));
+            }
+        }
+        stores
+    }
+
+    /// Clears the default store and every separate session: a sign-in kept in a session is site
+    /// data too. Open stores are cleared through a tab, the other sessions are deleted.
+    fn clear_stores(stores: &[(Option<String>, Entity<Browser>)], cx: &App) -> Result<(), String> {
+        let has_default = stores.iter().any(|(session, _)| session.is_none());
+        if !has_default {
+            return Err(tr("app.site_data.need_browser").to_owned());
+        }
+        let mut open = Vec::new();
+        for (session, browser) in stores {
+            browser
+                .read(cx)
+                .clear_site_data(session.as_deref(), cx)
+                .map_err(|e| e.to_string())?;
+            open.extend(session.clone());
+        }
+        crate::browser_session::clear_all(&open)
     }
 
     fn clear_site_data(&mut self, cx: &mut Context<Self>) {
         self.confirm_clear_site_data = false;
-        match self.any_browser() {
-            Some(browser) => match browser.read(cx).clear_site_data(cx) {
-                Ok(()) => self.alert(
-                    tr("app.site_data.cleared"),
-                    tr("app.site_data.cleared_detail"),
-                    false,
-                ),
-                Err(error) => self.alert(tr("app.site_data.clear_failed"), error.to_string(), true),
-            },
-            None => self.alert(
-                tr("app.site_data.clear_failed"),
-                tr("app.site_data.need_browser"),
-                true,
+        match Self::clear_stores(&self.store_browsers(), cx) {
+            Ok(()) => self.alert(
+                tr("app.site_data.cleared"),
+                tr("app.site_data.cleared_detail"),
+                false,
             ),
+            Err(error) => self.alert(tr("app.site_data.clear_failed"), error, true),
         }
         cx.notify();
     }

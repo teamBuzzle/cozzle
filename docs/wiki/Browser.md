@@ -92,7 +92,7 @@ Browser tabs share cookies, localStorage and IndexedDB, and the data survives a 
 
 - On macOS, the web view's default store is already kept on disk. The web view drops session cookies (cookies without an expiry time) when the app quits, so cozzle writes them to `~/.config/cozzle/browser-session-cookies.plist` (readable only by you, mode 600) and restores them before the first tab of the next run.
 - On Windows and Linux, cozzle gives the web view a cozzle folder under the user data folder.
-- To remove everything, go to [Settings](Settings.md#browser) → Browser → **Advanced** → **Site data**, click **Clear…**, and confirm with **Clear all**. This signs you out of every site.
+- To remove everything, go to [Settings](Settings.md#browser) → Browser → **Advanced** → **Site data**, click **Clear…**, and confirm with **Clear all**. This signs you out of every site, in [separate sessions](#separate-sessions) too.
 
 Agents use the session you signed in with. The agent guide tells them not to ask for or type passwords, and to ask you to sign in instead.[^agent-guide]
 
@@ -103,8 +103,10 @@ An agent that tests with another account (a QA or test account) opens the site i
 - A session's tabs share cookies, localStorage and IndexedDB only with each other. Two tabs on the same site can be signed in to different accounts.
 - Such a tab shows a cookie icon in the tab bar. The left sidebar adds a label with the session name, such as **Separate login · qa**. Hover either one to see the name and what it means.
 - Sessions survive a restart like other tabs. Saved logins and passkeys work in them per site, as in other tabs.
-- A popup from a session's tab opens in the same session. **Clear…** in Settings clears only the default session.
-- To delete a session's data, close its tabs and run `cozzle browser session delete <name>`.
+- A session name is 1-32 lowercase letters, digits, `-` or `_`. Capital letters are refused, so `QA` and `qa` can never be two sessions that share one folder.
+- A popup from a session's tab opens in the same session. So does the browser tab that **Compare Side by Side** opens for a worktree: it uses the session of the tab it shows.
+- **Clear…** in Settings clears every separate session along with the default one.
+- To delete one session's data, close its tabs and run `cozzle browser session delete <name>`. A tab opened in that session afterwards starts signed out, without a restart.
 - On macOS a separate session needs macOS 14 or later; on older versions the command fails and nothing changes. On Windows and Linux each session gets its own web view data folder.
 
 The agent guide tells agents to use a separate session for test accounts and never to switch the account of your default session.[^agent-guide]

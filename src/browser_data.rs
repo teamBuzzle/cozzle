@@ -74,6 +74,19 @@ pub fn forget_session_cookies(session: Option<&str>) {
     let _ = std::fs::remove_file(path);
 }
 
+/// Deletes the session cookie file of every named session. Called when all site data is cleared.
+pub fn forget_all_session_cookies() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    let Some(dir) = session_cookies_path(Some("x")).and_then(|p| p.parent().map(PathBuf::from)) else {
+        return;
+    };
+    LAST_WRITTEN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(p, _)| !p.starts_with(&dir));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Whether a cookie list read in `generation` should be written: site data was not cleared since,
 /// and it differs from what is already on disk. Records it as written when true.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -131,7 +144,7 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{clear_store, data_store, restore_session_cookies, save_session_cookies};
+pub use mac::{clear_store, clear_store_id, data_store, restore_session_cookies, save_session_cookies};
 
 #[cfg(not(target_os = "macos"))]
 pub fn save_session_cookies() {}
@@ -152,14 +165,18 @@ mod mac {
     /// The default `WKWebsiteDataStore`, or a named session's store (the same one wry opens for
     /// `with_data_store_identifier`).
     pub fn data_store(session: Option<&str>) -> Option<Retained<AnyObject>> {
+        store_by_id(session.map(crate::browser_session::store_id))
+    }
+
+    /// The default store, or the store with this identifier.
+    fn store_by_id(id: Option<[u8; 16]>) -> Option<Retained<AnyObject>> {
         let class = AnyClass::get(c"WKWebsiteDataStore")?;
         // SAFETY: WebKit is linked by wry. Called on the main thread only; a named store is asked
         // for only where `browser_session::supported` passed (macOS 14+).
         unsafe {
-            match session {
+            match id {
                 None => msg_send![class, defaultDataStore],
-                Some(name) => {
-                    let id = crate::browser_session::store_id(name);
+                Some(id) => {
                     let uuid_class = AnyClass::get(c"NSUUID")?;
                     let uuid: objc2::rc::Allocated<AnyObject> = msg_send![uuid_class, alloc];
                     let uuid: Option<Retained<AnyObject>> = msg_send![uuid, initWithUUIDBytes: id.as_ptr()];
@@ -172,8 +189,13 @@ mod mac {
     /// Removes every kind of website data from a store, then calls `done`. Removing a store alone
     /// left its session cookies alive in the running network process.
     pub fn clear_store(session: Option<&str>, done: impl FnOnce() + 'static) {
+        clear_store_id(session.map(crate::browser_session::store_id), done);
+    }
+
+    /// `clear_store` for a store known only by its identifier.
+    pub fn clear_store_id(id: Option<[u8; 16]>, done: impl FnOnce() + 'static) {
         let (Some(store), Some(store_class), Some(date_class)) =
-            (data_store(session), class(c"WKWebsiteDataStore"), class(c"NSDate"))
+            (store_by_id(id), class(c"WKWebsiteDataStore"), class(c"NSDate"))
         else {
             done();
             return;
@@ -337,7 +359,7 @@ mod mac {
 
 #[cfg(test)]
 mod tests {
-    use super::{GENERATION, claim_write, session_cookies_path};
+    use super::{GENERATION, claim_write, forget_all_session_cookies, session_cookies_path};
     use std::path::Path;
     use std::sync::atomic::Ordering;
 
@@ -354,6 +376,24 @@ mod tests {
         // calling it here would delete the real file).
         GENERATION.fetch_add(1, Ordering::SeqCst);
         assert!(!claim_write(now, default, b"c"));
+    }
+
+    #[test]
+    fn clearing_everything_deletes_every_sessions_cookie_file() {
+        let Some(_home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::clearing_everything_deletes_every_sessions_cookie_file"
+        )) else {
+            return;
+        };
+        let default = session_cookies_path(None).expect("home");
+        let qa = session_cookies_path(Some("qa")).expect("home");
+        std::fs::create_dir_all(qa.parent().expect("has a folder")).expect("temp home is writable");
+        std::fs::write(&default, b"d").expect("temp home is writable");
+        std::fs::write(&qa, b"q").expect("temp home is writable");
+        forget_all_session_cookies();
+        // The default store's file goes with its own clearing (`forget_session_cookies`).
+        assert!(!qa.exists() && default.exists());
     }
 
     #[test]
