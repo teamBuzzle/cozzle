@@ -144,7 +144,18 @@ fn tab_status(tab: usize) -> Option<String> {
 /// 믿을 수 있을 때만 보낸다: 훅 연결이 열려 있고(놓아줬거나 끊겼으면 그 사이 답했거나 다른 프롬프트로 바뀌었을 수 있다),
 /// 같은 터미널에 더 오래된 요청이 없고, OSC 7501 상태를 안다면 `blocked`일 때.
 fn may_send_keys(live: bool, older_on_tab: bool, status: Option<&str>) -> bool {
-    live && !older_on_tab && status.is_none_or(|s| s == "blocked")
+    live && !older_on_tab && keys_ready(status)
+}
+
+/// Whether a terminal with this OSC 7501 state shows a prompt. Unknown (no state reported) counts as yes.
+fn keys_ready(status: Option<&str>) -> bool {
+    status.is_none_or(|s| s == "blocked")
+}
+
+/// Which of the shown requests gets the card, given whether each can be answered now: the first that
+/// can, else the oldest.
+fn card_index(ready: &[bool]) -> Option<usize> {
+    ready.iter().position(|r| *r).or((!ready.is_empty()).then_some(0))
 }
 
 /// Whether a request is of a kind the app answers. Not while an older prompt waits in the same
@@ -290,7 +301,13 @@ impl CozzleApp {
         }
         let now = std::time::Instant::now();
         let mut asks = std::mem::take(&mut self.asks);
+        let prompts = |asks: &[PendingAsk]| asks.iter().filter(|a| a.seen_blocked).count();
+        let before = prompts(&asks);
         let gone = sweep(&mut asks, now, |id| self.find_tab(id).is_some(), tab_status);
+        // A prompt came up in a terminal: its card's buttons turn on.
+        if prompts(&asks) != before {
+            cx.notify();
+        }
         self.asks = asks;
         self.forget_asks(gone, cx);
     }
@@ -365,6 +382,12 @@ impl CozzleApp {
 
     fn older_on_tab(&self, pending: &PendingAsk) -> bool {
         older_on_tab(&self.asks, pending)
+    }
+
+    /// Whether the terminal shows this request's prompt, as far as its status tells, so answer keys
+    /// would land there. Background requests are answered through the hook and are always ready.
+    fn keys_ready(&self, pending: &PendingAsk) -> bool {
+        pending.ask.background || keys_ready(pending.tab.and_then(tab_status).as_deref())
     }
 
     /// 답한다. 백그라운드 서브 에이전트는 훅 출력으로, 그 밖에는 그 터미널에 키를 친다.
@@ -446,11 +469,17 @@ impl CozzleApp {
     /// 백그라운드 서브 에이전트는 터미널에 프롬프트가 없어 보고 있어도 띄운다. 오래된 것부터 하나씩.
     /// Placed by the caller in the bottom-right stack (`render_corner`).
     pub(super) fn render_ask_card(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let pending = self.asks.iter().find(|a| self.ask_card_shown(a))?;
+        // A request that cannot be answered now must not cover one that can (a tab-input approval
+        // behind a question whose prompt never came up), so the first answerable one goes on top.
+        let shown: Vec<&PendingAsk> = self.asks.iter().filter(|a| self.ask_card_shown(a)).collect();
+        let ready: Vec<bool> = shown.iter().map(|a| self.answerable(a) && self.keys_ready(a)).collect();
+        let pending = shown[card_index(&ready)?];
         let seq = pending.seq;
         let can = self.answerable_kind(pending);
-        // 놓아줬거나 끊긴 요청: 단추를 끄고 터미널에서 답하게 한다. 다시 물으면 살아난다.
-        let stale = can && !live(pending);
+        // Released, disconnected, or its prompt is not on the terminal: the buttons are off and the card
+        // says to answer in the terminal, instead of taking clicks that `answer_ask` drops. Asked again
+        // or the prompt comes up: they come back.
+        let stale = can && !(live(pending) && self.keys_ready(pending));
         let ask = &pending.ask;
         let rows = option_rows(ask, can);
         let multi = rows && ask.questions[0].multi;
@@ -1114,8 +1143,8 @@ fn question_text(ask: &Ask) -> String {
 mod tests {
     // `super::*`는 앱 모듈의 이름(테스트 매크로 포함)을 끌고 와 `#[test]`를 가린다. 쓰는 것만 가져온다.
     use super::{
-        DEBUG_EVAL_KEY, PendingAsk, TAB_INPUT_KEY, Tick, answerable_kind, detail_overflows,
-        hook_answer, inbox_rows, may_send_keys, older_on_tab, option_rows, per_tab,
+        DEBUG_EVAL_KEY, PendingAsk, TAB_INPUT_KEY, Tick, answerable_kind, card_index,
+        detail_overflows, hook_answer, inbox_rows, keys_ready, may_send_keys, older_on_tab, option_rows, per_tab,
         question_parts, question_text, same_process, step_cursor, sweep, tick,
     };
     use crate::agent_ask::{Ask, Choice, Question};
@@ -1143,6 +1172,17 @@ mod tests {
         // 놓아준 뒤에는 다시 물을 때까지 두고, 그 시간이 지나면 거둔다.
         assert_eq!(tick(true, false, s(30), false), Tick::Keep);
         assert_eq!(tick(true, false, s(30), true), Tick::Drop);
+    }
+
+    #[test]
+    fn an_answerable_request_gets_the_card_before_an_older_one_that_is_not() {
+        assert_eq!(card_index(&[]), None);
+        assert_eq!(card_index(&[false]), Some(0));
+        assert_eq!(card_index(&[false, true, true]), Some(1));
+        assert_eq!(card_index(&[true, true]), Some(0));
+        // The card's buttons follow the terminal: on only while it shows a prompt (or tells nothing).
+        assert!(keys_ready(None) && keys_ready(Some("blocked")));
+        assert!(!keys_ready(Some("working")));
     }
 
     #[test]
