@@ -10,15 +10,17 @@ use std::path::PathBuf;
 /// The longest session name. Names are shown on the tab, so they stay short.
 const MAX_NAME: usize = 32;
 
-/// A session name is a short word: letters, digits, `-` and `_`. It becomes part of a folder and a
-/// file name, so nothing else is allowed.
+/// A session name is a short word: lowercase letters, digits, `-` and `_`. It becomes part of a
+/// folder and a file name, so nothing else is allowed. Capital letters are refused because `QA`
+/// and `qa` would be one folder and one cookie file on a file system that ignores letter case,
+/// and the two sessions would share their sign-ins.
 pub fn check_name(name: &str) -> Result<(), String> {
     let is_word = name
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
     if name.is_empty() || name.len() > MAX_NAME || !is_word {
         return Err(format!(
-            "invalid session name {name:?}: use 1-{MAX_NAME} letters, digits, - or _"
+            "invalid session name {name:?}: use 1-{MAX_NAME} lowercase letters, digits, - or _"
         ));
     }
     Ok(())
@@ -41,8 +43,36 @@ pub fn store_id(name: &str) -> [u8; 16] {
 /// The web view data folder of a session on Windows and Linux: next to the default one.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn data_dir(name: &str) -> Option<PathBuf> {
+    Some(sessions_dir()?.join(name))
+}
+
+/// The folder that holds one data folder per session, next to the default one.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn sessions_dir() -> Option<PathBuf> {
     let default = crate::browser_data::data_dir()?;
-    Some(default.parent()?.join("browser-sessions").join(name))
+    Some(default.parent()?.join("browser-sessions"))
+}
+
+/// The sessions with a data folder in `dir` and no tab open. Their folders can be deleted; an
+/// open session is cleared through its tab instead.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn closed_sessions(dir: &std::path::Path, open: &[String]) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !open.contains(name))
+        .collect()
+}
+
+/// Drops the web context kept for `session`. A context holds the session's cookies in memory, so
+/// a tab opened after the session was deleted would still be signed in until the app restarts.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn drop_context<T>(contexts: &mut Vec<(Option<String>, T)>, session: &str) {
+    contexts.retain(|(name, _)| name.as_deref() != Some(session));
 }
 
 /// Whether this system can keep a separate store per session.
@@ -76,19 +106,64 @@ pub fn delete(name: &str, done: impl FnOnce(Result<(), String>) + Send + 'static
         });
     }
     #[cfg(not(target_os = "macos"))]
+    done(delete_folder(name));
+}
+
+/// Deletes a session's data folder. Its tabs are closed by now, so nothing else uses its web
+/// context; dropping that first is what forgets the cookies held in memory.
+#[cfg(not(target_os = "macos"))]
+fn delete_folder(name: &str) -> Result<(), String> {
+    crate::browser::forget_web_context(name);
+    match data_dir(name) {
+        Some(dir) if dir.exists() => std::fs::remove_dir_all(&dir)
+            .map_err(|e| format!("could not delete {}: {e}", dir.display())),
+        _ => Ok(()),
+    }
+}
+
+/// Clears every separate session, for clearing all site data. `open` lists the sessions that
+/// have a tab; on Windows and Linux the caller clears those through the tab, because a data
+/// folder in use cannot be deleted.
+pub fn clear_all(open: &[String]) -> Result<(), String> {
+    crate::browser_data::forget_all_session_cookies();
+    #[cfg(target_os = "macos")]
     {
-        let result = match data_dir(name) {
-            Some(dir) if dir.exists() => std::fs::remove_dir_all(&dir)
-                .map_err(|e| format!("could not delete {}: {e}", dir.display())),
-            _ => Ok(()),
+        use wry::WebViewExtDarwin as _;
+        let _ = open;
+        // Before macOS 14 there are no separate stores to clear.
+        if supported().is_err() {
+            return Ok(());
+        }
+        // WebKit lists the stores itself, so one whose name is no longer known is cleared too.
+        wry::WebView::fetch_data_store_identifiers(|ids| {
+            for id in ids {
+                crate::browser_data::clear_store_id(Some(id), move || {
+                    // Fails while a tab holds the store; the emptied store then stays for reuse.
+                    wry::WebView::remove_data_store(&id, |_| {});
+                });
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let Some(dir) = sessions_dir() else {
+            return Ok(());
         };
-        done(result);
+        let mut result = Ok(());
+        // One folder that cannot be deleted does not keep the others.
+        for name in closed_sessions(&dir, open) {
+            if let Err(error) = delete_folder(&name) {
+                result = Err(error);
+            }
+        }
+        result
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{check_name, store_id};
+    use super::{check_name, closed_sessions, drop_context, store_id};
 
     #[test]
     fn session_names_are_short_plain_words() {
@@ -97,6 +172,36 @@ mod tests {
         for bad in ["", "../x", "a b", "a/b", "한글", &"x".repeat(33)] {
             assert!(check_name(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn names_that_differ_only_in_letter_case_cannot_both_exist() {
+        // `QA` and `qa` are one folder on a file system that ignores letter case.
+        assert!(check_name("qa").is_ok());
+        for mixed in ["QA", "Qa", "qa-Editor"] {
+            assert!(check_name(mixed).is_err(), "{mixed:?}");
+        }
+    }
+
+    #[test]
+    fn a_deleted_session_loses_its_web_context() {
+        let mut contexts = vec![(None, 0), (Some("qa".to_owned()), 1), (Some("admin".to_owned()), 2)];
+        drop_context(&mut contexts, "qa");
+        let left: Vec<Option<&str>> = contexts.iter().map(|(name, _)| name.as_deref()).collect();
+        assert_eq!(left, [None, Some("admin")]);
+    }
+
+    #[test]
+    fn clearing_everything_finds_each_session_without_a_tab() {
+        let dir = std::env::temp_dir().join(format!("cozzle-sessions-{}", std::process::id()));
+        for name in ["qa", "admin", "open"] {
+            std::fs::create_dir_all(dir.join(name)).expect("temp dir is writable");
+        }
+        std::fs::write(dir.join("stray-file"), b"").expect("temp dir is writable");
+        let mut closed = closed_sessions(&dir, &["open".to_owned()]);
+        closed.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(closed, ["admin", "qa"]);
     }
 
     #[test]

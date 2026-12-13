@@ -203,7 +203,7 @@ cozzle picks the target tab in this order:[^commands]
 
 If there is no target, only `open` creates a new tab (with the `--name` name, if given). Other commands fail.
 
-Without `--tab`, only tabs of the `--session <name>` given count (tabs without a session when it is not given), so a command for a test account never lands in your own tabs. `open --session <name>` creates the tab in that session, with its own cookies and storage.
+Without `--tab`, only tabs of the `--session <name>` given count (tabs without a session when it is not given), so a command for a test account never lands in your own tabs. `open --session <name>` creates the tab in that session, with its own cookies and storage. A name is 1-32 lowercase letters, digits, `-` or `_`.
 
 ```
 cozzle browser open <url> [--split] [--new] [--name name] [--session name] [--focus]   # same as goto; waits for the load. url may be file:///… or an absolute path (reads only that file's folder)
