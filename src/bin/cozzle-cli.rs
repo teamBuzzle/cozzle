@@ -487,6 +487,9 @@ fn call_app(
         body["token"] = new_token.into();
         response = send(&new_addr, &body);
     }
+    if is_waiting_ask(&args) {
+        response = reconnect_ask(response, &mut body);
+    }
     wipe_secret(&mut body);
     let response = response.map_err(|e| i18n::tr_args("cli.connect_failed", &[("error", &e)]))?;
     if response["ok"] == true {
@@ -496,6 +499,57 @@ fn call_app(
             .as_str()
             .unwrap_or(i18n::tr("cli.unknown_error"))
             .to_owned())
+    }
+}
+
+/// How long a `browser ask` whose connection dropped keeps looking for the app again: long enough
+/// for an update restart.
+const ASK_RECONNECT: std::time::Duration = std::time::Duration::from_secs(120);
+const ASK_RECONNECT_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A `browser ask` that waits for the user (not `--done`/`--cancel`).
+fn is_waiting_ask(args: &[String]) -> bool {
+    let ends_one = args.iter().any(|a| a == "--done" || a == "--cancel");
+    args.get(..2) == Some(&["browser".to_owned(), "ask".to_owned()]) && !ends_one
+}
+
+/// A `browser ask` waits minutes for the user. When the app restarts meanwhile (an update), the
+/// connection drops or is refused; the restored tab keeps its id, so ask again in the app that
+/// comes back. Gives up after `ASK_RECONNECT` with the last error.
+fn reconnect_ask(mut response: std::io::Result<Value>, body: &mut Value) -> std::io::Result<Value> {
+    let deadline = std::time::Instant::now() + ASK_RECONNECT;
+    let mut told = false;
+    while response.is_err() && std::time::Instant::now() < deadline && !caller_gone() {
+        if !told {
+            eprintln!("{}", i18n::tr("cli.ask_reconnecting"));
+            told = true;
+        }
+        std::thread::sleep(ASK_RECONNECT_PAUSE);
+        if let Some((addr, token)) = discover() {
+            body["token"] = token.into();
+            response = send(&addr, body);
+        }
+    }
+    response.map_err(|e| std::io::Error::new(e.kind(), i18n::tr_args("cli.ask_lost", &[("error", &e.to_string())])))
+}
+
+/// How often a waiting command checks that whoever ran it is still there.
+const CALLER_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The parent process at the first check, so a later change shows the caller ended.
+static CALLER: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+
+/// Whether the process that ran this command ended (we were handed to init). Killing an agent's
+/// shell often leaves this command running; it would keep a `browser ask` banner up forever.
+fn caller_gone() -> bool {
+    #[cfg(unix)]
+    {
+        let now = std::os::unix::process::parent_id();
+        *CALLER.get_or_init(|| now) != now
+    }
+    #[cfg(not(unix))]
+    {
+        false
     }
 }
 
@@ -516,7 +570,29 @@ fn send(addr: &str, body: &Value) -> std::io::Result<Value> {
     let sent = writeln!(stream, "{text}");
     zeroize::Zeroize::zeroize(&mut text);
     sent?;
-    read_reply(stream, MAX_REPLY)
+    // Answers can take minutes (`browser ask`, `wait`): wake up now and then to stop when the
+    // caller is gone, which closes the connection so the app ends the request.
+    caller_gone();
+    stream.set_read_timeout(Some(CALLER_CHECK))?;
+    read_reply(WhileCallerLives(stream), MAX_REPLY)
+}
+
+/// Reads like the stream, but gives up once the caller is gone (`caller_gone`).
+struct WhileCallerLives(TcpStream);
+
+impl std::io::Read for WhileCallerLives {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            match self.0.read(buf) {
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                    if caller_gone() {
+                        return Err(std::io::Error::other("the command that ran cozzle ended"));
+                    }
+                }
+                other => return other,
+            }
+        }
+    }
 }
 
 /// Largest reply line accepted. The biggest real reply (a whole page, `webmcp::MAX_FULL`) is far
@@ -1909,6 +1985,9 @@ mod tests {
     fn browser_ask_answers_map_to_exit_codes() {
         let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         let ask = args(&["browser", "ask", "--tab", "3", "Sign in"]);
+        assert!(is_waiting_ask(&ask));
+        assert!(!is_waiting_ask(&args(&["browser", "ask", "--tab", "3", "--done"])));
+        assert!(!is_waiting_ask(&args(&["browser", "wait", "--tab", "3"])));
         let answer = |result: &str| json!({ "tab": 3, "result": result, "request": "Sign in" });
         assert_eq!(exit_code(&ask, &answer("done")), 0);
         assert_eq!(exit_code(&ask, &answer("met")), 0);

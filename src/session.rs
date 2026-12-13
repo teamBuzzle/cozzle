@@ -101,6 +101,8 @@ pub struct SavedTab {
     pub title: Option<String>,
     /// 브라우저 탭이 보던 주소.
     pub url: Option<String>,
+    /// The browser tab's named session (`Tab::browser_session`).
+    pub browser_session: Option<String>,
     /// Drawings (`browser draw`) on that page, drawn again when it loads.
     pub drawings: Vec<Value>,
     /// 편집 탭이 열던 파일.
@@ -230,6 +232,7 @@ fn to_json(saved: &Saved) -> Value {
                 "cwd": tab.cwd,
                 "title": tab.title,
                 "url": tab.url,
+                "browserSession": tab.browser_session,
                 "drawings": (!tab.drawings.is_empty()).then_some(&tab.drawings),
                 "file": tab.file,
                 "preview": tab.preview,
@@ -299,6 +302,8 @@ fn from_json(value: &Value) -> Option<Saved> {
                             cwd: PathBuf::from(tab["cwd"].as_str().unwrap_or_default()),
                             title: text(&tab["title"]),
                             url: text(&tab["url"]),
+                            browser_session: text(&tab["browserSession"])
+                                .filter(|s| crate::browser_session::check_name(s).is_ok()),
                             drawings: tab["drawings"]
                                 .as_array()
                                 .map(|d| {
@@ -580,6 +585,7 @@ mod tests {
                         cwd: "/tmp/a/src".into(),
                         title: Some("dev".into()),
                         url: None,
+                        browser_session: None,
                         drawings: Vec::new(),
                         file: None,
                         repo: None,
@@ -600,6 +606,7 @@ mod tests {
                         cwd: "/tmp/a".into(),
                         title: None,
                         url: Some("http://localhost:3000".into()),
+                        browser_session: None,
                         drawings: Vec::new(),
                         file: None,
                         repo: None,
@@ -620,6 +627,7 @@ mod tests {
                         cwd: "/tmp/a".into(),
                         title: None,
                         url: None,
+                        browser_session: None,
                         drawings: Vec::new(),
                         file: Some("/tmp/a/main.rs".into()),
                         repo: None,
@@ -640,6 +648,7 @@ mod tests {
                         cwd: "/tmp/a".into(),
                         title: None,
                         url: None,
+                        browser_session: None,
                         drawings: Vec::new(),
                         file: None,
                         repo: Some("/tmp/a/sub".into()),
@@ -738,13 +747,15 @@ mod tests {
         let drawing = json!({ "shape": "box", "target": "#main", "label": "here", "x": 1, "y": 2, "w": 3, "h": 4 });
         let saved = json!({"workspaces": [{"root": "/a", "tabs": [
             {"kind": "browser", "url": "https://a.test/", "drawings": [drawing, "junk"]},
-            {"kind": "browser", "url": "https://b.test/"},
+            {"kind": "browser", "url": "https://b.test/", "browserSession": "qa"},
         ]}]});
         let back = from_json(&saved).unwrap();
         let tabs = &back.workspaces[0].tabs;
         assert_eq!(tabs[0].url.as_deref(), Some("https://a.test/"));
         assert_eq!(tabs[0].drawings, vec![drawing]);
         assert!(tabs[1].drawings.is_empty());
+        assert_eq!(tabs[0].browser_session, None);
+        assert_eq!(tabs[1].browser_session.as_deref(), Some("qa"));
         // Written back, the drawings come back again, and a tab without any writes none.
         let again = to_json(&back);
         assert_eq!(again["workspaces"][0]["tabs"][0]["drawings"][0]["label"], "here");
@@ -760,6 +771,7 @@ mod tests {
             cwd: "/tmp/a".into(),
             title: None,
             url: None,
+            browser_session: None,
             drawings: Vec::new(),
             file: Some("/tmp/a/x.rs".into()),
             repo: None,
@@ -868,6 +880,7 @@ mod tests {
                     cwd: "/tmp/w".into(),
                     title: None,
                     url: None,
+                    browser_session: None,
                     drawings: Vec::new(),
                     file: None,
                     repo: None,

@@ -1312,5 +1312,8 @@
   "problems.title": "문제",
   "problems.empty": "열린 파일에 문제 없음",
   "app.tab.owner": "{tab} #{id}",
-  "app.tab.owner_jump": "에이전트 탭으로 이동"
+  "app.tab.owner_jump": "에이전트 탭으로 이동",
+  "cli.ask_reconnecting": "사용자를 기다리는 동안 cozzle 연결이 끊겼습니다. cozzle이 다시 켜지면 다시 요청합니다…",
+  "cli.ask_lost": "사용자를 기다리는 동안 cozzle 연결이 끊겼습니다({error}). `cozzle browser tabs`로 탭을 확인하고 같은 `cozzle browser ask`를 다시 실행하세요.",
+  "browser.session.tip": "별도 세션: {name}. 여기서 로그인해도 다른 탭에는 영향이 없어요."
 }

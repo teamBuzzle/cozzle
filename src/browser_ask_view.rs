@@ -42,8 +42,10 @@ pub(super) enum AskEnd {
     Skipped,
     TabClosed,
     Timeout,
-    /// The CLI went away (the agent stopped it), so nobody reads the answer.
+    /// The CLI went away (the agent stopped it) or the agent ran `ask --cancel`.
     Cancelled,
+    /// The condition was true before it was ever seen false, so it says nothing about the user.
+    AlreadyMet,
 }
 
 impl AskEnd {
@@ -54,6 +56,7 @@ impl AskEnd {
             AskEnd::Skipped | AskEnd::TabClosed => "skipped",
             AskEnd::Timeout => "timeout",
             AskEnd::Cancelled => "cancelled",
+            AskEnd::AlreadyMet => "already-met",
         }
     }
 
@@ -62,9 +65,18 @@ impl AskEnd {
             AskEnd::Skipped => Some("the user pressed Not now: they cannot or will not do it now"),
             AskEnd::TabClosed => Some("the user closed the tab"),
             AskEnd::Timeout => Some("no answer in time"),
+            AskEnd::AlreadyMet => Some(
+                "the --until/--url/--gone condition was already true when the ask started, so it would end before the user acts. Check it first with `cozzle browser wait <condition> --timeout 1000`, pick one that is false now and becomes true only after the user acts, or ask without a condition so only the user's button ends it",
+            ),
             _ => None,
         }
     }
+}
+
+/// Whether a condition answer ends the request as `AlreadyMet`: true before any check saw it false.
+/// A check that failed (page loading) counts as neither.
+fn already_met(answer: Option<bool>, seen_false: bool) -> bool {
+    answer == Some(true) && !seen_false
 }
 
 /// What a wait tick decides, from what it saw. Order matters: a closed tab or a gone CLI ends the
@@ -116,15 +128,27 @@ impl CozzleApp {
         let started = std::time::Instant::now();
         let timeout = Duration::from_millis(timeout);
         cx.spawn(async move |this, cx| {
+            let mut seen_false = false;
             loop {
                 cx.background_executor().timer(ASK_POLL).await;
-                let met = match &check {
-                    Some((browser, js)) => matches!(
-                        poll(browser, js, ASK_CHECK_MS, cx).await,
-                        Poll::Value(serde_json::Value::Bool(true))
-                    ),
-                    None => false,
+                let answer = match &check {
+                    Some((browser, js)) => match poll(browser, js, ASK_CHECK_MS, cx).await {
+                        Poll::Value(serde_json::Value::Bool(value)) => Some(value),
+                        _ => None,
+                    },
+                    None => None,
                 };
+                if already_met(answer, seen_false) {
+                    this.update(cx, |this, cx| {
+                        if this.browser_asks.get(&tab).is_some_and(|a| a.seq == seq) {
+                            this.end_browser_ask(tab, AskEnd::AlreadyMet, cx);
+                        }
+                    })
+                    .ok();
+                    return;
+                }
+                seen_false |= answer == Some(false);
+                let met = answer == Some(true);
                 let timed_out = started.elapsed() >= timeout;
                 let waiting = this.update(cx, |this, cx| this.tick_browser_ask(tab, seq, met, timed_out, cx));
                 if !matches!(waiting, Ok(true)) {
@@ -151,12 +175,33 @@ impl CozzleApp {
         }
     }
 
+    /// `browser ask --done` / `--cancel`: the agent ends the request on `tab` itself, for example
+    /// when the user answered in the chat instead of on the banner.
+    pub(super) fn finish_browser_ask(
+        &mut self,
+        tab: usize,
+        done: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<serde_json::Value, String> {
+        if !self.browser_asks.contains_key(&tab) {
+            return Err(format!("tab {tab} has no pending ask"));
+        }
+        let end = if done { AskEnd::Done } else { AskEnd::Cancelled };
+        self.end_browser_ask(tab, end, cx);
+        Ok(json!({ "tab": tab, "ended": end.result() }))
+    }
+
     /// Ends the request on `tab`: clears the banner, badge and notification, and answers the CLI.
     pub(super) fn end_browser_ask(&mut self, tab: usize, end: AskEnd, cx: &mut Context<Self>) {
         let Some(ask) = self.browser_asks.remove(&tab) else {
             return;
         };
         self.alerts.retain(|a| a.id != ask.alert);
+        if end == AskEnd::AlreadyMet {
+            ask.reply.try_send(Err(end.reason().unwrap_or_default().to_owned())).ok();
+            cx.notify();
+            return;
+        }
         let mut answer = json!({ "tab": tab, "result": end.result(), "request": ask.text });
         if let Some(reason) = end.reason() {
             answer["reason"] = reason.into();
@@ -319,7 +364,7 @@ fn split_request(text: &str) -> (&str, &str) {
 mod tests {
     use super::super::TabKind;
     use super::super::test_ui::{self, AppWindow, Repo};
-    use super::{ASK_POLL, ASK_TIMEOUT_MS, AskEnd, split_request, tick_end};
+    use super::{ASK_POLL, ASK_TIMEOUT_MS, AskEnd, already_met, split_request, tick_end};
     use crate::notify::Target;
     use gpui_kit::TestAppContext;
 
@@ -424,5 +469,15 @@ It needs an owner"), ("Approve v1.2 in the console", "It needs an owner"));
         assert_eq!(tick_end(true, false, false, false), None);
         assert_eq!(tick_end(false, false, true, false), Some(AskEnd::TabClosed));
         assert_eq!(tick_end(true, true, true, false), Some(AskEnd::Cancelled));
+    }
+
+    #[test]
+    fn a_condition_true_from_the_start_does_not_count_as_the_user_acting() {
+        assert!(already_met(Some(true), false));
+        // Seen false once, then true: the user acted.
+        assert!(!already_met(Some(true), true));
+        // A failed check (page loading) or a false one ends nothing.
+        assert!(!already_met(None, false));
+        assert!(!already_met(Some(false), false));
     }
 }

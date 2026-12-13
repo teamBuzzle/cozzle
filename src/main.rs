@@ -22,6 +22,7 @@ mod avatar;
 mod blame;
 mod browser;
 mod browser_data;
+mod browser_session;
 mod browser_design;
 #[cfg(target_os = "macos")]
 mod browser_nav;

@@ -3225,6 +3225,7 @@ impl CozzleApp {
         let mut copy = crate::workspace::Tab::new(source.kind, source.cwd.clone());
         copy.title = source.title.clone();
         copy.repo = source.repo.clone();
+        copy.browser_session = source.browser_session.clone();
         self.workspaces[w].tabs.insert(t + 1, copy);
         self.select_tab(w, t + 1);
         self.focus_active(window, cx);
@@ -4484,7 +4485,7 @@ impl CozzleApp {
         if self.browser_failed.contains_key(&tab.id) {
             return None;
         }
-        match Browser::open(&settings, window, cx) {
+        match Browser::open(&settings, tab.browser_session.as_deref(), window, cx) {
             Ok(browser) => {
                 cx.observe(&browser, |_, _, cx| cx.notify()).detach();
                 cx.subscribe_in(
@@ -5612,6 +5613,25 @@ fn agent_state_mark(
 }
 
 /// 사이드바 에이전트 탭 줄의 작업 폴더 브랜치. 좁으면 먼저 줄어든다.
+/// The quiet mark of a browser tab in a named session: an account icon, with the name when
+/// `named` (the sidebar row; the tab strip has no room for it). Muted text, never a colored dot.
+fn browser_session_badge(tab: usize, name: &str, named: bool) -> impl IntoElement {
+    let text = tr_args("browser.session.tip", &[("name", &name)]);
+    div()
+        .id(("browser-session", tab))
+        .flex_shrink_1()
+        .min_w(px(0.))
+        .max_w(px(110.))
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .text_size(px(10.))
+        .text_color(theme::text_muted())
+        .tooltip(move |_, cx| cx.new(|_| Tip(text.clone().into())).into())
+        .child(icon("circle-user", 10., theme::text_muted()))
+        .when(named, |d| d.child(div().min_w(px(0.)).truncate().child(name.to_owned())))
+}
+
 fn tab_branch_badge(tab: usize, branch: &(String, bool)) -> impl IntoElement {
     let (name, detached) = branch;
     let text = if *detached {
@@ -6750,6 +6770,7 @@ impl CozzleApp {
                                     .get(&tab_id)
                                     .map(|b| tab_branch_badge(tab_id, b)),
                             )
+                            .children(tab.browser_session.as_deref().map(|s| browser_session_badge(tab_id, s, true)))
                             .children(self.browser_ask_badge(tab_id))
                             // 닫기 단추는 마우스를 올린 줄과 보는 줄에만 보인다. 자리는 늘 잡아 두어 줄이 흔들리지 않는다.
                             .group(row_group.clone())
@@ -7250,6 +7271,7 @@ impl CozzleApp {
                                 )))
                             })
                             .child(div().flex_none().flex().child(self.browser_ask_icon(tab_id, 13.).unwrap_or(visual)))
+                            .children(tab.browser_session.as_deref().map(|s| browser_session_badge(tab_id, s, false)))
                             .when(renaming, |t| {
                                 t.child(
                                     div().w(px(140.)).child(Input::new(&self.rename_input)),
@@ -8693,6 +8715,7 @@ impl CozzleApp {
                                 tab.browser.as_ref().map(|b| b.read(cx).url(cx)),
                                 tab.url.as_deref(),
                             ),
+                            browser_session: tab.browser_session.clone(),
                             drawings: tab
                                 .browser
                                 .as_ref()
@@ -8995,6 +9018,7 @@ impl CozzleApp {
                         }
                         tab.title = saved.title.clone();
                         tab.url = saved.url.clone();
+                        tab.browser_session = saved.browser_session.clone();
                         tab.drawings = saved.drawings.clone();
                         tab.file = saved.file.clone();
                         tab.preview = saved.preview;
@@ -9496,11 +9520,13 @@ impl CozzleApp {
 
 /// 설정의 브라우저 탭.
 impl CozzleApp {
-    /// 열린 브라우저 탭 아무거나. 사이트 데이터는 모든 탭이 같은 저장소라 하나로 지운다.
+    /// Any open default-session browser tab. Those tabs share one store, so one clears it; a
+    /// named session's tab would clear only that session.
     fn any_browser(&self) -> Option<Entity<Browser>> {
         self.workspaces
             .iter()
             .flat_map(|ws| &ws.tabs)
+            .filter(|tab| tab.browser_session.is_none())
             .find_map(|tab| tab.browser.clone())
     }
 
@@ -9623,6 +9649,7 @@ mod tests {
             cwd: "/tmp".into(),
             title: None,
             url: None,
+            browser_session: None,
             drawings: Vec::new(),
             file: None,
             repo: None,

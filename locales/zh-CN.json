@@ -1312,5 +1312,8 @@
   "problems.title": "问题",
   "problems.empty": "打开的文件中没有问题",
   "app.tab.owner": "{tab} #{id}",
-  "app.tab.owner_jump": "转到智能体标签页"
+  "app.tab.owner_jump": "转到智能体标签页",
+  "cli.ask_reconnecting": "等待用户时与 cozzle 的连接已断开。cozzle 恢复后将再次请求…",
+  "cli.ask_lost": "等待用户时与 cozzle 的连接已断开（{error}）。请用 `cozzle browser tabs` 确认标签页，然后再次运行同一条 `cozzle browser ask`。",
+  "browser.session.tip": "独立会话：{name}。在这里登录不会影响其他标签页。"
 }

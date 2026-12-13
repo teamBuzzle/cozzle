@@ -203,8 +203,10 @@ cozzle picks the target tab in this order:[^commands]
 
 If there is no target, only `open` creates a new tab (with the `--name` name, if given). Other commands fail.
 
+Without `--tab`, only tabs of the `--session <name>` given count (tabs without a session when it is not given), so a command for a test account never lands in your own tabs. `open --session <name>` creates the tab in that session, with its own cookies and storage.
+
 ```
-cozzle browser open <url> [--split] [--new] [--name name] [--focus]   # same as goto; waits for the load. url may be file:///… or an absolute path (reads only that file's folder)
+cozzle browser open <url> [--split] [--new] [--name name] [--session name] [--focus]   # same as goto; waits for the load. url may be file:///… or an absolute path (reads only that file's folder)
 cozzle browser info                     # tab, url (the page shown, not one still loading), title, device
 cozzle browser snapshot [--limit 300]   # clickable and editable elements with refs (e1, e2...)
 cozzle browser click <ref|css>
@@ -212,7 +214,9 @@ cozzle browser fill <ref|css> <text>    # input, textarea, select, contenteditab
 cozzle browser press [key]              # Enter by default. Tab, Escape ...
 cozzle browser scroll [up|down|top|bottom|ref]  # down by default
 cozzle browser wait <css|text:words>
-cozzle browser ask "<what to do>" [--until <css|ref|text:words> | --url <pattern> | --gone <target>] [--timeout 600000]
+cozzle browser ask "<what to do>" [--until <css|ref|text:words> | --url <pattern> | --gone <target>] [--timeout 600000]  # a condition already true fails at once
+cozzle browser ask --tab <id> --done | --cancel  # end that tab's pending request
+cozzle browser session delete <name>    # delete a separate session's cookies and storage (close its tabs first)
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # wait like open
