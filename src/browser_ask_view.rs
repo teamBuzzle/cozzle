@@ -24,6 +24,8 @@ pub(super) struct BrowserAsk {
     seq: u64,
     text: String,
     who: String,
+    /// The user unfolded the second line.
+    expanded: bool,
     /// The in-app notification for this request, removed when the request ends.
     alert: u64,
     reply: crate::ipc::Reply,
@@ -36,7 +38,7 @@ pub(super) enum AskEnd {
     Met,
     /// The user pressed Done.
     Done,
-    /// The user pressed Skip.
+    /// The user pressed Not now.
     Skipped,
     TabClosed,
     Timeout,
@@ -57,7 +59,7 @@ impl AskEnd {
 
     fn reason(self) -> Option<&'static str> {
         match self {
-            AskEnd::Skipped => Some("the user pressed Skip: they cannot or will not do it now"),
+            AskEnd::Skipped => Some("the user pressed Not now: they cannot or will not do it now"),
             AskEnd::TabClosed => Some("the user closed the tab"),
             AskEnd::Timeout => Some("no answer in time"),
             _ => None,
@@ -109,7 +111,7 @@ impl CozzleApp {
         let alert = self.alert_seq;
         self.alert_full(Some(Target::Tab(tab)), title, text.clone(), false, None, NotifyKind::NeedsInput);
         let seq = alert;
-        self.browser_asks.insert(tab, BrowserAsk { seq, text, who, alert, reply });
+        self.browser_asks.insert(tab, BrowserAsk { seq, text, who, expanded: false, alert, reply });
         cx.notify();
         let started = std::time::Instant::now();
         let timeout = Duration::from_millis(timeout);
@@ -169,36 +171,59 @@ impl CozzleApp {
         cx.notify();
     }
 
-    /// The strip above the page: who asks, what to do, and Done / Skip. No focus handle, so showing
-    /// it never takes the keyboard from where the user is typing.
+    /// The bar above the page: the request's first sentence in bold, then the agent and the rest of
+    /// the request folded to one line. No focus handle, so showing it never takes the keyboard from
+    /// where the user is typing.
     pub(super) fn render_browser_ask(&self, tab: usize, cx: &Context<Self>) -> Option<Div> {
         let ask = self.browser_asks.get(&tab)?;
+        let (action, detail) = split_request(&ask.text);
+        let meta = if detail.is_empty() { ask.who.clone() } else { format!("{} · {detail}", ask.who) };
+        let foldable = meta.chars().count() > FOLD_AFTER_CHARS;
+        let expanded = ask.expanded;
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
                 .id(id)
                 .flex_shrink_0()
-                .px(px(10.))
-                .py(px(4.))
-                .rounded(px(6.))
-                .text_size(px(12.))
+                .h(px(26.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .rounded(px(theme::RADIUS_CONTROL))
+                .text_size(px(theme::TEXT_SMALL))
                 .font_weight(FontWeight::MEDIUM)
-                .when(primary, |b| b.bg(theme::accent()).text_color(theme::text()))
-                .when(!primary, |b| b.bg(theme::selection()))
-                .hover(|s| s.opacity(0.9))
+                .cursor_pointer()
+                .when(primary, |b| {
+                    b.bg(theme::accent()).text_color(gpui_kit::white()).hover(|s| s.opacity(0.9))
+                })
+                .when(!primary, |b| {
+                    b.text_color(theme::text_secondary()).hover(|s| s.bg(theme::control_hover()))
+                })
                 .child(label)
         };
+        let more = div()
+            .id("browser-ask-more")
+            .flex_none()
+            .cursor_pointer()
+            .text_color(theme::accent())
+            .child(tr(if expanded { "browser.ask.less" } else { "browser.ask.more" }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(ask) = this.browser_asks.get_mut(&tab) {
+                    ask.expanded = !ask.expanded;
+                }
+                cx.notify();
+            }));
         Some(
             div()
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(12.))
                 .px(px(12.))
                 .py(px(8.))
                 .border_b_1()
-                .border_color(theme::modified())
-                .bg(theme::selection())
-                .child(icon("bell", 16., theme::modified()))
+                .border_color(theme::border())
+                .bg(theme::inspector())
+                .child(icon(ASK_ICON, 16., theme::text_secondary()))
                 .child(
                     div()
                         .flex_1()
@@ -208,12 +233,21 @@ impl CozzleApp {
                         .gap(px(2.))
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(px(theme::TEXT))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme::modified())
-                                .child(tr_args("browser.ask.title", &[("name", &ask.who)])),
+                                .text_color(theme::text())
+                                .line_clamp(2)
+                                .child(action.to_owned()),
                         )
-                        .child(div().text_size(px(13.)).child(ask.text.clone())),
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .text_size(px(theme::TEXT_SMALL))
+                                .text_color(theme::text_secondary())
+                                .child(div().flex_1().min_w(px(0.)).when(!expanded, |d| d.truncate()).child(meta))
+                                .when(foldable, |d| d.child(more)),
+                        ),
                 )
                 .child(button("browser-ask-skip", tr("browser.ask.skip"), false).on_click(
                     cx.listener(move |this, _, _, cx| this.end_browser_ask(tab, AskEnd::Skipped, cx)),
@@ -224,47 +258,60 @@ impl CozzleApp {
         )
     }
 
-    /// The sidebar row badge, styled like an agent waiting for input.
+    /// The sidebar row label next to the tab's hand icon.
     pub(super) fn browser_ask_badge(&self, tab: usize) -> Option<AnyElement> {
         let text = self.browser_asks.get(&tab)?.text.clone();
         Some(
             div()
                 .id(("browser-ask", tab))
                 .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(4.))
                 .text_size(px(theme::TEXT_CAPTION))
-                .text_color(theme::modified())
+                .text_color(theme::text_secondary())
                 .tooltip(move |_, cx| cx.new(|_| Tip(text.clone().into())).into())
-                .child(div().size(px(6.)).rounded_full().bg(theme::modified()))
                 .child(tr("browser.ask.badge"))
                 .into_any_element(),
         )
     }
 
-    /// The tab strip dot next to the tab's icon.
-    pub(super) fn browser_ask_dot(&self, tab: usize) -> Option<Div> {
-        self.browser_asks.contains_key(&tab).then(|| {
+    /// The tab's icon while it waits: a hand, as for an agent waiting for input, with the request as
+    /// its tooltip. An icon, not a dot (`.claude/rules/status-dots.md` §3.2: an icon is no noisier
+    /// here), and the tab's unread count already says a notification came.
+    pub(super) fn browser_ask_icon(&self, tab: usize, size: f32) -> Option<AnyElement> {
+        let text = self.browser_asks.get(&tab)?.text.clone();
+        Some(
             div()
+                .id(("browser-ask-icon", tab))
                 .flex_none()
-                .size(px(6.))
-                .rounded_full()
-                .bg(theme::modified())
-        })
+                .flex()
+                .tooltip(move |_, cx| cx.new(|_| Tip(text.clone().into())).into())
+                .child(icon(ASK_ICON, size, theme::accent()))
+                .into_any_element(),
+        )
     }
+}
 
-    /// The tab strip line across the top of the tab, so the tab stands out among the others.
-    pub(super) fn browser_ask_stripe(&self, tab: usize) -> Option<Div> {
-        self.browser_asks.contains_key(&tab).then(|| {
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(2.))
-                .bg(theme::modified())
-        })
+/// The icon of a tab that waits for the user, the same one an agent waiting for input gets.
+const ASK_ICON: &str = "hand";
+/// Longer second lines get a More toggle; shorter ones fit even in a narrow pane.
+const FOLD_AFTER_CHARS: usize = 48;
+
+/// Splits a request into what to do (the first line or sentence) and the rest. A `.` ends a sentence
+/// only before whitespace, so `example.com` or `v1.2` stay whole.
+fn split_request(text: &str) -> (&str, &str) {
+    let text = text.trim();
+    let end = text.char_indices().find_map(|(i, c)| {
+        let next = i + c.len_utf8();
+        let before_space = text[next..].chars().next().is_none_or(char::is_whitespace);
+        match c {
+            '\n' => Some((i, next)),
+            '。' | '！' | '？' => Some((next, next)),
+            '.' | '!' | '?' if before_space => Some((next, next)),
+            _ => None,
+        }
+    });
+    match end {
+        Some((cut, rest)) => (text[..cut].trim(), text[rest..].trim()),
+        None => (text, ""),
     }
 }
 
@@ -272,7 +319,7 @@ impl CozzleApp {
 mod tests {
     use super::super::TabKind;
     use super::super::test_ui::{self, AppWindow, Repo};
-    use super::{ASK_POLL, ASK_TIMEOUT_MS, AskEnd, tick_end};
+    use super::{ASK_POLL, ASK_TIMEOUT_MS, AskEnd, split_request, tick_end};
     use crate::notify::Target;
     use gpui_kit::TestAppContext;
 
@@ -354,6 +401,19 @@ mod tests {
         let answer = rx.try_recv().expect("answered").expect("not an error");
         assert_eq!(answer["result"], "timeout");
         assert!(!marked(&app, cx, tab));
+    }
+
+    #[test]
+    fn the_first_line_or_sentence_is_the_action() {
+        assert_eq!(split_request("Sign in as admin"), ("Sign in as admin", ""));
+        assert_eq!(
+            split_request("Sign in as admin. The session expired on example.com."),
+            ("Sign in as admin.", "The session expired on example.com.")
+        );
+        assert_eq!(split_request("Approve v1.2 in the console
+It needs an owner"), ("Approve v1.2 in the console", "It needs an owner"));
+        assert_eq!(split_request("관리자로 로그인해 주세요。세션이 끝났어요"), ("관리자로 로그인해 주세요。", "세션이 끝났어요"));
+        assert_eq!(split_request("  Solve the captcha?  "), ("Solve the captcha?", ""));
     }
 
     #[test]

@@ -6725,6 +6725,7 @@ impl CozzleApp {
                                     self.agent_done.contains(&tab_id) && !current,
                                     14.,
                                 )
+                                .or_else(|| self.browser_ask_icon(tab_id, 14.))
                                 .unwrap_or(visual),
                             )
                             .child(if renaming {
@@ -7196,7 +7197,6 @@ impl CozzleApp {
                                         .bg(theme::accent()),
                                 )
                             })
-                            .children(self.browser_ask_stripe(tab_id))
                             .on_click(cx.listener(
                                 move |this, event: &ClickEvent, window, cx| {
                                     this.select_tab(workspace, index);
@@ -7249,8 +7249,7 @@ impl CozzleApp {
                                     &[("n", &(index + 1))],
                                 )))
                             })
-                            .child(div().flex_none().flex().child(visual))
-                            .children(self.browser_ask_dot(tab_id))
+                            .child(div().flex_none().flex().child(self.browser_ask_icon(tab_id, 13.).unwrap_or(visual)))
                             .when(renaming, |t| {
                                 t.child(
                                     div().w(px(140.)).child(Input::new(&self.rename_input)),

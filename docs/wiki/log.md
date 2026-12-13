@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-13
+
+* **Update**: Browser and Cozzle CLI (EN and KO), README (8 languages): the bar that `cozzle browser ask` shows above a tab is calm and neutral. The first line is the first sentence of the request in bold; the second line names the agent and the rest of the request, folded to one line, with **More** / **Less**. The buttons are **Not now** and **I've done it** (they were **Can't do it** and **Done**). The tab's icon turns into a hand in the tab bar and the sidebar, with the request as tooltip, and the dot and colored line are gone; the sidebar still says **Needs you**. The notification is titled **Request from <agent>**. Results are unchanged: **Not now** or closing the tab returns `skipped`, **I've done it** returns `done`.
+
 ## 2026-12-12
 
 * **Update**: Browser and Cozzle CLI (EN and KO), README (8 languages): declarative WebMCP. A `<form toolname tooldescription>` is a page tool: `cozzle browser tools` lists it with `form: true`, `autosubmit` and an `inputSchema` derived from its fields as a browser does, and `cozzle browser call` fills the fields and leaves the submit to the user (`submitted: false`), or submits with `toolautosubmit` and returns what the page passes to `SubmitEvent.respondWith()`. Schema problems (form without `toolname`/`tooldescription`, field without `name` or description, invalid `pattern`, a `registerTool` schema that is not a JSON object) come back as `warnings` in `tools` and are written once to the page console. The landing pages `/문서/사용-방법/브라우저-맡기기` and `/문서/참조/cli` (KO and EN) follow.
