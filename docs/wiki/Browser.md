@@ -125,11 +125,11 @@ Only you can start a passkey request. cozzle lets a request through only after y
 
 Some steps only you can do: signing in to an account the agent has no saved login for, a verification code or passkey, a captcha, or an approval. The agent then runs `cozzle browser ask`, and the browser tab tells you what to do:
 
-- A bar above the tab's page names the agent and the request, with **Done** and **Can't do it**. It does not take the keyboard, so you can keep typing where you were.
-- The tab shows a dot and a colored line in the tab bar, and **Needs you** in the left sidebar.
-- A system notification with sound and an in-app notification, both titled **Your action needed**. Clicking them opens the tab. If you are already looking at the tab, only the bar and the in-app notification appear.
+- A calm bar above the tab's page. The first line is the first sentence of the request, in bold. The second line names the agent and the rest of the request, folded to one line; when it is long, **More** and **Less** unfold and fold it. The buttons are **Not now** and **I've done it**. The bar does not take the keyboard, so you can keep typing where you were.
+- In the tab bar and the left sidebar, the tab's icon turns into a hand, and the request is its tooltip. The sidebar also says **Needs you**.
+- A system notification with sound and an in-app notification, both titled **Request from <agent>**. Clicking them opens the tab. If you are already looking at the tab, only the bar and the in-app notification appear.
 
-Do the step in the page. The bar goes away by itself when the page shows what the agent waits for (for example, the sign-in form is gone); otherwise press **Done**. Press **Can't do it** if you cannot or will not do it now, and the agent goes on without it. Closing the tab counts as **Can't do it**. After 10 minutes without an answer, the bar goes away and the agent is told it timed out.[^agent-guide]
+Do the step in the page. The bar goes away by itself when the page shows what the agent waits for (for example, the sign-in form is gone); otherwise press **I've done it**. Press **Not now** if you cannot or will not do it now, and the agent goes on without it. Closing the tab counts as **Not now**. After 10 minutes without an answer, the bar goes away and the agent is told it timed out.[^agent-guide]
 
 ## JavaScript dialogs
 
