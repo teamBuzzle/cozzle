@@ -206,11 +206,11 @@ fn bar_tools(problems: usize, debugging: bool) -> Vec<Panel> {
     tools
 }
 
-/// A right bar button's icon. The icon itself shows the state: a working agent turns `SPINNER`
-/// (drawn by `spinner`), a running debug session shows the debug icon at play.
-fn bar_icon(panel: Panel, agent_working: bool, debugging: bool) -> &'static str {
+/// A right bar button's icon: a running debug session shows the debug icon at play. The Agent
+/// button never shows a working agent: its panel holds configuration and past sessions, and the
+/// agent's own tab row already turns.
+fn bar_icon(panel: Panel, debugging: bool) -> &'static str {
     match panel {
-        Panel::Agent if agent_working => SPINNER,
         Panel::Debug if debugging => "bug-play",
         _ => panel.icon(),
     }
@@ -7827,10 +7827,6 @@ impl CozzleApp {
         });
         let ws = &self.workspaces[self.active_workspace];
         let changed: usize = ws.repos.iter().map(|r| r.changes.len()).sum();
-        let agent_working = self
-            .agent_states
-            .values()
-            .any(|t| crate::agent_state::keeps_awake(Some(&t.state)));
         let problems: usize = self
             .workspace_problems(self.active_workspace, cx)
             .iter()
@@ -7868,14 +7864,7 @@ impl CozzleApp {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.jump_panel(panel, cx);
                             }))
-                            .map(|d| match bar_icon(panel, agent_working, debugging) {
-                                SPINNER => d.child(spinner(
-                                    "agent-working",
-                                    14.,
-                                    if on { color } else { theme::claude() },
-                                )),
-                                name => d.child(icon(name, 14., color)),
-                            })
+                            .child(icon(bar_icon(panel, debugging), 14., color))
                             .when(panel == Panel::SourceControl && changed > 0, |d| {
                                 d.child(
                                     unread_badge(changed)
@@ -7890,7 +7879,7 @@ impl CozzleApp {
                 ));
 
         let tools = bar_tools(problems, debugging).into_iter().map(|panel| {
-            let name = bar_icon(panel, agent_working, debugging);
+            let name = bar_icon(panel, debugging);
             keyed(icon_button(panel.label(), name), panel.label(), self.show_hints)
                 .when(self.panel == panel, |b| b.bg(theme::selection()))
                 .on_click(cx.listener(move |this, _, _, cx| this.jump_panel(panel, cx)))
