@@ -40,6 +40,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--index",
     "--file",
     "--severity",
+    "--session",
 ];
 
 /// `browser upload`로 한 번에 넣을 수 있는 파일 크기 합. 파일은 base64 글로 페이지에 넘어간다.
@@ -449,12 +450,16 @@ fn draw_spec(args: &Args) -> Result<Value, String> {
 /// `--tab <id>`는 그 탭만(브라우저 탭이 아니면 없음), `--name`은 부른 워크스페이스에서 그 이름을 붙인
 /// 브라우저 탭만 본다. 이름은 `--name`·이름 바꾸기로만 붙고 페이지 제목을 따라가지 않는다.
 /// 둘 다 없으면 보고 있는 브라우저 탭, 그다음 그 워크스페이스의 마지막 브라우저 탭이다.
+/// Without `--tab`, only tabs of the `--session` named (the default store when absent) count, so
+/// a command meant for the user's sign-ins never lands in a test session and the other way round.
 fn pick_browser(
     workspaces: &[Workspace],
     active: (usize, usize),
     w: usize,
     args: &Args,
 ) -> Option<(usize, usize)> {
+    let wanted = args.flags.get("--session").map(String::as_str);
+    let in_session = |tab: &crate::workspace::Tab| tab.browser_session.as_deref() == wanted;
     let browser = |(w, t): (usize, usize)| workspaces[w].tabs[t].kind == TabKind::Browser;
     if let Some(id) = args.flags.get("--tab") {
         let id: usize = id.parse().ok()?;
@@ -468,14 +473,15 @@ fn pick_browser(
     if let Some(name) = args.flags.get("--name") {
         return tabs
             .iter()
-            .position(|t| t.kind == TabKind::Browser && t.title.as_ref() == Some(name))
+            .position(|t| t.kind == TabKind::Browser && t.title.as_ref() == Some(name) && in_session(t))
             .map(|t| (w, t));
     }
-    if active.0 == w && tabs.get(active.1).is_some() && browser(active) {
+    let active_fits = active.0 == w && tabs.get(active.1).is_some_and(in_session);
+    if active_fits && browser(active) {
         return Some(active);
     }
     tabs.iter()
-        .rposition(|t| t.kind == TabKind::Browser)
+        .rposition(|t| t.kind == TabKind::Browser && in_session(t))
         .map(|t| (w, t))
 }
 
@@ -1339,6 +1345,16 @@ impl CozzleApp {
                 .and_then(|b| crate::logins::origin_of(&b.read(cx).url(cx)));
             return Answer::Now(Ok(crate::logins::list_json(current.as_deref())));
         }
+        if op == "session" {
+            return self.browser_session_command(args, reply);
+        }
+        let session = args.flags.get("--session").cloned();
+        if let Some(name) = &session
+            && let Err(error) = crate::browser_session::check_name(name)
+                .and_then(|()| crate::browser_session::supported())
+        {
+            return Answer::Now(Err(error));
+        }
         // open은 대상 브라우저 탭을 다시 쓰고, 없거나 `--new`면 새로 만든다.
         let target = if op == "open" && args.has("--new") {
             None
@@ -1353,6 +1369,7 @@ impl CozzleApp {
                 let mut tab =
                     crate::workspace::Tab::new(TabKind::Browser, self.workspaces[w].root.clone());
                 tab.title = args.flags.get("--name").cloned();
+                tab.browser_session = session.clone();
                 self.workspaces[w].tabs.push(tab);
                 (w, self.workspaces[w].tabs.len() - 1)
             }
@@ -1362,6 +1379,14 @@ impl CozzleApp {
                 ));
             }
         };
+        let tab_session = &self.workspaces[place.0].tabs[place.1].browser_session;
+        if session.is_some() && *tab_session != session {
+            let id = self.workspaces[place.0].tabs[place.1].id;
+            let actual = tab_session.as_deref().unwrap_or("default");
+            return Answer::Now(Err(format!(
+                "tab {id} is in the {actual} session; drop --tab to use or open a tab in the requested one"
+            )));
+        }
         let Some(browser) = self.make_browser(place.0, place.1, window, cx) else {
             return Answer::Now(Err("브라우저를 만들지 못했습니다".into()));
         };
@@ -1716,6 +1741,9 @@ impl CozzleApp {
                 self.wait_reply(&browser, js, timeout, false, tab_id, reply, cx);
                 Answer::Later
             }
+            "ask" if args.has("--done") || args.has("--cancel") => {
+                Answer::Now(self.finish_browser_ask(tab_id, args.has("--done"), cx))
+            }
             "ask" => {
                 let text = args.rest(2);
                 if text.trim().is_empty() {
@@ -1795,6 +1823,36 @@ impl CozzleApp {
     }
 
     /// 모든 워크스페이스의 브라우저 탭. 팝업으로 열린 탭은 연 탭(opener)을 적는다.
+    /// `browser session delete <name>`: removes a named session's cookies and storage. Its tabs must
+    /// be closed first, because a store in use cannot be removed.
+    fn browser_session_command(&self, args: &Args, reply: Reply) -> Answer {
+        const USAGE: &str = "browser session delete <name>";
+        let (Some("delete"), Some(name)) = (args.word(2), args.word(3)) else {
+            return Answer::Now(Err(USAGE.into()));
+        };
+        if let Err(error) = crate::browser_session::check_name(name) {
+            return Answer::Now(Err(error));
+        }
+        let open: Vec<String> = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter(|tab| tab.browser_session.as_deref() == Some(name))
+            .map(|tab| tab.id.to_string())
+            .collect();
+        if !open.is_empty() {
+            return Answer::Now(Err(format!(
+                "close the tabs in session {name} first (`cozzle tab close <id>`): {}",
+                open.join(", ")
+            )));
+        }
+        let deleted = name.to_owned();
+        crate::browser_session::delete(name, move |result| {
+            reply.try_send(result.map(|()| json!({ "deleted": deleted }))).ok();
+        });
+        Answer::Later
+    }
+
     fn browser_tabs_json(&self, cx: &App) -> Value {
         let mut out = Vec::new();
         for (w, ws) in self.workspaces.iter().enumerate() {
@@ -1821,6 +1879,7 @@ impl CozzleApp {
                     "title": title,
                     "visible": self.visibility(w, t),
                     "opener": opener,
+                    "session": tab.browser_session,
                 }));
             }
         }
@@ -1885,6 +1944,8 @@ impl CozzleApp {
         let mut tab =
             crate::workspace::Tab::new(TabKind::Browser, self.workspaces[w].tabs[t].cwd.clone());
         tab.url = (!url.is_empty() && url != "about:blank").then(|| url.clone());
+        // A sign-in popup must see the opener's cookies, so it stays in the opener's session.
+        tab.browser_session = self.workspaces[w].tabs[t].browser_session.clone();
         let id = tab.id;
         self.workspaces[w].tabs.push(tab);
         let new = self.workspaces[w].tabs.len() - 1;

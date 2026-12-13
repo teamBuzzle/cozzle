@@ -190,7 +190,10 @@ pub fn start() {
 
 /// 새 브라우저 탭이 확장을 쓰게 한다. 확장을 못 쓰는 운영체제에서는 그대로 돌려준다.
 #[cfg(target_os = "windows")]
-pub fn with_extensions(builder: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
+pub fn with_extensions<'a>(
+    builder: wry::WebViewBuilder<'a>,
+    _session: Option<&str>,
+) -> wry::WebViewBuilder<'a> {
     use wry::WebViewBuilderExtWindows as _;
     builder.with_browser_extensions_enabled(environment_allows())
 }
@@ -309,12 +312,18 @@ fn enabled_ids() -> Vec<String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn with_extensions(builder: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
+/// `session` is the tab's named browser session: a configuration of our own replaces wry's, data
+/// store included, so it must carry that session's store.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+pub fn with_extensions<'a>(
+    builder: wry::WebViewBuilder<'a>,
+    session: Option<&str>,
+) -> wry::WebViewBuilder<'a> {
     // Checked per web view, not only at start: an organization policy that turns extensions off
     // while the app runs must keep new tabs from loading them.
     #[cfg(target_os = "macos")]
     if crate::policy::current().extensions()
-        && let Some(config) = webkit::webview_configuration()
+        && let Some(config) = webkit::webview_configuration(session)
     {
         use wry::WebViewBuilderExtMacos as _;
         return builder.with_webview_configuration(config);
@@ -1200,13 +1209,15 @@ mod webkit {
         })
     }
 
-    pub fn webview_configuration() -> Option<Retained<WKWebViewConfiguration>> {
+    pub fn webview_configuration(session: Option<&str>) -> Option<Retained<WKWebViewConfiguration>> {
         let mtm = MainThreadMarker::new()?;
         let controller = controller(mtm)?;
-        // SAFETY: 메인 스레드, macOS 15.4+.
+        let store = crate::browser_data::data_store(session)?;
+        // SAFETY: main thread, macOS 15.4+; `store` is a WKWebsiteDataStore.
         unsafe {
             let config = WKWebViewConfiguration::new(mtm);
             config.setWebExtensionController(Some(&controller));
+            let _: () = objc2::msg_send![&config, setWebsiteDataStore: &*store];
             Some(config)
         }
     }

@@ -32,6 +32,7 @@ Local, reversible actions (reading, editing workspace files, builds, tests, open
 - Keep the tab count down: reuse tabs by giving the same `--name` to the same purpose (`tab new terminal --name dev-server`, `browser open <url> --name preview`), and close temporary tabs when done.
 - cozzle places `--split` tabs itself and leaves the user's pane and your terminal's pane in place; `--direction` is accepted but ignored.
 - Browser tabs are shared with the user. Keep the tab they are looking at open; use another with `--name` or `--new` when you need a different page.
+- To sign in with a test or QA account, open the site in a named session: `cozzle browser open <url> --session qa`. A session's tabs keep their own cookies, localStorage and IndexedDB, so the user's own sign-ins in other tabs stay intact. Never sign out of, or sign in with another account on, the default session (tabs without `--session`): it holds the user's accounts.
 - When you point the user at a file or line, open it with `cozzle open <file> --line N` instead of only writing the path.
 - When you finish or need the user's input, send `cozzle notify "<title>" "<body>"`. It goes to the in-app list and, unless the user turned system notifications off, to the OS. Send it for completions and requests only, not progress.
 - Write the title and body in the language the user writes to you in, because cozzle shows them as you send them. If the conversation does not show it, use the cozzle UI language from `cozzle settings get language` (a code such as `ko` or `de`; `system` means the OS language).
@@ -96,8 +97,11 @@ Design Mode notes: a message that starts with `[cozzle Design Mode]` means the u
 
 Asking the user to act: when only the user can do the next step in a browser tab (sign in to an account with no saved login, a second factor or passkey, a captcha, an approval), use `cozzle browser ask --tab <id> "<what to do>" --until <condition>` instead of `wait` plus `notify`, because a bare wait looks stuck to the user. It shows the request in a bar above that tab's page with "I've done it" (`done`) and "Not now" (`skipped`) buttons, gives the tab a hand icon, and sends a notification with sound.
 - Write the request in the user's language: one short sentence saying exactly what to do, then, only if needed, one sentence of why. The first sentence is the bar's bold title and the rest is folded, for example "Sign in as the admin account. The session expired."
-- `--until` takes a `wait` target (ref, `text:` or CSS); `--url <pattern>` or `--gone <target>` work as in `wait`. Without one, only the buttons or the timeout end it. Default `--timeout` is 600000 (10 minutes).
+- The condition must be false now and become true only after the user acts: `--until <target>` (ref, `text:` or CSS) appears, `--url <pattern>` matches the address, or `--gone <target>` disappears, as in `wait`. Check it with `cozzle browser wait <condition> --timeout 1000` before asking. A condition that is already true fails the ask at once with an error instead of ending it as met.
+- Without a condition, only the user's "I've done it" or "Not now" button, `ask --done`/`--cancel`, closing the tab or the timeout end it. Default `--timeout` is 600000 (10 minutes).
 - It blocks and prints `result`: `met` or `done` (exit 0), `skipped` with `reason` (exit 1: continue without it or ask the user how to go on), or `timeout` (exit 2). Check the page with `snapshot` afterwards.
+- If the user tells you in the chat that they finished (or no longer want it), end the request yourself so the bar goes away: `cozzle browser ask --tab <id> --done` (or `--cancel`). Stopping the waiting command also removes the bar.
+- If cozzle restarts while you wait, the command asks again in the restarted app for up to 2 minutes. If it still fails, check the tab with `cozzle browser tabs` and run the same `browser ask` again.
 <example>cozzle browser ask --tab 12 "Sign in as the admin account" --gone "text:Sign in"</example>
 <example>cozzle browser ask --tab 12 "Enter the code from your authenticator app" --url "*/dashboard*"</example>
 
@@ -105,7 +109,7 @@ Extensions: when a page looks unexpected (borders, banners, blocked ads) or a sc
 </browser>
 
 <saved_logins>
-All browser tabs share cookies, localStorage and IndexedDB, and these persist across restarts, so a session the user signed in once stays usable.
+Browser tabs share cookies, localStorage and IndexedDB, and these persist across restarts, so a session the user signed in once stays usable. Tabs opened with `--session <name>` share them only with tabs of the same session; saved logins and the steps below work there too, per site.
 When you need to sign in to a site, follow these steps. Pass the same `--tab <id>` (from `cozzle browser tabs`) to every command in the flow, because a `--name` may be reused for another page.
 1. Open or navigate to the login page and `wait` for it.
 2. Sign in before any `eval`, `html` or `storage` on that page, because `eval` blocks filling until the page reloads. If filling says the page was touched by `eval`, `reload`, then call `login`.
@@ -167,10 +171,11 @@ Use `cozzle settings` to check values when terminal or browser behavior differs 
 
 <command_reference>
 Browser (all take `--tab <id>`/`--name <name>`):
-cozzle browser open <url> [--split] [--new] [--name <name>] [--focus]  # url may be a local file (file:///abs/path or /abs/path; the page reads only its own folder); reuse the target tab (or the named one, created if missing), wait for load (ok: false after --timeout); --new: new tab. Fails with the reason when the load is cancelled (e.g. by a later open) or fails, or the page stays (204, download, blocked)
+cozzle browser open <url> [--split] [--new] [--name <name>] [--session <name>] [--focus]  # --session: a tab in that named session (own cookies and storage; created if missing, kept across restarts; other browser commands take --session too to pick its tab); url may be a local file (file:///abs/path or /abs/path; the page reads only its own folder); reuse the target tab (or the named one, created if missing), wait for load (ok: false after --timeout); --new: new tab. Fails with the reason when the load is cancelled (e.g. by a later open) or fails, or the page stays (204, download, blocked)
 cozzle browser back | forward | reload    # wait like open; back/forward fail when there is no history entry
 cozzle browser info                       # url of the page shown now (not a load still in progress), title
-cozzle browser tabs                       # id, url, title, visible, opener
+cozzle browser tabs                       # id, url, title, visible, opener, session (null: the default session)
+cozzle browser session delete <name>      # delete a named session's cookies and storage (close its tabs first)
 cozzle browser device <fit|mobile|tablet|pc|tv>  # CSS viewport size, also for a tab not in view; prints the page's CSS width
 cozzle browser snapshot [--max 300]       # visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames; pageTools (WebMCP), savedLogin
 cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path; --full: whole page up to 16000px
@@ -191,6 +196,7 @@ cozzle browser wait --gone <target>
 cozzle browser wait --url <pattern>       # with *: full glob match (*/done); without: substring
 cozzle browser wait --network-idle        # loaded and no fetch/XHR for 0.5 s
 cozzle browser ask "<what the user must do>" [--until <target> | --url <pattern> | --gone <target>] [--timeout 600000]  # bar above the page, tab mark, notification; result met|done (0), skipped (1), timeout (2)
+cozzle browser ask --tab <id> --done | --cancel  # end that tab's pending ask yourself (the user answered in the chat)
 cozzle browser dialog [list]              # open dialog and history
 cozzle browser dialog accept|dismiss [--text <text>]  # answer the open one, else the next one in this tab
 cozzle browser downloads                  # url, saved path, state (OS Downloads folder)

@@ -26,34 +26,58 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
-/// 세션 쿠키를 적어 두는 파일. 다른 설정과 같은 폴더다.
+/// The file that keeps session cookies, next to the other settings. A named browser session
+/// (`browser_session`) has its own file.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn session_cookies_path() -> Option<PathBuf> {
+fn session_cookies_path(session: Option<&str>) -> Option<PathBuf> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join(".config/cozzle/browser-session-cookies.plist"))
+    let config = PathBuf::from(home).join(".config/cozzle");
+    Some(match session {
+        None => config.join("browser-session-cookies.plist"),
+        Some(name) => config.join("browser-sessions").join(format!("{name}.plist")),
+    })
+}
+
+/// Named sessions with a tab in this run, so their session cookies are saved too.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Records that a tab of `session` opened. Returns true the first time in this run.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn first_open(session: &str) -> bool {
+    let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+    if opened.iter().any(|s| s == session) {
+        return false;
+    }
+    opened.push(session.to_owned());
+    true
 }
 
 /// Bumped when site data is cleared. A cookie read that started before that must not write its
 /// (old) cookies back afterwards.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
-/// Hash of the last file written, so an unchanged cookie list is not written again.
-static LAST_WRITTEN: Mutex<Option<u64>> = Mutex::new(None);
+/// Hash of the last list written per file, so an unchanged cookie list is not written again.
+static LAST_WRITTEN: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
 /// A save is already scheduled (`save_soon`).
 static SAVE_PENDING: AtomicBool = AtomicBool::new(false);
 
-/// 세션 쿠키 파일을 지운다. 사이트 데이터를 지울 때 함께 부른다.
-pub fn forget_session_cookies() {
+/// Deletes the session cookie file of a store. Called when its site data is cleared.
+pub fn forget_session_cookies(session: Option<&str>) {
     GENERATION.fetch_add(1, Ordering::SeqCst);
-    *LAST_WRITTEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    if let Some(path) = session_cookies_path() {
-        let _ = std::fs::remove_file(path);
-    }
+    let Some(path) = session_cookies_path(session) else {
+        return;
+    };
+    LAST_WRITTEN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(p, _)| *p != path);
+    let _ = std::fs::remove_file(path);
 }
 
 /// Whether a cookie list read in `generation` should be written: site data was not cleared since,
 /// and it differs from what is already on disk. Records it as written when true.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn claim_write(generation: u64, bytes: &[u8]) -> bool {
+fn claim_write(generation: u64, path: &std::path::Path, bytes: &[u8]) -> bool {
     use std::hash::{Hash, Hasher};
     if GENERATION.load(Ordering::SeqCst) != generation {
         return false;
@@ -62,11 +86,17 @@ fn claim_write(generation: u64, bytes: &[u8]) -> bool {
     bytes.hash(&mut hasher);
     let hash = hasher.finish();
     let mut last = LAST_WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    if *last == Some(hash) {
-        return false;
+    match last.iter_mut().find(|(p, _)| p == path) {
+        Some((_, old)) if *old == hash => false,
+        Some((_, old)) => {
+            *old = hash;
+            true
+        }
+        None => {
+            last.push((path.to_owned(), hash));
+            true
+        }
     }
-    *last = Some(hash);
-    true
 }
 
 /// Saves session cookies once, `SAVE_DELAY` after the first request. Every page commit in every
@@ -101,7 +131,7 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{restore_session_cookies, save_session_cookies};
+pub use mac::{clear_store, data_store, restore_session_cookies, save_session_cookies};
 
 #[cfg(not(target_os = "macos"))]
 pub fn save_session_cookies() {}
@@ -119,27 +149,79 @@ mod mac {
     /// NSPropertyListBinaryFormat_v1_0
     const BINARY_PLIST: usize = 200;
 
-    /// wry가 쓰는 기본 저장소(`WKWebsiteDataStore.defaultDataStore`)의 쿠키 저장소.
-    fn cookie_store() -> Option<Retained<AnyObject>> {
+    /// The default `WKWebsiteDataStore`, or a named session's store (the same one wry opens for
+    /// `with_data_store_identifier`).
+    pub fn data_store(session: Option<&str>) -> Option<Retained<AnyObject>> {
         let class = AnyClass::get(c"WKWebsiteDataStore")?;
-        // SAFETY: WebKit은 wry가 링크한다. 메인 스레드에서만 부른다.
+        // SAFETY: WebKit is linked by wry. Called on the main thread only; a named store is asked
+        // for only where `browser_session::supported` passed (macOS 14+).
         unsafe {
-            let store: Option<Retained<AnyObject>> = msg_send![class, defaultDataStore];
-            msg_send![&store?, httpCookieStore]
+            match session {
+                None => msg_send![class, defaultDataStore],
+                Some(name) => {
+                    let id = crate::browser_session::store_id(name);
+                    let uuid_class = AnyClass::get(c"NSUUID")?;
+                    let uuid: objc2::rc::Allocated<AnyObject> = msg_send![uuid_class, alloc];
+                    let uuid: Option<Retained<AnyObject>> = msg_send![uuid, initWithUUIDBytes: id.as_ptr()];
+                    msg_send![class, dataStoreForIdentifier: &*uuid?]
+                }
+            }
         }
+    }
+
+    /// Removes every kind of website data from a store, then calls `done`. Removing a store alone
+    /// left its session cookies alive in the running network process.
+    pub fn clear_store(session: Option<&str>, done: impl FnOnce() + 'static) {
+        let (Some(store), Some(store_class), Some(date_class)) =
+            (data_store(session), class(c"WKWebsiteDataStore"), class(c"NSDate"))
+        else {
+            done();
+            return;
+        };
+        let done = std::cell::Cell::new(Some(done));
+        let block = RcBlock::new(move || {
+            if let Some(done) = done.take() {
+                done();
+            }
+        });
+        let block: &Block<dyn Fn()> = &block;
+        // SAFETY: WebKit and Foundation classes on the main thread; the handler is `void (^)(void)`.
+        unsafe {
+            let types: Retained<AnyObject> = msg_send![store_class, allWebsiteDataTypes];
+            let since: Retained<AnyObject> = msg_send![date_class, distantPast];
+            let _: () = msg_send![&store, removeDataOfTypes: &*types, modifiedSince: &*since, completionHandler: block];
+        }
+    }
+
+    fn cookie_store(session: Option<&str>) -> Option<Retained<AnyObject>> {
+        let store = data_store(session)?;
+        // SAFETY: a WKWebsiteDataStore, on the main thread.
+        unsafe { msg_send![&store, httpCookieStore] }
     }
 
     fn class(name: &std::ffi::CStr) -> Option<&'static AnyClass> {
         AnyClass::get(name)
     }
 
-    /// 지금 있는 세션 쿠키를 파일에 적는다. 쿠키 저장소가 답을 주면 그때 쓴다.
+    /// Writes the session cookies of the default store and of every named session opened in this
+    /// run to their files, when the cookie stores answer.
     pub fn save_session_cookies() {
-        let Some(store) = cookie_store() else { return };
+        let opened = super::OPENED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        save_store_cookies(None);
+        for session in &opened {
+            save_store_cookies(Some(session));
+        }
+    }
+
+    fn save_store_cookies(session: Option<&str>) {
+        let (Some(store), Some(path)) = (cookie_store(session), super::session_cookies_path(session))
+        else {
+            return;
+        };
         let generation = super::GENERATION.load(Ordering::SeqCst);
         let block = RcBlock::new(move |cookies: NonNull<AnyObject>| {
-            // SAFETY: WebKit이 NSArray<NSHTTPCookie>를 넘긴다.
-            unsafe { write_session_cookies(cookies.as_ref(), generation) };
+            // SAFETY: WebKit passes an NSArray<NSHTTPCookie>.
+            unsafe { write_session_cookies(cookies.as_ref(), generation, &path) };
         });
         let block: &Block<dyn Fn(NonNull<AnyObject>)> = &block;
         // SAFETY: getAllCookies:는 (NSArray *) -> void 블록을 받는다.
@@ -148,7 +230,7 @@ mod mac {
         }
     }
 
-    unsafe fn write_session_cookies(cookies: &AnyObject, generation: u64) {
+    unsafe fn write_session_cookies(cookies: &AnyObject, generation: u64, path: &std::path::Path) {
         let (Some(array), Some(serializer)) = (
             class(c"NSMutableArray"),
             class(c"NSPropertyListSerialization"),
@@ -184,25 +266,28 @@ mod mac {
             } else {
                 std::slice::from_raw_parts(bytes, length)
             };
-            if let Some(path) = super::session_cookies_path()
-                && super::claim_write(generation, bytes)
-            {
-                let _ = super::write_private(&path, bytes);
+            if super::claim_write(generation, path, bytes) {
+                let _ = super::write_private(path, bytes);
             }
         }
     }
 
-    /// 지난 실행에서 적어 둔 세션 쿠키를 되돌린다. 실행마다 한 번만 한다.
-    pub fn restore_session_cookies() {
+    /// Puts back the session cookies written in the last run, once per store and run.
+    pub fn restore_session_cookies(session: Option<&str>) {
         static DONE: AtomicBool = AtomicBool::new(false);
-        if DONE.swap(true, Ordering::Relaxed) {
+        let first = match session {
+            None => !DONE.swap(true, Ordering::Relaxed),
+            Some(name) => super::first_open(name),
+        };
+        if !first {
             return;
         }
-        let Some(bytes) = super::session_cookies_path().and_then(|p| std::fs::read(p).ok()) else {
+        let Some(bytes) = super::session_cookies_path(session).and_then(|p| std::fs::read(p).ok())
+        else {
             return;
         };
         let (Some(store), Some(data_class), Some(serializer), Some(cookie_class)) = (
-            cookie_store(),
+            cookie_store(session),
             class(c"NSData"),
             class(c"NSPropertyListSerialization"),
             class(c"NSHTTPCookie"),
@@ -252,19 +337,30 @@ mod mac {
 
 #[cfg(test)]
 mod tests {
-    use super::{GENERATION, claim_write};
+    use super::{GENERATION, claim_write, session_cookies_path};
+    use std::path::Path;
     use std::sync::atomic::Ordering;
 
     #[test]
     fn a_cookie_read_from_before_clearing_is_not_written() {
+        let (default, qa) = (Path::new("/t/default.plist"), Path::new("/t/qa.plist"));
         let now = GENERATION.load(Ordering::SeqCst);
-        assert!(claim_write(now, b"a"));
-        // The same list again is skipped.
-        assert!(!claim_write(now, b"a"));
-        assert!(claim_write(now, b"b"));
+        assert!(claim_write(now, default, b"a"));
+        // The same list again is skipped, but another store's file is its own.
+        assert!(!claim_write(now, default, b"a"));
+        assert!(claim_write(now, qa, b"a"));
+        assert!(claim_write(now, default, b"b"));
         // Site data was cleared while the read was in flight (forget_session_cookies bumps this;
         // calling it here would delete the real file).
         GENERATION.fetch_add(1, Ordering::SeqCst);
-        assert!(!claim_write(now, b"c"));
+        assert!(!claim_write(now, default, b"c"));
+    }
+
+    #[test]
+    fn each_session_keeps_its_cookies_in_its_own_file() {
+        let default = session_cookies_path(None).expect("home");
+        let qa = session_cookies_path(Some("qa")).expect("home");
+        assert_ne!(default, qa);
+        assert!(qa.ends_with("browser-sessions/qa.plist"));
     }
 }

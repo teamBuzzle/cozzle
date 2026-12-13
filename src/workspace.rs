@@ -67,6 +67,9 @@ pub struct Tab {
     pub terminal: Option<gpui_kit::Entity<gpui_cn::terminal::TerminalState>>,
     /// 브라우저 탭의 페이지. 처음 보일 때 만든다.
     pub browser: Option<gpui_kit::Entity<crate::browser::Browser>>,
+    /// Named browser session (`browser open --session`): the tab's cookies and storage are kept
+    /// apart from the default store. Saved; fixed when the tab is made.
+    pub browser_session: Option<String>,
     /// Git 그래프 탭의 커밋. 처음 보일 때 읽는다.
     pub graph: Option<crate::graph::GraphState>,
     /// Git 그래프 탭에서 고른 저장소. 없으면 탭 폴더로 정한다.
@@ -151,6 +154,7 @@ impl Tab {
             drawings: Vec::new(),
             terminal: None,
             browser: None,
+            browser_session: None,
             graph: None,
             repo: None,
             file: None,

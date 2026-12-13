@@ -883,9 +883,11 @@ pub struct Browser {
 }
 
 impl Browser {
-    /// 빈 페이지 하나로 연다. 운영체제가 웹뷰를 만들지 못하면 그 이유를 돌려준다.
+    /// Opens with a blank page, in the default store or the named `session`'s own store. Returns
+    /// the reason when the system cannot make the web view.
     pub fn open(
         settings: &BrowserSettings,
+        session: Option<&str>,
         window: &mut Window,
         cx: &mut App,
     ) -> wry::Result<Entity<Self>> {
@@ -914,7 +916,7 @@ impl Browser {
         let (load_marks, nav_marks) = (marks.clone(), marks.clone());
         let view = build_view(
             move |builder| {
-                let builder = crate::extensions::with_extensions(builder)
+                let builder = crate::extensions::with_extensions(builder, session)
                     .with_url("about:blank")
                     // wry focuses a new web view by default (WebView2 MoveFocus, GTK grab_focus), which
                     // took the keyboard from the user's pane whenever an agent opened a tab.
@@ -1036,6 +1038,7 @@ impl Browser {
                         }
                     })
             },
+            session,
             window,
             cx,
         )?;
@@ -1144,9 +1147,10 @@ impl Browser {
         });
     }
 
-    /// 사이트 데이터(쿠키·localStorage·IndexedDB·캐시)를 모두 지운다. 모든 탭이 같은 저장소를 쓴다.
+    /// Clears all site data (cookies, localStorage, IndexedDB, cache) of the default store. Call it
+    /// on a default-session tab: every such tab shares that store.
     pub fn clear_site_data(&self, cx: &App) -> wry::Result<()> {
-        crate::browser_data::forget_session_cookies();
+        crate::browser_data::forget_session_cookies(None);
         self.view.read(cx).raw().clear_all_browsing_data()
     }
 
@@ -3287,17 +3291,30 @@ impl Render for Browser {
     }
 }
 
-/// 웹뷰를 만든다. macOS는 기본 저장소(디스크에 남는다)를 쓰고, 첫 탭 전에 지난 세션 쿠키를 되돌린다.
+/// Makes the web view. macOS uses the default store (kept on disk) or the named session's store,
+/// and puts back the last run's session cookies before the store's first tab.
 #[cfg(target_os = "macos")]
 fn build_view(
     configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>,
+    session: Option<&str>,
     window: &mut Window,
     cx: &mut App,
 ) -> wry::Result<WebView> {
-    crate::browser_data::restore_session_cookies();
-    let view = keep_focus(None, || {
-        WebView::build(configure(wry::WebViewBuilder::new()), window, cx)
-    })?;
+    use wry::WebViewBuilderExtDarwin as _;
+    let builder = match session {
+        Some(name) => {
+            // wry quietly uses the default store where named stores are missing, which would
+            // mix the accounts, so refuse instead.
+            crate::browser_session::supported()
+                .and_then(|()| crate::browser_session::check_name(name))
+                .map_err(|e| wry::Error::Io(std::io::Error::other(e)))?;
+            wry::WebViewBuilder::new()
+                .with_data_store_identifier(crate::browser_session::store_id(name))
+        }
+        None => wry::WebViewBuilder::new(),
+    };
+    crate::browser_data::restore_session_cookies(session);
+    let view = keep_focus(None, || WebView::build(configure(builder), window, cx))?;
     keep_visible_when_covered(&view);
     Ok(view)
 }
@@ -3907,18 +3924,32 @@ fn save_shot(
     .detach();
 }
 
-/// 웹뷰를 만든다. Windows·Linux는 데이터 폴더를 주지 않으면 실행 파일 옆에 두거나 쿠키를 남기지 않아,
-/// 모든 탭이 같은 cozzle 데이터 폴더를 쓰게 한다.
+/// Makes the web view. Without a data folder Windows and Linux keep data next to the executable
+/// or keep no cookies, so default tabs share the cozzle data folder and each named session gets
+/// its own folder.
 #[cfg(not(target_os = "macos"))]
 fn build_view(
     configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>,
+    session: Option<&str>,
     window: &mut Window,
     cx: &mut App,
 ) -> wry::Result<WebView> {
     thread_local! {
-        static CONTEXT: std::cell::RefCell<wry::WebContext> =
-            std::cell::RefCell::new(wry::WebContext::new(crate::browser_data::data_dir()));
+        static CONTEXTS: std::cell::RefCell<Vec<(Option<String>, wry::WebContext)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
     }
+    let folder = match session {
+        Some(name) => {
+            crate::browser_session::check_name(name)
+                .map_err(|e| wry::Error::Io(std::io::Error::other(e)))?;
+            // Without its own folder the session would share the default one.
+            let folder = crate::browser_session::data_dir(name).ok_or_else(|| {
+                wry::Error::Io(std::io::Error::other("no folder for the browser session"))
+            })?;
+            Some(folder)
+        }
+        None => crate::browser_data::data_dir(),
+    };
     // A launch that dies inside WebKitGTK leaves the marker, and the next one starts in safe rendering.
     #[cfg(target_os = "linux")]
     crate::webkit_env::begin();
@@ -3929,9 +3960,16 @@ fn build_view(
         gtk::gdk::set_allowed_backends("x11");
         gtk::init().map_err(|e| wry::Error::Io(std::io::Error::other(e)))?;
     }
-    let view = CONTEXT.with_borrow_mut(|context| {
+    let view = CONTEXTS.with_borrow_mut(|contexts| {
+        let at = match contexts.iter().position(|(s, _)| s.as_deref() == session) {
+            Some(at) => at,
+            None => {
+                contexts.push((session.map(str::to_owned), wry::WebContext::new(folder)));
+                contexts.len() - 1
+            }
+        };
         WebView::build(
-            configure(wry::WebViewBuilder::new_with_web_context(context)),
+            configure(wry::WebViewBuilder::new_with_web_context(&mut contexts[at].1)),
             window,
             cx,
         )

@@ -201,8 +201,10 @@ cozzle issue queue                  # 실행 중(issue, tab), 대기, 마친 이
 
 대상이 없으면 `open`만 새 탭을 만들고(`--name`이 있으면 그 이름으로), 나머지는 오류를 내요.
 
+`--tab`이 없으면 준 `--session <이름>`의 탭만 대상이 돼요(주지 않으면 세션 없는 탭만). 그래서 테스트 계정용 명령이 내 탭에 닿지 않아요. `open --session <이름>`은 쿠키·저장소를 따로 쓰는 그 세션에 탭을 만들어요.
+
 ```
-cozzle browser open <url> [--split] [--new] [--name 이름] [--focus]   # goto도 같음. 로드 완료까지 기다림. url은 file:///…나 절대 경로도 됨(그 파일이 든 폴더만 읽음)
+cozzle browser open <url> [--split] [--new] [--name 이름] [--session 이름] [--focus]   # goto도 같음. 로드 완료까지 기다림. url은 file:///…나 절대 경로도 됨(그 파일이 든 폴더만 읽음)
 cozzle browser info                     # tab, url(아직 여는 중이 아닌 보이는 페이지), title, device
 cozzle browser snapshot [--limit 300]   # 클릭·입력 가능한 요소와 ref(e1, e2…)
 cozzle browser click <ref|css>
@@ -210,7 +212,9 @@ cozzle browser fill <ref|css> <text>    # input·textarea·select·contenteditab
 cozzle browser press [key]              # 기본 Enter. Tab, Escape …
 cozzle browser scroll [up|down|top|bottom|ref]  # 기본 down
 cozzle browser wait <css|text:글자>
-cozzle browser ask "<할 일>" [--until <css|ref|text:글자> | --url <패턴> | --gone <대상>] [--timeout 600000]
+cozzle browser ask "<할 일>" [--until <css|ref|text:글자> | --url <패턴> | --gone <대상>] [--timeout 600000]  # 이미 참인 조건은 바로 실패
+cozzle browser ask --tab <id> --done | --cancel  # 그 탭의 요청을 끝냄
+cozzle browser session delete <이름>    # 별도 세션의 쿠키·저장소를 지움(그 탭들을 먼저 닫기)
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # open처럼 기다림

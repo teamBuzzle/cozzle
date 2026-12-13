@@ -1312,5 +1312,8 @@
   "problems.title": "Probleme",
   "problems.empty": "Keine Probleme in offenen Dateien",
   "app.tab.owner": "{tab} #{id}",
-  "app.tab.owner_jump": "Zum Agent-Tab"
+  "app.tab.owner_jump": "Zum Agent-Tab",
+  "cli.ask_reconnecting": "Verbindung zu cozzle beim Warten auf den Nutzer verloren. Neue Anfrage, sobald cozzle wieder da ist…",
+  "cli.ask_lost": "Verbindung zu cozzle beim Warten auf den Nutzer verloren ({error}). Prüfe den Tab mit `cozzle browser tabs` und führe dasselbe `cozzle browser ask` erneut aus.",
+  "browser.session.tip": "Getrennte Sitzung: {name}. Anmeldungen hier betreffen andere Tabs nicht."
 }

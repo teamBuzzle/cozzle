@@ -879,6 +879,7 @@ fn an_older_session_file_brings_back_its_two_panes(cx: &mut TestAppContext) {
         cwd: root.clone(),
         title: Some(format!("t{id}")),
         url: None,
+        browser_session: None,
         drawings: Vec::new(),
         file: None,
         repo: None,

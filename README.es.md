@@ -61,6 +61,7 @@ Funciona con Claude Code, Codex y otros agentes de terminal. ADE significa entor
         <li>Los inicios de sesión guardados se quedan en el Llavero de macOS, o en un almacén cifrado en Linux y Windows. Los agentes pueden rellenarlos en el sitio exacto pero nunca los ven, y cuando inicias sesión a mano una barra te ofrece guardar la contraseña.</li>
         <li>Solo tú puedes iniciar una solicitud de llave de acceso, nunca un agente. En macOS hace falta una compilación con el permiso de llaves de acceso de Apple, que las versiones actuales no tienen.</li>
         <li>Cuando un agente necesita que inicies sesión, escribas un código o resuelvas un captcha, la pestaña del navegador lo indica en una barra sobre la página, con los botones Ahora no y Ya está, el icono de la pestaña convertido en una mano y una notificación con sonido.</li>
+        <li>Un agente que prueba con otra cuenta abre el sitio en una sesión aparte (`browser open --session qa`), con sus propias cookies y almacenamiento, así que tus inicios de sesión siguen intactos. La pestaña muestra un icono de persona.</li>
         <li>La barra de direcciones abre direcciones y archivos locales, y busca con el motor que elijas. Las descargas van a tu carpeta Descargas.</li>
         <li>Extensiones (macOS 15.4 o posterior, Windows) y scripts de usuario que solo instalas tú, inspector web, zoom, página de inicio, impresión en macOS y diálogos de página como tarjeta en su propia pestaña, para que las demás sigan utilizables.</li>
       </ul>
