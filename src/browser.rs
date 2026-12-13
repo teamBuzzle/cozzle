@@ -852,6 +852,8 @@ pub struct Browser {
     file_root: Arc<Mutex<Option<String>>>,
     /// 주소 칸을 누른 순간 포커스가 없었으면 손을 뗄 때 주소 전체를 고른다.
     select_address_on_up: bool,
+    /// The user typed in the address field since it last showed the page address.
+    address_edited: bool,
     /// ⌘를 누르고 있어 버튼 위에 키를 보일지.
     /// 오래 누르고 있는 보조 키. 그 키를 쓰는 버튼에 단축키를 보인다.
     hints: Option<&'static str>,
@@ -1140,6 +1142,8 @@ impl Browser {
     }
 
     pub fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A restored tab gets focus while its page still loads; show the address it is opening.
+        self.sync_address(window, cx);
         self.view.read(cx).raw().focus_parent().ok();
         self.address.update(cx, |input, cx| {
             input.focus(window, cx);
@@ -1166,7 +1170,12 @@ impl Browser {
             &address,
             window,
             |this: &mut Self, input, event, window, cx| {
+                if let InputEvent::Change = event {
+                    // `set_value` sends no Change, so this is the user's typing.
+                    this.address_edited = true;
+                }
                 if let InputEvent::PressEnter { .. } = event {
+                    this.address_edited = false;
                     let text = input.read(cx).value().to_string();
                     this.navigate(&text, cx);
                     cx.notify();
@@ -1315,6 +1324,7 @@ impl Browser {
             external_links: Arc::new(AtomicBool::new(false)),
             file_root: Arc::default(),
             select_address_on_up: false,
+            address_edited: false,
             hints: None,
             logins: Vec::new(),
             login_menu: false,
@@ -1335,14 +1345,24 @@ impl Browser {
         }
     }
 
-    /// 주소 칸을 지금 문서 주소로 맞춘다. 사용자가 고치는 중이면 그대로 둔다.
+    /// Shows the document address in the address field, unless the user is typing there.
+    /// Focus alone is not typing: a shown tab focuses its field (`focus_address`), and a restored
+    /// tab got focus before its page committed, so its field stayed empty.
     fn sync_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = self.url(cx);
-        let editing = self.address.read(cx).focus_handle(cx).is_focused(window);
-        if !editing && self.address.read(cx).value() != url {
-            self.address
-                .update(cx, |input, cx| input.set_value(url, window, cx));
+        let focused = self.address.read(cx).focus_handle(cx).is_focused(window);
+        let shown_already = self.address.read(cx).value() == url;
+        if shown_already || !shows_page_address(focused, self.address_edited) {
+            return;
         }
+        self.address_edited = false;
+        self.address.update(cx, |input, cx| {
+            input.set_value(url, window, cx);
+            // Keep what `focus_address` gave: typing replaces the whole address.
+            if focused {
+                input.select_all(window, cx);
+            }
+        });
     }
 
     /// Keeps the address the web view reports now, if it reports one.
@@ -2379,6 +2399,8 @@ impl Browser {
             "native": self.native_frame(cx),
             "passkey_notice": self.passkey_notice.map(|b| format!("{b:?}")),
             "save_offer": self.save_offer.as_ref().map(|o| o.origin.clone()),
+            "address": self.address.read(cx).value().to_string(),
+            "url": self.url(cx),
         })
     }
 
@@ -4084,6 +4106,11 @@ fn shown_url(page: String, last: &str) -> String {
     if is_blank(&page) && !last.is_empty() { last.to_owned() } else { page }
 }
 
+/// Whether the address field may show the page address: not while the user types in it.
+fn shows_page_address(focused: bool, edited: bool) -> bool {
+    !(focused && edited)
+}
+
 /// No address, or `about:blank`: what a web view reports before a load commits or after its page ended.
 fn is_blank(url: &str) -> bool {
     url.is_empty() || url.eq_ignore_ascii_case("about:blank")
@@ -4304,6 +4331,18 @@ mod tests {
         // The address bar above and the space right of the page are not the page.
         assert!(!mouse_on_page(page, point(px(20.), px(39.)), true));
         assert!(!mouse_on_page(page, point(px(310.), px(50.)), true));
+    }
+
+    #[test]
+    fn address_field_shows_the_page_unless_the_user_types() {
+        use super::shows_page_address;
+        // A shown or restored tab focuses its empty field before the page commits.
+        assert!(shows_page_address(true, false));
+        assert!(shows_page_address(false, false));
+        // Text the user is typing stays.
+        assert!(!shows_page_address(true, true));
+        // Typed text left behind in an unfocused field gives way to the page address.
+        assert!(shows_page_address(false, true));
     }
 
     #[test]
