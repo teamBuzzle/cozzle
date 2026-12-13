@@ -61,7 +61,7 @@ It works with Claude Code, Codex and other terminal agents. ADE stands for Agent
         <li>Saved logins stay in the macOS Keychain, or in an encrypted vault on Linux and Windows. Agents can fill them on the exact site but never see them, and after you sign in by hand a bar offers to save the password.</li>
         <li>Only you can start a passkey request, never an agent. On macOS this needs a build with Apple's passkey entitlement, which current releases do not have.</li>
         <li>When an agent needs you to sign in, enter a code or solve a captcha, the browser tab says so in a bar above the page, with Not now and I've done it buttons, the tab's icon turning into a hand, and a notification with sound.</li>
-        <li>An agent that tests with another account opens the site in a separate session (`browser open --session qa`), with its own cookies and storage, so your own sign-ins stay put. The tab shows a person icon.</li>
+        <li>An agent that tests with another account opens the site in a separate session (`browser open --session qa`), with its own cookies and storage, so your own sign-ins stay put. The tab shows a cookie icon, and the sidebar adds **Separate login** and the session name.</li>
         <li>The address bar opens addresses and local files and searches with the engine you choose. Downloads go to your Downloads folder.</li>
         <li>Extensions (macOS 15.4 or later, Windows) and user scripts that only you install, web inspector, zoom, a start page, printing on macOS, and page dialogs as a card in their own tab, so other tabs stay usable.</li>
       </ul>

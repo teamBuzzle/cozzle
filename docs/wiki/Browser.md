@@ -101,7 +101,7 @@ Agents use the session you signed in with. The agent guide tells them not to ask
 An agent that tests with another account (a QA or test account) opens the site in a separate session: `cozzle browser open <url> --session qa`. Signing in there does not sign you out in your own tabs.
 
 - A session's tabs share cookies, localStorage and IndexedDB only with each other. Two tabs on the same site can be signed in to different accounts.
-- Such a tab shows a person icon in the tab bar, and the icon with the session name in the left sidebar. Hover it to see the name.
+- Such a tab shows a cookie icon in the tab bar. The left sidebar adds a label with the session name, such as **Separate login · qa**. Hover either one to see the name and what it means.
 - Sessions survive a restart like other tabs. Saved logins and passkeys work in them per site, as in other tabs.
 - A session name is 1-32 lowercase letters, digits, `-` or `_`. Capital letters are refused, so `QA` and `qa` can never be two sessions that share one folder.
 - A popup from a session's tab opens in the same session. So does the browser tab that **Compare Side by Side** opens for a worktree: it uses the session of the tab it shows.
