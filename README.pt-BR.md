@@ -61,7 +61,7 @@ Funciona com o Claude Code, o Codex e outros agentes de terminal. ADE quer dizer
         <li>Os logins salvos ficam nas Chaves do macOS, ou em um cofre criptografado no Linux e no Windows. Os agentes podem preenchê-los no site exato, mas nunca os veem, e quando você entra à mão uma barra oferece salvar a senha.</li>
         <li>Só você pode iniciar um pedido de chave-senha, nunca um agente. No macOS, isso exige uma versão com a permissão de chaves-senha da Apple, que as versões atuais não têm.</li>
         <li>Quando um agente precisa que você entre na conta, digite um código ou resolva um captcha, a aba do navegador avisa numa barra acima da página, com os botões Agora não e Já fiz, o ícone da aba virando uma mão e uma notificação com som.</li>
-        <li>Um agente que testa com outra conta abre o site em uma sessão separada (`browser open --session qa`), com cookies e armazenamento próprios, então seus logins continuam como estão. A aba mostra um ícone de pessoa.</li>
+        <li>Um agente que testa com outra conta abre o site em uma sessão separada (`browser open --session qa`), com cookies e armazenamento próprios, então seus logins continuam como estão. A aba mostra um ícone de cookie, e a barra lateral acrescenta **Login separado** e o nome da sessão.</li>
         <li>A barra de endereço abre endereços e arquivos locais e busca no buscador que você escolher. Os downloads vão para a pasta Downloads.</li>
         <li>Extensões (macOS 15.4 ou posterior, Windows) e scripts de usuário que só você instala, inspetor web, zoom, página inicial, impressão no macOS e diálogos da página como um cartão na própria aba, para que as outras abas continuem utilizáveis.</li>
       </ul>

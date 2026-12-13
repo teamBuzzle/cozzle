@@ -1315,5 +1315,6 @@
   "app.tab.owner_jump": "エージェントのタブへ移動",
   "cli.ask_reconnecting": "ユーザーを待っている間に cozzle との接続が切れました。cozzle が戻ったら再度依頼します…",
   "cli.ask_lost": "ユーザーを待っている間に cozzle との接続が切れました（{error}）。`cozzle browser tabs` でタブを確認し、同じ `cozzle browser ask` をもう一度実行してください。",
+  "browser.session.badge": "別ログイン · {name}",
   "browser.session.tip": "別セッション: {name}。ここでのログインは他のタブに影響しません。"
 }

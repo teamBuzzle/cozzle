@@ -5612,26 +5612,39 @@ fn agent_state_mark(
     Some(mark.into_any_element())
 }
 
-/// 사이드바 에이전트 탭 줄의 작업 폴더 브랜치. 좁으면 먼저 줄어든다.
-/// The quiet mark of a browser tab in a named session: an account icon, with the name when
-/// `named` (the sidebar row; the tab strip has no room for it). Muted text, never a colored dot.
-fn browser_session_badge(tab: usize, name: &str, named: bool) -> impl IntoElement {
+/// A cookie, not a person: the tab has its own cookies, and a person reads as "your profile".
+const SESSION_ICON: &str = "cookie";
+/// Wide enough for the label in every language plus a short name.
+const SESSION_BADGE_MAX_W: f32 = 140.;
+
+/// What the sidebar writes next to the icon. The session name alone ("qa") says nothing, so the
+/// label says what it names; the name comes last, so a narrow sidebar cuts the name, not the meaning.
+fn browser_session_label(name: &str) -> String {
+    tr_args("browser.session.badge", &[("name", &name)])
+}
+
+/// The quiet mark of a browser tab in a named session: the session icon, with the label when
+/// `labeled` (the sidebar row; the tab strip has no room for it). Muted text, never a colored dot.
+fn browser_session_badge(tab: usize, name: &str, labeled: bool) -> impl IntoElement {
     let text = tr_args("browser.session.tip", &[("name", &name)]);
     div()
         .id(("browser-session", tab))
         .flex_shrink_1()
         .min_w(px(0.))
-        .max_w(px(110.))
+        .max_w(px(SESSION_BADGE_MAX_W))
         .flex()
         .items_center()
         .gap(px(3.))
         .text_size(px(10.))
         .text_color(theme::text_muted())
         .tooltip(move |_, cx| cx.new(|_| Tip(text.clone().into())).into())
-        .child(icon("circle-user", 10., theme::text_muted()))
-        .when(named, |d| d.child(div().min_w(px(0.)).truncate().child(name.to_owned())))
+        .child(icon(SESSION_ICON, 10., theme::text_muted()))
+        .when(labeled, |d| {
+            d.child(div().min_w(px(0.)).truncate().child(browser_session_label(name)))
+        })
 }
 
+/// The working folder's branch on a sidebar agent tab row. It shrinks first when the row is narrow.
 fn tab_branch_badge(tab: usize, branch: &(String, bool)) -> impl IntoElement {
     let (name, detached) = branch;
     let text = if *detached {
@@ -9621,6 +9634,15 @@ use crate::sessions::shell_quote;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_session_badge_says_what_the_name_is() {
+        // Tests run with the Korean table.
+        let label = super::browser_session_label("qa");
+        assert_eq!(label, "로그인 따로 · qa");
+        // The name is last, so truncation in a narrow sidebar keeps the meaning.
+        assert!(label.ends_with("qa") && label != "qa");
+    }
+
     #[test]
     fn a_browser_tab_saves_its_real_address() {
         use super::saved_url;

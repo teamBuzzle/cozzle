@@ -1315,5 +1315,6 @@
   "app.tab.owner_jump": "Aller à l’onglet de l’agent",
   "cli.ask_reconnecting": "Connexion à cozzle perdue pendant l'attente de l'utilisateur. Nouvelle demande dès que cozzle revient…",
   "cli.ask_lost": "Connexion à cozzle perdue pendant l'attente de l'utilisateur ({error}). Vérifiez l'onglet avec `cozzle browser tabs`, puis relancez le même `cozzle browser ask`.",
+  "browser.session.badge": "Connexion à part · {name}",
   "browser.session.tip": "Session séparée : {name}. Ses connexions n'affectent pas les autres onglets."
 }

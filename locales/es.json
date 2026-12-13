@@ -1315,5 +1315,6 @@
   "app.tab.owner_jump": "Ir a la pestaña del agente",
   "cli.ask_reconnecting": "Se perdió la conexión con cozzle mientras se esperaba al usuario. Se volverá a pedir cuando cozzle vuelva…",
   "cli.ask_lost": "Se perdió la conexión con cozzle mientras se esperaba al usuario ({error}). Revisa la pestaña con `cozzle browser tabs` y vuelve a ejecutar el mismo `cozzle browser ask`.",
+  "browser.session.badge": "Sesión aparte · {name}",
   "browser.session.tip": "Sesión aparte: {name}. Sus inicios de sesión no afectan a otras pestañas."
 }
