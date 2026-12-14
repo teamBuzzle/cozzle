@@ -4,7 +4,9 @@
 
 <h3 align="center">웹 개발자를 위한 ADE, cozzle</h3>
 
-<p align="center">터미널, 브라우저, Git을 창 하나에서 써요. 에이전트는 내가 보는 브라우저를 그대로 써서 로그인한 사이트에서도 일할 수 있어요. 비밀번호는 보지 못해요.</p>
+<p align="center">에이전트가 웹 화면을 고치면, 내가 보고 있는 바로 그 브라우저 탭에서 결과를 스스로 확인해요. 터미널, 브라우저, Git을 창 하나에서 써요. 에이전트는 로그인한 사이트에서도 일하지만 비밀번호는 보지 못해요.</p>
+
+<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="에이전트가 페이지에서 넘친 버튼을 표시하고 고친 뒤 다시 확인하는 장면, 여러 에이전트의 상태가 나란히 보이는 장면, 권한 요청을 카드에서 허용하는 장면"></p>
 
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -18,9 +20,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이전트 개발 환경(Agentic Development Environment)을 뜻해요. 버즐 팀이 Rust와 [gpui](https://www.gpui.rs/)로 만들었고, 모든 게 내 컴퓨터에서 돌아가요.
+Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이전트 개발 환경(Agentic Development Environment)을 뜻해요. 버즐 팀이 Rust와 [gpui](https://www.gpui.rs/)로 만들고, 버즐을 만드는 데 매일 써요.
 
-<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="에이전트가 페이지에서 넘친 버튼을 표시하고 고친 뒤 다시 확인하는 장면, 여러 에이전트의 상태가 나란히 보이는 장면, 권한 요청을 카드에서 허용하는 장면"></p>
+모든 게 내 컴퓨터에서 돌아가요. cozzle 앱은 내 컴퓨터에서만 돌고, 연결한 에이전트는 각자 제공자의 API와 통신해요.
 
 <p align="center"><b>내려받기:</b> macOS·Linux·Windows용 파일은 <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a>에 있어요. macOS와 Linux는 명령 한 줄로 설치할 수 있어요(<a href="#install">설치</a> 참고).</p>
 
@@ -167,7 +169,7 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
 - **지금 업데이트**는 새 버전을 받아 서명과 체크섬을 확인하고, 터미널을 살려 둔 채 하던 자리에서 다시 켜요([자세히](docs/wiki/Security-and-Privacy-ko.md#업데이트-서명)).
 - cozzle이 비정상 종료되거나 멈추면 보고서를 이 컴퓨터에만 남기고(보내지 않아요) 다음 실행 때 알려 줘요. 이슈에 그 파일을 첨부하면 돼요([자세히](docs/wiki/Feedback-and-Issues-ko.md#충돌과-멈춤-보고서)).
 
-cozzle이 보내는 네트워크 요청은 [기업이 cozzle을 믿고 쓸 수 있는 이유](#enterprise)에 전부 적었어요.
+cozzle이 보내는 네트워크 요청은 [보안과 릴리스 검증](#security)에 전부 적었어요.
 
 ## 지원하는 에이전트
 
@@ -234,8 +236,9 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 모든 단축키와 Linux·Windows의 키는 위키의 [단축키](docs/wiki/Keyboard-Shortcuts-ko.md)에 있어요.
 
+<a id="security"></a>
 <a id="enterprise"></a>
-## 기업이 cozzle을 믿고 쓸 수 있는 이유
+## 보안과 릴리스 검증
 
 **로컬 우선.** cozzle은 사용자 컴퓨터 안에서만 돌아가요. cozzle 계정도 cozzle 서버도 없고, 코드·파일·터미널 출력·프롬프트를 어디에도 올리지 않아요. 에이전트가 자기 제공자에게 보내는 내용은 사용자와 그 도구 사이의 일이고, cozzle은 그것을 중계하거나 기록하지 않아요.
 
@@ -281,7 +284,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 - **푸시와 풀 리퀘스트마다** macOS, Linux, Windows에서 빌드와 테스트를 돌리고, 경고를 오류로 다루는 Clippy를 돌려요.
 - **의존성**은 crates.io에서만 받고, cargo-deny로 RustSec 보안 권고 데이터베이스와 MIT에 맞는 라이선스 허용 목록에 비춰 검사해요. Dependabot이 매주 업데이트를 제안해요.
 - **정적 분석**은 CodeQL로 하고, OpenSSF Scorecard가 저장소의 보안 관행을 매주 평가해요(위 배지).
-- **속성 테스트와 퍼징**으로 바깥 데이터를 읽는 파서(Git 출력, 서버 응답, 원격 URL, 스니펫)에 무작위 입력을 넣어, 잘못된 입력이 앱을 멈추지 못하게 해요. 퍼징은 풀 리퀘스트마다, 그리고 매주 돌아가요.
+- **속성 테스트와 퍼징**으로 바깥 데이터를 읽는 파서(Git 출력, 서버 응답, 원격 URL, 스니펫)에 무작위 입력을 넣어요. 잘못된 입력에 앱이 죽는 문제를 릴리스 전에 잡아내요. 퍼징은 `main`으로 가는 풀 리퀘스트마다, 그리고 매주 한 번 돌아가요.
 - **릴리스**는 릴리스 워크플로가 만들고, 서명된 체크섬, Sigstore 서명, SLSA 빌드 레벨 3 출처 증명, CycloneDX SBOM이 붙어요.
 
 자세히: [신뢰성과 공급망](docs/wiki/Reliability-and-Supply-Chain-ko.md).
@@ -312,7 +315,7 @@ macOS에서는 `scripts/bundle-dev.sh release`가 개발용 `cozzle.app`을 만�
 
 - **macOS**가 주력 플랫폼이에요. 팀이 macOS에서 개발하고 매일 써요.
 - **Linux**(x86_64, aarch64)와 **Windows**(x86_64)도 1급 지원이에요. `main`에 올라오는 커밋, 풀 리퀘스트, 그리고 매주 CI에서 빌드·테스트해요. 터미널, 에이전트, Git, 파일, 브라우저, **지금 업데이트**(제자리 교체, 서명 확인), 잠자기 막기, 알림, 로그인 저장이 macOS와 똑같이 돼요.
-- **macOS와 Windows에서만 되는 것:** 브라우저 확장. **macOS에서만 되는 것:** 메뉴 막대, 확장의 툴바 팝업 열기. Windows에서는 알림에 단추가 없고, 터미널 호스트가 없어서 앱을 끄면 터미널도 끝나요.
+- **macOS와 Windows에서만 되는 것:** 브라우저 확장. **macOS에서만 되는 것:** 메뉴 막대, 확장의 툴바 팝업 열기. Windows에서 다시 켜도 터미널이 살아 있으려면 Windows 10 버전 1803 이상이어야 해요.
 - 에이전트 통합에는 zsh, bash, sh 중 하나가 필요해요. 화면은 한국어, 영어, 일본어, 중국어(간체), 스페인어, 포르투갈어(브라질), 독일어, 프랑스어로 볼 수 있고, 설정 → 일반 → 언어에서 골라요.
 
 전체 표: [지원 플랫폼](docs/wiki/Platform-Support-ko.md).
