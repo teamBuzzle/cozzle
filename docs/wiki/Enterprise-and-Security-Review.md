@@ -101,6 +101,7 @@ IT sets a managed policy that users cannot override: a configuration profile for
 | Policy key | What it does |
 |---|---|
 | `updateCheck` | Turns off the automatic and the manual update check. Deploy versions with your own tools |
+| `updateHour` | Moves the automatic update check to one hour of the day (`0` to `23`, local time) |
 | `bypassPermissions` | Forces **Run without permission prompts** off |
 | `allowedAgents` | Limits which agents cozzle integrates with |
 | `extensions`, `userScripts` | Turn off browser extensions and user scripts |
