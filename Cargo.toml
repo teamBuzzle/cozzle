@@ -81,7 +81,7 @@ smol = "2"
 # gpui-cn already uses this version.
 portable-pty = "0.9"
 # The terminal host's token, from the system's random source on every platform. Already in the tree.
-getrandom = "0.3"
+getrandom = "0.4"
 # 터미널 호스트가 셸 환경을 cozzle 터미널과 똑같이 맞춘다. gpui-cn이 이미 쓰는 판이다.
 ghostty-vt = { version = "0.9", features = ["png"] }
 toon-format = { version = "0.7.0", default-features = false }
