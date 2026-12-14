@@ -7,7 +7,8 @@
 //!   by group or others.
 //!
 //! Precedence is policy > user > project. Every key is optional and only ever makes the app stricter
-//! (except `auditLog`, which may also force the log on).
+//! (except `auditLog`, which may also force the log on, and `updateHour`, which only moves the
+//! automatic update check to one hour of the day).
 
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -44,6 +45,7 @@ pub const KEYS: &[&str] = &[
     "userScripts",
     "savedLogins",
     "updateCheck",
+    "updateHour",
     "fanOut",
     "editorAgentActions",
     "remoteWorkspaces",
@@ -58,6 +60,7 @@ pub const KEYS: &[&str] = &[
 const SETTING_KEYS: &[(&str, &str)] = &[
     ("bypassPermissions", "bypassPermissions"),
     ("updateCheck", "updateCheck"),
+    ("updateHour", "updateHour"),
     ("auditLog", "auditLog"),
     ("auditLogPath", "auditLogPath"),
     ("agentLoginConfirm", "browser.agentLoginConfirm"),
@@ -81,6 +84,7 @@ impl Policy {
                 "auditLog" => v.is_boolean(),
                 "auditLogPath" => v.as_str().is_some_and(|p| PathBuf::from(p).is_absolute()),
                 "fanOut" => v.as_u64().is_some(),
+                "updateHour" => v.as_u64().is_some_and(|h| h < 24),
                 "agentContainers" => matches!(v.as_str(), Some("off" | "required")),
                 "allowedAgents" => v
                     .as_array()
@@ -248,7 +252,7 @@ fn parse_reg(text: &str) -> Value {
             "REG_DWORD" | "REG_QWORD" => {
                 let n = u64::from_str_radix(data.trim_start_matches("0x"), 16).ok();
                 match (name, n) {
-                    ("fanOut", Some(n)) => Value::from(n),
+                    ("fanOut" | "updateHour", Some(n)) => Value::from(n),
                     (_, Some(n)) => Value::Bool(n != 0),
                     _ => continue,
                 }
@@ -414,6 +418,21 @@ mod tests {
             let (p, dropped) = Policy::from_json(&json!({ "agentContainers": bad }));
             assert!(p.is_empty() && dropped == ["agentContainers"]);
         }
+    }
+
+    #[test]
+    fn update_hour_is_an_hour_of_the_day_and_locks_its_row() {
+        let (p, dropped) = Policy::from_json(&json!({ "updateHour": 3 }));
+        assert!(dropped.is_empty() && p.locks("updateHour"));
+        assert_eq!(p.setting_values().collect::<Vec<_>>(), [("updateHour", &json!(3))]);
+        for bad in [json!(24), json!(-1), json!("3"), json!(true)] {
+            let (p, dropped) = Policy::from_json(&json!({ "updateHour": bad }));
+            assert!(p.is_empty() && dropped == ["updateHour"]);
+        }
+        assert_eq!(
+            parse_reg("    updateHour    REG_DWORD    0x3\r\n"),
+            json!({ "updateHour": 3 })
+        );
     }
 
     #[test]

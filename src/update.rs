@@ -1,5 +1,5 @@
 //! 새 버전 알림. GitHub Releases의 최신 릴리스를 확인해 지금보다 새 버전이면 우측 위 카드로 알린다.
-//! 켜고 10초 뒤 한 번, 그 뒤 6시간마다 확인한다(설정의 "업데이트 자동 확인"). 메뉴의 "업데이트 확인…"은 언제든 바로 확인한다.
+//! 켜고 10초 뒤 한 번, 그 뒤 6시간마다 확인한다(설정의 "업데이트 자동 확인"). 설정에서 시각(`updateHour`)을 고르면 그 시(hour)에만 확인한다. 메뉴의 "업데이트 확인…"은 언제든 바로 확인한다.
 //! tr("update.button.update_now")는 설치 방식(Homebrew·winget·설치 스크립트·직접 받은 앱)을 알아내 그 방식대로 설치하고 다시 켠다(`install`).
 //!
 //! 보안: 릴리스 응답은 믿지 않는 입력이다. 주소는 정해 둔 GitHub 호스트의 HTTPS만, 리다이렉트도 한 단계씩 확인해 따라가고,
@@ -28,6 +28,47 @@ const INSTALL_SCRIPT: &str =
 /// 켠 뒤 첫 확인까지 기다리는 시간. 켜는 동안 일을 늘리지 않으려고.
 const FIRST_DELAY: Duration = Duration::from_secs(10);
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// How often the loop looks at the clock. Short, so a computer that slept still lands in the chosen hour.
+const TICK: Duration = Duration::from_secs(10 * 60);
+
+/// Whether an automatic check is due. With an hour set (`updateHour`): once while the local clock
+/// shows that hour. Without one: at launch and every 6 hours.
+fn due(hour: Option<u8>, now_hour: Option<u8>, since_last: Option<Duration>) -> bool {
+    match hour {
+        Some(h) => now_hour == Some(h) && since_last.is_none_or(|d| d >= Duration::from_secs(3600)),
+        None => since_last.is_none_or(|d| d >= EVERY),
+    }
+}
+
+/// The hour (0-23) on this computer's clock, in its time zone.
+#[cfg(unix)]
+fn local_hour() -> Option<u8> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs() as libc::time_t;
+    // SAFETY: `tm` is plain data that `localtime_r` fills; both pointers live for the call.
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&now, &mut tm).is_null() {
+            return None;
+        }
+        tm
+    };
+    u8::try_from(tm.tm_hour).ok()
+}
+
+#[cfg(windows)]
+fn local_hour() -> Option<u8> {
+    // SAFETY: returns the local time by value; no pointers are kept.
+    let now = unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime() };
+    u8::try_from(now.wHour).ok()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn local_hour() -> Option<u8> {
+    None
+}
 /// 내려받는 zip의 크기 상한.
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 /// API 응답·SHA256SUMS.txt의 크기 상한.
@@ -587,6 +628,8 @@ pub struct Updater {
     /// 운영체제 알림까지 띄운 버전. 같은 버전을 6시간마다 다시 알리지 않는다.
     announced: Option<String>,
     checking: bool,
+    /// When the last automatic check ran. Wall clock, because it must keep counting while the computer sleeps.
+    last_auto: Option<std::time::SystemTime>,
     /// 끝날 때 새 앱을 띄울지.
     relaunch: Option<install::Relaunch>,
     /// 상태가 바뀔 때마다 올린다. 늦게 끝난 "최신 버전" 카드 닫기 타이머가 새 카드를 닫지 않게.
@@ -602,10 +645,10 @@ impl Updater {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(FIRST_DELAY).await;
             loop {
-                if this.update(cx, |this, cx| this.check(false, cx)).is_err() {
+                if this.update(cx, |this, cx| this.tick(cx)).is_err() {
                     break;
                 }
-                cx.background_executor().timer(EVERY).await;
+                cx.background_executor().timer(TICK).await;
             }
         })
         .detach();
@@ -622,6 +665,7 @@ impl Updater {
             flow: Flow::default(),
             installed_copy: None,
             announced: None,
+            last_auto: None,
             checking: false,
             generation: 0,
         }
@@ -631,6 +675,16 @@ impl Updater {
         self.flow.stage = stage;
         self.generation += 1;
         cx.notify();
+    }
+
+    /// Runs the automatic check when it is due (`due`).
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let hour = crate::settings::Settings::load().managed().update_hour;
+        let since = self.last_auto.and_then(|at| at.elapsed().ok());
+        if due(hour, local_hour(), since) {
+            self.last_auto = Some(std::time::SystemTime::now());
+            self.check(false, cx);
+        }
     }
 
     /// 최신 릴리스를 확인한다. `manual`(메뉴)이면 설정·"나중에" 누른 버전과 상관없이 확인하고 결과를 늘 보인다.
@@ -1276,6 +1330,21 @@ mod tests {
         parse_version, plain_line, primary_last, safe_name, sha256, signed_sum,
     };
     use serde_json::json;
+
+    #[test]
+    fn automatic_check_follows_the_chosen_hour() {
+        use super::{EVERY, due};
+        use std::time::Duration;
+        let ago = |hours: u64| Some(Duration::from_secs(hours * 3600));
+        // No hour: at launch, then every 6 hours.
+        assert!(due(None, Some(10), None) && !due(None, Some(10), ago(5)) && due(None, None, Some(EVERY)));
+        // An hour: only while the clock shows it, and once in that hour.
+        assert!(!due(Some(3), Some(10), None) && due(Some(3), Some(3), None));
+        assert!(!due(Some(3), Some(3), Some(Duration::from_secs(600))) && due(Some(3), Some(3), ago(24)));
+        // An unreadable clock never checks at an hour.
+        assert!(!due(Some(3), None, None));
+        assert!(super::local_hour().is_some_and(|h| h < 24));
+    }
 
     #[test]
     fn staging_flow() {

@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-14
+
+* **Update**: Settings, For Organizations and Enterprise and Security Review (EN and KO), README (8 languages): the automatic update check can run at a chosen hour. Settings → General → **Time of the automatic check** (`updateHour`, `0` to `23`, default any time) makes cozzle check once a day in that hour while it is open, instead of at launch and every 6 hours. The new policy key `updateHour` fixes the hour and locks the row; `updateCheck` still turns every check off. The landing page `/문서/참조/설정` still needs the new row.
+
 ## 2026-12-13
 
 * **Update**: Browser (EN and KO), README (8 languages): the mark of a tab in a separate browser session is easier to read. The icon is a cookie instead of a person, which read as a user profile, and the sidebar label says what the name is (**Separate login · qa**) instead of the bare session name. The tooltip is unchanged. The mapped landing pages still need the same wording.

@@ -168,6 +168,8 @@ pub struct Settings {
     pub permissions_intro_seen: bool,
     /// 새 cozzle 버전을 켤 때와 몇 시간마다 확인한다.
     pub update_check: bool,
+    /// Local hour of the day (0-23) for the automatic update check. `None`: at launch and every 6 hours.
+    pub update_hour: Option<u8>,
     /// 업데이트 창에서 "나중에"를 누른 버전 태그(`v0.2.0`). 더 새 버전이 나올 때까지 자동으로 띄우지 않는다.
     pub update_later: Option<String>,
     /// Shows the cursor line's commit after the line in the file editor.
@@ -557,6 +559,11 @@ const SAFER_ONLY: &[(&str, bool)] = &[
     ("browser.agentLoginConfirm", true),
 ];
 
+/// An hour of the day (0-23), or `None` for any other value.
+fn hour(value: &Value) -> Option<u8> {
+    value.as_u64().filter(|h| *h < 24).map(|h| h as u8)
+}
+
 /// 워크스페이스 파일이 이 값을 덮어쓸 수 있는지.
 pub fn allowed(key: &str, value: &Value) -> bool {
     WORKSPACE_KEYS.contains(&key)
@@ -892,6 +899,7 @@ impl Settings {
             match key {
                 "bypassPermissions" => self.bypass_permissions = value == &Value::Bool(true),
                 "updateCheck" => self.update_check = value == &Value::Bool(true),
+                "updateHour" => self.update_hour = hour(value),
                 "auditLog" => self.audit_log = value == &Value::Bool(true),
                 "auditLogPath" => self.audit_log_path = text(value),
                 "browser.agentLoginConfirm" => {
@@ -982,6 +990,7 @@ impl Settings {
             notification_sound: flag("notificationSound", true),
             permissions_intro_seen: flag("permissionsIntroSeen", false),
             update_check: flag("updateCheck", true),
+            update_hour: hour(&value["updateHour"]),
             update_later: text(&value["updateLater"]),
             editor_inline_blame: flag("editorInlineBlame", true),
             editor_inline_problems: flag("editorInlineProblems", true),
@@ -1169,6 +1178,8 @@ impl Settings {
             "browser": self.browser.to_json(),
             FOLLOW_KEY: self.follow_ghostty,
         });
+        // Set apart: one more key in the literal above passes the macro recursion limit.
+        all["updateHour"] = json!(self.update_hour);
         if let (Some(all_map), Some(more_map)) = (all.as_object_mut(), more.as_object_mut()) {
             all_map.append(more_map);
         }
@@ -1244,6 +1255,14 @@ mod tests {
         assert_eq!(s.audit_log_path.as_deref(), Some(log.as_str()));
         // Without a policy the user value stays.
         assert!(user.clone().with_policy(&Default::default()).update_check);
+        // updateHour: the policy hour replaces the user's; an hour past 23 is no hour.
+        let at = |v: Value| Settings::from_json(&json!({ "updateHour": v })).update_hour;
+        assert_eq!((at(json!(9)), at(json!(24)), at(json!("9")), at(json!(null))), (Some(9), None, None, None));
+        let (three, _) = crate::policy::Policy::from_json(&json!({ "updateHour": 3 }));
+        let nine = Settings::from_json(&json!({ "updateHour": 9 }));
+        assert_eq!(nine.clone().with_policy(&three).update_hour, Some(3));
+        assert_eq!(nine.to_json()["updateHour"], json!(9));
+        assert!(user_only("updateHour"));
         // agentLoginConfirm forces the saved-login prompt on over a user who turned it off.
         let off = Settings::from_json(&json!({ "browser": { "agentLoginConfirm": false } }));
         let (ask, _) = crate::policy::Policy::from_json(&json!({ "agentLoginConfirm": true }));

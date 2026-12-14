@@ -96,6 +96,7 @@ const SECTIONS: &[Section] = &[
             ("language", "settings.language"),
             ("usageDisplay", "app.settings.usage_display"),
             ("updateCheck", "app.settings.update_check"),
+            ("updateHour", "app.settings.update_hour"),
         ],
     },
     Section {
@@ -1039,6 +1040,7 @@ impl CozzleApp {
                 |s| s.update_check = !s.update_check,
                 cx,
             ),
+            "updateHour" => self.update_hour_choice(title, s.update_hour, cx),
             "systemNotifications" => {
                 let click = cx.listener(|this, _, _, cx| {
                     this.change_settings(cx, |s| s.system_notifications = !s.system_notifications)
@@ -1560,6 +1562,37 @@ impl CozzleApp {
                 .map(|&(key, label)| {
                     check_item(name(key, label), key == current, move |s| s.language = key)
                 })
+                .collect()
+        })
+    }
+
+    /// Hour of the day for the automatic update check, or any time. A policy hour shows dimmed.
+    fn update_hour_choice(
+        &self,
+        title: &'static str,
+        current: Option<u8>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let key = "updateHour";
+        let name = |hour: Option<u8>| match hour {
+            Some(h) => SharedString::from(format!("{h:02}:00")),
+            None => tr("app.settings.update_hour_any").into(),
+        };
+        if crate::policy::current().locks(key) {
+            let hint = caption(tr("policy.managed")).into_any_element();
+            return row_frame(
+                key,
+                None,
+                self.row_label(key, title, Some(hint), None, cx),
+                div().opacity(0.5).child(popup_value(name(current))),
+            )
+            .into_any_element();
+        }
+        let hint = caption(tr("app.settings.update_hour_detail")).into_any_element();
+        self.choice(key, title, Some(hint), name(current), cx, move |_, _| {
+            std::iter::once(None)
+                .chain((0..24).map(Some))
+                .map(|hour| check_item(name(hour), hour == current, move |s| s.update_hour = hour))
                 .collect()
         })
     }
