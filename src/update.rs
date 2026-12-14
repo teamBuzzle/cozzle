@@ -60,8 +60,12 @@ fn local_hour() -> Option<u8> {
 
 #[cfg(windows)]
 fn local_hour() -> Option<u8> {
-    // SAFETY: returns the local time by value; no pointers are kept.
-    let now = unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime() };
+    // SAFETY: `now` is plain data that the call fills; the pointer lives for the call.
+    let now = unsafe {
+        let mut now: windows_sys::Win32::Foundation::SYSTEMTIME = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now);
+        now
+    };
     u8::try_from(now.wHour).ok()
 }
 
