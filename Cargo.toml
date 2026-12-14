@@ -134,7 +134,7 @@ gtk = "0.18"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
 # DevTools protocol calls for the isolated script world (`browser_world_win`). Same versions wry uses.
 webview2-com = "0.38"
-windows = "0.61"
+windows = "0.62"
 # AF_UNIX sockets (Windows 10 1803+) for the terminal host; std has them only on Unix. Already in Cargo.lock.
 uds_windows = "1.2"
 
