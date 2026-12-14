@@ -125,7 +125,7 @@ libc = "0.2"
 # GTK starts before the first web view context (`browser::build_view`).
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "=2.0.1", features = ["v2_40"] }
-cairo-rs = { version = "0.18", features = ["png"] }
+cairo-rs = { version = "0.22", features = ["png"] }
 gtk = "0.18"
 
 # Windows file identity for the agent edit log (`ai_edits::file_id`), and the terminal host's
