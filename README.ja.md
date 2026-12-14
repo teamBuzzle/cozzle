@@ -4,7 +4,9 @@
 
 <h3 align="center">Web 開発者のための ADE</h3>
 
-<p align="center">ターミナル、ブラウザ、Git がひとつのウィンドウにあります。エージェントはあなたが見ているブラウザをそのまま使うので、ログイン済みのサイトでも作業できます。パスワードは見えません。</p>
+<p align="center">エージェントが Web の画面を直すと、あなたが見ているそのブラウザタブで結果を自分で確かめます。ターミナル、ブラウザ、Git はひとつのウィンドウにあります。エージェントはログイン済みのサイトでも作業でき、パスワードは見えません。</p>
+
+<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="エージェントがページ上のはみ出したボタンに印を付け、直して確かめる。複数のエージェントの状態が並んで見え、権限リクエストにはカードから答える"></p>
 
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -18,9 +20,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-Claude Code、Codex などのターミナルエージェントと一緒に使えます。ADE はエージェント開発環境（Agentic Development Environment）のことです。チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で作っていて、すべてあなたのコンピュータの上で動きます。
+Claude Code、Codex などのターミナルエージェントと一緒に使えます。ADE はエージェント開発環境（Agentic Development Environment）のことです。チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で作っていて、Buzzle の開発に毎日使っています。
 
-<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="エージェントがページ上のはみ出したボタンに印を付け、直して確かめる。複数のエージェントの状態が並んで見え、権限リクエストにはカードから答える"></p>
+すべてあなたのコンピュータの上で動きます。cozzle アプリはローカルで動き、つないだエージェントはそれぞれの提供元の API と通信します。
 
 <p align="center"><b>ダウンロード:</b> macOS・Linux・Windows 版は <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a> にあります。macOS と Linux ならコマンド 1 つでインストールできます（<a href="#install">インストール</a>を参照）。</p>
 
@@ -167,7 +169,7 @@ Claude Code、Codex などのターミナルエージェントと一緒に使え
 - **今すぐアップデート** は新しいバージョンをダウンロードし、署名とチェックサムを確かめてから、ターミナルを動かしたまま元の状態で再起動します（[詳細](docs/wiki/Security-and-Privacy.md#update-signatures)）。
 - cozzle が異常終了したり応答しなくなったりすると、レポートをこのコンピュータに保存します。どこにも送らず、次の起動時にファイルを示すので、Issue に添付できます（[詳細](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)）。
 
-cozzle が行うネットワークリクエストは、すべて[企業が cozzle を安心して使える理由](#enterprise)に載せています。
+cozzle が行うネットワークリクエストは、すべて[セキュリティとリリースの検証](#security)に載せています。
 
 ## 対応エージェント
 
@@ -234,8 +236,9 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 すべてのショートカットと Linux・Windows でのキーは [Keyboard shortcuts](docs/wiki/Keyboard-Shortcuts.md) にあります。
 
+<a id="security"></a>
 <a id="enterprise"></a>
-## 企業が cozzle を安心して使える理由
+## セキュリティとリリースの検証
 
 **ローカルファースト。** cozzle はすべてあなたのマシン上で動きます。cozzle のアカウントもサーバーもなく、コード・ファイル・ターミナル出力・プロンプトをどこにもアップロードしません。エージェントが自分のプロバイダに送る内容はあなたとそのツールの間のことで、cozzle は中継も記録もしません。
 
@@ -281,7 +284,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 - **プッシュとプルリクエストのたびに** macOS、Linux、Windows で cozzle をビルド・テストし、警告をエラーとして扱う Clippy を実行します。
 - **依存関係**は crates.io からだけ取得し、cargo-deny で RustSec のアドバイザリデータベースと、MIT に合うライセンスの許可リストに照らして検査します。Dependabot が毎週更新を提案します。
 - **静的解析**は CodeQL で行い、OpenSSF Scorecard がリポジトリのセキュリティ慣行を毎週採点します（上のバッジ）。
-- **プロパティテストとファジング**で、外部のデータを読むパーサー（Git の出力、サーバーの応答、リモート URL、スニペット）にランダムな入力を与え、壊れた入力でアプリが落ちないことを確かめています。ファジングはプルリクエストごとと毎週実行します。
+- **プロパティテストとファジング**で、外部のデータを読むパーサー（Git の出力、サーバーの応答、リモート URL、スニペット）にランダムな入力を与えます。壊れた入力でアプリが落ちる不具合を、リリース前に見つけます。ファジングは `main` へのプルリクエストごとと週に 1 回実行します。
 - **リリース**はリリースワークフローから出し、署名付きチェックサム、Sigstore 署名、SLSA Build Level 3 の来歴、CycloneDX 形式の SBOM が付きます。
 
 詳細: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md)。
@@ -312,7 +315,7 @@ macOS では、`scripts/bundle-dev.sh release` が開発用の `cozzle.app` を�
 
 - **macOS** が主要プラットフォームです。チームは macOS で開発し、毎日使っています。
 - **Linux**（x86_64、aarch64）**と Windows**（x86_64）も正式にサポートしています。`main` へのプッシュとプルリクエストのたびに、そして毎週、CI がビルドとテストを行います。ターミナル、エージェント、Git、ファイル、ブラウザ、**今すぐアップデート**（その場で置き換え、署名を確認）、スリープ防止、通知、保存したログインは macOS と同じように動きます。
-- **macOS と Windows だけのもの:** ブラウザの機能拡張。**macOS だけのもの:** メニューバー、機能拡張のツールバーのポップアップを開くこと。Windows では通知にボタンがなく、ターミナルホストがないためアプリを終了するとターミナルも終わります。
+- **macOS と Windows だけのもの:** ブラウザの機能拡張。**macOS だけのもの:** メニューバー、機能拡張のツールバーのポップアップを開くこと。Windows で再起動後もターミナルを残すには、Windows 10 バージョン 1803 以降が必要です。
 - エージェント連携には zsh、bash、sh のいずれかが必要です。インターフェースは英語、韓国語、日本語、簡体字中国語、スペイン語、ポルトガル語（ブラジル）、ドイツ語、フランス語に対応しています。設定 → 一般 → 言語 で選べます。
 
 詳しい表: [Platform support](docs/wiki/Platform-Support.md)。

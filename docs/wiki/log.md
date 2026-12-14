@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-14
+
+* **Update**: README (8 languages): the intro leads with one scene (the agent checks its web UI fix in the browser tab you are looking at) and shows the demo before the badges. It says the cozzle app runs locally while connected agents talk to their own providers' APIs. "Why enterprises can trust cozzle" is now "Security and release verification" (`#security`; `#enterprise` still works). The fuzzing line says what fuzzing does (catches crashes on malformed input before a release; every pull request to `main` and weekly) instead of saying crashes cannot happen. Platform support no longer says Windows notifications have no buttons and terminals end on quit, which contradicted the Platform Support page; both work on Windows.
+
 ## 2026-12-13
 
 * **Update**: Browser (EN and KO), README (8 languages): the mark of a tab in a separate browser session is easier to read. The icon is a cookie instead of a person, which read as a user profile, and the sidebar label says what the name is (**Separate login · qa**) instead of the bare session name. The tooltip is unchanged. The mapped landing pages still need the same wording.
