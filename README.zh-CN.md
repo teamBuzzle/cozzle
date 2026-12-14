@@ -4,7 +4,9 @@
 
 <h3 align="center">为 Web 开发者打造的 ADE</h3>
 
-<p align="center">终端、浏览器和 Git 都在一个窗口里。代理用的就是你眼前的浏览器，在你已登录的网站上也能干活，但看不到你的密码。</p>
+<p align="center">代理改完网页界面后，会在你正看着的那个浏览器标签页里自己检查结果。终端、浏览器和 Git 都在一个窗口里。代理在你已登录的网站上也能干活，但看不到你的密码。</p>
+
+<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="代理在页面上标出溢出的按钮，修好后再检查一遍；几个代理的状态并排显示；在卡片上回答权限请求"></p>
 
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -18,9 +20,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-它支持 Claude Code、Codex 和其他终端代理。ADE 指代理开发环境（Agentic Development Environment）。cozzle 由 Buzzle 团队用 Rust 和 [gpui](https://www.gpui.rs/) 开发，一切都在你的电脑上运行。
+它支持 Claude Code、Codex 和其他终端代理。ADE 指代理开发环境（Agentic Development Environment）。cozzle 由 Buzzle 团队用 Rust 和 [gpui](https://www.gpui.rs/) 开发，团队每天都用它来开发 Buzzle。
 
-<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="代理在页面上标出溢出的按钮，修好后再检查一遍；几个代理的状态并排显示；在卡片上回答权限请求"></p>
+一切都在你的电脑上运行。cozzle 应用在本地运行，你接入的代理则与各自提供商的 API 通信。
 
 <p align="center"><b>下载：</b>macOS、Linux 和 Windows 版本都在 <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a>。在 macOS 和 Linux 上，一条命令即可安装（见<a href="#install">安装</a>）。</p>
 
@@ -167,7 +169,7 @@
 - **立即更新** 下载新版本，校验签名和校验和，然后回到原来的状态重启，终端继续运行（[详情](docs/wiki/Security-and-Privacy.md#update-signatures)）。
 - cozzle 崩溃或卡住时，会在你的电脑上保存一份报告，不发送任何内容，并在下次启动时提供这个文件，方便你附到议题上（[详情](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)）。
 
-cozzle 发出的每个网络请求都列在[企业为什么可以放心使用 cozzle](#enterprise)中。
+cozzle 发出的每个网络请求都列在[安全与发布验证](#security)中。
 
 ## 支持的代理
 
@@ -234,8 +236,9 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 全部快捷键以及 Linux 和 Windows 上的按键，见 [Keyboard shortcuts](docs/wiki/Keyboard-Shortcuts.md)。
 
+<a id="security"></a>
 <a id="enterprise"></a>
-## 企业为什么可以放心使用 cozzle
+## 安全与发布验证
 
 **本地优先。** cozzle 完全在你的机器上运行。没有 cozzle 账号，也没有 cozzle 服务器，它不会上传你的代码、文件、终端输出或提示词。代理发给各自服务商的内容，只在你和这些工具之间；cozzle 既不转发，也不记录。
 
@@ -281,7 +284,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 - **每次推送和拉取请求**都会在 macOS、Linux 和 Windows 上构建并测试 cozzle，并运行把警告视为错误的 Clippy。
 - **依赖**只来自 crates.io，并用 cargo-deny 对照 RustSec 安全公告数据库和与 MIT 相容的许可证白名单检查。Dependabot 每周提出更新。
 - **静态分析**使用 CodeQL，OpenSSF Scorecard 每周为仓库的安全实践打分（见上方徽章）。
-- **属性测试和模糊测试**向读取外部数据的解析器（Git 输出、服务器响应、远程 URL、代码片段）输入随机数据，确保畸形输入不会让应用崩溃。模糊测试在每个拉取请求和每周运行。
+- **属性测试和模糊测试**向读取外部数据的解析器（Git 输出、服务器响应、远程 URL、代码片段）输入随机数据，在发布前找出畸形输入导致的崩溃。模糊测试在每个提交到 `main` 的拉取请求上运行，另外每周运行一次。
 - **发布**由发布工作流产出，附带签名的校验和、Sigstore 签名、SLSA Build Level 3 来源证明和 CycloneDX SBOM。
 
 详情：[Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md)。
@@ -312,7 +315,7 @@ cargo build --release                        # 生成 target/release/cozzle 和 
 
 - **macOS** 是主要平台，团队在上面开发，每天都在用。
 - **Linux**（x86_64、aarch64）**和 Windows**（x86_64）同样是一等支持：每次推送到 `main`、每个拉取请求以及每周，CI 都会构建和测试它们。终端、代理、Git、文件、浏览器、**立即更新**（就地替换并校验签名）、防止睡眠、通知和已保存的登录，用起来和 macOS 一样。
-- **仅限 macOS 和 Windows：** 浏览器扩展。**仅限 macOS：** 菜单栏，以及打开扩展的工具栏弹出窗口。在 Windows 上通知没有按钮；由于没有终端宿主，退出应用时终端也会结束。
+- **仅限 macOS 和 Windows：** 浏览器扩展。**仅限 macOS：** 菜单栏，以及打开扩展的工具栏弹出窗口。在 Windows 上，终端要在重启后继续运行，需要 Windows 10 1803 或更高版本。
 - 代理集成需要 zsh、bash 或 sh。界面提供英语、韩语、日语、简体中文、西班牙语、葡萄牙语（巴西）、德语和法语，在 设置 → 通用 → 语言 中选择。
 
 完整表格：[Platform support](docs/wiki/Platform-Support.md)。

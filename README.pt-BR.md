@@ -4,7 +4,9 @@
 
 <h3 align="center">O ADE para desenvolvedores web</h3>
 
-<p align="center">Terminal, navegador e Git ficam numa janela só. Seu agente usa o mesmo navegador que você vê, inclusive nos sites em que você já entrou, e nunca vê suas senhas.</p>
+<p align="center">Quando seu agente corrige uma interface web, ele mesmo confere o resultado na aba do navegador que você está vendo. Terminal, navegador e Git ficam numa janela só. O agente trabalha também nos sites em que você já entrou e nunca vê suas senhas.</p>
+
+<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="Um agente marca um botão que transborda na página, corrige e confere; vários agentes mostram seu estado lado a lado; um pedido de permissão é respondido em um cartão"></p>
 
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -18,9 +20,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-Funciona com o Claude Code, o Codex e outros agentes de terminal. ADE quer dizer ambiente de desenvolvimento agêntico (Agentic Development Environment). A equipe Buzzle faz o cozzle em Rust com [gpui](https://www.gpui.rs/), e tudo roda no seu computador.
+Funciona com o Claude Code, o Codex e outros agentes de terminal. ADE quer dizer ambiente de desenvolvimento agêntico (Agentic Development Environment). A equipe Buzzle faz o cozzle em Rust com [gpui](https://www.gpui.rs/) e o usa todo dia para desenvolver o Buzzle.
 
-<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="Um agente marca um botão que transborda na página, corrige e confere; vários agentes mostram seu estado lado a lado; um pedido de permissão é respondido em um cartão"></p>
+Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que você conecta falam com as APIs dos próprios provedores.
 
 <p align="center"><b>Download:</b> as versões para macOS, Linux e Windows estão em <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a>. No macOS e no Linux, um comando instala tudo (veja <a href="#install">Instalação</a>).</p>
 
@@ -167,7 +169,7 @@ Funciona com o Claude Code, o Codex e outros agentes de terminal. ADE quer dizer
 - **Atualizar Agora** baixa a nova versão, confere a assinatura e a soma de verificação e reinicia de onde você estava, com os terminais ainda rodando ([detalhes](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - Se o cozzle travar ou parar de responder, ele salva um relatório no seu computador, não envia nada e oferece o arquivo na próxima abertura para você anexar a uma issue ([detalhes](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)).
 
-Cada requisição de rede que o cozzle faz está listada em [Por que empresas podem confiar no cozzle](#enterprise).
+Cada requisição de rede que o cozzle faz está listada em [Segurança e verificação de versões](#security).
 
 ## Agentes suportados
 
@@ -234,8 +236,9 @@ Você também pode baixar o `.dmg` em [Releases](https://github.com/teamBuzzle/c
 
 Todos os atalhos, com as teclas para Linux e Windows, estão em [Keyboard shortcuts](docs/wiki/Keyboard-Shortcuts.md).
 
+<a id="security"></a>
 <a id="enterprise"></a>
-## Por que empresas podem confiar no cozzle
+## Segurança e verificação de versões
 
 **Local em primeiro lugar.** O cozzle roda inteiramente na sua máquina. Não há conta nem servidor do cozzle, e ele não envia nada do seu código, arquivos, saída de terminal ou prompts. O que seus agentes mandam aos próprios provedores fica entre você e essas ferramentas; o cozzle não intermedeia nem registra nada disso.
 
@@ -281,7 +284,7 @@ Todos os atalhos, com as teclas para Linux e Windows, estão em [Keyboard shortc
 - **A cada push e pull request**, o cozzle é compilado e testado no macOS, Linux e Windows, e o Clippy roda tratando avisos como erros.
 - **As dependências** vêm apenas do crates.io e são verificadas com cargo-deny contra o banco de alertas do RustSec e uma lista de licenças compatíveis com MIT. O Dependabot propõe atualizações toda semana.
 - **A análise estática** roda com CodeQL, e o OpenSSF Scorecard avalia toda semana as práticas de segurança do repositório (selo acima).
-- **Testes de propriedades e fuzzing** jogam entradas aleatórias nos analisadores que leem dados externos (saída do Git, respostas de servidores, URLs remotas, snippets), para que uma entrada malformada não derrube o app. O fuzzing roda em cada pull request e toda semana.
+- **Testes de propriedades e fuzzing** jogam entradas aleatórias nos analisadores que leem dados externos (saída do Git, respostas de servidores, URLs remotas, snippets). Assim, falhas com entradas malformadas aparecem antes de uma versão sair. O fuzzing roda em cada pull request para `main` e uma vez por semana.
 - **As versões** saem do workflow de release com checksums assinados, uma assinatura Sigstore, proveniência SLSA Build Level 3 e um SBOM CycloneDX.
 
 Detalhes: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
@@ -312,7 +315,7 @@ No macOS, `scripts/bundle-dev.sh release` compila e abre um `cozzle.app` de dese
 
 - **macOS** é a plataforma principal; a equipe desenvolve nela e a usa todo dia.
 - **Linux** (x86_64, aarch64) **e Windows** (x86_64) têm suporte completo: o CI compila e testa os dois a cada push para `main`, em pull requests e toda semana. Terminais, agentes, Git, arquivos, o navegador, **Atualizar Agora** (no lugar, com assinatura verificada), manter acordado, notificações e logins salvos funcionam como no macOS.
-- **Só no macOS e no Windows:** extensões do navegador. **Só no macOS:** a barra de menus e abrir o pop-up da barra de ferramentas de uma extensão. No Windows, as notificações não têm botões e os terminais terminam quando o app fecha, porque não há host de terminais.
+- **Só no macOS e no Windows:** extensões do navegador. **Só no macOS:** a barra de menus e abrir o pop-up da barra de ferramentas de uma extensão. No Windows, os terminais que sobrevivem a uma reinicialização exigem o Windows 10 versão 1803 ou posterior.
 - A integração com agentes exige zsh, bash ou sh. A interface está em inglês, coreano, japonês, chinês simplificado, espanhol, português do Brasil, alemão e francês; escolha em Configurações → Geral → Idioma.
 
 Tabela completa: [Platform support](docs/wiki/Platform-Support.md).

@@ -4,7 +4,9 @@
 
 <h3 align="center">El ADE para desarrolladores web</h3>
 
-<p align="center">Tu terminal, tu navegador y Git están en una sola ventana. Tu agente usa el mismo navegador que ves tú, también en los sitios donde ya iniciaste sesión, y nunca ve tus contraseñas.</p>
+<p align="center">Cuando tu agente arregla una interfaz web, comprueba el resultado él mismo en la misma pestaña del navegador que estás mirando. Tu terminal, tu navegador y Git están en una sola ventana. El agente trabaja también en los sitios donde ya iniciaste sesión y nunca ve tus contraseñas.</p>
+
+<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="Un agente marca un botón desbordado en la página, lo corrige y lo comprueba; varios agentes muestran su estado lado a lado; una solicitud de permiso se responde desde una tarjeta"></p>
 
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -18,9 +20,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-Funciona con Claude Code, Codex y otros agentes de terminal. ADE significa entorno de desarrollo agéntico (Agentic Development Environment). El equipo de Buzzle lo construye en Rust con [gpui](https://www.gpui.rs/), y todo se ejecuta en tu equipo.
+Funciona con Claude Code, Codex y otros agentes de terminal. ADE significa entorno de desarrollo agéntico (Agentic Development Environment). El equipo de Buzzle lo construye en Rust con [gpui](https://www.gpui.rs/) y lo usa cada día para desarrollar Buzzle.
 
-<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="Un agente marca un botón desbordado en la página, lo corrige y lo comprueba; varios agentes muestran su estado lado a lado; una solicitud de permiso se responde desde una tarjeta"></p>
+Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que conectas hablan con las API de sus propios proveedores.
 
 <p align="center"><b>Descarga:</b> hay versiones para macOS, Linux y Windows en <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a>. En macOS y Linux se instala con un solo comando (ver <a href="#install">Instalación</a>).</p>
 
@@ -167,7 +169,7 @@ Funciona con Claude Code, Codex y otros agentes de terminal. ADE significa entor
 - **Actualizar ahora** descarga la versión nueva, comprueba su firma y su suma de verificación, y reinicia donde estabas, con las terminales aún en marcha ([detalles](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - Si cozzle se cierra inesperadamente o se cuelga, guarda un informe en tu equipo, no envía nada y te ofrece el archivo en el siguiente inicio para que puedas adjuntarlo a un issue ([detalles](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)).
 
-Cada petición de red que hace cozzle está listada en [Por qué las empresas pueden confiar en cozzle](#enterprise).
+Cada petición de red que hace cozzle está listada en [Seguridad y verificación de versiones](#security).
 
 ## Agentes compatibles
 
@@ -234,8 +236,9 @@ También puedes descargar el `.dmg` desde [Releases](https://github.com/teamBuzz
 
 Todos los atajos, con las teclas para Linux y Windows, están en [Keyboard shortcuts](docs/wiki/Keyboard-Shortcuts.md).
 
+<a id="security"></a>
 <a id="enterprise"></a>
-## Por qué las empresas pueden confiar en cozzle
+## Seguridad y verificación de versiones
 
 **Local primero.** cozzle se ejecuta por completo en tu equipo. No hay cuenta ni servidor de cozzle, y no sube nada de tu código, archivos, salida de terminal ni prompts. Lo que tus agentes envían a sus propios proveedores queda entre tú y esas herramientas; cozzle no hace de intermediario ni lo registra.
 
@@ -281,7 +284,7 @@ Todos los atajos, con las teclas para Linux y Windows, están en [Keyboard short
 - **Con cada push y cada pull request** se compila y se prueba cozzle en macOS, Linux y Windows, y se ejecuta Clippy tratando las advertencias como errores.
 - **Las dependencias** vienen solo de crates.io y se comprueban con cargo-deny contra la base de avisos de RustSec y una lista de licencias compatibles con MIT. Dependabot propone actualizaciones cada semana.
 - **El análisis estático** corre con CodeQL, y OpenSSF Scorecard puntúa cada semana las prácticas de seguridad del repositorio (insignia de arriba).
-- **Las pruebas de propiedades y el fuzzing** lanzan entradas aleatorias contra los analizadores que leen datos externos (salida de Git, respuestas de servidores, URL remotas, fragmentos), para que una entrada malformada no pueda tumbar la app. El fuzzing se ejecuta en cada pull request y cada semana.
+- **Las pruebas de propiedades y el fuzzing** lanzan entradas aleatorias contra los analizadores que leen datos externos (salida de Git, respuestas de servidores, URL remotas, fragmentos). Así se detectan los fallos por entradas malformadas antes de publicar una versión. El fuzzing se ejecuta en cada pull request a `main` y una vez por semana.
 - **Las versiones** salen del flujo de publicación con sumas de verificación firmadas, una firma Sigstore, procedencia SLSA Build Level 3 y un SBOM CycloneDX.
 
 Detalles: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
@@ -312,7 +315,7 @@ En macOS, `scripts/bundle-dev.sh release` compila y abre una `cozzle.app` de des
 
 - **macOS** es la plataforma principal; el equipo desarrolla en ella y la usa a diario.
 - **Linux** (x86_64, aarch64) **y Windows** (x86_64) tienen soporte completo: CI los compila y los prueba con cada push a `main`, en los pull requests y cada semana. Las terminales, los agentes, Git, los archivos, el navegador, **Actualizar ahora** (en su sitio, con firma comprobada), mantener despierto, las notificaciones y los inicios de sesión guardados funcionan igual que en macOS.
-- **Solo en macOS y Windows:** las extensiones del navegador. **Solo en macOS:** la barra de menús y abrir la ventana emergente de la barra de herramientas de una extensión. En Windows, las notificaciones no tienen botones y las terminales terminan al cerrar la app, porque no hay host de terminales.
+- **Solo en macOS y Windows:** las extensiones del navegador. **Solo en macOS:** la barra de menús y abrir la ventana emergente de la barra de herramientas de una extensión. En Windows, las terminales que sobreviven a un reinicio requieren Windows 10 versión 1803 o posterior.
 - La integración con agentes requiere zsh, bash o sh. La interfaz está en inglés, coreano, japonés, chino simplificado, español, portugués de Brasil, alemán y francés; elige uno en Ajustes → General → Idioma.
 
 Tabla completa: [Platform support](docs/wiki/Platform-Support.md).

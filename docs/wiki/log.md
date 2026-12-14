@@ -3,6 +3,7 @@
 ## 2026-12-14
 
 * **Update**: Settings, For Organizations and Enterprise and Security Review (EN and KO), README (8 languages): the automatic update check can run at a chosen hour. Settings → General → **Time of the automatic check** (`updateHour`, `0` to `23`, default any time) makes cozzle check once a day in that hour while it is open, instead of at launch and every 6 hours. The new policy key `updateHour` fixes the hour and locks the row; `updateCheck` still turns every check off. The landing page `/문서/참조/설정` still needs the new row.
+* **Update**: README (8 languages): the intro leads with one scene (the agent checks its web UI fix in the browser tab you are looking at) and shows the demo before the badges. It says the cozzle app runs locally while connected agents talk to their own providers' APIs. "Why enterprises can trust cozzle" is now "Security and release verification" (`#security`; `#enterprise` still works). The fuzzing line says what fuzzing does (catches crashes on malformed input before a release; every pull request to `main` and weekly) instead of saying crashes cannot happen. Platform support no longer says Windows notifications have no buttons and terminals end on quit, which contradicted the Platform Support page; both work on Windows.
 
 ## 2026-12-13
 

@@ -4,7 +4,9 @@
 
 <h3 align="center">The ADE for web developers</h3>
 
-<p align="center">Your terminal, browser and Git are in one window. Your agent uses the same browser you see, even on sites you're signed in to, and it never sees your passwords.</p>
+<p align="center">When your agent fixes web UI, it checks the result itself in the same browser tab you're looking at. Your terminal, browser and Git are in one window. The agent works on sites you're signed in to, and it never sees your passwords.</p>
+
+<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="An agent marks an overflowing button on the page, fixes it and checks it; several agents show their state side by side; a permission request is answered from a card"></p>
 
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -18,9 +20,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-It works with Claude Code, Codex and other terminal agents. ADE stands for Agentic Development Environment. Team Buzzle builds cozzle in Rust with [gpui](https://www.gpui.rs/), and everything runs on your computer.
+It works with Claude Code, Codex and other terminal agents. ADE stands for Agentic Development Environment. Team Buzzle builds cozzle in Rust with [gpui](https://www.gpui.rs/) and uses it every day to build Buzzle.
 
-<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="An agent marks an overflowing button on the page, fixes it and checks it; several agents show their state side by side; a permission request is answered from a card"></p>
+Everything runs on your computer. The cozzle app runs locally, and the agents you connect talk to their own providers' APIs.
 
 <p align="center"><b>Download:</b> macOS, Linux and Windows builds are on <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a>. On macOS and Linux, one command installs it (see <a href="#install">Install</a>).</p>
 
@@ -167,7 +169,7 @@ It works with Claude Code, Codex and other terminal agents. ADE stands for Agent
 - **Update Now** downloads the new version, checks its signature and checksum, and restarts where you were, with terminals still running ([details](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - If cozzle crashes or hangs, it saves a report on your computer, sends nothing, and offers the file at the next launch so you can attach it to an issue ([details](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)).
 
-Every network request cozzle makes is listed under [Why enterprises can trust cozzle](#enterprise).
+Every network request cozzle makes is listed under [Security and release verification](#security).
 
 ## Supported agents
 
@@ -233,8 +235,9 @@ You can also download the `.dmg` from [Releases](https://github.com/teamBuzzle/c
 
 All shortcuts, with the keys for Linux and Windows, are in [Keyboard shortcuts](docs/wiki/Keyboard-Shortcuts.md).
 
+<a id="security"></a>
 <a id="enterprise"></a>
-## Why enterprises can trust cozzle
+## Security and release verification
 
 **Local first.** cozzle runs entirely on your machine. There is no cozzle account and no cozzle server, and it uploads none of your code, files, terminal output or prompts. What your agents send to their own providers stays between you and those tools; cozzle does not proxy or log it.
 
@@ -280,7 +283,7 @@ All shortcuts, with the keys for Linux and Windows, are in [Keyboard shortcuts](
 - **Every push and pull request** builds and tests cozzle on macOS, Linux and Windows, and runs Clippy with warnings as errors.
 - **Dependencies** come only from crates.io and are checked with cargo-deny against the RustSec advisory database and a license allowlist that fits MIT. Dependabot proposes updates weekly.
 - **Static analysis** runs with CodeQL, and OpenSSF Scorecard rates the repository's security practices weekly (badge above).
-- **Property tests and fuzzing** throw random input at the parsers that read outside data (Git output, server responses, remote URLs, snippets), so malformed input cannot crash the app. Fuzzing runs on every pull request and weekly.
+- **Property tests and fuzzing** throw random input at the parsers that read outside data (Git output, server responses, remote URLs, snippets). They catch crashes on malformed input before a release. Fuzzing runs on every pull request to `main` and once a week.
 - **Releases** come from the release workflow with signed checksums, a Sigstore signature, SLSA Build Level 3 provenance and a CycloneDX SBOM.
 
 Details: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
@@ -311,7 +314,7 @@ On macOS, `scripts/bundle-dev.sh release` builds and opens a development `cozzle
 
 - **macOS** is the primary platform; the team develops on it and uses it every day.
 - **Linux** (x86_64, aarch64) **and Windows** (x86_64) are first-class: CI builds and tests them on every push to `main`, on pull requests and every week. Terminals, agents, Git, files, the browser, **Update Now** (in place, signature checked), keep-awake, notifications and saved logins work as on macOS.
-- **Only on macOS and Windows:** browser extensions. **Only on macOS:** the menu bar and opening an extension's toolbar popup. On Windows, notifications have no buttons and terminals end when the app quits, because there is no terminal host.
+- **Only on macOS and Windows:** browser extensions. **Only on macOS:** the menu bar and opening an extension's toolbar popup. On Windows, terminals that survive a restart need Windows 10 version 1803 or later.
 - Agent integration needs zsh, bash or sh. The interface is in English, Korean, Japanese, Simplified Chinese, Spanish, Brazilian Portuguese, German and French; pick one in Settings → General → Language.
 
 Full table: [Platform support](docs/wiki/Platform-Support.md).

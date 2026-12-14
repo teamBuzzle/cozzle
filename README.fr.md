@@ -4,7 +4,9 @@
 
 <h3 align="center">L'ADE des développeurs web</h3>
 
-<p align="center">Votre terminal, votre navigateur et Git tiennent dans une seule fenêtre. Votre agent utilise le navigateur que vous voyez, y compris sur les sites où vous êtes connecté, sans jamais voir vos mots de passe.</p>
+<p align="center">Quand votre agent corrige une interface web, il vérifie lui-même le résultat dans l'onglet du navigateur que vous avez sous les yeux. Votre terminal, votre navigateur et Git tiennent dans une seule fenêtre. L'agent travaille aussi sur les sites où vous êtes connecté, sans jamais voir vos mots de passe.</p>
+
+<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="Un agent signale un bouton qui déborde sur la page, le corrige et vérifie ; plusieurs agents affichent leur état côte à côte ; une demande d'autorisation est acceptée depuis une carte"></p>
 
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -18,9 +20,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-Il fonctionne avec Claude Code, Codex et d'autres agents de terminal. ADE signifie environnement de développement agentique (Agentic Development Environment). L'équipe Buzzle le développe en Rust avec [gpui](https://www.gpui.rs/), et tout tourne sur votre ordinateur.
+Il fonctionne avec Claude Code, Codex et d'autres agents de terminal. ADE signifie environnement de développement agentique (Agentic Development Environment). L'équipe Buzzle le développe en Rust avec [gpui](https://www.gpui.rs/) et s'en sert chaque jour pour développer Buzzle.
 
-<p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="Un agent signale un bouton qui déborde sur la page, le corrige et vérifie ; plusieurs agents affichent leur état côte à côte ; une demande d'autorisation est acceptée depuis une carte"></p>
+Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agents que vous connectez communiquent avec les API de leurs propres fournisseurs.
 
 <p align="center"><b>Téléchargement :</b> les versions macOS, Linux et Windows sont sur <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a>. Sur macOS et Linux, une seule commande suffit pour l'installer (voir <a href="#install">Installation</a>).</p>
 
@@ -167,7 +169,7 @@ Il fonctionne avec Claude Code, Codex et d'autres agents de terminal. ADE signif
 - **Mettre à jour** télécharge la nouvelle version, vérifie sa signature et sa somme de contrôle, puis redémarre là où vous étiez, terminaux toujours actifs ([détails](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - Si cozzle plante ou se fige, il enregistre un rapport sur votre ordinateur, n'envoie rien, et vous propose le fichier au lancement suivant pour que vous puissiez le joindre à un ticket ([détails](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)).
 
-Chaque requête réseau émise par cozzle est listée dans [Pourquoi les entreprises peuvent faire confiance à cozzle](#enterprise).
+Chaque requête réseau émise par cozzle est listée dans [Sécurité et vérification des versions](#security).
 
 ## Agents pris en charge
 
@@ -234,8 +236,9 @@ Vous pouvez aussi télécharger le `.dmg` depuis [Releases](https://github.com/t
 
 Tous les raccourcis, avec les touches pour Linux et Windows, sont dans [Keyboard shortcuts](docs/wiki/Keyboard-Shortcuts.md) sur le wiki.
 
+<a id="security"></a>
 <a id="enterprise"></a>
-## Pourquoi les entreprises peuvent faire confiance à cozzle
+## Sécurité et vérification des versions
 
 **Local d'abord.** cozzle tourne entièrement sur votre machine. Il n'y a ni compte cozzle ni serveur cozzle, et rien de votre code, de vos fichiers, de la sortie de vos terminaux ou de vos prompts n'est envoyé. Ce que vos agents envoient à leurs propres fournisseurs reste entre vous et ces outils ; cozzle ne le relaie pas et ne l'enregistre pas.
 
@@ -281,7 +284,7 @@ Tous les raccourcis, avec les touches pour Linux et Windows, sont dans [Keyboard
 - **À chaque push et pull request**, cozzle est compilé et testé sur macOS, Linux et Windows, et Clippy tourne avec les avertissements traités comme des erreurs.
 - **Les dépendances** viennent uniquement de crates.io et sont vérifiées par cargo-deny contre la base d'avis RustSec et une liste de licences compatibles avec MIT. Dependabot propose des mises à jour chaque semaine.
 - **L'analyse statique** passe par CodeQL, et OpenSSF Scorecard note chaque semaine les pratiques de sécurité du dépôt (badge ci-dessus).
-- **Les tests de propriétés et le fuzzing** bombardent d'entrées aléatoires les analyseurs qui lisent des données externes (sortie de Git, réponses de serveurs, URL distantes, extraits), pour qu'une entrée malformée ne puisse pas faire planter l'app. Le fuzzing tourne à chaque pull request et chaque semaine.
+- **Les tests de propriétés et le fuzzing** bombardent d'entrées aléatoires les analyseurs qui lisent des données externes (sortie de Git, réponses de serveurs, URL distantes, extraits). Ils repèrent les plantages sur entrée malformée avant la sortie d'une version. Le fuzzing tourne à chaque pull request vers `main` et une fois par semaine.
 - **Les versions** sortent du workflow de publication, avec des sommes de contrôle signées, une signature Sigstore, une provenance SLSA Build Level 3 et un SBOM CycloneDX.
 
 Détails : [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.md).
@@ -312,7 +315,7 @@ Sur macOS, `scripts/bundle-dev.sh release` compile et ouvre une `cozzle.app` de 
 
 - **macOS** est la plateforme principale ; l'équipe développe dessus et s'en sert tous les jours.
 - **Linux** (x86_64, aarch64) **et Windows** (x86_64) sont pris en charge à part entière : la CI les compile et les teste à chaque push sur `main`, sur les pull requests et chaque semaine. Les terminaux, les agents, Git, les fichiers, le navigateur, **Mettre à jour** (sur place, signature vérifiée), le maintien en éveil, les notifications et les identifiants enregistrés fonctionnent comme sur macOS.
-- **Uniquement sur macOS et Windows :** les extensions du navigateur. **Uniquement sur macOS :** la barre des menus et l'ouverture de la fenêtre de la barre d'outils d'une extension. Sous Windows, les notifications n'ont pas de boutons et les terminaux s'arrêtent quand l'app se ferme, faute d'hôte de terminaux.
+- **Uniquement sur macOS et Windows :** les extensions du navigateur. **Uniquement sur macOS :** la barre des menus et l'ouverture de la fenêtre de la barre d'outils d'une extension. Sous Windows, les terminaux qui survivent à un redémarrage demandent Windows 10 version 1803 ou ultérieure.
 - L'intégration des agents nécessite zsh, bash ou sh. L'interface existe en anglais, coréen, japonais, chinois simplifié, espagnol, portugais du Brésil, allemand et français ; choisissez-la dans Réglages → Général → Langue.
 
 Tableau complet : [Platform support](docs/wiki/Platform-Support.md).
