@@ -42,7 +42,7 @@ jobs:
           # Pull request caches are visible only to that pull request; saving them costs minutes
           # (Windows) and evicts main's cache, which every pull request starts from.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         with:
           tool: cargo-nextest
       # The archive below builds and links both programs in the release profile, but with the gpui
@@ -101,7 +101,7 @@ jobs:
           persist-credentials: false
       # Linux: the libraries the programs link. The rest is quick and keeps one setup for all jobs.
       - uses: ./.github/actions/build-setup
-      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         with:
           tool: cargo-nextest
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -137,7 +137,7 @@ jobs:
         with:
           shared-key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         with:
           tool: cargo-nextest
       - name: Git for the tests
