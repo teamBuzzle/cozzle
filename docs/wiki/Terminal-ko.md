@@ -192,6 +192,14 @@ cozzle은 Ghostty와 같은 순서로 `$XDG_CONFIG_HOME/ghostty/`(기본 `~/.con
 - Ghostty 글꼴이 설치되어 있지 않으면 설치된 다음 Ghostty 글꼴이나 기본 글꼴을 쓰고, 없는 글꼴 이름을 보여요.
 - `font-thicken`과 `background-opacity`는 쓰지 않아요.
 
+## 그림
+
+프로그램은 Kitty 그래픽 프로토콜로 터미널에 그림을 보일 수 있어요. 그림은 글과 함께 스크롤되고, 칸을 나눠도 남아요.
+
+- 프로그램이 출력에 직접 담아 보낸 픽셀만 그려요. 내 컴퓨터의 파일이나 공유 메모리를 가리키는 명령은 거절해요. 그래서 원격 호스트나 컨테이너의 출력이 내 파일을 읽거나 지울 수 없어요.
+- 터미널마다 그림 데이터를 10MB까지 보관해요.
+- 앱을 다시 켜면, 터미널 호스트가 보관한 마지막 출력 2MB 안에 있는 셸의 그림이 돌아와요. Claude Code처럼 화면 전체를 쓰는 프로그램은 그림을 다시 그려야 해요.
+
 ## 다시 켜도 살아 있는 터미널
 
 cozzle은 터미널의 셸을 뒤에서 도는 작은 프로세스인 터미널 호스트(`cozzle-cli pty-host`)에서 돌려요. 업데이트나 충돌로 cozzle을 다시 켜도 셸과 그 안의 프로그램은 계속 돌고, cozzle이 탭마다 제 터미널에 다시 붙어요. 화면은 호스트가 쌓아 둔 출력으로 되살아나고 전체 화면 프로그램은 다시 그려요.[^host]
@@ -213,6 +221,7 @@ cozzle 터미널 안에서만 아래가 준비돼요.
 - 셸이 zsh·bash·sh면 `claude`, `codex` 셸 함수. 에이전트를 켤 때 안내와 권한 옵션을 붙여요. [AI 에이전트](AI-Agents-ko.md)
 
 - 셸 시작 파일(rc)을 읽은 뒤 cozzle 명령 폴더(`COZZLE_BIN`)를 다시 `PATH` 맨 앞에 둬요. 시작 파일이 다른 폴더를 앞에 붙여도 그래요. 시작 파일은 고치지 않아요.
+- 진짜 tmux 밖이면 Claude Code가 그림을 보이게 하는 `CLAUDE_CODE_FORCE_TERMINAL_IMAGES`. [AI 에이전트](AI-Agents-ko.md#claude-code의-그림)를 보세요.
 - 이어지는 터미널이 진짜 tmux 밖이면 `TMUX`, `TMUX_PANE`, `CLAUDE_CODE_TMUX_TRUECOLOR`와, 에이전트 팀 팀원을 탭으로 여는 `tmux` 명령. [AI 에이전트](AI-Agents-ko.md#cozzle-탭의-팀원)를 보세요. 시작 파일 뒤에 넣으므로 `TMUX`가 비었을 때 tmux를 켜는 시작 파일도 그대로 돌아가요.
 
 셸이 시작할 때 cozzle이 이 줄과 함수 정의를 입력하고 `clear`로 화면을 지워요. 정의 줄은 앞에 공백을 붙여 셸 기록에 남지 않게 해요.

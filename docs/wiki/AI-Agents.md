@@ -121,7 +121,20 @@ A cozzle terminal outside a real tmux tells programs that they run in tmux (`TMU
 
 - A teammate tab opens in a pane beside its lead's pane, and later teammates of the same lead stack below it. The pane you type in stays focused. Click the tab to type in it.
 - Teammate tabs are not saved in the session, and closing the lead's tab closes them. Only teammates may be changed or closed this way.
-- Programs that see `TMUX` wrap notifications, titles and clipboard writes in tmux passthrough; the terminal host unwraps them, so they work as before. 24-bit color stays on (`CLAUDE_CODE_TMUX_TRUECOLOR=1`). Claude Code does not show inline images in these terminals.
+- Programs that see `TMUX` wrap notifications, titles and clipboard writes in tmux passthrough; the terminal host unwraps them, so they work as before. 24-bit color stays on (`CLAUDE_CODE_TMUX_TRUECOLOR=1`).
+
+### Pictures in Claude Code
+
+Claude Code (checked with 2.1.347) draws a picture in the terminal in one case: a mod, a plugin that adds to Claude Code's own screen, shows an `Image`. cozzle terminals show it, together with teammates in tabs.
+
+| What Claude Code has | What you see |
+|---|---|
+| An `Image` from a mod | The picture |
+| An image file it read | `Read 1 file` |
+| An image or a path in its answer | The path as text |
+
+- Claude Code draws only in terminals it knows by name, so cozzle sets `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`. A value you set in your shell startup files stays. cozzle removes the variable when you start the real tmux from a cozzle terminal. Unset it before you start Claude Code inside GNU screen.
+- A mod's picture has thin lines between its rows.
 
 ### Teammates in tmux panes
 
