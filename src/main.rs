@@ -3,6 +3,8 @@
 // Code behind macOS-only features (browser dialogs, containers, remote control paths) is unused on
 // Linux and Windows; CI runs Clippy with -D warnings on all three.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// Tests start their helper programs directly (see clippy.toml).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 // 앱은 답하기만 쓰고, 훅 입력 줄이기는 cozzle-cli가 쓴다.
 #[allow(dead_code)]
@@ -19,6 +21,7 @@ mod audit;
 mod app;
 mod checkpoints;
 mod avatar;
+mod background;
 mod blame;
 mod browser;
 mod browser_data;

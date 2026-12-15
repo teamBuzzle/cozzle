@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-16
+
+* **Note**: no page changed. On Windows, programs cozzle runs in the background (git, language servers, the update check) no longer open a console window, and a folder outside any Git repository no longer starts git every 3 seconds while the Files or Git panel is open. An SSH key passphrase or host key question during a background git command now goes to the program in `SSH_ASKPASS`, or the command fails with ssh's message; use an SSH agent, or connect once in a terminal.
+
 ## 2026-12-15
 
 * **Fix**: Getting Started, Platform Support and Security and Privacy no longer mention winget, because the winget package is not published; the wording comes back when the manifest in `packaging/winget` is submitted. The landing pages dropped it too.

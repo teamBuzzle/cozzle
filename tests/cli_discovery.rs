@@ -1,6 +1,7 @@
 //! 앱을 다시 켠 뒤 살아남은 셸의 `cozzle` 명령: 환경 변수의 옛 주소가 죽었으면 앱 파일에서 지금 앱을 찾아
 //! 그 토큰으로 다시 보내는지, 앱 파일이 안전하지 않으면 믿지 않는지. HOME·XDG_RUNTIME_DIR은 격리한다.
 #![cfg(unix)]
+#![allow(clippy::disallowed_methods)] // see clippy.toml
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;

@@ -201,6 +201,7 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                     }
                     Some("sh") => {
                         let command = line[2..].trim().to_owned();
+                        #[allow(clippy::disallowed_methods, reason = "debug builds only")]
                         let _ = std::process::Command::new("sh")
                             .arg("-c")
                             .arg(command)
