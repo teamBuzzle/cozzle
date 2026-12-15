@@ -5,7 +5,8 @@
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 
-use crate::media_edit::{DAMAGED, Edit, PLACE_LEFT, Result, damaged, names_coordinates, text, xmp};
+use crate::media_edit::{DAMAGED, Edit, PLACE_LEFT, Result, damaged, text, xmp};
+use crate::media_meta::names_place;
 use crate::media_video::{self as video, Top, ITEMS, KEYS, KEY_PREFIX, boxes, child, key_names, meta_children, u32_at, u64_at};
 
 /// The id of a top-level box that holds XMP.
@@ -20,12 +21,20 @@ pub fn edit(original: &mut File, copy: &mut File, edit: &Edit) -> Result<()> {
     let length = original.metadata().map_err(text)?.len();
     let tops = damaged(video::top_boxes(original, length))?;
     let place = damaged(tops.iter().position(|t| &t.kind == b"moov"))?;
+    if tops[place + 1..].iter().any(|t| &t.kind == b"moov") {
+        return Err("this video has more than one index; nothing was changed".into());
+    }
     let old = &tops[place];
     let body = damaged(video::body(original, old))?;
-    if edit.drops_place() {
+    let mut index = if edit.drops_place() {
+        if tops.iter().any(|t| matches!(&t.kind, b"moof" | b"mfra")) {
+            return Err("this video is stored in pieces, and each may hold the place; nothing was changed".into());
+        }
         check_tracks(&body)?;
-    }
-    let mut index = index(&body, edit)?;
+        index(&bare(&body, b"moov", b"", edit.is_all)?, &edit.after_strip(video::described(&body)))?
+    } else {
+        index(&body, edit)?
+    };
 
     // Room the new index may use before anything behind it has to move.
     let spare = tops.get(place + 1).filter(|t| &t.kind == b"free").map_or(0, |t| t.size);
@@ -86,9 +95,67 @@ fn check_tracks(index: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// What a video needs to play, by the box it is in. Everything else goes with the place.
+const HARMLESS: [(&[u8], &[&[u8]]); 8] = [
+    (b"moov", &[b"mvhd", b"trak", b"iods"]),
+    (b"trak", &[b"tkhd", b"mdia", b"edts", b"tref", b"tapt", b"load", b"clip"]),
+    (b"edts", &[b"elst"]),
+    (b"tapt", &[b"clef", b"prof", b"enof"]),
+    (b"mdia", &[b"mdhd", b"hdlr", b"elng", b"minf"]),
+    (b"minf", &[b"vmhd", b"smhd", b"nmhd", b"sthd", b"gmhd", b"hdlr", b"dinf", b"stbl"]),
+    (b"dinf", &[b"dref"]),
+    (
+        b"stbl",
+        &[
+            b"stsd", b"stts", b"ctts", b"cslg", b"stco", b"co64", b"stsc", b"stsz", b"stz2", b"stss", b"stps", b"stsh",
+            b"sdtp", b"sbgp", b"sgpd", b"subs", b"padb", b"saiz", b"saio",
+        ],
+    ),
+];
+
+/// The body of a box called `parent` with only its harmless boxes. `handler` is the kind of its track.
+fn bare(old: &[u8], parent: &[u8], handler: &[u8], is_all: bool) -> Result<Vec<u8>> {
+    let known = |name: &[u8]| HARMLESS.iter().find(|(kind, _)| *kind == name).map(|(_, children)| *children);
+    let handler = child(old, &[b"hdlr"]).filter(|_| parent == b"mdia").and_then(|h| h.get(8..12)).unwrap_or(handler);
+    let mut new = Vec::new();
+    for (kind, body) in all_boxes(old)? {
+        if !known(parent).unwrap_or_default().contains(&kind) {
+            continue;
+        }
+        let body = match kind {
+            b"mvhd" | b"tkhd" | b"mdhd" if is_all => undated(body)?,
+            b"stsd" if handler == b"vide" => bare_samples(body)?,
+            _ if known(kind).is_some() => bare(body, kind, handler, is_all)?,
+            _ => body.to_vec(),
+        };
+        new.extend(boxed(kind, &body));
+    }
+    Ok(new)
+}
+
+/// The list of a picture track's formats, where each may have boxes of its maker.
+fn bare_samples(old: &[u8]) -> Result<Vec<u8>> {
+    const HEAD: usize = 8;
+    /// Size, color depth and the name of the encoder.
+    const FORMAT_HEAD: usize = 78;
+    const KNOWN: [&[u8]; 23] = [
+        b"avcC", b"hvcC", b"av1C", b"vpcC", b"d263", b"esds", b"dvcC", b"dvvC", b"dvwC", b"hvcE", b"lhvC", b"colr", b"pasp",
+        b"clap", b"btrt", b"fiel", b"gama", b"mdcv", b"clli", b"amve", b"cclv", b"vexu", b"hfov",
+    ];
+    let mut new = damaged(old.get(..HEAD))?.to_vec();
+    for (format, body) in all_boxes(&old[HEAD..])? {
+        let mut kept = damaged(body.get(..FORMAT_HEAD))?.to_vec();
+        for (kind, body) in all_boxes(&body[FORMAT_HEAD..])?.into_iter().filter(|(kind, _)| KNOWN.contains(kind)) {
+            kept.extend(boxed(kind, body));
+        }
+        new.extend(boxed(format, &kept));
+    }
+    Ok(new)
+}
+
 /// Empties what may hold an old value in the boxes around the index and the streams. Sizes stay.
 fn clean_top(file: &mut File, top: &Top, edit: &Edit) -> Result<()> {
-    if matches!(&top.kind, b"ftyp" | b"moov" | b"mdat" | b"wide" | b"pdin" | b"styp" | b"sidx" | b"moof" | b"mfra") {
+    if matches!(&top.kind, b"ftyp" | b"moov" | b"mdat" | b"wide" | b"pdin") {
         return Ok(());
     }
     let start = top.start + top.header;
@@ -114,21 +181,23 @@ fn clean_top(file: &mut File, top: &Top, edit: &Edit) -> Result<()> {
 
 /// Reads the edited file again and looks for a place by other means than the editing above.
 fn holds_place(file: &mut File, tops: &[Top]) -> Result<bool> {
-    const NAMES: [&[u8]; 5] = [b"\xa9xyz", b"loci", b"gps ", b"GPMF", b"XMP_"];
+    const NAMES: [&[u8]; 7] = [b"\xa9xyz", b"loci", b"gps ", b"GPMF", b"XMP_", b"uuid", b"meta"];
     const PART: usize = 4 * 1024 * 1024;
-    /// Longer than any word looked for.
-    const OVERLAP: usize = 32;
-    let is_known = |t: &Top| &t.kind != b"uuid" && &t.kind != b"meta";
+    /// Longer than any text looked at for one word.
+    const OVERLAP: usize = 64;
+    let is_known = |t: &Top| matches!(&t.kind, b"ftyp" | b"moov" | b"mdat" | b"wide" | b"pdin" | b"free");
     let index = damaged(tops.iter().find(|t| &t.kind == b"moov").and_then(|t| video::body(file, t)))?;
+    // The fields themselves are in a `meta` box of the film.
+    let fields = child(&index, &[b"udta"]).unwrap_or_default();
     let has_field = video::described(&index).iter().any(|(name, _)| *name == "location");
-    if has_field || !tops.iter().all(is_known) || NAMES.iter().any(|name| contains(&index, name)) {
+    if has_field || !tops.iter().all(is_known) || NAMES.iter().any(|name| contains(&index[..index.len() - fields.len()], name)) {
         return Ok(true);
     }
     file.seek(SeekFrom::Start(0)).map_err(text)?;
     let mut part = Vec::new();
     loop {
         let read = (&*file).take(PART as u64).read_to_end(&mut part).map_err(text)?;
-        if names_coordinates(&part) {
+        if names_place(&part) {
             return Ok(true);
         }
         if read == 0 {
@@ -146,18 +215,14 @@ fn all_boxes(data: &[u8]) -> Result<Vec<(&[u8], &[u8])>> {
 }
 
 fn index(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
-    /// What else is in an index belongs to one camera maker.
-    const KNOWN: [&[u8]; 7] = [b"mvhd", b"trak", b"udta", b"meta", b"iods", b"mvex", b"ctab"];
     damaged(child(old, &[b"mvhd"]))?;
     let mut new = Vec::new();
     let mut details = None;
     for (kind, body) in all_boxes(old)? {
         match kind {
-            _ if edit.drops_place() && !KNOWN.contains(&kind) => {}
             b"udta" => details = Some(body),
             b"meta" => new.extend(named_items(body, edit)?),
             b"trak" => new.extend(boxed(kind, &track(body, edit)?)),
-            b"mvhd" if edit.is_all => new.extend(boxed(kind, &undated(body)?)),
             _ => new.extend(boxed(kind, body)),
         }
     }
@@ -169,26 +234,16 @@ fn index(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
 }
 
 fn track(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
-    const KNOWN: [&[u8]; 9] = [b"tkhd", b"mdia", b"edts", b"tref", b"udta", b"meta", b"tapt", b"load", b"clip"];
     let mut new = Vec::new();
     for (kind, body) in all_boxes(old)? {
         match kind {
-            _ if edit.drops_place() && !KNOWN.contains(&kind) => {}
             b"udta" => {
                 let details = user_data(body, edit, false)?;
                 if !details.is_empty() {
                     new.extend(boxed(kind, &details));
                 }
             }
-            b"meta" if edit.drops_place() => new.extend(named_items(body, edit)?),
-            b"tkhd" if edit.is_all => new.extend(boxed(kind, &undated(body)?)),
-            b"mdia" if edit.is_all => {
-                let mut inner = Vec::new();
-                for (kind, body) in all_boxes(body)? {
-                    inner.extend(if kind == b"mdhd" { boxed(kind, &undated(body)?) } else { boxed(kind, body) });
-                }
-                new.extend(boxed(kind, &inner));
-            }
+            b"meta" => new.extend(named_items(body, edit)?),
             _ => new.extend(boxed(kind, body)),
         }
     }
@@ -204,20 +259,11 @@ fn undated(old: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn is_changed(code: &[u8], edit: &Edit) -> bool {
-    let field = if code == b"loci" { Some("location") } else { ITEMS.iter().find(|(c, _)| *c == code).map(|(_, f)| *f) };
-    field.is_some_and(|f| edit.get(f).is_some())
+    ITEMS.iter().find(|(c, _)| *c == code).is_some_and(|(_, field)| edit.get(field).is_some())
 }
 
 /// A `udta` body after `edit`. The film's own one gets the new values, a track's only loses old ones.
 fn user_data(old: &[u8], edit: &Edit, is_film: bool) -> Result<Vec<u8>> {
-    if edit.is_all {
-        return Ok(Vec::new());
-    }
-    /// Texts in files of phones, beside those whose names start with the copyright sign.
-    const TEXTS: [&[u8]; 8] = [b"name", b"titl", b"auth", b"dscp", b"perf", b"albm", b"gnre", b"yrrc"];
-    let may_hold_place = |kind: &[u8]| {
-        edit.drops_place() && kind[0] != 0xa9 && !TEXTS.contains(&kind) && !ITEMS.iter().any(|(code, _)| *code == kind)
-    };
     let mut items = if is_film { items(edit) } else { Vec::new() };
     let mut new = Vec::new();
     for (kind, body) in all_boxes(old)? {
@@ -231,9 +277,7 @@ fn user_data(old: &[u8], edit: &Edit, is_film: bool) -> Result<Vec<u8>> {
                     continue;
                 }
                 has_list = true;
-                // `----` items carry names of their own.
-                let is_own = |code: &[u8]| code == b"----" && edit.drops_place();
-                let kept = all_boxes(body)?.into_iter().filter(|(code, _)| !is_changed(code, edit) && !is_own(code));
+                let kept = all_boxes(body)?.into_iter().filter(|(code, _)| !is_changed(code, edit));
                 let mut list: Vec<u8> = kept.flat_map(|(code, body)| boxed(code, body)).collect();
                 list.append(&mut items);
                 inner.extend(boxed(kind, &list));
@@ -242,10 +286,10 @@ fn user_data(old: &[u8], edit: &Edit, is_film: bool) -> Result<Vec<u8>> {
                 inner.extend(boxed(b"ilst", &std::mem::take(&mut items)));
             }
             new.extend(boxed(kind, &inner));
-        } else if kind == b"XMP_" && !edit.drops_place() {
+        } else if kind == b"XMP_" {
             let packet = xmp(Some(body), &edit.removals())?.unwrap_or_default();
             new.extend(boxed(kind, &packet));
-        } else if !is_changed(kind, edit) && !may_hold_place(kind) {
+        } else if !is_changed(kind, edit) {
             new.extend(boxed(kind, body));
         }
     }
@@ -271,32 +315,19 @@ fn items(edit: &Edit) -> Vec<u8> {
 
 /// A `meta` box whose items have names, without the items of the changed fields.
 fn named_items(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
-    if edit.is_all {
-        return Ok(Vec::new());
-    }
     let children = meta_children(old);
     let names = child(children, &[b"keys"]).map(key_names).unwrap_or_default();
-    let names_place = |name: &str| name.to_lowercase().contains("location") || name.to_lowercase().contains("gps");
     let is_dropped = |code: &[u8]| {
         let number = u32_at(code, 0).unwrap_or(0) as usize;
-        let Some(name) = number.checked_sub(1).and_then(|n| names.get(n)) else { return edit.drops_place() };
-        let field = KEYS.iter().find(|(k, _)| name.strip_prefix(KEY_PREFIX) == Some(k)).map(|(_, field)| *field);
-        names_place(name) && edit.drops_place() || field.is_some_and(|f| edit.get(f).is_some())
+        let name = number.checked_sub(1).and_then(|n| names.get(n)).and_then(|n| n.strip_prefix(KEY_PREFIX));
+        name.and_then(|name| KEYS.iter().find(|(k, _)| *k == name)).is_some_and(|(_, field)| edit.get(field).is_some())
     };
     let mut new = old[..old.len() - children.len()].to_vec();
     for (kind, body) in all_boxes(children)? {
         if kind == b"ilst" {
             let kept = all_boxes(body)?.into_iter().filter(|(code, _)| !is_dropped(code));
             new.extend(boxed(kind, &kept.flat_map(|(code, body)| boxed(code, body)).collect::<Vec<u8>>()));
-        } else if kind == b"keys" && edit.drops_place() {
-            // Items count on the order of the names, so a name is overwritten.
-            let mut list = damaged(body.get(..8))?.to_vec();
-            for (kind, name) in all_boxes(&body[8..])? {
-                let is_place = names_place(&String::from_utf8_lossy(name));
-                list.extend(boxed(kind, &if is_place { vec![b'x'; name.len()] } else { name.to_vec() }));
-            }
-            new.extend(boxed(kind, &list));
-        } else if matches!(kind, b"hdlr" | b"keys") || !edit.drops_place() {
+        } else {
             new.extend(boxed(kind, body));
         }
     }
@@ -459,6 +490,28 @@ mod tests {
         // Another field changes in that block too, and the rest of it stays.
         let new = edited(&in_file, &change(&["title=New"])).expect("edits");
         assert!(!has(&new, b"Old") && has(&new, b"Flash"));
+
+        let key = boxed(b"mdta", b"com.apple.quicktime.location.ISO6709");
+        let keys = boxed(b"keys", &[&words(&[0, 1])[..], &key].concat());
+        let list = boxed(b"ilst", &boxed(&[0, 0, 0, 1], &boxed(b"data", b"\0\0\0\x01\0\0\0\x00126.9")));
+        let named = boxed(b"meta", &[&[0; 4][..], &keys, &list].concat());
+        let own = boxed(b"meta", &[&[0; 4][..], &boxed(b"ilst", &boxed(b"----", b"126.9"))].concat());
+        let track = boxed(b"trak", &[boxed(b"udta", &named), boxed(b"meta", &[keys, list].concat())].concat());
+        for part in [boxed(b"udta", &named), named.clone(), boxed(b"udta", &own), boxed(b"udta", &boxed(b"loci", b"126.9"))] {
+            let new = edited(&with_boxes(&part), &place).expect("edits");
+            assert!(!has(&new, b"126.9") && !has(&new, b"location"));
+        }
+        assert!(edited(&with_boxes(&track), &place).unwrap_err().contains("data track"), "a track of no known kind");
+
+        let picture = |more: &[u8]| boxed(b"avc1", &[&[0; 78][..], &boxed(b"avcC", b"setup"), more, &[0; 4]].concat());
+        let list = |entry: &[u8]| [&words(&[0, 1])[..], entry].concat();
+        let clean = super::bare_samples(&list(&picture(&boxed(b"uuid", b"126.9")))).expect("edits");
+        assert!(has(&clean, b"setup") && !has(&clean, b"126.9"));
+
+        let twice = [in_index.clone(), boxed(b"moov", b"")].concat();
+        assert!(edited(&twice, &place).unwrap_err().contains("more than one index"));
+        let pieces = [in_index.clone(), boxed(b"moof", b"")].concat();
+        assert!(edited(&pieces, &place).unwrap_err().contains("in pieces"));
 
         let maker = [boxed(b"gps ", b"126.9"), boxed(b"uuid", b"maker's own id..126.9"), boxed(b"free", b"126.9")].concat();
         let around = [with_boxes(&maker), boxed(b"free", b"126.9"), boxed(b"skip", b"126.9"), boxed(b"meta", b"126.9")].concat();

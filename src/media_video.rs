@@ -357,7 +357,7 @@ pub mod tests {
         let mut tkhd = vec![0; 40];
         tkhd.extend(words(&[0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000, 1280 << 16, 720 << 16]));
         let hdlr = boxed(b"hdlr", &[&[0; 8][..], b"vide", &[0; 13]].concat());
-        let stsd = boxed(b"stsd", &[&words(&[0, 1, 16])[..], b"avc1", &[0; 4]].concat());
+        let stsd = boxed(b"stsd", &[&words(&[0, 1, 86])[..], b"avc1", &[0; 78]].concat());
         let stts = boxed(b"stts", &words(&[0, 1, 75, 1000]));
         let minf = boxed(b"minf", &boxed(b"stbl", &[stsd, stts].concat()));
         let mdia = boxed(b"mdia", &[boxed(b"mdhd", &words(&[0, 0, 0, 30_000, 75_000])), hdlr, minf].concat());

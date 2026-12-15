@@ -250,7 +250,7 @@ fn animation(format: ImageFormat, bytes: &[u8]) -> Option<Vec<Frame>> {
     Some(kept)
 }
 
-fn describe(decoder: &mut impl ImageDecoder, format: ImageFormat, bytes: &[u8], details: &mut Fields) {
+pub fn describe(decoder: &mut impl ImageDecoder, format: ImageFormat, bytes: &[u8], details: &mut Fields) {
     let exif = match format {
         // A TIFF file is itself the structure EXIF uses.
         ImageFormat::Tiff => Some(bytes.to_vec()),

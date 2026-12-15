@@ -4,15 +4,16 @@
 //!
 //! Every field is written as XMP, which all supported formats can hold. EXIF and IPTC copies of a
 //! field are changed or dropped too, so no reader finds the old value.
+//!
+//! Removing the place works the other way round, because cameras and programs write it in more forms than
+//! anyone can list: only the parts known to be harmless stay, and the fields above are written anew.
 
 use std::io::{Cursor, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::Path;
 
 use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader};
 
-use resvg::usvg::roxmltree as xml;
-
-use crate::media_meta::{self as meta, DC, EXIF_IFD, GPS_IFD, PHOTOSHOP, RDF, XMP_EXIF, kind_size};
+use crate::media_meta::{self as meta, DC, EXIF_IFD, PHOTOSHOP, RDF, XMP_EXIF, kind_size};
 
 /// Fields a file can be asked to change. A place can only be removed.
 const FIELDS: [&str; 7] = ["title", "description", "author", "copyright", "keywords", "date_taken", "location"];
@@ -28,8 +29,6 @@ const MAX_IMAGE: u64 = 256 * 1024 * 1024;
 pub const DAMAGED: &str = "the file or its metadata is damaged; nothing was changed";
 
 pub const PLACE_LEFT: &str = "the place may still be in this file; nothing was changed";
-/// Parts of the names that metadata formats give a place.
-const PLACE_WORDS: [&str; 4] = ["gps", "latitude", "longitude", "location"];
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -41,7 +40,7 @@ pub fn damaged<T>(value: Option<T>) -> Result<T> {
 #[derive(Debug, PartialEq)]
 pub struct Edit {
     pub changes: Vec<(&'static str, Option<String>)>,
-    /// Also drop the metadata that has no field here, such as the camera.
+    /// Also drop what has no field here, such as the camera.
     pub is_all: bool,
 }
 
@@ -86,6 +85,17 @@ impl Edit {
 
     pub fn drops_place(&self) -> bool {
         self.get("location").is_some()
+    }
+
+    /// What to write into a file that was stripped to its harmless parts, when it said `old` before.
+    /// Texts that mention a place stay out.
+    pub fn after_strip(&self, old: meta::Fields) -> Self {
+        let mut changes: Vec<_> = self.changes.iter().filter(|(_, value)| value.is_some()).cloned().collect();
+        let is_kept = |name: &str, value: &str| {
+            !self.is_all && FIELDS.contains(&name) && self.get(name).is_none() && !meta::names_place(value.as_bytes())
+        };
+        changes.extend(old.into_iter().filter(|(name, value)| is_kept(name, value)).map(|(name, value)| (name, Some(value))));
+        Self { changes, is_all: false }
     }
 }
 
@@ -198,13 +208,12 @@ fn replace(path: &Path, write: impl FnOnce(&mut std::fs::File) -> Result<()>) ->
 
 fn image(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let format = image::guess_format(old).map_err(|_| DAMAGED)?;
-    let new = match format {
-        ImageFormat::Jpeg => jpeg(old, edit),
-        ImageFormat::Png => png(old, edit),
-        ImageFormat::WebP => webp(old, edit),
-        ImageFormat::Tiff => tiff(old, edit),
-        _ => Err("the content is not JPEG, PNG, WebP or TIFF".into()),
-    }?;
+    let new = if edit.drops_place() {
+        let (fields, block) = harmless(old, format, edit.is_all)?;
+        write(&bare(old, format, block)?, format, &edit.after_strip(fields))?
+    } else {
+        write(old, format, edit)?
+    };
     // Nothing above touches picture data; this catches a file laid out to make it happen.
     if pixels(old, format)? != pixels(&new, format)? {
         return Err("the change would alter the picture; nothing was changed".into());
@@ -215,37 +224,45 @@ fn image(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     Ok(new)
 }
 
-/// Whether a place can still be found anywhere in an edited file. Looks at the raw bytes, so a place in
-/// a part the editor does not know, such as a thumbnail's own EXIF, counts too.
-fn holds_place(bytes: &[u8]) -> bool {
-    const MAX_HEADERS: usize = 1000;
-    if names_coordinates(bytes) {
-        return true;
+fn write(old: &[u8], format: ImageFormat, edit: &Edit) -> Result<Vec<u8>> {
+    match format {
+        ImageFormat::Jpeg => jpeg(old, edit),
+        ImageFormat::Png => png(old, edit),
+        ImageFormat::WebP => webp(old, edit),
+        ImageFormat::Tiff => tiff(old, edit),
+        _ => Err("the content is not JPEG, PNG, WebP or TIFF".into()),
     }
-    let headers = (0..bytes.len().saturating_sub(8)).filter(|at| matches!(&bytes[*at..at + 4], b"II*\0" | b"MM\0*"));
-    let mut seen = 0;
-    headers.into_iter().any(|at| {
-        seen += 1;
-        seen > MAX_HEADERS || meta::has_place(&bytes[at..])
-    })
 }
 
-/// Whether bytes spell out coordinates, as XMP, comments and subtitles of cameras do.
-pub fn names_coordinates(bytes: &[u8]) -> bool {
-    // The third one is how some cameras write it.
-    const WORDS: [&[u8]; 5] = [b"latitude", b"longitude", b"longtitude", b"freegps ", b"location.iso6709"];
-    let starts = |at: usize, word: &[u8]| bytes.get(at..at + word.len()).is_some_and(|b| b.eq_ignore_ascii_case(word));
-    let is_pair = |at: usize| {
-        // `GPS (126.9, 37.5)`
-        let rest = &bytes[at + 3..];
-        let rest = rest.strip_prefix(b" ").unwrap_or(rest);
-        rest.strip_prefix(b"(").and_then(|r| r.first()).is_some_and(|b| b.is_ascii_digit() || matches!(b, b'-' | b'+'))
-    };
-    bytes.iter().enumerate().any(|(at, byte)| match byte.to_ascii_lowercase() {
-        b'l' | b'f' => WORDS.iter().any(|word| starts(at, word)),
-        b'g' => starts(at, b"gps") && is_pair(at),
-        _ => false,
-    })
+/// The fields of a picture, and a new EXIF block with the harmless part of its own.
+fn harmless(old: &[u8], format: ImageFormat, is_all: bool) -> Result<(meta::Fields, Option<Vec<u8>>)> {
+    let mut reader = ImageReader::with_format(Cursor::new(old), format);
+    reader.limits(crate::media::limits());
+    let mut decoder = reader.into_decoder().map_err(|_| DAMAGED)?;
+    let mut fields = meta::Fields::new();
+    crate::media::describe(&mut decoder, format, old, &mut fields);
+    let block = decoder.exif_metadata().ok().flatten();
+    Ok((fields, block.and_then(|b| meta::harmless_exif(b.strip_prefix(EXIF_HEAD).unwrap_or(&b), is_all))))
+}
+
+/// The file with only the parts that are known to be harmless, and `block` as its EXIF.
+fn bare(old: &[u8], format: ImageFormat, block: Option<Vec<u8>>) -> Result<Vec<u8>> {
+    match format {
+        ImageFormat::Jpeg => bare_jpeg(old, block),
+        ImageFormat::Png => bare_png(old, block),
+        ImageFormat::WebP => bare_webp(old, block),
+        ImageFormat::Tiff => bare_tiff(old),
+        _ => write(old, format, &Edit { changes: Vec::new(), is_all: false }),
+    }
+}
+
+/// Whether a place is left anywhere in an edited file. Looks at all its bytes, not at the parts the code
+/// above knows, so that a mistake there is found.
+fn holds_place(bytes: &[u8]) -> bool {
+    const MAX_HEADERS: usize = 1000;
+    let is_head = |at: &usize| matches!(&bytes[*at..at + 4], b"II*\0" | b"MM\0*");
+    let mut heads = (0..bytes.len().saturating_sub(8)).filter(is_head).enumerate();
+    meta::names_place(bytes) || heads.any(|(n, at)| n > MAX_HEADERS || meta::has_place(&bytes[at..]))
 }
 
 /// The decoded picture with the facts that decide how it looks.
@@ -269,26 +286,12 @@ fn properties(name: &str) -> &'static [(&'static str, &'static str)] {
         "copyright" => &[(DC, "rights")],
         "keywords" => &[(DC, "subject")],
         "date_taken" => &[(XMP_EXIF, "DateTimeOriginal"), (PHOTOSHOP, "DateCreated")],
-        _ => &[
-            (PHOTOSHOP, "City"),
-            (PHOTOSHOP, "State"),
-            (PHOTOSHOP, "Country"),
-            (IPTC_CORE, "Location"),
-            (IPTC_CORE, "CountryCode"),
-            (IPTC_EXT, "LocationShown"),
-            (IPTC_EXT, "LocationCreated"),
-        ],
+        _ => &[],
     }
 }
 
-const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
-const IPTC_EXT: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
-
 /// The packet after `edit`, or None when the file needs none.
 pub fn xmp(old: Option<&[u8]>, edit: &Edit) -> Result<Option<Vec<u8>>> {
-    if edit.is_all {
-        return Ok(None);
-    }
     let added = described(edit);
     let Some(old) = old else {
         return Ok((!added.is_empty()).then(|| packet(&description("", &added))));
@@ -296,7 +299,7 @@ pub fn xmp(old: Option<&[u8]>, edit: &Edit) -> Result<Option<Vec<u8>>> {
     let old = damaged(std::str::from_utf8(old).ok())?.trim_end_matches('\0');
     let doc = damaged(meta::xmp_document(old))?;
     let is_dropped = |space: Option<&str>, name: &str| {
-        edit.drops_place() && names_place(name) || edit.changes.iter().any(|(field, _)| properties(field).iter().any(|(s, n)| space == Some(s) && name == *n))
+        edit.changes.iter().any(|(field, _)| properties(field).iter().any(|(s, n)| space == Some(s) && name == *n))
     };
     let mut cuts = Vec::new();
     let mut subject = "";
@@ -319,18 +322,8 @@ pub fn xmp(old: Option<&[u8]>, edit: &Edit) -> Result<Option<Vec<u8>>> {
     for cut in cuts.into_iter().rev() {
         new.replace_range(cut, "");
     }
-    let after = damaged(meta::xmp_document(&new))?;
-    let mut names = after.descendants().filter(|n| n.is_element());
-    let is_left = |n: xml::Node| names_place(n.tag_name().name()) || n.attributes().any(|a| names_place(a.name()));
-    if edit.drops_place() && names.any(is_left) {
-        return Err(PLACE_LEFT.into());
-    }
+    damaged(meta::xmp_document(&new))?;
     Ok(Some(new.into_bytes()))
-}
-
-fn names_place(name: &str) -> bool {
-    let name = name.to_lowercase();
-    PLACE_WORDS.iter().any(|word| name.contains(word))
 }
 
 fn described(edit: &Edit) -> String {
@@ -375,21 +368,9 @@ fn packet(block: &str) -> Vec<u8> {
 
 const ASCII: u16 = 2;
 const BYTE: u16 = 1;
-const ORIENTATION: u16 = 0x0112;
 const XMP_TAG: u16 = 0x02bc;
 const IPTC_TAG: u16 = 0x83bb;
 const IRB_TAG: u16 = 0x8649;
-/// Maker, model, software, date, artist, host, XMP, copyright, IPTC, Photoshop blocks, and the `XP*` texts.
-const DESCRIBING: [u16; 18] = [
-    0x010d, 0x010e, 0x010f, 0x0110, 0x0131, 0x0132, 0x013b, 0x013c, XMP_TAG, 0x8298, IPTC_TAG, IRB_TAG, 0x9c9b, 0x9c9c,
-    0x9c9d, 0x9c9e, 0x9c9f, 0xa005,
-];
-
-/// Where a map picture lies on the ground, and the settings cameras keep in a form only they know. Some
-/// of those hold the name of the place.
-const GROUND: [u16; 7] = [0x830e, 0x8482, 0x85d8, 0x87af, 0x87b0, 0x87b1, 0xa480];
-const MAKER_NOTE: u16 = 0x927c;
-
 type TagChange = (u16, Option<(u16, Vec<u8>)>);
 
 /// A TIFF structure that can grow. Nothing already in it moves, so offsets that only its maker
@@ -449,13 +430,6 @@ impl Dirs {
         (0..count).map(|n| Some((self.u16(dir + 2 + n * 12)?, dir + 2 + n * 12))).collect()
     }
 
-    /// Where the directory behind a pointer tag is.
-    fn sub(&self, dir: usize, tag: u16) -> Option<usize> {
-        let (_, at) = self.entries(dir)?.into_iter().find(|(t, _)| *t == tag)?;
-        // The pointer sits in the value field.
-        self.u32(at + 8)
-    }
-
     fn value(&self, entry: usize) -> Option<std::ops::Range<usize>> {
         let length = self.u32(entry + 4)?.checked_mul(kind_size(self.u16(entry + 2)?)?)?;
         let start = if length <= 4 { entry + 8 } else { self.u32(entry + 8)? };
@@ -464,21 +438,8 @@ impl Dirs {
         Some(range)
     }
 
-    /// Overwrites what an entry says, so a removed place is not still in the file.
-    fn wipe(&mut self, tag: u16, entry: usize) -> Option<()> {
-        if matches!(tag, EXIF_IFD | GPS_IFD | 0xa005) {
-            let dir = self.u32(entry + 8)?;
-            let entries = self.entries(dir)?;
-            for (tag, entry) in entries.iter().filter(|(t, _)| *t != 0xa005) {
-                self.wipe_value(*tag, *entry)?;
-            }
-            let length = 2 + entries.len() * 12;
-            return self.put(dir, &vec![0; length]);
-        }
-        self.wipe_value(tag, entry)
-    }
-
-    fn wipe_value(&mut self, _: u16, entry: usize) -> Option<()> {
+    /// Overwrites what an entry says, so an old value is not still in the file.
+    fn wipe(&mut self, entry: usize) -> Option<()> {
         // A type from a later standard has no known length; its few bytes stay unreachable.
         let Some(range) = self.value(entry).filter(|r| r.start >= 8) else { return Some(()) };
         self.data.get_mut(range)?.fill(0);
@@ -494,7 +455,7 @@ impl Dirs {
         let mut kept: Vec<(u16, [u8; 12])> = Vec::new();
         for (tag, at) in entries {
             if changes.iter().any(|(t, _)| *t == tag) {
-                self.wipe(tag, at)?;
+                self.wipe(at)?;
             } else {
                 kept.push((tag, self.data.get(at..at + 12)?.try_into().ok()?));
             }
@@ -547,11 +508,7 @@ fn tag_changes(edit: &Edit) -> (Vec<TagChange>, Vec<TagChange>) {
                 // The fraction and the time zone belong to the old date.
                 shot.extend([(0x9003, ascii(value.as_deref())), (0x9291, None), (0x9011, None)]);
             }
-            _ => {
-                main.push((GPS_IFD, None));
-                main.extend(GROUND.map(|tag| (tag, None)));
-                shot.push((MAKER_NOTE, None));
-            }
+            _ => {}
         }
     }
     (main, shot)
@@ -559,9 +516,7 @@ fn tag_changes(edit: &Edit) -> (Vec<TagChange>, Vec<TagChange>) {
 
 fn edit_dirs(dirs: &mut Dirs, edit: &Edit, more: Vec<TagChange>) -> Option<()> {
     let (mut main, shot) = tag_changes(edit);
-    if edit.is_all {
-        main = DESCRIBING.iter().chain(&GROUND).chain(&[EXIF_IFD, GPS_IFD]).map(|t| (*t, None)).collect();
-    } else if let Some((_, at)) = dirs.entries(dirs.u32(4)?)?.into_iter().find(|(t, _)| *t == EXIF_IFD)
+    if let Some((_, at)) = dirs.entries(dirs.u32(4)?)?.into_iter().find(|(t, _)| *t == EXIF_IFD)
         && !shot.is_empty()
     {
         dirs.edit(at + 8, shot)?;
@@ -571,55 +526,99 @@ fn edit_dirs(dirs: &mut Dirs, edit: &Edit, more: Vec<TagChange>) -> Option<()> {
 }
 
 /// An EXIF block after `edit`, without the marker some formats put in front.
-fn exif(old: &[u8], edit: &Edit) -> Result<Option<Vec<u8>>> {
+fn exif(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let mut dirs = damaged(Dirs::new(old))?;
-    if edit.is_all {
-        // How the picture is turned is part of how it looks.
-        let main = damaged(dirs.u32(4))?;
-        let entries = damaged(dirs.entries(main))?;
-        let turn = entries.into_iter().find(|(t, _)| *t == ORIENTATION).and_then(|(_, at)| dirs.u16(at + 8));
-        return Ok(turn.filter(|t| (2..=8).contains(t)).map(|t| {
-            let mut block = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
-            block.extend(t.to_le_bytes());
-            block.resize(26, 0);
-            block
-        }));
-    }
     damaged(edit_dirs(&mut dirs, edit, Vec::new()))?;
-    Ok(Some(dirs.data))
+    Ok(dirs.data)
+}
+
+/// What a TIFF picture is made of, beside the places and lengths of its parts.
+const TIFF_KNOWN: [u16; 29] = [
+    254, 256, 257, 258, 259, 262, 266, 274, 277, 278, 282, 283, 284, 292, 293, 296, 301, 317, 318, 319, 320, 322, 323,
+    332, 338, 339, 347, 530, 34675,
+];
+
+/// Puts the first picture of a TIFF file into a new one. Nothing the old file had outside it comes along.
+fn bare_tiff(old: &[u8]) -> Result<Vec<u8>> {
+    const SUB_IFDS: u16 = 0x014a;
+    const OLD_JPEG: u16 = 0x0201;
+    let dirs = Dirs::new(old).ok_or("this kind of TIFF file cannot be edited")?;
+    let main = damaged(dirs.u32(4))?;
+    let entries = damaged(dirs.entries(main))?;
+    let next = damaged(dirs.u32(main + 2 + entries.len() * 12))?;
+    if next != 0 || entries.iter().any(|(tag, _)| matches!(*tag, SUB_IFDS | OLD_JPEG)) {
+        return Err("this TIFF file has more than one picture, and each may hold the place; nothing was changed".into());
+    }
+    // Values in the byte order of the new file.
+    let value = |entry: usize| -> Option<(u16, Vec<u8>)> {
+        let kind = dirs.u16(entry + 2)?;
+        let mut value = dirs.data.get(dirs.value(entry)?)?.to_vec();
+        let width = match kind {
+            5 | 10 => 4,
+            _ => kind_size(kind)?,
+        };
+        if !dirs.little {
+            value.chunks_exact_mut(width).for_each(<[u8]>::reverse);
+        }
+        Some((kind, value))
+    };
+    let numbers = |tag: u16| -> Option<Vec<usize>> {
+        let (_, at) = entries.iter().find(|(t, _)| *t == tag)?;
+        let (kind, value) = value(*at)?;
+        let number = |b: &[u8]| b.iter().rev().fold(0, |n, b| n << 8 | usize::from(*b));
+        matches!(kind, 3 | 4).then(|| value.chunks_exact(if kind == 3 { 2 } else { 4 }).map(number).collect())
+    };
+    let is_tiled = entries.iter().any(|(tag, _)| *tag == 324);
+    let (places, lengths) = if is_tiled { (324, 325) } else { (273, 279) };
+    let parts = damaged(numbers(places).zip(numbers(lengths)).filter(|(p, l)| p.len() == l.len()))?;
+    let mut new: Vec<(u16, u16, Vec<u8>)> = Vec::new();
+    for (tag, at) in entries.iter().filter(|(tag, _)| TIFF_KNOWN.contains(tag)) {
+        let (kind, value) = damaged(value(*at))?;
+        new.push((*tag, kind, value));
+    }
+    let start = meta::TIFF_HEAD.len();
+    let long = |list: &[usize]| -> Option<Vec<u8>> {
+        let list = list.iter().map(|n| Some(u32::try_from(*n).ok()?.to_le_bytes()));
+        Some(list.collect::<Option<Vec<_>>>()?.concat())
+    };
+    new.push((lengths, 4, damaged(long(&parts.1))?));
+    new.push((places, 4, vec![0; parts.0.len() * 4]));
+    new.sort_by_key(|(tag, ..)| *tag);
+    let mut at = start + damaged(meta::directory(start, &new))?.len();
+    let mut moved = Vec::new();
+    for length in &parts.1 {
+        moved.push(at);
+        at = damaged(at.checked_add(*length))?.next_multiple_of(2);
+    }
+    let slot = damaged(new.iter_mut().find(|(tag, ..)| *tag == places))?;
+    slot.2 = damaged(long(&moved))?;
+    let mut out = [meta::TIFF_HEAD, &damaged(meta::directory(start, &new))?[..]].concat();
+    for (from, length) in parts.0.iter().zip(&parts.1) {
+        // Parts that overlap could ask for far more than the file holds.
+        if out.len() > old.len().saturating_mul(2) {
+            return Err(DAMAGED.into());
+        }
+        out.extend(damaged(old.get(*from..from.saturating_add(*length)))?);
+        out.resize(out.len().next_multiple_of(2), 0);
+    }
+    Ok(out)
 }
 
 fn tiff(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let mut dirs = Dirs::new(old).ok_or("this kind of TIFF file cannot be edited")?;
     let main = damaged(dirs.u32(4))?;
     let entries = damaged(dirs.entries(main))?;
-    if edit.drops_place() {
-        // Only the first picture is edited. Say so when a later one says where it was taken.
-        let mut next = damaged(dirs.u32(main + 2 + entries.len() * 12))?;
-        for _ in 0..1000 {
-            if next == 0 {
-                break;
-            }
-            let list = damaged(dirs.entries(next))?;
-            if list.iter().any(|(t, _)| matches!(*t, GPS_IFD | XMP_TAG | IPTC_TAG | IRB_TAG)) {
-                return Err("another page of this TIFF file holds its own metadata; nothing was changed".into());
-            }
-            next = damaged(dirs.u32(next + 2 + list.len() * 12))?;
-        }
-    }
     let read = |tag| {
         let (_, at) = entries.iter().find(|(t, _)| *t == tag)?;
         Some(dirs.data[dirs.value(*at)?].to_vec())
     };
     let mut more: Vec<TagChange> = Vec::new();
-    if !edit.is_all {
-        more.push((XMP_TAG, xmp(read(XMP_TAG).as_deref(), edit)?.map(|x| (BYTE, x))));
-        if let Some(old) = read(IPTC_TAG) {
-            more.push((IPTC_TAG, Some((7, iptc(&old, edit)?))));
-        }
-        if let Some(old) = read(IRB_TAG) {
-            more.push((IRB_TAG, Some((BYTE, resources(&old, edit)?))));
-        }
+    more.push((XMP_TAG, xmp(read(XMP_TAG).as_deref(), edit)?.map(|x| (BYTE, x))));
+    if let Some(old) = read(IPTC_TAG) {
+        more.push((IPTC_TAG, Some((7, iptc(&old, edit)?))));
+    }
+    if let Some(old) = read(IRB_TAG) {
+        more.push((IRB_TAG, Some((BYTE, resources(&old, edit)?))));
     }
     damaged(edit_dirs(&mut dirs, edit, more))?;
     Ok(dirs.data)
@@ -637,7 +636,7 @@ fn iptc(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
             "copyright" => &[116],
             "keywords" => &[25],
             "date_taken" => &[55, 60],
-            _ => &[26, 27, 90, 92, 95, 100, 101],
+            _ => &[],
         }
     };
     let mut new = Vec::new();
@@ -688,70 +687,89 @@ fn resources(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
 
 const EXIF_HEAD: &[u8] = b"Exif\0\0";
 const XMP_HEAD: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
-const XMP_MORE_HEAD: &[u8] = b"http://ns.adobe.com/xmp/extension/\0";
 const IRB_HEAD: &[u8] = b"Photoshop 3.0\0";
 
-fn contains(data: &[u8], part: &[u8]) -> bool {
-    data.windows(part.len()).any(|w| w == part)
-}
+const APP0: u8 = 0xe0;
+const APP1: u8 = 0xe1;
+const APP13: u8 = 0xed;
 
-fn jpeg(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
-    const APP0: u8 = 0xe0;
-    const APP1: u8 = 0xe1;
-    const APP2: u8 = 0xe2;
-    const APP13: u8 = 0xed;
-    const APP14: u8 = 0xee;
-    const COMMENT: u8 = 0xfe;
+/// Marker and body of each segment in front of the picture's streams, and the streams with all behind them.
+fn segments(old: &[u8]) -> Result<(Vec<(u8, Vec<u8>)>, &[u8])> {
     const SCAN: u8 = 0xda;
-    let mut segments: Vec<(u8, Vec<u8>)> = Vec::new();
+    let mut segments = Vec::new();
     let mut at = 2;
-    let streams = loop {
+    loop {
         let head = damaged(old.get(at..at + 4).filter(|h| h[0] == 0xff))?;
         if head[1] == 0xff {
             at += 1;
             continue;
         }
         if head[1] == SCAN {
-            break &old[at..];
+            return Ok((segments, &old[at..]));
         }
         let length = usize::from(u16::from_be_bytes([head[2], head[3]]));
         segments.push((head[1], damaged(old.get(at + 4..at + 2 + length))?.to_vec()));
         at += 2 + length;
-    };
-    let end = streams.windows(2).position(|w| w == [0xff, 0xd9]).map_or(streams.len(), |n| n + 2);
-    let tail = &streams[end..];
-    if edit.drops_place() && tail.iter().any(|b| *b != 0) {
+    }
+}
+
+fn join(segments: Vec<(u8, Vec<u8>)>, streams: &[u8]) -> Result<Vec<u8>> {
+    let mut out = vec![0xff, 0xd8];
+    for (marker, body) in segments {
+        let length = u16::try_from(body.len() + 2).map_err(|_| "the metadata does not fit in a JPEG file")?;
+        out.extend([0xff, marker]);
+        out.extend(length.to_be_bytes());
+        out.extend(body);
+    }
+    out.extend_from_slice(streams);
+    Ok(out)
+}
+
+/// Where the streams of a JPEG picture end. None when anything but tables and streams lies between them.
+fn streams_end(streams: &[u8]) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        // Inside a stream, 0xff is followed by a zero or a restart mark.
+        let mark = |w: &[u8]| w[0] == 0xff && !matches!(w[1], 0 | 0xff | 0xd0..=0xd7);
+        at += streams.get(at..)?.windows(2).position(mark)?;
+        match streams[at + 1] {
+            0xd9 => return Some(at + 2),
+            0xc4 | 0xcc | 0xda..=0xdd => at += 2 + usize::from(u16::from_be_bytes(streams.get(at + 2..at + 4)?.try_into().ok()?)),
+            _ => return None,
+        }
+    }
+}
+
+fn bare_jpeg(old: &[u8], block: Option<Vec<u8>>) -> Result<Vec<u8>> {
+    let (mut segments, streams) = segments(old)?;
+    let end = streams_end(streams).ok_or("this JPEG file has parts cozzle does not know; nothing was changed")?;
+    if streams[end..].iter().any(|b| *b != 0) {
         return Err("a second picture or a clip is attached to this file and may hold the place; nothing was changed".into());
     }
-    if !edit.is_all && edit.drops_place() && segments.iter().any(|(_, body)| body.starts_with(XMP_MORE_HEAD)) {
-        return Err("an extended block cozzle cannot edit may hold the place; use `all`; nothing was changed".into());
+    segments.retain(|(marker, body)| match marker {
+        // The tables and the size of the picture.
+        0xc0..=0xdf => true,
+        0xe0 => body.starts_with(b"JFIF\0"),
+        0xe2 => body.starts_with(b"ICC_PROFILE\0"),
+        0xee => body.starts_with(b"Adobe"),
+        _ => false,
+    });
+    if let Some(block) = block {
+        let place = usize::from(segments.first().is_some_and(|(marker, _)| *marker == APP0));
+        segments.insert(place, (APP1, [EXIF_HEAD, &block].concat()));
     }
-    // Blocks of camera makers, and others that only their writer understands.
-    let is_known = |marker: u8, body: &[u8]| match marker {
-        APP0 | APP14 | COMMENT => true,
-        APP1 => body.starts_with(EXIF_HEAD) || body.starts_with(XMP_HEAD),
-        APP2 => body.starts_with(b"ICC_PROFILE\0") || body.starts_with(b"MPF\0"),
-        APP13 => body.starts_with(IRB_HEAD),
-        0xe3..=0xef => false,
-        _ => true,
-    };
+    join(segments, &streams[..end])
+}
+
+fn jpeg(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
+    let (segments, streams) = segments(old)?;
     let packet = segments.iter().find_map(|(m, body)| body.strip_prefix(XMP_HEAD).filter(|_| *m == APP1));
     let mut packet = xmp(packet, edit)?;
     let mut new: Vec<(u8, Vec<u8>)> = Vec::new();
     for (marker, body) in &segments {
         let body = match *marker {
-            APP1 if body.starts_with(EXIF_HEAD) => {
-                // A block that cannot be read still goes when everything goes.
-                match exif(&body[EXIF_HEAD.len()..], edit) {
-                    Ok(block) => block.map(|b| [EXIF_HEAD, &b].concat()),
-                    Err(_) if edit.is_all => None,
-                    Err(error) => return Err(error),
-                }
-            }
+            APP1 if body.starts_with(EXIF_HEAD) => Some([EXIF_HEAD, &exif(&body[EXIF_HEAD.len()..], edit)?].concat()),
             APP1 if body.starts_with(XMP_HEAD) => packet.take().map(|p| [XMP_HEAD, &p].concat()),
-            APP1 | COMMENT if edit.is_all => None,
-            marker if edit.drops_place() && !is_known(marker, body) => None,
-            APP13 if edit.is_all => None,
             APP13 if body.starts_with(IRB_HEAD) => {
                 let list = resources(&body[IRB_HEAD.len()..], edit)?;
                 (!list.is_empty()).then(|| [IRB_HEAD, &list].concat())
@@ -773,15 +791,7 @@ fn jpeg(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     if rest(&segments) != rest(&new) {
         return Err("the pictures inside this file would be lost; nothing was changed".into());
     }
-    let mut out = vec![0xff, 0xd8];
-    for (marker, body) in new {
-        let length = u16::try_from(body.len() + 2).map_err(|_| "the metadata does not fit in a JPEG file")?;
-        out.extend([0xff, marker]);
-        out.extend(length.to_be_bytes());
-        out.extend(body);
-    }
-    out.extend_from_slice(streams);
-    Ok(out)
+    join(new, streams)
 }
 
 // PNG
@@ -792,12 +802,41 @@ fn crc(data: &[u8]) -> u32 {
     })
 }
 
-/// Chunks about how the picture looks or moves.
-const PNG_KNOWN: [&[u8]; 18] = [
-    b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP", b"mDCV", b"cLLI", b"sBIT", b"bKGD", b"hIST", b"pHYs", b"sPLT",
-    b"oFFs", b"acTL", b"fcTL", b"fdAT", b"tIME",
+/// Chunks that are the picture, or tell how it looks and moves.
+const PNG_KNOWN: [&[u8]; 21] = [
+    b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP", b"mDCV", b"cLLI", b"sBIT",
+    b"bKGD", b"hIST", b"pHYs", b"oFFs", b"acTL", b"fcTL", b"fdAT", b"tIME",
 ];
 const PNG_XMP: &[u8] = b"XML:com.adobe.xmp\0";
+
+/// Kind and body of each chunk up to the last one of the picture.
+fn chunks(old: &[u8]) -> Result<Vec<(&[u8], &[u8])>> {
+    let mut chunks = Vec::new();
+    let mut at = 8;
+    while at < old.len() && chunks.last().is_none_or(|(kind, _)| *kind != b"IEND") {
+        let length = damaged(old.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes))? as usize;
+        let body = damaged(old.get(at + 8..(at + 8).saturating_add(length)))?;
+        chunks.push((&old[at + 4..at + 8], body));
+        at += 12 + length;
+    }
+    Ok(chunks)
+}
+
+fn chunk(kind: &[u8], body: &[u8]) -> Vec<u8> {
+    let sum = crc(&[kind, body].concat());
+    [&(body.len() as u32).to_be_bytes()[..], kind, body, &sum.to_be_bytes()].concat()
+}
+
+fn bare_png(old: &[u8], block: Option<Vec<u8>>) -> Result<Vec<u8>> {
+    let mut out = old[..8].to_vec();
+    for (kind, body) in chunks(old)?.into_iter().filter(|(kind, _)| PNG_KNOWN.contains(kind)) {
+        out.extend(chunk(kind, body));
+        if kind == b"IHDR" {
+            out.extend(block.iter().flat_map(|block| chunk(b"eXIf", block)));
+        }
+    }
+    Ok(out)
+}
 
 fn png(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     /// The words PNG itself gives these fields.
@@ -815,50 +854,19 @@ fn png(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
         .map_err(|_| DAMAGED)?;
     let packet = xmp(decoder.xmp_metadata().ok().flatten().as_deref(), edit)?;
     let mut out = old[..8].to_vec();
-    let mut write = |kind: &[u8], body: &[u8]| {
-        out.extend((body.len() as u32).to_be_bytes());
-        let start = out.len();
-        out.extend_from_slice(kind);
-        out.extend_from_slice(body);
-        out.extend(crc(&out[start..]).to_be_bytes());
-    };
-    let mut at = 8;
-    while at < old.len() {
-        let length = damaged(old.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes))? as usize;
-        let kind = damaged(old.get(at + 4..at + 8))?;
-        let body = damaged(old.get(at + 8..(at + 8).saturating_add(length)))?;
-        at += 12 + length;
+    for (kind, body) in chunks(old)? {
         let name = body.split(|b| *b == 0).next().unwrap_or_default();
         match kind {
             b"iTXt" if body.starts_with(PNG_XMP) => {}
-            b"tEXt" | b"zTXt" | b"iTXt" => {
-                let is_changed = edit.changes.iter().any(|(field, _)| name == keyword(field).as_bytes());
-                // Some programs keep whole EXIF, IPTC and XMP blocks as text.
-                let is_block = name.starts_with(b"Raw profile type ") && name != b"Raw profile type icc";
-                // Two bytes after the name of an iTXt tell whether the text is compressed.
-                let is_hidden = kind == b"zTXt" || kind == b"iTXt" && body.get(name.len() + 1) != Some(&0);
-                if !(edit.is_all || is_changed || (is_block || is_hidden) && edit.drops_place()) {
-                    write(kind, body);
-                }
-            }
-            b"eXIf" => {
-                if let Some(block) = exif(body, edit)? {
-                    write(kind, &block);
-                }
-            }
-            b"tIME" if edit.is_all => {}
-            // Small letters first mean that a picture can do without the chunk.
-            _ if edit.drops_place() && kind[0].is_ascii_lowercase() && !PNG_KNOWN.contains(&kind) => {}
-            _ => write(kind, body),
+            b"tEXt" | b"zTXt" | b"iTXt" if edit.changes.iter().any(|(field, _)| name == keyword(field).as_bytes()) => {}
+            b"eXIf" => out.extend(chunk(kind, &exif(body, edit)?)),
+            _ => out.extend(chunk(kind, body)),
         }
         if kind == b"IHDR"
             && let Some(packet) = &packet
         {
             // Not compressed, no language, no translated name.
-            write(b"iTXt", &[PNG_XMP, &[0; 4], packet].concat());
-        }
-        if kind == b"IEND" {
-            break;
+            out.extend(chunk(b"iTXt", &[PNG_XMP, &[0; 4], packet].concat()));
         }
     }
     Ok(out)
@@ -866,30 +874,65 @@ fn png(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
 
 // WebP
 
+type Riff = Vec<([u8; 4], Vec<u8>)>;
+
+/// Kind and body of each chunk in `data`.
+fn riff(data: &[u8]) -> Result<Riff> {
+    let mut chunks = Vec::new();
+    let mut at = 0;
+    while at + 8 <= data.len() {
+        let kind = damaged(data[at..at + 4].try_into().ok())?;
+        let length = u32::from_le_bytes(damaged(data[at + 4..at + 8].try_into().ok())?) as usize;
+        chunks.push((kind, damaged(data.get(at + 8..(at + 8).saturating_add(length)))?.to_vec()));
+        at += 8 + length.next_multiple_of(2);
+    }
+    Ok(chunks)
+}
+
+fn join_riff(chunks: &Riff) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (kind, body) in chunks {
+        out.extend(kind);
+        out.extend((body.len() as u32).to_le_bytes());
+        out.extend(body);
+        out.resize(out.len().next_multiple_of(2), 0);
+    }
+    out
+}
+
+fn join_webp(chunks: &Riff) -> Result<Vec<u8>> {
+    let body = join_riff(chunks);
+    let length = u32::try_from(body.len() + 4).map_err(|_| DAMAGED)?;
+    Ok([b"RIFF", &length.to_le_bytes()[..], b"WEBP", &body].concat())
+}
+
+fn bare_webp(old: &[u8], block: Option<Vec<u8>>) -> Result<Vec<u8>> {
+    /// A frame starts with its place, size and time; chunks follow.
+    const FRAME_HEAD: usize = 16;
+    let mut chunks = riff(damaged(old.get(12..))?)?;
+    chunks.retain(|(kind, _)| matches!(kind, b"VP8X" | b"VP8 " | b"VP8L" | b"ALPH" | b"ANIM" | b"ANMF" | b"ICCP"));
+    for (_, body) in chunks.iter_mut().filter(|(kind, _)| kind == b"ANMF") {
+        let mut inner = riff(damaged(body.get(FRAME_HEAD..))?)?;
+        inner.retain(|(kind, _)| matches!(kind, b"VP8 " | b"VP8L" | b"ALPH"));
+        body.truncate(FRAME_HEAD);
+        body.extend(join_riff(&inner));
+    }
+    chunks.extend(block.map(|block| (*b"EXIF", block)));
+    join_webp(&chunks)
+}
+
 fn webp(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     const HAS_XMP: u8 = 4;
     const HAS_EXIF: u8 = 8;
     const HAS_ALPHA: u8 = 16;
-    let mut chunks: Vec<([u8; 4], Vec<u8>)> = Vec::new();
-    let mut at = 12;
-    while at + 8 <= old.len() {
-        let kind = damaged(old[at..at + 4].try_into().ok())?;
-        let length = u32::from_le_bytes(damaged(old[at + 4..at + 8].try_into().ok())?) as usize;
-        chunks.push((kind, damaged(old.get(at + 8..(at + 8).saturating_add(length)))?.to_vec()));
-        at += 8 + length.next_multiple_of(2);
-    }
-    if edit.drops_place() {
-        let known: [&[u8; 4]; 9] = [b"VP8X", b"VP8 ", b"VP8L", b"ALPH", b"ANIM", b"ANMF", b"ICCP", b"EXIF", b"XMP "];
-        chunks.retain(|(k, _)| known.contains(&k));
-    }
+    let mut chunks = riff(damaged(old.get(12..))?)?;
     let packet = chunks.iter().find(|(k, _)| k == b"XMP ").map(|(_, body)| body.as_slice());
     let packet = xmp(packet, edit)?;
     chunks.retain(|(k, _)| k != b"XMP ");
     for (_, body) in chunks.iter_mut().filter(|(k, _)| k == b"EXIF") {
         let block = body.strip_prefix(EXIF_HEAD).unwrap_or(body);
-        *body = exif(block, edit)?.unwrap_or_default();
+        *body = exif(block, edit)?;
     }
-    chunks.retain(|(k, body)| k != b"EXIF" || !body.is_empty());
     let has_exif = chunks.iter().any(|(k, _)| k == b"EXIF");
     if chunks.first().is_some_and(|(k, _)| k != b"VP8X") && (packet.is_some() || has_exif) {
         // The short form has no room for metadata; its head is written out.
@@ -906,20 +949,12 @@ fn webp(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
         *flags |= if packet.is_some() { HAS_XMP } else { 0 } | if has_exif { HAS_EXIF } else { 0 };
     }
     chunks.extend(packet.map(|p| (*b"XMP ", p)));
-    let mut out = b"RIFF\0\0\0\0WEBP".to_vec();
-    for (kind, body) in chunks {
-        out.extend(kind);
-        out.extend((body.len() as u32).to_le_bytes());
-        out.extend(&body);
-        out.resize(out.len().next_multiple_of(2), 0);
-    }
-    let length = u32::try_from(out.len() - 8).map_err(|_| DAMAGED)?;
-    out[4..8].copy_from_slice(&length.to_le_bytes());
-    Ok(out)
+    join_webp(&chunks)
 }
 
 /// `cozzle media info|set|remove <file> ...`, for files inside the workspace at `root`.
 pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
+    const NOTE: &str = "details that cozzle cannot read, such as notes of the camera maker, were removed too";
     const USAGE: &str = "media info <file> | set <file> name=value... | remove <file> <field>...|all";
     let [action, file, rest @ ..] = words else { return Err(USAGE.into()) };
     let path = dunce::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
@@ -930,11 +965,14 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
     if !crate::media::is_media(&path) {
         return Err(format!("{file} is not an image or video file"));
     }
-    match action.as_str() {
-        "info" if rest.is_empty() => {}
-        "set" => apply(&path, &Edit::set(rest)?)?,
-        "remove" => apply(&path, &Edit::remove(rest)?)?,
+    let edit = match action.as_str() {
+        "info" if rest.is_empty() => None,
+        "set" => Some(Edit::set(rest)?),
+        "remove" => Some(Edit::remove(rest)?),
         _ => return Err(USAGE.into()),
+    };
+    if let Some(edit) = &edit {
+        apply(&path, edit)?;
     }
     let (details, problem) = if crate::media::is_video(&path) {
         let (details, read) = crate::media::load_video(&path);
@@ -950,12 +988,21 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
         out.insert("problem".into(), problem.text().into());
     }
     out.insert("editable".into(), editable(&path).join(", ").into());
+    if edit.is_some_and(|edit| edit.drops_place()) {
+        out.insert("note".into(), NOTE.into());
+    }
     Ok(out.into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media_meta::GPS_IFD;
+
+    fn contains(data: &[u8], part: &[u8]) -> bool {
+        data.windows(part.len()).any(|w| w == part)
+    }
+
     use image::{ImageEncoder as _, RgbaImage};
 
     fn set(words: &[&str]) -> Edit {
@@ -1084,51 +1131,111 @@ mod tests {
             &segment(0xee, b"Adobe\0\x64\0\0\0\0\x01"), &jpeg[2..],
         ]
         .concat();
-        let new = image(&file, &set(&["title=New", "location="])).expect("edits");
-        assert!(!contains(&new, b"Old") && !contains(&new, b"GPSLatitude"));
-        for kept in [&b"Head"[..], b"image/jpeg", b"Flash", b"Adobe\0\x64", b"New"] {
+        let new = image(&file, &set(&["title=New"])).expect("edits");
+        assert!(!contains(&new, b"Old"));
+        for kept in [&b"Head"[..], b"image/jpeg", b"Flash", b"Adobe\0\x64", b"New", b"GPSLatitude"] {
             assert!(contains(&new, kept), "{:?}", String::from_utf8_lossy(kept));
         }
         assert_eq!(new.windows(XMP_HEAD.len()).filter(|w| *w == XMP_HEAD).count(), 1);
     }
 
-    #[test]
-    fn a_place_in_an_unusual_part_is_removed_or_refused() {
+    /// Says where it is in every way a block of text can.
+    const PLACES: &str = "GPSLatitude 37.5 longitude 126.9 City Seoul";
+
+    fn crowded_packet() -> Vec<u8> {
+        format!(
+            "<x:xmpmeta xmlns:x='adobe:ns:meta/'><r:RDF xmlns:r='{RDF}'><r:Description xmlns:m='http://maker/' xmlns:d='{DC}' \
+             m:GpsLatitude='37.5' m:City='Seoul'><d:title>Kept</d:title><d:description>{PLACES}</d:description>\
+             <m:Where><r:Description m:Lat='37.5' m:Town='Seoul'/></m:Where></r:Description></r:RDF></x:xmpmeta>"
+        )
+        .into_bytes()
+    }
+
+    /// `file` with a place in every part the format has, and the parts that must be gone afterwards.
+    fn crowded(name: &str, file: &[u8]) -> Vec<u8> {
         let segment = |marker: u8, body: &[u8]| [&[0xff, marker], &(body.len() as u16 + 2).to_be_bytes()[..], body].concat();
-        let jpeg = samples().remove(1).1;
-        let with = |part: &[u8]| [&jpeg[..2], part, &jpeg[2..]].concat();
-        let place = remove(&["location"]);
-        let maker = image(&with(&segment(0xe6, b"GoPro\0GPS5 126.9")), &place).expect("drops the maker's block");
-        assert!(!contains(&maker, b"GPS5"));
-        let packet = format!(
-            "<x:xmpmeta xmlns:x='adobe:ns:meta/'><r:RDF xmlns:r='{RDF}'><r:Description xmlns:m='http://maker/' \
-             m:GpsLatitude='37.5'>INSIDE<m:Longitude>126.9</m:Longitude></r:Description></r:RDF></x:xmpmeta>"
-        );
-        let vendor = |packet: &str| with(&segment(0xe1, &[XMP_HEAD, packet.as_bytes()].concat()));
-        let new = image(&vendor(&packet.replace("INSIDE", "")), &place).expect("drops a maker's own names");
-        assert!(!contains(&new, b"37.5") && !contains(&new, b"126.9"));
-        // Deeper names, text, attached files and other blocks of EXIF are not edited, so nothing is claimed.
-        let deep = packet.replace("INSIDE", "<m:From><r:Description m:GPSPlace='here'/></m:From>");
-        let comment = segment(0xfe, b"[latitude: 37.5]");
-        let thumbnail = segment(0xfe, &meta::tests::sample_exif());
-        let clip = [&jpeg[..], b"\0\0\0\x10ftypmp42\0\0\0\0"].concat();
-        let more = with(&segment(0xe1, &[XMP_MORE_HEAD, b"anything"].concat()));
-        for left in [vendor(&deep), with(&comment), with(&thumbnail), clip, more] {
-            assert!(image(&left, &place).unwrap_err().contains("nothing was changed"));
+        let iptc = [&b"\x1c\x02\x5a\0\x05Seoul"[..], &b"8BIM"[..0]].concat();
+        let resource = [IRB_HEAD, b"8BIM\x04\x04\0\0", &(iptc.len() as u32).to_be_bytes(), &iptc].concat();
+        match name {
+            "a.jpg" => [
+                &file[..2],
+                &segment(0xe1, &[XMP_HEAD, &crowded_packet()].concat()),
+                &segment(0xe1, &[b"http://ns.adobe.com/xmp/extension/\0", PLACES.as_bytes()].concat()),
+                &segment(0xe6, b"GoPro\0GPS5 Seoul"),
+                &segment(0xe2, b"Maker\0Seoul"),
+                &segment(0xed, &resource),
+                &segment(0xfe, PLACES.as_bytes()),
+                &segment(0xfe, &meta::tests::sample_exif()),
+                &file[2..],
+            ]
+            .concat(),
+            "a.png" => {
+                let text = |keyword: &str| [keyword.as_bytes(), b"\0", PLACES.as_bytes()].concat();
+                let parts = [
+                    chunk(b"iTXt", &[PNG_XMP, &[0; 4], &crowded_packet()].concat()),
+                    chunk(b"tEXt", &text("Comment")), chunk(b"tEXt", &text("GPSPosition")), chunk(b"tEXt", b"Where\0Seoul"),
+                    chunk(b"iTXt", b"City\0\0\0\0\0Seoul"), chunk(b"zTXt", b"Where\0\0Seoul"),
+                    chunk(b"tEXt", b"Raw profile type exif\0Seoul"), chunk(b"caBX", b"Seoul"),
+                ];
+                [&file[..33], &parts.concat(), &file[33..], b"Seoul"].concat()
+            }
+            "a.webp" => {
+                let mut chunks = riff(&file[12..]).expect("chunks");
+                chunks.push((*b"EXIF", meta::tests::sample_exif()));
+                chunks.push((*b"XMP ", crowded_packet()));
+                chunks.push((*b"MAKR", b"Seoul".to_vec()));
+                webp(&join_webp(&chunks).expect("joins"), &set(&["author=Kim"])).expect("a whole file")
+            }
+            _ => {
+                // The GPS directory, a map's corner and a maker's note behind tags of the first directory.
+                let mut dirs = Dirs::new(file).expect("a TIFF file");
+                let place = dirs.append(&meta::directory(0, &[(1, 2, b"N\0".to_vec())]).expect("a directory"));
+                let place = dirs.long(place).expect("an offset").to_vec();
+                let text = |tag, text: &[u8]| (tag, Some((BYTE, text.to_vec())));
+                let tags = vec![
+                    text(XMP_TAG, &crowded_packet()), text(0x830e, b"Seoul map"), text(IPTC_TAG, &iptc),
+                    text(0x8482, b"Seoul tie"), (GPS_IFD, Some((4, place))), text(0x927c, b"Seoul note"), text(0xc4a5, b"Seoul print"),
+                ];
+                dirs.edit(4, tags).expect("edits");
+                [dirs.data, b"Seoul".to_vec()].concat()
+            }
         }
+    }
+
+    #[test]
+    fn a_place_is_gone_from_every_part_of_every_format() {
         for (name, bytes) in samples() {
-            assert!(!holds_place(&image(&bytes, &place).unwrap_or_else(|e| panic!("{name}: {e}"))), "{name}");
+            let file = crowded(name, &bytes);
+            assert!(contains(&file, b"Seoul") && holds_place(&file), "{name}");
+            for (edit, is_all) in [(remove(&["location"]), false), (remove(&["all"]), true)] {
+                let new = image(&file, &edit).unwrap_or_else(|e| panic!("{name}: {e}"));
+                assert!(!contains(&new, b"Seoul") && !contains(&new, b"37.5") && !holds_place(&new), "{name}");
+                assert_eq!(contains(&new, b"Kept"), !is_all, "{name}: a harmless title stays");
+                assert_eq!(decoded(&new), decoded(&bytes), "{name}");
+            }
         }
-        let png = samples().remove(0).1;
-        let chunk = |kind: &[u8], body: &[u8]| {
-            let all = [kind, body].concat();
-            [&(body.len() as u32).to_be_bytes()[..], &all, &crc(&all).to_be_bytes()].concat()
-        };
-        // After the header chunk: compressed text, and a chunk of some other program.
-        let hidden = [chunk(b"zTXt", b"Where\0\0packed"), chunk(b"caBX", b"Seoul"), chunk(b"tEXt", b"Comment\0kept")].concat();
-        let new = image(&[&png[..33], &hidden, &png[33..], b"after"].concat(), &place).expect("edits");
-        assert!(!contains(&new, b"packed") && !contains(&new, b"Seoul") && !contains(&new, b"after"));
-        assert!(contains(&new, b"kept"));
+    }
+
+    #[test]
+    fn a_place_that_cannot_be_reached_is_refused() {
+        let place = remove(&["location"]);
+        let [_, (_, jpeg), _, (_, tiff)] = &samples()[..] else { panic!("four samples") };
+        let clip = [&jpeg[..], b"\0\0\0\x10ftypmp42\0\0\0\0"].concat();
+        // A block between the streams and the end mark.
+        let inside = [&jpeg[..jpeg.len() - 2], b"\xff\xe1\0\x08Seoul!", b"\xff\xd9"].concat();
+        // A second page: the first one again.
+        let mut pages = Dirs::new(tiff).expect("a TIFF file");
+        let first = pages.u32(4).expect("a directory");
+        let length = 2 + pages.entries(first).expect("entries").len() * 12 + 4;
+        let page = pages.data[first..first + length].to_vec();
+        let second = pages.append(&page);
+        let second = pages.long(second).expect("an offset");
+        pages.put(first + length - 4, &second).expect("links");
+        let mut nested = Dirs::new(tiff).expect("a TIFF file");
+        nested.edit(4, vec![(0x014a, Some((4, vec![8, 0, 0, 0])))]).expect("edits");
+        for file in [clip, inside, pages.data, nested.data] {
+            assert!(image(&file, &place).unwrap_err().contains("nothing was changed"));
+        }
     }
 
     #[test]

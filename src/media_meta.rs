@@ -212,7 +212,29 @@ pub fn exif(data: &[u8]) -> Fields {
     ])
 }
 
-/// Whether the TIFF structure at the start of `data` has a place in any of its directories.
+/// Words that go with a place. The fourth is how some cameras write the third.
+const PLACE_WORDS: [&[u8]; 7] = [b"gps", b"latitude", b"longitude", b"longtitude", b"location", b"iso6709", b"geotag"];
+/// Tags that hold a place: the GPS directory, where a map lies on the ground, and the notes of camera
+/// makers, which often repeat the place in a form of their own.
+const PLACE_TAGS: [u16; 9] = [GPS_IFD, 0x830e, 0x8482, 0x85d8, 0x87af, 0x87b0, 0x87b1, 0x927c, 0xa480];
+
+/// Whether `bytes` mention a place in words. They may be compressed data, where three letters in a row
+/// mean nothing, so a short word counts only inside a longer stretch of text.
+pub fn names_place(bytes: &[u8]) -> bool {
+    const LONG: usize = 6;
+    const STRETCH: usize = 16;
+    let is_text = |b: &&u8| matches!(b, b' '..=b'~');
+    let starts = |at: usize, word: &[u8]| bytes.get(at..at + word.len()).is_some_and(|b| b.eq_ignore_ascii_case(word));
+    (0..bytes.len()).filter(|at| matches!(bytes[*at] | 0x20, b'g' | b'l' | b'i')).any(|at| {
+        PLACE_WORDS.iter().filter(|word| starts(at, word)).any(|word| {
+            let before = bytes[..at].iter().rev().take(STRETCH).take_while(is_text).count();
+            let after = bytes[at..].iter().take(STRETCH).take_while(is_text).count();
+            word.len() >= LONG || before + after >= STRETCH.min(bytes.len())
+        })
+    })
+}
+
+/// Whether any directory of the TIFF structure at the start of `data` has a place.
 pub fn has_place(data: &[u8]) -> bool {
     const MAX_DIRS: usize = 32;
     const SUB_IFDS: u16 = 0x014a;
@@ -223,25 +245,72 @@ pub fn has_place(data: &[u8]) -> bool {
         at += 1;
         let dir = dir as usize;
         for entry in tiff.entries(dir) {
-            match entry.tag {
-                // Entry 0 is only the version of the place's format.
-                GPS_IFD => {
-                    let place = tiff.number(&entry).map(|at| tiff.entries(at as usize)).unwrap_or_default();
-                    if place.iter().any(|e| e.tag != 0) {
-                        return true;
-                    }
-                }
-                EXIF_IFD | SUB_IFDS => {
-                    let count = entry.count.min(MAX_DIRS);
-                    dirs.extend((0..count).filter_map(|n| tiff.u32(entry.value, n * 4)));
-                }
-                _ => {}
+            if PLACE_TAGS.contains(&entry.tag) {
+                return true;
+            }
+            if matches!(entry.tag, EXIF_IFD | SUB_IFDS) {
+                dirs.extend((0..entry.count.min(MAX_DIRS)).filter_map(|n| tiff.u32(entry.value, n * 4)));
             }
         }
         let count = tiff.u16(data, dir).map_or(0, usize::from);
         dirs.extend(tiff.u32(data, dir.saturating_add(2 + count * 12)).filter(|next| *next != 0));
     }
     false
+}
+
+/// A directory of a little-endian TIFF structure and its values, to be put at `at`.
+pub fn directory(at: usize, entries: &[(u16, u16, Vec<u8>)]) -> Option<Vec<u8>> {
+    let mut out = u16::try_from(entries.len()).ok()?.to_le_bytes().to_vec();
+    let mut values = Vec::new();
+    let behind = at + 2 + entries.len() * 12 + 4;
+    for (tag, kind, value) in entries {
+        out.extend(tag.to_le_bytes());
+        out.extend(kind.to_le_bytes());
+        out.extend(u32::try_from(value.len() / kind_size(*kind)?).ok()?.to_le_bytes());
+        if value.len() <= 4 {
+            out.extend(value.iter().chain(&[0; 4]).take(4));
+        } else {
+            out.extend(u32::try_from(behind + values.len()).ok()?.to_le_bytes());
+            values.extend_from_slice(value);
+            values.resize(values.len().next_multiple_of(2), 0);
+        }
+    }
+    out.extend([0; 4]);
+    out.extend(values);
+    Some(out)
+}
+
+pub const TIFF_HEAD: &[u8; 8] = b"II*\0\x08\0\0\0";
+
+/// A new EXIF block with what this code knows to be harmless in an old one: how the picture is turned
+/// and, unless only that is wanted, the camera, the lens and the exposure.
+pub fn harmless_exif(old: &[u8], is_turn_only: bool) -> Option<Vec<u8>> {
+    let tiff = Tiff::new(old)?;
+    let main = tiff.entries(tiff.u32(old, 4)? as usize);
+    let shot = find(&main, EXIF_IFD).and_then(|e| tiff.number(e)).map_or_else(Vec::new, |at| tiff.entries(at as usize));
+    let copy = |list: &[Entry], tags: &[u16]| -> Vec<(u16, u16, Vec<u8>)> {
+        let value = |entry: &Entry| match entry.tag {
+            0x0112 => tiff.number(entry).filter(|n| (2..=8).contains(n)).map(|n| (3, (n as u16).to_le_bytes().to_vec())),
+            0x8827 => Some((3, u16::try_from(tiff.number(entry)?).ok()?.to_le_bytes().to_vec())),
+            0x829a | 0x829d | 0x920a => {
+                let parts = (tiff.u32(entry.value, 0)?, tiff.u32(entry.value, 4)?);
+                (entry.kind == 5).then(|| (5, [parts.0.to_le_bytes(), parts.1.to_le_bytes()].concat()))
+            }
+            _ => ascii(entry).filter(|t| !names_place(t.as_bytes())).map(|t| (2, [t.as_bytes(), b"\0"].concat())),
+        };
+        let found = tags.iter().filter_map(|tag| find(list, *tag));
+        found.filter_map(|entry| value(entry).map(|(kind, value)| (entry.tag, kind, value))).collect()
+    };
+    let mut main = copy(&main, if is_turn_only { &[0x0112] } else { &[0x010f, 0x0110, 0x0112] });
+    let shot = if is_turn_only { Vec::new() } else { copy(&shot, &[0x829a, 0x829d, 0x8827, 0x920a, 0xa434]) };
+    let start = TIFF_HEAD.len();
+    if !shot.is_empty() {
+        main.push((EXIF_IFD, 4, vec![0; 4]));
+        let at = start + directory(start, &main)?.len();
+        main.last_mut()?.2 = u32::try_from(at).ok()?.to_le_bytes().to_vec();
+        return Some([&TIFF_HEAD[..], &directory(start, &main)?[..], &directory(at, &shot)?].concat());
+    }
+    (!main.is_empty()).then(|| Some([&TIFF_HEAD[..], &directory(start, &main)?].concat()))?
 }
 
 pub const DC: &str = "http://purl.org/dc/elements/1.1/";
@@ -382,13 +451,34 @@ pub mod tests {
     }
 
     #[test]
+    fn a_place_is_told_from_compressed_data() {
+        for text in ["GPSLatitude", "[longtitude: 126.9]", "at GPS (126.9, 37.5) today", "com.apple.quicktime.location.ISO6709", "gps"] {
+            assert!(names_place(text.as_bytes()), "{text}");
+        }
+        for bytes in [&b"A hill under a clear sky"[..], b"\x01\x02gPs\x90\x03 more bytes follow", b""] {
+            assert!(!names_place(bytes), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn a_harmless_block_keeps_the_camera_and_drops_the_place() {
+        let new = harmless_exif(&sample_exif(), false).expect("a block");
+        let expected = [("camera", "Example Camera One"), ("exposure", "1/250 s, f/2.8, ISO 100, 35 mm")];
+        assert_eq!(exif(&new), expected.map(|(n, v)| (n, v.to_owned())));
+        assert!(has_place(&sample_exif()) && !has_place(&new));
+        assert_eq!(harmless_exif(&sample_exif(), true), None);
+    }
+
+    #[test]
     fn broken_blocks_never_panic() {
         let whole = sample_exif();
         for at in 0..whole.len() {
             exif(&whole[..at]);
+            harmless_exif(&whole[..at], false);
             let mut bad = whole.clone();
             bad[at] = 0xff;
             exif(&bad);
+            harmless_exif(&bad, false);
         }
         assert!(xmp(b"<x:xmpmeta").is_empty());
         assert_eq!(profile_name(&[0xff; 200]), None);
