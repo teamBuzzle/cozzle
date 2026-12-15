@@ -46,6 +46,9 @@ jobs:
           bash scripts/winget-submit.sh render $tag out; Check 'render'
           Get-Content out/*.yaml
 
+          # The runner's winget can be older than the manifest schema the package repository asks for.
+          Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser
+          Repair-WinGetPackageManager -Latest -Force
           winget --version
           winget validate --manifest out; Check 'winget validate'
           winget settings --enable LocalManifestFiles; Check 'enable local manifests'
