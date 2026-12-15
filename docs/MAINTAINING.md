@@ -93,6 +93,22 @@ Parsers of outside input (terminal output, git output, language server messages,
 - Before a manual run: remote `main` is up to date and green. Watch the run until it finishes.
 - The release signs `SHA256SUMS.txt` with an ed25519 key. The app (`UPDATE_KEY` in `src/update.rs`) and `scripts/install.sh` (PEM block) hold the public key; the private key exists only in the repository secret `COZZLE_UPDATE_SIGNING_KEY`. A missing secret or a mismatched key stops the release.
 
+### Windows package repository (winget)
+
+The package id is `teamBuzzle.Cozzle` in `microsoft/winget-pkgs`. `packaging/winget/` holds its manifest files, and `scripts/winget-submit.sh` fills in the version, URL, hash and date of a release.
+
+| Part | What it does |
+|---|---|
+| `.github/workflows/winget.yml` | On a Windows runner: `winget validate`, install the previous release from the manifests, upgrade to the new one while the old program runs, uninstall. Runs on pull requests that touch the manifests and before every submission |
+| `winget-check` and `winget` jobs in `release.yml` | After a release is published, run the check and open the pull request upstream (`scripts/winget-submit.sh submit <tag>`) |
+| `src/update/install.rs` (`Method::Winget`) | The app updates a winget install with `winget upgrade`. It renames its running files aside first, because winget cannot delete a running program |
+
+- The package is a zip with two portable programs. winget puts them in `%LOCALAPPDATA%\Microsoft\WinGet\Packages\teamBuzzle.Cozzle_*` and makes the `cozzle` and `cozzle-cli` commands. It adds no Start menu entry.
+- The secret `WINGET_PKGS_TOKEN` is a classic personal access token with only the `public_repo` scope. It belongs to the account that owns the `winget-pkgs` fork, and that account must have accepted Microsoft's Contributor License Agreement (the CLA bot asks on the first pull request). Prefer a team machine account over a personal one. Without the secret the `winget` job prints a notice and opens nothing.
+- The script opens nothing while another pull request for the package is open upstream, so a release can be skipped. To submit by hand: `GH_TOKEN=<token> scripts/winget-submit.sh submit vX.Y.Z`.
+- Upstream reviews every pull request (automatic validation, then a moderator), so winget can be a few days behind the GitHub release.
+- Follow-up: the install pages do not mention winget until the package is published. Once `winget show teamBuzzle.Cozzle` finds it, put the wording back in the wiki (EN and KO), the landing pages (`docs/landing-map.md`) and the Windows install section of the 8 READMEs. The issue "Restore winget wording once the package is published" lists the places.
+
 ### Rotating the update signing key
 
 Rotate only when the key is lost or exposed. Never commit, paste or log the private key.

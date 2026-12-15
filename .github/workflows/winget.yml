@@ -1,0 +1,89 @@
+# Checks the Windows package manifests (packaging/winget) on a real Windows machine: validates them,
+# installs the previous release from them, upgrades to the given release while the old program runs,
+# and uninstalls. The release workflow calls it before it opens the pull request upstream.
+name: Windows package
+
+on:
+  pull_request:
+    paths:
+      - packaging/winget/**
+      - scripts/winget-submit.sh
+      - .github/workflows/winget.yml
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to check (default: the latest release)"
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate, install, upgrade and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed ($LASTEXITCODE)" } }
+          $tag = $env:TAG
+          if (-not $tag) { $tag = gh release view -R $env:GITHUB_REPOSITORY --json tagName --jq .tagName }
+          $prev = gh release list -R $env:GITHUB_REPOSITORY --limit 20 --json tagName --jq "[.[].tagName | select(. != `"$tag`")][0]"
+          Write-Host "Checking $tag (upgrade from $prev)"
+          bash scripts/winget-submit.sh render $prev out-prev; Check 'render previous'
+          bash scripts/winget-submit.sh render $tag out; Check 'render'
+          Get-Content out/*.yaml
+
+          winget --version
+          winget validate --manifest out; Check 'winget validate'
+          winget settings --enable LocalManifestFiles; Check 'enable local manifests'
+          $quiet = '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'
+          winget install --manifest out-prev @quiet; Check 'winget install'
+
+          $pkg = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Directory -Filter 'teamBuzzle.Cozzle_*')[0].FullName
+          Get-ChildItem $pkg, "$env:LOCALAPPDATA\Microsoft\WinGet\Links" -ErrorAction SilentlyContinue | Format-Table FullName, LinkType, Target
+          $old = & "$pkg\cozzle-cli.exe" --version; Check 'cozzle-cli --version'
+          Write-Host "Installed: $old"
+          if ("$old" -notmatch [regex]::Escape($prev.TrimStart('v'))) { throw "expected $prev, got $old" }
+          # The app finds out it was installed this way with this command (src/update/install.rs).
+          winget list --id teamBuzzle.Cozzle --exact --disable-interactivity; Check 'winget list'
+
+          # Keep the installed programs running, as they are when the app updates itself.
+          $held = @(
+            Start-Process "$pkg\cozzle-cli.exe" -ArgumentList 'pty-host' -PassThru -WindowStyle Hidden
+            Start-Process "$pkg\cozzle.exe" -PassThru -WindowStyle Hidden
+          )
+          Start-Sleep 5
+          $running = @($held | Where-Object { -not $_.HasExited })
+          Write-Host "Still running: $($running.Name -join ', ')"
+          if ($running.Count -eq 0) { Write-Host '::warning::No installed program stayed running; the upgrade ran without one.' }
+
+          winget upgrade --manifest out @quiet
+          Write-Host "Upgrade with the files in place: exit $LASTEXITCODE"
+          $now = & "$pkg\cozzle-cli.exe" --version
+          if ($LASTEXITCODE -ne 0 -or "$now" -notmatch [regex]::Escape($tag.TrimStart('v'))) {
+            # What the app does before it runs the upgrade: rename the running files out of the way.
+            foreach ($name in 'cozzle.exe', 'cozzle-cli.exe') {
+              if (Test-Path "$pkg\$name") { Rename-Item "$pkg\$name" ".$name.old-ci" }
+            }
+            winget upgrade --manifest out @quiet; Check 'winget upgrade after renaming the running files'
+            $now = & "$pkg\cozzle-cli.exe" --version; Check 'cozzle-cli --version after the upgrade'
+          }
+          Write-Host "Upgraded: $now"
+          if ("$now" -notmatch [regex]::Escape($tag.TrimStart('v'))) { throw "expected $tag, got $now" }
+
+          $running | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep 2
+          winget uninstall --manifest out --disable-interactivity; Check 'winget uninstall'

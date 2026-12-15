@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+PackageIdentifier: teamBuzzle.Cozzle
+PackageVersion: 0.29.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: cozzle.exe
+  PortableCommandAlias: cozzle
+- RelativeFilePath: cozzle-cli.exe
+  PortableCommandAlias: cozzle-cli
+UpgradeBehavior: install
+Dependencies:
+  PackageDependencies:
+  - PackageIdentifier: Microsoft.VCRedist.2015+.x64
+ReleaseDate: 2026-12-14
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/teamBuzzle/cozzle/releases/download/v0.29.0/cozzle-v0.29.0-windows-x86_64.zip
+  InstallerSha256: 3E7721D263288BAEC08CB4EFFC44C3B39983CB6966A6573E148B9A956B230D00
+ManifestType: installer
+ManifestVersion: 1.28.0
