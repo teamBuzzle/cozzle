@@ -1304,6 +1304,8 @@
   "debug.start_hint": "F9 define um ponto de interrupção, F5 inicia",
   "app.ask.card_debug_eval": "{agent} quer avaliar no depurador",
   "app.ask.card_setting": "{agent} quer alterar um ajuste",
+  "app.ask.new_value": "Novo: {value}",
+  "app.ask.old_value": "Agora: {value}",
   "app.alert.agent_setting": "{agent} alterou um ajuste",
   "app.editor_tools": "Ferramentas do editor",
   "browser.ask.title": "Pedido de {name}",

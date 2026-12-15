@@ -360,7 +360,7 @@ cozzle settings unset <key> [--scope user|workspace]
 ```
 
 - `describe` lists, for each setting, the value in use, what it takes, what a project file may hold (`project`), when a change asks you (`asks_user`) and whether your organization fixed it (`managed`).
-- `set` and `unset` save the way the Settings screen does: the value is checked, the change applies at once, and it appears in the notifications. Without `--scope` the change is saved for all projects. `--scope workspace` saves to the project's `.cozzle/settings.json`, with the same limits as **Save to project**.
+- `set` and `unset` save the way the Settings screen does: the value is checked, the change applies at once, and it appears in the notifications. Without `--scope` the change is saved for all projects. `--scope workspace` saves to the project's `.cozzle/settings.json`, with the same limits as **Save to project**, and works only from a terminal tab of that project.
 - `unset` puts a setting back at its default, or with `--scope workspace` removes the project's value.
 - The answer has `old` and `value`, and `in_use` when another file still wins.
 - A setting your organization fixed is refused.
@@ -377,7 +377,7 @@ Some changes wait for you on the request card, which shows the old and new value
 | Asks you | Settings |
 |---|---|
 | When it weakens a safeguard | `bypassPermissions` on; `terminalPasteWarning`, `terminalConfirmClose`, `browser.agentLoginConfirm`, `updateCheck`, `auditLog`, `systemNotifications` or `notifyNeedsInput` off; `editorFormatOnSave` on; `containerNetwork` other than `off`; a lower `checkpointLimit` |
-| Every change | `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
+| Every change | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
 | Never | All other settings, and making a safeguard stricter |
 
 ## Other commands

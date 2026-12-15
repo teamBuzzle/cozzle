@@ -277,6 +277,8 @@ pub struct CozzleApp {
     ask_seq: u64,
     /// Requests cozzle raised itself so far, for `own_ask_key`.
     own_asks: u64,
+    /// The request card on top and since when (`asks::settled`).
+    ask_top: std::cell::Cell<Option<(u64, std::time::Instant)>>,
     /// Keys of requests that resolved lately, so a hook that asks again gets no new card.
     asks_gone: Vec<(String, std::time::Instant)>,
     /// The request card, focusable so Esc closes it.
@@ -762,6 +764,7 @@ impl CozzleApp {
             asks: Vec::new(),
             ask_seq: 0,
             own_asks: 0,
+            ask_top: Default::default(),
             asks_gone: Vec::new(),
             ask_focus: cx.focus_handle(),
             corner_probes: Default::default(),

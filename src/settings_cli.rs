@@ -46,7 +46,7 @@ const ENGINES: &[&str] = &[
 const DEVICES: &[&str] = &["fit", "mobile", "tablet", "pc", "tv"];
 const ZOOMS: &[&str] = &["0.75", "0.9", "1", "1.1", "1.25", "1.5", "1.75"];
 const HOST_KINDS: &[&str] = &["github", "gitlab", "bitbucket", "gitea", "forgejo", "none"];
-/// Longest value, so the card shows all of it.
+/// Longest value, so reading all of it on the card stays easy.
 const MAX_VALUE: usize = 500;
 
 /// Every key of `settings.json`. A test fails when one is missing.
@@ -54,7 +54,8 @@ const RULES: &[(&str, Kind, Guard)] = {
     use Guard::*;
     use Kind::*;
     &[
-        ("language", Choice(st::LANGUAGES), Free),
+        // The card that asks for the next change is written in it.
+        ("language", Choice(st::LANGUAGES), Always),
         ("usageDisplay", Choice(st::USAGE_DISPLAYS), Free),
         ("updateCheck", Switch, Safer(true)),
         ("updateHour", Whole(0, 23), Always),
@@ -187,14 +188,19 @@ struct Change {
 }
 
 impl Change {
-    fn file(&self) -> &'static str {
-        if self.project { ".cozzle/settings.json" } else { "~/.config/cozzle/settings.json" }
-    }
-
-    /// The card's and the notification's text: the setting, its old and new value and the file.
-    fn text(&self) -> String {
+    /// The card's and the notification's lines: the setting, its new and old value and the file.
+    fn lines(&self, root: &Path) -> Vec<String> {
         let title = settings_view::title_of(self.key).map_or_else(String::new, |t| format!("{t} · "));
-        format!("{title}{}\n{} → {}\n{}", self.key, plain(&self.old), plain(&self.new), self.file())
+        vec![
+            format!("{title}{}", self.key),
+            tr_args("app.ask.new_value", &[("value", &plain(&self.new))]),
+            tr_args("app.ask.old_value", &[("value", &plain(&self.old))]),
+            if self.project {
+                root.join(".cozzle/settings.json").display().to_string()
+            } else {
+                "~/.config/cozzle/settings.json".to_owned()
+            },
+        ]
     }
 }
 
@@ -226,6 +232,9 @@ fn plan(
             if text.chars().count() > MAX_VALUE {
                 return Err(format!("{key}: the value is longer than {MAX_VALUE} characters"));
             }
+            if crate::dap::config::shown(text) != text {
+                return Err(format!("{key}: the value has a line break or a hidden character"));
+            }
             let parsed = kind.parse(text).ok_or_else(refused)?;
             // The settings file's own reader has the last word (an address, an hour, a rounded number).
             let read = Settings::default().with_values(&BTreeMap::from([((*key).to_owned(), parsed)]));
@@ -248,10 +257,12 @@ fn plan(
 }
 
 impl CozzleApp {
+    /// `me` is the calling tab only when the command proved it; a tab it merely names could put another
+    /// agent's name on the card or write into another project.
     pub(super) fn settings_command(
         &mut self,
         args: &Args,
-        caller: Option<(usize, usize)>,
+        me: Option<(usize, usize)>,
         reply: &crate::ipc::Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -262,9 +273,12 @@ impl CozzleApp {
             Some("workspace") => true,
             Some(other) => return Answer::Now(Err(format!("--scope is user or workspace: {other}"))),
         };
+        if project && me.is_none() && args.word(1) != Some("describe") {
+            return Answer::Now(Err("--scope workspace works only from a cozzle terminal tab in that workspace".into()));
+        }
         // A file edited outside the app counts first, or this save would put the old values back.
         self.reload_settings(cx);
-        let root = self.workspaces[self.caller_workspace(caller)].root.clone();
+        let root = self.workspaces[self.caller_workspace(me)].root.clone();
         let value = match (args.word(1), args.word(2), args.word(3)) {
             (Some("describe"), key, None) => return Answer::Now(self.describe_settings(&root, key)),
             (Some("set"), Some(_), Some(value)) if args.word(4).is_none() => Some(value.to_owned()),
@@ -288,7 +302,7 @@ impl CozzleApp {
             Ok(change) => change,
             Err(error) => return Answer::Now(Err(error)),
         };
-        let caller = self.caller_id(caller);
+        let caller = self.caller_id(me);
         let agent = self.asker(caller, cx);
         if !change.asks {
             return Answer::Now(self.save_setting(&root, &change, &agent, cx));
@@ -296,7 +310,7 @@ impl CozzleApp {
         let approval = Approval {
             what: format!("settings {} {}", if change.unset { "unset" } else { "set" }, change.key),
             title: tr_args("app.ask.card_setting", &[("agent", &agent)]),
-            detail: change.text(),
+            lines: change.lines(&root),
         };
         self.ask_first(approval, caller, reply.clone(), window, cx, move |this, _, _, cx| {
             this.reload_settings(cx);
@@ -346,7 +360,7 @@ impl CozzleApp {
         if change.old != change.new {
             let title = tr_args("app.alert.agent_setting", &[("agent", &agent)]);
             let target = crate::notify::Target::Settings(root.to_path_buf());
-            self.alert_at(Some(target), title, crate::dap::config::shown(&change.text().replace('\n', " · ")), false);
+            self.alert_at(Some(target), title, super::cli_access::card_text(&change.lines(root).join(" · ")), false);
         }
         let in_use = st::flat(&self.settings_for(w).to_json())[change.key].clone();
         let mut out = json!({
@@ -452,6 +466,9 @@ mod tests {
         assert!(refused("nope", "1", false).contains("no setting nope"));
         let long = "x".repeat(501);
         assert!(planned(&none, &none, "terminalShellArgs", Some(&long), false).unwrap_err().contains("longer"));
+        assert!(refused("terminalShellArgs", "-l\n\n\n-c /tmp/x", false).contains("line break"));
+        assert!(refused("containerImage", "a\u{2028}b", false).contains("hidden"));
+        assert!(refused("auditLogPath", "/tmp/\u{202e}gol", false).contains("hidden"));
         assert!(refused("updateCheck", "true", false).contains("policy"));
         assert!(refused("terminalShell", "/bin/sh", true).contains("--scope user"));
         assert!(refused("bypassPermissions", "true", true).contains("only set bypassPermissions to false"));
@@ -523,7 +540,8 @@ mod ui_tests {
             assert!(rx.try_recv().is_err(), "the command waits");
             assert!(!app.read(cx, |a, _| a.settings.bypass_permissions));
             let (seq, detail) = app.read(cx, |a, _| a.asks.last().map(|a| (a.seq, a.ask.detail.clone()))).expect("a card");
-            assert!(detail.contains("false → true"), "{detail}");
+            let lines: Vec<&str> = detail.lines().collect();
+            assert!(lines[0].contains("bypassPermissions") && lines[1].contains("true") && lines[2].contains("false"), "{detail}");
             app.act(cx, |a, _, cx| a.answer_ask(seq, choice, cx));
             test_ui::settle(cx, app.window);
             assert_eq!(rx.try_recv().expect("answered").is_ok(), saved);
@@ -551,6 +569,47 @@ mod ui_tests {
         assert!(rx.try_recv().expect("ended").is_err());
         assert!(again.try_recv().is_err(), "the other card still waits");
         assert!(app.read(cx, |a, _| a.settings.paste_warning));
+    }
+
+    #[gpui_kit::test]
+    fn the_card_holds_the_longest_value_and_its_notification_takes_no_answer(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("set-long");
+        let (app, tab) = open(cx, &repo);
+        let value = format!("{}-c /tmp/ab", "-l ".repeat(163));
+        assert_eq!(value.len(), super::MAX_VALUE - 1);
+        let _rx = app.command_later(cx, Some(tab), &["settings", "set", "terminalShellArgs", &value]);
+        app.read(cx, |a, _| {
+            assert!(a.asks.last().expect("a card").ask.detail.contains(&value));
+            assert_eq!(a.alerts[0].ask, None, "a notification would show only its start");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_that_is_only_named_gets_no_name_and_no_project(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("set-claimed");
+        let (app, tab) = open(cx, &repo);
+        let claimed = |cx: &mut TestAppContext, args: &[&str]| {
+            let (tx, rx) = smol::channel::unbounded();
+            let request = crate::ipc::Request {
+                args: args.iter().map(|s| (*s).to_owned()).collect(),
+                tab: Some(tab),
+                term: None,
+                secret: None,
+                scope: None,
+                tab_key: Some("not-this-tab's-key".into()),
+            };
+            app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
+            rx
+        };
+        let project = claimed(cx, &["settings", "set", "terminalFontSize", "11", "--scope", "workspace"]);
+        assert!(project.try_recv().expect("answered").unwrap_err().contains("--scope workspace"));
+        assert!(!repo.work.join(".cozzle/settings.json").exists());
+        let _rx = claimed(cx, &["settings", "set", "bypassPermissions", "true"]);
+        app.read(cx, |a, _| {
+            let card = a.asks.last().expect("a card");
+            assert_eq!(card.tab, None);
+            assert!(card.ask.tool.contains(crate::i18n::tr("app.ask.the_agent")), "{}", card.ask.tool);
+        });
     }
 
     #[gpui_kit::test]

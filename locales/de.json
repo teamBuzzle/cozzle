@@ -1304,6 +1304,8 @@
   "debug.start_hint": "F9 setzt einen Haltepunkt, F5 startet",
   "app.ask.card_debug_eval": "{agent} möchte im Debugger auswerten",
   "app.ask.card_setting": "{agent} möchte eine Einstellung ändern",
+  "app.ask.new_value": "Neu: {value}",
+  "app.ask.old_value": "Jetzt: {value}",
   "app.alert.agent_setting": "{agent} hat eine Einstellung geändert",
   "app.editor_tools": "Editor-Werkzeuge",
   "browser.ask.title": "Anfrage von {name}",

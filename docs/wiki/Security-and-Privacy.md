@@ -151,6 +151,8 @@ Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode get the same kind of hook
 
 - `cozzle settings set` and `unset` change settings the way the Settings screen does. A change that weakens a safeguard or decides what runs (permission prompts, paste warning, shell, updates, containers and similar) waits for you on the request card, which shows the old and new value. [The list](Cozzle-CLI.md#change-settings) names each setting.
 - Only the buttons on the card and on its notification answer it. Each request has its own card, so a later command cannot take over an answer, and a hook cannot raise a request under cozzle's own name.
+- The card shows the whole value. Line breaks and hidden characters in a value are refused, and a long run of spaces is drawn. A request too long for a notification is answered on the card only.
+- A card that has just come up takes no **Allow** for a moment, so a click meant for the card before it does not land on it.
 - If the value changes while the card waits, an **Allow** does nothing and the agent has to ask again.
 - With the audit log on, each answer is recorded as `cli.approval`.
 

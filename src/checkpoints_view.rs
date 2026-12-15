@@ -300,7 +300,7 @@ impl CozzleApp {
         self.checkpoints.asked += 1;
         let detail = format!(
             "{} · {}",
-            checkpoint_title(&checkpoint),
+            super::cli_access::card_text(&checkpoint_title(&checkpoint)),
             crate::sessions::time_ago(at_time(checkpoint.at_ms))
         );
         let ask = json!({

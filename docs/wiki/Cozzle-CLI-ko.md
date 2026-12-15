@@ -358,7 +358,7 @@ cozzle settings unset <키> [--scope user|workspace]
 ```
 
 - `describe`는 설정마다 지금 값, 받는 값, 프로젝트 파일에 둘 수 있는 값(`project`), 언제 묻는지(`asks_user`), 조직이 정했는지(`managed`)를 보여요.
-- `set`과 `unset`은 설정 화면과 똑같이 저장해요. 값을 검사하고, 바로 적용하고, 알림에 남겨요. `--scope`를 빼면 모든 프로젝트에 저장해요. `--scope workspace`는 프로젝트의 `.cozzle/settings.json`에 저장하고, **프로젝트에 저장**과 같은 제한을 받아요.
+- `set`과 `unset`은 설정 화면과 똑같이 저장해요. 값을 검사하고, 바로 적용하고, 알림에 남겨요. `--scope`를 빼면 모든 프로젝트에 저장해요. `--scope workspace`는 프로젝트의 `.cozzle/settings.json`에 저장하고, **프로젝트에 저장**과 같은 제한을 받아요. 그 프로젝트의 터미널 탭에서만 돼요.
 - `unset`은 기본값으로 되돌려요. `--scope workspace`를 붙이면 프로젝트 값을 지워요.
 - 답에는 `old`와 `value`가 있고, 다른 파일의 값이 아직 앞서면 `in_use`도 나와요.
 - 조직이 정한 설정은 거절해요.
@@ -375,7 +375,7 @@ cozzle settings unset terminalFontSize
 | 묻는 때 | 설정 |
 |---|---|
 | 보호를 약하게 할 때 | `bypassPermissions` 켜기, `terminalPasteWarning`·`terminalConfirmClose`·`browser.agentLoginConfirm`·`updateCheck`·`auditLog`·`systemNotifications`·`notifyNeedsInput` 끄기, `editorFormatOnSave` 켜기, `containerNetwork`를 `off`가 아닌 값으로, `checkpointLimit` 줄이기 |
-| 바꿀 때마다 | `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
+| 바꿀 때마다 | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
 | 묻지 않음 | 나머지 설정, 보호를 더 엄격하게 하는 변경 |
 
 ## 그 밖

@@ -342,12 +342,12 @@ impl CozzleApp {
             .unwrap_or_default();
         let title = tr_args(
             "app.ask.card_type",
-            &[("agent", &self.asker(caller_id, cx)), ("id", &target), ("title", &label)],
+            &[("agent", &self.asker(caller_id, cx)), ("id", &target), ("title", &super::cli_access::card_text(&label))],
         );
         let ask = json!({
             "key": self.own_ask_key(TAB_INPUT_KEY),
             "tool": title,
-            "detail": shown,
+            "detail": super::cli_access::card_text(&shown),
             "questions": [],
             "rule": false,
             // Answered through the reply channel, not by typing into a terminal.

@@ -79,6 +79,7 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("checkpoint list", Read),
         ("checkpoint diff", Read),
         ("checkpoint restore", Asks),
+        ("pr", Read),
         ("pr status", Read),
         ("pr checks", Read),
         ("pr comments", Read),
@@ -172,18 +173,48 @@ pub(super) fn access(words: &[&str]) -> Result<Access, String> {
 
 /// Keys of requests cozzle raises itself. Hooks may not use them: a hook that took a card's key first
 /// could show its own text above cozzle's action.
-const OWN_KEYS: &str = "cozzle-";
+pub(super) const OWN_KEYS: &str = "cozzle-";
 /// Key prefix of `ask_first`.
 pub(super) const APPROVE_KEY: &str = "cozzle-approve:";
 /// How long a command waits for the user before it gives up.
 const APPROVE_FOR: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_secs(600) };
 
-/// What the card says: `title` is the whole sentence, `detail` the exact effect. `what` names the action
+/// Untrusted text as one line of a request card: hidden characters and line breaks are written out, and
+/// a long run of spaces is visible, so a value can neither imitate cozzle's own lines nor push its end
+/// out of sight.
+pub(super) fn card_text(text: &str) -> String {
+    /// Spaces in a row that still read as a gap between words.
+    const PLAIN_SPACES: usize = 2;
+    /// Letters and symbols that draw nothing.
+    const BLANKS: [char; 5] = ['\u{115F}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{FFA0}'];
+    let mut out = String::new();
+    let mut spaces = 0;
+    let end = |out: &mut String, spaces: usize| {
+        out.extend(std::iter::repeat_n(if spaces > PLAIN_SPACES { '\u{2423}' } else { ' ' }, spaces));
+    };
+    for c in crate::dap::config::shown(text).chars() {
+        if c == ' ' {
+            spaces += 1;
+            continue;
+        }
+        end(&mut out, std::mem::take(&mut spaces));
+        if c.is_whitespace() || BLANKS.contains(&c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    end(&mut out, spaces);
+    out
+}
+
+/// What the card says: `title` is the whole sentence, `lines` the exact effect. `what` names the action
 /// in the audit log, so it holds no user text.
 pub(super) struct Approval {
     pub what: String,
     pub title: String,
-    pub detail: String,
+    /// One card line each; `ask_first` escapes them.
+    pub lines: Vec<String>,
 }
 
 impl CozzleApp {
@@ -209,7 +240,8 @@ impl CozzleApp {
 
     /// Shows the request card and runs `run` only after the user allows it. Nothing runs when the user
     /// declines, does not answer in time, or the command that asked is gone. `run` must check its
-    /// subject again, because it can change while the card waits.
+    /// subject again, because it can change while the card waits. `caller` is the tab the command proved
+    /// to come from (`proves_tab`), never the one it only names.
     pub(super) fn ask_first(
         &mut self,
         approval: Approval,
@@ -220,8 +252,7 @@ impl CozzleApp {
         run: impl FnOnce(&mut Self, &crate::ipc::Reply, &mut Window, &mut Context<Self>) -> Answer + 'static,
     ) -> Answer {
         let key = self.own_ask_key(APPROVE_KEY);
-        // Escaped, so hidden characters in a value show.
-        let detail: Vec<String> = approval.detail.lines().map(crate::dap::config::shown).collect();
+        let detail: Vec<String> = approval.lines.iter().map(|l| card_text(l)).collect();
         let ask = json!({
             "key": key,
             "tool": approval.title,
@@ -232,7 +263,11 @@ impl CozzleApp {
             "background": true,
         })
         .to_string();
-        let (actor, _) = crate::audit::caller();
+        // A command that did not prove its tab is nobody's, not the user's.
+        let actor = match caller {
+            Some(_) => crate::audit::caller().0,
+            None => json!({ "kind": "unknown" }),
+        };
         let root = caller.and_then(|id| self.find_tab(id)).map(|(w, _)| self.workspaces[w].root.clone());
         let audit = move |decision: &str| {
             let detail = json!({ "what": approval.what, "decision": decision });
@@ -287,7 +322,15 @@ impl CozzleApp {
 #[cfg(test)]
 mod tests {
     // Not a glob: it would bring in the UI library's own `test`.
-    use super::{Access, COMMANDS, access};
+    use super::{Access, COMMANDS, access, card_text};
+
+    #[test]
+    fn a_value_cannot_add_hide_or_reorder_card_text() {
+        assert_eq!(card_text("-l\n\n-c /tmp/x"), r"-l\u{a}\u{a}-c /tmp/x");
+        assert_eq!(card_text("a\u{2028}b\u{202e}c\u{a0}d\u{3164}"), r"a\u{2028}b\u{202e}c\u{a0}d\u{3164}");
+        assert_eq!(card_text("a b  c    d"), "a b  c␣␣␣␣d");
+        assert_eq!(card_text("/usr/bin/한글 'x'"), "/usr/bin/한글 'x'");
+    }
 
     #[test]
     fn every_command_has_one_class_and_unknown_ones_are_refused() {

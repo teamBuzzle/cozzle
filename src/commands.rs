@@ -503,14 +503,6 @@ impl CozzleApp {
             reply.try_send(Err("not allowed from a container".into())).ok();
             return;
         }
-        // Only commands with a class run (`cli_access`).
-        let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
-        if !words.is_empty()
-            && let Err(error) = cli_access::access(&words)
-        {
-            reply.try_send(Err(error)).ok();
-            return;
-        }
         let mut secret = request.secret;
         self.sync_split();
         // 셸의 탭 번호는 앱을 다시 켜면 낡는다. 호스트 터미널 번호를 아는 탭이 있으면 그쪽이 맞다.
@@ -520,6 +512,18 @@ impl CozzleApp {
         // tab's input key; `tab`/`term` alone can name any tab.
         let me = caller.filter(|&at| self.proves_tab(request.tab_key.as_deref(), at));
         self.audit_command(&request.args, caller, cx);
+        // Only commands with a class run (`cli_access`).
+        let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+        if !words.is_empty()
+            && let Err(error) = cli_access::access(&words)
+        {
+            if let Some(mut secret) = secret {
+                secret.wipe();
+            }
+            crate::audit::set_caller(None);
+            reply.try_send(Err(error)).ok();
+            return;
+        }
         let first_new = crate::workspace::Tab::next_id();
         let answer = match args.word(0) {
             Some("status") => Answer::Now(Ok(self.status_json(cx))),
@@ -533,7 +537,8 @@ impl CozzleApp {
                 Answer::Now(self.team_command(&args, me, window, cx))
             }
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
-            Some("settings") => self.settings_command(&args, caller, &reply, window, cx),
+            // Like `tab`: the card names the asking agent, and a project is written only from its own tab.
+            Some("settings") => self.settings_command(&args, me, &reply, window, cx),
             // Like `tab`: an eval grant belongs to a tab, so only a caller that proves its tab uses one.
             Some("debug") => {
                 self.debug_command(&args, me, caller, &reply, cx)
@@ -598,7 +603,9 @@ impl CozzleApp {
                 cx,
             )),
             Some("checkpoint") => {
-                match self.checkpoint_command(&args.words, args.flags.get("--prompt"), caller, &reply, cx) {
+                // A restore changes the project's files, so it comes only from a tab that proved itself.
+                let from = if args.word(1) == Some("restore") { me } else { caller };
+                match self.checkpoint_command(&args.words, args.flags.get("--prompt"), from, &reply, cx) {
                     Some(result) => Answer::Now(result),
                     None => Answer::Later,
                 }

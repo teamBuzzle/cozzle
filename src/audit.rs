@@ -183,7 +183,7 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
         } else if is_ref(a)
             || (!free_text && (a.parse::<u64>().is_ok() || KEYWORDS.contains(&a.as_str())))
             || (free_text && with_sub && i == 2 && is_target(&args[0], a))
-            // The setting's name, never its value.
+            // The setting's name.
             || (i == 2 && args[0] == "settings" && a.bytes().all(|b| b.is_ascii_alphabetic() || b == b'.'))
         {
             out.push(a.clone());

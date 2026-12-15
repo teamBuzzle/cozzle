@@ -811,7 +811,7 @@ impl CozzleApp {
             "key": self.own_ask_key(DEBUG_EVAL_KEY),
             "tool": tr_args("app.ask.card_debug_eval", &[("agent", &self.asker(caller_id, cx))]),
             // Escaped like the launch prompt: hidden characters and line breaks show.
-            "detail": config::shown(&expression),
+            "detail": super::cli_access::card_text(&expression),
             "questions": [],
             "rule": false,
             // Answered through the reply channel, not by typing into a terminal.

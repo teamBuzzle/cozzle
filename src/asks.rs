@@ -66,6 +66,21 @@ fn own_title(ask: &Ask) -> bool {
     per_tab(ask) || ask.key.starts_with(super::cli_access::APPROVE_KEY)
 }
 
+/// Whether cozzle raised the request (`receive_outside_ask` keeps hooks off these keys). Nothing else
+/// shows what it would do, so its card shows all of it.
+fn own(ask: &Ask) -> bool {
+    ask.key.starts_with(super::cli_access::OWN_KEYS)
+}
+
+/// How long a card must have been on top before it takes an answer other than "Deny". An agent can end
+/// the request above another one, so a click meant for the first would land on the second.
+const TOP_FOR: Duration = Duration::from_millis(700);
+
+/// `top` is the card on top and since when.
+fn settled(top: Option<(u64, std::time::Instant)>, seq: u64, now: std::time::Instant) -> bool {
+    top.is_some_and(|(s, since)| s == seq && now.duration_since(since) >= TOP_FOR)
+}
+
 /// How long a resolved key is remembered: a hook still running may ask again after its hold ends.
 const GONE_FOR: Duration =
     Duration::from_secs(agent_ask::HOLD.as_secs() + agent_ask::REASK.as_secs());
@@ -254,7 +269,11 @@ impl CozzleApp {
             cursor: None,
         });
         let target = tab.map(crate::notify::Target::Tab);
-        let buttons = self.asks.last().is_some_and(|a| self.answerable(a));
+        // A notification shows only the start of a long text, so that one is answered on the card.
+        let buttons = self
+            .asks
+            .last()
+            .is_some_and(|a| self.answerable(a) && !(own(&a.ask) && detail_overflows(&a.ask.detail)));
         let ask_id = buttons.then_some(seq);
         let kind = crate::settings::NotifyKind::NeedsInput;
         self.alert_full(target, title, body, false, ask_id, kind);
@@ -488,6 +507,9 @@ impl CozzleApp {
         let ready: Vec<bool> = shown.iter().map(|a| self.answerable(a) && self.keys_ready(a)).collect();
         let pending = shown[card_index(&ready)?];
         let seq = pending.seq;
+        if self.ask_top.get().is_none_or(|(top, _)| top != seq) {
+            self.ask_top.set(Some((seq, std::time::Instant::now())));
+        }
         let can = self.answerable_kind(pending);
         // Released, disconnected, or its prompt is not on the terminal: the buttons are off and the card
         // says to answer in the terminal, instead of taking clicks that `answer_ask` drops. Asked again
@@ -520,6 +542,9 @@ impl CozzleApp {
         };
         let answer =
             move |this: &mut Self, choice: Choice, window: &mut Window, cx: &mut Context<Self>| {
+                if choice != Choice::Deny && !settled(this.ask_top.get(), seq, std::time::Instant::now()) {
+                    return;
+                }
                 this.answer_ask(seq, choice, cx);
                 if this.ask_focus.is_focused(window) {
                     this.focus_active(window, cx);
@@ -551,7 +576,7 @@ impl CozzleApp {
                 );
             }
         } else if !ask.detail.is_empty() {
-            body = body.child(detail_block(&ask.detail));
+            body = body.child(detail_block(&ask.detail, !own(ask)));
         }
         if rows {
             let rows_el = ask.questions[0]
@@ -1070,14 +1095,15 @@ fn detail_overflows(text: &str) -> bool {
     lines > DETAIL_LINES
 }
 
-/// The command or file of a permission request: monospace, up to `DETAIL_LINES` lines, then a fade.
-fn detail_block(text: &str) -> Div {
-    let fade = detail_overflows(text);
+/// The command or file of a permission request: monospace. `clip` shows up to `DETAIL_LINES` lines, then
+/// a fade; without it the card scrolls through all of them.
+fn detail_block(text: &str, clip: bool) -> Div {
+    let fade = clip && detail_overflows(text);
     let bg = theme::background();
     div()
         .relative()
         .flex_none()
-        .max_h(px(DETAIL_LINE_H * DETAIL_LINES as f32 + 16.))
+        .when(clip, |d| d.max_h(px(DETAIL_LINE_H * DETAIL_LINES as f32 + 16.)))
         .overflow_hidden()
         .px(px(10.))
         .py(px(8.))
@@ -1156,9 +1182,9 @@ fn question_text(ask: &Ask) -> String {
 mod tests {
     // `super::*`는 앱 모듈의 이름(테스트 매크로 포함)을 끌고 와 `#[test]`를 가린다. 쓰는 것만 가져온다.
     use super::{
-        DEBUG_EVAL_KEY, PendingAsk, TAB_INPUT_KEY, Tick, answerable_kind, card_index,
+        DEBUG_EVAL_KEY, PendingAsk, TAB_INPUT_KEY, TOP_FOR, Tick, answerable_kind, card_index,
         detail_overflows, hook_answer, inbox_rows, keys_ready, may_send_keys, older_on_tab, option_rows, per_tab,
-        question_parts, question_text, same_process, step_cursor, sweep, tick,
+        question_parts, question_text, same_process, settled, step_cursor, sweep, tick,
     };
     use crate::agent_ask::{Ask, Choice, Question};
     use serde_json::Value;
@@ -1352,6 +1378,15 @@ mod tests {
         assert!(sweep(&mut asks, later + Duration::from_secs(1), |_| true, |_| None).is_empty());
         let expired = later + crate::agent_ask::REASK;
         assert_eq!(sweep(&mut asks, expired, |_| true, |_| None), [(1, "k1".to_owned())]);
+    }
+
+    #[test]
+    fn a_card_that_just_came_up_takes_no_approval() {
+        let shown = Instant::now();
+        assert!(!settled(Some((2, shown)), 2, shown + Duration::from_millis(300)), "it replaced another");
+        assert!(settled(Some((2, shown)), 2, shown + TOP_FOR));
+        assert!(!settled(Some((1, shown)), 2, shown + TOP_FOR), "another card is on top");
+        assert!(!settled(None, 2, shown));
     }
 
     #[test]
