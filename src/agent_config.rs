@@ -1,44 +1,46 @@
-//! 워크스페이스에 걸린 Claude Code·Codex 구성(지침·설정·스킬·명령·규칙·MCP·플러그인)을 찾는다.
+//! Finds the configuration each agent reads in a workspace: instructions, settings, skills, commands,
+//! rules, MCP servers and plugins. Claude Code and Codex are read here; the other agents' places come
+//! from `agent_files::LAYOUTS`.
 //!
-//! 이름·설명·개수만 읽는다. 설정의 env 값, MCP 서버의 env·headers 같은 비밀값은 읽어도 내보내지 않는다.
+//! Only names, descriptions and counts leave this module. Values that can hold secrets (a setting's
+//! `env`, an MCP server's command, `env` or headers) are never shown.
 
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde_json::{Value, json};
 
+use crate::agent_cli;
+use crate::agent_files::{Find, Homes, LAYOUTS};
 use crate::i18n::tr_args;
 
 /// 설명으로 보일 글자 수.
 const DETAIL_CHARS: usize = 140;
 /// 앞부분만 읽는다. 머리말(frontmatter)과 첫 줄이면 충분하다.
 const HEAD_BYTES: u64 = 8 * 1024;
+/// Larger settings files are not read.
+const MAX_JSON: u64 = 32 << 20;
 /// 하위 폴더의 지침 파일을 찾을 깊이와 살펴볼 폴더 수.
 const WALK_DEPTH: usize = 3;
 const WALK_DIRS: usize = 2000;
 const SKIP_DIRS: &[&str] = &["node_modules", "target", "dist", "build", "vendor", "out"];
 
+/// An agent, by its ID in `agent_cli::ALL`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-pub enum Tool {
-    Claude,
-    Codex,
-}
+pub struct Tool(pub &'static str);
 
 impl Tool {
-    pub fn label(self) -> &'static str {
-        match self {
-            Tool::Claude => "Claude Code",
-            Tool::Codex => "Codex",
-        }
-    }
+    pub const CLAUDE: Tool = Tool(agent_cli::CLAUDE);
+    pub const CODEX: Tool = Tool(agent_cli::CODEX);
 
-    fn key(self) -> &'static str {
-        match self {
-            Tool::Claude => "claude",
-            Tool::Codex => "codex",
-        }
+    /// The agent's name as the panel's tabs show it: without the words every command line tool shares.
+    pub fn label(self) -> &'static str {
+        let label = agent_cli::by_id(self.0).map_or(self.0, |cli| cli.label);
+        let label = label.strip_prefix("GitHub ").unwrap_or(label);
+        label.strip_suffix(" CLI").unwrap_or(label)
     }
 }
 
@@ -121,7 +123,7 @@ pub struct Item {
 impl Item {
     pub fn to_json(&self) -> Value {
         json!({
-            "tool": self.tool.key(),
+            "tool": self.tool.0,
             "kind": self.kind.key(),
             "scope": self.scope.key(),
             "name": self.name,
@@ -139,6 +141,8 @@ struct UserDirs {
     /// 사용자 범위 MCP 서버가 적힌 `.claude.json`.
     claude_json: PathBuf,
     managed: Vec<PathBuf>,
+    /// The other agents' folders.
+    others: Homes,
 }
 
 #[cfg(test)]
@@ -150,6 +154,7 @@ impl UserDirs {
             codex: home.join(".codex"),
             claude_json: home.join(".claude.json"),
             managed: Vec::new(),
+            others: Homes::plain(home),
         }
     }
 }
@@ -165,7 +170,8 @@ pub fn load_panel(root: &Path) -> Vec<Item> {
 }
 
 fn user_dirs() -> Option<UserDirs> {
-    crate::sessions::home_dir().map(|home| {
+    Homes::new().map(|others| {
+        let home = others.home.clone();
         let config = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty());
         let claude = crate::sessions::claude_dir(&home);
         UserDirs {
@@ -178,6 +184,7 @@ fn user_dirs() -> Option<UserDirs> {
             claude,
             managed: crate::sessions::claude_managed_settings(),
             home,
+            others,
         }
     })
 }
@@ -203,14 +210,26 @@ fn load_with(root: &Path, dirs: Option<&UserDirs>, panel: bool) -> Vec<Item> {
             Scope::Parent
         };
         for name in ["CLAUDE.md", "CLAUDE.local.md"] {
-            out.instructions(Tool::Claude, scope, dir.join(name));
+            out.instructions(Tool::CLAUDE, scope, dir.join(name));
         }
         // 홈의 `.claude/CLAUDE.md`는 아래에서 사용자 전역으로 읽는다.
         if Some(dir) != home {
-            out.instructions(Tool::Claude, scope, dir.join(".claude/CLAUDE.md"));
+            out.instructions(Tool::CLAUDE, scope, dir.join(".claude/CLAUDE.md"));
         }
         for name in ["AGENTS.md", "AGENTS.override.md"] {
-            out.instructions(Tool::Codex, scope, dir.join(name));
+            out.instructions(Tool::CODEX, scope, dir.join(name));
+        }
+        for layout in LAYOUTS {
+            let tool = Tool(layout.id);
+            if layout.agents_md {
+                out.instructions(tool, scope, dir.join("AGENTS.md"));
+            }
+            // At home the same folders are the user's own, read below.
+            if Some(dir) != home {
+                for (find, rel) in layout.project {
+                    out.find(tool, scope, *find, dir.join(rel));
+                }
+            }
         }
         if Some(dir) == home {
             continue;
@@ -218,12 +237,12 @@ fn load_with(root: &Path, dirs: Option<&UserDirs>, panel: bool) -> Vec<Item> {
         out.claude_dir(scope, &dir.join(".claude"));
         out.mcp_json(scope, &dir.join(".mcp.json"));
         out.codex_dir(scope, &dir.join(".codex"));
-        out.skills(Tool::Codex, scope, &dir.join(".agents/skills"));
+        out.skills(Tool::CODEX, scope, &dir.join(".agents/skills"));
     }
     out.walk_instructions();
     if let Some(dirs) = dirs {
         let claude = &dirs.claude;
-        out.instructions(Tool::Claude, Scope::User, claude.join("CLAUDE.md"));
+        out.instructions(Tool::CLAUDE, Scope::User, claude.join("CLAUDE.md"));
         out.claude_dir(Scope::User, claude);
         out.plugins(
             &claude.join("plugins/installed_plugins.json"),
@@ -234,10 +253,15 @@ fn load_with(root: &Path, dirs: Option<&UserDirs>, panel: bool) -> Vec<Item> {
             out.settings(Scope::Managed, path.clone());
         }
         let codex = &dirs.codex;
-        out.instructions(Tool::Codex, Scope::User, codex.join("AGENTS.md"));
+        out.instructions(Tool::CODEX, Scope::User, codex.join("AGENTS.md"));
         out.codex_dir(Scope::User, codex);
         out.codex_profiles(codex);
-        out.skills(Tool::Codex, Scope::User, &dirs.home.join(".agents/skills"));
+        out.skills(Tool::CODEX, Scope::User, &dirs.home.join(".agents/skills"));
+        for layout in LAYOUTS {
+            for (find, rel) in layout.user {
+                out.find(Tool(layout.id), Scope::User, *find, dirs.others.place(rel));
+            }
+        }
     }
     let mut seen = HashSet::new();
     let mut items = out.items;
@@ -309,6 +333,63 @@ impl Out {
         );
     }
 
+    /// One documented place of an agent from `LAYOUTS`.
+    fn find(&mut self, tool: Tool, scope: Scope, find: Find, path: PathBuf) {
+        match find {
+            Find::Instructions => self.instructions(tool, scope, path),
+            Find::Rules => self.rules(tool, scope, &path),
+            Find::Skills => self.skills(tool, scope, &path),
+            Find::Files(kind, ext) => self.files(tool, kind, scope, &path, ext),
+            Find::HookFiles => {
+                for file in sorted_entries(&path) {
+                    if file.extension().is_some_and(|e| e == "json") {
+                        self.json_settings(tool, scope, file, "");
+                    }
+                }
+            }
+            Find::Plain if path.is_file() => {
+                self.push(tool, Kind::Settings, scope, self.shown(&path), String::new(), path);
+            }
+            Find::Plain => {}
+            Find::Settings(servers) => self.json_settings(tool, scope, path, servers),
+            Find::Mcp(servers) => {
+                let names = read_json(&path).map(|v| keys(&v[servers])).unwrap_or_default();
+                self.servers(tool, scope, names, &path);
+            }
+            Find::Goose => {
+                let Some(text) = read_text(&path) else { return };
+                self.push(tool, Kind::Settings, scope, self.shown(&path), String::new(), path.clone());
+                self.servers(tool, scope, goose_extensions(&text), &path);
+            }
+        }
+    }
+
+    /// A JSON settings file of another agent: how many hooks it has, its hook events and the names of
+    /// its MCP servers. Nothing else in it is shown.
+    fn json_settings(&mut self, tool: Tool, scope: Scope, path: PathBuf, servers: &str) {
+        let Some(value) = read_json(&path) else {
+            return;
+        };
+        let names = keys(&value[servers]);
+        let mut parts = Vec::new();
+        if let Some(n) = hook_count(&value) {
+            parts.push(tr_args("agent.detail.hooks", &[("n", &n)]));
+        }
+        if !names.is_empty() {
+            parts.push(tr_args("agent.detail.mcp_count", &[("n", &names.len())]));
+        }
+        self.hooks(tool, scope, &value, &path);
+        self.push(tool, Kind::Settings, scope, self.shown(&path), parts.join(" · "), path.clone());
+        self.servers(tool, scope, names, &path);
+    }
+
+    fn servers(&mut self, tool: Tool, scope: Scope, names: Vec<String>, path: &Path) {
+        let shown = self.shown(path);
+        for name in names {
+            self.push(tool, Kind::Mcp, scope, name, shown.clone(), path.to_owned());
+        }
+    }
+
     /// 워크스페이스 아래 폴더의 CLAUDE.md·AGENTS.md. 숨은 폴더와 빌드 결과 폴더는 건너뛴다.
     fn walk_instructions(&mut self) {
         let mut stack = vec![(self.root.clone(), 0)];
@@ -320,10 +401,13 @@ impl Out {
             }
             if depth > 0 {
                 for name in ["CLAUDE.md", "CLAUDE.local.md"] {
-                    self.instructions(Tool::Claude, Scope::Project, dir.join(name));
+                    self.instructions(Tool::CLAUDE, Scope::Project, dir.join(name));
                 }
                 for name in ["AGENTS.md", "AGENTS.override.md"] {
-                    self.instructions(Tool::Codex, Scope::Project, dir.join(name));
+                    self.instructions(Tool::CODEX, Scope::Project, dir.join(name));
+                }
+                for (id, name) in [("gemini", "GEMINI.md"), ("qwen", "QWEN.md")] {
+                    self.instructions(Tool(id), Scope::Project, dir.join(name));
                 }
             }
             if depth == WALK_DEPTH {
@@ -346,18 +430,18 @@ impl Out {
         for name in ["settings.json", "settings.local.json"] {
             self.settings(scope, dir.join(name));
         }
-        self.skills(Tool::Claude, scope, &dir.join("skills"));
-        self.markdown_files(Tool::Claude, Kind::Command, scope, &dir.join("commands"));
-        self.markdown_files(Tool::Claude, Kind::Agent, scope, &dir.join("agents"));
+        self.skills(Tool::CLAUDE, scope, &dir.join("skills"));
+        self.markdown_files(Tool::CLAUDE, Kind::Command, scope, &dir.join("commands"));
+        self.markdown_files(Tool::CLAUDE, Kind::Agent, scope, &dir.join("agents"));
         self.markdown_files(
-            Tool::Claude,
+            Tool::CLAUDE,
             Kind::OutputStyle,
             scope,
             &dir.join("output-styles"),
         );
         self.workflows(scope, &dir.join("workflows"));
         self.agent_memory(scope, &dir.join("agent-memory"));
-        self.rules(Tool::Claude, scope, &dir.join("rules"));
+        self.rules(Tool::CLAUDE, scope, &dir.join("rules"));
     }
 
     /// `workflows/<이름>.js`. 세션에서 `/<이름>`으로 실행한다.
@@ -372,7 +456,7 @@ impl Out {
                 .to_string_lossy()
                 .into_owned();
             let detail = first_line(head(&file).trim_start_matches(['/', '*', ' ']));
-            self.push(Tool::Claude, Kind::Workflow, scope, name, detail, file);
+            self.push(Tool::CLAUDE, Kind::Workflow, scope, name, detail, file);
         }
     }
 
@@ -389,7 +473,7 @@ impl Out {
                 .to_string_lossy()
                 .into_owned();
             let detail = first_line(&head(&file));
-            self.push(Tool::Claude, Kind::Memory, scope, name, detail, file);
+            self.push(Tool::CLAUDE, Kind::Memory, scope, name, detail, file);
         }
     }
 
@@ -411,7 +495,7 @@ impl Out {
         ] {
             for name in servers.as_object().into_iter().flat_map(|o| o.keys()) {
                 self.push(
-                    Tool::Claude,
+                    Tool::CLAUDE,
                     Kind::Mcp,
                     scope,
                     name.clone(),
@@ -445,7 +529,7 @@ impl Out {
             };
             let shown = self.shown(&file);
             self.push(
-                Tool::Codex,
+                Tool::CODEX,
                 Kind::Settings,
                 Scope::User,
                 shown,
@@ -461,9 +545,9 @@ impl Out {
         }
         self.codex_config(scope, dir.join("config.toml"));
         self.codex_hooks(scope, dir.join("hooks.json"));
-        self.markdown_files(Tool::Codex, Kind::Prompt, scope, &dir.join("prompts"));
-        self.skills(Tool::Codex, scope, &dir.join("skills"));
-        self.rules(Tool::Codex, scope, &dir.join("rules"));
+        self.markdown_files(Tool::CODEX, Kind::Prompt, scope, &dir.join("prompts"));
+        self.skills(Tool::CODEX, scope, &dir.join("skills"));
+        self.rules(Tool::CODEX, scope, &dir.join("rules"));
     }
 
     /// settings.json 요약. env는 키 이름만 적고 값은 읽지 않는다.
@@ -499,9 +583,9 @@ impl Out {
             parts.push(tr_args("agent.detail.plugins", &[("n", &plugins.len())]));
         }
         let name = self.shown(&path);
-        self.hooks(Tool::Claude, scope, &value, &path);
+        self.hooks(Tool::CLAUDE, scope, &value, &path);
         self.push(
-            Tool::Claude,
+            Tool::CLAUDE,
             Kind::Settings,
             scope,
             name,
@@ -542,10 +626,10 @@ impl Out {
         let Some(total) = hook_count(&value) else {
             return;
         };
-        self.hooks(Tool::Codex, scope, &value, &path);
+        self.hooks(Tool::CODEX, scope, &value, &path);
         let name = self.shown(&path);
         self.push(
-            Tool::Codex,
+            Tool::CODEX,
             Kind::Settings,
             scope,
             name,
@@ -566,7 +650,7 @@ impl Out {
             .flat_map(|o| o.keys())
         {
             self.push(
-                Tool::Claude,
+                Tool::CLAUDE,
                 Kind::Mcp,
                 scope,
                 name.clone(),
@@ -584,7 +668,7 @@ impl Out {
         let enabled = read_json(settings).map(|s| s["enabledPlugins"].clone());
         for (name, installs) in value["plugins"].as_object().into_iter().flatten() {
             self.push(
-                Tool::Claude,
+                Tool::CLAUDE,
                 Kind::Plugin,
                 Scope::User,
                 name.clone(),
@@ -605,15 +689,15 @@ impl Out {
     /// 플러그인 폴더의 스킬·명령·서브에이전트는 `<플러그인>:<이름>`으로 부른다. MCP·훅은 이름 그대로.
     fn plugin_contents(&mut self, plugin: &str, dir: &Path) {
         let start = self.items.len();
-        self.skills(Tool::Claude, Scope::Plugin, &dir.join("skills"));
+        self.skills(Tool::CLAUDE, Scope::Plugin, &dir.join("skills"));
         self.markdown_files(
-            Tool::Claude,
+            Tool::CLAUDE,
             Kind::Command,
             Scope::Plugin,
             &dir.join("commands"),
         );
         self.markdown_files(
-            Tool::Claude,
+            Tool::CLAUDE,
             Kind::Agent,
             Scope::Plugin,
             &dir.join("agents"),
@@ -624,7 +708,7 @@ impl Out {
         self.mcp_json(Scope::Plugin, &dir.join(".mcp.json"));
         let hooks = dir.join("hooks/hooks.json");
         if let Some(value) = read_json(&hooks) {
-            self.hooks(Tool::Claude, Scope::Plugin, &value, &hooks);
+            self.hooks(Tool::CLAUDE, Scope::Plugin, &value, &hooks);
         }
     }
 
@@ -646,7 +730,7 @@ impl Out {
             ));
         }
         self.push(
-            Tool::Codex,
+            Tool::CODEX,
             Kind::Settings,
             scope,
             shown.clone(),
@@ -655,7 +739,7 @@ impl Out {
         );
         for name in config.mcp {
             self.push(
-                Tool::Codex,
+                Tool::CODEX,
                 Kind::Mcp,
                 scope,
                 name,
@@ -665,7 +749,7 @@ impl Out {
         }
         for name in config.plugins {
             self.push(
-                Tool::Codex,
+                Tool::CODEX,
                 Kind::Plugin,
                 scope,
                 name,
@@ -699,8 +783,14 @@ impl Out {
 
     /// 명령·에이전트·프롬프트: 폴더 안의 `.md` 파일 하나가 하나다.
     fn markdown_files(&mut self, tool: Tool, kind: Kind, scope: Scope, dir: &Path) {
+        self.files(tool, kind, scope, dir, "md");
+    }
+
+    /// One item per file with this extension. The description is the front matter's, or the
+    /// `description` of a TOML or JSON file.
+    fn files(&mut self, tool: Tool, kind: Kind, scope: Scope, dir: &Path, ext: &str) {
         for file in sorted_entries(dir) {
-            if file.extension().and_then(|e| e.to_str()) != Some("md") || !file.is_file() {
+            if file.extension().and_then(|e| e.to_str()) != Some(ext) || !file.is_file() {
                 continue;
             }
             let text = head(&file);
@@ -713,7 +803,10 @@ impl Out {
                 Kind::Agent => front_field(&text, "name").unwrap_or(stem),
                 _ => stem,
             };
-            let detail = front_field(&text, "description").unwrap_or_else(|| first_line(&text));
+            let detail = match ext {
+                "md" => front_field(&text, "description").unwrap_or_else(|| first_line(&text)),
+                _ => described(&text),
+            };
             self.push(tool, kind, scope, name, short(&detail), file);
         }
     }
@@ -889,7 +982,7 @@ pub fn section_rows<'a>(items: &'a [Item], tool: Tool, section: Section, query: 
         .collect();
     // The first wins. A user Claude Code skill beats a project one; elsewhere the project wins.
     of.sort_by_key(|i| {
-        let user_first = tool == Tool::Claude && i.kind == Kind::Skill;
+        let user_first = tool == Tool::CLAUDE && i.kind == Kind::Skill;
         match (i.scope, user_first) {
             (Scope::Managed, _) => 0,
             (Scope::User, true) | (Scope::Project, false) => 1,
@@ -990,8 +1083,94 @@ fn head(path: &Path) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+fn read_text(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_JSON {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+/// A JSON file, with comments allowed as several agents do.
 fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+    let text = read_text(path)?;
+    serde_json::from_str(&text)
+        .ok()
+        .or_else(|| crate::settings::parse_jsonc(&text).ok())
+}
+
+fn keys(value: &Value) -> Vec<String> {
+    value.as_object().into_iter().flat_map(|o| o.keys().cloned()).collect()
+}
+
+/// The names under `extensions:` in Goose's YAML settings: the keys one level in.
+fn goose_extensions(text: &str) -> Vec<String> {
+    text.lines()
+        .skip_while(|l| l.trim_end() != "extensions:")
+        .skip(1)
+        .take_while(|l| l.starts_with(' ') || l.trim().is_empty())
+        .filter_map(|l| l.strip_prefix("  ")?.strip_suffix(':'))
+        .filter(|name| !name.starts_with([' ', '-', '#']))
+        .map(|name| name.trim_matches(['"', '\'']).to_owned())
+        .collect()
+}
+
+/// `description = "..."` (TOML) or `"description": "..."` (JSON), when it is on one line.
+fn described(text: &str) -> String {
+    text.lines()
+        .find_map(|l| {
+            let rest = l.trim().trim_start_matches('"').strip_prefix("description")?;
+            let value = rest.trim_start_matches('"').trim_start().strip_prefix(['=', ':'])?;
+            Some(value.trim().trim_end_matches(',').trim_matches(['"', '\'']).to_owned())
+        })
+        .unwrap_or_default()
+}
+
+/// Whether this item shows that its agent is used here, not only that a shared file exists.
+/// `AGENTS.md` and `.agents` belong to no single agent, and skill installers fill the home folders of
+/// agents the user does not have.
+fn is_evidence(item: &Item) -> bool {
+    let shared_name = item
+        .path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with("AGENTS"));
+    let shared = item.path.iter().any(|part| part == ".agents");
+    !(shared && item.scope != Scope::User)
+        && !(shared_name && item.scope != Scope::User)
+        && !(item.kind == Kind::Skill && item.scope == Scope::User)
+}
+
+/// The agents the panel shows: allowed ones that run now, wrote a session on this computer, or have
+/// files of their own in the project or the home folder. Running agents come first, then the last
+/// used, then the table's order.
+pub fn tabs(
+    items: &[Item],
+    used: &[(Tool, SystemTime)],
+    running: &[Tool],
+    allowed: impl Fn(&str) -> bool,
+) -> Vec<Tool> {
+    let last = |tool: Tool| used.iter().find(|(t, _)| *t == tool).map(|(_, at)| *at);
+    let mut tabs: Vec<Tool> = agent_cli::ALL
+        .iter()
+        .map(|cli| Tool(cli.id))
+        .filter(|t| allowed(t.0))
+        .filter(|t| {
+            running.contains(t)
+                || last(*t).is_some()
+                || items.iter().any(|i| i.tool == *t && is_evidence(i))
+        })
+        .collect();
+    tabs.sort_by_key(|t| (!running.contains(t), std::cmp::Reverse(last(*t))));
+    tabs
+}
+
+/// What `cozzle agent config` prints: the items of the agents with a tab, or of `only` one agent.
+pub fn load_for_cli(root: &Path, only: Option<&str>, running: &[Tool]) -> Vec<Item> {
+    let mut items = load(root);
+    let used = Homes::new().map(|h| crate::agent_files::last_used(&h, root)).unwrap_or_default();
+    let shown = tabs(&items, &used, running, |id| crate::policy::current().agent_allowed(id));
+    items.retain(|i| only.map_or(shown.contains(&i.tool), |id| i.tool.0 == id));
+    items
 }
 
 /// 머리말(`---`로 감싼 YAML)의 한 줄 값. `>`·`|`로 여러 줄에 쓴 값은 이어 붙인다.
@@ -1176,14 +1355,14 @@ mod tests {
         assert_eq!(find(Kind::Skill, "pr").detail, "PR 만들기");
         assert_eq!(find(Kind::Command, "fix").detail, "고친다");
         assert_eq!(find(Kind::Rule, "lock-in.mdc").detail, "내보내기 금지");
-        assert_eq!(find(Kind::Mcp, "linear").tool, Tool::Claude);
+        assert_eq!(find(Kind::Mcp, "linear").tool, Tool::CLAUDE);
         assert_eq!(find(Kind::Agent, "reviewer").scope, Scope::User);
         assert_eq!(find(Kind::Plugin, "ponytail@ponytail").scope, Scope::User);
         assert_eq!(
             find(Kind::Settings, "~/.codex/config.toml").detail,
             "모델 m · MCP 1개"
         );
-        assert_eq!(find(Kind::Prompt, "plan").tool, Tool::Codex);
+        assert_eq!(find(Kind::Prompt, "plan").tool, Tool::CODEX);
         assert_eq!(
             find(Kind::Settings, "~/.codex/fast.config.toml").detail,
             "프로필 fast · 모델 mini"
@@ -1248,7 +1427,7 @@ mod tests {
         );
 
         let items = load_with_home(&root, Some(&home), true);
-        let rows = |section| section_rows(&items, Tool::Claude, section, "");
+        let rows = |section| section_rows(&items, Tool::CLAUDE, section, "");
         let skills = rows(Section::Skills);
         assert_eq!(skills.len(), 2, "one pr + p:tidy");
         assert_eq!(skills[0].item.scope, Scope::User);
@@ -1266,16 +1445,83 @@ mod tests {
             ("PostToolUse", "Edit")
         );
         // The search keeps only matching names or details, in any case.
-        let found = section_rows(&items, Tool::Claude, Section::Skills, "TIDY");
+        let found = section_rows(&items, Tool::CLAUDE, Section::Skills, "TIDY");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].item.name, "p:tidy");
-        assert!(section_rows(&items, Tool::Claude, Section::Skills, "nothing-like-this").is_empty());
+        assert!(section_rows(&items, Tool::CLAUDE, Section::Skills, "nothing-like-this").is_empty());
         assert!(!format!("{items:?}").contains("sk-secret"));
         assert!(
             Section::ALL
                 .iter()
-                .all(|&s| section_rows(&items, Tool::Codex, s, "").is_empty())
+                .all(|&s| section_rows(&items, Tool::CODEX, s, "").is_empty())
         );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn reads_the_other_agents_by_name_only() {
+        let base = temp("others");
+        let home = base.join("home");
+        let root = home.join("shop");
+        write(root.join("AGENTS.md"), "# Shared");
+        write(root.join("GEMINI.md"), "# Gemini rules");
+        write(root.join("web/GEMINI.md"), "# Nested");
+        write(
+            root.join("opencode.jsonc"),
+            "{ // servers\n\"mcp\": {\"docs\": {\"environment\": {\"K\": \"sk-secret\"}},}}",
+        );
+        write(root.join(".cursor/rules/ui.mdc"), "---\ndescription: UI rules\n---\n");
+        write(root.join(".github/copilot-instructions.md"), "# Copilot rules");
+        write(
+            home.join(".gemini/settings.json"),
+            r#"{"hooks":{"AfterAgent":[{"hooks":[{"command":"sk-secret"}]}]},"mcpServers":{"files":{"env":{"K":"sk-secret"}}}}"#,
+        );
+        write(home.join(".gemini/commands/plan.toml"), "description = \"Plans\"\nprompt = \"x\"");
+        write(
+            home.join(".config/goose/config.yaml"),
+            "GOOSE_MODEL: x\nextensions:\n  developer:\n    enabled: true\n  docs:\n    envs:\n      K: sk-secret\nother: 1\n",
+        );
+        write(home.join(".kiro/agents/rev.json"), "{\n  \"description\": \"Reviews\",\n  \"prompt\": \"x\"\n}");
+        // A skill installer fills folders of agents the user does not have.
+        write(home.join(".config/crush/skills/pr/SKILL.md"), "---\nname: pr\n---\n");
+
+        let items = load_with_home(&root, Some(&home), true);
+        let find = |tool: &str, kind: Kind, name: &str| {
+            items
+                .iter()
+                .find(|i| i.tool.0 == tool && i.kind == kind && i.name == name)
+                .unwrap_or_else(|| panic!("no {tool} {name}: {items:#?}"))
+                .detail
+                .clone()
+        };
+        find("gemini", Kind::Instructions, "web/GEMINI.md");
+        find("gemini", Kind::Hook, "AfterAgent");
+        find("gemini", Kind::Mcp, "files");
+        assert_eq!(find("gemini", Kind::Command, "plan"), "Plans");
+        find("opencode", Kind::Mcp, "docs");
+        find("opencode", Kind::Instructions, "AGENTS.md");
+        assert_eq!(find("cursor-agent", Kind::Rule, "ui.mdc"), "UI rules");
+        find("goose", Kind::Mcp, "developer");
+        find("goose", Kind::Mcp, "docs");
+        assert_eq!(items.iter().filter(|i| i.tool.0 == "goose" && i.kind == Kind::Mcp).count(), 2);
+        assert_eq!(find("kiro-cli", Kind::Agent, "rev"), "Reviews");
+        assert!(!format!("{items:?}").contains("sk-secret"));
+
+        // `AGENTS.md` (Codex, Amp, Qwen Code…) and Crush's installed skill give no tab.
+        let ids = |running: &[Tool], used: &[(Tool, SystemTime)], deny: &str| {
+            tabs(&items, used, running, |id| id != deny).iter().map(|t| t.0).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(&[], &[], ""),
+            ["gemini", "opencode", "cursor-agent", "copilot", "goose", "kiro-cli"]
+        );
+        // Running first, then the last used; a forbidden agent has no tab.
+        let (old, new) = (SystemTime::UNIX_EPOCH, SystemTime::now());
+        assert_eq!(
+            ids(&[Tool("goose")], &[(Tool::CLAUDE, old), (Tool("copilot"), new)], "gemini"),
+            ["goose", "copilot", "claude", "opencode", "cursor-agent", "kiro-cli"]
+        );
+        assert!(tabs(&[], &[], &[], |_| true).is_empty());
         let _ = fs::remove_dir_all(base);
     }
 

@@ -15,6 +15,8 @@
   "agent.config.search": "Buscar configuração",
   "agent.config.skills": "Skills",
   "agent.config.subagents": "Subagentes",
+  "agent.tabs.empty": "Nenhum agente encontrado",
+  "agent.tabs.empty_hint": "Inicie um agente em um terminal e ele aparecerá aqui.",
   "agent.detail.default_mode": "Modo padrão {mode}",
   "agent.detail.hooks": "{n} hooks",
   "agent.detail.local": "{path} · Local",
