@@ -467,9 +467,15 @@ impl CefPage {
     pub fn go(&self, back: bool, expect: String) -> Navigation {
         let navigation = self.track(Some(&expect));
         self.0.asked.set(Some(Instant::now()));
-        if let Some(browser) = self.browser() {
-            if back { browser.go_back() } else { browser.go_forward() }
-        }
+        // The engine's own back and forward skip pages that were left without a real click, such as
+        // one an agent clicked through.
+        let this = self.clone();
+        self.call("Page.getNavigationHistory", &json!({}), move |answer| {
+            let answer = answer.ok().and_then(|a| serde_json::from_str::<Value>(&a).ok()).unwrap_or_default();
+            if let Some(id) = history_entry(&answer, back) {
+                this.call("Page.navigateToHistoryEntry", &json!({ "entryId": id }), |_| {});
+            }
+        });
         navigation
     }
 
@@ -750,10 +756,18 @@ fn find_navigation<'a>(navigations: impl Iterator<Item = Option<&'a str>>, url: 
     exact.or((!navigations.is_empty()).then_some(0))
 }
 
-/// The history entry next to `current`.
+/// The history entry next to `current`. The blank pages a tab starts with (`set_up`) do not count.
 fn step(urls: &[String], current: usize, back: bool) -> Option<&String> {
     let target = if back { current.checked_sub(1)? } else { current + 1 };
-    urls.get(target)
+    let is_start = urls.iter().take(target + 1).all(|url| url == "about:blank");
+    urls.get(target).filter(|_| !is_start)
+}
+
+/// The id of the entry next to the current one in a `Page.getNavigationHistory` answer.
+fn history_entry(answer: &Value, back: bool) -> Option<i64> {
+    let current = usize::try_from(answer["currentIndex"].as_u64()?).ok()?;
+    let target = if back { current.checked_sub(1)? } else { current + 1 };
+    answer["entries"].get(target)?["id"].as_i64()
 }
 
 /// Emulated size and scale for a zoomed page; None at the natural size.
@@ -956,8 +970,15 @@ wrap_dev_tools_message_observer! {
             _browser: Option<&mut Browser>,
             message: Option<&[u8]>,
         ) -> ::std::os::raw::c_int {
-            if let (Some(page), Some(message)) = (page(self.shared.id), message) {
-                page.received(message);
+            // Handled after this callback, in order: the engine drops calls made from inside it, and
+            // most answers and events lead to another call.
+            if let Some(message) = message.map(<[u8]>::to_vec) {
+                let id = self.shared.id;
+                cef_runtime::on_main(move || {
+                    if let Some(page) = page(id) {
+                        page.received(&message);
+                    }
+                });
             }
             // Handled here; the per-kind callbacks would lose which frame's target spoke.
             1
@@ -1489,6 +1510,11 @@ mod tests {
         assert_eq!(step(&urls, 1, false).map(String::as_str), Some("c"));
         assert_eq!(step(&urls, 0, true), None);
         assert_eq!(step(&urls, 2, false), None);
+        let started = ["about:blank", "about:blank", "a", "about:blank"].map(String::from);
+        assert_eq!(step(&started, 2, true), None);
+        assert_eq!(step(&started, 2, false).map(String::as_str), Some("about:blank"));
+        let answer = json!({ "currentIndex": 1, "entries": [{ "id": 4 }, { "id": 7 }] });
+        assert_eq!((history_entry(&answer, true), history_entry(&answer, false)), (Some(4), None));
     }
 
     #[test]

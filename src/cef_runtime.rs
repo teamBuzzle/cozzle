@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -45,6 +46,7 @@ thread_local! {
     /// the same name gets a new folder.
     static RETIRED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
     static HANDLING_EVENT: Cell<bool> = const { Cell::new(false) };
+    static PUMPING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether new browser tabs use Chromium: a developer switch, read once. There is no setting yet.
@@ -89,6 +91,8 @@ fn try_start() -> Result<(), String> {
     LOADED.get().cloned().unwrap_or_else(|| Err("the Chromium engine was not loaded at startup".into()))?;
     let profile = profile_dir().ok_or("no home folder for the Chromium profile")?;
     make_private_dir(&profile)?;
+    // With a link in the path the engine would silently keep the profile in memory.
+    let profile = profile.canonicalize().map_err(|e| format!("no Chromium profile folder: {e}"))?;
     add_engine_app_protocol()?;
     let text = |path: &Path| CefString::from(path.to_string_lossy().as_ref());
     let helper = frameworks.join(format!("{HELPER}.app/Contents/MacOS/{HELPER}"));
@@ -216,12 +220,26 @@ pub fn context(session: Option<&str>) -> Result<RequestContext, String> {
             let profile = profile_dir().ok_or("no home folder for the Chromium profile")?;
             let dir = RETIRED.with_borrow(|retired| session_dir(&profile, name, retired));
             make_private_dir(&dir)?;
+            let dir = dir.canonicalize().map_err(|e| format!("no folder for this session: {e}"))?;
             let settings = RequestContextSettings {
                 cache_path: CefString::from(dir.to_string_lossy().as_ref()),
                 persist_session_cookies: 1,
                 ..Default::default()
             };
-            request_context_create_context(Some(&settings), None)
+            let ready = Rc::new(Cell::new(false));
+            let mut handler = SessionHandler::new(ready.clone());
+            let context = request_context_create_context(Some(&settings), Some(&mut handler));
+            // The engine opens the store in steps of its own, and refuses a page in it before that.
+            const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
+            let deadline = Instant::now() + OPEN_TIMEOUT;
+            while !ready.get() {
+                if Instant::now() > deadline {
+                    return Err("the Chromium engine did not open the store of this session in time".into());
+                }
+                pump();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            context
         }
     };
     let context = context.ok_or("the Chromium engine made no store for this session")?;
@@ -299,6 +317,9 @@ const SWITCHES: &[(&str, &str)] = &[
     ("disable-renderer-backgrounding", ""),
     ("disable-background-timer-throttling", ""),
     ("disable-features", "MacWebContentsOcclusion"),
+    // Every new window becomes a tab or is dropped (`browser_cef::new_window`). An agent's click is no
+    // user gesture to the engine, so its blocker would drop those windows without a word.
+    ("disable-popup-blocking", ""),
     // Passkeys are refused in the page too (`browser_passkeys.js`).
     ("disable-blink-features", "WebAuth"),
 ];
@@ -350,9 +371,21 @@ wrap_browser_process_handler! {
     }
 }
 
+wrap_request_context_handler! {
+    struct SessionHandler {
+        ready: Rc<Cell<bool>>,
+    }
+
+    impl RequestContextHandler {
+        fn on_request_context_initialized(&self, _request_context: Option<&mut RequestContext>) {
+            self.ready.set(true);
+        }
+    }
+}
+
 /// Runs `work` on the main thread after the current event.
 pub fn on_main(work: impl FnOnce() + Send + 'static) {
-    on_main_after(Duration::ZERO, work);
+    dispatch2::DispatchQueue::main().exec_async(work);
 }
 
 fn on_main_after(delay: Duration, work: impl FnOnce() + Send + 'static) {
@@ -360,10 +393,14 @@ fn on_main_after(delay: Duration, work: impl FnOnce() + Send + 'static) {
     dispatch2::DispatchQueue::main().after(when, work).ok();
 }
 
+/// The engine's work can run the app's run loop (a menu, a drag), which must not start a second round
+/// inside the first; the slow tick picks up what that skips.
 fn pump() {
-    if !STOPPED.load(Ordering::Relaxed) {
-        do_message_loop_work();
+    if STOPPED.load(Ordering::Relaxed) || PUMPING.replace(true) {
+        return;
     }
+    do_message_loop_work();
+    PUMPING.set(false);
 }
 
 /// The engine does not always ask for the next pump (answers stalled without this), so it is also
