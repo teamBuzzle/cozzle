@@ -70,7 +70,7 @@ Animated GIF, WebP and PNG files play.
 | Actual size | **Actual Size** | `1` |
 | Move around | Drag or scroll | Arrow keys |
 
-The bar under the image shows the file name, format, dimensions, size and date changed. Click it to fold the details below it: title, description, author, copyright, keywords, date taken, location, camera, lens, exposure, color depth and color profile. Only details the file has are listed.
+The bar under the image shows the file name, format, dimensions, size and date changed. Click it to fold the details below it: title, description, author, copyright, keywords, date taken, location, camera, lens, exposure, color depth and color profile. Only details the file has are listed. [`cozzle media info <file>`](Cozzle-CLI.md#other-commands) prints them too.
 
 - An SVG opens as a picture. Choose **Edit** at the top right, or press `⇧⌘V` (`Ctrl+Shift+V`), to change its text. cozzle doesn't run scripts in an SVG or load files it points to. An SVG that takes too much memory or time isn't previewed; use **Edit** for it.
 - When another program changes the file, the picture updates.

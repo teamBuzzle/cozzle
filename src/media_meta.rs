@@ -117,9 +117,11 @@ fn ascii(entry: &Entry) -> Option<String> {
 fn utf16(entry: &Entry) -> Option<String> {
     let units: Vec<u16> = entry
         .value
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .take(MAX_TEXT)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .map(|b| u16::from_le_bytes(*b))
         .take_while(|u| *u != 0)
         .collect();
     clean(&String::from_utf16_lossy(&units))
@@ -171,6 +173,12 @@ fn location(tiff: &Tiff, gps: &[Entry]) -> Option<String> {
 
 fn present<const N: usize>(fields: [(&'static str, Option<String>); N]) -> Fields {
     fields.into_iter().filter_map(|(name, value)| Some((name, value?))).collect()
+}
+
+/// What a tag of a TIFF file's first picture holds.
+pub fn tiff_tag(data: &[u8], tag: u16) -> Option<&[u8]> {
+    let tiff = Tiff::new(data)?;
+    tiff.entries(tiff.u32(data, 4)? as usize).into_iter().find(|e| e.tag == tag).map(|e| e.value)
 }
 
 /// What the EXIF block (or TIFF file) says about the picture.
@@ -266,7 +274,7 @@ pub fn profile_name(icc: &[u8]) -> Option<String> {
         b"mluc" => {
             let (length, at) = (word(tag, 20)?, word(tag, 24)?);
             let text = tag.get(at..at.checked_add(length)?)?;
-            let units: Vec<u16> = text.chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])).collect();
+            let units: Vec<u16> = text.as_chunks::<2>().0.iter().map(|b| u16::from_be_bytes(*b)).collect();
             clean(&String::from_utf16_lossy(&units))
         }
         _ => None,

@@ -105,6 +105,30 @@ pub fn load(path: &Path) -> Loaded {
     Loaded { details, picture }
 }
 
+/// `cozzle media info <file>`, for files inside the workspace at `root`.
+pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value, String> {
+    let [action, file] = words else { return Err("media info <file>".into()) };
+    if action != "info" {
+        return Err("media info <file>".into());
+    }
+    let path = dunce::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
+    let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
+    if !path.starts_with(&root) {
+        return Err(format!("{file} is outside this workspace"));
+    }
+    if !is_media(&path) {
+        return Err(format!("{file} is not an image file cozzle can show"));
+    }
+    let loaded = load(&path);
+    let mut out = serde_json::Map::new();
+    out.insert("file".into(), path.to_string_lossy().into());
+    out.extend(loaded.details.into_iter().map(|(name, value)| (name.to_owned(), value.into())));
+    if let Err(problem) = loaded.picture {
+        out.insert("problem".into(), problem.text().into());
+    }
+    Ok(out.into())
+}
+
 /// Facts first, then what describes the picture, then how it was taken.
 const ORDER: [&str; 16] = [
     "format", "dimensions", "size", "modified", "title", "description", "author", "copyright", "keywords", "date_taken",
@@ -228,18 +252,20 @@ fn animation(format: ImageFormat, bytes: &[u8]) -> Option<Vec<Frame>> {
 }
 
 fn describe(decoder: &mut impl ImageDecoder, format: ImageFormat, bytes: &[u8], details: &mut Fields) {
-    let exif = match format {
-        // A TIFF file is itself the structure EXIF uses.
-        ImageFormat::Tiff => Some(bytes.to_vec()),
-        _ => decoder.exif_metadata().ok().flatten(),
+    // A TIFF file is itself the structure EXIF uses, and its decoder refuses to read the others.
+    let (exif, xmp, profile) = if format == ImageFormat::Tiff {
+        let tag = |tag| meta::tiff_tag(bytes, tag).map(<[u8]>::to_vec);
+        (Some(bytes.to_vec()), tag(0x02bc), tag(0x8773))
+    } else {
+        let exif = decoder.exif_metadata().ok().flatten();
+        (exif, decoder.xmp_metadata().ok().flatten(), decoder.icc_profile().ok().flatten())
     };
-    if let Some(xmp) = decoder.xmp_metadata().ok().flatten() {
+    if let Some(xmp) = xmp {
         meta::merge(details, meta::xmp(&xmp));
     }
     if let Some(exif) = exif {
         meta::merge(details, meta::exif(&exif));
     }
-    let profile = decoder.icc_profile().ok().flatten();
     details.extend(profile.as_deref().and_then(meta::profile_name).map(|name| ("profile", name)));
 }
 
@@ -606,6 +632,28 @@ pub mod tests {
         let picture = dir.load("a.svg", svg.as_bytes()).picture.expect("draws");
         assert_eq!((picture.width, picture.height), (10., 20.));
         assert!(picture.image.as_bytes(0).expect("one frame").iter().all(|b| *b == 0), "nothing from red.png");
+    }
+
+    #[test]
+    fn a_small_file_cannot_unpack_into_endless_memory() {
+        // Honest headers with almost no data behind them: 60000 x 60000 in a file of a few bytes.
+        let dir = Folder::new();
+        let mut png = encoded(ImageFormat::Png, 1, 1);
+        png[16..20].copy_from_slice(&60_000u32.to_be_bytes());
+        png[20..24].copy_from_slice(&60_000u32.to_be_bytes());
+        let check = crc(&png[12..29]).to_be_bytes();
+        png[29..33].copy_from_slice(&check);
+        let loaded = dir.load("a.png", &png);
+        assert_eq!(loaded.picture.err(), Some(Problem::TooLarge));
+        let mut gif = encoded(ImageFormat::Gif, 1, 1);
+        gif[6..10].copy_from_slice(&[0xff; 4]);
+        assert_eq!(dir.load("a.gif", &gif).picture.err(), Some(Problem::TooLarge));
+    }
+
+    fn crc(data: &[u8]) -> u32 {
+        !data.iter().fold(!0, |crc, byte| {
+            (0..8).fold(crc ^ u32::from(*byte), |crc, _| if crc & 1 == 1 { crc >> 1 ^ 0xedb8_8320 } else { crc >> 1 })
+        })
     }
 
     #[test]

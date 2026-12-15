@@ -355,6 +355,7 @@ The agent guide tells agents not to edit settings files and to ask the user inst
 
 ```
 cozzle search <query>                  # git grep in this workspace (path, line, text)
+cozzle media info <file>               # details of an image in this workspace (format, dimensions, size, camera, location, ...)
 cozzle diagnostics [--file <path>] [--severity error|warning]  # problems of files open in editor tabs (file, line, column, severity, source, message)
 cozzle checkpoint list                 # agent turn checkpoints of this workspace (id, tab key, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # files changed since (status A|D|M, path)

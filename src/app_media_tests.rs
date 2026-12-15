@@ -70,6 +70,15 @@ fn an_image_opens_in_a_viewer_from_the_cli(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_cli_reads_details_of_files_in_the_workspace(cx: &mut TestAppContext) {
+    let (dir, other) = (Folder::new(), Folder::new());
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let mut info = |file: PathBuf| app.command(cx, None, &["media", "info", file.to_str().expect("utf-8 temp path")]);
+    assert_eq!(info(dir.picture("a.png", 30, 20)).expect("reads")["dimensions"], "30 × 20");
+    assert!(info(other.picture("a.png", 30, 20)).unwrap_err().contains("outside"));
+}
+
+#[gpui_kit::test]
 fn a_damaged_image_says_so_in_its_tab(cx: &mut TestAppContext) {
     let dir = Folder::new();
     let file = dir.0.join("bad.png");

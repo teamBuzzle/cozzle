@@ -580,6 +580,11 @@ impl CozzleApp {
                     later(move || search_json(&root, &query), &reply, cx)
                 }
             },
+            Some("media") => {
+                let root = self.workspaces[self.caller_workspace(caller)].root.clone();
+                let words = args.words[1..].to_vec();
+                later(move || crate::media::command(&words, &root), &reply, cx)
+            }
             Some("git") => self.git_command(&args, caller, reply.clone(), cx),
             Some("diagnostics") => Answer::Now(self.diagnostics_command(
                 args.flags.get("--file").map(String::as_str),
