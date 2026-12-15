@@ -170,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn values_are_cut_and_oversized_ones_give_no_rows() {
+    fn values_are_cut_and_oversized_ones_never_arrive() {
         let dir = Temp::new("big");
         if !dir.make(
             "create table sessions(id, title);
@@ -179,9 +179,12 @@ mod tests {
             return;
         }
         assert_eq!(dir.rows()[0]["title"].as_str().map(str::len), Some(200));
-        // A value over the 16 MB limit fails the query.
-        dir.make("insert into sessions values('b', printf('%.*c', 20000000, 'x'));");
-        assert!(dir.rows().is_empty());
+        // Some SQLite versions cut a value over the 16 MB limit, others refuse the query.
+        assert!(dir.make("insert into sessions values('b', printf('%.*c', 20000000, 'x'));"));
+        assert!(dir.rows().iter().all(|r| r["title"].as_str().is_some_and(|t| t.len() <= 200)));
+        // Asked for whole, it never reaches the app.
+        let path = dir.0.join("p/.crush/crush.db");
+        assert_eq!(run(&path, "select title from sessions", DEADLINE, MAX_OUTPUT), None);
     }
 
     #[test]
