@@ -1,5 +1,6 @@
-// Windows 릴리스 빌드는 창 앱으로 띄워 뒤에 콘솔 창이 같이 뜨지 않게 한다.
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// The Windows release build is a windowed app, so no console window opens behind it. The test program
+// stays a console one: `background::tests` starts it to see what console a child gets.
+#![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
 // Code behind macOS-only features (browser dialogs, containers, remote control paths) is unused on
 // Linux and Windows; CI runs Clippy with -D warnings on all three.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
