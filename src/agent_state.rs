@@ -837,7 +837,7 @@ pub fn holds_work(agent: bool, state: Option<&State>, program: bool) -> bool {
 /// Linux sleep inhibitor held while process `pid` lives. Killing the returned child releases it,
 /// and it also ends by itself when `pid` exits, like `caffeinate -w` on macOS.
 pub fn linux_inhibit(what: &str, pid: u32) -> std::process::Command {
-    let mut command = std::process::Command::new("systemd-inhibit");
+    let mut command = crate::background::command("systemd-inhibit");
     command
         .arg(format!("--what={what}"))
         .args(["--who=cozzle", "--why=Agents are working", "/bin/sh", "-c"])
@@ -852,7 +852,7 @@ pub fn linux_inhibit(what: &str, pid: u32) -> std::process::Command {
 pub fn windows_awake(display: bool, pid: u32) -> std::process::Command {
     // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, plus ES_DISPLAY_REQUIRED.
     let flags: u32 = if display { 0x8000_0003 } else { 0x8000_0001 };
-    let mut command = std::process::Command::new("powershell");
+    let mut command = crate::background::command("powershell");
     command
         .args([
             "-NoProfile",
@@ -866,9 +866,6 @@ pub fn windows_awake(display: bool, pid: u32) -> std::process::Command {
             ),
         ])
         .env("COZZLE_PID", pid.to_string());
-    // CREATE_NO_WINDOW: no console window flashes up from a windowless process.
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
     command
 }
 

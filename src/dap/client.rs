@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -83,7 +83,7 @@ impl Client {
         events: mpsc::Sender<(String, Value)>,
     ) -> Result<Arc<Client>, String> {
         let (program, args) = command.split_first().ok_or("no adapter command")?;
-        let mut child = Command::new(program)
+        let mut child = crate::background::command(program)
             .args(args)
             .current_dir(cwd)
             .env("PATH", path_env)

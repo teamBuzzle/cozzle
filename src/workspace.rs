@@ -659,12 +659,12 @@ pub fn git_at(dir: &Path) -> Command {
     let target = crate::remote::locate(dir)
         .filter(|_| crate::policy::current().remote_workspaces());
     if let (Some(target), Some(cli)) = (target, crate::git_ops::cli_path()) {
-        let mut command = Command::new(cli);
+        let mut command = crate::background::command(cli);
         command.args(["remote-git", &target.destination()]);
         command.arg("-C").arg(dir);
         return command;
     }
-    let mut command = Command::new("git");
+    let mut command = crate::background::command("git");
     command.arg("-C").arg(dir);
     command
 }
@@ -1163,9 +1163,29 @@ pub struct Repo {
 
 /// dir이 들어 있는 저장소의 맨 위. dir과 같은 표기로 돌려준다. 저장소 밖이면 None.
 pub fn repo_top(dir: &Path) -> Option<PathBuf> {
+    if !may_be_in_repo(dir) {
+        return None;
+    }
     let prefix = git(dir, &["rev-parse", "--show-prefix"])?;
     let depth = Path::new(prefix.trim_end()).components().count();
     dir.ancestors().nth(depth).map(Path::to_path_buf)
+}
+
+/// Whether git could find a repository from `dir`, judged from file names alone. The panels ask every
+/// few seconds, so a folder outside any repository must not cost a git process each time, while a
+/// later `git init` or clone must show up on the next look. Only a "no" is final: `.git` (a folder,
+/// or a file in worktrees and submodules) or `HEAD` (a bare repository) in the folder or a parent
+/// still leaves the answer to git. So do a remote folder, which is not on this disk, and `GIT_DIR`,
+/// which names a repository from anywhere.
+fn may_be_in_repo(dir: &Path) -> bool {
+    if std::env::var_os("GIT_DIR").is_some() || crate::remote::locate(dir).is_some() {
+        return true;
+    }
+    // Git looks up from the real folder, so a link into a repository counts.
+    let real = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    real.ancestors().any(|d| {
+        [".git", "HEAD"].iter().any(|name| fs::symlink_metadata(d.join(name)).is_ok())
+    })
 }
 
 /// 폴더가 다룰 저장소들. 폴더가 저장소 안이면 그 저장소 하나, 아니면 하위에서 찾은 것들(경로 순).
@@ -1738,6 +1758,44 @@ mod tests {
         assert_eq!(find_repos(&dir.join("a/inner")), vec![dir.join("a")]);
         assert_eq!(rel_path(&dir, &dir.join("a")), "a");
         assert_eq!(rel_path(&dir.join("a/inner"), &dir.join("a")), ".");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_outside_repositories_is_known_without_git() {
+        let dir = std::env::temp_dir().join(format!("cozzle-ws-norepo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("plain/sub")).unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
+        let sub = dir.join("plain/sub");
+        if may_be_in_repo(&dir) {
+            return; // The temp folder itself is inside a repository.
+        }
+        assert!(!may_be_in_repo(&sub));
+        assert_eq!(repo_top(&sub), None);
+
+        // `git init` in a parent is seen on the next look, with nothing remembered in between.
+        git_result(&dir.join("plain"), &["init", "-q"]).unwrap();
+        assert_eq!(repo_top(&sub), Some(dir.join("plain")));
+
+        // A worktree has a `.git` file instead of a folder.
+        let id = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+        let commit = [&id[..], &["commit", "-q", "--allow-empty", "-m", "one"]].concat();
+        git_result(&dir.join("plain"), &commit).unwrap();
+        git_result(&dir.join("plain"), &["worktree", "add", "-q", "../tree"]).unwrap();
+        assert!(dir.join("tree/.git").is_file());
+        assert_eq!(repo_top(&dir.join("tree")), Some(dir.join("tree")));
+
+        // A bare repository has no `.git` at all; git answers for it as before.
+        git_result(&dir, &["init", "-q", "--bare", "bare"]).unwrap();
+        assert_eq!(repo_top(&dir.join("bare")), Some(dir.join("bare")));
+
+        // A link from outside into a repository: git looks up from where the link leads.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&sub, dir.join("link")).unwrap();
+            assert!(may_be_in_repo(&dir.join("link")));
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

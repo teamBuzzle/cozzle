@@ -3,6 +3,7 @@
 ## 2026-12-16
 
 * **Update**: File editor has a new section, **View an image**: image files open in a viewer with zoom and details, with a table of formats per system. Cozzle CLI lists `cozzle media info`. The mapped landing page (`docs/landing-map.md`) still needs the same facts.
+* **Note**: no page changed. On Windows, programs cozzle runs in the background (git, language servers, the update check) no longer open a console window, and a folder outside any Git repository no longer starts git every 3 seconds while the Files or Git panel is open. An SSH key passphrase or host key question during a background git command now goes to the program in `SSH_ASKPASS`, or the command fails with ssh's message; use an SSH agent, or connect once in a terminal.
 * **Update**: the feature behind `cozzle browser draw` is named Agent Browser Point (Korean: 에이전트 브라우저 포인트). README (8 languages): it is the first highlight and the first feature, and the badges moved under the tagline. Browser (EN and KO): the section has the new name.
 * **Fix**: no page text changed. On macOS the app blocked every `http://` page with App Transport Security (`NSURLErrorDomain -1022`) and left the browser tab blank, while Browser (EN and KO) already says `http://` addresses open as typed. `assets/macos/Info.plist` now exempts web content.
 

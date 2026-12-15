@@ -1,5 +1,7 @@
 //! The process that draws SVG files (`src/media_svg.rs`): it draws, and it gives up on hostile files.
 
+#![allow(clippy::disallowed_methods)] // see clippy.toml
+
 use std::io::Write as _;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};

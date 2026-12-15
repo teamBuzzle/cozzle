@@ -544,7 +544,7 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 fn unzip(zip: &Path, to: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let status = std::process::Command::new("/usr/bin/ditto")
+        let status = crate::background::command("/usr/bin/ditto")
             .args(["-x", "-k"])
             .arg(zip)
             .arg(to)
@@ -561,7 +561,7 @@ fn unzip(zip: &Path, to: &Path) -> Result<(), String> {
     {
         let root = std::env::var_os("SystemRoot").ok_or(tr("ext.error.unzip"))?;
         fs::create_dir_all(to).map_err(|e| e.to_string())?;
-        let status = std::process::Command::new(Path::new(&root).join("System32").join("tar.exe"))
+        let status = crate::background::command(Path::new(&root).join("System32").join("tar.exe"))
             .arg("-xf")
             .arg(zip)
             .arg("-C")

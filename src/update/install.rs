@@ -72,7 +72,7 @@ pub fn detect() -> Method {
     };
     let exe = dunce::canonicalize(&exe).unwrap_or(exe);
     if cfg!(windows) {
-        let listed = Command::new("winget")
+        let listed = crate::background::command("winget")
             .args(["list", "--id", WINGET_ID, "--exact"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -279,7 +279,7 @@ pub fn run(method: &Method, release: &Release, tx: &Tx) -> Result<Installed, Str
 fn run_logged(program: &Path, args: &[&str], tx: &Tx) -> Result<(), String> {
     use std::io::BufRead;
     step(tx, &format!("{} {}", program.display(), args.join(" ")));
-    let mut child = Command::new(program)
+    let mut child = crate::background::command(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -373,7 +373,7 @@ fn download_verified(release: &Release, tx: &Tx) -> Result<PathBuf, String> {
 }
 
 fn tool(program: &str, args: &[&str], path: &Path) -> std::io::Result<std::process::Output> {
-    Command::new(program).args(args).arg(path).output()
+    crate::background::command(program).args(args).arg(path).output()
 }
 
 /// 서명의 (팀 ID, 식별자). 서명이 없거나 ad-hoc이면 팀 ID는 None.
@@ -445,7 +445,7 @@ fn replace_app(app: &Path, release: &Release, tx: &Tx) -> Result<Installed, Stri
     let unpacked = work_dir()?.join(format!("unpacked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&unpacked);
     let result = (|| {
-        let ok = Command::new("/usr/bin/ditto")
+        let ok = crate::background::command("/usr/bin/ditto")
             .args(["-x", "-k"])
             .arg(&file)
             .arg(&unpacked)
@@ -492,7 +492,7 @@ fn swap(new: &Path, target: &Path) -> Result<Installed, String> {
     let staging = dir.join(format!(".cozzle-new-{pid}.app"));
     let old = dir.join(format!(".cozzle-old-{pid}.app"));
     let _ = std::fs::remove_dir_all(&staging);
-    let copied = Command::new("/usr/bin/ditto")
+    let copied = crate::background::command("/usr/bin/ditto")
         .arg(new)
         .arg(&staging)
         .status()
@@ -517,7 +517,7 @@ fn swap(new: &Path, target: &Path) -> Result<Installed, String> {
         let _ = std::fs::remove_dir_all(&old);
     }
     // 받은 파일 표시를 지워 처음 켤 때 Gatekeeper 경고가 다시 뜨지 않게 한다.
-    let _ = Command::new("/usr/bin/xattr")
+    let _ = crate::background::command("/usr/bin/xattr")
         .args(["-dr", "com.apple.quarantine"])
         .arg(&target)
         .status();
@@ -538,7 +538,7 @@ fn replace_binaries(dir: &Path, release: &Release, tx: &Tx) -> Result<Installed,
         let tar = std::env::var_os("SystemRoot")
             .filter(|_| cfg!(windows))
             .map_or_else(|| PathBuf::from("tar"), |root| PathBuf::from(root).join("System32\\tar.exe"));
-        let ok = Command::new(tar)
+        let ok = crate::background::command(tar)
             .arg("-xf")
             .arg(&file)
             .arg("-C")
@@ -681,6 +681,7 @@ impl Relaunch {
     /// 이 프로세스가 끝나기를 기다렸다가 새 앱을 띄우는 프로세스를 남긴다. 앱이 끝날 때 부른다.
     pub fn spawn(&self) {
         let pid = std::process::id().to_string();
+        #[allow(clippy::disallowed_methods, reason = "starts the app itself, which has its own window")]
         let mut command = if cfg!(windows) {
             let mut c = Command::new(&self.app);
             c.env_remove("COZZLE_TEST_UPDATE");

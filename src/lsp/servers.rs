@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -394,7 +394,7 @@ fn login_path() -> Vec<PathBuf> {
         return Vec::new();
     }
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-    let Ok(mut child) = Command::new(shell)
+    let Ok(mut child) = crate::background::command(shell)
         .args(["-ilc", &format!("printf '\\n{PATH_MARK}%s\\n' \"$PATH\"")])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -570,7 +570,7 @@ fn usable(path: &Path) -> bool {
         .entry(path.to_path_buf())
         .or_insert_with(|| {
             let name = path.file_name().unwrap_or_default();
-            Command::new(&real)
+            crate::background::command(&real)
                 .arg("which")
                 .arg(name)
                 .stdin(Stdio::null())

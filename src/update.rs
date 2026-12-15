@@ -6,7 +6,7 @@
 //! 파일 이름·크기를 검사한다. 릴리스 노트는 글자로만 그린다(링크를 열지 않는다).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use gpui_kit::prelude::FluentBuilder as _;
@@ -339,7 +339,7 @@ fn fetch_to(
         if !allowed_url(&url) {
             return Err(tr_args("update.error.blocked_url", &[("url", &url)]));
         }
-        let mut command = Command::new("curl");
+        let mut command = crate::background::command("curl");
         command
             .args(crate::proxy::curl_args())
             .args(["-sS", "--proto", proto, "--max-filesize"])
@@ -908,7 +908,7 @@ impl Updater {
     /// 소스 빌드에서: 설치된 앱을 연다. 지금 앱은 끄지 않는다.
     fn open_installed(&mut self, cx: &mut Context<Self>) {
         if let Some(app) = &self.installed_copy {
-            let _ = Command::new("/usr/bin/open")
+            let _ = crate::background::command("/usr/bin/open")
                 .arg("-n")
                 .arg(app)
                 .stdin(Stdio::null())

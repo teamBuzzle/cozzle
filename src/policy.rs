@@ -217,13 +217,8 @@ fn read() -> Value {
 fn read() -> Value {
     let reg = std::env::var_os("SystemRoot")
         .map_or_else(|| PathBuf::from("reg.exe"), |r| PathBuf::from(r).join(r"System32\reg.exe"));
-    let mut command = std::process::Command::new(reg);
+    let mut command = crate::background::command(reg);
     command.args(["query", WINDOWS_KEY]);
-    {
-        use std::os::windows::process::CommandExt as _;
-        // CREATE_NO_WINDOW: no console flashes when the app becomes active.
-        command.creation_flags(0x0800_0000);
-    }
     match command.output() {
         Ok(out) if out.status.success() => parse_reg(&String::from_utf8_lossy(&out.stdout)),
         _ => Value::Null,

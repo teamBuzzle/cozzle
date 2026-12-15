@@ -313,7 +313,7 @@ fn system_png(path: &Path, bytes: &[u8]) -> Result<Vec<u8>, Problem> {
     let dir = PrivateDir::new().map_err(failed)?;
     let (from, to) = (dir.0.join(format!("in.{}", extension(path))), dir.0.join("out.png"));
     std::fs::write(&from, bytes).map_err(failed)?;
-    let mut command = Command::new(tool);
+    let mut command = crate::background::command(tool);
     if is_mac {
         command.args(["-s", "format", "png"]).arg(&from).arg("--out").arg(&to);
     } else {

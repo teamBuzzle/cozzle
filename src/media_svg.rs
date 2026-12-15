@@ -5,7 +5,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -61,8 +61,8 @@ pub fn draw(path: &Path) -> Result<Drawing, Problem> {
     let dir = PrivateDir::new().map_err(failed)?;
     let out = dir.0.join("out");
     // On Linux an update may have replaced the file of the running app; this link still leads to it.
-    let app = if cfg!(target_os = "linux") { "/proc/self/exe".into() } else { std::env::current_exe().map_err(failed)? };
-    let mut command = Command::new(app);
+    let app: std::path::PathBuf = if cfg!(target_os = "linux") { "/proc/self/exe".into() } else { std::env::current_exe().map_err(failed)? };
+    let mut command = crate::background::command(app);
     command.arg(ARG).stdin(std::fs::File::open(path).map_err(failed)?);
     command.stdout(std::fs::File::create(&out).map_err(failed)?).stderr(Stdio::null());
     match run_for(&mut command, TIMEOUT * 2, &out).map_err(failed)? {

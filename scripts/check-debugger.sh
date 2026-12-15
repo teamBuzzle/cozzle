@@ -98,11 +98,10 @@ jq -e '.approved | length == 1' "$tmp/home/.config/cozzle/debug.json" >/dev/null
 [ -s "$tmp/env" ] || { echo "check-debugger: no terminal environment" >&2; exit 1; }
 . "$tmp/env"
 unset COZZLE_TERM
-export XDG_RUNTIME_DIR=$tmp/run
 # The CLI prints TOON (`key: value` lines).
-"$bin/cozzle-cli" debug status > "$tmp/out/cli-status.txt"
+"$app_cli" debug status > "$tmp/out/cli-status.txt"
 grep -q '^state: stopped$' "$tmp/out/cli-status.txt" || { cat "$tmp/out/cli-status.txt" >&2; fail "cozzle debug status" stopped; }
-"$bin/cozzle-cli" debug eval 'n * 2' > "$tmp/out/cli-eval.txt" 2>&1 &
+"$app_cli" debug eval 'n * 2' > "$tmp/out/cli-eval.txt" 2>&1 &
 eval_pid=$!
 sleep 2
 dump asking
@@ -123,10 +122,10 @@ finish() {
 press asking ask-session
 finish "$eval_pid"
 grep -q '^result: "*42"*$' "$tmp/out/cli-eval.txt" || { cat "$tmp/out/cli-eval.txt" >&2; fail "eval result" asking; }
-"$bin/cozzle-cli" debug eval 'n + 1' > "$tmp/out/cli-eval2.txt" 2>&1
+"$app_cli" debug eval 'n + 1' > "$tmp/out/cli-eval2.txt" 2>&1
 grep -q '^result: "*22"*$' "$tmp/out/cli-eval2.txt" || { cat "$tmp/out/cli-eval2.txt" >&2; fail "granted eval" asking; }
 # A caller that only names the tab, without its input key, does not get the grant.
-COZZLE_TAB_KEY= "$bin/cozzle-cli" debug eval 'n - 1' > "$tmp/out/cli-eval3.txt" 2>&1 &
+COZZLE_TAB_KEY= "$app_cli" debug eval 'n - 1' > "$tmp/out/cli-eval3.txt" 2>&1 &
 eval_pid=$!
 sleep 2
 dump unproven

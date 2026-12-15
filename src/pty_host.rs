@@ -614,7 +614,7 @@ impl Awake {
 /// 호스트가 끝나면 함께 끝나는 잠자기 막기. 화면은 꺼져도 되고 시스템만 깨워 둔다.
 fn start_awake() -> Option<std::process::Child> {
     let mut command = if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("caffeinate");
+        let mut c = crate::background::command("caffeinate");
         c.args(["-i", "-w", &std::process::id().to_string()]);
         c
     } else if cfg!(target_os = "linux") {
