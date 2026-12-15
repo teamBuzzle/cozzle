@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-16
+
+* **Update**: Reliability and Supply Chain (EN and KO): the reproducible-build job runs weekly and by hand, no longer on every push to `main`, because hosted macOS runners are scarce.
+
 ## 2026-12-15
 
 * **Fix**: Getting Started, Platform Support and Security and Privacy no longer mention winget, because the winget package is not published; the wording comes back when the manifest in `packaging/winget` is submitted. The landing pages dropped it too.

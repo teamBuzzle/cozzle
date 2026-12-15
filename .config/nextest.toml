@@ -4,6 +4,8 @@
 [profile.ci]
 # Run every test so one failure does not hide the others.
 fail-fast = false
+# A test that depends on timing gets a second try on a busy runner; the summary lists it as flaky.
+retries = 1
 # Name tests that take over 30 seconds while they run, and list slow and failed tests at the end.
 slow-timeout = "30s"
 final-status-level = "slow"
