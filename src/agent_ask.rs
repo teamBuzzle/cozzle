@@ -475,9 +475,12 @@ mod tests {
         for hooks in [hooks.clone(), hooks.iter().map(fixtures::with_unknown_field).collect()] {
             let bash = summarize(&hooks[3], false).unwrap();
             assert_eq!(
-                (bash.tool.as_str(), bash.detail.as_str(), bash.rule, bash.agent.as_deref()),
-                ("Bash", "cargo test date", true, None)
+                (bash.tool.as_str(), bash.brief.as_str(), bash.rules.as_str(), bash.agent.as_deref()),
+                ("Bash", "cargo test date", "Bash(cargo test:*) [localSettings]", None)
             );
+            // A field cozzle does not know yet is on the card too.
+            let new = hooks[3]["tool_input"].get("futureField").map_or(String::new(), |v| format!("\nfutureField: {v}"));
+            assert_eq!(bash.detail, format!("cargo test date{new}"));
             let ask = summarize(&hooks[6], false).unwrap();
             assert_eq!(ask.tool, "AskUserQuestion");
             assert_eq!(

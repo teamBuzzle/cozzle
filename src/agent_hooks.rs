@@ -692,7 +692,7 @@ mod tests {
         let write = request("qwen", "PermissionRequestWrite").unwrap();
         assert_eq!(
             crate::agent_ask::summarize(&write, true).unwrap().detail,
-            "/home/dev/example-app/src/health.ts"
+            "/home/dev/example-app/src/health.ts\ncontent:\nexport const ok = true;"
         );
         // A subagent's request keeps its id; questions stay in the terminal.
         assert_eq!(request("qwen", "SubagentPermissionRequest").unwrap()["agent_id"], "agent-7");
@@ -703,7 +703,7 @@ mod tests {
         let edit = request("copilot", "PermissionRequestEdit").unwrap();
         assert_eq!(
             crate::agent_ask::summarize(&edit, true).unwrap().detail,
-            "/home/dev/example-app/src/app.ts"
+            "/home/dev/example-app/src/app.ts\nnew_str: b\nold_str: a"
         );
         // An allow cannot approve a sandbox escape, so no card offers one.
         assert_eq!(request("copilot", "SandboxBypass"), None);
