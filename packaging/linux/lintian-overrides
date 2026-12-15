@@ -4,6 +4,8 @@
 # The hook forwarder is mounted into agent containers of any image (glibc or musl), so it must
 # be a static executable.
 cozzle: statically-linked-binary [usr/bin/cozzle-hook-linux-*]
+# The same on x86_64, where it is a static PIE and so looks like a shared library.
+cozzle: shared-library-lacks-prerequisites [usr/bin/cozzle-hook-linux-*]
 # Release builds keep their symbol table so that a crash report has function names.
 cozzle: unstripped-binary-or-object [usr/bin/cozzle]
 cozzle: unstripped-binary-or-object [usr/bin/cozzle-cli]
