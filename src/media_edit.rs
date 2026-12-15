@@ -108,10 +108,11 @@ fn field(name: &str) -> Result<&'static str> {
 }
 
 fn checked(name: &str, value: &str) -> Result<Option<String>> {
-    let Some(value) = meta::clean(value) else { return Ok(None) };
+    // Before `clean`, which cuts long text.
     if value.len() > MAX_VALUE {
         return Err(format!("{name} is longer than {MAX_VALUE} bytes"));
     }
+    let Some(value) = meta::clean(value) else { return Ok(None) };
     Ok(Some(match name {
         "date_taken" => date(&value).ok_or("date_taken must look like 2026-12-16 09:30:00")?,
         "keywords" => value.split(',').map(str::trim).filter(|k| !k.is_empty()).collect::<Vec<_>>().join(", "),

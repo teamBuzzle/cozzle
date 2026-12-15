@@ -15,7 +15,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -134,7 +133,7 @@ enum Got {
 
 /// curl로 GET. `-q`로 `~/.curlrc`를 읽지 않아 설정 파일의 헤더·토큰이 섞이지 않는다.
 fn get(url: &str, max: u64, accept: &str) -> Got {
-    let output = Command::new("curl")
+    let output = crate::background::command("curl")
         .args([
             "-q",
             "-s",
@@ -209,7 +208,7 @@ fn gh_api(path: &str) -> Option<Vec<u8>> {
         .chain(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from))
         .map(|dir| dir.join("gh"))
         .find(|p| p.is_file())?;
-    let mut child = Command::new(gh)
+    let mut child = crate::background::command(gh)
         .args(["api", "--method", "GET", "--", path])
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
@@ -496,6 +495,7 @@ fn md5_hex(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn lookups_are_deduplicated_and_failures_wait() {

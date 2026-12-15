@@ -285,7 +285,7 @@ pub fn is_rollout(path: &Path) -> bool {
 
 /// pid와 그 아래 모든 프로세스.
 fn with_children(pid: u32) -> Vec<u32> {
-    let table = std::process::Command::new("ps")
+    let table = crate::background::command("ps")
         .args(["-A", "-o", "pid=,ppid="])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -334,7 +334,7 @@ fn open_files(pids: &[u32]) -> Vec<PathBuf> {
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    std::process::Command::new("lsof")
+    crate::background::command("lsof")
         .args(["-n", "-P", "-a", "-p", &list, "-Fn"])
         .output()
         .map(|o| parse_lsof(&String::from_utf8_lossy(&o.stdout)))
@@ -372,7 +372,7 @@ pub fn claude_pid_session(info: &Value, cwd: &Path) -> Option<PathBuf> {
 
 /// 프로세스의 실행 인자(공백으로 나눈 것). 세션 번호처럼 공백이 없는 값을 찾는 데만 쓴다.
 pub fn process_args(pid: u32) -> Option<Vec<String>> {
-    let out = std::process::Command::new("ps")
+    let out = crate::background::command("ps")
         .args(["-o", "args=", "-p", &pid.to_string()])
         .output()
         .ok()?;

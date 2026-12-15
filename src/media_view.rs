@@ -40,6 +40,7 @@ enum State {
 
 pub struct MediaView {
     path: PathBuf,
+    window: AnyWindowHandle,
     state: State,
     details: Fields,
     /// None fits the pane.
@@ -70,6 +71,7 @@ impl MediaView {
         .detach();
         let mut view = Self {
             path: path.to_path_buf(),
+            window: window.window_handle(),
             state: State::Loading,
             details: Vec::new(),
             zoom: None,
@@ -80,7 +82,7 @@ impl MediaView {
             load: None,
             reports: None,
         };
-        view.reload(window, cx);
+        view.reload(cx);
         view
     }
 
@@ -93,7 +95,7 @@ impl MediaView {
     }
 
     /// Reads the file again. The old picture stays until the new one is ready.
-    pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
         let path = self.path.clone();
         // None is a video, which the player opens by itself.
         let work = cx.background_spawn(async move {
@@ -104,9 +106,12 @@ impl MediaView {
             let loaded = media::load(&path);
             (loaded.details, loaded.picture.map(Some))
         });
-        self.load = Some(cx.spawn_in(window, async move |this, cx| {
+        let window = self.window;
+        self.load = Some(cx.spawn(async move |this, cx| {
             let (details, picture) = work.await;
-            let _ = this.update_in(cx, |this, window, cx| this.show(details, picture, window, cx));
+            let _ = window.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| this.show(details, picture, window, cx))
+            });
         }));
     }
 
@@ -518,7 +523,14 @@ impl Render for MediaView {
         .absolute()
         .size_full();
         let body = match &self.state {
-            State::Loading => div().into_any_element(),
+            State::Loading => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(theme::text_muted())
+                .child(tr("media.loading"))
+                .into_any_element(),
             State::Ready(picture) => self.render_picture(picture, cx).into_any_element(),
             State::Playing(player) => div().size_full().child(player.view.clone()).into_any_element(),
             State::Failed(problem) => self.render_problem(problem, cx).into_any_element(),

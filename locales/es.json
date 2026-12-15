@@ -1320,6 +1320,7 @@
   "cli.ask_lost": "Se perdió la conexión con cozzle mientras se esperaba al usuario ({error}). Revisa la pestaña con `cozzle browser tabs` y vuelve a ejecutar el mismo `cozzle browser ask`.",
   "browser.session.badge": "Sesión aparte · {name}",
   "browser.session.tip": "Sesión aparte: {name}. Sus inicios de sesión no afectan a otras pestañas.",
+  "media.loading": "Cargando…",
   "media.problem.empty": "Este archivo está vacío",
   "media.problem.corrupt": "El archivo está dañado o no corresponde a su extensión",
   "media.problem.unsupported": "Este equipo no puede leer este formato",

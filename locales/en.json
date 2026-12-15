@@ -1320,6 +1320,7 @@
   "cli.ask_lost": "Lost the connection to cozzle while waiting for the user ({error}). Check the tab with `cozzle browser tabs`, then run the same `cozzle browser ask` again.",
   "browser.session.badge": "Separate login · {name}",
   "browser.session.tip": "Separate session: {name}. Its sign-ins don't affect other tabs.",
+  "media.loading": "Loading…",
   "media.problem.empty": "This file is empty",
   "media.problem.corrupt": "This file is damaged or isn't what its name says",
   "media.problem.unsupported": "This computer can't decode this format",
