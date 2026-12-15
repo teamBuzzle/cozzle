@@ -701,7 +701,7 @@ mod tests {
         let write = request("qwen", "PermissionRequestWrite").unwrap();
         assert_eq!(
             crate::agent_ask::summarize(&write, true).unwrap().detail,
-            "/home/dev/example-app/src/health.ts\ncontent:\nexport const ok = true;"
+            "/home/dev/example-app/src/health.ts\ncontent:\n  export const ok = true;"
         );
         // A subagent's request keeps its id; questions stay in the terminal.
         assert_eq!(request("qwen", "SubagentPermissionRequest").unwrap()["agent_id"], "agent-7");

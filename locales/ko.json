@@ -1304,6 +1304,7 @@
   "debug.start_hint": "F9로 중단점, F5로 시작",
   "app.ask.card_debug_eval": "{agent}가 디버거에서 식을 실행하려 해요",
   "app.ask.card_restore": "{agent}이(가) 체크포인트를 되돌리려 해요",
+  "app.ask.no_input": "입력 없음",
   "app.agent.answer_first": "에이전트가 답을 기다려요. 먼저 답해 주세요",
   "app.ask.scroll_to_allow": "끝까지 내려 보면 허용할 수 있어요",
   "app.ask.too_long": "너무 길어 다 보여줄 수 없어요. 터미널에서 답하세요",

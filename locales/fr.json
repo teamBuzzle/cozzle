@@ -1304,6 +1304,7 @@
   "debug.start_hint": "F9 place un point d’arrêt, F5 démarre",
   "app.ask.card_debug_eval": "{agent} veut évaluer dans le débogueur",
   "app.ask.card_restore": "{agent} veut restaurer un point de contrôle",
+  "app.ask.no_input": "Aucune entrée",
   "app.agent.answer_first": "L’agent attend votre réponse. Répondez-lui d’abord",
   "app.ask.scroll_to_allow": "Faites défiler jusqu’à la fin pour autoriser",
   "app.ask.too_long": "Trop long pour être affiché en entier. Répondez dans le terminal",

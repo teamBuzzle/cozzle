@@ -45,7 +45,10 @@ pub(super) fn card_text(text: &str) -> String {
     /// Spaces in a row that still read as a gap between words.
     const PLAIN_SPACES: usize = 2;
     /// Letters and symbols that draw nothing.
-    const BLANKS: [char; 5] = ['\u{115F}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{FFA0}'];
+    const BLANKS: [char; 8] =
+        ['\u{034F}', '\u{115F}', '\u{1160}', '\u{17B4}', '\u{17B5}', '\u{2800}', '\u{3164}', '\u{FFA0}'];
+    // Choose a variant of the character before them; mostly they change nothing.
+    let selector = |c| matches!(c, '\u{180B}'..='\u{180F}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0000}'..='\u{E0FFF}');
     let mut out = String::new();
     let mut spaces = 0;
     let end = |out: &mut String, spaces: usize| {
@@ -57,7 +60,7 @@ pub(super) fn card_text(text: &str) -> String {
             continue;
         }
         end(&mut out, std::mem::take(&mut spaces));
-        if c.is_whitespace() || BLANKS.contains(&c) {
+        if c.is_whitespace() || BLANKS.contains(&c) || selector(c) {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);
@@ -157,6 +160,7 @@ mod tests {
     fn a_value_cannot_add_hide_or_reorder_card_text() {
         assert_eq!(card_text("-l\n\n-c /tmp/x"), r"-l\u{a}\u{a}-c /tmp/x");
         assert_eq!(card_text("a\u{2028}b\u{202e}c\u{a0}d\u{3164}"), r"a\u{2028}b\u{202e}c\u{a0}d\u{3164}");
+        assert_eq!(card_text("a\u{fe00}b\u{e0101}c\u{34f}"), r"a\u{fe00}b\u{e0101}c\u{34f}");
         assert_eq!(card_text("a b  c    d"), "a b  c␣␣␣␣d");
         assert_eq!(card_text("/usr/bin/한글 'x'"), "/usr/bin/한글 'x'");
     }

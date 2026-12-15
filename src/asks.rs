@@ -19,6 +19,8 @@ pub(super) struct PendingAsk {
     held: std::time::Instant,
     /// 다시 묻기를 기다리는 끝.
     expire: Option<std::time::Instant>,
+    /// When the request came.
+    asked: std::time::Instant,
     /// Closed with ×: no card, but still pending (the agent keeps waiting in its terminal).
     hidden: bool,
     /// The tab's status showed `blocked` after this request came, so leaving it means the prompt is gone.
@@ -101,6 +103,10 @@ fn clean(ask: &mut Ask) {
         for (label, note) in &mut q.options {
             (*label, *note) = (shown_lines(label), shown_lines(note));
         }
+    }
+    // With nothing to show, the end of the text could never come into view.
+    if ask.detail.is_empty() && !ask.is_question() {
+        ask.detail = tr("app.ask.no_input").to_owned();
     }
     let name = ask.agent.as_deref().unwrap_or_default();
     if ask.tool.chars().count() + name.chars().count() > TITLE_MAX {
@@ -189,6 +195,20 @@ fn end_hook(a: &mut PendingAsk) {
 /// another's request. cozzle's own requests end only by an answer, by time or with their command.
 fn may_settle(a: &PendingAsk, from: usize) -> bool {
     a.tab == Some(from) && !a.ask.key.starts_with(super::approval::OWN_KEYS)
+}
+
+/// The terminal tab whose prompt belongs to this request, and when the request came.
+fn prompt_of(a: &PendingAsk) -> Option<(usize, std::time::Instant)> {
+    a.tab.filter(|_| !a.ask.background).map(|tab| (tab, a.asked))
+}
+
+/// Whether a prompt that was up at `since` may still be on tab `tab`: the terminal says it is, or the agent
+/// reports no state and the user has typed nothing there since.
+fn prompt_stays(tab: usize, since: std::time::Instant) -> bool {
+    match tab_status(tab) {
+        Some(state) => state == "blocked",
+        None => crate::term_activity::times(tab).typed.is_none_or(|at| at < since),
+    }
 }
 
 /// How a settled request is remembered. The tab is part of it, so one tab cannot end another's.
@@ -301,10 +321,9 @@ impl CozzleApp {
                 pending.expire = None;
                 return true;
             }
-            // The terminal may still show the prompt of the first one, so keys could answer the wrong one.
-            ask.truncated |= !ask.background;
-            let old = self.asks.remove(i).seq;
-            self.alerts.retain(|alert| alert.ask != Some(old));
+            let old = self.asks.remove(i);
+            self.doubt_prompts([&old].into_iter().filter_map(prompt_of).collect());
+            self.alerts.retain(|alert| alert.ask != Some(old.seq));
         }
         self.ask_seq += 1;
         let seq = self.ask_seq;
@@ -316,6 +335,7 @@ impl CozzleApp {
             reply: Some(reply),
             held: now,
             expire: None,
+            asked: now,
             hidden: false,
             seen_blocked: false,
             picked: Vec::new(),
@@ -366,6 +386,7 @@ impl CozzleApp {
 
     /// Every 0.25 s: drops requests that are no longer pending and releases long-held ones (`sweep`).
     pub(super) fn tick_asks(&mut self, cx: &mut Context<Self>) {
+        self.clear_doubts(cx);
         if self.asks.is_empty() {
             return;
         }
@@ -373,7 +394,10 @@ impl CozzleApp {
         let mut asks = std::mem::take(&mut self.asks);
         let prompts = |asks: &[PendingAsk]| asks.iter().filter(|a| a.seen_blocked).count();
         let before = prompts(&asks);
+        let waited: Vec<_> = asks.iter().filter_map(|a| Some((a.seq, prompt_of(a)?))).collect();
         let gone = sweep(&mut asks, now, |id| self.find_tab(id).is_some(), tab_status);
+        let ended = |seq: u64| gone.iter().any(|(s, _)| *s == seq);
+        self.doubt_prompts(waited.into_iter().filter(|(seq, _)| ended(*seq)).map(|(_, prompt)| prompt).collect());
         // A prompt came up in a terminal: its card's buttons turn on.
         if prompts(&asks) != before {
             cx.notify();
@@ -401,15 +425,36 @@ impl CozzleApp {
         let mine = |a: &PendingAsk| may_settle(a, tab) && settle.covers(&a.ask.key, true);
         let exact = self.asks.iter().any(mine);
         let mut gone = Vec::new();
+        let mut prompts = Vec::new();
         self.asks.retain_mut(|a| {
             if !may_settle(a, tab) || !settle.covers(&a.ask.key, exact) {
                 return true;
             }
             end_hook(a);
             gone.push((a.seq, gone_key(a.tab, &a.ask.key)));
+            prompts.extend(prompt_of(a));
             false
         });
+        self.doubt_prompts(prompts);
         self.forget_asks(gone, cx);
+    }
+
+    /// Requests that ended without an answer from the card. Where the prompt may still be up, the answer keys
+    /// of another request would land in it, so that tab is answered only in the terminal until it is gone.
+    fn doubt_prompts(&mut self, ended: Vec<(usize, std::time::Instant)>) {
+        let now = std::time::Instant::now();
+        let stays = ended.into_iter().filter(|(tab, asked)| prompt_stays(*tab, *asked));
+        self.ask_doubt.extend(stays.map(|(tab, _)| (tab, now)));
+    }
+
+    fn clear_doubts(&mut self, cx: &mut Context<Self>) {
+        let before = self.ask_doubt.len();
+        let mut doubts = std::mem::take(&mut self.ask_doubt);
+        doubts.retain(|tab, since| self.find_tab(*tab).is_some() && prompt_stays(*tab, *since));
+        self.ask_doubt = doubts;
+        if self.ask_doubt.len() != before {
+            cx.notify();
+        }
     }
 
     /// Requests that went: remember their keys (a running hook may ask again) and drop their
@@ -437,8 +482,12 @@ impl CozzleApp {
         self.forget_asks(vec![(seq, gone_key(pending.tab, &pending.ask.key))], cx);
     }
 
-    /// × on the card: hide it without answering. The request stays pending in its terminal and the inbox.
+    /// × on the card: hide it without answering. The request stays pending in its terminal and the inbox,
+    /// and `show_asks` brings it back. A request without a tab has neither, so × declines it.
     pub(super) fn dismiss_ask(&mut self, seq: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asks.iter().any(|a| a.seq == seq && a.tab.is_none()) {
+            self.answer_on_card(seq, Choice::Deny, window, cx);
+        }
         if let Some(pending) = self.asks.iter_mut().find(|a| a.seq == seq) {
             pending.hidden = true;
         }
@@ -446,6 +495,11 @@ impl CozzleApp {
             self.focus_active(window, cx);
         }
         cx.notify();
+    }
+
+    /// The user went to tab `tab` from a notification or the inbox: its closed cards come back.
+    pub(super) fn show_asks(&mut self, tab: usize) {
+        self.asks.iter_mut().filter(|a| a.tab == Some(tab)).for_each(|a| a.hidden = false);
     }
 
     /// 앱에서 답할 수 있는 종류인지. 같은 터미널에 더 오래된 프롬프트가 떠 있으면 키가 그쪽에 들어가니 답하지 않는다.
@@ -465,7 +519,9 @@ impl CozzleApp {
     /// Whether the terminal shows this request's prompt, as far as its status tells, so answer keys
     /// would land there. Background requests are answered through the hook and are always ready.
     fn keys_ready(&self, pending: &PendingAsk) -> bool {
-        pending.ask.background || keys_ready(pending.tab.and_then(tab_status).as_deref())
+        pending.ask.background
+            || (pending.tab.is_none_or(|tab| !self.ask_doubt.contains_key(&tab))
+                && keys_ready(pending.tab.and_then(tab_status).as_deref()))
     }
 
     /// As if the user read the whole card and then answered on it.
@@ -516,7 +572,9 @@ impl CozzleApp {
                 .tab
                 .and_then(crate::pty_client::program_status)
                 .map(|(state, _)| state);
-            if !may_send_keys(live(pending), self.other_on_tab(pending), status.as_deref()) {
+            if !self.keys_ready(pending)
+                || !may_send_keys(live(pending), self.other_on_tab(pending), status.as_deref())
+            {
                 return;
             }
             let Some(terminal) = pending
@@ -1389,6 +1447,7 @@ mod tests {
             reply: Some(reply),
             held: now,
             expire: None,
+            asked: now,
             hidden: false,
             seen_blocked: false,
             picked: Vec::new(),
@@ -1775,6 +1834,56 @@ mod ui_tests {
         age_card(&app, cx);
         allow_on_card(&app, cx, second);
         assert_eq!(answer(&two), "allow");
+    }
+
+    /// `ask-done` can come from anything in the tab, so it does not prove that the prompt is gone.
+    #[gpui_kit::test]
+    fn a_request_after_one_that_ended_unanswered_is_not_typed_into_its_prompt(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-doubt");
+        let (app, tab) = open(cx, &repo);
+        let (_, _real) = ask(&app, cx, tab, permission("s:claude:Bash:31"));
+        let done = json!({"session": "s", "agent": "claude", "tool": "Bash"}).to_string();
+        app.command(cx, Some(tab), &["ask-done", &done]).expect("ended");
+        let (seq, rx) = ask(&app, cx, tab, permission("s:claude:Read:32"));
+        age_card(&app, cx);
+        allow_on_card(&app, cx, seq);
+        assert!(rx.try_recv().is_err() && typed(tab).is_empty());
+        // Typing in the terminal answered the first one.
+        app.act(cx, move |a, _, cx| {
+            a.ask_doubt.remove(&tab);
+            cx.notify();
+        });
+        allow_on_card(&app, cx, seq);
+        assert_eq!(answer(&rx), "keys");
+    }
+
+    #[gpui_kit::test]
+    fn a_request_without_input_can_be_allowed(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-empty");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = own_request(&app, cx, tab, "");
+        age_card(&app, cx);
+        allow_on_card(&app, cx, seq);
+        assert_eq!(answer(&rx), "allow");
+    }
+
+    #[gpui_kit::test]
+    fn a_closed_card_comes_back_from_the_inbox_and_without_a_tab_it_declines(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-closed-card");
+        let (app, tab) = open(cx, &repo);
+        let (seq, _rx) = own_request(&app, cx, tab, "x");
+        app.act(cx, move |a, window, cx| a.dismiss_ask(seq, window, cx));
+        assert!(!card_shown(&app, cx, seq));
+        app.act(cx, move |a, window, cx| a.go_to(&crate::notify::Target::Tab(tab), window, cx));
+        assert!(card_shown(&app, cx, seq));
+        let (tx, rx) = smol::channel::unbounded();
+        let text = json!({"key": "cozzle-approve:b", "tool": "Use it?", "detail": "x", "questions": [],
+            "rule": false, "background": true, "truncated": false}).to_string();
+        app.act(cx, move |a, window, cx| {
+            a.receive_ask(Some(&text), None, tx, cx);
+            a.dismiss_ask(a.asks.last().expect("held").seq, window, cx);
+        });
+        assert_eq!(answer(&rx), "deny");
     }
 
     #[gpui_kit::test]
