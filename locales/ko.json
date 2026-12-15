@@ -1306,6 +1306,7 @@
   "app.ask.card_setting": "{agent}가 설정을 바꾸려 해요",
   "app.ask.new_value": "새 값: {value}",
   "app.ask.old_value": "지금 값: {value}",
+  "app.ask.scroll_to_allow": "끝까지 내려 보면 허용할 수 있어요",
   "app.alert.agent_setting": "{agent}가 설정을 바꿨어요",
   "app.editor_tools": "편집기 도구",
   "browser.ask.title": "{name}의 요청",

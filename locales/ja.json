@@ -1306,6 +1306,7 @@
   "app.ask.card_setting": "{agent} が設定を変更しようとしています",
   "app.ask.new_value": "新しい値: {value}",
   "app.ask.old_value": "現在の値: {value}",
+  "app.ask.scroll_to_allow": "最後までスクロールすると許可できます",
   "app.alert.agent_setting": "{agent} が設定を変更しました",
   "app.editor_tools": "エディタツール",
   "browser.ask.title": "{name}からの依頼",

@@ -1306,6 +1306,7 @@
   "app.ask.card_setting": "{agent} 想更改设置",
   "app.ask.new_value": "新值：{value}",
   "app.ask.old_value": "当前值：{value}",
+  "app.ask.scroll_to_allow": "滚动到底部后才能允许",
   "app.alert.agent_setting": "{agent} 更改了设置",
   "app.editor_tools": "编辑器工具",
   "browser.ask.title": "来自 {name} 的请求",

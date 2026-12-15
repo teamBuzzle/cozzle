@@ -1306,6 +1306,7 @@
   "app.ask.card_setting": "{agent} wants to change a setting",
   "app.ask.new_value": "New: {value}",
   "app.ask.old_value": "Now: {value}",
+  "app.ask.scroll_to_allow": "Scroll to the end to allow",
   "app.alert.agent_setting": "{agent} changed a setting",
   "app.editor_tools": "Editor Tools",
   "browser.ask.title": "Request from {name}",

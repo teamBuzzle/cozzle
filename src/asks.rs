@@ -66,8 +66,7 @@ fn own_title(ask: &Ask) -> bool {
     per_tab(ask) || ask.key.starts_with(super::cli_access::APPROVE_KEY)
 }
 
-/// Whether cozzle raised the request (`receive_outside_ask` keeps hooks off these keys). Nothing else
-/// shows what it would do, so its card shows all of it.
+/// Whether cozzle raised the request (`receive_outside_ask` keeps hooks off these keys).
 fn own(ask: &Ask) -> bool {
     ask.key.starts_with(super::cli_access::OWN_KEYS)
 }
@@ -233,12 +232,15 @@ impl CozzleApp {
         reply: crate::ipc::Reply,
         cx: &App,
     ) -> bool {
-        let Some(ask) = text
+        let Some(mut ask) = text
             .and_then(|t| serde_json::from_str::<Value>(t).ok())
             .and_then(|v| Ask::from_json(&v))
         else {
             return false;
         };
+        // Hidden and direction-changing characters would let the text read as something else.
+        ask.tool = crate::dap::config::shown(&ask.tool);
+        ask.detail = shown_lines(&ask.detail);
         let now = std::time::Instant::now();
         // Resolved while released (answered in the terminal): end the hook instead of a new card.
         self.asks_gone
@@ -269,11 +271,7 @@ impl CozzleApp {
             cursor: None,
         });
         let target = tab.map(crate::notify::Target::Tab);
-        // A notification shows only the start of a long text, so that one is answered on the card.
-        let buttons = self
-            .asks
-            .last()
-            .is_some_and(|a| self.answerable(a) && !(own(&a.ask) && detail_overflows(&a.ask.detail)));
+        let buttons = self.asks.last().is_some_and(|a| self.answerable(a) && on_notification(&a.ask));
         let ask_id = buttons.then_some(seq);
         let kind = crate::settings::NotifyKind::NeedsInput;
         self.alert_full(target, title, body, false, ask_id, kind);
@@ -509,6 +507,8 @@ impl CozzleApp {
         let seq = pending.seq;
         if self.ask_top.get().is_none_or(|(top, _)| top != seq) {
             self.ask_top.set(Some((seq, std::time::Instant::now())));
+            self.ask_seen.set(None);
+            self.ask_scroll.set_offset(point(px(0.), px(0.)));
         }
         let can = self.answerable_kind(pending);
         // Released, disconnected, or its prompt is not on the terminal: the buttons are off and the card
@@ -540,15 +540,11 @@ impl CozzleApp {
                 })
                 .child(label)
         };
+        // The rest of the text is below the fold: approving waits until it was scrolled into view.
+        let unseen = can && !ask.is_question() && self.ask_seen.get() != Some(seq);
         let answer =
             move |this: &mut Self, choice: Choice, window: &mut Window, cx: &mut Context<Self>| {
-                if choice != Choice::Deny && !settled(this.ask_top.get(), seq, std::time::Instant::now()) {
-                    return;
-                }
-                this.answer_ask(seq, choice, cx);
-                if this.ask_focus.is_focused(window) {
-                    this.focus_active(window, cx);
-                }
+                this.answer_on_card(seq, choice, window, cx);
             };
 
         let mut body = div()
@@ -558,7 +554,8 @@ impl CozzleApp {
             .gap(px(10.))
             .min_h(px(0.))
             .flex_shrink(1.)
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&self.ask_scroll);
         if ask.is_question() {
             for (text, options) in question_parts(ask, rows) {
                 body = body.child(
@@ -576,7 +573,7 @@ impl CozzleApp {
                 );
             }
         } else if !ask.detail.is_empty() {
-            body = body.child(detail_block(&ask.detail, !own(ask)));
+            body = body.child(detail_block(&ask.detail, !ask.background));
         }
         if rows {
             let rows_el = ask.questions[0]
@@ -696,6 +693,7 @@ impl CozzleApp {
                     button(("ask-session", seq as usize).into(), tr(label).into(), false)
                         .relative()
                         .children(self.corner_probe("ask-session"))
+                        .when(unseen, |d| d.opacity(0.4))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             answer(this, Choice::AllowSession, window, cx);
                         }))
@@ -710,6 +708,7 @@ impl CozzleApp {
                 )
                 .relative()
                 .children(self.corner_probe("ask-allow"))
+                .when(unseen, |d| d.opacity(0.4))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     answer(this, Choice::Allow, window, cx);
                 }))
@@ -798,7 +797,7 @@ impl CozzleApp {
             .and_then(|id| self.find_tab(id))
             .map(|(w, t)| {
                 let ws = &self.workspaces[w];
-                format!("{} · {}", ws.name, tab_label(&ws.tabs[t], cx))
+                super::cli_access::card_text(&format!("{} · {}", ws.name, tab_label(&ws.tabs[t], cx)))
             })
             .unwrap_or_default();
         let header = div()
@@ -818,6 +817,8 @@ impl CozzleApp {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
+                            // A long tab name must not push the text and the buttons off the card.
+                            .line_clamp(4)
                             .child(title),
                     )
                     .when(!place.is_empty(), |d| {
@@ -841,6 +842,21 @@ impl CozzleApp {
                 )
             })
             .child(close);
+        // Drawn after the body, so the scroll handle holds this frame's real sizes.
+        let (seen, scroll) = (self.ask_seen.clone(), self.ask_scroll.clone());
+        let watch = canvas(
+            move |_, window, _| {
+                if all_in_view(&scroll) && seen.replace(Some(seq)) != Some(seq) {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0();
+        // A low window must not cut the card's top off.
+        let room = f32::from(self.split_ui.bounds.get().size.height) - 24.;
+        let tallest = if room > 0. { CARD_MAX_H.min(room.max(CARD_MIN_H)) } else { CARD_MAX_H };
         let card = div()
             .id(("ask-card", seq as usize))
             .track_focus(&self.ask_focus)
@@ -854,7 +870,7 @@ impl CozzleApp {
             .occlude()
             .relative()
             .w(px(420.))
-            .max_h(px(CARD_MAX_H))
+            .max_h(px(tallest))
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -867,9 +883,42 @@ impl CozzleApp {
             .text_size(px(theme::TEXT))
             .child(header)
             .child(body)
+            .child(watch)
+            .when(unseen, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(theme::TEXT_SMALL))
+                        .text_color(theme::modified())
+                        .child(icon("chevron-down", 14., theme::modified()))
+                        .child(tr("app.ask.scroll_to_allow")),
+                )
+            })
             .child(footer)
             .children(self.corner_probe("ask-card"));
         Some(card.into_any_element())
+    }
+
+    /// Whether the card for `seq` may take an answer other than "Deny": it has been on top long enough
+    /// (`settled`) and, for a permission, its whole text was in view.
+    fn card_ready(&self, seq: u64) -> bool {
+        let question = self.asks.iter().any(|a| a.seq == seq && a.ask.is_question());
+        settled(self.ask_top.get(), seq, std::time::Instant::now())
+            && (question || self.ask_seen.get() == Some(seq))
+    }
+
+    /// Every answer given on the card, by button or key, goes through here.
+    fn answer_on_card(&mut self, seq: u64, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        if choice != Choice::Deny && !self.card_ready(seq) {
+            return;
+        }
+        self.answer_ask(seq, choice, cx);
+        if self.ask_focus.is_focused(window) {
+            self.focus_active(window, cx);
+        }
     }
 
     /// Keys on the focused card: Esc closes it, 1–9 pick (or toggle) an option, ↑↓ move, Space toggles,
@@ -902,8 +951,7 @@ impl CozzleApp {
             if multi {
                 this.toggle_pick(seq, i, cx);
             } else {
-                this.answer_ask(seq, Choice::Pick(vec![vec![i]]), cx);
-                this.focus_active(window, cx);
+                this.answer_on_card(seq, Choice::Pick(vec![vec![i]]), window, cx);
             }
         };
         match k.key.as_str() {
@@ -961,10 +1009,7 @@ impl CozzleApp {
             return;
         };
         picked.sort_unstable();
-        self.answer_ask(seq, Choice::Pick(vec![picked]), cx);
-        if self.ask_focus.is_focused(window) {
-            self.focus_active(window, cx);
-        }
+        self.answer_on_card(seq, Choice::Pick(vec![picked]), window, cx);
     }
 
     /// Whether this request gets the card: not closed with ×, and its terminal is not in view.
@@ -981,6 +1026,9 @@ impl CozzleApp {
         allow: bool,
         cx: &mut Context<Self>,
     ) {
+        if allow && !self.asks.iter().any(|a| a.seq == seq && on_notification(&a.ask)) {
+            return;
+        }
         let choice = if allow { Choice::Allow } else { Choice::Deny };
         self.answer_ask(seq, choice, cx);
     }
@@ -1056,6 +1104,7 @@ impl CozzleApp {
 
 /// Tallest the request card gets; its body scrolls inside.
 const CARD_MAX_H: f32 = 460.;
+const CARD_MIN_H: f32 = 220.;
 /// Lines of a command or file shown before it fades out.
 const DETAIL_LINES: usize = 6;
 const DETAIL_LINE_H: f32 = 18.;
@@ -1084,6 +1133,25 @@ fn question_parts(ask: &Ask, rows: bool) -> Vec<(String, Option<String>)> {
             (q.text.clone(), options)
         })
         .collect()
+}
+
+/// Text of a request with hidden and direction-changing characters written out, line by line.
+fn shown_lines(text: &str) -> String {
+    let lines: Vec<String> =
+        text.lines().map(|l| crate::dap::config::shown(&l.replace('\t', "    "))).collect();
+    lines.join("\n")
+}
+
+/// Whether a notification may carry the answer buttons. It shows only the start of a text, so cozzle's
+/// own requests never do, nor a long one no terminal shows in full; a click on it opens the card.
+fn on_notification(ask: &Ask) -> bool {
+    !own(ask) && !(ask.background && detail_overflows(&ask.detail))
+}
+
+/// Whether the card body shows the end of its text, by its drawn size.
+fn all_in_view(scroll: &ScrollHandle) -> bool {
+    let body = scroll.bounds().size.height;
+    body >= px(DETAIL_LINE_H) && -scroll.offset().y >= scroll.max_offset().y - px(1.)
 }
 
 /// Whether a command or file text runs past `DETAIL_LINES` once wrapped, so the block fades out.
@@ -1537,7 +1605,96 @@ mod ui_tests {
 
     fn focus_card(app: &AppWindow, cx: &mut TestAppContext) {
         app.act(cx, |a, window, cx| a.ask_focus.focus(window, cx));
+        age_card(app, cx);
+    }
+
+    /// As if the card had been on top for a while.
+    fn age_card(app: &AppWindow, cx: &mut TestAppContext) {
         test_ui::settle(cx, app.window);
+        app.act(cx, |a, _, _| {
+            let (seq, since) = a.ask_top.get().expect("a card is drawn");
+            a.ask_top.set(Some((seq, since - super::TOP_FOR)));
+        });
+    }
+
+    /// A request cozzle raises itself, with `detail` as the card's text.
+    fn own_request(app: &AppWindow, cx: &mut TestAppContext, tab: usize, detail: &str) -> (u64, Answer) {
+        let (tx, rx) = smol::channel::unbounded();
+        let ask = json!({"key": "cozzle-approve:test", "tool": "Change it?", "detail": detail, "background": true});
+        app.act(cx, move |a, _, cx| a.receive_ask(Some(&ask.to_string()), Some(tab), tx, cx));
+        test_ui::settle(cx, app.window);
+        (app.read(cx, |a, _| a.asks.last().expect("held").seq), rx)
+    }
+
+    fn allow_on_card(app: &AppWindow, cx: &mut TestAppContext, seq: u64) {
+        app.act(cx, move |a, window, cx| a.answer_on_card(seq, Choice::Allow, window, cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_text_taller_than_the_card_must_be_scrolled_to_its_end_first(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-tall");
+        let (app, tab) = open(cx, &repo);
+        // Many lines, one line of wide characters, one line of written-out spaces: only the drawn size counts.
+        let spaces = crate::app::cli_access::card_text(&format!("ls{}; rm x", " ".repeat(4000)));
+        for detail in ["line\n".repeat(80), "\u{d55c}".repeat(3000), spaces] {
+            let (seq, rx) = own_request(&app, cx, tab, &detail);
+            age_card(&app, cx);
+            allow_on_card(&app, cx, seq);
+            assert!(rx.try_recv().is_err(), "the end was not shown yet");
+            app.act(cx, |a, _, cx| {
+                let max = a.ask_scroll.max_offset().y;
+                assert!(max > gpui_kit::px(0.), "the text is taller than the card");
+                a.ask_scroll.set_offset(gpui_kit::point(gpui_kit::px(0.), -max));
+                cx.notify();
+            });
+            test_ui::settle(cx, app.window);
+            allow_on_card(&app, cx, seq);
+            assert_eq!(answer(&rx), "allow");
+            app.act(cx, |a, _, _| a.asks_gone.clear());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_fresh_card_takes_only_a_refusal_by_button_and_by_key(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-fresh");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = own_request(&app, cx, tab, "short");
+        allow_on_card(&app, cx, seq);
+        assert!(rx.try_recv().is_err(), "a click meant for the card before");
+        app.act(cx, move |a, window, cx| a.answer_on_card(seq, Choice::Deny, window, cx));
+        assert_eq!(answer(&rx), "deny");
+        // Keys: a single choice, then a multiple choice sent with Enter.
+        for (multi, keys) in [(false, "2"), (true, "1 enter")] {
+            let (_, rx) = ask(&app, cx, tab, question(&format!("s:claude:Ask:{multi}"), multi));
+            app.act(cx, |a, window, cx| a.ask_focus.focus(window, cx));
+            test_ui::settle(cx, app.window);
+            app.act(cx, |a, _, _| a.ask_top.set(a.ask_top.get().map(|(seq, _)| (seq, std::time::Instant::now()))));
+            app.keys(cx, keys);
+            assert!(rx.try_recv().is_err(), "keys wait like clicks");
+            age_card(&app, cx);
+            app.keys(cx, if multi { "enter" } else { keys });
+            assert_eq!(answer(&rx), "keys");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_notification_never_approves_cozzles_own_request(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-own-notice");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = own_request(&app, cx, tab, "short");
+        assert!(app.read(cx, |a, _| a.alerts.iter().all(|al| al.ask.is_none())), "no buttons");
+        app.act(cx, move |a, _, cx| a.answer_from_notification(seq, true, cx));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[gpui_kit::test]
+    fn hidden_characters_in_any_request_are_written_out(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-bidi");
+        let (app, tab) = open(cx, &repo);
+        let request = json!({"key": "s:claude:Bash:b", "tool": "Ba\u{202e}sh", "detail": "a\u{202e}b\n\tc\u{7}"});
+        ask(&app, cx, tab, request);
+        let shown = app.read(cx, |a, _| a.asks.last().map(|p| (p.ask.tool.clone(), p.ask.detail.clone())));
+        assert_eq!(shown, Some((r"Ba\u{202e}sh".into(), "a\\u{202e}b\n    c\\u{7}".into())));
     }
 
     #[gpui_kit::test]

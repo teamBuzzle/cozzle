@@ -279,6 +279,9 @@ pub struct CozzleApp {
     own_asks: u64,
     /// The request card on top and since when (`asks::settled`).
     ask_top: std::cell::Cell<Option<(u64, std::time::Instant)>>,
+    /// The request whose text was visible to its end on the card, and the card body's scroll.
+    ask_seen: std::rc::Rc<std::cell::Cell<Option<u64>>>,
+    ask_scroll: gpui_kit::ScrollHandle,
     /// Keys of requests that resolved lately, so a hook that asks again gets no new card.
     asks_gone: Vec<(String, std::time::Instant)>,
     /// The request card, focusable so Esc closes it.
@@ -765,6 +768,8 @@ impl CozzleApp {
             ask_seq: 0,
             own_asks: 0,
             ask_top: Default::default(),
+            ask_seen: Default::default(),
+            ask_scroll: Default::default(),
             asks_gone: Vec::new(),
             ask_focus: cx.focus_handle(),
             corner_probes: Default::default(),

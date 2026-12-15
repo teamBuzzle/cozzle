@@ -290,7 +290,7 @@ impl CozzleApp {
             self.workspaces.iter().flat_map(|ws| ws.tabs.iter().map(|t| t.id)).collect();
         self.tab_grants.retain(|(c, t)| alive.contains(c) && alive.contains(t));
         let gate = self.input_gate(me, w, t);
-        let (actor, _) = crate::audit::caller();
+        let actor = super::cli_access::proved_actor(caller_id);
         let root = self.workspaces[caller.map_or(w, |(cw, _)| cw)].root.clone();
         // Typed text stays out of the log, like the `cli` event's redacted arguments.
         let audit = move |decision: &str| {

@@ -208,6 +208,15 @@ pub(super) fn card_text(text: &str) -> String {
     out
 }
 
+/// Who the audit log names for a request from proved tab `caller`. A command that did not prove its tab
+/// is nobody's, not the user's and not the tab's it names.
+pub(super) fn proved_actor(caller: Option<usize>) -> Value {
+    match caller {
+        Some(_) => crate::audit::caller().0,
+        None => json!({ "kind": "unknown" }),
+    }
+}
+
 /// What the card says: `title` is the whole sentence, `lines` the exact effect. `what` names the action
 /// in the audit log, so it holds no user text.
 pub(super) struct Approval {
@@ -263,11 +272,7 @@ impl CozzleApp {
             "background": true,
         })
         .to_string();
-        // A command that did not prove its tab is nobody's, not the user's.
-        let actor = match caller {
-            Some(_) => crate::audit::caller().0,
-            None => json!({ "kind": "unknown" }),
-        };
+        let actor = proved_actor(caller);
         let root = caller.and_then(|id| self.find_tab(id)).map(|(w, _)| self.workspaces[w].root.clone());
         let audit = move |decision: &str| {
             let detail = json!({ "what": approval.what, "decision": decision });

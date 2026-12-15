@@ -321,6 +321,8 @@ impl CozzleApp {
                 let answer = answer.as_ref().and_then(|v| v["answer"].as_str());
                 let go_on = this
                     .update(cx, |this, cx| match answer {
+                        // The command was stopped: restore nothing.
+                        Some("allow") if reply.is_closed() => false,
                         Some("allow") => {
                             this.restore_checkpoint(
                                 root.clone(),
