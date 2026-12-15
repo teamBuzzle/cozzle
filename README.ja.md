@@ -4,6 +4,18 @@
 
 <h3 align="center">Web 開発者のための ADE</h3>
 
+<p align="center">
+  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://codecov.io/gh/teamBuzzle/cozzle"><img src="https://codecov.io/gh/teamBuzzle/cozzle/graph/badge.svg" alt="Test coverage"></a>
+  <a href="https://api.reuse.software/info/github.com/teamBuzzle/cozzle"><img src="https://api.reuse.software/badge/github.com/teamBuzzle/cozzle" alt="REUSE compliant"></a>
+  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
+  <a href="https://github.com/teamBuzzle/cozzle/releases"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/downloads.svg" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
 <p align="center">エージェントが Web の画面を直すと、あなたが見ているそのブラウザタブで結果を自分で確かめます。ターミナル、ブラウザ、Git はひとつのウィンドウにあります。エージェントはログイン済みのサイトでも作業でき、パスワードは見えません。</p>
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="エージェントがページ上のはみ出したボタンに印を付け、直して確かめる。複数のエージェントの状態が並んで見え、権限リクエストにはカードから答える"></p>
@@ -33,24 +45,13 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 詳しい手順とトラブルシューティングは [Getting started](docs/wiki/Getting-Started.md#1-install) にあります。
 
-<p align="center">
-  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
-  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
-  <a href="https://codecov.io/gh/teamBuzzle/cozzle"><img src="https://codecov.io/gh/teamBuzzle/cozzle/graph/badge.svg" alt="Test coverage"></a>
-  <a href="https://api.reuse.software/info/github.com/teamBuzzle/cozzle"><img src="https://api.reuse.software/badge/github.com/teamBuzzle/cozzle" alt="REUSE compliant"></a>
-  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
-  <a href="https://github.com/teamBuzzle/cozzle/releases"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/downloads.svg" alt="Downloads"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-</p>
-
 Claude Code、Codex などのターミナルエージェントと一緒に使えます。ADE はエージェント開発環境（Agentic Development Environment）のことです。チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で作っていて、Buzzle の開発に毎日使っています。
 
 すべてあなたのコンピュータの上で動きます。cozzle アプリはローカルで動き、つないだエージェントはそれぞれの提供元の API と通信します。
 
 ## 特長
 
+- **Agent Browser Point: エージェントがページを直接指し示します。** 問題を言葉だけで説明するのではなく、いま見ているブラウザタブのその場所に枠、矢印、ラベルを描きます。
 - **エージェントが作っているページを、その場で見られます。** エージェントはコードを書き、あなたの目の前のブラウザタブでページを確かめます。クリックはすべて見えますし、指したいものはボックスで囲んで示せます。おかしなところがあれば直して、もう一度確かめます。
 - **残す前に、何が変わったかを確かめられます。** cozzle はエージェントのターンごとにファイルを保存し、エージェントがいま編集しているファイルを一覧にします。差分には行コメントを付けてエージェントに返せます。
 - **どのエージェントがあなたを待っているかわかります。** 応答待ちのタブはサイドバーで黄色になります。権限リクエストはカードで届くので、ターミナルを探さずにその場で答えられます。
@@ -61,6 +62,19 @@ Claude Code、Codex などのターミナルエージェントと一緒に使え
 ## 機能
 
 <table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Agent Browser Point</h3>
+      <p>エージェントが何を指しているのかを、ページの上でそのまま見せます。見ているブラウザタブに枠、矢印、ラベルを描くので、どのボタンの話なのか推測する必要がありません。</p>
+      <ul>
+        <li>バグの説明、デザインの意見、レビューに使えます。要素そのものに印を付け、1 行の説明を添えます。</li>
+        <li>印はスクロールに合わせて動き、クリックを妨げません。</li>
+        <li>再読み込みや再起動のあとも残り、タブが別のアドレスに移動するか、エージェントが消すと消えます。</li>
+      </ul>
+      <p><a href="docs/wiki/Browser.md#agent-browser-point">詳しく →</a></p>
+    </td>
+    <td width="50%" valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="エージェントがカードからはみ出したボタンを赤い枠とラベルで示し、修正後に緑の枠で示す様子"></td>
+  </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>エージェントを並べて動かす</h3>
@@ -93,7 +107,7 @@ Claude Code、Codex などのターミナルエージェントと一緒に使え
       </ul>
       <p><a href="docs/wiki/Browser.md">詳しく →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="エージェントがブラウザタブでローカルのページを開き、クリックして回り、壊れたボタンをボックスで囲む"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="エージェントがターミナルで作業しながら、隣のブラウザタブのローカルページを再読み込みする様子"></td>
   </tr>
   <tr>
     <td valign="top">
